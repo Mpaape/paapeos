@@ -195,14 +195,15 @@ pub fn plan(
     }
 }
 
-/// The body of the request to watch `item` on this television itself.
+/// The body of the request to watch `item` on this television itself, from
+/// the point reached when `resume` is set, else from the beginning.
 #[must_use]
-pub fn request(item: &str, platform: &str, player: Option<&str>) -> String {
+pub fn request(item: &str, platform: &str, player: Option<&str>, resume: bool) -> String {
     let mut body = serde_json::json!({
         "item": item,
         "own": true,
         "platform": platform,
-        "resume": true,
+        "resume": resume,
     });
     if let Some(player) = player {
         body["player"] = player.into();
@@ -517,13 +518,15 @@ mod tests {
     #[test]
     fn the_request_is_for_this_television_and_names_the_remembered_player() {
         let body = |player| {
-            serde_json::from_str::<serde_json::Value>(&request("812", "tizen", player)).unwrap()
+            serde_json::from_str::<serde_json::Value>(&request("812", "tizen", player, true))
+                .unwrap()
         };
         assert_eq!(
             body(None),
             serde_json::json!({"item":"812","own":true,"platform":"tizen","resume":true})
         );
         assert_eq!(body(Some("p1"))["player"], "p1");
+        assert!(request("812", "tizen", None, false).contains(r#""resume":false"#));
         assert_eq!(
             player_key("https://paapeos.example.org", "films"),
             "paapeos-tv-player:https://paapeos.example.org|films"

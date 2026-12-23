@@ -326,10 +326,10 @@ pub const ADAPTERS: &[Adapter] = &[
     },
     Adapter {
         name: "plex",
-        summary: "Libraries and current playback of a Plex server",
+        summary: "Libraries and current playback of a Plex server, and the applications that can play from it",
         capabilities: &[Capability::Media],
         needs_url: true,
-        options: &[],
+        options: &["player_url", "player_apps"],
         token: TokenUse::Required,
         accounts: Accounts::Own,
         build: plex,
@@ -877,6 +877,8 @@ fn required_token(entry: &ServiceEntry) -> Result<PathBuf, String> {
 
 fn plex(entry: &ServiceEntry, cx: &Build<'_>) -> Result<Plug, String> {
     let token_file = required_token(entry)?;
+    let player_url = entry.string("player_url").map_err(|e| e.to_string())?;
+    let player_apps = entry.string("player_apps").map_err(|e| e.to_string())?;
     Ok(Plug {
         media: Some(Arc::new(
             Plex::new(
@@ -885,7 +887,8 @@ fn plex(entry: &ServiceEntry, cx: &Build<'_>) -> Result<Plug, String> {
                 entry.name.as_deref(),
                 token_file,
             )
-            .with_catalog_id(&entry.id),
+            .with_catalog_id(&entry.id)
+            .with_players(player_url.as_deref(), player_apps.as_deref())?,
         )),
         ..Plug::default()
     })
@@ -1833,6 +1836,30 @@ mod tests {
             "{raw}[services.options]\ntailnet = \"T1234CNTRL\"\noauth_client_id = \"kAbC1CNTRL\"\n"
         );
         assert!(built(&good).is_ok());
+    }
+
+    #[test]
+    fn a_media_server_says_what_to_open_and_where_players_reach_it() {
+        let raw = "[[services]]\nid = \"films\"\nadapter = \"plex\"\nurl = \"http://192.0.2.10:32400\"\ntoken_file = \"/run/t\"\n";
+        let (providers, _) = built(raw).expect("no option is needed");
+        let apps = providers.media[0].provider.player_apps();
+        assert!(apps.iter().any(|app| app.platform == "tizen"));
+        let set = format!(
+            "{raw}[services.options]\nplayer_url = \"https://media.example.org\"\nplayer_apps = \"tizen=Abc123.player\"\n"
+        );
+        let (providers, _) = built(&set).expect("both options");
+        let apps = providers.media[0].provider.player_apps();
+        let tizen = apps.iter().find(|app| app.platform == "tizen");
+        assert_eq!(tizen.map(|app| app.id.as_str()), Some("Abc123.player"));
+        for (option, value) in [
+            ("player_url", "\"media.example.org\""),
+            ("player_apps", "\"tizen\""),
+            ("player_apps", "true"),
+        ] {
+            let bad = format!("{raw}[services.options]\n{option} = {value}\n");
+            let error = built(&bad).err().expect("refused");
+            assert!(error.contains(option), "{error}");
+        }
     }
 
     #[test]

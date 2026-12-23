@@ -14,8 +14,14 @@ use serde::Deserialize;
 /// A page the menus offer.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Entry {
-    /// The media catalogue.
+    /// What the household watches.
+    Home,
+    /// The media catalogue: in the bar, one entry for each library.
     Library,
+    /// The games of the house.
+    Games,
+    /// The titles asked for that are on their way.
+    Requests,
     /// Find a title and ask for it.
     Request,
     /// The server's screen of apps.
@@ -39,7 +45,13 @@ impl Entry {
             Entry::Apps => Some(Module::Apps),
             Entry::Activity => Some(Module::Media),
             Entry::System => Some(Module::Overview),
-            Entry::Library | Entry::Request | Entry::More | Entry::Diagnosis => None,
+            Entry::Home
+            | Entry::Library
+            | Entry::Games
+            | Entry::Requests
+            | Entry::Request
+            | Entry::More
+            | Entry::Diagnosis => None,
         }
     }
 
@@ -72,9 +84,9 @@ pub struct Whoami {
 /// use paapeos_tv::nav::{Account, Entry};
 ///
 /// let mut account = Account::default();
-/// assert!(account.home().contains(&Entry::Apps));
+/// assert!(account.more().contains(&Entry::Apps));
 /// account.signed_in_as(Some(Role::Member));
-/// assert_eq!(account.home(), [Entry::Library, Entry::Request, Entry::More]);
+/// assert!(account.bar().contains(&Entry::Library));
 /// assert_eq!(account.more(), [Entry::Diagnosis]);
 /// ```
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -106,16 +118,28 @@ impl Account {
                 .is_none_or(|module| self.role.is_none_or(|role| role.reaches(module.audience())))
     }
 
-    /// The menu of the home screen.
+    /// The bar of places, on top of every screen but a film's.
     #[must_use]
-    pub fn home(&self) -> Vec<Entry> {
-        self.offered(&[Entry::Library, Entry::Request, Entry::Apps, Entry::More])
+    pub fn bar(&self) -> Vec<Entry> {
+        self.offered(&[
+            Entry::Home,
+            Entry::Library,
+            Entry::Games,
+            Entry::Requests,
+            Entry::Request,
+            Entry::More,
+        ])
     }
 
-    /// The second menu.
+    /// The second menu, behind the last entry of the bar.
     #[must_use]
     pub fn more(&self) -> Vec<Entry> {
-        self.offered(&[Entry::Activity, Entry::System, Entry::Diagnosis])
+        self.offered(&[
+            Entry::Apps,
+            Entry::Activity,
+            Entry::System,
+            Entry::Diagnosis,
+        ])
     }
 
     fn offered(&self, entries: &[Entry]) -> Vec<Entry> {
@@ -187,6 +211,47 @@ impl<P> History<P> {
         self.behind.push((from, left_at));
     }
 
+    /// The place on screen and those behind it, the nearest first.
+    pub fn trail(&self) -> impl Iterator<Item = &P> {
+        std::iter::once(&self.current).chain(self.behind.iter().rev().map(|(place, _)| place))
+    }
+
+    /// Turns to `place` from the bar of places: only the first place stays
+    /// behind it, however deep the person was. Answers where focus was left
+    /// when `place` is that first place.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use paapeos_tv::focus::Position;
+    /// use paapeos_tv::nav::History;
+    ///
+    /// let mut history = History::new("home");
+    /// let left_at = Position { row: 1, column: 2 };
+    /// history.open("a film", left_at);
+    /// assert_eq!(history.turn("series", Position::default()), None);
+    /// assert_eq!(history.depth(), 1);
+    /// assert_eq!(history.turn("home", Position::default()), Some(left_at));
+    /// assert_eq!(history.depth(), 0);
+    /// ```
+    pub fn turn(&mut self, place: P, left_at: Position) -> Option<Position>
+    where
+        P: PartialEq,
+    {
+        let from = std::mem::replace(&mut self.current, place);
+        self.behind.push((from, left_at));
+        self.behind.truncate(1);
+        let at = self
+            .behind
+            .first()
+            .filter(|(first, _)| *first == self.current)
+            .map(|(_, at)| *at);
+        if at.is_some() {
+            self.behind.clear();
+        }
+        at
+    }
+
     /// Goes back one place.
     pub fn back(&mut self) -> Back {
         match self.behind.pop() {
@@ -203,8 +268,20 @@ impl<P> History<P> {
 mod tests {
     use super::*;
 
-    const HOME: [Entry; 4] = [Entry::Library, Entry::Request, Entry::Apps, Entry::More];
-    const MORE: [Entry; 3] = [Entry::Activity, Entry::System, Entry::Diagnosis];
+    const BAR: [Entry; 6] = [
+        Entry::Home,
+        Entry::Library,
+        Entry::Games,
+        Entry::Requests,
+        Entry::Request,
+        Entry::More,
+    ];
+    const MORE: [Entry; 4] = [
+        Entry::Apps,
+        Entry::Activity,
+        Entry::System,
+        Entry::Diagnosis,
+    ];
 
     #[test]
     fn a_member_is_offered_no_screen_of_the_house() {
@@ -212,10 +289,7 @@ mod tests {
             serde_json::from_str(r#"{"signed_in":true,"name":"kid","role":"member"}"#).unwrap();
         let mut account = Account::default();
         account.signed_in_as(answer.role);
-        assert_eq!(
-            account.home(),
-            [Entry::Library, Entry::Request, Entry::More]
-        );
+        assert_eq!(account.bar(), BAR);
         assert_eq!(account.more(), [Entry::Diagnosis]);
         assert!(!account.may_open(Entry::Activity));
     }
@@ -225,7 +299,7 @@ mod tests {
         for role in [Some(Role::Viewer), Some(Role::Operator), None] {
             let mut account = Account::default();
             account.signed_in_as(role);
-            assert_eq!(account.home(), HOME, "{role:?}");
+            assert_eq!(account.bar(), BAR, "{role:?}");
             assert_eq!(account.more(), MORE, "{role:?}");
         }
     }
@@ -241,14 +315,35 @@ mod tests {
         }
         // Who is signed in is asked again, and the refusal stands.
         account.signed_in_as(Some(Role::Viewer));
-        assert_eq!(account.home(), [Entry::Library, Entry::Apps, Entry::More]);
-        assert_eq!(account.more(), [Entry::System, Entry::Diagnosis]);
+        assert!(!account.bar().contains(&Entry::Request));
+        assert_eq!(
+            account.more(),
+            [Entry::Apps, Entry::System, Entry::Diagnosis]
+        );
         assert_eq!(Entry::of_module(Module::Infra), None);
     }
 
     #[test]
     fn the_body_of_a_refusal_is_no_answer_about_who_is_signed_in() {
         assert!(serde_json::from_str::<Whoami>(r#"{"error":"sign in"}"#).is_err());
+    }
+
+    #[test]
+    fn the_bar_leaves_only_the_first_place_behind() {
+        let left = |row| Position { row, column: 0 };
+        let mut history = History::new(0);
+        history.open(1, left(5));
+        history.open(2, left(6));
+        assert_eq!(history.trail().copied().collect::<Vec<_>>(), [2, 1, 0]);
+        assert_eq!(history.turn(3, left(7)), None);
+        assert_eq!(history.trail().copied().collect::<Vec<_>>(), [3, 0]);
+        // The first place itself: with focus where it was left there.
+        assert_eq!(history.turn(0, left(8)), Some(left(5)));
+        assert_eq!(history.back(), Back::Leave);
+        // From the first place to itself, as asking for it again.
+        assert_eq!(history.turn(0, left(9)), Some(left(9)));
+        assert_eq!(history.turn(4, left(3)), None);
+        assert_eq!(history.back(), Back::Returned(left(3)));
     }
 
     #[test]

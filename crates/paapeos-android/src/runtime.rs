@@ -416,7 +416,9 @@ impl State {
                     self.connect(webview, entry, true);
                 }
             }
-            Message::Continue => {}
+            // The last two are of the desktop's page about a gaming computer,
+            // which this client does not show.
+            Message::Continue | Message::Back | Message::PlayAgain => {}
         }
     }
 
