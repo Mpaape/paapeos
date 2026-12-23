@@ -34,6 +34,7 @@ mod tests;
 mod worker;
 
 pub use centre::CentreChannel;
+pub(crate) use relay::clean;
 pub use relay::EventRelay;
 pub use worker::{TickReport, PRUNE_BATCH};
 
@@ -47,6 +48,7 @@ use paapeos_core::comms::{
 };
 use paapeos_core::model::{time, AuditEvent, AuditOutcome, Principal};
 use paapeos_core::ports::{AuditLog, Channel, Clock, OutboxStore, ProviderError};
+use paapeos_core::presentation::i18n::{I18n, Lang};
 use std::collections::BTreeMap;
 use std::sync::{Arc, PoisonError, RwLock};
 use std::time::Duration;
@@ -117,6 +119,9 @@ pub struct Comms {
     /// Replaced whole when the routes change ([`Comms::set_routes`]).
     settings: RwLock<Arc<CommsSettings>>,
     channels: BTreeMap<String, Arc<dyn Channel>>,
+    /// The texts of the messages paapeOS writes itself, and their language.
+    texts: I18n,
+    language: RwLock<Lang>,
     wake: Notify,
     /// Every operator action is audited, refusals included, so each
     /// caller's attempts are limited as restarts are: a flood cannot fill
@@ -131,8 +136,8 @@ impl Comms {
     ///
     /// # Errors
     ///
-    /// A sentence when a configured channel has no built adapter, or a
-    /// built one is not configured.
+    /// A sentence when a configured channel has no built adapter, a built
+    /// one is not configured, or the translations cannot be read.
     pub fn new(
         store: Arc<dyn OutboxStore>,
         audit: Arc<dyn AuditLog>,
@@ -156,6 +161,8 @@ impl Comms {
             clock,
             settings: RwLock::new(Arc::new(settings)),
             channels,
+            texts: I18n::load().map_err(|error| error.to_string())?,
+            language: RwLock::new(Lang::En),
             wake: Notify::new(),
             throttle: crate::Throttle::default(),
             limit: crate::ActionLimit::default(),
@@ -180,6 +187,22 @@ impl Comms {
             .write()
             .unwrap_or_else(PoisonError::into_inner);
         Arc::make_mut(&mut settings).routes = routes;
+    }
+
+    /// Writes the messages about events in `language` from now on: the
+    /// server's (`[server] default_lang`), since a message has no reader yet.
+    /// English until it is called.
+    pub fn set_language(&self, language: Lang) {
+        *self
+            .language
+            .write()
+            .unwrap_or_else(PoisonError::into_inner) = language;
+    }
+
+    /// The texts, and the language messages are written in.
+    pub(crate) fn words(&self) -> (&I18n, Lang) {
+        let language = *self.language.read().unwrap_or_else(PoisonError::into_inner);
+        (&self.texts, language)
     }
 
     /// Waits until something may be due, or `period` passed.

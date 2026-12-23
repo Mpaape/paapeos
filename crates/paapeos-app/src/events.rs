@@ -407,6 +407,22 @@ impl Notifier {
             .await
     }
 
+    /// Writes `notice` directly into the centre of every operator of the
+    /// roster, whatever they subscribed to. Operators known only to an
+    /// identity provider are in no roster and are not told.
+    ///
+    /// # Errors
+    ///
+    /// When a notification cannot be saved.
+    pub async fn tell_operators(&self, notice: EventKind, now: u64) -> ProviderResult<()> {
+        for owner in self.readers.operators() {
+            self.store
+                .notify_one(&owner, notice.clone(), now, NOTIFICATIONS_KEPT)
+                .await?;
+        }
+        Ok(())
+    }
+
     /// Whether an app's event may become a notification now.
     async fn may_notify(&self, app: &AppId, event: &str) -> ProviderResult<bool> {
         match &self.apps {
@@ -510,7 +526,7 @@ impl Notifier {
         }
         if let Some(unknown) = topics.iter().find(|t| matches!(t, Topic::Unknown(_))) {
             return Err(SubscriptionError::Invalid(format!(
-                "\"{unknown}\" is not a topic: health, actions, apps, tasks or app:<app id>"
+                "\"{unknown}\" is not a topic: health, actions, apps, tasks, attention or app:<app id>"
             )));
         }
         if let Some(repeated) = topics
@@ -591,6 +607,7 @@ impl Notifier {
     }
 }
 
+pub(crate) mod confirm;
 mod pool;
 mod readers;
 #[cfg(test)]

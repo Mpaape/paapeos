@@ -3,9 +3,13 @@
 
 use super::{Comms, CommsError};
 use crate::events::{app_may_notify, Bus, Readers, PAGE_MAX};
-use paapeos_core::comms::{Message, Recipient, SUBJECT_MAX, TEXT_MAX};
+use paapeos_core::comms::{
+    EventRule, Message, MessageKind, Priority, Recipient, SUBJECT_MAX, TEXT_MAX,
+};
 use paapeos_core::events::{Event, EventKind};
+use paapeos_core::model::Health;
 use paapeos_core::ports::{AppStore, ProviderError, ProviderResult, StateStore};
+use paapeos_core::presentation::i18n::{I18n, Lang, TextKey};
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -35,7 +39,7 @@ pub struct EventRelay {
 
 /// One line of an event, cleaned of control characters and cut to `max`
 /// characters: what an app wrote is data, not markup.
-fn clean(text: &str, max: usize) -> String {
+pub(crate) fn clean(text: &str, max: usize) -> String {
     let cleaned: String = text
         .chars()
         .map(|c| if c.is_control() { ' ' } else { c })
@@ -44,72 +48,140 @@ fn clean(text: &str, max: usize) -> String {
     cleaned.trim().to_string()
 }
 
-/// The subject and text of a message about `event`.
+/// `template` with each `{name}` replaced by its value, in one pass: a value
+/// that looks like a placeholder stays as it is.
+fn fill(template: &str, values: &[(&str, &str)]) -> String {
+    let mut out = String::new();
+    let mut rest = template;
+    while let Some(open) = rest.find('{') {
+        let (before, from) = rest.split_at(open);
+        out.push_str(before);
+        let named = values.iter().find_map(|(name, value)| {
+            let after = from[1..].strip_prefix(name)?.strip_prefix('}')?;
+            Some((*value, after))
+        });
+        rest = match named {
+            Some((value, after)) => {
+                out.push_str(value);
+                after
+            }
+            None => {
+                out.push('{');
+                &from[1..]
+            }
+        };
+    }
+    out.push_str(rest);
+    out
+}
+
+/// The subject and text of a message about `event`, in `lang`.
 #[must_use]
-pub fn describe(event: &Event) -> Option<(String, String)> {
+pub fn describe(event: &Event, i18n: &I18n, lang: Lang) -> Option<(String, String)> {
+    let t = |key: &str| i18n.t(lang, key).to_string();
+    let say = |of: &str, values: &[(&str, &str)]| {
+        let mut values = values.to_vec();
+        values.push(("at", &event.at));
+        let write = |part| fill(i18n.t(lang, &format!("event.{of}.{part}")), &values);
+        (write("subject"), write("text"))
+    };
     let (subject, text) = match &event.kind {
-        EventKind::HealthChanged { subject, from, to } => (
-            format!("{subject} is {}", to.slug()),
-            format!(
-                "{subject} went from {} to {} at {}.",
-                from.slug(),
-                to.slug(),
-                event.at
-            ),
+        EventKind::HealthChanged { subject, from, to } => say(
+            "health",
+            &[
+                ("subject", subject),
+                ("from", &t(from.text_key())),
+                ("to", &t(to.text_key())),
+            ],
         ),
         EventKind::ActionRan {
             action,
             target,
             actor,
             outcome,
-        } => (
-            format!("{action} {}", outcome.slug()),
-            format!(
-                "{actor} asked for {action} on {target}: {} at {}.",
-                outcome.slug(),
-                event.at
-            ),
+        } => say(
+            "action",
+            &[
+                ("action", action),
+                ("target", target),
+                ("actor", actor),
+                (
+                    "outcome",
+                    &t(&format!("event.action.outcome.{}", outcome.slug())),
+                ),
+            ],
         ),
         EventKind::AppInstalled {
             app,
             version,
             actor,
-        } => (
-            format!("App {app} installed"),
-            format!("{actor} installed {app} {version} at {}.", event.at),
+        } => say(
+            "app_installed",
+            &[
+                ("app", app.as_str()),
+                ("version", &version.to_string()),
+                ("actor", actor),
+            ],
         ),
         EventKind::AppUpdated {
             app,
             from,
             to,
             actor,
-        } => (
-            format!("App {app} updated"),
-            format!("{actor} updated {app} from {from} to {to} at {}.", event.at),
+        } => say(
+            "app_updated",
+            &[
+                ("app", app.as_str()),
+                ("from", &from.to_string()),
+                ("to", &to.to_string()),
+                ("actor", actor),
+            ],
         ),
-        EventKind::AppRemoved { app, actor } => (
-            format!("App {app} removed"),
-            format!("{actor} removed {app} at {}.", event.at),
-        ),
+        EventKind::AppRemoved { app, actor } => {
+            say("app_removed", &[("app", app.as_str()), ("actor", actor)])
+        }
         EventKind::AppStateChanged {
             app,
             enabled,
             actor,
-        } => (
-            format!(
-                "App {app} {}",
-                if *enabled { "enabled" } else { "disabled" }
-            ),
-            format!(
-                "{actor} {} {app} at {}.",
-                if *enabled { "enabled" } else { "disabled" },
-                event.at
-            ),
+        } => say(
+            if *enabled {
+                "app_enabled"
+            } else {
+                "app_disabled"
+            },
+            &[("app", app.as_str()), ("actor", actor)],
         ),
-        EventKind::TaskFinished { task, state } => (
-            format!("Task {task} {state}"),
-            format!("Task {task} of the pool ended {state} at {}.", event.at),
+        EventKind::TaskFinished { task, state } => say(
+            "task",
+            &[
+                ("task", &task.to_string()),
+                ("state", i18n.known(lang, "pool.task", state)),
+            ],
         ),
+        EventKind::AttentionChanged {
+            what,
+            title,
+            detail,
+            module,
+            over,
+            ..
+        } => {
+            let title = clean(title, 150);
+            let about = match clean(detail, 2000) {
+                detail if detail.is_empty() => title.clone(),
+                detail => format!("{title}: {detail}"),
+            };
+            say(
+                if *over { "attention_over" } else { "attention" },
+                &[
+                    ("what", &t(what.text_key())),
+                    ("title", &title),
+                    ("about", &about),
+                    ("module", &t(module.text_key())),
+                ],
+            )
+        }
         EventKind::AppEvent {
             app,
             event: id,
@@ -117,21 +189,27 @@ pub fn describe(event: &Event) -> Option<(String, String)> {
             resolved,
             url,
             ..
-        } => (
-            format!(
-                "{app}: {}{}",
-                clean(text, 150),
-                if *resolved { " (resolved)" } else { "" }
-            ),
-            format!(
-                "{app} reported {id}{}: {}{}",
-                if *resolved { ", now resolved" } else { "" },
-                clean(text, 2000),
-                url.as_ref()
-                    .map(|url| format!("\n{}", clean(url, 500)))
-                    .unwrap_or_default()
-            ),
-        ),
+        } => {
+            let of = if *resolved { "app_resolved" } else { "app" };
+            let with = |max| {
+                let text = clean(text, max);
+                say(
+                    of,
+                    &[
+                        ("app", app.as_str()),
+                        ("event", id.as_str()),
+                        ("text", &text),
+                    ],
+                )
+            };
+            let (subject, _) = with(150);
+            let (_, mut text) = with(2000);
+            if let Some(url) = url {
+                text.push('\n');
+                text.push_str(&clean(url, 500));
+            }
+            (subject, text)
+        }
         EventKind::Message { .. } | EventKind::DeviceAdmitted { .. } | EventKind::Unknown => {
             return None
         }
@@ -140,6 +218,23 @@ pub fn describe(event: &Event) -> Option<(String, String)> {
         clean(&subject, SUBJECT_MAX),
         text.chars().take(TEXT_MAX / 4).collect(),
     ))
+}
+
+/// How loud `rule` tells `event` (ADR 63): what is down as loud as the rule
+/// says, what is only degraded one step below, and what came back quietly,
+/// whatever the rule says. Every other event is told as the rule says.
+fn loudness(event: &EventKind, rule: &EventRule) -> (MessageKind, Priority) {
+    let now = match event {
+        EventKind::HealthChanged { to, .. } => *to,
+        EventKind::AttentionChanged { over: true, .. } => Health::Up,
+        EventKind::AttentionChanged { severity, .. } => *severity,
+        _ => return (rule.kind, rule.priority),
+    };
+    match now {
+        Health::Down => (rule.kind, rule.priority),
+        Health::Degraded => (rule.kind, rule.priority.quieter()),
+        Health::Up | Health::Unknown => (MessageKind::Notice, Priority::Low),
+    }
 }
 
 impl EventRelay {
@@ -196,7 +291,7 @@ impl EventRelay {
             return Ok(0);
         };
         let settings = self.comms.settings();
-        let rules: Vec<(usize, &paapeos_core::comms::EventRule)> = settings
+        let rules: Vec<(usize, &EventRule)> = settings
             .events
             .iter()
             .enumerate()
@@ -214,7 +309,8 @@ impl EventRelay {
                 return Ok(0);
             }
         }
-        let Some((subject, text)) = describe(event) else {
+        let (texts, language) = self.comms.words();
+        let Some((subject, text)) = describe(event, texts, language) else {
             return Ok(0);
         };
         let source = match &event.kind {
@@ -223,6 +319,7 @@ impl EventRelay {
         };
         let mut published = 0;
         for (index, rule) in rules {
+            let (kind, priority) = loudness(&event.kind, rule);
             for recipient in rule.recipients() {
                 let reader = self.readers.recipient(match &recipient {
                     Recipient::User(name) => Some(name),
@@ -232,8 +329,8 @@ impl EventRelay {
                     continue;
                 }
                 let message = Message {
-                    kind: rule.kind,
-                    priority: rule.priority,
+                    kind,
+                    priority,
                     recipient,
                     subject: subject.clone(),
                     text: text.clone(),

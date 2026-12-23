@@ -16,20 +16,19 @@ mod net;
 mod pictures;
 mod probe;
 mod requests;
+mod this_tv;
 mod watch;
 
 use crate::catalog::Library;
 use crate::diagnosis::{Check, Frames, Probe};
-use crate::draw::{self, Band, Tab};
+use crate::draw::{self, Band, Look, Tab};
 use crate::failure::{Action, Steps};
 use crate::focus::{self, Focus, Key, Outcome, Position};
 use crate::media::{Control, Target as MediaTarget};
-use crate::nav::{Account, Back, Entry, History, Whoami};
-use crate::page::{module_place, Leads, Page, Part, Shape};
+use crate::nav::{self, Account, Back, Entry, History, Whoami};
+use crate::page::{Leads, Part, Shape};
 use crate::player::{Controls, Press};
 use crate::settings::Settings;
-use paapeos_core::model::Module;
-use paapeos_core::presentation::ui::{Screen, Target};
 use paapeos_core::session::{
     DeviceAuthorization, DeviceCredential, DeviceRefusal, DeviceRefusalBody,
 };
@@ -58,8 +57,10 @@ const SLOW_DOWN_SECS: u64 = 5;
 enum Place {
     /// What the household watches.
     Home,
-    /// The second menu.
-    More,
+    /// This television: who is signed in, the house, signing out.
+    ThisTv,
+    /// The same, with the question of signing out open.
+    SigningOut,
     Search,
     /// The titles asked for that are on their way.
     Requests,
@@ -74,12 +75,11 @@ enum Place {
         title: String,
     },
     Details(crate::page::Item),
-    /// A place of the server, sent back to it as a screen carried it.
-    Screen(Target),
     /// Signing in by approval from another device (ADR 12): the code is
     /// shown, and the credential collected when a person approves it.
     SignIn,
-    /// The diagnosis page.
+    /// The diagnosis page, for who develops the application: only the
+    /// package's start setting opens it, and no key.
     Diagnosis,
     Media(MediaTarget),
     /// A report of a failure kept from before, shown again for consent.
@@ -88,8 +88,9 @@ enum Place {
 
 /// What `show` asks the server next.
 enum Ask {
-    /// A screen of the server, with the credential to send (if signed in).
-    Load(u32, String, Target, Option<String>),
+    /// What the household watches, with the credential to send (if signed
+    /// in).
+    Home(u32, String, Option<String>),
     /// A sign-in code to ask for and then poll.
     SignIn(u32, String),
     Media(u32, String, MediaTarget, Option<String>),
@@ -111,10 +112,7 @@ fn tr(en: &'static str, pt: &'static str) -> &'static str {
     }
 }
 
-/// How many libraries the bar of places has room for.
-const LIBRARIES: usize = 4;
-
-/// What a menu entry says, and where it leads.
+/// What an entry of the bar says, and where it leads.
 fn offer(entry: Entry) -> (&'static str, Place) {
     match entry {
         Entry::Home => (tr("Home", "Início"), Place::Home),
@@ -125,17 +123,7 @@ fn offer(entry: Entry) -> (&'static str, Place) {
             Place::Media(MediaTarget::Catalog),
         ),
         Entry::Request => (tr("Search", "Buscar"), Place::Search),
-        Entry::Apps => ("Apps", Place::Screen(module_place(Module::Apps))),
-        Entry::More => (tr("More", "Mais"), Place::More),
-        Entry::Activity => (
-            tr("Activity", "Atividade"),
-            Place::Screen(module_place(Module::Media)),
-        ),
-        Entry::System => (
-            tr("System", "Sistema"),
-            Place::Screen(module_place(Module::Overview)),
-        ),
-        Entry::Diagnosis => (tr("Diagnosis", "Diagnóstico"), Place::Diagnosis),
+        Entry::ThisTv => (tr("This television", "Esta TV"), Place::ThisTv),
     }
 }
 
@@ -144,8 +132,12 @@ struct App {
     settings: Settings,
     /// What the signed-in account may open, as far as the server said.
     account: Account,
+    /// Where each entry of the bar on the screen leads.
+    offered: Vec<Place>,
     /// The libraries the server named, for the bar of places.
     libraries: Vec<Library>,
+    /// The server said that it has nothing for this account to watch.
+    nothing_to_watch: bool,
     /// The page of a title, and the source and library the title is in.
     within: Option<(Place, String, String)>,
     history: History<Place>,
@@ -237,6 +229,8 @@ enum Act {
     Back,
     Request(Leads),
     Playback(Control),
+    /// Sign this television out: the question was answered.
+    SignOut,
     /// What the hand-over screen offers.
     Watch(Position),
     /// A tile of the screen of a failure.
@@ -328,12 +322,7 @@ impl App {
         let place = self.history.current().clone();
         if matches!(
             place,
-            Place::Home
-                | Place::Screen(_)
-                | Place::Media(_)
-                | Place::Title { .. }
-                | Place::Requests
-                | Place::Games
+            Place::Home | Place::Media(_) | Place::Title { .. } | Place::Requests | Place::Games
         ) && !matches!(
             place,
             Place::Media(MediaTarget::Film { .. } | MediaTarget::Here { .. })
@@ -367,8 +356,8 @@ impl App {
         }
         self.mark("busy", false);
         self.say(tr(
-            "The server did not answer. This is what it said before.",
-            "O servidor não respondeu. Isto é o que ele disse antes.",
+            "The house is not answering. This is from before.",
+            "A casa não está respondendo. Isto é de antes.",
         ));
         true
     }
@@ -376,24 +365,50 @@ impl App {
     /// The entries of the bar of places, with where each leads.
     fn places(&self) -> Vec<(Tab, Place)> {
         let mut places = Vec::new();
+        let games = games::offered() && self.account.may_open(Entry::Games);
+        let requests = follow::offered() && self.account.may_open(Entry::Requests);
+        let others = usize::from(games) + usize::from(requests);
+        let named = nav::named(self.libraries.len(), others);
+        let nobody = self.account.who().is_some_and(Whoami::nobody);
         for entry in self.account.bar() {
             match entry {
+                // Nor is there any library to open before somebody signs in.
+                Entry::Library
+                    if self.nothing_to_watch || (nobody && self.libraries.is_empty()) => {}
                 Entry::Library if !self.libraries.is_empty() => {
-                    for library in self.libraries.iter().take(LIBRARIES) {
+                    for library in self.libraries.iter().take(named) {
                         let tab = Tab {
                             name: library.title.clone(),
+                            look: Look::Library,
+                            library: Some((library.source.clone(), library.library.clone())),
                             ..Tab::default()
                         };
                         places.push((tab, Place::Media(library.target())));
                     }
+                    // Those there is no room for are with all of them.
+                    if self.libraries.len() > named {
+                        let (name, place) = offer(entry);
+                        let name = name.to_owned();
+                        places.push((
+                            Tab {
+                                name,
+                                ..Tab::default()
+                            },
+                            place,
+                        ));
+                    }
                 }
-                Entry::Games if !games::offered() => {}
-                Entry::Requests if !follow::offered() => {}
+                Entry::Games if !games => {}
+                Entry::Requests if !requests => {}
                 entry => {
                     let (name, place) = offer(entry);
                     let tab = Tab {
                         name: name.to_owned(),
-                        search: entry == Entry::Request,
+                        look: match entry {
+                            Entry::Request => Look::Search,
+                            Entry::ThisTv => Look::Gear,
+                            _ => Look::Name,
+                        },
                         ..Tab::default()
                     };
                     places.push((tab, place));
@@ -430,16 +445,6 @@ impl App {
         })
     }
 
-    /// The second menu, with what the bar has no room for.
-    fn more(&self) -> Vec<(&'static str, Place)> {
-        let beyond = (self.libraries.len() > LIBRARIES).then_some(Entry::Library);
-        beyond
-            .into_iter()
-            .chain(self.account.more())
-            .map(offer)
-            .collect()
-    }
-
     /// Puts the bar of places, and the name of a place that has one, over
     /// its bands; over a film, nothing. Bands that have them get them anew.
     fn framed(&self, mut bands: Vec<Band>) -> Vec<Band> {
@@ -453,11 +458,11 @@ impl App {
         }
         let named = matches!(
             place,
-            Place::More
+            Place::ThisTv
+                | Place::SigningOut
                 | Place::Search
                 | Place::Requests
                 | Place::Games
-                | Place::Screen(_)
                 | Place::Media(_)
                 | Place::Diagnosis
         ) && !self.title.is_empty()
@@ -477,14 +482,13 @@ impl App {
     fn place(&self) -> &'static str {
         match self.history.current() {
             Place::Home => "home",
-            Place::More => "more",
+            Place::ThisTv | Place::SigningOut => "this-tv",
             Place::Search => "search",
             Place::Requests => "requests",
             Place::Games => "games",
             Place::Play(_) => "play",
             Place::Title { .. } => "title",
             Place::Details(_) => "details",
-            Place::Screen(_) => "screen",
             Place::SignIn => "sign-in",
             Place::Diagnosis => "diagnosis",
             Place::Media(MediaTarget::Film { .. } | MediaTarget::Here { .. }) => "film",
@@ -497,6 +501,7 @@ impl App {
     fn place_name(&self) -> &'static str {
         match self.place() {
             "sign-in" => "sign_in",
+            "this-tv" => "this_tv",
             name => name,
         }
     }
@@ -513,6 +518,9 @@ impl App {
     fn place_bands(&mut self, bands: Vec<Band>, fresh: bool, arrived: bool) {
         let bands = self.framed(bands);
         let lengths = draw::lengths(&bands);
+        let in_bar = self.focus.position().filter(|_| self.focus.in_bar());
+        let same = in_bar.and_then(|at| draw::same_place(&self.bands, &bands, at.column));
+        self.offered = self.places().into_iter().map(|(_, place)| place).collect();
         self.bands = bands;
         self.drawn = self.shown;
         self.waiting = false;
@@ -529,7 +537,12 @@ impl App {
             }
             focus
         } else {
-            self.focus.resized(&lengths)
+            let mut focus = self.focus.resized(&lengths);
+            // Focus stays on the place it was on, wherever that went.
+            if let Some(column) = same.filter(|_| focus.in_bar()) {
+                focus.go(Position { row: 0, column });
+            }
+            focus
         };
         if arrived {
             if let Some(position) = self.restore.take() {
@@ -580,7 +593,10 @@ impl App {
             title.set_text_content(Some(&self.title));
         }
         if let Some(place) = self.element("where") {
-            place.set_text_content(Some(self.settings.server.as_deref().unwrap_or("no server")));
+            // Only the diagnosis page has the address on top.
+            let address = (*self.history.current() == Place::Diagnosis)
+                .then(|| self.settings.server.as_deref().unwrap_or("no server"));
+            place.set_text_content(address);
         }
         self.focused = None;
         // Every row stands where it was left.
@@ -698,21 +714,12 @@ impl App {
             return self.lead(item, band.at_once());
         }
         match band {
+            // As it was drawn: what the server said since may change it.
             Band::Bar(_) => self
-                .places()
-                .into_iter()
-                .nth(at.column)
-                .map_or(Act::Nothing, |(_, place)| Act::Turn(place)),
-            Band::Menu(_) => self
-                .more()
-                .into_iter()
-                .nth(at.column)
-                .map_or(Act::Nothing, |(_, place)| Act::Go(place)),
+                .offered
+                .get(at.column)
+                .map_or(Act::Nothing, |place| Act::Turn(place.clone())),
             Band::Check(check) => Act::Run(check.probe),
-            // A live or queued request already has a polling task.
-            Band::Message { wrong: true, .. } if *self.history.current() == Place::SignIn => {
-                Act::Retry
-            }
             _ => Act::Nothing,
         }
     }
@@ -721,7 +728,6 @@ impl App {
     /// its details first, unless it is watched `at_once`.
     fn lead(&self, item: &crate::page::Item, at_once: bool) -> Act {
         match &item.leads {
-            Leads::Place(target) => Act::Go(Place::Screen(target.clone())),
             Leads::Title {
                 source,
                 item,
@@ -736,6 +742,10 @@ impl App {
             write @ (Leads::Type(_) | Leads::Erase | Leads::Clear) => Act::Write(write.clone()),
             Leads::Subtitle { source, language } => Act::Subtitle(source.clone(), language.clone()),
             Leads::Back => Act::Back,
+            Leads::SignIn if *self.history.current() == Place::SignIn => Act::Retry,
+            Leads::SignIn => Act::Go(Place::SignIn),
+            Leads::SignOut if *self.history.current() == Place::SigningOut => Act::SignOut,
+            Leads::SignOut => Act::Go(Place::SigningOut),
             Leads::Request { .. } | Leads::Media(MediaTarget::Film { .. })
                 if !at_once && !matches!(self.history.current(), Place::Details(_)) =>
             {
@@ -768,6 +778,25 @@ fn message(title: &str, text: &str, detail: Option<String>, wrong: bool) -> Band
     }
 }
 
+/// The package names no house, or not one it can use: the diagnosis page
+/// says which.
+fn no_house() -> Band {
+    message(
+        tr(
+            "This television is not connected to a house yet.",
+            "Esta TV ainda não está ligada a uma casa.",
+        ),
+        tr(
+            "Whoever looks after the house has to install paapeOS here again, with the \
+             house's address.",
+            "Quem cuida da casa precisa instalar o paapeOS aqui de novo, com o endereço da \
+             casa.",
+        ),
+        None,
+        true,
+    )
+}
+
 /// Draws the current place, asking the server when it is one of its own.
 fn show() {
     let ask = with(|app| {
@@ -783,11 +812,10 @@ fn show() {
         for class in ["playing", "quiet", "paused", "choosing", "busy", "handover"] {
             app.mark(class, false);
         }
-        let target = match app.history.current().clone() {
-            Place::More => {
-                app.title = tr("More", "Mais").to_owned();
-                let names = app.more().into_iter().map(|(name, _)| name.to_owned());
-                app.put(vec![Band::Menu(names.collect())], true, true);
+        match app.history.current().clone() {
+            Place::ThisTv => return Some(this_tv::show(app)),
+            Place::SigningOut => {
+                this_tv::draw(app);
                 app.say("");
                 return None;
             }
@@ -811,36 +839,23 @@ fn show() {
                 title,
             } => return detail::show(app, source, item, title),
             Place::Diagnosis => {
-                app.title = tr("Diagnosis", "Diagnóstico").to_owned();
+                app.title = "Diagnosis".to_owned();
                 app.put(app.check_bands(), true, true);
-                app.say(tr(
-                    "Up and down move. The centre key runs a check again. Return goes back.",
-                    "Use as setas para navegar, OK para repetir o teste e Voltar para sair.",
-                ));
+                app.say("Up and down move. The centre key runs a check again. Return goes back.");
                 return None;
             }
             Place::SignIn => {
-                app.title = "Sign in".to_owned();
+                app.title = tr("Sign in", "Entrar").to_owned();
+                app.say("");
                 let Some(server) = app.settings.server.clone() else {
-                    let detail = app.settings.server_error.clone().unwrap_or_else(|| {
-                        "This package was made without a server's address, so there is nothing \
-                         to sign in to."
-                            .to_owned()
-                    });
-                    let bands = vec![message(
-                        "No paapeOS server",
-                        "No server is set.",
-                        Some(detail),
-                        true,
-                    )];
-                    app.put(bands, true, true);
+                    app.put(vec![no_house()], true, true);
                     return None;
                 };
                 if !app.quiet {
                     let bands = vec![message(
-                        "Sign in to paapeOS",
-                        "Asking the server for a code\u{2026}",
-                        Some(server.clone()),
+                        tr("Sign in to paapeOS", "Entrar no paapeOS"),
+                        tr("Getting a code\u{2026}", "Buscando um código\u{2026}"),
+                        None,
                         false,
                     )];
                     app.put(bands, true, false);
@@ -855,11 +870,7 @@ fn show() {
                     | MediaTarget::Here { title, .. } => title.clone(),
                 };
                 let Some(server) = app.settings.server.clone() else {
-                    app.put(
-                        vec![message("Media", "No server is set.", None, true)],
-                        true,
-                        true,
-                    );
+                    app.put(vec![no_house()], true, true);
                     return None;
                 };
                 if let MediaTarget::Film { title, .. } = &target {
@@ -880,44 +891,24 @@ fn show() {
             }
             Place::Home => {
                 app.title = tr("Home", "Início").to_owned();
-                module_place(Module::Media)
             }
-            Place::Screen(target) => {
-                app.title = String::new();
-                target
-            }
-        };
+        }
         app.say("");
         let Some(server) = app.settings.server.clone() else {
-            let detail = app.settings.server_error.clone().unwrap_or_else(|| {
-                "This package was made without a server's address, so there is nothing to \
-                 show: every row comes from the server."
-                    .to_owned()
-            });
-            let bands = app.framed(vec![message(
-                "No paapeOS server",
-                "No server is set.",
-                Some(detail),
-                true,
-            )]);
-            app.put(bands, true, true);
+            app.put(vec![no_house()], true, true);
             return None;
         };
         if !app.recall() {
-            app.wait(tr("Asking the server…", "Consultando o servidor…"));
+            app.wait(tr("Opening…", "Abrindo…"));
         }
-        Some(Ask::Load(
-            app.shown,
-            server,
-            target,
-            app.settings.credential.clone(),
-        ))
+        let credential = app.settings.credential.clone();
+        Some(Ask::Home(app.shown, server, credential))
     })
     .flatten();
     with(|app| app.quiet = false);
     match ask {
-        Some(Ask::Load(shown, server, target, credential)) => {
-            spawn_local(load(shown, server, target, credential))
+        Some(Ask::Home(shown, server, credential)) => {
+            spawn_local(home::show(shown, server, credential))
         }
         Some(Ask::SignIn(shown, server)) => spawn_local(signin(shown, server)),
         Some(Ask::Media(shown, server, target, credential)) => {
@@ -952,7 +943,7 @@ async fn load_media(shown: u32, server: String, target: MediaTarget, credential:
         let bands = match answer {
             Ok(bands) if bands.is_empty() => vec![message(
                 tr("Library", "Biblioteca"),
-                tr("No media is available here.", "Nenhuma mídia disponível."),
+                tr("Nothing here yet.", "Nada aqui ainda."),
                 None,
                 false,
             )],
@@ -1010,7 +1001,7 @@ fn open_film(shown: u32, server: &str, title: &str, answer: Result<Vec<Band>, ne
                 sign_out(app, server);
                 Next::SignIn
             }
-            // Why the film cannot play here, in its own words.
+            // Why the film did not play here, in the player's own words.
             Err(net::Failure::Unreadable(why)) => Next::Refused(why),
             Err(failure) => Next::Refused(failure::line(app.place_name(), &failure)),
         }
@@ -1022,7 +1013,7 @@ fn open_film(shown: u32, server: &str, title: &str, answer: Result<Vec<Band>, ne
         }
         Some(Next::SignIn) => show(),
         Some(Next::Refused(why)) => {
-            let why = watch::with_reason(why);
+            let why = watch::failed_here(why);
             back();
             with(|app| app.say(&why));
         }
@@ -1031,180 +1022,21 @@ fn open_film(shown: u32, server: &str, title: &str, answer: Result<Vec<Band>, ne
 }
 
 /// Forgets a credential the server no longer accepts, with what was known of
-/// its account, and goes to the code screen.
+/// its account and what it searched for, and goes to the code screen.
 fn sign_out(app: &mut App, server: &str) {
     app.settings.credential = None;
     app.account = Account::default();
+    app.account.signed_in_as(Whoami::default());
     follow::forget();
+    requests::forget();
+    app.query.clear();
+    app.within = None;
     games::forget();
     app.libraries.clear();
     app.kept.clear();
+    app.nothing_to_watch = false;
     forget_credential(server);
     app.history.open(Place::SignIn, Position::default());
-}
-
-/// The home screen of who reads no screen of the house: the catalogue of
-/// what they are given.
-async fn catalogue_home(shown: u32, server: String, credential: Option<String>) {
-    let answer = media::home(&server, credential.as_deref()).await;
-    let sign_in = with(|app| {
-        if app.shown != shown {
-            return false;
-        }
-        let bands = match answer {
-            Ok(bands) if bands.is_empty() => vec![message(
-                "Media",
-                tr("No media is available here.", "Nenhuma mídia disponível."),
-                None,
-                false,
-            )],
-            Ok(bands) => bands,
-            Err(net::Failure::Status(401, _)) => {
-                sign_out(app, &server);
-                return true;
-            }
-            Err(failure) => {
-                if !app.stays() {
-                    failure::screen(app, &failure);
-                }
-                return false;
-            }
-        };
-        let bands = app.framed(bands);
-        app.arrived(bands);
-        app.say("");
-        false
-    });
-    if sign_in == Some(true) {
-        show();
-    }
-}
-
-async fn load(shown: u32, server: String, target: Target, credential: Option<String>) {
-    let home =
-        with(|app| app.shown == shown && *app.history.current() == Place::Home).unwrap_or(false);
-    if home {
-        // Who is signed in says which pages there are.
-        let who = net::json::<Whoami>(
-            "GET",
-            &format!("{server}/api/v1/whoami"),
-            None,
-            credential.as_deref(),
-        )
-        .await;
-        let catalogue_only = with(|app| {
-            if let Ok(who) = who {
-                app.account.signed_in_as(who.role);
-            }
-            !app.account.may_open(Entry::Activity)
-        });
-        if home::load(shown, &server, credential.as_deref()).await {
-            return;
-        }
-        if catalogue_only == Some(true) {
-            catalogue_home(shown, server, credential).await;
-            return;
-        }
-    }
-    let answer = match &target {
-        // A module's own screen has an address of its own, read with GET.
-        Target::Module { module } => match serde_json::to_value(module) {
-            Ok(serde_json::Value::String(slug)) => {
-                net::json::<Screen>(
-                    "GET",
-                    &format!("{server}/api/v1/ui/{slug}"),
-                    None,
-                    credential.as_deref(),
-                )
-                .await
-            }
-            _ => Err(net::Failure::Unreadable("a module with no name".to_owned())),
-        },
-        place => match serde_json::to_string(place) {
-            Ok(body) => {
-                net::json::<Screen>(
-                    "POST",
-                    &format!("{server}/api/v1/ui/open"),
-                    Some(&body),
-                    credential.as_deref(),
-                )
-                .await
-            }
-            Err(problem) => Err(net::Failure::Unreadable(problem.to_string())),
-        },
-    };
-    let live = if home && answer.is_ok() {
-        media::home(&server, credential.as_deref())
-            .await
-            .unwrap_or_default()
-    } else {
-        Vec::new()
-    };
-    let again = with(|app| {
-        if app.shown != shown {
-            return false;
-        }
-        // Asked for sign-in (no credential, or one the server no longer
-        // accepts): forget it and go to the code screen.
-        if matches!(answer, Err(net::Failure::Status(401, _)))
-            && *app.history.current() != Place::SignIn
-        {
-            sign_out(app, &server);
-            return true;
-        }
-        // Not shown to this account: its menus offer it no more, and the
-        // home screen is drawn from the catalogue instead.
-        if let (Err(net::Failure::Status(403, _)), Target::Module { module }) = (&answer, &target) {
-            if let Some(entry) = Entry::of_module(*module) {
-                app.account.refuse(entry);
-                if home {
-                    return true;
-                }
-            }
-        }
-        let bands = match answer {
-            Ok(screen) => {
-                let mut page = Page::from_screen(&screen);
-                if home && !live.is_empty() {
-                    let bands = app.framed(live);
-                    app.arrived(bands);
-                    app.say("");
-                    return false;
-                }
-                if home {
-                    requests::home_shelves(&mut page);
-                } else {
-                    app.title = screen.title.clone();
-                }
-                if page.parts.is_empty() {
-                    vec![message(
-                        &screen.title,
-                        tr(
-                            "The server sent nothing this application draws.",
-                            "O servidor não enviou nada que este aplicativo mostre.",
-                        ),
-                        None,
-                        false,
-                    )]
-                } else {
-                    page.parts.into_iter().map(Band::Part).collect()
-                }
-            }
-            Err(failure) => {
-                if !app.stays() {
-                    failure::screen(app, &failure);
-                }
-                return false;
-            }
-        };
-        let bands = app.framed(bands);
-        app.arrived(bands);
-        app.say("");
-        false
-    });
-    if again == Some(true) {
-        show();
-    }
 }
 
 /// The storage key of the credential collected for `server`: the address
@@ -1270,9 +1102,16 @@ fn still_signing_in(shown: u32) -> bool {
 fn signin_failed(shown: u32, title: &str, text: &str, detail: Option<String>) {
     with(|app| {
         if app.shown == shown && *app.history.current() == Place::SignIn {
-            app.title = "Sign in".to_owned();
-            app.put(vec![message(title, text, detail, true)], true, true);
-            app.say("The centre key asks for a new code. Return goes back.");
+            app.title = tr("Sign in", "Entrar").to_owned();
+            let again = requests::action(tr("Get a new code", "Pedir outro código"), Leads::SignIn);
+            app.put(
+                vec![
+                    message(title, text, detail, true),
+                    requests::buttons(vec![again]),
+                ],
+                true,
+                true,
+            );
         }
     });
 }
@@ -1281,7 +1120,7 @@ fn signin_failed(shown: u32, title: &str, text: &str, detail: Option<String>) {
 fn signin_unanswered(shown: u32, failure: &net::Failure) {
     with(|app| {
         if app.shown == shown && *app.history.current() == Place::SignIn {
-            app.title = "Sign in".to_owned();
+            app.title = tr("Sign in", "Entrar").to_owned();
             failure::screen(app, failure);
         }
     });
@@ -1362,15 +1201,23 @@ async fn signin(shown: u32, server: String) {
                     if app.shown == shown {
                         app.put(
                             vec![message(
-                                "Waiting for a sign-in slot",
-                                "The server is busy with other approval requests.",
-                                Some("This TV will try again in one minute.".into()),
+                                tr("Waiting for a code", "Esperando um código"),
+                                tr(
+                                    "Other devices are signing in now.",
+                                    "Outros aparelhos estão entrando agora.",
+                                ),
+                                Some(
+                                    tr(
+                                        "This television tries again in one minute.",
+                                        "Esta TV tenta de novo em um minuto.",
+                                    )
+                                    .into(),
+                                ),
                                 false,
                             )],
                             true,
                             true,
                         );
-                        app.say(tr("Return goes back.", "Voltar para a tela anterior"));
                     }
                 });
                 js::sleep(60_000).await;
@@ -1389,22 +1236,26 @@ async fn signin(shown: u32, server: String) {
         if app.shown != shown || *app.history.current() != Place::SignIn {
             return false;
         }
-        app.title = "Sign in".to_owned();
+        app.title = tr("Sign in", "Entrar").to_owned();
         let minutes = authorization.expires_in.div_ceil(60);
         app.put(
             vec![message(
                 &authorization.user_code,
-                "Approve this television on a device where you are signed in.",
-                Some(format!(
-                    "{} · the code expires in {minutes} min",
-                    authorization.verification_uri
-                )),
+                &tr(
+                    "On a phone where you use paapeOS, open {address} and type this code.",
+                    "Em um celular em que você usa o paapeOS, abra {address} e digite este \
+                     código.",
+                )
+                .replace("{address}", &authorization.verification_uri),
+                Some(
+                    tr("The code lasts {n} min.", "O código vale por {n} min.")
+                        .replace("{n}", &minutes.to_string()),
+                ),
                 false,
             )],
             true,
             true,
         );
-        app.say("Waiting for approval. Return goes back.");
         true
     });
     if showing != Some(true) {
@@ -1418,12 +1269,12 @@ async fn signin(shown: u32, server: String) {
             save_pending(&server, None);
             signin_failed(
                 shown,
-                "The code expired",
-                "Nobody approved the code before it expired.",
-                Some(format!(
-                    "Approve {} while it is on screen, then ask for a new code.",
-                    authorization.user_code
-                )),
+                tr("The code expired", "O código venceu"),
+                tr(
+                    "Nobody approved this television in time.",
+                    "Ninguém aprovou esta TV a tempo.",
+                ),
+                None,
             );
             return;
         }
@@ -1490,9 +1341,12 @@ async fn signin(shown: u32, server: String) {
                         save_pending(&server, None);
                         signin_failed(
                             shown,
-                            "Denied",
-                            "A person denied this television's sign-in.",
-                            Some("Ask for a new code when you are ready to approve it.".to_owned()),
+                            tr("Not approved", "Não aprovada"),
+                            tr(
+                                "Somebody of the house said no to this television.",
+                                "Alguém da casa não aprovou esta TV.",
+                            ),
+                            None,
                         );
                         return;
                     }
@@ -1500,23 +1354,25 @@ async fn signin(shown: u32, server: String) {
                         save_pending(&server, None);
                         signin_failed(
                             shown,
-                            "The code expired",
-                            "The code expired before it was approved.",
-                            Some("The centre key asks for a new code.".to_owned()),
+                            tr("The code expired", "O código venceu"),
+                            tr(
+                                "Nobody approved this television in time.",
+                                "Ninguém aprovou esta TV a tempo.",
+                            ),
+                            None,
                         );
                         return;
                     }
-                    other => {
+                    _ => {
                         save_pending(&server, None);
                         signin_failed(
                             shown,
-                            "Sign-in refused",
-                            "The server refused this television's sign-in.",
-                            Some(if refusal.error_description.is_empty() {
-                                other.slug().to_owned()
-                            } else {
-                                refusal.error_description
-                            }),
+                            tr("Not signed in yet", "Ainda não entrou"),
+                            tr(
+                                "The house did not accept this television.",
+                                "A casa não aceitou esta TV.",
+                            ),
+                            None,
                         );
                         return;
                     }
@@ -1756,6 +1612,7 @@ fn activate(at: Position) {
         Some(Act::Subtitle(source, language)) => follow::ask_subtitle(source, language),
         Some(Act::Request(request)) => requests::submit(request),
         Some(Act::Retry) => show(),
+        Some(Act::SignOut) => this_tv::sign_out(),
         Some(Act::Watch(at)) => watch::choose(at),
         Some(Act::Failure(action)) => failure::choose(action, at),
         Some(Act::Nothing) | None => {}
@@ -1806,43 +1663,59 @@ fn back() {
     {
         media::stop();
     }
-    let leave = with(|app| match app.history.back() {
-        Back::Returned(position) => {
-            app.restore = Some(position);
-            None
+    let leave = with(|app| {
+        // Behind the code there may only be a place that asks for it again.
+        let back = if *app.history.current() == Place::SignIn {
+            app.history.back_if(|place| *place == Place::ThisTv)
+        } else {
+            app.history.back()
+        };
+        match back {
+            Back::Returned(position) => {
+                app.restore = Some(position);
+                None
+            }
+            Back::Leave => Some(std::mem::replace(&mut app.leaving, true)),
         }
-        Back::Leave => Some(std::mem::replace(&mut app.leaving, true)),
     })
     .flatten();
     match leave {
         None => show(),
         Some(false) => {
-            with(|app| app.say("Press return again to leave paapeOS."));
+            with(|app| {
+                app.say(tr(
+                    "Press return again to leave paapeOS.",
+                    "Aperte Voltar de novo para sair do paapeOS.",
+                ))
+            });
         }
         Some(true) => {
             let left = js::global(&["tizen", "application"])
-                .ok_or_else(|| "this is a browser, which has nowhere to return to".to_owned())
+                .ok_or_else(String::new)
                 .and_then(|application| js::call(&application, "getCurrentApplication", &[]))
                 .and_then(|current| js::call(&current, "exit", &[]))
                 .or_else(|why| {
-                    js::android_bridge()
-                        .ok_or_else(|| why.clone())
-                        .and_then(|bridge| {
-                            js::call(&bridge, "exitApp", &[]).map_err(|bridge_why| {
-                                format!("{why}; the Android host said: {bridge_why}")
-                            })
-                        })
+                    let bridge = js::android_bridge().ok_or(why)?;
+                    js::call(&bridge, "exitApp", &[])
                 });
-            if let Err(why) = left {
-                with(|app| app.say(&format!("This is the first screen ({why}).")));
+            if left.is_err() {
+                with(|app| {
+                    app.say(tr(
+                        "Use the television's home key to leave paapeOS.",
+                        "Use a tecla de início da TV para sair do paapeOS.",
+                    ))
+                });
             }
         }
     }
 }
 
-/// Measures frames for a while after a key.
+/// Measures frames for a while after a key, for the diagnosis page.
 fn sample() {
     let start = with(|app| {
+        if !app.settings.start_at_diagnosis {
+            return false;
+        }
         app.sample_until = now() + SAMPLE_MS;
         !std::mem::replace(&mut app.sampling, true)
     });
@@ -1940,7 +1813,9 @@ fn start() {
             document,
             settings,
             account: Account::default(),
+            offered: Vec::new(),
             libraries: Vec::new(),
+            nothing_to_watch: false,
             within: None,
             history,
             title: String::new(),
@@ -1967,14 +1842,18 @@ fn start() {
             steps: Steps::default(),
         });
     });
+    let settings_at_start = with(|app| app.settings.clone()).unwrap_or_default();
     ask_for_the_players_keys();
     spawn_local(tell_the_time());
     show();
+    // The checks are the diagnosis page's: nobody else waits for them.
+    if !settings_at_start.start_at_diagnosis {
+        return;
+    }
     report(probe::load(running_ms, now()));
     report(Frames::default().check());
     report(probe::engine());
-    let settings = with(|app| app.settings.clone()).unwrap_or_default();
-    report(probe::launch_info(&settings));
+    report(probe::launch_info(&settings_at_start));
     run(Probe::Server);
     run(Probe::Player);
 }
