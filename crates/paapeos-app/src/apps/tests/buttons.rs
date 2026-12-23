@@ -85,6 +85,25 @@ async fn shown(w: &World, asker: &Asker, cells: Vec<Value>) -> (String, Vec<(Str
     read(&bills(&w.apps, &w.tx_for(asker)).await)
 }
 
+#[tokio::test]
+async fn a_button_is_a_danger_when_the_manifest_says_so_and_not_when_the_app_does() {
+    let w = installed("finance", &["archive", "water", "dry"]).await;
+    let boss = Asker::person(operator());
+    // The app says the opposite of its manifest, of both.
+    let mut cells = vec![
+        own("archive", json!({ "month": "current" })),
+        own("water", json!({})),
+    ];
+    cells[0]["command"]["danger"] = json!(false);
+    cells[1]["command"]["danger"] = json!(true);
+    let (_, buttons) = shown(&w, &boss, cells).await;
+    let dangers: Vec<bool> = buttons
+        .iter()
+        .map(|(_, command)| matches!(command, Command::Call { danger: true, .. }))
+        .collect();
+    assert_eq!(dangers, [true, false]);
+}
+
 fn question(command: &Command) -> Option<&str> {
     let Command::Call { confirm, then, .. } = command else {
         panic!("a call: {command:?}")

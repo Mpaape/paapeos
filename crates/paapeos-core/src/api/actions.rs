@@ -233,6 +233,47 @@ impl ActionSpec {
     }
 }
 
+/// The native actions that change or remove something not easily put back,
+/// by their ids: those the catalog declares [`destructive`], for whoever
+/// builds a button without the catalog at hand.
+///
+/// [`destructive`]: ActionSpec::destructive
+const DESTRUCTIVE: &[&str] = &[
+    "app_remove",
+    "exposure_apply",
+    "home_act",
+    "media_request_cancel",
+    "network_act",
+    "people_end_session",
+    "people_remove",
+    "people_revoke_credential",
+    "pool_cancel",
+    "pool_retry",
+    "restart_workload",
+    "settings_comms_route_remove",
+    "settings_service_remove",
+    "study_delete_card",
+    "study_delete_deck",
+    "updates_forget",
+    "updates_index_remove",
+];
+
+/// Whether the native action `id` changes or removes something that is not
+/// easily put back. What an app says of its own is in its manifest.
+///
+/// # Examples
+///
+/// ```
+/// use paapeos_core::api::actions::is_destructive;
+///
+/// assert!(is_destructive("study_delete_deck"));
+/// assert!(!is_destructive("media_request"));
+/// ```
+#[must_use]
+pub fn is_destructive(id: &str) -> bool {
+    DESTRUCTIVE.contains(&id)
+}
+
 /// `GET /api/v1/actions`: the actions the server offers, native first,
 /// then the apps' in the order of their ids. Every one is listed, with the
 /// role it needs, whatever the caller's; but an app's action for members only

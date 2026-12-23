@@ -9,11 +9,12 @@
 
 use crate::intent::{Intent, Target};
 use paapeos_client::Url;
-use paapeos_core::gaming::ComputersView;
+use paapeos_core::gaming::{ComputerStatus, ComputersView};
+use paapeos_core::section::FailureKind;
 use paapeos_core::Section;
 
 /// The program's name, as the server gives it for a computer it plays.
-const PROGRAM: &str = "Moonlight";
+pub const PROGRAM: &str = "Moonlight";
 /// The client's manifest lists it under `<queries>`.
 pub(crate) const PACKAGE: &str = "com.limelight";
 const ACTIVITY: &str = "com.limelight.ShortcutTrampoline";
@@ -76,9 +77,11 @@ pub enum Play {
         /// What starts it.
         intent: Intent,
     },
-    /// The computer, by this name, does not answer: which one it is for the
-    /// program is not known.
+    /// The computer, by this name, is off or could not be reached.
     Silent(String),
+    /// The computer, by this name, answered without what tells the program
+    /// which one it is.
+    Unknown(String),
     /// Nothing this client can start: the server's page says the rest.
     Page,
 }
@@ -101,12 +104,24 @@ pub fn play(asked: &Asked, view: &ComputersView) -> Play {
             None => return Play::Page,
         },
     };
+    let name = || computer.name.clone();
     let client_id = match &computer.state {
+        Section::Ready(state) if state.status == ComputerStatus::Off => {
+            return Play::Silent(name());
+        }
         Section::Ready(state) => state.client_id.as_ref(),
-        _ => None,
+        Section::Failed(failure)
+            if matches!(
+                failure.kind,
+                FailureKind::Timeout | FailureKind::Unreachable
+            ) =>
+        {
+            return Play::Silent(name());
+        }
+        Section::Failed(_) | Section::NotConfigured => None,
     };
     let Some(client_id) = client_id else {
-        return Play::Silent(computer.name.clone());
+        return Play::Unknown(name());
     };
     let mut extras = vec![(COMPUTER, client_id.clone())];
     extras.extend(app.map(|app| (APP, app.clone())));
@@ -231,13 +246,46 @@ mod tests {
                 Play::Page
             );
         }
-        let silent = Play::Silent("Tower".into());
-        assert_eq!(
-            play(&tower, &view(ComputerState::off(), "Moonlight")),
-            silent
-        );
-        let mut failed = view(free(), "Moonlight");
-        failed.computers[0].state = Section::NotConfigured;
-        assert_eq!(play(&tower, &failed), silent);
+    }
+
+    #[test]
+    fn a_computer_that_answered_is_never_said_to_be_silent() {
+        use paapeos_core::section::Failure;
+
+        let tower = at("/games/computers/tower/play?app=0").unwrap();
+        let nameless = |status| ComputerState {
+            status,
+            client_id: None,
+            ..free()
+        };
+        let failed = |kind| Section::Failed(Failure::new(kind, "synthetic"));
+        let silent = || Play::Silent("Tower".into());
+        let unknown = || Play::Unknown("Tower".into());
+        for (state, expected) in [
+            (Section::Ready(ComputerState::off()), silent()),
+            (failed(FailureKind::Timeout), silent()),
+            (failed(FailureKind::Unreachable), silent()),
+            (Section::Ready(nameless(ComputerStatus::Free)), unknown()),
+            (Section::Ready(nameless(ComputerStatus::Busy)), unknown()),
+            (failed(FailureKind::Unauthorized), unknown()),
+            (failed(FailureKind::NotFound), unknown()),
+            (failed(FailureKind::Invalid), unknown()),
+            (failed(FailureKind::Unsupported), unknown()),
+            (failed(FailureKind::Other), unknown()),
+            (Section::NotConfigured, unknown()),
+        ] {
+            let mut view = view(free(), "Moonlight");
+            view.computers[0].state = state.clone();
+            assert_eq!(play(&tower, &view), expected, "{state:?}");
+        }
+        // Busy with an identifier: the program takes over what it streams.
+        let busy = ComputerState {
+            status: ComputerStatus::Busy,
+            ..free()
+        };
+        assert!(matches!(
+            play(&tower, &view(busy, "Moonlight")),
+            Play::Start { .. }
+        ));
     }
 }

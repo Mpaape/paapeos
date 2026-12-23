@@ -130,6 +130,13 @@ that could not be verified.
   invalid records and deletion through the vault's encryption boundary.
   The real Android integration additionally requires an APK run on an
   Android device or emulator.
+- A page of the server can open the browser or a service's screen without a
+  tap, at most five times in ten seconds, because the web view does not tell
+  the client whether somebody tapped. This is accepted: the page is that of
+  the person's own server. A service's screen can open nothing outside itself.
+- There is no foreground service, so Android may stop a long download once the
+  person leaves the application. The page then says that it stopped and offers
+  **Try again**; a large file is downloaded with the application open.
 
 ## Alternatives
 

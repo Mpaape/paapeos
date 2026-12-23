@@ -415,9 +415,10 @@ pub struct Answer {
     pub headers: Vec<(String, String)>,
     /// The body.
     pub body: Vec<u8>,
-    /// The server refused the device's credential (`401` with one sent):
-    /// it was revoked or has expired.
-    pub revoked: bool,
+    /// The server refused the request (`401`): the device's credential was
+    /// revoked or has expired, or, when none was sent, the server may ask for
+    /// a sign-in now. `signin::confirm_revoked` finds out.
+    pub refused: bool,
 }
 
 /// What the program itself answers a page, in the person's language.
@@ -484,7 +485,7 @@ fn player(path: &str, texts: &Texts) -> Answer {
         .map(|(name, value)| (name.to_string(), value.to_string()))
         .to_vec(),
         body: html.into_bytes(),
-        revoked: false,
+        refused: false,
     }
 }
 
@@ -503,7 +504,7 @@ impl Answer {
             status,
             headers: vec![("content-type".into(), "text/plain; charset=utf-8".into())],
             body: text.as_bytes().to_vec(),
-            revoked: false,
+            refused: false,
         }
     }
 }
@@ -661,8 +662,7 @@ impl Proxy {
                 request = request.header(name, value);
             }
         }
-        let credential = self.credential();
-        if let Some(credential) = &credential {
+        if let Some(credential) = self.credential() {
             if let Ok(mut value) = HeaderValue::from_str(&format!("Bearer {credential}")) {
                 value.set_sensitive(true);
                 request = request.header(AUTHORIZATION, value);
@@ -763,7 +763,7 @@ impl Proxy {
             status,
             headers,
             body,
-            revoked: status == 401 && credential.is_some(),
+            refused: status == 401,
         }
     }
 }

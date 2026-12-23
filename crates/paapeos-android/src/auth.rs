@@ -5,7 +5,7 @@ use crate::links::Listing;
 use paapeos_client::{Client, ClientError, Url};
 use paapeos_core::gaming::ComputersView;
 use paapeos_core::Section;
-use paapeos_desktop::signin::SignedOut;
+use paapeos_desktop::signin::{SignedOut, Standing};
 use paapeos_desktop::{proxy, signin, vault::Vault};
 
 /// An authorization request ready to display in the Android shell.
@@ -130,26 +130,33 @@ pub async fn next(server: Option<&str>, asked: bool, vault: &impl Vault) -> Next
     }
 }
 
-/// After the server refused a request made with `credential`: asks it who
-/// this is, and forgets the saved credential only when it confirms it no
-/// longer accepts it. Returns whether it did: a network failure, or any
-/// other answer, keeps the credential.
-pub async fn confirm_revoked(server: &str, credential: &str, vault: &impl Vault) -> bool {
-    let Ok(client) = authorities::config(server)
-        .and_then(|config| Client::new(config.with_token(credential.to_owned())))
-    else {
-        return false;
+/// After the server refused a request of a shell opened with `credential`,
+/// or with none on a server that let everybody in: asks it how this device
+/// stands ([`signin::standing`]), and forgets the credential when the server
+/// confirms it no longer accepts it. Only that one: when the person signed in
+/// again meanwhile, the newer one stays, and nothing was revoked. A network
+/// failure, or any other answer, changes nothing.
+pub async fn confirm_revoked(
+    server: &str,
+    credential: Option<&str>,
+    vault: &impl Vault,
+) -> Standing {
+    let Ok(config) = authorities::config(server) else {
+        return Standing::Same;
     };
-    match client.whoami().await {
-        Ok(identity) if identity.signed_in => false,
-        Ok(_) | Err(ClientError::Unauthorized(_)) => {
-            // A record that cannot be removed now is refused again, and
-            // removed, at the next start.
-            let _ = logout(server, vault);
-            true
+    let standing = signin::standing(&config, credential)
+        .await
+        .unwrap_or(Standing::Same);
+    if standing == Standing::Revoked {
+        let kept = vault.load(config.base().as_str()).ok().flatten();
+        if kept.is_some() && kept.as_deref() != credential {
+            return Standing::Same;
         }
-        Err(_) => false,
+        // A record that cannot be removed now is refused again, and
+        // removed, at the next start.
+        let _ = logout(server, vault);
     }
+    standing
 }
 
 /// Requests the server's one-time approval code for this Android device.
@@ -475,15 +482,76 @@ mod tests {
         vault.store(&server, "good").unwrap();
         vault.store(&away, "good").unwrap();
 
-        assert!(!confirm_revoked(&server, "good", &vault).await);
-        assert!(!confirm_revoked(&away, "good", &vault).await);
+        for address in [&server, &away] {
+            let standing = confirm_revoked(address, Some("good"), &vault).await;
+            assert_eq!(standing, Standing::Same);
+        }
         assert_eq!(vault.load(&server).unwrap().as_deref(), Some("good"));
         assert_eq!(vault.load(&away).unwrap().as_deref(), Some("good"));
 
-        assert!(confirm_revoked(&server, "revoked", &vault).await);
+        vault.store(&server, "revoked").unwrap();
+        let standing = confirm_revoked(&server, Some("revoked"), &vault).await;
+        assert_eq!(standing, Standing::Revoked);
         assert_eq!(vault.load(&server).unwrap(), None);
         assert_eq!(vault.load(&away).unwrap().as_deref(), Some("good"));
         task.abort();
+    }
+
+    #[tokio::test]
+    async fn a_sign_in_made_while_the_server_is_asked_is_kept() {
+        use axum::{http::StatusCode, routing::get, Router};
+        use std::sync::{Arc, OnceLock};
+
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let server = format!("http://{}/", listener.local_addr().unwrap());
+        let vault = Arc::new(MemoryVault::default());
+        vault.store(&server, "old").unwrap();
+        // The person signs in again while the server is being asked.
+        let again = OnceLock::from((vault.clone(), server.clone()));
+        let app = Router::new().route(
+            "/api/v1/whoami",
+            get(move || async move {
+                let (vault, server) = again.get().unwrap();
+                vault.store(server, "new").unwrap();
+                StatusCode::UNAUTHORIZED
+            }),
+        );
+        let task = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+        let standing = confirm_revoked(&server, Some("old"), &*vault).await;
+        assert_eq!(standing, Standing::Same);
+        assert_eq!(vault.load(&server).unwrap().as_deref(), Some("new"));
+        task.abort();
+    }
+
+    #[tokio::test]
+    async fn an_open_server_is_left_only_when_it_begins_to_ask_for_a_sign_in() {
+        use axum::{routing::get, Json, Router};
+
+        let app = Router::new().route(
+            "/api/v1/whoami",
+            get(|| async {
+                Json(serde_json::json!({
+                    "mode": "open",
+                    "signed_in": false,
+                    "role": "viewer"
+                }))
+            }),
+        );
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let open = format!("http://{}/", listener.local_addr().unwrap());
+        let task = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+        let (asks, asking) = token_server().await;
+        let vault = MemoryVault::default();
+        for (server, standing) in [
+            // It refuses actions too, and that says nothing.
+            (&open, Standing::Same),
+            (&asks, Standing::AsksNow),
+            (&nobody().await, Standing::Same),
+        ] {
+            assert_eq!(confirm_revoked(server, None, &vault).await, standing);
+        }
+        task.abort();
+        asking.abort();
     }
 
     #[tokio::test]

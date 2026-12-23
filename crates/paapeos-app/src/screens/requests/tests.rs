@@ -412,6 +412,7 @@ fn question(cell: &Cell) -> (&str, serde_json::Value) {
         action,
         arguments,
         confirm: Some(question),
+        danger: false,
         then,
     } = command
     else {

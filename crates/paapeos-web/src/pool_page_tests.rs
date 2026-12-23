@@ -847,7 +847,12 @@ async fn the_phone_page_works_signed_out_and_holds_no_token() {
     assert!(page.body.contains("https://paapeos.example.org/install"));
     assert!(page.body.contains("data-phone=\"\""));
     assert!(page.body.contains("disabled"));
-    // The apps open beside the page, which holds the token only while shown.
+    // Choosing a language or a theme comes back here all the same.
+    assert_eq!(
+        page.body.matches("referrerpolicy=\"same-origin\"").count(),
+        6
+    );
+    // The apps open beside the page, which holds the token only in its tab.
     assert_eq!(page.body.matches("https://f-droid.org/").count(), 3);
     assert_eq!(page.body.matches("target=\"_blank\"").count(), 3);
 

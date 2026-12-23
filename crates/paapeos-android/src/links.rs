@@ -89,6 +89,38 @@ pub fn pace() -> Pace {
     Pace::new(5, Duration::from_secs(10))
 }
 
+/// The read of what the server declares, for the links that wait for it
+/// ([`Step::Ask`]): one at a time, whatever a page asks for meanwhile. The
+/// newest address is the one followed when the list arrives.
+///
+/// # Examples
+///
+/// ```
+/// use paapeos_android::links::Reading;
+///
+/// let mut reading = Reading::default();
+/// assert!(reading.wants("https://one.example.org/".into()));
+/// assert!(!reading.wants("https://two.example.org/".into()));
+/// assert_eq!(reading.ended().as_deref(), Some("https://two.example.org/"));
+/// ```
+#[derive(Debug, Default)]
+pub struct Reading(Option<String>);
+
+impl Reading {
+    /// `address` needs the list. Returns whether to read it now: not while
+    /// one read is under way.
+    #[must_use]
+    pub fn wants(&mut self, address: String) -> bool {
+        self.0.replace(address).is_none()
+    }
+
+    /// The read ended, well or not. Returns the address that waited for it;
+    /// the next one that needs the list reads it again.
+    pub fn ended(&mut self) -> Option<String> {
+        self.0.take()
+    }
+}
+
 /// What to do with `address`, followed on `view`. `listing` is what the
 /// server declares, when it is at hand: [`Step::Ask`] says it is needed.
 ///
@@ -570,6 +602,20 @@ mod tests {
         ] {
             assert!(!service_shows(&app, away, &server, &local), "{away}");
         }
+    }
+
+    #[test]
+    fn the_list_is_read_once_for_every_link_that_waits_for_it() {
+        let mut reading = Reading::default();
+        // Two links before the first answer: one read, and the newest goes.
+        assert!(reading.wants("one".into()));
+        assert!(!reading.wants("two".into()));
+        assert_eq!(reading.ended().as_deref(), Some("two"));
+        assert_eq!(reading.ended(), None);
+        // A read that failed ended as well: the next link reads again.
+        assert!(reading.wants("three".into()));
+        let _ = reading.ended();
+        assert!(reading.wants("four".into()));
     }
 
     #[test]

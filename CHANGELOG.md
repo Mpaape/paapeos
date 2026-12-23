@@ -18,6 +18,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - **A version with a `-`, such as `1.0.0-rc.1`, is a pre-release** ([how to](docs/how-to/publish-a-release.md#each-release)): it is published as one, and is the latest of nothing. Servers go on reading the index of the latest release, the image tag `latest` stays where it was, and the package repositories keep the newest full release. The Android client released alone has no pre-releases.
 - **Breaking (Rust API):** `CredentialError` has the variant `TooMany`, and `Service::cut_version` takes who asks.
+- **Red means that something ends**: asking for a film or a subtitle, or any other action that only asks first, is confirmed with a button that says the action's own name; red and the line about the audit log are kept for what is not easily put back, and for an app's action with `danger = true` ([reference](docs/reference/blocks.md#command)).
+- **Breaking (Rust API):** `Command::Call` has the field `danger`. In `paapeos_desktop`, `Screen::SignIn` has `now`, `Answer` has `refused` in the place of `revoked`, and `signin::confirm_revoked` takes the credential asked about and gives a `Standing`.
 
 ### Fixed
 
@@ -41,6 +43,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `paapeos app check` no longer warns of an undo without a button, which an app rightly offers only after a change: it says so.
 - A repository written by `paapeos app new` keeps the versions before it in its index when it is private, and its `deploy/compose.yaml` runs the image that its release pushes: both are named by the app's id. Repositories already written need the same two changes in `release.yml`.
 - What `messages` and `study` let a program do besides reading is said where they are chosen on the Programs page, and in the guides. An app refused for its section is told that a section takes apps once it is declared, `updates` and `projects` too. A device that may not open your own apps says that it was not allowed to, which is true also when whoever approved it left that unticked.
+- **The desktop and Android applications no longer stay on "Connecting" for good** when something of their own fails on the way: the page says so and offers **Try again**.
+- An application that is open when its server begins to ask for a sign-in says so and shows the code to approve, instead of failing at every press until it is closed.
+- Signing in again while the server was still being asked about the old sign-in no longer loses the new one.
+- A browser that opens paapeOS for the first time while the server is away says what happened and what to do, and comes back by itself.
+- The page a phone opens to join the pool keeps its code for 15 minutes in its tab, through a reload and another language, and changing its language or theme no longer leads elsewhere.
+- In the shell, the second tap of a double tap no longer presses the button that came under the finger after the first.
+- On Android, several links opened at once read the server's list of services once, and a gaming computer that answers without what Moonlight needs is no longer said to be off.
 
 ### Security
 

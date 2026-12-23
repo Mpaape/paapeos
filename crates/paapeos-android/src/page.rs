@@ -80,6 +80,12 @@ impl Problem {
         Problem::Failed(Failed::signed_out(Client::Phone, "sign_in", url))
     }
 
+    /// The client itself failed before it was done with the server at `url`.
+    #[must_use]
+    pub fn inside(url: &str) -> Problem {
+        Problem::Failed(Failed::inside(Client::Phone, "connecting", url))
+    }
+
     /// What to say about a sign-in at `url` that did not finish.
     #[must_use]
     pub fn finish(url: &str, error: &FinishError) -> Problem {
@@ -145,6 +151,9 @@ pub enum Screen {
         verification_uri: String,
         /// Seconds until the code expires.
         expires_in: u64,
+        /// The server let everybody in until now: the page says that it no
+        /// longer does.
+        now: bool,
     },
     /// The report of a failure, before and after it is sent.
     Report(Sheet),
@@ -410,13 +419,19 @@ fn draw(screen: &Screen, i18n: &I18n, lang: Lang, remembering: bool) -> String {
             user_code,
             verification_uri,
             expires_in,
+            now,
         } => {
             let place = link(verification_uri, verification_uri, &["https://", "http://"])
                 .unwrap_or_else(|| escape(verification_uri));
             format!(
-                "<h1>{}</h1><p>{}<br>{place}</p><p class=\"code\">{}</p><p>{}</p>\
+                "<h1>{}</h1>{}<p>{}<br>{place}</p><p class=\"code\">{}</p><p>{}</p>\
                  <p class=\"quiet\">{}</p>{}",
                 t("desktop.signin.title"),
+                if *now {
+                    format!("<p role=\"status\">{}</p>", t("desktop.signin.now"))
+                } else {
+                    String::new()
+                },
                 t("android.approve.lead"),
                 escape(user_code),
                 t("android.approve.check"),
@@ -461,6 +476,7 @@ mod tests {
             },
             Problem::ShellOff,
             Problem::revoked(&url()),
+            Problem::inside(&url()),
             Problem::Denied,
             Problem::Expired,
             Problem::SignedOut(SignedOut::Unlisted),
@@ -488,11 +504,12 @@ mod tests {
                 state,
             }),
         );
-        screens.push(Screen::Approval {
+        screens.extend([false, true].map(|now| Screen::Approval {
             user_code: "ABCD-EFGH".into(),
             verification_uri: url(),
             expires_in: 600,
-        });
+            now,
+        }));
         let newer = || "1.3.0".parse().unwrap();
         let current = || "1.2.0".parse().unwrap();
         screens.push(Screen::Update(UpdatePage::Offer {
@@ -574,6 +591,7 @@ mod tests {
                 user_code: hostile.clone(),
                 verification_uri: format!("https://example.org/{hostile}"),
                 expires_in: 60,
+                now: false,
             },
             Screen::Update(UpdatePage::Refused {
                 reason: Failure::Download(hostile.clone()),
@@ -589,6 +607,7 @@ mod tests {
                 user_code: "ABCD".into(),
                 verification_uri: "javascript:alert(1)".into(),
                 expires_in: 60,
+                now: true,
             },
             &i18n,
             Lang::En,

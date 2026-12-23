@@ -37,10 +37,25 @@ struct Confirm<'a> {
     danger: bool,
 }
 
+impl Confirm<'_> {
+    fn yes_class(&self) -> &'static str {
+        if self.danger {
+            "button danger"
+        } else {
+            "button primary"
+        }
+    }
+}
+
 /// The confirmation of a command posted to [`COMMAND_PATH`]; `None` for a
 /// command that is not a button (a form's) or that this build does not
-/// know. `subject` names the row the button is on.
-fn confirmation<'a>(cx: &'a Ctx, subject: Option<&str>, command: &Command) -> Option<Confirm<'a>> {
+/// know. `label` is the button's, and `subject` names the row it is on.
+fn confirmation<'a>(
+    cx: &'a Ctx,
+    label: &'a str,
+    subject: Option<&str>,
+    command: &Command,
+) -> Option<Confirm<'a>> {
     let task_question = |key: &str, task: String| cx.t(key).replace("{task}", &task);
     let confirm = match command {
         Command::CancelTask { task } => Confirm {
@@ -113,15 +128,25 @@ fn confirmation<'a>(cx: &'a Ctx, subject: Option<&str>, command: &Command) -> Op
                 danger: !matches!(act, NetworkAction::ResumeFiltering { .. }),
             }
         }
+        // Only what ends something warns; the rest is just asked.
         Command::Call {
             confirm: Some(question),
+            danger,
             ..
         } => Confirm {
             question: question.clone(),
-            hint: cx.t("action.confirm_call_hint"),
-            yes: cx.t("action.confirm_call_yes"),
+            hint: if *danger {
+                cx.t("action.confirm_call_hint")
+            } else {
+                ""
+            },
+            yes: if *danger {
+                cx.t("action.confirm_call_yes")
+            } else {
+                label
+            },
             icon: "play",
-            danger: true,
+            danger: *danger,
         },
         _ => return None,
     };
@@ -188,7 +213,7 @@ fn command(cx: &Ctx, label: &str, subject: Option<&str>, command: &Command) -> H
         }
         _ => {
             let (Some(confirm), Ok(json)) = (
-                confirmation(cx, subject, command),
+                confirmation(cx, label, subject, command),
                 serde_json::to_string(command),
             ) else {
                 return html! { (label) };
@@ -202,14 +227,12 @@ fn command(cx: &Ctx, label: &str, subject: Option<&str>, command: &Command) -> H
                     }
                     div class="confirm-pop" role="group" aria-label=(confirm.question) {
                         p class="confirm-title" { (confirm.question) }
-                        p class="hint" { (confirm.hint) }
+                        @if !confirm.hint.is_empty() { p class="hint" { (confirm.hint) } }
                         form method="post" action=(COMMAND_PATH) {
                             input type="hidden" name="csrf" value=(csrf);
                             input type="hidden" name="command" value=(json);
                             (back(command))
-                            button type="submit" class=(if confirm.danger { "button danger" } else { "button primary" }) {
-                                (confirm.yes)
-                            }
+                            button type="submit" class=(confirm.yes_class()) { (confirm.yes) }
                         }
                     }
                 }
@@ -809,7 +832,7 @@ fn form(
                 (back(command))
                 (field_groups(fields))
                 div class="form-actions" {
-                    @if let Some(confirm) = confirmation(cx, None, command) {
+                    @if let Some(confirm) = confirmation(cx, submit, None, command) {
                         // Asked first: the button that sends is behind it. Enter
                         // in a field presses a form's first button, even one that
                         // is not shown: this one, which does nothing.
@@ -818,8 +841,8 @@ fn form(
                             summary class="button primary" { (submit) }
                             div class="confirm-pop" role="group" aria-label=(confirm.question) {
                                 p class="confirm-title" { (confirm.question) }
-                                p class="hint" { (confirm.hint) }
-                                button type="submit" class="button danger" { (confirm.yes) }
+                                @if !confirm.hint.is_empty() { p class="hint" { (confirm.hint) } }
+                                button type="submit" class=(confirm.yes_class()) { (confirm.yes) }
                             }
                         }
                     } @else {
@@ -998,6 +1021,62 @@ mod tests {
         assert!(asked[first..].starts_with(r#"type="submit" disabled hidden"#));
         assert!(first < question && question < sends, "{asked}");
         assert!(asked.contains(r#"<summary class="button primary">Change</summary>"#));
+    }
+
+    #[test]
+    fn only_what_ends_something_is_asked_in_red() {
+        let asked = |command: Command| {
+            let label = "Go".to_string();
+            let form = Block::Form {
+                title: "T".into(),
+                note: None,
+                command: command.clone(),
+                fields: Vec::new(),
+                submit: label.clone(),
+                error: None,
+            };
+            with_cx(Some("token"), |cx| {
+                [
+                    super::cell(cx, &Cell::Command { label, command }, None).into_string(),
+                    super::block(cx, &form).into_string(),
+                ]
+            })
+        };
+        let call = |action: &str| Command::call(action, serde_json::json!({})).confirmed("Sure?");
+        let of_an_app = |danger: bool| {
+            let command = serde_json::json!({
+                "action": "call", "id": "app.finance.pay", "confirm": "Sure?", "danger": danger,
+            });
+            serde_json::from_value(command).unwrap()
+        };
+        for command in [
+            call("media_request"),
+            call("media_subtitle"),
+            of_an_app(false),
+        ] {
+            for html in asked(command) {
+                assert!(html.contains("Sure?"), "{html}");
+                assert!(!html.contains("danger"), "{html}");
+                assert!(!html.contains("audit log"), "{html}");
+                assert!(
+                    html.contains(r#"class="button primary">Go</button>"#),
+                    "{html}"
+                );
+            }
+        }
+        for command in [
+            call("study_delete_deck"),
+            call("restart_workload"),
+            of_an_app(true),
+        ] {
+            for html in asked(command) {
+                assert!(
+                    html.contains(r#"class="button danger">Yes, go ahead</button>"#),
+                    "{html}"
+                );
+                assert!(html.contains("audit log"), "{html}");
+            }
+        }
     }
 
     #[test]
