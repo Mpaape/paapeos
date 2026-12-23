@@ -84,7 +84,7 @@ The public key is exported from it by each release and served as
 
 1. **Make sure `main` is green**: the `ci` workflow passed on the commit you
    will tag (format, lint, tests, doc-tests, documentation, cargo-deny,
-   minimum Rust, the builds on Linux, macOS and Windows). The release
+   minimum Rust, the builds on Linux and Windows; macOS is tried once a week). The release
    workflow runs the same checks again (it calls `ci.yml`) and builds
    nothing until they pass.
 
