@@ -251,8 +251,8 @@ impl EventRelay {
             comms,
             bus,
             state,
+            readers: Arc::new(Readers::new(None, apps.clone())),
             apps,
-            readers: Arc::default(),
         }
     }
 

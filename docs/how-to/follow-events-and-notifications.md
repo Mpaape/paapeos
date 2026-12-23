@@ -87,6 +87,9 @@ the messages of `[[comms.events]]`:
   rule, nor of any action once there are rules.
 - Without rules, the only change is that a member, who sees no service, is not
   told of theirs, and that an app is not named to whom its audience leaves out.
+- An app that was removed has no audience any more: unless a rule still names
+  it, only operators are told of it, of its removal too. An address in
+  `[[comms.events]]` is not.
 
 ## Read them
 

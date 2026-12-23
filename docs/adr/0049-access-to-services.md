@@ -102,7 +102,10 @@ would be forgotten in one.
     not there is told, of what has a rule, only what it grants their name. An
     audited action names its target in free text: whoever has anything hidden
     is told only of their own, in the audit log too, but for the operator who
-    administers it.
+    administers it. An event about an app that is not installed any more, and
+    that no rule names, is told only to who is known to be an operator: nobody
+    keeps whom the app was for, so who followed it is not told that it was
+    removed.
 
 This record is carried out in steps, meant for one release. Services, installed
 apps and links are enforced on every page, route, MCP tool and action, and in
