@@ -62,12 +62,8 @@ fn row(tx: &Texts<'_>, group: &ReportGroup) -> Vec<Cell> {
     } else {
         button(
             tx.t("reports.solve"),
-            Command::Call {
-                action: REPORTS_SOLVE.to_string(),
-                arguments: std::iter::once(("key".to_string(), json!(group.key))).collect(),
-                confirm: None,
-                then: Some(Box::new(place(SettingsPart::Reports, None))),
-            },
+            Command::call(REPORTS_SOLVE, json!({ "key": group.key }))
+                .then(place(SettingsPart::Reports, None)),
         )
     };
     vec![

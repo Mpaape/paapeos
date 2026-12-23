@@ -1409,6 +1409,10 @@
                 "null"
               ]
             },
+            "danger": {
+              "description": "Whether it ends something that is not easily put back: a front\nend then draws its question as a warning. The question is asked\neither way. Nothing else depends on it, and the server does not\nread it back.",
+              "type": "boolean"
+            },
             "id": {
               "description": "The action's id; `id` in JSON, since `action` names the command.",
               "type": "string"
@@ -3455,7 +3459,7 @@
           "type": "object"
         },
         {
-          "description": "Trust this device: the house's authority and the one right step for\nthe reader's system (ADR 33).",
+          "description": "Trust this house: the house's authority and the one right step for\nthe reader's system (ADR 33).",
           "properties": {
             "kind": {
               "const": "trust",
