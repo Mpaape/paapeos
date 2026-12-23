@@ -954,6 +954,8 @@
   const topView = win => win.views[win.views.length - 1];
   /* the window's name over a view, and its heading: the one thing to focus */
   function dress(win, v) {
+    // A window of a place is called by what it shows, not by its key.
+    if (win.key.startsWith('place:') && v.title) win.name = v.title;
     win.title.textContent = v.title || win.name;
     const head = v.node.querySelector('h1,h2,.lead');
     if (head) {

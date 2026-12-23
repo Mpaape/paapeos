@@ -1129,7 +1129,7 @@ fn walk_blocks(browser: &mut Browser, base: &str, token: &str) {
     browser.eval("document.querySelector('#wins .wb td button').click()");
     browser.wait_for(
         "the question with its consequence",
-        "document.querySelector('#wins .wb .confirm .cq').textContent.startsWith('Stop filtering on')",
+        "document.querySelector('#wins .wb .confirm .cq').textContent.startsWith(window.paapeosShell.T.net.pause_filtering.split('{')[0])",
     );
     browser.nothing_went_wrong("a network action's question");
 
@@ -1162,12 +1162,11 @@ fn walk_blocks(browser: &mut Browser, base: &str, token: &str) {
     browser.open(&format!("{base}/shell"));
     home(browser);
     browser.click("the bell", "#b-bell");
-    browser.wait_for(
-        "a notice that leads to its task",
-        "[...document.querySelectorAll('#layers button.n')].some(b => /^Task \\d+/.test(b.querySelector('.tx').textContent))",
-    );
+    // In the reader's language, whatever the browser's is.
+    let notice = "[...document.querySelectorAll('#layers button.n')].find(b => b.querySelector('.tx').textContent.startsWith(window.paapeosShell.T.task_finished.split('{')[0]))";
+    browser.wait_for("a notice that leads to its task", notice);
     browser.shot("blocks-notices");
-    browser.eval("[...document.querySelectorAll('#layers button.n')].find(b => /^Task \\d+/.test(b.querySelector('.tx').textContent)).click()");
+    browser.eval(&format!("{notice}.click()"));
     browser.wait_for(
         "the task's window",
         "document.querySelector('#wins .wb .scr') && document.querySelector('#wins .wb').textContent.includes('walk-notice')",
@@ -1195,8 +1194,8 @@ fn walk_as_a_program(browser: &mut Browser, base: &str, token: &str) {
         "the page of a program",
         "document.querySelector('meta[name=\"paapeos-bearer\"]')",
     );
-    open_window(browser, "module:home");
-    let switch = "[...document.querySelectorAll('#wins .wb td button')].find(b => b.textContent.startsWith('Turn'))";
+    open_window(browser, "section:home");
+    let switch = "[...document.querySelectorAll('#wins .wb td button')].find(b => (b.getAttribute('aria-label') || '').endsWith('Kitchen light'))";
     browser.wait_for("a light's button", switch);
     browser.eval(&format!("{switch}.click()"));
     // It ran where the person is: a sentence, and no notice over the window.
