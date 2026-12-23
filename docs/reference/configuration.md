@@ -264,13 +264,13 @@ that allows.
 |---|---|---|---|
 | `mode` | `"off"`, `"patch"`, `"minor"`, `"any"` | `"off"` | How far from the version it runs an agent may be taken: patches of its minor version, anything of its major version, or any newer release. |
 | `at_once` | integer, at least 1 | `1` | Most machines asked together. One that has not upgraded after 30 minutes gives up its place, and is asked again 20 hours after the first time; a machine removed from the pool gives it up at once. |
+| `nights.start` | `HH:MM` (UTC) | `"02:00"` | From when a machine may be asked. |
+| `nights.end` | `HH:MM` (UTC) | `"05:00"` | Until when. An end before the start crosses midnight; equal to it, the whole day. |
 
 While the release cannot be read or checked, the server tries again 1, 5 and
 15 minutes later and then once an hour, and logs each longer wait once. A
 person who asks for an install script meanwhile is answered with a new try
 after a minute.
-| `nights.start` | `HH:MM` (UTC) | `"02:00"` | From when a machine may be asked. |
-| `nights.end` | `HH:MM` (UTC) | `"05:00"` | Until when. An end before the start crosses midnight; equal to it, the whole day. |
 
 ### `[pool.profiles.<name>]`
 

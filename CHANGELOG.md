@@ -40,13 +40,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Uptime Kuma, Jellyfin and the list of machines (`node_exporter`) were tried against the real products, and needed no repair ([#46](https://github.com/Mpaape/paapeos/issues/46), [#50](https://github.com/Mpaape/paapeos/issues/50)).
 - A certificate whose renewal is planned and not late no longer reads "ends soon", however short its life.
 - **Breaking (Rust API):** `Providers` has the list `renewers`, `Certificates` has `renewals`, and `SecurityPart` has `renewals`.
+- **Breaking (Rust API):** `Wait` of `paapeos_app::media_watch` has `confirm` in the place of `settle`, `WatchReason` has `Unconfirmed` and `Playing` has `product`.
 - A credential of somebody known only through single sign-on, not a person of the house, now lasts at most 30 days, whatever was asked, and their next sign-in extends it: the server cannot see when the identity provider lets them go ([#51](https://github.com/Mpaape/paapeos/issues/51), [ADR 52](docs/adr/0052-what-a-program-of-ones-own-reads.md)). Credentials issued before are unchanged.
 - **Breaking (Rust API):** `CredentialRecord` has the field `sso`, and `paapeos_app::credentials::Issue` has `sso`.
 - The Compose file keeps the server's state on a named volume at `/var/lib/paapeos`, and [the tutorial](docs/tutorials/first-deploy-compose.md)'s configuration sets `[state] path` there; before, people, devices and settings changed in the interface were lost when the container was made again. To get this on an installation you have, add the volume to your `compose.yaml` and `[state] path` to your `config.toml`.
 
 ### Fixed
 
-- **Breaking (Rust API):** `Wait` of `paapeos_app::media_watch` has `confirm` in the place of `settle`, `WatchReason` has `Unconfirmed` and `Playing` has `product`.
 - `paapeos tasks run --timeout` limits the task only. It was also taken for the time limit of each request, and `--timeout` given before `tasks` was taken for the task's.
 - `paapeos login --ca-cert` remembers the authority: the commands that follow no longer fail against a server with a certificate authority of its own.
 - A hot phone that misses one reading of its battery is no longer taken for a cool one: its agent reports the last temperature for three samples more ([#70](https://github.com/Mpaape/paapeos/issues/70)).
