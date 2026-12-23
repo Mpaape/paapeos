@@ -9,6 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **Ask for a subtitle** ([#121](https://github.com/Mpaape/paapeos/issues/121)): `GET /api/v1/media/subtitles` says which subtitles a film or an episode has and which are missing, and `POST /api/v1/media/subtitles/{source}` asks the subtitle manager (Bazarr) to search for one. The answer comes at once, and the same list tells later whether one was found. An operator may ask, and whom a rule grants `operate` on the manager; each ask is audited. This is the server's half: no screen shows it yet, and it has not been run against a real search ([how it works](docs/reference/api.md#subtitles)).
 - The Plex adapter lists the applications that can play (televisions, telephones, desktops) and can start a film or an episode on one of them, from where it was left ([#121](https://github.com/Mpaape/paapeos/issues/121)): it is the first adapter **Watch** works with. Not yet confirmed with a real server and player. The options `player_url` and `player_apps` say where players reach the server and which application to open ([the adapters reference](docs/reference/adapters.md#plex)).
 
 ### Changed
@@ -20,7 +21,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
-- **Ask for a subtitle** ([#121](https://github.com/Mpaape/paapeos/issues/121)): `GET /api/v1/media/subtitles` says which subtitles a film or an episode has and which are missing, and `POST /api/v1/media/subtitles/{source}` asks the subtitle manager (Bazarr) to search for one. The answer comes at once, and the same list tells later whether one was found. An operator may ask, and whom a rule grants `operate` on the manager; each ask is audited. This is the server's half: no screen shows it yet, and it has not been run against a real search ([how it works](docs/reference/api.md#subtitles)).
 - The desktop client starts Moonlight: choosing an app of a gaming computer
   runs it on this computer, once the server shows the computer answers, and
   says so when Moonlight is not found. Pairing is still done inside Moonlight
