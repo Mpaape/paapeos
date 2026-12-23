@@ -32,7 +32,7 @@ Every service takes the common keys `id`, `adapter`, `name`, `url`, `token_file`
 | `forgejo` | code, projects | required | optional, `Authorization: token` | `repositories`, `decision_label` | own |
 | `github` | projects | optional (`https://api.github.com`) | optional, `Authorization: Bearer` | `repositories` (required), `decision_label` | own |
 | `plex` | media | required | **required**, `X-Plex-Token` | `player_url`, `player_apps` | own |
-| `jellyfin` | media | required | **required**, `Authorization: MediaBrowser Token` (an API key) | – | own |
+| `jellyfin` | media | required | **required**, `Authorization: MediaBrowser Token` (an API key) | `user`, `player_apps` | own |
 | `sonarr` | downloads, wanted | required | **required**, `X-Api-Key` | – | shared |
 | `radarr` | downloads, wanted | required | **required**, `X-Api-Key` | – | shared |
 | `qbittorrent` | downloads | required | optional, the password (needs `username`) | `username` | shared |
@@ -138,6 +138,7 @@ The monitors of an Uptime Kuma, as health checks. It has no REST API: its Promet
 | `token_file` | An API key (Settings, API Keys), sent as the password of HTTP Basic with an empty user |
 | `username` | Default: empty. While no API key was ever created, Uptime Kuma takes the login instead: put the user here and its password in `token_file` |
 | Verdicts | `1` is healthy and `0` is not. A monitor that is pending (`2`) or under maintenance (`3`) has no verdict and is left out |
+| Versions | Tried on Uptime Kuma 2.5.13 |
 | Uptime Kuma 3 | `/metrics` answers 404 until the Prometheus setting is switched on |
 
 The address a monitor watches (`monitor_url`) is never kept nor logged: it can hold credentials. A check has no group and no time of its last run, which the page does not give. Uptime Kuma limits how often the page may be asked (60 times a minute).
@@ -161,6 +162,7 @@ nodes = ["nas=http://192.0.2.11:9100", "printer=tcp://192.0.2.20:631"]
 | `tcp://host:port` | Only asked whether the port answers |
 | Machines | Named as in the list. `node_cpu_seconds_total`, `node_memory_MemTotal_bytes`, `node_memory_MemAvailable_bytes`, `node_filesystem_size_bytes`, `node_filesystem_avail_bytes` |
 | Pools | `node_zfs_zpool_state`, when the exporter has the ZFS collector |
+| Versions | Tried on `node_exporter` 1.13.1 |
 
 The machines are read together. One that does not answer, or answers with something that is not a `node_exporter`'s page, is shown as down; the others are not affected. Processor use is counted between two readings, so the first one after a start has none. No history is kept, and interface throughput and disk reports are read only through `prometheus`. A machine that is also read through Prometheus shows twice.
 
@@ -465,6 +467,7 @@ Projects on [GitHub](https://docs.github.com/en/rest), through its REST API (ver
 | | |
 |---|---|
 | Reads | `GET /library/sections`, `GET /library/sections/{key}/all` (count only) and `GET /status/sessions` |
+| Titles and pictures | For the [catalogue a television draws](api.md#the-catalogue-a-television-draws): `GET /library/onDeck`, `GET /library/recentlyAdded`, `GET /library/sections/{key}/all`, `GET /library/metadata/{item}` and its `/children`, and `GET /photo/:/transcode` for a picture at a width. Written from public descriptions of the API and not yet run against a server |
 | Players | `GET /clients`: the Plex applications that are open now and say they are players, with their name, product and kind of device. One takes commands when its `protocolCapabilities` hold `playback`; Plexamp, which plays music only, is listed as not taking them |
 | Plays on a player | `GET /library/metadata/{item}` (the point reached), `GET /identity`, `POST /playQueues`, `POST /security/token?type=delegation&scope=all`, then `GET /player/playback/playMedia` on the server, with the player in `X-Plex-Target-Client-Identifier`. The server hands the command on; paapeOS never calls a player's own address, nor plex.tv |
 | `token_file` | **Required.** The Plex token, sent as `X-Plex-Token` to the server only, never in an address and never to a player |
@@ -491,8 +494,24 @@ The defaults of `player_apps`, each found in two independent public sources. Nei
 | Reads | `GET /Library/VirtualFolders`; for each library `GET /Items?parentId=<id>&recursive=true&includeItemTypes=<type>&limit=0&enableTotalRecordCount=true` (count only); and `GET /Sessions`, of which the sessions with something playing are shown |
 | `token_file` | **Required.** An API key (Dashboard → API Keys), sent only as `Authorization: MediaBrowser Token="<key>"`. The older `X-Emby-Token` and `api_key` are off by default since Jellyfin 12.0 and are not used |
 | Counted | Films, series, albums, music videos, videos and photos, collections or books, by the kind of the library; films and series in a mixed one. A count that fails, or a library of another kind, shows no number |
-| Playing | Not from paapeOS: there is no direct play from Jellyfin |
-| Not confirmed | Written from the API description of Jellyfin 12.4.0 and not yet run against a server, so that an API key may count items without naming a user is still to be confirmed |
+| `user` | Whose catalogue this is, by name or id: what was watched, the point reached, what comes next and which libraries are seen belong to one person, and an API key is nobody. The server's only enabled user when absent; with several, the catalogue says to set it. The libraries, what is playing and the players do not need it |
+| Catalogue | As that user: `GET /UserViews` (libraries of films, of series, and of both), `GET /Items` (a library's films or series, in pages), `GET /Items/{id}` and its `/Ancestors`, `GET /Shows/{id}/Seasons`, `GET /Shows/{id}/Episodes`, `GET /Shows/NextUp`, `GET /UserItems/Resume`, `GET /Items/Latest`; `GET /Users` to find the user. An episode that is known of and not in the library is left out |
+| Pictures | `GET /Items/{id}/Images/{type}` as JPEG, made by the server at the width asked for, once the user may see the title |
+| Players | `GET /Sessions`: the applications signed in now that play something, with the name of the device, the application and the kind of device. One takes commands when it plays video and the server says `SupportsRemoteControl`, which it does while the application is open |
+| Plays on a player | `GET /Items/{id}` (the point `user` reached), `GET /Sessions` (that the player is still there), then `POST /Sessions/{id}/Playing` with `playCommand=PlayNow`, the title's id and `startPositionTicks`. The server hands it to the application, which plays with **its own** sign-in: the API key is never given to it, and what is watched there counts for the person signed in on it |
+| `player_apps` | The application to open on a kind of device, as `"tizen=<id>,android-tv=<id>"`; the platforms are `tizen`, `android-tv`, `android`, `webos` and `desktop`. It replaces the defaults of the platforms it names |
+| Playing here | paapeOS does not play this server's files itself: it has the title played in Jellyfin's application |
+| Versions | Jellyfin 10.9 or later: before it the catalogue's addresses were others. On 12.4 an API key counts items without naming a user |
+
+The defaults of `player_apps`, each found in two public sources:
+
+| Platform | Default | Read in |
+|---|---|---|
+| `tizen` | `AprZAARz4r.Jellyfin` | [jellyfin-tizen](https://github.com/jellyfin/jellyfin-tizen/blob/master/config.xml), [install-jellyfin-tizen](https://github.com/Georift/install-jellyfin-tizen) |
+| `webos` | `org.jellyfin.webos` | [jellyfin-webos](https://github.com/jellyfin/jellyfin-webos/blob/master/frontend/appinfo.json), [the webOS Homebrew repository](https://github.com/webosbrew/apps-repo/blob/main/packages/org.jellyfin.webos.yml) |
+| `android-tv` | `org.jellyfin.androidtv` | [jellyfin-androidtv](https://github.com/jellyfin/jellyfin-androidtv/blob/master/app/build.gradle.kts), [Google Play](https://play.google.com/store/apps/details?id=org.jellyfin.androidtv) |
+| `android` | `org.jellyfin.mobile` | [jellyfin-android](https://github.com/jellyfin/jellyfin-android/blob/master/app/build.gradle.kts), [Google Play](https://play.google.com/store/apps/details?id=org.jellyfin.mobile) |
+| `desktop` | none | Only with the option |
 
 ## sonarr, radarr
 
@@ -536,12 +555,16 @@ Indexers of a [Prowlarr](https://prowlarr.com/) indexer manager, written from it
 
 ## bazarr
 
-Missing subtitles of a [Bazarr](https://www.bazarr.media/) subtitle manager, written from its API (`bazarr/api` in [morpheus65535/bazarr](https://github.com/morpheus65535/bazarr)). `token_file` holds the API key (Settings → General → Security), sent as `X-API-KEY`.
+Missing subtitles of a [Bazarr](https://www.bazarr.media/) subtitle manager, what one title has and a search for one, written from its API (`bazarr/api` in [morpheus65535/bazarr](https://github.com/morpheus65535/bazarr)). `token_file` holds the API key (Settings → General → Security), sent as `X-API-KEY`.
 
 | | |
 |---|---|
-| Reads | `GET /api/badges` (the providers with problems), `GET /api/episodes/wanted?start=0&length=10`, `GET /api/movies/wanted?start=0&length=10` and `GET /api/system/health` |
+| Reads | `GET /api/badges` (the providers with problems), `GET /api/episodes/wanted?start=0&length=10`, `GET /api/movies/wanted?start=0&length=10` and `GET /api/system/health`. For one title: `GET /api/movies` or `GET /api/series` (which title is which, kept for five minutes), then `GET /api/movies?radarrid[]=N` or `GET /api/episodes?seriesid[]=N` |
 | Shows | The first 10 wanted episodes and 10 wanted films with the missing languages by name, the episode as Bazarr writes it (`1x2 — Title`); how many episodes and films are missing subtitles in all; how many providers have problems; the health issues, each with its object and issue |
+| Acts | `PATCH /api/movies/subtitles` or `PATCH /api/episodes/subtitles`, only when somebody [asks for a subtitle](api.md#subtitles): Bazarr searches its providers and saves the best one. From 1.5.6 the search is a job, followed in `GET /api/system/jobs`. Its answer does not say whether one was found, so the title is read again |
+| Finds a title by | A film by its IMDb id: no version of Bazarr up to 1.6.3 lists the TMDB id, so a film known only by that one answers an error. An episode by its series' TVDB id, or IMDb id, then season and number |
+| Languages | Missing are only those of the title's languages profile (Settings → Languages): add a language there for it to be listed |
+| Not tried | Written from Bazarr's source, 1.4.5 to 1.6.3, and tested with a stand-in; not yet against a real search |
 | Healthy | No wanted item and no health issue: a good notice |
 
 ## speedtest-tracker
@@ -842,12 +865,15 @@ Every adapter is tested against answers written from its product's documentation
 | `headscale` | 0.29.9 | 2026-12-22 | [`access/headscale`](https://github.com/Mpaape/paapeos/blob/main/.github/live/access/headscale.sh): a Tailscale client joins with the command enrolling gives, is seen online, then offline, and is taken out; its used key lets nobody in again; a user that is not there, a wrong key |
 | `home-assistant` | 2026.12.3 | 2026-12-22 | [`house/home-assistant`](https://github.com/Mpaape/paapeos/blob/main/.github/live/house/home-assistant.sh): the `demo` integration; areas, devices and a battery; a light switched, dimmed and read back, a thermostat set, a scene run; a person who is not an administrator, a wrong token |
 | `immich` | 4.0.1 | 2026-12-22 | [`studio/immich`](https://github.com/Mpaape/paapeos/blob/main/.github/live/studio/immich.sh): two photos, an album, a partner's newer photo and shared album that stay out, a thumbnail, and the search by file name with machine learning off. Smart search and videos were not |
+| `jellyfin` | 12.4 and 10.9.11 | 2026-12-22 | [`lab/jellyfin`](https://github.com/Mpaape/paapeos/blob/main/.github/live/lab/jellyfin.sh), on 12.4: four libraries, of films, series, music and no kind, scanned from clips made for it and counted with an API key that names no user; a film playing, an episode paused and a device that plays nothing; a wrong key. [`media/jellyfin`](https://github.com/Mpaape/paapeos/blob/main/.github/live/media/jellyfin.sh): a film, a series of two seasons, one watched and one begun, and a series nobody began, as one of two people sees them; a poster; the refusal without `user`; a session with an open connection told to start an episode where it was left and a film from the beginning, and one that is not there. A real television's application was not |
 | `kavita` | 0.9.2 | 2026-12-22 | [`personal/kavita`](https://github.com/Mpaape/paapeos/blob/main/.github/live/personal/kavita.sh): a library scanned from one comic archive, two of its five pages read, wrong keys |
 | `matrix` | Synapse 1.167.1 | 2026-12-22 | [`house/matrix`](https://github.com/Mpaape/paapeos/blob/main/.github/live/house/matrix.sh): two people and three rooms; unread and mentions, a thread, a reply the other person receives, mark read, a renamed room; a reply to an encrypted room refused, a wrong token |
 | `miniflux` | 2.3.6 | 2026-12-22 | [`personal/miniflux`](https://github.com/Mpaape/paapeos/blob/main/.github/live/personal/miniflux.sh): two feeds, three unread entries, a feed that fails to refresh, a wrong key |
+| `node-list` | node_exporter 1.13.1 | 2026-12-22 | [`lab/node-list`](https://github.com/Mpaape/paapeos/blob/main/.github/live/lab/node-list.sh): a machine's memory and root filesystem, equal to what the system itself says, and its processor use after two readings; a port that answers; an exporter and a port that do not, shown as down. ZFS pools were not |
 | `pihole` | Pi-hole 2026.12.0 (FTL 6.9.1) | 2026-12-22 | [`network/pihole`](https://github.com/Mpaape/paapeos/blob/main/.github/live/network/pihole.sh): a local record added, answered over DNS and removed; a name blocked, counted, allowed and taken off, with the owner's own rule kept; a pause and its end; twenty calls in a row and five at once; a wrong password |
 | `romm` | 5.5.2 | 2026-12-22 | [`studio/romm`](https://github.com/Mpaape/paapeos/blob/main/.github/live/studio/romm.sh): two versions of a homebrew game and a file for Windows, without metadata providers; search, platform, pages, favourites and what a browser plays; an uploaded cover, a game without one |
 | `traefik` | 3.8.3 | 2026-12-22 | [`reach/traefik`](https://github.com/Mpaape/paapeos/blob/main/.github/live/reach/traefik.sh): the file provider and two entry points; a reach applied to a plain router and to one with a sign-in on both entry points: 200 from the house's network, 403 from another, one route instead of two; widened to the VPN; undone to the first state, with the owner's file untouched. An API behind a sign-in, and other providers (Docker labels), were not |
+| `uptime-kuma` | 2.5.13 | 2026-12-22 | [`lab/uptime-kuma`](https://github.com/Mpaape/paapeos/blob/main/.github/live/lab/uptime-kuma.sh): a monitor that is up, one that is down and one with retries left, which stays out; a name with quotes, a comma and braces; an address with a password, which is not kept; the login refused once there is an API key |
 | `wg-easy` | 15.5.0 | 2026-12-22 | [`access/wg-easy`](https://github.com/Mpaape/paapeos/blob/main/.github/live/access/wg-easy.sh): a device brings its tunnel up with the configuration enrolling gives, the DNS line aside, is seen connected, and is taken out, after which nothing answers it; a device that is not there, a wrong password |
 | `wger` | 2.7 | 2026-12-22 | [`personal/wger`](https://github.com/Mpaape/paapeos/blob/main/.github/live/personal/wger.sh): the 30 newest of 31 weighings and the 20 newest of 21 workouts, a wrong key. The same once on 2.6.0, whose workouts have a day instead of a start |
 
@@ -858,7 +884,6 @@ Not tried, and why:
 | `cloudflared` | A named tunnel needs an account at Cloudflare; its answer is read as its source writes it |
 | `opnsense` | OPNsense is a firewall on FreeBSD with no container image: it needs a virtual machine or a device of its own |
 | `libvirt` | Not run against a daemon yet; the messages follow the protocol's definition in libvirt's source |
-| `jellyfin` | Not run against a server yet; the parsers follow the API description of 12.4.0 |
 | `sunshine` | It needs a computer with a graphics card to stream and one that sleeps to wake; its answer is read as its source writes it |
 | `plex` | A Plex server answers only once an account at plex.tv has claimed it |
 | `tailscale` | It reads the API of a commercial service, which needs an account there |

@@ -574,7 +574,7 @@ async fn serve(
                 "[updates] is on but [state] has no path: the journal of runs is lost on restart, so a run the server stopped in the middle cannot be finished or undone"
             );
         }
-        let built = updates_built;
+        let mut built = updates_built;
         let mut inventories = built.inventories;
         inventories.push((
             "paapeos".to_string(),
@@ -587,6 +587,14 @@ async fn serve(
                 "pool".to_string(),
                 Arc::new(paapeos_app::updates::PoolPackages::new(pool.clone())),
             ));
+            // Only machines whose administrator allows it there (ADR 56).
+            if config.updates.apply {
+                built
+                    .updaters
+                    .push(Arc::new(paapeos_app::updates::MachineUpdater::new(
+                        pool.clone(),
+                    )));
+            }
         }
         if apps.enabled() {
             inventories.push((

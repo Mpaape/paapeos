@@ -1,0 +1,17 @@
+{
+  "data": [
+    {
+      "job_id": 41,
+      "job_name": "Searching PT for Example Anime - S02E03 - The Third",
+      "status": "completed",
+      "last_run_time": "2026-01-02T03:04:05.000000+00:00",
+      "is_cancellable": false,
+      "is_progress": false,
+      "is_signalr": false,
+      "progress_value": 0,
+      "progress_max": 1,
+      "progress_message": "",
+      "duration": 12
+    }
+  ]
+}

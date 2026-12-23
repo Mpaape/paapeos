@@ -1,0 +1,27 @@
+{
+  "data": [
+    {
+      "alternativeTitles": [],
+      "audio_language": [{ "name": "Japanese", "code2": "ja", "code3": "jpn" }],
+      "created_at_timestamp": "2026-01-02 03:04:05",
+      "episodeFileCount": 2,
+      "ended": false,
+      "episodeMissingCount": 1,
+      "fanart": "/images/series/MediaCover/7/fanart.jpg",
+      "imdbId": "tt0000007",
+      "lastAired": "2026-01-01",
+      "monitored": true,
+      "overview": "An example.",
+      "path": "/animes/Example Anime",
+      "poster": "/images/series/MediaCover/7/poster.jpg",
+      "profileId": 1,
+      "seriesType": "anime",
+      "sonarrSeriesId": 7,
+      "tags": [],
+      "title": "Example Anime",
+      "tvdbId": 12345,
+      "year": "2025"
+    }
+  ],
+  "total": 1
+}

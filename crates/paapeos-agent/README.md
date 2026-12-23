@@ -179,6 +179,9 @@ operators may do it. On the machine:
 with systemd) it upgrades itself when the server asks: the agent only writes
 a request, and `paapeos-agent upgrade`, run as root by systemd, checks the
 release's signature and the owner's limit
-([ADR 53](../../docs/adr/0053-agent-upgrades.md)). See
+([ADR 53](../../docs/adr/0053-agent-upgrades.md)). With `install
+--security-updates` another such helper, which takes no input, installs the
+system's security updates when the server asks
+([ADR 56](../../docs/adr/0056-machine-packages.md)). See
 [deploy/agent](../../deploy/agent/README.md) and the
 [`paapeos-service`](../paapeos-service/README.md) crate.

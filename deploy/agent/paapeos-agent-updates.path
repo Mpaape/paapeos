@@ -1,0 +1,12 @@
+# Starts paapeos-agent-updates.service when the paapeOS agent asks for the
+# system's security updates (ADR 56). `paapeos-agent install
+# --security-updates` installs both; `--security-updates off` and `uninstall`
+# remove them.
+[Unit]
+Description=Security update requests of the paapeOS machine agent
+
+[Path]
+PathExists=/var/lib/paapeos-agent/updates.request
+
+[Install]
+WantedBy=multi-user.target

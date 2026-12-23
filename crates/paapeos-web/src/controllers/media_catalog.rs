@@ -15,7 +15,7 @@ use paapeos_core::ports::ProviderError;
 use serde::Deserialize;
 use serde_json::json;
 
-fn failure(status: StatusCode, message: &str) -> Response {
+pub(crate) fn failure(status: StatusCode, message: &str) -> Response {
     (status, Json(json!({"error": message}))).into_response()
 }
 
