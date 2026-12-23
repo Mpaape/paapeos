@@ -2,7 +2,7 @@
 
 mod playback;
 
-use super::js;
+use super::{js, tr};
 pub(super) use playback::{playback_stream, uses_tls_worker, PlaybackStream};
 use serde::de::DeserializeOwned;
 use wasm_bindgen::{JsCast, JsValue};
@@ -54,37 +54,34 @@ pub(super) enum Failure {
     /// certificate is not trusted, or the browser refused a cross-origin
     /// answer. The browser tells a page no more than this.
     NoAnswer(String),
-    /// The server answered with a status that is not a success.
+    /// The server answered with a status that is not a success, and this
+    /// body, which is shown under Details alone.
     Status(u16, String),
     /// The answer is not what this build reads.
     Unreadable(String),
 }
 
 impl Failure {
-    /// The failure as a sentence and, when there is one, a detail: what the
-    /// machine said, shown under Details. What a person reads first is
-    /// [`crate::failure`].
-    pub(super) fn words(&self) -> (String, Option<String>) {
+    /// What the machine said, shown under Details. What a person reads
+    /// first is [`crate::failure`].
+    pub(super) fn said(&self) -> String {
         match self {
-            Failure::NoAnswer(why) => (
-                "The server gave no answer this application may read.".to_owned(),
-                Some(format!(
-                    "It is unreachable, its certificate is not trusted here, or it does not \
-                     allow a page from another origin. The diagnosis page tells them apart. ({why})"
-                )),
+            Failure::NoAnswer(why) => format!(
+                "{} ({why})",
+                tr(
+                    "The server gave no answer this application may read.",
+                    "O servidor não deu uma resposta que este aplicativo possa ler.",
+                )
             ),
-            Failure::Status(401, _) => (
-                "The server asks for sign-in.".to_owned(),
-                Some("Approve the code this application shows to sign in (ADR 12).".to_owned()),
-            ),
-            Failure::Status(status, body) => (
-                format!("The server answered {status}."),
-                (!body.is_empty()).then(|| crate::diagnosis::shortened(body, 200)),
-            ),
-            Failure::Unreadable(why) => (
-                "The server's answer is not a screen this build reads.".to_owned(),
-                Some(why.clone()),
-            ),
+            Failure::Status(status, body) => {
+                let answered = tr(
+                    "The server answered {status}.",
+                    "O servidor respondeu {status}.",
+                )
+                .replace("{status}", &status.to_string());
+                format!("{answered} {}", crate::diagnosis::shortened(body, 200))
+            }
+            Failure::Unreadable(why) => why.clone(),
         }
     }
 }

@@ -1,7 +1,7 @@
 //! The games of the house in the television: the place, the row of the home
 //! screen and what choosing a thing there does. The rules are
 //! [`crate::games`].
-use super::{js, message, net, probe, sign_out, tr, watch, with, App, Ask};
+use super::{js, message, net, no_house, probe, sign_out, tr, watch, with, App, Ask};
 use crate::draw::Band;
 use crate::games::{self as rules, Begin, Computer, Device, Step, Title, Wake};
 use crate::nav::Entry;
@@ -53,20 +53,15 @@ fn current(shown: u32) -> bool {
     with(|app| app.shown == shown).unwrap_or(false)
 }
 
-fn no_server(app: &mut App) {
-    let words = tr("No server is set.", "Servidor não configurado.");
-    app.put(vec![message("", words, None, true)], true, true);
-}
-
 /// Draws the place.
 pub(super) fn show(app: &mut App) -> Option<Ask> {
     app.title = tr("Games", "Jogos").to_owned();
     let Some(server) = app.settings.server.clone() else {
-        no_server(app);
+        app.put(vec![no_house()], true, true);
         return None;
     };
     if !app.recall() {
-        app.wait(tr("Asking the server…", "Consultando o servidor…"));
+        app.wait(tr("Opening…", "Abrindo…"));
     }
     let credential = app.settings.credential.clone();
     Some(Ask::Work(Box::pin(load(app.shown, server, credential))))
@@ -103,8 +98,8 @@ async fn load(shown: u32, server: String, credential: Option<String>) {
                     rules::place(&games, favourites.as_ref(), library.as_ref(), device(), tr);
                 if bands.is_empty() {
                     let words = tr(
-                        "The server sent no games and no computers.",
-                        "O servidor não enviou jogos nem computadores.",
+                        "There are no games and no computers here yet.",
+                        "Ainda não há jogos nem computadores aqui.",
                     );
                     vec![message(title, words, None, false)]
                 } else {
@@ -165,7 +160,7 @@ pub(super) fn open_title(title: &Title) -> String {
         Ok(address) => {
             let opened = js::android_bridge()
                 .is_some_and(|bridge| probe::bridge_bool(&bridge, "openUrl", address));
-            rules::link_opened(address, opened, None, tr)
+            rules::link_opened(opened, None, tr)
         }
         Err(why) => why,
     }
@@ -176,7 +171,7 @@ pub(super) fn open_title(title: &Title) -> String {
 /// elsewhere it says that it cannot.
 pub(super) fn link(address: String) {
     let Some(bridge) = js::android_bridge() else {
-        with(|app| app.say(&rules::link_refused(&address, tr)));
+        with(|app| app.say(rules::link_refused(tr)));
         return;
     };
     let Some((shown, server, credential)) = with(|app| {
@@ -195,11 +190,11 @@ pub(super) fn link(address: String) {
         };
         let said = match video {
             Some(name) if probe::bridge_bool(&bridge, "openVideo", &address) => {
-                rules::link_opened(&address, true, Some(&name), tr)
+                rules::link_opened(true, Some(&name), tr)
             }
             _ => {
                 let opened = probe::bridge_bool(&bridge, "openUrl", &address);
-                rules::link_opened(&address, opened, None, tr)
+                rules::link_opened(opened, None, tr)
             }
         };
         with(|app| {
@@ -266,7 +261,7 @@ pub(super) fn computer(app: &mut App, computer: Computer) -> Option<Ask> {
     app.title.clone_from(&computer.name);
     app.say("");
     let Some(server) = app.settings.server.clone() else {
-        no_server(app);
+        app.put(vec![no_house()], true, true);
         return None;
     };
     let application = app.settings.stream_app.clone();
@@ -361,7 +356,7 @@ async fn play(
     };
     let step = match opened {
         Ok(()) => Step::Opened(name),
-        Err(why) => Step::NotOpened(name, why),
+        Err(_) => Step::NotOpened(name),
     };
     tell(shown, &computer, &step, woke);
 }
@@ -376,7 +371,7 @@ async fn wake(server: &str, credential: Option<&str>, id: &str) -> Wake {
     let url = format!("{server}/api/v1/actions/{}", rules::WAKE);
     let body = serde_json::json!({ "arguments": { "computer": id } }).to_string();
     match net::text("POST", &url, Some(&body), credential, None).await {
-        Ok((status, body)) => rules::asked(status, &body),
+        Ok((_, body)) => rules::asked(&body),
         Err(failure) => Wake::Failed(super::failure::line("play", &failure)),
     }
 }

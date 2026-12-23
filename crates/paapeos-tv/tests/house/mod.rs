@@ -209,14 +209,17 @@ pub fn subtitles(found: bool) -> String {
 pub fn search() -> String {
     let entry = |id: u64, title: &str, state: &str| {
         json!({"id": id, "kind": "tv", "title": title, "year": "2026", "state": state,
+               "open": null,
                "summary": "Letters that fall from the sky, and somebody who delivers them."})
     };
+    let mut here = entry(2, "Três Luas de Vidro", "available");
+    here["open"] = json!({"source": "films", "item": "luas"});
     json!({"can_request": true, "sources": [{"id": "asks", "name": "Requests", "url": null,
     "error": null, "items": [
         entry(1, "O Correio das Nuvens", "missing"),
-        entry(2, "A Raposa e o Relógio", "available"),
+        here,
         entry(3, "Vale do Eco", "available"),
-        entry(4, "Três Luas de Vidro", "requested"),
+        entry(4, "A Raposa e o Relógio", "requested"),
         entry(5, "Relâmpago em Agosto", "partial"),
         entry(6, "Satélite 12", "missing"),
     ]}]})
