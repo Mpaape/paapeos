@@ -318,12 +318,15 @@ impl Pool {
         let in_use = self.bundles_in_use().await?;
         let mut removed = 0;
         for info in kept {
-            if in_use.contains(&info.digest) {
+            let old = now.saturating_sub(info.used_unix) > keep;
+            // Read again right before a removal: a task that names it may
+            // have come meanwhile.
+            if in_use.contains(&info.digest)
+                || (old && self.bundles_in_use().await?.contains(&info.digest))
+            {
                 // Its days begin when the last task that needs it is over.
                 store.touch(&info.digest, now).await.map_err(provider)?;
-            } else if now.saturating_sub(info.used_unix) > keep
-                && store.delete(&info.digest).await.map_err(provider)?
-            {
+            } else if old && store.delete(&info.digest).await.map_err(provider)? {
                 removed += 1;
                 let target = format!("bundle {}", info.digest);
                 self.record(
