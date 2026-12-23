@@ -377,6 +377,8 @@
 "adapter.node-list" = "Machines from a plain list, without Kubernetes or Prometheus"
 "adapter.truenas" = "Machine, pools, disks and alerts of a TrueNAS"
 "adapter.traefik" = "What a Traefik outside a cluster publishes, and applying a reach through its file provider"
+"adapter.cloudflared" = "What a cloudflared tunnel publishes, from its metrics server; read only"
+"adapter.frp" = "What a frp client publishes, from its web server; read only"
 "adapter.kubernetes" = "Nodes, workloads and exposed apps of a Kubernetes cluster; Longhorn volumes"
 "adapter.proxmox" = "Nodes, virtual machines and containers of a Proxmox VE cluster, read only, with why a guest is not running"
 "adapter.vaultwarden" = "Status of a Vaultwarden or Bitwarden-compatible vault; never secrets"

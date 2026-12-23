@@ -22,6 +22,8 @@ Every service takes the common keys `id`, `adapter`, `name`, `url`, `token_file`
 | `acme` | certificates (obtains and renews one) | with `dns = "acme-dns"` only: that server | **required**, what writes the DNS record: the TSIG secret, the API token or the acme-dns password | `names` (required), `agree_terms` (required), `state_dir` (required), `resolver` (required), `dns` (required), `directory`, `contact`, and those of the `dns` chosen | shared |
 | `traefik` | routes | required | optional, bearer, or the password (with `username`), HTTP Basic | `addresses`, `sees_clients`, `dynamic_dir`, `username` | none |
 | `caddy` | routes | required | optional, bearer, or the password (with `username`), HTTP Basic | `addresses`, `sees_clients`, `username` | none |
+| `cloudflared` | routes (read only) | required | refused | `machine` | none |
+| `frp` | routes (read only) | required | optional, the password (with `username`), HTTP Basic | `username`, `machine` | shared |
 | `vaultwarden` | vault | required | refused | – | own |
 | `openai` | models | required | optional, bearer (API key) | – | unknown |
 | `hf-hub` | models | optional (`https://huggingface.co`) | optional, bearer | `author` | unknown |
@@ -61,8 +63,8 @@ Every service takes the common keys `id`, `adapter`, `name`, `url`, `token_file`
 "Accounts" says whether the product itself tells people apart, from its own documentation and as it comes. A rule of `[access]` decides who sees the service in paapeOS; it never closes the service's own address:
 
 - `own`: the product has accounts of its own, so people can sign in separately there. In `wg-easy`, accounts created through a provider are all administrators.
-- `shared`: it does not tell people apart. It has one login (AdGuard Home takes more in its file, all with the same powers), or one that answers who asks without a sign-in (`sunshine`, whose streaming clients are paired one by one with the computer, not with a person), or no address of its own at all (`folder`, `certificate-files`, and `newpipe`, an application on a person's device). paapeOS reads it with one credential, or nothing at all, and shows only what is granted.
-- `none`: as it comes, it asks nobody to sign in, so anyone who reaches the address gets in. Prometheus, Alertmanager, Gatus, Bazarr, Traefik's API and `node_exporter` can be told to ask for a login, and Caddy's admin API needs something in front of it that asks; ComfyUI has none; whoever reaches a Docker Engine controls its machine.
+- `shared`: it does not tell people apart. It has one login (AdGuard Home takes more in its file, all with the same powers), or one that answers who asks without a sign-in (`sunshine`, whose streaming clients are paired one by one with the computer, not with a person), or no address of its own at all (`folder`, `certificate-files`, and `newpipe`, an application on a person's device). frp's web server has one login too. paapeOS reads it with one credential, or nothing at all, and shows only what is granted.
+- `none`: as it comes, it asks nobody to sign in, so anyone who reaches the address gets in. Prometheus, Alertmanager, Gatus, Bazarr, Traefik's API and `node_exporter` can be told to ask for a login, and Caddy's admin API needs something in front of it that asks; ComfyUI and `cloudflared`'s metrics server have none; whoever reaches a Docker Engine controls its machine.
 - `unknown`: not known. `openai`, `hf-hub` and `web` talk to several products, which differ; for `hangar` it could not be confirmed.
 
 "Refused" means a service of that adapter with a `token_file` does not start: paapeOS never ignores a token in silence. A token file is read on every request, so a rotated token is picked up without a restart; its content never appears in logs or errors.
@@ -273,6 +275,32 @@ Each site is a route: the innermost route that names hosts, or a route of a serv
 Applying a reach (only with `[exposure] apply = true`) inserts one handler with the `@id` `paapeos-reach-<service>` at the start of the site: it answers 403 to addresses outside the list. Before writing, paapeOS reads the configuration again: when the route is no longer for the same hosts, or the configuration changes before the write arrives (`412`), nothing is written. Undoing deletes the handler, or puts the earlier list back, and leaves the rest as it is. **A reload from a Caddyfile drops the change**: the plan says so (`until_reload`), and the next look shows the service open again.
 
 It refuses a host with a wildcard, a site that sends to several places or to one made from the request, a site with another name's own destination inside it, a service behind several sites (the same one on `http://` and `https://` counts as two), and a site another one before it answers for.
+
+## cloudflared
+
+A [Cloudflare tunnel](https://developers.cloudflare.com/cloudflare-one/networks/connectors/cloudflare-tunnel/) daemon outside a cluster ([ADR 55](../adr/0055-certificates-and-proxies-outside-a-cluster.md)): what it publishes. Read only, no reach is applied through it.
+
+| | |
+|---|---|
+| Reads | `GET /config` of its [metrics server](https://developers.cloudflare.com/cloudflare-one/networks/connectors/cloudflare-tunnel/monitor-tunnels/metrics/): the ingress rules it runs, whether they came from a file or from Cloudflare. The product's documentation does not give this path; it was written from the source of 2026.12.2 |
+| `url` | Where the metrics server answers (`http://192.0.2.30:20241`), without `/config`. It listens where `--metrics` says |
+| `token_file` | Refused: the metrics server asks nobody to sign in |
+| `machine` | The IP address of the machine the daemon runs on: what its `localhost` means. Default: the address in `url`, when it is an IP and not `127.0.0.1`; otherwise a rule that sends to `localhost` is matched with no service by where it sends |
+
+Each host name of the rules is a route of a tunnel, published to the internet, with where its rules send (`http`, `https`, `ws`, `wss`, `tcp`, `ssh`, `rdp` and `smb` addresses; a socket or a built-in service has none). Sign-in is in front only when every rule of the name has `access.required`; otherwise it is not known, because Access can be set at Cloudflare alone, which paapeOS does not read. Rules that answer a status (`http_status:…`) are left out, and so is every rule without a host name: a tunnel started with `--url` alone, and no host name in its rules, is not listed. An answer of any other shape is an error, never an empty list.
+
+## frp
+
+The client of [frp](https://github.com/fatedier/frp) (`frpc`), outside a cluster: what it asks its server to publish. Read only, no reach is applied through it.
+
+| | |
+|---|---|
+| Reads | `GET /api/status` of the client's web server (`webServer` in its file), written from the source of 0.72.1. That server can also change the client's configuration and stop it: paapeOS asks nothing else of it |
+| `url` | Where it answers (`http://192.0.2.30:7400`), without `/api` |
+| `token_file`, `username` | The password and user of `webServer`, both or neither |
+| `machine` | As for [`cloudflared`](#cloudflared): what a `localIP` of `127.0.0.1`, the default, means |
+
+Each running proxy is a route of a tunnel, read as published to the internet: the client does not say where its server is reachable from. An `http`, `https` or `tcpmux` proxy has its host names, a `tcp` or `udp` one the server's address and port, and each the local address it sends to. A proxy with a plugin reports no local address, so it is matched by host name only. `stcp`, `sudp` and `xtcp` proxies are left out: only a visitor that holds their key reaches them. A proxy that did not start is left out, and a client that is not connected to its server has none. Sign-in in front is not known.
 
 ## docker
 
@@ -767,6 +795,7 @@ Every adapter is tested against answers written from its product's documentation
 | `comfyui` | 0.49.3 | 2026-12-22 | [`studio/comfyui`](https://github.com/Mpaape/paapeos/blob/main/.github/live/studio/comfyui.sh): built from its tag, on a processor alone; a job that saves an image, one that fails, one of another program, a workflow it refuses. No model was run |
 | `docker` | Docker Engine 29.10.2 | 2026-12-22 | [`network/docker`](https://github.com/Mpaape/paapeos/blob/main/.github/live/network/docker.sh): a healthy container and one that failed: the node, both workloads, the exit code, the events, the logs of both outputs |
 | `firefly-iii` | 6.7.23 | 2026-12-22 | [`personal/firefly-iii`](https://github.com/Mpaape/paapeos/blob/main/.github/live/personal/firefly-iii.sh): 105 accounts on two pages, one closed, a balance after a payment, totals in two currencies, a wrong token |
+| `frp` | 0.72.1 | 2026-12-22 | [`reach/frp`](https://github.com/Mpaape/paapeos/blob/main/.github/live/reach/frp.sh): a server and a client with its web server behind a password: a proxy by host name that answers through the server, one by port to the client's own machine, and an `stcp` one that is left out; a wrong password. `https`, `udp` and `tcpmux` proxies, plugins and a web server with TLS were not |
 | `headscale` | 0.29.9 | 2026-12-22 | [`access/headscale`](https://github.com/Mpaape/paapeos/blob/main/.github/live/access/headscale.sh): a Tailscale client joins with the command enrolling gives, is seen online, then offline, and is taken out; its used key lets nobody in again; a user that is not there, a wrong key |
 | `home-assistant` | 2026.12.3 | 2026-12-22 | [`house/home-assistant`](https://github.com/Mpaape/paapeos/blob/main/.github/live/house/home-assistant.sh): the `demo` integration; areas, devices and a battery; a light switched, dimmed and read back, a thermostat set, a scene run; a person who is not an administrator, a wrong token |
 | `immich` | 4.0.1 | 2026-12-22 | [`studio/immich`](https://github.com/Mpaape/paapeos/blob/main/.github/live/studio/immich.sh): two photos, an album, a partner's newer photo and shared album that stay out, a thumbnail, and the search by file name with machine learning off. Smart search and videos were not |
@@ -783,6 +812,7 @@ Not tried, and why:
 
 | Adapter | Why |
 |---|---|
+| `cloudflared` | A named tunnel needs an account at Cloudflare; its answer is read as its source writes it |
 | `opnsense` | OPNsense is a firewall on FreeBSD with no container image: it needs a virtual machine or a device of its own |
 | `jellyfin` | Not run against a server yet; the parsers follow the API description of 12.4.0 |
 | `sunshine` | It needs a computer with a graphics card to stream and one that sleeps to wake; its answer is read as its source writes it |
