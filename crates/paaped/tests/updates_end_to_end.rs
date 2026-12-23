@@ -22,6 +22,8 @@ use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
 use axum::{Json, Router};
 use paapeos_client::ClientError;
+use paapeos_core::api::commands::CommandAnswer;
+use paapeos_core::presentation::ui::{Block, Cell, Command, Target};
 use paapeos_core::updates::policy::When;
 use paapeos_core::updates::run::{Run, RunState};
 use paapeos_core::updates::view::{ItemStatus, Overview};
@@ -35,6 +37,7 @@ use support::{
 };
 
 const TOKEN: &str = "pull-token-of-the-fake-registry";
+const MEMBER_TOKEN: &str = "member-token-of-the-updates-lab";
 const SITE: &str = "image:cluster/web/site/app";
 const DB: &str = "image:cluster/web/db/db";
 
@@ -581,6 +584,11 @@ async fn lab(tag: &str, world: &Arc<World>, secrets: &TempDir, apply: bool) -> L
     let end = (start + 1) % 24;
     let extra = format!(
         r#"
+[[auth.tokens]]
+name = "kid"
+role = "member"
+sha256 = "{member}"
+
 [[services]]
 id = "cluster"
 adapter = "kubernetes"
@@ -621,6 +629,7 @@ token_file = {updater}
 "#,
         reader = toml_string(&reader.display().to_string()),
         updater = toml_string(&updater.display().to_string()),
+        member = paapeos_web::auth::hash_token(MEMBER_TOKEN),
     );
     let lab = Lab::start_with(
         tag,
@@ -691,11 +700,77 @@ async fn last_run(lab: &Lab, of: &str) -> Run {
     .await
 }
 
+/// With updates on and no declared section, a viewer has Updates in the
+/// navigation and a member does not; the screen's "Look now" scans and shows
+/// the updates again.
+async fn the_navigation_leads_to_updates_and_looking_now_comes_back(lab: &Lab) {
+    let read = |path: &'static str, token: &'static str| {
+        let url = format!("{}/{path}", lab.url());
+        async move {
+            let response = reqwest::Client::new()
+                .get(url)
+                .bearer_auth(token)
+                .send()
+                .await
+                .unwrap();
+            (response.status().as_u16(), response.text().await.unwrap())
+        }
+    };
+    let (_, viewer) = read("api/v1/sections", support::VIEWER_TOKEN).await;
+    assert!(viewer.contains("\"updates\""), "{viewer}");
+    let (_, member) = read("api/v1/sections", MEMBER_TOKEN).await;
+    assert!(!member.contains("\"updates\""), "{member}");
+    // What the navigation leads to is there: the page, and its screen.
+    for path in [
+        "sections/updates",
+        "api/v1/sections/updates/screen",
+        "api/v1/sections/updates/apps",
+    ] {
+        let (status, body) = read(path, support::VIEWER_TOKEN).await;
+        assert_eq!(status, 200, "{path}: {body}");
+        let (status, body) = read(path, MEMBER_TOKEN).await;
+        assert!(matches!(status, 403 | 404), "{path}: {status} {body}");
+    }
+    let screen = lab.operator.open(&Target::Updates).await.unwrap().screen;
+    let look = screen
+        .blocks
+        .iter()
+        .find_map(|block| match block {
+            Block::Table { rows, .. } => rows.iter().flatten().find_map(|cell| match cell {
+                Cell::Command { command, .. }
+                    if matches!(command, Command::Call { action, .. } if action == "updates_scan") =>
+                {
+                    Some(command.clone())
+                }
+                _ => None,
+            }),
+            _ => None,
+        })
+        .expect("a button to look now");
+    let ran = lab
+        .operator
+        .run_command(&look, &BTreeMap::new())
+        .await
+        .unwrap();
+    assert!(
+        matches!(
+            ran.answer,
+            CommandAnswer::Done {
+                target: Target::Updates,
+                ..
+            }
+        ),
+        "{ran:?}"
+    );
+    assert!(lab.viewer.updates().await.unwrap().scan.is_some());
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn read_only_finds_the_update_and_the_exploited_vulnerability_it_fixes() {
     let world = World::new();
     let secrets = TempDir::new("updates-read-secrets");
     let lab = lab("updates-read", &world, &secrets, false).await;
+    the_navigation_leads_to_updates_and_looking_now_comes_back(&lab).await;
     let overview = scan(&lab).await;
     assert!(overview.enabled && !overview.apply);
     let site = item(&overview, SITE);

@@ -370,7 +370,8 @@ pub(crate) async fn run_command(
         let then = then.map(|then| *then);
         return call_from_screen(state, tx, &action, arguments, values, then).await;
     }
-    if matches!(command, Command::Unknown) {
+    // A place to open is not run: a front end opens it itself.
+    if matches!(command, Command::Unknown | Command::Open { .. }) {
         return Ran::Screen(
             StatusCode::BAD_REQUEST,
             notice(tx, Module::Pool, Tone::Failed, "action.refused", None),

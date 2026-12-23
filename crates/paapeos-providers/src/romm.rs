@@ -13,7 +13,9 @@
 //! A search is one page of the same list by name, with `search_term`,
 //! `platform_ids`, `favorite`, `playable`, `limit` and `offset` (ADR 50). The
 //! platform's id is looked up by its `slug` first. A game is played on its
-//! own page, `<url>/rom/{id}`, whose Play button picks the player.
+//! own page, `<page>/rom/{id}`, whose Play button picks the player, where
+//! `<page>` is the address people open: `url` may be one only this server
+//! reaches, so a link is given only for an address said to be for people.
 //!
 //! A cover is the file `path_cover_small` of `GET /api/roms/{id}` names,
 //! under `/assets/romm/resources/`, where `RomM`'s web server keeps what it
@@ -40,6 +42,8 @@ const RESOURCES: &str = "/assets/romm/resources/";
 pub struct Romm {
     client: Client,
     url: String,
+    /// Where people open a game's page; no link without it.
+    page: Option<String>,
     name: String,
     token_file: PathBuf,
 }
@@ -51,9 +55,17 @@ impl Romm {
         Romm {
             client,
             url: base(url),
+            page: None,
             name: name.unwrap_or("Games").to_string(),
             token_file,
         }
+    }
+
+    /// The address people's browsers open: each game links to its page there.
+    #[must_use]
+    pub fn with_page(mut self, page: Option<&str>) -> Romm {
+        self.page = page.map(base);
+        self
     }
 }
 
@@ -118,13 +130,14 @@ pub fn parse_platforms(body: &Value) -> ProviderResult<Vec<Platform>> {
     Ok(platforms)
 }
 
-/// Reads a page of `GET /api/roms` from the server at `url`: the games and
-/// the total.
+/// Reads a page of `GET /api/roms`: the games and the total, each game with
+/// a link to its page under `page`, the address people open, when there is
+/// one.
 ///
 /// # Errors
 ///
 /// [`ProviderError::Invalid`] when the body has no `items`.
-pub fn parse_roms(url: &str, body: &Value) -> ProviderResult<(Vec<Game>, u64)> {
+pub fn parse_roms(page: Option<&str>, body: &Value) -> ProviderResult<(Vec<Game>, u64)> {
     let items = body.get("items").and_then(Value::as_array).ok_or_else(|| {
         ProviderError::Invalid(format!("{PROVIDER}: unexpected response, no items"))
     })?;
@@ -142,7 +155,9 @@ pub fn parse_roms(url: &str, body: &Value) -> ProviderResult<(Vec<Game>, u64)> {
                 favourite: None,
                 playable: None,
                 // Never an address that carries a login.
-                url: Some(format!("{}/rom/{id}", base(url))).filter(|url| is_web_url(url)),
+                url: page
+                    .map(|page| format!("{}/rom/{id}", base(page)))
+                    .filter(|url| is_web_url(url)),
                 has_cover: cover_file(item).is_some(),
             })
         })
@@ -174,7 +189,7 @@ impl GameLibrary for Romm {
             json_capped(roms, PROVIDER, MAX_BODY),
         )?;
         let platforms = parse_platforms(&platforms)?;
-        let (recent, total) = parse_roms(&self.url, &roms)?;
+        let (recent, total) = parse_roms(self.page.as_deref(), &roms)?;
         Ok(Library {
             games: total,
             platforms,
@@ -226,7 +241,7 @@ impl GameLibrary for Romm {
             .query(&asked)
             .bearer_auth(&token);
         let body = json_capped(roms, PROVIDER, MAX_BODY).await?;
-        let (mut games, total) = parse_roms(&self.url, &body)?;
+        let (mut games, total) = parse_roms(self.page.as_deref(), &body)?;
         games.truncate(limit);
         for game in &mut games {
             // Only what the library was asked is known.
@@ -284,7 +299,7 @@ mod tests {
         assert_eq!(platforms[0].slug, "gba");
         assert_eq!(platforms[1].name, "Super Nintendo");
         let (games, total) = parse_roms(
-            "http://romm.example.org/",
+            Some("http://romm.example.org/"),
             &json!({
                 "items": [
                     {"id": 7, "name": null, "fs_name": "Chrono Trigger (USA).sfc",
@@ -297,14 +312,14 @@ mod tests {
         .unwrap();
         assert_eq!(total, 42);
         assert_eq!(games[0].name, "Chrono Trigger (USA).sfc");
-        assert!(parse_roms("http://romm.example.org", &json!([])).is_err());
+        assert!(parse_roms(None, &json!([])).is_err());
         assert!(parse_platforms(&json!({"detail": "no"})).is_err());
     }
 
     #[test]
     fn a_game_says_where_it_is_played() {
         let (games, _) = parse_roms(
-            "http://romm.example.org/",
+            Some("http://romm.example.org/"),
             &json!({
                 "items": [
                     {"id": 7, "name": "Chrono Trigger", "fs_name": "Chrono Trigger (USA).sfc",
@@ -331,7 +346,10 @@ mod tests {
         assert_eq!(games[1].platform_slug, None);
         // A login in the server's address is not handed to who reads.
         let body = json!({"items": [{"id": 7, "name": "Tetris"}], "total": 1});
-        let (games, _) = parse_roms("http://user:secret@romm.example.org", &body).unwrap();
+        let (games, _) = parse_roms(Some("http://user:secret@romm.example.org"), &body).unwrap();
+        assert_eq!(games[0].url, None);
+        // With no address for people there is no link at all.
+        let (games, _) = parse_roms(None, &body).unwrap();
         assert_eq!(games[0].url, None);
     }
 

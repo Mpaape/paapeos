@@ -114,7 +114,7 @@ pub(crate) async fn section_screen(
             }
         };
         let (status, screen) = match state.service.installed_apps() {
-            Some(apps) => match apps.section_screen_led(id, &texts, lead.clone()).await {
+            Some(apps) => match apps.section_screen_led(section, &texts, lead.clone()).await {
                 Ok(screen) => (StatusCode::OK, screen),
                 Err(paapeos_app::apps::AppError::Refused(refusal))
                     if refusal.kind == paapeos_core::api::apps::AppRefusalKind::NotFound =>
