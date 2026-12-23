@@ -447,7 +447,7 @@ impl State {
             Message::DownloadOpen => self.hand(webview, Hand::Open),
             Message::DownloadSend => self.hand(webview, Hand::Send),
             // Of pages only the desktop shows.
-            Message::Continue | Message::PlayAgain => {}
+            Message::Continue | Message::Trust | Message::PlayAgain => {}
         }
     }
 

@@ -3,14 +3,20 @@
 //! (`config.toml` under `paapeos/` in the user's configuration directory),
 //! read and written as that command does.
 //!
-//! The program writes only `url` in that file, on the first run. What it
+//! The program writes only `url` and `ca_cert` in that file: which server,
+//! and the house's own certificate authority once a person compared it. What it
 //! keeps of its own (the window's place) goes in `desktop.toml` beside it,
 //! so the command never meets a key it does not know.
 
 use clap::{Parser, Subcommand};
 pub use paapeos_cli::config::UserConfig;
-use paapeos_cli::config::{default_path, update_file, ConfigError};
+use paapeos_cli::config::{
+    default_path, in_clear, keep_authority, remember_server, system_language, update_file,
+    with_scheme, ConfigError,
+};
+use paapeos_cli::trust::store::Authority;
 use paapeos_client::{ClientConfig, Url};
+use paapeos_core::presentation::i18n::{I18n, Lang};
 use std::path::PathBuf;
 use std::time::Duration;
 
@@ -75,6 +81,8 @@ pub struct Settings {
     pub timeout: Duration,
     /// Where the web views keep their data, when not the default.
     pub data_dir: Option<PathBuf>,
+    /// The language the file asks for, when it does.
+    pub lang: Option<Lang>,
 }
 
 impl Settings {
@@ -102,6 +110,7 @@ impl Settings {
             ca_cert: options.ca_cert.clone().or(file.ca_cert),
             timeout: Duration::from_secs(file.timeout_seconds.unwrap_or(10).max(1)),
             data_dir: options.data_dir.clone(),
+            lang: file.lang.as_deref().and_then(Lang::parse),
             path,
         }
     }
@@ -124,15 +133,38 @@ impl Settings {
         self.path.with_file_name("desktop.toml")
     }
 
-    /// Writes `url` in the configuration file, keeping every other key.
+    /// The language to speak: the file's, as the command does, else the one
+    /// this system is set to.
+    #[must_use]
+    pub fn language(&self) -> Lang {
+        self.lang
+            .or_else(|| system_language().as_deref().and_then(Lang::parse))
+            .unwrap_or(Lang::En)
+    }
+
+    /// Writes `url` in the configuration file, with the certificate
+    /// authority it was reached with when there is one, keeping every other
+    /// key: the next opening, from the menu, needs no option.
     ///
     /// # Errors
     ///
     /// [`ConfigError::File`] when the file cannot be written.
     pub fn remember_url(&self, url: &str) -> Result<(), ConfigError> {
         update_file(&self.path, |table| {
-            table.insert("url".into(), toml::Value::String(url.to_string()));
+            remember_server(table, url, self.ca_cert.as_deref());
         })
+    }
+
+    /// Trusts `authority`, whose fingerprint a person compared, for the
+    /// server at `url`, now and at the next opening.
+    ///
+    /// # Errors
+    ///
+    /// [`ConfigError::File`] when it cannot be kept.
+    pub fn trust(&mut self, url: &str, authority: &Authority) -> Result<(), ConfigError> {
+        let kept = keep_authority(&self.path, &authority.file_name(), &authority.pem)?;
+        self.ca_cert = Some(kept);
+        self.remember_url(url)
     }
 
     /// How to reach the server at `url`, trusting the extra certificate
@@ -152,9 +184,9 @@ impl Settings {
                 message: error.to_string(),
             })?
             .with_timeout(self.timeout);
-        check_transport(config.base()).map_err(|message| ConfigError::File {
+        check_transport(config.base()).map_err(|refused| ConfigError::File {
             path: self.path.clone(),
-            message,
+            message: format!("{}: {refused}", config.base()),
         })?;
         if is_loopback(config.base()) {
             config = config.system_proxy(false);
@@ -170,13 +202,38 @@ impl Settings {
     }
 }
 
+/// Why an address is not used.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
+pub enum Refused {
+    /// It is not the address of a server.
+    #[error("not the address of a server")]
+    Address,
+    /// Plain `http` to another machine: the device's credential, the device
+    /// code and the shell would cross the network in clear.
+    #[error("plain http: the device's credential would cross the network in clear; give the server's https:// address")]
+    Insecure,
+}
+
+impl Refused {
+    /// What to say of `typed`, refused for this.
+    #[must_use]
+    pub fn text(self, i18n: &I18n, lang: Lang, typed: &str) -> String {
+        match self {
+            Refused::Address => i18n
+                .t(lang, "connect.address")
+                .replace("{url}", typed.trim()),
+            Refused::Insecure => i18n.t(lang, "android.refused.https").to_string(),
+        }
+    }
+}
+
 /// The server's address as a person typed it on the first run: `https://`
 /// when no scheme is given, and checked as the client checks it.
 ///
 /// # Errors
 ///
-/// A sentence for the person when it is not an `https` address with a host
-/// (or `http` on this machine), or carries a user name or password.
+/// [`Refused`] when it is not an `https` address with a host (or `http` on
+/// this machine), or carries a user name or password.
 ///
 /// # Examples
 ///
@@ -188,21 +245,8 @@ impl Settings {
 ///     Ok("https://paapeos.homelab.example/"),
 /// );
 /// ```
-pub fn typed_address(text: &str) -> Result<String, String> {
-    let text = text.trim();
-    if text.is_empty() {
-        return Err("type the server's address".into());
-    }
-    let with_scheme = if text.contains("://") {
-        text.to_string()
-    } else {
-        format!("https://{text}")
-    };
-    let url = Url::parse(&with_scheme).map_err(|error| format!("{text}: {error}"))?;
-    if url.host_str().is_none_or(str::is_empty) {
-        return Err(format!("{text}: no host"));
-    }
-    let config = ClientConfig::new(url.as_str()).map_err(|error| error.to_string())?;
+pub fn typed_address(text: &str) -> Result<String, Refused> {
+    let config = ClientConfig::new(&with_scheme(text)).map_err(|_| Refused::Address)?;
     check_transport(config.base())?;
     Ok(config.base().to_string())
 }
@@ -220,17 +264,14 @@ pub fn is_loopback(url: &Url) -> bool {
     }
 }
 
-/// Refuses plain `http` to another machine: the device's credential, the
-/// device code and the shell would cross the network in clear.
+/// Refuses plain `http` to another machine.
 ///
 /// # Errors
 ///
-/// A sentence that asks for the `https` address.
-pub fn check_transport(url: &Url) -> Result<(), String> {
-    if url.scheme() == "http" && !is_loopback(url) {
-        return Err(format!(
-            "{url} is plain http: the device's credential would cross the network in clear; give the server's https:// address"
-        ));
+/// [`Refused::Insecure`].
+pub fn check_transport(url: &Url) -> Result<(), Refused> {
+    if in_clear(url) {
+        return Err(Refused::Insecure);
     }
     Ok(())
 }

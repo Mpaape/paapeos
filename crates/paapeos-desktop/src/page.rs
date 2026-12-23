@@ -60,6 +60,14 @@ pub enum Screen {
         /// How far it got.
         state: Download,
     },
+    /// Nobody this computer trusts signed the server's certificate: the
+    /// authority the server says is the house's, for a person to compare.
+    Untrusted {
+        /// The server's address.
+        url: String,
+        /// The authority's SHA-256 fingerprint.
+        fingerprint: String,
+    },
     /// Something went wrong.
     Problem {
         /// What, in a sentence.
@@ -126,6 +134,8 @@ pub enum Message {
     ChangeAddress,
     /// Go on to the shell.
     Continue,
+    /// Trust the house's authority: the person compared its fingerprint.
+    Trust,
     /// Leave the play page for the shell.
     Back,
     /// Try to play again.
@@ -149,6 +159,7 @@ enum Wire {
     Retry,
     ChangeAddress,
     Continue,
+    Trust,
     Back,
     PlayAgain,
     SignOut,
@@ -166,6 +177,7 @@ pub fn read_message(text: &str) -> Option<Message> {
         Wire::Retry => Message::Retry,
         Wire::ChangeAddress => Message::ChangeAddress,
         Wire::Continue => Message::Continue,
+        Wire::Trust => Message::Trust,
         Wire::Back => Message::Back,
         Wire::PlayAgain => Message::PlayAgain,
         Wire::SignOut => Message::SignOut,
@@ -235,7 +247,7 @@ pub fn render(screen: &Screen, i18n: &I18n, lang: Lang) -> String {
         Screen::Address { value, problem } => format!(
             "<h1>{}</h1><p>{}</p>\
              <form id=\"address\"><label for=\"url\">{}</label>\
-             <input id=\"url\" name=\"url\" type=\"url\" inputmode=\"url\" autocomplete=\"url\" \
+             <input id=\"url\" name=\"url\" type=\"text\" inputmode=\"url\" autocomplete=\"url\" \
              required autofocus value=\"{}\">{}\
              <button type=\"submit\">{}</button></form>",
             t("desktop.address.title"),
@@ -341,6 +353,21 @@ pub fn render(screen: &Screen, i18n: &I18n, lang: Lang) -> String {
         }
         Screen::SignOut { doing } => sign_out(*doing, i18n, lang),
         Screen::Download { name, state } => download(name, state, i18n, lang),
+        Screen::Untrusted { url, fingerprint } => format!(
+            "<h1>{}</h1><p>{}</p><p>{}</p><p class=\"print\">{}</p>\
+             <button class=\"plain\" data-send=\"trust\">{}</button> \
+             <button data-send=\"change_address\">{}</button>",
+            t("desktop.untrusted.title"),
+            escape(
+                &i18n
+                    .t(lang, "connect.unknown_authority")
+                    .replace("{url}", url)
+            ),
+            t("desktop.untrusted.compare"),
+            escape(fingerprint),
+            t("desktop.untrusted.same"),
+            t("desktop.untrusted.other"),
+        ),
         Screen::Problem { message } => format!(
             "<h1>{}</h1><p class=\"problem\" role=\"alert\">{}</p>\
              <button data-send=\"retry\">{}</button> \
@@ -455,7 +482,7 @@ pub const STYLE: &str = "\
 html,body{margin:0;height:100%;background:var(--bg);color:var(--fg);font:16px/1.5 system-ui,sans-serif}\
 main{max-width:34rem;margin:0 auto;padding:12vh 1.5rem 2rem;text-align:center}\
 h1{font-size:1.5rem;margin:0 0 .75rem}p{margin:.5rem 0}.quiet{color:var(--muted)}\
-.problem{color:var(--bad)}.code{font:600 2.25rem/1.2 ui-monospace,monospace;letter-spacing:.12em;margin:1rem 0}\
+.problem{color:var(--bad)}.print{font:.95rem/1.6 ui-monospace,monospace;overflow-wrap:anywhere}.code{font:600 2.25rem/1.2 ui-monospace,monospace;letter-spacing:.12em;margin:1rem 0}\
 .qr{width:12rem;height:12rem;background:#fff;padding:.5rem;border-radius:.5rem;margin:1rem auto 0;display:block}\
 form{display:flex;flex-direction:column;gap:.5rem;text-align:left;margin-top:1.5rem}\
 input{font:inherit;padding:.6rem .75rem;border:1px solid var(--muted);border-radius:.5rem;background:transparent;color:inherit}\

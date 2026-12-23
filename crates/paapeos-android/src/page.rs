@@ -9,7 +9,7 @@
 use crate::auth::FinishError;
 use crate::entry::Refusal;
 use crate::update::Failure;
-use paapeos_client::ClientError;
+use paapeos_client::{ClientError, Trouble};
 use paapeos_core::apps::Version;
 use paapeos_core::presentation::format::bytes;
 use paapeos_core::presentation::i18n::{I18n, Lang};
@@ -21,18 +21,20 @@ use paapeos_desktop::signin::{SignInError, SignedOut};
 pub enum Problem {
     /// What was typed cannot be used.
     Refused(Refusal),
-    /// The server did not answer.
-    Unreachable {
-        /// The server's address.
-        url: String,
-        /// What the connection said.
-        reason: String,
-    },
     /// Nobody this phone trusts signed the server's certificate: the page
     /// says how to install the household's authority.
     Untrusted {
         /// The server's address.
         url: String,
+    },
+    /// Something about reaching the server a person can do something about.
+    Trouble {
+        /// The server's address.
+        url: String,
+        /// What it is.
+        trouble: Trouble,
+        /// What the connection or the server said.
+        reason: String,
     },
     /// The server answered something the client cannot go on with.
     Server {
@@ -70,10 +72,14 @@ impl Problem {
         let (url, reason) = (url.to_owned(), error.to_string());
         match error {
             _ if error.untrusted_authority() => Problem::Untrusted { url },
-            ClientError::Unreachable(_) | ClientError::Timeout(_) => {
-                Problem::Unreachable { url, reason }
-            }
-            _ => Problem::Server { url, reason },
+            _ => match error.trouble() {
+                Some(trouble) => Problem::Trouble {
+                    url,
+                    trouble,
+                    reason,
+                },
+                None => Problem::Server { url, reason },
+            },
         }
     }
 
@@ -105,7 +111,11 @@ impl Problem {
             Problem::Refused(Refusal::Insecure) => t("android.refused.https"),
             Problem::Refused(Refusal::Ticket) => t("android.refused.ticket"),
             Problem::Refused(Refusal::Invitation) => t("android.refused.invitation"),
-            Problem::Unreachable { url, reason } => at("desktop.unreachable", url, reason),
+            Problem::Trouble {
+                url,
+                trouble,
+                reason,
+            } => format!("{} ({reason})", t(trouble.key()).replace("{url}", url)),
             Problem::Untrusted { url } => t("android.untrusted.lead").replace("{url}", url),
             Problem::Server { url, reason } => at("android.problem.server", url, reason),
             Problem::ShellOff => t("android.shell_off"),
@@ -428,8 +438,9 @@ mod tests {
             Problem::Refused(Refusal::Insecure),
             Problem::Refused(Refusal::Ticket),
             Problem::Refused(Refusal::Invitation),
-            Problem::Unreachable {
+            Problem::Trouble {
                 url: url(),
+                trouble: Trouble::Away,
                 reason: reason(),
             },
             Problem::Untrusted { url: url() },
@@ -606,7 +617,7 @@ mod tests {
             Problem::client(url, &ClientError::Unreachable(reason))
         };
         for why in ["NotValidForName", "BadSignature"] {
-            assert!(matches!(failed(why), Problem::Unreachable { .. }), "{why}");
+            assert!(matches!(failed(why), Problem::Trouble { .. }), "{why}");
         }
         let problem = failed("UnknownIssuer");
         assert_eq!(problem, Problem::Untrusted { url: url.into() });
