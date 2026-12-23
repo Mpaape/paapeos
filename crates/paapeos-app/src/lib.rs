@@ -904,13 +904,23 @@ impl Service {
 
     /// `workload`, with the source filled in when it names none and one
     /// service can restart workloads: what a client of one source at a time
-    /// (before ADR 24) sends.
+    /// (before ADR 24) sends. When the caller acts on none, the only one
+    /// there is, if they see its workloads: a refusal then names it.
     #[must_use]
     pub fn with_source(&self, mut workload: WorkloadRef) -> WorkloadRef {
-        if workload.source.is_empty() && self.providers.control.len() == 1 {
-            workload
-                .source
-                .clone_from(&self.providers.control[0].source);
+        if workload.source.is_empty() {
+            let sees = |id: &str| self.providers.cluster.iter().any(|one| one.source == id);
+            let source = match (
+                self.providers.control.as_slice(),
+                self.whole().providers.control.as_slice(),
+            ) {
+                ([one], _) => Some(&one.source),
+                ([], [one]) if sees(&one.source) => Some(&one.source),
+                _ => None,
+            };
+            if let Some(source) = source {
+                workload.source.clone_from(source);
+            }
         }
         workload
     }
