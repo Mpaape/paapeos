@@ -71,3 +71,15 @@ async fn a_newer_server_with_unknown_features_is_compatible() {
     assert!(client.require("teleport").await.is_ok());
     assert!(client.schema().await.unwrap()["$defs"].is_object());
 }
+
+#[tokio::test]
+async fn no_code_is_asked_for_by_a_client_the_server_does_not_serve() {
+    use paapeos_client::approval;
+    let newer = fake(json!({ "name": "paapeos", "version": "9.1.0", "api": 1, "min_client": "9.0.0", "features": [] })).await;
+    let error = approval::ask(&newer, "laptop").await.unwrap_err();
+    assert_eq!(error.kind(), "incompatible");
+    // One that fits is asked: this fake has no such route.
+    let same = fake(json!({ "name": "paapeos", "version": "0.14.0" })).await;
+    let error = approval::ask(&same, "laptop").await.unwrap_err();
+    assert_eq!(error.kind(), "not_found");
+}

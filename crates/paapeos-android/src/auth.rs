@@ -219,7 +219,10 @@ pub async fn redeem_invitation(
     vault: &impl Vault,
 ) -> Result<String, FinishError> {
     let config = authorities::config(server)?;
-    let credential = Client::new(config.clone())?.enrol_device(ticket).await?;
+    let client = Client::new(config.clone())?;
+    // Before the invitation is spent: it works once.
+    paapeos_client::approval::fits(&client).await?;
+    let credential = client.enrol_device(ticket).await?;
     vault.store(config.base().as_str(), &credential.access_token)?;
     Ok(credential.access_token)
 }

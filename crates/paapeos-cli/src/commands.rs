@@ -3,18 +3,19 @@
 use crate::args::{
     module_api_path, Cli, Command, Global, SessionsAction, ShellCommand, Target, ThemeCommand,
 };
-use crate::config::{self, Settings, TokenSource};
+use crate::config::{self, remember_server, Settings, TokenSource};
 use crate::failure;
 use crate::render::{self, Line, Paint, Role, Span};
 use crate::text::{clean, clean_document};
 use crate::{CliError, Texts};
 use clap::CommandFactory;
+use paapeos_client::approval::{self, SignInError};
 use paapeos_client::reports::Shelf;
-use paapeos_client::{Client, ClientConfig, ClientError, DevicePoll, RestartOutcome, ToolInfo};
+use paapeos_client::{Client, ClientConfig, ClientError, RestartOutcome, ToolInfo};
 use paapeos_core::games::{GameQuery, PAGE};
 use paapeos_core::model::{AuditOutcome, Health, Module};
 use paapeos_core::presentation::ui::{Block, Cell, Column, Tone};
-use paapeos_core::session::{DeviceInvitation, DeviceRefusal, SessionKind};
+use paapeos_core::session::{DeviceInvitation, SessionKind};
 use paapeos_core::Section;
 use serde_json::{json, Value};
 use std::io::{IsTerminal, Write};
@@ -76,7 +77,7 @@ where
         Err(error) => {
             let settings = Settings::for_an_error(&cli.global);
             let texts = Texts::new(settings.lang);
-            let shelf = settings.state_dir.map(Shelf::new);
+            let shelf = settings.state_dir.clone().map(Shelf::new);
             let kept = failure::keep(&error, name_of(args), shelf.as_ref(), &texts);
             if json {
                 // The action catalog's envelope as the server sent it
@@ -96,7 +97,9 @@ where
                 };
                 let _ = writeln!(out, "{}", pretty(&body));
             } else {
-                for line in failure::error_lines(&error, &texts, cli.global.verbose, kept) {
+                let explained = crate::explain::error(&settings, &texts, &error).await;
+                let verbose = cli.global.verbose;
+                for line in failure::lines_of(&error, &texts, verbose, kept, explained) {
                     eprintln!("{line}");
                 }
             }
@@ -182,6 +185,7 @@ pub async fn execute(cli: &Cli, settings: &Settings, out: &mut dyn Write) -> Res
     };
     match &cli.command {
         Command::Login { device, prompt } => {
+            let settings = &known_house(settings, &mut ctx).await?;
             return if login_by_device(&cli.global, *device, *prompt) {
                 device_login(settings, &mut ctx).await
             } else {
@@ -189,6 +193,10 @@ pub async fn execute(cli: &Cli, settings: &Settings, out: &mut dyn Write) -> Res
             };
         }
         Command::Logout => return logout(settings, &mut ctx).await,
+        Command::Trust { command } => {
+            let house = unproven_house(settings, &texts)?;
+            return crate::trust::run(&house, command, &mut ctx).await;
+        }
         Command::Report { note, yes, discard } => {
             let note = note.as_deref();
             return failure::report(settings, note, *yes, *discard, &mut ctx).await;
@@ -379,7 +387,6 @@ pub async fn execute(cli: &Cli, settings: &Settings, out: &mut dyn Write) -> Res
         Command::Security {
             command: Some(command),
         } => crate::security::run(&client, command, &mut ctx).await,
-        Command::Trust { command } => crate::trust::run(&client, command, &mut ctx).await,
         Command::Actions { command } => {
             crate::actions::run(&client, command.as_ref(), &mut ctx).await
         }
@@ -436,15 +443,101 @@ pub fn client(settings: &Settings, texts: &Texts) -> Result<Client, CliError> {
         .with_lang(settings.lang)
         .named("cli");
     if let Some(source) = &settings.token {
+        warn_in_clear(config.base(), texts);
         config = config.with_token(source.read()?);
     }
     if let Some(path) = &settings.ca_cert {
-        let pem = std::fs::read(path).map_err(|error| {
-            ClientError::Config(format!("cannot read {}: {error}", path.display()))
-        })?;
-        config = config.extra_ca_pem(pem);
+        config = config.extra_ca_pem(read_authority(path)?);
     }
     Ok(Client::new(config)?)
+}
+
+fn read_authority(path: &Path) -> Result<Vec<u8>, CliError> {
+    std::fs::read(path).map_err(|error| {
+        CliError::Client(ClientError::Config(format!(
+            "cannot read {}: {error}",
+            path.display()
+        )))
+    })
+}
+
+/// Says that a credential crosses a network in clear, once per command.
+fn warn_in_clear(url: &paapeos_client::Url, texts: &Texts) {
+    static SAID: std::sync::Once = std::sync::Once::new();
+    if config::in_clear(url) {
+        SAID.call_once(|| {
+            let said = texts.fill("cli.connect.plain_http", &[("url", url.as_str())]);
+            eprintln!("{}", clean(&said));
+        });
+    }
+}
+
+/// The house as `paapeos trust` asks it: with nothing it was given to trust
+/// it by.
+fn unproven_house(settings: &Settings, texts: &Texts) -> Result<crate::trust::House, CliError> {
+    let url = settings
+        .url
+        .as_deref()
+        .ok_or_else(|| CliError::Usage(texts.t("cli.no_server")))?;
+    let own = settings
+        .file
+        .url
+        .as_deref()
+        .is_some_and(|own| config::same_server(url, &config::with_scheme(own)));
+    Ok(crate::trust::House {
+        plain: ClientConfig::new(url)?
+            .with_timeout(settings.timeout)
+            .with_lang(settings.lang)
+            .named("cli"),
+        token: settings.token.as_ref().map(TokenSource::read).transpose()?,
+        config: own.then(|| settings.path.clone()),
+    })
+}
+
+/// The settings to sign in with at a house: as they are when this machine
+/// can check who answers, else with the authority the person compared just
+/// now. One given with `--ca-cert` for the first time is shown, to compare.
+async fn known_house(settings: &Settings, ctx: &mut Ctx<'_>) -> Result<Settings, CliError> {
+    let anonymous = Settings {
+        token: None,
+        ..settings.clone()
+    };
+    if let Err(error) = client(&anonymous, ctx.texts)?.trust().await {
+        if error.untrusted_authority() {
+            let house = unproven_house(&anonymous, ctx.texts)?;
+            let authority = match crate::trust::compare(&house.plain, ctx).await {
+                // It has no authority to show, so there is nothing to compare.
+                Err(CliError::Client(ClientError::NotFound(_))) => {
+                    let url = house.plain.base().as_str();
+                    let said = ctx.texts.fill("cli.login.no_authority", &[("url", url)]);
+                    return Err(CliError::Usage(said));
+                }
+                compared => compared?,
+            };
+            let kept =
+                config::keep_authority(&settings.path, &authority.file_name(), &authority.pem)?;
+            return Ok(Settings {
+                ca_cert: Some(kept),
+                ..settings.clone()
+            });
+        }
+    }
+    if let Some(path) = settings
+        .ca_cert
+        .as_deref()
+        .filter(|path| settings.file.ca_cert.as_deref() != Some(path))
+    {
+        let pem = read_authority(path)?;
+        if let Some(authority) = crate::trust::store::Authority::of(&String::from_utf8_lossy(&pem))
+        {
+            let lines = [
+                Line::of(ctx.t("cli.login.authority"), Role::Muted),
+                Line::of(authority.fingerprint, Role::Code),
+            ];
+            eprintln!("{}", ctx.paint.lines(&lines));
+        }
+    }
+    Ok(settings.clone())
 }
 
 /// Where a command writes, and how.
@@ -895,7 +988,17 @@ async fn version(client: &Client, ctx: &mut Ctx<'_>) -> Result<(), CliError> {
             format!("paapeos {} · {}", env!("CARGO_PKG_VERSION"), client.base()),
             Role::Muted,
         ),
-    ])
+    ])?;
+    // The two numbers are of no use to whoever does not know they do not fit.
+    match paapeos_client::check_compatible(&server, env!("CARGO_PKG_VERSION")) {
+        Err(error) => {
+            let url = client.base().as_str();
+            let said = crate::explain::explained(ctx.texts, url, true, &error)
+                .map_or_else(|| error.to_string(), |said| said.line);
+            ctx.lines(&[Line::of(clean(&said), Role::Warn)])
+        }
+        Ok(()) => Ok(()),
+    }
 }
 
 /// `paapeos docs`: the reference pages compiled into this program, the
@@ -1109,21 +1212,19 @@ async fn login(
         .clone()
         .ok_or_else(|| CliError::Usage(ctx.t("cli.no_server")))?;
     let (source, token) = login_token(global, prompt, ctx.texts)?;
-    let mut config = ClientConfig::new(&url)?
-        .with_timeout(settings.timeout)
-        .with_token(token.clone());
-    if let Some(path) = &settings.ca_cert {
-        let pem = std::fs::read(path).map_err(|error| {
-            ClientError::Config(format!("cannot read {}: {error}", path.display()))
-        })?;
-        config = config.extra_ca_pem(pem);
-    }
-    let me = Client::new(config)?.whoami().await?;
-    if !me.signed_in {
-        return Err(CliError::Client(ClientError::Unauthorized(
-            ctx.t("cli.login.not_recognised"),
-        )));
-    }
+    let with_it = Settings {
+        token: Some(TokenSource::Literal(token.clone())),
+        ..settings.clone()
+    };
+    let client = client(&with_it, ctx.texts)?;
+    approval::fits(&client).await?;
+    let me = match client.whoami().await {
+        Ok(me) if me.signed_in => me,
+        Ok(_) | Err(ClientError::Unauthorized(_)) => {
+            return Err(CliError::NotRecognised(ctx.t("cli.login.not_recognised")))
+        }
+        Err(error) => return Err(error.into()),
+    };
     let warning = end_saved_credential(settings, ctx.texts).await;
     config::update_file(&settings.path, |table| {
         remember_server(table, &url, settings.ca_cert.as_deref());
@@ -1158,18 +1259,6 @@ async fn login(
     }
 }
 
-/// Writes into the configuration file what reaches the server a sign-in
-/// spoke to: its address and, when one was given, the certificate authority
-/// it answers with, so that the next command needs neither. The authority's
-/// path is made absolute: the next command may run in another directory.
-fn remember_server(table: &mut toml::Table, url: &str, ca_cert: Option<&Path>) {
-    table.insert("url".into(), url.into());
-    if let Some(path) = ca_cert {
-        let path = std::path::absolute(path).unwrap_or_else(|_| path.to_path_buf());
-        table.insert("ca_cert".into(), path.display().to_string().into());
-    }
-}
-
 /// The id of the session a device credential stands for: a credential a
 /// server handed to this device when a person approved it from another
 /// one, `paapeos_device_<id>_<secret>`. `None` for an API token.
@@ -1201,18 +1290,11 @@ async fn end_saved_credential(settings: &Settings, texts: &Texts) -> Option<Stri
         Ok(client) => client.revoke_session(&id).await.map_err(CliError::Client),
         Err(error) => Err(error),
     };
-    let reason = match revoked {
-        Ok(event) if event.outcome == AuditOutcome::Succeeded => return None,
-        Ok(event) => event.outcome.slug().to_string(),
-        Err(CliError::Client(ClientError::Unauthorized(_) | ClientError::NotFound(_))) => {
-            return None
-        }
-        Err(error) => error.to_string(),
-    };
-    Some(texts.fill(
-        "cli.logout.not_revoked",
-        &[("id", &id), ("reason", &reason)],
-    ))
+    match revoked {
+        Ok(event) if event.outcome == AuditOutcome::Succeeded => None,
+        Err(CliError::Client(ClientError::Unauthorized(_) | ClientError::NotFound(_))) => None,
+        _ => Some(texts.fill("cli.logout.not_revoked", &[("device", &device_name())])),
+    }
 }
 
 /// How this device names itself when it asks to sign in: the program and
@@ -1242,7 +1324,9 @@ async fn device_login(settings: &Settings, ctx: &mut Ctx<'_>) -> Result<(), CliE
         ..settings.clone()
     };
     let client = client(&anonymous, ctx.texts)?;
-    let asked = client.device_code(&device_name()).await?;
+    // The credential comes back the same way.
+    warn_in_clear(client.base(), ctx.texts);
+    let asked = approval::ask(&client, &device_name()).await?;
     let minutes = asked.expires_in.div_ceil(60).to_string();
     let open = ctx.texts.fill(
         "cli.login.device_open",
@@ -1267,37 +1351,19 @@ async fn device_login(settings: &Settings, ctx: &mut Ctx<'_>) -> Result<(), CliE
     } else {
         ctx.lines(&lines)?;
     }
-    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(asked.expires_in);
-    let mut interval = asked.interval.max(1);
-    let credential = loop {
-        tokio::time::sleep(std::time::Duration::from_secs(interval)).await;
-        match client.device_token(&asked.device_code).await? {
-            DevicePoll::Approved(credential) => break credential,
-            DevicePoll::Refused(refusal) => match refusal.error {
-                DeviceRefusal::AuthorizationPending => {}
-                DeviceRefusal::SlowDown => interval += 5,
-                DeviceRefusal::AccessDenied => {
-                    return Err(CliError::NotDone(ctx.t("cli.login.device_denied")))
-                }
-                DeviceRefusal::ExpiredToken | DeviceRefusal::InvalidGrant => {
-                    return Err(CliError::NotDone(ctx.t("cli.login.device_expired")))
-                }
-                _ => {
-                    return Err(CliError::Client(ClientError::Status {
-                        status: 400,
-                        message: if refusal.error_description.is_empty() {
-                            refusal.error.slug().to_string()
-                        } else {
-                            refusal.error_description
-                        },
-                    }))
-                }
-            },
-        }
-        if std::time::Instant::now() >= deadline {
-            return Err(CliError::NotDone(ctx.t("cli.login.device_expired")));
-        }
-    };
+    let waited = approval::wait(
+        &client,
+        &asked.device_code,
+        asked.interval,
+        asked.expires_in,
+        tokio::time::sleep,
+    );
+    let credential = waited.await.map_err(|error| match error {
+        SignInError::Denied => CliError::NotDone(ctx.t("cli.login.device_denied")),
+        SignInError::Expired => CliError::NotDone(ctx.t("cli.login.device_expired")),
+        SignInError::Client(error) => CliError::Client(error),
+        other => CliError::NotDone(other.to_string()),
+    })?;
     let warning = end_saved_credential(settings, ctx.texts).await;
     config::update_file(&settings.path, |table| {
         remember_server(table, &url, settings.ca_cert.as_deref());

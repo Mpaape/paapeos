@@ -3,7 +3,7 @@
 //! two actions go through the catalog (`POST /api/v1/actions/{id}`).
 
 use crate::auth::Caller;
-use crate::{page, render, Shared};
+use crate::{page, views, Shared};
 use axum::extract::{Path, State};
 use axum::http::{header, HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
@@ -98,8 +98,9 @@ fn system(headers: &HeaderMap) -> Option<System> {
         .and_then(System::from_user_agent)
 }
 
-/// `GET /trust`: Trust this device, the reader's system first, with the
-/// fingerprint as text and as a QR code.
+/// `GET /trust`: Trust this house. One button and the steps for the
+/// reader's system; the fingerprint to compare, as text and as a QR code to
+/// read with a device already signed in (ADR 33); then the other systems.
 pub(crate) async fn trust_page(
     State(state): State<Shared>,
     Extension(caller): Extension<Caller>,
@@ -107,19 +108,13 @@ pub(crate) async fn trust_page(
 ) -> Response {
     let cx = state.ctx(&headers, &caller, Some(Module::Security));
     let tx = state.texts(cx.lang, caller.principal.as_ref());
-    let mut screen = state.service.trust_screen(&tx, system(&headers)).await;
-    // The fingerprint as a QR code too, to read with a device that is
-    // already signed in (ADR 33): a block a front end draws once.
-    if let Some(authority) = state.service.house_authority().await {
-        screen.blocks.insert(
-            1,
-            paapeos_core::presentation::ui::Block::Secret {
-                title: tx.t("security.fingerprint"),
-                note: tx.t("trust.qr_note"),
-                text: format!("SHA-256 {}", authority.fingerprint),
-                qr: true,
-            },
-        );
-    }
-    page(render::bare_screen(&cx, &screen))
+    let system = system(&headers);
+    let house = super::device::base_url(&state, &headers);
+    let guide = state.service.trust_guide(&tx, system, Some(&house)).await;
+    let home = crate::home_of(&state, &caller);
+    let then = match caller.principal {
+        Some(_) => views::After::GoOn(&home),
+        None => views::After::SignIn,
+    };
+    page(views::trust(&cx, &guide, system.is_some(), &then))
 }

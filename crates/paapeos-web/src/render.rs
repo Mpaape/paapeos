@@ -386,7 +386,7 @@ fn heading(title: &str) -> Html {
 /// Something to copy: the text, and a button that copies it. The button is
 /// hidden until the page's script finds a clipboard it may write to
 /// (ADR 11); without it the text is still there to select.
-fn copyable(cx: &Ctx, text: &str) -> Html {
+pub(crate) fn copyable(cx: &Ctx, text: &str) -> Html {
     html! {
         div class="code-box" {
             pre { code { (text) } }
@@ -919,13 +919,6 @@ pub fn screen(cx: &Ctx, screen: &Screen) -> Html {
         return still_screen(cx, screen);
     }
     layout(cx, &screen.title, body(cx, screen))
-}
-
-/// Draws a screen as a single card with no navigation: for a public page
-/// a visitor who is not signed in may open (Trust this device), which must
-/// not show the sections, the version or anything else of the lab.
-pub(crate) fn bare_screen(cx: &Ctx, screen: &Screen) -> Html {
-    crate::views::bare(cx, &screen.title, body(cx, screen))
 }
 
 /// Draws a screen that must not reload by itself: a form, or what a form

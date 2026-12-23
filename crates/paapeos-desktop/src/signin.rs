@@ -9,14 +9,10 @@
 //! there.
 
 use crate::vault::{Keeper, Kept};
-use paapeos_client::{Client, ClientConfig, ClientError, DevicePoll};
+use paapeos_client::approval;
+pub use paapeos_client::approval::SignInError;
+use paapeos_client::{Client, ClientConfig, ClientError};
 use paapeos_core::presentation::i18n::{I18n, Lang};
-use paapeos_core::session::DeviceRefusal;
-use std::future::Future;
-use std::time::Duration;
-
-/// Seconds a device waits more after each `slow_down` (RFC 8628 §3.5).
-const SLOW_DOWN: u64 = 5;
 
 /// The device's credential: shown by `Debug` as `<redacted>`, so it never
 /// lands in a log or a panic message by accident.
@@ -57,24 +53,6 @@ pub enum Start {
     },
     /// Nothing the server accepts: sign in by approval.
     SignIn,
-}
-
-/// Why signing in did not end with a credential.
-#[derive(Debug, thiserror::Error)]
-#[non_exhaustive]
-pub enum SignInError {
-    /// A person denied the request.
-    #[error("the request was denied")]
-    Denied,
-    /// The code expired before anyone approved it.
-    #[error("the code expired before it was approved")]
-    Expired,
-    /// The server refused it for another reason, in its words.
-    #[error("the server refused: {0}")]
-    Refused(String),
-    /// The server could not be asked.
-    #[error(transparent)]
-    Client(#[from] ClientError),
 }
 
 /// A request waiting for a person's approval.
@@ -232,7 +210,7 @@ pub async fn sign_out(config: &ClientConfig, keeper: &Keeper) -> Option<SignedOu
 /// [`ClientError`] when the server cannot be asked or refuses (too many
 /// requests, device sign-in not available).
 pub async fn ask(client: &Client, device_name: &str) -> Result<Pending, ClientError> {
-    let asked = client.device_code(device_name).await?;
+    let asked = approval::ask(client, device_name).await?;
     Ok(Pending {
         user_code: asked.user_code,
         verification_uri: asked.verification_uri,
@@ -252,62 +230,15 @@ pub async fn ask(client: &Client, device_name: &str) -> Result<Pending, ClientEr
 /// [`SignInError::Denied`], [`SignInError::Expired`], or
 /// [`SignInError::Refused`] with the server's reason.
 pub async fn wait(client: &Client, pending: &Pending) -> Result<Credential, SignInError> {
-    wait_with(
-        pending,
-        |code| {
-            let client = client.clone();
-            let code = code.to_string();
-            async move { client.device_token(&code).await }
-        },
+    approval::wait(
+        client,
+        &pending.device_code,
+        pending.interval,
+        pending.expires_in,
         tokio::time::sleep,
     )
     .await
-}
-
-/// [`wait`], with the poll and the sleep given, so its rules are tested
-/// without a clock.
-pub(crate) async fn wait_with<P, PF, S, SF>(
-    pending: &Pending,
-    mut poll: P,
-    mut sleep: S,
-) -> Result<Credential, SignInError>
-where
-    P: FnMut(&str) -> PF,
-    PF: Future<Output = Result<DevicePoll, ClientError>>,
-    S: FnMut(Duration) -> SF,
-    SF: Future<Output = ()>,
-{
-    let mut interval = pending.interval.max(1);
-    let mut waited = 0;
-    loop {
-        if waited >= pending.expires_in {
-            return Err(SignInError::Expired);
-        }
-        sleep(Duration::from_secs(interval)).await;
-        waited += interval;
-        match poll(&pending.device_code).await {
-            Ok(DevicePoll::Approved(credential)) => {
-                return Ok(Credential::new(credential.access_token))
-            }
-            Ok(DevicePoll::Refused(body)) => match body.error {
-                DeviceRefusal::AuthorizationPending => {}
-                DeviceRefusal::SlowDown => interval += SLOW_DOWN,
-                DeviceRefusal::AccessDenied => return Err(SignInError::Denied),
-                DeviceRefusal::ExpiredToken => return Err(SignInError::Expired),
-                other => {
-                    return Err(SignInError::Refused(if body.error_description.is_empty() {
-                        other.slug().to_string()
-                    } else {
-                        body.error_description
-                    }))
-                }
-            },
-            // The server or the network is away for a moment: the code is
-            // still good until it expires.
-            Err(ClientError::Unreachable(_) | ClientError::Timeout(_)) => {}
-            Err(error) => return Err(SignInError::Client(error)),
-        }
-    }
+    .map(|credential| Credential::new(credential.access_token))
 }
 
 /// Keeps the credential collected for the server `config` names.

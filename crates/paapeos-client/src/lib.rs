@@ -1,6 +1,7 @@
 #![doc = include_str!("../README.md")]
 
 mod actions;
+pub mod approval;
 mod apps;
 mod commands;
 mod comms;
@@ -17,6 +18,7 @@ pub mod reports;
 mod security;
 mod studio;
 mod study;
+mod trouble;
 mod types;
 mod updates;
 
@@ -28,6 +30,7 @@ pub use network::NetworkOutcome;
 pub use pool::TaskQuery;
 pub use reqwest::Url;
 pub use security::HouseAuthority;
+pub use trouble::Trouble;
 pub use types::{RestartOutcome, RouteInfo, ToolInfo, ToolResult, Version, WhoAmI};
 
 use paapeos_core::api::{
@@ -241,6 +244,7 @@ pub struct Client {
     base: Url,
     next_id: std::sync::Arc<AtomicU64>,
     reason: Option<HeaderValue>,
+    has_token: bool,
 }
 
 impl Client {
@@ -251,6 +255,13 @@ impl Client {
     /// [`ClientError::Config`] when a CA bundle is not valid PEM, the token
     /// cannot be sent in a header, or the TLS stack cannot start.
     pub fn new(config: ClientConfig) -> Result<Client, ClientError> {
+        Client::build(config, true)
+    }
+
+    /// A client whose connections are `verified`, or prove nothing of who
+    /// answers. Only [`Client::unverified_authority`] asks for the latter.
+    fn build(config: ClientConfig, verified: bool) -> Result<Client, ClientError> {
+        let has_token = config.has_token();
         let mut headers = HeaderMap::new();
         headers.insert(ACCEPT, HeaderValue::from_static("application/json"));
         if let Some(token) = &config.token {
@@ -275,6 +286,9 @@ impl Client {
         if !config.system_proxy {
             builder = builder.no_proxy();
         }
+        if !verified {
+            builder = builder.danger_accept_invalid_certs(true);
+        }
         for pem in &config.extra_ca_pem {
             let certificates = reqwest::Certificate::from_pem_bundle(pem)
                 .map_err(|error| ClientError::Config(format!("invalid CA bundle: {error}")))?;
@@ -295,6 +309,7 @@ impl Client {
             base: config.base,
             next_id: std::sync::Arc::new(AtomicU64::new(1)),
             reason: None,
+            has_token,
         })
     }
 
@@ -319,6 +334,12 @@ impl Client {
     #[must_use]
     pub fn base(&self) -> &Url {
         &self.base
+    }
+
+    /// Whether it was given a token to send.
+    #[must_use]
+    pub fn has_token(&self) -> bool {
+        self.has_token
     }
 
     fn url(&self, path: &str) -> Result<Url, ClientError> {
@@ -965,7 +986,7 @@ impl Client {
         if status.is_success() {
             return decode(path, &text);
         }
-        Err(refusal_error(status.as_u16(), path, &text))
+        Err(ClientError::from_status(status.as_u16(), path, &text))
     }
 
     /// `POST /api/v1/device/token`: one poll for the credential of a device
@@ -986,7 +1007,7 @@ impl Client {
         }
         match serde_json::from_str::<DeviceRefusalBody>(&text) {
             Ok(body) if matches!(status.as_u16(), 400 | 429 | 503) => Ok(DevicePoll::Refused(body)),
-            _ => Err(refusal_error(status.as_u16(), path, &text)),
+            _ => Err(ClientError::from_status(status.as_u16(), path, &text)),
         }
     }
 
@@ -1196,22 +1217,6 @@ impl DevicePoll {
             DevicePoll::Approved(_) => None,
             DevicePoll::Refused(body) => Some(body.error),
         }
-    }
-}
-
-/// The error of a refused device request: the server's sentence when it
-/// wrote one.
-fn refusal_error(status: u16, path: &str, text: &str) -> ClientError {
-    match serde_json::from_str::<DeviceRefusalBody>(text) {
-        Ok(body) if status != 404 => ClientError::Status {
-            status,
-            message: if body.error_description.is_empty() {
-                body.error.slug().to_string()
-            } else {
-                body.error_description
-            },
-        },
-        _ => ClientError::from_status(status, path, text),
     }
 }
 

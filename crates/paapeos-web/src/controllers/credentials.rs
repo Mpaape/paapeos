@@ -5,7 +5,7 @@
 
 use crate::auth::{Caller, Via};
 use crate::controllers::actions::CSRF_HEADER;
-use crate::controllers::device::Ticked;
+use crate::controllers::device::{provider_of, Ticked};
 use crate::views;
 use crate::{page, same_origin, Shared};
 use axum::body::Bytes;
@@ -27,7 +27,7 @@ pub(crate) struct CredentialList {
 
 fn status_of(error: &CredentialError) -> StatusCode {
     match error {
-        CredentialError::NotAllowed(_) => StatusCode::FORBIDDEN,
+        CredentialError::NotAllowed(_) | CredentialError::NeedsProof => StatusCode::FORBIDDEN,
         CredentialError::Invalid(_) => StatusCode::BAD_REQUEST,
         CredentialError::Taken(_) | CredentialError::Full | CredentialError::OwnFull => {
             StatusCode::CONFLICT
@@ -121,6 +121,7 @@ pub(crate) async fn api_create(
             &principal,
             in_person(&caller),
             caller.session.as_deref(),
+            "",
             request,
         )
         .await
@@ -160,17 +161,20 @@ pub(crate) async fn api_revoke(
 #[derive(Deserialize)]
 pub(crate) struct IssueForm {
     #[serde(default)]
-    name: String,
+    pub(crate) name: String,
     #[serde(default)]
-    kind: String,
+    pub(crate) kind: String,
     #[serde(default)]
-    role: String,
+    pub(crate) role: String,
     #[serde(default)]
-    expires_in_days: String,
+    pub(crate) expires_in_days: String,
     #[serde(flatten)]
-    reads: Ticked,
+    pub(crate) reads: Ticked,
     #[serde(default)]
     csrf: String,
+    /// The issuer's own token, typed again: needed to give out operator.
+    #[serde(default)]
+    token: String,
 }
 
 /// The revoke button of the Programs page.
@@ -190,6 +194,9 @@ pub(crate) enum Outcome<'a> {
     Issued(&'a IssuedCredential),
     /// What was asked was refused or failed.
     Problem(String),
+    /// A program that acts was asked for without the issuer's own proof:
+    /// what was sent, to send again with it.
+    NeedsProof(&'a IssueForm),
 }
 
 async fn render_page(
@@ -204,7 +211,9 @@ async fn render_page(
         None => Err(CredentialError::NotAllowed("sign in".into())),
     };
     let cx = state.ctx(headers, caller, None);
-    let markup = views::credentials(&cx, &list, &outcome, state.auth.sso().is_some());
+    let provider = provider_of(state, caller).await;
+    let single_sign_on = state.auth.sso().is_some();
+    let markup = views::credentials(&cx, &list, &outcome, single_sign_on, provider.as_ref());
     (status, page(markup)).into_response()
 }
 
@@ -268,10 +277,21 @@ pub(crate) async fn page_issue(
             &principal,
             in_person(&caller),
             caller.session.as_deref(),
+            &form.token,
             request,
         )
         .await
     {
+        Err(CredentialError::NeedsProof) => {
+            render_page(
+                &state,
+                &caller,
+                &headers,
+                Outcome::NeedsProof(&form),
+                StatusCode::FORBIDDEN,
+            )
+            .await
+        }
         Ok(issued) => {
             render_page(
                 &state,

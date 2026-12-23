@@ -1,0 +1,252 @@
+//! Waiting for a person to approve this device (RFC 8628): one loop for the
+//! command line, the desktop and Android, so that none of them gives up a
+//! code that is still good.
+
+use crate::trouble::Trouble;
+use crate::{Client, ClientError, DevicePoll};
+use paapeos_core::session::{DeviceAuthorization, DeviceCredential, DeviceRefusal};
+use std::future::Future;
+use std::time::Duration;
+
+/// Seconds a device waits more after each `slow_down` (RFC 8628 §3.5).
+const SLOW_DOWN: u64 = 5;
+
+/// Why signing in did not end with a credential.
+#[derive(Debug, thiserror::Error)]
+#[non_exhaustive]
+pub enum SignInError {
+    /// A person denied the request.
+    #[error("the request was denied")]
+    Denied,
+    /// The code expired before anyone approved it, or the server no longer
+    /// knows it: a restart cancels the codes that wait.
+    #[error("the code expired before it was approved")]
+    Expired,
+    /// The server refused it for another reason, in its words.
+    #[error("the server refused: {0}")]
+    Refused(String),
+    /// The server could not be asked.
+    #[error(transparent)]
+    Client(#[from] ClientError),
+}
+
+/// Asks `client`'s server for a code, as `device_name`, once it is known
+/// that the two fit ([`fits`]): nobody walks to another device to approve a
+/// program that the server does not serve.
+///
+/// # Errors
+///
+/// [`ClientError::Incompatible`]; any other [`ClientError`] from asking.
+pub async fn ask(client: &Client, device_name: &str) -> Result<DeviceAuthorization, ClientError> {
+    fits(client).await?;
+    client.device_code(device_name).await
+}
+
+/// Whether this program and `client`'s server fit (ADR 21). A server that
+/// does not answer that question is told apart by what is asked next.
+///
+/// # Errors
+///
+/// [`ClientError::Incompatible`], and nothing else.
+pub async fn fits(client: &Client) -> Result<(), ClientError> {
+    match client.compatibility().await {
+        Err(error @ ClientError::Incompatible { .. }) => Err(error),
+        _ => Ok(()),
+    }
+}
+
+/// Waits for a person to approve the request `device_code` stands for,
+/// asking `client`'s server every `interval` seconds for `expires_in`
+/// seconds; `sleep` waits.
+///
+/// # Errors
+///
+/// [`SignInError::Denied`], [`SignInError::Expired`], or
+/// [`SignInError::Refused`] with the server's reason.
+pub async fn wait<S, SF>(
+    client: &Client,
+    device_code: &str,
+    interval: u64,
+    expires_in: u64,
+    sleep: S,
+) -> Result<DeviceCredential, SignInError>
+where
+    S: FnMut(Duration) -> SF,
+    SF: Future<Output = ()>,
+{
+    let poll = || client.device_token(device_code);
+    wait_with(interval, expires_in, poll, sleep).await
+}
+
+/// [`wait`], with the poll given too, so its rules are tested without a
+/// server or a clock.
+///
+/// # Errors
+///
+/// As [`wait`].
+pub async fn wait_with<P, PF, S, SF>(
+    interval: u64,
+    expires_in: u64,
+    mut poll: P,
+    mut sleep: S,
+) -> Result<DeviceCredential, SignInError>
+where
+    P: FnMut() -> PF,
+    PF: Future<Output = Result<DevicePoll, ClientError>>,
+    S: FnMut(Duration) -> SF,
+    SF: Future<Output = ()>,
+{
+    let mut interval = interval.max(1);
+    let mut waited = 0;
+    loop {
+        if waited >= expires_in {
+            return Err(SignInError::Expired);
+        }
+        sleep(Duration::from_secs(interval)).await;
+        waited += interval;
+        match poll().await {
+            Ok(DevicePoll::Approved(credential)) => return Ok(credential),
+            Ok(DevicePoll::Refused(body)) => match body.error {
+                DeviceRefusal::AuthorizationPending => {}
+                DeviceRefusal::SlowDown => interval += SLOW_DOWN,
+                DeviceRefusal::AccessDenied => return Err(SignInError::Denied),
+                DeviceRefusal::ExpiredToken | DeviceRefusal::InvalidGrant => {
+                    return Err(SignInError::Expired)
+                }
+                other => {
+                    return Err(SignInError::Refused(if body.error_description.is_empty() {
+                        other.slug().to_string()
+                    } else {
+                        body.error_description
+                    }))
+                }
+            },
+            // The server, its proxy or the network is away for a moment: the
+            // code is still good until it expires.
+            Err(error) if error.trouble().is_some_and(Trouble::passes) => {}
+            Err(error) => return Err(SignInError::Client(error)),
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use paapeos_core::session::DeviceRefusalBody;
+    use std::sync::{Arc, Mutex};
+
+    fn refused(error: DeviceRefusal) -> Result<DevicePoll, ClientError> {
+        Ok(DevicePoll::Refused(DeviceRefusalBody {
+            error,
+            error_description: String::new(),
+        }))
+    }
+
+    fn approved(token: &str) -> Result<DevicePoll, ClientError> {
+        let credential: paapeos_core::session::DeviceCredential = serde_json::from_value(
+            serde_json::json!({ "access_token": token, "token_type": "Bearer", "expires_in": 3600, "session": "s1", "name": "owner/desktop", "role": "viewer" }),
+        )
+        .unwrap();
+        Ok(DevicePoll::Approved(credential))
+    }
+
+    /// Runs the wait over scripted answers, for a code of `interval` and
+    /// `expires_in` seconds; returns its result and the waits.
+    async fn run(
+        answers: Vec<Result<DevicePoll, ClientError>>,
+        (interval, expires_in): (u64, u64),
+    ) -> (Result<DeviceCredential, SignInError>, Vec<u64>) {
+        let answers = Arc::new(Mutex::new(answers.into_iter()));
+        let slept = Arc::new(Mutex::new(Vec::new()));
+        let result = {
+            let slept = slept.clone();
+            wait_with(
+                interval,
+                expires_in,
+                move || {
+                    let next = answers.lock().unwrap().next().expect("one poll too many");
+                    async move { next }
+                },
+                move |duration| {
+                    slept.lock().unwrap().push(duration.as_secs());
+                    async {}
+                },
+            )
+            .await
+        };
+        let slept = slept.lock().unwrap().clone();
+        (result, slept)
+    }
+
+    #[tokio::test]
+    async fn it_waits_the_interval_and_collects_the_credential() {
+        let (result, slept) = run(
+            vec![
+                refused(DeviceRefusal::AuthorizationPending),
+                refused(DeviceRefusal::AuthorizationPending),
+                approved("paapeos_device_a_b"),
+            ],
+            (5, 600),
+        )
+        .await;
+        assert_eq!(result.unwrap().access_token, "paapeos_device_a_b");
+        assert_eq!(slept, vec![5, 5, 5]);
+    }
+
+    #[tokio::test]
+    async fn slow_down_adds_five_seconds_from_then_on() {
+        let (result, slept) = run(
+            vec![
+                refused(DeviceRefusal::SlowDown),
+                refused(DeviceRefusal::AuthorizationPending),
+                refused(DeviceRefusal::SlowDown),
+                approved("paapeos_device_a_b"),
+            ],
+            (5, 600),
+        )
+        .await;
+        assert!(result.is_ok());
+        assert_eq!(slept, vec![5, 10, 10, 15]);
+    }
+
+    #[tokio::test]
+    async fn a_denial_or_an_expiry_ends_the_wait() {
+        let (denied, _) = run(vec![refused(DeviceRefusal::AccessDenied)], (5, 600)).await;
+        assert!(matches!(denied, Err(SignInError::Denied)));
+        let (expired, _) = run(vec![refused(DeviceRefusal::ExpiredToken)], (5, 600)).await;
+        assert!(matches!(expired, Err(SignInError::Expired)));
+        // A restarted server knows no code of before: another one is needed.
+        let (gone, _) = run(vec![refused(DeviceRefusal::InvalidGrant)], (5, 600)).await;
+        assert!(matches!(gone, Err(SignInError::Expired)));
+        let (odd, _) = run(vec![refused(DeviceRefusal::InvalidRequest)], (5, 600)).await;
+        assert!(matches!(odd, Err(SignInError::Refused(_))));
+    }
+
+    #[tokio::test]
+    async fn it_stops_asking_once_the_code_has_expired() {
+        let answers = (0..10)
+            .map(|_| refused(DeviceRefusal::AuthorizationPending))
+            .collect();
+        let (result, slept) = run(answers, (5, 12)).await;
+        assert!(matches!(result, Err(SignInError::Expired)));
+        assert_eq!(slept, vec![5, 5, 5], "about twelve seconds of waiting");
+    }
+
+    #[tokio::test]
+    async fn an_unreachable_server_is_asked_again_until_the_code_expires() {
+        let (result, slept) = run(
+            vec![
+                Err(ClientError::Unreachable("down".into())),
+                Err(ClientError::Timeout("/api/v1/device/token".into())),
+                // The house's proxy, while the server behind it restarts.
+                Err(ClientError::from_status(502, "api/v1/device/token", "")),
+                Err(ClientError::from_status(503, "api/v1/device/token", "")),
+                approved("paapeos_device_a_b"),
+            ],
+            (5, 600),
+        )
+        .await;
+        assert_eq!(result.unwrap().access_token, "paapeos_device_a_b");
+        assert_eq!(slept, vec![5; 5]);
+    }
+}
