@@ -326,6 +326,16 @@ fn place_command(target: &Target) -> String {
         Target::StudyDeck { deck } => format!("paapeos study cards {deck}"),
         Target::StudyReview { deck, .. } => format!("paapeos study review {deck}"),
         Target::Converter { .. } => "paapeos games".to_string(),
+        Target::GameSend { source, game, app } => {
+            let mut command = format!("paapeos actions run games_send source={source}");
+            if let Some(game) = game {
+                command.push_str(&format!(" game={game}"));
+            }
+            if let Some(app) = app {
+                command.push_str(&format!(" app={app}"));
+            }
+            format!("{command} television=ID")
+        }
         Target::GameLibrary {
             search,
             platform,

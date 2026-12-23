@@ -11,12 +11,14 @@ mod failure;
 mod follow;
 mod games;
 mod home;
+mod house;
 mod js;
 mod media;
 mod net;
 mod pictures;
 mod probe;
 mod requests;
+mod sent;
 mod this_tv;
 mod watch;
 
@@ -65,6 +67,8 @@ enum Place {
     ThisTv,
     /// The same, with the question of signing out open.
     SigningOut,
+    /// Writing the address of the house.
+    House,
     Search,
     /// The titles asked for that are on their way.
     Requests,
@@ -74,6 +78,8 @@ enum Place {
     Play(crate::games::Computer),
     /// A chosen console, on its way to being the one in the converter.
     Console(crate::consoles::Console),
+    /// A game sent here, asked about over what was on the screen.
+    Sent(paapeos_core::games::SentGame),
     /// The page of a series, a season, a film or an episode.
     Title {
         source: String,
@@ -234,6 +240,8 @@ enum Act {
     Search,
     /// Search for what is written.
     Results,
+    /// Go to the house at the address that is written.
+    Connect,
     /// A letter of the search, or what takes some away.
     Write(Leads),
     /// A subtitle to ask of a manager, in a language.
@@ -247,6 +255,8 @@ enum Act {
     Playback(Control),
     /// Sign this television out: the question was answered.
     SignOut,
+    /// Play the game that was sent here.
+    Sent,
     /// What the hand-over screen offers.
     Watch(Position),
     /// A tile of the screen of a failure.
@@ -488,8 +498,11 @@ impl App {
         let place = self.history.current();
         if matches!(
             place,
-            Place::Play(_)
+            // A house not chosen yet has no places.
+            Place::House
+                | Place::Play(_)
                 | Place::Console(_)
+                | Place::Sent(_)
                 | Place::Media(MediaTarget::Film { .. } | MediaTarget::Here { .. })
         ) {
             return bands;
@@ -521,10 +534,12 @@ impl App {
         match self.history.current() {
             Place::Home => "home",
             Place::ThisTv | Place::SigningOut => "this-tv",
+            Place::House => "house",
             Place::Search => "search",
             Place::Requests => "requests",
             Place::Games => "games",
             Place::Play(_) | Place::Console(_) => "play",
+            Place::Sent(_) => "sent",
             Place::Title { .. } => "title",
             Place::Details(_) => "details",
             Place::SignIn => "sign-in",
@@ -540,6 +555,8 @@ impl App {
         match self.place() {
             "sign-in" => "sign_in",
             "this-tv" => "this_tv",
+            // Part of playing, for who reads a report.
+            "sent" => "play",
             name => name,
         }
     }
@@ -776,9 +793,15 @@ impl App {
                 title: title.clone(),
             }),
             Leads::Season { source, item } => Act::Season(source.clone(), item.clone()),
-            Leads::Search if *self.history.current() != Place::Search => Act::Go(Place::Search),
+            // From elsewhere it leads to the letters; there, and where the
+            // address is written, it is the field.
+            Leads::Search if !matches!(self.history.current(), Place::Search | Place::House) => {
+                Act::Go(Place::Search)
+            }
             Leads::Search => Act::Search,
             Leads::Results => Act::Results,
+            Leads::House => Act::Go(Place::House),
+            Leads::Connect => Act::Connect,
             write @ (Leads::Type(_) | Leads::Erase | Leads::Clear) => Act::Write(write.clone()),
             Leads::Subtitle { source, language } => Act::Subtitle(source.clone(), language.clone()),
             Leads::Back => Act::Back,
@@ -809,6 +832,7 @@ impl App {
                 Act::Go(Place::Console(console.clone()))
             }
             Leads::Play(crate::games::Play::Title(title)) => Act::Say(games::open_title(title)),
+            Leads::Sent => Act::Sent,
             Leads::Nowhere => Act::Go(Place::Details(item.clone())),
         }
     }
@@ -842,6 +866,12 @@ fn no_house() -> Band {
 fn show() {
     let ask = with(|app| {
         app.shown += 1;
+        // Nothing but its address can be asked of a house nobody named.
+        if app.settings.server.is_none()
+            && !matches!(app.history.current(), Place::Diagnosis | Place::House)
+        {
+            app.history = History::new(Place::House);
+        }
         app.waiting = false;
         app.recalled = false;
         if !app.quiet {
@@ -860,6 +890,10 @@ fn show() {
                 app.say("");
                 return None;
             }
+            Place::House => {
+                house::show(app);
+                return None;
+            }
             Place::Search => return requests::show(app),
             Place::Details(item) => return requests::details(app, item),
             Place::Report => {
@@ -872,6 +906,10 @@ fn show() {
             Place::Games => return games::show(app),
             Place::Play(computer) => return games::computer(app, computer),
             Place::Console(console) => return consoles::show(app, console),
+            Place::Sent(game) => {
+                sent::show(app, &game);
+                return None;
+            }
             Place::Title {
                 source,
                 item,
@@ -1065,6 +1103,7 @@ fn sign_out(app: &mut App, server: &str) {
     app.account.signed_in_as(Whoami::default());
     follow::forget();
     requests::forget();
+    sent::forget();
     app.query.clear();
     app.within = None;
     games::forget();
@@ -1467,6 +1506,11 @@ fn ask_for_the_players_keys() {
     }
 }
 
+/// Whether the address of the house is being written.
+fn at_the_address() -> bool {
+    with(|app| *app.history.current() == Place::House).unwrap_or(false)
+}
+
 fn on_key(event: &KeyboardEvent) {
     if event
         .target()
@@ -1475,7 +1519,11 @@ fn on_key(event: &KeyboardEvent) {
         match event.key_code() {
             13 | 65376 => {
                 event.prevent_default();
-                requests::submit_search();
+                if at_the_address() {
+                    house::submit();
+                } else {
+                    requests::submit_search();
+                }
             }
             10009 | 27 => {
                 event.prevent_default();
@@ -1628,13 +1676,21 @@ fn activate(at: Position) {
         Some(Act::Back) => back(),
         Some(Act::Search) => requests::edit(),
         Some(Act::Results) => requests::see_results(),
-        Some(Act::Write(key)) => requests::write(&key),
+        Some(Act::Connect) => house::connect(),
+        Some(Act::Write(key)) => {
+            if at_the_address() {
+                house::write(&key);
+            } else {
+                requests::write(&key);
+            }
+        }
         Some(Act::Subtitle(source, language)) => follow::ask_subtitle(source, language),
         Some(Act::Request(request)) => requests::submit(request),
         Some(Act::Pick(pick)) => requests::pick(&pick),
         Some(Act::Withdraw(request)) => requests::withdraw(&request),
         Some(Act::Retry) => show(),
         Some(Act::SignOut) => this_tv::sign_out(),
+        Some(Act::Sent) => sent::chosen(),
         Some(Act::Watch(at)) => watch::choose(at),
         Some(Act::Failure(action)) => failure::choose(action, at),
         Some(Act::Nothing) | None => {}
@@ -1675,6 +1731,7 @@ fn back() {
     if failure::close() {
         return;
     }
+    sent::declined();
     if with(|app| {
         matches!(
             app.history.current(),
@@ -1798,6 +1855,10 @@ fn start() {
         .unwrap_or_default();
     let mut settings = Settings::read(meta, &query);
     speak(&document, settings.lang.as_deref());
+    if settings.server.is_none() && settings.server_error.is_none() {
+        settings.server = house::stored();
+        settings.chosen_here = settings.server.is_some();
+    }
     settings.credential = settings.server.as_deref().and_then(stored_credential);
     let mut history = History::new(Place::Home);
     if settings.start_at_diagnosis {
@@ -1858,6 +1919,7 @@ fn start() {
     let settings_at_start = with(|app| app.settings.clone()).unwrap_or_default();
     ask_for_the_players_keys();
     spawn_local(tell_the_time());
+    spawn_local(sent::listen());
     show();
     // The checks are the diagnosis page's: nobody else waits for them.
     if !settings_at_start.start_at_diagnosis {

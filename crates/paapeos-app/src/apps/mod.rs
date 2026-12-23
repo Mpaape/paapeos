@@ -21,19 +21,22 @@
 //! Everything an app sends is untrusted data: see [`screen_blocks`].
 
 mod acts;
+mod forms;
 mod sanitize;
 #[cfg(test)]
 mod tests;
 
 pub use acts::{asks, is_personal, Question};
+pub use forms::{sent_values, Filled};
 pub use sanitize::{
     clean, clean_to, screen_blocks, Reader, Unreadable, BLOCKS_MAX, BUTTONS_MAX, CARDS_MAX,
-    COLUMNS_MAX, POINTS_MAX, ROWS_MAX, SCREEN_MAX_BYTES, SMALL_LIST_MAX, TEXT_MAX_BYTES,
+    COLUMNS_MAX, FORMS_MAX, POINTS_MAX, ROWS_MAX, SCREEN_MAX_BYTES, SMALL_LIST_MAX, TEXT_MAX_BYTES,
 };
 
 use crate::access::Visible;
 use crate::pool::hash_secret;
 use crate::screens::Texts;
+use crate::updates::told_app;
 use crate::{ActionLimit, Admission, Throttle};
 use paapeos_core::access::Level as Reach;
 use paapeos_core::api::apps::{
@@ -595,11 +598,12 @@ impl Apps {
     ///
     /// [`AppError::Unavailable`] when the store cannot be read.
     pub async fn list(&self, caller: Option<&Principal>) -> Result<Vec<InstalledApp>, AppError> {
+        let acts = caller.is_some_and(|caller| caller.role.may_act());
         Ok(self
             .records(caller)
             .await?
             .into_iter()
-            .map(|record| record.app)
+            .map(|record| told_app(record.app, acts))
             .collect())
     }
 
@@ -708,8 +712,9 @@ impl Apps {
             .manifests(record.app.id())
             .await
             .map_err(unavailable)?;
+        let acts = caller.is_some_and(|caller| caller.role.may_act());
         Ok(AppDetail {
-            app: record.app,
+            app: told_app(record.app, acts),
             manifests,
         })
     }

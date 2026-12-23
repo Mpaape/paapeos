@@ -1,17 +1,82 @@
-# Try the television prototype
+# Put paapeOS on a television
 
-`crates/paapeos-tv` is a prototype of paapeOS on a Samsung television
-(Tizen): one WebAssembly module in Rust with what is done on a television,
-which is watching, asking for a title and playing, and a diagnosis page for
-who develops it. It began to answer, on a real television, what
-[ADR 38](../adr/0038-television-client-on-tizen.md) could not confirm from
-documentation; [what one television showed](#what-one-television-showed) is
-below. This page builds it, opens it in a browser, packs it, and says how
-the package is signed and installed with Samsung's tools.
+`crates/paapeos-tv` is paapeOS on a television: one WebAssembly module in Rust
+with what is done there, which is watching, asking for a title and playing.
+The same module goes on a Samsung television (Tizen,
+[ADR 38](../adr/0038-television-client-on-tizen.md)) and on one with Android TV
+([ADR 46](../adr/0046-television-client-on-android-tv.md)).
+
+This page puts it on each from the files of a
+[release](https://github.com/Mpaape/paapeos/releases), says what is there, and
+then how to [build it yourself](#build-the-module). It is still a prototype:
+[what one television showed](#what-one-television-showed) says what was seen on
+a real one.
+
+## On a television with Android TV
+
+The release has the application ready and signed, `paapeos-android-tv-X.Y.Z.apk`.
+It is for every processor, and has no server in it: it asks for the address
+[at the first start](#the-first-start). A house whose server keeps it
+([offer programs to your devices](offer-programs-to-devices.md)) has it on the
+page **Get the applications** too.
+
+1. Download it, and check it as [verify a release](verify-a-release.md) says.
+2. On the television, turn on the developer options (in Settings, About, press
+   the build number seven times) and allow debugging over the network.
+3. From a computer with Android's `adb`:
+
+   ```sh
+   adb connect 192.0.2.20
+   adb install paapeos-android-tv-X.Y.Z.apk
+   ```
+
+A later version is installed over it in the same way (`adb install -r`), and
+keeps the address and the sign-in. It is an application apart from the phone's.
+
+To have the address already in it, [pack your own](#pack-and-install-for-android-tv).
+
+## On a Samsung television
+
+A Samsung television installs only what is signed for that very television, so
+no release can carry the package ready: you make it, with the `paapeos` command
+and one file of the release, and sign it with your own certificate. Nothing is
+compiled.
+
+```sh
+paapeos tv pack --server https://paapeos.example.org --out paapeos-tv.wgt
+```
+
+Without `--module` the command asks, then downloads `paapeos-tv-module-X.Y.Z.zip`
+of its own version, and uses it only when the release's signed `SHA256SUMS`
+lists it. `--yes` does it without asking. With no network, download the file
+elsewhere and give it: `--module paapeos-tv-module-X.Y.Z.zip`.
+
+Then [sign and install it](#sign-and-install). `--server` is worth giving: the
+television has nothing to write, and it is the only way for a house that signs
+its own certificates, with `--ca-certificate` naming the public certificate of
+its authority ([HTTPS on a Tizen television](#https-on-a-tizen-television)).
+
+## The first start
+
+A package with no server in it asks **Where is your house?**. Write the address
+you open paapeOS at with the letters on the screen, or choose the field to use
+the television's own keyboard; `https://` is already there. **Connect** asks
+the server whether it is there and is paapeOS, and goes on to
+[the sign-in](#signing-in). Nothing is kept until a paapeOS answered. The
+address is then kept on the television, and
+[**This television**](#this-television) changes it.
+
+On a Samsung television an address written there works over `https` with a
+public certificate only: the package can hold no other authority once it is
+signed ([ADR 47](../adr/0047-tizen-https.md)). For any other house, pack with
+`--server`. An Android television also reaches a server at `http://`, and
+trusts the authorities its system does.
 
 ## Build the module
 
-You need the WebAssembly target and the `wasm-bindgen` tool, in the version
+From here on the page is for who builds paapeOS. `packaging/tv/build.sh X.Y.Z .`
+writes the module file of a release from this tree (on Linux, with Clang), and
+the same tree gives the same bytes. By hand, you need the WebAssembly target and the `wasm-bindgen` tool, in the version
 of the library in `Cargo.lock`:
 
 ```sh
@@ -131,10 +196,13 @@ cargo run -p paapeos-cli -- tv pack --module dist --out paapeos-tv.wgt \
     --probe-app org.example.player
 ```
 
-The server's address and the probes are written into the package's copy of
-the page, and its manifest may reach those origins only. They are yours:
-the package is not for sharing. Every option but `--module` can be left
-out; the diagnosis page then reads "not asked" for that check.
+`--module` is the directory `wasm-bindgen` wrote, or the module file of a
+release. The server's address and the probes are written into the package's
+copy of the page, and its manifest may reach those origins only. They are
+yours: the package is not for sharing. Every option can be left out: without
+`--server` the television asks for the address, and the diagnosis page reads
+"not asked" for a check with nothing to try. A package made from the directory
+has no picture of its own; one made from the module file does.
 
 Two more settings are written into the page the same way, and `pack-android`
 takes them too:
@@ -196,7 +264,9 @@ can change it.
 The gear shows who is signed in and their role, under which name the
 television was approved, the address of the house (elsewhere only the page to
 approve the television on is named, beside its code), the language in use and
-the version.
+the version. Where that address was written on the television,
+**Change the address of the house** is beside it; one that came in the package
+stays as it is.
 **Sign out of this television** asks first, and starts at **Stay**. Signing
 out forgets the credential on the television at once and ends its session on
 the server. When the server does not end it, the television says so: remove it
@@ -302,9 +372,10 @@ With games or gaming computers on the server
 ends with a row of the games the library can play and of the computers. A
 server without them, or that shows this account none, has neither.
 
-The place presents a favourite large (else what was added lately), then
-where to play, the favourites and the library, with the covers the server
-holds. The library asks for more as you near the end of the row, up to 180
+The place presents what was played last large (else a favourite, else what
+was added lately), then the row **Continue playing**, where to play, the
+favourites and the library, with the covers the server holds. The home has
+**Continue playing** beside **Continue watching**. The library asks for more as you near the end of the row, up to 180
 games; its last tile then leads to **Search**, which finds a game of the
 library by its name, whether or not it is in the row.
 
@@ -316,6 +387,13 @@ to choose with the television's remote: paapeOS does not switch it. Going back
 meanwhile does not stop the change. Only an operator chooses a console: on a
 television signed in with another role the tile says whom to ask, and nothing
 is sent.
+
+**A game sent from a telephone**
+([how to](play-games.md#send-a-game-to-the-television)) is asked about over
+what is on the screen: who sent it, what it is, **Not now** and **Play**. The
+television looks for one every five seconds while it is signed in and nothing
+plays, opens or is being typed; a film is never interrupted. Return is "not
+now".
 
 Name the application that plays a computer's stream when you pack
 (`pack` and `pack-android` alike), by the television's own id for it:
@@ -417,7 +495,9 @@ cargo run -p paapeos-cli -- tv pack-android --module dist \
 adb install paapeos-tv.apk
 ```
 
-With no `--keystore` the application is signed with a debug keystore
+Without `--module`, the module file of the release is downloaded, as
+[above](#on-a-samsung-television); `--unsigned` leaves the signing to a key
+kept elsewhere. With no `--keystore` the application is signed with a debug keystore
 made for the occasion, which is enough to install and try it; with
 `--keystore` and `--key-alias`, its password comes from
 `PAAPEOS_ANDROID_KEYSTORE_PASSWORD`. The application appears among the

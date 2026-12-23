@@ -675,6 +675,7 @@ A game library in [RomM](https://docs.romm.app/latest/developers/api-reference/)
 | Plays | Nothing: each title links to `<page>/rom/{id}`, whose Play button picks the player. `<page>` is `options.public_url`; without it, `url`, only when the service is listed among the apps (`category` set). With neither there is no link, as `url` may be an address only this server reaches. RomM keeps the saves, for the RomM account that signs in there |
 | `public_url` | Optional: the address people's browsers open (`https://games.example.org`), `http` or `https` |
 | Favourites | Those of the account that owns the token |
+| Played last | `GET /api/roms?last_played=true&order_by=last_played&order_dir=desc`: the ten games whose `rom_user.last_played` is newest, for the account that owns the token, not for each person. RomM filters by it since 4.6; an older one that answers no time at all is taken as one that does not say, and no row is shown |
 | Writes | Nothing |
 
 

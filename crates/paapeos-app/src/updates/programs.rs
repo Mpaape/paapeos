@@ -492,7 +492,8 @@ impl Programs {
             if kept.index != offered.index || kept.address != offered.address {
                 return conflict(format!(
                     "{key} is kept from the index {} at {}: forget that one first",
-                    kept.index, kept.address
+                    kept.index,
+                    super::told_address(&kept.index, &kept.address, true)
                 ));
             }
             // Without its files there is nothing to update: a run does not

@@ -1,6 +1,6 @@
 [package]
 name = "paapeos-release"
-description = "Files the release workflow writes from a release's checksums: the winget manifest, the Homebrew formulas (ADR 43) and the update index (ADR 59). Not shipped."
+description = "Files the release workflow writes from a release's checksums: the winget manifest, the Homebrew formulas (ADR 43), the update index (ADR 59) and the television's module file. Not shipped."
 version.workspace = true
 edition.workspace = true
 license.workspace = true
@@ -17,5 +17,9 @@ workspace = true
 clap.workspace = true
 paapeos-core.workspace = true
 paapeos-provenance.workspace = true
+# The pictures of the television packages, from their drawings.
+resvg = { version = "0.51", default-features = false }
 serde_json.workspace = true
 sha2.workspace = true
+# The television's module file. MIT; deflate alone, with flate2.
+zip = { version = "9.10", default-features = false, features = ["deflate-flate2"] }

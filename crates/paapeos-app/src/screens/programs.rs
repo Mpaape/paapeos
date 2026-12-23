@@ -16,6 +16,9 @@ const UPDATES_PATH: &str = "/updates";
 pub const ANDROID_KEY: &str = "android";
 /// How the platforms of Android begin.
 pub const ANDROID_PLATFORMS: &str = "android-";
+/// The platform of a television with Android, which has no browser to follow
+/// the steps of a phone in.
+const ANDROID_TV: &str = "android-tv";
 
 /// What a person reads the page on, as far as its browser says.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -271,9 +274,15 @@ pub fn screen(tx: &Texts<'_>, place: &Place<'_>) -> Screen {
     } else {
         blocks.push(every(tx, offers));
         let mut files = offers.programs.iter().flat_map(|offer| &offer.files);
-        if files.any(|file| file.platform.starts_with(ANDROID_PLATFORMS)) {
+        let phone =
+            |platform: &str| platform.starts_with(ANDROID_PLATFORMS) && platform != ANDROID_TV;
+        if files.any(|file| phone(&file.platform)) {
             let title = tx.t("programs.android_title");
             blocks.push(steps(tx, title, None, "programs.android"));
+        }
+        if has(offers, ANDROID_TV) {
+            let title = tx.t("programs.android_tv_title");
+            blocks.push(steps(tx, title, None, "programs.android_tv"));
         }
     }
     blocks.push(Block::Table {
@@ -426,6 +435,31 @@ mod tests {
         assert!(links(&unknown, "For this device").is_empty());
         assert_eq!(links(&unknown, "Every program").len(), 5);
         assert!(text(&unknown).contains("This house signs its own certificates"));
+    }
+
+    #[test]
+    fn a_television_s_application_is_listed_with_its_own_steps() {
+        let kept = Offers {
+            programs: vec![
+                offer("android-tv", &["android-tv"]),
+                offer("tv-module", &["television"]),
+            ],
+        };
+        for reader in [Reader::Android, Reader::Windows, Reader::Mac] {
+            let screen = drawn(Role::Member, &place(&kept, Some(reader)));
+            assert!(links(&screen, "For this device").is_empty(), "{reader:?}");
+            assert_eq!(
+                links(&screen, "Every program"),
+                [
+                    "/api/v1/updates/programs/android-tv/files/android-tv",
+                    "/api/v1/updates/programs/tv-module/files/television"
+                ]
+            );
+            let shown = text(&screen);
+            assert!(shown.contains("On a television with Android TV"), "{shown}");
+            assert!(shown.contains("Android TV") && !shown.contains("programs."));
+            assert!(!shown.contains("On an Android phone"), "{shown}");
+        }
     }
 
     #[test]

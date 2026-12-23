@@ -12,6 +12,7 @@ use axum::response::{IntoResponse, Redirect, Response};
 use axum::{Extension, Form, Json};
 use paapeos_app::actions::catalog::{MEDIA_WATCH, RESTART, STUDY_NEW_DECK};
 use paapeos_app::actions::{CallError, Called};
+use paapeos_app::apps::{clean_to, sent_values, Filled};
 use paapeos_app::pool::PoolError;
 use paapeos_app::screens::pool::{self as screens, FormState, PoolOverview};
 use paapeos_app::screens::Texts;
@@ -361,15 +362,8 @@ pub(crate) async fn run_command(
         }
         _ => {}
     }
-    if let Command::Call {
-        action,
-        arguments,
-        then,
-        ..
-    } = command
-    {
-        let then = then.map(|then| *then);
-        return call_from_screen(state, tx, &action, arguments, values, then).await;
+    if matches!(command, Command::Call { .. }) {
+        return call_from_screen(state, tx, command, values).await;
     }
     // A place to open is not run: a front end opens it itself.
     if matches!(command, Command::Unknown | Command::Open { .. }) {
@@ -538,27 +532,58 @@ async fn network(
 
 /// Runs [`Command::Call`]: the screen's fixed arguments, with a form's
 /// fields read by the type the catalog gives each parameter, through the
-/// one execution path of the catalog.
-async fn call_from_screen(
-    state: &Shared,
-    tx: &Texts<'_>,
-    action: &str,
-    arguments: serde_json::Map<String, serde_json::Value>,
-    values: Values,
-    then: Option<Target>,
-) -> Ran {
+/// one execution path of the catalog. A form of an app comes back with what
+/// is wrong beside each field, as the core's own do.
+async fn call_from_screen(state: &Shared, tx: &Texts<'_>, command: Command, values: Values) -> Ran {
     use paapeos_core::api::actions::{CallRequest, OperationState};
-    use paapeos_core::apps::ParamKind;
+    use paapeos_core::apps::{is_app_action, ParamKind};
+    let module = Module::Overview;
+    let Command::Call {
+        action,
+        arguments,
+        then,
+        ..
+    } = &command
+    else {
+        return Ran::Screen(
+            StatusCode::BAD_REQUEST,
+            notice(tx, module, Tone::Failed, "action.refused", None),
+        );
+    };
+    let action = action.as_str();
+    let then = then.as_deref().cloned();
     let spec = state.service.action(action).await;
-    let mut arguments = arguments;
+    let mut arguments = arguments.clone();
     let mut values = values;
     // A form may ask to try the action first, changing nothing.
     let dry_run = values.remove("dry_run").is_some_and(|text| text == "true");
+    // The names of an app's fields are the core's; what they are of an
+    // action of the app is read back here and nowhere else.
+    let own = is_app_action(action);
+    if own {
+        values = match sent_values(values) {
+            Ok(values) => values,
+            Err(name) => {
+                let detail = format!("no form of an app has a field \"{}\"", clean_to(&name, 64));
+                return Ran::Screen(
+                    StatusCode::BAD_REQUEST,
+                    notice(
+                        tx,
+                        module,
+                        Tone::Failed,
+                        "action.call_refused",
+                        Some(detail),
+                    ),
+                );
+            }
+        };
+    }
+    let written = if own { values.clone() } else { Values::new() };
     // A form may give each key of an object parameter as a field of its
     // own (`options.filter`): a JSON value, or else text.
     let dotted: Vec<String> = values
         .keys()
-        .filter(|name| name.contains('.'))
+        .filter(|name| !own && name.contains('.'))
         .cloned()
         .collect();
     for name in dotted {
@@ -603,8 +628,10 @@ async fn call_from_screen(
         };
         arguments.insert(name, value);
     }
-    let request = CallRequest { arguments, dry_run };
-    let module = Module::Overview;
+    let request = CallRequest {
+        arguments: arguments.clone(),
+        dry_run,
+    };
     match state
         .service
         .call(tx.asker, action, request, None, tx.lang.code())
@@ -671,6 +698,18 @@ async fn call_from_screen(
             ),
         ),
         Err(CallError { body, .. }) => {
+            if let Some(apps) = state.service.installed_apps() {
+                if body.kind == ErrorKind::Invalid && !written.is_empty() {
+                    let sent = Filled {
+                        command: &command,
+                        values: &written,
+                        arguments: &arguments,
+                    };
+                    if let Some(again) = apps.form_again(sent, tx).await {
+                        return Ran::Screen(StatusCode::UNPROCESSABLE_ENTITY, again);
+                    }
+                }
+            }
             let status = StatusCode::from_u16(body.kind.status())
                 .unwrap_or(StatusCode::INTERNAL_SERVER_ERROR);
             let key = if body.kind == ErrorKind::TooMany {
@@ -709,7 +748,8 @@ fn made(action: &str, result: Option<&serde_json::Value>) -> Option<Target> {
 /// use case checks the role and audits; this only checks the session, reads
 /// the fields and answers with a page: the form again with what is wrong,
 /// what a new enrolment token is, or a redirect to what changed, or back to
-/// the page the form was on (`_back`, a path of this site).
+/// the page the form was on (`_back`, a path of this site). A second `csrf`
+/// or `command` is refused: a field may not stand in for the page's own.
 pub(crate) async fn form_command(
     State(state): State<Shared>,
     Extension(caller): Extension<Caller>,
@@ -717,30 +757,43 @@ pub(crate) async fn form_command(
     Form(sent): Form<Vec<(String, String)>>,
 ) -> Response {
     let mut values = Values::new();
-    let (mut csrf, mut command, mut back) = (String::new(), String::new(), String::new());
+    let (mut csrf, mut command, mut back) = (None, None, String::new());
+    // The page writes its own two names before any field: a second one came
+    // from a field, and says nothing of what the person sends.
+    let mut twice = false;
     for (name, value) in sent {
-        match name.as_str() {
-            "csrf" => csrf = value,
-            "command" => command = value,
+        let own = match name.as_str() {
+            "csrf" => &mut csrf,
+            "command" => &mut command,
             // Only a path of this site: nothing sends a person elsewhere.
-            "_back" if safe_local_path(&value) == value => back = value,
-            "_back" => {}
+            "_back" => {
+                if safe_local_path(&value) == value {
+                    back = value;
+                }
+                continue;
+            }
             // Each value ticked of a field of several comes by itself.
-            _ => match values.entry(name) {
-                Entry::Occupied(mut before) if !value.is_empty() => {
-                    let before = before.get_mut();
-                    if !before.is_empty() {
-                        before.push(',');
+            _ => {
+                match values.entry(name) {
+                    Entry::Occupied(mut before) if !value.is_empty() => {
+                        let before = before.get_mut();
+                        if !before.is_empty() {
+                            before.push(',');
+                        }
+                        before.push_str(&value);
                     }
-                    before.push_str(&value);
+                    Entry::Occupied(_) => {}
+                    Entry::Vacant(new) => {
+                        new.insert(value);
+                    }
                 }
-                Entry::Occupied(_) => {}
-                Entry::Vacant(new) => {
-                    new.insert(value);
-                }
-            },
-        }
+                continue;
+            }
+        };
+        twice |= own.is_some();
+        own.get_or_insert(value);
     }
+    let csrf = csrf.unwrap_or_default();
     let cx = state.ctx(&headers, &caller, Some(Module::Pool));
     let asker = caller.asker();
     let tx = state.texts_as(cx.lang, &asker);
@@ -762,7 +815,10 @@ pub(crate) async fn form_command(
             notice(&tx, Module::Pool, Tone::Failed, "action.expired", None),
         );
     };
-    let Ok(command) = serde_json::from_str::<Command>(&command) else {
+    let command = command
+        .filter(|_| !twice)
+        .and_then(|command| serde_json::from_str::<Command>(&command).ok());
+    let Some(command) = command else {
         return answer(
             StatusCode::BAD_REQUEST,
             notice(&tx, Module::Pool, Tone::Failed, "action.refused", None),

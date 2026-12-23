@@ -42,6 +42,7 @@ pub(crate) use tagging::current as operation_now;
 pub use tagging::{tagged, within};
 
 use crate::access::Decision;
+use crate::updates::told_app;
 use crate::{ActionError, Service};
 use catalog::*;
 use paapeos_core::api::actions::{
@@ -583,6 +584,8 @@ impl Service {
                 .any(|provider| provider.subtitle_id().is_some())
         } else if id.starts_with("gaming_") {
             !self.providers.gaming.is_empty()
+        } else if id == GAMES_SEND {
+            !self.providers.games.is_empty() || !self.providers.gaming.is_empty()
         } else if id.starts_with("consoles_") {
             !self.providers.converters.is_empty()
         } else if id.starts_with("messages_") {
@@ -852,6 +855,7 @@ impl Service {
             MEDIA_SUBTITLE => self.run_media_subtitle(actor, arguments, lang).await,
             REPORTS_SOLVE => self.run_reports_solve(actor, &arguments).await,
             GAMING_WAKE | GAMING_WAKE_CANCEL => self.run_gaming(asker, &spec.id, arguments).await,
+            GAMES_SEND => self.run_games_send(asker, arguments, lang).await,
             CONSOLES_SELECT | CONSOLES_SET | CONSOLES_RESTORE => {
                 self.run_consoles(asker, &spec.id, arguments).await
             }
@@ -937,12 +941,11 @@ impl Service {
                             manifest: update.manifest,
                             grants: update.grants,
                         };
-                        json_of(
-                            &apps
-                                .update(actor, &update.id, request)
-                                .await
-                                .map_err(app_error)?,
-                        )
+                        let app = apps
+                            .update(actor, &update.id, request)
+                            .await
+                            .map_err(app_error)?;
+                        json_of(&told_app(app, true))
                     }
                     APP_REMOVE => {
                         let app: IdArgument = read(&arguments)?;
@@ -952,12 +955,11 @@ impl Service {
                     _ => {
                         let app: IdArgument = read(&arguments)?;
                         let enable = id == APP_ENABLE;
-                        json_of(
-                            &apps
-                                .set_enabled(actor, &app.id, enable)
-                                .await
-                                .map_err(app_error)?,
-                        )
+                        let app = apps
+                            .set_enabled(actor, &app.id, enable)
+                            .await
+                            .map_err(app_error)?;
+                        json_of(&told_app(app, true))
                     }
                 };
                 Ok(done(result))
@@ -1389,6 +1391,40 @@ impl Service {
             state,
             detail,
             result,
+        })
+    }
+
+    /// Sends a game to a television (ADR 50): the use case decides who may,
+    /// audits, and moves the operation on as the television answers.
+    async fn run_games_send(
+        &self,
+        asker: &Asker,
+        arguments: Map<String, Value>,
+        lang: &str,
+    ) -> Result<Ran, Refused> {
+        let request: crate::games_send::SendRequest = read(&arguments)?;
+        let lang = Lang::parse(lang).unwrap_or(Lang::En);
+        let (answer, waiting) = self
+            .games_send(asker, &request, lang)
+            .await
+            .map_err(|error| self.not_carried_out(error))?;
+        if let AuditOutcome::Refused(reason) = &answer.event.outcome {
+            let (kind, needs) = answer.refusal.unwrap_or((ErrorKind::Forbidden, ""));
+            let body = ErrorBody::new(kind, reason.clone());
+            return Err(Refused {
+                body: if needs.is_empty() {
+                    body
+                } else {
+                    body.needs(needs)
+                },
+                result: Some(json_of(&answer.event)),
+            });
+        }
+        Ok(Ran {
+            state: OperationState::Running,
+            detail: Some(waiting),
+            // What the page of the game knows its own last sending by.
+            result: Some(json_of(&request)),
         })
     }
 

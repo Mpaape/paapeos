@@ -260,6 +260,7 @@ pub(crate) mod contract {
             approved_by: None,
             reads: Vec::new(),
             owner_generation: None,
+            television: false,
             remember: true,
             created_at: 100,
             last_used_at: 100,

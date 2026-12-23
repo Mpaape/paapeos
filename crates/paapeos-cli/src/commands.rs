@@ -141,7 +141,7 @@ pub async fn run(cli: &Cli, out: &mut dyn Write) -> Result<(), CliError> {
         }
     }
     if let Command::Tv { command } = &cli.command {
-        return crate::tv::run(command, out);
+        return crate::tv::run(command, out).await;
     }
     if let Command::Man { dir } = &cli.command {
         std::fs::create_dir_all(dir)?;
@@ -332,6 +332,10 @@ pub async fn execute(cli: &Cli, settings: &Settings, out: &mut dyn Write) -> Res
             crate::comms::run_screen_command(&client, command, fields, &mut ctx).await
         }
         Command::Comms { command } => crate::comms::run(&client, command.as_ref(), &mut ctx).await,
+        Command::Games {
+            command: Some(crate::args::GamesCommand::Televisions),
+            ..
+        } => crate::games::televisions(&client, &mut ctx).await,
         Command::Games {
             command: Some(crate::args::GamesCommand::Computers),
             ..

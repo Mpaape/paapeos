@@ -88,6 +88,8 @@ enum Naming {
     Archive(&'static str),
     /// `<stem>-<version>-<abi>.apk`.
     Package(&'static str),
+    /// `<stem>-<version><ending>`: one file, for one platform.
+    One(&'static str, &'static str, &'static str),
 }
 
 impl Naming {
@@ -104,6 +106,9 @@ impl Naming {
                     .or_else(|| rest.strip_suffix(".zip"))?
             }
             Naming::Package(stem) => after(stem)?.strip_suffix(".apk")?,
+            Naming::One(stem, ending, platform) => {
+                return (name == format!("{stem}-{version}{ending}")).then_some(platform);
+            }
         };
         Some(match target {
             "amd64" | "x86_64-unknown-linux-musl" | "x86_64-unknown-linux-gnu" => "linux-x86_64",
@@ -128,7 +133,7 @@ struct Program {
 }
 
 /// The programs of the project, in the order the index lists them.
-const PROGRAMS: [Program; 5] = [
+const PROGRAMS: [Program; 7] = [
     Program {
         key: "server",
         name: ["Server", "Servidor", "Servidor"],
@@ -182,6 +187,26 @@ const PROGRAMS: [Program; 5] = [
             "O paapeOS em um celular Android.",
         ],
         naming: Naming::Package("paapeos-android"),
+    },
+    Program {
+        key: "android-tv",
+        name: ["Android TV", "Android TV", "Android TV"],
+        description: [
+            "paapeOS on a television with Android TV.",
+            "paapeOS en un televisor con Android TV.",
+            "O paapeOS em uma TV com Android TV.",
+        ],
+        naming: Naming::One("paapeos-android-tv", ".apk", "android-tv"),
+    },
+    Program {
+        key: "tv-module",
+        name: ["Television module", "Módulo de televisión", "Módulo de TV"],
+        description: [
+            "What the paapeos command makes a television's application from, a Samsung one's too.",
+            "Con lo que la orden paapeos hace la aplicación de un televisor, también de uno Samsung.",
+            "Com o que o comando paapeos faz o aplicativo de uma TV, também de uma Samsung.",
+        ],
+        naming: Naming::One("paapeos-tv-module", ".zip", "television"),
     },
 ];
 

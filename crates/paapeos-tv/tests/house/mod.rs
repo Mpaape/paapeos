@@ -429,6 +429,30 @@ pub fn games(path: &str) -> Option<String> {
     Some(answer.to_string())
 }
 
+/// The games' screen of a house where one was played yesterday.
+pub fn played_yesterday() -> Option<String> {
+    let mut screen: Value = serde_json::from_str(&games("/api/v1/games/ui")?).ok()?;
+    let mut played = game("Echo Dungeon", 4);
+    played["subtitle"] = json!("2026-12-22 21:00 UTC");
+    let row = json!({"type": "cards", "title": "Continue playing", "style": "shelf",
+                     "cards": [played]});
+    screen["blocks"].as_array_mut()?.insert(0, row);
+    Some(screen.to_string())
+}
+
+/// What waits for an answer on this television.
+pub fn sent(game: Option<&str>) -> String {
+    let what = match game {
+        Some("steam") => json!({"kind": "computer", "id": "tower",
+                                "name": "Living room computer", "app": "Steam"}),
+        Some(_) => json!({"kind": "title", "name": "Glass Castle",
+                          "address": "https://games.example.org/rom/1"}),
+        None => return json!({ "sent": null }).to_string(),
+    };
+    let id = format!("op-{}", game.unwrap_or_default());
+    json!({"sent": {"id": id, "from": "Ana", "what": what}}).to_string()
+}
+
 /// How many games the large library has.
 const MANY: usize = 200;
 

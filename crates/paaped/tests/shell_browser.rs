@@ -1262,6 +1262,99 @@ fn walk_converter(browser: &mut Browser, base: &str, size: &str) {
     browser.nothing_went_wrong(&format!("{size}: a converter put back"));
 }
 
+/// Asks the server from the page as a television does: with a credential of
+/// its own, or with none, and never the page's session.
+fn as_a_television(
+    browser: &mut Browser,
+    path: &str,
+    credential: &str,
+    body: Option<&str>,
+) -> serde_json::Value {
+    let mut headers = serde_json::json!({});
+    if !credential.is_empty() {
+        headers["Authorization"] = format!("Bearer {credential}").into();
+    }
+    let mut asked = serde_json::json!({ "credentials": "omit", "headers": {} });
+    if let Some(body) = body {
+        asked["method"] = "POST".into();
+        asked["body"] = body.into();
+        headers["Content-Type"] = if body.starts_with('{') {
+            "application/json".into()
+        } else {
+            "application/x-www-form-urlencoded".into()
+        };
+    }
+    asked["headers"] = headers;
+    browser.eval(&format!(
+        "fetch('{path}', {asked}).then(r => r.text()).then(t => t ? JSON.parse(t) : null)"
+    ))
+}
+
+/// What was played last is first in the games; it is sent to a television,
+/// played here by this test, and the window says by itself what became of it.
+fn walk_sending(browser: &mut Browser, base: &str, size: &str, token: &str) {
+    let name = format!("Television {size}");
+    browser.open(&format!("{base}/shell"));
+    home(browser);
+    let form = format!("device_name={}", name.replace(' ', "+"));
+    let waiting = as_a_television(browser, "/api/v1/device/code", "", Some(&form));
+    let approve = serde_json::json!({ "code": waiting["user_code"] }).to_string();
+    as_a_television(browser, "/api/v1/device/approve", token, Some(&approve));
+    let form = format!(
+        "grant_type=urn:ietf:params:oauth:grant-type:device_code&device_code={}",
+        waiting["device_code"].as_str().expect("a device code")
+    );
+    let signed_in = as_a_television(browser, "/api/v1/device/token", "", Some(&form));
+    let credential = signed_in["access_token"].as_str().expect("a credential");
+    let sent = "/api/v1/games/sent";
+    // It asks once, and is known for a television from then on.
+    assert!(as_a_television(browser, sent, credential, None)["sent"].is_null());
+
+    open_window(browser, "section:games");
+    let first = "document.querySelector('#wins .wb .card')";
+    browser.wait_for(
+        "the game played last, before every other",
+        &format!("{first} && {first}.closest('.c-shelf') && {first}.textContent.includes('Advance Wars')"),
+    );
+    browser.shot(&format!("{size}-games-played"));
+    browser.eval(&format!("{first}.click()"));
+    let button = format!("[...document.querySelectorAll('#wins .wb td button')].find(b => b.textContent.trim() === 'Play on {name}')");
+    browser.wait_for("the television's button", &button);
+    browser.shot(&format!("{size}-send"));
+    for (answers, said) in [
+        (
+            &["not_now"][..],
+            format!("Not now, was the answer on {name}."),
+        ),
+        (
+            &["play", "opened"][..],
+            format!("Advance Wars was opened on {name}."),
+        ),
+    ] {
+        browser.wait_for("the button again", &button);
+        browser.eval(&format!("{button}.click()"));
+        browser.wait_for(
+            "that it waits",
+            &format!("document.querySelector('#wins .wb').textContent.includes('Waiting for an answer on {name}')"),
+        );
+        let waits = as_a_television(browser, sent, credential, None);
+        assert_eq!(waits["sent"]["what"]["name"], "Advance Wars", "{waits}");
+        let id = waits["sent"]["id"].as_str().expect("its id");
+        for answer in answers {
+            let answer = serde_json::json!({ "answer": answer }).to_string();
+            let path = format!("{sent}/{id}");
+            as_a_television(browser, &path, credential, Some(&answer));
+        }
+        // The window is read again by itself.
+        browser.wait_for(
+            "what became of it",
+            &format!("document.querySelector('#wins .wb').textContent.includes('{said}')"),
+        );
+    }
+    browser.shot(&format!("{size}-sent"));
+    browser.nothing_went_wrong(&format!("{size}: a game sent to a television"));
+}
+
 /// What the shell asks of the server itself, from the page.
 fn ask(browser: &mut Browser, method: &str, path: &str, body: &str) -> serde_json::Value {
     browser.eval(&format!(
@@ -1450,6 +1543,57 @@ fn walk_app_buttons(browser: &mut Browser, base: &str) {
     );
     browser.wait_for("the row gone", &format!("!({row})"));
     browser.nothing_went_wrong("an app's button");
+    walk_app_form(browser);
+}
+
+/// An app's own form, below its table: whose it is, its question, what is
+/// wrong beside the field, and the new row once it is right.
+fn walk_app_form(browser: &mut Browser) {
+    let form = "document.querySelector('#wins .wb .frm')";
+    let press = "#wins .wb .frm button[type='submit']";
+    let write = |name: &str, value: &str| {
+        format!(
+            "(() => {{ const i = {form}.querySelector('[name=\"{name}\"]'); i.value = '{value}'; \
+             i.dispatchEvent(new Event('input', {{ bubbles: true }})); }})()"
+        )
+    };
+    browser.wait_for(
+        "the app's form",
+        "[...document.querySelectorAll('#wins .wb .blk')].some(b => b.querySelector('.frm') && b.textContent.includes('Bookmarks: Add a bookmark'))",
+    );
+    browser.eval(&write("p.title", "Maps"));
+    let asked = "document.querySelector('#wins .wb .confirm .cq')";
+    let yes = "#wins .wb .confirm .btn.danger";
+    browser.click("the form's button", press);
+    browser.wait_for(
+        "the form's question",
+        &format!("{asked} && {asked}.textContent.startsWith('Bookmarks: ')"),
+    );
+    // Pressed again, it is asked once.
+    browser.click("the form's button again", press);
+    assert_eq!(
+        browser.eval("document.querySelectorAll('#wins .wb .confirm').length"),
+        1
+    );
+    browser.shot("blocks-app-form");
+    browser.click("yes, with a field left empty", yes);
+    browser.wait_for(
+        "what is wrong, beside its field",
+        &format!("{form} && {form}.querySelector('[name=\"p.url\"][aria-invalid]') && {form}.querySelector('[name=\"p.title\"]').value === 'Maps'"),
+    );
+    browser.eval(&write("p.url", "https://maps.example.org/"));
+    browser.click("the form's button, filled in", press);
+    browser.wait_for("the question again", asked);
+    browser.click("yes", yes);
+    browser.wait_for(
+        "what the app said of it",
+        "document.querySelector('#toast.on') && document.querySelector('#toast').textContent === 'Maps was added'",
+    );
+    browser.wait_for(
+        "the new row, on the screen the form was on",
+        "[...document.querySelectorAll('#wins .wb tr')].some(r => r.textContent.includes('maps.example.org'))",
+    );
+    browser.only_this_went_wrong("an app's form", "422");
 }
 
 /// The page opened as the desktop application's proxy does: a bearer
@@ -1657,6 +1801,7 @@ fn the_shell_walks_without_an_error_at_a_desktops_and_a_phones_size() {
         walk_failures(&mut browser, &lab.url, size);
         walk_requests(&mut browser, &lab.url, size);
         walk_converter(&mut browser, &lab.url, size);
+        walk_sending(&mut browser, &lab.url, size, &lab.token);
         for dark in [false, true] {
             browser.emulate(width, height, phone, dark);
             let name = format!("{size}-{}", if dark { "dark" } else { "light" });
@@ -1734,6 +1879,7 @@ fn no_page_is_wider_than_a_phone() {
             "/trust",
             "/device",
             "/games/converters/converter",
+            "/games/send?source=games&game=8",
         ]) {
             browser.open(&format!("{base}{path}"));
             browser.wait_for(
