@@ -955,7 +955,7 @@ a new build.
 | `id` | A word for a native action; `app.<app>.<action>` for an app's |
 | `params` | Each with `type` `string`, `integer`, `boolean`, `choice` (the types of an [app manifest](app-manifest.md)) or `object` (a structured value of a native action, with its JSON Schema in `schema`); `required`, `max_length`, `minimum`, `maximum`, `choices` |
 | `role` | The least role that may run it when no rule of [`[access]`](configuration.md#access) names, for the caller, the service it is about ([ADR 49](../adr/0049-access-to-services.md#what-operate-means-for-whom-the-role-does-not-act)); the use case checks both again and audits |
-| `confirm` | The question a person answers first, with `{param}` placeholders |
+| `confirm` | The question a person answers first, with `{param}` placeholders; absent when it runs without one |
 | `destructive` | Whether it changes or removes something not easily put back |
 | `dry_run` | Whether it can be tried without changing anything |
 | `follows` | Whether its operation goes on after the call (a restart, until every replica is ready; `media_watch`, until the title was seen playing or the time is over) |
@@ -1103,7 +1103,10 @@ What each device asked one filter for: `{"queries": [{"at", "client", "name", "b
 
 The audit log, newest first, as a section of events (at most 1000). Each attempt appears twice: `requested`, written before anything changes, then its result. Refusals appear once. A caller from whom a rule of
 [`[access]`](configuration.md#access) hides anything reads only their own
-actions, unless they are an operator.
+actions, unless they are an operator. An entry `app.<id>.personal` says that
+somebody used an app for themselves
+([what is kept](app-manifest.md#actions-of-the-household)): only an operator
+and that person read it.
 
 Filters, each optional, all of them applied: `actor` (exactly, such as
 `phone/hermes`), `action` (exactly, such as `credential.create`), `target`
