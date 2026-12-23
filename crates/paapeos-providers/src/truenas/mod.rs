@@ -1,5 +1,9 @@
 //! A `TrueNAS` as a machine, with its pools, disks and alerts, read over its
 //! JSON-RPC 2.0 API on a WebSocket. `TrueNAS` removed the REST API in 26.
+//!
+//! It takes 20 sign-ins a minute from one address. One connection therefore
+//! reads everything, and what it read is kept for a moment, whichever part
+//! was asked for.
 
 mod rpc;
 #[cfg(test)]
@@ -12,6 +16,22 @@ use paapeos_core::ports::{AlertProvider, MachineProvider, ProviderError, Provide
 use serde_json::{json, Value};
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use std::time::Duration;
+use tokio::sync::Mutex;
+use tokio::time::Instant;
+
+/// How long a reading is kept.
+const KEPT_FOR: Duration = Duration::from_secs(10);
+
+/// What the NAS answered to each method, its refusals included.
+struct Reading {
+    info: ProviderResult<Value>,
+    pools: ProviderResult<Value>,
+    disks: ProviderResult<Value>,
+    temperatures: ProviderResult<Value>,
+    alerts: ProviderResult<Value>,
+}
 
 /// A [`MachineProvider`] and [`AlertProvider`] that reads one `TrueNAS`
 /// (25.04 or newer) with a user's API key.
@@ -34,6 +54,11 @@ use std::path::{Path, PathBuf};
 /// ```
 pub struct Truenas {
     endpoint: rpc::Endpoint,
+    /// The last reading, or why nobody was signed in. Locked while the NAS is
+    /// read, so that whoever asks meanwhile waits for the same reading; one
+    /// who gives up leaves what was here before.
+    kept: Mutex<Option<(Instant, ProviderResult<Arc<Reading>>)>>,
+    kept_for: Duration,
 }
 
 impl Truenas {
@@ -54,16 +79,62 @@ impl Truenas {
     ) -> Result<Truenas, String> {
         Ok(Truenas {
             endpoint: rpc::Endpoint::new(url, username, token_file, ca_file, http)?,
+            kept: Mutex::new(None),
+            kept_for: KEPT_FOR,
         })
+    }
+
+    /// The reading that is kept, or a new one.
+    async fn reading(&self) -> ProviderResult<Arc<Reading>> {
+        let mut kept = self.kept.lock().await;
+        if let Some((read, reading)) = kept.as_ref() {
+            if read.elapsed() < self.kept_for {
+                return reading.clone();
+            }
+        }
+        let answers = self
+            .endpoint
+            .read([
+                ("system.info", json!([])),
+                ("pool.query", json!([])),
+                ("disk.query", json!([])),
+                ("alert.list", json!([])),
+                // Every disk, without its thresholds.
+                ("disk.temperatures", json!([[], false])),
+            ])
+            .await;
+        let reading = answers.map(|[info, pools, disks, alerts, temperatures]| {
+            Arc::new(Reading {
+                info,
+                pools,
+                disks,
+                temperatures,
+                alerts,
+            })
+        });
+        if let Ok(new) = &reading {
+            // Said once, not at each reading.
+            let before = kept.as_ref().and_then(|(_, reading)| {
+                let reading = reading.as_ref().ok()?;
+                reading.temperatures.as_ref().err()
+            });
+            if let Some(error) = new.temperatures.as_ref().err() {
+                if before != Some(error) {
+                    tracing::warn!(%error, "the disks are shown without their temperatures");
+                }
+            }
+        }
+        *kept = Some((Instant::now(), reading.clone()));
+        reading
     }
 
     /// The host name the NAS reports. `system.info` needs a wider role than
     /// the other readings: without it, the host of `url` names the machine.
-    async fn name(&self, session: &mut rpc::Session) -> ProviderResult<String> {
-        match session.call("system.info", json!([])).await {
-            Ok(info) => hostname(&info),
+    fn name(&self, reading: &Reading) -> ProviderResult<String> {
+        match &reading.info {
+            Ok(info) => hostname(info),
             Err(ProviderError::Unauthorized(_)) => Ok(self.endpoint.host().to_string()),
-            Err(error) => Err(error),
+            Err(error) => Err(error.clone()),
         }
     }
 }
@@ -71,11 +142,10 @@ impl Truenas {
 #[async_trait]
 impl MachineProvider for Truenas {
     async fn machines(&self) -> ProviderResult<Vec<Machine>> {
-        let mut session = self.endpoint.sign_in().await?;
-        let info = session.call("system.info", json!([])).await?;
-        session.close().await;
+        let reading = self.reading().await?;
+        let info = answered(&reading.info)?;
         Ok(vec![Machine {
-            name: hostname(&info)?,
+            name: hostname(info)?,
             instance: self.endpoint.instance(),
             up: true,
             // `system.info` gives load averages and the size of the memory,
@@ -94,11 +164,10 @@ impl MachineProvider for Truenas {
     }
 
     async fn pools(&self) -> ProviderResult<Vec<Pool>> {
-        let mut session = self.endpoint.sign_in().await?;
-        let machine = self.name(&mut session).await?;
-        let answer = session.call("pool.query", json!([])).await?;
-        session.close().await;
-        let mut pools: Vec<Pool> = expect(Some(&answer), "truenas", "pool")?
+        let reading = self.reading().await?;
+        let machine = self.name(&reading)?;
+        let answer = answered(&reading.pools)?;
+        let mut pools: Vec<Pool> = expect(Some(answer), "truenas", "pool")?
             .iter()
             .filter_map(|pool| {
                 Some(Pool {
@@ -115,18 +184,13 @@ impl MachineProvider for Truenas {
     }
 
     async fn disks(&self) -> ProviderResult<Vec<Disk>> {
-        let mut session = self.endpoint.sign_in().await?;
-        let machine = self.name(&mut session).await?;
-        let answer = session.call("disk.query", json!([])).await?;
-        // Every disk, without its thresholds. A user without the role reads
-        // the disks without their temperatures.
-        let temperatures = match session.call("disk.temperatures", json!([[], false])).await {
-            Ok(temperatures) => temperatures,
-            Err(ProviderError::Unauthorized(_)) => Value::Null,
-            Err(error) => return Err(error),
-        };
-        session.close().await;
-        let mut disks: Vec<Disk> = expect(Some(&answer), "truenas", "disk")?
+        let reading = self.reading().await?;
+        let machine = self.name(&reading)?;
+        let answer = answered(&reading.disks)?;
+        // Without the role for them, or with any other failure, the disks are
+        // shown without their temperatures.
+        let temperatures = reading.temperatures.as_ref().ok();
+        let mut disks: Vec<Disk> = expect(Some(answer), "truenas", "disk")?
             .iter()
             .filter_map(|disk| {
                 let device = text(disk, "/name")?;
@@ -136,7 +200,9 @@ impl MachineProvider for Truenas {
                     capacity_bytes: disk.get("size").and_then(Value::as_u64),
                     // `disk.query` does not say what SMART found.
                     smart_passed: None,
-                    temperature_celsius: temperatures.get(&device).and_then(Value::as_f64),
+                    temperature_celsius: temperatures
+                        .and_then(|all| all.get(&device))
+                        .and_then(Value::as_f64),
                     reallocated_sectors: None,
                     pending_sectors: None,
                     power_on_hours: None,
@@ -152,11 +218,13 @@ impl MachineProvider for Truenas {
 #[async_trait]
 impl AlertProvider for Truenas {
     async fn alerts(&self) -> ProviderResult<Vec<Alert>> {
-        let mut session = self.endpoint.sign_in().await?;
-        let answer = session.call("alert.list", json!([])).await?;
-        session.close().await;
-        parse_alerts(&answer)
+        let reading = self.reading().await?;
+        parse_alerts(answered(&reading.alerts)?)
     }
+}
+
+fn answered(answer: &ProviderResult<Value>) -> ProviderResult<&Value> {
+    answer.as_ref().map_err(Clone::clone)
 }
 
 fn hostname(info: &Value) -> ProviderResult<String> {

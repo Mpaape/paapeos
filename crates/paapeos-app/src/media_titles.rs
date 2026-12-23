@@ -21,9 +21,13 @@ const SHELF: usize = 20;
 pub const PICTURES_AT_MOST: usize = 24;
 /// How many of them are read at the same time.
 pub(crate) const PICTURES_AT_ONCE: usize = 6;
-/// How many pictures are kept, and for how long.
+/// How many pictures are kept, how many bytes of them in all, and for how long.
 const KEPT: usize = 200;
+const KEPT_BYTES: usize = 64 * 1024 * 1024;
 const KEPT_FOR: Duration = Duration::from_secs(3600);
+/// How long it is remembered that there is no such picture, and of how many.
+const NONE_FOR: Duration = Duration::from_secs(600);
+const NONE_KEPT: usize = 1000;
 
 /// Source, item, kind and width.
 pub(crate) type Key = (String, String, PictureKind, u32);
@@ -38,6 +42,10 @@ struct Kept {
     pictures: HashMap<Key, (Instant, Picture)>,
     /// The keys, the one read longest ago first.
     order: VecDeque<Key>,
+    /// The size of all of them together.
+    bytes: usize,
+    /// What a source answered that has no such picture to give.
+    none: HashMap<Key, (Instant, ProviderError)>,
 }
 
 impl PictureCache {
@@ -55,19 +63,40 @@ impl PictureCache {
 
     fn put(&self, key: Key, picture: Picture) {
         let mut kept = self.lock();
-        if kept
-            .pictures
-            .insert(key.clone(), (Instant::now(), picture))
-            .is_some()
-        {
-            return;
+        kept.bytes += picture.bytes.len();
+        let replaced = kept.pictures.insert(key.clone(), (Instant::now(), picture));
+        if let Some((_, replaced)) = replaced {
+            kept.bytes -= replaced.bytes.len();
+            kept.order.retain(|other| *other != key);
         }
         kept.order.push_back(key);
-        if kept.order.len() > KEPT {
-            if let Some(oldest) = kept.order.pop_front() {
-                kept.pictures.remove(&oldest);
+        while kept.order.len() > KEPT || kept.bytes > KEPT_BYTES {
+            let Some(oldest) = kept.order.pop_front() else {
+                break;
+            };
+            if let Some((_, gone)) = kept.pictures.remove(&oldest) {
+                kept.bytes -= gone.bytes.len();
             }
         }
+    }
+
+    /// The error of a source that said lately that there is no such picture.
+    fn none(&self, key: &Key) -> Option<ProviderError> {
+        let kept = self.lock();
+        let (said, error) = kept.none.get(key)?;
+        (said.elapsed() < NONE_FOR).then(|| error.clone())
+    }
+
+    fn put_none(&self, key: Key, error: ProviderError) {
+        let mut kept = self.lock();
+        kept.none.retain(|_, (said, _)| said.elapsed() < NONE_FOR);
+        if kept.none.len() >= NONE_KEPT {
+            let oldest = kept.none.iter().min_by_key(|(_, (said, _))| *said);
+            if let Some(oldest) = oldest.map(|(key, _)| key.clone()) {
+                kept.none.remove(&oldest);
+            }
+        }
+        kept.none.insert(key, (Instant::now(), error));
     }
 }
 
@@ -340,8 +369,9 @@ impl Service {
             .await
     }
 
-    /// The picture kept under `key`, or what `read` answers, then kept. Only
-    /// after admission to it: the cache does not know who asks.
+    /// The picture kept under `key`, or what `read` answers, then kept; that
+    /// there is none is kept too, for less long. Only after admission to it:
+    /// the cache does not know who asks.
     pub(crate) async fn kept(
         &self,
         key: Key,
@@ -350,7 +380,18 @@ impl Service {
         if let Some(picture) = self.pictures.get(&key) {
             return Ok(picture);
         }
-        let mut picture = self.timed(read).await?;
+        if let Some(error) = self.pictures.none(&key) {
+            return Err(error);
+        }
+        let mut picture = self.timed(read).await.inspect_err(|error| {
+            // Any other failure may pass, and is asked again.
+            if matches!(
+                error,
+                ProviderError::NotFound(_) | ProviderError::Unsupported(_)
+            ) {
+                self.pictures.put_none(key.clone(), error.clone());
+            }
+        })?;
         // Held here too, whatever an adapter lets through.
         picture.content_type = picture_type(&picture.content_type)
             .filter(|_| picture.bytes.len() <= PICTURE_MAX)

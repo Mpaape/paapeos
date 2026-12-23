@@ -420,6 +420,12 @@ pub trait MediaProvider: Send + Sync {
         Vec::new()
     }
 
+    /// What that application is called on a device, by its own name and not
+    /// the one the house gave the service. `None` when it is not known.
+    fn application(&self) -> Option<String> {
+        None
+    }
+
     /// The address of the page of the title `item` in the source's own web
     /// application, for a person's browser. `None` when no address for people
     /// is known: it is never the one paapeOS reaches the source at.
@@ -600,6 +606,14 @@ pub trait DownloadProvider: Send + Sync {
     /// As [`DownloadProvider::downloads`].
     async fn fetching(&self) -> ProviderResult<Vec<crate::media_requests::Fetching>> {
         Ok(Vec::new())
+    }
+
+    /// The kinds of title whose downloads [`DownloadProvider::fetching`]
+    /// tells of, whether it answers now or not. Only a source that follows a
+    /// kind can say that a title of it is not being downloaded yet: a
+    /// download client, which knows no titles, follows none.
+    fn follows(&self) -> &'static [crate::media_requests::Kind] {
+        &[]
     }
 }
 

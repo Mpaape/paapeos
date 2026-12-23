@@ -127,7 +127,9 @@ impl MediaProvider for Server {
         };
         match item {
             "none" => Err(ProviderError::NotFound("media: no picture".into())),
+            "never" => Err(ProviderError::Unsupported("media: no pictures".into())),
             "off" => Err(unreachable_server()),
+            "slow" => std::future::pending().await,
             "page" => picture("text/html", 1),
             "huge" => picture("image/jpeg", PICTURE_MAX + 1),
             _ => picture("image/jpeg", 3),
@@ -291,6 +293,29 @@ async fn pictures_are_read_once_and_only_as_the_boundary_allows() {
 }
 
 #[tokio::test]
+async fn that_there_is_no_picture_is_asked_once_and_a_failure_again() {
+    let films = server("films");
+    let service = service(std::slice::from_ref(&films));
+    let who = viewer();
+    let asked = || films.pictures_read.swap(0, Ordering::SeqCst);
+    for (item, times) in [("none", 1), ("never", 1), ("off", 10), ("page", 10)] {
+        for _ in 0..10 {
+            let read = service.media_picture(&who, "films", item, PictureKind::Poster, 320);
+            let error = read.await.unwrap_err();
+            assert_eq!(matches!(error, ProviderError::NotFound(_)), item == "none");
+            let never = matches!(error, ProviderError::Unsupported(_));
+            assert_eq!(never, item == "never");
+        }
+        assert_eq!(asked(), times, "{item}");
+    }
+    for _ in 0..2 {
+        let read = service.media_picture(&who, "films", "slow", PictureKind::Poster, 320);
+        assert!(matches!(read.await, Err(ProviderError::Timeout(_))));
+    }
+    assert_eq!(asked(), 2);
+}
+
+#[tokio::test]
 async fn a_group_of_pictures_says_which_are_missing_and_leaves_out_the_unanswered() {
     let films = server("films");
     let service = service(std::slice::from_ref(&films));
@@ -340,6 +365,52 @@ async fn the_cache_keeps_only_so_many() {
     assert!(cache.get(&key(0)).is_none());
     assert!(cache.get(&key(1)).is_some() && cache.get(&key(KEPT)).is_some());
     assert_eq!(cache.lock().pictures.len(), KEPT);
+}
+
+#[test]
+fn the_cache_keeps_only_so_many_bytes() {
+    let cache = PictureCache::default();
+    let key = |item: usize| {
+        (
+            "films".into(),
+            item.to_string(),
+            PictureKind::Backdrop,
+            1280,
+        )
+    };
+    let picture = |length| Picture {
+        content_type: "image/png".into(),
+        bytes: vec![1; length],
+    };
+    let fit = KEPT_BYTES / PICTURE_MAX;
+    for item in 0..fit {
+        cache.put(key(item), picture(PICTURE_MAX));
+    }
+    assert_eq!(cache.lock().bytes, KEPT_BYTES);
+    // One put again takes the place of itself, and is the newest.
+    cache.put(key(0), picture(PICTURE_MAX));
+    assert_eq!(cache.lock().pictures.len(), fit);
+    cache.put(key(0), picture(1));
+    assert_eq!(cache.lock().bytes, KEPT_BYTES - PICTURE_MAX + 1);
+    cache.put(key(fit), picture(PICTURE_MAX));
+    assert!(cache.get(&key(1)).is_none());
+    assert!(cache.get(&key(0)).is_some() && cache.get(&key(2)).is_some());
+    let kept = cache.lock();
+    assert_eq!(kept.pictures.len(), fit);
+    assert_eq!(kept.order.len(), fit);
+    let bytes: usize = kept.pictures.values().map(|(_, one)| one.bytes.len()).sum();
+    assert_eq!(kept.bytes, bytes);
+}
+
+#[test]
+fn only_so_many_missing_pictures_are_remembered() {
+    let cache = PictureCache::default();
+    let key = |item: usize| ("asks".into(), item.to_string(), PictureKind::Poster, 320);
+    for item in 0..=NONE_KEPT {
+        cache.put_none(key(item), ProviderError::NotFound("none".into()));
+    }
+    assert_eq!(cache.lock().none.len(), NONE_KEPT);
+    assert!(cache.none(&key(NONE_KEPT)).is_some());
 }
 
 #[tokio::test]

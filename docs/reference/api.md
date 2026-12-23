@@ -118,10 +118,12 @@ players there now and the application to open on each kind of device:
 { "sources": [ { "id": "films", "name": "Films", "error": null,
   "players": [ { "id": "p1", "name": "Living room", "product": "Player for TV",
                  "platform": "tizen", "controllable": true } ],
-  "apps": [ { "platform": "tizen", "id": "<application id>" } ] } ] }
+  "apps": [ { "platform": "tizen", "id": "<application id>" } ],
+  "application": "Player" } ] }
 ```
 
-`platform` is `tizen`, `android-tv`, `android`, `webos` or `desktop`, and
+`application` is what the application is called on a device, whatever the
+house calls the source; absent when the source does not say. `platform` is `tizen`, `android-tv`, `android`, `webos` or `desktop`, and
 absent when the source does not say.
 
 `POST /api/v1/media/catalog/{source}/watch` asks for a title:
@@ -160,7 +162,7 @@ A newer request for the same device replaces one that still waits.
 asked, on the device that asked; anybody else gets `404`:
 
 ```json
-{ "state": "open", "player": null, "reason": "several", "players": [ ] }
+{ "state": "open", "player": null, "reason": "several", "players": [ ], "resume": true }
 ```
 
 | `state` | Means |
@@ -172,7 +174,7 @@ asked, on the device that asked; anybody else gets `404`:
 
 `player` is the one the title was sent to (`id`, `name` and the application's
 `product`), in every state once there is one: only `playing` says that it
-plays.
+plays. `resume` is what was asked, so that trying again asks the same.
 
 Every attempt is limited and audited as `media.watch`, with ids and no title.
 Watches are kept in memory for ten minutes, 64 at most. `422` is a request
@@ -287,9 +289,11 @@ approved request is joined with the media managers' queues, a film by its
 TMDB id and a series by its TVDB id: `downloading` with `percent` and
 `eta_secs` (each `null` when not known), or `stuck` with `reason`, and the
 manager's sentence in `detail`, cut before any address or path. Without an
-entry it is `searching`; it stays `approved` when there is no queue to read or
-the request manager does not give that id, and also carries `reason`
-`manager_unreachable` when a queue did not answer.
+entry it is `searching`, which only the queues that follow its kind can say:
+films, or series. It stays `approved` when no such queue is configured (a
+download client knows no titles) or the request manager does not give that id,
+and also carries `reason` `manager_unreachable` when one of them did not answer
+or holds more than 1,000 entries.
 `reason` is `stalled`, `import_blocked`, `client_error`, `no_release`,
 `declined` or `manager_unreachable`. `open` is
 `{"source":"films","item":"123"}` when the title is `available` or `partial`

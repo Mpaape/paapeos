@@ -3,23 +3,26 @@
 //!
 //! Both servers share the same API shape: `GET /api/v3/queue` for what is
 //! being fetched and `GET /api/v3/wanted/missing` for what is monitored and
-//! not on disk. Only the first page of each is read; the totals come from
-//! `totalRecords`.
+//! not on disk. Only the first page of each is read, with the totals from
+//! `totalRecords`; the queue that follows requests is read whole, up to
+//! five pages of it.
 
 use crate::http::{base, expect, json, secret, text};
 use async_trait::async_trait;
-use paapeos_core::media_requests::Fetching;
+use paapeos_core::media_requests::{Fetching, Kind};
 use paapeos_core::model::{Download, Downloads, Wanted, WantedItem};
-use paapeos_core::ports::{DownloadProvider, ProviderResult, WantedProvider};
+use paapeos_core::ports::{DownloadProvider, ProviderError, ProviderResult, WantedProvider};
 use reqwest::Client;
-use serde_json::Value;
+use serde_json::{json, Value};
 use std::path::PathBuf;
 
 /// Items read from the queue.
 const QUEUE_PAGE: &str = "50";
-/// Items read from the queue to follow requests: a series takes one entry an
-/// episode, and a title left out would read as not being downloaded.
+/// Items read at a time from the queue to follow requests: a series takes one
+/// entry an episode, and a title left out would read as not being downloaded.
 const FOLLOWED_PAGE: &str = "200";
+/// How many such pages are read. A longer queue is an error.
+const FOLLOWED_PAGES: u8 = 5;
 /// Items read from the missing list.
 const MISSING_PAGE: &str = "20";
 
@@ -109,13 +112,33 @@ impl DownloadProvider for Arr {
     }
 
     async fn fetching(&self) -> ProviderResult<Vec<Fetching>> {
-        let body = self
-            .get(
-                "/api/v3/queue",
-                &[("page", "1"), ("pageSize", FOLLOWED_PAGE)],
-            )
-            .await?;
-        parse_fetching(&body, self.flavour)
+        let mut whole: Vec<Value> = Vec::new();
+        for page in 1..=FOLLOWED_PAGES {
+            let page = page.to_string();
+            let body = self
+                .get(
+                    "/api/v3/queue",
+                    &[("page", &page), ("pageSize", FOLLOWED_PAGE)],
+                )
+                .await?;
+            let (read, total) = records(&body, self.flavour.label())?;
+            whole.extend_from_slice(read);
+            // An empty page is the end too: the queue got shorter meanwhile.
+            if read.is_empty() || whole.len() as u64 >= total {
+                return parse_fetching(&json!({ "records": whole }), self.flavour);
+            }
+        }
+        Err(ProviderError::Invalid(format!(
+            "{}: the queue is too long to be read whole",
+            self.flavour.label()
+        )))
+    }
+
+    fn follows(&self) -> &'static [Kind] {
+        match self.flavour {
+            Flavour::Sonarr => &[Kind::Tv],
+            Flavour::Radarr => &[Kind::Movie],
+        }
     }
 }
 
@@ -189,7 +212,7 @@ fn records<'a>(body: &'a Value, provider: &str) -> ProviderResult<(&'a Vec<Value
 ///
 /// # Errors
 ///
-/// [`ProviderError::Invalid`](paapeos_core::ports::ProviderError::Invalid)
+/// [`ProviderError::Invalid`]
 /// when the body has no `records` list.
 pub fn parse_queue(body: &Value, provider: &str) -> ProviderResult<Downloads> {
     let (records, total) = records(body, provider)?;
@@ -298,7 +321,7 @@ struct Title {
 ///
 /// # Errors
 ///
-/// [`ProviderError::Invalid`](paapeos_core::ports::ProviderError::Invalid)
+/// [`ProviderError::Invalid`]
 /// when the body has no `records` list.
 pub fn parse_fetching(body: &Value, flavour: Flavour) -> ProviderResult<Vec<Fetching>> {
     let (records, _) = records(body, flavour.label())?;
@@ -363,7 +386,7 @@ pub fn parse_fetching(body: &Value, flavour: Flavour) -> ProviderResult<Vec<Fetc
 ///
 /// # Errors
 ///
-/// [`ProviderError::Invalid`](paapeos_core::ports::ProviderError::Invalid)
+/// [`ProviderError::Invalid`]
 /// when the body has no `records` list.
 pub fn parse_missing(body: &Value, provider: &str) -> ProviderResult<Wanted> {
     let (records, total) = records(body, provider)?;
@@ -395,7 +418,6 @@ pub fn parse_missing(body: &Value, provider: &str) -> ProviderResult<Wanted> {
 mod tests {
     use super::*;
     use paapeos_core::model::Health;
-    use paapeos_core::ports::ProviderError;
 
     fn fixture(name: &str) -> Value {
         let path = format!(
@@ -446,6 +468,62 @@ mod tests {
                 stuck: None,
             }]
         );
+    }
+
+    /// The titles followed in a queue of `entries` films, and the pages asked.
+    async fn followed(entries: u64) -> (ProviderResult<Vec<Fetching>>, usize) {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        use std::sync::Arc;
+        let asked = Arc::new(AtomicUsize::new(0));
+        let count = asked.clone();
+        let app = axum::Router::new().fallback(move |uri: axum::http::Uri| {
+            let count = count.clone();
+            async move {
+                count.fetch_add(1, Ordering::SeqCst);
+                let number = |name: &str| -> u64 {
+                    url::form_urlencoded::parse(uri.query().unwrap_or_default().as_bytes())
+                        .find(|(key, _)| key == name)
+                        .and_then(|(_, value)| value.parse().ok())
+                        .unwrap()
+                };
+                let size = number("pageSize");
+                let first = (number("page") - 1) * size;
+                let records: Vec<Value> = (first..entries.min(first + size))
+                    .map(|n| json!({"size": 100, "sizeleft": 50, "movie": {"tmdbId": n + 1}}))
+                    .collect();
+                axum::Json(json!({"totalRecords": entries, "records": records}))
+            }
+        });
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = listener.local_addr().unwrap();
+        tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+        let key = std::env::temp_dir().join(format!("paapeos-arr-{}", address.port()));
+        std::fs::write(&key, "fixture-key").unwrap();
+        let films = Arr::new(
+            Client::new(),
+            Flavour::Radarr,
+            &format!("http://{address}"),
+            None,
+            key.clone(),
+        );
+        let found = films.fetching().await;
+        let _ = std::fs::remove_file(key);
+        (found, asked.load(Ordering::SeqCst))
+    }
+
+    #[tokio::test]
+    async fn a_queue_is_followed_page_after_page_and_never_in_part() {
+        let (found, asked) = followed(450).await;
+        let found = found.unwrap();
+        assert_eq!((found.len(), asked), (450, 3));
+        assert_eq!(found[449].tmdb, Some(450));
+        let (found, asked) = followed(0).await;
+        assert_eq!((found.unwrap().len(), asked), (0, 1));
+        let (found, asked) = followed(1_000).await;
+        assert_eq!((found.unwrap().len(), asked), (1_000, 5));
+        let (found, asked) = followed(1_200).await;
+        assert!(matches!(found, Err(ProviderError::Invalid(_))));
+        assert_eq!(asked, 5);
     }
 
     #[test]

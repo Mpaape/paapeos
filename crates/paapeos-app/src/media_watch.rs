@@ -85,6 +85,9 @@ pub struct PlayerSource {
     pub players: Vec<Player>,
     /// Its application on each kind of device.
     pub apps: Vec<PlayerApp>,
+    /// What that application is called on a device, when the source says.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub application: Option<String>,
     /// Why the players could not be read.
     pub error: Option<String>,
 }
@@ -197,22 +200,25 @@ pub struct WatchStatus {
     pub reason: Option<WatchReason>,
     /// The players to choose from, when there are several.
     pub players: Vec<Player>,
+    /// Whether it was asked to go on from where the title was left.
+    pub resume: bool,
 }
 
 impl WatchStatus {
-    fn waiting(player: Option<Player>) -> WatchStatus {
+    fn waiting(player: Option<Player>, resume: bool) -> WatchStatus {
         WatchStatus {
             state: WatchState::Waiting,
             player: player.map(Playing::from),
             reason: None,
             players: Vec::new(),
+            resume,
         }
     }
 
-    fn playing(player: Player) -> WatchStatus {
+    fn playing(player: Player, resume: bool) -> WatchStatus {
         WatchStatus {
             state: WatchState::Playing,
-            ..WatchStatus::waiting(Some(player))
+            ..WatchStatus::waiting(Some(player), resume)
         }
     }
 
@@ -252,13 +258,14 @@ pub(crate) fn text_of(lang: Lang, key: &'static str) -> &'static str {
 }
 
 impl WatchAnswer {
-    /// The watch as it stood when it was answered.
-    pub(crate) fn status(&self) -> WatchStatus {
+    /// The watch as it stood when it was answered, asked with `resume`.
+    pub(crate) fn status(&self, resume: bool) -> WatchStatus {
         WatchStatus {
             state: self.state,
             player: self.player.clone(),
             reason: self.reason,
             players: Vec::new(),
+            resume,
         }
     }
 }
@@ -439,7 +446,8 @@ impl Watches {
         asker: &str,
         device: Option<&str>,
         place: String,
-        (source, item): (&str, &str),
+        source: &str,
+        request: &WatchRequest,
     ) -> ProviderResult<String> {
         let mut bytes = [0u8; 8];
         getrandom::fill(&mut bytes)
@@ -458,9 +466,9 @@ impl Watches {
             device: device.map(str::to_string),
             place,
             source: source.to_string(),
-            item: item.to_string(),
+            item: request.item.clone(),
             since: Instant::now(),
-            status: WatchStatus::waiting(None),
+            status: WatchStatus::waiting(None, request.resume),
         });
         Ok(id)
     }
@@ -651,8 +659,8 @@ impl Attempt {
                     seen = Some(found);
                 }
                 if let Some(player) = target {
-                    self.watches
-                        .set(&self.watch, WatchStatus::waiting(Some(player.clone())));
+                    let waiting = WatchStatus::waiting(Some(player.clone()), self.request.resume);
+                    self.watches.set(&self.watch, waiting);
                     told = Some(player.clone());
                     let answer = self.command(&player).await;
                     let taken = answer.is_ok();
@@ -664,7 +672,7 @@ impl Attempt {
                         match self.confirmed(&player).await {
                             None => return,
                             Some(true) => {
-                                let playing = WatchStatus::playing(player);
+                                let playing = WatchStatus::playing(player, self.request.resume);
                                 let _ = self.end(playing, AuditOutcome::Succeeded).await;
                                 return;
                             }
@@ -694,6 +702,7 @@ impl Attempt {
             reason: Some(reason),
             players,
             player: told.map(Playing::from),
+            resume: self.request.resume,
         };
         let ended = self.end(status, AuditOutcome::Failed(why)).await;
         if let Some(first) = first {
@@ -740,6 +749,7 @@ impl Service {
                     name: provider.name(),
                     players,
                     apps: provider.player_apps(),
+                    application: provider.application(),
                     error,
                 }
             })
@@ -826,7 +836,7 @@ impl Service {
         };
         let watch = self
             .watches
-            .add(&who.name, own, place, (source, &request.item))
+            .add(&who.name, own, place, source, &request)
             .map_err(WatchError::Upstream)?;
         let app = request.platform.as_deref().filter(|_| request.own);
         let mut answer = WatchAnswer {

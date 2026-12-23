@@ -105,6 +105,9 @@ impl MediaProvider for Cinema {
             id: "example.app".into(),
         }]
     }
+    fn application(&self) -> Option<String> {
+        Some("Player".into())
+    }
     fn catalog_id(&self) -> Option<&str> {
         Some("films")
     }
@@ -308,7 +311,7 @@ async fn a_player_that_appears_is_told_once() {
     assert_eq!(
         serde_json::to_value(&end).unwrap(),
         json!({ "state": "playing", "player": { "id": "new", "name": "The new", "product": "Test player" },
-            "reason": null, "players": [] })
+            "reason": null, "players": [], "resume": true })
     );
     let outcomes = outcomes(&store, 2).await;
     assert_eq!(outcomes[1].0, "films 812 -> own");
@@ -333,6 +336,7 @@ async fn a_player_that_appears_is_told_once() {
 async fn seen_through(cinema: Cinema, request: WatchRequest) -> (WatchStatus, usize, u64) {
     let (service, cinema, _) = service(cinema);
     let operator = who("op", Role::Operator);
+    let resume = request.resume;
     let started = tokio::time::Instant::now();
     let answer = service
         .media_watch(&operator, Some("d1"), "films", request)
@@ -341,7 +345,7 @@ async fn seen_through(cinema: Cinema, request: WatchRequest) -> (WatchStatus, us
     let status = if answer.state == WatchState::Waiting {
         ended(&service, &operator, &answer.watch).await
     } else {
-        answer.status()
+        answer.status(resume)
     };
     // Nothing is sent after the end.
     let commands = cinema.played.lock().unwrap().len();
@@ -441,7 +445,7 @@ async fn a_player_already_there_and_not_named_is_never_told() {
     let (end, commands, took) = seen_through(with(&[tv("only")]), here(None)).await;
     assert_eq!(
         serde_json::to_value(&end).unwrap(),
-        json!({ "state": "open", "player": null, "reason": "several", "players": [tv("only")] })
+        json!({ "state": "open", "player": null, "reason": "several", "players": [tv("only")], "resume": true })
     );
     assert_eq!(commands, 0);
     assert!((25..28).contains(&took), "{took}");
@@ -488,7 +492,7 @@ async fn without_one_player_the_person_chooses_in_the_application() {
         };
         assert_eq!(
             serde_json::to_value(&end).unwrap(),
-            json!({ "state": "open", "player": null, "reason": reason, "players": expected })
+            json!({ "state": "open", "player": null, "reason": reason, "players": expected, "resume": true })
         );
         assert!(cinema.played.lock().unwrap().is_empty());
         assert!(matches!(
@@ -735,7 +739,8 @@ async fn the_players_of_each_source_are_listed() {
             { "id": "films", "name": "Films", "error": null,
               "players": [{ "id": "a", "name": "The a", "product": "Test player",
                             "platform": "tizen", "controllable": true }],
-              "apps": [{ "platform": "tizen", "id": "example.app" }] },
+              "apps": [{ "platform": "tizen", "id": "example.app" }],
+              "application": "Player" },
             { "id": "shelf", "name": "Shelf", "error": null, "players": [], "apps": [] },
         ] })
     );
@@ -771,7 +776,13 @@ fn only_the_newest_watches_are_kept() {
     let ids: Vec<String> = (0..=KEPT_MAX)
         .map(|n| {
             watches
-                .add("ana", None, format!("player films {n}"), ("films", "812"))
+                .add(
+                    "ana",
+                    None,
+                    format!("player films {n}"),
+                    "films",
+                    &there("a"),
+                )
                 .unwrap()
         })
         .collect();
@@ -888,7 +899,7 @@ fn a_person_reads_where_a_title_stands() {
     let status = |state, reason, player: Option<&Player>| WatchStatus {
         state,
         reason,
-        ..WatchStatus::waiting(player.cloned())
+        ..WatchStatus::waiting(player.cloned(), true)
     };
     let nameless = Player {
         product: String::new(),
@@ -970,6 +981,16 @@ async fn the_latest_watch_of_a_title_is_read_by_who_asked_for_another_device() {
         let end = ended(&service, &op, &watch).await;
         assert_eq!(latest(&op, "812"), Some(end));
     }
+    // It says how it was asked, to be asked the same again.
+    assert!(latest(&op, "812").unwrap().resume);
+    let afresh = WatchRequest {
+        resume: false,
+        ..there("a")
+    };
+    let asked = service.media_watch(&op, None, "films", afresh);
+    let watch = asked.await.unwrap().watch;
+    assert!(!latest(&op, "812").unwrap().resume);
+    assert!(!ended(&service, &op, &watch).await.resume);
     assert_eq!(latest(&op, "813"), None);
     assert_eq!(latest(&eve, "812"), None);
     assert_eq!(service.media_watch_latest(&op, "shelf", "812"), None);
