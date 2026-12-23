@@ -154,7 +154,7 @@ impl Ending {
     }
 }
 
-fn event(actor: &str, action: &str, target: &str, outcome: AuditOutcome) -> AuditEvent {
+pub(crate) fn event(actor: &str, action: &str, target: &str, outcome: AuditOutcome) -> AuditEvent {
     AuditEvent {
         at: time::rfc3339(time::now_unix()),
         actor: actor.to_string(),
@@ -212,7 +212,7 @@ async fn follow(
 }
 
 impl Service {
-    fn computer(&self, id: &str) -> Option<&Sourced<dyn GamingComputer>> {
+    pub(crate) fn computer(&self, id: &str) -> Option<&Sourced<dyn GamingComputer>> {
         self.providers.gaming.iter().find(|one| one.source == id)
     }
 
@@ -287,7 +287,7 @@ impl Service {
 
     /// Admits one attempt on the computer `id`, or says why not: the audit
     /// log, the caller's limit and the caller's role, in that order.
-    async fn admit_gaming(
+    pub(crate) async fn admit_gaming(
         &self,
         asker: &Asker,
         action: &'static str,
@@ -303,7 +303,9 @@ impl Service {
                 "no audit log is configured, so no action is carried out".to_string(),
             ));
         };
-        let target = if self.computer(id).is_some() {
+        let known =
+            self.computer(id).is_some() || self.providers.games.iter().any(|one| one.source == id);
+        let target = if known {
             id.to_string()
         } else {
             id.escape_default().take(80).collect()
@@ -333,7 +335,7 @@ impl Service {
         }
     }
 
-    async fn record_gaming(
+    pub(crate) async fn record_gaming(
         &self,
         admitted: &Admitted,
         outcome: AuditOutcome,
@@ -353,7 +355,7 @@ impl Service {
         Ok(event)
     }
 
-    async fn refuse_gaming(
+    pub(crate) async fn refuse_gaming(
         &self,
         admitted: &Admitted,
         kind: ErrorKind,
@@ -533,11 +535,11 @@ impl Service {
 }
 
 /// An attempt that passed the caller's limit, and where its events go.
-struct Admitted {
-    actor: Principal,
+pub(crate) struct Admitted {
+    pub(crate) actor: Principal,
     action: &'static str,
-    target: String,
-    audit: Arc<dyn AuditLog>,
+    pub(crate) target: String,
+    pub(crate) audit: Arc<dyn AuditLog>,
 }
 
 #[cfg(test)]
