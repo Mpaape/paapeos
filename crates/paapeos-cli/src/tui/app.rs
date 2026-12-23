@@ -511,6 +511,9 @@ pub struct App {
     pub dialog: Option<Dialog>,
     /// A call that asks a question, waiting for a yes.
     pub asking: Option<Call>,
+    /// Whether a call or a restart was sent and has not answered yet: until
+    /// it does, no button sends anything.
+    pub sending: bool,
     /// Every theme, paapeOS's own look first.
     pub themes: Vec<crate::themes::Entry>,
     /// The theme drawn now, as an index of `themes`.
@@ -553,6 +556,7 @@ impl App {
             failure: false,
             dialog: None,
             asking: None,
+            sending: false,
             themes: Vec::new(),
             theme: 0,
             choosing_theme: None,
@@ -981,6 +985,7 @@ impl App {
                 Vec::new()
             }
             Msg::Called(call, result) => {
+                self.sending = false;
                 // Where the screen said to go once done, when the person
                 // has not left the place the call was pressed on.
                 let then = matches!(result, Ok(None))
@@ -1009,6 +1014,7 @@ impl App {
                 }
             }
             Msg::Restarted(dialog, result) => {
+                self.sending = false;
                 self.status = Some(match result {
                     Ok(outcome) => {
                         let key = format!("cli.outcome.{}", outcome.event.outcome.slug());
@@ -1041,8 +1047,7 @@ impl App {
             match key.code {
                 KeyCode::Char('y' | 'Y') | KeyCode::Enter => {
                     self.asking = None;
-                    self.status = Some((format!("{}…", call.label), Role::Muted));
-                    return vec![Effect::Call(call)];
+                    return self.send(call);
                 }
                 KeyCode::Char('n' | 'N' | 'q') | KeyCode::Esc => {
                     self.asking = None;
@@ -1060,6 +1065,7 @@ impl App {
                         .texts
                         .fill("tui.restarting", &[("target", &dialog.target())]);
                     self.status = Some((text, Role::Muted));
+                    self.sending = true;
                     return vec![Effect::Restart(dialog)];
                 }
                 KeyCode::Char('n' | 'N' | 'q') | KeyCode::Esc => {
@@ -1191,6 +1197,13 @@ impl App {
         !acts && self.page().is_some_and(|page| page.error.is_some())
     }
 
+    /// Sends a call; no other goes until it answered.
+    fn send(&mut self, call: Call) -> Vec<Effect> {
+        self.status = Some((format!("{}…", call.label), Role::Muted));
+        self.sending = true;
+        vec![Effect::Call(call)]
+    }
+
     fn enter(&mut self) -> Vec<Effect> {
         if self.failed_here() {
             self.failure = true;
@@ -1205,6 +1218,11 @@ impl App {
             .get(self.cursor)
             .and_then(|line| line.action.clone());
         match action {
+            // The status line says what is on its way: a second press is of
+            // the same button, before the screen could change under it.
+            Some(LineAction::Restart { .. } | LineAction::Call { .. }) if self.sending => {
+                Vec::new()
+            }
             Some(LineAction::Restart { kind, workload }) => {
                 self.dialog = Some(Dialog { kind, workload });
                 Vec::new()
@@ -1235,8 +1253,7 @@ impl App {
                     self.asking = Some(call);
                     Vec::new()
                 } else {
-                    self.status = Some((format!("{}…", call.label), Role::Muted));
-                    vec![Effect::Call(call)]
+                    self.send(call)
                 }
             }
             None => Vec::new(),
