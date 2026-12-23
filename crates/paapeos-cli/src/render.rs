@@ -1261,6 +1261,10 @@ Vault
             ]
         );
         assert_eq!(wrap(&message, 34)[1].spans[1].role, Role::Strong);
-        assert_eq!(wrap(&message, 0), [message.clone()], "not drawn yet");
+        assert_eq!(
+            wrap(&message, 0),
+            std::slice::from_ref(&message),
+            "not drawn yet"
+        );
     }
 }

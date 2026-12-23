@@ -1101,7 +1101,11 @@ async fn the_profile_is_signed_once_an_hour_however_many_ask() {
     let nobody = service
         .viewed(&service.visible_to(&paapeos_core::access::Subject::person(&who(Role::Member))));
     let ask = |n: usize| {
-        let service = if n % 2 == 0 { &service } else { &nobody };
+        let service = if n.is_multiple_of(2) {
+            &service
+        } else {
+            &nobody
+        };
         service.signed_profile_at("profile".into(), 1_000)
     };
     for served in futures::future::join_all((0..100).map(ask)).await {
