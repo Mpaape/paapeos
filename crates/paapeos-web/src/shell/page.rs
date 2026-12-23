@@ -510,6 +510,9 @@ pub(crate) fn render(input: &PageInput<'_>) -> Html {
                                     button role="menuitem" type="submit" { span { (tx.t("shell.sign_out")) } (line("out")) }
                                 }
                             }
+                            @for (path, key, icon) in client_links(input) {
+                                a role="menuitem" href=(path) { span { (tx.t(key)) } (line(icon)) }
+                            }
                         }
                     }
                     template id="action-icons" {
@@ -520,6 +523,20 @@ pub(crate) fn render(input: &PageInput<'_>) -> Html {
             }
         }
     }
+}
+
+/// The links a client with a credential of its own answers itself, in place of
+/// the form that ends a browser's session: signing the device out and using
+/// another server. Nothing is served at their paths, which are those of
+/// `paapeos_desktop::links`, and a browser never sees them.
+fn client_links(input: &PageInput<'_>) -> Vec<(&'static str, &'static str, &'static str)> {
+    if !input.bearer {
+        return Vec::new();
+    }
+    vec![
+        ("/shell/client/sign-out", "shell.client.sign_out", "out"),
+        ("/shell/client/server", "shell.client.server", "arrow"),
+    ]
 }
 
 /// The section a module's data shows in, by name.
@@ -804,6 +821,9 @@ fn settings(tx: &Tx<'_>, input: &PageInput<'_>) -> Html {
                                     input type="hidden" name="csrf" value=(csrf);
                                     button class="btn" type="submit" { (tx.t("shell.sign_out")) }
                                 }
+                            }
+                            @for (path, key, _) in client_links(input) {
+                                a class="btn" href=(path) { (tx.t(key)) }
                             }
                         }
                     }

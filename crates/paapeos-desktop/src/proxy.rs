@@ -13,6 +13,7 @@
 //! a `Range` is forwarded a piece of at most [`PIECE`] at a time, and the
 //! engine asks for the next one by itself.
 
+use crate::links::{own_step, Destination};
 use crate::page::escape;
 use paapeos_client::Url;
 use paapeos_core::presentation::i18n::{I18n, Lang};
@@ -626,7 +627,11 @@ impl Proxy {
         if incoming.body.len() > self.limit {
             return Answer::plain(413, &self.texts().request);
         }
-        let Some(url) = target(&self.server, &incoming.path) else {
+        let clients = matches!(
+            own_step(&incoming.path),
+            Some(Destination::SignOut | Destination::ChangeServer)
+        );
+        let Some(url) = target(&self.server, &incoming.path).filter(|_| !clients) else {
             return Answer::plain(404, &self.texts().address);
         };
         let Ok(method) = reqwest::Method::from_bytes(incoming.method.as_bytes()) else {

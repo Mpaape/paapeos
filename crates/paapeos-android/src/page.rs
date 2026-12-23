@@ -13,8 +13,8 @@ use paapeos_client::ClientError;
 use paapeos_core::apps::Version;
 use paapeos_core::presentation::format::bytes;
 use paapeos_core::presentation::i18n::{I18n, Lang};
-use paapeos_desktop::page::{escape, SCRIPT, STYLE};
-use paapeos_desktop::signin::SignInError;
+use paapeos_desktop::page::{download, escape, sign_out, Download, PROGRESS, SCRIPT, STYLE};
+use paapeos_desktop::signin::{SignInError, SignedOut};
 
 /// Why the address page is shown again.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -49,6 +49,13 @@ pub enum Problem {
     Denied,
     /// The code expired before it was approved.
     Expired,
+    /// This device signed out, and a person may still have something to do.
+    SignedOut(SignedOut),
+    /// The credential could not be forgotten.
+    Forget {
+        /// What the system said.
+        reason: String,
+    },
     /// The credential could not be kept.
     Vault {
         /// What the system said.
@@ -105,6 +112,8 @@ impl Problem {
             Problem::Revoked => t("android.revoked"),
             Problem::Denied => t("desktop.denied"),
             Problem::Expired => t("desktop.expired"),
+            Problem::SignedOut(told) => told.text(i18n, lang).unwrap_or_default(),
+            Problem::Forget { reason } => t("android.problem.forget").replace("{reason}", reason),
             Problem::Vault { reason } => t("android.problem.vault").replace("{reason}", reason),
         }
     }
@@ -136,6 +145,18 @@ pub enum Screen {
     },
     /// About a newer version of this client.
     Update(UpdatePage),
+    /// Whether to sign this device out.
+    SignOut {
+        /// It was confirmed, and is being done.
+        doing: bool,
+    },
+    /// Downloading a file.
+    Download {
+        /// The file's name.
+        name: String,
+        /// How far it got.
+        state: Download,
+    },
 }
 
 /// A page about a newer version of this client.
@@ -176,10 +197,6 @@ const MORE_STYLE: &str = "a,li{overflow-wrap:anywhere}progress{width:100%}\
 ol{text-align:left;padding-left:1.5rem}li{margin:.5rem 0}\
 .go a{display:inline-block;padding:.6rem 1.25rem;border-radius:.5rem;\
 background:var(--accent);color:#fff;text-decoration:none}";
-
-/// What moves the bar of [`UpdatePage::Downloading`].
-const PROGRESS: &str = "<script>function paapeosProgress(done,total){\
-var bar=document.getElementById('progress');if(bar&&total>0){bar.max=total;bar.value=done;}}</script>";
 
 /// The language of the system's locale tag, such as `pt-BR`; English when
 /// there is none or paapeOS does not speak it.
@@ -386,6 +403,8 @@ fn draw(screen: &Screen, i18n: &I18n, lang: Lang, remembering: bool) -> String {
             )
         }
         Screen::Update(page) => update(page, i18n, lang),
+        Screen::SignOut { doing } => sign_out(*doing, i18n, lang),
+        Screen::Download { name, state } => download(name, state, i18n, lang),
     };
     format!(
         "<!doctype html><html lang=\"{}\"><head><meta charset=\"utf-8\">\
@@ -422,6 +441,9 @@ mod tests {
             Problem::Revoked,
             Problem::Denied,
             Problem::Expired,
+            Problem::SignedOut(SignedOut::Unlisted),
+            Problem::SignedOut(SignedOut::Untold(reason())),
+            Problem::Forget { reason: reason() },
             Problem::Vault { reason: reason() },
         ]
         .into_iter()
@@ -431,6 +453,19 @@ mod tests {
         })
         .collect();
         screens.push(Screen::Connecting { url: url() });
+        screens.extend([false, true].map(|doing| Screen::SignOut { doing }));
+        screens.extend(
+            [
+                Download::Running,
+                Download::Here { unopened: false },
+                Download::Here { unopened: true },
+                Download::Failed { message: reason() },
+            ]
+            .map(|state| Screen::Download {
+                name: "film.mkv".into(),
+                state,
+            }),
+        );
         screens.push(Screen::Approval {
             user_code: "ABCD-EFGH".into(),
             verification_uri: url(),

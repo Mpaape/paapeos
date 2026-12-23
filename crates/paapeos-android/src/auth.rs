@@ -5,6 +5,7 @@ use crate::links::Listing;
 use paapeos_client::{Client, ClientError, Url};
 use paapeos_core::gaming::ComputersView;
 use paapeos_core::Section;
+use paapeos_desktop::signin::SignedOut;
 use paapeos_desktop::{proxy, signin, vault::Vault};
 
 /// An authorization request ready to display in the Android shell.
@@ -55,6 +56,27 @@ pub fn logout(server: &str, vault: &impl Vault) -> Result<(), paapeos_desktop::v
     let config = authorities::config(server)
         .map_err(|error| paapeos_desktop::vault::VaultError::Failed(error.to_string()))?;
     vault.forget(config.base().as_str())
+}
+
+/// Signs this device out of `server`: ends its session there when the server
+/// can be told, and forgets the credential here in any case.
+///
+/// # Errors
+/// Returns a vault error when the credential could not be forgotten.
+pub async fn sign_out(
+    server: &str,
+    credential: Option<&str>,
+    vault: &impl Vault,
+) -> Result<SignedOut, paapeos_desktop::vault::VaultError> {
+    let told = match (credential, authorities::config(server)) {
+        (None, _) => SignedOut::Ended,
+        (Some(credential), Ok(config)) => {
+            signin::end_session(config.with_token(credential.to_owned())).await
+        }
+        (Some(_), Err(error)) => SignedOut::Untold(error.to_string()),
+    };
+    logout(server, vault)?;
+    Ok(told)
 }
 
 /// Checks the Android vault and server before starting sign-in.
@@ -333,6 +355,58 @@ mod tests {
         vault.store(&server, "revoked").unwrap();
         assert_eq!(next(Some(&server), true, &vault).await, Next::Approve);
         task.abort();
+    }
+
+    #[tokio::test]
+    async fn signing_out_ends_this_devices_session_and_forgets_it() {
+        use axum::extract::Path;
+        use axum::http::HeaderMap;
+        use axum::routing::{delete, get};
+        use axum::{Json, Router};
+        use std::sync::{Arc, Mutex};
+
+        let ended = Arc::new(Mutex::new(Vec::new()));
+        let seen = ended.clone();
+        let session = |id: &str, current: bool| {
+            serde_json::json!({
+                "id": id, "token": "owner", "role": "operator", "current": current,
+                "created": "2026-12-01T00:00:00Z", "last_used": "2026-12-01T00:00:00Z",
+                "expires": "2027-12-01T00:00:00Z", "remembered": true, "agent": "", "kind": "device"
+            })
+        };
+        let list = serde_json::json!({
+            "persistent": true,
+            "sessions": {"status": "ready", "data": [session("other", false), session("own", true)]}
+        });
+        let app = Router::new()
+            .route("/api/v1/sessions", get(move || async move { Json(list) }))
+            .route(
+                "/api/v1/sessions/{id}",
+                delete(move |Path(id): Path<String>, headers: HeaderMap| async move {
+                    let said = headers["authorization"].to_str().unwrap().to_owned();
+                    seen.lock().unwrap().push((id, said));
+                    Json(serde_json::json!({}))
+                }),
+            );
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let server = format!("http://{}/", listener.local_addr().unwrap());
+        let task = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+        let vault = MemoryVault::default();
+        vault.store(&server, "good").unwrap();
+        let _ = sign_out(&server, Some("good"), &vault).await.unwrap();
+        assert_eq!(
+            *ended.lock().unwrap(),
+            [("own".to_owned(), "Bearer good".to_owned())]
+        );
+        assert_eq!(vault.load(&server).unwrap(), None);
+        task.abort();
+
+        // A server that cannot be told: forgotten here, and said so.
+        let away = nobody().await;
+        vault.store(&away, "good").unwrap();
+        let told = sign_out(&away, Some("good"), &vault).await.unwrap();
+        assert!(matches!(told, SignedOut::Untold(_)), "{told:?}");
+        assert_eq!(vault.load(&away).unwrap(), None);
     }
 
     #[tokio::test]

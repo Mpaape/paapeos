@@ -155,9 +155,87 @@ pub fn parse(text: &str) -> Result<Entry, Refusal> {
     Ok(Entry { server, ticket })
 }
 
+/// What another application handed over: the address of a link, or shared
+/// text.
+#[derive(Debug, Clone)]
+pub enum Handed {
+    /// An invitation: the form is shown with it, for the person to confirm.
+    Invitation(Entry),
+    /// An address that could be a server's, or of anything else. It is
+    /// offered only where a server's address is being asked for.
+    Address(Entry),
+    /// Nothing the client can use.
+    Other,
+}
+
+/// Reads what another application handed over. Only an invitation, by its
+/// link or as its page hands it over, is for this client whatever it shows.
+///
+/// # Examples
+///
+/// ```
+/// use paapeos_android::entry::{handed, Handed};
+///
+/// let invitation = ["https://paapeos.example.org/device/enrol#3f9c"];
+/// assert!(matches!(handed(invitation), Handed::Invitation(_)));
+/// let article = ["https://news.example.org/today"];
+/// assert!(matches!(handed(article), Handed::Address(_)));
+/// ```
+pub fn handed<'a>(texts: impl IntoIterator<Item = &'a str>) -> Handed {
+    let mut found = Handed::Other;
+    for entry in texts.into_iter().filter_map(|text| parse(text).ok()) {
+        if entry.ticket.is_some() {
+            return Handed::Invitation(entry);
+        }
+        if matches!(found, Handed::Other) {
+            found = Handed::Address(entry);
+        }
+    }
+    found
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_an_invitation_is_for_the_client_whatever_it_shows() {
+        let link = "https://example.org/device/enrol#synthetic";
+        for invitation in [link, "paapeos://example.org/device/enrol/synthetic"] {
+            for texts in [
+                vec![invitation],
+                // Beside anything else Android gives with it.
+                vec!["content://media/1", "https://example.org/x", invitation],
+            ] {
+                match handed(texts) {
+                    Handed::Invitation(entry) => assert_eq!(entry.link(), link),
+                    other => panic!("{invitation}: {other:?}"),
+                }
+            }
+        }
+        for address in ["https://example.org/", "https://example.org/watch/abc"] {
+            assert!(
+                matches!(handed([address]), Handed::Address(_)),
+                "{address}"
+            );
+        }
+        for other in [
+            // As Android hands over text that is no address.
+            "data:text/plain,remember%20the%20milk",
+            "https://example.org/watch?v=abc",
+            "https://example.org/a#part",
+            "https://example.org/device/enrol",
+            "https://example.org/device/enrol?ticket=x",
+            "paapeos://example.org/settings",
+            "http://example.org/",
+            "content://media/1",
+            "mailto:someone@example.org",
+            "",
+        ] {
+            assert!(matches!(handed([other]), Handed::Other), "{other}");
+        }
+        assert!(matches!(handed([]), Handed::Other));
+    }
 
     #[test]
     fn a_shared_invitation_uses_its_fragment_and_keeps_its_server_path() {

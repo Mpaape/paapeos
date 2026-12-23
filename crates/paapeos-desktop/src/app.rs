@@ -7,19 +7,20 @@ use crate::{icon, outside};
 use paapeos_client::{Client, Url};
 use paapeos_core::presentation::i18n::{I18n, Lang};
 use paapeos_desktop::config::{is_loopback, typed_address, Options, Settings};
+use paapeos_desktop::download::{self, Cancel, Saved};
 use paapeos_desktop::links::{
     decide, in_service, Ask, Declared, DeclaredApp, Destination, Pace, Step,
 };
 use paapeos_desktop::page::{
-    message_from, native_navigation, render, take_native_navigation, Message, Play, Screen,
-    OWN_PAGE,
+    message_from, native_navigation, progress, render, take_native_navigation, Download, Message,
+    Play, Screen, OWN_PAGE,
 };
 use paapeos_desktop::place::{Area, Placement};
 use paapeos_desktop::profile;
 use paapeos_desktop::proxy::{
     admit, local_origin, Answer, Incoming, Proxy, Texts, SCHEME, SHELL_WEBVIEW,
 };
-use paapeos_desktop::signin::{self, Credential, SignInError, Start};
+use paapeos_desktop::signin::{self, Credential, SignInError, SignedOut, Start};
 use paapeos_desktop::stream::{self, Next, Places};
 use paapeos_desktop::vault::{Keeper, Kept, SystemVault};
 use std::collections::HashMap;
@@ -76,6 +77,13 @@ enum UserEvent {
     /// What became of reading a computer to play on, for the page of this
     /// number.
     Play(u64, Next),
+    /// How far a download got, unless it was cancelled: what arrived, of how
+    /// much.
+    Progress(Cancel, u64, Option<u64>),
+    /// How a download ended.
+    Downloaded(Cancel, Result<Saved, download::Failure>),
+    /// This device signed out.
+    SignedOut(Option<SignedOut>),
 }
 
 /// Each shell webview has its own credential-bearing proxy slot. A retired
@@ -174,6 +182,11 @@ struct App {
     page: Arc<AtomicU64>,
     /// What the person last asked to play: the computer and the app's place.
     play: Option<(String, usize)>,
+    /// The file the person last asked to download, by its path on the server.
+    file: String,
+    /// Stops the download under way. What a stopped one still says is
+    /// ignored by it.
+    download: Cancel,
 }
 
 /// Opens paapeOS. Returns only when it cannot start; the window's loop
@@ -301,6 +314,8 @@ pub fn run(options: &Options, settings: Settings) -> Result<(), String> {
         service_pace: Pace::new(OPENINGS, Duration::from_secs(10)),
         page: Arc::default(),
         play: None,
+        file: String::new(),
+        download: Cancel::default(),
     };
     match app.url.clone() {
         Some(url) => app.connect(url),
@@ -639,6 +654,24 @@ impl App {
                     self.on_play(next);
                 }
             }
+            UserEvent::Progress(cancel, done, total) => {
+                if !cancel.is_cancelled() {
+                    let _ = self.webview.evaluate_script(&progress(done, total));
+                }
+            }
+            UserEvent::Downloaded(cancel, result) => {
+                if !cancel.is_cancelled() {
+                    self.on_downloaded(result);
+                }
+            }
+            UserEvent::SignedOut(told) => {
+                let _ = self.webview.clear_all_browsing_data();
+                *write(&self.shared.declared) = Declared::default();
+                self.show(Screen::Address {
+                    value: self.url.clone().unwrap_or_default(),
+                    problem: told.and_then(|told| told.text(&self.i18n, self.lang)),
+                });
+            }
         }
     }
 
@@ -690,10 +723,7 @@ impl App {
                     problem: None,
                 }),
             },
-            Message::ChangeAddress => self.show(Screen::Address {
-                value: self.url.clone().unwrap_or_default(),
-                problem: None,
-            }),
+            Message::ChangeAddress => self.change_server(),
             Message::Continue => {
                 if let Some(credential) = self.waiting.take() {
                     self.open_shell(Some(credential));
@@ -701,7 +731,106 @@ impl App {
             }
             Message::Back => self.load_shell(),
             Message::PlayAgain => self.play(),
+            Message::SignOut => self.sign_out(),
+            Message::DownloadRetry => self.download(),
+            Message::DownloadCancel => {
+                self.download.cancel();
+                self.load_shell();
+            }
+            // Of the phone's page: here the file is in the person's folder.
+            Message::DownloadOpen | Message::DownloadSend => {}
         }
+    }
+
+    /// Asks for a server's address. The credential of the present one stays
+    /// in the vault: typing its address again opens it.
+    fn change_server(&mut self) {
+        if let Some(proxy) = self.shared.proxy() {
+            proxy.set_credential(None);
+        }
+        self.show(Screen::Address {
+            value: self.url.clone().unwrap_or_default(),
+            problem: None,
+        });
+    }
+
+    /// Signs this device out, now that the person confirmed it.
+    fn sign_out(&mut self) {
+        // First, so that no request of the shell under way is refused with it
+        // and asks for a new sign-in.
+        if let Some(proxy) = self.shared.proxy() {
+            proxy.set_credential(None);
+        }
+        self.show(Screen::SignOut { doing: true });
+        let config = self
+            .url
+            .as_deref()
+            .and_then(|url| self.settings.client_config(url).ok());
+        let (keeper, shared) = (self.keeper.clone(), self.shared.clone());
+        self.runtime.spawn(async move {
+            let told = match config {
+                Some(config) => signin::sign_out(&config, &keeper).await,
+                None => None,
+            };
+            shared.send(UserEvent::SignedOut(told));
+        });
+    }
+
+    /// Downloads the file last asked for, with the program's own credential,
+    /// to the person's folder of downloads.
+    fn download(&mut self) {
+        let name = download::name_in(&self.file);
+        let Some(folder) = dirs::download_dir().or_else(dirs::home_dir) else {
+            let message = self.text("desktop.download.nowhere");
+            let state = Download::Failed { message };
+            return self.show(Screen::Download { name, state });
+        };
+        let Some(Ok(mut config)) = self
+            .url
+            .as_deref()
+            .map(|url| self.settings.client_config(url))
+        else {
+            return;
+        };
+        if let Some(credential) = self.keeper.load(config.base().as_str()) {
+            config = config.with_token(credential);
+        }
+        self.download.cancel();
+        let cancel = Cancel::default();
+        self.download = cancel.clone();
+        self.show(Screen::Download {
+            name,
+            state: Download::Running,
+        });
+        let (file, shared) = (self.file.clone(), self.shared.clone());
+        self.runtime.spawn(async move {
+            let result = match Client::new(config) {
+                Ok(client) => {
+                    let tell = |done, total| {
+                        shared.send(UserEvent::Progress(cancel.clone(), done, total));
+                    };
+                    download::fetch(&client, &file, &folder, None, &cancel, tell).await
+                }
+                Err(error) => Err(error.into()),
+            };
+            shared.send(UserEvent::Downloaded(cancel, result));
+        });
+    }
+
+    fn on_downloaded(&mut self, result: Result<Saved, download::Failure>) {
+        let (name, state) = match result {
+            Ok(saved) => {
+                let folder = saved.path.parent().unwrap_or(&saved.path);
+                let folder = folder.display().to_string();
+                (saved.name, Download::Saved { folder })
+            }
+            Err(failure) => {
+                let message = failure.text(&self.i18n, self.lang);
+                let name = download::name_in(&self.file);
+                (name, Download::Failed { message })
+            }
+        };
+        self.show(Screen::Download { name, state });
     }
 
     fn open_shell(&mut self, credential: Option<Credential>) {
@@ -874,6 +1003,17 @@ impl App {
                     self.play();
                 }
             }
+            // A service's window is never answered these (`links::in_service`).
+            Destination::Download(_) | Destination::SignOut | Destination::ChangeServer
+                if from_service => {}
+            Destination::Download(path) => {
+                if self.may_open(from_service) {
+                    self.file = path;
+                    self.download();
+                }
+            }
+            Destination::SignOut => self.show(Screen::SignOut { doing: false }),
+            Destination::ChangeServer => self.change_server(),
             Destination::Refused => {}
         }
     }

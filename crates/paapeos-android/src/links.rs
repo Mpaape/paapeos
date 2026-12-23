@@ -69,6 +69,13 @@ pub enum Step {
     Video(Url),
     /// Play a gaming computer in the application for its stream.
     Play(Asked),
+    /// Download the file at this path of the server, with the client's own
+    /// credential: no other application is given it.
+    Download(String),
+    /// Sign this device out, once the person confirms it.
+    SignOut,
+    /// Ask for another server's address.
+    ChangeServer,
     /// The shell asked for a service the server does not declare.
     Undeclared,
     /// Only what the server declares can tell: read it and decide again.
@@ -121,7 +128,12 @@ pub fn decide(address: &str, view: View<'_>, listing: Option<&Listing>) -> Step 
                     local,
                     listing,
                 ),
-                None => streaming::asked(&url).map_or(Step::Stay, Step::Play),
+                None => match links::decide(address, server, local, &Declared::default()) {
+                    Destination::Shell(_) | Destination::Play { .. } => {
+                        streaming::asked(&url).map_or(Step::Stay, Step::Play)
+                    }
+                    own => step(own, local),
+                },
             };
         }
     }
@@ -216,6 +228,9 @@ fn step(destination: Destination, local: &Url) -> Step {
             Destination::Shell(format!("/games/computers/{computer}/play?app={app}")),
             local,
         ),
+        Destination::Download(path) => Step::Download(path),
+        Destination::SignOut => Step::SignOut,
+        Destination::ChangeServer => Step::ChangeServer,
         Destination::App { app, address } => Step::Service { app, address },
         Destination::Browser(url) => Step::System(url),
         Destination::Refused => Step::Refuse,
@@ -410,6 +425,30 @@ mod tests {
         assert_eq!(
             in_shell(&format!("{LOCAL}games/computers/tower/play?app=x"), None),
             Step::Stay
+        );
+    }
+
+    #[test]
+    fn the_shells_links_for_the_client_are_answered_by_it() {
+        use paapeos_desktop::links::{CHANGE_SERVER, SIGN_OUT};
+        let film = "/api/v1/files/home/content?path=films%2Fa.mkv";
+        let download = format!("{film}&download=1");
+        let kept = "/api/v1/tasks/4/artifacts/1/report.pdf";
+        for origin in [SERVER, LOCAL] {
+            let at = |path: &str| in_shell(&format!("{}{path}", origin.trim_end_matches('/')), None);
+            assert_eq!(at(SIGN_OUT), Step::SignOut);
+            assert_eq!(at(CHANGE_SERVER), Step::ChangeServer);
+            assert_eq!(at(&download), Step::Download(download.clone()));
+            assert_eq!(at(kept), Step::Download(kept.into()));
+        }
+        // A film opened in place is shown, not downloaded.
+        let local = LOCAL.trim_end_matches('/');
+        assert_eq!(in_shell(&format!("{local}{film}"), None), Step::Stay);
+        // Another site's address like it is a link like any other.
+        let elsewhere = format!("https://example.org{download}");
+        assert_eq!(
+            in_shell(&elsewhere, Some(&lab())),
+            Step::System(url(&elsewhere))
         );
     }
 
