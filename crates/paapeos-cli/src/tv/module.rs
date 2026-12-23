@@ -108,7 +108,8 @@ impl Parts {
                 "is not a module file: it has no {missing}/"
             )));
         }
-        Ok(Parts::inside(&directory.path().to_owned(), Some(directory)))
+        let root = directory.path().to_owned();
+        Ok(Parts::inside(&root, Some(directory)))
     }
 }
 
