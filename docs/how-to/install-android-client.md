@@ -84,8 +84,12 @@ The application's own pages are in the system's language (English, Spanish
 or Portuguese; English otherwise).
 
 The shell opens after sign-in. The application remembers the server's
-address: the next time it goes straight there, and shows the form again
-only when the server does not answer or no longer accepts the device.
+address: the next time it goes straight there. When the server does not
+answer, the application says so with a short code, asks again by itself and
+opens the shell when the server is back; **Change the server** leads to the
+form. When something else fails, or after the application ended by itself, it
+offers a [report](read-reports.md#from-the-other-applications) for your own
+server.
 
 If the app says that the visual shell is off, the sign-in worked, and the
 server does not serve the pages the app shows. Set `shell = true` in

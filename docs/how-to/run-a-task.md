@@ -1,6 +1,6 @@
 # How to run a task on the pool
 
-A task is a command or a container that runs on one machine of the pool.
+A task is a command, a container or a virtual machine that runs on one machine of the pool.
 You say what it needs; the scheduler picks the machine. This guide covers
 allowing it, submitting it, following it, and what to do when it waits or
 its outcome is not known. Every option is in the
@@ -62,9 +62,9 @@ The same from the web interface: **Pool**, then **New task**. From a script:
 | GPUs | `--gpu 1`, with `--gpu-vendor nvidia` and `--gpu-memory 16G` |
 | A label the machine must have | `--label trust=builds` (an operator's) or `--label self.tool.cargo=1.100` (what the machine says of itself) |
 | A machine it would rather have | `--prefer self.zone=attic`: only breaks a tie between machines that score the same, never pulls work onto a busier one |
-| A runner | `--runner process`, `--runner container` or `--runner cluster` |
+| A runner | `--runner process`, `--runner container`, `--runner cluster` or `--runner vm` |
 | Its limits enforced | `--isolated`: only on a runner that enforces every limit it asks for (it waits otherwise) |
-| No network | `--no-network` (enforced only by the container runner, so add `--isolated` to be sure) |
+| No network | `--no-network`: only on a runner that cuts it (containers and virtual machines) |
 
 Never name a machine. To keep work near its data, label the machines that
 have the data and use `--prefer`, or `--label` if it must run there.
@@ -79,6 +79,47 @@ With `--image`, what follows `--` replaces the image's program. The
 container runner limits processors, memory and time, and the network with
 `--no-network`; its scratch directory is `/work`. Pin images by digest
 (`image@sha256:...`) so every attempt runs the same thing.
+
+### Run a virtual machine
+
+For a program that needs a kernel of its own, or that nobody has read. The
+machine needs QEMU (`qemu-system-x86` on Debian and Ubuntu; `qemu-system-arm`
+and `qemu-efi-aarch64` for 64-bit ARM), and its agent's account must be
+allowed to use `/dev/kvm`
+([the details](../reference/agent.md#virtual-machines)).
+
+1. Download a cloud image that has cloud-init and starts with a BIOS (UEFI on
+   ARM), and check it as its project says. Alpine's `nocloud` images and
+   Debian's `genericcloud` ones work.
+2. Send it to the server, which keeps it under the digest it prints. It takes
+   images up to `[pool] bundle_bytes` (1 GiB unless set):
+
+   ```sh
+   paapeos pool bundles add nocloud_alpine-3.23.4-x86_64-bios-cloudinit-r0.qcow2
+   ```
+
+   The server removes what no task used for `[pool] bundle_days`; the machines
+   that ran one keep it. A larger image goes by hand into the `images`
+   directory of each agent, as `sha256-<digest>.qcow2`.
+3. Allow it in a profile, by that digest:
+
+   ```toml
+   [pool.profiles.sealed]
+   vm_images = ["sha256:39fc293200534b03cf805620a099f2f68265220215434fde687536f67a955bc3"]
+   network = false
+   ```
+
+4. Run something:
+
+   ```sh
+   paapeos tasks run --profile sealed --no-network --isolated --disk 2G -f \
+     --vm-image sha256:39fc293200534b03cf805620a099f2f68265220215434fde687536f67a955bc3 \
+     -- uname -a
+   ```
+
+The program runs as the machine's administrator in `/work`, where its inputs
+are. The start of the system counts in its `--timeout`: about ten seconds for
+Alpine. Everything but its output and the files it keeps is thrown away.
 
 ### Give it inputs
 
@@ -170,8 +211,8 @@ upload it itself.
 | `no label trust=builds`, or `label trust=..., needs builds` | label a machine (`paapeos pool label <id> trust=builds`), or drop the requirement |
 | `memory: needs 64 GB, lends at most 32 GB` | it never fits there: ask for less, or add a machine big enough |
 | `memory: needs 8.0 GB, 2.0 GB free` | wait: it runs when an attempt there ends |
-| `cannot enforce network` | drop `--isolated`, or add a machine whose runner enforces it (containers) |
-| `no runner that can run it` | install Podman or Docker on a machine, or change `--runner` |
+| `cannot enforce network` | drop `--isolated`, or add a machine whose runner enforces it (containers and virtual machines) |
+| `no runner that can run it` | install Podman or Docker (or QEMU, for a virtual machine) on a machine, or change `--runner` |
 | `amd64, needs arm64` | add a machine of that architecture or system, or drop `--arch`/`--os` |
 | `offline`, `late to answer`, `draining` | bring the machine back, or `paapeos pool resume <id>` |
 | `not heard from since the server started` | wait for its next heartbeat |

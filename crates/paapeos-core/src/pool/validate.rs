@@ -74,6 +74,9 @@ pub mod limits {
     /// Most output kept per task, in bytes, unless the configuration says
     /// otherwise. Beyond it the oldest chunks are dropped.
     pub const TASK_LOG_DEFAULT_BYTES: u64 = 1024 * 1024;
+    /// The least memory of a virtual machine task: less does not start a
+    /// system.
+    pub const VM_MEMORY_MIN_BYTES: u64 = 256 << 20;
     /// Shortest validity of an enrolment token: one minute.
     pub const ENROLMENT_TTL_MIN_SECONDS: u64 = 60;
     /// Longest validity of an enrolment token: seven days.

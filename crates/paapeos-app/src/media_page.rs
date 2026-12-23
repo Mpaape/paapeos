@@ -2,13 +2,16 @@
 //! of the texts: the use cases of [`crate::media_titles`] admit them and read
 //! only the sources of their view, and the screens are drawn over that.
 
-use crate::screens::titles::{self, LibraryView, TitleView};
+use crate::access::Decision;
+use crate::screens::titles::{self, LibraryView, Offers, OpenAt, Players, TitleView, Watching};
 use crate::screens::Texts;
 use crate::Service;
-use paapeos_core::media_catalog::{valid_id, Title, TitleKind};
+use paapeos_core::media_catalog::{valid_id, Title, TitleDetail, TitleKind};
+use paapeos_core::media_subtitles::{Source, Work, WorkKind};
 use paapeos_core::people::Asker;
 use paapeos_core::ports::ProviderError;
 use paapeos_core::presentation::ui::Screen;
+use paapeos_core::service::Capability;
 
 /// How many titles a page of a library holds.
 const PAGE: usize = 60;
@@ -139,12 +142,123 @@ impl Service {
                 }
             }
         }
+        let offers = self.title_offers(asker, source, &detail).await;
         Ok(TitleView {
             source: source.to_owned(),
             detail,
             seasons,
             following,
+            offers,
         })
+    }
+
+    /// What the page of a title offers beside what it says of it, read side
+    /// by side; a part that cannot be read leaves the others. A film and an
+    /// episode offer all of it; a series and a season only watching the
+    /// episode that comes next.
+    async fn title_offers(&self, asker: &Asker, source: &str, detail: &TitleDetail) -> Offers {
+        let title = &detail.title;
+        let own = matches!(title.kind, TitleKind::Film | TitleKind::Episode);
+        let watched = if own {
+            Some(title)
+        } else {
+            detail.next.as_ref()
+        };
+        let watch = async {
+            match watched {
+                Some(title) => self.watching(asker, source, title).await,
+                None => None,
+            }
+        };
+        let subtitles = async {
+            if own {
+                self.title_subtitles(asker, title).await
+            } else {
+                Vec::new()
+            }
+        };
+        let (watch, subtitles) = tokio::join!(watch, subtitles);
+        Offers {
+            watch,
+            open: own.then(|| self.title_address(source, &title.id)).flatten(),
+            subtitles,
+        }
+    }
+
+    /// Watching `title` on another device; `None` for a source that has
+    /// nothing to play it on.
+    async fn watching(&self, asker: &Asker, source: &str, title: &Title) -> Option<Watching> {
+        let provider = self
+            .providers
+            .media
+            .iter()
+            .find(|provider| provider.catalog_id() == Some(source))?;
+        // What the action will ask.
+        let may = asker.principal().is_some_and(|who| {
+            self.may_act_on(who, &provider.source, Some(Capability::Media)) == Decision::Allowed
+        });
+        let players = if may {
+            let read = self.media_players(asker).await.ok()?;
+            let of = read.sources.into_iter().find(|one| one.id == source)?;
+            if of.error.is_some() {
+                Players::Silent
+            } else {
+                let mut players = of.players;
+                players.retain(|player| player.controllable);
+                if players.is_empty() && of.apps.is_empty() {
+                    return None;
+                }
+                Players::Listed(players)
+            }
+        } else if provider.player_apps().is_empty() {
+            return None;
+        } else {
+            Players::NotAllowed
+        };
+        Some(Watching {
+            title: title.clone(),
+            source: provider.name(),
+            players,
+            latest: self.media_watch_latest(asker, source, &title.id),
+        })
+    }
+
+    /// The title in its source's own web application, when the source knows
+    /// an address for people and this caller is given it.
+    fn title_address(&self, source: &str, item: &str) -> Option<OpenAt> {
+        let provider = self.catalog_source(source).ok()?;
+        let url = provider
+            .title_page(item)
+            .filter(|url| !self.withholds(url))?;
+        Some(OpenAt {
+            name: provider.name(),
+            url,
+        })
+    }
+
+    /// What every subtitle manager says of a film or an episode; nothing
+    /// without a manager, or without an id to ask by.
+    async fn title_subtitles(&self, asker: &Asker, title: &Title) -> Vec<Source> {
+        let episode = title.kind == TitleKind::Episode;
+        let work = Work {
+            kind: if episode {
+                WorkKind::Episode
+            } else {
+                WorkKind::Film
+            },
+            tmdb: title.ids.tmdb,
+            tvdb: title.ids.tvdb,
+            imdb: title.ids.imdb.clone(),
+            season: title.season.filter(|_| episode),
+            episode: title.episode.filter(|_| episode),
+        };
+        let Some(who) = asker.principal() else {
+            return Vec::new();
+        };
+        match self.subtitles_of(who, None, &work).await {
+            Ok(listing) => listing.sources,
+            Err(_) => Vec::new(),
+        }
     }
 
     /// The page in place of one that could not be read. The error itself is

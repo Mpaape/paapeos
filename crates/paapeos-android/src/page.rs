@@ -11,8 +11,10 @@ use crate::entry::Refusal;
 use crate::update::Failure;
 use paapeos_client::ClientError;
 use paapeos_core::apps::Version;
+use paapeos_core::failure::Client;
 use paapeos_core::presentation::format::bytes;
 use paapeos_core::presentation::i18n::{I18n, Lang};
+use paapeos_desktop::failure::{self, Failure as Failed, Sheet};
 use paapeos_desktop::page::{download, escape, sign_out, Download, PROGRESS, SCRIPT, STYLE};
 use paapeos_desktop::signin::{SignInError, SignedOut};
 
@@ -21,13 +23,8 @@ use paapeos_desktop::signin::{SignInError, SignedOut};
 pub enum Problem {
     /// What was typed cannot be used.
     Refused(Refusal),
-    /// The server did not answer.
-    Unreachable {
-        /// The server's address.
-        url: String,
-        /// What the connection said.
-        reason: String,
-    },
+    /// The server could not be used, and what can be done (ADR 60).
+    Failed(Failed),
     /// Nobody this phone trusts signed the server's certificate: the page
     /// says how to install the household's authority.
     Untrusted {
@@ -43,8 +40,6 @@ pub enum Problem {
     },
     /// The server accepts this device and leaves its visual shell off.
     ShellOff,
-    /// The server no longer accepts this device.
-    Revoked,
     /// A person denied the sign-in.
     Denied,
     /// The code expired before it was approved.
@@ -67,14 +62,22 @@ impl Problem {
     /// What to say about `error`, met while talking to `url`.
     #[must_use]
     pub fn client(url: &str, error: &ClientError) -> Problem {
-        let (url, reason) = (url.to_owned(), error.to_string());
-        match error {
-            _ if error.untrusted_authority() => Problem::Untrusted { url },
-            ClientError::Unreachable(_) | ClientError::Timeout(_) => {
-                Problem::Unreachable { url, reason }
-            }
-            _ => Problem::Server { url, reason },
+        if error.untrusted_authority() {
+            return Problem::Untrusted { url: url.into() };
         }
+        match Failed::met(Client::Phone, "connecting", url, error) {
+            Some(failure) => Problem::Failed(failure),
+            None => Problem::Server {
+                url: url.to_owned(),
+                reason: error.to_string(),
+            },
+        }
+    }
+
+    /// The server at `url` no longer accepts this device.
+    #[must_use]
+    pub fn revoked(url: &str) -> Problem {
+        Problem::Failed(Failed::signed_out(Client::Phone, "sign_in", url))
     }
 
     /// What to say about a sign-in at `url` that did not finish.
@@ -105,11 +108,11 @@ impl Problem {
             Problem::Refused(Refusal::Insecure) => t("android.refused.https"),
             Problem::Refused(Refusal::Ticket) => t("android.refused.ticket"),
             Problem::Refused(Refusal::Invitation) => t("android.refused.invitation"),
-            Problem::Unreachable { url, reason } => at("desktop.unreachable", url, reason),
+            // It has a page of its own.
+            Problem::Failed(_) => String::new(),
             Problem::Untrusted { url } => t("android.untrusted.lead").replace("{url}", url),
             Problem::Server { url, reason } => at("android.problem.server", url, reason),
             Problem::ShellOff => t("android.shell_off"),
-            Problem::Revoked => t("android.revoked"),
             Problem::Denied => t("desktop.denied"),
             Problem::Expired => t("desktop.expired"),
             Problem::SignedOut(told) => told.text(i18n, lang).unwrap_or_default(),
@@ -143,6 +146,8 @@ pub enum Screen {
         /// Seconds until the code expires.
         expires_in: u64,
     },
+    /// The report of a failure, before and after it is sent.
+    Report(Sheet),
     /// About a newer version of this client.
     Update(UpdatePage),
     /// Whether to sign this device out.
@@ -197,6 +202,22 @@ const MORE_STYLE: &str = "a,li{overflow-wrap:anywhere}progress{width:100%}\
 ol{text-align:left;padding-left:1.5rem}li{margin:.5rem 0}\
 .go a{display:inline-block;padding:.6rem 1.25rem;border-radius:.5rem;\
 background:var(--accent);color:#fff;text-decoration:none}";
+
+impl Screen {
+    /// The name of the page in a report: never what is on it.
+    #[must_use]
+    pub fn place(&self) -> &'static str {
+        match self {
+            Screen::Address { .. } => "address",
+            Screen::Connecting { .. } => "connecting",
+            Screen::Approval { .. } => "sign_in",
+            Screen::Report(_) => "report",
+            Screen::Update(_) => "update",
+            Screen::SignOut { .. } => "sign_out",
+            Screen::Download { .. } => "download",
+        }
+    }
+}
 
 /// The language of the system's locale tag, such as `pt-BR`; English when
 /// there is none or paapeOS does not speak it.
@@ -342,6 +363,11 @@ fn draw(screen: &Screen, i18n: &I18n, lang: Lang, remembering: bool) -> String {
             ..
         } => untrusted(problem, url, i18n, lang),
         Screen::Address {
+            problem: Some(Problem::Failed(failure)),
+            ..
+        } => failure::page(failure, i18n, lang),
+        Screen::Report(sheet) => failure::sheet(sheet, i18n, lang),
+        Screen::Address {
             problem: Some(Problem::ShellOff),
             ..
         } => format!(
@@ -428,17 +454,13 @@ mod tests {
             Problem::Refused(Refusal::Insecure),
             Problem::Refused(Refusal::Ticket),
             Problem::Refused(Refusal::Invitation),
-            Problem::Unreachable {
-                url: url(),
-                reason: reason(),
-            },
             Problem::Untrusted { url: url() },
             Problem::Server {
                 url: url(),
                 reason: reason(),
             },
             Problem::ShellOff,
-            Problem::Revoked,
+            Problem::revoked(&url()),
             Problem::Denied,
             Problem::Expired,
             Problem::SignedOut(SignedOut::Unlisted),
@@ -606,7 +628,10 @@ mod tests {
             Problem::client(url, &ClientError::Unreachable(reason))
         };
         for why in ["NotValidForName", "BadSignature"] {
-            assert!(matches!(failed(why), Problem::Unreachable { .. }), "{why}");
+            let Problem::Failed(failure) = failed(why) else {
+                panic!("{why}")
+            };
+            assert_eq!(failure.code(), "P-NET-000");
         }
         let problem = failed("UnknownIssuer");
         assert_eq!(problem, Problem::Untrusted { url: url.into() });
@@ -645,6 +670,53 @@ mod tests {
         };
         let page = render(&screen(hostile), &i18n, Lang::En);
         assert!(!page.contains("<script>alert") && !page.contains("href="));
+    }
+
+    /// The page of a kind of failure is `paapeos_desktop::failure`'s, tested
+    /// there: here, that this client's problems are drawn with it.
+    #[test]
+    fn a_failure_says_what_to_do_and_its_code_in_every_language() {
+        let i18n = I18n::load().unwrap();
+        let url = "https://paapeos.example.org/";
+        let status = |status| ClientError::Status {
+            status,
+            message: "it is off".into(),
+        };
+        for (error, slug, code) in [
+            (
+                ClientError::Unreachable("refused".into()),
+                "unreachable",
+                "P-NET-000",
+            ),
+            (ClientError::Timeout("late".into()), "slow", "P-SLO-000"),
+            (
+                ClientError::Unauthorized("no".into()),
+                "sign_in",
+                "P-SIG-401",
+            ),
+            (ClientError::Forbidden("no".into()), "refused", "P-REF-403"),
+            (ClientError::NotFound("no".into()), "missing", "P-MIS-404"),
+            (status(502), "unreachable", "P-NET-502"),
+            (status(418), "unreadable", "P-ANS-418"),
+            (status(500), "inside", "P-APP-500"),
+        ] {
+            let screen = Screen::Address {
+                value: url.into(),
+                problem: Some(Problem::client(url, &error)),
+            };
+            for lang in Lang::ALL {
+                let page = render(&screen, &i18n, lang);
+                for part in ["title", "text"] {
+                    let key = format!("failure.{slug}.{part}");
+                    let text = escape(i18n.t(lang, &key));
+                    assert!(page.contains(&text), "{lang:?} {slug}: {page}");
+                }
+                assert!(page.contains(code), "{page}");
+                assert!(page.contains("data-send=\"retry\""));
+                assert!(page.contains("data-send=\"change_address\""));
+                assert!(!page.contains("<form"));
+            }
+        }
     }
 
     #[test]

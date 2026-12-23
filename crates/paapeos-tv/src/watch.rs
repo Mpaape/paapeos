@@ -37,6 +37,41 @@ pub struct App {
     pub id: String,
 }
 
+/// The answer of `GET /api/v1/media/catalog`, as far as handing over reads.
+#[derive(Debug, Clone, Deserialize)]
+pub struct Catalogue {
+    /// One for each media source the account sees.
+    pub sources: Vec<Catalogued>,
+}
+
+/// A media source of the catalogue.
+#[derive(Debug, Clone, Deserialize)]
+pub struct Catalogued {
+    /// The source.
+    pub id: String,
+    /// What the household calls it.
+    pub name: String,
+    /// Whether paapeOS can play its titles itself. A server that does not say
+    /// is one that does.
+    #[serde(default = "yes")]
+    pub plays_here: bool,
+}
+
+fn yes() -> bool {
+    true
+}
+
+/// The name of `source` when its titles play only in its own application, so
+/// that "Play here" is not offered for them.
+#[must_use]
+pub fn only_in_its_application(catalogue: &Catalogue, source: &str) -> Option<String> {
+    catalogue
+        .sources
+        .iter()
+        .find(|listed| listed.id == source && !listed.plays_here)
+        .map(|listed| listed.name.clone())
+}
+
 /// Where a request to watch stands.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -200,6 +235,9 @@ pub enum Inside {
     NoPlayer,
     /// The house is not at a secure address, and hands no film out.
     Insecure,
+    /// paapeOS cannot play this source's titles: they play only in its own
+    /// application ([`only_in_its_application`]).
+    Elsewhere,
 }
 
 /// Says it for the house at `server`: `player` is the television's own, and
@@ -387,11 +425,17 @@ pub fn nowhere(why: Option<&Why>, inside: Inside, application: &str, tr: Tr) -> 
         ),
         (_, Inside::Ready) => return None,
         (_, Inside::Insecure) => insecure(tr),
-        (Some(Why::NotOffered), Inside::NoPlayer) => tr(
+        (Some(Why::NotOffered), Inside::NoPlayer | Inside::Elsewhere) => tr(
             "This house cannot open films on this television yet. Whoever looks after the \
              house can update paapeOS.",
             "Esta casa ainda não consegue abrir filmes nesta TV. Quem cuida da casa pode \
              atualizar o paapeOS.",
+        ),
+        (_, Inside::Elsewhere) => tr(
+            "This plays only in {application}, which this television does not have. Watch it on \
+             a phone or a computer.",
+            "Isto só passa no {application}, que esta TV não tem. Assista em um celular ou \
+             computador.",
         ),
         (_, Inside::NoPlayer) => tr(
             "This does not play on this television yet. Watch it on a phone or a computer.",
@@ -690,6 +734,37 @@ mod tests {
             assert_eq!(en, sentence);
             assert!(pt.contains("reproduzindo aqui"), "{pt}");
         }
+    }
+
+    #[test]
+    fn a_source_that_plays_only_in_its_application_is_named_and_never_plays_here() {
+        let catalogue: Catalogue = serde_json::from_str(
+            r#"{"sources":[
+                {"id":"films","name":"Films","libraries":[],"plays_here":true},
+                {"id":"older","name":"Older","libraries":[]},
+                {"id":"house","name":"House","libraries":[],"plays_here":false}]}"#,
+        )
+        .unwrap();
+        for (source, name) in [
+            ("films", None),
+            ("older", None),
+            ("house", Some("House")),
+            ("gone", None),
+        ] {
+            let found = only_in_its_application(&catalogue, source);
+            assert_eq!(found.as_deref(), name, "{source}");
+        }
+        let words = |why| nowhere(why, Inside::Elsewhere, "House", |en, _| en).expect("a sentence");
+        for why in [None, Some(&Why::NoApplication)] {
+            assert_eq!(
+                words(why),
+                "This plays only in House, which this television does not have. Watch it on a \
+                 phone or a computer."
+            );
+        }
+        assert!(words(Some(&Why::NotInstalled)).starts_with("House is not installed"));
+        assert!(words(Some(&Why::Refused)).starts_with("House did not open"));
+        assert!(words(Some(&Why::NotOffered)).starts_with("This house cannot open films"));
     }
 
     #[test]

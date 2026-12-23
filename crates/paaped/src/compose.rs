@@ -94,9 +94,16 @@ impl Runtime {
             providers.speedtest_executor = Some(Arc::new(executor));
         }
         let studio = crate::studio_settings(config, &services)?;
-        let sections = SectionCatalog::new(config.sections.clone())
-            .map_err(|error| format!("[[sections]]: {error}"))?
-            .laid_out(&config.interface);
+        let mut sections = SectionCatalog::new(config.sections.clone())
+            .map_err(|error| format!("[[sections]]: {error}"))?;
+        // What is configured has a way in from the navigation.
+        if config.updates.enabled {
+            sections = sections.with_implicit("updates");
+        }
+        if !providers.projects.is_empty() {
+            sections = sections.with_implicit("projects");
+        }
+        let sections = sections.laid_out(&config.interface);
         let mut service = Service::new(providers, config.declared_apps(), self.limit)
             .with_agents(config.agents.clone())
             .with_network(config.network.clone())

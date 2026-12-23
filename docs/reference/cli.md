@@ -25,6 +25,8 @@ Each setting comes from the first of: a command-line option, its environment var
 | `--no-color` | `NO_COLOR` | `color = false` | No colours. Also when `TERM=dumb` or the output is not a terminal. |
 | `--config` | `PAAPEOS_CONFIG` | | The configuration file. |
 | `--json` | | | Print JSON instead of text. |
+| `--verbose` | | | When a command fails, also say what the machine said about it. |
+| `--state-dir` | `PAAPEOS_STATE_DIR` | | Where reports of failures wait to be sent. By default `paapeos` in the user's state directory (`$XDG_STATE_HOME`, `~/.local/state`), or in the local data directory on macOS and Windows. |
 
 Of the three token sources, the first one set wins, command line before file. A token on the command line shows in the process list; prefer `paapeos login`, a token file or a token command.
 
@@ -63,7 +65,15 @@ Without `--json`, module commands draw the module's screen, the same blocks as t
 
 Text from the server is cleaned before it is printed: control characters (escape sequences, carriage returns) and bidirectional overrides are shown escaped (`\x1B`), so a provider cannot move the cursor or recolour the terminal.
 
-With `--json`, every command prints JSON on standard output: module commands print the JSON API's answer as the server sent it (`/api/v1/<module>`), so the shape is the one documented in [the API reference](api.md). An error is printed as `{"error": {"kind": "...", "message": "..."}}`.
+With `--json`, every command prints JSON on standard output: module commands print the JSON API's answer as the server sent it (`/api/v1/<module>`), so the shape is the one documented in [the API reference](api.md). An error is printed as `{"error": {"kind": "...", "message": "...", "code": "..."}}`, `code` only when the server failed or could not be reached.
+
+A command that fails says on standard error what happened, what to do and a short code ([ADR 60](../adr/0060-failures-and-reports.md)), in the language of `--lang`. A server that explains a refusal in its own words is quoted.
+
+```
+paapeos: The server is not answering.
+  It may be turned off or restarting, or this computer may be off the network. Check the address, then try again.
+  Code C-NET-000 · --verbose says the cause · paapeos report sends it to your server
+```
 
 ## Exit codes
 
@@ -160,9 +170,9 @@ Only the alerts firing now, by severity. `--json` prints the `alerts` section of
 
 The audit log, newest first: who did what, to what, when, through which front end, and how it ended (50 events by default; the server allows at most 1000). The filters are those of `/api/v1/audit`: `--actor phone/hermes`, `--action credential.create`, `--target` (contained in the target), `--since 2026-12-17T00:00:00Z`, `--outcome succeeded|refused|failed|requested`. A caller's reason is shown in «quotes»: it is the caller's own words, untrusted. `--json`: `/api/v1/audit` with the same filters.
 
-### `paapeos agents new <name> [--kind agent|client|machine|app] [--role member|viewer|operator] [--expires-in-days N] [--reads messages,photos,study] [--reason TEXT]`
+### `paapeos agents new <name> [--kind agent|client|machine|app] [--role member|viewer|operator] [--expires-in-days N] [--reads messages,photos,study,files,apps] [--reason TEXT]`
 
-Issues a credential for a program, kept in the server's internal database (ADR 22): the program gets a name of its own in the audit log, and its token is printed once, alone on the last line, to copy or pipe. The role is viewer by default and never above your own. `--reads` grants it your own messages, photos, study decks or files (ADR 31, 36), nothing by default; only you, signed in as yourself, can grant what is yours. An operator issues any; anyone else signed in as themselves issues, for an `agent` or a `client` of their own, at most eight, and a member passes `--role member` ([ADR 52](../adr/0052-what-a-program-of-ones-own-reads.md)). Audited, with the reason given. Without a subcommand, `paapeos agents` is the Agents module as before. `--json`: `POST /api/v1/credentials`.
+Issues a credential for a program, kept in the server's internal database (ADR 22): the program gets a name of its own in the audit log, and its token is printed once, alone on the last line, to copy or pipe. The role is viewer by default and never above your own. `--reads` grants it your own messages, photos, study decks, files or screens of installed apps with their buttons (ADR 31, 36, 52), nothing by default; only you, signed in as yourself, can grant what is yours. An operator issues any; anyone else signed in as themselves issues, for an `agent` or a `client` of their own, at most eight, and a member passes `--role member` ([ADR 52](../adr/0052-what-a-program-of-ones-own-reads.md)). Audited, with the reason given. Without a subcommand, `paapeos agents` is the Agents module as before. `--json`: `POST /api/v1/credentials`.
 
 ### `paapeos agents list`
 
@@ -428,8 +438,8 @@ Tasks of the machine pool. A task says what it needs; it never names a machine. 
 
 - `paapeos tasks list [--active] [--limit N] [--before ID]` (`ls`): newest first (50), with the state, the current attempt and its machine, the profile, and why it waits. `--active` leaves out the ones that ended; `--before` reads the next page, and the last line says which id to give it. `--json`: `/api/v1/tasks`.
 - `paapeos tasks run --profile NAME [options] -- PROGRAM [ARGS...]`: submits a task. What follows `--` runs as it is, with no shell. The profile is the operator's (`[pool.profiles.<name>]` on the server, or `PAAPEOS_PROFILE`), and says which programs or images may run and how big. The command checks the request the way the server will, so a mistake is a usage error (code 2) before anything is sent. Options:
-  - what it needs: `--cpu 2` (or `0.5`, `1500m`; 1 by default), `--memory 4G` (512M), `--disk 10G`, `--timeout 30m` (1h), `--arch arm64`, `--os linux`, `--gpu N` with `--gpu-vendor` and `--gpu-memory`, `--label KEY=VALUE` (the machine must have it), `--prefer KEY=VALUE` (only breaks a tie, such as data locality), `--runner process|container|cluster`, `--isolated` (only where its limits are enforced), `--no-network`;
-  - what runs: `--image IMAGE` runs a container of the image instead of a process, and what follows `--` replaces the image's program; `--workdir PATH`; `--env NAME=VALUE`; `--sensitive-env NAME` takes the value from this command's own environment, so it is not on the command line, and the server keeps it out of every read and redacts it from the output on a best-effort basis; `--secret NAME=SECRET` lets the machine fill the variable from a secret of its own, so the value never travels; `--bundle sha256:<digest>[#PATH]`, `--input-dir DIR[#PATH]` and `--git URL#COMMIT[#PATH]` are inputs the agent verifies before the task starts, and `#PATH` unpacks or checks out under that path of the scratch directory. `--input-dir` packs what the directory holds into a tar archive, with sorted names and fixed times, owners and modes (on Unix, whether a file can be run is kept), so the same content has the same digest; a link is sent as a link, never what it points to, and nothing is left out, hidden files included. It sends the archive if the server does not have it (a viewer's read, then the upload) and names it as a bundle; `#` cannot be part of the directory's name;
+  - what it needs: `--cpu 2` (or `0.5`, `1500m`; 1 by default), `--memory 4G` (512M), `--disk 10G`, `--timeout 30m` (1h), `--arch arm64`, `--os linux`, `--gpu N` with `--gpu-vendor` and `--gpu-memory`, `--label KEY=VALUE` (the machine must have it), `--prefer KEY=VALUE` (only breaks a tie, such as data locality), `--runner process|container|cluster|vm`, `--isolated` (only where its limits are enforced), `--no-network`;
+  - what runs: `--image IMAGE` runs a container of the image instead of a process, and what follows `--` replaces the image's program; `--vm-image sha256:<digest>` runs what follows `--` in a virtual machine started from that image; `--workdir PATH`; `--env NAME=VALUE`; `--sensitive-env NAME` takes the value from this command's own environment, so it is not on the command line, and the server keeps it out of every read and redacts it from the output on a best-effort basis; `--secret NAME=SECRET` lets the machine fill the variable from a secret of its own, so the value never travels; `--bundle sha256:<digest>[#PATH]`, `--input-dir DIR[#PATH]` and `--git URL#COMMIT[#PATH]` are inputs the agent verifies before the task starts, and `#PATH` unpacks or checks out under that path of the scratch directory. `--input-dir` packs what the directory holds into a tar archive, with sorted names and fixed times, owners and modes (on Unix, whether a file can be run is kept), so the same content has the same digest; a link is sent as a link, never what it points to, and nothing is left out, hidden files included. It sends the archive if the server does not have it (a viewer's read, then the upload) and names it as a bundle; `#` cannot be part of the directory's name;
   - what happens if it fails: `--retry never|idempotent` (`never` by default: an attempt whose outcome is not known waits for an operator instead of running again), `--max-attempts N`, `--priority interactive|normal|batch`, `--idempotency-key KEY` (submitting again with the same key gives back the same task).
 
   It prints the task's id and state, and the commands that follow it. `--follow` (`-f`) prints its output until it ends, and exits with 0 only when it succeeded (6 otherwise). `--json` prints `{"task", "replayed"}`; with `--follow`, one JSON object per line: that, each chunk of output, and the task as it ended.
@@ -458,13 +468,14 @@ Installed apps ([apps over HTTP](api.md#apps), [the manifest](app-manifest.md)).
 
 A refusal names its kind, and for a manifest the field at fault: `refused (invalid): manifest field app.section is not a section of this installation`.
 
-### `paapeos app [new|validate|check]`
+### `paapeos app [new|validate|check|index]`
 
-Writing an app ([write an app from zero](../how-to/write-an-app-from-zero.md)). None of the three needs a paapeOS server or a token.
+Writing an app ([write an app from zero](../how-to/write-an-app-from-zero.md)). None of the four needs a paapeOS server or a token.
 
 - `paapeos app new <dir> [--id ID] [--sdk-path PATH]`: writes a new app into a directory that does not exist or is empty: `Cargo.toml` (a workspace of its own, on `paapeos-app-sdk`), `paapeos-app.toml`, `src/main.rs` with one screen, and `.gitignore`. The id is the directory's name unless `--id` gives one; the manifest is validated before anything is written. The SDK is this command's release from git (`tag = "v<version>"`), or the path given. `--json`: `{"id", "files"}`.
 - `paapeos app validate [<dir or file>]`: reads `paapeos-app.toml` (in the directory, `.` by default, or the file given) and checks every rule of the manifest that does not depend on an installation. Exit code 6, with the field and the rule, when one is broken; the section must still exist where the app is installed. `--json`: the manifest as an app serves it.
 - `paapeos app check <url> [--secret-file FILE] [--timeout SECONDS]`: asks a running app every route its manifest declares and reads each answer as the server would: the manifest without a secret, its health, that a call without the secret or with a wrong one is refused with 401, each widget's screen (known blocks, only the declared kinds, one block for the overview), its events (declared ids, a cursor, nothing sent twice after it) and its search (declared kinds, the limit). Actions are listed but never called. Without a secret (`--secret-file`, or `PAAPEOS_APP_SECRET`) only the routes that need none are asked. One line per check, `✓`, `✗` or `·` (not run); exit code 6 when one failed. `--json`: `{"checks": [{"name", "ok", "detail"}]}`, `ok` is `null` for a check not run.
+- `paapeos app index [<dir or file>] --id ID --name NAME --base URL --out DIR [--previous FILE]`: writes the app's own index ([update index](update-index.md#making-the-index-of-your-own-app)): `DIR/index.json` and `DIR/app-<id>-<version>.toml`. `--base` is the `https` address the two will be served from; `--previous`, the index published before. Exit code 6, with the reason, when a server would refuse the result. `--json`: `{"app", "version", "files"}`.
 
 ### `paapeos sections [<id>] [--data]`
 
@@ -648,6 +659,10 @@ Your own notifications: the events of the topics you subscribed to. Nobody is su
 ### `paapeos ui <module>`
 
 Any module's screen by its slug (`overview`, `apps`, `media`, `code`, `agents`, `network`, `security`, `infra`, `storage`, `monitoring`, `ml`, `vault`, `services`). `--json` prints the screen's blocks as the server sent them (`/api/v1/ui/{module}`), translated into `--lang`: what a new front end draws.
+
+### `paapeos report [--note TEXT] [--yes] [--discard]`
+
+Shows the reports of failures that wait on this computer, with everything each one holds, and sends them to your own server once you say yes ([how to](../how-to/read-reports.md)). At most two wait: the last failure of a command or of `paapeos tui` that was not a refusal, and where `paapeos tui` ended by itself. `--note` adds a line of yours, `--yes` sends without asking (without it, a script gets exit code 2 and nothing is sent), and `--discard` throws away what waits. `--json` lists what waits; with `--yes`, the id and key of each one sent. One the server does not take still waits.
 
 ### `paapeos tui [--interval SECONDS] [--mouse] [--module MODULE]`
 

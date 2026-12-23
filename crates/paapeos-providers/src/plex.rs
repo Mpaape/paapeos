@@ -26,6 +26,12 @@
 //!   XML.
 //! - <https://forums.plex.tv/t/http-api-lists-htpc-client-twice/859139>: real
 //!   entries of `/clients`, and one player listed twice.
+//!
+//! The page of one title in the web application, for a person's browser
+//! (`title_page`): `server.py` of python-plexapi, `_buildWebURL`, writes
+//! `{base}#!/server/{machineIdentifier}/details?key=/library/metadata/{id}`
+//! (the key percent-encoded). `base` is the web application, which the server
+//! itself serves at `/web/index.html`. Not tried against a real server.
 
 mod players;
 
@@ -42,7 +48,7 @@ use paapeos_core::ports::{MediaProvider, ProviderResult};
 use reqwest::{Client, Method, RequestBuilder};
 use serde_json::Value;
 use std::path::PathBuf;
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 
 /// A [`MediaProvider`] that reads the libraries and the current playback of
 /// a Plex Media Server, authenticated by its `X-Plex-Token`.
@@ -54,6 +60,10 @@ pub struct Plex {
     token_file: PathBuf,
     catalog_id: Option<String>,
     companion: players::Companion,
+    /// The option `public_url`: the address people open the server at.
+    public_url: Option<String>,
+    /// The server's own identifier, read once for the pages of titles.
+    identity: OnceLock<String>,
 }
 
 impl Plex {
@@ -68,6 +78,8 @@ impl Plex {
             token_file,
             catalog_id: None,
             companion: players::Companion::new(url),
+            public_url: None,
+            identity: OnceLock::new(),
         }
     }
 
@@ -92,6 +104,28 @@ impl Plex {
     ) -> Result<Self, String> {
         self.companion.configure(player_url, player_apps)?;
         Ok(self)
+    }
+
+    /// Set the address people open the server at, for the pages of titles
+    /// (option `public_url`); without one there is no link.
+    #[must_use]
+    pub fn with_public_url(mut self, url: Option<&str>) -> Self {
+        self.public_url = url.map(base);
+        self
+    }
+
+    /// Reads the server's identifier, when a page of a title will need it and
+    /// it is not known. A server that does not say only leaves the link out.
+    async fn learn_identity(&self) {
+        if self.public_url.is_none() || self.identity.get().is_some() {
+            return;
+        }
+        let answer = self.get("/identity", &[]).await;
+        if let Ok(id) = answer.and_then(|body| players::parse_identity(&body)) {
+            if id.chars().all(|c| c.is_ascii_alphanumeric() || c == '-') {
+                let _ = self.identity.set(id);
+            }
+        }
     }
 
     async fn get(&self, path: &str, query: &[(&str, &str)]) -> ProviderResult<Value> {
@@ -164,6 +198,15 @@ impl MediaProvider for Plex {
 
     fn player_apps(&self) -> Vec<PlayerApp> {
         self.companion.apps()
+    }
+
+    fn title_page(&self, item: &str) -> Option<String> {
+        let (url, server) = (self.public_url.as_deref()?, self.identity.get()?);
+        numeric_id(item).then(|| {
+            format!(
+                "{url}/web/index.html#!/server/{server}/details?key=%2Flibrary%2Fmetadata%2F{item}"
+            )
+        })
     }
 
     fn catalog_id(&self) -> Option<&str> {
@@ -286,7 +329,8 @@ impl MediaProvider for Plex {
         &self,
         item: &str,
     ) -> ProviderResult<paapeos_core::media_catalog::TitleDetail> {
-        self.detail(item).await
+        let (detail, ()) = futures::join!(self.detail(item), self.learn_identity());
+        detail
     }
 
     async fn catalog_picture(

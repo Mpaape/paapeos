@@ -281,8 +281,9 @@ Every task names a profile and gets only what it allows. A profile without
 |---|---|---|---|
 | `commands` | list of strings | `[]` | Programs a process task may run, compared exactly. A name without a path is looked up in the search path of the machine's agent, never the task's; such a task may not set `PATH`, `PATHEXT`, `ComSpec`, `GCONV_PATH` or a variable under `LD_` or `DYLD_`. An allowed program still does what its inputs say (a build runs the build scripts it is given), and may read other variables of its own. |
 | `images` | list of strings | `[]` | Images a container task may use: exact references, or prefixes ending in `*`. |
+| `vm_images` | list of strings | `[]` | Images a virtual machine task may start from, each by the digest of its file (`sha256:` and 64 hexadecimal digits). Any program may run inside. |
 | `free_form` | boolean | `false` | Any command or image. Only for profiles kept to trusted callers. |
-| `runners` | list of `"process"`, `"container"`, `"cluster"` | all | Runners its tasks may use. |
+| `runners` | list of `"process"`, `"container"`, `"cluster"`, `"vm"` | all | Runners its tasks may use. |
 | `max_cpu_millis`, `max_memory_bytes`, `max_disk_bytes` | integer | no limit | The most a task may ask for. |
 | `max_gpus` | integer | `0` | The most GPUs a task may ask for. |
 | `max_timeout_seconds` | integer | no limit | The longest time limit. |
@@ -290,7 +291,7 @@ Every task names a profile and gets only what it allows. A profile without
 | `allowed_labels` | list of strings | any | The label keys its tasks may require or prefer, besides its `machine_labels`. |
 | `secrets` | list of strings | `[]` | Secrets its tasks may refer to, by name. |
 | `isolation` | `"required"`, `"best_effort"` | the task's | `required` makes every task need its limits enforced by the runner. |
-| `network` | boolean | allowed | `false` forbids its tasks the network: they run only on a runner that cuts it (the container runner), whatever their isolation, and wait with the reason `isolation` where there is none. |
+| `network` | boolean | allowed | `false` forbids its tasks the network: they run only on a runner that cuts it (containers and virtual machines), whatever their isolation, and wait with the reason `isolation` where there is none. |
 | `phones` | `"never"`, `"allowed"`, `"only"` | `"never"` | Whether its tasks may run on phones. With `max_cpu_millis`, `max_memory_bytes` and `max_timeout_seconds`, a profile that says `allowed` gives phones only small tasks. |
 
 ### `[pool.kubernetes]`
@@ -347,7 +348,7 @@ Sections of the navigation besides the built-in ones ([ADR 16](../adr/0016-secti
 
 A section that shows personal data is seen only by whom both its `audience` and its `readers` admit; to anyone else it is not found. Without `readers`, a section that shows a **sensitive** capability (`finance`, `fitness`) admits nobody: name who may read it. One that shows another personal capability is read by everyone its `audience` admits, people and agents. A sensitive section is never shown to a reader who did not sign in, even on an open server. See [set up personal sections](../how-to/set-up-personal-sections.md).
 
-A declared section whose id is `home` shows the smart home before the apps placed in it, one whose id is `messages` the reader's own messages, one whose id is `games` the game libraries, the gaming computers ([ADR 50](../adr/0050-playing-games.md)) and the consoles behind a video converter ([ADR 61](../adr/0061-consoles-through-a-converter.md)), and one whose id is `study` the reader's own study decks ([ADR 26](../adr/0026-smart-home-actions-and-private-messages.md)). One whose id is `projects` shows the projects read from the code hosts ([ADR 37](../adr/0037-projects.md), [how to](../how-to/follow-your-projects.md)).
+A declared section whose id is `home` shows the smart home before the apps placed in it, one whose id is `messages` the reader's own messages, one whose id is `games` the game libraries, the gaming computers ([ADR 50](../adr/0050-playing-games.md)) and the consoles behind a video converter ([ADR 61](../adr/0061-consoles-through-a-converter.md)), and one whose id is `study` the reader's own study decks ([ADR 26](../adr/0026-smart-home-actions-and-private-messages.md)). One whose id is `projects` shows the projects read from the code hosts ([ADR 37](../adr/0037-projects.md), [how to](../how-to/follow-your-projects.md)). A section with the id `updates` shows the updates of the lab. When `[updates]` is on and no section `updates` is declared, the server adds one; the same for `projects` when a code host lists repositories. Both are for viewers and operators, go last, and `[interface]` can hide or move them; a declared one always wins.
 
 ## `[events]`
 

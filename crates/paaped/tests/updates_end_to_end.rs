@@ -10,7 +10,8 @@
 //! installed by root's helper, over a package manager the test plays.
 //! An app of an index somebody else publishes, served by the test, is
 //! installed, told of, refused when its bytes are not the ones listed, and
-//! updated (ADR 59).
+//! updated (ADR 59). The index `paapeos app index` writes for the bookmarks
+//! example is read by the server, and the app is installed from it.
 
 mod support;
 
@@ -21,6 +22,8 @@ use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
 use axum::{Json, Router};
 use paapeos_client::ClientError;
+use paapeos_core::api::commands::CommandAnswer;
+use paapeos_core::presentation::ui::{Block, Cell, Command, Target};
 use paapeos_core::updates::policy::When;
 use paapeos_core::updates::run::{Run, RunState};
 use paapeos_core::updates::view::{ItemStatus, Overview};
@@ -34,6 +37,7 @@ use support::{
 };
 
 const TOKEN: &str = "pull-token-of-the-fake-registry";
+const MEMBER_TOKEN: &str = "member-token-of-the-updates-lab";
 const SITE: &str = "image:cluster/web/site/app";
 const DB: &str = "image:cluster/web/db/db";
 
@@ -580,6 +584,11 @@ async fn lab(tag: &str, world: &Arc<World>, secrets: &TempDir, apply: bool) -> L
     let end = (start + 1) % 24;
     let extra = format!(
         r#"
+[[auth.tokens]]
+name = "kid"
+role = "member"
+sha256 = "{member}"
+
 [[services]]
 id = "cluster"
 adapter = "kubernetes"
@@ -620,6 +629,7 @@ token_file = {updater}
 "#,
         reader = toml_string(&reader.display().to_string()),
         updater = toml_string(&updater.display().to_string()),
+        member = paapeos_web::auth::hash_token(MEMBER_TOKEN),
     );
     let lab = Lab::start_with(
         tag,
@@ -690,11 +700,77 @@ async fn last_run(lab: &Lab, of: &str) -> Run {
     .await
 }
 
+/// With updates on and no declared section, a viewer has Updates in the
+/// navigation and a member does not; the screen's "Look now" scans and shows
+/// the updates again.
+async fn the_navigation_leads_to_updates_and_looking_now_comes_back(lab: &Lab) {
+    let read = |path: &'static str, token: &'static str| {
+        let url = format!("{}/{path}", lab.url());
+        async move {
+            let response = reqwest::Client::new()
+                .get(url)
+                .bearer_auth(token)
+                .send()
+                .await
+                .unwrap();
+            (response.status().as_u16(), response.text().await.unwrap())
+        }
+    };
+    let (_, viewer) = read("api/v1/sections", support::VIEWER_TOKEN).await;
+    assert!(viewer.contains("\"updates\""), "{viewer}");
+    let (_, member) = read("api/v1/sections", MEMBER_TOKEN).await;
+    assert!(!member.contains("\"updates\""), "{member}");
+    // What the navigation leads to is there: the page, and its screen.
+    for path in [
+        "sections/updates",
+        "api/v1/sections/updates/screen",
+        "api/v1/sections/updates/apps",
+    ] {
+        let (status, body) = read(path, support::VIEWER_TOKEN).await;
+        assert_eq!(status, 200, "{path}: {body}");
+        let (status, body) = read(path, MEMBER_TOKEN).await;
+        assert!(matches!(status, 403 | 404), "{path}: {status} {body}");
+    }
+    let screen = lab.operator.open(&Target::Updates).await.unwrap().screen;
+    let look = screen
+        .blocks
+        .iter()
+        .find_map(|block| match block {
+            Block::Table { rows, .. } => rows.iter().flatten().find_map(|cell| match cell {
+                Cell::Command { command, .. }
+                    if matches!(command, Command::Call { action, .. } if action == "updates_scan") =>
+                {
+                    Some(command.clone())
+                }
+                _ => None,
+            }),
+            _ => None,
+        })
+        .expect("a button to look now");
+    let ran = lab
+        .operator
+        .run_command(&look, &BTreeMap::new())
+        .await
+        .unwrap();
+    assert!(
+        matches!(
+            ran.answer,
+            CommandAnswer::Done {
+                target: Target::Updates,
+                ..
+            }
+        ),
+        "{ran:?}"
+    );
+    assert!(lab.viewer.updates().await.unwrap().scan.is_some());
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn read_only_finds_the_update_and_the_exploited_vulnerability_it_fixes() {
     let world = World::new();
     let secrets = TempDir::new("updates-read-secrets");
     let lab = lab("updates-read", &world, &secrets, false).await;
+    the_navigation_leads_to_updates_and_looking_now_comes_back(&lab).await;
     let overview = scan(&lab).await;
     assert!(overview.enabled && !overview.apply);
     let site = item(&overview, SITE);
@@ -1346,4 +1422,80 @@ hours = 1
     let (was, is) = (before.app.origin.unwrap(), after.origin.unwrap());
     assert_eq!((&was.index, &was.address), (&is.index, &is.address));
     assert!(run.to.ends_with(&is.digest) && was.digest != is.digest);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn the_index_an_app_writes_of_itself_is_accepted_and_the_app_installs_from_it() {
+    let example = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../examples/apps/bookmarks/paapeos-app.toml");
+    let text = std::fs::read_to_string(example).unwrap();
+    // One host: the published files, and the app itself at its endpoint.
+    let host = StaticHost::default();
+    let parsed = paapeos_core::apps::Manifest::from_toml(&text).unwrap();
+    let served = serde_json::to_value(parsed).unwrap();
+    let app = Router::new()
+        .route("/{name}", get(static_file))
+        .with_state(host.clone())
+        .route(
+            "/.well-known/paapeos/manifest",
+            get(move || async move { Json(served) }),
+        );
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let authority = listener.local_addr().unwrap().to_string();
+    let base = format!("http://{authority}");
+    tokio::spawn(async move {
+        let _ = axum::serve(listener, app).await;
+    });
+    let extra = format!(
+        "[app_platform]\nenabled = true\nallowed_hosts = [\"{authority}\"]\n\n[updates]\nenabled = true\n"
+    );
+    let options = LabOptions {
+        extra,
+        ..LabOptions::default()
+    };
+    let lab = Lab::start_with("updates-own-index", options).await;
+
+    let work = TempDir::new("app-index");
+    let manifest = work.path().join("paapeos-app.toml");
+    let out = work.path().join("dist");
+    // Writes the index of `text` with the command and publishes it.
+    let write = |text: String, previous: bool| {
+        let (lab, host, base) = (&lab, &host, &base);
+        let (manifest, out) = (&manifest, &out);
+        async move {
+            std::fs::write(manifest, text).unwrap();
+            let index = out.join("index.json");
+            let mut args = vec!["app", "index", manifest.to_str().unwrap()];
+            args.extend(["--id", "home", "--name", "Home apps", "--base", base]);
+            args.extend(["--out", out.to_str().unwrap()]);
+            if previous {
+                args.extend(["--previous", index.to_str().unwrap()]);
+            }
+            command(lab, &args).await.unwrap();
+            let mut files = host.lock().unwrap();
+            for entry in std::fs::read_dir(out).unwrap() {
+                let entry = entry.unwrap();
+                let name = entry.file_name().into_string().unwrap();
+                files.insert(name, std::fs::read(entry.path()).unwrap());
+            }
+        }
+    };
+
+    write(text.clone(), false).await;
+    let address = format!("{base}/index.json");
+    let added = command(&lab, &["updates", "index", "add", &address])
+        .await
+        .unwrap();
+    assert!(added.contains("Home apps (home): 1"), "{added}");
+    let mut install = vec!["updates", "install", "home", "bookmarks"];
+    install.extend(["--endpoint", &base, "--yes"]);
+    let installed = command(&lab, &install).await.unwrap();
+    assert!(installed.contains("Installed bookmarks"), "{installed}");
+
+    // The next version, written over the first index, is offered.
+    let newer = text.replace("version = \"0.1.0\"", "version = \"0.2.0\"");
+    write(newer, true).await;
+    let overview = scan(&lab).await;
+    let found = item(&overview, "app:apps/home/bookmarks");
+    assert_eq!(found.candidate.as_ref().unwrap().version, "0.2.0");
 }

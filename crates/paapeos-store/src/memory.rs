@@ -358,6 +358,10 @@ impl AppStore for MemoryStore {
         let id = id.clone();
         self.pool(move |tables| platform::manifests(tables, &id))
     }
+
+    async fn person_salt(&self, new: [u8; 32]) -> ProviderResult<[u8; 32]> {
+        self.pool_write(move |tables| platform::person_salt(tables, new))
+    }
 }
 
 #[async_trait]

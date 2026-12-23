@@ -663,6 +663,9 @@ impl AppStore for Unreadable {
     async fn manifests(&self, _: &AppId) -> ProviderResult<Vec<ManifestRevision>> {
         Err(ProviderError::Unreachable("the disk is gone".into()))
     }
+    async fn person_salt(&self, _: [u8; 32]) -> ProviderResult<[u8; 32]> {
+        Err(ProviderError::Unreachable("the disk is gone".into()))
+    }
 }
 
 #[tokio::test]

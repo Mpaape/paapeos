@@ -49,7 +49,8 @@ paapeos agents new study-coach --kind agent --reads study \
   --reason "quizzes me from my decks"
 ```
 
-It then reads your decks, and only yours: the grant is for whoever issued
+The kinds are `messages`, `photos`, `study`, `files` and `apps`, your screens
+of installed apps and their buttons. It then reads your decks, and only yours: the grant is for whoever issued
 it, never for a name in the request. A program cannot pass a grant on, and
 a machine's credential is never granted one. Do not hand a program your
 own token instead: it would then be you, for everything.
