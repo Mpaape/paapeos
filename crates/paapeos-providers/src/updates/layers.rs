@@ -424,6 +424,7 @@ fn report_of(files: &Files) -> Result<PackageReport, Coverage> {
         reboot_required: false,
         at: 0,
         lists_refreshed_at: 0,
+        can_apply: false,
         pending_unknown: false,
         unread: (!lacks.is_empty()).then(|| lacks.join("; ").chars().take(FIELD_MAX).collect()),
     })

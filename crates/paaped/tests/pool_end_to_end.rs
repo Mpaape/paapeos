@@ -9,11 +9,15 @@
 
 mod support;
 
-use paapeos_core::api::pool::PoolRefusalKind;
+use clap::Parser as _;
+use paapeos_cli::args::Cli;
+use paapeos_cli::commands::execute;
+use paapeos_cli::config::{Environment, Settings, UserConfig};
+use paapeos_core::api::pool::{BundlePiece, PoolRefusalKind};
 use paapeos_core::model::AuditOutcome;
 use paapeos_core::pool::{
     Allocatable, AttemptState, Connectivity, Digest, Input, Reason, Resource, RetryPolicy,
-    TaskSpec, TaskState,
+    TaskRequest, TaskSpec, TaskState,
 };
 use sha2::{Digest as _, Sha256};
 use std::time::{Duration, Instant};
@@ -545,6 +549,7 @@ async fn a2_two_schedulers_over_one_free_slot_book_it_once() {
                 },
                 held: Vec::new(),
                 packages: None,
+                maintenance: None,
             },
         )
         .await
@@ -924,6 +929,240 @@ async fn a4_a_tampered_bundle_is_refused_before_anything_runs() {
         output.contains("read input.txt: the genuine input"),
         "{output}"
     );
+    assert_eq!(starts(&mark), 1);
+    agent.stop().await.unwrap();
+}
+
+/// A bundle the operator uploads is kept beside the state file and reaches
+/// the machine whose task names it, over the real server and client.
+#[tokio::test(flavor = "multi_thread")]
+async fn an_uploaded_bundle_reaches_the_machine_whose_task_names_it() {
+    let lab = Lab::start("bundles").await;
+    let (machine, _beating) = scripted(&lab, "bundled").await;
+    let archive = bundle("input.txt", "sent to the server");
+    let digest: Digest = format!("sha256:{}", sha256_hex(&archive)).parse().unwrap();
+    let (first, rest) = archive.split_at(archive.len() / 2);
+    for (offset, piece, last) in [(0, first, false), (first.len(), rest, true)] {
+        let piece_query = BundlePiece {
+            offset: offset as u64,
+            last,
+        };
+        lab.operator
+            .pool_put_bundle(&digest, &piece_query, piece.to_vec())
+            .await
+            .unwrap();
+    }
+    let kept = lab.viewer.pool_bundles().await.unwrap().bundles;
+    assert!(kept.len() == 1 && kept[0].complete, "{kept:#?}");
+
+    let mut request = Program::default().task("needs-it");
+    request.inputs = vec![Input::Bundle {
+        digest: digest.clone(),
+        path: None,
+    }];
+    let id = lab.submit(&request).await;
+    let work = machine.next_work(SOON).await;
+    assert_eq!(work.attempt.task, id);
+    let mut received = Vec::new();
+    machine
+        .client
+        .pool_get_bundle(&digest, &mut received, SOON)
+        .await
+        .unwrap();
+    assert!(received == archive, "{} bytes came", received.len());
+
+    assert!(lab.operator.pool_delete_bundle(&digest).await.is_err());
+    assert!(machine.start(work.attempt).await.unwrap().run);
+    machine.report(work.attempt, success()).await.unwrap();
+    lab.operator.pool_delete_bundle(&digest).await.unwrap();
+    assert!(lab.viewer.pool_bundles().await.unwrap().bundles.is_empty());
+}
+
+/// `paapeos tasks run` as the operator types it, with what `request` says
+/// to run and a directory as its input; the id of the task it submitted.
+async fn run_with_input_dir(
+    lab: &Lab,
+    request: &TaskRequest,
+    input_dir: &str,
+) -> paapeos_core::pool::TaskId {
+    let TaskSpec::Process(process) = &request.spec else {
+        panic!("a process");
+    };
+    let mut line: Vec<String> = [
+        "paapeos",
+        "--url",
+        &lab.url(),
+        "--token",
+        support::OPERATOR_TOKEN,
+        "--json",
+        "tasks",
+        "run",
+        "--profile",
+        &request.profile,
+        "--name",
+        &request.name,
+        "--cpu",
+        "10m",
+        "--memory",
+        "16M",
+        "--disk",
+        "1M",
+        "--timeout",
+        "2m",
+        "--input-dir",
+        input_dir,
+    ]
+    .map(String::from)
+    .to_vec();
+    for var in &process.env {
+        let value = var.value.as_deref().unwrap_or_default();
+        line.extend(["--env".into(), format!("{}={value}", var.name)]);
+    }
+    line.extend(["--".into(), process.command.clone()]);
+    line.extend(process.args.iter().cloned());
+    let cli = Cli::try_parse_from(line).expect("the arguments parse");
+    let config = lab.dir.path().join("cli.toml");
+    let settings = Settings::combine(
+        &cli.global,
+        UserConfig::load(&config).unwrap(),
+        config,
+        &Environment::default(),
+    );
+    let mut out = Vec::new();
+    execute(&cli, &settings, &mut out).await.unwrap();
+    let printed: serde_json::Value = serde_json::from_slice(&out).unwrap();
+    paapeos_core::pool::TaskId(printed["task"]["id"].as_u64().expect("a task id"))
+}
+
+/// A directory sent with `--input-dir` reaches a machine that has no copy
+/// of it: the agent downloads the bundle and the task reads it. The same
+/// directory sent again is the same bundle.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_directory_sent_with_input_dir_is_read_on_a_machine_without_a_copy() {
+    let lab = Lab::start("input-dir").await;
+    let agent = RealAgent::join(&lab, &lab.url(), "downloads", |_| {}).await;
+    online(&lab, agent.machine()).await;
+    let directory = lab.dir.path().join("project");
+    std::fs::create_dir_all(directory.join("src")).unwrap();
+    std::fs::write(directory.join("src/input.txt"), "sent as a directory").unwrap();
+    let input_dir = format!("{}#data", directory.display());
+
+    let program = Program {
+        read: Some("data/src/input.txt".into()),
+        ..Program::default()
+    };
+    for name in ["sent", "sent-again"] {
+        let id = run_with_input_dir(&lab, &program.task(name), &input_dir).await;
+        lab.until_state(id, TaskState::Succeeded, SOON).await;
+        let output = lab.output(id).await;
+        assert!(
+            output.contains("read data/src/input.txt: sent as a directory"),
+            "{output}"
+        );
+    }
+    let kept = lab.viewer.pool_bundles().await.unwrap().bundles;
+    assert_eq!(kept.len(), 1, "{kept:#?}");
+    // Nothing was put in the agent's bundle directory.
+    let local = std::fs::read_dir(agent.bundles()).map_or(0, |entries| entries.count());
+    assert_eq!(local, 0);
+    agent.stop().await.unwrap();
+}
+
+/// Uploads `archive` as the operator does, and names it in a task's inputs.
+async fn uploaded(lab: &Lab, archive: &[u8]) -> (String, Vec<Input>) {
+    let hex = sha256_hex(archive);
+    let digest: Digest = format!("sha256:{hex}").parse().unwrap();
+    let piece = BundlePiece {
+        offset: 0,
+        last: true,
+    };
+    lab.operator
+        .pool_put_bundle(&digest, &piece, archive.to_vec())
+        .await
+        .unwrap();
+    let inputs = vec![Input::Bundle { digest, path: None }];
+    (hex, inputs)
+}
+
+/// A4: a downloaded bundle is checked like any other. One that the server's
+/// disk has corrupted is refused before anything runs, and the task fails.
+#[tokio::test(flavor = "multi_thread")]
+async fn a4_a_bundle_corrupted_on_the_server_is_refused_before_anything_runs() {
+    let lab = Lab::start("a4-server").await;
+    let agent = RealAgent::join(&lab, &lab.url(), "downloads", |_| {}).await;
+    online(&lab, agent.machine()).await;
+    let (hex, inputs) = uploaded(&lab, &bundle("input.txt", "the genuine input")).await;
+    let file = std::fs::read_dir(lab.dir.path())
+        .unwrap()
+        .map(|entry| entry.unwrap().path().join(format!("sha256-{hex}.tar")))
+        .find(|path| path.is_file())
+        .expect("the bundle beside the server's state");
+    std::fs::write(&file, bundle("input.txt", "a tampered input!")).unwrap();
+
+    let mark = lab.mark("a4-server.marks");
+    let mut request = Program {
+        mark: Some(mark.clone()),
+        read: Some("input.txt".into()),
+        ..Program::default()
+    }
+    .task("corrupted");
+    request.inputs = inputs;
+    request.retry = RetryPolicy::Idempotent;
+    request.max_attempts = 3;
+    let id = lab.submit(&request).await;
+    let failed = lab.until_state(id, TaskState::Failed, SOON).await;
+    assert_eq!(failed.attempts.len(), 1, "{:#?}", failed.attempts);
+    assert_eq!(failed.attempts[0].state, AttemptState::Refused);
+    let reason = failed.attempts[0].reason.clone().unwrap_or_default();
+    assert!(reason.contains("does not match"), "{reason}");
+    assert_eq!(starts(&mark), 0, "the program ran: {:?}", marks(&mark));
+    agent.stop().await.unwrap();
+}
+
+/// The server goes away while a machine downloads a bundle: nothing runs
+/// and the task goes back to the queue. The agent, started again, takes it
+/// and runs it.
+#[tokio::test(flavor = "multi_thread")]
+async fn the_server_away_during_a_download_returns_the_task_to_the_queue() {
+    let lab = Lab::start("download-cut").await;
+    let proxy = Proxy::to(lab.port()).await;
+    let agent = RealAgent::join(&lab, &proxy.url(), "cut-download", |_| {}).await;
+    online(&lab, agent.machine()).await;
+    let (_, inputs) = uploaded(&lab, &bundle("input.txt", "after the cut")).await;
+    let mut trapped = proxy.trap("/api/v1/pool/attempts/bundles/");
+
+    let mark = lab.mark("download-cut.marks");
+    let mut request = Program {
+        mark: Some(mark.clone()),
+        read: Some("input.txt".into()),
+        ..Program::default()
+    }
+    .task("cut-download");
+    request.inputs = inputs;
+    let id = lab.submit(&request).await;
+    tokio::time::timeout(SOON, async {
+        while !*trapped.borrow_and_update() {
+            trapped.changed().await.unwrap();
+        }
+    })
+    .await
+    .expect("the download to be asked for");
+    proxy.heal();
+
+    let queued = lab
+        .until_task(id, "back in the queue", SOON, |detail| {
+            detail.task.state == TaskState::Queued && !detail.attempts.is_empty()
+        })
+        .await;
+    assert_eq!(queued.attempts[0].state, AttemptState::Refused);
+    let reason = queued.attempts[0].reason.clone().unwrap_or_default();
+    assert!(reason.contains("could not be downloaded"), "{reason}");
+    assert_eq!(starts(&mark), 0, "the program ran: {:?}", marks(&mark));
+
+    let agent = agent.restart().await;
+    lab.until_state(id, TaskState::Succeeded, SOON).await;
+    let output = lab.output(id).await;
+    assert!(output.contains("read input.txt: after the cut"), "{output}");
     assert_eq!(starts(&mark), 1);
     agent.stop().await.unwrap();
 }

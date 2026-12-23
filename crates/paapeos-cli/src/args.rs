@@ -950,6 +950,35 @@ pub enum PoolCommand {
         #[arg(long, short = 'y')]
         yes: bool,
     },
+    /// The input bundles the server keeps, the tar archives tasks name
+    /// with `--bundle`: without a subcommand, the list of them.
+    Bundles {
+        /// Add or remove one.
+        #[command(subcommand)]
+        command: Option<BundleCommand>,
+    },
+}
+
+/// What `paapeos pool bundles` does.
+#[derive(Debug, Clone, Subcommand)]
+pub enum BundleCommand {
+    /// Send a tar archive to the server, which keeps it under the SHA-256
+    /// of its content; run it again to go on after an interruption
+    /// (operator; audited).
+    Add {
+        /// The tar archive.
+        file: PathBuf,
+    },
+    /// Remove a bundle that no unfinished task names. Asks first
+    /// (operator; audited).
+    #[command(visible_alias = "rm")]
+    Remove {
+        /// The bundle, as `sha256:<64 hex digits>`.
+        digest: paapeos_core::pool::Digest,
+        /// Do not ask for confirmation.
+        #[arg(long, short = 'y')]
+        yes: bool,
+    },
 }
 
 /// What `paapeos app` does.
@@ -1475,8 +1504,9 @@ pub enum StudioCommand {
     Video {
         /// The preset's id, as `paapeos studio videos` lists it.
         preset: String,
-        /// The source's bundle: its SHA-256 (the agent finds it as
-        /// `sha256-<digest>.tar` in its bundle directory).
+        /// The source's bundle: its SHA-256. The agent finds it as
+        /// `sha256-<digest>.tar` in its bundle directory, or downloads it
+        /// from the server.
         #[arg(long, value_name = "SHA256")]
         bundle: String,
         /// The file in the bundle.
@@ -2328,6 +2358,11 @@ pub struct RunArgs {
     /// An input bundle by its content, sha256:HEX[#PATH]; repeatable.
     #[arg(long = "bundle", value_parser = parse::bundle, value_name = "DIGEST[#PATH]")]
     pub bundles: Vec<Input>,
+    /// A directory of this computer as an input, DIR[#PATH]: packed as a
+    /// bundle, links kept as links, and sent if the server does not have
+    /// it; repeatable.
+    #[arg(long = "input-dir", value_parser = parse::input_dir, value_name = "DIR[#PATH]")]
+    pub input_dirs: Vec<(String, Option<String>)>,
     /// A git input at a full commit id, URL#COMMIT[#PATH]; repeatable.
     #[arg(long = "git", value_parser = parse::git, value_name = "URL#COMMIT[#PATH]")]
     pub git: Vec<Input>,

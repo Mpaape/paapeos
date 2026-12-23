@@ -55,6 +55,9 @@ other route of the server, and a person's token reaches no `machine` route.
 | `GET` | `/api/v1/tasks/{id}/artifacts/{generation}/{*name}` | api | read | One complete artifact, as a download |
 | `POST` | `/api/v1/tasks/{id}/cancel` | api | act | Cancel a task (operator) |
 | `POST` | `/api/v1/tasks/{id}/retry` | api | act | Run again a task that waits for an operator (operator) |
+| `PUT` | `/api/v1/pool/bundles/{digest}` | api | act | A piece of an input bundle (operator) |
+| `GET` | `/api/v1/pool/bundles` | api | read | The input bundles the server keeps |
+| `DELETE` | `/api/v1/pool/bundles/{digest}` | api | act | Remove an input bundle (operator) |
 | `POST` | `/api/v1/pool/join` | api | public | Trade an enrolment token for the machine's credential |
 | `POST` | `/api/v1/pool/session` | api | machine | The agent started: a new incarnation |
 | `POST` | `/api/v1/pool/heartbeat` | api | machine | Load and held attempts; renews leases |
@@ -62,6 +65,7 @@ other route of the server, and a person's token reaches no `machine` route.
 | `POST` | `/api/v1/pool/attempts/start` | api | machine | Ask to start the attempt fetched |
 | `POST` | `/api/v1/pool/attempts/logs` | api | machine | Output of the current attempt |
 | `PUT` | `/api/v1/pool/attempts/artifacts` | api | machine | A piece of an artifact of the current attempt |
+| `GET` | `/api/v1/pool/attempts/bundles/{digest}` | api | machine | An input bundle of the current attempt |
 | `POST` | `/api/v1/pool/attempts/report` | api | machine | How the current attempt ended |
 
 **Access**: `read` needs a viewer's or an operator's token; `act` needs a
@@ -226,6 +230,45 @@ work twice. Both answer `{"task"}`.
   `{"machine", "attempts"}`: the attempts left uncertain.
 
 All three answer the machine's view (but `DELETE`), and are audited.
+
+### `PUT /api/v1/pool/bundles/{digest}`
+
+An input bundle is a tar archive named by the SHA-256 of its content. A task names it in its `inputs` (`{"type": "bundle", "digest": "sha256:...", "path": "src"}`), and an operator uploads it, before or after submitting. The digest is in the path, the piece is the body (`application/octet-stream`, at most 1 MiB), and the query says where it starts and whether it is the last:
+
+`PUT /api/v1/pool/bundles/sha256:<64 hex digits>?offset=1048576&last=true`
+
+- Pieces go in order; a piece sent again after a lost answer changes nothing, one that leaves a gap is refused.
+- With `last=true` the whole is checked against the digest; what does not match is discarded (`invalid`).
+- A bundle already kept is answered as complete to any piece: nothing needs to be sent twice.
+- A bundle larger than `[pool] bundle_bytes`, or more than `[pool] bundles_total_bytes` in all, is refused (`invalid`).
+
+It answers how much of the bundle the server has, and the bundle once complete:
+
+<!-- body: BundleAnswer -->
+```json
+{
+  "bytes": 2097152,
+  "bundle": {
+    "digest": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "bytes": 2097152,
+    "complete": true,
+    "used_unix": 1790000000
+  }
+}
+```
+
+The server keeps bundles beside its state file, in `<path>.bundles/`. Without a state file it keeps them in memory, at most 64 MiB each and 256 MiB together. The start of an upload, its end and every refusal are audited.
+
+### `GET /api/v1/pool/bundles` and `DELETE /api/v1/pool/bundles/{digest}`
+
+The list holds every bundle, complete or half sent:
+
+<!-- body: BundleList -->
+```json
+{"enabled": true, "bundles": []}
+```
+
+`DELETE` removes one and answers `{"digest"}`; it is refused (`state`) while a task that is not over names it. The server removes by itself, about once an hour, the bundles nobody sent, fetched or needed for `[pool] bundle_days`; it never removes one that an unfinished task names.
 
 ## Reading
 
@@ -426,8 +469,10 @@ never started is abandoned, a running one becomes uncertain.
     "pending": [{"name": "libssl3", "installed": "3.0.11-1~deb12u2", "candidate": "3.0.15-1~deb12u1", "security": true}],
     "reboot_required": false,
     "at": 1767225600,
-    "lists_refreshed_at": 1767200000
-  }
+    "lists_refreshed_at": 1767200000,
+    "can_apply": true
+  },
+  "maintenance": {"run": "1767225600-41", "state": "waiting"}
 }
 ```
 
@@ -438,6 +483,14 @@ registration (20 000 packages, 200 characters a text); a larger one refuses
 the heartbeat (`invalid`), and so does a body over 2 MiB (HTTP 413).
 `"pending_unknown": true` says that the package manager could not tell what
 waits, so an empty `pending` does not mean that nothing does.
+`can_apply` says that the machine's administrator lets the server ask for its
+security updates ([ADR 56](../adr/0056-machine-packages.md)); a registration's
+report has it too.
+
+`maintenance` is in a heartbeat only while the server's last answer names a
+run (`maintenance`, below). `state` is `waiting`, `done` or `failed`, with why
+in `detail` (at most 300 bytes). An end is first said in a heartbeat that
+carries `packages` as they are after it, or after that one.
 
 An updated agent can include `sample.interfaces`, an array of up to 64
 entries such as `{"name":"eth0","address":"192.0.2.10","prefix":24}`.
@@ -476,12 +529,17 @@ attempt the agent holds.
   "sample_ignored": false,
   "timing": {"heartbeat_seconds": 10, "lease_seconds": 45, "poll_seconds": 25},
   "upgrade": "1.2.4",
-  "wants_packages": true
+  "wants_packages": true,
+  "maintenance": "1767225600-41"
 }
 ```
 
 - `wants_packages`: absent unless the server keeps package reports; the agent
   may then send `packages`.
+- `maintenance`: absent unless an update run asks this machine for its
+  security updates. It names the run until the machine said how it ended and
+  reported its packages after that; the agent asks its helper once per run. It
+  says nothing of what to install: the machine decides that.
 - `upgrade`: absent unless `[pool.upgrade]` asks this machine to run that
   newer agent version now; its release passed the signature check. An agent
   that does not upgrade itself ignores it. A machine of the pool's lists has
@@ -576,6 +634,10 @@ A piece of a file the current attempt left ([ADR 29](../adr/0029-studio.md)), se
 
 It answers `{"bytes", "artifact"}`: how much of the file the server has, and the file (`generation`, `name`, `bytes`, `sha256`) once complete. The server keeps artifacts beside its state file, in `<path>.artifacts/` (in memory without one). The cluster runner collects no artifacts, so such a task never goes to it. Viewers list them with `GET /api/v1/tasks/{id}/artifacts` and download one with `GET /api/v1/tasks/{id}/artifacts/{generation}/{name}`.
 
+### `GET /api/v1/pool/attempts/bundles/{digest}`
+
+The bundle `digest` as a download, for a machine whose current attempt names it in its inputs, from the agent's current start: before the attempt starts, and while it runs. Any other machine, bundle or moment is refused (`policy`) and recorded; a bundle the server does not have whole answers `not_found`. The agent checks what it received against the digest before it unpacks anything.
+
 ### `POST /api/v1/pool/attempts/report`
 
 <!-- body: ReportRequest -->
@@ -626,4 +688,5 @@ What becomes of the task:
 | A task's time limit | 7 days (1 hour by default) |
 | An enrolment token's life | 7 days, at least one minute (15 minutes by default) |
 | Output kept per task | `[pool] task_log_bytes` (1 MiB by default) |
+| One input bundle; all of them | `[pool] bundle_bytes` (1 GiB by default); `bundles_total_bytes` (8 GiB) |
 | Attempts a machine runs at once | 1024 |

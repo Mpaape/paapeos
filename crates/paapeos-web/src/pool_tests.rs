@@ -8,15 +8,15 @@ use axum::http::Request;
 use paapeos_app::pool::Pool;
 use paapeos_app::Providers;
 use paapeos_core::api::pool::{
-    Dispatch, EnrolmentCreated, JoinResponse, SessionResponse, TaskDetail, TaskLogs, TaskSubmitted,
-    WorkResponse,
+    BundleAnswer, BundleList, BundleRemoved, Dispatch, EnrolmentCreated, JoinResponse,
+    SessionResponse, TaskDetail, TaskLogs, TaskSubmitted, WorkResponse,
 };
 use paapeos_core::pool::{
-    Arch, AttemptRef, EnvVar, Os, Outcome, PoolSettings, ProcessSpec, Profile, Registration,
+    Arch, AttemptRef, EnvVar, Input, Os, Outcome, PoolSettings, ProcessSpec, Profile, Registration,
     RunnerKind, Sample, TaskRequest, TaskSpec, TaskState,
 };
 use paapeos_core::ports::ManualClock;
-use paapeos_store::MemoryStore;
+use paapeos_store::{MemoryBundles, MemoryStore};
 use serde_json::{json, Value};
 use std::time::Duration;
 use tower::ServiceExt;
@@ -57,7 +57,10 @@ fn lab(mode: &str) -> Lab {
     let auth_settings: auth::AuthSettings = toml::from_str(&raw).unwrap();
     let store = Arc::new(MemoryStore::default());
     let clock = Arc::new(ManualClock::new(1_000_000));
-    let pool = Arc::new(Pool::new(store.clone(), store.clone(), clock, settings()));
+    let pool = Arc::new(
+        Pool::new(store.clone(), store.clone(), clock, settings())
+            .with_bundles(Arc::new(MemoryBundles::default())),
+    );
     let service = Service::new(Providers::default(), Vec::new(), Duration::from_millis(200))
         .with_audit(store.clone())
         .with_pool(pool.clone());
@@ -873,4 +876,134 @@ async fn the_catalog_dry_runs_a_task_through_the_scheduler_and_keeps_machines_ou
     assert_eq!(body["operation"]["state"], "succeeded");
     assert!(body["operation"]["result"]["task"]["id"].is_u64());
     assert!(!answer.body.contains(SECRET));
+}
+
+// ------------------------------------------------------------ bundles
+
+/// The SHA-256 of `the sources`.
+fn bundle_digest() -> String {
+    use sha2::Digest as _;
+    let hex: String = sha2::Sha256::digest(b"the sources")
+        .iter()
+        .map(|byte| format!("{byte:02x}"))
+        .collect();
+    format!("sha256:{hex}")
+}
+
+/// Sends `body` as the raw bytes of a piece.
+async fn put_bytes(lab: &Lab, path: &str, token: &str, body: &'static str) -> Answer {
+    let request = Request::builder()
+        .method("PUT")
+        .uri(path)
+        .header("content-type", "application/octet-stream")
+        .header("authorization", format!("Bearer {token}"))
+        .body(Body::from(body))
+        .unwrap();
+    let response = lab.router.clone().oneshot(request).await.unwrap();
+    let status = response.status();
+    let bytes = axum::body::to_bytes(response.into_body(), usize::MAX)
+        .await
+        .unwrap();
+    Answer {
+        status,
+        body: String::from_utf8_lossy(&bytes).to_string(),
+    }
+}
+
+#[tokio::test]
+async fn a_bundle_goes_from_an_operator_to_the_machine_that_needs_it() {
+    let lab = lab("token");
+    let digest = bundle_digest();
+    let path = format!("/api/v1/pool/bundles/{digest}?offset=0&last=true");
+    let mut agent = Agent::join(&lab, "builder").await;
+    let mut other = Agent::join(&lab, "other").await;
+
+    // Only an operator uploads.
+    let answer = put_bytes(&lab, &path, VIEWER, "the sources").await;
+    assert_eq!(answer.kind(), "policy", "{}", answer.body);
+    let answer = put_bytes(&lab, &path, &agent.credential, "the sources").await;
+    assert_eq!(answer.status, StatusCode::FORBIDDEN);
+    let bad = "/api/v1/pool/bundles/sha256:abc?offset=0";
+    let answer = put_bytes(&lab, bad, OPERATOR, "x").await;
+    assert_eq!(answer.kind(), "invalid", "{}", answer.body);
+    let answer: BundleAnswer = put_bytes(&lab, &path, OPERATOR, "the sources").await.read();
+    assert!(answer.bundle.is_some_and(|bundle| bundle.complete));
+    let list: BundleList = call(
+        &lab,
+        "GET",
+        "/api/v1/pool/bundles",
+        Some(VIEWER),
+        &Value::Null,
+    )
+    .await
+    .read();
+    assert_eq!(list.bundles.len(), 1);
+
+    // The machine whose attempt names it downloads it, and nobody else.
+    let mut request = task_request("compile");
+    request.inputs = vec![Input::Bundle {
+        digest: digest.parse().unwrap(),
+        path: None,
+    }];
+    assert_eq!(agent.beat(&lab, &[]).await.status, StatusCode::OK);
+    let _: TaskSubmitted = call(
+        &lab,
+        "POST",
+        "/api/v1/tasks",
+        Some(OPERATOR),
+        &json!(request),
+    )
+    .await
+    .read();
+    assert_eq!(lab.pool.tick().await.unwrap().placed, 1);
+    let attempt = agent.fetch(&lab).await.expect("an attempt").attempt;
+    let download = format!("/api/v1/pool/attempts/bundles/{digest}");
+    let answer = call(
+        &lab,
+        "GET",
+        &download,
+        Some(&agent.credential),
+        &Value::Null,
+    )
+    .await;
+    assert_eq!(
+        (answer.status, answer.body.as_str()),
+        (StatusCode::OK, "the sources")
+    );
+    other.beat(&lab, &[]).await;
+    let answer = call(
+        &lab,
+        "GET",
+        &download,
+        Some(&other.credential),
+        &Value::Null,
+    )
+    .await;
+    assert_eq!(answer.kind(), "policy");
+    let answer = call(&lab, "GET", &download, Some(OPERATOR), &Value::Null).await;
+    assert_eq!(answer.status, StatusCode::FORBIDDEN);
+    let answer = call(&lab, "GET", &download, None, &Value::Null).await;
+    assert_eq!(answer.status, StatusCode::UNAUTHORIZED);
+
+    // Removing it: an operator, once no task needs it.
+    let one = format!("/api/v1/pool/bundles/{digest}");
+    let answer = call(&lab, "DELETE", &one, Some(VIEWER), &Value::Null).await;
+    assert_eq!(answer.kind(), "policy");
+    let answer = call(&lab, "DELETE", &one, Some(OPERATOR), &Value::Null).await;
+    assert_eq!(answer.kind(), "state", "{}", answer.body);
+    let ended = json!({ "attempt": attempt, "outcome": Outcome::Succeeded { exit_code: Some(0) } });
+    agent
+        .post(
+            &lab,
+            "/api/v1/pool/attempts/start",
+            &json!({ "attempt": attempt }),
+        )
+        .await;
+    agent
+        .post(&lab, "/api/v1/pool/attempts/report", &ended)
+        .await;
+    let removed: BundleRemoved = call(&lab, "DELETE", &one, Some(OPERATOR), &Value::Null)
+        .await
+        .read();
+    assert_eq!(removed.digest.to_string(), digest);
 }

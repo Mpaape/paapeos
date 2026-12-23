@@ -1,13 +1,18 @@
 //! Where a link of the client goes, by the desktop client's rules
 //! ([`paapeos_desktop::links`]): a page under a declared service opens in the
 //! service's screen, a path of the server in the shell, any other web or mail
-//! address in the system, and everything else nowhere.
+//! address in the system, and everything else nowhere. Two kinds of link go
+//! to an application of their own: a video, when the server says so
+//! ([`crate::video`]), and the server's page that plays a gaming computer
+//! ([`crate::streaming`]).
 //!
 //! Android's web view knows whether a gesture started a navigation, but `wry`
 //! hands the program the address alone, as `WebKit` does to the desktop client.
 //! So the shell's screen opens things out at the desktop's bounded pace, and a
 //! service's screen never does.
 
+use crate::streaming::{self, Asked};
+use crate::video;
 use paapeos_client::Url;
 use paapeos_core::model::App;
 use paapeos_core::service::ServiceStatus;
@@ -60,6 +65,10 @@ pub enum Step {
     },
     /// Hand it to the system: its browser or its mail program.
     System(Url),
+    /// Hand it to the application for videos, or else to the system.
+    Video(Url),
+    /// Play a gaming computer in the application for its stream.
+    Play(Asked),
     /// The shell asked for a service the server does not declare.
     Undeclared,
     /// Only what the server declares can tell: read it and decide again.
@@ -112,7 +121,7 @@ pub fn decide(address: &str, view: View<'_>, listing: Option<&Listing>) -> Step 
                     local,
                     listing,
                 ),
-                None => Step::Stay,
+                None => streaming::asked(&url).map_or(Step::Stay, Step::Play),
             };
         }
     }
@@ -120,6 +129,12 @@ pub fn decide(address: &str, view: View<'_>, listing: Option<&Listing>) -> Step 
     match links::decide(address, server, local, &declared) {
         // Whether a web address is a service's only the list can tell.
         Destination::Browser(url) if listing.is_none() && url.scheme() != "mailto" => Step::Ask,
+        Destination::Browser(url)
+            if video::takes(&url)
+                && listing.is_some_and(|listing| video::declared(&listing.services)) =>
+        {
+            Step::Video(url)
+        }
         other => step(other, local),
     }
 }
@@ -153,14 +168,18 @@ fn declared(server: &Url, listing: Option<&Listing>) -> Declared {
     })
 }
 
-/// The service the shell calls `id`: its address, decided as a link is.
-fn named(id: &str, server: &Url, local: &Url, listing: Option<&Listing>) -> Step {
-    if id.is_empty()
-        || id.len() > 128
-        || !id
+/// Whether `id` can be the id of a service in an address.
+pub(crate) fn is_id(id: &str) -> bool {
+    !id.is_empty()
+        && id.len() <= 128
+        && id
             .bytes()
             .all(|c| c.is_ascii_alphanumeric() || matches!(c, b'-' | b'_'))
-    {
+}
+
+/// The service the shell calls `id`: its address, decided as a link is.
+fn named(id: &str, server: &Url, local: &Url, listing: Option<&Listing>) -> Step {
+    if !is_id(id) {
         return Step::Refuse;
     }
     let Some(listing) = listing else {
@@ -189,7 +208,14 @@ fn step(destination: Destination, local: &Url) -> Step {
             local.origin().ascii_serialization(),
             path.trim_start_matches('/')
         ))
-        .map_or(Step::Refuse, Step::Load),
+        .map_or(Step::Refuse, |url| {
+            streaming::asked(&url).map_or_else(|| Step::Load(url), Step::Play)
+        }),
+        // The play page, which hands over to the streaming application.
+        Destination::Play { computer, app } => step(
+            Destination::Shell(format!("/games/computers/{computer}/play?app={app}")),
+            local,
+        ),
         Destination::App { app, address } => Step::Service { app, address },
         Destination::Browser(url) => Step::System(url),
         Destination::Refused => Step::Refuse,
@@ -200,7 +226,7 @@ fn step(destination: Destination, local: &Url) -> Step {
 mod tests {
     use super::*;
     use paapeos_core::model::{AppSource, Health};
-    use paapeos_core::service::ServiceInfo;
+    use paapeos_core::service::{Capability, ServiceInfo};
 
     fn url(text: &str) -> Url {
         Url::parse(text).unwrap()
@@ -325,6 +351,66 @@ mod tests {
         ] {
             assert_eq!(opens(address), expected, "{address}");
         }
+    }
+
+    #[test]
+    fn a_video_goes_to_its_application_only_when_the_server_says_so() {
+        let video = "https://www.youtube.com/watch?v=abc";
+        assert_eq!(in_shell(video, None), Step::Ask);
+        assert_eq!(in_shell(video, Some(&lab())), Step::System(url(video)));
+
+        let mut declaring = lab();
+        let mut entry = service("videos", "Videos", None);
+        entry.service.capabilities = vec![Capability::VideoLinks];
+        declaring.services.push(entry);
+        assert_eq!(in_shell(video, Some(&declaring)), Step::Video(url(video)));
+        for other in [
+            "https://www.youtube.com.example.org/watch?v=abc",
+            "https://example.org/watch?v=abc",
+            "mailto:someone@example.org",
+        ] {
+            assert_eq!(
+                in_shell(other, Some(&declaring)),
+                Step::System(url(other)),
+                "{other}"
+            );
+        }
+        assert_eq!(
+            in_shell("https://me@youtu.be/abc", Some(&declaring)),
+            Step::Refuse
+        );
+        // A service the server declares at that host keeps its screen.
+        declaring
+            .services
+            .push(service("tube", "Tube", Some("https://www.youtube.com")));
+        assert!(matches!(
+            in_shell(video, Some(&declaring)),
+            Step::Service { .. }
+        ));
+    }
+
+    #[test]
+    fn only_the_servers_own_page_plays_a_computer() {
+        let path = "games/computers/tower/play?app=1";
+        let page = format!("{LOCAL}{path}");
+        for address in [page.clone(), format!("{SERVER}{path}")] {
+            match in_shell(&address, None) {
+                Step::Play(asked) => {
+                    assert_eq!((asked.computer.as_str(), asked.app), ("tower", Some(1)));
+                    assert_eq!(asked.page, url(&page));
+                }
+                other => panic!("{address}: {other:?}"),
+            }
+        }
+        let elsewhere = format!("https://example.org/{path}");
+        assert_eq!(
+            in_shell(&elsewhere, Some(&lab())),
+            Step::System(url(&elsewhere))
+        );
+        assert_eq!(
+            in_shell(&format!("{LOCAL}games/computers/tower/play?app=x"), None),
+            Step::Stay
+        );
     }
 
     #[test]

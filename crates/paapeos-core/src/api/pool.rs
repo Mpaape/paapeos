@@ -20,8 +20,9 @@
 
 use crate::pool::{
     limits, validate_name, Attempt, AttemptKey, AttemptRef, Availability, Connectivity, Input,
-    LogChunk, LogCursor, LogStream, Machine, MachineId, Outcome, Registration, Requirements,
-    RunnerKind, Sample, Task, TaskId, TaskSpec, TaskState, Timing, ValidationError, Verdict,
+    LogChunk, LogCursor, LogStream, Machine, MachineId, MaintenanceReport, Outcome, Registration,
+    Requirements, RunnerKind, Sample, Task, TaskId, TaskSpec, TaskState, Timing, ValidationError,
+    Verdict,
 };
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
@@ -410,6 +411,12 @@ pub struct HeartbeatRequest {
     /// changed, and once a day.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub packages: Option<crate::updates::packages::PackageReport>,
+    /// How the security updates the last answer asked for stand
+    /// (`maintenance`), sent only while an answer names a run. An end is
+    /// sent once a package report read after it was: `packages` of the same
+    /// heartbeat, or of the next one that carries it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub maintenance: Option<MaintenanceReport>,
 }
 
 /// The answer to [`HeartbeatRequest`].
@@ -435,6 +442,11 @@ pub struct HeartbeatResponse {
     /// heartbeats. An older server says nothing, and refuses the field.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub wants_packages: bool,
+    /// The run of security updates the server asks this machine for
+    /// (ADR 56), named until it ended: only of a machine whose package
+    /// report says it can (`can_apply`). It says nothing of what to install.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub maintenance: Option<String>,
 }
 
 /// `POST /api/v1/pool/work` (machine): ask for an attempt to run; the
@@ -564,6 +576,47 @@ pub struct ArtifactList {
     pub enabled: bool,
     /// The files.
     pub artifacts: Vec<crate::pool::ArtifactInfo>,
+}
+
+/// The query of `PUT /api/v1/pool/bundles/{digest}` (operator): one piece
+/// of an input bundle. The body is the piece's bytes, at most
+/// [`BUNDLE_PIECE_MAX_BYTES`](crate::pool::BUNDLE_PIECE_MAX_BYTES).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct BundlePiece {
+    /// Where the piece starts in the bundle.
+    pub offset: u64,
+    /// Whether this is the last piece: the whole is then checked against
+    /// the digest that names it.
+    #[serde(default)]
+    pub last: bool,
+}
+
+/// The answer to [`BundlePiece`].
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct BundleAnswer {
+    /// How many bytes of the bundle the server has.
+    pub bytes: u64,
+    /// The bundle, once it is complete and matched its digest. A bundle
+    /// already kept is answered so to any piece.
+    #[serde(default)]
+    pub bundle: Option<crate::pool::BundleInfo>,
+}
+
+/// `GET /api/v1/pool/bundles` (viewer): the bundles the server keeps.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct BundleList {
+    /// Whether the pool is on.
+    pub enabled: bool,
+    /// The bundles, by digest.
+    pub bundles: Vec<crate::pool::BundleInfo>,
+}
+
+/// The answer to `DELETE /api/v1/pool/bundles/{digest}` (operator).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct BundleRemoved {
+    /// The bundle that was removed.
+    pub digest: crate::pool::Digest,
 }
 
 /// `POST /api/v1/pool/attempts/logs` (machine): output of an attempt.

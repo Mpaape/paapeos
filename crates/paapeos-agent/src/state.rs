@@ -103,6 +103,19 @@ impl AgentPaths {
         self.root.join("upgrade.asked")
     }
 
+    /// Where the agent asks root's helper for the system's security updates
+    /// (ADR 56): an empty file. The path unit of `deploy/agent` watches it.
+    #[must_use]
+    pub fn updates_request(&self) -> PathBuf {
+        self.root.join("updates.request")
+    }
+
+    /// The run of security updates last asked for.
+    #[must_use]
+    pub fn updates_asked(&self) -> PathBuf {
+        self.root.join("updates.asked")
+    }
+
     /// Creates the directory (mode `0700` on Unix) and its work directory.
     ///
     /// # Errors

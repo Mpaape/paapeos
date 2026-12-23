@@ -4,11 +4,13 @@
 //!
 //! None of them reads, keeps or returns a private key.
 
+pub mod caddy;
 pub mod cluster;
 pub mod issuers;
 pub mod probe;
 pub mod served;
 pub mod traefik;
+pub mod tunnels;
 pub mod x509;
 
 #[cfg(test)]

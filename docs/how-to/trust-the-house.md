@@ -11,8 +11,9 @@ other site. The decision is [ADR 33](../adr/0033-certificates-and-reach.md).
 | A public domain (say `example.org`), even if the services are only in the house | **Public certificates through ACME with a DNS challenge**: the certificate controller proves it controls `home.example.org` with a DNS record, so nothing in the house is reachable from outside | Nothing to install. The names appear in public certificate transparency logs. |
 | No public domain, or names that exist only in the house | **An internal authority**, limited to the house's names with name constraints | Trust it once on each device (step 4). |
 
-paapeOS reads either through an adapter; it never holds the authority's
-private key.
+paapeOS reads either through an adapter, and without a cluster it can
+obtain the public certificate itself. It never holds the private key of the
+house's authority.
 
 ## 2. Tell paapeOS the house's names and who issues
 
@@ -51,6 +52,73 @@ you name (see `deploy/kubernetes/paapeos.yaml`, the `paapeos-trust-bundle` role)
 Settings, Certificates now shows the issuers, the authority with its
 fingerprint and name constraints, what was issued and when it ends, and
 what each `https` address really serves.
+
+### Without a cluster, let paapeOS obtain it
+
+With a public domain and a DNS server that takes changes, paapeOS is the
+ACME client ([ADR 55](../adr/0055-certificates-and-proxies-outside-a-cluster.md)).
+It puts the key and the chain in files; a reverse proxy serves them.
+
+1. Make a directory for the files, which only the server's user can enter:
+
+   ```sh
+   sudo install -d -o paapeos -g paapeos -m 0700 /srv/certificates
+   ```
+
+   In a container, mount it at the same path, writable. The image runs as a
+   user without rights and its own files cannot be written, so without the
+   mount nothing is kept. The directory holds private keys: include that in
+   how you protect its backups.
+
+2. Add the certificate. This one writes the record with a signed DNS UPDATE;
+   [the reference](../reference/adapters.md#acme) has the other ways.
+
+   ```toml
+   [[services]]
+   id = "house"
+   adapter = "acme"
+   token_file = "/etc/paapeos/tsig-secret"
+   [services.options]
+   names = ["home.example.org", "*.home.example.org"]
+   agree_terms = true              # you read the authority's terms of service
+   state_dir = "/srv/certificates"
+   resolver = "192.0.2.53"         # a DNS server that answers for the public zone
+   dns = "rfc2136"
+   server = "192.0.2.53"
+   zone = "example.org"
+   key_name = "paapeos"
+   ```
+
+3. Look at Settings, Certificates. Within a minute or two it shows the
+   certificate, or why there is none. Correct what it says and choose
+   **Renew now**: by itself it waits an hour or more after a failure.
+
+4. This first certificate is a test: it comes from Let's Encrypt's staging
+   directory and no device trusts it. When it works, add
+   `directory = "https://acme-v02.api.letsencrypt.org/directory"` for the
+   real one. It replaces the test at the next try, or with **Renew now**.
+
+5. Point the proxy at `/srv/certificates/house/fullchain.pem` and
+   `/srv/certificates/house/privkey.pem`. They have mode 0600, so the proxy
+   has to read them as root, as most do when they start, or as the same user.
+
+**The proxy has to be told of a renewal.** paapeOS runs no command, so it
+does not reload anything. How each picks the new files up:
+
+| Proxy | The files | After a renewal |
+|---|---|---|
+| nginx | `ssl_certificate`, `ssl_certificate_key` | `nginx -s reload` |
+| Caddy | `tls fullchain.pem privkey.pem` in the site | `caddy reload --force`: without `--force` a configuration that did not change is not loaded again |
+| Traefik | `tls.certificates` in a file of the file provider | It watches that file, not the certificates: change the file (`touch` it) |
+| HAProxy | `crt-store` with `crt` and `key` (3.0 and later) | Reload the service |
+
+A certificate is renewed with a third of its life ahead, so a timer that
+reloads the proxy once a day is enough. Settings, Certificates shows what
+each address really serves: the old certificate there means the proxy was
+not reloaded.
+
+**paapeOS itself serves plain HTTP.** This certificate does not change
+that: put paapeOS behind the same proxy, as any other service.
 
 ## 3. Limit the authority to the house
 

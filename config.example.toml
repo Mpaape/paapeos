@@ -101,6 +101,18 @@ id = "prometheus"
 adapter = "prometheus"
 url = "http://prometheus.example.internal:9090"
 
+# A TrueNAS (25.04 or newer): machine, pools, disks and alerts, read only.
+# Only https://: the NAS revokes an API key sent without TLS. The key is of a
+# user with the Read-Only Administrator role.
+# [[services]]
+# id = "nas"
+# adapter = "truenas"
+# url = "https://nas.example.internal"
+# token_file = "/etc/paapeos/truenas-api-key"
+# [services.options]
+# username = "paapeos"
+# ca_file = "/etc/paapeos/nas-ca.crt"
+
 # Firing alerts.
 [[services]]
 id = "alertmanager"
@@ -116,6 +128,21 @@ id = "gatus"
 adapter = "gatus"
 url = "http://gatus.example.internal:8080"
 
+# Health checks from Uptime Kuma. The file holds an API key.
+# [[services]]
+# id = "uptime-kuma"
+# adapter = "uptime-kuma"
+# url = "http://uptime-kuma.example.internal:3001"
+# token_file = "/etc/paapeos/uptime-kuma-key"
+
+# Machines without Kubernetes or Prometheus: a node_exporter (http://) or a
+# port that only has to answer (tcp://). Do not list one Prometheus also reads.
+# [[services]]
+# id = "nodes"
+# adapter = "node-list"
+# [services.options]
+# nodes = ["nas=http://192.0.2.11:9100", "printer=tcp://192.0.2.20:631"]
+
 # Cluster nodes, workloads and apps exposed by Ingress. Read-only.
 # Inside a cluster no further setting is needed.
 [[services]]
@@ -128,11 +155,35 @@ discover_ingresses = true
 longhorn = false
 # ca_file = "/etc/paapeos/kubernetes-ca.crt"
 
+# Nodes, virtual machines and containers of a Proxmox VE cluster. Read-only:
+# the token needs the role PVEAuditor on "/", and the file holds it as
+# `user@realm!name=secret`.
+# [[services]]
+# id = "hypervisor"
+# adapter = "proxmox"
+# url = "https://pve.example.internal:8006"
+# token_file = "/etc/paapeos/secrets/proxmox-token"
+# [services.options]
+# ca_file = "/etc/paapeos/pve-root-ca.pem"   # the cluster's own authority
+# machines = false                           # when Prometheus reads the nodes
+
 # Password vault status. paapeOS never reads secrets.
 [[services]]
 id = "vault"
 adapter = "vaultwarden"
 url = "https://vault.example.internal"
+
+# A host with libvirt and its virtual machines, read-only. Without `url` it
+# reads this machine's own socket, and needs no options.
+# [[services]]
+# id = "vmhost"
+# adapter = "libvirt"
+# name = "Virtual machines"
+# url = "tls://vmhost.example.internal:16514"
+# [services.options]
+# ca_file = "/etc/paapeos/libvirt/ca.pem"
+# cert_file = "/etc/paapeos/libvirt/client.pem"
+# key_file = "/etc/paapeos/libvirt/client.key"
 
 # Models served by any OpenAI-compatible server (Ollama, llama.cpp, vLLM, mistral.rs...).
 # [[services]]
@@ -171,6 +222,9 @@ url = "https://vault.example.internal"
 # name = "Plex"
 # url = "http://media.example.internal:32400"
 # token_file = "/etc/paapeos/plex-token"
+# [services.options]
+# player_url = "http://192.0.2.10:32400"   # where televisions reach it, when not at url
+# player_apps = "tizen=<id>,webos=<id>"    # the application to open there, when not the known one
 
 # Libraries and what is playing on a Jellyfin server. token_file holds an API
 # key (Dashboard > API Keys).
@@ -297,6 +351,32 @@ url = "https://vault.example.internal"
 # sees_clients = true                         # nothing in front rewrites the client's address
 # dynamic_dir = "/etc/traefik/dynamic"        # lets paapeOS apply a reach there
 #
+# The same for a Caddy. Its admin API can change everything: never open it to
+# a network.
+# [[services]]
+# id = "proxy"
+# adapter = "caddy"
+# url = "http://127.0.0.1:2019"
+# [services.options]
+# addresses = ["192.0.2.30:443"]
+# sees_clients = true
+#
+# The daemons of tunnels, read only: what they publish to the internet.
+# [[services]]
+# id = "cloudflare-tunnel"
+# adapter = "cloudflared"                     # its metrics server
+# url = "http://192.0.2.30:20241"
+# [services.options]
+# machine = "192.0.2.30"                      # what its localhost means
+#
+# [[services]]
+# id = "frp-client"
+# adapter = "frp"                             # the web server of frpc
+# url = "http://192.0.2.30:7400"
+# token_file = "/etc/paapeos/frpc-password"
+# [services.options]
+# username = "paapeos"
+#
 # Ways into the lab from outside, side by side: their devices, who is
 # online, and why one cannot work from outside (a private address, CGNAT).
 # Letting a new device in needs [network] remote_access = true (off by
@@ -336,6 +416,23 @@ url = "https://vault.example.internal"
 # token_file = "/etc/paapeos/opnsense-apikey.txt"   # the key= and secret= file
 # [services.options]
 # outside = ["wan"]
+
+# A certificate paapeOS obtains and renews itself, for a proxy to read
+# (ADR 55). The names are proved with a DNS record.
+# [[services]]
+# id = "house"
+# adapter = "acme"
+# token_file = "/etc/paapeos/tsig-secret"     # what writes the DNS record
+# [services.options]
+# names = ["home.example.org", "*.home.example.org"]
+# agree_terms = true                          # the authority's terms of service
+# state_dir = "/var/lib/paapeos/certificates" # must exist; keys, mode 0600
+# resolver = "192.0.2.53"                     # sees the record before the authority looks
+# dns = "rfc2136"                             # or: cloudflare, acme-dns
+# server = "192.0.2.53"
+# zone = "example.org"
+# key_name = "paapeos"
+# directory = "https://acme-v02.api.letsencrypt.org/directory"   # default: staging
 
 # Video links open in NewPipe on the person's own Android device (ADR 54).
 # The server reads nothing: the entry tells the clients, and needs no address.
@@ -457,6 +554,9 @@ address = "192.0.2.54:53"
 enabled = false
 enrolment_ttl_seconds = 900      # how long a new enrolment token is valid
 task_log_bytes = 1048576         # most output kept per task, oldest dropped first
+bundle_bytes = 1073741824        # largest input bundle the server keeps
+bundles_total_bytes = 8589934592 # most bytes of all bundles together
+bundle_days = 30                 # a bundle nobody uses this long is removed
 
 # The pool's clocks, in seconds (these are the defaults).
 [pool.timing]

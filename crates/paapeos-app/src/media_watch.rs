@@ -27,6 +27,10 @@ pub const WATCH_ACTION: &str = "media.watch";
 const KEPT_MAX: usize = 64;
 /// How long a watch is kept.
 const KEPT: Duration = Duration::from_secs(600);
+/// How long a player is given to start a title, when the time for one answer
+/// of a service is shorter: the media server waits for the player's own
+/// answer. A television gives up on this server after 12 s.
+const STARTS_WITHIN: Duration = Duration::from_secs(10);
 /// Most characters of an item's or a player's id.
 const ID_MAX: usize = 200;
 
@@ -434,7 +438,7 @@ impl Attempt {
         let started = self
             .provider
             .play_on(&player.id, &self.request.item, self.request.resume);
-        let (status, outcome) = match timely(self.limit, started).await {
+        let (status, outcome) = match timely(self.limit.max(STARTS_WITHIN), started).await {
             Ok(()) => (WatchStatus::playing(player), AuditOutcome::Succeeded),
             Err(error) => {
                 let reason = match error {

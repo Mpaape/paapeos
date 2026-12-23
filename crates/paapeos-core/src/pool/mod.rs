@@ -50,10 +50,12 @@
 
 mod artifact;
 mod attempt;
+mod bundle;
 mod capacity;
 mod install;
 pub mod lifecycle;
 mod machine;
+mod maintenance;
 mod policy;
 mod records;
 mod schedule;
@@ -71,6 +73,10 @@ pub use artifact::{
 pub use attempt::{
     Attempt, AttemptKey, AttemptRef, AttemptState, Commitment, Outcome, RefusalKind,
 };
+pub use bundle::{
+    BundleError, BundleInfo, BundleStore, BUNDLES_DEFAULT_TOTAL_BYTES, BUNDLE_DEFAULT_BYTES,
+    BUNDLE_DEFAULT_DAYS, BUNDLE_PIECE_MAX_BYTES,
+};
 pub use capacity::{availability, gpu_matches, pick_gpus, Availability, Holding, Resource};
 pub use install::{
     parse_sums, valid_version, CheckedRelease, FileSum, InstallSettings, ReleaseError, Releases,
@@ -81,6 +87,7 @@ pub use machine::{
     Gpu, InterfaceAddress, Limit, Machine, MachineId, Origin, Os, OsError, Platform, Power,
     Registration, Resting, Runner, RunnerKind, Sample, StaleSample, Usage,
 };
+pub use maintenance::{MaintenanceReport, MaintenanceState};
 pub use policy::{
     OnBattery, PhoneUse, PolicyError, PoolSettings, PowerScope, PowerSettings, Profile,
 };

@@ -1,7 +1,7 @@
-//! The two actions of the Security module (ADR 33), turned into its use
+//! The three actions of the Security module (ADR 33, ADR 55), turned into its use
 //! cases.
 
-use super::catalog::{EXPOSURE_APPLY, EXPOSURE_DECLARE};
+use super::catalog::{CERTIFICATES_RENEW, EXPOSURE_APPLY, EXPOSURE_DECLARE};
 use super::{done, json_of, read, Ran, Refused};
 use crate::security::ExposureError;
 use crate::Service;
@@ -10,7 +10,7 @@ use paapeos_core::exposure::enforce::{ApplyOutcome, ApplyRequest};
 use paapeos_core::exposure::reach::{DeclareRequest, Reach};
 use paapeos_core::model::{time, Principal};
 use serde::Deserialize;
-use serde_json::{Map, Value};
+use serde_json::{json, Map, Value};
 
 /// The arguments of `exposure_declare`: an end in days, as a form sends it.
 #[derive(Deserialize)]
@@ -26,6 +26,13 @@ struct Declare {
     until: Option<u64>,
     #[serde(default)]
     confirm: Option<Value>,
+}
+
+/// The arguments of `certificates_renew`.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Renew {
+    service: String,
 }
 
 /// `true`, `"true"`, `"on"` or `1`, as JSON and forms send it.
@@ -140,6 +147,17 @@ impl Service {
                     }),
                 }
             }
+            CERTIFICATES_RENEW => {
+                let renew: Renew = read(arguments)?;
+                self.ask_renewal(actor, &renew.service)
+                    .await
+                    .map_err(|error| exposure_error(error, self))?;
+                Ok(Ran {
+                    state: OperationState::Succeeded,
+                    detail: Some("renewal queued".to_string()),
+                    result: Some(json!({ "queued": true })),
+                })
+            }
             _ => Err(ErrorBody::new(ErrorKind::UnknownAction, id.to_string()).into()),
         }
     }
@@ -159,7 +177,15 @@ impl Service {
         let (would_run, reason) = match &answer.outcome {
             ApplyOutcome::Planned => (
                 true,
-                format!("it would write {} object(s)", answer.plan.changes.len()),
+                format!(
+                    "it would write {} object(s){}",
+                    answer.plan.changes.len(),
+                    if answer.plan.until_reload {
+                        "; the change is lost when the proxy loads its own configuration file again"
+                    } else {
+                        ""
+                    }
+                ),
             ),
             ApplyOutcome::Nothing => (false, "nothing would change".to_string()),
             ApplyOutcome::Refused { refusal } => (false, refusal.slug().to_string()),

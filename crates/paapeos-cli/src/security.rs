@@ -132,6 +132,10 @@ pub(crate) async fn run(
                         lines.push(Line::of(format!("  {}", clean(who)), Role::Plain));
                     }
                 }
+                if answer.as_ref().is_some_and(|a| a.plan.until_reload) {
+                    lines.push(Line::blank());
+                    lines.push(Line::of(ctx.t("cli.security.until_reload"), Role::Warn));
+                }
                 ctx.lines(&lines)?;
             }
             if !dry.would_run {
