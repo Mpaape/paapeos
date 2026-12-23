@@ -265,6 +265,7 @@ and the `people.*` and `access.*` values are shown only to an operator person.
 ```sh
 paapeos settings                                   # every value, its origin and the file's value
 paapeos settings open services wiki                # one part's screen, or one service
+paapeos settings open reports                      # the failures people reported (operators)
 paapeos settings service wiki --adapter web --url https://wiki.example.org --test
 paapeos settings service wiki --adapter web --url https://wiki.example.org
 paapeos settings service films --url http://192.0.2.21:32400 --token-file /srv/paapeos/plex.token

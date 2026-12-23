@@ -566,6 +566,11 @@ button.card:hover,a.card:hover{background:var(--sel)}
 .fail{padding:6px 0 16px;max-width:40em}
 .fail .acts{margin:18px 0 14px}
 .fcode,.fcode code{font-size:12.5px;color:var(--ink2s)}
+.frm.report{gap:10px;padding:0 10px 8px}
+.report h2{padding:4px 0 0}
+.report dl div{display:flex;gap:10px}
+.report dt{flex:0 0 7.5em;color:var(--ink2s)}
+.report dd{margin:0;min-width:0;overflow-wrap:anywhere}
 .said{margin-top:10px;padding:12px 14px;max-height:200px;overflow:auto;border-radius:calc(12px*var(--r,1));background:var(--fill);white-space:pre-wrap;word-break:break-word}
 
 /* ---------- Services ---------- */
