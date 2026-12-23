@@ -234,6 +234,9 @@ impl paapeos_core::ports::MediaProvider for MediaFixture {
             )),
         }
     }
+    async fn plays(&self, player: &str, item: &str) -> ProviderResult<bool> {
+        Ok((player, item) == ("p1", "2"))
+    }
     fn player_apps(&self) -> Vec<paapeos_core::media_players::PlayerApp> {
         vec![paapeos_core::media_players::PlayerApp {
             platform: "tizen".into(),
@@ -622,6 +625,31 @@ async fn press(router: &Router, ticket: &str) -> Answer {
         &format!("ticket={ticket}"),
     )
     .await
+}
+
+#[tokio::test]
+async fn a_member_who_redeems_an_invitation_lands_on_their_home() {
+    let store = Arc::new(MemoryStore::default());
+    let router = server(&store, true, &both_tokens());
+    let bearer = format!("Bearer {OPERATOR}");
+    let invited = call_from(
+        &router,
+        OPERATOR_AT,
+        "POST",
+        INVITE,
+        &[
+            ("content-type", "application/json"),
+            ("authorization", &bearer),
+        ],
+        &serde_json::json!({"name":"Kid","role":"member"}).to_string(),
+    )
+    .await;
+    assert_eq!(invited.status, StatusCode::OK, "{}", invited.body);
+    let url = invited.json()["url"].as_str().unwrap().to_string();
+    let pressed = press(&router, url.split_once('#').unwrap().1).await;
+    assert_eq!(pressed.status, StatusCode::SEE_OTHER, "{}", pressed.body);
+    // No section is shown to members here: their devices.
+    assert_eq!(pressed.location(), "/sessions");
 }
 
 /// User agents of the programs that fetch a link pasted in a chat or a
@@ -2575,6 +2603,94 @@ async fn media_requests_are_granted_to_one_live_viewer_device_only() {
 }
 
 #[tokio::test]
+async fn media_requests_are_followed_over_the_api() {
+    use paapeos_core::media_requests::{Fetching, Kind, Progress, Tracked};
+    use serde_json::json;
+    struct Follows(bool);
+    #[paapeos_core::async_trait]
+    impl paapeos_core::ports::RequestProvider for Follows {
+        fn name(&self) -> String {
+            "Library requests".into()
+        }
+        fn request_id(&self) -> Option<&str> {
+            Some("asks")
+        }
+        async fn requests(&self) -> ProviderResult<paapeos_core::model::Requests> {
+            unreachable!()
+        }
+        async fn tracked(&self) -> ProviderResult<Vec<Tracked>> {
+            Ok(vec![Tracked {
+                id: "42".into(),
+                kind: Kind::Movie,
+                title: "A Film".into(),
+                year: "2024".into(),
+                tmdb: Some(603),
+                tvdb: None,
+                state: Progress::Approved,
+                asked_by: Some("ana".into()),
+                asked_at: Some("2026-12-20T18:00:00Z".into()),
+            }])
+        }
+    }
+    #[paapeos_core::async_trait]
+    impl paapeos_core::ports::DownloadProvider for Follows {
+        fn name(&self) -> String {
+            "Films".into()
+        }
+        async fn downloads(&self) -> ProviderResult<paapeos_core::model::Downloads> {
+            unreachable!()
+        }
+        async fn fetching(&self) -> ProviderResult<Vec<Fetching>> {
+            if !self.0 {
+                return Err(paapeos_core::ports::ProviderError::Unreachable(
+                    "no route".into(),
+                ));
+            }
+            Ok(vec![Fetching {
+                tmdb: Some(603),
+                percent: Some(37),
+                eta_secs: Some(1260),
+                ..Fetching::default()
+            }])
+        }
+    }
+    let router = server_with_requests(
+        &Arc::new(MemoryStore::default()),
+        true,
+        &both_tokens(),
+        Providers {
+            requests: vec![Sourced::new("asks", Arc::new(Follows(true)))],
+            downloads: vec![
+                Sourced::new("films-manager", Arc::new(Follows(true))),
+                Sourced::new("series-manager", Arc::new(Follows(false))),
+            ],
+            ..Providers::default()
+        },
+        "",
+    );
+    let path = "/api/v1/media/requests";
+    let bearer = format!("Bearer {VIEWER}");
+    let found = call(&router, "GET", path, &[("authorization", &bearer)], "").await;
+    assert_eq!(found.status, StatusCode::OK, "{}", found.body);
+    assert_eq!(found.headers["cache-control"], "no-store");
+    assert_eq!(
+        found.json(),
+        json!({
+            "can_request": false,
+            "items": [{
+                "id": "asks/42", "source": "asks", "kind": "movie", "title": "A Film",
+                "year": "2024", "state": "downloading", "percent": 37, "eta_secs": 1260,
+                "reason": null, "detail": null, "asked_by": "ana",
+                "asked_at": "2026-12-20T18:00:00Z", "tmdb": 603, "tvdb": null, "open": null
+            }],
+            "errors": [{"source": "series-manager", "error": "queue unavailable"}]
+        })
+    );
+    let anonymous = call(&router, "GET", path, &[], "").await;
+    assert_eq!(anonymous.status, StatusCode::UNAUTHORIZED);
+}
+
+#[tokio::test]
 async fn only_an_operator_s_own_proof_invites_a_device_for_someone() {
     let store = Arc::new(MemoryStore::default());
     let server = server_with_people(&store, "[people.ana]\nrole = \"member\"\n").await;
@@ -2660,6 +2776,8 @@ async fn only_an_operator_s_own_proof_invites_a_device_for_someone() {
     let body = format!("csrf=forged&person=ana&token={OPERATOR}");
     let forged = call(&server, "POST", "/device/invite", &headers, &body).await;
     assert_eq!(forged.status, StatusCode::FORBIDDEN);
+    let again = format!("href=\"{path}\"");
+    assert!(forged.body.contains(&again), "{}", forged.body);
     let (tv, _) = sign_in(&server, VIEWER, PHONE, true).await;
     let viewer = call(&server, "GET", path, &[("cookie", &tv)], "").await;
     assert_eq!(viewer.status, StatusCode::FORBIDDEN);

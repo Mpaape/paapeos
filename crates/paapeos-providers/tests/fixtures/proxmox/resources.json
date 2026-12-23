@@ -1,0 +1,13 @@
+{"data": [
+  {"id": "node/pve1", "type": "node", "node": "pve1", "status": "online", "cpu": 0.25, "maxcpu": 8, "mem": 8589934592, "maxmem": 34359738368, "disk": 10737418240, "maxdisk": 107374182400, "uptime": 86400},
+  {"id": "node/pve2", "type": "node", "node": "pve2", "status": "offline"},
+  {"id": "qemu/100", "type": "qemu", "vmid": 100, "name": "web", "node": "pve1", "status": "running", "cpu": 0.01, "maxcpu": 2, "mem": 1073741824, "maxmem": 2147483648, "template": 0},
+  {"id": "qemu/101", "type": "qemu", "vmid": 101, "name": "twin", "node": "pve1", "status": "stopped", "template": 0},
+  {"id": "lxc/102", "type": "lxc", "vmid": 102, "name": "twin", "node": "pve1", "status": "running", "template": 0},
+  {"id": "qemu/103", "type": "qemu", "vmid": 103, "name": "old lab box", "node": "pve1", "status": "paused", "template": 0},
+  {"id": "qemu/104", "type": "qemu", "vmid": 104, "name": "files", "node": "pve1", "status": "stopped", "hastate": "started", "template": 0},
+  {"id": "qemu/900", "type": "qemu", "vmid": 900, "name": "base", "node": "pve1", "status": "stopped", "template": 1},
+  {"id": "lxc/200", "type": "lxc", "vmid": 200, "name": "dns", "node": "pve1", "status": "stopped", "template": 0},
+  {"id": "lxc/201", "type": "lxc", "vmid": 201, "name": "proxy", "node": "pve2", "status": "unknown", "template": 0},
+  {"id": "storage/pve1/local", "type": "storage", "storage": "local", "node": "pve1", "status": "available", "plugintype": "dir", "disk": 1, "maxdisk": 2}
+]}

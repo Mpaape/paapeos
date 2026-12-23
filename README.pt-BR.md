@@ -22,11 +22,11 @@ Um serviço pode usar um aplicativo pronto, uma implementação sua ou ambos. Vo
 | Mídia | Bibliotecas, o que está tocando, downloads, o que falta, pedidos pendentes, indexadores, legendas faltando | Plex, Jellyfin, Sonarr, Radarr, qBittorrent, Overseerr/Jellyseerr/Seerr, Prowlarr, Bazarr |
 | Código | Repositórios | Forgejo, Gitea |
 | Agentes | Seus agentes de IA e a carga que roda cada um | arquivo de configuração, Kubernetes |
-| Infraestrutura | Máquinas, nós do cluster, cargas de trabalho (DaemonSets inclusive), tarefas agendadas e execuções com falha | Prometheus (node_exporter), Kubernetes |
-| Armazenamento | Sistemas de arquivos, pools ZFS, saúde SMART dos discos, pedidos de armazenamento (PVCs), volumes replicados | Prometheus (node_exporter, zfs_exporter, smartctl_exporter), Kubernetes, Longhorn |
+| Infraestrutura | Máquinas, nós do cluster, cargas de trabalho (DaemonSets inclusive), tarefas agendadas e execuções com falha | Prometheus (node_exporter), Kubernetes, Proxmox VE (somente leitura), libvirt, TrueNAS, uma lista de máquinas |
+| Armazenamento | Sistemas de arquivos, pools ZFS, saúde SMART dos discos, pedidos de armazenamento (PVCs), volumes replicados | Prometheus (node_exporter, zfs_exporter, smartctl_exporter), Kubernetes, Longhorn, TrueNAS |
 | Rede | Filtragem DNS com suas listas (pausa, registros locais, permitir e bloquear); acessos de fora e seus dispositivos (cadastro uma vez, remoção); o que um firewall deixa aberto, somente leitura; concessões DHCP e certificados que terminam logo; cada nome, como cada servidor DNS resolve; endereços de balanceador e rotas de entrada | AdGuard Home, Pi-hole 6, Headscale, wg-easy 15, Tailscale (somente leitura), OPNsense, cliente DNS embutido, Kubernetes |
 | Conectividade | Portas e verificações de saúde da rede sondadas pelo paapeOS, banda por interface, resultados de testes de velocidade | `[[networking.ports]]`, `[[networking.health]]`, Prometheus, Speedtest Tracker |
-| Monitoramento | Alertas disparando, verificações de saúde | Alertmanager, Gatus |
+| Monitoramento | Alertas disparando, verificações de saúde | Alertmanager, Gatus, Uptime Kuma, TrueNAS |
 | Machine learning | Modelos que você serve e publica | servidores compatíveis com OpenAI, hubs compatíveis com Hugging Face, Hangar |
 | Cofre | Se o cofre de senhas responde | Vaultwarden |
 | Serviços | O mapa de serviços: cada serviço registrado, o que alimenta e se responde, com o histórico de saúde | o arquivo de configuração |

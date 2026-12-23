@@ -129,9 +129,15 @@ scan reads: every page of OSV is followed, up to ten, and what is listed is
 true). Screens show "not checked" and never "no vulnerabilities" for
 anything but `checked` with none found. What an image holds is kept by
 digest across scans and restarts, and forgotten once no item runs it or
-could become it. Language
-packages inside an image (a `go.sum`, a `package-lock.json`) are not read
-yet: the coverage says `os packages only`.
+could become it. The same
+layer reader takes the libraries of applications where their installers name
+them: Python's `*.dist-info/METADATA`, the `package.json` of each package
+under `node_modules`, and the list of crates `cargo auditable` puts in an
+executable (read with `auditable-info`). They are asked of OSV under
+`PyPI`, npm and crates.io, and the coverage says that system packages and
+Python, Node and Rust libraries were read. Go, Java and other libraries are
+not (no crate was found that reads Go's build information); an image with a
+part that could not be read is `partial`.
 
 ### 4. What to do, by risk
 
@@ -171,11 +177,11 @@ change request, through the `ChangeProposer` port (first adapter: Forgejo
 and Gitea). The run ends `proposed`, and the item is up to date when the
 cluster runs it.
 
-**Machines** are designed in the same terms and their applying is not built
-yet: security packages through the agent, one machine at a time, never two
-control planes together, draining first when the source can. The agent
-reports its packages now; applying them is the next step (see
-Consequences).
+**Machines** get their security packages through the agent and a root helper
+the machine's administrator allowed ([ADR 56](0056-machine-packages.md)): one
+machine at a time, so never two control planes together, drained in the pool
+first. Packages cannot be put back, so a bad run ends `failed` and stops the
+updates.
 
 ### 6. Safety
 
@@ -281,10 +287,9 @@ Spanish and Portuguese.
   is a file, EPSS receives CVE ids.
 - Reading an image's layers downloads them; the limits keep that bounded,
   and a cache keyed by digest reads each image once.
-- Machines' packages are reported (when the agent starts, in its
-  registration) and checked against advisories, but not yet applied: the
-  agent's task protocol needs a privileged, built-in task kind, which is a
-  change to ADR 10 of its own. Until then such an item waits for a person
+- Machines' packages are reported and checked against advisories. Where the
+  machine's administrator did not allow the helper of
+  [ADR 56](0056-machine-packages.md), such an item waits for a person
   (`no_updater`), and an exploited advisory on it is an alert.
 - Exposure is not told by any adapter yet, so "critical and exposed" is
   "critical" until one does.

@@ -173,7 +173,10 @@ async fn without_a_place_to_write_the_try_down_there_is_none() {
     assert!(service.renew_tick(NOW).await.is_err());
     let key = format!("{KEY}house");
     store.put(&key, b"not a record".to_vec()).await.unwrap();
-    assert!(server(&authority, &store).renew_tick(NOW).await.is_err());
+    let service = server(&authority, &store);
+    assert!(service.renew_tick(NOW).await.is_err());
+    let status = &service.renewals().await[0];
+    assert!(status.failures > 0 && status.error.is_some(), "{status:?}");
     assert_eq!(authority.tries.load(Ordering::SeqCst), 0);
 }
 

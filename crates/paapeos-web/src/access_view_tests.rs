@@ -582,23 +582,28 @@ async fn a_device_watches_on_itself_and_an_operator_on_any_player() {
 
     // The device itself, on the player it remembers.
     let answer = device_post(&server, watch, &token, here.clone()).await;
-    assert_eq!(answer.status, StatusCode::OK, "{}", answer.body);
-    let playing = answer.json();
-    assert_eq!(playing["state"], "playing");
+    assert_eq!(answer.status, StatusCode::ACCEPTED, "{}", answer.body);
+    let told = answer.json();
+    let player = json!({"id": "p1", "name": "Living room", "product": "Fixture for TV"});
+    assert_eq!(told["state"], "waiting");
+    assert_eq!(told["player"], player);
     assert_eq!(
-        playing["player"],
-        json!({"id": "p1", "name": "Living room"})
-    );
-    assert_eq!(
-        playing["app"],
+        told["app"],
         json!({"platform": "tizen", "id": "example.app"})
     );
-    let path = format!("/api/v1/media/watch/{}", playing["watch"].as_str().unwrap());
-    let status = get_as(&server, &path, &token).await.unwrap();
+    // It plays once the media server shows it there.
+    let path = format!("/api/v1/media/watch/{}", told["watch"].as_str().unwrap());
+    let mut status = Value::Null;
+    for _ in 0..200 {
+        status = get_as(&server, &path, &token).await.unwrap().json();
+        if status["state"] != "waiting" {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+    }
     assert_eq!(
-        status.json(),
-        json!({"state": "playing", "player": {"id": "p1", "name": "Living room"},
-               "reason": null, "players": []})
+        status,
+        json!({"state": "playing", "player": player, "reason": null, "players": []})
     );
     // Nobody else reads it.
     let other = get_as(&server, &path, OPERATOR).await.unwrap();
@@ -610,7 +615,7 @@ async fn a_device_watches_on_itself_and_an_operator_on_any_player() {
     assert_eq!(answer.status, StatusCode::ACCEPTED, "{}", answer.body);
     let waiting = answer.json();
     assert_eq!(waiting["state"], "waiting");
-    assert_eq!(waiting["player"], Value::Null);
+    assert_eq!(waiting["player"], Value::Null, "nobody was named");
     assert_eq!(waiting["wait_secs"], 25);
     let path = format!("/api/v1/media/watch/{}", waiting["watch"].as_str().unwrap());
     let status = get_as(&server, &path, &token).await.unwrap();
@@ -621,12 +626,12 @@ async fn a_device_watches_on_itself_and_an_operator_on_any_player() {
     for (reader, body, expected) in [
         (OPERATOR, here.clone(), StatusCode::FORBIDDEN),
         (token.as_str(), there.clone(), StatusCode::FORBIDDEN),
-        (OPERATOR, there, StatusCode::OK),
-        // The player does not take this title.
+        (OPERATOR, there, StatusCode::ACCEPTED),
+        // The player refuses this title: it is over at once.
         (
             OPERATOR,
             json!({"item": "3", "player": "p1", "own": false}),
-            StatusCode::ACCEPTED,
+            StatusCode::OK,
         ),
         (
             OPERATOR,
@@ -755,5 +760,146 @@ async fn a_member_and_their_television_have_what_a_rule_grants_them() {
             StatusCode::FORBIDDEN
         };
         assert_eq!(asked.status, expected, "{grant}: {}", asked.body);
+    }
+}
+
+/// A subtitle manager that has one episode of one series, and finds
+/// Portuguese once it is asked for.
+#[derive(Default)]
+struct Subs {
+    asked: std::sync::Mutex<Vec<String>>,
+}
+
+#[async_trait]
+impl paapeos_core::ports::SubtitleProvider for Subs {
+    fn name(&self) -> String {
+        "Subtitles".into()
+    }
+    async fn subtitles(&self) -> ProviderResult<paapeos_core::model::Subtitles> {
+        Err(paapeos_core::ports::ProviderError::Unsupported(
+            "none".into(),
+        ))
+    }
+    fn subtitle_id(&self) -> Option<&str> {
+        Some("subs")
+    }
+    async fn subtitles_of(
+        &self,
+        work: &paapeos_core::media_subtitles::Work,
+    ) -> ProviderResult<paapeos_core::media_subtitles::Subtitled> {
+        use paapeos_core::media_subtitles::{Language, Subtitled};
+        if (work.tvdb, work.season, work.episode) != (Some(12345), Some(2), Some(3)) {
+            return Ok(Subtitled::default());
+        }
+        let language = |code: &str, name: &str| Language {
+            code: code.into(),
+            name: name.into(),
+            forced: false,
+            hi: false,
+        };
+        let (english, portuguese) = (language("en", "English"), language("pt", "Portuguese"));
+        let (has, missing) = if self.asked.lock().unwrap().is_empty() {
+            (vec![english], vec![portuguese])
+        } else {
+            (vec![english, portuguese], vec![])
+        };
+        Ok(Subtitled {
+            known: true,
+            has,
+            missing,
+        })
+    }
+    async fn ask_subtitle(
+        &self,
+        _: &paapeos_core::media_subtitles::Work,
+        language: &str,
+    ) -> ProviderResult<paapeos_core::media_subtitles::Asked> {
+        self.asked.lock().unwrap().push(language.into());
+        Ok(paapeos_core::media_subtitles::Asked::Found)
+    }
+}
+
+#[tokio::test]
+async fn a_subtitle_is_asked_for_as_far_as_the_rule_lets_and_its_end_is_read() {
+    let selection = json!({
+        "kind": "episode", "tvdb": 12345, "season": 2, "episode": 3,
+        "language": "pt", "confirm": true,
+    });
+    let episode = "/api/v1/media/subtitles?kind=episode&tvdb=12345&season=2&episode=3";
+    let path = "/api/v1/media/subtitles/subs";
+    for (grant, status) in [
+        ("operate", StatusCode::ACCEPTED),
+        ("read", StatusCode::FORBIDDEN),
+        ("none", StatusCode::NOT_FOUND),
+    ] {
+        let store = Arc::new(MemoryStore::default());
+        let subs = Arc::new(Subs::default());
+        let mut state = state(&store, "");
+        let providers = Providers {
+            subtitles: vec![Sourced::new("subs", subs.clone())],
+            ..Providers::default()
+        };
+        let rules = format!("[services.subs]\npeople = {{ phone = \"{grant}\" }}\n");
+        state.service = Arc::new(
+            Service::new(providers, Vec::new(), Duration::from_millis(200))
+                .with_audit(store.clone())
+                .with_access(toml::from_str(&rules).unwrap()),
+        );
+        let server = router(state);
+        let list = get_as(&server, episode, OPERATOR).await.unwrap();
+        assert_eq!(list.status, StatusCode::OK, "{}", list.body);
+        let expected = json!({"sources": [{
+            "id": "subs", "name": "Subtitles", "known": true,
+            "has": [{"code": "en", "name": "English", "forced": false, "hi": false}],
+            "missing": [{"code": "pt", "name": "Portuguese", "forced": false, "hi": false}],
+            "asks": [], "can_ask": grant == "operate", "error": null,
+        }]});
+        if grant == "none" {
+            assert_eq!(list.json(), json!({ "sources": [] }));
+        } else {
+            assert_eq!(list.json(), expected);
+        }
+        let answer = device_post(&server, path, OPERATOR, selection.clone()).await;
+        assert_eq!(answer.status, status, "{grant}: {}", answer.body);
+        if grant != "operate" {
+            assert!(subs.asked.lock().unwrap().is_empty());
+            continue;
+        }
+        assert_eq!(answer.json(), json!({"state": "searching"}));
+        let mut asks = serde_json::Value::Null;
+        for _ in 0..500 {
+            let list = get_as(&server, episode, OPERATOR).await.unwrap();
+            asks = list.json()["sources"][0]["asks"].clone();
+            if asks[0]["state"] != "searching" {
+                assert_eq!(list.json()["sources"][0]["has"][1]["code"], "pt");
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+        assert_eq!(asks, json!([{"code": "pt", "state": "found"}]));
+        assert_eq!(*subs.asked.lock().unwrap(), ["pt"]);
+
+        let unknown = "/api/v1/media/subtitles?kind=film&tmdb=603";
+        let unknown = get_as(&server, unknown, OPERATOR).await.unwrap();
+        assert_eq!(unknown.json()["sources"][0]["known"], false);
+        for wrong in [
+            "",
+            "?kind=film",
+            "?kind=episode&tvdb=1",
+            "?kind=film&tmdb=x",
+        ] {
+            let wrong = format!("/api/v1/media/subtitles{wrong}");
+            let answer = get_as(&server, &wrong, OPERATOR).await.unwrap();
+            assert_eq!(answer.status, StatusCode::BAD_REQUEST, "{wrong}");
+        }
+        for (field, value) in [("confirm", json!(false)), ("kind", json!("song"))] {
+            let mut wrong = selection.clone();
+            wrong[field] = value;
+            let answer = device_post(&server, path, OPERATOR, wrong).await;
+            assert_eq!(answer.status, StatusCode::BAD_REQUEST, "{}", answer.body);
+        }
+        let other = "/api/v1/media/subtitles/other";
+        let answer = device_post(&server, other, OPERATOR, selection.clone()).await;
+        assert_eq!(answer.status, StatusCode::NOT_FOUND, "{}", answer.body);
     }
 }

@@ -42,9 +42,10 @@ pub struct App {
 pub enum State {
     /// The server looks for the player.
     Waiting,
-    /// The player accepted the title.
+    /// The player was seen on the title.
     Playing,
-    /// No player was found in time: the person chooses in the application.
+    /// No player was found in time, or it played nothing: the person chooses
+    /// in the application.
     Open,
     /// The player refused, or the media server could not be asked.
     Failed,
@@ -55,6 +56,11 @@ pub enum State {
 pub struct Started {
     /// Identifier to ask what happened with.
     pub watch: String,
+    /// Where it stands: `failed` when it was refused at once.
+    pub state: State,
+    /// Why it failed.
+    #[serde(default)]
+    pub reason: Option<String>,
 }
 
 /// A player, as far as the television shows one.
@@ -93,6 +99,52 @@ impl Status {
             && self.reason.as_deref() == Some("several")
             && !self.players.is_empty()
     }
+}
+
+/// What the television does with the player it remembers for a source.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Memory {
+    /// The title was seen on this player: it is this television.
+    Remember,
+    /// The one remembered did not play: it may be another, or gone.
+    Forget,
+    /// Nothing was learnt.
+    Keep,
+}
+
+/// What the end of a watch says of the player that was remembered.
+#[must_use]
+pub fn memory(state: State, reason: Option<&str>) -> Memory {
+    match (state, reason) {
+        (State::Playing, _) => Memory::Remember,
+        (State::Failed, _) | (State::Open, Some("unconfirmed")) => Memory::Forget,
+        (State::Open | State::Waiting, _) => Memory::Keep,
+    }
+}
+
+/// Whether to try to open the application `id`, from what the television
+/// answered when asked about it (`refused` is the error, its name first). An
+/// identifier made only of digits is the store's number: the television opens
+/// an application by it and does not know it when asked.
+#[must_use]
+pub fn may_open(id: &str, refused: Option<&str>) -> bool {
+    refused.is_none_or(|why| {
+        not_found(why) && !id.is_empty() && id.bytes().all(|b| b.is_ascii_digit())
+    })
+}
+
+/// Why the application did not open, from the television's error.
+#[must_use]
+pub fn unopened(why: String) -> Why {
+    if not_found(&why) {
+        Why::NotInstalled
+    } else {
+        Why::Refused(why)
+    }
+}
+
+fn not_found(why: &str) -> bool {
+    why.split(':').next() == Some("NotFoundError")
 }
 
 /// The platform this television is, as the server names it; `None` for a
@@ -195,14 +247,15 @@ pub fn plan(
     }
 }
 
-/// The body of the request to watch `item` on this television itself.
+/// The body of the request to watch `item` on this television itself, from
+/// the point reached when `resume` is set, else from the beginning.
 #[must_use]
-pub fn request(item: &str, platform: &str, player: Option<&str>) -> String {
+pub fn request(item: &str, platform: &str, player: Option<&str>, resume: bool) -> String {
     let mut body = serde_json::json!({
         "item": item,
         "own": true,
         "platform": platform,
-        "resume": true,
+        "resume": resume,
     });
     if let Some(player) = player {
         body["player"] = player.into();
@@ -242,6 +295,7 @@ pub fn words(state: State, reason: Option<&str>, application: &str) -> Words {
             "Which of these is this television?",
             "Qual destes é esta televisão?",
         ),
+        // `no_player`, `unconfirmed`, and a reason this build does not know.
         (State::Open, _) => (
             "{application} is open: choose the title there.",
             "O {application} está aberto: escolha o título nele.",
@@ -254,6 +308,24 @@ pub fn words(state: State, reason: Option<&str>, application: &str) -> Words {
             "The media server could not be asked: choose the title in {application}.",
             "Não foi possível pedir ao servidor de mídia: escolha o título no {application}.",
         ),
+    };
+    words_of(en, pt, application)
+}
+
+/// What the screen says of a request that was refused at once: the
+/// application was not opened.
+#[must_use]
+pub fn refused_words(reason: Option<&str>, application: &str) -> Words {
+    let (en, pt) = if reason == Some("refused") {
+        (
+            "{application} refused the title.",
+            "O {application} recusou o título.",
+        )
+    } else {
+        (
+            "The media server could not be asked for {application}.",
+            "Não foi possível pedir o {application} ao servidor de mídia.",
+        )
     };
     words_of(en, pt, application)
 }
@@ -458,6 +530,14 @@ mod tests {
                 "Films is open: choose the title there.",
             ),
             (
+                r#"{"state":"open","player":{"id":"p1","name":"Living room"},"reason":"unconfirmed"}"#,
+                "Films is open: choose the title there.",
+            ),
+            (
+                r#"{"state":"open","reason":"a_word_of_a_newer_server"}"#,
+                "Films is open: choose the title there.",
+            ),
+            (
                 r#"{"state":"open","reason":"several","players":[{"id":"p1","name":"A"},{"id":"p2","name":"B"}]}"#,
                 "Which of these is this television?",
             ),
@@ -489,6 +569,58 @@ mod tests {
     }
 
     #[test]
+    fn a_player_is_remembered_only_when_the_title_was_seen_on_it() {
+        for (state, reason, expected) in [
+            (State::Playing, None, Memory::Remember),
+            (State::Open, Some("unconfirmed"), Memory::Forget),
+            (State::Failed, Some("refused"), Memory::Forget),
+            (State::Failed, Some("unreachable"), Memory::Forget),
+            (State::Open, Some("several"), Memory::Keep),
+            (State::Open, Some("no_player"), Memory::Keep),
+            (State::Open, None, Memory::Keep),
+            (State::Waiting, None, Memory::Keep),
+        ] {
+            assert_eq!(memory(state, reason), expected, "{state:?} {reason:?}");
+        }
+    }
+
+    #[test]
+    fn a_request_refused_at_once_opens_nothing() {
+        let started: Started = serde_json::from_str(
+            r#"{"watch":"w_3f9a","state":"failed","app":null,"player":null,"wait_secs":0,"reason":"refused"}"#,
+        )
+        .unwrap();
+        assert_eq!(started.state, State::Failed);
+        for (reason, sentence) in [
+            (started.reason.as_deref(), "Films refused the title."),
+            (
+                Some("unreachable"),
+                "The media server could not be asked for Films.",
+            ),
+        ] {
+            let (en, pt) = refused_words(reason, "Films");
+            assert_eq!(en, sentence);
+            assert!(!en.contains("choose") && pt != en && pt.contains("Films"));
+        }
+    }
+
+    #[test]
+    fn a_store_number_is_tried_and_opening_says_whether_it_is_there() {
+        let no_match = "NotFoundError: No matched application found.";
+        let unknown = Some(no_match);
+        assert!(may_open("AbCdE12345.Films", None));
+        assert!(may_open("3201500000000", unknown));
+        assert!(may_open("3201500000000", Some("NotFoundError")));
+        assert!(!may_open("AbCdE12345.Films", unknown));
+        assert!(!may_open("3201500000000", Some("SecurityError: no")));
+        assert!(!may_open("3201500000000", Some("NotFoundErrors")));
+        assert!(!may_open("", unknown));
+        assert_eq!(unopened(no_match.into()), Why::NotInstalled);
+        let other = "UnknownError: busy".to_owned();
+        assert_eq!(unopened(other.clone()), Why::Refused(other));
+    }
+
+    #[test]
     fn each_reason_to_play_here_has_its_sentence() {
         for (why, sentence) in [
             (
@@ -504,8 +636,8 @@ mod tests {
                 "Films is not installed on this television: playing here.",
             ),
             (
-                Why::Refused("NotFoundError".into()),
-                "Films did not open on this television: playing here. (NotFoundError)",
+                Why::Refused("UnknownError".into()),
+                "Films did not open on this television: playing here. (UnknownError)",
             ),
         ] {
             let (en, pt) = why_words(&why, "Films");
@@ -517,13 +649,15 @@ mod tests {
     #[test]
     fn the_request_is_for_this_television_and_names_the_remembered_player() {
         let body = |player| {
-            serde_json::from_str::<serde_json::Value>(&request("812", "tizen", player)).unwrap()
+            serde_json::from_str::<serde_json::Value>(&request("812", "tizen", player, true))
+                .unwrap()
         };
         assert_eq!(
             body(None),
             serde_json::json!({"item":"812","own":true,"platform":"tizen","resume":true})
         );
         assert_eq!(body(Some("p1"))["player"], "p1");
+        assert!(request("812", "tizen", None, false).contains(r#""resume":false"#));
         assert_eq!(
             player_key("https://paapeos.example.org", "films"),
             "paapeos-tv-player:https://paapeos.example.org|films"

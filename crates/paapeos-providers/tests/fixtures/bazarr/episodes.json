@@ -1,0 +1,43 @@
+{
+  "data": [
+    {
+      "audio_language": [{ "name": "Japanese", "code2": "ja", "code3": "jpn" }],
+      "episode": 3,
+      "missing_subtitles": [
+        { "name": "Portuguese", "code2": "pt", "code3": "por", "forced": false, "hi": false }
+      ],
+      "monitored": true,
+      "path": "/animes/Example Anime/Season 02/Example Anime - S02E03.mkv",
+      "season": 2,
+      "sonarrEpisodeId": 73,
+      "sonarrSeriesId": 7,
+      "subtitles": [
+        {
+          "name": "English", "code2": "en", "code3": "eng", "path": null,
+          "forced": false, "hi": false, "file_size": 0, "embedded_track_id": 2, "id": 31
+        }
+      ],
+      "title": "The Third",
+      "sceneName": null
+    },
+    {
+      "audio_language": [{ "name": "Japanese", "code2": "ja", "code3": "jpn" }],
+      "episode": 2,
+      "missing_subtitles": [],
+      "monitored": true,
+      "path": "/animes/Example Anime/Season 02/Example Anime - S02E02.mkv",
+      "season": 2,
+      "sonarrEpisodeId": 72,
+      "sonarrSeriesId": 7,
+      "subtitles": [
+        {
+          "name": "Portuguese", "code2": "pt", "code3": "por",
+          "path": "/animes/Example Anime/Season 02/Example Anime - S02E02.pt.srt",
+          "forced": false, "hi": false, "file_size": 20480, "embedded_track_id": null, "id": 30
+        }
+      ],
+      "title": "The Second",
+      "sceneName": null
+    }
+  ]
+}

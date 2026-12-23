@@ -1,4 +1,4 @@
-//! Authenticated discovery and submission for request managers.
+//! Authenticated discovery, submission and following of media requests.
 use super::pool::person;
 use crate::auth::{Caller, Via};
 use crate::Shared;
@@ -67,6 +67,23 @@ pub(crate) async fn search(
     }
 }
 
+pub(crate) async fn followed(
+    State(state): State<Shared>,
+    Extension(caller): Extension<Caller>,
+) -> Response {
+    let Some(who) = caller.principal.as_ref() else {
+        return error(StatusCode::UNAUTHORIZED, "sign in first");
+    };
+    match state
+        .service
+        .media_requests_followed(who, device(&state, &caller).await)
+        .await
+    {
+        Ok(followed) => ([(header::CACHE_CONTROL, "no-store")], Json(followed)).into_response(),
+        Err(_) => error(StatusCode::FORBIDDEN, "sign in first"),
+    }
+}
+
 pub(crate) async fn submit(
     State(state): State<Shared>,
     Extension(caller): Extension<Caller>,
@@ -88,16 +105,21 @@ pub(crate) async fn submit(
             Json(json!({"id":selection.id,"state":status})),
         )
             .into_response(),
-        Err(RequestError::Forbidden) => error(StatusCode::FORBIDDEN, "requests not granted"),
-        Err(RequestError::Invalid) => {
-            error(StatusCode::BAD_REQUEST, "invalid or unconfirmed selection")
-        }
-        Err(RequestError::Missing) => error(StatusCode::NOT_FOUND, "unknown request source"),
-        Err(RequestError::Upstream) => {
+        Err(why) => refused(why),
+    }
+}
+
+/// The answer to a request that was not submitted.
+pub(super) fn refused(why: RequestError) -> Response {
+    match why {
+        RequestError::Forbidden => error(StatusCode::FORBIDDEN, "requests not granted"),
+        RequestError::Invalid => error(StatusCode::BAD_REQUEST, "invalid or unconfirmed selection"),
+        RequestError::Missing => error(StatusCode::NOT_FOUND, "unknown request source"),
+        RequestError::Upstream => {
             error(StatusCode::BAD_GATEWAY, "request not confirmed by provider")
         }
-        Err(RequestError::Action(ActionError::TooMany { retry_after })) => too_many(retry_after),
-        Err(RequestError::Action(_)) => {
+        RequestError::Action(ActionError::TooMany { retry_after }) => too_many(retry_after),
+        RequestError::Action(_) => {
             error(StatusCode::SERVICE_UNAVAILABLE, "request audit unavailable")
         }
     }
