@@ -386,3 +386,17 @@ fn only_the_messages_of_these_pages_are_read() {
         assert_eq!(read_message(other), None);
     }
 }
+
+/// Run with `PAAPEOS_ANDROID_VERSION=0.14.1`, it is the client of a release
+/// of its own.
+#[test]
+fn the_client_says_the_version_it_was_built_as() {
+    let built = option_env!("PAAPEOS_ANDROID_VERSION").unwrap_or(env!("CARGO_PKG_VERSION"));
+    assert_eq!(own_version().to_string(), built);
+
+    // Exported before the client is compiled.
+    let script = include_str!("../../../../packaging/android/build.sh");
+    let exported = script.find("export PAAPEOS_ANDROID_VERSION=$version\n");
+    let compiled = script.find("cargo build --release");
+    assert!(exported.is_some() && exported < compiled);
+}
