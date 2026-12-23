@@ -773,7 +773,7 @@
 
   /* ---------- a window: a stack of views, back goes up one ---------- */
   function views(win) { return win.views; }
-  function show(win, title, node, replace) {
+  function show(win, title, node, replace, unasked) {
     if (!win) return;
     if (replace && win.views.length) win.views.pop();
     win.views.push({ title, node });
@@ -782,11 +782,15 @@
     const stepped = win.stepped; win.stepped = false;
     if (S.phone() && win.views.length > 1 && !stepped && S.pushStep) S.pushStep();
     else if (stepped && win.views.length < 2 && S.dropStep) S.dropStep();
-    paint(win);
+    paint(win, unasked);
   }
-  function paint(win) {
+  /* whether the person is in this window, and not in another or in a layer */
+  const holds = win => win.el.classList.contains('on') && (!document.activeElement || document.activeElement === document.body || win.el.contains(document.activeElement));
+  function paint(win, unasked) {
     const v = win.views[win.views.length - 1];
     settle(win); win.broken = null;
+    // A window that came back by itself takes nobody out of another one.
+    const focus = !unasked || holds(win);
     win.body.replaceChildren(v.node);
     win.title.textContent = v.title || win.name;
     // On a phone the app fills the screen: back is always there, and at
@@ -795,7 +799,7 @@
     win.el.setAttribute('aria-label', win.name);
     if (win.el.classList.contains('on')) $('#appname').textContent = win.name;
     const head = win.body.querySelector('h1,h2,.lead');
-    if (head) { head.setAttribute('tabindex', '-1'); head.focus({ preventScroll: true }); }
+    if (head) { head.setAttribute('tabindex', '-1'); if (focus) head.focus({ preventScroll: true }); }
   }
   /* ---------- what a window shows is asked for here, and so is what went wrong ---------- */
   const PATIENCE = 45000, SLOW = 6000, AGAIN = [5000, 10000, 30000];
@@ -814,7 +818,7 @@
     if (win.turn !== turn || W.get(win.key) !== win) return;
     if (r.body && Array.isArray(r.body.blocks)) {
       const was = win.broken;
-      show(win, r.body.title, screen(r.body, win), replace);
+      show(win, r.body.title, screen(r.body, win), replace, unasked);
       if (was) S.poll();
       return;
     }
@@ -827,7 +831,7 @@
     if (unasked && win.broken === mark) return;
     const under = win.views.length > 0;
     if (S.phone() && under && !win.stepped && S.pushStep) { win.stepped = true; S.pushStep(); }
-    const held = !document.activeElement || document.activeElement === document.body || win.el.contains(document.activeElement);
+    const held = holds(win);
     win.broken = mark;
     win.back.hidden = !S.phone() && !under;
     if (!r.status) S.poll();
@@ -861,7 +865,7 @@
     });
     win.body.replaceChildren(h('div', { class: 'fail', role: 'alert', 'data-kind': f.kind },
       h('h2', { class: 'h1' }, f.title), h('p', {}, f.text), acts, h('p', { class: 'fcode' }, S.failures().code + ' ', h('code', {}, f.code)), said));
-    if (held && win.el.classList.contains('on')) keys[0].focus({ preventScroll: true });
+    if (held) keys[0].focus({ preventScroll: true });
   }
   /* from a failure to the view it was drawn over */
   function backOut(win) {
