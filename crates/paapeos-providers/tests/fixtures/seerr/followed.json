@@ -37,7 +37,7 @@
       "type": "movie",
       "is4k": false,
       "media": { "id": 67, "mediaType": "movie", "tmdbId": 604, "status": 5 },
-      "requestedBy": { "id": 2, "displayName": "Guest" }
+      "requestedBy": { "id": 2, "displayName": "guest@example.org" }
     },
     {
       "id": 44,

@@ -378,9 +378,11 @@ pub fn parse_tracked(body: &Value) -> ProviderResult<Vec<Tracked>> {
                 tmdb,
                 tvdb: number(item, "/media/tvdbId").filter(|id| *id > 0),
                 state,
+                // Who never chose a name is shown by their e-mail, which is
+                // not for the other people of the house.
                 asked_by: text(item, "/requestedBy/displayName")
                     .or_else(|| text(item, "/requestedBy/username"))
-                    .filter(|name| !name.is_empty()),
+                    .filter(|name| !name.is_empty() && !name.contains('@')),
                 asked_at: text(item, "/createdAt"),
             })
         })
@@ -519,6 +521,8 @@ mod tests {
         assert_eq!((found[1].tmdb, found[1].tvdb), (Some(603), None));
         assert_eq!(found[0].asked_by.as_deref(), Some("Guest"));
         assert_eq!(found[1].asked_by.as_deref(), Some("owner"));
+        // Without a name the server answers the person's e-mail.
+        assert_eq!(found[3].asked_by, None);
         assert_eq!(
             found[0].asked_at.as_deref(),
             Some("2026-02-08T21:00:00.000Z")

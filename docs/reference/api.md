@@ -216,8 +216,9 @@ approved request is joined with the media managers' queues, a film by its
 TMDB id and a series by its TVDB id: `downloading` with `percent` and
 `eta_secs` (each `null` when not known), or `stuck` with `reason`, and the
 manager's sentence in `detail`, cut before any address or path. Without an
-entry it is `searching`; it stays `approved` when there is no queue to read,
-and also carries `reason` `manager_unreachable` when one did not answer.
+entry it is `searching`; it stays `approved` when there is no queue to read or
+the request manager does not give that id, and also carries `reason`
+`manager_unreachable` when a queue did not answer.
 `reason` is `stalled`, `import_blocked`, `client_error`, `no_release`,
 `declined` or `manager_unreachable`. `open` is
 `{"source":"films","item":"123"}` when the title is available and a catalogue
