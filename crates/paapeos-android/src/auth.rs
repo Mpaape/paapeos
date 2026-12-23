@@ -2,10 +2,10 @@
 
 use crate::authorities;
 use crate::links::Listing;
-use paapeos_client::{Client, ClientError};
+use paapeos_client::{Client, ClientError, Url};
 use paapeos_core::gaming::ComputersView;
 use paapeos_core::Section;
-use paapeos_desktop::{signin, vault::Vault};
+use paapeos_desktop::{proxy, signin, vault::Vault};
 
 /// An authorization request ready to display in the Android shell.
 pub type Approval = signin::Pending;
@@ -154,6 +154,18 @@ pub async fn declared(server: &str, credential: Option<&str>) -> Result<Listing,
         _ => Vec::new(),
     };
     Ok(Listing { services, apps })
+}
+
+/// Whether `server`, which just accepted this device, leaves its visual
+/// shell off: there is nothing to open there yet. `ca` holds the authorities
+/// the person added to the phone. A server that answers anything else, or
+/// nothing, is opened, and says itself what is wrong.
+pub async fn shell_is_off(server: &Url, credential: Option<&str>, ca: Option<Vec<u8>>) -> bool {
+    let Ok(proxy) = crate::bridge::upstream(server.clone(), proxy::local_origin(), ca) else {
+        return false;
+    };
+    proxy.set_credential(credential.map(Into::into));
+    proxy.shell_is_off().await
 }
 
 /// Reads the gaming computers the server shows this device.
@@ -320,6 +332,38 @@ mod tests {
         // A person signing in again is asked for approval at once.
         vault.store(&server, "revoked").unwrap();
         assert_eq!(next(Some(&server), true, &vault).await, Next::Approve);
+        task.abort();
+    }
+
+    #[tokio::test]
+    async fn only_a_server_without_the_shell_is_said_to_have_it_off() {
+        use axum::http::{HeaderMap, StatusCode};
+        use axum::{routing::get, Router};
+
+        // As the server does: nobody's page without a sign-in.
+        let shell = |status: StatusCode| {
+            get(move |headers: HeaderMap| async move {
+                if headers.contains_key("authorization") {
+                    status
+                } else {
+                    StatusCode::UNAUTHORIZED
+                }
+            })
+        };
+        let app = Router::new()
+            .route("/on/shell", shell(StatusCode::OK))
+            .route("/broken/shell", shell(StatusCode::INTERNAL_SERVER_ERROR));
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let base = format!("http://{}", listener.local_addr().unwrap());
+        let task = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+
+        let at = |path: &str| Url::parse(&format!("{base}/{path}/")).unwrap();
+        assert!(shell_is_off(&at("off"), Some("good"), None).await);
+        assert!(!shell_is_off(&at("on"), Some("good"), None).await);
+        assert!(!shell_is_off(&at("on"), None, None).await);
+        assert!(!shell_is_off(&at("broken"), Some("good"), None).await);
+        let away = Url::parse(&nobody().await).unwrap();
+        assert!(!shell_is_off(&away, Some("good"), None).await);
         task.abort();
     }
 

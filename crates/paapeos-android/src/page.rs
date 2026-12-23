@@ -41,6 +41,8 @@ pub enum Problem {
         /// What it said.
         reason: String,
     },
+    /// The server accepts this device and leaves its visual shell off.
+    ShellOff,
     /// The server no longer accepts this device.
     Revoked,
     /// A person denied the sign-in.
@@ -99,6 +101,7 @@ impl Problem {
             Problem::Unreachable { url, reason } => at("desktop.unreachable", url, reason),
             Problem::Untrusted { url } => t("android.untrusted.lead").replace("{url}", url),
             Problem::Server { url, reason } => at("android.problem.server", url, reason),
+            Problem::ShellOff => t("android.shell_off"),
             Problem::Revoked => t("android.revoked"),
             Problem::Denied => t("desktop.denied"),
             Problem::Expired => t("desktop.expired"),
@@ -321,6 +324,16 @@ fn draw(screen: &Screen, i18n: &I18n, lang: Lang, remembering: bool) -> String {
             problem: Some(problem @ Problem::Untrusted { url }),
             ..
         } => untrusted(problem, url, i18n, lang),
+        Screen::Address {
+            problem: Some(Problem::ShellOff),
+            ..
+        } => format!(
+            "<h1>{}</h1><p class=\"problem\" role=\"alert\">{}</p>{}{}",
+            t("android.shell_off.title"),
+            t("android.shell_off"),
+            button("retry", false, &t("desktop.problem.retry")),
+            button("change_address", true, &t("shell.client.server")),
+        ),
         Screen::Address { value, problem } => format!(
             "<h1>{}</h1><p>{}</p>\
              <form id=\"address\"><label for=\"url\">{}</label>\
@@ -405,6 +418,7 @@ mod tests {
                 url: url(),
                 reason: reason(),
             },
+            Problem::ShellOff,
             Problem::Revoked,
             Problem::Denied,
             Problem::Expired,
@@ -596,6 +610,26 @@ mod tests {
         };
         let page = render(&screen(hostile), &i18n, Lang::En);
         assert!(!page.contains("<script>alert") && !page.contains("href="));
+    }
+
+    #[test]
+    fn a_house_without_the_shell_is_told_what_to_do_about_it() {
+        let i18n = I18n::load().unwrap();
+        let screen = Screen::Address {
+            value: "https://paapeos.example.org/".into(),
+            problem: Some(Problem::ShellOff),
+        };
+        for lang in Lang::ALL {
+            let page = render(&screen, &i18n, lang);
+            assert!(page.contains("shell = true"), "{page}");
+            assert!(page.contains("[server]"), "{page}");
+            assert!(page.contains("data-send=\"retry\""));
+            assert!(page.contains("data-send=\"change_address\""));
+            // Nothing to type: the address is right.
+            assert!(!page.contains("<form"));
+        }
+        let page = render(&screen, &i18n, Lang::En);
+        assert!(page.contains(">Try again<") && page.contains(">Use another server<"));
     }
 
     #[test]

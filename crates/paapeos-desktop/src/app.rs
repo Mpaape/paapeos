@@ -16,7 +16,9 @@ use paapeos_desktop::page::{
 };
 use paapeos_desktop::place::{Area, Placement};
 use paapeos_desktop::profile;
-use paapeos_desktop::proxy::{admit, local_origin, Answer, Incoming, Proxy, SCHEME, SHELL_WEBVIEW};
+use paapeos_desktop::proxy::{
+    admit, local_origin, Answer, Incoming, Proxy, Texts, SCHEME, SHELL_WEBVIEW,
+};
 use paapeos_desktop::signin::{self, Credential, SignInError, Start};
 use paapeos_desktop::stream::{self, Next, Places};
 use paapeos_desktop::vault::{Keeper, Kept, SystemVault};
@@ -532,7 +534,10 @@ impl App {
             None => None,
         };
         let server = config.base().clone();
-        let proxy = match Proxy::new(server.clone(), local_origin(), ca, PAGE_TIMEOUT) {
+        let texts = Texts::new(&self.i18n, self.lang);
+        let proxy = Proxy::new(server.clone(), local_origin(), ca, PAGE_TIMEOUT)
+            .map(|proxy| proxy.with_texts(texts));
+        let proxy = match proxy {
             Ok(proxy) if is_loopback(&server) => Arc::new(proxy.without_system_proxy()),
             Ok(proxy) => Arc::new(proxy),
             Err(message) => {
@@ -559,15 +564,7 @@ impl App {
                 })?;
                 // A server whose shell is off answers 404: say so, rather
                 // than open a blank window.
-                let probe = proxy
-                    .forward(Incoming {
-                        method: "HEAD".into(),
-                        path: "/shell".into(),
-                        headers: Vec::new(),
-                        body: Vec::new(),
-                    })
-                    .await;
-                if probe.status == 404 {
+                if proxy.shell_is_off().await {
                     return Err(shell_off.clone());
                 }
                 match start {

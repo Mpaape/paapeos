@@ -3,6 +3,7 @@
 mod updates;
 
 use crate::auth::Next;
+use crate::bridge::Bridge;
 use crate::entry::Entry;
 use crate::intent::{self, Intent, NotStarted, Target};
 use crate::links::{self, Listing, Step, View};
@@ -18,6 +19,7 @@ use paapeos_core::gaming::ComputersView;
 use paapeos_core::presentation::i18n::{I18n, Lang};
 use paapeos_desktop::links::{DeclaredApp, Pace};
 use paapeos_desktop::page::{read_message, Message};
+use paapeos_desktop::proxy::Texts;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Instant;
@@ -272,6 +274,14 @@ async fn sign_in(
     }
 }
 
+/// Keeps the address of `server` for the next start. Not remembering it only
+/// means typing it again.
+fn remember(server: &Url) {
+    if let Ok(vault) = AndroidVault::from_android_context() {
+        let _ = crate::place::save(vault.directory(), server);
+    }
+}
+
 /// Runs `sign_in` on a thread of its own, as `attempt`.
 fn connect(attempt: u64, entry: Entry, asked: bool, proxy: EventLoopProxy<ShellEvent>) {
     std::thread::spawn(move || {
@@ -279,6 +289,8 @@ fn connect(attempt: u64, entry: Entry, asked: bool, proxy: EventLoopProxy<ShellE
         let show = |screen| {
             let _ = proxy.send_event(ShellEvent::Show(attempt, screen));
         };
+        // Read here: the window's loop must not wait for the disk.
+        let authorities = crate::authorities::installed();
         let result = tokio::runtime::Builder::new_current_thread()
             .enable_all()
             .build()
@@ -286,11 +298,20 @@ fn connect(attempt: u64, entry: Entry, asked: bool, proxy: EventLoopProxy<ShellE
                 url: value.clone(),
                 reason: error.to_string(),
             })
-            .and_then(|runtime| runtime.block_on(sign_in(&entry, asked, &show)));
+            .and_then(|runtime| {
+                runtime.block_on(async {
+                    let credential = sign_in(&entry, asked, &show).await?;
+                    let (server, known) = (&entry.server, authorities.clone());
+                    if !crate::auth::shell_is_off(server, credential.as_deref(), known).await {
+                        return Ok(credential);
+                    }
+                    // Signed in: the next start asks this server again.
+                    remember(server);
+                    Err(Problem::ShellOff)
+                })
+            });
         match result {
             Ok(credential) => {
-                // Read here: the window's loop must not wait for the disk.
-                let authorities = crate::authorities::installed();
                 let _ = proxy.send_event(ShellEvent::Open(
                     attempt,
                     entry.server,
@@ -340,7 +361,7 @@ struct State {
     /// What the last attempt was made with, to try it again.
     entry: Option<Entry>,
     session: SessionSlot,
-    bridge: Option<crate::bridge::Bridge>,
+    bridge: Option<Bridge>,
     own_page: Arc<AtomicBool>,
     proxy: EventLoopProxy<ShellEvent>,
     runtime: tokio::runtime::Handle,
@@ -569,12 +590,11 @@ impl State {
             let _ = proxy.send_event(ShellEvent::Refused(attempt));
         };
         let kept = credential.clone();
-        match crate::bridge::Bridge::start(server.clone(), credential, authorities, revoked).await {
+        let texts = Texts::new(&self.i18n, self.lang);
+        let started = Bridge::start(server.clone(), credential, authorities, texts, revoked).await;
+        match started {
             Ok(next) => {
-                // Not remembering it only means typing it again next time.
-                if let Ok(vault) = AndroidVault::from_android_context() {
-                    let _ = crate::place::save(vault.directory(), &server);
-                }
+                remember(&server);
                 let local = next.local().clone();
                 *self.session.lock().unwrap_or_else(PoisonError::into_inner) = Some(Session {
                     server,
