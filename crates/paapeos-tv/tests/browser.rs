@@ -63,6 +63,10 @@ enum Media {
     Late,
     /// All of the house, with its games and its gaming computers.
     Games,
+    /// The same, where one game was played yesterday and somebody sends
+    /// others here: `/send/steam` a computer's, `/send/castle` one of the
+    /// library, and `/late` ends the time to answer.
+    Sent,
     /// The same with a library of 200 games and two consoles on a video
     /// converter, which takes its time. `/silence` and `/speak` say whether
     /// the converter answers, and `/viewer` that the television may not
@@ -79,6 +83,28 @@ struct Told {
     broken: AtomicBool,
     approved: AtomicBool,
     converter: Mutex<house::Converter>,
+    /// The game that waits for an answer here.
+    sent: Mutex<Option<&'static str>>,
+}
+
+/// The routes of a house where somebody sends games to this television.
+fn sending(path: &str, post: bool, signed_in: bool, told: &Told) -> Option<String> {
+    let mut sent = told.sent.lock().expect("what was sent");
+    match path {
+        "/send/steam" => *sent = Some("steam"),
+        "/send/castle" => *sent = Some("castle"),
+        "/late" => *sent = None,
+        "/api/v1/games/ui" => return house::played_yesterday(),
+        // Only a television that signed in is sent anything.
+        "/api/v1/games/sent" if signed_in => return Some(house::sent(*sent)),
+        _ if post && path.starts_with("/api/v1/games/sent/") => {
+            // It no longer waits once it was answered, and after yes the
+            // television says what became of it.
+            *sent = None;
+        }
+        _ => return house::games(path).or_else(|| house::answer(path)),
+    }
+    Some("{}".to_owned())
 }
 
 /// The routes of a house with consoles.
@@ -269,6 +295,9 @@ fn answer(
             late(path, line.starts_with("POST "), told).or_else(|| house::answer(path))
         }
         _ if media == Media::Consoles => consoles(path, &sent, told),
+        _ if media == Media::Sent => {
+            sending(path, line.starts_with("POST "), signed_in, told)
+        }
         _ if media == Media::Games => house::games(path).or_else(|| house::answer(path)),
         "/api/v1/media/home" if media == Media::FilmHouse => Some(house::home_with_a_film()),
         _ if media == Media::FilmHouse => {
@@ -2207,6 +2236,139 @@ fn games_and_their_computers_are_walked_with_the_remote_alone() {
     browser.press(RETURN);
     browser.wait_for("the games again", |document| {
         document.contains("Where to play")
+    });
+}
+
+/// Waits for the question of a game sent here, over the screen it came to.
+fn asked(browser: &mut Browser, question: &str) -> String {
+    let document = browser.wait_for("the question", |document| {
+        document.contains(&format!("<h2>{question}</h2>"))
+    });
+    // A key pressed for what was there before plays nothing.
+    browser.on("item-0-0");
+    document
+}
+
+#[test]
+fn a_game_sent_from_a_telephone_is_asked_about_and_opens_only_on_a_yes() {
+    let Some((dist, chromium)) = tools() else {
+        return;
+    };
+    let (port, posted) = serve(PathBuf::from(dist), Media::Sent);
+    let mut browser = Browser::start(&chromium, "sent");
+    let house = format!("http://127.0.0.1:{port}");
+    let page = format!("{house}/index.html?server={house}&stream-app=org.example.stream");
+    games_house(&mut browser, SAMSUNG, &page);
+    // What was played last stands beside what is being watched.
+    let home = browser.document();
+    let at = |words: &str| {
+        home.find(&format!(">{words}</h2>"))
+            .unwrap_or_else(|| panic!("{words}: {home}"))
+    };
+    assert!(at("Continue watching") < at("Continue playing"));
+    assert!(at("Continue playing") < at("Series"), "{home}");
+
+    // Nobody signed in here: nothing sent to a television is asked for.
+    get(port, "/send/steam").expect("a game");
+    std::thread::sleep(Duration::from_secs(7));
+    assert!(!browser.document().contains("sends"));
+    get(port, "/late").expect("its end");
+    browser.evaluate(&format!(
+        "localStorage.setItem('paapeos-tv-credential:{house}', 'secret')"
+    ));
+    browser.open(&page);
+    browser.wait_for("the games on the home", |document| {
+        document.contains(">Continue playing</h2>") && document.contains(">Games</h2>")
+    });
+    to_the_games(&mut browser);
+    let games = browser.document();
+    assert!(games.contains("<h1>Echo Dungeon</h1>"), "{games}");
+    browser.homely();
+    browser.shot("tv-games-played.png");
+    browser.go(DOWN, "item-2-0");
+    browser.go(DOWN, "item-3-0");
+    let answers = || {
+        let posted = posted.lock().expect("what was posted");
+        let of = |body: &&String| body.contains("answer");
+        posted.iter().filter(of).cloned().collect::<Vec<_>>()
+    };
+
+    // Not now: the screen is as it was.
+    get(port, "/send/steam").expect("a game");
+    let question = "Ana sends Steam (Living room computer).";
+    let document = asked(&mut browser, question);
+    assert!(document.contains("Play it here?"), "{document}");
+    assert!(
+        document.contains(r#"<div id="under"><div"#) && document.contains("Where to play"),
+        "the screen is under it: {document}"
+    );
+    browser.homely();
+    browser.shot("tv-sent.png");
+    browser.press(ENTER);
+    browser.wait_for("the games again", |document| {
+        !document.contains("Ana sends") && document.contains("Where to play")
+    });
+    browser.on("item-3-0");
+    eventually("the answer", || {
+        (answers() == [r#"{"answer":"not_now"}"#]).then_some(())
+    });
+
+    // One whose time is over goes by itself.
+    get(port, "/send/steam").expect("a game");
+    asked(&mut browser, question);
+    get(port, "/late").expect("its end");
+    browser.wait_for("the games again", |document| {
+        !document.contains("Ana sends")
+    });
+    browser.on("item-3-0");
+    assert_eq!(answers().len(), 2, "leaving it is telling nobody waits");
+
+    // A newer one takes its place; a yes opens the player on that computer.
+    get(port, "/send/castle").expect("a game");
+    asked(&mut browser, "Ana sends Glass Castle.");
+    get(port, "/send/steam").expect("another game");
+    asked(&mut browser, question);
+    browser.go(RIGHT, "item-0-1");
+    browser.press(ENTER);
+    let ready = browser.wait_for("the application opened", |document| {
+        document.contains("Stream app was opened")
+    });
+    assert!(
+        ready.contains("<h1>Living room computer is ready</h1>") && ready.contains("host-1"),
+        "{ready}"
+    );
+    eventually("what became of it", || {
+        let answers = answers();
+        answers
+            .ends_with(&[
+                r#"{"answer":"play"}"#.into(),
+                r#"{"answer":"opened"}"#.into(),
+            ])
+            .then_some(())
+    });
+
+    // While something is being opened nobody is asked; back, they are. A
+    // game of the library does not open here, and its sender is told.
+    get(port, "/send/castle").expect("a game");
+    std::thread::sleep(Duration::from_secs(7));
+    assert!(!browser.document().contains("Ana sends"));
+    browser.press(RETURN);
+    asked(&mut browser, "Ana sends Glass Castle.");
+    browser.go(RIGHT, "item-0-1");
+    browser.press(ENTER);
+    hint(
+        &mut browser,
+        "Glass Castle does not open on this television.",
+    );
+    browser.on("item-3-0");
+    eventually("what became of it", || {
+        let answers = answers();
+        answers
+            .ends_with(&[
+                r#"{"answer":"play"}"#.into(),
+                r#"{"answer":"not_opened"}"#.into(),
+            ])
+            .then_some(())
     });
 }
 
