@@ -1317,8 +1317,65 @@ fn walk_blocks(browser: &mut Browser, base: &str, token: &str) {
     );
     browser.nothing_went_wrong("a notice that leads somewhere");
 
+    walk_choices(browser, base);
     walk_app_buttons(browser, base);
     walk_as_a_program(browser, base, token);
+}
+
+/// From the bell's foot to the place of one's notifications, on a phone too:
+/// each subject with both its answers in sight, and what is pressed is kept.
+fn walk_choices(browser: &mut Browser, base: &str) {
+    for (phone, topic) in [(false, "attention"), (true, "media")] {
+        let (width, height) = if phone { (390, 844) } else { (1440, 900) };
+        browser.emulate(width, height, phone, true);
+        browser.open(&format!("{base}/shell"));
+        home(browser);
+        browser.click("the bell", "#b-bell");
+        browser.wait_for(
+            "a notice, and the way to the choices",
+            "document.querySelector('#layers .nl .n') && document.querySelector('#layers .panel>div>.lnk')",
+        );
+        browser.click("choosing what to be told", "#layers .panel>div>.lnk");
+        browser.wait_for(
+            "the news and the choices",
+            "document.querySelector('#wins .c-news .card .ct') && document.querySelector('#wins .frm .seg input:checked')",
+        );
+        browser.shot(if phone {
+            "blocks-choices-phone"
+        } else {
+            "blocks-choices"
+        });
+        assert_eq!(
+            browser.eval("[...document.querySelectorAll('#wins .frm .seg')].every(s => s.querySelectorAll('input[type=radio]').length === 2 && s.querySelectorAll(':checked').length === 1)"),
+            true,
+            "a subject without its two answers"
+        );
+        browser.click(
+            "the answer yes",
+            &format!("#wins .frm .seg input[name='{topic}'][value='yes']"),
+        );
+        browser.shot(if phone {
+            "blocks-chosen-phone"
+        } else {
+            "blocks-chosen"
+        });
+        browser.click(
+            "saving the choices",
+            "#wins .frm:has(.seg) button[type='submit']",
+        );
+        eventually("the choice kept", || {
+            let kept = ask(
+                browser,
+                "GET",
+                "/api/v1/notifications/subscriptions",
+                "undefined",
+            );
+            let kept = kept["topics"].as_array()?.clone();
+            (kept.contains(&topic.into()) && kept.contains(&"tasks".into())).then_some(())
+        });
+        browser.nothing_went_wrong("choosing what to be told");
+    }
+    browser.emulate(1440, 900, false, false);
 }
 
 /// An app's own button, in the window of its section: whose it is, its

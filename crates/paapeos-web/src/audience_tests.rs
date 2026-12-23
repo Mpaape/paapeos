@@ -42,6 +42,7 @@ const FOR_MEMBERS: [(&str, &str); 122] = [
     ("GET", "/messages/{inbox}/thread"),
     ("GET", "/study/decks/{deck}"),
     ("GET", "/study/decks/{deck}/review"),
+    ("GET", "/notifications"),
     ("GET", "/sections/{id}"),
     ("POST", "/logout"),
     ("GET", "/sessions"),
@@ -108,7 +109,6 @@ const FOR_MEMBERS: [(&str, &str); 122] = [
     // events they could not read (ADR 63).
     ("GET", "/api/v1/notifications/subscriptions"),
     ("PUT", "/api/v1/notifications/subscriptions"),
-    ("GET", "/notifications"),
     // The visual shell (ADR 27): a member arranges their own screen, and
     // sees in it only what is in their audience.
     ("GET", "/api/v1/shell/prefs"),

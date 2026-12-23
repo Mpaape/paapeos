@@ -20,7 +20,7 @@ use std::collections::BTreeSet;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 use support::house::{
-    act, act_as, ask_to_sign_in, browser_of, call, collect, device_of, get_as, hidden, mcp, page,
+    act, act_as, browser_of, call, collect, device_of, get_as, hidden, mcp, page, television,
     version,
 };
 use support::{eventually, toml_string, Lab, LabOptions, TempDir, OPERATOR_TOKEN, VIEWER_TOKEN};

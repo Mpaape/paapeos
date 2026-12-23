@@ -909,6 +909,11 @@
           "type": "string"
         },
         {
+          "const": "news",
+          "description": "News one under another, each a line: what happened and when. `status`\nmarks one that is new, and one that needs a person.",
+          "type": "string"
+        },
+        {
           "const": "unknown",
           "description": "A style this build does not know, sent by a newer server; drawn as\n[`CardStyle::Panel`]. The kernel never uses it.",
           "type": "string"
@@ -1805,6 +1810,44 @@
           "type": "object"
         },
         {
+          "description": "Somebody asked for a title through paapeOS, or such a request got\nsomewhere (ADR 63). It names no person.",
+          "properties": {
+            "kind": {
+              "const": "request_changed",
+              "type": "string"
+            },
+            "request": {
+              "description": "The request manager's identifier of the request.",
+              "type": "string"
+            },
+            "source": {
+              "description": "The request manager's service id. Only who may read that service\nis told.",
+              "type": "string"
+            },
+            "state": {
+              "description": "How far it is, as the API names it: `asked`, `partial`, `stuck`,\n`available`, `declined` or `failed`.",
+              "type": "string"
+            },
+            "title": {
+              "description": "The title, as the request manager names it.",
+              "type": "string"
+            },
+            "what": {
+              "description": "`movie` or `tv`.",
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind",
+            "source",
+            "request",
+            "title",
+            "what",
+            "state"
+          ],
+          "type": "object"
+        },
+        {
           "description": "A message of the communications layer, in one person's notification\ncentre (ADR 18). It is never appended to the event log nor given to\nsubscribers: the in-product channel writes it for its one recipient.",
           "properties": {
             "delivery": {
@@ -1820,6 +1863,17 @@
             "message_kind": {
               "$ref": "#/$defs/MessageKind",
               "description": "The message's kind."
+            },
+            "place": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/Target"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "The place inside paapeOS it leads to, when it is about one."
             },
             "priority": {
               "$ref": "#/$defs/Priority",
@@ -3287,6 +3341,19 @@
                 "string",
                 "null"
               ]
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "The reader's own notifications, and what they choose to be told of\n(ADR 15, 63).",
+          "properties": {
+            "kind": {
+              "const": "notifications",
+              "type": "string"
             }
           },
           "required": [
