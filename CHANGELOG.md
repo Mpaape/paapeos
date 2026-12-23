@@ -28,6 +28,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Breaking (Rust API):** `Providers` has the list `renewers`, `Certificates` has `renewals`, and `SecurityPart` has `renewals`.
 - A credential of somebody known only through single sign-on, not a person of the house, now lasts at most 30 days, whatever was asked, and their next sign-in extends it: the server cannot see when the identity provider lets them go ([#51](https://github.com/Mpaape/paapeos/issues/51), [ADR 52](docs/adr/0052-what-a-program-of-ones-own-reads.md)). Credentials issued before are unchanged.
 - **Breaking (Rust API):** `CredentialRecord` has the field `sso`, and `paapeos_app::credentials::Issue` has `sso`.
+- The Compose file keeps the server's state on a named volume at `/var/lib/paapeos`, and [the tutorial](docs/tutorials/first-deploy-compose.md)'s configuration sets `[state] path` there; before, people, devices and settings changed in the interface were lost when the container was made again. To get this on an installation you have, add the volume to your `compose.yaml` and `[state] path` to your `config.toml`.
 
 ### Fixed
 
