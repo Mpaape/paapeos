@@ -829,19 +829,23 @@
     f.addEventListener('change', touch);
     f.addEventListener('submit', e => {
       e.preventDefault();
-      const filledIn = () => { const fields = {}; new FormData(f).forEach((v, k) => { fields[k] = String(v); }); return fields; };
+      const read = () => {
+        const fields = {};
+        new FormData(f).forEach((v, k) => { fields[k] = String(v); });
+        return fields;
+      };
       /* Enter in a field sends too: the focus leaves what was typed in */
       submit.focus({ preventScroll: true });
       // A search opens a place: what is filled in joins its target.
       if (b.command.action === 'open') {
-        const filled = Object.entries(filledIn()).filter(([, v]) => v.trim() !== '');
+        const filled = Object.entries(read()).filter(([, v]) => v.trim() !== '');
         delete f.dataset.touched;
         openPlace(Object.assign({}, b.command.target, Object.fromEntries(filled)), ctx);
         return;
       }
-      const send = () => run(b.command, filledIn(), ctx, submit);
-      /* a call with a question is asked first, as a button's is */
-      if (b.command.action === 'call' && b.command.confirm) question(ask(b.command, b.submit), submit, send);
+      /* what is in it when the question is answered, not when it was asked */
+      const send = () => run(b.command, read(), ctx, submit);
+      if (b.command.action === 'call' && b.command.confirm) question(ask(b.command, b.submit), f, submit, send);
       else send();
     });
     return h('section', { class: 'blk' }, heading(b.title), b.note ? h('p', { class: 'note' }, b.note) : null, f);
@@ -960,10 +964,21 @@
     if (pick && A[pick]) return { q: A[pick][0].replace('{target}', target).replace('{task}', cmd.task), hint: A[pick][1], yes: A[pick][2], danger: pick !== 'resume' };
     return { q: label + (subject ? ' ' + subject : '') + '?', hint: '', yes: T.confirm, danger: false };
   }
-  /* the question, under what was pressed; `go` is what yes does */
-  function question(a, from, go) {
-    const host = from.closest('td,th,.blk') || from.parentElement;
-    for (const old of [...host.children]) if (old.classList.contains('confirm')) old.remove();
+  function command(cmd, label, ctx, subject) {
+    if (!cmd || cmd.action === 'unknown') return document.createTextNode(label);
+    const b = h('button', { class: 'btn sm', type: 'button', 'aria-label': subject ? `${label} ${subject}` : label }, label);
+    b.addEventListener('click', () => {
+      // A call of the catalog without a question is sent at once (ADR 32).
+      if (cmd.action === 'call' && !cmd.confirm) { run(cmd, {}, ctx, b); return; }
+      question(ask(cmd, label, subject), b.closest('td,th,.blk') || b.parentElement, b, () => run(cmd, {}, ctx, b));
+    });
+    return b;
+  }
+  /* the question `a` at the end of `host`; its answer yes does `go`, and
+     either gives the focus back to `from` */
+  function question(a, host, from, go) {
+    const old = host.querySelector(':scope > .confirm');
+    if (old) old.remove();
     const yes = h('button', { class: 'btn ' + (a.danger ? 'danger' : 'acc'), type: 'button' }, a.yes);
     const no = h('button', { class: 'btn', type: 'button' }, T.cancel);
     const box = h('div', { class: 'confirm', role: 'alertdialog', 'aria-label': a.q }, h('p', { class: 'cq' }, a.q), a.hint ? h('p', { class: 'note' }, a.hint) : null, h('div', { class: 'acts' }, yes, no));
@@ -971,16 +986,6 @@
     no.addEventListener('click', () => { box.remove(); from.focus(); });
     yes.addEventListener('click', () => { box.remove(); from.focus({ preventScroll: true }); go(); });
     yes.focus();
-  }
-  function command(cmd, label, ctx, subject) {
-    if (!cmd || cmd.action === 'unknown') return document.createTextNode(label);
-    const b = h('button', { class: 'btn sm', type: 'button', 'aria-label': subject ? `${label} ${subject}` : label }, label);
-    b.addEventListener('click', () => {
-      // A call of the catalog without a question is sent at once (ADR 32).
-      if (cmd.action === 'call' && !cmd.confirm) { run(cmd, {}, ctx, b); return; }
-      question(ask(cmd, label, subject), b, () => run(cmd, {}, ctx, b));
-    });
-    return b;
   }
   /* a call that names no place ran where the person is: its sentence, without
      the operation's id, and the view is read again */

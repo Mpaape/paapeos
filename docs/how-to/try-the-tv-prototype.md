@@ -304,8 +304,18 @@ server without them, or that shows this account none, has neither.
 
 The place presents a favourite large (else what was added lately), then
 where to play, the favourites and the library, with the covers the server
-holds. The library shows its first sixty games. Consoles, when the server
-lists them, are only read here, with the input of the television each is on.
+holds. The library asks for more as you near the end of the row, up to 180
+games; its last tile then leads to **Search**, which finds a game of the
+library by its name, whether or not it is in the row.
+
+**The consoles** ([ADR 61](../adr/0061-consoles-through-a-converter.md)) are
+tiles after the computers, each with the input it is seen on, whether it is
+the one chosen now and whether its video converter answers. Enter loads its
+profile in the converter, which takes a few seconds, and then names the input
+to choose with the television's remote: paapeOS does not switch it. Going back
+meanwhile does not stop the change. Only an operator chooses a console: on a
+television signed in with another role the tile says whom to ask, and nothing
+is sent.
 
 Name the application that plays a computer's stream when you pack
 (`pack` and `pack-android` alike), by the television's own id for it:
@@ -340,7 +350,8 @@ says that it does not open there. For links and videos, see
 [open videos in an application](open-videos-in-an-application.md#what-happens-on-each-device).
 
 Not yet confirmed on a real television: a controller, waking a sleeping
-computer from it, and the streaming application opening on a computer.
+computer from it, the streaming application opening on a computer, and a
+console chosen on a real converter.
 
 ## Sign and install
 

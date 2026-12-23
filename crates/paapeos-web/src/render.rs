@@ -201,33 +201,19 @@ fn command(cx: &Ctx, label: &str, subject: Option<&str>, command: &Command) -> H
                         (icon(confirm.icon)) span { (label) }
                     }
                     div class="confirm-pop" role="group" aria-label=(confirm.question) {
-                        (asked_first(&confirm))
+                        p class="confirm-title" { (confirm.question) }
+                        p class="hint" { (confirm.hint) }
                         form method="post" action=(COMMAND_PATH) {
                             input type="hidden" name="csrf" value=(csrf);
                             input type="hidden" name="command" value=(json);
                             (back(command))
-                            (yes(&confirm))
+                            button type="submit" class=(if confirm.danger { "button danger" } else { "button primary" }) {
+                                (confirm.yes)
+                            }
                         }
                     }
                 }
             }
-        }
-    }
-}
-
-/// The question of a confirmation and what it means.
-fn asked_first(confirm: &Confirm) -> Html {
-    html! {
-        p class="confirm-title" { (confirm.question) }
-        p class="hint" { (confirm.hint) }
-    }
-}
-
-/// The button that answers it and sends the form it is in.
-fn yes(confirm: &Confirm) -> Html {
-    html! {
-        button type="submit" class=(if confirm.danger { "button danger" } else { "button primary" }) {
-            (confirm.yes)
         }
     }
 }
@@ -508,6 +494,7 @@ pub(crate) fn block(cx: &Ctx, block: &Block) -> Html {
                     CardStyle::Feature => "feature",
                     CardStyle::Shelf => "posters slide",
                     CardStyle::Still => "grid slide",
+                    CardStyle::Row => "grid rows",
                     _ => "grid",
                 }) {
                     @for item in cards {
@@ -515,7 +502,9 @@ pub(crate) fn block(cx: &Ctx, block: &Block) -> Html {
                             CardStyle::Poster | CardStyle::Shelf => { (poster(item)) },
                             CardStyle::Panel => { (panel(cx, item)) },
                             CardStyle::Alert => { (alert(item)) },
-                            CardStyle::Feature | CardStyle::Still => { (watched(item)) },
+                            CardStyle::Feature | CardStyle::Still | CardStyle::Row => {
+                                (watched(item))
+                            },
                             _ => { (panel(cx, item)) },
                         }
                     }
@@ -760,8 +749,7 @@ fn groups(fields: &[Field]) -> Vec<(Option<&str>, Vec<&Field>)> {
 
 /// A form: its fields, and a button that posts them with the command and
 /// the session's CSRF token to [`COMMAND_PATH`]. Plain HTML: the server
-/// checks every field again and draws the form back with what is wrong. A
-/// command with a question is asked first, as a button's is.
+/// checks every field again and draws the form back with what is wrong.
 fn form(
     cx: &Ctx,
     title: &str,
@@ -782,15 +770,11 @@ fn form(
             }
         };
     };
-    let confirm = confirmation(cx, None, command);
     html! {
         section class="shelf" {
             (heading(title))
             @if let Some(note) = note { p class="note" { (note) } }
             form class="form" method="post" action=(COMMAND_PATH) {
-                // Enter in a field presses a form's first button: with a
-                // question that is this one, which sends nothing.
-                @if confirm.is_some() { button type="submit" disabled hidden {} }
                 @if let Some(error) = error {
                     p class="notice-inline failed" role="alert" { (icon("alert")) span { (error) } }
                 }
@@ -799,12 +783,17 @@ fn form(
                 (back(command))
                 (field_groups(fields))
                 div class="form-actions" {
-                    @if let Some(confirm) = confirm {
+                    @if let Some(confirm) = confirmation(cx, None, command) {
+                        // Asked first: the button that sends is behind it. Enter
+                        // in a field presses a form's first button, even one that
+                        // is not shown: this one, which does nothing.
+                        button type="submit" disabled hidden {}
                         details class="confirm" {
                             summary class="button primary" { (submit) }
                             div class="confirm-pop" role="group" aria-label=(confirm.question) {
-                                (asked_first(&confirm))
-                                (yes(&confirm))
+                                p class="confirm-title" { (confirm.question) }
+                                p class="hint" { (confirm.hint) }
+                                button type="submit" class="button danger" { (confirm.yes) }
                             }
                         }
                     } @else {
@@ -955,6 +944,44 @@ mod tests {
     use paapeos_core::presentation::ui::{Column, Status};
 
     #[test]
+    fn a_form_whose_command_has_a_question_asks_it_before_it_sends() {
+        let form = |command: Command| Block::Form {
+            title: "Resolution".into(),
+            note: None,
+            command,
+            fields: Vec::new(),
+            submit: "Change".into(),
+            error: None,
+        };
+        let call = Command::call("consoles_restore", serde_json::json!({}));
+        let html = |command| {
+            with_cx(Some("token"), |cx| {
+                super::block(cx, &form(command)).into_string()
+            })
+        };
+        let plain = html(call.clone());
+        assert!(
+            plain.contains(r#"class="button primary">Change</button>"#),
+            "{plain}"
+        );
+        let asked = html(call.confirmed("Put it back?"));
+        let question = asked
+            .find(r#"<p class="confirm-title">Put it back?</p>"#)
+            .expect("the question");
+        // Enter in a field presses the first of the two, which is disabled.
+        let buttons: Vec<usize> = asked
+            .match_indices(r#"type="submit""#)
+            .map(|(at, _)| at)
+            .collect();
+        let [first, sends] = buttons[..] else {
+            panic!("a button for Enter and the one that sends: {asked}");
+        };
+        assert!(asked[first..].starts_with(r#"type="submit" disabled hidden"#));
+        assert!(first < question && question < sends, "{asked}");
+        assert!(asked.contains(r#"<summary class="button primary">Change</summary>"#));
+    }
+
+    #[test]
     fn a_secret_is_shown_as_text_and_as_a_qr_code() {
         let block = Block::Secret {
             title: "Configuration for phone".into(),
@@ -1054,6 +1081,7 @@ mod tests {
             caller: &caller,
             sections: &sections,
             titles: false,
+            requests: false,
         };
         run(&cx)
     }
@@ -1334,31 +1362,6 @@ mod tests {
         assert!(html.contains(hidden), "{html}");
         assert_eq!(html.matches("name=\"search\"").count(), 1, "{html}");
         assert!(html.contains("value=\"zelda\"") && !html.contains("old"));
-    }
-
-    #[test]
-    fn a_form_whose_command_has_a_question_is_sent_by_the_answer_alone() {
-        let Block::Form { fields, .. } = sample_form(None) else {
-            unreachable!()
-        };
-        let ask = Block::Form {
-            title: "Add".to_string(),
-            note: None,
-            command: Command::call("anything", serde_json::json!({})).confirmed("Add <it>?"),
-            fields,
-            submit: "Add".to_string(),
-            error: None,
-        };
-        let html = with_cx(Some("token"), |cx| block(cx, &ask)).into_string();
-        // What Enter in a field presses is the first button: it sends nothing.
-        let buttons: Vec<&str> = html.split("<button ").skip(1).collect();
-        assert_eq!(buttons.len(), 2, "{html}");
-        assert!(buttons[0].starts_with("type=\"submit\" disabled hidden>"));
-        let (open, asked) = html.split_once("<details class=\"confirm\">").unwrap();
-        assert!(open.contains("name=\"command\"") && open.contains("name=\"args\""));
-        assert!(asked.starts_with("<summary class=\"button primary\">Add</summary>"));
-        assert!(asked.contains("Add &lt;it&gt;?</p>"));
-        assert!(asked.contains("<button type=\"submit\" class=\"button danger\">"));
     }
 
     #[test]

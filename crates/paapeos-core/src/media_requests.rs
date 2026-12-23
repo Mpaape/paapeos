@@ -313,7 +313,7 @@ pub struct Followed {
     pub tmdb: Option<u64>,
     /// Identifier on TVDB.
     pub tvdb: Option<u64>,
-    /// What opens it, once it is available and a catalogue has it.
+    /// What opens it, once some of it is available and a catalogue has it.
     pub open: Option<Open>,
     /// Where paapeOS serves its poster ([`Wanted::address`]), when the
     /// manager has one.

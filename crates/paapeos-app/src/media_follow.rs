@@ -16,6 +16,8 @@ use std::time::{Duration, Instant};
 
 /// Requests answered, the newest.
 const NEWEST: usize = 50;
+/// What `errors` says of a request manager that did not answer.
+pub(crate) const UNREAD_REQUESTS: &str = "requests unavailable";
 /// The longest sentence of a manager that is passed on, in characters.
 const DETAIL: usize = 200;
 /// How long what opens a title is remembered, and for how many titles.
@@ -253,7 +255,7 @@ impl Service {
                 }
                 _ => errors.push(Unanswered {
                     source,
-                    error: "requests unavailable".into(),
+                    error: UNREAD_REQUESTS.into(),
                 }),
             }
         }
@@ -294,12 +296,12 @@ impl Service {
         })
     }
 
-    /// Gives each available title what opens it.
+    /// Gives each title that is in the library, or part of it, what opens it.
     async fn find_opens(&self, items: &mut [Followed]) {
         let (at, looked): (Vec<usize>, Vec<Looked<'_>>) = items
             .iter()
             .enumerate()
-            .filter(|(_, item)| item.state == Progress::Available)
+            .filter(|(_, item)| matches!(item.state, Progress::Available | Progress::Partial))
             .map(|(index, item)| {
                 let looked = Looked {
                     kind: item.kind,

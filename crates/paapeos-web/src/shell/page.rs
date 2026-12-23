@@ -87,6 +87,7 @@ fn href(open: &Open) -> (String, bool) {
         Open::Settings => ("/shell#settings".to_string(), false),
         Open::Topology => ("/infra/topology".to_string(), false),
         Open::Titles => ("/media/titles".to_string(), false),
+        Open::Requests => ("/media/requests".to_string(), false),
         Open::Nothing => ("/shell".to_string(), false),
     }
 }
@@ -101,6 +102,7 @@ fn opens(open: &Open) -> String {
         Open::Settings => "settings".to_string(),
         Open::Topology => "place:topology".to_string(),
         Open::Titles => "place:media_home".to_string(),
+        Open::Requests => "place:media_requests".to_string(),
         Open::Nothing => "none".to_string(),
     }
 }
