@@ -125,6 +125,10 @@ press **Send or save**. A download needs 64 MiB more of free space than the
 file's size. The other application is given the file alone, never its address
 or your credential.
 
+Keep paapeOS open while a large file downloads: Android may stop it once you go
+to another application, since paapeOS runs nothing in the background. If it
+stopped, press **Try again**.
+
 ## A server with an authority of your own
 
 If your server's certificate comes from an authority of your own ([trust the
@@ -185,7 +189,8 @@ The list of services is read from the server and used for half a minute, and
 no more than five screens or browser tabs open in ten seconds. A service's
 activity stays on the service's own address: a link there that leads
 elsewhere does nothing, because the web view does not tell the app whether a
-person tapped it. When the list cannot be read, the service is not declared
+person tapped it. For the same reason a page of your own server could open the
+browser or a service without a tap, within that limit. When the list cannot be read, the service is not declared
 or nothing on the phone opens a link, a short message says so.
 
 ## Play a gaming computer
@@ -203,7 +208,8 @@ The app only starts Moonlight: from there on, Moonlight shows its own
 messages, for example when the computer is not paired or has no app of that
 name. When Moonlight is not installed, or the computer does not answer, paapeOS
 says so in a short message; wake the computer from the same section and press
-again. This uses an entry Moonlight keeps for its own shortcuts, read in
+again. When the computer answers without what Moonlight needs to find it,
+paapeOS says that too: open Moonlight and choose the computer there. This uses an entry Moonlight keeps for its own shortcuts, read in
 version 12.2: a later version may change it.
 
 ## The credential

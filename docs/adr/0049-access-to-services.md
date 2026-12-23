@@ -102,7 +102,10 @@ would be forgotten in one.
     not there is told, of what has a rule, only what it grants their name. An
     audited action names its target in free text: whoever has anything hidden
     is told only of their own, in the audit log too, but for the operator who
-    administers it.
+    administers it. An event about an app that is not installed any more, and
+    that no rule names, is told only to who is known to be an operator: nobody
+    keeps whom the app was for, so who followed it is not told that it was
+    removed.
 
 This record is carried out in steps, meant for one release. Services, installed
 apps and links are enforced on every page, route, MCP tool and action, and in
@@ -185,6 +188,12 @@ follow from that. An id is one name for the whole server, so adding a whole new
 service or app under a taken one is refused, and tells that it is taken. And
 going back to an older version leaves what is hidden from the program as it is
 now, and does not bring back a service that is gone and had a rule.
+
+**A service that is gone is not named.** Its rule may have gone with it, and
+nobody keeps that it was private. For whoever does not administer the server
+it is as with a rule: the history of the settings and their list leave its key
+out, and the audit log says only the family of the key (`services`). Who adds
+or takes out a service still reads its key in the answer to that change.
 
 **The text of a rule is for operators who are people.** A rule names people and
 what is private to them. As with the roster (ADR 44), only an operator signed in

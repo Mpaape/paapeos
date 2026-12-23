@@ -171,6 +171,7 @@ impl MediaProvider for Plex {
                 .await
                 .ok();
             Library {
+                id: Some(key),
                 title,
                 kind,
                 items: count.as_ref().and_then(parse_total),
@@ -198,6 +199,10 @@ impl MediaProvider for Plex {
 
     fn player_apps(&self) -> Vec<PlayerApp> {
         self.companion.apps()
+    }
+
+    fn application(&self) -> Option<String> {
+        Some("Plex".into())
     }
 
     fn title_page(&self, item: &str) -> Option<String> {
@@ -644,6 +649,10 @@ mod tests {
         .with_catalog_id("media");
         let libraries = plex.catalog_libraries().await.unwrap();
         assert_eq!(libraries[0].title, "Films");
+        // The two ways to list them name each by the same id.
+        let listed = plex.libraries().await.unwrap();
+        assert_eq!(listed[0].id.as_ref(), Some(&libraries[0].id));
+        assert_eq!(plex.application().as_deref(), Some("Plex"));
         let page = plex.catalog_items("1", 0, 30).await.unwrap();
         assert_eq!(page.items[0].title, "Film");
         assert_eq!(page.next_offset, None);

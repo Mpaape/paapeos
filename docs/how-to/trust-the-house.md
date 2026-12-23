@@ -198,8 +198,9 @@ RSA keys and ECDSA keys (P-256, P-384) are both taken. **Prefer RSA**: we
 found no source that confirms iOS accepts a profile signed with ECDSA. The
 `acme` adapter makes ECDSA keys, so an RSA one comes from another client.
 
-The files are read each time, so a renewed certificate needs no restart. When
-the profile cannot be signed (the certificate ended, the key is another
+The signed profile is kept for an hour, or until its certificate ends, and the
+files are read again to sign the next one, so a renewed certificate needs no
+restart. When the profile cannot be signed (the certificate ended, the key is another
 one's), it is served unsigned and Settings, Certificates says why. The page
 `/trust` says whether it is signed, and by whom.
 

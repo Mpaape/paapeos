@@ -12,7 +12,8 @@ use paapeos_core::exposure::enforce::{
     ApplyAnswer, ApplyOutcome, ApplyRequest, Plan, ReachEnforcer, Refusal, Target,
 };
 use paapeos_core::exposure::reach::{
-    compare, signs_in, Declaration, DeclareRequest, Observations, Published, Reach, Route, Subject,
+    compare, signs_in, Declaration, DeclareRequest, Observations, Published, Reach, Route,
+    ServiceReach, Subject, Unknown,
 };
 use paapeos_core::exposure::{concerns, Certificates, IssuerSource, Settings, View};
 use paapeos_core::model::{time, AuditEvent, AuditOutcome, Principal};
@@ -30,12 +31,30 @@ const VIEW_TTL: Duration = Duration::from_secs(30);
 /// How many times each check is tried after a change, a second apart.
 const CHECK_TRIES: usize = 3;
 
+/// How long a signed profile is served again, in seconds.
+const PROFILE_KEPT: u64 = 3_600;
+/// How long signing is not tried again after it failed, in seconds.
+const PROFILE_FAILED: u64 = 60;
+
 /// The audit action of a declaration.
 pub const DECLARE_ACTION: &str = "exposure.declare";
 /// The audit action of an apply.
 pub const APPLY_ACTION: &str = "exposure.apply";
 /// The audit action of an undo after a failed check.
 pub const UNDO_ACTION: &str = "exposure.undo";
+
+/// The profile of `/trust` as it was signed, and until when it is served
+/// again. The key that signed it is not here, nor kept anywhere.
+struct KeptProfile {
+    /// The text it was made for.
+    profile: String,
+    /// What a device downloads, or `None` when signing failed.
+    signed: Option<Vec<u8>>,
+    /// When it was made (Unix seconds).
+    from: u64,
+    /// When it is made again.
+    until: u64,
+}
 
 /// What the Security module is given at start.
 pub struct SecurityPart {
@@ -61,6 +80,9 @@ pub struct SecurityPart {
     /// One change of a reach at a time, until it is checked or undone:
     /// what an undo needs is kept under one key.
     apply_lock: Arc<tokio::sync::Mutex<()>>,
+    /// The profile of `/trust` as last signed. Held while one is signed, so
+    /// that many who ask at once wait for the same.
+    profile: Arc<tokio::sync::Mutex<Option<KeptProfile>>>,
     /// What the renewals of certificates and those who ask for one share:
     /// the same for as long as the server runs.
     pub renewals: Arc<certificates::RenewalHandle>,
@@ -80,6 +102,7 @@ impl Default for SecurityPart {
             issuers_cache: Cached::new(VIEW_TTL),
             declare_lock: Arc::default(),
             apply_lock: Arc::default(),
+            profile: Arc::default(),
             renewals: Arc::default(),
         }
     }
@@ -96,7 +119,8 @@ impl SecurityPart {
     }
 
     /// The same part with nothing read yet. The locks are shared: they
-    /// guard what is kept under one key for everybody.
+    /// guard what is kept under one key for everybody. So is the signed
+    /// profile, which is the same for everybody too.
     pub(crate) fn for_a_view(&self) -> SecurityPart {
         SecurityPart {
             settings: self.settings.clone(),
@@ -110,6 +134,7 @@ impl SecurityPart {
             issuers_cache: Cached::new(VIEW_TTL),
             declare_lock: self.declare_lock.clone(),
             apply_lock: self.apply_lock.clone(),
+            profile: self.profile.clone(),
             renewals: self.renewals.clone(),
         }
     }
@@ -211,7 +236,9 @@ impl Service {
             .collect()
     }
 
-    async fn observe(&self) -> Observations {
+    /// What each source of routes publishes, and the ones that could not be
+    /// read, with their error.
+    async fn read_routes(&self) -> (Published, Vec<(String, String)>) {
         let routes = futures::future::join_all(self.providers.routes.iter().map(|source| async {
             let read = tokio::time::timeout(self.limit, source.port.published()).await;
             (source.id.clone(), read)
@@ -235,6 +262,11 @@ impl Service {
                 Err(_) => unreadable.push((id, "timed out".to_string())),
             }
         }
+        (published, unreadable)
+    }
+
+    async fn observe(&self) -> Observations {
+        let (published, mut unreadable) = self.read_routes().await;
         let openings = if self.providers.firewalls.is_empty() {
             None
         } else {
@@ -370,9 +402,7 @@ impl Service {
         if !known {
             // What is declared is not known: nothing is drawn as safe.
             for service in &mut reach.services {
-                service
-                    .unknown
-                    .push(paapeos_core::exposure::reach::Unknown::DeclarationsUnreadable);
+                service.unknown.push(Unknown::DeclarationsUnreadable);
             }
         }
         let concerns = concerns(&reach, &certificates, now);
@@ -443,17 +473,55 @@ impl Service {
 
     /// `profile` as a device downloads it: signed when a certificate is
     /// configured for it, and as it is without one or when signing fails.
+    /// Anyone may ask for it, so what was signed is served again for an
+    /// hour, and a failure is not tried again for a minute.
     pub async fn signed_profile(&self, profile: String) -> Vec<u8> {
+        self.signed_profile_at(profile, time::now_unix()).await
+    }
+
+    async fn signed_profile_at(&self, profile: String, now: u64) -> Vec<u8> {
         let Some(signer) = &self.security.profile_signer else {
             return profile.into_bytes();
         };
-        match signer.sign(profile.as_bytes(), time::now_unix()).await {
-            Ok(signed) => signed.bytes,
+        let mut kept = self.security.profile.lock().await;
+        if let Some(kept) = kept
+            .as_ref()
+            .filter(|kept| kept.profile == profile && (kept.from..kept.until).contains(&now))
+        {
+            return match &kept.signed {
+                Some(signed) => signed.clone(),
+                None => profile.into_bytes(),
+            };
+        }
+        let made =
+            match tokio::time::timeout(self.limit, signer.sign(profile.as_bytes(), now)).await {
+                Ok(made) => made.map_err(|error| error.to_string()),
+                Err(_) => Err("signing it timed out".to_string()),
+            };
+        let (signed, until) = match made {
+            Ok(signed) => {
+                // Never past the end of the certificate that signed it.
+                let end = signed.by.not_after.unwrap_or(u64::MAX);
+                (
+                    Some(signed.bytes),
+                    end.min(now.saturating_add(PROFILE_KEPT)),
+                )
+            }
             Err(error) => {
                 tracing::warn!(%error, "the profile is served unsigned");
-                profile.into_bytes()
+                (None, now.saturating_add(PROFILE_FAILED))
             }
-        }
+        };
+        let served = signed
+            .clone()
+            .unwrap_or_else(|| profile.clone().into_bytes());
+        *kept = Some(KeptProfile {
+            profile,
+            signed,
+            from: now,
+            until,
+        });
+        served
     }
 
     /// Whether `caller` may change the reach of the service `id`: an
@@ -742,6 +810,8 @@ impl Service {
             })
         } else if self.security.own_url.is_none() {
             Some(Refusal::NoOwnAddress)
+        } else if self.has_a_silent_source(service) || self.hides_a_way_in(service).await {
+            Some(Refusal::RoutesNotKnown)
         } else {
             None
         };
@@ -795,7 +865,7 @@ impl Service {
                     actor,
                     APPLY_ACTION,
                     &target_text,
-                    AuditOutcome::Refused(refusal.slug().to_string()),
+                    AuditOutcome::Refused(crate::actions::refused_reach(refusal, "en")),
                 ),
                 "the refusal",
             )
@@ -932,6 +1002,51 @@ impl Service {
         } else {
             left()
         }
+    }
+
+    /// Whether a source of routes could not be read when `service` was
+    /// compared: it may stay open through that one. A firewall that could
+    /// not be read is in the same list and does not count, since nothing is
+    /// written there.
+    fn has_a_silent_source(&self, service: &ServiceReach) -> bool {
+        service.unknown.iter().any(|unknown| {
+            matches!(unknown, Unknown::RoutesUnreadable { source, .. }
+                if self.providers.routes.iter().any(|own| own.id == *source))
+        })
+    }
+
+    /// Whether the whole house has a source of routes this caller's view
+    /// does not show that leads to `service`, or that could not be read.
+    /// It is asked at the moment and nothing is kept: the view
+    /// and its cache never learn of them.
+    async fn hides_a_way_in(&self, service: &ServiceReach) -> bool {
+        let whole = self.whole();
+        let hidden = |id: &str| self.providers.routes.iter().all(|own| own.id != id);
+        if !whole
+            .providers
+            .routes
+            .iter()
+            .any(|source| hidden(&source.id))
+        {
+            return false;
+        }
+        let (mut published, unreadable) = whole.read_routes().await;
+        published.routes.retain(|route| hidden(&route.source));
+        published.listeners.clear();
+        let observed = Observations {
+            route_sources: whole.providers.routes.len(),
+            published,
+            ..Observations::default()
+        };
+        let compared = compare(
+            &self.security.settings.house(),
+            std::slice::from_ref(&service.service),
+            &[],
+            &observed,
+            time::now_unix(),
+        );
+        unreadable.iter().any(|(id, _)| hidden(id))
+            || compared.services.iter().any(|one| !one.routes.is_empty())
     }
 
     /// The enforcer that writes to what carries `routes`: the one of the

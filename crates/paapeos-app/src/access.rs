@@ -853,20 +853,32 @@ impl Service {
 
     /// Whether `asker`, whose service this is
     /// ([`administered_by`](Self::administered_by)), reads the setting `key`
-    /// and its text. Who the people are and the rules of access are for
-    /// operators who are people (ADR 44, 49), and a service hidden from
-    /// somebody is not named to them.
-    #[must_use]
-    pub fn tells_setting(&self, asker: &Asker, key: &str) -> bool {
+    /// and its text while what it is about is there. Who the people are and
+    /// the rules of access are for operators who are people (ADR 44, 49), and
+    /// a service hidden from somebody is not named to them.
+    fn reads_setting(&self, asker: &Asker, key: &str) -> bool {
         (asker.reads_roster() || !names_people(key)) && self.names_setting(key)
     }
 
-    /// `changes` as `asker` reads them: of one they are not told, only the
-    /// family of its key.
+    /// Whether what is kept of the settings (their history, their list, the
+    /// audit log) names `key` to `asker`, whose service this is
+    /// ([`administered_by`](Self::administered_by)). A service that is not
+    /// there any more is named only to who administers the server: it may
+    /// have been private, and its rule went with it.
+    #[must_use]
+    pub fn tells_setting(&self, asker: &Asker, key: &str) -> bool {
+        let gone = |id: &str| self.whole().services.iter().all(|one| one.id != id);
+        self.reads_setting(asker, key)
+            && (administers(asker) || !key.strip_prefix("services.").is_some_and(gone))
+    }
+
+    /// `changes` that `asker` just made or tried, as they read them: of one
+    /// they are not told, only the family of its key. A service they add or
+    /// take out is theirs to read, though it is not there before or after.
     pub(crate) fn told_changes(&self, asker: &Asker, changes: Vec<Change>) -> Vec<Change> {
         let mut out: Vec<Change> = Vec::new();
         for change in changes {
-            let change = if self.tells_setting(asker, &change.key) {
+            let change = if self.reads_setting(asker, &change.key) {
                 change
             } else {
                 Change {
@@ -933,16 +945,15 @@ impl Service {
         table
     }
 
-    /// A saved version of the settings, cut the same way.
+    /// A saved version of the settings, with only the keys and the services
+    /// that [`tells_setting`](Self::tells_setting) names to `asker`.
     #[must_use]
-    pub fn cut_version(&self, mut version: Version) -> Version {
-        if self.view.is_some() {
-            version.keys.retain(|key| self.names_setting(key));
-            version
-                .overlay
-                .services
-                .retain(|id, _| self.names_setting(&service_key(id)));
-        }
+    pub fn cut_version(&self, asker: &Asker, mut version: Version) -> Version {
+        version.keys.retain(|key| self.tells_setting(asker, key));
+        version
+            .overlay
+            .services
+            .retain(|id, _| self.tells_setting(asker, &service_key(id)));
         version
     }
 

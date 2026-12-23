@@ -9,7 +9,7 @@ use crate::bridge::Bridge;
 use crate::entry::{Entry, Handed};
 use crate::installer::Hand;
 use crate::intent::{self, Intent, NotStarted, Target};
-use crate::links::{self, Listing, Step, View};
+use crate::links::{self, Listing, Reading, Step, View};
 use crate::page::{render, render_remembering, Problem, Screen};
 use crate::streaming::{self, Asked, Play};
 use crate::update::{self, Answer, Cancel, Failure};
@@ -20,12 +20,13 @@ use jni::JNIEnv;
 use paapeos_client::{ClientError, Url};
 use paapeos_core::gaming::ComputersView;
 use paapeos_core::presentation::i18n::{I18n, Lang};
+use paapeos_desktop::attempt::Owed;
 use paapeos_desktop::download::{self, Saved};
 use paapeos_desktop::failure::Desk;
 use paapeos_desktop::links::{DeclaredApp, Pace};
 use paapeos_desktop::page::{read_message, Message};
 use paapeos_desktop::proxy::Texts;
-use paapeos_desktop::signin::SignedOut;
+use paapeos_desktop::signin::{SignedOut, Standing};
 use std::cell::{Cell, RefCell};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
@@ -55,14 +56,15 @@ enum ShellEvent {
     Open(u64, Url, Option<String>, Option<Vec<u8>>),
     /// The server refused a request of an attempt's shell.
     Refused(u64),
-    /// Whether the server confirmed it no longer accepts the device.
-    Checked(u64, bool),
+    /// How the device stands with the server of an attempt, asked after a
+    /// refusal.
+    Checked(u64, Standing),
     /// What one of the client's own pages asks.
     Message(Message),
     /// An address the screen was asked to show and does not show itself.
     Link(String),
-    /// What an attempt's server declares, read for the link at this address.
-    Listed(u64, String, Result<Listing, ClientError>),
+    /// What an attempt's server declares, read for the links that wait for it.
+    Listed(u64, Result<Listing, ClientError>),
     /// The gaming computers of an attempt's server, read to play one.
     Computers(u64, Asked, Result<ComputersView, ClientError>),
     /// What a page about updates asks.
@@ -244,10 +246,12 @@ fn system_language() -> Option<String> {
 }
 
 /// Signs in to the server of `entry`, saying what to show meanwhile.
-/// `asked` is whether a person just gave the address.
+/// `asked` is whether a person just gave the address, and `now` whether the
+/// server let everybody in until a moment ago.
 async fn sign_in(
     entry: &Entry,
     asked: bool,
+    now: bool,
     show: impl Fn(Screen),
 ) -> Result<Option<String>, Problem> {
     let server = entry.server.as_str();
@@ -274,6 +278,7 @@ async fn sign_in(
                 user_code: approval.user_code.clone(),
                 verification_uri: approval.verification_uri_complete.clone(),
                 expires_in: approval.expires_in,
+                now,
             });
             crate::auth::finish_approval(server, &approval, &vault)
                 .await
@@ -291,8 +296,17 @@ fn remember(server: &Url) {
     }
 }
 
-/// Runs `sign_in` on a thread of its own, as `attempt`.
-fn connect(attempt: u64, entry: Entry, asked: bool, proxy: EventLoopProxy<ShellEvent>) {
+/// Runs `sign_in` on a thread of its own, as `attempt`, which ends even when
+/// the thread panics.
+fn connect(attempt: u64, entry: Entry, asked: bool, now: bool, proxy: EventLoopProxy<ShellEvent>) {
+    let ended = Screen::Address {
+        value: entry.server.to_string(),
+        problem: Some(Problem::inside(entry.server.as_str())),
+    };
+    let tell = proxy.clone();
+    let owed = Owed::new(ShellEvent::Show(attempt, ended), move |event| {
+        let _ = tell.send_event(event);
+    });
     std::thread::spawn(move || {
         let value = entry.server.to_string();
         let show = |screen| {
@@ -309,7 +323,7 @@ fn connect(attempt: u64, entry: Entry, asked: bool, proxy: EventLoopProxy<ShellE
             })
             .and_then(|runtime| {
                 runtime.block_on(async {
-                    let credential = sign_in(&entry, asked, &show).await?;
+                    let credential = sign_in(&entry, asked, now, &show).await?;
                     let (server, known) = (&entry.server, authorities.clone());
                     if !crate::auth::shell_is_off(server, credential.as_deref(), known).await {
                         return Ok(credential);
@@ -319,33 +333,32 @@ fn connect(attempt: u64, entry: Entry, asked: bool, proxy: EventLoopProxy<ShellE
                     Err(Problem::ShellOff)
                 })
             });
-        match result {
-            Ok(credential) => {
-                let _ = proxy.send_event(ShellEvent::Open(
-                    attempt,
-                    entry.server,
-                    credential,
-                    authorities,
-                ));
-            }
-            Err(problem) => show(Screen::Address {
-                value,
-                problem: Some(problem),
-            }),
-        }
+        owed.answer(match result {
+            Ok(credential) => ShellEvent::Open(attempt, entry.server, credential, authorities),
+            Err(problem) => ShellEvent::Show(
+                attempt,
+                Screen::Address {
+                    value,
+                    problem: Some(problem),
+                },
+            ),
+        });
     });
 }
 
-/// Asks the server, on a thread of its own, whether it still accepts the
-/// device of `attempt`.
+/// Asks the server, on a thread of its own, how the device of `attempt`
+/// stands, after it refused a request.
 fn check_revocation(
     attempt: u64,
     server: String,
-    credential: String,
+    credential: Option<String>,
     proxy: EventLoopProxy<ShellEvent>,
 ) {
+    let owed = Owed::new(Standing::Same, move |standing| {
+        let _ = proxy.send_event(ShellEvent::Checked(attempt, standing));
+    });
     std::thread::spawn(move || {
-        let revoked = AndroidVault::from_android_context()
+        let standing = AndroidVault::from_android_context()
             .ok()
             .zip(
                 tokio::runtime::Builder::new_current_thread()
@@ -353,10 +366,11 @@ fn check_revocation(
                     .build()
                     .ok(),
             )
-            .is_some_and(|(vault, runtime)| {
-                runtime.block_on(crate::auth::confirm_revoked(&server, &credential, &vault))
+            .map_or(Standing::Same, |(vault, runtime)| {
+                let credential = credential.as_deref();
+                runtime.block_on(crate::auth::confirm_revoked(&server, credential, &vault))
             });
-        let _ = proxy.send_event(ShellEvent::Checked(attempt, revoked));
+        owed.answer(standing);
     });
 }
 
@@ -378,6 +392,10 @@ struct State {
     runtime: tokio::runtime::Handle,
     /// What the server declares, and when it was read.
     listing: Option<(Instant, Listing)>,
+    /// The read of it, for the links that wait.
+    reading: Reading,
+    /// The server began to ask for a sign-in while its shell was open.
+    asks_now: bool,
     /// Screens and browser tabs open at a bounded pace.
     pace: Pace,
     updating: updates::Updating,
@@ -405,6 +423,7 @@ impl State {
         self.held = None;
         *self.session.lock().unwrap_or_else(PoisonError::into_inner) = None;
         self.listing = None;
+        self.reading = Reading::default();
         self.updating = updates::Updating::default();
         self.downloading = downloads::Downloading::default();
         self.bridge = None;
@@ -441,13 +460,17 @@ impl State {
                 url: self.address.clone(),
             },
         );
-        connect(self.attempt, entry, asked, self.proxy.clone());
+        let now = self.asks_now;
+        connect(self.attempt, entry, asked, now, self.proxy.clone());
     }
 
     fn message(&mut self, webview: &wry::WebView, message: Message) {
         match message {
             Message::Address(typed) => match crate::entry::parse(&typed) {
-                Ok(entry) => self.connect(webview, entry, true),
+                Ok(entry) => {
+                    self.asks_now = false;
+                    self.connect(webview, entry, true);
+                }
                 Err(refusal) => self.show(
                     webview,
                     &Screen::Address {
@@ -555,17 +578,44 @@ impl State {
         self.text(key).replace("{reason}", reason)
     }
 
-    /// Reads what the server declares, then comes back to the link.
-    fn read_list(&self, address: String) {
+    /// Reads what the server declares, then comes back to the link. One read
+    /// serves every link that needs it meanwhile.
+    fn read_list(&mut self, address: String) {
         let Some(open) = current(&self.session) else {
             return;
         };
+        if !self.reading.wants(address) {
+            return;
+        }
         let (proxy, attempt) = (self.proxy.clone(), self.attempt);
-        self.runtime.spawn(async move {
-            let listing =
-                crate::auth::declared(open.server.as_str(), open.credential.as_deref()).await;
-            let _ = proxy.send_event(ShellEvent::Listed(attempt, address, listing));
+        let unread = Err(ClientError::Unreachable("no answer".to_owned()));
+        let owed = Owed::new(unread, move |listing| {
+            let _ = proxy.send_event(ShellEvent::Listed(attempt, listing));
         });
+        self.runtime.spawn(async move {
+            let (server, credential) = (open.server.as_str(), open.credential.as_deref());
+            owed.answer(crate::auth::declared(server, credential).await);
+        });
+    }
+
+    /// Goes on by how this device stands with the server, after a refusal.
+    fn checked(&mut self, webview: &wry::WebView, standing: Standing) {
+        match (standing, self.entry.clone()) {
+            (Standing::Same, _) => {
+                if let Some(bridge) = &self.bridge {
+                    bridge.reset_refusal_notice();
+                }
+            }
+            (Standing::AsksNow, Some(entry)) => {
+                self.asks_now = true;
+                self.connect(webview, entry, true);
+            }
+            (Standing::Revoked | Standing::AsksNow, _) => {
+                self.leave();
+                let problem = Problem::revoked(&self.address);
+                self.ask(webview, self.address.clone(), Some(problem));
+            }
+        }
     }
 
     /// Reads the server's gaming computers, then comes back to play one.
@@ -609,6 +659,12 @@ impl State {
                 webview,
                 self.text("android.play.silent")
                     .replace("{computer}", &computer),
+            ),
+            Play::Unknown(computer) => say(
+                webview,
+                self.text("android.play.unknown")
+                    .replace("{computer}", &computer)
+                    .replace("{program}", streaming::PROGRAM),
             ),
             // Not over a page of the client's own.
             Play::Page if self.own_page.load(Ordering::SeqCst) => {}
@@ -699,13 +755,13 @@ impl State {
         // The bridge calls this from its own tasks.
         let proxy = Mutex::new(self.proxy.clone());
         let attempt = self.attempt;
-        let revoked = move || {
+        let refused = move || {
             let proxy = proxy.lock().unwrap_or_else(PoisonError::into_inner);
             let _ = proxy.send_event(ShellEvent::Refused(attempt));
         };
         let kept = credential.clone();
         let texts = Texts::new(&self.i18n, self.lang);
-        let started = Bridge::start(server.clone(), credential, authorities, texts, revoked).await;
+        let started = Bridge::start(server.clone(), credential, authorities, texts, refused).await;
         match started {
             Ok(next) => {
                 remember(&server);
@@ -749,6 +805,7 @@ impl State {
             }
             ShellEvent::Open(_, server, credential, authorities) => {
                 self.trying = false;
+                self.asks_now = false;
                 let runtime = self.runtime.clone();
                 runtime.block_on(self.open(webview, server, credential, authorities));
             }
@@ -794,6 +851,8 @@ fn run_shell() {
         proxy: proxy.clone(),
         runtime: runtime.handle().clone(),
         listing: None,
+        reading: Reading::default(),
+        asks_now: false,
         pace: links::pace(),
         updating: updates::Updating::default(),
         downloading: downloads::Downloading::default(),
@@ -881,7 +940,7 @@ fn run_shell() {
         state.address = entry.server.to_string();
         state.entry = Some(entry.clone());
         if !offering {
-            connect(state.attempt, entry, false, proxy);
+            connect(state.attempt, entry, false, false, proxy);
         }
     }
     let shell_id = window.id();
@@ -917,13 +976,12 @@ fn run_shell() {
             Event::UserEvent(ShellEvent::Link(address)) => {
                 service = state.follow(&webview, &address);
             }
-            Event::UserEvent(ShellEvent::Listed(attempt, address, listing))
-                if attempt == state.attempt =>
-            {
+            Event::UserEvent(ShellEvent::Listed(attempt, listing)) if attempt == state.attempt => {
+                let address = state.reading.ended();
                 match listing {
                     Ok(listing) => {
                         state.listing = Some((Instant::now(), listing));
-                        service = state.follow(&webview, &address);
+                        service = address.and_then(|address| state.follow(&webview, &address));
                     }
                     Err(error) => state.unread(&webview, "android.link.list", &error),
                 }
@@ -938,27 +996,15 @@ fn run_shell() {
                 event @ (ShellEvent::Show(attempt, _) | ShellEvent::Open(attempt, ..)),
             ) if attempt == state.attempt => state.reached(&webview, event),
             Event::UserEvent(ShellEvent::Refused(attempt)) if attempt == state.attempt => {
-                if let Some(Session {
-                    server,
-                    credential: Some(credential),
-                    ..
-                }) = current(&state.session)
-                {
-                    let server = server.to_string();
-                    check_revocation(attempt, server, credential, state.proxy.clone());
+                if let Some(open) = current(&state.session) {
+                    let server = open.server.to_string();
+                    check_revocation(attempt, server, open.credential, state.proxy.clone());
                 }
             }
-            Event::UserEvent(ShellEvent::Checked(attempt, revoked)) if attempt == state.attempt => {
-                if revoked {
-                    state.leave();
-                    state.ask(
-                        &webview,
-                        state.address.clone(),
-                        Some(Problem::revoked(&state.address)),
-                    );
-                } else if let Some(bridge) = &state.bridge {
-                    bridge.reset_revocation_notice();
-                }
+            Event::UserEvent(ShellEvent::Checked(attempt, standing))
+                if attempt == state.attempt =>
+            {
+                state.checked(&webview, standing);
             }
             Event::WindowEvent {
                 window_id,

@@ -9,10 +9,89 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **Choose the seasons, ask for the subtitle with the title, and take a request back** ([#121](https://github.com/Mpaape/paapeos/issues/121), [ADR 64](docs/adr/0064-films-and-series-in-the-browser.md#asking-and-following)): on the television, in the shell and on the pages, a series shows the seasons that are missing, and only those chosen are asked for; other seasons of a series the house has in part can be asked for too. A subtitle in a language of the house can be asked for in the same request: it is searched for once, when the title arrives, unless it came with it. Whoever asked can cancel until something arrived, and so can an operator; nothing downloaded is deleted. A request says its seasons, its subtitle, and the day of the release or of the next episode when the request manager gives one. For programs: `seasons` and `subtitle` in `media_request`, the action `media_request_cancel`, the tool `media_wanted` and [two routes](docs/reference/api.md#media-requests). For front ends: the place `media_wanted`, a field of kind `many`, and a command on a card. Not yet tried with a real request manager.
+- **Correct the television a film started on** ([#121](https://github.com/Mpaape/paapeos/issues/121), [how to](docs/how-to/try-the-tv-prototype.md#watch-a-title)): the screen of a film that plays names the television it plays on, and **It is not this television** forgets it and asks again. Among the televisions to choose from there is **None of these**, and a film that did not start has a button that opens the media server's application again.
+- `paapeos app install --grant-all` works for an app served over HTTP: what it asks for is listed, each action with its label, and after a yes exactly that is granted. Until then the app is installed disabled and granted nothing, and a no removes it. `--yes` skips the question.
+- The app that `paapeos app new` writes shows which person asks, and has a button with the one that takes it back.
+
+### Changed
+
+- **A version with a `-`, such as `1.0.0-rc.1`, is a pre-release** ([how to](docs/how-to/publish-a-release.md#each-release)): it is published as one, and is the latest of nothing. Servers go on reading the index of the latest release, the image tag `latest` stays where it was, and the package repositories keep the newest full release. The Android client released alone has no pre-releases.
+- **Breaking (Rust API):** `CredentialError` has the variant `TooMany`, and `Service::cut_version` takes who asks.
+- **Red means that something ends**: asking for a film or a subtitle, or any other action that only asks first, is confirmed with a button that says the action's own name; red and the line about the audit log are kept for what is not easily put back, and for an app's action with `danger = true` ([reference](docs/reference/blocks.md#command)).
+- **Breaking (Rust API):** `Command::Call` has the field `danger`. In `paapeos_desktop`, `Screen::SignIn` has `now`, `Answer` has `refused` in the place of `revoked`, and `signin::confirm_revoked` takes the credential asked about and gives a `Standing`.
+
+### Fixed
+
+- **A request says "searching" only when somebody who would know was asked** ([#121](https://github.com/Mpaape/paapeos/issues/121)): an approved film stays "approved" in a house with only a download client, or whose manager of films did not answer. A manager's queue is read whole, up to 1,000 entries, instead of its first 200.
+- **Posters and memory** ([#121](https://github.com/Mpaape/paapeos/issues/121)): that a title has no poster is remembered for ten minutes instead of asked again each time a screen is drawn, and the pictures kept in memory take at most 64 MiB, down from 400.
+- **Two libraries of one name open each its own** ([#121](https://github.com/Mpaape/paapeos/issues/121)), on the media screen.
+- **The media server's application is called by its own name** ([#121](https://github.com/Mpaape/paapeos/issues/121)): "Open … on the television" no longer says the name you gave the service. `GET /api/v1/media/players` gives it as `application`.
+- **Try again starts a film where it was asked to start** ([#121](https://github.com/Mpaape/paapeos/issues/121)): from the beginning, when that is what was chosen. `GET /api/v1/media/watch/{id}` says it as `resume`.
+- **On the television** ([#121](https://github.com/Mpaape/paapeos/issues/121), [how to](docs/how-to/try-the-tv-prototype.md#watch-a-title)): a film begun before goes on at the point reached when it plays inside paapeOS too, and Games no longer comes back to the bar of a television somebody just signed out.
+- **A TrueNAS is asked with one sign-in** ([#50](https://github.com/Mpaape/paapeos/issues/50)): the machine, its pools, its disks and its alerts are read together and kept for ten seconds, so several people looking at once no longer reach its limit of 20 sign-ins a minute. Its disks are shown also when it does not give their temperatures.
+- **A source that refuses every question is told, though its health page answers** ([ADR 63](docs/adr/0063-what-is-told-without-being-looked-at.md)): a metrics server with a wrong token was told to nobody, and what had been told of its disks and machines stayed as it was. It is now one message about the source; one that is down is still told as its health alone.
+- **A failing disk is not "over" because its machine went down**: its disks and pools left the answer with it, and two samples later people read that the problem had ended. The condition now stays as it was told until the machine is back and says how it is.
+- The live test of the desktop client's installer checks its winget manifests with `winget validate`, and the guide has the same command for whoever sends them.
+- **A refused reach says why, and what to do next**, in your language, in the shell, the classic pages, the command line and to agents. All but two of the fifteen refusals were a word such as `client_address_not_preserved`. Programs read that word in the answer's `plan`, or `result`, as before; `reason` and `message` are now sentences.
+- **Show the change** on a service's Security page shows each object as it is and as it would be, and who loses access. It said that the action was carried out, and showed nothing.
+- On the classic pages a button that failed answers with the reason, instead of "That did not work."
+- A certificate renewal asked for just as the automatic one began was lost, and recorded as the server's own. It is now of whoever asked.
+- In the terminal interface, pressing Enter twice on a button sent it twice: a card was graded twice and came back too late. Nothing is sent again until the first answered.
+- In the terminal interface, a long message, or the front or the answer of a card, is read whole: it goes on in the rows below, also after the terminal is resized.
+- `paapeos app index` refuses to write over an `index.json` when `--previous` was not given. The other apps it listed were lost in silence.
+- `paapeos app check` no longer warns of an undo without a button, which an app rightly offers only after a change: it says so.
+- A repository written by `paapeos app new` keeps the versions before it in its index when it is private, and its `deploy/compose.yaml` runs the image that its release pushes: both are named by the app's id. Repositories already written need the same two changes in `release.yml`.
+- What `messages` and `study` let a program do besides reading is said where they are chosen on the Programs page, and in the guides. An app refused for its section is told that a section takes apps once it is declared, `updates` and `projects` too. A device that may not open your own apps says that it was not allowed to, which is true also when whoever approved it left that unticked.
+- **The desktop and Android applications no longer stay on "Connecting" for good** when something of their own fails on the way: the page says so and offers **Try again**.
+- An application that is open when its server begins to ask for a sign-in says so and shows the code to approve, instead of failing at every press until it is closed.
+- Signing in again while the server was still being asked about the old sign-in no longer loses the new one.
+- A browser that opens paapeOS for the first time while the server is away says what happened and what to do, and comes back by itself.
+- The page a phone opens to join the pool keeps its code for 15 minutes in its tab, through a reload and another language, and changing its language or theme no longer leads elsewhere.
+- In the shell, the second tap of a double tap no longer presses the button that came under the finger after the first.
+- On Android, several links opened at once read the server's list of services once, and a gaming computer that answers without what Moonlight needs is no longer said to be off.
+
+### Security
+
+- **A token cannot be guessed past the limit** by who holds a copied cookie: after ten failed proofs in a minute, inviting a device, approving one and issuing a credential that acts refuse every proof, the right one too, until the minute is over, and say how long to wait. Before, wrong ones were told "too many" and the right one still passed.
+- **A loop of refused attempts no longer fills the audit log**: what a limit refuses is not recorded, and neither are the refusals of one personal token past ten a minute. One row says that the rest are not. The token itself is not held back by that.
+- **An app that was removed is told only to operators**, unless a rule of `[access]` still names it ([ADR 49](docs/adr/0049-access-to-services.md)): the events of an app only operators saw, its removal included, could be read by every viewer from the moment it was gone.
+- **A private service that is gone is not named**: once it and its rule were removed, its name came back in the history of the settings, their list and the audit log for whoever could not see it. Only who administers the server reads it there now: for anybody else the history and the list leave it out, and the audit log says that a service changed.
+- **The keys that sign a release are out of a branch's reach** ([how to](docs/how-to/publish-a-release.md#once-where-the-keys-that-sign-are-kept)): the release workflow reads them from GitHub environments that only the tags of a release reach. Whoever publishes from a copy of this repository makes the two environments and moves the secrets there; until then a release signs as before.
+- **A reach is applied only when every way in was read** ([ADR 55](docs/adr/0055-certificates-and-proxies-outside-a-cluster.md)): with two proxies of which one did not answer, or one that a rule hides from whoever asks, paapeOS wrote the narrower reach in the other and said it was applied, while the service could stay open. It now refuses, and does not name what the person may not see.
+- The house's profile for iPhone, iPad and Mac is signed once an hour instead of at every request of its public address, and a failure is tried, and logged, once a minute at most.
+
+## [0.15.0] - 2026-12-23
+
+The house for everybody in it. Each person has their own services and apps
+and shares the rest; apps have buttons, forms and charts, and know who asks.
+Films, series and games are found, asked for and sent to the television from
+any device, the television shows only what is done on one, and what fails says
+what happened and what to do. Asking to connect, approving a device and
+signing in were gone through from end to end, on every device.
+
+**Before you upgrade**
+
+- **The server first, then the agents of your machines**: an older server
+  refuses a machine that offers virtual machines.
+- **Look over your rules of access**: one that says `operate` for a member, a
+  viewer or the household lets them act on that service from this version on.
+  Write `read` where that is all you mean.
+- **Approve your devices again** to open your own installed apps on them,
+  ticking "Open my screens of installed apps and use their buttons".
+- **If your Jellyfin has several users, set `user`** in its service: until
+  then its catalogue says so and shows nothing. The libraries and what is
+  playing go on as before.
+- **If your games stop being links, set `public_url`** in the library's
+  service.
+- **To take a snapshot before an update**, apply
+  `deploy/kubernetes/updates.yaml` again: it has two more rules.
+
+### Added
+
 - **Whoever asks for a film or a series is told when it arrives or gets stuck** ([#121](https://github.com/Mpaape/paapeos/issues/121), [ADR 63](docs/adr/0063-what-is-told-without-being-looked-at.md#what-a-person-is-told-of-their-own-doing)): "A Film is available." is in the bell of the person who asked, and of nobody else, and opens the title. With `[comms]` on it also leaves by the routes for notices. Each step is told once: available, the first episodes, stuck and why, declined, failed. It needs a `[state] path` to outlive a restart, and `paaped --check` says when it is missing. Not yet seen arriving as a push on a real phone.
 - **Everybody chooses what to be told of, from a screen** ([how to](docs/how-to/follow-events-and-notifications.md#get-notifications)): **Notifications**, from the bell of the shell and the foot of the pages, lists what you were told, each line leading to its place, and asks yes or no for each subject you may follow. Members have it too. An assistant can do it with `notifications_choose`.
 - Requests for films and series are events (`request_changed`) of the new topic `media`: asked for, arrived, stuck, declined or failed, never by whom, and only for who may read that request manager. A message may name the `place` it is about; an e-mail, a push or a webhook writes its address under the text when `[server] public_url` is set.
-- **Choose the seasons, ask for the subtitle with the title, and take a request back** ([#121](https://github.com/Mpaape/paapeos/issues/121), [ADR 64](docs/adr/0064-films-and-series-in-the-browser.md#asking-and-following)): on the television, in the shell and on the pages, a series shows the seasons that are missing, and only those chosen are asked for; other seasons of a series the house has in part can be asked for too. A subtitle in a language of the house can be asked for in the same request: it is searched for once, when the title arrives, unless it came with it. Whoever asked can cancel until something arrived, and so can an operator; nothing downloaded is deleted. A request says its seasons, its subtitle, and the day of the release or of the next episode when the request manager gives one. For programs: `seasons` and `subtitle` in `media_request`, the action `media_request_cancel`, the tool `media_wanted` and [two routes](docs/reference/api.md#media-requests). For front ends: the place `media_wanted`, a field of kind `many`, and a command on a card. Not yet tried with a real request manager.
 - **paapeOS on a television from a release, with nothing to build** ([#115](https://github.com/Mpaape/paapeos/issues/115), [how to](docs/how-to/try-the-tv-prototype.md)): each release carries `paapeos-android-tv-X.Y.Z.apk`, signed and ready to install on Android TV, and `paapeos-tv-module-X.Y.Z.zip`, from which `paapeos tv pack` makes a Samsung television's package. Without `--module` the command offers to download that file of its own version, and uses it only when the release's signed checksums list it (`--yes` does not ask). A package with no server in it asks for the house's address on the television, checks that paapeOS answers there, and **This television** changes it later. Both packages have an icon, and Android TV its banner. The update index lists both files as programs a server can keep and offer. Not yet confirmed on a real television.
 - **Send a game to the television** ([#120](https://github.com/Mpaape/paapeos/issues/120), [how to](docs/how-to/play-games.md#send-a-game-to-the-television)): on the phone, the computer and in the portal, a game of the library or an application of a gaming computer has **Play on** and the name of each television signed in to paapeOS. The television asks on its screen before anything opens, never over a film, and whoever sent it reads what became of it. Also the action `games_send`, `paapeos games televisions`, the MCP tool `games_televisions` and rules under `[access.televisions]`. Not yet tried on a real television.
 - **Continue playing** ([#120](https://github.com/Mpaape/paapeos/issues/120)): the games played last come first in Games, in the shell, on the pages, in the terminal and on the television, and on the television's home. They are those of the account paapeOS reads the library with; RomM lists them since 4.6.
@@ -845,7 +924,8 @@ Fixes from a review of the sessions and device sign-in before the release:
 - The kind of a provider's error was lost at the edge of the use cases: a failed section held only text. `Section::Failed` now carries a `Failure` (`kind`, `message`), and the JSON of a failed section gains a `kind` field (`timeout`, `unauthorized`, `not_found`, `unreachable`, `invalid`, `unsupported`, `other`) next to `data`, which keeps the message, so existing clients read it as before. `FailureKind::is_transient` tells what may pass if asked again.
 - ZFS pools are counted once, with the space of their datasets; app titles; texts that read well in the singular and the plural.
 
-[Unreleased]: https://github.com/Mpaape/paapeos/compare/v0.14.0...HEAD
+[Unreleased]: https://github.com/Mpaape/paapeos/compare/v0.15.0...HEAD
+[0.15.0]: https://github.com/Mpaape/paapeos/compare/v0.14.0...v0.15.0
 [0.14.0]: https://github.com/Mpaape/paapeos/compare/v0.13.0...v0.14.0
 [0.13.0]: https://github.com/Mpaape/paapeos/compare/v0.12.0...v0.13.0
 [0.12.0]: https://github.com/Mpaape/paapeos/compare/v0.11.0...v0.12.0

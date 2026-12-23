@@ -35,6 +35,8 @@ pub struct Watching {
     pub title: Title,
     /// The source's name.
     pub source: String,
+    /// What the source's own application is called on a device, when known.
+    pub application: Option<String>,
     /// Who it may be sent to.
     pub players: Players,
     /// The newest watch this caller asked for it, while it is kept.
@@ -179,7 +181,8 @@ fn said(tx: &Texts, watching: &Watching, status: &WatchStatus) -> Block {
 }
 
 /// After a watch that did not play: the same command once more, for the same
-/// device while it is there, and the way to another one.
+/// device while it is there and from the same point, and the way to another
+/// one.
 fn again(
     tx: &Texts,
     view: &TitleView,
@@ -198,10 +201,10 @@ fn again(
         view,
         watching,
         &same.id,
-        true,
+        status.resume,
         tx.t("titles.watch.again"),
     )];
-    if watching.title.position_secs.is_some_and(|point| point > 0) {
+    if status.resume && watching.title.position_secs.is_some_and(|point| point > 0) {
         let label = tx.t("titles.watch.from_start");
         blocks.push(button(view, watching, &same.id, false, label));
     }
@@ -214,9 +217,11 @@ fn again(
     (blocks, after)
 }
 
-/// A sentence about what to open, naming the source's application.
+/// A sentence about what to open: the source's application, by the name a
+/// device has it under. Only where nobody knows that, by the source's own.
 fn other_device(tx: &Texts, watching: &Watching, key: &str) -> Block {
-    note(tx.t(key).replace("{application}", &watching.source))
+    let application = watching.application.as_ref().unwrap_or(&watching.source);
+    note(tx.t(key).replace("{application}", application))
 }
 
 /// One player is one button; several are chosen from, since none is guessed;

@@ -36,6 +36,9 @@ pub enum Screen {
         qr_svg: Option<String>,
         /// Seconds until the code expires.
         expires_in: u64,
+        /// The server let everybody in until now: the page says that it no
+        /// longer does.
+        now: bool,
     },
     /// Signed in.
     Kept {
@@ -297,10 +300,16 @@ pub fn render(screen: &Screen, i18n: &I18n, lang: Lang) -> String {
             verification_uri,
             qr_svg,
             expires_in,
+            now,
         } => {
             format!(
-                "<h1>{}</h1><p>{}</p>{}<p class=\"code\">{}</p><p>{}</p><p class=\"quiet\">{}</p>",
+                "<h1>{}</h1>{}<p>{}</p>{}<p class=\"code\">{}</p><p>{}</p><p class=\"quiet\">{}</p>",
                 t("desktop.signin.title"),
+                if *now {
+                    format!("<p role=\"status\">{}</p>", t("desktop.signin.now"))
+                } else {
+                    String::new()
+                },
                 escape(
                     &i18n
                         .t(lang, "desktop.signin.lead")

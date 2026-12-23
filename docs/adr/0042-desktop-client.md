@@ -127,7 +127,9 @@ is: a service, or a page it lets in, can draw a screen that imitates a
 sign-in, paapeOS's own included. paapeOS never asks for a password or a
 token in a window, only for an approval on another device, and the how-to
 says so. Windows and browser tabs open at a bounded pace (five in ten
-seconds), counted separately for the shell and service windows.
+seconds), counted separately for the shell and service windows. Opening
+Moonlight asks for no gesture either: only the server's own pages can do it,
+never a service's window, and it starts one known program with checked values.
 
 **What the shell asks of the program itself.** For a bearer credential the
 server draws, in place of the form that ends a browser's session, two links

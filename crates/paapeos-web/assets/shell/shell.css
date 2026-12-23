@@ -670,7 +670,6 @@ button.card:hover,a.card:hover{background:var(--sel)}
 .scr:has(input[name=q]) .tw .confirm{margin:0;padding:0;background:none;box-shadow:none;max-width:none}
 .scr:has(input[name=q]) .tw .confirm .cq{font-size:17px;font-weight:700}
 .scr:has(input[name=q]) .tw .confirm .note{display:none}
-.scr:has(input[name=q]) .tw .confirm .btn.danger{background:var(--acc);color:var(--on-acc)}
 /* The way out comes first, the answer that asks after it. */
 .scr:has(input[name=q]) .tw .confirm .acts{flex-direction:row-reverse;justify-content:flex-end}
 .cw{display:flex;flex-direction:column;gap:4px}

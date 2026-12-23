@@ -1,6 +1,7 @@
 //! JSON-RPC 2.0 over a WebSocket, as `TrueNAS` speaks it on `/api/current`
 //! (25.04 or newer). One connection per reading: connect, sign in with an
-//! API key, ask, close. Every step has a deadline and every message a limit.
+//! API key, ask everything, close. The whole of it has one deadline and every
+//! message a limit.
 
 use crate::comms::roots;
 use crate::http::{secret, status_error, HttpSettings};
@@ -12,6 +13,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
 use tokio::net::TcpStream;
+use tokio::time::Instant;
 use tokio_rustls::client::TlsStream;
 use tokio_rustls::{rustls, TlsConnector};
 use tokio_tungstenite::tungstenite::error::CapacityError;
@@ -96,26 +98,40 @@ impl Endpoint {
         }
     }
 
+    /// Signs in once and asks for every one of `calls`, within the time limit
+    /// of one answer: what each was answered, or why nobody was signed in.
+    pub(super) async fn read<const N: usize>(
+        &self,
+        calls: [(&'static str, Value); N],
+    ) -> ProviderResult<[ProviderResult<Value>; N]> {
+        let deadline = Instant::now() + self.timeout;
+        let mut session = within(deadline, self.sign_in(deadline)).await?;
+        let answers = session.ask(calls).await;
+        session.close().await;
+        Ok(answers)
+    }
+
     /// Connects and signs in with the API key.
-    pub(super) async fn sign_in(&self) -> ProviderResult<Session> {
+    async fn sign_in(&self, deadline: Instant) -> ProviderResult<Session> {
         let key = secret(&self.token_file, "truenas API key").await?;
         if key.is_empty() {
             return Err(ProviderError::Invalid(
                 "truenas: the API key file is empty".into(),
             ));
         }
-        let socket = within(self.timeout, self.connect()).await?;
+        let socket = self.connect().await?;
         let mut session = Session {
             socket,
             sent: 0,
-            timeout: self.timeout,
+            deadline,
         };
         let login = json!([{
             "mechanism": "API_KEY_PLAIN",
             "username": self.username,
             "api_key": key,
         }]);
-        let answer = session.call("auth.login_ex", login).await?;
+        let [answer] = session.ask([("auth.login_ex", login)]).await;
+        let answer = answer?;
         let refused = |why: &str| Err(ProviderError::Unauthorized(format!("truenas: {why}")));
         match answer.get("response_type").and_then(Value::as_str) {
             Some("SUCCESS") => Ok(session),
@@ -156,28 +172,41 @@ impl Endpoint {
 
 type Socket = WebSocketStream<TlsStream<TcpStream>>;
 
-/// A signed-in connection.
-pub(super) struct Session {
+/// A connection, signed in after its first question.
+struct Session {
     socket: Socket,
     /// Requests sent, which numbers the next one.
     sent: u64,
-    timeout: Duration,
+    /// When what was not answered is given up.
+    deadline: Instant,
 }
 
 impl Session {
-    /// Calls `method` and waits for the answer with the same id: the server
-    /// may send events in between.
-    pub(super) async fn call(&mut self, method: &str, params: Value) -> ProviderResult<Value> {
-        self.sent += 1;
-        let id = self.sent;
-        let request = json!({"jsonrpc": "2.0", "id": id, "method": method, "params": params});
-        let socket = &mut self.socket;
-        within(self.timeout, async {
-            socket
-                .send(Message::text(request.to_string()))
-                .await
-                .map_err(broken)?;
-            while let Some(message) = socket.next().await {
+    /// Sends every call and gives each the answer with its id, in whatever
+    /// order they come: the server may send events in between. A call that is
+    /// not answered in time, or before the connection breaks, fails alone.
+    async fn ask<const N: usize>(
+        &mut self,
+        calls: [(&'static str, Value); N],
+    ) -> [ProviderResult<Value>; N] {
+        let first = self.sent + 1;
+        let mut answers: [Option<ProviderResult<Value>>; N] = [const { None }; N];
+        let methods = calls.each_ref().map(|(method, _)| *method);
+        let asked = within(self.deadline, async {
+            for (method, params) in calls {
+                self.sent += 1;
+                let request = json!({
+                    "jsonrpc": "2.0", "id": self.sent, "method": method, "params": params
+                });
+                let message = Message::text(request.to_string());
+                self.socket.send(message).await.map_err(broken)?;
+            }
+            while answers.iter().any(Option::is_none) {
+                let Some(message) = self.socket.next().await else {
+                    return Err(ProviderError::Unreachable(
+                        "truenas: the connection closed before the answer".into(),
+                    ));
+                };
                 // Pings are answered by the library; a close ends the stream.
                 let Message::Text(text) = message.map_err(broken)? else {
                     continue;
@@ -185,34 +214,44 @@ impl Session {
                 let mut answer: Value = serde_json::from_str(&text).map_err(|_| {
                     ProviderError::Invalid("truenas: response is not valid JSON".into())
                 })?;
-                if answer.get("id").and_then(Value::as_u64) != Some(id) {
+                let place = answer
+                    .get("id")
+                    .and_then(Value::as_u64)
+                    .and_then(|id| usize::try_from(id.checked_sub(first)?).ok())
+                    .filter(|place| *place < N);
+                let Some(place) = place else {
                     continue;
-                }
-                if let Some(error) = answer.get("error") {
-                    return Err(failed(method, error));
-                }
-                return answer.get_mut("result").map(Value::take).ok_or_else(|| {
-                    ProviderError::Invalid(format!("truenas: {method} answered without a result"))
+                };
+                let method = methods[place];
+                answers[place] = Some(match answer.get("error") {
+                    Some(error) => Err(failed(method, error)),
+                    None => answer.get_mut("result").map(Value::take).ok_or_else(|| {
+                        ProviderError::Invalid(format!(
+                            "truenas: {method} answered without a result"
+                        ))
+                    }),
                 });
             }
-            Err(ProviderError::Unreachable(
-                "truenas: the connection closed before the answer".into(),
-            ))
+            Ok(())
         })
-        .await
+        .await;
+        let unanswered = asked
+            .err()
+            .unwrap_or_else(|| ProviderError::Timeout("truenas: timed out".into()));
+        answers.map(|answer| answer.unwrap_or_else(|| Err(unanswered.clone())))
     }
 
     /// Says goodbye; the reading is complete whether or not the NAS hears it.
-    pub(super) async fn close(mut self) {
-        let _ = tokio::time::timeout(self.timeout, self.socket.close(None)).await;
+    async fn close(mut self) {
+        let _ = tokio::time::timeout_at(self.deadline, self.socket.close(None)).await;
     }
 }
 
 async fn within<T>(
-    limit: Duration,
+    deadline: Instant,
     step: impl Future<Output = ProviderResult<T>>,
 ) -> ProviderResult<T> {
-    tokio::time::timeout(limit, step)
+    tokio::time::timeout_at(deadline, step)
         .await
         .map_err(|_| ProviderError::Timeout("truenas: timed out".into()))?
 }

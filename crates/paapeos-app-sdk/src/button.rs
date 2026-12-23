@@ -106,6 +106,8 @@ pub(crate) fn call<'a>(
         action: app_action_id(manifest.app.id.as_str(), declared.id.as_str()),
         arguments,
         confirm: None,
+        // The server says it, from the manifest.
+        danger: false,
         then: None,
     };
     Ok((declared, command))

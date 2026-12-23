@@ -680,7 +680,7 @@ impl Settings {
 
     /// [`save_seeing`](Self::save_seeing) everything.
     #[cfg(test)]
-    async fn save(
+    pub(crate) async fn save(
         &self,
         actor: &Principal,
         expected: u64,

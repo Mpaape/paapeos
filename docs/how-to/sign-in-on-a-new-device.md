@@ -152,10 +152,10 @@ again. `paapeos devices approve` grants nothing.
 
 **Open my screens of installed apps and use their buttons** lets an installed
 app know the device is you, so it shows what it keeps for you there. A device
-approved before this existed does not have it, and says so where an app is:
-"This device was approved before it could open your own apps. Approve it
-again and tick 'Open my screens of installed apps and use their buttons', or
-ask whoever looks after the house to let it in as you."
+approved without it, or before it existed, says so where an app is: "This
+device was not allowed to open your own apps. To allow it, approve it again
+and tick 'Open my screens of installed apps and use their buttons', or ask
+whoever looks after the house to let it in as you."
 
 A
 program that cannot show a code gets [a credential of its own](give-a-program-its-own-credential.md)
@@ -188,7 +188,7 @@ seconds until it gets its credential.
 | Not approved yet | Granting operator, or letting in somebody else's device, needs the token you signed in with, typed again, or a fresh sign-in at the identity provider. The code and what you chose are still in the form. |
 | There is no person of this house by that name | The link named somebody who is not under **Settings → People**. Nothing was approved. |
 | You cannot grant a role above your own | A viewer can grant member or viewer, a member only member. |
-| Too many codes were looked up | More than 10 codes in a minute. Wait a minute. |
+| Too many attempts in a short time | More than 10 codes looked up or tokens mistyped in a minute. Wait as long as it says: until then the right token is refused too, so that nobody can guess it with a copied cookie. |
 
 A restart of the server cancels the codes that are waiting: ask again.
 

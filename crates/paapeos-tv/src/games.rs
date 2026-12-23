@@ -880,6 +880,7 @@ pub fn told(computer: &Computer, step: &Step, woke: bool, tr: Tr) -> Told {
         } else {
             tr.return_stays_in_paapeos.to_owned()
         },
+        ..Told::default()
     }
 }
 

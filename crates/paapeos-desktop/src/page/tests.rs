@@ -10,7 +10,20 @@ fn sign_in(code: &str, uri: &str, qr: Option<&str>) -> Screen {
         verification_uri: uri.into(),
         qr_svg: qr.map(Into::into),
         expires_in: 600,
+        now: false,
     }
+}
+
+#[test]
+fn a_server_that_began_to_ask_for_a_sign_in_says_so_with_the_code() {
+    let mut screen = sign_in("BCDF-GHJK", "https://paapeos.homelab.example/device", None);
+    let said = "This server now asks you to sign in.";
+    assert!(!render(&screen, &i18n(), Lang::En).contains(said));
+    if let Screen::SignIn { now, .. } = &mut screen {
+        *now = true;
+    }
+    let html = render(&screen, &i18n(), Lang::En);
+    assert!(html.contains(said) && html.contains("BCDF-GHJK"), "{html}");
 }
 
 #[test]

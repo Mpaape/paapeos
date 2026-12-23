@@ -278,8 +278,9 @@ It refuses, before anything is written, when:
 - `[server] public_url` is not set: it could not check that paapeOS
   still answers;
 - the reach is wider than the one declared: declare it first;
-- the declarations, or the routes in front of the service, cannot be
-  read;
+- the declarations cannot be read, or not every proxy and tunnel answered:
+  the service might stay open through the silent one. The same when one you
+  may not see leads to the service;
 - the cluster's proxy is not ingress-nginx (its allow-list annotation
   means nothing to Traefik and others, so paapeOS does not count it
   either), or the Traefik outside it has no `dynamic_dir`;

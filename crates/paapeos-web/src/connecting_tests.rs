@@ -132,6 +132,11 @@ async fn an_approver_with_one_role_to_give_chooses_none() {
 
 /// Ana's browser, let in by its code.
 async fn member_cookie(server: &Router, _store: &Arc<MemoryStore>) -> String {
+    member_let_in(server).await.0
+}
+
+/// The same, with the answer that let it in.
+async fn member_let_in(server: &Router) -> (String, Answer) {
     let (phone, _) = sign_in(server, OPERATOR, PHONE, true).await;
     let asked = call(server, "POST", "/login/device", &[("user-agent", TV)], "").await;
     let waiting = asked.cookie(auth::DEVICE_LOGIN_COOKIE).unwrap().0;
@@ -141,7 +146,8 @@ async fn member_cookie(server: &Router, _store: &Arc<MemoryStore>) -> String {
     let done = decide_with(server, &phone, &user_code, "approve", "member", &more).await;
     assert_eq!(done.status, StatusCode::OK, "{}", done.body);
     let entered = open(server, &waiting, "/login/device").await;
-    entered.cookie(auth::SESSION_COOKIE).expect("a session").0
+    let cookie = entered.cookie(auth::SESSION_COOKIE).expect("a session").0;
+    (cookie, entered)
 }
 
 /// A house whose certificates come from an authority of its own.
@@ -484,4 +490,186 @@ async fn revoking_asks_first_and_names_the_device() {
     let path = format!("/device?code={user_code}&for=ana");
     let page = open(&server, &phone, &path).await.body;
     assert!(page.contains("will act as ana"), "{page}");
+}
+
+#[tokio::test]
+async fn a_member_let_in_by_a_code_lands_on_a_page_they_may_open() {
+    let (server, _, _) = house("[people.ana]\nrole = \"member\"\n").await;
+    let (cookie, entered) = member_let_in(&server).await;
+    let to = entered.location();
+    assert_ne!(to, "/", "a member's home is not the overview");
+    assert_eq!(open(&server, &cookie, to).await.status, StatusCode::OK);
+}
+
+const DESK: &str = "paapeos_second-operator-0123456789abcdef";
+const WINDOW: Duration = Duration::from_secs(4);
+
+/// Ana's house with two operators, `phone` and `desk`, who may fail ten
+/// proofs in [`WINDOW`].
+async fn house_of_two(store: &Arc<MemoryStore>) -> Router {
+    let raw = auth_toml(&[
+        ("phone", "operator", OPERATOR),
+        ("desk", "operator", DESK),
+        ("tv", "viewer", VIEWER),
+    ]);
+    let limit = paapeos_app::ActionLimit {
+        burst: 10,
+        window: WINDOW,
+    };
+    let with = |auth: Auth| {
+        auth.with_lookup_limit(limit)
+            .with_credentials(store.clone(), store.clone())
+    };
+    let roster = "[people.ana]\nrole = \"member\"\n";
+    server_of(store, &raw, with, roster, Providers::default()).await
+}
+
+/// An operator's browser, and the code of a device that waits.
+struct Prover<'a> {
+    server: &'a Router,
+    cookie: String,
+    csrf: String,
+    code: String,
+}
+
+impl Prover<'_> {
+    async fn new<'a>(server: &'a Router, token: &str) -> Prover<'a> {
+        let (cookie, _) = sign_in(server, token, PHONE, true).await;
+        let csrf = csrf_in(&open(server, &cookie, "/credentials").await.body);
+        let code = ask_for_a_code(server, "ana-phone").await;
+        Prover {
+            server,
+            cookie,
+            csrf,
+            code: code["user_code"].as_str().unwrap().to_string(),
+        }
+    }
+
+    /// Asks one of the three things that take a proof, with `token` as it.
+    async fn ask(&self, path: &str, token: &str) -> Answer {
+        let asked = match path {
+            "/device/invite" => "person=ana".to_string(),
+            "/device" => format!("code={}&person=ana&role=member&decision=approve", self.code),
+            _ => "name=helper&kind=agent&role=operator".to_string(),
+        };
+        let body = format!("{asked}&csrf={}&token={token}", self.csrf);
+        let headers = [("cookie", self.cookie.as_str()), FORM];
+        call(self.server, "POST", path, &headers, &body).await
+    }
+}
+
+/// What takes a proof, and what it answers when the proof holds.
+const PROVED: [(&str, StatusCode); 3] = [
+    ("/credentials", StatusCode::CREATED),
+    ("/device/invite", StatusCode::OK),
+    ("/device", StatusCode::OK),
+];
+
+#[tokio::test]
+async fn past_the_limit_the_right_token_is_refused_until_the_window_ends() {
+    let store = Arc::new(MemoryStore::default());
+    let server = house_of_two(&store).await;
+    let phone = Prover::new(&server, OPERATOR).await;
+    let desk = Prover::new(&server, DESK).await;
+    // Every route counts in the one window.
+    for (path, _) in PROVED.iter().cycle().take(10) {
+        let refused = phone.ask(path, "guess").await;
+        assert_eq!(refused.status, StatusCode::FORBIDDEN, "{path}");
+    }
+    let eleventh = phone.ask("/device/invite", "guess").await;
+    assert_eq!(eleventh.status, StatusCode::TOO_MANY_REQUESTS);
+    for (path, _) in PROVED {
+        let right = phone.ask(path, OPERATOR).await;
+        assert_eq!(right.status, StatusCode::TOO_MANY_REQUESTS, "{path}");
+        let says = "Too many attempts in a short time. Wait ";
+        assert!(right.body.contains(says), "{path}: {}", right.body);
+    }
+    // The API says when to come back.
+    let json = [
+        ("cookie", phone.cookie.as_str()),
+        ("content-type", "application/json"),
+        ("x-csrf-token", phone.csrf.as_str()),
+    ];
+    let body = r#"{"name":"helper","kind":"agent","role":"operator"}"#;
+    let refused = call(&server, "POST", "/api/v1/credentials", &json, body).await;
+    assert_eq!(refused.status, StatusCode::TOO_MANY_REQUESTS);
+    assert!(refused.headers.contains_key("retry-after"));
+    // Another person is not held back.
+    for (path, taken) in PROVED {
+        let right = desk.ask(path, DESK).await;
+        assert_eq!(right.status, taken, "{path}: {}", right.body);
+        if path == "/credentials" {
+            let listed = open(&server, &desk.cookie, path).await.body;
+            let id = listed.split("name=\"id\" value=\"").nth(1).unwrap();
+            let id = id.split('"').next().unwrap();
+            let revoke = format!("id={id}&csrf={}", desk.csrf);
+            let headers = [("cookie", desk.cookie.as_str()), FORM];
+            call(&server, "POST", "/credentials/revoke", &headers, &revoke).await;
+        }
+    }
+    // Once the window is over the right one is taken.
+    let ends = tokio::time::Instant::now() + 3 * WINDOW;
+    for (path, taken) in PROVED {
+        let answer = loop {
+            let answer = phone.ask(path, OPERATOR).await;
+            let over = answer.status != StatusCode::TOO_MANY_REQUESTS;
+            if over || tokio::time::Instant::now() > ends {
+                break answer;
+            }
+            tokio::time::sleep(Duration::from_millis(100)).await;
+        };
+        assert_eq!(answer.status, taken, "{path}: {}", answer.body);
+    }
+}
+
+/// The refusals of `actor` in the audit log.
+async fn refused_rows(store: &MemoryStore, actor: &str) -> usize {
+    let refused = |outcome: &paapeos_core::model::AuditOutcome| {
+        matches!(outcome, paapeos_core::model::AuditOutcome::Refused(_))
+    };
+    let log = store.recent(200).await.unwrap();
+    log.iter()
+        .filter(|event| event.actor == actor && refused(&event.outcome))
+        .count()
+}
+
+#[tokio::test]
+async fn a_loop_of_refusals_does_not_fill_the_audit_log() {
+    let store = Arc::new(MemoryStore::default());
+    let server = server_with_people(&store, "[people.ana]\nrole = \"member\"\n").await;
+    let phone = Prover::new(&server, OPERATOR).await;
+    for _ in 0..12 {
+        phone.ask("/device/invite", "guess").await;
+    }
+    assert_eq!(refused_rows(&store, "phone").await, 11, "and the limiter's");
+}
+
+#[tokio::test]
+async fn refusals_of_a_bearer_token_are_recorded_up_to_a_limit_too() {
+    let approve = "/api/v1/device/approve";
+    for (path, token, actor) in [
+        (INVITE, VIEWER, "tv"),
+        (approve, VIEWER, "tv"),
+        // A right token refused for what it asks.
+        (INVITE, OPERATOR, "phone"),
+        (approve, OPERATOR, "phone"),
+    ] {
+        let store = Arc::new(MemoryStore::default());
+        let server = server_with_people(&store, "[people.ana]\nrole = \"member\"\n").await;
+        let person = if token == OPERATOR { "zoe" } else { "ana" };
+        for _ in 0..12 {
+            let body = serde_json::json!({ "person": person, "code": "BCDF-GHJK" });
+            let body = match path {
+                INVITE => serde_json::json!({ "person": person }),
+                _ => body,
+            };
+            let refused = device_post(&server, path, token, body).await;
+            assert_eq!(refused.status, StatusCode::FORBIDDEN, "{path} {actor}");
+        }
+        assert_eq!(refused_rows(&store, actor).await, 11, "{path} {actor}");
+        // It holds back the log, not the token.
+        let ana = serde_json::json!({ "person": "ana" });
+        let made = device_post(&server, INVITE, OPERATOR, ana).await;
+        assert_eq!(made.status, StatusCode::OK, "{path} {actor}");
+    }
 }

@@ -1,4 +1,5 @@
-# Example values only: set your own image and address where you run it.
+# Example values only: set your own address where you run it, and in the image
+# the owner of the repository whose release.yml pushed it.
 services:
   @id@:
     image: ghcr.io/example-owner/@id@:0.1.0

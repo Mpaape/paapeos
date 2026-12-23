@@ -38,6 +38,8 @@ mod tests;
 mod updates;
 
 pub use operations::{Begun, Operations};
+pub use security_calls::confirmed;
+pub(crate) use security_calls::refused_reach;
 pub(crate) use tagging::current as operation_now;
 pub use tagging::{tagged, within};
 
@@ -673,7 +675,7 @@ impl Service {
 
     /// Runs the action `id` for `actor`. See the [module](self) for the
     /// steps. `key` is the caller's `Idempotency-Key`; `lang` the language
-    /// an app, or an operation that follows a player, answers in.
+    /// an app, a refused reach or an operation that follows a player answers in.
     ///
     /// # Errors
     ///
@@ -742,7 +744,7 @@ impl Service {
                 Decision::Allowed | Decision::Hidden => {}
             }
             return self
-                .dry_run(asker, actor, &spec, arguments)
+                .dry_run(asker, actor, &spec, arguments, lang)
                 .await
                 .map(Called::DryRun)
                 .map_err(CallError::from);
@@ -881,7 +883,7 @@ impl Service {
             RESTART => self.run_restart(actor, arguments).await,
             NETWORK_ACT => self.run_network(actor, arguments).await,
             EXPOSURE_DECLARE | EXPOSURE_APPLY | CERTIFICATES_RENEW => {
-                self.run_exposure(actor, &spec.id, &arguments).await
+                self.run_exposure(actor, &spec.id, &arguments, lang).await
             }
             NETWORKING_SPEEDTEST => self.run_networking_speedtest(actor).await,
             HOME_ACT => self.run_home(asker, actor, arguments).await,
@@ -1365,11 +1367,12 @@ impl Service {
     ) -> Result<Ran, Refused> {
         use crate::media_watch::operation_state;
         let (source, request) = read::<WatchArguments>(&arguments)?.parts();
+        let resume = request.resume;
         let answer = self
             .media_watch(asker, None, &source, request)
             .await
             .map_err(|error| self.watch_error(error))?;
-        let status = answer.status();
+        let status = answer.status(resume);
         Ok(Ran {
             state: operation_state(&status),
             detail: Some(status.sentence(Lang::parse(lang).unwrap_or(Lang::En))),
@@ -1628,17 +1631,19 @@ impl Service {
         Ok(done(result))
     }
 
-    /// What `spec` would do with `arguments`, changing nothing.
+    /// What `spec` would do with `arguments`, changing nothing; what it says
+    /// of a reach is in `lang`.
     async fn dry_run(
         &self,
         asker: &Asker,
         actor: &Principal,
         spec: &ActionSpec,
         arguments: Map<String, Value>,
+        lang: &str,
     ) -> Result<DryRun, ErrorBody> {
         match spec.id.as_str() {
             id if is_settings(id) => self.settings_dry_run(asker, actor, id, &arguments).await,
-            EXPOSURE_APPLY => self.exposure_dry_run(actor, &arguments).await,
+            EXPOSURE_APPLY => self.exposure_dry_run(actor, &arguments, lang).await,
             MEDIA_WATCH => {
                 let (source, request) = read::<WatchArguments>(&arguments)?.parts();
                 let there = self

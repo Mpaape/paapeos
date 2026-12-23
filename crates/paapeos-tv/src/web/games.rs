@@ -255,9 +255,15 @@ async fn load(shown: u32, server: String, credential: Option<String>) {
 }
 
 /// Asks the server for its games, which says whether the bar offers them: a
-/// server without games, or that shows this account none, has no entry.
-pub(super) async fn look(server: &str, credential: Option<&str>) -> Option<Screen> {
-    match screen(server, "ui", credential).await {
+/// server without games, or that shows this account none, has no entry. An
+/// answer that comes once the place `shown` was left says nothing: somebody
+/// may have signed out meanwhile.
+async fn look(shown: u32, server: &str, credential: Option<&str>) -> Option<Screen> {
+    let answer = screen(server, "ui", credential).await;
+    if !current(shown) {
+        return None;
+    }
+    match answer {
         Ok(games) if !rules::unset(&games) => {
             ANSWERS.set(true);
             Some(games)
@@ -273,10 +279,11 @@ pub(super) async fn look(server: &str, credential: Option<&str>) -> Option<Scree
 /// The rows of the home screen: the games played last, and the others with
 /// the computers. `None` for one with nothing to show.
 pub(super) async fn home_rows(
+    shown: u32,
     server: &str,
     credential: Option<&str>,
 ) -> (Option<Band>, Option<Band>) {
-    let Some(games) = look(server, credential).await else {
+    let Some(games) = look(shown, server, credential).await else {
         return (None, None);
     };
     let playable = format!("library/ui?playable=true&limit={}", rules::ON_HOME);

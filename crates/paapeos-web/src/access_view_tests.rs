@@ -718,7 +718,7 @@ async fn a_device_watches_on_itself_and_an_operator_on_any_player() {
     }
     assert_eq!(
         status,
-        json!({"state": "playing", "player": player, "reason": null, "players": []})
+        json!({"state": "playing", "player": player, "reason": null, "players": [], "resume": true})
     );
     // Nobody else reads it.
     let other = get_as(&server, &path, OPERATOR).await.unwrap();

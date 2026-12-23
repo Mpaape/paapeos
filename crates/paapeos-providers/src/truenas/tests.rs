@@ -342,6 +342,80 @@ async fn a_nas_that_stops_answering_times_out() {
     let nas = server.nas_with(Some(&server.dir.join("ca.pem")), 1);
     let error = nas.pools().await.unwrap_err();
     assert!(matches!(error, ProviderError::Timeout(_)), "{error:?}");
+    // Only that part: the others came over the same connection.
+    assert_eq!(nas.machines().await.unwrap()[0].name, "nas");
+    assert_eq!(nas.disks().await.unwrap().len(), 3);
+}
+
+#[tokio::test]
+async fn parts_read_at_once_are_one_sign_in_and_later_another() {
+    let server = serve(Nas::default()).await;
+    let mut nas = server.nas();
+    nas.kept_for = Duration::from_millis(500);
+    let signed_in = || {
+        let methods = server.methods();
+        methods.iter().filter(|m| *m == "auth.login_ex").count()
+    };
+    let (machines, pools, disks, alerts) =
+        tokio::join!(nas.machines(), nas.pools(), nas.disks(), nas.alerts());
+    assert_eq!(machines.unwrap().len(), 1);
+    assert_eq!(pools.unwrap().len(), 3);
+    assert_eq!(disks.unwrap().len(), 3);
+    assert_eq!(alerts.unwrap().len(), 2);
+    assert_eq!(signed_in(), 1);
+    assert_eq!(server.methods().len(), 7, "a connection, a sign-in, five");
+    tokio::time::sleep(nas.kept_for).await;
+    nas.pools().await.unwrap();
+    assert_eq!(signed_in(), 2);
+    assert_eq!(server.nas().kept_for, KEPT_FOR);
+}
+
+#[tokio::test]
+async fn a_refused_sign_in_is_not_tried_again_by_each_part() {
+    let server = serve(Nas {
+        login: "AUTH_ERR",
+        ..Nas::default()
+    })
+    .await;
+    let nas = server.nas();
+    let (machines, pools, disks, alerts) =
+        tokio::join!(nas.machines(), nas.pools(), nas.disks(), nas.alerts());
+    for error in [
+        machines.unwrap_err(),
+        pools.unwrap_err(),
+        disks.unwrap_err(),
+        alerts.unwrap_err(),
+    ] {
+        assert!(matches!(error, ProviderError::Unauthorized(_)), "{error:?}");
+    }
+    assert_eq!(server.methods(), ["/api/current", "auth.login_ex"]);
+}
+
+#[tokio::test]
+async fn a_reader_that_gives_up_leaves_the_others_their_turn() {
+    let server = serve(Nas {
+        silent: "alert.list",
+        ..Nas::default()
+    })
+    .await;
+    let nas = server.nas_with(Some(&server.dir.join("ca.pem")), 1);
+    let hasty = tokio::time::timeout(Duration::from_millis(300), nas.pools());
+    let (hasty, patient) = tokio::join!(hasty, nas.pools());
+    assert!(hasty.is_err());
+    assert_eq!(patient.unwrap().len(), 3);
+}
+
+#[tokio::test]
+async fn disks_are_shown_without_temperatures_that_never_come() {
+    let server = serve(Nas {
+        silent: "disk.temperatures",
+        ..Nas::default()
+    })
+    .await;
+    let nas = server.nas_with(Some(&server.dir.join("ca.pem")), 1);
+    let disks = nas.disks().await.unwrap();
+    assert_eq!(disks.len(), 3);
+    assert!(disks.iter().all(|disk| disk.temperature_celsius.is_none()));
 }
 
 #[tokio::test]

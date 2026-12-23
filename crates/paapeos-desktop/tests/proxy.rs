@@ -102,21 +102,21 @@ async fn the_shell_and_the_api_come_through_with_the_credential() {
     assert_eq!(me.status, 200);
     let me: serde_json::Value = serde_json::from_slice(&me.body).unwrap();
     assert_eq!(me["name"], "owner");
-    assert!(!proxy.forward(get("/api/v1/whoami")).await.revoked);
+    assert!(!proxy.forward(get("/api/v1/whoami")).await.refused);
 }
 
 #[tokio::test]
-async fn a_credential_the_server_refuses_is_reported_as_revoked() {
+async fn what_the_server_refuses_is_reported_with_a_credential_or_without() {
     let url = serve().await;
     let proxy = proxy(&url, Some("paapeos_device_gone_0123"));
     let answer = proxy.forward(get("/api/v1/sessions")).await;
     assert_eq!(answer.status, 401);
-    assert!(answer.revoked);
-    // Without a credential, a refusal is only a refusal.
+    assert!(answer.refused);
+    // Without one too: the server may have begun to ask for a sign-in.
     let anonymous = self::proxy(&url, None);
     let answer = anonymous.forward(get("/api/v1/sessions")).await;
     assert_eq!(answer.status, 401);
-    assert!(!answer.revoked);
+    assert!(answer.refused);
 }
 
 #[tokio::test]

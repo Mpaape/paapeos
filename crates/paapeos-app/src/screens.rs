@@ -2736,6 +2736,7 @@ mod tests {
         use crate::MediaServer;
         use paapeos_core::model::{Library, Playback};
         let library = |title: &str, kind: &str, items| Library {
+            id: None,
             title: title.to_string(),
             kind: kind.to_string(),
             items: Some(items),
@@ -2794,6 +2795,49 @@ mod tests {
                 offset: None,
             })
         );
+    }
+
+    #[test]
+    fn two_libraries_of_one_name_open_each_its_own() {
+        use crate::MediaServer;
+        use paapeos_core::media_catalog::{CatalogLibrary, CatalogSource};
+        use paapeos_core::model::Library;
+        let catalog = CatalogSource {
+            id: "films".to_string(),
+            name: "Films".to_string(),
+            libraries: ["1", "2"]
+                .map(|id| CatalogLibrary {
+                    id: id.to_string(),
+                    title: "Films".to_string(),
+                    kind: "movie".to_string(),
+                })
+                .to_vec(),
+            error: None,
+            plays_here: true,
+        };
+        let server = MediaServer {
+            name: "Films".to_string(),
+            libraries: Section::Ready(Vec::new()),
+            playing: Section::Ready(Vec::new()),
+            catalog: Some(catalog),
+        };
+        let opens = |id: Option<&str>| {
+            let library = Library {
+                id: id.map(str::to_string),
+                title: "Films".to_string(),
+                kind: "movie".to_string(),
+                items: None,
+            };
+            match titles::library_target(&server, &library)? {
+                Target::MediaLibrary { library, .. } => Some(library),
+                other => panic!("{other:?}"),
+            }
+        };
+        assert_eq!(opens(Some("1")).as_deref(), Some("1"));
+        assert_eq!(opens(Some("2")).as_deref(), Some("2"));
+        // One the catalogue does not hold is not another of the same name.
+        assert_eq!(opens(Some("9")), None);
+        assert_eq!(opens(None).as_deref(), Some("1"));
     }
 
     #[test]
