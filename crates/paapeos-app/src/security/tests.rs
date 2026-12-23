@@ -920,3 +920,87 @@ async fn a_service_that_is_not_http_is_not_asked_for_a_page() {
     let _ = service.security().await;
     assert_eq!(pages.asked.load(Ordering::SeqCst), 0);
 }
+
+/// Signs by putting a mark before the profile, or cannot.
+struct Marks(bool);
+
+#[async_trait]
+impl ProfileSigner for Marks {
+    async fn sign(
+        &self,
+        profile: &[u8],
+        _: u64,
+    ) -> ProviderResult<paapeos_core::exposure::certs::SignedProfile> {
+        if !self.0 {
+            return Err(paapeos_core::ports::ProviderError::Invalid(
+                "/etc/paapeos/profile.pem: it has ended".into(),
+            ));
+        }
+        Ok(paapeos_core::exposure::certs::SignedProfile {
+            bytes: [b"signed:", profile].concat(),
+            by: paapeos_core::exposure::certs::SignedBy {
+                subject: "CN=home.example.org".into(),
+                issuer: "CN=A public authority".into(),
+                not_after: Some(1_800_000_000),
+            },
+        })
+    }
+}
+
+#[tokio::test]
+async fn a_profile_that_cannot_be_signed_is_served_as_it_is_and_the_screen_says_why() {
+    use crate::screens::security::{certificate_blocks, trust};
+    use paapeos_core::presentation::i18n::{I18n, Lang};
+
+    let i18n = I18n::load().unwrap();
+    let tx = crate::screens::Texts {
+        i18n: &i18n,
+        lang: Lang::En,
+        site: "lab",
+        adapters: &[],
+        caller: None,
+        asker: &paapeos_core::people::NOBODY,
+    };
+    for signer in [None, Some(true), Some(false)] {
+        let mut part = SecurityPart::new(Settings::default());
+        part.profile_signer = signer.map(|works| Arc::new(Marks(works)) as Arc<dyn ProfileSigner>);
+        let service = Service::new(Providers::default(), Vec::new(), Duration::from_millis(500))
+            .with_security(part);
+        let served = service.signed_profile("profile".into()).await;
+        let expected: &[u8] = if signer == Some(true) {
+            b"signed:profile"
+        } else {
+            b"profile"
+        };
+        assert_eq!(served, expected);
+
+        let mut certificates = service.security().await.certificates.clone();
+        let shown = serde_json::to_string(&certificate_blocks(&tx, &certificates, 0)).unwrap();
+        assert_eq!(
+            shown.contains("CN=A public authority"),
+            signer == Some(true)
+        );
+        assert_eq!(shown.contains("it has ended"), signer == Some(false));
+        assert_eq!(
+            shown.contains(&tx.t("security.profile_failed")),
+            signer == Some(false)
+        );
+
+        // Anyone may read this one: whether it is signed, not why it is not.
+        certificates.authority = Some(Authority {
+            subject: "CN=House".into(),
+            fingerprint: "AB:CD".into(),
+            not_after: None,
+            constraints: None,
+            pem: String::new(),
+        });
+        let shown = serde_json::to_string(&trust(&tx, &certificates, None)).unwrap();
+        assert_eq!(shown.contains("CN=home.example.org"), signer == Some(true));
+        assert_eq!(
+            shown.contains(&tx.t("trust.profile_unsigned")),
+            signer != Some(true)
+        );
+        assert!(shown.contains(&tx.t("trust.profile_compare")));
+        assert!(!shown.contains("/etc/paapeos"));
+    }
+}

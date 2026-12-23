@@ -213,6 +213,17 @@ impl Asker {
                 .is_some_and(|principal| principal.role.for_people())
     }
 
+    /// Whether they read who the people are and the rules of access: an
+    /// operator who is a person, never a viewer nor a program (ADR 44, 49).
+    #[must_use]
+    pub fn reads_roster(&self) -> bool {
+        self.is_person()
+            && self
+                .principal
+                .as_ref()
+                .is_some_and(|who| who.role.may_act())
+    }
+
     /// The person whose `what` this caller may read: themselves when they
     /// are a person, the person who granted it when a program's credential
     /// was granted `what`, and nobody otherwise.

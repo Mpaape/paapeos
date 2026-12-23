@@ -1361,6 +1361,7 @@ fn core_catalog() -> Vec<Route> {
         route("GET", "/api/v1/media/requests", Api, "The newest media requests, each followed to where it is now", || get(media_requests::followed)).with(Access::Act).for_members(),
         route("GET", "/api/v1/media/search", Api, "Find films and series in the house's catalogues and among those that may be requested", || get(media_requests::everywhere)).with(Access::Act).for_members(),
         route("POST", "/api/v1/media/requests/{source}", Api, "Submit one confirmed media request", || post(media_requests::submit)).with(Access::Act).for_members(),
+        route("GET", "/api/v1/media/requests/{source}/picture/{item}", Api, "A picture of a title that may be requested or was", || get(media_titles::wanted)).with(Access::Act).for_members(),
         route("GET", "/api/v1/media/catalog", Api, "Libraries available for direct playback", || get(media_catalog::catalog)).with(Access::Act).for_members(),
         route("GET", "/api/v1/media/home", Api, "The home screen of the media sources: continue watching, recently added and a shelf for each library", || get(media_titles::home)).with(Access::Act).for_members(),
         route("GET", "/api/v1/media/catalog/{source}/titles/{library}", Api, "A page of the films or series of a library", || get(media_titles::titles)).with(Access::Act).for_members(),
@@ -1714,6 +1715,15 @@ fn core_catalog() -> Vec<Route> {
             "The screen of a place a screen leads to ({kind, ...} as a card or cell carried it), as generic blocks, translated: for any front end",
             || post(api::api_open),
         )
+        .for_members(),
+        route(
+            "POST",
+            "/api/v1/qr",
+            Api,
+            "The QR code of a text ({text}, at most 2 KiB) as {side, path}, for a front end that shows a secret once; nothing is logged or kept",
+            || post(api::api_qr),
+        )
+        .with(Access::Act)
         .for_members(),
         route(
             "POST",

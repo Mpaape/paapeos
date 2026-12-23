@@ -6,7 +6,7 @@ use crate::Service;
 use futures::future::join_all;
 use futures::stream::{self, StreamExt};
 use paapeos_core::media_requests::{
-    Fetching, Followed, Following, Kind, Open, Progress, Reason, Tracked, Unanswered,
+    Fetching, Followed, Following, Kind, Open, Progress, Reason, Tracked, Unanswered, Wanted,
 };
 use paapeos_core::model::Principal;
 use paapeos_core::ports::{MediaProvider, ProviderError, ProviderResult};
@@ -155,6 +155,10 @@ fn join(tracked: Vec<(String, Tracked)>, fetching: &[Fetching]) -> Vec<Followed>
     tracked
         .into_iter()
         .map(|(source, one)| {
+            let picture = one.tmdb.filter(|_| one.poster).map(|id| {
+                let kind = one.kind;
+                Wanted { kind, id }.address(&source)
+            });
             let mut followed = Followed {
                 id: format!("{source}/{}", one.id),
                 source,
@@ -171,6 +175,7 @@ fn join(tracked: Vec<(String, Tracked)>, fetching: &[Fetching]) -> Vec<Followed>
                 tmdb: one.tmdb,
                 tvdb: one.tvdb,
                 open: None,
+                picture,
             };
             // Without the id a queue goes by, nothing says how far it is.
             let known = match one.kind {
@@ -243,6 +248,7 @@ impl Service {
         for (source, answer) in asked {
             match answer {
                 Ok(Ok(found)) => {
+                    self.wanted.asked(&source, &found);
                     tracked.extend(found.into_iter().map(|one| (source.clone(), one)));
                 }
                 _ => errors.push(Unanswered {
@@ -386,6 +392,7 @@ mod tests {
             state,
             asked_by: Some("ana".into()),
             asked_at: Some(format!("2026-12-{day:02}T18:00:00.000Z")),
+            poster: false,
         }
     }
 

@@ -247,6 +247,7 @@ A bridge to the MCP endpoint, for agents and scripts that cannot speak MCP. With
 ```sh
 paapeos call infra --json
 paapeos call restart_workload '{"source":"cluster","scope":"web","kind":"service","name":"site"}'
+paapeos call media_find '{"query":"A Film"}'
 ```
 
 `call` asks for no confirmation: the server enforces the role and audits the action. A tool that reports a failure exits with code 6.
@@ -346,6 +347,8 @@ paapeos actions                                   # the list: id, role, what it 
 paapeos actions run restart_workload namespace=web kind=Deployment name=site --wait
 paapeos actions run pool_submit --arguments "$(cat task.json)" --dry-run
 paapeos actions run pool_cancel task=7 --idempotency-key cancel-7 --yes
+paapeos actions run media_request source=requests kind=movie id=603 confirm=true
+paapeos actions run media_subtitle source=subtitles kind=film tmdb=603 imdb=tt0133093 language=pt confirm=true --wait
 paapeos actions operation op-3f2a9c0d1e4b5a67 --wait
 ```
 
