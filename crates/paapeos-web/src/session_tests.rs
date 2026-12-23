@@ -704,7 +704,7 @@ async fn a_signed_in_browser_is_led_from_an_invitation_to_the_applications() {
     let page = call(&router, "GET", "/get", &[("cookie", &cookie)], "").await;
     assert_eq!(page.status, StatusCode::OK);
     let nobody = call(&router, "GET", "/get", &[("accept", "text/html")], "").await;
-    assert_eq!(nobody.location(), "/login?next=%2Fget");
+    assert_eq!(nobody.location(), "/login?next=/get");
 }
 
 /// User agents of the programs that fetch a link pasted in a chat or a
