@@ -129,9 +129,15 @@ scan reads: every page of OSV is followed, up to ten, and what is listed is
 true). Screens show "not checked" and never "no vulnerabilities" for
 anything but `checked` with none found. What an image holds is kept by
 digest across scans and restarts, and forgotten once no item runs it or
-could become it. Language
-packages inside an image (a `go.sum`, a `package-lock.json`) are not read
-yet: the coverage says `os packages only`.
+could become it. The same
+layer reader takes the libraries of applications where their installers name
+them: Python's `*.dist-info/METADATA`, the `package.json` of each package
+under `node_modules`, and the list of crates `cargo auditable` puts in an
+executable (read with `auditable-info`). They are asked of OSV under
+`PyPI`, npm and crates.io, and the coverage says that system packages and
+Python, Node and Rust libraries were read. Go, Java and other libraries are
+not (no crate was found that reads Go's build information); an image with a
+part that could not be read is `partial`.
 
 ### 4. What to do, by risk
 

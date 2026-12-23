@@ -11,7 +11,8 @@
 //! - the rules, which know no browser and are tested wherever the workspace
 //!   is: [`focus`] (the arrows), [`nav`] (the return key and what the bar
 //!   offers), [`page`] (what the rows are made of), [`catalog`] (what
-//!   the media servers hold, as shelves and pages), [`watch`] (handing a film
+//!   the media servers hold, as shelves and pages), [`follow`] (what was asked
+//!   for, and the subtitles of a title), [`watch`] (handing a film
 //!   to the media server's application), [`player`] (the keys over a film
 //!   played here), [`this_tv`] (who is signed in, and signing out) and [`diagnosis`] (what is measured);
 //! - the half that draws and measures, compiled only for
@@ -25,6 +26,7 @@ pub mod catalog;
 pub mod diagnosis;
 pub mod draw;
 pub mod focus;
+pub mod follow;
 pub mod media;
 pub mod nav;
 pub mod page;

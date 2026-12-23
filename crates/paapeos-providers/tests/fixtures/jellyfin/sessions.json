@@ -1,22 +1,138 @@
 [
   {
+    "PlayState": {
+      "CanSeek": false,
+      "IsPaused": false,
+      "IsMuted": false,
+      "RepeatMode": "RepeatNone",
+      "PlaybackOrder": "Default"
+    },
+    "AdditionalUsers": [],
+    "Capabilities": {
+      "PlayableMediaTypes": [],
+      "SupportedCommands": [],
+      "SupportsMediaControl": false,
+      "SupportsPersistentIdentifier": true
+    },
+    "RemoteEndPoint": "192.0.2.10",
+    "PlayableMediaTypes": [],
+    "Id": "1fec59b8ddb8ce14bf5256a938c830d2",
+    "UserId": "39f273dd917247da9a3befc0df96dd2f",
     "UserName": "ana",
-    "Client": "Jellyfin Web",
-    "DeviceName": "Firefox",
-    "NowPlayingItem": { "Name": "Pilot", "SeriesName": "Example Series", "Type": "Episode" },
-    "PlayState": { "IsPaused": false }
-  },
-  {
-    "UserName": "bo",
-    "Client": "Jellyfin Android TV",
-    "DeviceName": "Living room",
-    "NowPlayingItem": { "Name": "A Film", "Type": "Movie" },
-    "PlayState": { "IsPaused": true }
-  },
-  {
-    "UserName": "cy",
-    "Client": "Jellyfin Web",
+    "Client": "live",
+    "LastActivityDate": "2026-12-22T23:28:12.2493257Z",
+    "LastPlaybackCheckIn": "0001-01-01T00:00:00.0000000Z",
     "DeviceName": "Laptop",
-    "PlayState": { "IsPaused": false }
+    "DeviceId": "live-Laptop",
+    "ApplicationVersion": "1.0",
+    "IsActive": true,
+    "SupportsMediaControl": false,
+    "SupportsRemoteControl": false,
+    "NowPlayingQueue": [],
+    "HasCustomDeviceName": false,
+    "ServerId": "709c50539daf43a3abf1ca4013cf5c02",
+    "SupportedCommands": []
+  },
+  {
+    "PlayState": {
+      "PositionTicks": 10000000,
+      "CanSeek": true,
+      "IsPaused": false,
+      "IsMuted": false,
+      "MediaSourceId": "fe8812d465642b6d29eff51635d34928",
+      "PlayMethod": "DirectPlay",
+      "RepeatMode": "RepeatNone",
+      "PlaybackOrder": "Default"
+    },
+    "AdditionalUsers": [],
+    "Capabilities": {
+      "PlayableMediaTypes": [],
+      "SupportedCommands": [],
+      "SupportsMediaControl": false,
+      "SupportsPersistentIdentifier": true
+    },
+    "RemoteEndPoint": "192.0.2.10",
+    "PlayableMediaTypes": [],
+    "Id": "8708910c948ded5bb727cd14207b0edd",
+    "UserId": "39f273dd917247da9a3befc0df96dd2f",
+    "UserName": "ana",
+    "Client": "live",
+    "LastActivityDate": "2026-12-22T23:28:12.1063445Z",
+    "LastPlaybackCheckIn": "2026-12-22T23:28:12.106345Z",
+    "DeviceName": "Tablet",
+    "NowPlayingItem": {
+      "Name": "Paper Boat",
+      "Id": "fe8812d465642b6d29eff51635d34928",
+      "Container": "mov,mp4,m4a,3gp,3g2,mj2",
+      "Path": "/media/films/Paper Boat (2026)/Paper Boat (2026).mp4",
+      "RunTimeTicks": 600000000,
+      "ProductionYear": 2026,
+      "IsFolder": false,
+      "Type": "Movie",
+      "MediaType": "Video"
+    },
+    "DeviceId": "live-Tablet",
+    "ApplicationVersion": "1.0",
+    "IsActive": true,
+    "SupportsMediaControl": false,
+    "SupportsRemoteControl": false,
+    "NowPlayingQueue": [],
+    "HasCustomDeviceName": false,
+    "ServerId": "709c50539daf43a3abf1ca4013cf5c02",
+    "SupportedCommands": []
+  },
+  {
+    "PlayState": {
+      "PositionTicks": 10000000,
+      "CanSeek": true,
+      "IsPaused": true,
+      "IsMuted": false,
+      "MediaSourceId": "7d33f93e6e9d1d4f3af0b69121f55da3",
+      "PlayMethod": "DirectPlay",
+      "RepeatMode": "RepeatNone",
+      "PlaybackOrder": "Default"
+    },
+    "AdditionalUsers": [],
+    "Capabilities": {
+      "PlayableMediaTypes": [],
+      "SupportedCommands": [],
+      "SupportsMediaControl": false,
+      "SupportsPersistentIdentifier": true
+    },
+    "RemoteEndPoint": "192.0.2.10",
+    "PlayableMediaTypes": [],
+    "Id": "f16999a93c397e54432bd0cf26cef9e1",
+    "UserId": "39f273dd917247da9a3befc0df96dd2f",
+    "UserName": "ana",
+    "Client": "live",
+    "LastActivityDate": "2026-12-22T23:28:11.8743276Z",
+    "LastPlaybackCheckIn": "2026-12-22T23:28:11.8743282Z",
+    "LastPausedDate": "2026-12-22T23:28:11.8743459Z",
+    "DeviceName": "Living room",
+    "NowPlayingItem": {
+      "Name": "Pilot",
+      "Id": "7d33f93e6e9d1d4f3af0b69121f55da3",
+      "Container": "mov,mp4,m4a,3gp,3g2,mj2",
+      "Path": "/media/shows/Paper Boats/Season 01/Paper Boats S01E01.mp4",
+      "RunTimeTicks": 600000000,
+      "IndexNumber": 1,
+      "ParentIndexNumber": 1,
+      "IsFolder": false,
+      "Type": "Episode",
+      "SeriesName": "Paper Boats",
+      "SeriesId": "ed25962b9f3c5d68f3aa782188d88d15",
+      "SeasonId": "76986d19c60eea62119c0ea966e3ea6a",
+      "SeasonName": "Season 1",
+      "MediaType": "Video"
+    },
+    "DeviceId": "live-Living room",
+    "ApplicationVersion": "1.0",
+    "IsActive": true,
+    "SupportsMediaControl": false,
+    "SupportsRemoteControl": false,
+    "NowPlayingQueue": [],
+    "HasCustomDeviceName": false,
+    "ServerId": "709c50539daf43a3abf1ca4013cf5c02",
+    "SupportedCommands": []
   }
 ]

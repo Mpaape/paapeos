@@ -763,6 +763,25 @@ pub(crate) async fn pool_task_form(
     place_page(&state, &caller, &cx, &Target::TaskForm, true).await
 }
 
+/// The answer to a member who asks for a page that is not theirs (403).
+pub(crate) fn not_yours(state: &Shared, caller: &Caller, headers: &HeaderMap) -> Response {
+    let cx = state.ctx(headers, caller, None);
+    let home = crate::home_of(state, caller);
+    (StatusCode::FORBIDDEN, page(views::not_yours(&cx, &home))).into_response()
+}
+
+/// The answer to a form whose token is no longer good (403), with the way
+/// back to the page that holds it.
+pub(crate) fn expired(
+    state: &Shared,
+    caller: &Caller,
+    headers: &HeaderMap,
+    back: &str,
+) -> Response {
+    let cx = state.ctx(headers, caller, None);
+    (StatusCode::FORBIDDEN, page(views::expired(&cx, back))).into_response()
+}
+
 /// Sets a preference cookie and returns to the page the person was on.
 fn remember(headers: &HeaderMap, cookie: String) -> Response {
     let back = headers

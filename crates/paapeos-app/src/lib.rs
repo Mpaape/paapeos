@@ -40,7 +40,9 @@ pub mod gaming;
 pub mod home;
 pub mod household;
 pub mod media_catalog;
+mod media_follow;
 pub mod media_requests;
+pub mod media_search;
 pub mod media_subtitles;
 pub mod media_titles;
 pub mod media_watch;
@@ -355,6 +357,8 @@ pub struct Service {
     /// What was asked of the players of the media servers (ADR 62).
     watches: Arc<media_watch::Watches>,
     watch_wait: media_watch::Wait,
+    /// What the catalogues said opens a title, for a while.
+    opens: Arc<media_follow::Opens>,
     health_history: Option<Arc<dyn HealthHistory>>,
     retention: Option<Duration>,
     declared_apps: Vec<AppEntry>,
@@ -515,6 +519,7 @@ impl Service {
             media_request_sessions: Vec::new(),
             watches: Arc::default(),
             watch_wait: media_watch::Wait::default(),
+            opens: Arc::default(),
             health_history: None,
             retention: None,
             declared_apps,

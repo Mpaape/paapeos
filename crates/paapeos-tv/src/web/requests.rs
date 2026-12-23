@@ -1,13 +1,29 @@
 //! TV title search, film details and explicit acquisition confirmation.
 use super::{
-    message, net, show, tr, trouble, with, App, Band, Leads, MediaTarget, Part, Place, Position,
+use super::{
+    js, message, net, tr, trouble, with, App, Ask, Band, Leads, MediaTarget, Part, Place, Position,
 };
+use crate::draw;
+use crate::focus::Key;
+use crate::follow::{self as rules, Search};
 use crate::nav::Entry;
 use crate::page::{Item, Row, Shape};
-use serde::Deserialize;
+use std::cell::{Cell, RefCell};
 use wasm_bindgen::JsCast;
 use wasm_bindgen_futures::spawn_local;
 use web_sys::HtmlInputElement;
+
+/// How long after a letter the search is sent, when no other follows.
+const PAUSE_MS: i32 = 600;
+
+thread_local! {
+    /// The answers on the screen: they stay until others come.
+    static FOUND: RefCell<Vec<Band>> = const { RefCell::new(Vec::new()) };
+    /// Counts what was searched, so that an earlier answer is dropped.
+    static TURN: Cell<u32> = const { Cell::new(0) };
+    /// The letter focus left for the answers.
+    static LEFT_AT: Cell<Option<Position>> = const { Cell::new(None) };
+}
 
 fn action(title: &str, leads: Leads) -> Item {
     Item {
@@ -75,185 +91,147 @@ pub(super) fn details(app: &mut App, item: Item) {
     }
 }
 
-pub(super) fn input(app: &mut App) {
+/// Draws the search: the field and the letters, with the answers beside.
+pub(super) fn show(app: &mut App) -> Option<Ask> {
     app.title = tr("Search", "Buscar").into();
-    app.say(tr(
-        "Use the onscreen keyboard or type a title.",
-        "Use o teclado da TV para buscar por nome.",
-    ));
-    app.put(
-        vec![
-            message(
-                tr("Find a film or series", "Buscar filme ou série"),
-                "",
-                None,
-                false,
-            ),
-            buttons(vec![
-                action(tr("Search", "Buscar"), Leads::Search),
-                action(tr("Back", "Voltar"), Leads::Back),
-            ]),
-        ],
-        true,
-        true,
-    );
-    let question = app
-        .bands
+    app.say("");
+    if app.query.chars().count() < 2 {
+        FOUND.with_borrow_mut(Vec::clear);
+    }
+    let fresh = app.restore.is_none();
+    draw_search(app, true);
+    if fresh {
+        // The first letter.
+        if let Some(row) = first(app, Shape::Letters) {
+            app.focus.go(Position { row, column: 0 });
+            app.show_focus();
+        }
+    }
+    // Asked again: what was requested meanwhile says so.
+    let (server, turn) = (app.settings.server.clone()?, next_turn());
+    let query = app.query.trim().to_owned();
+    let token = app.settings.credential.clone();
+    (query.chars().count() >= 2).then(|| {
+        let work = search(app.shown, server, query, token, turn);
+        Ask::Work(Box::pin(work))
+    })
+}
+
+fn next_turn() -> u32 {
+    TURN.set(TURN.get().wrapping_add(1));
+    TURN.get()
+}
+
+/// The first row of a shape.
+fn first(app: &App, shape: Shape) -> Option<usize> {
+    app.bands
         .iter()
-        .position(|band| matches!(band, Band::Message { .. }));
-    let Some(host) = question.and_then(|row| app.element(&crate::draw::band_id(row))) else {
+        .position(|band| matches!(band, Band::Part(Part::Row(row)) if row.shape == shape))
+}
+
+fn field(app: &App) -> Option<HtmlInputElement> {
+    app.element("request-query")?.dyn_into().ok()
+}
+
+fn draw_search(app: &mut App, fresh: bool) {
+    let mut bands = rules::keyboard(tr);
+    FOUND.with_borrow(|found| bands.extend(found.iter().cloned()));
+    app.put(bands, fresh, true);
+    // The field is a real one, so that the television's keyboard, and a
+    // telephone's, write in it too.
+    let host = first(app, Shape::Field)
+        .and_then(|row| app.element(&draw::item_id(Position { row, column: 0 })));
+    let (Some(host), Ok(input)) = (host, app.document.create_element("input")) else {
         return;
     };
-    let _ = host.class_list().add_1("question");
-    let Ok(field) = app.document.create_element("input") else {
-        return;
-    };
-    let _ = field.set_attribute("id", "request-query");
-    let _ = field.set_attribute("type", "search");
-    let _ = field.set_attribute("maxlength", "100");
-    let _ = field.set_attribute("aria-label", tr("Title", "Título"));
-    let _ = field.set_attribute(
-        "placeholder",
-        tr("Enter a title", "Digite o nome do título"),
-    );
-    let _ = host.append_child(&field);
-    if let Ok(input) = field.dyn_into::<HtmlInputElement>() {
+    let _ = input.set_attribute("id", "request-query");
+    let _ = input.set_attribute("type", "search");
+    let _ = input.set_attribute("maxlength", "100");
+    let _ = input.set_attribute("aria-label", tr("Title", "Título"));
+    let _ = input.set_attribute("placeholder", tr("Type a title", "Digite um título"));
+    let _ = host.append_child(&input);
+    if let Ok(input) = input.dyn_into::<HtmlInputElement>() {
         input.set_value(&app.query);
-        let _ = input.focus();
     }
 }
+
+/// Opens the field to be written in.
+pub(super) fn edit() {
+    with(|app| {
+        if let Some(field) = field(app) {
+            let _ = field.focus();
+        }
+    });
+}
+
+/// What was written in the field is searched for at once.
 pub(super) fn submit_search() {
-    let opened = with(|app| {
-        let Some(field) = app
-            .element("request-query")
-            .and_then(|f| f.dyn_into::<HtmlInputElement>().ok())
-        else {
-            return false;
-        };
-        let query = field.value().trim().to_owned();
+    with(|app| {
+        let Some(input) = field(app) else { return };
+        let query = input.value().trim().to_owned();
+        app.query = query.clone();
         if !(2..=100).contains(&query.chars().count()) {
             app.say(tr(
                 "Type at least two characters.",
                 "Digite ao menos duas letras.",
             ));
-            let _ = field.focus();
-            return false;
+            return;
         }
-        app.query = query.clone();
-        app.history.open(Place::Results(query), Position::default());
-        true
+        let _ = input.blur();
+        send(app, query, 0);
     });
-    if opened == Some(true) {
-        show();
-    }
 }
 
-#[derive(Deserialize)]
-struct Search {
-    can_request: bool,
-    sources: Vec<Source>,
-}
-#[derive(Deserialize)]
-struct Source {
-    id: String,
-    name: String,
-    error: Option<String>,
-    items: Vec<Found>,
-}
-#[derive(Deserialize)]
-struct Found {
-    id: u64,
-    kind: String,
-    title: String,
-    year: String,
-    summary: String,
-    state: String,
-}
-
-fn results(data: Search) -> Vec<Band> {
-    let mut bands = Vec::new();
-    for source in data.sources {
-        if source.error.is_some() {
-            let words = tr("It is not answering now.", "Não está respondendo agora.");
-            bands.push(message(&source.name, words, None, true));
-            continue;
+/// A key of the search's own letters was chosen.
+pub(super) fn write(key: &Leads) {
+    with(|app| {
+        let Some(query) = rules::typed(&app.query, key) else {
+            return;
+        };
+        app.query = query;
+        let query = app.query.trim().to_owned();
+        app.say("");
+        if query.chars().count() < 2 {
+            next_turn();
+            FOUND.with_borrow_mut(Vec::clear);
+            draw_search(app, false);
+            return;
         }
-        let items: Vec<_> = source
-            .items
-            .into_iter()
-            .map(|entry| {
-                let can = data.can_request
-                    && entry.state == "missing"
-                    && matches!(entry.kind.as_str(), "movie" | "tv");
-                let label = match entry.state.as_str() {
-                    "available" => tr("In library", "Na biblioteca"),
-                    "requested" => tr("Already requested", "Já solicitado"),
-                    "partial" => tr("Partially available", "Disponível em parte"),
-                    "missing" if can => tr("Request", "Pedir"),
-                    "missing" => tr("Permission required", "Sem permissão para pedir"),
-                    _ => tr("Unavailable", "Indisponível"),
-                };
-                let kind = if entry.kind == "tv" {
-                    tr("Series", "Série")
-                } else {
-                    tr("Film", "Filme")
-                };
-                Item {
-                    title: entry.title,
-                    eyebrow: Some(entry.year),
-                    subtitle: Some(format!("{kind} · {label}")),
-                    lines: vec![entry.summary],
-                    leads: if can {
-                        Leads::Request {
-                            source: source.id.clone(),
-                            id: entry.id,
-                            kind: entry.kind,
-                        }
-                    } else {
-                        Leads::Nowhere
-                    },
-                    ..Item::default()
-                }
-            })
-            .collect();
-        if !items.is_empty() {
-            bands.push(Band::Part(Part::Row(Row {
-                title: source.name,
-                note: None,
-                shape: Shape::Line,
-                items,
-            })));
-        }
-    }
-    if bands.is_empty() {
-        bands.push(message(
-            tr("No results", "Sem resultados"),
-            tr(
-                "See whether the title is written as it is called.",
-                "Confira se o nome está escrito certo.",
-            ),
-            None,
-            false,
-        ));
-    }
-    bands
+        draw_search(app, false);
+        send(app, query, PAUSE_MS);
+    });
 }
 
-pub(super) async fn search(shown: u32, server: String, query: String, token: Option<String>) {
+fn send(app: &mut App, query: String, pause: i32) {
+    let Some(server) = app.settings.server.clone() else {
+        app.say(tr("No server is set.", "Servidor não configurado."));
+        return;
+    };
+    let (shown, turn) = (app.shown, next_turn());
+    let token = app.settings.credential.clone();
+    spawn_local(async move {
+        js::sleep(pause).await;
+        if TURN.get() == turn {
+            search(shown, server, query, token, turn).await;
+        }
+    });
+}
+
+async fn search(shown: u32, server: String, query: String, token: Option<String>, turn: u32) {
     let encoded = js_sys::encode_uri_component(&query)
         .as_string()
         .unwrap_or_default();
     let url = format!("{server}/api/v1/media/requests/search?q={encoded}");
     let reply = net::json::<Search>("GET", &url, None, token.as_deref()).await;
     with(|app| {
-        if app.shown != shown {
+        if app.shown != shown || TURN.get() != turn {
             return;
         }
         if matches!(reply, Err(net::Failure::Status(403, _))) {
             app.account.refuse(Entry::Request);
         }
         let bands = match reply {
-            Ok(data) => results(data),
+            Ok(data) => rules::answers(&data, tr),
             Err(net::Failure::Status(404, _)) => vec![message(
                 tr("Search", "Buscar"),
                 tr(
@@ -265,12 +243,58 @@ pub(super) async fn search(shown: u32, server: String, query: String, token: Opt
             )],
             Err(error) => vec![trouble(&error)],
         };
-        app.say(tr(
-            "Select a result to see its details.",
-            "Selecione um título para ver os detalhes.",
-        ));
-        app.arrived(bands);
+        FOUND.set(bands);
+        // While the field is written in, it is not drawn anew.
+        let writing = app
+            .document
+            .active_element()
+            .is_some_and(|element| element.id() == "request-query");
+        if !writing {
+            draw_search(app, false);
+        }
     });
+}
+
+/// The arrows between the letters, at the left, and the answers beside them:
+/// `false` for a key that moves as anywhere else.
+pub(super) fn across(app: &mut App, key: Key) -> bool {
+    if *app.history.current() != Place::Search {
+        return false;
+    }
+    let (Some(at), Some(side)) = (app.focus.position(), first(app, Shape::Best)) else {
+        return false;
+    };
+    let keys = first(app, Shape::Field);
+    let to = match key {
+        Key::Right
+            if keys.is_some_and(|top| at.row >= top)
+                && at.row < side
+                && at.column + 1 == app.bands[at.row].length() =>
+        {
+            LEFT_AT.set(Some(at));
+            Position {
+                row: side,
+                column: 0,
+            }
+        }
+        Key::Left if at.row >= side && at.column == 0 => {
+            let left = LEFT_AT.get().filter(|left| left.row < side);
+            let Some(left) = left.or_else(|| keys.map(|row| Position { row, column: 0 })) else {
+                return false;
+            };
+            left
+        }
+        // Over the answers there is only the bar.
+        Key::Up if at.row == side => Position {
+            row: 0,
+            column: app.bands.first().map_or(0, Band::start),
+        },
+        _ => return false,
+    };
+    if app.focus.go(to) {
+        app.show_focus();
+    }
+    true
 }
 
 pub(super) fn submit(request: Leads) {

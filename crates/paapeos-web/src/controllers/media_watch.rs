@@ -24,8 +24,9 @@ pub(crate) async fn players(
     }
 }
 
-/// `200` once the player took the title, `202` otherwise. For the caller's
-/// own device only a live device session will do, as for `play`.
+/// `202` while the server looks for the player and for the title on it, `200`
+/// when the watch ended at once: it was refused. For the caller's own device
+/// only a live device session will do, as for `play`.
 pub(crate) async fn watch(
     State(state): State<Shared>,
     Extension(caller): Extension<Caller>,
@@ -44,10 +45,10 @@ pub(crate) async fn watch(
         .await
     {
         Ok(answer) => {
-            let status = if answer.state == WatchState::Playing {
-                StatusCode::OK
-            } else {
+            let status = if answer.state == WatchState::Waiting {
                 StatusCode::ACCEPTED
+            } else {
+                StatusCode::OK
             };
             (status, NO_STORE, Json(answer)).into_response()
         }
