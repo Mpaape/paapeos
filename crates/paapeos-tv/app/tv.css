@@ -174,7 +174,7 @@ h1 { font-weight: 800; font-stretch: 112%; letter-spacing: -0.02em; }
 
 /* A title with only words, and what can be done with it. */
 #bands .synopsis { margin-top: 5rem; max-width: 62rem; }
-.portrait { position: absolute; right: 0; top: 7rem; width: 20rem; }
+.portrait { position: absolute; right: 0; top: 1.5rem; width: 20rem; }
 .portrait .art { height: 30rem; margin: 0; }
 #bands .synopsis h2 { font-size: 4.3rem; line-height: 4.5rem; }
 #bands .synopsis .text { font-size: 1.35rem; color: var(--dim); }
