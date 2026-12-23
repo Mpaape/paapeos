@@ -278,6 +278,8 @@ pub enum BlockKind {
     Cards,
     /// A sentence with a tone.
     Notice,
+    /// Values over time.
+    Chart,
     /// One this build does not know, read from a newer server; refused in
     /// a manifest.
     #[serde(other)]

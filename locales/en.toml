@@ -3167,3 +3167,6 @@
 "reports.field.code" = "Code"
 "reports.field.time" = "Time"
 "reports.field.steps" = "Steps"
+"chart.summary" = "Now {now}, average {average}, peak {peak}."
+"chart.summary_gap" = "Last known {now}, average {average}, peak {peak}."
+"chart.nothing" = "Nothing is known yet."

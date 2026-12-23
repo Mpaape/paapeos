@@ -3167,3 +3167,6 @@
 "reports.field.code" = "Código"
 "reports.field.time" = "Hora"
 "reports.field.steps" = "Passos"
+"chart.summary" = "Agora {now}, média {average}, pico {peak}."
+"chart.summary_gap" = "Último dado {now}, média {average}, pico {peak}."
+"chart.nothing" = "Ainda não se sabe nada."
