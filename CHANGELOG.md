@@ -22,7 +22,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Security
 
 - **Look over your rules of access before upgrading** ([#111](https://github.com/Mpaape/paapeos/issues/111)): one that already says `operate` for a member or a viewer, or for the household, gave them no more than their role until now, and lets them act on that service from this version on. Write `read` where that is all you mean. A service added in Settings says `operate` for whoever added it.
-- An operator whose grant is limited to some capabilities of a service (`only`) no longer declares or applies that service's reach, and one granted only `read` on a service is no longer offered to postpone, skip, pin or restore the updates of what it runs; the calls were refused already ([#111](https://github.com/Mpaape/paapeos/issues/111)).
+- An operator whose grant is limited to some capabilities of a service (`only`) no longer declares or applies that service's reach. One granted only `read` on a service is no longer offered buttons to postpone, skip, pin or restore the updates of what it runs, which were refused when pressed ([#111](https://github.com/Mpaape/paapeos/issues/111)).
 
 ## [0.14.0] - 2026-12-22
 
