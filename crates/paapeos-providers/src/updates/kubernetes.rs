@@ -52,6 +52,7 @@ const FAILING: [&str; 6] = [
 ];
 
 /// The cluster's API, with one credential.
+#[derive(Clone)]
 pub struct KubeApi {
     client: Client,
     url: String,
@@ -92,7 +93,7 @@ impl KubeApi {
         secret(&self.token_file, "kubernetes token").await
     }
 
-    async fn get(&self, path: &str) -> ProviderResult<Value> {
+    pub(super) async fn get(&self, path: &str) -> ProviderResult<Value> {
         let token = self.token().await?;
         http::json(
             self.client
@@ -103,7 +104,7 @@ impl KubeApi {
         .await
     }
 
-    async fn list(&self, path: &str) -> ProviderResult<Vec<Value>> {
+    pub(super) async fn list(&self, path: &str) -> ProviderResult<Vec<Value>> {
         let token = self.token().await?;
         let mut items = Vec::new();
         let mut next: Option<String> = None;
@@ -128,6 +129,48 @@ impl KubeApi {
             }
         }
         Ok(items)
+    }
+
+    pub(super) async fn create(&self, path: &str, body: &Value) -> ProviderResult<Value> {
+        let token = self.token().await?;
+        http::json(
+            self.client
+                .post(format!("{}{path}", self.url))
+                .bearer_auth(token)
+                .header("content-type", "application/json")
+                .body(body.to_string()),
+            "kubernetes",
+        )
+        .await
+    }
+
+    pub(super) async fn delete(&self, path: &str) -> ProviderResult<()> {
+        let token = self.token().await?;
+        http::send(
+            self.client
+                .delete(format!("{}{path}", self.url))
+                .bearer_auth(token),
+            "kubernetes",
+        )
+        .await
+        .map(|_| ())
+    }
+
+    /// The workload called `name` in `namespace`, and its resource.
+    pub(super) async fn workload(
+        &self,
+        namespace: &str,
+        name: &str,
+    ) -> ProviderResult<Option<(&'static str, Value)>> {
+        for resource in RESOURCES {
+            let path = format!("/apis/apps/v1/namespaces/{namespace}/{resource}/{name}");
+            match self.get(&path).await {
+                Ok(value) => return Ok(Some((resource, value))),
+                Err(ProviderError::NotFound(_)) => {}
+                Err(error) => return Err(error),
+            }
+        }
+        Ok(None)
     }
 
     async fn patch(&self, path: &str, body: &Value) -> ProviderResult<()> {
@@ -331,7 +374,7 @@ pub fn health_of(resource: &str, workload: &Value, pods: &[Value], image: &str) 
 
 /// Volumes that hold no data of the workload's own: what Kubernetes
 /// writes from the cluster's objects, and scratch space.
-const NOT_DATA: [&str; 5] = [
+pub(super) const NOT_DATA: [&str; 5] = [
     "configMap",
     "secret",
     "projected",
@@ -465,6 +508,7 @@ pub fn items_of(
                     stateful: keeps_data,
                     database: is_database(&image),
                     exposed: None,
+                    in_a_file: false,
                     caution: if is_me
                         || myself.repository.as_deref()
                             == Some(&format!("{}/{}", image.registry, image.repository))
@@ -564,21 +608,10 @@ impl KubernetesUpdater {
     /// The workload, and its resource.
     async fn workload(&self, item: &ItemRef) -> ProviderResult<(&'static str, Value)> {
         self.allowed(item)?;
-        for resource in RESOURCES {
-            match self
-                .api
-                .get(&format!(
-                    "/apis/apps/v1/namespaces/{}/{resource}/{}",
-                    item.scope, item.name
-                ))
-                .await
-            {
-                Ok(value) => return Ok((resource, value)),
-                Err(ProviderError::NotFound(_)) => {}
-                Err(error) => return Err(error),
-            }
-        }
-        Err(ProviderError::NotFound(format!("{item}: no such workload")))
+        self.api
+            .workload(&item.scope, &item.name)
+            .await?
+            .ok_or_else(|| ProviderError::NotFound(format!("{item}: no such workload")))
     }
 }
 

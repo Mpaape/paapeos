@@ -299,7 +299,7 @@ impl Updates {
             .await
         {
             Ok(()) => {
-                run.detail = self.finish(updater, run).await;
+                run.detail = self.finish(updater, run).await.or(run.detail.take());
                 self.journal(run, RunState::Succeeded).await
             }
             Err(why) => self.restore(updater, run, why).await,
@@ -405,26 +405,9 @@ impl Updates {
         // Where it still cannot, the item reads as changing, and this one is
         // not started.
         let _ = updater.finish(&item).await;
-        match updater.current(&item).await {
-            Ok(current) if ImageRef::same(&current, &run.from) => {}
-            Ok(current) => {
-                self.end(
-                    &mut run,
-                    RunState::Skipped,
-                    format!("it runs {current} now, not what was scanned: scan again"),
-                )
-                .await?;
-                return Ok(run);
-            }
-            Err(error) => {
-                self.end(
-                    &mut run,
-                    RunState::Skipped,
-                    format!("it cannot be read: {error}"),
-                )
-                .await?;
-                return Ok(run);
-            }
+        if let Err(why) = unchanged(updater.as_ref(), &run).await {
+            self.end(&mut run, RunState::Skipped, why).await?;
+            return Ok(run);
         }
         let before = match updater.health(&item).await {
             Ok(health) if health.healthy() || returning => health,
@@ -454,11 +437,20 @@ impl Updates {
         self.journal(&mut run, RunState::Checked).await?;
         // A snapshot first, for what keeps data.
         if status.installed.traits.stateful && !returning {
+            let may_go_without = self
+                .settings
+                .rule_for(&item)
+                .without_snapshot
+                .unwrap_or(false);
             match self.adapters.snapshots.iter().find(|s| s.can(&item)) {
                 Some(snapshots) => {
                     self.journal(&mut run, RunState::Snapshotting).await?;
                     match snapshots.snapshot(&item, &run.id).await {
                         Ok(name) => run.snapshot = Some(name),
+                        // The owner said it may go without one.
+                        Err(error) if may_go_without => {
+                            run.detail = Some(format!("no snapshot was taken: {error}"));
+                        }
                         Err(error) => {
                             self.end(
                                 &mut run,
@@ -469,12 +461,14 @@ impl Updates {
                             return Ok(run);
                         }
                     }
+                    // It can take minutes, to fail as well: what somebody
+                    // changed since is not written over.
+                    if let Err(why) = unchanged(updater.as_ref(), &run).await {
+                        self.end(&mut run, RunState::Skipped, why).await?;
+                        return Ok(run);
+                    }
                 }
-                None if self
-                    .settings
-                    .rule_for(&item)
-                    .without_snapshot
-                    .unwrap_or(false) => {}
+                None if may_go_without => {}
                 None => {
                     self.end(
                         &mut run,
@@ -857,6 +851,18 @@ impl Updates {
             }
         }
         drop(guard);
+    }
+}
+
+/// Whether the item of `run` still runs what the run starts from; else why
+/// not.
+async fn unchanged(updater: &dyn Updater, run: &Run) -> Result<(), String> {
+    match updater.current(&run.item).await {
+        Ok(current) if ImageRef::same(&current, &run.from) => Ok(()),
+        Ok(current) => Err(format!(
+            "it runs {current} now, not what was scanned: scan again"
+        )),
+        Err(error) => Err(format!("it cannot be read: {error}")),
     }
 }
 

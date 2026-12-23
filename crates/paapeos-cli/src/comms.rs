@@ -337,7 +337,10 @@ pub(crate) async fn run_screen_command(
         ctx.json_value(&json_of(&ran.answer))?;
     } else {
         match &ran.answer {
-            CommandAnswer::Done { target } => {
+            CommandAnswer::Done { target, message } => {
+                if let Some(message) = message {
+                    ctx.lines(&[Line::of(message.clone(), Role::Good)])?;
+                }
                 let place = serde_json::to_string(target).unwrap_or_default();
                 ctx.lines(&[Line::of(
                     ctx.texts.fill("cli.command.done", &[("target", &place)]),

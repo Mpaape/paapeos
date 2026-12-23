@@ -420,12 +420,14 @@ pub fn enrolled(tx: &Texts, enrolment: &Enrolment) -> Screen {
             title: tx
                 .t("network.enrolled")
                 .replace("{device}", &enrolment.device),
-            note: tx.t(match enrolment.format {
-                paapeos_core::network::access::ConfigFormat::WireguardFile => {
-                    "network.enrolled_file"
-                }
-                _ => "network.enrolled_command",
-            }),
+            note: tx
+                .t(match enrolment.format {
+                    paapeos_core::network::access::ConfigFormat::WireguardFile => {
+                        "network.enrolled_file"
+                    }
+                    _ => "network.enrolled_command",
+                })
+                .replace("{device}", &enrolment.device),
             text: enrolment.config.clone(),
             qr: true,
         }],

@@ -167,6 +167,19 @@ Kubernetes workload's container image to **an exact tag plus digest**
 (`registry/repo:1.2.4@sha256:...`), with a strategic merge patch on the
 Deployment, StatefulSet or DaemonSet, and nothing else.
 
+Its second adapter changes **Docker Compose** services, each an item from
+the engine's containers and their labels. A Compose project is its file, so
+the file is what changes: the exact text of the image, in the one place that
+has it, for the projects `[[updates.compose]]` lists. What the files mean is
+asked of `docker compose config`, before and after, rather than read here: no
+YAML or Compose crate says what the command itself would do. The service's
+hash must be the one its containers were made with, so that an update never
+applies an edit somebody had not applied yet. A command that fails puts the
+file back, and a crash between the file and the engine reads as neither
+version, which restores. The command is given an engine of its own (`engine`),
+so the address the inventory reads may stay read-only. An item whose file this
+server may not change says so (`file_elsewhere`).
+
 **Where an item is managed.** A workload declared in a git repository and
 changed only in the cluster would be undone by the next sync. The operator
 declares it (`[[updates.managed]]`: the item pattern, a code forge service,
@@ -296,9 +309,16 @@ Spanish and Portuguese.
 - What is shown read-only is what would happen once applying is on: an
   item a listed namespace or a managed pattern covers is shown with its
   slot, not as a person's.
-- Snapshots have the port and no adapter yet: with no snapshot adapter every
-  stateful item is refused unless its rule allows it. A CSI `VolumeSnapshot`
-  adapter is the natural first one.
+- Snapshots have one adapter, CSI `VolumeSnapshot`s of a cluster's claims
+  (on for each `[[updates.clusters]]` entry unless `snapshots = false`): the
+  image changes once every claim has a ready one, within `health_minutes`,
+  and a volume that is no claim refuses the run by name. A snapshot that
+  fails ends the run `failed`, unless the item's rule says
+  `without_snapshot = true`. The three newest sets of an item are kept.
+  Restoring one stays a person's act, since it throws away what was written
+  since. It speaks to the API server itself: the `kube` crate needs a newer
+  Rust than the project's. Where nothing can snapshot an item, it is refused
+  unless its rule allows it.
 - The journal lives in the state store, so `[state] path` is needed for the
   crash guarantees; without it the server warns at start, as for the pool
   and the outbox.

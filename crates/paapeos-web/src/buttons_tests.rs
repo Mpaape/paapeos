@@ -166,7 +166,7 @@ async fn a_member_studies_with_buttons_and_nothing_goes_without_the_token() {
     assert_eq!(forged.status, StatusCode::FORBIDDEN);
     assert_eq!(decks(&router, ANA).await["decks"], json!([]));
 
-    // The deck list's form makes one.
+    // The deck list's form makes one, and leads to it.
     let made = call(
         &router,
         "POST",
@@ -175,7 +175,7 @@ async fn a_member_studies_with_buttons_and_nothing_goes_without_the_token() {
         &form(&make, &csrf, &[("name", "Birds")]),
     )
     .await;
-    assert_eq!(made.status, StatusCode::OK, "{}", made.body);
+    assert_eq!(made.status, StatusCode::SEE_OTHER, "{}", made.body);
     let deck = decks(&router, ANA).await["decks"][0]["deck"]["id"]
         .as_u64()
         .expect("a deck");
@@ -207,7 +207,8 @@ async fn a_member_studies_with_buttons_and_nothing_goes_without_the_token() {
     )
     .await;
     assert_eq!(added.status, StatusCode::SEE_OTHER, "{}", added.body);
-    assert_eq!(added.location, format!("/study/decks/{deck}"));
+    assert_eq!(added.location, format!("/study/decks/{deck}?said=done"));
+    assert_eq!(made.location, added.location);
 
     // A review: the front first, never the answer, then the answer and
     // the grades, then the next card.
@@ -275,6 +276,13 @@ async fn a_member_studies_with_buttons_and_nothing_goes_without_the_token() {
     )
     .await;
     assert!(page.body.contains("cannot be undone"), "{}", page.body);
+    // A call that names no place knows the page it is on.
+    assert!(
+        page.body
+            .contains(&format!("name=\"_back\" value=\"/study/decks/{deck}\"")),
+        "{}",
+        page.body
+    );
 
     // bo's button on ana's deck does nothing to it.
     let (bo_cookie, bo_csrf) = session(&router, BO).await;
@@ -313,6 +321,31 @@ async fn a_member_studies_with_buttons_and_nothing_goes_without_the_token() {
     )
     .await;
     assert_eq!(removed.status, StatusCode::OK, "{}", removed.body);
+    // Sent from a page, a call that names no place goes back to it; an
+    // address of somewhere else is not taken.
+    for (sent, status, location) in [
+        ("%2Foutbox", StatusCode::SEE_OTHER, "/outbox?said=done"),
+        ("%2F%2Fevil.example", StatusCode::OK, ""),
+        ("https%3A%2F%2Fevil.example", StatusCode::OK, ""),
+    ] {
+        let again = call(
+            &router,
+            "POST",
+            "/actions/command",
+            &with,
+            &form(&make, &csrf, &[("name", "Trees")]),
+        )
+        .await;
+        let new = again.location.trim_end_matches("?said=done");
+        let new: u64 = new.rsplit('/').next().unwrap().parse().unwrap();
+        let remove =
+            Command::call("study_delete_deck", json!({ "deck": new })).confirmed("Remove?");
+        let mut body = form(&remove, &csrf, &[]);
+        body.push_str(&format!("&_back={sent}"));
+        let went = call(&router, "POST", "/actions/command", &with, &body).await;
+        assert_eq!(went.status, status, "{sent}: {}", went.body);
+        assert_eq!(went.location, location, "{sent}");
+    }
     assert_eq!(decks(&router, ANA).await["decks"], json!([]));
 }
 
@@ -349,4 +382,35 @@ async fn the_outbox_is_a_page_for_readers_of_the_lab_only() {
         .await;
         assert_eq!(member.status, StatusCode::FORBIDDEN, "{path}");
     }
+}
+
+#[tokio::test]
+async fn a_member_reads_the_code_of_a_text_and_no_cache_keeps_it() {
+    let (router, _store) = lab();
+    let (cookie, csrf) = session(&router, ANA).await;
+    let headers = [
+        ("cookie", cookie.as_str()),
+        ("x-csrf-token", csrf.as_str()),
+        ("content-type", "application/json"),
+    ];
+    let drawn = call(&router, "POST", "/api/v1/qr", &headers, r#"{"text":"abc"}"#).await;
+    assert_eq!(drawn.status, StatusCode::OK, "{}", drawn.body);
+    let code: Value = serde_json::from_str(&drawn.body).unwrap();
+    // The smallest code is 21 modules, with four of margin on each side.
+    assert_eq!(code["side"], 29);
+    assert!(code["path"].as_str().unwrap().starts_with("M4,4h1v1h-1z"));
+    let long = serde_json::json!({ "text": "x".repeat(2048) }).to_string();
+    let refused = call(&router, "POST", "/api/v1/qr", &headers, &long).await;
+    assert_eq!(refused.status, StatusCode::PAYLOAD_TOO_LARGE);
+    let forged = call(
+        &router,
+        "POST",
+        "/api/v1/qr",
+        &[("cookie", cookie.as_str())],
+        r#"{"text":"abc"}"#,
+    )
+    .await;
+    assert_eq!(forged.status, StatusCode::FORBIDDEN);
+    let nobody = call(&router, "POST", "/api/v1/qr", &[], r#"{"text":"abc"}"#).await;
+    assert_eq!(nobody.status, StatusCode::UNAUTHORIZED);
 }

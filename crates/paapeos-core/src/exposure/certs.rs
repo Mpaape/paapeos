@@ -608,9 +608,46 @@ pub fn der_of(pem: &str) -> Option<Vec<u8>> {
     (!out.is_empty()).then_some(out)
 }
 
+/// Who a configuration profile is signed as: public data of the
+/// certificate, never its key.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SignedBy {
+    /// The certificate's subject.
+    pub subject: String,
+    /// Who issued it.
+    pub issuer: String,
+    /// When it stops being valid, in Unix seconds.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub not_after: Option<u64>,
+}
+
+/// A configuration profile, signed.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SignedProfile {
+    /// What a device downloads: the profile inside its signature.
+    pub bytes: Vec<u8>,
+    /// Who signed it.
+    pub by: SignedBy,
+}
+
+/// Signs the configuration profile of [`apple_profile`] with a certificate
+/// the owner names (ADR 55). The key is read for each signature: it is not
+/// kept, and no answer and no error carries it.
+#[async_trait]
+pub trait ProfileSigner: Send + Sync {
+    /// `profile`, signed at `now` (Unix seconds).
+    ///
+    /// # Errors
+    ///
+    /// Why it cannot be signed: a file that cannot be read, a key that is
+    /// not the certificate's, a certificate out of date.
+    async fn sign(&self, profile: &[u8], now: u64) -> ProviderResult<SignedProfile>;
+}
+
 /// An Apple configuration profile that installs `der` as a trusted root:
-/// for iPhone, iPad and Mac. Unsigned, so the device shows it as not
-/// verified; the fingerprint is how the person checks it. The identifiers
+/// for iPhone, iPad and Mac. Unsigned until a [`ProfileSigner`] signs it, so
+/// by itself the device shows it as not verified; signed or not, the
+/// fingerprint is how the person checks it. The identifiers
 /// come from the certificate's fingerprint, so the same authority always
 /// gives the same profile and installing it again replaces it.
 #[must_use]

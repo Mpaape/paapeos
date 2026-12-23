@@ -409,7 +409,10 @@
       case 'app_installed': return `${e.app} ${e.version} · ${e.actor}`;
       case 'app_updated': return `${e.app} ${e.from} → ${e.to}`;
       case 'app_removed': case 'app_state_changed': return `${e.app} · ${e.actor}`;
-      case 'task_finished': return `#${e.task} · ${e.state}`;
+      case 'task_finished': {
+        const words = { succeeded: T.task_finished, failed: T.task_failed, attempts_exhausted: T.task_failed }[e.state] || T.task_ended;
+        return words.replace('{task}', e.task).replace('{state}', (T.task_states || {})[e.state] || e.state);
+      }
       case 'attention_changed': return [e.title, e.detail].filter(Boolean).join(': ') + (e.over ? ` · ${T.over}` : '');
       case 'app_event': return `${e.app}: ${e.text || e.event}`;
       case 'message': return e.subject || e.text || '';
@@ -417,7 +420,58 @@
       default: return e.kind || '';
     }
   }
-  const when = at => { const d = new Date(at); return isNaN(d) ? '' : (Date.now() - d < 864e5 ? fmt(d) : d.toLocaleDateString(DATA.lang, { day: 'numeric', month: 'short' })); };
+  /* the day a notice is listed under */
+  function day(at) {
+    const d = new Date(at);
+    if (isNaN(d)) return '';
+    const today = new Date(), yesterday = new Date(Date.now() - 864e5);
+    if (d.toDateString() === today.toDateString()) return T.today;
+    if (d.toDateString() === yesterday.toDateString()) return T.yesterday;
+    return d.toLocaleDateString(DATA.lang, { day: 'numeric', month: 'long' });
+  }
+  /* an icon that opens something: on the page, or in what is folded away in it */
+  const tile = open => { const q = `[data-open="${CSS.escape(open)}"]`; return $(q) || $$('template').map(t => t.content.querySelector(q)).find(Boolean); };
+  /* where a notice leads, or null when it leads nowhere */
+  function leads(e) {
+    const place = SHELL.go;
+    if (!place) return null;
+    if (e.place && e.place.kind !== 'unknown') return from => place(e.place, from);
+    const section = app => { const el = app && tile('section:' + app); return el ? from => SHELL.open('section:' + app, el, from) : null; };
+    if (e.kind === 'task_finished') return from => place({ kind: 'task', task: e.task }, from);
+    if (e.kind === 'health_changed') {
+      const subject = String(e.subject || '');
+      if (subject.startsWith('app:')) return section(subject.slice(4));
+      return document.getElementById('svc-' + subject) ? from => SHELL.open('service:' + subject, null, from) : null;
+    }
+    if (e.kind === 'attention_changed') return tile('module:' + e.module) ? from => place({ kind: 'module', module: e.module }, from) : null;
+    return String(e.kind).startsWith('app_') ? section(e.app) : null;
+  }
+  /* what needs somebody is marked with more than a dot */
+  const needs = e => (e.kind === 'attention_changed' && !e.over) || (e.kind === 'health_changed' && (e.to === 'down' || e.to === 'degraded')) || (e.kind === 'task_finished' && e.state !== 'succeeded' && e.state !== 'cancelled');
+  function notice(n, opener) {
+    const e = n.event || {};
+    const go = leads(e);
+    const mark = h('span', { class: 'mk', 'aria-hidden': 'true' });
+    if (!n.read && needs(e)) { const icon = lineIcon('M12 4 2.8 20h18.4zM12 10v4.5M12 17.4v.1'); icon.setAttribute('class', 'warn'); mark.append(icon); }
+    const d = new Date(e.at);
+    const row = h(go ? 'button' : 'div', { class: 'n' + (n.read ? '' : ' unread'), type: go ? 'button' : null }, mark,
+      h('span', { class: 'tx' }, eventText(n), h('time', { datetime: e.at }, isNaN(d) ? '' : fmt(d))),
+      go ? lineIcon('m9 5 7 7-7 7') : null);
+    if (go) row.addEventListener('click', () => {
+      /* what opens takes the panel's place in history: one back closes it */
+      SHELL.carry = !!LY && LY.step && phone();
+      closeLayer(false, SHELL.carry);
+      go(opener);
+      if (SHELL.carry) { SHELL.carry = false; if (SHELL.dropStep) SHELL.dropStep(); }
+    });
+    return row;
+  }
+  function lineIcon(d) {
+    const s = document.createElementNS(svgNS, 'svg');
+    for (const [k, v] of Object.entries({ viewBox: '0 0 24 24', fill: 'none', stroke: 'currentColor', 'stroke-width': '2', 'stroke-linecap': 'round', 'stroke-linejoin': 'round', 'aria-hidden': 'true' })) s.setAttribute(k, v);
+    const p = document.createElementNS(svgNS, 'path'); p.setAttribute('d', d); s.append(p);
+    return s;
+  }
   async function openBell(from) {
     const list = h('div', { class: 'nl' }, h('p', { class: 'none' }, T.loading));
     const box = layer('panel glass', h('div', {}, h('h2', {}, $('#b-bell').getAttribute('aria-label')), list), from, { label: $('#b-bell').getAttribute('aria-label') });
@@ -428,10 +482,12 @@
       list.replaceChildren();
       if (!r || !r.ok) { list.append(h('p', { class: 'none' }, r && r.status === 404 ? T.no_centre : wrong(r))); return; }
       const all = (r.body.notifications || []);
-      if (!all.length) { list.append(h('p', { class: 'none' }, T.nothing_new)); return; }
+      if (!all.length) { list.append(h('p', { class: 'none' }, T.nothing_new), h('p', { class: 'none' }, T.notify_how)); return; }
+      let under = null;
       all.slice(0, limit).forEach(n => {
-        const t = h('time', { datetime: n.event.at }, when(n.event.at));
-        list.append(h('div', { class: 'n' + (n.read ? '' : ' unread') }, h('span', { class: 'tx' }, eventText(n)), t));
+        const when = day(n.event.at);
+        if (when !== under) { under = when; if (when) list.append(h('h3', { class: 'day' }, when)); }
+        list.append(notice(n, from));
       });
       if (all.length > limit) {
         const more = h('button', { class: 'lnk' }, T.show_more);
@@ -594,7 +650,7 @@
     if (SHELL.back) SHELL.back();
   });
 
-  Object.assign(SHELL, { drawDots, h, api, layer, closeLayer, toast, say, glyph, activate, openGroup, openSearch, openLauncher, phone, DATA, T, $, $$, csrf, bearer, fmt, poll, failure, wrong, readFailures, failures: () => failures });
+  Object.assign(SHELL, { lineIcon, drawDots, h, api, layer, closeLayer, toast, say, glyph, activate, openGroup, openSearch, openLauncher, phone, DATA, T, $, $$, csrf, bearer, fmt, poll, failure, wrong, readFailures, failures: () => failures });
   fit();
   syncMotion();
 })();
@@ -689,39 +745,120 @@
   function form(b, ctx) {
     const f = h('form', { class: 'frm', novalidate: true });
     if (b.error) f.append(h('p', { class: 'err', role: 'alert' }, b.error));
+    /* consecutive fields of one group, under its heading */
+    let set = null, grouped = null;
     for (const field of b.fields || []) {
       const k = field.kind || {};
       if (k.type === 'hidden') { f.append(h('input', { type: 'hidden', name: field.name, value: field.value })); continue; }
       const id = 'f-' + Math.random().toString(36).slice(2);
       let input;
       if (k.type === 'lines') input = h('textarea', { id, name: field.name, rows: 4 }, field.value);
-      else if (k.type === 'choice') { input = h('select', { id, name: field.name }, (k.options || []).map(o => { const opt = h('option', { value: o.value }, o.label); if (o.value === field.value) opt.selected = true; return opt; })); }
+      else if (k.type === 'choice') {
+        const options = k.options || [];
+        /* a value no option has is nothing chosen: said, not the first option by itself */
+        input = h('select', { id, name: field.name }, options.some(o => o.value === field.value) ? null : h('option', { value: '' }, '–'),
+          options.map(o => { const opt = h('option', { value: o.value }, o.label); if (o.value === field.value) opt.selected = true; return opt; }));
+      }
       else input = h('input', { id, name: field.name, type: k.type === 'number' ? 'number' : 'text', value: field.value, min: k.min, max: k.max, inputmode: k.type === 'number' ? 'numeric' : null });
       if (field.required) input.required = true;
       if (field.error) { input.setAttribute('aria-invalid', 'true'); input.setAttribute('aria-describedby', id + '-e'); }
-      f.append(h('div', { class: 'fl' }, h('label', { for: id }, field.label), input,
+      if (!field.group) set = null;
+      else if (!set || field.group !== grouped) { set = h('fieldset', {}, h('legend', {}, field.group)); f.append(set); }
+      grouped = field.group;
+      (set || f).append(h('div', { class: 'fl' }, h('label', { for: id }, field.label), input,
         field.hint ? h('small', {}, field.hint) : null, field.error ? h('small', { class: 'err', id: id + '-e' }, field.error) : null));
     }
     const submit = h('button', { class: 'btn acc', type: 'submit' }, b.submit);
     f.append(h('div', { class: 'acts' }, submit));
+    /* a form somebody is filling in is never replaced by a new reading */
+    const touch = () => { f.dataset.touched = '1'; };
+    f.addEventListener('input', touch);
+    f.addEventListener('change', touch);
     f.addEventListener('submit', e => {
       e.preventDefault();
       const fields = {};
       new FormData(f).forEach((v, k) => { fields[k] = String(v); });
+      /* Enter in a field sends too: the focus leaves what was typed in */
+      submit.focus({ preventScroll: true });
       run(b.command, fields, ctx, submit);
     });
     return h('section', { class: 'blk' }, heading(b.title), b.note ? h('p', { class: 'note' }, b.note) : null, f);
   }
-  function block(b, ctx) {
+  /* ---------- a secret: shown once, read by a camera or copied, never read again ---------- */
+  const copy = (text, then) => navigator.clipboard && navigator.clipboard.writeText(text).then(() => { S.toast(T.copied); if (then) then(); }, () => S.toast(T.failed));
+  /* the code is the server's: the page draws its squares as nodes, since its
+     content policy loads pictures from this server only */
+  function qrCode(box, text, label, failed) {
+    api('POST', '/api/v1/qr', { text }).then(r => {
+      if (!r.ok || !r.body || !r.body.path) { box.remove(); failed(); return; }
+      const make = (tag, attrs) => { const el = document.createElementNS(ns, tag); for (const [k, v] of Object.entries(attrs)) el.setAttribute(k, v); return el; };
+      const side = r.body.side;
+      const svg = make('svg', { viewBox: `0 0 ${side} ${side}`, role: 'img', 'aria-label': label, 'shape-rendering': 'crispEdges' });
+      svg.append(make('rect', { width: side, height: side, fill: '#fff' }), make('path', { d: r.body.path, fill: '#000' }));
+      box.append(svg);
+    }, () => { box.remove(); failed(); });
+  }
+  /* `alone`: the screen is this secret and nothing else, so one button ends it */
+  function secret(b, ctx, alone) {
+    const read = el => { const view = el.closest('.scr'); if (view) view.dataset.read = '1'; };
+    const out = h('section', { class: 'blk secret' }, heading(b.title, alone ? 'h2' : 'h4'), h('p', {}, b.note));
+    /* a whole file is folded away; a line is shown */
+    const long = String(b.text).trim().split('\n').length > 2;
+    const shown = h('div', { class: 'code' }, h('pre', { tabindex: '0', hidden: long && b.qr }, b.text));
+    const take = h('button', { class: 'btn', type: 'button' }, T.secret_copy);
+    take.addEventListener('click', () => copy(b.text, () => read(take)));
+    const acts = h('div', { class: 'acts two' }, take);
+    if (long && b.qr) {
+      const see = h('button', { class: 'btn', type: 'button', 'aria-expanded': 'false' }, T.secret_show);
+      const fold = open => { shown.firstChild.hidden = !open; see.textContent = open ? T.secret_hide : T.secret_show; see.setAttribute('aria-expanded', String(open)); };
+      see.addEventListener('click', () => fold(shown.firstChild.hidden));
+      acts.append(see);
+      out.fold = fold;
+    }
+    if (b.qr) {
+      const box = h('div', { class: 'qrc' });
+      out.append(box);
+      qrCode(box, b.text, b.title, () => { if (out.fold) out.fold(true); });
+    }
+    out.append(h('div', { class: 'once' }, warnIcon(), h('p', {}, h('strong', {}, T.secret_once), h('span', {}, T.secret_once_hint))));
+    if (alone) {
+      const done = h('button', { class: 'btn acc wide', type: 'button' }, T.secret_done);
+      done.addEventListener('click', () => { read(done); if (!backIn(ctx)) closeWin(ctx, true); });
+      out.append(done);
+    }
+    out.append(h('div', { class: 'rest' }, long && b.qr ? h('p', { class: 'note' }, T.secret_here) : null, shown, acts));
+    return out;
+  }
+  const warnIcon = () => S.lineIcon('M12 4 2.8 20h18.4zM12 10v4.5M12 17.4v.1');
+  /* the view a window shows, while it holds a secret nobody has taken yet */
+  const unread = win => { const v = win.views[win.views.length - 1]; return v && v.node.dataset.secret && !v.node.dataset.read && !win.broken ? v : null; };
+  /* leaving it is asked once: `go` leaves */
+  function mayLeave(win, go) {
+    const v = unread(win);
+    if (!v) return true;
+    const old = v.node.querySelector('.leave');
+    if (old) old.remove();
+    const yes = h('button', { class: 'btn danger', type: 'button' }, T.secret_go);
+    const no = h('button', { class: 'btn', type: 'button' }, T.secret_stay);
+    const box = h('div', { class: 'confirm leave', role: 'alertdialog', 'aria-label': T.secret_leave }, h('p', { class: 'cq' }, T.secret_leave), h('div', { class: 'acts' }, no, yes));
+    no.addEventListener('click', () => box.remove());
+    yes.addEventListener('click', () => { v.node.dataset.read = '1'; box.remove(); go(); });
+    v.node.prepend(box);
+    win.body.scrollTop = 0;
+    no.focus();
+    return false;
+  }
+  function block(b, ctx, alone) {
     switch (b && b.type) {
+      case 'secret': return secret(b, ctx, alone);
       case 'hero': return h('section', { class: 'hero h-' + wordOf(b.health) }, b.eyebrow ? h('span', { class: 'eb' }, b.eyebrow) : null, h('p', { class: 'lead' }, b.headline),
         (b.facts || []).length ? h('dl', { class: 'facts' }, b.facts.map(f => h('div', {}, h('dt', {}, f.label), h('dd', {}, f.value)))) : null);
       case 'table': return table(b, ctx);
       case 'cards': return h('section', { class: 'blk' }, heading(b.title), h('div', { class: 'cards c-' + (b.style || 'panel') }, (b.cards || []).map(c => card(c, ctx))));
       case 'notice': {
-        const copy = b.code ? h('button', { class: 'lnk', type: 'button' }, '⧉') : null;
-        if (copy) { copy.setAttribute('aria-label', T.copy); copy.setAttribute('title', T.copy); copy.addEventListener('click', () => navigator.clipboard && navigator.clipboard.writeText(b.code).then(() => S.toast(T.copied), () => S.toast(T.failed))); }
-        return h('section', { class: 'blk notice t-' + (b.tone || 'empty') }, heading(b.title), h('p', {}, b.text), b.detail ? h('p', { class: 'note' }, b.detail) : null, b.code ? h('div', { class: 'code' }, h('pre', { tabindex: '0' }, b.code), copy) : null);
+        const copier = b.code ? h('button', { class: 'lnk', type: 'button' }, '⧉') : null;
+        if (copier) { copier.setAttribute('aria-label', T.copy); copier.setAttribute('title', T.copy); copier.addEventListener('click', () => copy(b.code)); }
+        return h('section', { class: 'blk notice t-' + (b.tone || 'empty') }, heading(b.title), h('p', {}, b.text), b.detail ? h('p', { class: 'note' }, b.detail) : null, b.code ? h('div', { class: 'code' }, h('pre', { tabindex: '0' }, b.code), copier) : null);
       }
       case 'form': return form(b, ctx);
       case 'log': return h('section', { class: 'blk' }, heading(b.title), b.note ? h('p', { class: 'note' }, b.note) : null,
@@ -732,8 +869,10 @@
   function screen(sc, ctx) {
     const out = h('div', { class: 'scr' });
     const first = (sc.blocks || [])[0];
-    if (!first || first.type !== 'hero') out.append(h('h2', { class: 'h1' }, sc.title));
-    for (const b of sc.blocks || []) { const el = block(b, ctx); if (el) out.append(el); }
+    const alone = (sc.blocks || []).length === 1 && first.type === 'secret';
+    if ((sc.blocks || []).some(b => b && b.type === 'secret')) out.dataset.secret = '1';
+    if (!alone && (!first || first.type !== 'hero')) out.append(h('h2', { class: 'h1' }, sc.title));
+    for (const b of sc.blocks || []) { const el = block(b, ctx, alone); if (el) out.append(el); }
     // A place with nothing in it says so quietly: that is no failure.
     if (!(sc.blocks || []).length && S.failures()) out.append(h('p', { class: 'note' }, S.failures().empty));
     return out;
@@ -743,6 +882,14 @@
   function ask(cmd, label, subject) {
     const A = T.ask || {};
     if (cmd.action === 'call' && cmd.confirm) return { q: cmd.confirm, hint: T.call_hint || '', yes: T.call_yes || T.confirm, danger: true };
+    const N = T.net;
+    /* a network action says what it does, in the words of the classic page */
+    if (N && ((cmd.action === 'network' && cmd.act) || cmd.action === 'network_form')) {
+      const a = cmd.act || { source: cmd.source };
+      const words = Object.assign({}, a, { source: subject || a.source, name: a.action === 'revoke_peer' ? subject || a.peer : a.name });
+      if (!N[a.action]) words.source = a.source;
+      return { q: (N[a.action] || N.other).replace(/\{(\w+)\}/g, (all, key) => words[key] != null ? words[key] : all), hint: N.hint, yes: N.yes, danger: a.action !== 'resume_filtering' };
+    }
     const pick = { restart_workload: 'restart_workload', cancel_task: 'cancel_task', retry_task: 'retry_task' }[cmd.action] || (cmd.action === 'drain_machine' ? (cmd.drain ? 'drain' : 'resume') : null);
     const target = cmd.action === 'restart_workload' ? `${cmd.namespace}/${cmd.name}` : subject || (cmd.machine != null ? '#' + cmd.machine : '');
     if (pick && A[pick]) return { q: A[pick][0].replace('{target}', target).replace('{task}', cmd.task), hint: A[pick][1], yes: A[pick][2], danger: pick !== 'resume' };
@@ -761,16 +908,29 @@
       const host = b.closest('td,th,.blk') || b.parentElement;
       host.append(box);
       no.addEventListener('click', () => { box.remove(); b.focus(); });
-      yes.addEventListener('click', () => { box.remove(); run(cmd, {}, ctx, b); });
+      yes.addEventListener('click', () => { box.remove(); b.focus({ preventScroll: true }); run(cmd, {}, ctx, b); });
       yes.focus();
     });
     return b;
+  }
+  /* a call that names no place ran where the person is: its sentence, without
+     the operation's id, and the view is read again */
+  function stayed(cmd, fields, r) {
+    if (cmd.action !== 'call' || cmd.then || !r.ok || fields.dry_run === 'true') return null;
+    const blocks = r.body.screen.blocks || [];
+    const n = blocks.length === 1 ? blocks[0] : null;
+    if (!n || n.type !== 'notice' || n.tone !== 'good' || n.code) return null;
+    return String(n.detail || '').split(' · ').slice(1).join(' · ') || n.text;
   }
   async function run(cmd, fields, ctx, from) {
     if (!S.csrf && !S.bearer) { S.toast(T.no_session); return; }
     const r = await api('POST', '/api/v1/commands', { command: cmd, fields }).catch(() => null);
     if (!r || !r.body) { S.toast(S.wrong(r, ctx && ctx.name)); return; }
-    if (r.body.outcome === 'done') { S.toast(T.done); openPlace(r.body.target, ctx, true); return; }
+    /* what was typed was sent */
+    const sent = () => { const f = from && from.closest && from.closest('form'); if (f) delete f.dataset.touched; };
+    if (r.body.outcome === 'done') { sent(); S.toast(r.body.message || T.done); openPlace(r.body.target, ctx, true); return; }
+    const said = r.body.outcome === 'screen' && r.body.screen && stayed(cmd, fields, r);
+    if (said) { sent(); S.toast(said); if (ctx) reread(ctx); return; }
     if (r.body.outcome === 'screen' && r.body.screen) { show(ctx, r.body.screen.title, screen(r.body.screen, ctx), r.status === 422); return; }
     S.toast(S.wrong(r, ctx && ctx.name));
     if (from && from.focus) from.focus();
@@ -786,7 +946,9 @@
   function views(win) { return win.views; }
   function show(win, title, node, replace, unasked) {
     if (!win) return;
-    if (replace && win.views.length) win.views.pop();
+    // A secret is left behind for good: nothing is drawn over it and kept.
+    const top = win.views[win.views.length - 1];
+    if (top && (replace || top.node.dataset.secret)) win.views.pop();
     win.views.push({ title, node });
     // A failure drawn over a view took a step of the phone's history
     // already: the view that comes in its place keeps it, or gives it back.
@@ -797,21 +959,100 @@
   }
   /* whether the person is in this window, and not in another or in a layer */
   const holds = win => win.el.classList.contains('on') && (!document.activeElement || document.activeElement === document.body || win.el.contains(document.activeElement));
+  const topView = win => win.views[win.views.length - 1];
+  /* the window's name over a view, and its heading: the one thing to focus */
+  function dress(win, v) {
+    // A window of a place is called by what it shows, not by its key.
+    if (win.key.startsWith('place:') && v.title) win.name = v.title;
+    win.title.textContent = v.title || win.name;
+    const head = v.node.querySelector('h1,h2,.lead');
+    if (head) {
+      head.setAttribute('tabindex', '-1');
+      // A phone writes the name in the window's bar: not twice.
+      if (S.phone() && head.classList.contains('h1') && head.textContent === win.title.textContent) head.classList.add('vh');
+    }
+    return head;
+  }
+  /* when what the window shows was read, at its foot */
+  function foot(win) {
+    const v = topView(win);
+    const text = v && v.ask && !win.broken ? (v.lost ? T.read_failed : T.read_at).replace('{time}', S.fmt(new Date(v.at))) : '';
+    win.foot.textContent = text; win.foot.hidden = !text;
+  }
   function paint(win, unasked) {
     const v = win.views[win.views.length - 1];
     settle(win); win.broken = null;
     // A window that came back by itself takes nobody out of another one.
     const focus = !unasked || holds(win);
     win.body.replaceChildren(v.node);
-    win.title.textContent = v.title || win.name;
+    const head = dress(win, v);
+    foot(win);
     // On a phone the app fills the screen: back is always there, and at
     // the first view it closes the app.
     win.back.hidden = !S.phone() && win.views.length < 2;
     win.el.setAttribute('aria-label', win.name);
     if (win.el.classList.contains('on')) $('#appname').textContent = win.name;
-    const head = win.body.querySelector('h1,h2,.lead');
-    if (head) { head.setAttribute('tabindex', '-1'); if (focus) head.focus({ preventScroll: true }); }
+    if (head && focus) head.focus({ preventScroll: true });
   }
+  /* A view read from the server is read again: when its window comes to the
+     front and it is older than STALE, every EVERY while it is in front, and
+     after a command that names no place. Never over what a person is doing: a
+     form they touched or are typing in, a question, a secret. */
+  const STALE = 15000, EVERY = 30000;
+  function still(win, v) {
+    const at = document.activeElement;
+    return W.get(win.key) === win && !win.el.hidden && !win.broken && document.visibilityState === 'visible'
+      && topView(win) === v && win.body.firstChild === v.node && !v.node.dataset.secret
+      && !v.node.querySelector('form[data-touched],.confirm')
+      && !(at && v.node.contains(at) && /^(input|textarea|select)$/i.test(at.tagName));
+  }
+  async function reread(win, age = 0) {
+    const v = topView(win);
+    if (!v || !v.ask || Date.now() - v.at < age || !still(win, v)) return;
+    // What is being read may be from before the command that asks for this.
+    if (v.reading) { if (!age) v.again = true; return; }
+    v.reading = true;
+    v.tried = Date.now();
+    const turn = win.turn;
+    const r = await v.ask();
+    const again = v.again;
+    v.reading = v.again = false;
+    if (win.turn !== turn || !still(win, v)) return;
+    if (again) { reread(win); return; }
+    // What is shown stays when the reading fails, and the foot says so.
+    v.lost = !r.body || !Array.isArray(r.body.blocks);
+    if (!v.lost) {
+      v.at = Date.now();
+      const sig = JSON.stringify(r.body);
+      if (sig !== v.sig) { v.sig = sig; redraw(win, v, r.body); }
+    }
+    foot(win);
+  }
+  /* the same view drawn anew: the scroll and the focus (by its place among
+     what takes it) stay, and nobody is taken out of another window */
+  const FOCUSABLE = 'a[href],button,input,select,textarea,summary,[tabindex]';
+  function redraw(win, v, sc) {
+    const old = v.node, at = document.activeElement;
+    const inside = old.contains(at);
+    const place = inside ? [...old.querySelectorAll(FOCUSABLE)].indexOf(at) : -1;
+    const scroll = win.body.scrollTop;
+    // And what scrolls inside it: a wide table on a phone, a log.
+    const inner = [...old.querySelectorAll('.tw,.log')].map(el => [el.scrollLeft, el.scrollTop]);
+    v.node = screen(sc, win);
+    v.title = sc.title || v.title;
+    win.body.replaceChildren(v.node);
+    const head = dress(win, v);
+    win.body.scrollTop = scroll;
+    v.node.querySelectorAll('.tw,.log').forEach((el, i) => { if (inner[i]) [el.scrollLeft, el.scrollTop] = inner[i]; });
+    if (!inside) return;
+    const next = [...v.node.querySelectorAll(FOCUSABLE)][place] || head;
+    if (next) next.focus({ preventScroll: true });
+  }
+  const front = () => [...W.values()].find(w => w.el.classList.contains('on') && !w.el.hidden);
+  /* a moment later, so that the click that brought it forward lands first */
+  const came = win => setTimeout(() => reread(win, STALE), 300);
+  setInterval(() => { const win = front(), v = win && topView(win); if (v && Date.now() - (v.tried || v.at) >= EVERY) reread(win, EVERY); }, 5000);
+  document.addEventListener('visibilitychange', () => { const win = front(); if (win && document.visibilityState === 'visible') came(win); });
   /* ---------- what a window shows is asked for here, and so is what went wrong ---------- */
   const PATIENCE = 45000, SLOW = 6000, AGAIN = [5000, 10000, 30000];
   const read = (method, path, body) => api(method, path, body, PATIENCE).catch(e => ({ status: 0, body: null, lost: e.name === 'TimeoutError' ? 'slow' : 'unreachable', said: String(e.message || e) }));
@@ -830,6 +1071,9 @@
     if (r.body && Array.isArray(r.body.blocks)) {
       const was = win.broken;
       show(win, r.body.title, screen(r.body, win), replace, unasked);
+      // How it was read, to read it again.
+      Object.assign(topView(win), { ask, at: Date.now(), tried: 0, sig: JSON.stringify(r.body) });
+      foot(win);
       if (was) S.poll();
       return;
     }
@@ -875,6 +1119,7 @@
       e.preventDefault();
       keys[(at + by + keys.length) % keys.length].focus();
     });
+    foot(win);
     win.body.replaceChildren(h('div', { class: 'fail', role: 'alert', 'data-kind': f.kind },
       h('h2', { class: 'h1' }, f.title), h('p', {}, f.text), acts, h('p', { class: 'fcode' }, S.failures().code + ' ', h('code', {}, f.code)), said));
     if (held) keys[0].focus({ preventScroll: true });
@@ -932,7 +1177,8 @@
   function backIn(win) {
     if (win && backOut(win)) return true;
     if (!win || win.views.length < 2) return false;
-    win.views.pop(); paint(win); return true;
+    if (!mayLeave(win, () => backIn(win))) return true;
+    win.views.pop(); paint(win); came(win); return true;
   }
 
   function dockMark() {
@@ -948,12 +1194,14 @@
     $$('#dock .di[data-key]').forEach(d => { if (!d.querySelector('.run')) d.append(h('i', { class: 'run' })); });
   }
   function focusWin(win) {
+    if (!win.el.classList.contains('on')) came(win);
     for (const w of W.values()) w.el.classList.toggle('on', w === win);
     win.el.style.zIndex = ++Z;
     $('#appname').textContent = win.name;
   }
-  function restore(win) { win.el.hidden = false; focusWin(win); win.el.focus(); }
-  function closeWin(win) {
+  function restore(win) { win.el.hidden = false; focusWin(win); win.el.focus(); came(win); }
+  function closeWin(win, sure) {
+    if (sure !== true && !mayLeave(win, () => closeWin(win, true))) return;
     W.delete(win.key);
     win.el.remove();
     dockMark();
@@ -988,8 +1236,9 @@
     const title = h('span', { class: 'tt' });
     const tb = h('div', { class: 'tb' }, close, min, back, title);
     const body = h('div', { class: 'wb' });
-    const el = h('section', { class: S.phone() ? 'mapp' : 'win glass', role: 'dialog', 'aria-label': name, tabindex: '-1' }, tb, body);
-    const win = { key, name, el, body, title, back, tile, from, views: [] };
+    const read = h('p', { class: 'foot', 'aria-live': 'off', hidden: true });
+    const el = h('section', { class: S.phone() ? 'mapp' : 'win glass', role: 'dialog', 'aria-label': name, tabindex: '-1' }, tb, body, read);
+    const win = { key, name, el, body, title, back, tile, from, foot: read, views: [] };
     close.addEventListener('click', () => closeWin(win));
     min.addEventListener('click', () => minimize(win));
     back.addEventListener('click', () => backIn(win));
@@ -1103,6 +1352,16 @@
     return true;
   };
   S.services = from => S.open('services', null, from);
+  /* a place a notice names, in a window of its own */
+  S.go = (target, from) => {
+    if (target.kind === 'module' && target.module) { S.open('module:' + target.module, tileOf(null, 'm:' + target.module), from); return; }
+    const key = 'place:' + target.kind;
+    if (S.phone()) for (const w of W.values()) if (w.key !== key) closeWin(w);
+    let win = W.get(key);
+    if (win) restore(win);
+    else win = makeWin(key, T.notice, h('span', { class: 'ic sys g-app' }), from);
+    openPlace(target, win, true);
+  };
   const fromHash = () => { if (location.hash === '#settings') S.open('settings', null, $('#b-brand')); };
   setTimeout(fromHash, 0);
   addEventListener('hashchange', fromHash);
@@ -1119,6 +1378,12 @@
     const win = [...W.values()].sort((a, b) => b.el.style.zIndex - a.el.style.zIndex)[0];
     if (!win) return;
     win.stepped = false; // the browser took the step back itself
+    if (unread(win)) {
+      // Asked first: the step stays until the person says to leave.
+      if (S.phone() && S.pushStep) S.pushStep();
+      mayLeave(win, () => { if (!backIn(win)) closeWin(win, true); else if (S.phone() && S.dropStep) S.dropStep(); });
+      return;
+    }
     if (!backIn(win)) { W.delete(win.key); win.el.remove(); dockMark(); $('#appname').textContent = ''; if (win.from && win.from.isConnected) win.from.focus(); }
   };
   S.escape = () => {
