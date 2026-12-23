@@ -4,7 +4,7 @@ The outbound adapters of paapeOS: each module talks to one real service
 (Prometheus, Alertmanager, Gatus, Uptime Kuma, a plain list of machines, Kubernetes, Proxmox VE, libvirt, `TrueNAS`, Vaultwarden, Forgejo, Plex, Jellyfin,
 Sonarr, Radarr, qBittorrent, Seerr, Prowlarr, Bazarr, Speedtest Tracker, OpenAI-compatible model servers, Hugging
 Face hubs, Hangar, DNS resolvers, AdGuard Home, Pi-hole, Headscale, wg-easy, Tailscale,
-OPNsense, local folders, SMB 3 shares, Sunshine) and implements one or more ports of
+OPNsense, local folders, SMB 3 shares, Sunshine, gbs-control) and implements one or more ports of
 `paapeos-core`.
 
 ## Place in the architecture

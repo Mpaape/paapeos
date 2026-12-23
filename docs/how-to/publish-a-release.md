@@ -1,7 +1,9 @@
 # How to publish a release (maintainers)
 
 A release is a tag `vX.Y.Z` on `main`. The release workflow builds and
-publishes everything from it; nothing is published from branches.
+publishes everything from it; nothing is published from branches. A tag
+`android-vX.Y.Z` releases [the Android client
+alone](#the-android-client-alone).
 
 ## Once: the key of the package repositories
 
@@ -174,6 +176,47 @@ To try the desktop client's installer before a release:
    `paapeos-desktop.rb` go to the `Formula/` directory of a
    tap. The workflow writes them and never publishes them.
 
+## The Android client alone
+
+A tag `android-vX.Y.Z` on `main` builds, signs and publishes only the
+Android client. Its release still carries the whole `index.json`, with every
+other entry as the release before had it, because servers read the index of
+the latest release.
+
+**A full release that can read it comes first.** A server older than that
+refuses an index whose `release` is not `v<version>`. While a release of the
+Android client is the latest, such a server says so to its operators, keeps
+what it last read and is told of nothing newer, its own next version
+included; it recovers with the next full release. So the workflow refuses the
+tag until the newest full release has the code that reads it
+(`Tag::Program` in `crates/paapeos-provenance/src/lib.rs`).
+
+1. **Choose the version.** It must be above the one of the entry `android`
+   in the latest `index.json`, and the next full release must be above it:
+   with the same version, that release would publish other files under it and
+   the index is [refused](#when-the-update-index-is-refused). The new client
+   works with servers from `X.Y.0` on, so a new minor version is held back
+   until the server has it too.
+
+2. **Commit its line** in `packaging/android/version-codes.txt`, by the rule
+   at the top of that file, and get it to `main`. Nothing signs a version
+   without its line. `Cargo.toml` stays as it is. Write what changed under
+   `[Unreleased]` in `CHANGELOG.md`: the notes of the release link to it.
+
+3. **Tag and push**, when no other release is running (each one starts from
+   the index of the one before):
+
+   ```sh
+   git tag -a android-vX.Y.Z -m "paapeOS for Android X.Y.Z"
+   git push origin android-vX.Y.Z
+   ```
+
+The workflow runs the same checks as for any release, then publishes "paapeOS
+for Android X.Y.Z" with the two packages, `index.json` and the signed
+`SHA256SUMS`. Without [the key](#the-key-of-the-android-packages) it fails.
+An app of `examples/` that changed waits for the next full release. The site's
+package repositories stay those of the newest full release.
+
 ## When the update index is refused
 
 The job `winget and Homebrew files` stops, before anything is published, when
@@ -189,6 +232,8 @@ the new index would break [the rules of the one before](../reference/update-inde
   again. Release a new version.
 - **`app.paapeos ... must be ">=a" or ">=a, <b"`**: the index cannot say
   any other requirement.
+- **`... make a full release first`**: a release of the Android client alone
+  has no index before it to carry over.
 
 A refusal means a new commit and a new tag. A failure to download or verify
 the previous index stops the release too (only "not found" counts as the
