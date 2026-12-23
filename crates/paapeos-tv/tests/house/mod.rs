@@ -434,6 +434,8 @@ pub struct Converter {
     pub slot: &'static str,
     pub answers: bool,
     pub may_act: bool,
+    /// The library does not answer the next time more of it is asked for.
+    pub stumbles: bool,
 }
 
 impl Default for Converter {
@@ -442,6 +444,7 @@ impl Default for Converter {
             slot: "A",
             answers: true,
             may_act: true,
+            stumbles: false,
         }
     }
 }
@@ -457,6 +460,12 @@ impl Converter {
     pub fn answer(&mut self, path: &str, sent: &str) -> Option<String> {
         let (route, query) = path.split_once('?').unwrap_or((path, ""));
         let answer = match route.strip_prefix("/api/v1/")? {
+            "games/library/ui" if self.stumbles && query.contains("offset=") => {
+                self.stumbles = false;
+                json!({"module": "apps", "title": "Library", "blocks": [
+                    {"type": "notice", "title": "Library", "tone": "failed", "text": "",
+                     "detail": null, "code": "timed out"}]})
+            }
             "games/library/ui" if !query.starts_with("favourites") => many(query),
             "games/consoles" => self.view(),
             "games/ui" => {

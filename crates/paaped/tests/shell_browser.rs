@@ -1179,6 +1179,27 @@ fn walk_converter(browser: &mut Browser, base: &str, size: &str) {
     browser.wait_for("the filter, off", &is("Off"));
     browser.nothing_went_wrong(&format!("{size}: a filter changed"));
 
+    // What is sent is what the form holds when the answer is yes.
+    let form = "[...document.querySelectorAll('#wins .wb form')].find(f => f.querySelector('select[name=value]'))";
+    let choose = |value: &str| format!("({form}).querySelector('select').value = '{value}'");
+    browser.eval(&choose("720p"));
+    browser.eval(&format!(
+        "({form}).querySelector('button[type=submit]').click()"
+    ));
+    browser.wait_for(
+        "the question of a form",
+        "document.querySelector('#wins .wb form > .confirm .cq').textContent.startsWith('Change the resolution?')",
+    );
+    browser.eval(&choose("960p"));
+    browser.click(
+        "the answer yes to the resolution",
+        "#wins .wb form > .confirm .btn.danger",
+    );
+    browser.wait_for(
+        "the resolution chosen last",
+        "[...document.querySelectorAll('#wins .wb tr')].some(r => r.cells.length === 3 && r.cells[0].textContent === 'Resolution' && r.cells[1].textContent === '960p')",
+    );
+
     let back = "[...document.querySelectorAll('#wins .wb form button[type=submit]')].find(b => b.textContent === 'Put back as it was')";
     browser.eval(&format!("({back}).click()"));
     browser.click(

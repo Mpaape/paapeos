@@ -779,18 +779,22 @@
     f.addEventListener('change', touch);
     f.addEventListener('submit', e => {
       e.preventDefault();
-      const fields = {};
-      new FormData(f).forEach((v, k) => { fields[k] = String(v); });
+      const read = () => {
+        const fields = {};
+        new FormData(f).forEach((v, k) => { fields[k] = String(v); });
+        return fields;
+      };
       /* Enter in a field sends too: the focus leaves what was typed in */
       submit.focus({ preventScroll: true });
       // A search opens a place: what is filled in joins its target.
       if (b.command.action === 'open') {
-        const filled = Object.entries(fields).filter(([, v]) => v.trim() !== '');
+        const filled = Object.entries(read()).filter(([, v]) => v.trim() !== '');
         delete f.dataset.touched;
         openPlace(Object.assign({}, b.command.target, Object.fromEntries(filled)), ctx);
         return;
       }
-      const send = () => run(b.command, fields, ctx, submit);
+      /* what is in it when the question is answered, not when it was asked */
+      const send = () => run(b.command, read(), ctx, submit);
       if (b.command.action === 'call' && b.command.confirm) question(ask(b.command, b.submit), f, submit, send);
       else send();
     });

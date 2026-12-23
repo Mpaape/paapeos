@@ -658,7 +658,10 @@ fn form(
                 (field_groups(fields))
                 div class="form-actions" {
                     @if let Some(confirm) = confirmation(cx, None, command) {
-                        // Asked first: the button that sends is behind it.
+                        // Asked first: the button that sends is behind it. Enter
+                        // in a field presses a form's first button, even one that
+                        // is not shown: this one, which does nothing.
+                        button type="submit" disabled hidden {}
                         details class="confirm" {
                             summary class="button primary" { (submit) }
                             div class="confirm-pop" role="group" aria-label=(confirm.question) {
@@ -836,9 +839,19 @@ mod tests {
             "{plain}"
         );
         let asked = html(call.confirmed("Put it back?"));
-        let question = asked.find("Put it back?").expect("the question");
-        let sends = asked.find(r#"type="submit""#).expect("what sends it");
-        assert!(question < sends, "{asked}");
+        let question = asked
+            .find(r#"<p class="confirm-title">Put it back?</p>"#)
+            .expect("the question");
+        // Enter in a field presses the first of the two, which is disabled.
+        let buttons: Vec<usize> = asked
+            .match_indices(r#"type="submit""#)
+            .map(|(at, _)| at)
+            .collect();
+        let [first, sends] = buttons[..] else {
+            panic!("a button for Enter and the one that sends: {asked}");
+        };
+        assert!(asked[first..].starts_with(r#"type="submit" disabled hidden"#));
+        assert!(first < question && question < sends, "{asked}");
         assert!(asked.contains(r#"<summary class="button primary">Change</summary>"#));
     }
 
