@@ -1,11 +1,13 @@
 # paapeos-tv
 
 The paapeOS television prototype: one WebAssembly module, in Rust, that a
-Samsung television (Tizen) loads from a small web package. It draws a home
-screen of rows from the blocks the paapeOS server sends, is driven by the
-remote control alone, and has a diagnosis page that measures, on the real
-television, what [ADR 38](../../docs/adr/0038-television-client-on-tizen.md)
-could not confirm from documentation.
+Samsung television (Tizen) loads from a small web package. It holds what is
+done on a television, watching, asking for a title and playing, and is driven
+by the remote control alone. The rest of paapeOS is on its other clients. A
+diagnosis page, which only the start setting of the page opens, measures on
+the real television what
+[ADR 38](../../docs/adr/0038-television-client-on-tizen.md) could not confirm
+from documentation.
 
 It began as a prototype, to decide whether the television client is built
 this way. A Samsung QN90C with Tizen 8.0, measured on 2026-12-20 and

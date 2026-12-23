@@ -567,6 +567,70 @@ pub fn home(home: &Home, tr: Tr) -> Vec<Band> {
     bands
 }
 
+/// The home of a server that has no shelves of its own: `house` holds the
+/// first titles of each library. The same shelves, under the first title,
+/// which is presented with its library's name: such a server does not say
+/// what is new or begun, and has no page of a title to lead to.
+#[must_use]
+pub fn plain_home(house: &Home, tr: Tr) -> Vec<Band> {
+    let mut bands = home(house, tr);
+    let first = house
+        .shelves
+        .iter()
+        .find_map(|shelf| Some((shelf, shelf.items.first()?)));
+    if let Some((shelf, title)) = first {
+        bands.insert(
+            0,
+            Band::Hero(Hero {
+                eyebrow: shelf.title.clone().unwrap_or_default(),
+                actions: watch(title, &shelf.source, tr),
+                ..presented(title, tr)
+            }),
+        );
+    }
+    bands
+}
+
+/// The one sentence of a house with nothing to watch or, when the server
+/// `refused`, with nothing this person may.
+#[must_use]
+pub fn nothing_to_watch(refused: bool, tr: Tr) -> Band {
+    if refused {
+        return Band::Message {
+            title: tr(
+                "Nothing here is open to you yet.",
+                "Nada aqui está aberto para você ainda.",
+            )
+            .to_owned(),
+            text: tr(
+                "Whoever looks after the house can change that in the settings of paapeOS, on \
+                 a phone or a computer.",
+                "Quem cuida da casa pode mudar isso nos ajustes do paapeOS, em um celular ou \
+                 computador.",
+            )
+            .to_owned(),
+            detail: None,
+            wrong: false,
+        };
+    }
+    Band::Message {
+        title: tr(
+            "Nothing to watch here yet.",
+            "Ainda não há nada para assistir aqui.",
+        )
+        .to_owned(),
+        text: tr(
+            "Whoever looks after the house can add a media server in the settings of paapeOS, \
+             on a phone or a computer.",
+            "Quem cuida da casa pode adicionar um servidor de mídia nos ajustes do paapeOS, em \
+             um celular ou computador.",
+        )
+        .to_owned(),
+        detail: None,
+        wrong: false,
+    }
+}
+
 /// Where a row that is no shelf of the server's goes among the bands of the
 /// home screen: after what was begun, or first under the title presented
 /// large.
@@ -1275,5 +1339,54 @@ mod tests {
         );
         assert_eq!(answer.pictures[0].item, "a");
         assert_eq!(answer.missing, ["c"]);
+    }
+
+    #[test]
+    fn a_server_without_shelves_has_its_libraries_on_the_same_ones() {
+        let film = |id: &str, title: &str| {
+            json!({"id": id, "kind": "film", "title": title, "library": "1", "year": 2021,
+                   "minutes": 97, "summary": "What happens."})
+        };
+        let house: Home = read(json!({
+            "shelves": [
+                {"kind": "library", "source": "a", "title": "Empty", "library": "0", "items": []},
+                {"kind": "library", "source": "a", "title": "Films", "library": "1", "more": true,
+                 "items": [film("5", "First"), film("6", "Second")]}],
+            "sources": [{"id": "a", "name": "Media source", "error": null}]
+        }));
+        let bands = plain_home(&house, en);
+        let hero = large(&bands[0]);
+        // Such a server does not say what is new, nor has a title's page.
+        assert_eq!(
+            (hero.eyebrow.as_str(), hero.title.as_str()),
+            ("Films", "First")
+        );
+        assert_eq!(names(&hero.actions), ["Watch"]);
+        assert_eq!(hero.facts, "2021, 97 min");
+        assert_eq!(row(&bands[1]).title, "Films");
+        assert_eq!(names(&row(&bands[1]).items), ["First", "Second", "See all"]);
+        assert_eq!(bands.len(), 2);
+        assert_eq!(libraries(&house).len(), 2, "the bar has the empty one too");
+        assert_eq!(plain_home(&Home::default(), en), []);
+    }
+
+    #[test]
+    fn a_house_with_nothing_to_watch_says_what_to_do() {
+        for (refused, tr) in [(false, en as Tr), (true, en), (false, pt), (true, pt)] {
+            let Band::Message {
+                title,
+                text,
+                detail,
+                wrong,
+            } = nothing_to_watch(refused, tr)
+            else {
+                panic!("a sentence");
+            };
+            assert!(title.ends_with('.') && text.ends_with('.'));
+            assert_eq!((detail, wrong), (None, false), "it is no failure");
+            // The gear of the television is not where that is done.
+            assert!(text.contains("phone") || text.contains("celular"), "{text}");
+        }
+        assert_ne!(nothing_to_watch(true, en), nothing_to_watch(false, en));
     }
 }
