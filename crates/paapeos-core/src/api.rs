@@ -317,6 +317,10 @@ pub struct MediaServer {
     pub libraries: Section<Vec<Library>>,
     /// What is being played now.
     pub playing: Section<Vec<Playback>>,
+    /// The libraries whose titles paapeOS can list, by their ids; absent when
+    /// the server has no catalogue here or did not tell.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub catalog: Option<crate::media_catalog::CatalogSource>,
 }
 
 /// One source of a media list (downloads, missing items, requests) and what

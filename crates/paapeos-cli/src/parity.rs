@@ -183,6 +183,9 @@ pub const ROUTES: &[Entry] = &[
         "projects show",
         Tui::Gap(PROJECT),
     ),
+    entry("GET", "/media/titles", "open", Tui::Module("media")),
+    entry("GET", "/media/titles/{source}/{library}", "open", Tui::Opened),
+    entry("GET", "/media/title/{source}/{item}", "open", Tui::Opened),
     entry(
         "GET",
         "/monitoring",
