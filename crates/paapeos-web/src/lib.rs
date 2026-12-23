@@ -214,6 +214,9 @@ fn routes_over(shared: Shared) -> Router {
         let mut handler = (route.handler)().route_layer(middleware::from_fn(
             move |request: Request, next: Next| guard(access, kind, members, request, next),
         ));
+        if kind == Kind::Page {
+            handler = handler.route_layer(middleware::from_fn(remember_page));
+        }
         if let Some(deprecation) = route.deprecated {
             handler =
                 handler.route_layer(middleware::from_fn(move |request: Request, next: Next| {
@@ -584,6 +587,18 @@ fn may_carry_a_session(response: &Response) -> bool {
 /// caller who is known but may not use the route (a machine on any other
 /// route, a person on a machine's route, a member on a route that is not
 /// open to members) is refused with 403.
+/// Keeps the page's address while it is drawn: a form on it comes back
+/// there, and what a command left to say is said on it.
+async fn remember_page(request: Request, next: Next) -> Response {
+    let asked = views::Asked::of(
+        request
+            .uri()
+            .path_and_query()
+            .map_or("/", |path| path.as_str()),
+    );
+    views::ASKED.scope(asked, next.run(request)).await
+}
+
 async fn guard(
     access: Access,
     kind: Kind,

@@ -759,7 +759,7 @@
     if (!S.csrf && !S.bearer) { S.toast(T.no_session); return; }
     const r = await api('POST', '/api/v1/commands', { command: cmd, fields }).catch(() => null);
     if (!r || !r.body) { S.toast(S.wrong(r, ctx && ctx.name)); return; }
-    if (r.body.outcome === 'done') { S.toast(T.done); openPlace(r.body.target, ctx, true); return; }
+    if (r.body.outcome === 'done') { S.toast(r.body.message || T.done); openPlace(r.body.target, ctx, true); return; }
     if (r.body.outcome === 'screen' && r.body.screen) { show(ctx, r.body.screen.title, screen(r.body.screen, ctx), r.status === 422); return; }
     S.toast(S.wrong(r, ctx && ctx.name));
     if (from && from.focus) from.focus();

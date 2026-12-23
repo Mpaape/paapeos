@@ -51,6 +51,10 @@ pub enum CommandAnswer {
     Done {
         /// Where to go.
         target: Target,
+        /// What the action said about it, in the caller's language, when
+        /// it said something: a front end shows it once.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        message: Option<String>,
     },
     /// Show this screen: a form again with what is wrong, a result to read
     /// once, or a refusal.
@@ -75,10 +79,12 @@ mod tests {
             target: Target::Module {
                 module: Module::Pool,
             },
+            message: None,
         };
         let json = serde_json::to_value(&done).unwrap();
         assert_eq!(json["outcome"], "done");
         assert_eq!(json["target"]["kind"], "module");
+        assert!(json.get("message").is_none(), "{json}");
         assert_eq!(serde_json::from_value::<CommandAnswer>(json).unwrap(), done);
         let newer: CommandAnswer =
             serde_json::from_value(serde_json::json!({ "outcome": "queued", "id": 3 })).unwrap();

@@ -51,6 +51,88 @@ pub struct Ctx<'a> {
     pub sections: &'a SectionCatalog,
 }
 
+/// What a command left to say on the page it came back to: one of three
+/// fixed words in the address, and nothing else. No text of an action
+/// travels in an address; the page itself shows what changed.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Said {
+    Done,
+    Running,
+    Failed,
+}
+
+impl Said {
+    const ALL: [Said; 3] = [Said::Done, Said::Running, Said::Failed];
+
+    const fn word(self) -> &'static str {
+        match self {
+            Said::Done => "done",
+            Said::Running => "running",
+            Said::Failed => "failed",
+        }
+    }
+
+    const fn key(self) -> &'static str {
+        match self {
+            Said::Done => "action.said_done",
+            Said::Running => "action.said_running",
+            Said::Failed => "action.said_failed",
+        }
+    }
+
+    /// `path`, a page of this site, asked to say this once.
+    pub(crate) fn on(self, path: &str) -> String {
+        let path = Asked::of(path).path;
+        let join = if path.contains('?') { '&' } else { '?' };
+        format!("{path}{join}said={}", self.word())
+    }
+}
+
+/// The page a request asked for: its own path, which a form of the page
+/// comes back to, and what the address says a command left to say.
+#[derive(Debug, Clone, Default)]
+pub(crate) struct Asked {
+    /// The path and query, without `said`.
+    pub(crate) path: String,
+    pub(crate) said: Option<Said>,
+}
+
+impl Asked {
+    /// An unknown `said` says nothing.
+    pub(crate) fn of(path_and_query: &str) -> Self {
+        let Some((path, query)) = path_and_query.split_once('?') else {
+            return Self {
+                path: path_and_query.to_string(),
+                said: None,
+            };
+        };
+        let mut said = None;
+        let mut kept = Vec::new();
+        for pair in query.split('&') {
+            match pair.strip_prefix("said=") {
+                Some(word) => said = Said::ALL.into_iter().find(|said| said.word() == word),
+                None => kept.push(pair),
+            }
+        }
+        let path = if kept.is_empty() {
+            path.to_string()
+        } else {
+            format!("{path}?{}", kept.join("&"))
+        };
+        Self { path, said }
+    }
+}
+
+tokio::task_local! {
+    /// The page being drawn, set around the handlers of pages.
+    pub(crate) static ASKED: Asked;
+}
+
+/// The page being drawn; empty outside a page's request.
+pub(crate) fn asked() -> Asked {
+    ASKED.try_with(Clone::clone).unwrap_or_default()
+}
+
 impl Ctx<'_> {
     pub(crate) fn t<'k>(&'k self, key: &'k str) -> &'k str {
         self.i18n.t(self.lang, key)
@@ -208,7 +290,14 @@ fn document(cx: &Ctx, heading: &str, refresh: u64, body_class: &str, content: &H
                     Theme::Dark => { meta name="theme-color" content="#0b1114"; },
                 }
                 @if refresh > 0 {
-                    meta http-equiv="refresh" content=(refresh);
+                    // What a command left to say is said once: the page
+                    // loads itself again without it.
+                    @let asked = asked();
+                    @if asked.said.is_some() {
+                        meta http-equiv="refresh" content=(format!("{refresh};url={}", asked.path));
+                    } @else {
+                        meta http-equiv="refresh" content=(refresh);
+                    }
                 }
                 title { (heading) " · " (cx.title) }
                 link rel="stylesheet" href=(format!("/assets/app.css?v={}", cx.version));
@@ -255,6 +344,11 @@ fn layout_with(cx: &Ctx, heading: &str, refresh: u64, body: Html) -> Html {
             main id="main" tabindex="-1" {
                 @if crate::is_open(cx.caller) {
                     p class="banner warn" role="note" { (icon("alert")) span { (cx.t("auth.open_warning")) } }
+                }
+                @if let Some(said) = asked().said {
+                    p class=(if said == Said::Failed { "banner warn" } else { "banner said" }) role="status" {
+                        span { (cx.t(said.key())) }
+                    }
                 }
                 (body)
                 footer class="page-foot" {
@@ -1523,5 +1617,21 @@ mod tests {
         assert!(html.contains("role=\"img\""));
         assert!(html.contains("spark degraded"));
         assert!(html.contains("<circle"));
+    }
+}
+
+#[cfg(test)]
+mod asked_tests {
+    use super::{Asked, Said};
+
+    #[test]
+    fn the_address_says_one_of_three_words_or_nothing() {
+        let asked = Asked::of("/files/nas?path=a&said=running");
+        assert_eq!(asked.path, "/files/nas?path=a");
+        assert_eq!(asked.said, Some(Said::Running));
+        let unknown = Asked::of("/home?said=%3Cb%3E");
+        assert_eq!((unknown.path.as_str(), unknown.said), ("/home", None));
+        assert_eq!(Said::Done.on("/home?said=failed"), "/home?said=done");
+        assert_eq!(Said::Failed.on("/a?b=1"), "/a?b=1&said=failed");
     }
 }

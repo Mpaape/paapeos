@@ -166,7 +166,7 @@ async fn a_member_studies_with_buttons_and_nothing_goes_without_the_token() {
     assert_eq!(forged.status, StatusCode::FORBIDDEN);
     assert_eq!(decks(&router, ANA).await["decks"], json!([]));
 
-    // The deck list's form makes one.
+    // The deck list's form makes one, and leads to it.
     let made = call(
         &router,
         "POST",
@@ -175,7 +175,7 @@ async fn a_member_studies_with_buttons_and_nothing_goes_without_the_token() {
         &form(&make, &csrf, &[("name", "Birds")]),
     )
     .await;
-    assert_eq!(made.status, StatusCode::OK, "{}", made.body);
+    assert_eq!(made.status, StatusCode::SEE_OTHER, "{}", made.body);
     let deck = decks(&router, ANA).await["decks"][0]["deck"]["id"]
         .as_u64()
         .expect("a deck");
@@ -201,7 +201,8 @@ async fn a_member_studies_with_buttons_and_nothing_goes_without_the_token() {
     )
     .await;
     assert_eq!(added.status, StatusCode::SEE_OTHER, "{}", added.body);
-    assert_eq!(added.location, format!("/study/decks/{deck}"));
+    assert_eq!(added.location, format!("/study/decks/{deck}?said=done"));
+    assert_eq!(made.location, added.location);
 
     // A review: the front first, never the answer, then the answer and
     // the grades, then the next card.
@@ -269,6 +270,13 @@ async fn a_member_studies_with_buttons_and_nothing_goes_without_the_token() {
     )
     .await;
     assert!(page.body.contains("cannot be undone"), "{}", page.body);
+    // A call that names no place knows the page it is on.
+    assert!(
+        page.body
+            .contains(&format!("name=\"_back\" value=\"/study/decks/{deck}\"")),
+        "{}",
+        page.body
+    );
 
     // bo's button on ana's deck does nothing to it.
     let (bo_cookie, bo_csrf) = session(&router, BO).await;
@@ -307,6 +315,31 @@ async fn a_member_studies_with_buttons_and_nothing_goes_without_the_token() {
     )
     .await;
     assert_eq!(removed.status, StatusCode::OK, "{}", removed.body);
+    // Sent from a page, a call that names no place goes back to it; an
+    // address of somewhere else is not taken.
+    for (sent, status, location) in [
+        ("%2Foutbox", StatusCode::SEE_OTHER, "/outbox?said=done"),
+        ("%2F%2Fevil.example", StatusCode::OK, ""),
+        ("https%3A%2F%2Fevil.example", StatusCode::OK, ""),
+    ] {
+        let again = call(
+            &router,
+            "POST",
+            "/actions/command",
+            &with,
+            &form(&make, &csrf, &[("name", "Trees")]),
+        )
+        .await;
+        let new = again.location.trim_end_matches("?said=done");
+        let new: u64 = new.rsplit('/').next().unwrap().parse().unwrap();
+        let remove =
+            Command::call("study_delete_deck", json!({ "deck": new })).confirmed("Remove?");
+        let mut body = form(&remove, &csrf, &[]);
+        body.push_str(&format!("&_back={sent}"));
+        let went = call(&router, "POST", "/actions/command", &with, &body).await;
+        assert_eq!(went.status, status, "{sent}: {}", went.body);
+        assert_eq!(went.location, location, "{sent}");
+    }
     assert_eq!(decks(&router, ANA).await["decks"], json!([]));
 }
 
