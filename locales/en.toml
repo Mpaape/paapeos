@@ -1928,6 +1928,7 @@
 "infra.source" = "Source"
 "infra.scope" = "Scope"
 "attention.workload" = "Workload not running"
+"attention.certificate" = "Certificate ended or ending soon"
 "workload.title" = "Workload"
 "workload.kind.service" = "Service"
 "workload.kind.replicated" = "Replicated"

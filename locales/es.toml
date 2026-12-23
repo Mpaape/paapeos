@@ -1928,6 +1928,7 @@
 "infra.source" = "Origen"
 "infra.scope" = "Ámbito"
 "attention.workload" = "Carga de trabajo que no funciona"
+"attention.certificate" = "Certificado vencido o por vencer"
 "workload.title" = "Carga de trabajo"
 "workload.kind.service" = "Servicio"
 "workload.kind.replicated" = "Replicada"
