@@ -51,6 +51,7 @@ use paapeos_core::apps::ParamKind;
 use paapeos_core::model::{time, AuditEvent, AuditOutcome, Principal, WorkloadKind, WorkloadRef};
 use paapeos_core::people::Asker;
 use paapeos_core::ports::{AuditLog, ClusterProvider};
+use paapeos_core::service::Capability;
 use serde::Deserialize;
 use serde_json::{json, Map, Value};
 use std::sync::Arc;
@@ -1166,12 +1167,17 @@ impl Service {
             .home_act(asker, &request)
             .await
             .map_err(|error| self.not_carried_out(error))?;
+        let by_rule = self.providers.home.as_ref().is_some_and(|home| {
+            self.may_act_on(actor, &home.source, Some(Capability::Home)) == Decision::ByRule
+        });
         let result = Some(json_of(&answer));
         let (state, detail) = match &answer.event.outcome {
             AuditOutcome::Succeeded => (OperationState::Succeeded, None),
             AuditOutcome::Failed(reason) => (OperationState::Failed, Some(reason.clone())),
             AuditOutcome::Refused(reason) => {
-                let body = if !actor.role.may_act() {
+                let body = if by_rule {
+                    ErrorBody::new(ErrorKind::Forbidden, reason.clone()).needs("[access]")
+                } else if !actor.role.may_act() {
                     ErrorBody::new(ErrorKind::Forbidden, reason.clone()).needs("role operator")
                 } else if answer.needs_confirmation {
                     ErrorBody::new(ErrorKind::Invalid, reason.clone()).needs("confirm")
