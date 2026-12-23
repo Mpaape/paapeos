@@ -7,6 +7,7 @@ pub mod args;
 pub mod commands;
 pub mod comms;
 pub mod config;
+pub mod explain;
 pub mod files;
 pub mod games;
 pub mod home;
@@ -105,6 +106,9 @@ pub enum CliError {
     /// The configuration file or the token.
     #[error(transparent)]
     Config(#[from] config::ConfigError),
+    /// The token given to sign in with is none the server knows.
+    #[error("{0}")]
+    NotRecognised(String),
     /// Something the command line cannot do as asked.
     #[error("{0}")]
     Usage(String),
@@ -135,6 +139,9 @@ impl CliError {
         use paapeos_core::api::pool::PoolRefusalKind;
         match self {
             CliError::Usage(_) => 2,
+            CliError::NotRecognised(_) => 3,
+            CliError::Client(ClientError::Device { status: 403, .. }) => 3,
+            CliError::Client(ClientError::Device { status: 404, .. }) => 4,
             CliError::Client(ClientError::Unauthorized(_) | ClientError::Forbidden(_)) => 3,
             CliError::Client(ClientError::NotFound(_)) => 4,
             CliError::Client(ClientError::Action { body, .. }) => {
@@ -178,6 +185,7 @@ impl CliError {
             CliError::Client(error) => error.kind(),
             CliError::Config(_) => "config",
             CliError::Usage(_) => "usage",
+            CliError::NotRecognised(_) => "unauthorized",
             CliError::Io(_) => "io",
             CliError::Cancelled(_) => "cancelled",
             CliError::NotDone(_) => "not_done",

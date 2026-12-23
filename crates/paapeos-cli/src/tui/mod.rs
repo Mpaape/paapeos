@@ -140,13 +140,23 @@ async fn settings(
     screen.ok_or_else(|| paapeos_client::ClientError::Config("no settings".into()))
 }
 
+/// `error` as a person reads it: what happened and the command that repairs
+/// it. This interface is opened with the credential the file keeps, if any.
+fn tell(texts: &Texts, client: &Client, error: &paapeos_client::ClientError) -> String {
+    let url = client.base().as_str();
+    crate::explain::sentence(texts, url, client.has_token(), error)
+        .map_or_else(|| error.to_string(), |said| said.replace('\n', " "))
+}
+
 /// Loads what a view shows, as the message that carries it.
 async fn load(
     client: &Client,
+    texts: &Texts,
     view: View,
     section: Option<String>,
     place: Option<paapeos_core::presentation::ui::Target>,
 ) -> Msg {
+    let told = |error: paapeos_client::ClientError| tell(texts, client, &error);
     match view {
         View::Opened(index) => {
             let target = place.unwrap_or(paapeos_core::presentation::ui::Target::Unknown);
@@ -154,7 +164,7 @@ async fn load(
                 .open(&target)
                 .await
                 .map(|opened| opened.screen)
-                .map_err(|e| e.to_string());
+                .map_err(told);
             Msg::Opened(index, target, result)
         }
         View::Section(index) => Msg::SectionScreen(
@@ -164,34 +174,31 @@ async fn load(
                     .section_screen(&id)
                     .await
                     .map(|opened| opened.screen)
-                    .map_err(|e| e.to_string()),
+                    .map_err(told),
                 None => Err("no such section".into()),
             },
         ),
-        View::Module(module) => Msg::Screen(
-            module,
-            client.screen(module).await.map_err(|e| e.to_string()),
-        ),
+        View::Module(module) => Msg::Screen(module, client.screen(module).await.map_err(told)),
         View::Place(place) => Msg::Place(
             place,
             client
                 .get::<paapeos_core::presentation::ui::Screen>(place.ui_path())
                 .await
-                .map_err(|e| e.to_string()),
+                .map_err(told),
         ),
-        View::Studio => Msg::Studio(studio(client).await.map_err(|e| e.to_string())),
-        View::Settings => Msg::Settings(settings(client).await.map_err(|e| e.to_string())),
+        View::Studio => Msg::Studio(studio(client).await.map_err(told)),
+        View::Settings => Msg::Settings(settings(client).await.map_err(told)),
         View::Pool => Msg::Pool(
             crate::pool::load_pool(client, app::POOL_TASKS)
                 .await
-                .map_err(|e| e.to_string()),
+                .map_err(told),
         ),
         View::Task(id) => Msg::Task(
             id,
             crate::pool::load_task(client, id, app::OUTPUT_CHUNKS)
                 .await
                 .map(Box::new)
-                .map_err(|e| e.to_string()),
+                .map_err(told),
         ),
         View::Machine(id) => Msg::Machine(
             id,
@@ -199,7 +206,7 @@ async fn load(
                 .pool_machine(id)
                 .await
                 .map(|machine| (Box::new(machine), paapeos_core::model::time::now_unix()))
-                .map_err(|e| e.to_string()),
+                .map_err(told),
         ),
     }
 }
@@ -236,16 +243,18 @@ async fn event_loop(
                 Effect::Quit => quit = true,
                 Effect::Load(view) => {
                     let (client, sender) = (client.clone(), sender.clone());
+                    let texts = app.texts.clone();
                     let section = app.section_id(view);
                     let place = app.opened_target(view);
                     tokio::spawn(async move {
-                        let _ = sender.send(load(&client, view, section, place).await);
+                        let _ = sender.send(load(&client, &texts, view, section, place).await);
                     });
                 }
                 Effect::Sections => {
                     let (client, sender) = (client.clone(), sender.clone());
-                    let lang = app.texts.lang().code();
+                    let texts = app.texts.clone();
                     tokio::spawn(async move {
+                        let lang = texts.lang().code();
                         let result = client
                             .sections()
                             .await
@@ -261,14 +270,15 @@ async fn event_loop(
                                     })
                                     .collect()
                             })
-                            .map_err(|e| e.to_string());
+                            .map_err(|e| tell(&texts, &client, &e));
                         let _ = sender.send(Msg::Sections(result));
                     });
                 }
                 Effect::Who => {
                     let (client, sender) = (client.clone(), sender.clone());
+                    let texts = app.texts.clone();
                     tokio::spawn(async move {
-                        let result = client.whoami().await.map_err(|e| e.to_string());
+                        let result = client.whoami().await.map_err(|e| tell(&texts, &client, &e));
                         let _ = sender.send(Msg::Who(result));
                     });
                 }

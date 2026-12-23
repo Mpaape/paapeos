@@ -17,6 +17,9 @@ pub enum Trouble {
     WrongName,
     /// The certificate has expired, or the clock is wrong.
     Expired,
+    /// The certificate is not what it should be in another way: whoever
+    /// answers may not be the house.
+    Certificate,
     /// The address was asked over `https` and does not speak it.
     NotTls,
     /// The name of the server is not known.
@@ -41,10 +44,11 @@ pub enum Trouble {
 
 impl Trouble {
     /// Every cause.
-    pub const ALL: [Trouble; 13] = [
+    pub const ALL: [Trouble; 14] = [
         Trouble::UnknownAuthority,
         Trouble::WrongName,
         Trouble::Expired,
+        Trouble::Certificate,
         Trouble::NotTls,
         Trouble::NoSuchName,
         Trouble::Away,
@@ -65,6 +69,7 @@ impl Trouble {
             Trouble::UnknownAuthority => "connect.unknown_authority",
             Trouble::WrongName => "connect.wrong_name",
             Trouble::Expired => "connect.expired",
+            Trouble::Certificate => "connect.certificate",
             Trouble::NotTls => "connect.not_tls",
             Trouble::NoSuchName => "connect.no_such_name",
             Trouble::Away => "connect.away",
@@ -101,6 +106,8 @@ impl ClientError {
                     Trouble::WrongName
                 } else if says(&["certificate: Expired", "certificate expired"]) {
                     Trouble::Expired
+                } else if says(&["invalid peer certificate"]) {
+                    Trouble::Certificate
                 } else if says(&["InvalidContentType"]) {
                     Trouble::NotTls
                 } else if says(&[
@@ -157,6 +164,7 @@ mod tests {
         assert_eq!(certificate("UnknownIssuer"), Trouble::UnknownAuthority);
         assert_eq!(certificate("NotValidForName"), Trouble::WrongName);
         assert_eq!(certificate("Expired"), Trouble::Expired);
+        assert_eq!(certificate("BadSignature"), Trouble::Certificate);
         assert_eq!(
             failed("received corrupt message of type InvalidContentType"),
             Trouble::NotTls

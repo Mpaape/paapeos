@@ -1100,7 +1100,7 @@ async fn logout_revokes_the_device_credential_on_the_server() {
     )
     .unwrap();
     let said = run(&["logout"], &offline).await.unwrap();
-    assert!(said.contains("could not be revoked"), "{said}");
+    assert!(said.contains("open Devices and revoke"), "{said}");
     assert!(UserConfig::load(&offline).unwrap().token.is_none());
     std::fs::remove_dir_all(&dir).unwrap();
 }

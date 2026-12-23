@@ -103,3 +103,125 @@ where
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use paapeos_core::session::DeviceRefusalBody;
+    use std::sync::{Arc, Mutex};
+
+    fn refused(error: DeviceRefusal) -> Result<DevicePoll, ClientError> {
+        Ok(DevicePoll::Refused(DeviceRefusalBody {
+            error,
+            error_description: String::new(),
+        }))
+    }
+
+    fn approved(token: &str) -> Result<DevicePoll, ClientError> {
+        let credential: paapeos_core::session::DeviceCredential = serde_json::from_value(
+            serde_json::json!({ "access_token": token, "token_type": "Bearer", "expires_in": 3600, "session": "s1", "name": "owner/desktop", "role": "viewer" }),
+        )
+        .unwrap();
+        Ok(DevicePoll::Approved(credential))
+    }
+
+    /// Runs the wait over scripted answers, for a code of `interval` and
+    /// `expires_in` seconds; returns its result and the waits.
+    async fn run(
+        answers: Vec<Result<DevicePoll, ClientError>>,
+        (interval, expires_in): (u64, u64),
+    ) -> (Result<DeviceCredential, SignInError>, Vec<u64>) {
+        let answers = Arc::new(Mutex::new(answers.into_iter()));
+        let slept = Arc::new(Mutex::new(Vec::new()));
+        let result = {
+            let slept = slept.clone();
+            wait_with(
+                interval,
+                expires_in,
+                move || {
+                    let next = answers.lock().unwrap().next().expect("one poll too many");
+                    async move { next }
+                },
+                move |duration| {
+                    slept.lock().unwrap().push(duration.as_secs());
+                    async {}
+                },
+            )
+            .await
+        };
+        let slept = slept.lock().unwrap().clone();
+        (result, slept)
+    }
+
+    #[tokio::test]
+    async fn it_waits_the_interval_and_collects_the_credential() {
+        let (result, slept) = run(
+            vec![
+                refused(DeviceRefusal::AuthorizationPending),
+                refused(DeviceRefusal::AuthorizationPending),
+                approved("paapeos_device_a_b"),
+            ],
+            (5, 600),
+        )
+        .await;
+        assert_eq!(result.unwrap().access_token, "paapeos_device_a_b");
+        assert_eq!(slept, vec![5, 5, 5]);
+    }
+
+    #[tokio::test]
+    async fn slow_down_adds_five_seconds_from_then_on() {
+        let (result, slept) = run(
+            vec![
+                refused(DeviceRefusal::SlowDown),
+                refused(DeviceRefusal::AuthorizationPending),
+                refused(DeviceRefusal::SlowDown),
+                approved("paapeos_device_a_b"),
+            ],
+            (5, 600),
+        )
+        .await;
+        assert!(result.is_ok());
+        assert_eq!(slept, vec![5, 10, 10, 15]);
+    }
+
+    #[tokio::test]
+    async fn a_denial_or_an_expiry_ends_the_wait() {
+        let (denied, _) = run(vec![refused(DeviceRefusal::AccessDenied)], (5, 600)).await;
+        assert!(matches!(denied, Err(SignInError::Denied)));
+        let (expired, _) = run(vec![refused(DeviceRefusal::ExpiredToken)], (5, 600)).await;
+        assert!(matches!(expired, Err(SignInError::Expired)));
+        // A restarted server knows no code of before: another one is needed.
+        let (gone, _) = run(vec![refused(DeviceRefusal::InvalidGrant)], (5, 600)).await;
+        assert!(matches!(gone, Err(SignInError::Expired)));
+        let (odd, _) = run(vec![refused(DeviceRefusal::InvalidRequest)], (5, 600)).await;
+        assert!(matches!(odd, Err(SignInError::Refused(_))));
+    }
+
+    #[tokio::test]
+    async fn it_stops_asking_once_the_code_has_expired() {
+        let answers = (0..10)
+            .map(|_| refused(DeviceRefusal::AuthorizationPending))
+            .collect();
+        let (result, slept) = run(answers, (5, 12)).await;
+        assert!(matches!(result, Err(SignInError::Expired)));
+        assert_eq!(slept, vec![5, 5, 5], "about twelve seconds of waiting");
+    }
+
+    #[tokio::test]
+    async fn an_unreachable_server_is_asked_again_until_the_code_expires() {
+        let (result, slept) = run(
+            vec![
+                Err(ClientError::Unreachable("down".into())),
+                Err(ClientError::Timeout("/api/v1/device/token".into())),
+                // The house's proxy, while the server behind it restarts.
+                Err(ClientError::from_status(502, "api/v1/device/token", "")),
+                Err(ClientError::from_status(503, "api/v1/device/token", "")),
+                approved("paapeos_device_a_b"),
+            ],
+            (5, 600),
+        )
+        .await;
+        assert_eq!(result.unwrap().access_token, "paapeos_device_a_b");
+        assert_eq!(slept, vec![5; 5]);
+    }
+}

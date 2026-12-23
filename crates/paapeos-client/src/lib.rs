@@ -243,6 +243,7 @@ pub struct Client {
     base: Url,
     next_id: std::sync::Arc<AtomicU64>,
     reason: Option<HeaderValue>,
+    has_token: bool,
 }
 
 impl Client {
@@ -253,6 +254,13 @@ impl Client {
     /// [`ClientError::Config`] when a CA bundle is not valid PEM, the token
     /// cannot be sent in a header, or the TLS stack cannot start.
     pub fn new(config: ClientConfig) -> Result<Client, ClientError> {
+        Client::build(config, true)
+    }
+
+    /// A client whose connections are `verified`, or prove nothing of who
+    /// answers. Only [`Client::unverified_authority`] asks for the latter.
+    fn build(config: ClientConfig, verified: bool) -> Result<Client, ClientError> {
+        let has_token = config.has_token();
         let mut headers = HeaderMap::new();
         headers.insert(ACCEPT, HeaderValue::from_static("application/json"));
         if let Some(token) = &config.token {
@@ -277,6 +285,9 @@ impl Client {
         if !config.system_proxy {
             builder = builder.no_proxy();
         }
+        if !verified {
+            builder = builder.danger_accept_invalid_certs(true);
+        }
         for pem in &config.extra_ca_pem {
             let certificates = reqwest::Certificate::from_pem_bundle(pem)
                 .map_err(|error| ClientError::Config(format!("invalid CA bundle: {error}")))?;
@@ -297,6 +308,7 @@ impl Client {
             base: config.base,
             next_id: std::sync::Arc::new(AtomicU64::new(1)),
             reason: None,
+            has_token,
         })
     }
 
@@ -321,6 +333,12 @@ impl Client {
     #[must_use]
     pub fn base(&self) -> &Url {
         &self.base
+    }
+
+    /// Whether it was given a token to send.
+    #[must_use]
+    pub fn has_token(&self) -> bool {
+        self.has_token
     }
 
     fn url(&self, path: &str) -> Result<Url, ClientError> {
