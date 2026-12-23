@@ -2920,7 +2920,7 @@
 "failure.missing.title" = "Isto não está mais aqui."
 "failure.missing.text" = "Pode ter sido movido ou removido."
 "failure.service.title" = "{service} não está respondendo ao paapeOS."
-"failure.service.text" = "O paapeOS está funcionando, mas {service} pode estar parado ou reiniciando. Continuamos tentando."
+"failure.service.text" = "O paapeOS está funcionando, mas {service} pode ter parado ou estar reiniciando. Continuamos tentando."
 "failure.unreadable.title" = "O paapeOS respondeu algo que este aplicativo não entende."
 "failure.unreadable.text" = "Um dos dois pode precisar de uma atualização."
 "failure.inside.title" = "Algo deu errado dentro do paapeOS."
