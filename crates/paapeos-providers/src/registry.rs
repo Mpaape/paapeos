@@ -291,7 +291,7 @@ pub const ADAPTERS: &[Adapter] = &[
         needs_url: false,
         options: &["ca_file", "discover_ingresses", "longhorn"],
         token: TokenUse::Optional,
-        accounts: Accounts::Own,
+        accounts: Accounts::Unknown,
         build: kubernetes,
     },
     Adapter {
@@ -632,7 +632,7 @@ pub const ADAPTERS: &[Adapter] = &[
         needs_url: true,
         options: &["user", "public_url"],
         token: TokenUse::Required,
-        accounts: Accounts::Own,
+        accounts: Accounts::Unknown,
         build: headscale,
     },
     Adapter {
@@ -672,7 +672,7 @@ pub const ADAPTERS: &[Adapter] = &[
         needs_url: false,
         options: &["ca_file", "authority_file", "authority_config_map"],
         token: TokenUse::Optional,
-        accounts: Accounts::Own,
+        accounts: Accounts::Shared,
         build: cert_manager,
     },
     Adapter {
