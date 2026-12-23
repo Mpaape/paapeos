@@ -641,6 +641,19 @@ pub trait RequestProvider: Send + Sync {
         Err(ProviderError::Unsupported("requests unavailable".into()))
     }
 
+    /// The name of the work `id`, for a sentence about it.
+    ///
+    /// # Errors
+    ///
+    /// The provider is unavailable or names no titles.
+    async fn title_name(
+        &self,
+        _kind: crate::media_requests::Kind,
+        _id: u64,
+    ) -> ProviderResult<String> {
+        Err(ProviderError::Unsupported("titles unavailable".into()))
+    }
+
     /// The newest requests in every state.
     ///
     /// # Errors
