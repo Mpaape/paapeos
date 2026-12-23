@@ -501,7 +501,12 @@ async fn known_house(settings: &Settings, ctx: &mut Ctx<'_>) -> Result<Settings,
     if let Err(error) = client(&anonymous, ctx.texts)?.trust().await {
         if error.untrusted_authority() {
             let house = unproven_house(&anonymous, ctx.texts)?;
-            let authority = crate::trust::compare(&house.plain, ctx).await?;
+            let authority = match crate::trust::compare(&house.plain, ctx).await {
+                // It has no authority of its own to show: what is wrong is
+                // its certificate, as before.
+                Err(CliError::Client(ClientError::NotFound(_))) => return Err(error.into()),
+                compared => compared?,
+            };
             let kept =
                 config::keep_authority(&settings.path, &authority.file_name(), &authority.pem)?;
             return Ok(Settings {
@@ -1204,7 +1209,9 @@ async fn login(
         token: Some(TokenSource::Literal(token.clone())),
         ..settings.clone()
     };
-    let me = match client(&with_it, ctx.texts)?.whoami().await {
+    let client = client(&with_it, ctx.texts)?;
+    approval::fits(&client).await?;
+    let me = match client.whoami().await {
         Ok(me) if me.signed_in => me,
         Ok(_) | Err(ClientError::Unauthorized(_)) => {
             return Err(CliError::NotRecognised(ctx.t("cli.login.not_recognised")))
@@ -1312,7 +1319,7 @@ async fn device_login(settings: &Settings, ctx: &mut Ctx<'_>) -> Result<(), CliE
     let client = client(&anonymous, ctx.texts)?;
     // The credential comes back the same way.
     warn_in_clear(client.base(), ctx.texts);
-    let asked = client.device_code(&device_name()).await?;
+    let asked = approval::ask(&client, &device_name()).await?;
     let minutes = asked.expires_in.div_ceil(60).to_string();
     let open = ctx.texts.fill(
         "cli.login.device_open",

@@ -4,7 +4,7 @@
 
 use crate::trouble::Trouble;
 use crate::{Client, ClientError, DevicePoll};
-use paapeos_core::session::{DeviceCredential, DeviceRefusal};
+use paapeos_core::session::{DeviceAuthorization, DeviceCredential, DeviceRefusal};
 use std::future::Future;
 use std::time::Duration;
 
@@ -28,6 +28,31 @@ pub enum SignInError {
     /// The server could not be asked.
     #[error(transparent)]
     Client(#[from] ClientError),
+}
+
+/// Asks `client`'s server for a code, as `device_name`, once it is known
+/// that the two fit ([`fits`]): nobody walks to another device to approve a
+/// program that the server does not serve.
+///
+/// # Errors
+///
+/// [`ClientError::Incompatible`]; any other [`ClientError`] from asking.
+pub async fn ask(client: &Client, device_name: &str) -> Result<DeviceAuthorization, ClientError> {
+    fits(client).await?;
+    client.device_code(device_name).await
+}
+
+/// Whether this program and `client`'s server fit (ADR 21). A server that
+/// does not answer that question is told apart by what is asked next.
+///
+/// # Errors
+///
+/// [`ClientError::Incompatible`], and nothing else.
+pub async fn fits(client: &Client) -> Result<(), ClientError> {
+    match client.compatibility().await {
+        Err(error @ ClientError::Incompatible { .. }) => Err(error),
+        _ => Ok(()),
+    }
 }
 
 /// Waits for a person to approve the request `device_code` stands for,

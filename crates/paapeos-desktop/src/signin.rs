@@ -210,7 +210,7 @@ pub async fn sign_out(config: &ClientConfig, keeper: &Keeper) -> Option<SignedOu
 /// [`ClientError`] when the server cannot be asked or refuses (too many
 /// requests, device sign-in not available).
 pub async fn ask(client: &Client, device_name: &str) -> Result<Pending, ClientError> {
-    let asked = client.device_code(device_name).await?;
+    let asked = approval::ask(client, device_name).await?;
     Ok(Pending {
         user_code: asked.user_code,
         verification_uri: asked.verification_uri,

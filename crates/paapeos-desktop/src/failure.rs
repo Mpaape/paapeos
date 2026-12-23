@@ -27,6 +27,8 @@ pub struct Failure {
     /// What is wrong with the way there, when it is known better than that
     /// nobody answers.
     trouble: Option<Trouble>,
+    /// The version of a server this program does not fit.
+    misfit: Option<String>,
 }
 
 impl Failure {
@@ -72,6 +74,10 @@ impl Failure {
                 !trouble.passes()
                     && !matches!(trouble, Trouble::UnknownAuthority | Trouble::Elsewhere)
             }),
+            misfit: match error {
+                ClientError::Incompatible { server, .. } => Some(server.clone()),
+                _ => None,
+            },
         })
     }
 
@@ -87,6 +93,7 @@ impl Failure {
             said: ClientError::Unauthorized(url.to_string()).to_string(),
             untrusted: false,
             trouble: None,
+            misfit: None,
         }
     }
 
@@ -138,6 +145,10 @@ pub fn page(failure: &Failure, i18n: &I18n, lang: Lang) -> String {
     };
     let text = if failure.untrusted {
         t("desktop.untrusted").replace("{url}", &failure.url)
+    } else if let Some(server) = &failure.misfit {
+        t("connect.too_old")
+            .replace("{own}", env!("CARGO_PKG_VERSION"))
+            .replace("{server}", server)
     } else if let Some(trouble) = failure.trouble {
         t(trouble.key()).replace("{url}", &failure.url)
     } else {
