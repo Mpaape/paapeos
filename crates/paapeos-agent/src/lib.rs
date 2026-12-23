@@ -9,6 +9,7 @@ pub mod gpu;
 pub mod identity;
 pub mod inputs;
 pub mod logs;
+pub mod maintenance;
 pub mod packages;
 pub mod power;
 pub mod secrets;

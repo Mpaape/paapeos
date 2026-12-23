@@ -10,6 +10,7 @@ use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::path::Path;
+use std::time::Duration;
 
 /// What is installed. A **read** port.
 #[async_trait]
@@ -146,6 +147,30 @@ pub trait Updater: Send + Sync {
     /// who asks; `None` when it does.
     fn never_returns(&self) -> Option<&'static str> {
         None
+    }
+
+    /// Whether [`apply`](Self::apply) can put a previous version back. When
+    /// it cannot, a change that got worse ends `failed`, and nothing claims
+    /// to undo it.
+    fn can_restore(&self) -> bool {
+        true
+    }
+
+    /// How long a change may take once accepted, besides the minutes its
+    /// health is given.
+    fn takes(&self) -> Duration {
+        Duration::ZERO
+    }
+
+    /// Lets go of what [`apply`](Self::apply) held for `item`, before its
+    /// run ends, however it ends; answers what a person should know of the
+    /// change, in a few words. May be called again.
+    ///
+    /// # Errors
+    ///
+    /// When it could not: it is called again.
+    async fn finish(&self, _item: &ItemRef) -> ProviderResult<Option<String>> {
+        Ok(None)
     }
 }
 
