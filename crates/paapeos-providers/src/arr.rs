@@ -5,7 +5,7 @@
 //! being fetched and `GET /api/v3/wanted/missing` for what is monitored and
 //! not on disk. Only the first page of each is read, with the totals from
 //! `totalRecords`; the queue that follows requests is read whole, up to
-//! [`FOLLOWED_PAGES`] pages.
+//! five pages of it.
 
 use crate::http::{base, expect, json, secret, text};
 use async_trait::async_trait;
@@ -212,7 +212,7 @@ fn records<'a>(body: &'a Value, provider: &str) -> ProviderResult<(&'a Vec<Value
 ///
 /// # Errors
 ///
-/// [`ProviderError::Invalid`](paapeos_core::ports::ProviderError::Invalid)
+/// [`ProviderError::Invalid`]
 /// when the body has no `records` list.
 pub fn parse_queue(body: &Value, provider: &str) -> ProviderResult<Downloads> {
     let (records, total) = records(body, provider)?;
@@ -321,7 +321,7 @@ struct Title {
 ///
 /// # Errors
 ///
-/// [`ProviderError::Invalid`](paapeos_core::ports::ProviderError::Invalid)
+/// [`ProviderError::Invalid`]
 /// when the body has no `records` list.
 pub fn parse_fetching(body: &Value, flavour: Flavour) -> ProviderResult<Vec<Fetching>> {
     let (records, _) = records(body, flavour.label())?;
@@ -386,7 +386,7 @@ pub fn parse_fetching(body: &Value, flavour: Flavour) -> ProviderResult<Vec<Fetc
 ///
 /// # Errors
 ///
-/// [`ProviderError::Invalid`](paapeos_core::ports::ProviderError::Invalid)
+/// [`ProviderError::Invalid`]
 /// when the body has no `records` list.
 pub fn parse_missing(body: &Value, provider: &str) -> ProviderResult<Wanted> {
     let (records, total) = records(body, provider)?;
