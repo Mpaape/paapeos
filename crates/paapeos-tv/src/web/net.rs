@@ -14,7 +14,7 @@ pub(super) const PATIENCE_MS: i32 = 12_000;
 
 /// A disposable worker keeps synchronous socket calls off the UI thread.
 /// Terminate on timeout as well as on success, including cancellation.
-async fn private_request(data: String) -> Result<(u16, String), Failure> {
+async fn private_request(data: String, patience_ms: i32) -> Result<(u16, String), Failure> {
     struct Exchange(web_sys::Worker);
     impl Drop for Exchange {
         fn drop(&mut self) {
@@ -33,7 +33,7 @@ async fn private_request(data: String) -> Result<(u16, String), Failure> {
             .post_message(&JsValue::from_str(&data))
             .map_err(|e| js::describe(&e))
     });
-    let event = js::within(PATIENCE_MS, work)
+    let event = js::within(patience_ms, work)
         .await
         .ok_or_else(|| Failure::NoAnswer("TLS worker timed out".into()))?
         .map_err(Failure::NoAnswer)?;
@@ -89,6 +89,19 @@ pub(super) async fn text(
     token: Option<&str>,
     content_type: Option<&str>,
 ) -> Result<(u16, String), Failure> {
+    patient(method, url, body, token, content_type, PATIENCE_MS).await
+}
+
+/// The same, waiting `patience_ms` for the answer: for what the server only
+/// answers once a slow device did it.
+pub(super) async fn patient(
+    method: &str,
+    url: &str,
+    body: Option<&str>,
+    token: Option<&str>,
+    content_type: Option<&str>,
+    patience_ms: i32,
+) -> Result<(u16, String), Failure> {
     let unsent = |error: JsValue| Failure::NoAnswer(js::describe(&error));
     if uses_tls_worker() {
         return private_request(
@@ -97,6 +110,7 @@ pub(super) async fn text(
                 "content_type":content_type, "language":tr().code
             })
             .to_string(),
+            patience_ms,
         )
         .await;
     }
@@ -139,10 +153,10 @@ pub(super) async fn text(
             .map_err(unsent)?;
         Ok((response.status(), text.as_string().unwrap_or_default()))
     };
-    js::within(PATIENCE_MS, exchange).await.unwrap_or_else(|| {
+    js::within(patience_ms, exchange).await.unwrap_or_else(|| {
         Err(Failure::NoAnswer(format!(
             "nothing after {} s",
-            PATIENCE_MS / 1000
+            patience_ms / 1000
         )))
     })
 }

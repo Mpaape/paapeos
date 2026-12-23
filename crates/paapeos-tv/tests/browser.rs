@@ -63,6 +63,11 @@ enum Media {
     Late,
     /// All of the house, with its games and its gaming computers.
     Games,
+    /// The same with a library of 200 games and two consoles on a video
+    /// converter, which takes its time. `/silence` and `/speak` say whether
+    /// the converter answers, `/viewer` that the television may not choose,
+    /// and `/stumble` that the library fails once.
+    Consoles,
 }
 
 /// What a server that follows requests has answered already.
@@ -73,6 +78,29 @@ struct Told {
     released: AtomicBool,
     broken: AtomicBool,
     approved: AtomicBool,
+    converter: Mutex<house::Converter>,
+}
+
+/// The routes of a house with consoles.
+fn consoles(path: &str, sent: &str, told: &Told) -> Option<String> {
+    if path.starts_with("/api/v1/actions/") {
+        // As long as a real one, near enough to see the wait.
+        std::thread::sleep(Duration::from_millis(1_500));
+    }
+    let mut converter = told.converter.lock().expect("the converter");
+    match path {
+        "/silence" => converter.answers = false,
+        "/speak" => converter.answers = true,
+        "/viewer" => converter.may_act = false,
+        "/stumble" => converter.stumbles = true,
+        _ => {
+            return converter
+                .answer(path, sent)
+                .or_else(|| house::games(path))
+                .or_else(|| house::answer(path))
+        }
+    }
+    Some("{}".to_owned())
 }
 
 /// The same routes of a server that is late, and refuses.
@@ -241,6 +269,7 @@ fn answer(
         _ if media == Media::Late => {
             late(path, line.starts_with("POST "), told).or_else(|| house::answer(path))
         }
+        _ if media == Media::Consoles => consoles(path, &sent, told),
         _ if media == Media::Games => house::games(path).or_else(|| house::answer(path)),
         "/api/v1/media/home" if media == Media::FilmHouse => Some(house::home_with_a_film()),
         _ if media == Media::FilmHouse => {
@@ -2199,6 +2228,202 @@ fn games_and_their_computers_are_walked_with_the_remote_alone() {
     browser.wait_for("the games again", |document| {
         document.contains("Where to play")
     });
+}
+
+/// Goes along a row to a thing of it.
+fn along(browser: &mut Browser, row: usize, columns: std::ops::RangeInclusive<usize>) {
+    for column in columns {
+        browser.go(RIGHT, &format!("item-{row}-{column}"));
+    }
+}
+
+/// Back at the games from the screen of a console, on its tile.
+fn back_at(browser: &mut Browser, tile: &str) {
+    browser.press(RETURN);
+    browser.wait_for("the games again", |document| {
+        document.contains("Where to play")
+    });
+    browser.on(tile);
+}
+
+#[test]
+fn a_console_is_chosen_with_the_remote_alone() {
+    let Some((dist, chromium)) = tools() else {
+        return;
+    };
+    let (port, posted) = serve(PathBuf::from(dist), Media::Consoles);
+    let slot = || {
+        let view = get(port, "/api/v1/games/consoles").expect("the converter");
+        let view: serde_json::Value = serde_json::from_str(&view).expect("JSON");
+        view["converters"][0]["slot"].clone()
+    };
+    let mut browser = Browser::start(&chromium, "consoles");
+    let page = format!("http://127.0.0.1:{port}/index.html?server=http://127.0.0.1:{port}");
+    games_house(&mut browser, SAMSUNG, &page);
+    to_the_games(&mut browser);
+    let games = browser.document();
+    // After the computers, in the same row, and no table under it.
+    for words in ["Chosen now, on HDMI 1", "Mega Drive", "On HDMI 2"] {
+        assert!(games.contains(words), "{words}: {games}");
+    }
+    assert!(!games.contains("then choose"), "{games}");
+    browser.go(DOWN, "item-2-0");
+    along(&mut browser, 2, 1..=5);
+    browser.homely();
+    browser.shot("tv-consoles.png");
+
+    // Two presses are one change, and nothing is said before the answer.
+    assert_eq!(slot(), "A");
+    browser.press(ENTER);
+    browser.press(ENTER);
+    let wait = browser.wait_for("the wait", |document| {
+        document.contains("<h1>Choosing Mega Drive…</h1>")
+    });
+    assert!(!wait.contains("is ready"), "{wait}");
+    browser.shot("tv-console-choosing.png");
+    let ready = browser.wait_for("the input to choose", |document| {
+        document.contains("<h1>Mega Drive is ready</h1>")
+    });
+    assert!(
+        ready.contains("Choose HDMI 2 with the television's remote."),
+        "{ready}"
+    );
+    browser.homely();
+    browser.shot("tv-console-ready.png");
+    assert_eq!(slot(), "B", "its profile is loaded");
+    assert_eq!(
+        posted.lock().expect("what was posted").as_slice(),
+        [r#"{"arguments":{"console":"console-2","converter":"converter"}}"#]
+    );
+    back_at(&mut browser, "item-2-5");
+    browser.wait_for("which one is chosen now", |document| {
+        document.contains("Chosen now, on HDMI 2") && document.contains("On HDMI 1")
+    });
+
+    // The converter goes away after its tile was drawn: nothing is chosen.
+    get(port, "/silence").expect("silence");
+    browser.press(ENTER);
+    let silent = browser.wait_for("that it does not answer", |document| {
+        document.contains("<h1>Mega Drive was not chosen</h1>")
+    });
+    assert!(silent.contains("Its converter is not answering."));
+    browser.homely();
+    back_at(&mut browser, "item-2-5");
+    let away = browser.wait_for("that on its tile", |document| {
+        document.contains("Its converter is not answering")
+    });
+    assert!(!away.contains("This video converter"), "{away}");
+    browser.shot("tv-console-silent.png");
+
+    // The tile is old, and the converter answers again: it is chosen.
+    get(port, "/speak").expect("speech");
+    browser.press(ENTER);
+    browser.wait_for("the input to choose", |document| {
+        document.contains("<h1>Mega Drive is ready</h1>")
+    });
+    back_at(&mut browser, "item-2-5");
+}
+
+#[test]
+fn a_television_that_may_not_choose_a_console_says_who_does() {
+    let Some((dist, chromium)) = tools() else {
+        return;
+    };
+    let (port, posted) = serve(PathBuf::from(dist), Media::Consoles);
+    get(port, "/viewer").expect("a viewer");
+    let mut browser = Browser::start(&chromium, "consoles-viewer");
+    let page = format!("http://127.0.0.1:{port}/index.html?server=http://127.0.0.1:{port}");
+    games_house(&mut browser, SAMSUNG, &page);
+    to_the_games(&mut browser);
+    let games = browser.document();
+    assert!(games.contains("Ask who looks after the house"), "{games}");
+    browser.go(DOWN, "item-2-0");
+    along(&mut browser, 2, 1..=5);
+    browser.shot("tv-console-viewer.png");
+    browser.press(ENTER);
+    browser.wait_for("who chooses it", |document| {
+        document.contains("<h1>Mega Drive was not chosen</h1>")
+            && document.contains("Whoever looks after the house chooses the console.")
+    });
+    browser.homely();
+    assert!(posted.lock().expect("what was posted").is_empty());
+    back_at(&mut browser, "item-2-5");
+}
+
+#[test]
+fn the_library_goes_on_as_it_is_walked_and_a_game_is_found_by_its_name() {
+    let Some((dist, chromium)) = tools() else {
+        return;
+    };
+    let (port, _) = serve(PathBuf::from(dist), Media::Consoles);
+    let mut browser = Browser::start(&chromium, "library");
+    let page = format!("http://127.0.0.1:{port}/index.html?server=http://127.0.0.1:{port}");
+    games_house(&mut browser, SAMSUNG, &page);
+    to_the_games(&mut browser);
+    for row in 2..=4 {
+        browser.go(DOWN, &format!("item-{row}-0"));
+    }
+    let length = |browser: &mut Browser| {
+        browser.evaluate("String(document.querySelectorAll('.game[id^=\"item-4-\"]').length)")
+    };
+    assert_eq!(length(&mut browser), "60");
+    // A library that does not answer is not one that ended: it is said, and
+    // the next key asks again.
+    get(port, "/stumble").expect("a library that fails once");
+    along(&mut browser, 4, 1..=48);
+    browser.wait_for("that the library failed", |document| {
+        document.contains("Library: It is not answering now.")
+    });
+    assert_eq!(length(&mut browser), "60");
+    along(&mut browser, 4, 49..=49);
+    eventually("the second page", || {
+        (length(&mut browser) == "120").then_some(())
+    });
+    // The focus is where it was, and goes on past the sixtieth.
+    browser.on("item-4-49");
+    along(&mut browser, 4, 50..=60);
+    let sixty_first = browser
+        .evaluate("document.querySelector('#item-4-60 .name').textContent + ' ' + document.querySelectorAll('.focus').length");
+    assert_eq!(sixty_first, "Game 61 1");
+    browser.shot("tv-library-61.png");
+
+    // What was walked is there again after another place.
+    browser.go(UP, "item-3-0");
+    browser.go(DOWN, "item-4-60");
+    along(&mut browser, 4, 61..=108);
+    eventually("the third page", || {
+        (length(&mut browser) == "181").then_some(())
+    });
+    along(&mut browser, 4, 109..=180);
+    let last = browser.evaluate("document.querySelector('#item-4-180 .name').textContent");
+    assert_eq!(last, "Find another game by its name");
+    browser.homely();
+    browser.shot("tv-library-end.png");
+    browser.press(ENTER);
+    browser.wait_for("the letters", |document| {
+        document.contains(r#"id="request-query""#)
+    });
+    browser.press(RETURN);
+    browser.wait_for("the games again", |document| {
+        document.contains("Where to play")
+    });
+    browser.on("item-4-180");
+    std::thread::sleep(Duration::from_secs(1));
+    browser.on("item-4-180");
+    assert_eq!(length(&mut browser), "181");
+
+    // One past the end of the row is found by its name.
+    browser.press(ENTER);
+    browser.wait_for("the letters", |document| {
+        document.contains(r#"id="request-query""#)
+    });
+    browser.evaluate(
+        "(() => { const field = document.getElementById('request-query'); field.focus(); field.value = 'Game 19'; return ''; })()",
+    );
+    browser.press(ENTER);
+    let found = browser.wait_for("the games found", |document| document.contains("Game 199"));
+    assert!(!found.contains("Nothing with that name"), "{found}");
+    browser.shot("tv-library-found.png");
 }
 
 #[test]
