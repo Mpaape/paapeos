@@ -284,6 +284,15 @@ pub fn target_path(target: &Target) -> Option<String> {
         Target::MediaTitle { source, item } => {
             (service_id(source) && valid_id(item)).then(|| format!("/media/title/{source}/{item}"))
         }
+        Target::MediaRequests => Some("/media/requests".to_string()),
+        Target::MediaAsk { q } => {
+            let pairs: Vec<String> = q
+                .iter()
+                .filter(|q| !q.is_empty())
+                .map(|q| format!("q={}", query_value(q)))
+                .collect();
+            Some(with_query("/media/ask", &pairs))
+        }
         Target::Conversation {
             inbox,
             conversation,
@@ -720,6 +729,24 @@ fn core_catalog() -> Vec<Route> {
             Page,
             "One film, series, season or episode",
             || get(pages::media_title),
+        )
+        .with(Access::Act)
+        .for_members(),
+        route(
+            "GET",
+            "/media/requests",
+            Page,
+            "What was asked of the request managers, each followed to where it is now, under the search (ADR 64)",
+            || get(pages::media_requests),
+        )
+        .with(Access::Act)
+        .for_members(),
+        route(
+            "GET",
+            "/media/ask",
+            Page,
+            "One search over what the house has and what can be asked for, with the button that asks (q=)",
+            || get(pages::media_ask),
         )
         .with(Access::Act)
         .for_members(),

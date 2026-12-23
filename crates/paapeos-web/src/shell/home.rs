@@ -38,6 +38,8 @@ pub(crate) enum Open {
     Topology,
     /// Films and series, in a window.
     Titles,
+    /// What was asked for, in a window.
+    Requests,
     /// Nothing: a service or a link known by its name and state alone, with
     /// no address to open (ADR 49).
     Nothing,
@@ -129,6 +131,8 @@ pub(crate) struct Sources<'a> {
     /// The translated name of films and series, for whoever has some to open
     /// (ADR 64).
     pub titles_name: Option<&'a str>,
+    /// The name of the requests, for whoever follows them.
+    pub requests_name: Option<&'a str>,
     /// The names of the shell's own apps: Services and Settings.
     pub own_names: (&'a str, &'a str),
     /// Who looks (ADR 22): sections and installed apps outside their
@@ -193,6 +197,12 @@ fn words_of(module: Module) -> Vec<String> {
 /// interface. Never shown.
 fn words_of_titles() -> Vec<String> {
     vec!["watch film movie series episode ver pelicula serie episodio assistir filme".into()]
+}
+
+/// What else a person may call the requests, in the languages of the
+/// interface. Never shown.
+fn words_of_requests() -> Vec<String> {
+    vec!["request ask wanted film series pedir pedido pelicula serie filme".into()]
 }
 
 /// The section a category the owner wrote means: by id, or by its name in
@@ -298,6 +308,17 @@ pub(crate) fn build(src: &Sources<'_>, arrangement: &Arrangement) -> Home {
             health: None,
             open: Open::Titles,
             words: words_of_titles(),
+        });
+    }
+    if let Some(name) = src.requests_name {
+        items.push(Item {
+            key: "sys:requests".into(),
+            name: name.to_owned(),
+            icon: icons::Icon::Glyph("requests".into()),
+            section: group_of_module(src.sections, Module::Media).filter(|id| shown(id)),
+            health: None,
+            open: Open::Requests,
+            words: words_of_requests(),
         });
     }
     // The services of the registry: the real apps, with their logos. A
@@ -547,6 +568,7 @@ mod tests {
                 installed: &[],
                 topology_name: "Topologia do lab",
                 titles_name: None,
+                requests_name: None,
                 own_names: ("Serviços", "Ajustes"),
                 caller: None,
             },
@@ -689,6 +711,7 @@ mod tests {
                 installed: &[],
                 topology_name: "Topology",
                 titles_name: Some("Films and series"),
+                requests_name: None,
                 own_names: ("Services", "Settings"),
                 caller: Some(&kid),
             },
@@ -766,6 +789,7 @@ mod tests {
                 installed: &[],
                 topology_name: "Topologia do lab",
                 titles_name: Some("Filmes e séries"),
+                requests_name: None,
                 own_names: ("Serviços", "Ajustes"),
                 caller: Some(&Principal {
                     name: "vi".into(),
