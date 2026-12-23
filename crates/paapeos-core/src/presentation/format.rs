@@ -106,8 +106,9 @@ pub fn processors(lang: Lang, millis: u64) -> String {
     }
 }
 
-/// A measured value with at most one decimal, in `lang`; a dash for one
-/// that is not finite.
+/// A measured value in `lang`, with at most one decimal, or two below 1 so
+/// that a small one does not read as nothing; a dash for one that is not
+/// finite.
 ///
 /// # Examples
 ///
@@ -117,7 +118,8 @@ pub fn processors(lang: Lang, millis: u64) -> String {
 ///
 /// assert_eq!(number(Lang::En, 12.0), "12");
 /// assert_eq!(number(Lang::Pt, 8.25), "8,2");
-/// assert_eq!(number(Lang::En, -0.01), "0");
+/// assert_eq!(number(Lang::En, 1.0 / 30.0), "0.03");
+/// assert_eq!(number(Lang::En, -0.001), "0");
 /// ```
 #[must_use]
 pub fn number(lang: Lang, value: f64) -> String {
@@ -128,8 +130,12 @@ pub fn number(lang: Lang, value: f64) -> String {
     if value.abs() >= 1e15 {
         return decimal(lang, format!("{value:.1e}"));
     }
-    let text = format!("{value:.1}");
-    let text = text.strip_suffix(".0").unwrap_or(&text);
+    let text = if value.abs() < 1.0 {
+        format!("{value:.2}")
+    } else {
+        format!("{value:.1}")
+    };
+    let text = text.trim_end_matches('0').trim_end_matches('.');
     let text = if text == "-0" { "0" } else { text };
     decimal(lang, text.to_string())
 }

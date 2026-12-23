@@ -1443,9 +1443,10 @@ fn bookmarks() -> Bookmarks {
 
 /// The app is installed, and the chart of its screen is drawn in the window
 /// of its section, with its numbers in words.
-fn walk_chart(browser: &mut Browser, base: &str, app: &Bookmarks) {
+fn walk_chart(browser: &mut Browser, base: &str, token: &str, app: &Bookmarks) {
     browser.emulate(1440, 900, false, false);
-    browser.open(&format!("{base}/shell"));
+    // The last walk left the page without its session.
+    sign_in(browser, base, token);
     home(browser);
     let installed = ask(
         browser,
@@ -1464,11 +1465,13 @@ fn walk_chart(browser: &mut Browser, base: &str, app: &Bookmarks) {
         open_window(browser, "module:apps");
         browser.wait_for(
             "the chart of the bookmarks and its words",
-            "document.querySelector('.scr .chart svg.plot.bars path.ser0')?.getAttribute('d') && [...document.querySelectorAll('.scr .chart + p.note')].some(p => p.textContent.startsWith('Now 1, '))",
+            // One added today and three on the fullest day, in any language.
+            "document.querySelector('.scr .chart svg.plot.bars path.ser0')?.getAttribute('d') && /\\D 1, .+ 3\\.$/.test(document.querySelector('.scr .chart + p.note')?.textContent)",
         );
         browser.eval("document.querySelector('.scr .chart').scrollIntoView({block: 'center'})");
         assert_eq!(
-            browser.eval("(() => { const svg = document.querySelector('.scr .chart svg'), box = svg.getBoundingClientRect(); return box.height === 150 && box.width > 250; })()"),
+            // As styled, whatever the window is doing while it opens.
+            browser.eval("(() => { const size = getComputedStyle(document.querySelector('.scr .chart svg')); return size.height === '150px' && parseFloat(size.width) > 250; })()"),
             true,
             "{size}: the drawing has no size"
         );
@@ -1515,7 +1518,7 @@ fn the_shell_walks_without_an_error_at_a_desktops_and_a_phones_size() {
     }
     browser.emulate(1440, 900, false, false);
     walk_blocks(&mut browser, &lab.url, &lab.token);
-    walk_chart(&mut browser, &lab.url, &app);
+    walk_chart(&mut browser, &lab.url, &lab.token, &app);
 }
 
 /// What the tab holds of an invitation.

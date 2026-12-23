@@ -723,7 +723,7 @@
     const series = b.series || [], range = scale(series, b.style);
     if (!range) return null;
     const times = Math.max(...series.map(s => (s.points || []).length));
-    const value = v => v.toLocaleString(S.DATA.lang, { maximumFractionDigits: 1, useGrouping: false }) + (b.unit ? ' ' + b.unit : '');
+    const value = v => (Math.abs(v) < 0.005 ? 0 : v).toLocaleString(S.DATA.lang, { maximumFractionDigits: Math.abs(v) < 1 ? 2 : 1, useGrouping: false }) + (b.unit ? ' ' + b.unit : '');
     const time = at => { const d = new Date((b.start + at * b.step) * 1000); return isNaN(d) ? '' : d.toISOString().slice(0, 16).replace('T', ' ') + ' UTC'; };
     const ns = 'http://www.w3.org/2000/svg';
     const svg = document.createElementNS(ns, 'svg');
