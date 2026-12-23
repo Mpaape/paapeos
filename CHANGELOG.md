@@ -33,6 +33,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - With the visual shell on, it is what installs as the application and where a person lands after signing in; an installation already made stays the same application. The shell's menu leads to Devices and to approving a device, its settings choose the language, and the classic pages lead back to it.
 - **The television application has a new home** ([#121](https://github.com/Mpaape/paapeos/issues/121)): the title to go on with presented large, and shelves of what was begun, what is new and each library, with the pictures of your media server. A bar on top leads to Home, each library by its own name, Search and More (Apps, Activity, System, Diagnosis). A series is one page with its seasons and episodes, what was watched of them and the episode that comes next. A server without the new answers keeps the home of before.
 - The television package no longer holds covers or a private catalogue: the `tv-artwork` and `tv-libraries` blocks in the page are not read any more. Pictures come from the server.
+- Uptime Kuma, Jellyfin and the list of machines (`node_exporter`) were tried against the real products, and needed no repair ([#46](https://github.com/Mpaape/paapeos/issues/46), [#50](https://github.com/Mpaape/paapeos/issues/50)).
+- A certificate whose renewal is planned and not late no longer reads "ends soon", however short its life.
+- **Breaking (Rust API):** `Providers` has the list `renewers`, `Certificates` has `renewals`, and `SecurityPart` has `renewals`.
 - **Breaking (Rust API):** `Wait` of `paapeos_app::media_watch` has `confirm` in the place of `settle`, `WatchReason` has `Unconfirmed` and `Playing` has `product`.
 
 ### Fixed
@@ -40,14 +43,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **A film never starts on the television of another room by itself** ([#121](https://github.com/Mpaape/paapeos/issues/121)): a player that was already there, and that nobody named, is no longer taken after ten seconds, even when it is the only one: the television asks which one it is. It remembers the answer only once a title played there, and forgets it when one does not.
 - A title for the television in front of you is sent again, up to three times, when its application was still opening; a Plex player no longer ignores every command after paapeOS restarts; and a refusal is said at once, without opening the application.
 - The television opens an application configured by its number in the store, which it does not recognise when only asked about it.
-- Uptime Kuma, Jellyfin and the list of machines (`node_exporter`) were tried against the real products, and needed no repair ([#46](https://github.com/Mpaape/paapeos/issues/46), [#50](https://github.com/Mpaape/paapeos/issues/50)).
-- **The television application has a new home** ([#121](https://github.com/Mpaape/paapeos/issues/121)): the title to go on with presented large, and shelves of what was begun, what is new and each library, with the pictures of your media server. A bar on top leads to Home, each library by its own name, Search and More (Apps, Activity, System, Diagnosis). A series is one page with its seasons and episodes, what was watched of them and the episode that comes next. A server without the new answers keeps the home of before.
-- The television package no longer holds covers or a private catalogue: the `tv-artwork` and `tv-libraries` blocks in the page are not read any more. Pictures come from the server.
-- A certificate whose renewal is planned and not late no longer reads "ends soon", however short its life.
-- **Breaking (Rust API):** `Providers` has the list `renewers`, `Certificates` has `renewals`, and `SecurityPart` has `renewals`.
-
-### Fixed
-
 - A member who signs in, redeems an invitation or opens the address lands on their own home instead of an error written for programs, and a page that is not theirs says so and leads home.
 - A form sent from a page that had expired says so and leads back to try again.
 - A page that holds a form no longer reloads by itself and loses what was being typed.
