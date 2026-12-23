@@ -26,6 +26,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- **A window that cannot open says what happened** ([#119](https://github.com/Mpaape/paapeos/issues/119), [ADR 60](docs/adr/0060-failures-and-reports.md)): the shell says in your language what went wrong and what you can do, with a short code to quote and the server's own words behind Details. When the server or a service comes back, the window does too, by itself. Clients read the same sentences from `GET /api/v1/failures`.
 - **The television application has a new home** ([#121](https://github.com/Mpaape/paapeos/issues/121)): the title to go on with presented large, and shelves of what was begun, what is new and each library, with the pictures of your media server. A bar on top leads to Home, each library by its own name, Search and More (Apps, Activity, System, Diagnosis). A series is one page with its seasons and episodes, what was watched of them and the episode that comes next. A server without the new answers keeps the home of before.
 - The television package no longer holds covers or a private catalogue: the `tv-artwork` and `tv-libraries` blocks in the page are not read any more. Pictures come from the server.
 - A certificate whose renewal is planned and not late no longer reads "ends soon", however short its life.

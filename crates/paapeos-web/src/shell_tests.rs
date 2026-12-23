@@ -889,3 +889,60 @@ async fn settings_can_sign_out_where_the_bar_has_no_system_menu() {
     let page = call(&lab, "GET", "/shell", &[("authorization", &auth)], "").await;
     assert!(!page.body.contains("action=\"/logout\""));
 }
+
+#[tokio::test]
+async fn what_can_go_wrong_is_told_to_anyone_in_their_language_as_the_core_has_it() {
+    use paapeos_core::failure::{FailureKind, Remedy};
+    use paapeos_core::presentation::i18n::Lang;
+
+    let lab = shell_lab(true, false);
+    let i18n = I18n::load().unwrap();
+    for lang in Lang::ALL {
+        // With no credential: whoever sees the sign-in page may read it.
+        let answer = call(
+            &lab,
+            "GET",
+            "/api/v1/failures",
+            &[("accept-language", lang.code())],
+            "",
+        )
+        .await;
+        assert_eq!(answer.status, StatusCode::OK);
+        let table = answer.json();
+        let kinds = table["kinds"].as_array().unwrap();
+        assert_eq!(kinds.len(), FailureKind::ALL.len());
+        for (kind, told) in FailureKind::ALL.into_iter().zip(kinds) {
+            assert_eq!(told["kind"], kind.slug());
+            assert_eq!(told["letters"], kind.letters());
+            assert_eq!(told["remedies"], json!(kind.remedies()));
+            assert_eq!(told["recovers"], kind.recovers());
+            for part in ["title", "text"] {
+                let key = format!("failure.{}.{part}", kind.slug());
+                assert!(i18n.has(lang, &key), "{key}");
+                assert_eq!(told[part], i18n.t(lang, &key));
+            }
+        }
+        // Read as a client reads it, every status is of the core's kind.
+        for status in 100..600_u16 {
+            let own = &table["statuses"][status.to_string()];
+            let class = &table["statuses"][format!("{}xx", status / 100)];
+            let kind = if own.is_null() { class } else { own };
+            assert_eq!(kind, FailureKind::from_status(status).slug(), "{status}");
+        }
+        for name in Remedy::ALL
+            .map(Remedy::slug)
+            .into_iter()
+            .chain(["details", "report", "send"])
+        {
+            assert_eq!(
+                table["do"][name],
+                i18n.t(lang, &format!("failure.do.{name}"))
+            );
+        }
+        for name in ["empty", "slow", "code"] {
+            assert_eq!(table[name], i18n.t(lang, &format!("failure.{name}")));
+        }
+        assert_eq!(table["clients"]["web"], "W");
+        assert_eq!(table["reports"], false);
+    }
+}
