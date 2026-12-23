@@ -746,7 +746,7 @@ async fn the_profile_is_served_signed_and_unsigned_when_it_cannot_be() {
     std::fs::write(path("signer.pem"), signer.pem()).unwrap();
     std::fs::write(path("signer.key"), &secret).unwrap();
     let file = |name: &str| toml_string(&path(name).display().to_string());
-    let lab = Lab::start_with(
+    let mut lab = Lab::start_with(
         "security-profile",
         LabOptions {
             extra: format!(
@@ -771,12 +771,9 @@ profile_key = {}
     .await;
 
     let web = reqwest::Client::new();
+    let url = lab.url();
     let get = async |path: &str| {
-        let answer = web
-            .get(format!("{}{path}", lab.url()))
-            .send()
-            .await
-            .unwrap();
+        let answer = web.get(format!("{url}{path}")).send().await.unwrap();
         assert_eq!(answer.status(), 200);
         assert!(
             path != "/trust/house.mobileconfig"
@@ -801,10 +798,13 @@ profile_key = {}
     assert!(by.subject.contains("Who signs"));
     let said = serde_json::to_string(&view).unwrap();
 
-    // The key is another one's from now on: the profile alone, which is what
-    // was inside, and the key nowhere.
+    // The key is another one's from now on. What was signed is served for an
+    // hour; made again, it is the profile alone, which is what was inside,
+    // and the key nowhere.
     let other = rcgen::KeyPair::generate().unwrap().serialize_pem();
     std::fs::write(path("signer.key"), &other).unwrap();
+    assert_eq!(get("/trust/house.mobileconfig").await, signed);
+    lab.restart().await;
     let plain = get("/trust/house.mobileconfig").await;
     assert!(plain.starts_with(b"<?xml"));
     assert!(holds(&signed, &plain));
