@@ -97,6 +97,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- The end of an update is in the audit log before the update reads as ended, so that a server that stops at that moment no longer leaves the log without it.
 - **Events of an app written with the SDK are no longer lost when it starts again** ([#131](https://github.com/Mpaape/paapeos/issues/131)): its `EventLog` counted from 1 at each start, so what happened before the server asked again could be taken for something already told. An app served by `run` also ends by itself when a container or a service asks it to stop; before, it waited to be killed. Build your app with this version to have both.
 - The television application showed English whatever the television's language: its Portuguese sentences were never used.
 - Return on the television's sign-in screen led to a place that only asked for the sign-in again, so a signed-out person could hardly leave.

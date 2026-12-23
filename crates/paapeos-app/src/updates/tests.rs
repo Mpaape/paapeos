@@ -284,6 +284,16 @@ impl World {
     /// A use case over the same lab and store: what a restarted server
     /// would build.
     fn updates(&self, settings: UpdatesSettings, lab: Option<Arc<dyn LabHealth>>) -> Arc<Updates> {
+        self.updates_told_to(settings, lab, self.store.clone())
+    }
+
+    /// The same with an audit log of the test's own.
+    fn updates_told_to(
+        &self,
+        settings: UpdatesSettings,
+        lab: Option<Arc<dyn LabHealth>>,
+        audit: Arc<dyn AuditLog>,
+    ) -> Arc<Updates> {
         let adapters = Adapters {
             inventories: vec![("cluster".into(), self.lab.clone() as Arc<dyn Inventory>)],
             registry: Some(self.lab.clone()),
@@ -297,7 +307,7 @@ impl World {
                 settings,
                 adapters,
                 self.store.clone(),
-                self.store.clone(),
+                audit,
                 self.clock.clone(),
             )
             .with_poll(Duration::from_millis(5))
@@ -421,6 +431,59 @@ async fn a_failing_source_is_named_and_the_rest_goes_on() {
         .find(|s| s.name == "inventory:engine")
         .unwrap();
     assert!(!engine.ok);
+}
+
+/// An audit log that notes each end of a run it is told when the run already
+/// reads as ended: a server that stops in between would never tell it.
+struct Told {
+    store: Arc<MemoryStore>,
+    late: Mutex<Vec<String>>,
+}
+
+#[async_trait]
+impl AuditLog for Told {
+    async fn record(&self, event: AuditEvent) -> ProviderResult<()> {
+        for key in self.store.keys("updates.run/").await? {
+            let run = self.store.get(&key).await?.expect("the key was listed");
+            let run: Run = serde_json::from_slice(&run).expect("a run");
+            if run.state.ended() && event.action == format!("updates.run.{}", run.state.as_str()) {
+                self.late.lock().unwrap().push(event.action.clone());
+            }
+        }
+        self.store.record(event).await
+    }
+
+    async fn recent(&self, limit: usize) -> ProviderResult<Vec<AuditEvent>> {
+        self.store.recent(limit).await
+    }
+}
+
+#[tokio::test]
+async fn the_end_of_a_run_is_in_the_audit_log_before_the_run_reads_as_ended() {
+    for (health, end) in [
+        (healthy(), RunState::Succeeded),
+        (broken(), RunState::Restored),
+    ] {
+        let world = World::new(&image("1.0.0", Some(A)));
+        world
+            .lab
+            .health
+            .lock()
+            .unwrap()
+            .insert(image("1.0.1", Some(B)), health);
+        let told = Arc::new(Told {
+            store: world.store.clone(),
+            late: Mutex::default(),
+        });
+        let updates = world.updates_told_to(settings(true), None, told.clone());
+        updates.scan().await.unwrap();
+        updates.apply_now(&operator(), &site()).await.unwrap();
+        assert_eq!(until_ended(&updates).await.state, end);
+        assert!(told.late.lock().unwrap().is_empty(), "{:?}", told.late);
+        let audit = world.audit().await;
+        let ends = format!("updates.run.{}", end.as_str());
+        assert_eq!(audit.iter().filter(|e| e.action == ends).count(), 1);
+    }
 }
 
 #[tokio::test]
