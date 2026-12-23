@@ -46,7 +46,7 @@ Every service takes the common keys `id`, `adapter`, `name`, `url`, `token_file`
 | `miniflux` | news | required | **required**, `X-Auth-Token` (an API key) | – | own |
 | `home-assistant` | home | required | **required**, `Authorization: Bearer` (a long-lived access token) | – | own |
 | `matrix` | messages | required (the homeserver) | **required**, `Authorization: Bearer` (the person's access token) | `person` (required) | own |
-| `romm` | games | required | **required**, `Authorization: Bearer` (a client API token) | – | own |
+| `romm` | games | required | **required**, `Authorization: Bearer` (a client API token) | `public_url` | own |
 | `sunshine` | gaming-computers | required | refused | `mac`, `broadcast`, `apps`, `wake_seconds` | shared |
 | `gbs-control` | consoles | required, a private address over `http` | refused (it has no sign-in) | `consoles` (required), `socket_port` | none |
 | `immich` | photos | required | **required**, `x-api-key` (the person's own API key) | `person` (required) | own |
@@ -662,7 +662,8 @@ A game library in [RomM](https://docs.romm.app/latest/developers/api-reference/)
 | Reads | `GET /api/platforms` (each platform's `display_name`, `slug`, `rom_count`, `fs_size_bytes`) and `GET /api/roms?limit=10&order_by=created_at&order_dir=desc`, one page (`items`, `total`) of the newest games. A search is `GET /api/roms` by name with `search_term`, `platform_ids` (looked up by the platform's `slug`), `favorite`, `playable`, `limit` and `offset` ([ADR 50](../adr/0050-playing-games.md)) |
 | Covers | Through the server (`GET /api/v1/games/{service}/{id}/cover`): the file `path_cover_small` of `GET /api/roms/{id}` names, only under `/assets/romm/resources/` of this server, at most 2 MiB, only `image/*` types. RomM itself hands those files to anyone who reaches it. `url_cover`, a metadata provider's address, is never used |
 | Shows | Platforms with at least one game, most first, with their size; how many games in all; the ten newest; a page of what a search finds |
-| Plays | Nothing: each title links to `<url>/rom/{id}`, whose Play button picks the player, so `url` must be an address the reader's browser reaches. RomM keeps the saves, for the RomM account that signs in there |
+| Plays | Nothing: each title links to `<page>/rom/{id}`, whose Play button picks the player. `<page>` is `options.public_url`; without it, `url`, only when the service is listed among the apps (`category` set). With neither there is no link, as `url` may be an address only this server reaches. RomM keeps the saves, for the RomM account that signs in there |
+| `public_url` | Optional: the address people's browsers open (`https://games.example.org`), `http` or `https` |
 | Favourites | Those of the account that owns the token |
 | Writes | Nothing |
 

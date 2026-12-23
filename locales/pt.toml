@@ -1755,6 +1755,8 @@
 "games.all_playable" = "Também o que o navegador não roda"
 "games.next" = "Mais jogos"
 "games.not_shown" = "Aqui não há jogos para você: peça a quem administra o paapeOS que abra a seção de jogos para você."
+"games.no_link" = "Estes jogos não têm link para jogar."
+"games.no_link_hint" = "Defina options.public_url do serviço {service} com o endereço em que as pessoas o abrem."
 "games.favourites_note" = "Os favoritos são os da conta dona do token da biblioteca."
 "capability.gaming-computers" = "Computadores de jogos"
 "adapter.sunshine" = "Um computador de jogos que transmite com o Sunshine: desligado, livre ou ocupado, e ligado pela rede"

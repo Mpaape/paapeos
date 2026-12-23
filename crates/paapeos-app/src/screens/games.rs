@@ -99,6 +99,18 @@ fn search_blocks(tx: &Texts, query: &GameQuery) -> Vec<Block> {
     ]
 }
 
+/// Where to set the address a game is opened at, when a library's games have
+/// no link (a `url` only the server reaches is never one).
+fn no_link(tx: &Texts, service: &str, name: &str, games: &[Game]) -> Option<Block> {
+    (!games.is_empty() && games.iter().all(|game| game.url.is_none())).then(|| Block::Notice {
+        title: name.to_string(),
+        tone: Tone::NotConfigured,
+        text: tx.t("games.no_link"),
+        detail: Some(tx.t("games.no_link_hint").replace("{service}", service)),
+        code: Some("[services.options]\npublic_url = \"https://games.example.org\"".to_string()),
+    })
+}
+
 /// The libraries' blocks, without the screen around them.
 #[must_use]
 pub fn games_blocks(tx: &Texts, view: &GamesView) -> Vec<Block> {
@@ -180,6 +192,7 @@ pub fn games_blocks(tx: &Texts, view: &GamesView) -> Vec<Block> {
                     })
                     .collect(),
             });
+            blocks.extend(no_link(tx, &entry.id, &entry.name, &library.recent));
         }
     }
     blocks
@@ -499,6 +512,7 @@ pub fn games_library(tx: &Texts, view: &GameBrowse, query: &GameQuery) -> Screen
                 })
                 .collect(),
         });
+        blocks.extend(no_link(tx, &library.id, &library.name, &page.games));
     }
     if let Some(next) = next {
         blocks.push(Block::Table {
@@ -659,6 +673,22 @@ mod tests {
             }
         ));
         assert_eq!(*style, CardStyle::Poster);
+        // Every game links, so nothing says where to set an address.
+        assert!(!screen
+            .blocks
+            .iter()
+            .any(|block| matches!(block, Block::Notice { .. })));
+        let mut unlinked = view.clone();
+        if let Section::Ready(page) = &mut unlinked.libraries[0].page {
+            for game in &mut page.games {
+                game.url = None;
+            }
+        }
+        let screen = games_library(&tx, &unlinked, &query);
+        assert!(screen.blocks.iter().any(|block| matches!(
+            block,
+            Block::Notice { detail: Some(detail), .. } if detail.contains("public_url")
+        )));
         assert_eq!(
             cards[0].url.as_deref(),
             Some("http://romm.example.org/rom/7")

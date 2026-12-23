@@ -12,7 +12,7 @@ use axum::response::IntoResponse;
 use axum::routing::get;
 use axum::{Json, Router};
 use paapeos_core::games::{GameQuery, PAGE_MAX};
-use paapeos_core::presentation::ui::{Block, Screen};
+use paapeos_core::presentation::ui::{Block, Command, Screen};
 use paapeos_core::studio::photos::THUMBNAIL_MAX;
 use paapeos_core::Section;
 use serde_json::{json, Value};
@@ -195,6 +195,8 @@ id = "romm"
 adapter = "romm"
 url = "http://127.0.0.1:{port}"
 token_file = {token}
+[services.options]
+public_url = "http://games.example.org"
 
 [[sections]]
 id = "games"
@@ -221,8 +223,19 @@ names = {{ en = "Games", es = "Juegos", pt = "Jogos" }}
     assert_eq!(library.platforms[0].name, "Super Nintendo");
     assert_eq!(library.recent[0].name, "Chrono Trigger");
     let screen: Screen = lab.viewer.get("api/v1/sections/games/apps").await.unwrap();
+    // The section's screen searches: a form that opens the library.
     assert!(
-        matches!(&screen.blocks[0], Block::Hero { headline, .. } if headline == "3 games"),
+        matches!(
+            &screen.blocks[0],
+            Block::Form {
+                command: Command::Open { .. },
+                ..
+            }
+        ),
+        "{screen:?}"
+    );
+    assert!(
+        matches!(&screen.blocks[2], Block::Hero { headline, .. } if headline == "3 games"),
         "{screen:?}"
     );
 
@@ -244,7 +257,9 @@ names = {{ en = "Games", es = "Juegos", pt = "Jogos" }}
     let Section::Ready(page) = &found.libraries[0].page else {
         panic!("the search reads: {found:?}\n{}", lab.server_log());
     };
-    let url = format!("http://127.0.0.1:{port}/rom/3");
+    // The link is for people: the public address, never the one the
+    // server reaches the library at.
+    let url = "http://games.example.org/rom/3".to_string();
     assert_eq!(page.games[0].url.as_deref(), Some(url.as_str()));
     assert_eq!((page.total, page.next_offset), (2, Some(1)));
     let asked = searches.lock().unwrap().pop().unwrap();
@@ -283,12 +298,13 @@ names = {{ en = "Games", es = "Juegos", pt = "Jogos" }}
         .await
         .unwrap();
     assert!(
-        matches!(&screen.blocks[1], Block::Cards { cards, .. }
+        matches!(&screen.blocks[3], Block::Cards { cards, .. }
             if cards[0].url.as_deref() == Some(url.as_str())
                 && cards[0].own_image() == Some("/api/v1/games/romm/3/cover")),
         "{screen:?}"
     );
     covers(&lab).await;
+    places(&lab, &searches).await;
     searches.lock().unwrap().clear();
 
     // A misspelt parameter is refused rather than ignored.
@@ -311,6 +327,55 @@ names = {{ en = "Games", es = "Juegos", pt = "Jogos" }}
     let (status, body) = get_as(&lab, "api/v1/games/romm/3/cover", MEMBER_TOKEN).await;
     assert_eq!(status, 404, "{body}");
     assert!(searches.lock().unwrap().is_empty());
+}
+
+/// What the screens' forms and links open: a search by name, a platform and
+/// the next page, as a place and as the classic page, for nobody the section
+/// is not shown to.
+async fn places(lab: &Lab, searches: &Searches) {
+    searches.lock().unwrap().clear();
+    let place =
+        json!({"kind": "game_library", "search": "chrono", "platform": "snes", "offset": 1});
+    let response = post_as(lab, "api/v1/ui/open", VIEWER_TOKEN, &place).await;
+    assert_eq!(response.0, 200, "{}", response.1);
+    assert!(response.1.contains("Chrono Trigger"), "{}", response.1);
+    let asked = searches.lock().unwrap().pop().unwrap();
+    for (key, value) in [
+        ("search_term", "chrono"),
+        ("platform_ids", "1"),
+        ("offset", "1"),
+    ] {
+        assert_eq!(asked.get(key).map(String::as_str), Some(value), "{key}");
+    }
+    let (status, body) = get_as(
+        lab,
+        "games/library?search=chrono&platform=snes",
+        VIEWER_TOKEN,
+    )
+    .await;
+    assert_eq!(status, 200, "{body}");
+    assert!(body.contains("Chrono Trigger"), "{body}");
+    assert!(
+        body.contains("method=\"get\" action=\"/games/library\""),
+        "{body}"
+    );
+    searches.lock().unwrap().clear();
+    let (status, body) = post_as(lab, "api/v1/ui/open", MEMBER_TOKEN, &place).await;
+    assert_eq!(status, 404, "{body}");
+    let (status, body) = get_as(lab, "games/library?search=chrono", MEMBER_TOKEN).await;
+    assert_eq!(status, 404, "{body}");
+    assert!(searches.lock().unwrap().is_empty());
+}
+
+async fn post_as(lab: &Lab, path: &str, token: &str, body: &Value) -> (u16, String) {
+    let response = reqwest::Client::new()
+        .post(format!("{}/{path}", lab.url()))
+        .bearer_auth(token)
+        .json(body)
+        .send()
+        .await
+        .unwrap();
+    (response.status().as_u16(), response.text().await.unwrap())
 }
 
 /// A cover arrives with its type, and what is not one is refused.
