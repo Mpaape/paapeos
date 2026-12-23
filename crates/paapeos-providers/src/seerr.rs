@@ -155,6 +155,18 @@ impl RequestProvider for Seerr {
         Ok(Availability::Requested)
     }
 
+    async fn title_name(&self, kind: Kind, id: u64) -> ProviderResult<String> {
+        let key = secret(&self.key_file, "API key").await?;
+        let kind = match kind {
+            Kind::Movie => "movie",
+            Kind::Tv => "tv",
+        };
+        self.title(&key, kind, id)
+            .await
+            .map(|(title, _)| title)
+            .ok_or_else(|| ProviderError::Invalid("unrecognised title".into()))
+    }
+
     async fn requests(&self) -> ProviderResult<Requests> {
         let key = secret(&self.key_file, "API key").await?;
         let (count, list) = futures::try_join!(

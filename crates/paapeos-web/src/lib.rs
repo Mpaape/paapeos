@@ -132,9 +132,19 @@ impl AppState {
     }
 
     /// The document for agents: the owner's rules, then the live state.
-    pub(crate) async fn context_document(&self, detail: context::Detail) -> String {
+    /// The requests that are stuck are told to `who` may follow requests.
+    pub(crate) async fn context_document(
+        &self,
+        who: Option<&Principal>,
+        detail: context::Detail,
+    ) -> String {
         let mut live = context::Live::default();
-        context::modules(&mut live, &self.service.snapshot().await);
+        let snapshot = self.service.snapshot().await;
+        let following = match who.filter(|_| !snapshot.media.requests.is_empty()) {
+            Some(who) => self.service.media_requests_followed(who, None).await.ok(),
+            None => None,
+        };
+        context::modules(&mut live, &snapshot, following.as_ref());
         context::pool(&mut live, self.pool()).await;
         let notes = match &self.config.context.notes_file {
             Some(path) => Some(match tokio::fs::read_to_string(path).await {
@@ -880,6 +890,8 @@ mod comms_tests;
 #[cfg(test)]
 mod files_tests;
 #[cfg(test)]
+mod media_tools_tests;
+#[cfg(test)]
 mod network_tests;
 #[cfg(test)]
 mod personal_tests;
@@ -1034,6 +1046,7 @@ mod tests {
             mcp::TOOLS.len()
                 + mcp::PERSON_READS.len()
                 + mcp::WORKLOAD_TOOLS.len()
+                + mcp::MEDIA_READS.len()
                 + mcp_studio::STUDIO_READS.len()
                 + mcp_personal::PERSONAL_READS.len()
                 + mcp::CREDENTIAL_TOOLS.len()
@@ -1208,7 +1221,7 @@ mod tests {
         let service = Service::new(Providers::default(), Vec::new(), Duration::from_millis(50));
         let snapshot = service.snapshot().await;
         let mut live = context::Live::default();
-        context::modules(&mut live, &snapshot);
+        context::modules(&mut live, &snapshot, None);
         let notes = Some("Never reboot the NAS.\n\n");
         let body = context::render("Lab", "9.9.9", notes, &[], context::Detail::Full, &live);
         let notes = body
@@ -1240,7 +1253,7 @@ mod tests {
             }]
         })).unwrap();
         let mut live = context::Live::default();
-        context::modules(&mut live, &snapshot);
+        context::modules(&mut live, &snapshot, None);
         let body = context::render("Lab", "9.9.9", None, &[], context::Detail::Summary, &live);
         assert!(body.contains("latest 12.0 Mbps down, unknown up"));
         assert!(body.contains("latest failed (timeout)"));
