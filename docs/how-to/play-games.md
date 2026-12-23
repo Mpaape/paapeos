@@ -201,8 +201,8 @@ For a television to be offered:
 
 Whoever is signed in on the television may send to it, and so may an operator.
 A program signed in as the same person, such as their telephone's application or
-the terminal, is that person, whatever their role. To let others, name the television in a rule, which also replaces what an
-operator may:
+the terminal, is that person, whatever their role. To let others, name the
+television in a rule, which also replaces what an operator may:
 
 ```toml
 [access.televisions.living-room]      # signed in as "Living room"
