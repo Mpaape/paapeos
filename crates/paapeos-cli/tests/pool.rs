@@ -23,7 +23,7 @@ use paapeos_core::pool::{
 };
 use paapeos_core::ports::ManualClock;
 use paapeos_core::presentation::i18n::I18n;
-use paapeos_store::MemoryStore;
+use paapeos_store::{MemoryBundles, MemoryStore};
 use paapeos_web::auth::{hash_token, Auth, AuthSettings};
 use paapeos_web::{router, AppState, ServerSettings};
 use serde_json::Value;
@@ -62,7 +62,10 @@ async fn serve(pool: bool) -> (String, Option<Arc<Pool>>) {
             },
         );
         let clock = Arc::new(ManualClock::new(now_unix()));
-        let pool = Arc::new(Pool::new(store.clone(), store.clone(), clock, settings));
+        let pool = Arc::new(
+            Pool::new(store.clone(), store.clone(), clock, settings)
+                .with_bundles(Arc::new(MemoryBundles::default())),
+        );
         service = service.with_pool(pool.clone());
         handle = Some(pool);
     }
@@ -222,6 +225,47 @@ impl Agent {
             .unwrap();
         true
     }
+}
+
+#[tokio::test]
+async fn an_operator_adds_lists_and_removes_a_bundle() {
+    let (url, _pool) = serve(true).await;
+    let config = scratch("bundles");
+    let dir = config.parent().unwrap();
+    std::fs::create_dir_all(dir).unwrap();
+    // Two pieces and a bit.
+    let file = dir.join("sources.tar");
+    std::fs::write(&file, vec![7u8; (2 << 20) + 5]).unwrap();
+    let file = file.to_str().unwrap();
+
+    let empty = run(&url, VIEWER, &["pool", "bundles"], &config)
+        .await
+        .unwrap();
+    assert!(empty.contains("keeps no bundle"), "{empty}");
+    let add = ["--json", "pool", "bundles", "add", file];
+    let refused = run(&url, VIEWER, &add, &config).await;
+    assert!(refused.is_err(), "{refused:?}");
+    let printed = run(&url, OPERATOR, &add, &config).await.unwrap();
+    let bundle: Value = serde_json::from_str(&printed).unwrap();
+    assert_eq!(bundle["bytes"], (2 << 20) + 5, "{printed}");
+    assert_eq!(bundle["complete"], true, "{printed}");
+    // Sent again, it is already there.
+    let again = run(&url, OPERATOR, &add, &config).await.unwrap();
+    assert!(again.contains("\"complete\": true"), "{again}");
+    let digest = bundle["digest"].as_str().unwrap().to_string();
+    let list = run(&url, VIEWER, &["pool", "bundles"], &config)
+        .await
+        .unwrap();
+    assert!(list.contains(&digest), "{list}");
+    let remove = ["pool", "bundles", "rm", &digest, "--yes"];
+    let removed = run(&url, OPERATOR, &remove, &config).await.unwrap();
+    assert!(removed.contains("removed"), "{removed}");
+    let list = run(&url, VIEWER, &["--json", "pool", "bundles"], &config)
+        .await
+        .unwrap();
+    let list: Value = serde_json::from_str(&list).unwrap();
+    assert_eq!(list["bundles"], serde_json::json!([]));
+    let _ = std::fs::remove_dir_all(dir);
 }
 
 #[tokio::test]

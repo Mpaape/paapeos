@@ -1393,6 +1393,8 @@ mod tests {
         assert_eq!(
             read.keys().map(String::as_str).collect::<Vec<_>>(),
             [
+                "archivo-OFL.txt",
+                "archivo.woff2",
                 "config.xml",
                 "index.html",
                 "night-city.png",
@@ -1468,6 +1470,8 @@ mod tests {
             files.keys().map(String::as_str).collect::<Vec<_>>(),
             [
                 "AndroidManifest.xml",
+                "assets/archivo-OFL.txt",
+                "assets/archivo.woff2",
                 "assets/index.html",
                 "assets/night-city.png",
                 "assets/paapeos_tv.js",

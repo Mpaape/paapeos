@@ -99,8 +99,8 @@ fetched anywhere.
 - A bundle, a tar archive named by its SHA-256:
   `--bundle sha256:<64 hex>` (or `#path` to unpack it under a path). The
   agent looks it up as `sha256-<hex>.tar` in its bundle directory; the
-  server does not send bundles yet, so put them on a storage the machines
-  mount and start their agents with `--bundles` pointing there.
+  agent does not fetch bundles from the server yet, so put them on a storage
+  the machines mount and start their agents with `--bundles` pointing there.
 
 ### Pass values and secrets
 
