@@ -143,6 +143,18 @@ discover_ingresses = true
 longhorn = false
 # ca_file = "/etc/paapeos/kubernetes-ca.crt"
 
+# Nodes, virtual machines and containers of a Proxmox VE cluster. Read-only:
+# the token needs the role PVEAuditor on "/", and the file holds it as
+# `user@realm!name=secret`.
+# [[services]]
+# id = "hypervisor"
+# adapter = "proxmox"
+# url = "https://pve.example.internal:8006"
+# token_file = "/etc/paapeos/secrets/proxmox-token"
+# [services.options]
+# ca_file = "/etc/paapeos/pve-root-ca.pem"   # the cluster's own authority
+# machines = false                           # when Prometheus reads the nodes
+
 # Password vault status. paapeOS never reads secrets.
 [[services]]
 id = "vault"

@@ -40,6 +40,7 @@ pub mod probe;
 pub mod projects;
 pub mod prometheus;
 pub mod prowlarr;
+pub mod proxmox;
 pub mod qbittorrent;
 pub mod registry;
 pub mod releases;

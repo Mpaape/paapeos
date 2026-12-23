@@ -29,6 +29,7 @@ use crate::plex::Plex;
 use crate::probe::HttpProber;
 use crate::prometheus::Prometheus;
 use crate::prowlarr::Prowlarr;
+use crate::proxmox::Proxmox;
 use crate::qbittorrent::{Login, QBittorrent};
 use crate::romm::Romm;
 use crate::seerr::Seerr;
@@ -284,6 +285,16 @@ pub const ADAPTERS: &[Adapter] = &[
         token: TokenUse::Optional,
         accounts: Accounts::None,
         build: docker,
+    },
+    Adapter {
+        name: "proxmox",
+        summary: "Nodes, virtual machines and containers of a Proxmox VE cluster, read-only, with why a guest is not running",
+        capabilities: &[Capability::Machines, Capability::Cluster],
+        needs_url: true,
+        options: &["ca_file", "machines"],
+        token: TokenUse::Required,
+        accounts: Accounts::Own,
+        build: proxmox,
     },
     Adapter {
         name: "vaultwarden",
@@ -800,6 +811,27 @@ fn docker(entry: &ServiceEntry, cx: &Build<'_>) -> Result<Plug, String> {
     Ok(Plug {
         cluster: Some(docker.clone()),
         diagnostics: Some(docker),
+        ..Plug::default()
+    })
+}
+
+fn proxmox(entry: &ServiceEntry, cx: &Build<'_>) -> Result<Plug, String> {
+    let ca_file = entry
+        .string("ca_file")
+        .map_err(|e| e.to_string())?
+        .map(PathBuf::from);
+    let client = match &ca_file {
+        Some(ca) => http::client(cx.http, Some(ca)).map_err(|error| error.to_string())?,
+        None => cx.client.clone(),
+    };
+    let machines = entry.boolean("machines").map_err(|e| e.to_string())?;
+    let proxmox = Arc::new(Proxmox::new(client, url(entry), required_token(entry)?));
+    Ok(Plug {
+        machines: machines
+            .unwrap_or(true)
+            .then(|| proxmox.clone() as Arc<dyn MachineProvider>),
+        cluster: Some(proxmox.clone()),
+        diagnostics: Some(proxmox),
         ..Plug::default()
     })
 }
@@ -2034,6 +2066,33 @@ mod tests {
         let two_vaults = "[[services]]\nid = \"a\"\nadapter = \"vaultwarden\"\nurl = \"http://a\"\n[[services]]\nid = \"b\"\nadapter = \"vaultwarden\"\nurl = \"http://b\"\n";
         let error = built(two_vaults).err().expect("refused");
         assert!(error.contains("services \"b\""), "{error}");
+    }
+
+    #[test]
+    fn a_hypervisor_cluster_gives_machines_and_workloads_and_restarts_nothing() {
+        let raw = "[[services]]\nid = \"pve\"\nadapter = \"proxmox\"\nurl = \"https://192.0.2.30:8006\"\ntoken_file = \"/run/secrets/pve\"\n";
+        let (providers, services) = built(raw).expect("builds");
+        assert_eq!(
+            services[0].capabilities,
+            vec![Capability::Machines, Capability::Cluster]
+        );
+        assert_eq!(providers.machines.len(), 1);
+        assert_eq!(providers.cluster.len(), 1);
+        assert_eq!(providers.diagnostics.len(), 1);
+        assert!(providers.control.is_empty());
+
+        // Read from a metrics system too, its machines would be listed twice.
+        let (providers, services) =
+            built(&format!("{raw}[services.options]\nmachines = false\n")).expect("builds");
+        assert!(providers.machines.is_empty());
+        assert_eq!(services[0].capabilities, vec![Capability::Cluster]);
+
+        let wrong = format!("{raw}[services.options]\nmachines = \"no\"\n");
+        assert!(built(&wrong).err().unwrap().contains("options.machines"));
+        let ca = format!("{raw}[services.options]\nca_file = \"/nowhere/ca.pem\"\n");
+        assert!(built(&ca).err().unwrap().contains("services \"pve\""));
+        let bare = "[[services]]\nid = \"pve\"\nadapter = \"proxmox\"\nurl = \"https://p\"\n";
+        assert!(built(bare).err().unwrap().contains("token_file"));
     }
 
     #[test]
