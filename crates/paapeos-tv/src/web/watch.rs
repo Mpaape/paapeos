@@ -11,7 +11,7 @@ use crate::focus::Position;
 use crate::media::Target;
 use crate::nav::Back;
 use crate::page::{Item, Part, Row, Shape};
-use crate::watch::{self as rules, Mark, Plan, Players, Screen, State, Status, Why, Words};
+use crate::watch::{self as rules, Mark, Memory, Plan, Players, Screen, State, Status, Why, Words};
 use std::cell::{Cell, RefCell};
 use wasm_bindgen::closure::Closure;
 use wasm_bindgen::{JsCast, JsValue};
@@ -22,8 +22,9 @@ use web_sys::Document;
 const WATCH_KEY: &str = "paapeos-tv-watch";
 
 /// How many times, a second apart, a server that still looks for the player
-/// is asked again: more than it looks for.
-const LOOKS: u32 = 40;
+/// is asked again: more than it looks for, tells the player and waits for the
+/// title on it.
+const LOOKS: u32 = 50;
 
 /// How long the reason a film plays here stays over it.
 const SAID_MS: i32 = 8_000;
@@ -59,6 +60,9 @@ thread_local! {
     /// Whether the film was chosen from its beginning. It stays for the
     /// place: the player chosen there afterwards starts it the same way.
     static AFRESH: Cell<bool> = const { Cell::new(false) };
+    /// The player just chosen as this television, with its server and source:
+    /// the next request names it. It is remembered only once it plays.
+    static CHOSEN: RefCell<Option<(String, String, String)>> = const { RefCell::new(None) };
     /// Why the film about to play here does.
     static REASON: RefCell<Option<String>> = const { RefCell::new(None) };
     /// Counts the times the page came back, so only the last one is answered.
@@ -267,10 +271,12 @@ pub(super) fn choose(at: Position) {
                 play_here(shown, None);
             }
         }
-        // Remembered, then watched again with it.
+        // Watched again with it, and remembered once it plays there.
         Choice::Player(id) => {
             if let Some(handed) = HANDED.with(|handed| handed.borrow().clone()) {
-                remember(&handed.server, &handed.source, &id);
+                CHOSEN.with(|slot| {
+                    *slot.borrow_mut() = Some((handed.server, handed.source, id));
+                });
                 super::show();
             }
         }
@@ -281,6 +287,17 @@ fn remember(server: &str, source: &str, player: &str) {
     if let Some(storage) = local() {
         let _ = storage.set_item(&rules::player_key(server, source), player);
     }
+}
+
+fn forget(server: &str, source: &str) {
+    if let Some(storage) = local() {
+        let _ = storage.remove_item(&rules::player_key(server, source));
+    }
+}
+
+fn remembered(server: &str, source: &str) -> Option<String> {
+    let key = rules::player_key(server, source);
+    local()?.get_item(&key).ok().flatten()
 }
 
 /// The applications of the media sources, asked once for a sign-in. `None`
@@ -309,7 +326,8 @@ async fn players(server: &str, token: Option<&str>) -> Result<Option<Players>, n
 
 pub(super) fn installed(id: &str) -> bool {
     if let Some(application) = js::global(&["tizen", "application"]) {
-        js::call(&application, "getAppInfo", &[id.into()]).is_ok()
+        let refused = js::call(&application, "getAppInfo", &[id.into()]).err();
+        rules::may_open(id, refused.as_deref())
     } else {
         js::android_bridge().is_some_and(|bridge| probe::bridge_bool(&bridge, "isInstalled", id))
     }
@@ -382,6 +400,11 @@ pub(super) async fn hand_over(
     else {
         return;
     };
+    // Taken now, whatever becomes of this request: it was chosen for this one.
+    let chosen = CHOSEN
+        .with(|slot| slot.borrow_mut().take())
+        .filter(|(on, of, _)| *on == server && *of == source)
+        .map(|(_, _, player)| player);
     let token = credential.as_deref();
     let platform = rules::platform(
         js::global(&["tizen", "application"]).is_some(),
@@ -426,27 +449,27 @@ pub(super) async fn hand_over(
             draw(app, &going(heading.clone(), &title, steps), Vec::new());
         }
     });
-    let remembered = local().and_then(|storage| {
-        storage
-            .get_item(&rules::player_key(&server, &source))
-            .ok()
-            .flatten()
-    });
+    let player = chosen.or_else(|| remembered(&server, &source));
     let url = format!(
         "{server}/api/v1/media/catalog/{}/watch",
         media::segment(&source)
     );
-    let body = rules::request(
-        &item,
-        platform,
-        remembered.as_deref(),
-        !AFRESH.with(Cell::get),
-    );
+    let body = rules::request(&item, platform, player.as_deref(), !AFRESH.with(Cell::get));
     let started = net::json::<rules::Started>("POST", &url, Some(&body), token).await;
     if !current(shown) {
         return;
     }
     let watch = match started {
+        // Refused at once: nothing is opened, and the person is told.
+        Ok(started) if started.state == State::Failed => {
+            forget(&server, &source);
+            let heading = said(rules::refused_words(
+                started.reason.as_deref(),
+                &application,
+            ));
+            with(|app| told(app, heading, &title, false));
+            return;
+        }
         Ok(started) if rules::plain_id(&started.watch) => started.watch,
         Ok(_) => {
             let failure = net::Failure::Unreadable("watch".to_owned());
@@ -486,7 +509,7 @@ pub(super) async fn hand_over(
         return;
     }
     if let Err(why) = opened {
-        let why = said(rules::why_words(&Why::Refused(why), &handed.application));
+        let why = said(rules::why_words(&rules::unopened(why), &handed.application));
         return play_here(shown, Some(why));
     }
     with(|app| {
@@ -588,10 +611,14 @@ fn say_what_happened(app: &mut App, handed: &Handed, status: &Status) {
         State::Waiting => State::Open,
         state => state,
     };
-    if state == State::Playing {
-        if let Some(player) = &status.player {
-            remember(&handed.server, &handed.source, &player.id);
+    match rules::memory(state, status.reason.as_deref()) {
+        Memory::Remember => {
+            if let Some(player) = &status.player {
+                remember(&handed.server, &handed.source, &player.id);
+            }
         }
+        Memory::Forget => forget(&handed.server, &handed.source),
+        Memory::Keep => {}
     }
     let heading = said(rules::words(
         state,

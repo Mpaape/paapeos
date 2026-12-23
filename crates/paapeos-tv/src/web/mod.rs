@@ -23,7 +23,7 @@ use crate::draw::{self, Band, Tab};
 use crate::focus::{self, Focus, Key, Outcome, Position};
 use crate::media::{Control, Target as MediaTarget};
 use crate::nav::{Account, Back, Entry, History, Whoami};
-use crate::page::{module_place, Leads, Page, Part};
+use crate::page::{module_place, Leads, Page, Part, Shape};
 use crate::player::{Controls, Press};
 use crate::settings::Settings;
 use paapeos_core::model::Module;
@@ -59,7 +59,6 @@ enum Place {
     /// The second menu.
     More,
     Search,
-    Results(String),
     /// The titles asked for that are on their way.
     Requests,
     /// The games of the house.
@@ -89,7 +88,6 @@ enum Ask {
     Load(u32, String, Target, Option<String>),
     /// A sign-in code to ask for and then poll.
     SignIn(u32, String),
-    Search(u32, String, String, Option<String>),
     Media(u32, String, MediaTarget, Option<String>),
     /// What a place does by itself, with its own module.
     Work(Pin<Box<dyn Future<Output = ()>>>),
@@ -217,7 +215,12 @@ enum Act {
     Link(String),
     Run(Probe),
     Retry,
+    /// The field of the search, to be written in.
     Search,
+    /// A letter of the search, or what takes some away.
+    Write(Leads),
+    /// A subtitle to ask of a manager, in a language.
+    Subtitle(String, String),
     Back,
     Request(Leads),
     Playback(Control),
@@ -365,7 +368,7 @@ impl App {
                     }
                 }
                 Entry::Games if !games::OFFERED => {}
-                Entry::Requests if !follow::OFFERED => {}
+                Entry::Requests if !follow::offered() => {}
                 entry => {
                     let (name, place) = offer(entry);
                     let tab = Tab {
@@ -432,7 +435,6 @@ impl App {
             place,
             Place::More
                 | Place::Search
-                | Place::Results(_)
                 | Place::Requests
                 | Place::Games
                 | Place::Screen(_)
@@ -455,7 +457,7 @@ impl App {
         match self.history.current() {
             Place::Home => "home",
             Place::More => "more",
-            Place::Search | Place::Results(_) => "search",
+            Place::Search => "search",
             Place::Requests => "requests",
             Place::Games => "games",
             Place::Play(_) => "play",
@@ -515,6 +517,11 @@ impl App {
         if let Some(root) = self.document.document_element() {
             let _ = root.set_attribute("data-place", self.place());
         }
+        // A title with subtitles has them beside its words.
+        let beside = self.bands.iter().any(
+            |band| matches!(band, Band::Part(Part::Row(row)) if row.shape == Shape::Subtitles),
+        );
+        self.mark("beside", beside);
         if let Some(places) = self.element("places") {
             places.set_inner_html(&draw::bar_html(&self.bands));
         }
@@ -673,6 +680,8 @@ impl App {
             }),
             Leads::Season { source, item } => Act::Season(source.clone(), item.clone()),
             Leads::Search => Act::Search,
+            write @ (Leads::Type(_) | Leads::Erase | Leads::Clear) => Act::Write(write.clone()),
+            Leads::Subtitle { source, language } => Act::Subtitle(source.clone(), language.clone()),
             Leads::Back => Act::Back,
             Leads::Request { .. } | Leads::Media(MediaTarget::Film { .. })
                 if !at_once && !matches!(self.history.current(), Place::Details(_)) =>
@@ -723,33 +732,7 @@ fn show() {
                 app.say("");
                 return None;
             }
-            Place::Search => {
-                requests::input(app);
-                return None;
-            }
-            Place::Results(query) => {
-                app.title = query.clone();
-                let Some(server) = app.settings.server.clone() else {
-                    app.put(
-                        vec![message(
-                            "Seerr",
-                            tr("No server is set.", "Servidor não configurado."),
-                            None,
-                            true,
-                        )],
-                        true,
-                        true,
-                    );
-                    return None;
-                };
-                app.wait(tr("Searching…", "Buscando…"));
-                return Some(Ask::Search(
-                    app.shown,
-                    server,
-                    query,
-                    app.settings.credential.clone(),
-                ));
-            }
+            Place::Search => return requests::show(app),
             Place::Details(item) => {
                 requests::details(app, item);
                 return None;
@@ -868,9 +851,6 @@ fn show() {
         Some(Ask::Load(shown, server, target, credential)) => {
             spawn_local(load(shown, server, target, credential))
         }
-        Some(Ask::Search(shown, server, query, credential)) => {
-            spawn_local(requests::search(shown, server, query, credential))
-        }
         Some(Ask::SignIn(shown, server)) => spawn_local(signin(shown, server)),
         Some(Ask::Media(shown, server, target, credential)) => {
             spawn_local(load_media(shown, server, target, credential))
@@ -987,6 +967,7 @@ fn open_film(shown: u32, server: &str, title: &str, answer: Result<Vec<Band>, ne
 fn sign_out(app: &mut App, server: &str) {
     app.settings.credential = None;
     app.account = Account::default();
+    follow::forget();
     app.libraries.clear();
     app.kept.clear();
     forget_credential(server);
@@ -1599,6 +1580,10 @@ fn on_key(event: &KeyboardEvent) {
     if key != Key::Back && with(|app| app.waiting).unwrap_or(false) {
         return;
     }
+    // The search has its letters beside its answers.
+    if with(|app| requests::across(app, key)).unwrap_or(false) {
+        return;
+    }
     let outcome = with(|app| {
         if key != Key::Back {
             app.leaving = false;
@@ -1703,7 +1688,9 @@ fn activate(at: Position) {
             }
         }
         Some(Act::Back) => back(),
-        Some(Act::Search) => requests::submit_search(),
+        Some(Act::Search) => requests::edit(),
+        Some(Act::Write(key)) => requests::write(&key),
+        Some(Act::Subtitle(source, language)) => follow::ask_subtitle(source, language),
         Some(Act::Request(request)) => requests::submit(request),
         Some(Act::Retry) => show(),
         Some(Act::Watch(at)) => watch::choose(at),

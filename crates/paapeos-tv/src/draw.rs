@@ -8,7 +8,7 @@
 
 use crate::diagnosis::Check;
 use crate::focus::Position;
-use crate::page::{Item, Leads, Part, PictureRef, Row, Shape};
+use crate::page::{Item, Leads, Part, PictureRef, Row, Shape, Standing};
 use paapeos_core::model::Health;
 use paapeos_core::presentation::ui::Tone;
 use std::fmt::Write as _;
@@ -406,12 +406,27 @@ fn row_html(out: &mut String, row: usize, part: &Row) {
         Shape::Season => "season",
         Shape::Game => "game",
         Shape::Computer => "computer",
+        Shape::Request => "ticket",
+        Shape::Subtitles | Shape::Language | Shape::Ready => "language",
+        Shape::Field => "field",
+        Shape::Letters => "letter",
+        Shape::Words => "letter wide",
+        Shape::Best => "best",
+        Shape::Similar => "similar",
     };
     let band = match part.shape {
         Shape::Control => "band row controls",
         Shape::Track => "band row choices",
         Shape::Season => "band row seasons",
         Shape::Computer => "band row computers",
+        Shape::Request => "band row request",
+        Shape::Subtitles => "band row subtitles",
+        Shape::Language => "band row tongue",
+        Shape::Ready => "band row tongue ready",
+        Shape::Field => "band row keys input",
+        Shape::Letters | Shape::Words => "band row keys",
+        Shape::Best => "band row found",
+        Shape::Similar => "band row alike",
         _ => "band row",
     };
     let _ = write!(out, r#"<section class="{band}" id="{}">"#, band_id(row));
@@ -422,13 +437,20 @@ fn row_html(out: &mut String, row: usize, part: &Row) {
         let at = Position { row, column };
         let _ = write!(
             out,
-            r#"<article class="item {shape}{}{}" id="{}">"#,
+            r#"<article class="item {shape}{}{}{}" id="{}">"#,
             sign(&item.leads),
             if item.here { " here" } else { "" },
+            match &item.standing {
+                Some(standing) if standing.large => " large",
+                Some(standing) if standing.button.is_some() => " opens",
+                _ => "",
+            },
             item_id(at)
         );
         if part.shape == Shape::Game {
             art_html(out, at, item);
+        } else if matches!(part.shape, Shape::Request | Shape::Best | Shape::Similar) {
+            card_html(out, at, part.shape, item);
         } else if part.shape.pictured() {
             art_html(out, at, item);
             // The way to more titles is not a title: its name is said once.
@@ -457,6 +479,72 @@ fn row_html(out: &mut String, row: usize, part: &Row) {
         out.push_str("</article>");
     }
     out.push_str("</div></section>");
+}
+
+/// A card of the requests or of the search: a picture, when the server has
+/// one, the words, and how far it is.
+fn card_html(out: &mut String, at: Position, shape: Shape, item: &Item) {
+    let empty = Standing::default();
+    let standing = item.standing.as_deref().unwrap_or(&empty);
+    let subtitle = item.subtitle.as_deref().unwrap_or("");
+    if shape == Shape::Similar {
+        art_html(out, at, item);
+        tag(out, "p", "subtitle", subtitle);
+        return;
+    }
+    if shape == Shape::Request {
+        art_html(out, at, item);
+    }
+    out.push_str(r#"<div class="words">"#);
+    tag(out, "h3", "", &item.title);
+    tag(out, "p", "meta", &standing.meta);
+    if shape == Shape::Best {
+        for line in &item.lines {
+            tag(out, "p", "summary", line);
+        }
+    } else {
+        let class = if standing.needs {
+            "state needs"
+        } else {
+            "state"
+        };
+        tag(out, "p", class, subtitle);
+    }
+    out.push_str(r#"<div class="does">"#);
+    tag(
+        out,
+        "span",
+        "open",
+        standing.button.as_deref().unwrap_or(""),
+    );
+    if shape == Shape::Best {
+        tag(out, "span", "then", standing.time.as_deref().unwrap_or(""));
+    }
+    out.push_str("</div></div>");
+    if shape != Shape::Request || (item.reached.is_none() && standing.step.is_none()) {
+        return;
+    }
+    out.push_str(r#"<div class="far">"#);
+    if let Some(percent) = item.reached {
+        out.push_str(r#"<div class="amount">"#);
+        tag(out, "b", "", &format!("{percent}%"));
+        tag(out, "span", "", standing.time.as_deref().unwrap_or(""));
+        out.push_str("</div>");
+        share(out, percent);
+    }
+    if let Some(now) = standing.step {
+        out.push_str(r#"<ol class="steps">"#);
+        for (step, name) in standing.names.iter().enumerate() {
+            let class = match step.cmp(&now) {
+                std::cmp::Ordering::Less => "done",
+                std::cmp::Ordering::Equal => "now",
+                std::cmp::Ordering::Greater => "to-come",
+            };
+            tag(out, "li", class, name);
+        }
+        out.push_str("</ol>");
+    }
+    out.push_str("</div>");
 }
 
 /// The class that gives a control over a film its picture.

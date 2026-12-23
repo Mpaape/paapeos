@@ -582,23 +582,28 @@ async fn a_device_watches_on_itself_and_an_operator_on_any_player() {
 
     // The device itself, on the player it remembers.
     let answer = device_post(&server, watch, &token, here.clone()).await;
-    assert_eq!(answer.status, StatusCode::OK, "{}", answer.body);
-    let playing = answer.json();
-    assert_eq!(playing["state"], "playing");
+    assert_eq!(answer.status, StatusCode::ACCEPTED, "{}", answer.body);
+    let told = answer.json();
+    let player = json!({"id": "p1", "name": "Living room", "product": "Fixture for TV"});
+    assert_eq!(told["state"], "waiting");
+    assert_eq!(told["player"], player);
     assert_eq!(
-        playing["player"],
-        json!({"id": "p1", "name": "Living room"})
-    );
-    assert_eq!(
-        playing["app"],
+        told["app"],
         json!({"platform": "tizen", "id": "example.app"})
     );
-    let path = format!("/api/v1/media/watch/{}", playing["watch"].as_str().unwrap());
-    let status = get_as(&server, &path, &token).await.unwrap();
+    // It plays once the media server shows it there.
+    let path = format!("/api/v1/media/watch/{}", told["watch"].as_str().unwrap());
+    let mut status = Value::Null;
+    for _ in 0..200 {
+        status = get_as(&server, &path, &token).await.unwrap().json();
+        if status["state"] != "waiting" {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+    }
     assert_eq!(
-        status.json(),
-        json!({"state": "playing", "player": {"id": "p1", "name": "Living room"},
-               "reason": null, "players": []})
+        status,
+        json!({"state": "playing", "player": player, "reason": null, "players": []})
     );
     // Nobody else reads it.
     let other = get_as(&server, &path, OPERATOR).await.unwrap();
@@ -610,7 +615,7 @@ async fn a_device_watches_on_itself_and_an_operator_on_any_player() {
     assert_eq!(answer.status, StatusCode::ACCEPTED, "{}", answer.body);
     let waiting = answer.json();
     assert_eq!(waiting["state"], "waiting");
-    assert_eq!(waiting["player"], Value::Null);
+    assert_eq!(waiting["player"], Value::Null, "nobody was named");
     assert_eq!(waiting["wait_secs"], 25);
     let path = format!("/api/v1/media/watch/{}", waiting["watch"].as_str().unwrap());
     let status = get_as(&server, &path, &token).await.unwrap();
@@ -621,12 +626,12 @@ async fn a_device_watches_on_itself_and_an_operator_on_any_player() {
     for (reader, body, expected) in [
         (OPERATOR, here.clone(), StatusCode::FORBIDDEN),
         (token.as_str(), there.clone(), StatusCode::FORBIDDEN),
-        (OPERATOR, there, StatusCode::OK),
-        // The player does not take this title.
+        (OPERATOR, there, StatusCode::ACCEPTED),
+        // The player refuses this title: it is over at once.
         (
             OPERATOR,
             json!({"item": "3", "player": "p1", "own": false}),
-            StatusCode::ACCEPTED,
+            StatusCode::OK,
         ),
         (
             OPERATOR,

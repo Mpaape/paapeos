@@ -1,0 +1,64 @@
+{
+  "MediaContainer": {
+    "size": 2,
+    "Metadata": [
+      {
+        "addedAt": 1735689600,
+        "duration": 2580000,
+        "grandparentKey": "/library/metadata/4300",
+        "grandparentRatingKey": "4300",
+        "grandparentTitle": "The Quiet Harbour",
+        "index": 3,
+        "key": "/library/metadata/4311",
+        "librarySectionID": "2",
+        "parentIndex": 1,
+        "parentKey": "/library/metadata/4310",
+        "parentRatingKey": "4310",
+        "parentTitle": "Season 1",
+        "ratingKey": "4311",
+        "sessionKey": "17",
+        "title": "Low Tide",
+        "type": "episode",
+        "viewOffset": 4000,
+        "User": { "id": "1", "title": "ana" },
+        "Player": {
+          "address": "192.0.2.40",
+          "machineIdentifier": "tv0living0room",
+          "platform": "Tizen",
+          "product": "Plex for Samsung",
+          "state": "playing",
+          "title": "Living room",
+          "local": true,
+          "relayed": false,
+          "secure": true,
+          "userID": 1
+        },
+        "Session": { "id": "session0000000000000001", "bandwidth": 5212, "location": "lan" }
+      },
+      {
+        "duration": 6480000,
+        "key": "/library/metadata/812",
+        "librarySectionID": "1",
+        "ratingKey": "812",
+        "sessionKey": "18",
+        "title": "A Paper Lantern",
+        "type": "movie",
+        "viewOffset": 312000,
+        "User": { "id": "1", "title": "ana" },
+        "Player": {
+          "address": "192.0.2.41",
+          "machineIdentifier": "b3f1c2d4e5a60718-com-plexapp-android",
+          "platform": "Android",
+          "product": "Plex for Android (TV)",
+          "state": "paused",
+          "title": "Bedroom",
+          "local": true,
+          "relayed": false,
+          "secure": true,
+          "userID": 1
+        },
+        "Session": { "id": "session0000000000000002", "bandwidth": 8040, "location": "lan" }
+      }
+    ]
+  }
+}
