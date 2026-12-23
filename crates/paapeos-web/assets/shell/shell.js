@@ -792,6 +792,7 @@
     else if (c.module) { el = h('button', { class: 'card' }, kids); el.addEventListener('click', () => S.open('module:' + c.module, el, el)); }
     else if (safeHref(c.url)) el = h('a', { class: 'card', href: safeHref(c.url), target: '_blank', rel: 'noopener noreferrer' }, kids);
     else el = h('div', { class: 'card' }, kids);
+    if (c.command && c.command.command) el = h('div', { class: 'cw' }, el, command(c.command.command, c.command.label, ctx, c.title));
     if (c.action && safeHref(c.action.url)) el = h('div', { class: 'cw' }, el, h('a', { class: 'lnk', href: safeHref(c.action.url), target: '_blank', rel: 'noopener noreferrer' }, c.action.label));
     return el;
   }
@@ -804,6 +805,16 @@
       const k = field.kind || {};
       if (k.type === 'hidden') { f.append(h('input', { type: 'hidden', name: field.name, value: field.value })); continue; }
       const id = 'f-' + Math.random().toString(36).slice(2);
+      /* any of a few: one box each, sent as one text */
+      if (k.type === 'many') {
+        const chosen = String(field.value || '').split(',');
+        const all = h('input', { type: 'hidden', name: field.name, value: field.value });
+        const boxes = (k.options || []).map(o => { const box = h('input', { type: 'checkbox', value: o.value }); box.checked = chosen.includes(o.value); return [box, h('label', {}, box, h('span', {}, o.label))]; });
+        const many = h('fieldset', { class: 'many' }, h('legend', {}, field.label), all, boxes.map(([, label]) => label),
+          field.hint ? h('small', {}, field.hint) : null, field.error ? h('small', { class: 'err' }, field.error) : null);
+        many.addEventListener('change', () => { all.value = boxes.filter(([box]) => box.checked).map(([box]) => box.value).join(','); });
+        set = null; f.append(many); continue;
+      }
       let input;
       if (k.type === 'lines') input = h('textarea', { id, name: field.name, rows: 4 }, field.value);
       else if (k.type === 'choice') {
@@ -968,7 +979,7 @@
       const yes = h('button', { class: 'btn ' + (a.danger ? 'danger' : 'acc'), type: 'button' }, a.yes);
       const no = h('button', { class: 'btn', type: 'button' }, T.cancel);
       const box = h('div', { class: 'confirm', role: 'alertdialog', 'aria-label': a.q }, h('p', { class: 'cq' }, a.q), a.hint ? h('p', { class: 'note' }, a.hint) : null, h('div', { class: 'acts' }, yes, no));
-      const host = b.closest('td,th,.blk') || b.parentElement;
+      const host = b.closest('td,th,.cw,.blk') || b.parentElement;
       host.append(box);
       no.addEventListener('click', () => { box.remove(); b.focus(); });
       yes.addEventListener('click', () => { box.remove(); b.focus({ preventScroll: true }); run(cmd, {}, ctx, b); });

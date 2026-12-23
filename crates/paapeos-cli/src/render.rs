@@ -106,6 +106,7 @@ pub fn opens(target: &Target) -> bool {
             | Target::MediaTitle { .. }
             | Target::MediaRequests
             | Target::MediaAsk { .. }
+            | Target::MediaWanted { .. }
             | Target::Programs
     )
 }

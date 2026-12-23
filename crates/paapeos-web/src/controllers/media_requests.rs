@@ -123,11 +123,65 @@ pub(crate) async fn submit(
         .request_media(&who, device(&state, &caller).await, &source, &selection)
         .await
     {
-        Ok(status) => (
-            [(header::CACHE_CONTROL, "no-store")],
-            Json(json!({"id":selection.id,"state":status})),
-        )
-            .into_response(),
+        Ok(done) => {
+            let mut answer = json!(done);
+            answer["id"] = selection.id.into();
+            ([(header::CACHE_CONTROL, "no-store")], Json(answer)).into_response()
+        }
+        Err(why) => refused(why),
+    }
+}
+
+pub(crate) async fn title(
+    State(state): State<Shared>,
+    Extension(caller): Extension<Caller>,
+    Path((source, item)): Path<(String, String)>,
+) -> Response {
+    let Some(who) = caller.principal.as_ref() else {
+        return error(StatusCode::UNAUTHORIZED, "sign in first");
+    };
+    match state
+        .service
+        .media_askable(who, device(&state, &caller).await, &source, &item)
+        .await
+    {
+        Ok(found) => ([(header::CACHE_CONTROL, "no-store")], Json(found)).into_response(),
+        Err(ProviderError::Unauthorized(why)) if why == "sign in first" => {
+            error(StatusCode::FORBIDDEN, "sign in first")
+        }
+        Err(ProviderError::NotFound(_)) => error(StatusCode::NOT_FOUND, "no such title"),
+        Err(ProviderError::Unsupported(_)) => error(
+            StatusCode::NOT_IMPLEMENTED,
+            "this request manager does not tell one title",
+        ),
+        Err(_) => error(
+            StatusCode::BAD_GATEWAY,
+            "the request manager did not answer",
+        ),
+    }
+}
+
+/// Takes one request back. Sending it is the confirmation. Somebody else's
+/// request answers as one that does not exist.
+pub(crate) async fn cancel(
+    State(state): State<Shared>,
+    Extension(caller): Extension<Caller>,
+    Path((source, request)): Path<(String, String)>,
+    headers: HeaderMap,
+) -> Response {
+    let who = match person(&caller, &headers) {
+        Ok(who) => who,
+        Err(response) => return response,
+    };
+    match state
+        .service
+        .cancel_media_request(&who, &source, &request, true)
+        .await
+    {
+        Ok(()) => StatusCode::NO_CONTENT.into_response(),
+        Err(RequestError::Missing | RequestError::Forbidden) => {
+            error(StatusCode::NOT_FOUND, "no such request")
+        }
         Err(why) => refused(why),
     }
 }
@@ -138,6 +192,14 @@ pub(super) fn refused(why: RequestError) -> Response {
         RequestError::Forbidden => error(StatusCode::FORBIDDEN, "requests not granted"),
         RequestError::Invalid => error(StatusCode::BAD_REQUEST, "invalid or unconfirmed selection"),
         RequestError::Missing => error(StatusCode::NOT_FOUND, "unknown request source"),
+        RequestError::Language => error(
+            StatusCode::BAD_REQUEST,
+            "no subtitle is offered in this language",
+        ),
+        RequestError::Finished => error(
+            StatusCode::CONFLICT,
+            "something of it arrived, or it was refused",
+        ),
         RequestError::Upstream => {
             error(StatusCode::BAD_GATEWAY, "request not confirmed by provider")
         }

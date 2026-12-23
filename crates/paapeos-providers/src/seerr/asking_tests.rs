@@ -47,7 +47,7 @@ async fn serve(State(server): State<Arc<Server>>, request: Request) -> Response 
     let body = axum::body::to_bytes(request.into_body(), 10_000)
         .await
         .unwrap();
-    let mut written = |line: String| server.written.lock().unwrap().push(line);
+    let written = |line: String| server.written.lock().unwrap().push(line);
     let answer = match (verb.as_str(), path.as_str()) {
         ("GET", "/api/v1/tv/1399") => series(),
         ("GET", "/api/v1/movie/603") => {

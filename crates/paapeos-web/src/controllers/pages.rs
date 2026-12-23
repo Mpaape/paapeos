@@ -379,6 +379,9 @@ async fn media_place(
         }
         Target::MediaRequests => state.service.media_requests_screen(tx).await,
         Target::MediaAsk { q } => state.service.media_ask_screen(tx, q.as_deref()).await,
+        Target::MediaWanted { source, item } => {
+            state.service.media_wanted_screen(tx, source, item).await
+        }
         _ => return None,
     };
     let status = match place {
@@ -463,6 +466,19 @@ pub(crate) async fn media_ask(
 ) -> Response {
     let cx = state.ctx(&headers, &caller, None);
     let target = Target::MediaAsk { q: query.q };
+    place_page(&state, &caller, &cx, &target, true).await
+}
+
+/// `GET /media/ask/{source}/{item}`: one title to ask for, with what can be
+/// chosen of it.
+pub(crate) async fn media_wanted(
+    State(state): State<Shared>,
+    Extension(caller): Extension<Caller>,
+    headers: HeaderMap,
+    Path((source, item)): Path<(String, String)>,
+) -> Response {
+    let cx = state.ctx(&headers, &caller, None);
+    let target = Target::MediaWanted { source, item };
     place_page(&state, &caller, &cx, &target, true).await
 }
 

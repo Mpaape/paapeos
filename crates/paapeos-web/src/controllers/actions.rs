@@ -27,6 +27,7 @@ use paapeos_core::presentation::forms::{self, Values};
 use paapeos_core::presentation::ui::{Block, Command, Screen, Target, Tone};
 use serde::Deserialize;
 use serde_json::json;
+use std::collections::btree_map::Entry;
 
 /// The header a browser session sends its CSRF token in, for the JSON API.
 pub(crate) const CSRF_HEADER: &str = "x-csrf-token";
@@ -592,6 +593,11 @@ async fn call_from_screen(
                 .parse::<i64>()
                 .map_or(json!(text), |number| json!(number)),
             Some(ParamKind::Boolean) => json!(matches!(text.as_str(), "true" | "on" | "1")),
+            // The values chosen of several (`FieldKind::Many`).
+            Some(ParamKind::Object) if takes_list(spec.as_ref(), &name) => {
+                serde_json::from_str(&format!("[{text}]"))
+                    .unwrap_or_else(|_| json!(text.split(',').collect::<Vec<_>>()))
+            }
             Some(ParamKind::Object) => serde_json::from_str(&text).unwrap_or(json!(text)),
             _ => json!(text),
         };
@@ -680,6 +686,13 @@ async fn call_from_screen(
     }
 }
 
+/// Whether the parameter `name` of the action is a list.
+fn takes_list(spec: Option<&paapeos_core::api::actions::ActionSpec>, name: &str) -> bool {
+    spec.and_then(|spec| spec.params.iter().find(|param| param.name == name))
+        .and_then(|param| param.schema.as_ref())
+        .is_some_and(|schema| schema["type"] == "array")
+}
+
 /// The place of what a call made, when its answer names it and no screen
 /// could: the new deck.
 fn made(action: &str, result: Option<&serde_json::Value>) -> Option<Target> {
@@ -712,9 +725,20 @@ pub(crate) async fn form_command(
             // Only a path of this site: nothing sends a person elsewhere.
             "_back" if safe_local_path(&value) == value => back = value,
             "_back" => {}
-            _ => {
-                values.insert(name, value);
-            }
+            // Each value ticked of a field of several comes by itself.
+            _ => match values.entry(name) {
+                Entry::Occupied(mut before) if !value.is_empty() => {
+                    let before = before.get_mut();
+                    if !before.is_empty() {
+                        before.push(',');
+                    }
+                    before.push_str(&value);
+                }
+                Entry::Occupied(_) => {}
+                Entry::Vacant(new) => {
+                    new.insert(value);
+                }
+            },
         }
     }
     let cx = state.ctx(&headers, &caller, Some(Module::Pool));
