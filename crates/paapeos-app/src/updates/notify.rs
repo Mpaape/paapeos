@@ -55,6 +55,7 @@ impl Updates {
                 text: text.chars().take(16_000).collect(),
                 html: None,
                 dedup_key: Some(dedup_key(key)),
+                place: None,
             };
             if let Err(error) = comms.publish(SOURCE, message).await {
                 tracing::warn!(%error, "[updates]: a message could not be queued");

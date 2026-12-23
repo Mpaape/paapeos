@@ -93,6 +93,7 @@ fn envelope(address: &str) -> Envelope {
             text: "node-1".into(),
             html: None,
             dedup_key: None,
+            place: None,
         },
         address: address.into(),
         source: "monitoring".into(),

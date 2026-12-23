@@ -340,6 +340,7 @@ pub(crate) fn deliver_to_centre(
         text: notice.text.clone(),
         source: notice.source.clone(),
         delivery: notice.delivery.0,
+        place: notice.place.clone(),
     };
     crate::platform::notify_one(tables, &notice.user, kind, notice.at, notice.keep)?;
     delivery.version = expected + 1;
@@ -514,6 +515,7 @@ pub(crate) mod contract {
             text: "node-1".into(),
             html: None,
             dedup_key: key.map(str::to_string),
+            place: None,
         }
     }
 

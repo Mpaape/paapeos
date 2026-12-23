@@ -220,6 +220,7 @@ impl Comms {
                 text,
                 html: None,
                 dedup_key: None,
+                place: None,
             };
             let merge = DigestMerge {
                 digest: NewMessage {

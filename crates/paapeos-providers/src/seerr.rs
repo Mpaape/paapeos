@@ -17,7 +17,7 @@ use futures::future::join_all;
 use paapeos_core::media_catalog::{
     picture_type, Picture, PictureKind, PICTURE_MAX, PICTURE_WIDTHS,
 };
-use paapeos_core::media_requests::{Availability, Kind, Match, Progress, Tracked};
+use paapeos_core::media_requests::{Asked, Availability, Kind, Match, Progress, Tracked};
 use paapeos_core::model::{MediaRequest, Requests};
 use paapeos_core::ports::{ProviderError, ProviderResult, RequestProvider};
 use reqwest::Client;
@@ -276,6 +276,10 @@ impl RequestProvider for Seerr {
     }
 
     async fn request_title(&self, kind: Kind, id: u64) -> ProviderResult<Availability> {
+        Ok(self.request_title_as(kind, id).await?.state)
+    }
+
+    async fn request_title_as(&self, kind: Kind, id: u64) -> ProviderResult<Asked> {
         // Serialise the read-before-write check on this source. Repeated taps
         // cannot both observe the title missing before the first POST.
         let _guard = self.submission.lock().await;
@@ -288,7 +292,11 @@ impl RequestProvider for Seerr {
         let state = availability(&details)
             .ok_or_else(|| ProviderError::Unsupported("title unavailable for requests".into()))?;
         if state != Availability::Missing {
-            return Ok(state);
+            // Nothing is sent: the request, if there is one, is another's.
+            return Ok(Asked {
+                state,
+                request: None,
+            });
         }
         let request = self
             .client
@@ -296,12 +304,14 @@ impl RequestProvider for Seerr {
             .header("X-Api-Key", key)
             .json(&submission(kind, id));
         let receipt = json(request, "seerr").await?;
-        if receipt["id"].as_u64().is_none()
-            || !matches!(receipt["status"].as_u64(), Some(1 | 2 | 5))
-        {
-            return Err(ProviderError::Invalid("request not confirmed".into()));
-        }
-        Ok(Availability::Requested)
+        let made = receipt["id"]
+            .as_u64()
+            .filter(|_| matches!(receipt["status"].as_u64(), Some(1 | 2 | 5)))
+            .ok_or_else(|| ProviderError::Invalid("request not confirmed".into()))?;
+        Ok(Asked {
+            state: Availability::Requested,
+            request: Some(made.to_string()),
+        })
     }
 
     async fn title_name(&self, kind: Kind, id: u64) -> ProviderResult<String> {

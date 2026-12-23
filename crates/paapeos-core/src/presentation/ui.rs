@@ -832,6 +832,9 @@ pub enum Target {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         state: Option<String>,
     },
+    /// The reader's own notifications, and what they choose to be told of
+    /// (ADR 15, 63).
+    Notifications,
     /// A part of the settings (ADR 30), or one item of it (a service by
     /// id, or `new:<adapter>` for the form that adds one).
     Settings {
@@ -922,6 +925,8 @@ impl Target {
             // `/trust` tells even to who is not signed in (ADR 33).
             | Target::Programs
             | Target::Trust => crate::model::Audience::Member,
+            // Each person reads and chooses only their own (ADR 63).
+            Target::Notifications => crate::model::Audience::Member,
             // The use case shows a project to a member only through its
             // declared section (ADR 37).
             Target::Project { .. } => crate::model::Audience::Member,

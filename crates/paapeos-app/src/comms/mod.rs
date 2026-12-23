@@ -525,6 +525,7 @@ impl Comms {
                 ),
                 html: None,
                 dedup_key: None,
+                place: None,
             };
             message
                 .validate()

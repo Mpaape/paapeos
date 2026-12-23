@@ -203,6 +203,7 @@ fn message(kind: MessageKind, priority: Priority) -> Message {
         text: "node-1".into(),
         html: None,
         dedup_key: None,
+        place: None,
     }
 }
 

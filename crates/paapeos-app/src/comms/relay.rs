@@ -336,6 +336,7 @@ impl EventRelay {
                     text: text.clone(),
                     html: None,
                     dedup_key: Some(format!("event:{}:{index}", event.seq)),
+                    place: None,
                 };
                 match self.comms.publish(&source, message).await {
                     Ok(_) => published += 1,
