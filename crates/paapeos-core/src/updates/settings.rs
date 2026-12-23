@@ -58,6 +58,8 @@ pub struct UpdatesSettings {
     pub managed: Vec<Managed>,
     /// Clusters whose workloads may be changed, and where.
     pub clusters: Vec<ClusterEntry>,
+    /// Compose projects whose files may be changed, and where they are.
+    pub compose: Vec<ComposeEntry>,
     /// How much of an image is read to list its packages.
     pub limits: Limits,
     /// The image paapeOS itself is published as, to compare the server's
@@ -86,6 +88,7 @@ impl Default for UpdatesSettings {
             rules: Vec::new(),
             managed: Vec::new(),
             clusters: Vec::new(),
+            compose: Vec::new(),
             limits: Limits::default(),
             self_image: None,
             notify: Vec::new(),
@@ -343,6 +346,23 @@ pub struct ClusterEntry {
     pub snapshot_class: Option<String>,
 }
 
+/// `[[updates.compose]]`: a Compose project whose files this server may
+/// change, and whose services it may bring up again.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct ComposeEntry {
+    /// The `[[services]]` id of the engine it runs on.
+    pub service: String,
+    /// The project's name.
+    pub project: String,
+    /// Its files, in the order it is brought up with, by absolute path.
+    pub files: Vec<PathBuf>,
+    /// The engine its command is given, as `DOCKER_HOST` is written; the
+    /// service's own address when none.
+    #[serde(default)]
+    pub engine: Option<String>,
+}
+
 fn yes() -> bool {
     true
 }
@@ -494,6 +514,31 @@ impl UpdatesSettings {
                 ));
             }
         }
+        let mut projects = std::collections::BTreeSet::new();
+        for compose in &self.compose {
+            let name = &compose.project;
+            // As Compose itself names projects.
+            if !name.starts_with(|c: char| c.is_ascii_lowercase() || c.is_ascii_digit())
+                || !name
+                    .chars()
+                    .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || matches!(c, '-' | '_'))
+            {
+                return Err(format!(
+                    "[[updates.compose]] \"{name}\" is not a project's name"
+                ));
+            }
+            if !projects.insert((&compose.service, name)) {
+                return Err(format!(
+                    "[[updates.compose]] project \"{name}\" of {} repeats",
+                    compose.service
+                ));
+            }
+            if compose.files.is_empty() || compose.files.iter().any(|file| !file.has_root()) {
+                return Err(format!(
+                    "[[updates.compose]] {name}: files must list its files by absolute path"
+                ));
+            }
+        }
         for registry in &self.registries {
             if registry.host.is_empty() || registry.host.contains('/') {
                 return Err(format!(
@@ -521,12 +566,17 @@ impl UpdatesSettings {
         self.managed.iter().find(|m| item.matches(&m.pattern))
     }
 
-    /// Whether the cluster `service` may change `namespace`.
+    /// Whether `scope` of `service` may be changed: a cluster's namespace,
+    /// or an engine's Compose project.
     #[must_use]
-    pub fn may_change(&self, service: &str, namespace: &str) -> bool {
+    pub fn may_change(&self, service: &str, scope: &str) -> bool {
         self.clusters
             .iter()
-            .any(|c| c.service == service && c.namespaces.iter().any(|n| n == namespace))
+            .any(|c| c.service == service && c.namespaces.iter().any(|n| n == scope))
+            || self
+                .compose
+                .iter()
+                .any(|c| c.service == service && c.project == scope)
     }
 }
 
@@ -625,5 +675,26 @@ mod tests {
         assert!(settings.may_change("cluster", "web"));
         assert!(!settings.may_change("cluster", "db"));
         assert!(!settings.may_change("other", "web"));
+    }
+
+    #[test]
+    fn compose_projects_name_their_files() {
+        let entry = |project: &str, files: &str| {
+            format!("[[compose]]\nservice = \"nas\"\nproject = \"{project}\"\nfiles = {files}\n")
+        };
+        let good = entry("shop", "[\"/srv/shop/compose.yaml\"]");
+        let settings = read(&good).unwrap();
+        assert!(settings.may_change("nas", "shop"));
+        assert!(!settings.may_change("nas", "other") && !settings.may_change("other", "shop"));
+        for bad in [
+            entry("shop", "[]"),
+            entry("shop", "[\"compose.yaml\"]"),
+            entry("Shop", "[\"/srv/shop/compose.yaml\"]"),
+            entry("-p", "[\"/srv/shop/compose.yaml\"]"),
+            entry("", "[\"/srv/shop/compose.yaml\"]"),
+            good.clone() + &good,
+        ] {
+            assert!(read(&bad).is_err(), "{bad}");
+        }
     }
 }

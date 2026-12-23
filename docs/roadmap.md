@@ -130,10 +130,5 @@ Not promises; the order the work makes sense in. What has shipped is in
    long an installation made in developer mode lasts, and the installed
    app against a deployed server with a real library. The Android TV client
    (above) shares everything but the player and the packaging.
-7. **Updates, further.** Applying a machine's security packages through
-   its agent (one machine at a time, never two control planes together,
-   draining first), a snapshot adapter (CSI volume snapshots) so stateful
-   items can be updated alone, SBOM attestations and
-   language packages inside images, release notes from the images'
-   source, and more updaters (Docker Compose). paapeOS's own new
-   releases are already seen through `[updates] self_image`.
+7. **Updates, further.** SBOM attestations, and release notes from the
+   images' source.

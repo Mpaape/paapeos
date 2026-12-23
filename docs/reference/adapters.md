@@ -310,7 +310,7 @@ Each running proxy is a route of a tunnel, read as published to the internet: th
 
 | | |
 |---|---|
-| Reads | The Docker Engine API over HTTP: `GET /info`, `/containers/json?all=1`, `/containers/{name}/json`, `/events` (the last hour, bounded) and, for an operator, `/containers/{name}/logs` |
+| Reads | The Docker Engine API over HTTP: `GET /info`, `/containers/json?all=1`, `/containers/{name}/json`, `/images/{id}/json` (only for [updates](updates.md)), `/events` (the last hour, bounded) and, for an operator, `/containers/{name}/logs` |
 | Provides | `cluster` (the engine as one node, its containers as workloads) and their diagnosis; never a restart |
 | Needs | `url` |
 | Token | Optional: sent as a bearer token, for a proxy that asks for one |
@@ -318,7 +318,9 @@ Each running proxy is a route of a tunnel, read as published to the internet: th
 
 Read-only: it never starts, stops or changes a container, so its workloads declare only `diagnose` and `logs`. A container is a `unit`; its scope is its Compose project (`com.docker.compose.project`), or `_` outside any project. A container that exited with code 0 is wanted by no one (`desired` 0); one whose health check fails is not ready. An OOM kill is out of memory, a container that keeps restarting a crash loop, an engine error about a mount or an image the volume or the image. The events of a diagnosis are those of the container's life (`create`, `start`, `die`, `oom`, `health_status`...), not the commands run in it, which include every health check. Tried against Docker Engine **29.10.2**.
 
-The Engine API listens on a Unix socket; expose it read-only over HTTP with a socket proxy that allows only `GET` on `info`, `containers` and `events`, and point `url` at it:
+While `[updates]` is on, each service of a Compose project is an [item of updates](updates.md#items). What changes one is not this address but the `docker` command, for the projects of [`[[updates.compose]]`](configuration.md#updatescompose) alone.
+
+The Engine API listens on a Unix socket; expose it read-only over HTTP with a socket proxy that allows only `GET` on `info`, `containers`, `events` and, for updates, `images`, and point `url` at it:
 
 ```toml
 [[services]]
@@ -884,7 +886,7 @@ Every adapter is tested against answers written from its product's documentation
 | `adguard-home` | 1.0.3 | 2026-12-22 | [`network/adguard-home`](https://github.com/Mpaape/paapeos/blob/main/.github/live/network/adguard-home.sh): a local record added, answered over DNS and removed; a name blocked, counted, allowed and taken off, with the owner's own rule kept; a pause and its end; twenty calls in a row and five at once; a wrong password |
 | `caddy` | 2.11.9 | 2026-12-22 | [`reach/caddy`](https://github.com/Mpaape/paapeos/blob/main/.github/live/reach/caddy.sh): a Caddyfile with a sign-in, `forward_auth`, a wildcard site and an allow-list; a reach applied to three sites: 200 from the house's network (401 where it asks to sign in), 403 from another; widened to the VPN; undone to the same configuration; the same through a password in front of the admin API; a stale `Etag` (412) and a plan from before another change write nothing; dropped by `caddy reload`. HTTPS sites were not |
 | `comfyui` | 0.49.3 | 2026-12-22 | [`studio/comfyui`](https://github.com/Mpaape/paapeos/blob/main/.github/live/studio/comfyui.sh): built from its tag, on a processor alone; a job that saves an image, one that fails, one of another program, a workflow it refuses. No model was run |
-| `docker` | Docker Engine 29.10.2 | 2026-12-22 | [`network/docker`](https://github.com/Mpaape/paapeos/blob/main/.github/live/network/docker.sh): a healthy container and one that failed: the node, both workloads, the exit code, the events, the logs of both outputs |
+| `docker` | Docker Engine 29.10.2 | 2026-12-22 | [`network/docker`](https://github.com/Mpaape/paapeos/blob/main/.github/live/network/docker.sh): a healthy container and one that failed: the node, both workloads, the exit code, the events, the logs of both outputs. [`updates/compose`](https://github.com/Mpaape/paapeos/blob/main/.github/live/updates/compose.sh), with the runner's Docker Compose: a project of two files and a registry: an update that rewrites one text, a version that crashes put back with its file, one that does not exist, an image from a variable and files edited since, both refused |
 | `firefly-iii` | 6.7.23 | 2026-12-22 | [`personal/firefly-iii`](https://github.com/Mpaape/paapeos/blob/main/.github/live/personal/firefly-iii.sh): 105 accounts on two pages, one closed, a balance after a payment, totals in two currencies, a wrong token |
 | `frp` | 0.72.1 | 2026-12-22 | [`reach/frp`](https://github.com/Mpaape/paapeos/blob/main/.github/live/reach/frp.sh): a server and a client with its web server behind a password: a proxy by host name that answers through the server, one by port to the client's own machine, and an `stcp` one that is left out; a wrong password. `https`, `udp` and `tcpmux` proxies, plugins and a web server with TLS were not |
 | `headscale` | 0.29.9 | 2026-12-22 | [`access/headscale`](https://github.com/Mpaape/paapeos/blob/main/.github/live/access/headscale.sh): a Tailscale client joins with the command enrolling gives, is seen online, then offline, and is taken out; its used key lets nobody in again; a user that is not there, a wrong key |

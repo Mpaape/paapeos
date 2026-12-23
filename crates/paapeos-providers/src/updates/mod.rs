@@ -1,13 +1,14 @@
 //! The adapters of updates (ADR 34): container registries, OSV.dev, CISA's
 //! known exploited catalogue, EPSS, the images of Kubernetes clusters, their
-//! change and the snapshots of their volumes before it, change requests in
-//! Forgejo or Gitea, and the packages
-//! inside image layers. [`index`] reads the indexes of apps and programs
+//! change and the snapshots of their volumes before it, the images of Docker
+//! Compose services and their change, change requests in Forgejo or Gitea,
+//! and the packages inside image layers. [`index`] reads the indexes of apps and programs
 //! (ADR 59).
 //!
 //! [`build`] makes them from the configuration: only what `[updates]` turns
 //! on, so nothing is called that the operator did not name.
 
+pub mod compose;
 pub mod forge;
 pub mod index;
 pub mod kubernetes;
@@ -40,7 +41,7 @@ pub struct Built {
     pub advisories: Option<Arc<dyn Advisories>>,
     /// Exploit signals, by name (`kev`, `epss`).
     pub signals: Vec<(String, Arc<dyn ExploitSignals>)>,
-    /// What changes clusters' images.
+    /// What changes images: clusters' and Compose projects'.
     pub updaters: Vec<Arc<dyn Updater>>,
     /// What snapshots clusters' volume claims before a change.
     pub snapshots: Vec<Arc<dyn Snapshots>>,
@@ -52,8 +53,8 @@ pub struct Built {
 ///
 /// # Errors
 ///
-/// A sentence naming the setting that is wrong: a cluster or forge that is
-/// not a service of the right adapter, or a client that cannot be built.
+/// A sentence naming the setting that is wrong: a cluster, an engine or a
+/// forge that is not a service of the right adapter, or a client that cannot be built.
 pub fn build(
     settings: &UpdatesSettings,
     services: &[ServiceEntry],
@@ -75,7 +76,32 @@ pub fn build(
             ),
         ));
     }
+    for service in services.iter().filter(|s| s.adapter == "docker") {
+        let docker = compose::engine(service, http)
+            .map_err(|e| format!("[updates] engine {}: {e}", service.id))?;
+        built.inventories.push((
+            service.id.clone(),
+            Arc::new(compose::DockerImages::new(
+                &service.id,
+                docker,
+                settings.self_image.as_deref(),
+            )),
+        ));
+    }
     if settings.apply {
+        for entry in &settings.compose {
+            let service = find(&entry.service)
+                .filter(|s| s.adapter == "docker")
+                .ok_or_else(|| {
+                    format!(
+                        "[[updates.compose]] {} is not a [[services]] entry of adapter docker",
+                        entry.service
+                    )
+                })?;
+            built.updaters.push(Arc::new(compose::ComposeUpdater::new(
+                entry, service, http,
+            )?));
+        }
         for cluster in &settings.clusters {
             let service = find(&cluster.service)
                 .filter(|s| s.adapter == "kubernetes")

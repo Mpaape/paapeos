@@ -741,6 +741,11 @@ machine_labels = { trust = "builds" }
 # token_file = "/run/secrets/paapeos-updater-token"
 # snapshots = true                 # snapshot the claims of what keeps data, first
 # snapshot_class = "csi-class"     # the VolumeSnapshotClass; the cluster's default when not set
+# [[updates.compose]]              # a Compose project changed in its own files
+# service = "nas"                  # a [[services]] entry of adapter docker
+# project = "shop"
+# files = ["/srv/shop/compose.yaml"]
+# engine = "unix:///var/run/docker.sock" # when the service's address is read-only
 # [[updates.managed]]
 # pattern = "image:cluster/web/*"
 # forge = "forge"

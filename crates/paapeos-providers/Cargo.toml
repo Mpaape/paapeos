@@ -64,7 +64,8 @@ reqwest.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 sha2.workspace = true
-tokio.workspace = true
+# `process` runs `docker compose` for the updates of its projects.
+tokio = { workspace = true, features = ["process"] }
 toml.workspace = true
 tracing.workspace = true
 prometheus-parse = "0.3.0"

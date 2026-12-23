@@ -2357,6 +2357,7 @@
 "updates.why.no_snapshot" = "Keeps data and nothing can snapshot it"
 "updates.why.auto_off" = "Automatic is off"
 "updates.why.no_updater" = "Nothing here can apply it"
+"updates.why.file_elsewhere" = "Its file is not one this server may change: update it there, or through git"
 "updates.why.managed" = "Proposed in git"
 "updates.why.runs_paapeos" = "It runs paapeOS itself: you decide"
 "updates.why.ordered_start" = "Its instances start one after the other: update it by hand"
