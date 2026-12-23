@@ -199,12 +199,20 @@ struct Fake(Arc<World>);
 
 #[paapeos_core::async_trait]
 impl Command for Fake {
-    async fn run(&self, arguments: &[String], _: Duration) -> ProviderResult<String> {
+    async fn run(&self, arguments: &[String], input: &str, _: Duration) -> ProviderResult<String> {
         assert_eq!(
             arguments[..5],
             ["compose", "--project-name", "shop", "--profile", "*"]
         );
         let mut rest = &arguments[5..];
+        if let [flag, _, stdin @ ..] = rest {
+            if flag == "--project-directory" {
+                assert_eq!(stdin[..4], ["--file", "-", "config", "--hash"]);
+                let config: Value = serde_json::from_str(input).unwrap();
+                let image = config["services"][&stdin[4]]["image"].as_str().unwrap();
+                return Ok(format!("{} hash-of-{image}\n", stdin[4]));
+            }
+        }
         let mut files = Vec::new();
         while let [flag, file, after @ ..] = rest {
             if flag != "--file" {
@@ -226,9 +234,6 @@ impl Command for Fake {
                 return Err(ProviderError::Invalid("docker compose: not valid".into()));
             }
             return Ok(config.to_string());
-        }
-        if ran.starts_with("config --hash") {
-            return Ok(format!("{service} hash-of-{image}\n"));
         }
         assert_eq!(ran, format!("up --detach --no-deps {service}"));
         if let Some(error) = self.0.fails.lock().unwrap().pop() {

@@ -22,6 +22,7 @@ use paapeos_core::workload::Phase;
 use serde_json::Value;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
+use tokio::io::AsyncWriteExt;
 
 /// The label with the hash of the definition a container was made from.
 const HASH_LABEL: &str = "com.docker.compose.config-hash";
@@ -183,8 +184,13 @@ impl Inventory for DockerImages {
 /// The `docker` command, told which engine to use.
 #[paapeos_core::async_trait]
 trait Command: Send + Sync {
-    /// What it prints when it is run with `arguments`.
-    async fn run(&self, arguments: &[String], limit: Duration) -> ProviderResult<String>;
+    /// What it prints when it is run with `arguments` and reads `input`.
+    async fn run(
+        &self,
+        arguments: &[String],
+        input: &str,
+        limit: Duration,
+    ) -> ProviderResult<String>;
 }
 
 struct DockerCommand {
@@ -193,16 +199,35 @@ struct DockerCommand {
 
 #[paapeos_core::async_trait]
 impl Command for DockerCommand {
-    async fn run(&self, arguments: &[String], limit: Duration) -> ProviderResult<String> {
+    async fn run(
+        &self,
+        arguments: &[String],
+        input: &str,
+        limit: Duration,
+    ) -> ProviderResult<String> {
         let mut command = tokio::process::Command::new("docker");
         command
             .args(arguments)
             .env("DOCKER_HOST", &self.engine)
             // It would win over the engine named here.
             .env_remove("DOCKER_CONTEXT")
-            .stdin(std::process::Stdio::null())
+            .stdin(std::process::Stdio::piped())
+            .stdout(std::process::Stdio::piped())
+            .stderr(std::process::Stdio::piped())
             .kill_on_drop(true);
-        let output = tokio::time::timeout(limit, command.output())
+        let ran = async {
+            let mut child = command.spawn()?;
+            let mut stdin = child.stdin.take();
+            let feed = async {
+                if let Some(stdin) = &mut stdin {
+                    // One that ends without reading says why itself.
+                    let _ = stdin.write_all(input.as_bytes()).await;
+                }
+                drop(stdin);
+            };
+            futures::join!(feed, child.wait_with_output()).1
+        };
+        let output = tokio::time::timeout(limit, ran)
             .await
             .map_err(|_| {
                 ProviderError::Timeout(format!(
@@ -386,16 +411,28 @@ impl ComposeUpdater {
         })
     }
 
+    /// Runs `docker compose` for the project, over its files.
     async fn compose(&self, arguments: &[&str], limit: Duration) -> ProviderResult<String> {
+        let files = self.files.iter().map(|file| file.to_string_lossy());
+        let files: Vec<String> = files
+            .flat_map(|file| ["--file".to_string(), file.into_owned()])
+            .collect();
+        self.run(&files, arguments, "", limit).await
+    }
+
+    async fn run(
+        &self,
+        files: &[String],
+        arguments: &[&str],
+        input: &str,
+        limit: Duration,
+    ) -> ProviderResult<String> {
         let mut all: Vec<String> = ["compose", "--project-name", &self.project, "--profile", "*"]
             .map(str::to_string)
             .to_vec();
-        for file in &self.files {
-            all.push("--file".to_string());
-            all.push(file.to_string_lossy().into_owned());
-        }
+        all.extend_from_slice(files);
         all.extend(arguments.iter().map(ToString::to_string));
-        self.command.run(&all, limit).await
+        self.command.run(&all, input, limit).await
     }
 
     /// What the files mean now.
@@ -427,9 +464,25 @@ impl ComposeUpdater {
     /// Refuses a service whose files say something else than what runs, for
     /// then more than its image would change: they were edited since, others
     /// were used, or this server sees other paths or variables.
-    async fn as_brought_up(&self, item: &ItemRef, containers: &[Value]) -> ProviderResult<()> {
+    async fn as_brought_up(
+        &self,
+        item: &ItemRef,
+        config: &Value,
+        containers: &[Value],
+    ) -> ProviderResult<()> {
+        // Asked of what the files mean, not of the files: over those,
+        // `--hash` leaves the services' `env_file` unread, and answers
+        // another hash than the one `up` puts on their containers.
+        let directory = self.files.first().and_then(|file| file.parent());
+        let directory = directory.unwrap_or(Path::new("/")).to_string_lossy();
+        let files = ["--project-directory", &directory, "--file", "-"].map(str::to_string);
         let said = self
-            .compose(&["config", "--hash", &item.name], READ_LIMIT)
+            .run(
+                &files,
+                &["config", "--hash", &item.name],
+                &config.to_string(),
+                READ_LIMIT,
+            )
             .await?;
         let hash = said.lines().find_map(|line| {
             let mut words = line.split_whitespace();
@@ -559,7 +612,7 @@ impl Updater for ComposeUpdater {
         // Where they differ, a change that stopped halfway is being put
         // back, and there is nothing to compare.
         if all_run(&containers, &old) {
-            self.as_brought_up(item, &containers).await?;
+            self.as_brought_up(item, &config, &containers).await?;
         }
         let files = self.read()?;
         let edit = if ImageRef::same(&old, target) {

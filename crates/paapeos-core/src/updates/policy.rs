@@ -451,6 +451,7 @@ mod tests {
             database: true,
             stateful: true,
             exposed: None,
+            in_a_file: false,
             caution: None,
         });
         let patch = candidate(ChangeClass::Patch);
