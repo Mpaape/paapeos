@@ -307,7 +307,8 @@ impl Service {
     /// Runs a settings action, or its dry run.
     ///
     /// Whoever does not administer the server changes only what is there for
-    /// them (ADR 49): what is hidden answers as an id nothing has.
+    /// them (ADR 49): what is hidden answers as an id nothing has. Of what
+    /// changed they are told what they may read.
     pub(super) async fn run_settings(
         &self,
         asker: &Asker,
@@ -325,10 +326,12 @@ impl Service {
             settings.may_change(actor).map_err(settings_error)?;
             *audience = service.audience_of(settings, key).await?;
         }
-        settings
+        let mut saved = settings
             .save_seeing(actor, version, edit, dry_run, service)
             .await
-            .map_err(settings_error)
+            .map_err(settings_error)?;
+        saved.changes = service.told_changes(asker, saved.changes);
+        Ok(saved)
     }
 
     /// Who uses, by role, the service, app or link the access rule `key` is

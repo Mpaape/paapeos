@@ -20,6 +20,7 @@
 //! service the reader does not see (`docs/explanation/security.md`).
 
 use crate::apps::Apps;
+use crate::settings::CHANGE_ACTION;
 use crate::{Cached, Caches, Providers, Service, DNS_TTL, PROBE_TTL};
 use futures::future::BoxFuture;
 use paapeos_core::access::{link_slug, AccessPolicy, Grant, Level, Resource, Rule, Subject};
@@ -30,7 +31,7 @@ use paapeos_core::network::Source;
 use paapeos_core::people::Asker;
 use paapeos_core::ports::Sourced;
 use paapeos_core::service::{modules_of, Capability, ServiceInfo, ServiceStatus};
-use paapeos_core::settings::{service_key, Version};
+use paapeos_core::settings::{names_people, service_key, Change, Version};
 use paapeos_core::Section;
 use std::collections::BTreeMap;
 use std::sync::Arc;
@@ -387,6 +388,11 @@ impl View {
     }
 }
 
+/// The first word of a setting's key: `access` of `access.services.films`.
+fn family(key: &str) -> &str {
+    key.split('.').next().unwrap_or(key)
+}
+
 /// Whether `asker` administers the server, and with it what they may not see
 /// (ADR 49): an operator, in person or with a client they use. An agent or an
 /// app that changes settings does not.
@@ -740,7 +746,8 @@ impl Service {
     /// first, as `asker` may read them. The target of an action is free
     /// text that names services and apps, so who has any of them hidden
     /// reads only what they did themselves; an operator who administers
-    /// the server reads the whole log.
+    /// the server reads the whole log. The text of a change of settings is
+    /// told as [`tells_setting`](Self::tells_setting) says.
     pub async fn audit_for(
         &self,
         asker: &Asker,
@@ -748,12 +755,13 @@ impl Service {
         limit: usize,
     ) -> Section<Vec<AuditEvent>> {
         let service = self.administered_by(asker);
+        let told = |event| service.told_event(asker, event);
         let hides = service
             .view
             .as_ref()
             .is_some_and(|view| view.visible.hides());
         if !hides {
-            return service.audit_query(filter, limit).await;
+            return service.audit_query(filter, limit, told).await;
         }
         let asked = filter.actor.as_deref().filter(|actor| !actor.is_empty());
         let own = asker.principal().map(|who| who.name.as_str());
@@ -763,7 +771,7 @@ impl Service {
                     actor: Some(own.to_string()),
                     ..filter.clone()
                 };
-                service.audit_query(&filter, limit).await
+                service.audit_query(&filter, limit, told).await
             }
             _ if self.audit_log.is_none() => Section::NotConfigured,
             _ => Section::Ready(Vec::new()),
@@ -781,6 +789,68 @@ impl Service {
                 Some(("people" | "access", _)) => false,
                 _ => true,
             }
+    }
+
+    /// Whether `asker`, whose service this is
+    /// ([`administered_by`](Self::administered_by)), reads the setting `key`
+    /// and its text. Who the people are and the rules of access are for
+    /// operators who are people (ADR 44, 49), and a service hidden from
+    /// somebody is not named to them.
+    #[must_use]
+    pub fn tells_setting(&self, asker: &Asker, key: &str) -> bool {
+        (asker.reads_roster() || !names_people(key)) && self.names_setting(key)
+    }
+
+    /// `changes` as `asker` reads them: of one they are not told, only the
+    /// family of its key.
+    pub(crate) fn told_changes(&self, asker: &Asker, changes: Vec<Change>) -> Vec<Change> {
+        let mut out: Vec<Change> = Vec::new();
+        for change in changes {
+            let change = if self.tells_setting(asker, &change.key) {
+                change
+            } else {
+                Change {
+                    key: family(&change.key).to_string(),
+                    old: None,
+                    new: None,
+                }
+            };
+            if !out.contains(&change) {
+                out.push(change);
+            }
+        }
+        out
+    }
+
+    /// `event` as `asker` reads it. A change of settings they are not told
+    /// says who made it, when, and the family of its key: not its text, nor
+    /// the reason given for it.
+    fn told_event(&self, asker: &Asker, mut event: AuditEvent) -> AuditEvent {
+        if event.action != CHANGE_ACTION {
+            return event;
+        }
+        // One key with its values, or the keys of one save.
+        let keys = match event.target.split_once(": ") {
+            Some((key, _)) => vec![key],
+            None => event.target.split(", ").collect(),
+        };
+        if keys.iter().all(|key| self.tells_setting(asker, key)) {
+            return event;
+        }
+        let mut told: Vec<&str> = Vec::new();
+        for key in keys {
+            let key = if self.tells_setting(asker, key) {
+                key
+            } else {
+                family(key)
+            };
+            if !told.contains(&key) {
+                told.push(key);
+            }
+        }
+        event.target = told.join(", ");
+        event.reason = None;
+        event
     }
 
     /// The settings `table`, without the services

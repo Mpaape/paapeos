@@ -1068,3 +1068,304 @@ async fn an_overlay_that_is_not_applied_keeps_what_was_taken_away() {
     settings.live.write().unwrap().ignored = Some("broken".into());
     assert_eq!(level(&settings, "bo", "mail"), None);
 }
+
+// ----------------------------------- what is hidden from who changes it
+
+/// Films, declared in the file, is ana's alone, as is a link; the wiki is
+/// everybody's.
+const HIDING: &str = r#"
+[[services]]
+id = "wiki"
+adapter = "web"
+url = "http://192.0.2.21"
+
+[[apps]]
+name = "Diary"
+url = "http://192.0.2.22"
+category = "apps"
+
+[people.ana]
+role = "member"
+
+[access.services.films]
+people = { ana = "operate" }
+
+[access.links.diary]
+people = { ana = "open" }
+"#;
+
+/// The service over `settings`, as it runs now.
+fn serving(settings: &Arc<Settings>) -> Arc<Service> {
+    let merged = settings.merged();
+    let links = merged["apps"].clone().try_into().unwrap();
+    Arc::new(
+        Service::new(Default::default(), links, std::time::Duration::from_secs(1))
+            .with_settings(settings.clone())
+            .with_access(merged["access"].clone().try_into().unwrap()),
+    )
+}
+
+/// `name`, an operator that calls as `kind`, runs the action `id`, or tries
+/// it: the answer, or the refusal, as JSON.
+async fn asked(
+    settings: &Arc<Settings>,
+    (name, kind): (&str, ActorKind),
+    id: &str,
+    arguments: &serde_json::Value,
+    dry_run: bool,
+) -> Result<serde_json::Value, serde_json::Value> {
+    use paapeos_core::api::actions::CallRequest;
+    use paapeos_core::people::Asker;
+    let who = Principal {
+        name: name.into(),
+        role: Role::Operator,
+    };
+    let subject = match kind {
+        ActorKind::Person => Subject::person(&who),
+        _ => Subject::program(&who, kind, Some("ops")),
+    };
+    let whole = serving(settings);
+    let view = Arc::new(whole.viewed(&whole.visible_to(&subject)));
+    let asker = Asker::program(who.clone(), kind, None);
+    let request = CallRequest {
+        arguments: arguments.as_object().unwrap().clone(),
+        dry_run,
+    };
+    let context = AuditContext::new(AuditVia::Api, None).with_kind(Some(kind));
+    // Boxed: in a debug build it is large for the stack of a test.
+    let call = Box::pin(view.call(&asker, id, request, None, "en"));
+    match Box::pin(within(context, call)).await {
+        Ok(crate::actions::Called::Ran(ran)) => {
+            Ok(ran.operation.result.unwrap_or(serde_json::Value::Null))
+        }
+        Ok(crate::actions::Called::DryRun(tried)) => Ok(serde_json::to_value(tried).unwrap()),
+        Err(error) => Err(serde_json::to_value(error.body).unwrap()),
+    }
+}
+
+/// The settings of [`HIDING`] with `notes`, a service added here that is
+/// ana's alone, at version 2. `helper` may change settings.
+async fn hiding() -> (Arc<Settings>, Arc<MemoryStore>) {
+    let policy = Policy {
+        agents: vec!["helper".into()],
+        ..Policy::default()
+    };
+    let (settings, store, _) = setup_with(&format!("{FILE}{HIDING}"), policy);
+    let ops = operator();
+    settings.save(&ops, 0, lang("pt"), false).await.unwrap();
+    let notes = ServiceRequest {
+        id: "notes".into(),
+        adapter: Some("web".into()),
+        url: Some("http://192.0.2.23".into()),
+        private_to: Some("ana".into()),
+        ..ServiceRequest::default()
+    };
+    settings
+        .save(&ops, 1, Edit::Service(notes), false)
+        .await
+        .unwrap();
+    (Arc::new(settings), store)
+}
+
+const HELPER: (&str, ActorKind) = ("helper", ActorKind::Agent);
+
+#[tokio::test]
+async fn a_program_cannot_tell_what_is_hidden_from_it_from_what_is_not_there() {
+    use serde_json::json;
+    let (settings, _) = hiding().await;
+    let version = 2;
+    let asks = [
+        ("settings_service_set", json!({"id": "ID", "name": "Mine"})),
+        (
+            "settings_service_set",
+            json!({"id": "ID", "adapter": "web", "url": "http://192.0.2.9"}),
+        ),
+        ("settings_service_disable", json!({"id": "ID"})),
+        (
+            "settings_service_disable",
+            json!({"id": "ID", "disabled": false}),
+        ),
+        ("settings_service_remove", json!({"id": "ID"})),
+        ("settings_reset", json!({"key": "services.ID"})),
+        ("settings_reset", json!({"key": "access.services.ID"})),
+        (
+            "access_set",
+            json!({"kind": "service", "id": "ID", "person": "ops", "may": "operate"}),
+        ),
+        (
+            "access_set",
+            json!({"kind": "service", "id": "ID", "agents": true}),
+        ),
+        (
+            "access_set",
+            json!({"kind": "link", "id": "ID", "person": "ops", "may": "open"}),
+        ),
+        (
+            "people_link",
+            json!({"name": "ana", "service": "ID", "as": "owner"}),
+        ),
+    ];
+    for (action, arguments) in asks {
+        for dry_run in [true, false] {
+            let ask = |id: &str| {
+                let mut arguments: serde_json::Value =
+                    serde_json::from_str(&arguments.to_string().replace("ID", id)).unwrap();
+                arguments["version"] = json!(version);
+                let settings = settings.clone();
+                async move { asked(&settings, HELPER, action, &arguments, dry_run).await }
+            };
+            let absent = ask("absent").await.unwrap_err().to_string();
+            let hidden: &[&str] = if arguments["kind"] == "link" {
+                &["diary"]
+            } else {
+                &["films", "notes"]
+            };
+            for id in hidden {
+                let hidden = ask(id).await.unwrap_err().to_string();
+                assert_eq!(hidden.replace(id, "absent"), absent, "{action} {arguments}");
+            }
+        }
+    }
+    // A whole new one would be added; the name of a hidden one is not free,
+    // and nothing says more than that it is not there.
+    let new = json!({"id": "films", "adapter": "web", "url": "http://192.0.2.9",
+        "private_to": "ana", "version": version});
+    let taken = asked(&settings, HELPER, "settings_service_set", &new, false).await;
+    let taken = taken.unwrap_err();
+    assert_eq!(taken["kind"], "not_found", "{taken}");
+    assert_eq!(taken["message"], "no service \"films\"");
+    assert_eq!(settings.current().version, version, "nothing was changed");
+
+    // What it sees it changes, and an operator in person changes it all.
+    let wiki = json!({"id": "wiki", "version": version});
+    asked(&settings, HELPER, "settings_service_disable", &wiki, true)
+        .await
+        .unwrap();
+    for id in ["films", "notes"] {
+        let one = json!({"id": id, "version": version});
+        for kind in [ActorKind::Person, ActorKind::Client] {
+            asked(
+                &settings,
+                ("ops", kind),
+                "settings_service_disable",
+                &one,
+                true,
+            )
+            .await
+            .unwrap();
+        }
+    }
+}
+
+#[tokio::test]
+async fn going_back_leaves_what_is_hidden_from_who_asks_as_it_is() {
+    use serde_json::json;
+    let (settings, _) = hiding().await;
+    let back = json!({"to": 1, "version": 2});
+    // To before `notes` was added: for the program that changes nothing.
+    let nothing = asked(&settings, HELPER, "settings_restore", &back, false).await;
+    assert_eq!(nothing.unwrap_err()["message"], "this changes nothing");
+    // What it sees goes back, and that alone.
+    let ops = operator();
+    settings.save(&ops, 2, lang("en"), false).await.unwrap();
+    let back = json!({"to": 1, "version": 3});
+    let restored = asked(&settings, HELPER, "settings_restore", &back, false)
+        .await
+        .unwrap();
+    assert_eq!(restored["changes"][0]["key"], "server.default_lang");
+    assert_eq!(restored["changes"].as_array().unwrap().len(), 1);
+    let overlay = settings.current().overlay;
+    assert!(overlay.services.contains_key("notes"));
+    assert!(overlay.access.contains_key("access.services.notes"));
+
+    // One that is gone, and was private, does not come back for it.
+    let gone = Edit::Remove { id: "notes".into() };
+    settings.save(&ops, 4, gone, false).await.unwrap();
+    let back = json!({"to": 4, "version": 5});
+    let nothing = asked(&settings, HELPER, "settings_restore", &back, false).await;
+    assert_eq!(nothing.unwrap_err()["message"], "this changes nothing");
+    // An operator in person puts it all back.
+    let person = ("ops", ActorKind::Person);
+    asked(&settings, person, "settings_restore", &back, false)
+        .await
+        .unwrap();
+    assert!(settings.current().overlay.services.contains_key("notes"));
+}
+
+#[tokio::test]
+async fn the_text_of_a_rule_is_told_to_an_operator_person_alone() {
+    use paapeos_core::model::AuditFilter;
+    use paapeos_core::people::Asker;
+    use serde_json::json;
+    let (settings, store) = hiding().await;
+    let rule = json!({"kind": "service", "id": "wiki", "person": "ana", "may": "read",
+        "version": 2});
+    // The answer of the change, tried or made.
+    let person = ("ops", ActorKind::Person);
+    let told = asked(&settings, person, "access_set", &rule, true).await;
+    let told = told.unwrap().to_string();
+    assert!(told.contains("access.services.wiki"), "{told}");
+    assert!(told.contains("ana"), "{told}");
+    for (who, dry_run) in [
+        (("ops/phone", ActorKind::Client), true),
+        (HELPER, true),
+        (HELPER, false),
+    ] {
+        let told = asked(&settings, who, "access_set", &rule, dry_run).await;
+        let told = told.unwrap();
+        let plan = if dry_run { &told["plan"] } else { &told };
+        let change = json!([{"key": "access", "old": null, "new": null}]);
+        assert_eq!(plan["changes"], change, "{told}");
+        assert!(!told.to_string().contains("wiki"), "{told}");
+        assert!(!told.to_string().contains("ana"), "{told}");
+    }
+
+    // The same entries of the audit log.
+    let whole = Arc::into_inner(serving(&settings)).unwrap();
+    let whole = Arc::new(whole.with_audit(store.clone()));
+    let read = |name: &str, role, kind, target: Option<&str>| {
+        let who = Principal {
+            name: name.into(),
+            role,
+        };
+        let filter = AuditFilter {
+            target: target.map(str::to_string),
+            ..AuditFilter::default()
+        };
+        let whole = whole.clone();
+        async move {
+            let subject = match kind {
+                ActorKind::Person => Subject::person(&who),
+                _ => Subject::program(&who, kind, Some("ops")),
+            };
+            let view = Arc::new(whole.viewed(&whole.visible_to(&subject)));
+            let asker = Asker::program(who.clone(), kind, None);
+            match view.audit_for(&asker, &filter, 100).await {
+                paapeos_core::Section::Ready(events) => events,
+                other => panic!("{other:?}"),
+            }
+        }
+    };
+    let all = read("ops", Role::Operator, ActorKind::Person, None).await;
+    assert!(all.iter().any(|event| event.actor == "helper"
+        && event.target.starts_with("access.services.wiki: ")
+        && event.target.contains("ana")));
+    for (name, role, kind) in [
+        ("helper", Role::Operator, ActorKind::Agent),
+        ("ops/phone", Role::Operator, ActorKind::Client),
+        ("ana", Role::Viewer, ActorKind::Person),
+    ] {
+        let events = read(name, role, kind, None).await;
+        let text = format!("{events:?}");
+        assert!(!text.contains("access."), "{name}: {text}");
+        assert!(!text.contains("operate"), "{name}: {text}");
+        // Nor does asking for the key find it.
+        let found = read(name, role, kind, Some("access.services")).await;
+        assert!(found.is_empty(), "{name}: {found:?}");
+        if name != "ana" {
+            assert!(events
+                .iter()
+                .any(|event| event.actor == "helper" && event.target == "access"));
+        }
+    }
+}
