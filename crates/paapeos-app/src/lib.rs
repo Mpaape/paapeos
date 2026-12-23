@@ -1,5 +1,6 @@
 #![doc = include_str!("../README.md")]
 
+use access::Decision;
 use futures::future::join_all;
 use paapeos_core::api::apps::{AppRefusal, AppRefusalKind};
 use paapeos_core::config::{
@@ -890,11 +891,13 @@ impl Service {
     }
 
     /// Whether `caller` may restart workloads of `scope` in `source`: an
-    /// operator, a scope allowed for that source in `[actions]`, and a
-    /// service that can restart its workloads.
+    /// operator or whom a rule grants its actions (ADR 49), a scope allowed
+    /// for that source in `[actions]`, and a service that can restart its
+    /// workloads.
     pub fn may_restart(&self, caller: Option<&Principal>, source: &str, scope: &str) -> bool {
-        caller.is_some_and(|caller| caller.role.may_act())
-            && self.control_of(source).is_some()
+        caller.is_some_and(|caller| {
+            self.may_act_on(caller, source, Some(Capability::Cluster)) == Decision::Allowed
+        }) && self.control_of(source).is_some()
             && self.audit_log.is_some()
             && self.actions.may_restart_in(source, scope)
     }
@@ -930,13 +933,19 @@ impl Service {
         workload: &WorkloadRef,
     ) -> Option<paapeos_core::api::actions::ErrorBody> {
         use paapeos_core::api::actions::{ErrorBody, ErrorKind};
-        if !actor.role.may_act() {
+        let decision = self.may_act_on(actor, &workload.source, Some(Capability::Cluster));
+        if decision == Decision::ByRole {
             Some(
                 ErrorBody::new(
                     ErrorKind::Forbidden,
                     "only an operator may restart workloads",
                 )
                 .needs("role operator"),
+            )
+        } else if decision == Decision::ByRule {
+            Some(
+                ErrorBody::new(ErrorKind::Forbidden, access::only_shown(&workload.source))
+                    .needs("[access]"),
             )
         } else if !WorkloadKind::ALL.contains(&kind) {
             Some(

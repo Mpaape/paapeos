@@ -132,17 +132,6 @@ fn done(result: Value) -> Ran {
     }
 }
 
-/// The envelope of a refusal that is about who asks; `None` when `decision`
-/// is not one.
-pub(crate) fn not_theirs(decision: Decision, reason: impl Into<String>) -> Option<ErrorBody> {
-    let needs = match decision {
-        Decision::ByRole => "role operator",
-        Decision::ByRule => "[access]",
-        Decision::Allowed | Decision::Hidden => return None,
-    };
-    Some(ErrorBody::new(ErrorKind::Forbidden, reason).needs(needs))
-}
-
 fn json_of<T: serde::Serialize>(value: &T) -> Value {
     serde_json::to_value(value).unwrap_or(Value::Null)
 }
