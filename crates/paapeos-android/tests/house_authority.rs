@@ -6,6 +6,7 @@ use paapeos_android::authorities::{bundle, trusting};
 use paapeos_android::bridge::Bridge;
 use paapeos_android::page::Problem;
 use paapeos_client::{Client, ClientError, Url};
+use paapeos_core::failure::FailureKind;
 use paapeos_core::presentation::i18n::{I18n, Lang};
 use paapeos_desktop::proxy::Texts;
 use rcgen::{BasicConstraints, CertificateParams, CertifiedIssuer, DnType, IsCa, KeyPair};
@@ -124,8 +125,9 @@ async fn a_signature_that_does_not_match_is_refused_with_its_reason() {
         // TLS says the same of both, so neither is told to install anything.
         let problem = Problem::client(&server, &error);
         assert!(
-            matches!(&problem, Problem::Unreachable { reason, .. }
-                if reason.ends_with("invalid peer certificate: BadSignature")),
+            matches!(&problem, Problem::Failed(failure)
+                if failure.kind() == FailureKind::Unreachable
+                    && failure.said().ends_with("invalid peer certificate: BadSignature")),
             "{problem:?}"
         );
     }
@@ -142,8 +144,8 @@ async fn an_expired_certificate_or_one_for_another_name_is_still_refused() {
         // Installing an authority would not help: the page says the reason.
         let problem = Problem::client(&server, &error);
         assert!(
-            matches!(&problem, Problem::Unreachable { reason, .. }
-                if reason.contains("invalid peer certificate")),
+            matches!(&problem, Problem::Failed(failure)
+                if failure.said().contains("invalid peer certificate")),
             "{problem:?}"
         );
     }

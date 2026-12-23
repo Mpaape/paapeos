@@ -10,7 +10,7 @@ use crate::words::Tr;
 use paapeos_core::api::actions::{CallAnswer, Operation, OperationState};
 use paapeos_core::gaming::{ComputerStatus, ComputersView};
 use paapeos_core::model::Health;
-use paapeos_core::presentation::ui::{Block, Card, CardStyle, Cell, Command, Screen, Tone};
+use paapeos_core::presentation::ui::{Block, Card, CardStyle, Cell, Command, Screen, Target, Tone};
 use paapeos_core::Section;
 
 /// How many games the row of the home screen shows.
@@ -308,7 +308,9 @@ pub fn place(
                     Block::Notice { .. } => true,
                     Block::Cards { style, .. } => *style != CardStyle::Poster,
                     Block::Table { rows, .. } => {
-                        !platforms && !rows.iter().any(|cells| played(cells).is_some())
+                        !platforms
+                            && !narrows(rows)
+                            && !rows.iter().any(|cells| played(cells).is_some())
                     }
                     _ => false,
                 }
@@ -321,6 +323,23 @@ pub fn place(
     bands.extend(row(tr.favourites, Shape::Game, favourites));
     bands.extend(row(shelf.0, Shape::Game, shelf.1));
     bands
+}
+
+/// Whether a table only leads to searches of the library, such as the one of
+/// the favourites: a television has its own rows for that and would only show
+/// the links as words.
+fn narrows(rows: &[Vec<Cell>]) -> bool {
+    let mut cells = rows.iter().flatten().peekable();
+    cells.peek().is_some()
+        && cells.all(|cell| {
+            matches!(
+                cell,
+                Cell::Open {
+                    target: Target::GameLibrary { .. },
+                    ..
+                }
+            )
+        })
 }
 
 /// Whether the server has nothing of games set up: its screen only says how
@@ -684,6 +703,26 @@ mod tests {
             power,
             may_wake,
         }
+    }
+
+    #[test]
+    fn the_search_of_the_library_is_not_drawn() {
+        let link = json!({"type": "open", "text": "Only favourites",
+                          "target": {"kind": "game_library", "favourites": true}});
+        let mut games = house();
+        games.blocks.splice(
+            0..0,
+            screen(json!([
+                {"type": "form", "title": "", "command": {"action": "open",
+                 "target": {"kind": "game_library"}}, "fields": [], "submit": "Search"},
+                {"type": "table", "title": "", "columns": [], "rows": [[link]]},
+            ]))
+            .blocks,
+        );
+        assert_eq!(
+            place(&games, None, None, Device::Tizen, EN),
+            place(&house(), None, None, Device::Tizen, EN)
+        );
     }
 
     #[test]

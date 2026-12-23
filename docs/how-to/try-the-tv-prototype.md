@@ -240,8 +240,9 @@ kind of television (a browser, for instance), when it is not installed, or
 when the television refuses to open it; the screen says which once the film
 plays. **Play here** chooses it at any time. It needs the house at an HTTPS
 address and a player of the television's own or a browser's, so an Android
-television does not offer it. Where a film plays in neither, one sentence says
-what to do, as installing the application.
+television does not offer it, and it does not play a Jellyfin's files, so for
+those titles nothing offers it. Where a film plays in neither, one sentence
+says what to do, as installing the application.
 
 Seen on a real Samsung television (Tizen 8.0, December 2026): the application
 opens by the identifier the server gives and appears as a player about six

@@ -101,6 +101,9 @@ pub fn draw(frame: &mut Frame, app: &mut App, theme: &Theme) {
         frame.render_widget(Paragraph::new(line), status);
     }
     draw_footer(frame, app, theme, footer);
+    if app.failure {
+        draw_failure(frame, app, theme, area);
+    }
     if app.help {
         draw_help(frame, app, theme, area);
     }
@@ -230,10 +233,12 @@ fn draw_panel(frame: &mut Frame, app: &mut App, theme: &Theme, area: Rect) {
     let height = usize::from(inner.height);
     let visible: Vec<TextLine> = app.visible().into_iter().cloned().collect();
     if visible.is_empty() {
-        let text = if app.page().is_none() {
-            app.texts.t("tui.loading")
-        } else {
-            app.texts.t("cli.empty")
+        let text = match app.page() {
+            None => app.texts.t("tui.loading"),
+            Some(page) => match &page.error {
+                Some(told) => told.line.clone(),
+                None => app.texts.t("cli.empty"),
+            },
         };
         frame.render_widget(
             Paragraph::new(Line::styled(text, theme.role(Role::Muted))),
@@ -322,6 +327,37 @@ fn draw_help(frame: &mut Frame, app: &App, theme: &Theme, area: Rect) {
         })
         .collect();
     frame.render_widget(Paragraph::new(lines).block(block), rect);
+}
+
+/// What failed: what to do, the code and the cause.
+fn draw_failure(frame: &mut Frame, app: &App, theme: &Theme, area: Rect) {
+    let Some(told) = app.page().and_then(|page| page.error.as_ref()) else {
+        return;
+    };
+    let plain = |text: &str| Line::styled(text.to_string(), theme.role(Role::Plain));
+    let muted = |text: String| Line::styled(text, theme.role(Role::Muted));
+    let mut text = vec![Line::styled(told.line.clone(), theme.role(Role::Strong))];
+    text.extend(told.said.iter().chain(&told.todo).map(|said| plain(said)));
+    text.push(Line::default());
+    if let Some(code) = &told.code {
+        text.push(muted(format!("{} {code}", app.texts.t("failure.code"))));
+    }
+    let cause = [("cause", told.cause.as_str())];
+    text.push(muted(app.texts.fill("cli.failure.cause", &cause)));
+    if told.reportable {
+        text.push(Line::default());
+        text.push(plain(&app.texts.t("tui.failure.kept")));
+    }
+    text.push(Line::default());
+    text.push(Line::styled(app.texts.t("tui.failure.keys"), theme.key()));
+    let rect = centered(area, 72, 16);
+    frame.render_widget(Clear, rect);
+    frame.buffer_mut().set_style(rect, theme.base());
+    let block = Block::bordered().border_style(theme.role(Role::Bad));
+    frame.render_widget(
+        Paragraph::new(text).block(block).wrap(Wrap { trim: true }),
+        rect,
+    );
 }
 
 /// The list of themes, on the right so the interface shows behind it in the
@@ -494,6 +530,52 @@ mod tests {
             lines[19]
         );
         assert!(app.hits.sidebar.is_some());
+    }
+
+    #[test]
+    fn what_failed_says_what_to_do_until_it_comes_back() {
+        use paapeos_client::ClientError;
+        use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+        let key = |code| Msg::Key(KeyEvent::new(code, KeyModifiers::NONE));
+        let mut app = App::new(
+            Texts::new(Lang::En),
+            "https://lab.example".into(),
+            Tab::Module(Module::Overview),
+        );
+        app.start();
+        let away = || Err(ClientError::Unreachable("connection refused".into()));
+        app.update(Msg::Screen(Module::Overview, away()));
+        let screen = render(&mut app, 120, 24);
+        let status = "✖ The server is not answering. · C-NET-000 · enter: what to do";
+        assert!(screen.contains(status), "{screen}");
+        assert!(!screen.contains("connection refused"), "{screen}");
+        assert!(app.update(key(KeyCode::Enter)).is_empty());
+        let screen = render(&mut app, 120, 24);
+        for said in [
+            "It may be turned off or restarting",
+            "Code C-NET-000",
+            "Cause: cannot reach the server: connection refused",
+            "paapeos report",
+            "r try again",
+        ] {
+            assert!(screen.contains(said), "{said} in {screen}");
+        }
+        assert_eq!(
+            app.update(key(KeyCode::Char('r'))),
+            [crate::tui::app::Effect::Load(View::Module(
+                Module::Overview
+            ))]
+        );
+        assert!(!app.failure);
+        app.update(Msg::Screen(Module::Overview, away()));
+        app.update(key(KeyCode::Enter));
+        let screen = Screen {
+            module: Module::Overview,
+            title: "Overview".into(),
+            blocks: Vec::new(),
+        };
+        app.update(Msg::Screen(Module::Overview, Ok(screen)));
+        assert!(!app.failure && app.status.is_none(), "it came back");
     }
 
     #[test]

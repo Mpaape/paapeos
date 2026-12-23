@@ -7,10 +7,12 @@ use crate::routes::target_path;
 use crate::views::{
     asked, hue_class, layout, meter, monogram, page_head, sparkline, still, usage_bar, Ctx,
 };
+use axum::extract::Query;
+use axum::http::Uri;
 use maud::{html, Html};
 use paapeos_core::model::Health;
 use paapeos_core::presentation::ui::{
-    Block, Card, CardStyle, Cell, Command, Field, FieldKind, LogLine, Screen, Stream, Tone,
+    Block, Card, CardStyle, Cell, Command, Field, FieldKind, LogLine, Screen, Stream, Target, Tone,
 };
 
 /// Where every command and form of a screen is posted, but a restart.
@@ -128,6 +130,12 @@ fn confirmation<'a>(cx: &'a Ctx, subject: Option<&str>, command: &Command) -> Op
 /// client) there is nothing to draw; a command this build does not know is
 /// its label, without a button.
 fn command(cx: &Ctx, label: &str, subject: Option<&str>, command: &Command) -> Html {
+    if let Command::Open { target } = command {
+        return match target_path(target) {
+            Some(path) => html! { a class="button small" href=(path) { (label) } },
+            None => html! { (label) },
+        };
+    }
     let Some(csrf) = cx.csrf() else {
         return html! { "–" };
     };
@@ -625,6 +633,9 @@ fn form(
     submit: &str,
     error: Option<&str>,
 ) -> Html {
+    if let Command::Open { target } = command {
+        return search_form(title, note, target, fields, submit, error);
+    }
     let (Some(csrf), Ok(json)) = (cx.csrf(), serde_json::to_string(command)) else {
         return html! {
             section class="shelf" {
@@ -644,19 +655,69 @@ fn form(
                 input type="hidden" name="csrf" value=(csrf);
                 input type="hidden" name="command" value=(json);
                 (back(command))
-                @for (group, items) in groups(fields) {
-                    @let hidden = items.iter().all(|item| item.kind == FieldKind::Hidden);
-                    @if hidden {
-                        @for item in items { input type="hidden" name=(item.name) value=(item.value); }
-                    } @else if let Some(legend) = group {
-                        fieldset {
-                            legend { (legend) }
-                            @for item in items { (field_or_hidden(item)) }
-                        }
-                    } @else {
-                        @for item in items { (field_or_hidden(item)) }
-                    }
+                (field_groups(fields))
+                div class="form-actions" {
+                    button type="submit" class="button primary" { (submit) }
                 }
+            }
+        }
+    }
+}
+
+/// The fields of a form, those of one group together.
+fn field_groups(fields: &[Field]) -> Html {
+    html! {
+        @for (group, items) in groups(fields) {
+            @let hidden = items.iter().all(|item| item.kind == FieldKind::Hidden);
+            @if hidden {
+                @for item in items { input type="hidden" name=(item.name) value=(item.value); }
+            } @else if let Some(legend) = group {
+                fieldset {
+                    legend { (legend) }
+                    @for item in items { (field_or_hidden(item)) }
+                }
+            } @else {
+                @for item in items { (field_or_hidden(item)) }
+            }
+        }
+    }
+}
+
+/// A form that opens a place ([`Command::Open`]): a plain `GET` of the
+/// place's page. A `GET` form drops the query of its action, so what the
+/// place already says goes as hidden fields, except what a field says.
+/// Nothing changes on the server, so there is no token.
+fn search_form(
+    title: &str,
+    note: Option<&str>,
+    target: &Target,
+    fields: &[Field],
+    submit: &str,
+    error: Option<&str>,
+) -> Html {
+    let Some(path) = target_path(target) else {
+        return html! {};
+    };
+    let mut fixed = path
+        .parse::<Uri>()
+        .ok()
+        .and_then(|uri| Query::<Vec<(String, String)>>::try_from_uri(&uri).ok())
+        .map(|Query(pairs)| pairs)
+        .unwrap_or_default();
+    fixed.retain(|(name, _)| !fields.iter().any(|field| field.name == *name));
+    let path = path.split_once('?').map_or(path.as_str(), |(path, _)| path);
+    html! {
+        section class="shelf" {
+            (heading(title))
+            @if let Some(note) = note { p class="note" { (note) } }
+            form class="form" method="get" action=(path) role="search" {
+                @if let Some(error) = error {
+                    p class="notice-inline failed" role="alert" { (icon("alert")) span { (error) } }
+                }
+                @for (name, value) in &fixed {
+                    input type="hidden" name=(name) value=(value);
+                }
+                (field_groups(fields))
                 div class="form-actions" {
                     button type="submit" class="button primary" { (submit) }
                 }
@@ -1026,6 +1087,38 @@ mod tests {
         assert!(html.contains("<button type=\"submit\" class=\"button primary\">Submit</button>"));
         assert!(!html.contains("aria-invalid"));
         assert!(!html.contains("style="));
+    }
+
+    #[test]
+    fn a_search_is_a_get_that_keeps_what_its_place_already_says() {
+        let mut search = Field::new("search", "Name", FieldKind::Text);
+        search.value = "zelda".to_string();
+        let form = Block::Form {
+            title: String::new(),
+            note: None,
+            command: Command::Open {
+                target: Box::new(Target::GameLibrary {
+                    search: Some("old".to_string()),
+                    platform: Some("snes & \"más\" + 1%".to_string()),
+                    favourites: true,
+                    playable: false,
+                    offset: None,
+                }),
+            },
+            fields: vec![search],
+            submit: "Search".to_string(),
+            error: None,
+        };
+        // Reading takes no session, so there is no token to send.
+        let html = with_cx(None, |cx| block(cx, &form)).into_string();
+        assert!(html.contains("method=\"get\" action=\"/games/library\""));
+        assert!(!html.contains("csrf"), "{html}");
+        let hidden =
+            "<input type=\"hidden\" name=\"platform\" value=\"snes &amp; &quot;más&quot; + 1%\">\
+                      <input type=\"hidden\" name=\"favourites\" value=\"true\">";
+        assert!(html.contains(hidden), "{html}");
+        assert_eq!(html.matches("name=\"search\"").count(), 1, "{html}");
+        assert!(html.contains("value=\"zelda\"") && !html.contains("old"));
     }
 
     #[test]

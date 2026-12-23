@@ -24,7 +24,9 @@ the page cannot wait for that application to be ready and then command it.
 paapeOS is the house around the players that exist. **Watch** opens the media
 server's own application on the device and tells it to play the title. The
 player of ADR 48 stays for a device that has no such application, or where it
-does not open, and the screen says so.
+does not open, and the screen says so. A source whose files paapeOS cannot
+play (Jellyfin) says so in the catalogue, and no client offers that player for
+its titles: the screen says why nothing was handed over, and where they play.
 
 **The port.** A media source may list its *players* (the devices whose
 application takes commands now), start an item on one, and say which

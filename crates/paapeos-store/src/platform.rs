@@ -4,6 +4,7 @@
 //! | Table | Key | Value |
 //! |---|---|---|
 //! | `apps` | app id | the app and its secret as JSON |
+//! | `meta` | `person_salt` | the value apps know people by is made with (ADR 14) |
 //! | `app_manifests` | app id, a zero byte, revision | the manifest revision as JSON |
 //! | `events` | sequence number | the event as JSON |
 //! | `event_meta` | `next`, `first` | the next sequence number, the oldest kept |
@@ -24,6 +25,8 @@ use std::ops::Bound;
 const NEXT_EVENT: &[u8] = b"next";
 const FIRST_EVENT: &[u8] = b"first";
 const DELIVERED: &[u8] = b"delivered";
+/// In [`Table::Meta`]: the value the keys apps know people by are made with.
+const PERSON_SALT: &[u8] = b"person_salt";
 /// The most events one read returns.
 pub(crate) const READ_MAX: usize = 1000;
 
@@ -134,6 +137,18 @@ pub(crate) fn manifests(tables: &impl Tables, id: &AppId) -> ProviderResult<Vec<
         .iter()
         .map(|(_, value)| decode(value, "a manifest revision"))
         .collect()
+}
+
+pub(crate) fn person_salt(tables: &mut impl TablesMut, new: [u8; 32]) -> ProviderResult<[u8; 32]> {
+    match tables.get(Table::Meta, PERSON_SALT)? {
+        Some(kept) => kept.try_into().map_err(|_| {
+            ProviderError::Invalid("the value people's keys are made with is damaged".into())
+        }),
+        None => {
+            tables.put(Table::Meta, PERSON_SALT, &new)?;
+            Ok(new)
+        }
+    }
 }
 
 // ------------------------------------------------------------------ events
@@ -483,6 +498,9 @@ pub(crate) mod contract {
         assert!(store.apps().await.unwrap().is_empty());
         assert!(store.manifests(&wiki).await.unwrap().is_empty());
         assert!(!store.remove_app(&wiki, 3).await.unwrap(), "gone");
+        // Made once: what is kept stays, whatever is offered later.
+        assert_eq!(store.person_salt([1; 32]).await.unwrap(), [1; 32]);
+        assert_eq!(store.person_salt([2; 32]).await.unwrap(), [1; 32]);
     }
 
     fn health(n: u64) -> EventKind {

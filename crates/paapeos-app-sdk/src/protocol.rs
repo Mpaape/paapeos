@@ -18,6 +18,8 @@ pub const HEADER_REQUEST: &str = "x-paapeos-request";
 pub const HEADER_ACTOR: &str = "x-paapeos-actor";
 /// That person's role.
 pub const HEADER_ROLE: &str = "x-paapeos-role";
+/// An opaque key of the person a call is made for, for this app.
+pub const HEADER_PERSON: &str = "x-paapeos-person";
 
 /// The paths of the protocol, relative to the app's address.
 pub mod paths {
@@ -39,8 +41,15 @@ pub mod paths {
 pub struct Caller {
     /// The reader's language.
     pub lang: Lang,
-    /// The person, when the call is made for one.
+    /// The name the caller signs in with, when it has one: of a person
+    /// (`ana`) or of a program of theirs (`ana/phone`). For the app's records
+    /// only; it is not a person, and nothing is kept under it.
     pub actor: Option<String>,
+    /// The person the call is made for, as an opaque key that is this app's
+    /// alone: the same on every device of theirs, and another once they are
+    /// removed and added again. Keep a person's data by it, and show nothing
+    /// personal when it is `None`.
+    pub person: Option<String>,
     /// Their role, `viewer` or `operator`.
     pub role: Option<String>,
     /// The call's id.
@@ -54,6 +63,7 @@ impl Default for Caller {
         Caller {
             lang: Lang::En,
             actor: None,
+            person: None,
             role: None,
             request: None,
             core_version: None,
@@ -72,6 +82,7 @@ impl Caller {
                 .and_then(|code| Lang::parse(code.trim()))
                 .unwrap_or(Lang::En),
             actor: text(HEADER_ACTOR),
+            person: text(HEADER_PERSON),
             role: text(HEADER_ROLE),
             request: text(HEADER_REQUEST),
             core_version: text(HEADER_VERSION),
@@ -287,6 +298,7 @@ mod tests {
             ("accept-language", "pt-BR,pt;q=0.9"),
             (HEADER_ACTOR, "ana"),
             (HEADER_ROLE, "operator"),
+            (HEADER_PERSON, "4f1c"),
         ];
         let caller = Caller::from_headers(|name| {
             headers
@@ -296,6 +308,8 @@ mod tests {
         });
         assert_eq!(caller.lang, Lang::Pt);
         assert_eq!(caller.actor.as_deref(), Some("ana"));
+        assert_eq!(caller.person.as_deref(), Some("4f1c"));
         assert_eq!(Caller::from_headers(|_| None).lang, Lang::En);
+        assert_eq!(Caller::from_headers(|_| None).person, None);
     }
 }

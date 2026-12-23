@@ -138,21 +138,31 @@ impl Engine {
     /// What `<engine> <args>` printed when it succeeded within twenty
     /// seconds.
     async fn run(&self, args: &[&str]) -> Option<String> {
-        let mut command = tokio::process::Command::new(&self.program);
-        command
-            .args(args)
-            .env_clear()
-            .envs(engine_env())
-            .stdin(std::process::Stdio::null())
-            .stdout(std::process::Stdio::piped())
-            .stderr(std::process::Stdio::null())
-            .kill_on_drop(true);
-        match tokio::time::timeout(Duration::from_secs(20), command.output()).await {
-            Ok(Ok(output)) if output.status.success() => {
-                Some(String::from_utf8_lossy(&output.stdout).into_owned())
-            }
-            _ => None,
+        said(&self.program, args, engine_env()).await
+    }
+}
+
+/// What `program` printed with `args` and only the environment `env`, when
+/// it succeeded within twenty seconds.
+pub(super) async fn said(
+    program: &Path,
+    args: &[&str],
+    env: Vec<(String, String)>,
+) -> Option<String> {
+    let mut command = tokio::process::Command::new(program);
+    command
+        .args(args)
+        .env_clear()
+        .envs(env)
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::null())
+        .kill_on_drop(true);
+    match tokio::time::timeout(Duration::from_secs(20), command.output()).await {
+        Ok(Ok(output)) if output.status.success() => {
+            Some(String::from_utf8_lossy(&output.stdout).into_owned())
         }
+        _ => None,
     }
 }
 
@@ -371,6 +381,7 @@ impl Executor for ContainerExecutor {
                 kill: self.line(vec!["kill".into(), name.clone()], cli_env.clone(), &outside),
                 cleanup: self.line(vec!["rm".into(), "--force".into(), name], cli_env, &outside),
             }),
+            console: None,
         })
     }
 }

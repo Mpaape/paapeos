@@ -16,7 +16,7 @@ let a program of theirs read their messages, photos, decks or files.
 
 1. **The approval may carry a grant.** Approving a program, the person
    ticks which of their own things it reads: `messages`, `photos`, `study`,
-   `files` (`paapeos_core::people::Own`). Nothing is ticked by default, on
+   `files`, `apps` (`paapeos_core::people::Own`). Nothing is ticked by default, on
    the page `/device` and in `POST /api/v1/device/approve` (`reads`).
 
 2. **Only a person grants, and only what is theirs.** The approver is a
@@ -50,6 +50,20 @@ let a program of theirs read their messages, photos, decks or files.
    API's `reads`, `paapeos devices list`) shows it.
 
 A record kept before this has no grant: it loads, and reads nothing.
+
+### The screens of installed apps
+
+`apps` opens the person's screens of installed apps: the app is told the call
+is for them ([ADR 14](0014-app-protocol.md)). It is more than reading: the
+device also presses the buttons of those screens as that person, within what
+its role and the app's grants already allow. So its sentence says both:
+"Open my screens of installed apps and use their buttons".
+
+A grant cannot be added to a session, so a device approved before this kind
+existed stays without it. The core says so, not each app: where such a
+program opens a section that holds an app served over HTTP, a notice above
+the app's blocks says to approve the device again, with a link to where
+devices are approved.
 
 ## Consequences
 

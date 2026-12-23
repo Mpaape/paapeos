@@ -33,6 +33,14 @@ pub struct Announce {
     pub phone: bool,
 }
 
+/// The machine's memory, in bytes.
+#[must_use]
+pub fn total_memory() -> u64 {
+    let mut system = System::new();
+    system.refresh_memory();
+    system.total_memory()
+}
+
 /// The registration of this machine: `announce`, what the system says
 /// about its processors, memory and GPUs, the space of the disk that holds
 /// `work_dir`, and `runners`.

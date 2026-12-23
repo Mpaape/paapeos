@@ -390,7 +390,7 @@ pub const ADAPTERS: &[Adapter] = &[
         summary: "Libraries and current playback of a Plex server, and the applications that can play from it",
         capabilities: &[Capability::Media],
         needs_url: true,
-        options: &["player_url", "player_apps"],
+        options: &["player_url", "player_apps", "public_url"],
         token: TokenUse::Required,
         accounts: Accounts::Own,
         build: plex,
@@ -400,7 +400,7 @@ pub const ADAPTERS: &[Adapter] = &[
         summary: "Libraries, catalogue and current playback of a Jellyfin server, and the applications that can play from it",
         capabilities: &[Capability::Media],
         needs_url: true,
-        options: &["user", "player_apps"],
+        options: &["user", "player_apps", "public_url"],
         token: TokenUse::Required,
         accounts: Accounts::Own,
         build: jellyfin,
@@ -540,7 +540,7 @@ pub const ADAPTERS: &[Adapter] = &[
         summary: "Platforms and games of a RomM library, with a read-only client API token",
         capabilities: &[Capability::Games],
         needs_url: true,
-        options: &[],
+        options: &["public_url"],
         token: TokenUse::Required,
         accounts: Accounts::Own,
         build: romm,
@@ -1119,6 +1119,7 @@ fn plex(entry: &ServiceEntry, cx: &Build<'_>) -> Result<Plug, String> {
                 token_file,
             )
             .with_catalog_id(&entry.id)
+            .with_public_url(public_url(entry)?.as_deref())
             .with_players(player_url.as_deref(), player_apps.as_deref())?,
         )),
         ..Plug::default()
@@ -1138,6 +1139,7 @@ fn jellyfin(entry: &ServiceEntry, cx: &Build<'_>) -> Result<Plug, String> {
                 token_file,
             )
             .with_catalog(&entry.id, user.as_deref())
+            .with_public_url(public_url(entry)?.as_deref())
             .with_player_apps(player_apps.as_deref())?,
         )),
         ..Plug::default()
@@ -1756,13 +1758,18 @@ fn pihole(entry: &ServiceEntry, cx: &Build<'_>) -> Result<Plug, String> {
     })
 }
 
-fn headscale(entry: &ServiceEntry, cx: &Build<'_>) -> Result<Plug, String> {
-    let public_url = entry.string("public_url").map_err(|e| e.to_string())?;
-    if let Some(public) = &public_url {
-        if !(public.starts_with("https://") || public.starts_with("http://")) {
-            return Err("options.public_url must be an http or https address".into());
-        }
+/// The option `public_url`: the address people open a service at.
+fn public_url(entry: &ServiceEntry) -> Result<Option<String>, String> {
+    let public = entry.string("public_url").map_err(|e| e.to_string())?;
+    let web = |url: &str| url.starts_with("https://") || url.starts_with("http://");
+    if public.as_deref().is_some_and(|url| !web(url)) {
+        return Err("options.public_url must be an http or https address".into());
     }
+    Ok(public)
+}
+
+fn headscale(entry: &ServiceEntry, cx: &Build<'_>) -> Result<Plug, String> {
+    let public_url = public_url(entry)?;
     Ok(Plug {
         access: Some(Arc::new(crate::network::headscale::Headscale::new(
             cx.client.clone(),
@@ -1862,15 +1869,30 @@ fn gbs_control(entry: &ServiceEntry, _: &Build<'_>) -> Result<Plug, String> {
 }
 
 fn romm(entry: &ServiceEntry, cx: &Build<'_>) -> Result<Plug, String> {
+    let public_url = entry.string("public_url").map_err(|e| e.to_string())?;
+    if let Some(public) = &public_url {
+        if !(public.starts_with("https://") || public.starts_with("http://")) {
+            return Err("options.public_url must be an http or https address".into());
+        }
+    }
+    let games = Romm::new(
+        cx.client.clone(),
+        url(entry),
+        entry.name.as_deref(),
+        required_token(entry)?,
+    )
+    .with_page(romm_page(entry, public_url.as_deref()));
     Ok(Plug {
-        games: Some(Arc::new(Romm::new(
-            cx.client.clone(),
-            url(entry),
-            entry.name.as_deref(),
-            required_token(entry)?,
-        ))),
+        games: Some(Arc::new(games)),
         ..Plug::default()
     })
+}
+
+/// Where people open a game of a `RomM` service: `public_url`, or `url`
+/// when the owner listed the service among the apps (`category`), which
+/// says it is a page people open. `url` alone may reach only this server.
+fn romm_page<'a>(entry: &'a ServiceEntry, public_url: Option<&'a str>) -> Option<&'a str> {
+    public_url.or_else(|| entry.category.as_ref().map(|_| url(entry)))
 }
 
 fn kavita(entry: &ServiceEntry, cx: &Build<'_>) -> Result<Plug, String> {
@@ -2194,6 +2216,37 @@ mod tests {
     }
 
     #[test]
+    fn a_game_links_only_to_an_address_people_open() {
+        let page = |lines: &str| {
+            let raw = format!(
+                "[[services]]\nid = \"romm\"\nadapter = \"romm\"\n\
+                 url = \"http://192.0.2.7\"\ntoken_file = \"/run/k\"\n{lines}"
+            );
+            let config = paapeos_core::config::Config::from_toml(&raw).expect("valid file");
+            let entry = &config.services[0];
+            let public = entry.string("public_url").expect("a string");
+            romm_page(entry, public.as_deref()).map(str::to_string)
+        };
+        // `url` alone may be an address only this server reaches.
+        assert_eq!(page(""), None);
+        // Listed among the apps: `url` is a page people open.
+        assert_eq!(
+            page("category = \"games\"\n").as_deref(),
+            Some("http://192.0.2.7")
+        );
+        assert_eq!(
+            page("category = \"games\"\n[services.options]\npublic_url = \"https://games.example.org\"\n")
+                .as_deref(),
+            Some("https://games.example.org")
+        );
+        assert!(built(
+            "[[services]]\nid = \"romm\"\nadapter = \"romm\"\nurl = \"http://h\"\n\
+             token_file = \"/run/k\"\n[services.options]\npublic_url = \"games.example.org\"\n"
+        )
+        .is_err());
+    }
+
+    #[test]
     fn adapter_names_are_unique_and_single_capabilities_are_marked() {
         let mut names: Vec<&str> = ADAPTERS.iter().map(|adapter| adapter.name).collect();
         names.sort_unstable();
@@ -2325,6 +2378,26 @@ mod tests {
             let bad = format!("{raw}[services.options]\n{option} = {value}\n");
             let error = built(&bad).err().expect("refused");
             assert!(error.contains(option), "{error}");
+        }
+    }
+
+    #[test]
+    fn the_address_people_open_a_media_server_at_is_a_web_address() {
+        for adapter in ["plex", "jellyfin"] {
+            let raw = format!("[[services]]\nid = \"films\"\nadapter = \"{adapter}\"\nurl = \"http://192.0.2.10:32400\"\ntoken_file = \"/run/t\"\n[services.options]\n");
+            let set = format!("{raw}public_url = \"https://films.example.org/\"\n");
+            let (providers, _) = built(&set).expect("an address");
+            // No title was read yet: nothing says which server it is.
+            assert_eq!(providers.media[0].provider.title_page("5"), None);
+            for value in [
+                "\"films.example.org\"",
+                "\"ftp://films.example.org\"",
+                "true",
+            ] {
+                let bad = format!("{raw}public_url = {value}\n");
+                let error = built(&bad).err().expect("refused");
+                assert!(error.contains("public_url"), "{error}");
+            }
         }
     }
 

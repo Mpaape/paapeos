@@ -26,10 +26,38 @@ never calls the core except to read back what it was granted.
 
 Every call carries `Authorization: Bearer <secret>` (the secret the core
 made at install, shown once to the operator), `Accept-Language`,
-`X-Paapeos-Version` and `X-Paapeos-Request`; a call for a person also
-`X-Paapeos-Actor` and `X-Paapeos-Role`, for the app's own records only.
+`X-Paapeos-Version` and `X-Paapeos-Request`; a call for a signed-in caller
+also `X-Paapeos-Actor` and `X-Paapeos-Role`, for the app's own records only,
+and a screen, an action or a search of a person also `X-Paapeos-Person` (see
+below).
 The app reads back a capability with the same secret at
 `GET /api/v1/apps/self/capabilities/{capability}`, only when granted.
+
+### Who the person is
+
+`X-Paapeos-Actor` is the name a caller signs in with, so one person is `ana`
+in a browser and `ana/phone` on their telephone: an app that keeps something
+per person cannot use it. It is told `X-Paapeos-Person` as well.
+
+A person is whom the use cases already take for one (ADR 31): a session, a
+token of the configuration file (it is the person it names) and a device let
+in for a person (ADR 44). A program is a person only by grant: it gets the
+key when the person ticked `apps` while approving it
+([ADR 52](0052-what-a-program-of-ones-own-reads.md)). Without the grant the
+app is told the program's name, as before, and no key. In open mode without a
+sign-in there is nobody.
+
+The key is per person and per app. The installation makes 32 random bytes
+once and keeps them in its store; the key is the first 128 bits, in
+lower-case hexadecimal, of SHA-256 over those bytes, the length of the app's
+id (eight bytes, little-endian), the id, and the person's storage key (their
+name, with the roster's access generation after the first). So an app cannot
+work out the key of somebody who never opened it, two apps cannot compare
+their keys, a person removed and added again is somebody new, and a copy of
+the state keeps every key. SHA-256 is the hash the tree already has; the
+secret part has a fixed length and comes first and only half the digest is
+shown, so a key cannot be extended into another and no HMAC crate is added.
+The key is written in no audit record, event or log.
 
 ### Threat model
 
@@ -40,7 +68,9 @@ The app reads back a capability with the same secret at
 | A slow or endless answer ties the server up | A time limit per call and per connection; answers are read in pieces and dropped past 256 KiB whatever `Content-Length` says; only `application/json`. At most 64 event streams; the bus is bounded (ADR 15). |
 | An app injects markup or script into a front end | An app sends blocks, never HTML. The core parses each block on its own, keeps only the types the widget declares, drops forms, logs, commands, internal targets and module links, keeps an address only when `http` or `https`, removes control characters and cuts every list and text. A front end escapes what it draws, as for every screen. |
 | An app runs a core action, or another app's | No command of any kind survives sanitising. An app's own actions run only through `POST /api/v1/apps/installed/{id}/actions/{action}`, by an operator, when granted, with parameters checked against their declaration, audited `requested` before the app is called and then with the outcome. |
-| An app acts as a person | The app never receives a person's token or session; it gets a name and a role for its records. |
+| An app acts as a person | The app never receives a person's token or session; it gets a name and a role for its records, and an opaque key that opens nothing on the core. |
+| Two apps join what they know of a person | Each is told its own key. The name in `X-Paapeos-Actor` is still the same for both. |
+| A program reads what an app keeps for its person | It is told no key unless the person granted it `apps`, and an app keys personal data by the key alone. |
 | An app reads more than it was granted | Its secret reaches only the `app` route, and the use case checks the grant on every read; a disabled app reads nothing. A person's token reaches no app route. |
 | An app floods events or notifications | At most 100 events a call, once a minute; undeclared ids are dropped; an event notifies only when the app is enabled, granted `notify`, and declares it `opt_in`, and only people who subscribed. |
 | A hostile manifest | Bounded and closed (ADR 13), parsed as data. |
@@ -58,7 +88,8 @@ names only from a zone you trust, or list addresses.
 The core names no transport (AGENTS.md, premise 2). Its port, `AppClient`,
 speaks the protocol's terms: an `AppRequest` (the manifest, a screen, an
 action with its body, events after a cursor, a search) and an `AppCall`
-(the endpoint, the secret, the language, the person, the request's id), and
+(the endpoint, the secret, the language, the caller and the person's key,
+the request's id), and
 `is_up(address, health check)`. The HTTP routes above, the headers, the
 status codes and `expect_status` are the adapter's
 (`paapeos_providers::app_protocol::HttpAppClient`). Another transport (a

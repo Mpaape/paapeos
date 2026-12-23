@@ -124,6 +124,11 @@ fn answer(asked: &Seen, command: u16) -> Response {
             _ => fixture!("episodes"),
         },
         (_, ["Items"]) if query("ids").is_some() => fixture!("series-ids"),
+        (_, ["Items"]) if query("searchTerm").is_some() => match query("includeItemTypes") {
+            Some("Movie") => fixture!("found-films"),
+            Some("Series") => fixture!("found-series"),
+            _ => fixture!("search"),
+        },
         (_, ["Items"]) if query("parentId") == Some(FILMS) => fixture!("films"),
         (_, ["Items"]) if query("includeItemTypes") == Some("Episode") => fixture!("episodes"),
         (_, ["Items"]) => fixture!("series-ids"),

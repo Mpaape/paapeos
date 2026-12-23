@@ -1,6 +1,7 @@
 //! Android entry point for the native Wry shell.
 
 mod downloads;
+mod reports;
 mod updates;
 
 use crate::auth::Next;
@@ -20,11 +21,12 @@ use paapeos_client::{ClientError, Url};
 use paapeos_core::gaming::ComputersView;
 use paapeos_core::presentation::i18n::{I18n, Lang};
 use paapeos_desktop::download::{self, Saved};
+use paapeos_desktop::failure::Desk;
 use paapeos_desktop::links::{DeclaredApp, Pace};
 use paapeos_desktop::page::{read_message, Message};
 use paapeos_desktop::proxy::Texts;
 use paapeos_desktop::signin::SignedOut;
-use std::cell::Cell;
+use std::cell::{Cell, RefCell};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Instant;
@@ -73,6 +75,8 @@ enum ShellEvent {
     Fetched(Cancel, Result<std::path::PathBuf, Failure>),
     /// How the download of a file ended.
     Downloaded(Cancel, Result<Saved, download::Failure>),
+    /// What became of sending a report.
+    Reported(Result<(), ClientError>),
     /// Whether this device signed out, or why it could not forget its
     /// credential.
     SignedOut(u64, Result<SignedOut, String>),
@@ -260,7 +264,7 @@ async fn sign_in(
     }
     match crate::auth::next(Some(server), asked, &vault).await {
         Next::Shell(credential) => Ok(credential),
-        Next::Revoked => Err(Problem::Revoked),
+        Next::Revoked => Err(Problem::revoked(server)),
         Next::Failed(error) => Err(Problem::client(server, &error)),
         Next::Ask | Next::Approve => {
             let approval = crate::auth::request_approval(server)
@@ -378,6 +382,11 @@ struct State {
     pace: Pace,
     updating: updates::Updating,
     downloading: downloads::Downloading,
+    desk: RefCell<Desk>,
+    /// A page of a failure asks the server again, and has no answer yet.
+    trying: bool,
+    /// What the attempt came to while the person looks at a report.
+    held: Option<ShellEvent>,
 }
 
 impl State {
@@ -392,6 +401,8 @@ impl State {
     /// Withdraws the shell, its credential and any attempt under way.
     fn leave(&mut self) {
         self.attempt += 1;
+        self.trying = false;
+        self.held = None;
         *self.session.lock().unwrap_or_else(PoisonError::into_inner) = None;
         self.listing = None;
         self.updating = updates::Updating::default();
@@ -401,6 +412,20 @@ impl State {
     }
 
     fn show(&self, webview: &wry::WebView, screen: &Screen) {
+        let mut desk = self.desk.borrow_mut();
+        match screen {
+            Screen::Address {
+                problem: Some(Problem::Failed(failure)),
+                ..
+            } => {
+                if !desk.failed(failure) {
+                    return;
+                }
+            }
+            Screen::Report(_) => {}
+            other => desk.visit(other.place()),
+        }
+        drop(desk);
         self.own_page.store(true, Ordering::SeqCst);
         self.asking.set(matches!(screen, Screen::Address { .. }));
         let _ = webview.load_html(&self.page(screen));
@@ -437,6 +462,16 @@ impl State {
                     self.connect(webview, entry, true);
                 }
             }
+            Message::KeepTrying => self.keep_trying(),
+            Message::Report => {
+                let sheet = self.desk.borrow_mut().ask();
+                if let Some(sheet) = sheet {
+                    self.show(webview, &Screen::Report(sheet));
+                }
+            }
+            Message::ReportSend(note) => self.send_report(webview, &note),
+            Message::ReportClose => self.close_report(webview, false),
+            Message::ReportDiscard => self.close_report(webview, true),
             Message::Back => self.back(webview),
             Message::SignOut => self.sign_out(webview),
             Message::DownloadCancel => {
@@ -647,6 +682,7 @@ impl State {
 
     /// Loads the shell drawn from `local`.
     fn load_shell(&self, webview: &wry::WebView, local: &Url) {
+        self.desk.borrow_mut().visit("shell");
         let url = local.join("shell").unwrap_or_else(|_| local.clone());
         self.own_page.store(false, Ordering::SeqCst);
         self.asking.set(false);
@@ -697,6 +733,30 @@ impl State {
     }
 }
 
+impl State {
+    /// Shows a page of the attempt that is current, or opens its shell. While
+    /// the person looks at a report it waits for them to leave it.
+    fn reached(&mut self, webview: &wry::WebView, event: ShellEvent) {
+        if self.desk.borrow().is_open() {
+            self.held = Some(event);
+            return;
+        }
+        match event {
+            ShellEvent::Show(_, screen) => {
+                // Only the code to approve comes before the end of one.
+                self.trying = matches!(screen, Screen::Approval { .. });
+                self.show(webview, &screen);
+            }
+            ShellEvent::Open(_, server, credential, authorities) => {
+                self.trying = false;
+                let runtime = self.runtime.clone();
+                runtime.block_on(self.open(webview, server, credential, authorities));
+            }
+            _ => {}
+        }
+    }
+}
+
 /// Runs the shell on Android's native activity thread.
 fn run_shell() {
     let event_loop = EventLoopBuilder::<ShellEvent>::with_user_event().build();
@@ -718,6 +778,9 @@ fn run_shell() {
         .and_then(|server| crate::entry::parse(server.as_str()).ok());
     updates::clean();
     downloads::clean();
+    let mut desk = reports::desk();
+    // Without a server nothing could be sent, so nothing is offered.
+    let offered = remembered.as_ref().and_then(|_| desk.offer());
     let mut state = State {
         i18n: I18n::load().expect("the embedded translations"),
         lang: crate::page::language(system_language().as_deref()),
@@ -734,17 +797,26 @@ fn run_shell() {
         pace: links::pace(),
         updating: updates::Updating::default(),
         downloading: downloads::Downloading::default(),
+        desk: RefCell::new(desk),
+        trying: false,
+        held: None,
     };
-    // The first run asks for the address; later ones go to the server.
-    let first = match &remembered {
-        Some(entry) => Screen::Connecting {
+    let offering = offered.is_some();
+    // The first run asks for the address; later ones go to the server, once
+    // the person said what to do with a report that waited.
+    let first = match (offered, &remembered) {
+        (Some(sheet), _) => Screen::Report(sheet),
+        (None, Some(entry)) => Screen::Connecting {
             url: entry.server.to_string(),
         },
-        None => Screen::Address {
+        (None, None) => Screen::Address {
             value: String::new(),
             problem: None,
         },
     };
+    if !offering {
+        state.desk.borrow_mut().visit(first.place());
+    }
     let webview = WebViewBuilder::new()
         .with_html(state.page(&first))
         .with_navigation_handler({
@@ -808,7 +880,9 @@ fn run_shell() {
     if let Some(entry) = remembered {
         state.address = entry.server.to_string();
         state.entry = Some(entry.clone());
-        connect(state.attempt, entry, false, proxy);
+        if !offering {
+            connect(state.attempt, entry, false, proxy);
+        }
     }
     let shell_id = window.id();
     let mut services = std::collections::HashMap::new();
@@ -859,14 +933,10 @@ fn run_shell() {
             {
                 state.play(&webview, &asked, view);
             }
-            Event::UserEvent(ShellEvent::Show(attempt, screen)) if attempt == state.attempt => {
-                state.show(&webview, &screen);
-            }
-            Event::UserEvent(ShellEvent::Open(attempt, server, credential, authorities))
-                if attempt == state.attempt =>
-            {
-                runtime.block_on(state.open(&webview, server, credential, authorities));
-            }
+            Event::UserEvent(ShellEvent::Reported(result)) => state.reported(&webview, result),
+            Event::UserEvent(
+                event @ (ShellEvent::Show(attempt, _) | ShellEvent::Open(attempt, ..)),
+            ) if attempt == state.attempt => state.reached(&webview, event),
             Event::UserEvent(ShellEvent::Refused(attempt)) if attempt == state.attempt => {
                 if let Some(Session {
                     server,
@@ -881,7 +951,11 @@ fn run_shell() {
             Event::UserEvent(ShellEvent::Checked(attempt, revoked)) if attempt == state.attempt => {
                 if revoked {
                     state.leave();
-                    state.ask(&webview, state.address.clone(), Some(Problem::Revoked));
+                    state.ask(
+                        &webview,
+                        state.address.clone(),
+                        Some(Problem::revoked(&state.address)),
+                    );
                 } else if let Some(bridge) = &state.bridge {
                     bridge.reset_revocation_notice();
                 }

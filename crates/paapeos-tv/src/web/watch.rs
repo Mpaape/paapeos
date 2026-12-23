@@ -12,7 +12,7 @@ use crate::media::Target;
 use crate::nav::Back;
 use crate::page::{Item, Part, Row, Shape};
 use crate::watch::{
-    self as rules, Inside, Mark, Memory, Plan, Players, Screen, State, Status, Why,
+    self as rules, Catalogue, Inside, Mark, Memory, Plan, Players, Screen, State, Status, Why,
 };
 use std::cell::{Cell, RefCell};
 use wasm_bindgen::closure::Closure;
@@ -67,6 +67,11 @@ thread_local! {
     static CHOSEN: RefCell<Option<(String, String, String)>> = const { RefCell::new(None) };
     /// Why the film about to play here does.
     static REASON: RefCell<Option<(Why, String)>> = const { RefCell::new(None) };
+    /// The name of the source of the film being handed over, when its titles
+    /// play only in its application: "Play here" is then not offered.
+    static ONLY_THERE: RefCell<Option<String>> = const { RefCell::new(None) };
+    /// What the server said of the sources, for one sign-in.
+    static CATALOGUE: RefCell<Option<(String, Catalogue)>> = const { RefCell::new(None) };
     /// Counts the times the page came back, so only the last one is answered.
     static LOOKING: Cell<u32> = const { Cell::new(0) };
 }
@@ -116,8 +121,11 @@ fn button(choice: Choice, label: &str) -> (Choice, Item) {
     (choice, item)
 }
 
-/// Whether a film can play inside paapeOS here.
+/// Whether the film being handed over can play inside paapeOS here.
 fn inside(server: &str) -> Inside {
+    if ONLY_THERE.with(|only| only.borrow().is_some()) {
+        return Inside::Elsewhere;
+    }
     rules::inside(
         server,
         media::avplay().is_ok(),
@@ -232,7 +240,11 @@ fn play_here(shown: u32, server: &str, reason: Option<(Why, String)>) {
     let inside = inside(server);
     if inside != Inside::Ready {
         let (why, application) = reason.unzip();
-        let application = application.unwrap_or_default();
+        // Nothing named it: by the name of its source.
+        let application = application
+            .filter(|name| !name.is_empty())
+            .or_else(|| ONLY_THERE.with(|only| only.borrow().clone()))
+            .unwrap_or_default();
         let words = rules::nowhere(why.as_ref(), inside, &application, tr());
         if current(shown) {
             super::back();
@@ -312,6 +324,29 @@ fn forget(server: &str, source: &str) {
 fn remembered(server: &str, source: &str) -> Option<String> {
     let key = rules::player_key(server, source);
     local()?.get_item(&key).ok().flatten()
+}
+
+/// The name of `source` when paapeOS cannot play its titles, from the
+/// catalogue asked once for a sign-in. A server that does not answer it, or
+/// does not say, is one that plays.
+async fn only_there(server: &str, token: Option<&str>, source: &str) -> Option<String> {
+    let key = format!("{server} {}", token.unwrap_or_default());
+    let kept = CATALOGUE.with(|kept| {
+        kept.borrow()
+            .as_ref()
+            .filter(|(of, _)| *of == key)
+            .map(|(_, catalogue)| rules::only_in_its_application(catalogue, source))
+    });
+    if let Some(kept) = kept {
+        return kept;
+    }
+    let url = format!("{server}/api/v1/media/catalog");
+    let catalogue = net::json::<Catalogue>("GET", &url, None, token)
+        .await
+        .ok()?;
+    let found = rules::only_in_its_application(&catalogue, source);
+    CATALOGUE.with(|kept| *kept.borrow_mut() = Some((key, catalogue)));
+    found
 }
 
 /// The applications of the media sources, asked once for a sign-in. `None`
@@ -425,6 +460,13 @@ pub(super) async fn hand_over(
         js::global(&["tizen", "application"]).is_some(),
         js::android_bridge().is_some(),
     );
+    // Before anything is offered: whether "Play here" can be.
+    ONLY_THERE.with(|only| only.borrow_mut().take());
+    let only = only_there(&server, token, &source).await;
+    if !current(shown) {
+        return;
+    }
+    ONLY_THERE.with(|slot| *slot.borrow_mut() = only);
     // A browser has no application: there is nothing to ask the server.
     let listed = match platform {
         Some(_) => players(&server, token).await,

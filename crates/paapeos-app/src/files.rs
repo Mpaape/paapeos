@@ -449,8 +449,31 @@ impl Service {
         asker: &Asker,
         query: &str,
     ) -> Result<FileSearch, FilesRefusal> {
+        self.file_search_in(asker, query, None).await
+    }
+
+    /// [`Service::file_search`], only in the caller's source `source` when
+    /// one is named.
+    ///
+    /// # Errors
+    ///
+    /// As [`Service::file_search`]; [`FilesRefusalKind::NotFound`] when
+    /// `source` is not one of the caller's.
+    pub async fn file_search_in(
+        &self,
+        asker: &Asker,
+        query: &str,
+        source: Option<&str>,
+    ) -> Result<FileSearch, FilesRefusal> {
         let query =
             files::query(query).map_err(|why| FilesRefusal::new(FilesRefusalKind::Invalid, why))?;
+        let one = source
+            .map(|service| self.file_source(asker, service))
+            .transpose()?;
+        let sources = match &one {
+            Some(one) => vec![one],
+            None => self.file_sources(asker),
+        };
         // A search reads folders for as long as it walks: it takes a place
         // as a download does. Nobody's files, no place.
         let _place = match asker.owner(Own::Files) {
@@ -463,7 +486,7 @@ impl Service {
         let mut failed_sources = Vec::new();
         let mut visited = 0usize;
         let mut complete = true;
-        'sources: for source in self.file_sources(asker) {
+        'sources: for source in sources {
             let mut queue = std::collections::VecDeque::from([RelPath::root()]);
             while let Some(folder) = queue.pop_front() {
                 let mut offset = 0;
@@ -572,6 +595,10 @@ impl Service {
                     Err(refused) => Err(refused),
                 }
             }
+            Target::FileSearch { q, source } => self
+                .file_search_in(tx.asker, q, source.as_deref())
+                .await
+                .map(|found| crate::screens::files::search(tx, &found, source.as_deref())),
             _ => return None,
         })
     }

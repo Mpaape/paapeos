@@ -452,3 +452,31 @@ fn no_title_holds_an_address_or_a_token() {
         }
     }
 }
+
+#[tokio::test]
+async fn the_page_of_a_title_is_at_the_address_people_open_and_only_there() {
+    let mut house = house("page").await;
+    house.stand.json(
+        "/identity",
+        include_str!("../../tests/fixtures/plex/identity.json"),
+    );
+    // Without the address for people there is no link, and nothing is asked.
+    house.plex.catalog_title("5").await.unwrap();
+    assert_eq!(house.plex.title_page("5"), None);
+    assert!(house.stand.asked("/identity").is_empty());
+    let open = std::mem::replace(
+        &mut house.plex,
+        Plex::new(reqwest::Client::new(), "http://192.0.2.1", None, "".into()),
+    );
+    house.plex = open.with_public_url(Some("https://films.example.org/"));
+    // Before the server said which it is, there is nothing to write.
+    assert_eq!(house.plex.title_page("5"), None);
+    house.plex.catalog_title("5").await.unwrap();
+    house.plex.catalog_title("5").await.unwrap();
+    assert_eq!(
+        house.plex.title_page("5").as_deref(),
+        Some("https://films.example.org/web/index.html#!/server/0123456789abcdef0123456789abcdef/details?key=%2Flibrary%2Fmetadata%2F5")
+    );
+    assert_eq!(house.plex.title_page("../5"), None);
+    assert_eq!(house.stand.asked("/identity").len(), 1);
+}
