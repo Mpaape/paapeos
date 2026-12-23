@@ -842,6 +842,14 @@ fn parse_on_off(text: &str) -> Result<bool, String> {
     }
 }
 
+fn parse_person_key(text: &str) -> Result<String, String> {
+    if (1..=128).contains(&text.len()) && text.bytes().all(|byte| byte.is_ascii_graphic()) {
+        Ok(text.to_string())
+    } else {
+        Err("a key has 1 to 128 visible ASCII characters".into())
+    }
+}
+
 fn parse_person_role(text: &str) -> Result<CoreRole, String> {
     match text.trim() {
         "member" => Ok(CoreRole::Member),
@@ -1023,6 +1031,19 @@ pub enum AppCommand {
         /// Seconds each call may take.
         #[arg(long, default_value_t = 10, value_name = "SECONDS")]
         timeout: u64,
+        /// Read the screens as this person: any key of yours, sent as
+        /// paapeOS sends the opaque key of whoever asks. A member unless
+        /// `--role` says otherwise.
+        #[arg(long, value_name = "KEY", value_parser = parse_person_key)]
+        person: Option<String>,
+        /// Read the screens as somebody with this role: `viewer`, `member`
+        /// or `operator`. Without `--person`, as a program that was not
+        /// allowed to open its person's apps.
+        #[arg(long, value_name = "ROLE", value_parser = parse_person_role)]
+        role: Option<CoreRole>,
+        /// Fail when no button of the app is left on any screen.
+        #[arg(long)]
+        expect_buttons: bool,
     },
     /// Every installed app: version, state, section, health.
     #[command(visible_alias = "ls")]

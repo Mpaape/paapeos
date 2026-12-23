@@ -5,9 +5,17 @@
 
 use crate::args::AppCommand;
 use crate::CliError;
-use paapeos_app_sdk::{paths, EventsAnswer, Manifest, ScreenAnswer, SearchAnswer};
-use paapeos_core::apps::{Entry, Level, Placement};
+use paapeos_app_sdk::{
+    paths, EventsAnswer, Manifest, ScreenAnswer, SearchAnswer, HEADER_ACTOR, HEADER_PERSON,
+    HEADER_ROLE,
+};
+use paapeos_core::apps::{
+    ActionDeclaration, Entry, Given, Level, Placement, BUTTONS_MAX, COLUMNS_MAX, ROWS_MAX,
+};
+use paapeos_core::model::{Principal, Role};
+use paapeos_core::presentation::ui::{Block, Cell, Command};
 use serde_json::{json, Value};
+use std::collections::BTreeSet;
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
@@ -69,9 +77,18 @@ pub async fn run(command: &AppCommand, json: bool, out: &mut dyn Write) -> Resul
             url,
             secret_file,
             timeout,
+            person,
+            role,
+            expect_buttons,
         } => {
             let secret = secret_for_check(secret_file.as_deref())?;
-            let checks = check(url, secret.as_deref(), Duration::from_secs(*timeout)).await;
+            let seen = Seen {
+                role: role.or(person.as_ref().map(|_| Role::Member)),
+                person: person.clone(),
+                expect_buttons: *expect_buttons,
+            };
+            let timeout = Duration::from_secs(*timeout);
+            let checks = check(url, secret.as_deref(), timeout, &seen).await;
             report(&checks, json, out)?;
             let failed = checks
                 .iter()
@@ -238,14 +255,64 @@ fn title_of(id: &str) -> String {
     words.join(" ")
 }
 
-/// One check of a running app: passed, failed, or not run (`None`).
+/// For whom `paapeos app check` reads an app's screens, and what it expects
+/// there. By default, for nobody: a server open to anyone.
+#[derive(Debug, Clone, Default)]
+pub struct Seen {
+    /// The key of the person who asks, as the core sends it.
+    pub person: Option<String>,
+    /// Their role; `None` when nobody is signed in.
+    pub role: Option<Role>,
+    /// Whether a screen without any button is a failure.
+    pub expect_buttons: bool,
+}
+
+/// The name an app is told for whoever the check asks as.
+const ACTOR: &str = "paapeos-app-check";
+
+impl Seen {
+    /// Why the core would drop a button of `declared` for this reader, were
+    /// the app granted it, with no rule of `[access]` for it.
+    fn refused(&self, manifest: &Manifest, declared: &ActionDeclaration) -> Option<String> {
+        let id = &declared.id;
+        let Some(role) = self.role else {
+            return Some("nobody is signed in: say who reads it with --person and --role".into());
+        };
+        if role.may_act() {
+            return None;
+        }
+        if !declared.for_members() {
+            return Some(format!("only an operator runs \"{id}\""));
+        }
+        let reader = Principal {
+            name: ACTOR.into(),
+            role,
+        };
+        let role = role.slug();
+        if !manifest.app.audience.admits(Some(&reader)) {
+            return Some(format!("the app's audience does not admit a {role}"));
+        }
+        if !declared.audience.admits(Some(&reader)) {
+            return Some(format!("the audience of \"{id}\" does not admit a {role}"));
+        }
+        if self.person.is_none() {
+            return Some(format!(
+                "a program runs \"{id}\" only for a person who let it open their apps: give --person"
+            ));
+        }
+        None
+    }
+}
+
+/// One check of a running app: passed, failed, or neither (`None`): not run,
+/// or something to know that is not a failure.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Check {
     /// What was checked.
     pub name: String,
-    /// Passed, failed, or not run.
+    /// Passed, failed, or neither.
     pub ok: Option<bool>,
-    /// What was seen, or why it was not run.
+    /// What was seen, what to know, or why it was not run.
     pub detail: String,
 }
 
@@ -266,7 +333,7 @@ impl Check {
         }
     }
 
-    fn skip(name: impl Into<String>, detail: impl Into<String>) -> Check {
+    fn note(name: impl Into<String>, detail: impl Into<String>) -> Check {
         Check {
             name: name.into(),
             ok: None,
@@ -313,6 +380,17 @@ async fn ask(
     secret: Option<&str>,
     method: reqwest::Method,
 ) -> Result<Answer, String> {
+    ask_as(http, url, secret, method, &Seen::default()).await
+}
+
+/// As [`ask`], telling the app who asks as the core tells it.
+async fn ask_as(
+    http: &reqwest::Client,
+    url: &str,
+    secret: Option<&str>,
+    method: reqwest::Method,
+    seen: &Seen,
+) -> Result<Answer, String> {
     let mut request = http
         .request(method, url)
         .header("accept-language", "en")
@@ -320,6 +398,14 @@ async fn ask(
         .header("x-paapeos-request", "paapeos-app-check");
     if let Some(secret) = secret {
         request = request.bearer_auth(secret);
+    }
+    if let Some(role) = seen.role {
+        request = request
+            .header(HEADER_ACTOR, ACTOR)
+            .header(HEADER_ROLE, role.slug());
+    }
+    if let Some(person) = &seen.person {
+        request = request.header(HEADER_PERSON, person);
     }
     if url.contains("/actions/") {
         request = request.json(&json!({ "request_id": "paapeos-app-check", "params": {} }));
@@ -345,8 +431,9 @@ async fn ask(
 }
 
 /// Asks the app at `url` every route its manifest declares, without
-/// carrying out any action, and reads each answer as the core would.
-pub async fn check(url: &str, secret: Option<&str>, timeout: Duration) -> Vec<Check> {
+/// carrying out any action, and reads each answer as the core would for
+/// whom `seen` says.
+pub async fn check(url: &str, secret: Option<&str>, timeout: Duration, seen: &Seen) -> Vec<Check> {
     let base = url.trim_end_matches('/');
     let mut checks = Vec::new();
     let http = match reqwest::Client::builder()
@@ -465,24 +552,39 @@ pub async fn check(url: &str, secret: Option<&str>, timeout: Duration) -> Vec<Ch
     }
 
     let Some(secret) = secret else {
-        checks.push(Check::skip(
+        checks.push(Check::note(
             "routes",
             "not asked: give the secret with --secret-file or PAAPEOS_APP_SECRET",
         ));
+        if seen.expect_buttons {
+            checks.push(Check::fail("buttons", "no screen was asked for"));
+        }
         return checks;
     };
 
+    let mut buttons = Buttons::default();
     for widget in &manifest.widgets {
         let name = format!("screen {}", widget.screen.as_str());
         let url = format!("{base}/paapeos/v1/screens/{}", widget.screen.as_str());
-        checks.push(
-            match ask(&http, &url, Some(secret), reqwest::Method::GET).await {
-                Ok(answer) if answer.status == 200 => screen_check(&name, widget, &answer.body),
-                Ok(answer) => Check::fail(name, format!("answered HTTP {}", answer.status)),
-                Err(error) => Check::fail(name, error),
-            },
-        );
+        match ask_as(&http, &url, Some(secret), reqwest::Method::GET, seen).await {
+            Ok(answer) if answer.status == 200 => {
+                checks.extend(screen_check(
+                    &name,
+                    &manifest,
+                    widget,
+                    &answer.body,
+                    seen,
+                    &mut buttons,
+                ));
+            }
+            Ok(answer) => checks.push(Check::fail(
+                name,
+                format!("answered HTTP {}", answer.status),
+            )),
+            Err(error) => checks.push(Check::fail(name, error)),
+        }
     }
+    checks.extend(buttons.checks(&manifest, seen));
 
     if manifest.offers(Level::Notifications) || !manifest.events.is_empty() {
         checks.push(events_check(&http, base, secret, &manifest).await);
@@ -492,7 +594,7 @@ pub async fn check(url: &str, secret: Option<&str>, timeout: Duration) -> Vec<Ch
         let query = "a".repeat(search.min_query().max(1) as usize);
         let url = format!("{base}{}?q={query}&limit=1", paths::SEARCH);
         checks.push(
-            match ask(&http, &url, Some(secret), reqwest::Method::GET).await {
+            match ask_as(&http, &url, Some(secret), reqwest::Method::GET, seen).await {
                 Ok(answer) if answer.status == 200 => {
                     match serde_json::from_slice::<SearchAnswer>(&answer.body) {
                         Ok(found) if found.results.len() > 1 => Check::fail(
@@ -525,7 +627,7 @@ pub async fn check(url: &str, secret: Option<&str>, timeout: Duration) -> Vec<Ch
     }
 
     for action in &manifest.actions {
-        checks.push(Check::skip(
+        checks.push(Check::note(
             format!("action {}", action.id.as_str()),
             "not called: an action changes something; run it from paapeOS once installed",
         ));
@@ -533,14 +635,174 @@ pub async fn check(url: &str, secret: Option<&str>, timeout: Duration) -> Vec<Ch
     checks
 }
 
-fn screen_check(name: &str, widget: &paapeos_core::apps::Widget, body: &[u8]) -> Check {
+/// The buttons of the app's screens.
+#[derive(Default)]
+struct Buttons {
+    /// How many the reader would be shown.
+    kept: usize,
+    /// The actions some screen offers, whoever may press them.
+    offered: BTreeSet<String>,
+}
+
+impl Buttons {
+    /// What is said of them once every screen was read.
+    fn checks(&self, manifest: &Manifest, seen: &Seen) -> Vec<Check> {
+        let mut checks: Vec<Check> = manifest
+            .actions
+            .iter()
+            .filter(|action| action.at_one_tap(|_| true))
+            .filter_map(|action| Some((&action.id, action.undo.as_ref()?)))
+            .filter(|(_, undo)| !self.offered.contains(undo.as_str()))
+            .map(|(id, undo)| {
+                Check::note(
+                    format!("undo of {id}"),
+                    format!(
+                        "warning: \"{id}\" runs without a question because \"{undo}\" takes it back, and no screen read now has a button for \"{undo}\""
+                    ),
+                )
+            })
+            .collect();
+        if seen.expect_buttons {
+            checks.push(if self.kept == 0 {
+                Check::fail("buttons", "no button is left on any screen")
+            } else {
+                Check::pass("buttons", format!("{} button(s)", self.kept))
+            });
+        }
+        checks
+    }
+}
+
+/// Buttons of one screen the core would drop for one reason.
+struct Dropped {
+    label: String,
+    why: String,
+    /// Whether it is dropped for everybody: a mistake of the app.
+    mistake: bool,
+    times: usize,
+}
+
+/// Reads the buttons of `blocks` as the core would for `seen`: counts the
+/// ones kept, and says why each other one is dropped.
+fn read_buttons(
+    manifest: &Manifest,
+    blocks: &[Block],
+    seen: &Seen,
+    buttons: &mut Buttons,
+) -> (usize, Vec<Dropped>) {
+    let mut kept = 0;
+    let mut dropped: Vec<Dropped> = Vec::new();
+    for block in blocks {
+        let Block::Table { columns, rows, .. } = block else {
+            continue;
+        };
+        for (at, row) in rows.iter().enumerate() {
+            for (column, cell) in row.iter().enumerate() {
+                let Cell::Command { label, command } = cell else {
+                    continue;
+                };
+                let answer = if at >= ROWS_MAX {
+                    Err((format!("a table keeps {ROWS_MAX} rows"), false))
+                } else if column >= columns.len().min(COLUMNS_MAX) {
+                    Err(("it is outside the table's columns".into(), true))
+                } else {
+                    button(manifest, command, seen, buttons)
+                };
+                match answer {
+                    Ok(()) if kept < BUTTONS_MAX => kept += 1,
+                    Ok(()) => drop_button(
+                        &mut dropped,
+                        label,
+                        format!("a screen keeps {BUTTONS_MAX} buttons"),
+                        false,
+                    ),
+                    Err((why, mistake)) => drop_button(&mut dropped, label, why, mistake),
+                }
+            }
+        }
+    }
+    buttons.kept += kept;
+    (kept, dropped)
+}
+
+/// Whether the core keeps a button of `command`, or why not and whether that
+/// is a mistake of the app.
+fn button(
+    manifest: &Manifest,
+    command: &Command,
+    seen: &Seen,
+    buttons: &mut Buttons,
+) -> Result<(), (String, bool)> {
+    let (declared, _) = manifest
+        .own_call(command, Given::All)
+        .map_err(|problem| (problem.to_string(), true))?;
+    buttons.offered.insert(declared.id.to_string());
+    match seen.refused(manifest, declared) {
+        Some(why) => Err((why, false)),
+        None => Ok(()),
+    }
+}
+
+fn drop_button(dropped: &mut Vec<Dropped>, label: &str, why: String, mistake: bool) {
+    match dropped
+        .iter_mut()
+        .find(|known| known.label == label && known.why == why)
+    {
+        Some(known) => known.times += 1,
+        None => dropped.push(Dropped {
+            label: label.to_string(),
+            why,
+            mistake,
+            times: 1,
+        }),
+    }
+}
+
+fn screen_check(
+    name: &str,
+    manifest: &Manifest,
+    widget: &paapeos_core::apps::Widget,
+    body: &[u8],
+    seen: &Seen,
+    buttons: &mut Buttons,
+) -> Vec<Check> {
+    let screen = match read_screen(name, widget, body) {
+        Ok(screen) => screen,
+        Err(failed) => return vec![failed],
+    };
+    let (kept, dropped) = read_buttons(manifest, &screen.blocks, seen, buttons);
+    let mut detail = format!("{} block(s)", screen.blocks.len());
+    if kept > 0 {
+        detail.push_str(&format!(", {kept} button(s)"));
+    }
+    let mut checks = vec![Check::pass(name, detail)];
+    checks.extend(dropped.into_iter().map(|button| {
+        let times = if button.times > 1 {
+            format!(" ({} times)", button.times)
+        } else {
+            String::new()
+        };
+        Check {
+            name: format!("button \"{}\" of {name}", button.label),
+            ok: button.mistake.then_some(false),
+            detail: format!("dropped{times}: {}", button.why),
+        }
+    }));
+    checks
+}
+
+fn read_screen(
+    name: &str,
+    widget: &paapeos_core::apps::Widget,
+    body: &[u8],
+) -> Result<ScreenAnswer, Check> {
     let screen: ScreenAnswer = match serde_json::from_slice(body) {
         Ok(screen) => screen,
         Err(error) => {
-            return Check::fail(
+            return Err(Check::fail(
                 name,
                 format!("not {{\"blocks\": [...]}} of known blocks: {error}"),
-            )
+            ))
         }
     };
     let declared: Vec<String> = widget
@@ -560,25 +822,25 @@ fn screen_check(name: &str, widget: &paapeos_core::apps::Widget, body: &[u8]) ->
             })
             .unwrap_or_default();
         if !declared.contains(&kind) {
-            return Check::fail(
+            return Err(Check::fail(
                 name,
                 format!(
                     "a {kind} block is not declared in the widget's blocks ({}): the core drops it",
                     declared.join(", ")
                 ),
-            );
+            ));
         }
     }
     if widget.placement == Placement::Overview && screen.blocks.len() > 1 {
-        return Check::fail(
+        return Err(Check::fail(
             name,
             format!(
                 "an overview widget shows one block, and this one sends {}",
                 screen.blocks.len()
             ),
-        );
+        ));
     }
-    Check::pass(name, format!("{} block(s)", screen.blocks.len()))
+    Ok(screen)
 }
 
 async fn events_check(
@@ -820,5 +1082,173 @@ mod tests {
             "{cargo}"
         );
         std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    const HOUSE: &str = r#"
+manifest_version = 1
+
+[app]
+id = "house"
+version = "1.0.0"
+name = "House"
+section = "home"
+icon = "home"
+audience = "member"
+levels = ["screen", "actions"]
+
+[entry]
+kind = "http"
+protocol = "paapeos-app/1"
+
+[[widgets]]
+id = "today"
+placement = "screen"
+title = "Today"
+screen = "today"
+blocks = ["table"]
+
+[[actions]]
+id = "tick"
+label = "Done"
+role = "member"
+personal = true
+undo = "untick"
+audit = { verb = "quest.tick" }
+
+[[actions.params]]
+name = "quest"
+type = "integer"
+minimum = 1
+maximum = 9
+
+[[actions]]
+id = "untick"
+label = "Undo"
+role = "member"
+personal = true
+undo = "tick"
+audit = { verb = "quest.untick" }
+
+[[actions]]
+id = "reset"
+label = "Start again"
+role = "operator"
+confirm = "Start again?"
+audit = { verb = "quest.reset" }
+"#;
+
+    /// An app whose screen holds these cells, for one person as a member.
+    struct House(Manifest, Vec<Cell>);
+
+    impl paapeos_app_sdk::App for House {
+        fn manifest(&self) -> &Manifest {
+            &self.0
+        }
+
+        async fn screen(
+            &self,
+            caller: &paapeos_app_sdk::Caller,
+            _: &str,
+        ) -> Result<ScreenAnswer, paapeos_app_sdk::AppError> {
+            let told = (caller.person.as_deref(), caller.role.as_deref());
+            let known = told == (Some("K"), Some("member"));
+            let cells = if known { &self.1[..] } else { &[] };
+            Ok(ScreenAnswer::new(vec![Block::Table {
+                title: "Today".into(),
+                note: None,
+                columns: vec![paapeos_core::presentation::ui::Column::text("")],
+                rows: cells.iter().map(|cell| vec![cell.clone()]).collect(),
+            }]))
+        }
+    }
+
+    /// Runs `paapeos app check` as a member with the key `K` on an app that
+    /// shows `cells`: whether it passed, and what it printed.
+    async fn checked(cells: impl FnOnce(&Manifest) -> Vec<Cell>) -> (bool, String) {
+        let manifest = Manifest::from_toml(HOUSE).unwrap();
+        let cells = cells(&manifest);
+        let dir = std::env::temp_dir().join(format!(
+            "paapeos-app-check-{}-{}",
+            std::process::id(),
+            cells.len()
+        ));
+        std::fs::write(&dir, "s3cret").unwrap();
+        let app = paapeos_app_sdk::router(
+            std::sync::Arc::new(House(manifest, cells)),
+            paapeos_app_sdk::Secret::File(dir.clone()),
+        );
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("http://{}", listener.local_addr().unwrap());
+        let server = tokio::spawn(async move { axum::serve(listener, app).await });
+        let mut out = Vec::new();
+        let command = AppCommand::Check {
+            url,
+            secret_file: Some(dir.clone()),
+            timeout: 5,
+            person: Some("K".into()),
+            role: None,
+            expect_buttons: true,
+        };
+        let ran = run(&command, false, &mut out).await;
+        server.abort();
+        std::fs::remove_file(&dir).unwrap();
+        (ran.is_ok(), String::from_utf8(out).unwrap())
+    }
+
+    #[tokio::test]
+    async fn check_says_which_buttons_a_person_is_left_with() {
+        use paapeos_app_sdk::button;
+        use paapeos_app_sdk::serde_json::Map;
+
+        // Sound, for a member; and the operator's own is not a mistake.
+        let (passed, said) = checked(|m| {
+            vec![
+                button(m, "tick", [("quest", 3)]).unwrap(),
+                button(m, "untick", Map::new()).unwrap(),
+                button(m, "reset", Map::new()).unwrap(),
+            ]
+        })
+        .await;
+        assert!(passed, "{said}");
+        assert!(
+            said.contains("✓ screen today — 1 block(s), 2 button(s)"),
+            "{said}"
+        );
+        assert!(
+            said.contains(
+                "· button \"Start again\" of screen today — dropped: only an operator runs \"reset\""
+            ),
+            "{said}"
+        );
+        assert!(!said.contains("warning"), "{said}");
+
+        // None is left: each says why, and nothing takes a tick back.
+        let (passed, said) = checked(|m| {
+            let mut stranger = button(m, "tick", [("quest", 3)]).unwrap();
+            if let Cell::Command {
+                command: Command::Call { action, .. },
+                ..
+            } = &mut stranger
+            {
+                *action = "app.other.tick".into();
+            }
+            vec![
+                button(m, "tick", [("quest", 30)]).unwrap(),
+                button(m, "tick", [("quest", 3), ("force", 1)]).unwrap(),
+                stranger.clone(),
+                stranger,
+            ]
+        })
+        .await;
+        assert!(!passed, "{said}");
+        for line in [
+            "✗ button \"Done\" of screen today — dropped: quest is not a valid value for its type",
+            "✗ button \"Done\" of screen today — dropped: the action has no parameter \"force\"",
+            "dropped (2 times): \"app.other.tick\" is not an action this manifest declares",
+            "✗ buttons — no button is left on any screen",
+            "warning: \"tick\" runs without a question",
+        ] {
+            assert!(said.contains(line), "{line}\n{said}");
+        }
     }
 }

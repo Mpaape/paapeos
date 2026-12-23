@@ -16,6 +16,7 @@
 use super::asks;
 use crate::screens::Texts;
 use paapeos_core::apps::{is_web_url, ActionDeclaration, BlockKind, Given, InstalledApp};
+pub use paapeos_core::apps::{BUTTONS_MAX, COLUMNS_MAX, ROWS_MAX};
 use paapeos_core::presentation::ui::{
     Action, Block, Card, CardStyle, Cell, Column, Command, Fact, Meter, Status, Tone,
 };
@@ -25,10 +26,6 @@ use serde_json::{Map, Value};
 pub const SCREEN_MAX_BYTES: usize = 256 * 1024;
 /// The most blocks a screen keeps.
 pub const BLOCKS_MAX: usize = 32;
-/// The most rows a table keeps.
-pub const ROWS_MAX: usize = 200;
-/// The most columns a table keeps.
-pub const COLUMNS_MAX: usize = 16;
 /// The most cards a block keeps.
 pub const CARDS_MAX: usize = 64;
 /// The most bytes of one text.
@@ -37,8 +34,6 @@ pub const TEXT_MAX_BYTES: usize = 2048;
 pub const SMALL_LIST_MAX: usize = 16;
 /// The most points of a trend.
 pub const POINTS_MAX: usize = 64;
-/// The most buttons a screen keeps.
-pub const BUTTONS_MAX: usize = 64;
 /// The most bytes of one value in a button's question.
 const ASKED_VALUE_MAX: usize = 100;
 
