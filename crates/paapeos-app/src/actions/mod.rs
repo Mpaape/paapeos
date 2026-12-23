@@ -988,7 +988,8 @@ impl Service {
                     return Err(off("[events]", "the notification centre").into());
                 };
                 let mark: paapeos_core::api::apps::MarkRead = read(&arguments)?;
-                if !asker.is_person() || !actor.role.may_read() {
+                // A member too: it is their own list (ADR 63).
+                if !asker.is_person() {
                     return Err(ErrorBody::new(
                         ErrorKind::Forbidden,
                         "only a person reads notifications",

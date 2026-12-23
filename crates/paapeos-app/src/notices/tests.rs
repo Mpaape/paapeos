@@ -2,6 +2,7 @@
 
 use super::*;
 use crate::media_told::tests::{lab, roster, who, Lab, PEOPLE};
+use paapeos_core::api::actions::CallRequest;
 use paapeos_core::credentials::ActorKind;
 use paapeos_core::events::EventKind;
 use paapeos_core::model::Role;
@@ -214,8 +215,16 @@ async fn the_place_lists_the_news_each_leading_to_where_it_is_about() {
         .is_some_and(|status| status.label == "New")));
     assert!(says(&screen, "Mark all as read"));
     assert!(!says(&screen, "approved with a code"));
-    let read = lab.notifier.mark_read("kid", None).await.unwrap();
-    assert_eq!(read, 3);
+    // What the button sends, by a member as by anybody.
+    let request = CallRequest {
+        arguments: serde_json::Map::new(),
+        dry_run: false,
+    };
+    let called = kid
+        .view
+        .call(&kid.asker, "notifications_read", request, None, "en")
+        .await;
+    assert!(called.is_ok(), "{called:?}");
     assert!(!says(&kid.screen().await, "Mark all as read"));
 }
 
