@@ -300,7 +300,17 @@ impl Requirements {
             1,
             u64::from(limits::CPU_CORES_MAX) * 1000,
         )?;
-        validate_range("requirements.memory_bytes", self.memory_bytes, 1, u64::MAX)?;
+        // A virtual machine starts a whole system before the program.
+        let least = match spec {
+            TaskSpec::VirtualMachine(_) => limits::VM_MEMORY_MIN_BYTES,
+            _ => 1,
+        };
+        validate_range(
+            "requirements.memory_bytes",
+            self.memory_bytes,
+            least,
+            u64::MAX,
+        )?;
         validate_range(
             "requirements.timeout_seconds",
             self.timeout_seconds,
@@ -647,6 +657,37 @@ impl ContainerSpec {
     }
 }
 
+/// A program run in a virtual machine started from an image of a system,
+/// and thrown away with it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct VmSpec {
+    /// The image, by the digest of its file: the machine that runs the task
+    /// looks for the file by it, and checks it before every start.
+    pub image: Digest,
+    /// The program, run inside the virtual machine as its administrator.
+    pub command: String,
+    /// Its arguments, handed over as they are.
+    #[serde(default)]
+    pub args: Vec<String>,
+    /// Its environment.
+    #[serde(default)]
+    pub env: Vec<EnvVar>,
+}
+
+impl VmSpec {
+    /// `command` in a virtual machine of `image`, with no argument and no
+    /// environment.
+    #[must_use]
+    pub fn new(image: Digest, command: &str) -> VmSpec {
+        VmSpec {
+            image,
+            command: command.to_string(),
+            args: Vec::new(),
+            env: Vec::new(),
+        }
+    }
+}
+
 /// What a task runs.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
@@ -656,6 +697,9 @@ pub enum TaskSpec {
     Process(ProcessSpec),
     /// A container.
     Container(ContainerSpec),
+    /// A program in a virtual machine of its own.
+    #[serde(rename = "vm")]
+    VirtualMachine(VmSpec),
     /// A kind this build does not know, sent by a newer peer. It is refused
     /// on submit, and an agent refuses to run it.
     #[serde(other)]
@@ -669,6 +713,7 @@ impl TaskSpec {
         match self {
             TaskSpec::Process(process) => &process.env,
             TaskSpec::Container(container) => &container.env,
+            TaskSpec::VirtualMachine(vm) => &vm.env,
             TaskSpec::Unknown => &[],
         }
     }
@@ -710,6 +755,10 @@ impl TaskSpec {
                 env: env(&container.env),
                 ..container.clone()
             }),
+            TaskSpec::VirtualMachine(vm) => TaskSpec::VirtualMachine(VmSpec {
+                env: env(&vm.env),
+                ..vm.clone()
+            }),
             TaskSpec::Unknown => TaskSpec::Unknown,
         }
     }
@@ -743,6 +792,11 @@ impl TaskSpec {
                 }
                 validate_args("spec.args", &container.args)?;
                 validate_env("spec.env", &container.env)
+            }
+            TaskSpec::VirtualMachine(vm) => {
+                validate_command("spec.command", &vm.command)?;
+                validate_args("spec.args", &vm.args)?;
+                validate_env("spec.env", &vm.env)
             }
             TaskSpec::Unknown => Err(unknown("spec.type")),
         }
@@ -1190,6 +1244,23 @@ pub struct Task {
 }
 
 impl Task {
+    /// The digests of what the machine that runs the task may have to fetch
+    /// from the server: its input bundles, and the image of its virtual
+    /// machine.
+    pub fn bundles(&self) -> impl Iterator<Item = &Digest> {
+        let image = match &self.spec {
+            TaskSpec::VirtualMachine(vm) => Some(&vm.image),
+            _ => None,
+        };
+        self.inputs
+            .iter()
+            .filter_map(|input| match input {
+                Input::Bundle { digest, .. } => Some(digest),
+                _ => None,
+            })
+            .chain(image)
+    }
+
     /// The task `request` describes, submitted by `actor` at `now` with the
     /// number `id`: queued, at version 1. `requirements` are the request's
     /// after its profile's rules were added
@@ -1357,6 +1428,39 @@ mod tests {
             },
         ];
         assert_eq!(container.validate(), Ok(()));
+    }
+
+    #[test]
+    fn a_virtual_machine_has_its_name_its_image_and_room_for_a_system() {
+        let image: Digest = format!("sha256:{}", "a".repeat(64)).parse().unwrap();
+        let mut spec = VmSpec::new(image.clone(), "make");
+        spec.env = vec![EnvVar::sensitive("API_TOKEN", "s3cr3t-value")];
+        let spec = TaskSpec::VirtualMachine(spec);
+        let text = serde_json::to_value(&spec).unwrap();
+        assert_eq!(text["type"], "vm");
+        assert_eq!(text["image"], image.to_string());
+        assert_eq!(serde_json::from_value::<TaskSpec>(text).unwrap(), spec);
+        assert_eq!(spec.sensitive_values(), ["s3cr3t-value"]);
+        assert!(!format!("{:?}", spec.redacted()).contains("s3cr3t-value"));
+
+        let mut wanted = TaskRequest { spec, ..request() };
+        assert_eq!(wanted.validate(), Ok(()));
+        wanted.requirements.memory_bytes = limits::VM_MEMORY_MIN_BYTES - 1;
+        let error = wanted.validate().unwrap_err();
+        assert!(error.to_string().contains("memory_bytes"), "{error}");
+        wanted.requirements.memory_bytes = limits::VM_MEMORY_MIN_BYTES;
+
+        let requirements = wanted.requirements.clone();
+        let mut task = Task::new(TaskId(1), wanted, requirements, "ana", 1);
+        assert_eq!(task.bundles().collect::<Vec<_>>(), [&image]);
+        assert!(RunnerKind::VirtualMachine.takes(&task));
+        assert!(!RunnerKind::Container.takes(&task));
+        task.requirements.gpu = Some(GpuRequest {
+            count: 1,
+            vendor: None,
+            min_memory_bytes: None,
+        });
+        assert!(!RunnerKind::VirtualMachine.takes(&task), "it hands no GPU");
     }
 
     #[test]

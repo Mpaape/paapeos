@@ -1027,6 +1027,12 @@ fn task_card(tx: &Texts, task: &Task) -> Card {
                 lines.push(tx.labelled("pool.detail.runs", &words.join(" ")));
             }
         }
+        TaskSpec::VirtualMachine(vm) => {
+            lines.push(tx.labelled("pool.runner.vm", &vm.image.to_string()));
+            let mut words = vec![vm.command.clone()];
+            words.extend(vm.args.iter().cloned());
+            lines.push(tx.labelled("pool.detail.runs", &words.join(" ")));
+        }
         _ => {}
     }
     let needs = &task.requirements;
