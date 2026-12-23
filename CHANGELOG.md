@@ -7,6 +7,32 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.15.0] - 2026-12-23
+
+The house for everybody in it. Each person has their own services and apps
+and shares the rest; apps have buttons, forms and charts, and know who asks.
+Films, series and games are found, asked for and sent to the television from
+any device, the television shows only what is done on one, and what fails says
+what happened and what to do. Asking to connect, approving a device and
+signing in were gone through from end to end, on every device.
+
+**Before you upgrade**
+
+- **The server first, then the agents of your machines**: an older server
+  refuses a machine that offers virtual machines.
+- **Look over your rules of access**: one that says `operate` for a member, a
+  viewer or the household lets them act on that service from this version on.
+  Write `read` where that is all you mean.
+- **Approve your devices again** to open your own installed apps on them,
+  ticking "Open my screens of installed apps and use their buttons".
+- **If your Jellyfin has several users, set `user`** in its service: until
+  then its catalogue says so and shows nothing. The libraries and what is
+  playing go on as before.
+- **If your games stop being links, set `public_url`** in the library's
+  service.
+- **To take a snapshot before an update**, apply
+  `deploy/kubernetes/updates.yaml` again: it has two more rules.
+
 ### Added
 
 - **Whoever asks for a film or a series is told when it arrives or gets stuck** ([#121](https://github.com/Mpaape/paapeos/issues/121), [ADR 63](docs/adr/0063-what-is-told-without-being-looked-at.md#what-a-person-is-told-of-their-own-doing)): "A Film is available." is in the bell of the person who asked, and of nobody else, and opens the title. With `[comms]` on it also leaves by the routes for notices. Each step is told once: available, the first episodes, stuck and why, declined, failed. It needs a `[state] path` to outlive a restart, and `paaped --check` says when it is missing. Not yet seen arriving as a push on a real phone.
@@ -845,7 +871,8 @@ Fixes from a review of the sessions and device sign-in before the release:
 - The kind of a provider's error was lost at the edge of the use cases: a failed section held only text. `Section::Failed` now carries a `Failure` (`kind`, `message`), and the JSON of a failed section gains a `kind` field (`timeout`, `unauthorized`, `not_found`, `unreachable`, `invalid`, `unsupported`, `other`) next to `data`, which keeps the message, so existing clients read it as before. `FailureKind::is_transient` tells what may pass if asked again.
 - ZFS pools are counted once, with the space of their datasets; app titles; texts that read well in the singular and the plural.
 
-[Unreleased]: https://github.com/Mpaape/paapeos/compare/v0.14.0...HEAD
+[Unreleased]: https://github.com/Mpaape/paapeos/compare/v0.15.0...HEAD
+[0.15.0]: https://github.com/Mpaape/paapeos/compare/v0.14.0...v0.15.0
 [0.14.0]: https://github.com/Mpaape/paapeos/compare/v0.13.0...v0.14.0
 [0.13.0]: https://github.com/Mpaape/paapeos/compare/v0.12.0...v0.13.0
 [0.12.0]: https://github.com/Mpaape/paapeos/compare/v0.11.0...v0.12.0
