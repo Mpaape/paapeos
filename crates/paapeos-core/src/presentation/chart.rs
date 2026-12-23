@@ -82,11 +82,13 @@ impl Chart {
 
 /// What a chart shows, in words: for each series its newest, average and
 /// peak known value, as in "Now 12 Mbit/s, average 8, peak 40.". It says
-/// "last known" when the newest point itself is unknown, names each series
-/// when there are several, and is never empty.
+/// "last known" when the newest point itself is unknown (or the series ends
+/// before the others do), names each series when there are several, and is
+/// never empty.
 #[must_use]
 pub fn summary_of(series: &[Series], unit: &str, tx: Words<'_>) -> String {
     let nothing = || tx.i18n.t(tx.lang, "chart.nothing").to_string();
+    let times = series.iter().map(|one| one.points.len()).max().unwrap_or(0);
     let sentences: Vec<String> = series
         .iter()
         .map(|one| {
@@ -105,7 +107,7 @@ pub fn summary_of(series: &[Series], unit: &str, tx: Words<'_>) -> String {
                     let count = known.len() as f64;
                     let average: f64 = known.iter().map(|value| value / count).sum();
                     let peak = known.iter().copied().fold(newest, f64::max);
-                    let key = match one.points.last() {
+                    let key = match one.points.get(times - 1) {
                         Some(Some(value)) if value.is_finite() => "chart.summary",
                         _ => "chart.summary_gap",
                     };
@@ -289,6 +291,18 @@ mod tests {
                 tx
             ),
             "Down: Last known 4, average 4, peak 4. Up: Nothing is known yet."
+        );
+        // A series that ends before the others is not known now.
+        assert_eq!(
+            summary_of(
+                &[
+                    series("Down", &[Some(4.0), Some(6.0)]),
+                    series("Up", &[Some(2.0)])
+                ],
+                "",
+                tx
+            ),
+            "Down: Now 6, average 5, peak 6. Up: Last known 2, average 2, peak 2."
         );
     }
 

@@ -405,8 +405,8 @@ only the newest 360 points are kept (and `start` moves to match), a `step`
 of 0 becomes 1, and an empty `summary` is written from the points, in the
 reader's language: for each series the newest known value with the unit, the
 average and the peak of the known values ("Now 12 Mbit/s, average 8, peak
-40."), "Last known" instead of "Now" when the newest point is `null`, and
-the series' name before each sentence when there are several. A chart an app
+40."), "Last known" instead of "Now" when the newest point is `null` or
+the series ends before the others, and the series' name before each sentence when there are several. A chart an app
 sends is cleaned the same way, its texts cut as every other (the unit at 32
 bytes).
 
@@ -422,7 +422,7 @@ A front end always shows the summary, and draws no picture without it.
 |---|---|
 | Web | `<section class="shelf">`, `<h2>` title, note, then a `<figure class="chart">`: a legend when there are several series, the top of the scale, an SVG made by the server (`role="img"`, the summary as its label; one `path` per series, broken at each `null`), the bottom of the scale and the first and last time in UTC; then the summary. No script. |
 | Visual shell | The same drawing as SVG nodes, the full width of the window and 150 pixels high. |
-| Text and TUI | Heading, note (muted), the summary, then one line per series of block characters (`▁` to `█`, a space where nothing is known) on the common scale, as wide as the terminal allows and at most 60 characters: longer series are averaged into that many. `--json` prints the block as it is. |
+| Text and TUI | Heading, note (muted), the summary, then one line per series of block characters (`▁` to `█`, a space where nothing is known) on the common scale, as wide as the terminal allows and at most 60 characters (fewer beside a long label): longer series are averaged into that many. `--json` prints the block as it is. |
 
 ### `secret`
 
