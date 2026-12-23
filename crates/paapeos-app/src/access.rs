@@ -44,11 +44,38 @@ fn has_readers_of_its_own(capability: Capability) -> bool {
             Capability::Home
                 | Capability::Games
                 | Capability::GamingComputers
+                | Capability::Consoles
                 | Capability::Projects
                 | Capability::Messages
                 | Capability::Photos
                 | Capability::Files
         )
+}
+
+/// Whether somebody may act on one service, and what says so.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Decision {
+    /// They may: a rule grants it, or none names the service for them and
+    /// their role acts.
+    Allowed,
+    /// No rule lets them, and neither does their role. Also said of a
+    /// service hidden from them, as of one that was never there.
+    ByRole,
+    /// They know the service, and the rule that shows it to them does not
+    /// grant its actions, whatever their role.
+    ByRule,
+    /// Their role acts, but this service is hidden from them: it is for the
+    /// use case to answer that there is none.
+    Hidden,
+}
+
+/// Why somebody a rule grants less than `operate` on the service `id` does
+/// not act on it.
+pub(crate) fn only_shown(id: &str) -> String {
+    format!(
+        "you are granted to see \"{}\", not to act on it",
+        id.escape_default()
+    )
 }
 
 /// What one caller is granted of this server's services and links, holding
@@ -246,6 +273,7 @@ impl Visible {
             inboxes: sourced.read(&all.inboxes, C::Messages),
             games: sourced.read(&all.games, C::Games),
             gaming: sourced.read(&all.gaming, C::GamingComputers),
+            converters: sourced.read(&all.converters, C::Consoles),
             projects: sourced.read(&all.projects, C::Projects),
             photos: sourced.by(&all.photos, C::Photos, |one| &one.service),
             images: sourced.by(&all.images, C::Images, |one| &one.service),
@@ -485,6 +513,7 @@ impl Service {
             operations: root.operations.clone(),
             follow: root.follow,
             wakes: root.wakes.clone(),
+            converters: root.converters.clone(),
             subtitle_asks: root.subtitle_asks.clone(),
             apps: root.apps.as_ref().map(|apps| {
                 if visible.rules_apps() {
@@ -554,6 +583,43 @@ impl Service {
             .as_ref()
             .and_then(|view| view.visible.services.get(id))
             .is_some_and(|grant| grant.allows(Level::Operate, Some(capability)))
+    }
+
+    /// Whether `actor`, whose view this is, may carry out the actions of
+    /// `capability` on the service `id`: a rule that names the service for
+    /// them decides, `operate` allowing and less refusing whatever their
+    /// role; without one the role does. With no `capability` the action is
+    /// on the service itself, which a grant of only some of its capabilities
+    /// does not give.
+    #[must_use]
+    pub fn may_act_on(
+        &self,
+        actor: &Principal,
+        id: &str,
+        capability: Option<Capability>,
+    ) -> Decision {
+        let rule = self
+            .view
+            .as_ref()
+            .and_then(|view| view.visible.services.get(id));
+        if let Some(grant) = rule {
+            let whole = capability.is_some() || grant.only.is_empty();
+            if whole && grant.allows(Level::Operate, capability) {
+                return Decision::Allowed;
+            }
+            let shown = match capability {
+                Some(_) => grant.allows(Level::Read, capability),
+                None => grant.allows(Level::Discover, None),
+            };
+            if shown {
+                return Decision::ByRule;
+            }
+        }
+        match (actor.role.may_act(), rule) {
+            (false, _) => Decision::ByRole,
+            (true, Some(_)) => Decision::Hidden,
+            (true, None) => Decision::Allowed,
+        }
     }
 
     /// Whether the actions of `capability` on the service `id` are granted.

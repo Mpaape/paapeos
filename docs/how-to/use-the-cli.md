@@ -34,10 +34,11 @@ binaries as workflow artifacts.
 paapeos login --url https://paapeos.homelab.example
 ```
 
-It asks for a token without echoing it, checks it against the server
-(`/api/v1/whoami`) and saves the address and the token in the user
-configuration file. Nothing is written for a token the server refuses. The
-file is:
+It shows a code and an address: open the address on a device where you are
+signed in, enter the code and approve. This computer then gets a credential of
+its own, and the address and that credential are saved in the user
+configuration file. No token is asked for ([sign in on a new
+device](sign-in-on-a-new-device.md)). The file is:
 
 | System | File |
 |---|---|
@@ -45,15 +46,20 @@ file is:
 | macOS | `~/Library/Application Support/paapeos/config.toml` |
 | Windows | `%APPDATA%\paapeos\config.toml` |
 
-On Unix it is created readable only by you (mode 600). To keep the token in a
-password manager instead, save a command that prints it:
+On Unix it is created readable only by you (mode 600).
+
+To sign in with an API token instead, `--prompt` asks for it without echoing
+it. It is checked against the server (`/api/v1/whoami`), and nothing is
+written for a token the server refuses. To keep the token in a password
+manager, save a command that prints it:
 
 ```sh
 paapeos login --url https://paapeos.homelab.example --token-cmd "pass show homelab/paapeos"
 ```
 
 Against a server with an internal certificate authority, add
-`--ca-cert /path/to/ca.pem`.
+`--ca-cert /path/to/ca.pem` when signing in. The file's path is remembered
+beside the address, so the commands that follow need neither.
 
 In open mode the commands that only read work without signing in: set
 `PAAPEOS_URL` (or `--url`) and go.

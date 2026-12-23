@@ -243,12 +243,18 @@ async fn search(shown: u32, server: String, query: String, token: Option<String>
         .unwrap_or_default();
     let url = format!("{server}/api/v1/media/requests/search?q={encoded}");
     let reply = net::json::<Search>("GET", &url, None, token.as_deref()).await;
+    let mut signed_out = false;
     with(|app| {
         if app.shown != shown || TURN.get() != turn {
             return;
         }
         if matches!(reply, Err(net::Failure::Status(403, _))) {
             app.account.refuse(Entry::Request);
+        }
+        if matches!(reply, Err(net::Failure::Status(401, _))) {
+            super::sign_out(app, &server);
+            signed_out = true;
+            return;
         }
         let bands = match reply {
             Ok(data) => rules::answers(&data, tr),
@@ -261,7 +267,11 @@ async fn search(shown: u32, server: String, query: String, token: Option<String>
                 None,
                 true,
             )],
-            Err(error) => vec![message("Seerr", &error.words().0, None, true)],
+            // Beside the letters, which stay to be written with.
+            Err(error) => {
+                let said = super::failure::line("search", &error);
+                vec![message("", &said, None, true)]
+            }
         };
         FOUND.set(bands);
         // While the field is written in, it is not drawn anew.
@@ -273,6 +283,9 @@ async fn search(shown: u32, server: String, query: String, token: Option<String>
             draw_search(app, false);
         }
     });
+    if signed_out {
+        super::show();
+    }
 }
 
 /// The arrows between the letters, at the left, and the answers beside them:

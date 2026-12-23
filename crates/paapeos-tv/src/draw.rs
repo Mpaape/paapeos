@@ -375,7 +375,7 @@ fn hero_html(out: &mut String, row: usize, hero: &Hero) {
     }
     let _ = write!(out, r#"<div class="track actions" id="{}">"#, track_id(row));
     for (column, action) in hero.actions.iter().enumerate() {
-        let plays = column == 0 && matches!(action.leads, Leads::Media(_));
+        let plays = column == 0 && matches!(action.leads, Leads::Media(_) | Leads::Play(_));
         let _ = write!(
             out,
             r#"<article class="item action" id="{}">{}"#,
@@ -428,6 +428,8 @@ fn row_html(out: &mut String, row: usize, part: &Row) {
         Shape::Cover => "cover",
         Shape::Episode => "episode",
         Shape::Season => "season",
+        Shape::Game => "game",
+        Shape::Computer => "computer",
         Shape::Request => "ticket",
         Shape::Subtitles | Shape::Language | Shape::Ready => "language",
         Shape::Field => "field",
@@ -440,6 +442,7 @@ fn row_html(out: &mut String, row: usize, part: &Row) {
         Shape::Control => "band row controls",
         Shape::Track => "band row choices",
         Shape::Season => "band row seasons",
+        Shape::Computer => "band row computers",
         Shape::Request => "band row request",
         Shape::Subtitles => "band row subtitles",
         Shape::Language => "band row tongue",
@@ -468,7 +471,9 @@ fn row_html(out: &mut String, row: usize, part: &Row) {
             },
             item_id(at)
         );
-        if matches!(part.shape, Shape::Request | Shape::Best | Shape::Similar) {
+        if part.shape == Shape::Game {
+            art_html(out, at, item);
+        } else if matches!(part.shape, Shape::Request | Shape::Best | Shape::Similar) {
             card_html(out, at, part.shape, item);
         } else if part.shape.pictured() {
             art_html(out, at, item);
@@ -570,6 +575,7 @@ fn card_html(out: &mut String, at: Position, shape: Shape, item: &Item) {
 fn sign(leads: &crate::page::Leads) -> &'static str {
     use crate::media::Control;
     match leads {
+        crate::page::Leads::Play(crate::games::Play::Computer(_)) => " machine",
         crate::page::Leads::Playback(control) => match control {
             Control::Toggle | Control::Pause | Control::Resume => " toggle",
             Control::Jump(by) if *by < 0 => " back",

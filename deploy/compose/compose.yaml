@@ -1,4 +1,5 @@
-# paapeOS with Docker Compose. Put your config.toml next to this file.
+# paapeOS with Docker Compose. Put your config.toml next to this file, with
+# `[state] path` under /var/lib/paapeos (docs/tutorials/first-deploy-compose.md).
 services:
   paapeos:
     image: ghcr.io/mpaape/paapeos:0.14.0
@@ -10,3 +11,9 @@ services:
       - "8080:8080"
     volumes:
       - ./config.toml:/etc/paapeos/config.toml:ro
+      # People, devices and the settings changed in the interface: kept when
+      # the container is made again. `docker compose down -v` deletes it.
+      - state:/var/lib/paapeos
+
+volumes:
+  state:

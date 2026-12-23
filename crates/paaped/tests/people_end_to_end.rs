@@ -352,7 +352,7 @@ async fn a_person_is_invited_by_qr_code_from_the_screens_alone() {
         &lab,
         "",
         "device/enrol",
-        &["/device/enrol"],
+        &["action=\"/device/enrol\""],
         &[("ticket", &ticket)],
     )
     .await;
@@ -361,7 +361,7 @@ async fn a_person_is_invited_by_qr_code_from_the_screens_alone() {
         &lab,
         "",
         "device/enrol",
-        &["/device/enrol"],
+        &["action=\"/device/enrol\""],
         &[("ticket", &ticket)],
     )
     .await;

@@ -627,6 +627,91 @@ async fn press(router: &Router, ticket: &str) -> Answer {
     .await
 }
 
+/// The button that downloads the application, as [`press`] is the one that
+/// signs in, with `more` headers after those of this site.
+async fn press_app(router: &Router, peer: &str, body: &str, more: &[(&str, &str)]) -> Answer {
+    let mut headers = vec![FORM, ("user-agent", PHONE), ("host", "localhost")];
+    headers.extend(more.iter().copied());
+    call_from(router, peer, "POST", "/device/enrol/app", &headers, body).await
+}
+
+#[tokio::test]
+async fn asking_for_the_application_tells_nothing_and_leaves_the_invitation_good() {
+    const HERE: &[(&str, &str)] = &[
+        ("origin", "http://localhost"),
+        ("sec-fetch-site", "same-origin"),
+    ];
+    let store = Arc::new(MemoryStore::default());
+    let router = server(&store, true, &both_tokens());
+    let ticket = invite(&router).await;
+    let before = actions(store.as_ref()).await;
+    let live = format!("ticket={ticket}&platform=android-arm64");
+    let unknown = format!("ticket={}&platform=android-arm64", "ab".repeat(32));
+    // Nothing is kept here: a live ticket gets the page of any other.
+    let nothing = press_app(&router, DEVICE_AT, &live, HERE).await;
+    assert_eq!(nothing.status, StatusCode::GONE);
+    assert!(nothing
+        .body
+        .contains("is over, or this house does not keep"));
+    assert!(nothing.body.contains("/releases/latest"));
+    assert!(nothing.body.contains("action=\"/device/enrol\""), "sign in");
+    assert!(!nothing.body.contains(&ticket));
+    for (body, headers) in [
+        (unknown.as_str(), HERE),
+        ("ticket=nonsense&platform=android-arm64", HERE),
+        ("", HERE),
+        (
+            live.as_str(),
+            &[("origin", "https://elsewhere.example.org")],
+        ),
+        (live.as_str(), &[("sec-fetch-site", "cross-site")]),
+    ] {
+        let other = press_app(&router, DEVICE_AT, body, headers).await;
+        assert_eq!(other.status, nothing.status, "{body} {headers:?}");
+        assert_eq!(other.body, nothing.body, "{body} {headers:?}");
+    }
+    // Ten a minute from one address, whatever they show.
+    for _ in 0..6 {
+        let tried = press_app(&router, DEVICE_AT, &unknown, HERE).await;
+        assert_eq!(tried.status, StatusCode::GONE);
+    }
+    for body in [&live, &unknown] {
+        let over = press_app(&router, DEVICE_AT, body, HERE).await;
+        assert_eq!(over.status, StatusCode::TOO_MANY_REQUESTS);
+    }
+    let elsewhere = press_app(&router, "192.0.2.21:40000", &unknown, HERE).await;
+    assert_eq!(elsewhere.status, StatusCode::GONE);
+    // Nothing was spent or written.
+    assert_eq!(actions(store.as_ref()).await, before);
+    let pressed = press(&router, &ticket).await;
+    assert_eq!(pressed.status, StatusCode::SEE_OTHER);
+}
+
+#[tokio::test]
+async fn a_signed_in_browser_is_led_from_an_invitation_to_the_applications() {
+    const IPHONE: &str = "Mozilla/5.0 (iPhone; CPU iPhone OS 18_1 like Mac OS X) \
+                          AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.1 \
+                          Mobile/15E148 Safari/604.1";
+    let store = Arc::new(MemoryStore::default());
+    let router = server(&store, true, &both_tokens());
+    let (cookie, _) = sign_in(&router, VIEWER, PHONE, false).await;
+    for (agent, steps) in [(PHONE, false), (IPHONE, true)] {
+        let headers = [("cookie", cookie.as_str()), ("user-agent", agent)];
+        let shown = call(&router, "GET", ENROL_PAGE, &headers, "").await;
+        assert_eq!(shown.status, StatusCode::CONFLICT);
+        assert!(shown.body.contains("href=\"/get\""));
+        assert!(shown.body.contains("already signed in"));
+        assert!(shown
+            .body
+            .contains("data-enrol-app=\"org.paapeos.android\" hidden"));
+        assert_eq!(shown.body.contains("Add to Home Screen"), steps, "{agent}");
+    }
+    let page = call(&router, "GET", "/get", &[("cookie", &cookie)], "").await;
+    assert_eq!(page.status, StatusCode::OK);
+    let nobody = call(&router, "GET", "/get", &[("accept", "text/html")], "").await;
+    assert_eq!(nobody.location(), "/login?next=/get");
+}
+
 #[tokio::test]
 async fn a_member_who_redeems_an_invitation_lands_on_their_home() {
     let store = Arc::new(MemoryStore::default());
@@ -671,6 +756,7 @@ async fn opening_an_invitation_spends_and_reveals_nothing() {
     let router = server(&store, true, &both_tokens());
     let ticket = invite(&router).await;
     let blank = call(&router, "GET", ENROL_PAGE, &[], "").await.body;
+    assert!(blank.contains("<title>Sign this device in · paapeOS</title>"));
     // Whatever fetches the page (a chat's link preview, a mail scanner,
     // curl, a browser's prefetch, a phone), and even with the ticket in a
     // query the way the link once carried it, it gets the same page as
@@ -719,6 +805,7 @@ async fn the_page_reads_the_ticket_from_the_fragment_and_posts_it() {
         "form[data-enrol]",
         "window.location.hash",
         "history.replaceState",
+        "window.sessionStorage.setItem",
         "input[name=ticket]",
         "disabled = false",
     ] {
@@ -731,7 +818,7 @@ async fn the_page_reads_the_ticket_from_the_fragment_and_posts_it() {
     // the ticket where only the phone reads it (tests/shell_browser.rs of
     // paaped runs it).
     assert!(page.contains("data-enrol-app=\"org.paapeos.android\" hidden"));
-    assert!(page.contains("Open in the paapeOS application"));
+    assert!(page.contains("Open in the application"));
     assert!(
         !page.contains("intent:"),
         "the server builds no such address"

@@ -2,8 +2,8 @@
 //! device.
 //!
 //! Acting follows the restart's rules: only an operator (or a person
-//! `[home] people` names, on what does not open the house, ADR 31), only a
-//! device
+//! `[home] people` names, or a rule of access grants `operate` on the home,
+//! on what does not open the house, ADR 31, ADR 49), only a device
 //! `[home] allow` names (a pattern never names one that opens the house),
 //! a confirmation for every action on what opens the house, every attempt
 //! audited (`requested` before the server is asked, then the outcome), and
@@ -16,6 +16,7 @@ use paapeos_core::home::{
 };
 use paapeos_core::model::{time, AuditEvent, AuditOutcome};
 use paapeos_core::people::Asker;
+use paapeos_core::service::Capability;
 use paapeos_core::Section;
 use std::time::Instant;
 
@@ -58,17 +59,38 @@ impl Service {
         self
     }
 
+    /// Whether a rule of access lets this person act on the home, as
+    /// `[home] people` does for whom it names and never further: signed in
+    /// as themselves, and not on what opens or guards the house.
+    fn granted_the_home(&self, asker: &Asker) -> bool {
+        asker.is_person()
+            && self
+                .providers
+                .home
+                .as_ref()
+                .is_some_and(|home| self.granted_to_act(&home.source, Capability::Home))
+    }
+
+    /// Whether `asker` may act on a device `[home] allow` names, as far as
+    /// who they are goes; `sensitive` when it opens or guards the house.
+    fn may_act_at_home(&self, asker: &Asker, sensitive: bool) -> bool {
+        self.home.settings.may_act(asker, sensitive) || (!sensitive && self.granted_the_home(asker))
+    }
+
     /// The actions `asker` may ask for on `device` now: none for a viewer
-    /// (but a person `[home] people` names, on what does not open the
-    /// house), without an audit log or for a device `[home]` does not allow.
+    /// (but a person `[home] people` names or a rule grants the home, on
+    /// what does not open the house), without an audit log or for a device
+    /// `[home]` does not allow.
     #[must_use]
     pub fn home_actions(&self, asker: &Asker, device: &Device) -> Vec<ActionKind> {
-        let may = self.home.settings.may_act(asker, device.is_sensitive())
+        let may = self.may_act_at_home(asker, device.is_sensitive())
             && self.household_shows(asker, crate::household::HOME)
             && self.audit_log.is_some()
-            && self.providers.home.as_ref().is_none_or(|home| {
-                self.operates(&home.source, paapeos_core::service::Capability::Home)
-            })
+            && self
+                .providers
+                .home
+                .as_ref()
+                .is_none_or(|home| self.operates(&home.source, Capability::Home))
             && self.home.settings.allows(&device.id, device.is_sensitive());
         if may {
             device.kind.fitting().to_vec()
@@ -181,9 +203,9 @@ impl Service {
             }
             Admission::Over(retry_after) => return Err(ActionError::TooMany { retry_after }),
         }
-        let named = self.home.settings.people.contains(&actor.name) && asker.is_person();
-        if !actor.role.may_act() && !(named && self.household_shows(asker, crate::household::HOME))
-        {
+        let theirs = self.may_act_at_home(asker, false)
+            && self.household_shows(asker, crate::household::HOME);
+        if !actor.role.may_act() && !theirs {
             return refuse(
                 "only an operator, or a person [home] people names, may act on the home"
                     .to_string(),
@@ -201,7 +223,7 @@ impl Service {
         let Some(provider) = self.providers.home.clone() else {
             return refuse("no home is configured".to_string(), false).await;
         };
-        if !self.operates(&provider.source, paapeos_core::service::Capability::Home) {
+        if !self.operates(&provider.source, Capability::Home) {
             return refuse(
                 "you are granted to see this home, not to act on it".to_string(),
                 false,
@@ -228,7 +250,7 @@ impl Service {
             return refuse("the home has no such device".to_string(), false).await;
         };
         let sensitive = device.is_sensitive();
-        if !self.home.settings.may_act(asker, sensitive) {
+        if !self.may_act_at_home(asker, sensitive) {
             return refuse(
                 format!(
                     "{} opens or guards the house: only an operator may act on it",
@@ -654,5 +676,105 @@ mod tests {
             .unwrap();
         assert!(matches!(refused.event.outcome, AuditOutcome::Refused(_)));
         assert_eq!(home.acted.lock().unwrap().len(), 1);
+    }
+
+    /// `operate` on the home counts as being named in `[home] people`: the
+    /// lights, never the locks, and only for who the home is shown to.
+    #[tokio::test]
+    async fn a_rule_on_the_home_gives_a_member_its_lights_never_its_locks() {
+        use paapeos_core::access::Subject;
+        use paapeos_core::credentials::ActorKind;
+        let (service, home, _store) = service(&["light.*", "lock.front"]);
+        let rules = "[services.home]\nagents = true\npeople = { bo = \"operate\", \
+             ana = \"read\", vi = \"operate\", op = \"read\", cy = \"none\" }\n\
+             [services.other]\npeople = { di = \"operate\" }\n";
+        let hidden = Arc::new(service.with_access(toml::from_str(rules).unwrap()));
+        let declared: paapeos_core::sections::SectionDeclaration = toml::from_str(
+            "id = \"home\"\nicon = \"home\"\norder = 30\naudience = \"member\"\nnames = { en = \"Home\", es = \"Casa\", pt = \"Casa\" }\n",
+        )
+        .unwrap();
+        let sections = paapeos_core::sections::SectionCatalog::new(vec![declared]).unwrap();
+        let (with_section, home_of_it, _) = super::tests::service(&["light.*", "lock.front"]);
+        let shown = Arc::new(
+            with_section
+                .with_access(toml::from_str(rules).unwrap())
+                .with_sections(sections),
+        );
+        let person = |name: &str, role| {
+            Asker::person(Principal {
+                name: name.into(),
+                role,
+            })
+        };
+        let view_of = |house: &Arc<Service>, asker: &Asker, kind, owner: Option<&str>| {
+            let subject = Subject::program(asker.principal().unwrap(), kind, owner);
+            house.viewed(&house.visible_to(&subject))
+        };
+        let light = || request("light.hall", ActionKind::On, None, false);
+        let lock = || request("lock.front", ActionKind::Off, None, true);
+        let reason = |answer: &HomeAnswer| match &answer.event.outcome {
+            AuditOutcome::Refused(reason) => reason.clone(),
+            _ => String::new(),
+        };
+
+        // bo is granted it, but the home section is not shown to members.
+        let bo = person("bo", Role::Member);
+        let view = view_of(&hidden, &bo, ActorKind::Person, Some("bo"));
+        assert!(view.home(&bo).await.is_none());
+        let refused = view.home_act(&bo, &light()).await.unwrap();
+        assert!(reason(&refused).starts_with("only an operator"));
+        assert!(home.acted.lock().unwrap().is_empty());
+
+        for (name, role, lights, locks) in [
+            ("bo", Role::Member, "", "only an operator"),
+            ("vi", Role::Viewer, "", "only an operator"),
+            // Named in [home] people, and the rule gives less: it decides.
+            (
+                "ana",
+                Role::Member,
+                "you are granted to see",
+                "you are granted to see",
+            ),
+            (
+                "op",
+                Role::Operator,
+                "you are granted to see",
+                "you are granted to see",
+            ),
+            // A grant on another service is not one on the home.
+            ("di", Role::Member, "only an operator", "only an operator"),
+            ("cy", Role::Member, "only an operator", "only an operator"),
+            ("cy", Role::Operator, "no home is", "no home is"),
+        ] {
+            let who = person(name, role);
+            let view = view_of(&shown, &who, ActorKind::Person, Some(name));
+            let before = home_of_it.acted.lock().unwrap().len();
+            let light = reason(&view.home_act(&who, &light()).await.unwrap());
+            let lock = reason(&view.home_act(&who, &lock()).await.unwrap());
+            assert_eq!(light.is_empty(), lights.is_empty(), "{name}: {light}");
+            assert!(light.starts_with(lights), "{name}: {light}");
+            assert!(lock.contains(locks), "{name}: {lock}");
+            let acted = home_of_it.acted.lock().unwrap().len() - before;
+            assert_eq!(acted, usize::from(lights.is_empty()), "{name}");
+            // The buttons say the same.
+            if let Some(Section::Ready(state)) = view.home(&who).await.map(|view| view.home) {
+                for device in &state.devices {
+                    let offered = device.id == "light.hall" && lights.is_empty();
+                    assert_eq!(!device.actions.is_empty(), offered, "{name} {}", device.id);
+                }
+            }
+        }
+
+        // As [home] people, for the person themselves: not their programs.
+        for (name, kind) in [("bo/tv", ActorKind::Client), ("bo-agent", ActorKind::Agent)] {
+            let principal = Principal {
+                name: name.into(),
+                role: Role::Member,
+            };
+            let program = Asker::program(principal, kind, None);
+            let view = view_of(&shown, &program, kind, Some("bo"));
+            let refused = view.home_act(&program, &light()).await.unwrap();
+            assert!(reason(&refused).starts_with("only an operator"), "{name}");
+        }
     }
 }
