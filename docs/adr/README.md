@@ -63,6 +63,7 @@ a new status.
 | [54](0054-video-links.md) | Video links are handed to an application on the device | 2026-12-22 | Proposed |
 | [55](0055-certificates-and-proxies-outside-a-cluster.md) | Certificates paapeOS obtains itself, and proxies outside a cluster | 2026-12-22 | Proposed |
 | [59](0059-updates-of-apps-and-programs.md) | Updates of apps and programs: an index, and items of the updates engine | 2026-12-22 | Proposed |
+| [60](0060-failures-and-reports.md) | One way to say what went wrong, and reports that stay in the house | 2026-12-23 | Proposed |
 | [62](0062-the-house-around-the-players.md) | The house around the players: watching in the media server's own application | 2026-12-22 | Proposed |
 
 ## Writing a new record
