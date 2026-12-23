@@ -1,0 +1,59 @@
+{
+  "MediaContainer": {
+    "size": 2,
+    "allowSync": false,
+    "identifier": "com.plexapp.plugins.library",
+    "mediaTagPrefix": "/system/bundle/media/flags/",
+    "mediaTagVersion": 1700000000,
+    "librarySectionID": 2,
+    "librarySectionTitle": "Series",
+    "totalSize": 31,
+    "offset": 0,
+    "viewGroup": "show",
+    "Metadata": [
+      {
+        "ratingKey": "800",
+        "key": "/library/metadata/800/children",
+        "guid": "plex://show/800",
+        "type": "show",
+        "title": "A Series",
+        "summary": "A house by the water.",
+        "index": 1,
+        "year": 2024,
+        "thumb": "/library/metadata/800/thumb/1766000000",
+        "art": "/library/metadata/800/art/1766000000",
+        "duration": 1440000,
+        "leafCount": 10,
+        "viewedLeafCount": 7,
+        "childCount": 2,
+        "addedAt": 1760000000,
+        "Guid": [
+          {
+            "id": "tmdb://55"
+          },
+          {
+            "id": "tvdb://12345"
+          }
+        ]
+      },
+      {
+        "ratingKey": "900",
+        "key": "/library/metadata/900/children",
+        "guid": "plex://show/900",
+        "type": "show",
+        "title": "Dark Bay",
+        "summary": "A house by the water.",
+        "index": 1,
+        "year": 2024,
+        "thumb": "/library/metadata/900/thumb/1766000000",
+        "art": "/library/metadata/900/art/1766000000",
+        "duration": 1440000,
+        "leafCount": 24,
+        "viewedLeafCount": 0,
+        "childCount": 3,
+        "addedAt": 1760000000,
+        "Guid": []
+      }
+    ]
+  }
+}

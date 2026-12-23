@@ -58,6 +58,45 @@ device session ends or another playback is started by the same device.
 The source's credentials stay on the server. The initial implementation
 supports direct play of supported movie and episode files from Plex.
 
+### The catalogue a television draws
+
+Beside the flat catalogue above, five routes answer what a screen of
+pictures needs ([ADR 48](../adr/0048-media-direct-play.md#the-catalogues-shape)).
+They admit the same callers, and a member sees only the sources a rule grants
+them. The first adapter is Plex.
+
+A **title** is `{"id", "kind", "title", "ids", "pictures"}`, where `kind` is
+`film`, `series`, `season` or `episode`, `ids` holds `tmdb`, `tvdb` and `imdb`
+(of a season or an episode, the series'), and `pictures` names those that
+exist: `poster`, `backdrop`, `still`. What the source does not tell is left
+out: `library`, `year`, `summary`, `minutes`, `series`, `series_id`,
+`season`, `episode`, `children` (seasons of a series, episodes of a season),
+`unwatched`, `watched`, `position_secs` (the point reached) and `added` (Unix
+seconds).
+
+`GET /api/v1/media/home` returns `hero` (`{"source", "title"}`: the first
+title to continue, else the first added with a backdrop), `shelves` and
+`sources`. A shelf is `{"id", "kind", "source", "title", "library",
+"library_kind", "items", "more"}` with at most 20 titles: `continue`, `recent`
+and one `library` shelf for each library that holds something. A source in
+`sources` that failed has its `error`.
+
+`GET /api/v1/media/catalog/{source}/titles/{library}` returns the films of a
+film library or the series of a series library, never loose episodes, as
+`items` and `next_offset` (`offset`, and `limit` at most 100, default 30).
+`GET /api/v1/media/catalog/{source}/title/{item}` returns `title`, `children`
+(the seasons of a series, the episodes of a season) and, for a series or a
+season, `next`: the episode to watch next.
+
+`GET /api/v1/media/catalog/{source}/picture/{item}?kind=poster&width=320`
+returns the picture's bytes (JPEG, PNG or WebP, at most 2 MiB), which the
+caller may keep for a day. The widths are 160, 320, 480, 1280 and 1920.
+`GET /api/v1/media/catalog/{source}/pictures?kind=poster&width=320&items=a,b,c`
+returns up to 24 of them as `{"pictures": [{"item", "type", "data"}],
+"missing": [...]}`, `data` in base64; an item the source could not be asked
+about is in neither list, to be asked again. No answer holds an address or a
+token of the media server.
+
 ### Watching in the media server's own application
 
 paapeOS tells the application of the media server to play
@@ -167,9 +206,11 @@ photos (`/api/v1/messages...`, `/api/v1/study...`,
 use case: a person's own, never anyone else's. And what a rule of access
 grants them is read through `GET /api/v1/services`, `GET /api/v1/apps`, the
 media catalogue (`GET /api/v1/media/catalog`,
-`GET /api/v1/media/catalog/{source}/{library}` and
-`POST /api/v1/media/catalog/{source}/play`), its players
-(`GET /api/v1/media/players`, `POST /api/v1/media/catalog/{source}/watch` and
+`GET /api/v1/media/catalog/{source}/{library}`,
+`POST /api/v1/media/catalog/{source}/play` and the
+[five routes of the richer catalogue](#the-catalogue-a-television-draws)), its
+players (`GET /api/v1/media/players`,
+`POST /api/v1/media/catalog/{source}/watch` and
 `GET /api/v1/media/watch/{id}`) and the media requests
 (`GET /api/v1/media/requests/search` and
 `POST /api/v1/media/requests/{source}`): a member is answered from a
@@ -293,6 +334,11 @@ only the `app` route, and the use case decides what the app may read (see
 | `GET` | `/api/v1/media/requests/search` | api | act | Find films and series that may be requested |
 | `POST` | `/api/v1/media/requests/{source}` | api | act | Submit one confirmed media request |
 | `GET` | `/api/v1/media/catalog` | api | act | Libraries available for direct playback |
+| `GET` | `/api/v1/media/home` | api | act | The home screen of the media sources: continue watching, recently added and a shelf for each library |
+| `GET` | `/api/v1/media/catalog/{source}/titles/{library}` | api | act | A page of the films or series of a library |
+| `GET` | `/api/v1/media/catalog/{source}/title/{item}` | api | act | A title with its seasons or episodes and the next to watch |
+| `GET` | `/api/v1/media/catalog/{source}/picture/{item}` | api | act | A picture of a title at a given width |
+| `GET` | `/api/v1/media/catalog/{source}/pictures` | api | act | Up to 24 pictures of titles in one answer |
 | `GET` | `/api/v1/media/catalog/{source}/{library}` | api | act | A page of playable media |
 | `POST` | `/api/v1/media/catalog/{source}/play` | api | act | Open a direct-play stream with a device-scoped authorization |
 | `GET` | `/api/v1/media/players` | api | act | The devices that can play for each media source, and its applications |
