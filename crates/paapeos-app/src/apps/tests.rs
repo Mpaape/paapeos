@@ -1497,6 +1497,90 @@ async fn an_app_hidden_by_a_rule_is_in_no_list_search_or_action() {
     assert_eq!(refusal(refused).kind, AppRefusalKind::Forbidden);
 }
 
+/// `operate` on an app is its actions, for whom the rule names and for that
+/// app: changing the app itself stays the operators'.
+#[tokio::test]
+async fn a_rule_says_who_runs_the_actions_of_an_app() {
+    let w = world().await;
+    w.install_http(Grants {
+        actions: vec![LocalId::new("archive").unwrap()],
+        ..Grants::default()
+    })
+    .await;
+    w.app.json(
+        "/paapeos/v1/actions/archive",
+        json!({ "outcome": "succeeded" }),
+    );
+    let link = InstallRequest {
+        manifest: Some(LINK.into()),
+        ..InstallRequest::default()
+    };
+    w.apps.install(&operator(), link).await.unwrap();
+    let id = "personal-finance";
+    let rules = "[apps.personal-finance.people]\n\
+         bo = \"operate\"\nvi = \"operate\"\ncy = \"read\"\nop = \"read\"\nzoe = \"none\"\n";
+    let calls = || w.app.seen("/paapeos/v1/actions/archive").len();
+    let (forbidden, absent) = (AppRefusalKind::Forbidden, AppRefusalKind::NotFound);
+    for (name, role, refused) in [
+        ("bo", Role::Member, None),
+        ("vi", Role::Viewer, None),
+        ("cy", Role::Member, Some(forbidden)),
+        ("op", Role::Operator, Some(forbidden)),
+        ("zoe", Role::Member, Some(forbidden)),
+        ("zoe", Role::Operator, Some(absent)),
+        ("di", Role::Member, Some(forbidden)),
+    ] {
+        let who = Principal {
+            name: name.into(),
+            role,
+        };
+        let apps = ruled(&w, rules, &who);
+        let before = calls();
+        let ran = apps
+            .run_action(
+                &who,
+                id,
+                "archive",
+                params(json!({"month": "current"})),
+                "en",
+            )
+            .await;
+        assert_eq!(
+            ran.err().map(|e| refusal(e).kind),
+            refused,
+            "{name} {role:?}"
+        );
+        assert_eq!(calls() - before, usize::from(refused.is_none()), "{name}");
+        if role.may_act() {
+            continue;
+        }
+        // Not one the operator never granted the app, nor another app's,
+        // nor the app itself.
+        let other = apps
+            .run_action(
+                &who,
+                "wiki",
+                "archive",
+                params(json!({"month": "current"})),
+                "en",
+            )
+            .await;
+        assert_eq!(refusal(other.unwrap_err()).kind, forbidden, "{name}");
+        let ungranted = apps
+            .run_action(
+                &who,
+                id,
+                "mark_paid",
+                params(json!({"bill": "power"})),
+                "en",
+            )
+            .await;
+        assert!(ungranted.is_err(), "{name}");
+        assert!(apps.set_enabled(&who, id, false).await.is_err(), "{name}");
+        assert!(apps.remove(&who, id).await.is_err(), "{name}");
+    }
+}
+
 #[tokio::test]
 async fn a_rule_replaces_the_audience_of_an_app() {
     let w = world().await;
