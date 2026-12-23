@@ -60,6 +60,8 @@ rcgen = { version = "0.14", default-features = false, features = ["ring", "pem",
 axum.workspace = true
 paapeos-provenance = { workspace = true, features = ["download", "testing"] }
 paapeos-app.workspace = true
+# An app for `paapeos app check` to ask.
+paapeos-app-sdk = { workspace = true, features = ["router"] }
 paapeos-store.workspace = true
 paapeos-providers.workspace = true
 paapeos-web.workspace = true

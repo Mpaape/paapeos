@@ -4,25 +4,28 @@
 //! its own (one broken block becomes a notice, not a broken screen), only
 //! the block types the widget declares are kept, every list and text is
 //! cut to its limit, control characters are removed, any address that is
-//! not `http` or `https` becomes plain text, and every command, form,
-//! internal target or module link an app sends is dropped: an app shows
-//! data, it never puts a button of the core on a screen.
+//! not `http` or `https` becomes plain text, and every form, internal
+//! target or module link an app sends is dropped.
+//!
+//! A button is kept only when it asks for one of the app's own declared
+//! actions, for a reader who may run it (ADR 65). What it says and what it
+//! asks are then the core's to write, from what the operator saw at install,
+//! and the table that holds it carries the app's name: an app never puts a
+//! button of the core on a screen, nor one that passes for it.
 
-use paapeos_core::apps::{is_web_url, BlockKind};
+use super::asks;
+use crate::screens::Texts;
+use paapeos_core::apps::{is_web_url, ActionDeclaration, BlockKind, Given, InstalledApp};
+pub use paapeos_core::apps::{BLOCKS_MAX, BUTTONS_MAX, COLUMNS_MAX, ROWS_MAX};
 use paapeos_core::presentation::chart::{Chart, Words};
 use paapeos_core::presentation::ui::{
-    Action, Block, Card, CardStyle, Cell, ChartStyle, Column, Fact, Meter, Series, Status, Tone,
+    Action, Block, Card, CardStyle, Cell, ChartStyle, Column, Command, Fact, Meter, Series, Status,
+    Tone,
 };
-use serde_json::Value;
+use serde_json::{Map, Value};
 
 /// The most bytes of a screen read from an app.
 pub const SCREEN_MAX_BYTES: usize = 256 * 1024;
-/// The most blocks a screen keeps.
-pub const BLOCKS_MAX: usize = 32;
-/// The most rows a table keeps.
-pub const ROWS_MAX: usize = 200;
-/// The most columns a table keeps.
-pub const COLUMNS_MAX: usize = 16;
 /// The most cards a block keeps.
 pub const CARDS_MAX: usize = 64;
 /// The most bytes of one text.
@@ -31,6 +34,27 @@ pub const TEXT_MAX_BYTES: usize = 2048;
 pub const SMALL_LIST_MAX: usize = 16;
 /// The most points of a trend.
 pub const POINTS_MAX: usize = 64;
+/// The most bytes of one value in a button's question.
+const ASKED_VALUE_MAX: usize = 100;
+
+/// Whose screen is read, and for whom.
+pub struct Reader<'a> {
+    /// The app that sent it.
+    pub app: &'a InstalledApp,
+    /// The reader's language and texts.
+    pub tx: &'a Texts<'a>,
+    /// Whether the reader may run an action of the app: the check it runs
+    /// with ([`Apps::may_run`](super::Apps::may_run)).
+    pub may_run: &'a dyn Fn(&ActionDeclaration) -> bool,
+}
+
+impl Reader<'_> {
+    /// The app's name, in the reader's language.
+    fn name(&self) -> &str {
+        let info = &self.app.manifest.app;
+        info.names.pick(&info.name, self.tx.lang.code())
+    }
+}
 
 /// `text` without control characters (each becomes a space) or invisible
 /// direction marks (dropped), and cut at
@@ -93,8 +117,101 @@ fn kind_of(block: &Block) -> Option<BlockKind> {
     }
 }
 
-fn cell(cell: Cell) -> Cell {
+/// `command` as the core sends it, when the app may name it on this screen:
+/// a call of one of its own declared actions, that this reader may run, with
+/// arguments that match their declaration. With it, that declaration, for the
+/// words around it. The question is the core's; where the app wanted to go
+/// afterwards is dropped.
+pub(super) fn own_call<'a>(
+    command: &Command,
+    which: Given,
+    reader: &Reader<'a>,
+) -> Option<(&'a ActionDeclaration, Command)> {
+    let (declared, arguments) = reader.app.manifest.own_call(command, which).ok()?;
+    if !(reader.may_run)(declared) {
+        return None;
+    }
+    let confirm = asks(declared, &reader.app.grants).map(|question| {
+        let question = filled(&question.text(reader.tx), declared, &arguments);
+        format!("{}: {question}", reader.name())
+    });
+    let Command::Call { action, .. } = command else {
+        return None;
+    };
+    let call = Command::Call {
+        action: action.clone(),
+        arguments,
+        confirm,
+        then: None,
+    };
+    Some((declared, call))
+}
+
+/// `question` with each `{param}` of `declared` replaced by its value, once:
+/// a value is never read as a placeholder.
+fn filled(question: &str, declared: &ActionDeclaration, given: &Map<String, Value>) -> String {
+    let mut out = String::with_capacity(question.len());
+    let mut rest = question;
+    while let Some((before, after)) = rest.split_once('{') {
+        out.push_str(before);
+        let named = after.split_once('}').filter(|(name, _)| {
+            declared
+                .params
+                .iter()
+                .any(|param| param.name.as_str() == *name)
+        });
+        match named {
+            Some((name, after)) => {
+                match given.get(name) {
+                    Some(Value::String(text)) => out.push_str(&clean_to(text, ASKED_VALUE_MAX)),
+                    Some(value) => out.push_str(&value.to_string()),
+                    None => {}
+                }
+                rest = after;
+            }
+            None => {
+                out.push('{');
+                rest = after;
+            }
+        }
+    }
+    out.push_str(rest);
+    out
+}
+
+/// `title`, a block's own, after the name of the app that sent the block; the
+/// name alone when it says nothing else. For a block that asks for an action.
+pub(super) fn marked(title: &str, reader: &Reader<'_>) -> String {
+    let (name, title) = (reader.name(), title.trim());
+    if title.is_empty() || title == name {
+        name.to_string()
+    } else {
+        format!("{name}: {title}")
+    }
+}
+
+/// A button of the app, with the label its manifest declares; empty when the
+/// core drops it. `buttons` counts the ones the screen kept.
+fn button(command: &Command, reader: &Reader<'_>, buttons: &mut usize) -> Cell {
+    if *buttons >= BUTTONS_MAX {
+        return Cell::Empty;
+    }
+    let Some((declared, command)) = own_call(command, Given::All, reader) else {
+        return Cell::Empty;
+    };
+    *buttons += 1;
+    Cell::Command {
+        label: declared
+            .labels
+            .pick(&declared.label, reader.tx.lang.code())
+            .to_string(),
+        command,
+    }
+}
+
+fn cell(cell: Cell, reader: &Reader<'_>, buttons: &mut usize) -> Cell {
     match cell {
+        Cell::Command { command, .. } => button(&command, reader, buttons),
         Cell::Text { text } => Cell::Text { text: clean(&text) },
         Cell::Code { text } => Cell::Code { text: clean(&text) },
         Cell::Link { text, url } => match web(&url) {
@@ -120,8 +237,8 @@ fn cell(cell: Cell) -> Cell {
                 .collect(),
         },
         Cell::Warning { text } => Cell::Warning { text: clean(&text) },
-        // An app never puts a command of the core or a page of the core on
-        // a screen: what it showed as such is read as its text.
+        // An app never leads to a page of the core: what it showed as such
+        // is read as its text.
         Cell::Open { text, .. } => Cell::Text { text: clean(&text) },
         Cell::Trend { points, label } => Cell::Trend {
             points: points
@@ -174,8 +291,14 @@ fn card(card: Card) -> Card {
     }
 }
 
-/// One block, cleaned; `None` when its type is not allowed.
-fn block(block: Block, allowed: &[BlockKind], tx: Words<'_>) -> Option<Block> {
+/// One block, cleaned; `None` when its type is not allowed. A table that
+/// keeps a button says whose it is.
+fn block(
+    block: Block,
+    allowed: &[BlockKind],
+    reader: &Reader<'_>,
+    buttons: &mut usize,
+) -> Option<Block> {
     let kind = kind_of(&block)?;
     if !allowed.contains(&kind) {
         return None;
@@ -214,19 +337,30 @@ fn block(block: Block, allowed: &[BlockKind], tx: Words<'_>) -> Option<Block> {
                 })
                 .collect();
             let width = columns.len();
+            let before = *buttons;
+            let rows = rows
+                .into_iter()
+                .take(ROWS_MAX)
+                .map(|row| {
+                    let mut row: Vec<Cell> = row
+                        .into_iter()
+                        .take(width)
+                        .map(|sent| cell(sent, reader, buttons))
+                        .collect();
+                    row.resize(width, Cell::Empty);
+                    row
+                })
+                .collect();
+            let title = clean(&title);
             Block::Table {
-                title: clean(&title),
+                title: if *buttons > before {
+                    marked(&title, reader)
+                } else {
+                    title
+                },
                 note: note.as_deref().map(clean),
-                rows: rows
-                    .into_iter()
-                    .take(ROWS_MAX)
-                    .map(|row| {
-                        let mut row: Vec<Cell> = row.into_iter().take(width).map(cell).collect();
-                        row.resize(width, Cell::Empty);
-                        row
-                    })
-                    .collect(),
                 columns,
+                rows,
             }
         }
         Block::Cards {
@@ -285,7 +419,10 @@ fn block(block: Block, allowed: &[BlockKind], tx: Words<'_>) -> Option<Block> {
                 .collect(),
             summary: clean(&summary),
         }
-        .block(tx),
+        .block(Words {
+            i18n: reader.tx.i18n,
+            lang: reader.tx.lang,
+        }),
         _ => return None,
     })
 }
@@ -295,9 +432,9 @@ fn block(block: Block, allowed: &[BlockKind], tx: Words<'_>) -> Option<Block> {
 pub struct Unreadable(pub String);
 
 /// The blocks of an app's screen answer, cleaned and limited, keeping only
-/// the `allowed` types. A block that cannot be read is replaced by a
-/// notice saying so (`broken` is its text, in the reader's language). A
-/// chart without a summary has one written with `tx`.
+/// the `allowed` types, and only the buttons `reader` may press. A block that
+/// cannot be read is replaced by a notice saying so. A chart without a summary
+/// has one written in the reader's language.
 ///
 /// # Errors
 ///
@@ -306,8 +443,7 @@ pub struct Unreadable(pub String);
 pub fn screen_blocks(
     bytes: &[u8],
     allowed: &[BlockKind],
-    broken: &str,
-    tx: Words<'_>,
+    reader: &Reader<'_>,
 ) -> Result<Vec<Block>, Unreadable> {
     if bytes.len() > SCREEN_MAX_BYTES {
         return Err(Unreadable(format!(
@@ -326,13 +462,14 @@ pub fn screen_blocks(
         return Err(not_a_screen("no list of blocks"));
     };
     let mut blocks = Vec::new();
+    let mut buttons = 0;
     for value in incoming.into_iter().take(BLOCKS_MAX) {
         match serde_json::from_value::<Block>(value) {
-            Ok(parsed) => blocks.extend(block(parsed, allowed, tx)),
+            Ok(parsed) => blocks.extend(block(parsed, allowed, reader, &mut buttons)),
             Err(_) => blocks.push(Block::Notice {
                 title: String::new(),
                 tone: Tone::Failed,
-                text: broken.to_string(),
+                text: reader.tx.t("apps.block_broken"),
                 detail: None,
                 code: None,
             }),
@@ -344,17 +481,9 @@ pub fn screen_blocks(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use paapeos_core::apps::{AppState, Grants, Manifest};
     use paapeos_core::presentation::i18n::{I18n, Lang};
     use serde_json::json;
-
-    fn parse(bytes: &[u8], allowed: &[BlockKind], broken: &str) -> Result<Vec<Block>, Unreadable> {
-        let i18n = I18n::load().unwrap();
-        let tx = Words {
-            i18n: &i18n,
-            lang: Lang::En,
-        };
-        screen_blocks(bytes, allowed, broken, tx)
-    }
 
     const ALL: [BlockKind; 5] = [
         BlockKind::Hero,
@@ -364,8 +493,42 @@ mod tests {
         BlockKind::Chart,
     ];
 
+    /// What anybody reads of an app that was granted nothing.
+    fn sanitized(bytes: &[u8], allowed: &[BlockKind]) -> Result<Vec<Block>, Unreadable> {
+        let i18n = I18n::load().unwrap();
+        let manifest = include_str!("../../../paapeos-core/src/apps/manifest/fixtures/http.toml");
+        let app = InstalledApp {
+            manifest: Manifest::from_toml(manifest).unwrap(),
+            state: AppState::Enabled,
+            grants: Grants::default(),
+            endpoint: None,
+            service: None,
+            installed_at: 0,
+            updated_at: 0,
+            installed_by: "owner".into(),
+            health: None,
+            revision: 1,
+            events_cursor: None,
+            origin: None,
+        };
+        let tx = Texts {
+            i18n: &i18n,
+            lang: Lang::En,
+            site: "",
+            adapters: &[],
+            caller: None,
+            asker: &paapeos_core::people::NOBODY,
+        };
+        let reader = Reader {
+            app: &app,
+            tx: &tx,
+            may_run: &|_| false,
+        };
+        screen_blocks(bytes, allowed, &reader)
+    }
+
     fn read(value: Value, allowed: &[BlockKind]) -> Vec<Block> {
-        parse(&serde_json::to_vec(&value).unwrap(), allowed, "broken").unwrap()
+        sanitized(&serde_json::to_vec(&value).unwrap(), allowed).unwrap()
     }
 
     #[test]
@@ -444,14 +607,14 @@ mod tests {
         }
         let bytes = serde_json::to_vec(&json!({"blocks": blocks})).unwrap();
         // Too large as a whole: refused.
-        assert!(parse(&bytes, &ALL, "broken").is_err());
+        assert!(sanitized(&bytes, &ALL).is_err());
         let mut small_rows: Vec<Value> = (0..300)
             .map(|_| json!([{"type": "text", "text": "x".repeat(500)}]))
             .collect();
         small_rows[0] = json!([{"type": "text", "text": "x".repeat(3000)}]);
         let screen = json!({"blocks": [{"type": "table", "title": "\u{0007}bell", "note": null,
             "columns": [{"label": "c", "numeric": false}], "rows": small_rows}]});
-        let blocks = parse(&serde_json::to_vec(&screen).unwrap(), &ALL, "broken").unwrap();
+        let blocks = sanitized(&serde_json::to_vec(&screen).unwrap(), &ALL).unwrap();
         let Block::Table { rows, title, .. } = &blocks[0] else {
             panic!("a table")
         };
@@ -474,7 +637,7 @@ mod tests {
             &ALL,
         );
         assert!(
-            matches!(&blocks[0], Block::Notice { text, tone: Tone::Failed, .. } if text == "broken")
+            matches!(&blocks[0], Block::Notice { text, tone: Tone::Failed, .. } if text.starts_with("The app sent a block"))
         );
         assert!(matches!(&blocks[1], Block::Notice { text, .. } if text == "fine"));
         for junk in [
@@ -486,10 +649,10 @@ mod tests {
             b"{\"blocks\": 3}",
             b"",
         ] {
-            assert!(parse(junk, &ALL, "broken").is_err(), "{junk:?}");
+            assert!(sanitized(junk, &ALL).is_err(), "{junk:?}");
         }
         let deep = format!("{{\"blocks\": [{}{}]}}", "[".repeat(5000), "]".repeat(5000));
-        assert!(parse(deep.as_bytes(), &ALL, "broken").is_err());
+        assert!(sanitized(deep.as_bytes(), &ALL).is_err());
     }
 
     #[test]

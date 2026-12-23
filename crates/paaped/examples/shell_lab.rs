@@ -28,25 +28,32 @@
 //! hold placeholders. Two DNS servers on the loopback interface answer the
 //! comparison of DNS servers. What paapeOS keeps itself is made through
 //! its API: this computer joins the pool with the real agent (its state in
-//! `<dir>/agent`), runs one task (`paaped --version`), and the operator
-//! gets a study deck. Its folder source is `<dir>/files`.
+//! `<dir>/agent`), runs one task (`paaped --version`), the operator gets a
+//! study deck, and an app is installed that answers with the manifest and the
+//! screen of `examples/apps/bookmarks`. Its folder source is `<dir>/files`.
 //!
 //! With `PAAPEOS_LAB_APP` naming the `host:port` of a running app, an app
 //! may be installed from that address (the browser test installs the bookmarks
 //! example to draw its chart).
 
-use axum::body::Body;
+#[path = "../../paapeos-providers/src/gbs_control/stand_in.rs"]
+#[allow(dead_code)]
+mod stand_in;
+
+use axum::body::{Body, Bytes};
 use axum::http::{header, Method, StatusCode, Uri};
 use axum::response::Response;
 use paapeos_agent::setup::{self, JoinOptions, RunOptions};
 use paapeos_agent::{AgentPaths, State};
 use paapeos_client::{Client, ClientConfig};
+use paapeos_core::api::apps::InstallRequest;
 use paapeos_core::api::pool::CreateEnrolment;
+use paapeos_core::apps::{Grants, Manifest};
 use paapeos_core::pool::{ProcessSpec, TaskRequest, TaskSpec};
 use serde_json::{json, Value};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 use tokio::sync::watch;
 
@@ -185,6 +192,7 @@ struct Asked<'a> {
     /// The path after the product's prefix, starting with `/` (or empty).
     path: &'a str,
     query: &'a str,
+    body: &'a [u8],
 }
 
 impl Asked<'_> {
@@ -232,7 +240,7 @@ fn url_decode_pairs(query: &str) -> Vec<(String, String)> {
 }
 
 /// The fake upstream: the first segment of the path names the product.
-async fn answer(method: Method, uri: Uri) -> Response {
+async fn answer(method: Method, uri: Uri, body: Bytes) -> Response {
     let path = uri.path();
     let trimmed = path.trim_start_matches('/');
     let (product, rest) = match trimmed.find('/') {
@@ -243,6 +251,7 @@ async fn answer(method: Method, uri: Uri) -> Response {
         method: &method,
         path: rest,
         query: uri.query().unwrap_or_default(),
+        body: &body,
     };
     // Every product answers at its own address, for the health checks.
     if matches!(
@@ -278,6 +287,7 @@ async fn answer(method: Method, uri: Uri) -> Response {
         "headscale" => headscale(&asked),
         "wg-easy" => wg_easy(&asked),
         "opnsense" => opnsense(&asked),
+        "bookmarks" => bookmarks(&asked),
         // The webhook channel's deliveries.
         "hook" => Some(Reply::json(&json!({ "ok": true }))),
         // Web apps and plain web services: a page.
@@ -630,6 +640,12 @@ fn seerr(asked: &Asked) -> Option<Reply> {
         "/api/v1/request" => Some(Reply::raw(fixtures::SEERR_REQUESTS)),
         "/api/v1/movie/603" => Some(Reply::raw(fixtures::SEERR_MOVIE)),
         "/api/v1/tv/1399" => Some(Reply::raw(fixtures::SEERR_TV)),
+        // Its image proxy, with the caching of pictures turned on.
+        path if path.starts_with("/imageproxy/") => Some(Reply {
+            content_type: "image/webp",
+            body: plex_picture(15, false).to_vec(),
+            ..Reply::raw("")
+        }),
         _ => None,
     }
 }
@@ -1001,6 +1017,56 @@ fn matrix(asked: &Asked) -> Option<Reply> {
     Some(Reply::json(&reply))
 }
 
+/// The bookmarks taken out of the app since the lab started.
+static REMOVED: Mutex<Vec<String>> = Mutex::new(Vec::new());
+
+/// The app of `examples/apps/bookmarks`, as it answers with three bookmarks.
+fn bookmarks(asked: &Asked) -> Option<Reply> {
+    const KEPT: [(&str, &str); 3] = [
+        ("Docs", "https://docs.example.org/"),
+        ("Recipes", "https://recipes.example.org/"),
+        ("Trains", "https://trains.example.org/"),
+    ];
+    let mut removed = REMOVED.lock().unwrap_or_else(PoisonError::into_inner);
+    let reply = match (asked.method.as_str(), asked.path) {
+        ("GET", "/healthz") => json!({}),
+        ("GET", "/.well-known/paapeos/manifest") => {
+            let manifest = include_str!("../../../examples/apps/bookmarks/paapeos-app.toml");
+            serde_json::to_value(Manifest::from_toml(manifest).ok()?).ok()?
+        }
+        ("GET", "/paapeos/v1/screens/bookmarks") => {
+            let rows: Vec<Value> = KEPT
+                .iter()
+                .filter(|(title, _)| !removed.iter().any(|gone| gone == title))
+                .map(|(title, url)| {
+                    json!([
+                        { "type": "text", "text": title },
+                        { "type": "link", "text": url, "url": url },
+                        { "type": "command", "label": "Remove", "command": {
+                            "action": "call", "id": "app.bookmarks.remove",
+                            "arguments": { "title": title } } }
+                    ])
+                })
+                .collect();
+            json!({ "blocks": [{ "type": "table", "title": "Addresses", "note": null,
+                "columns": [{ "label": "Title", "numeric": false },
+                            { "label": "Address", "numeric": false },
+                            { "label": "", "numeric": false }],
+                "rows": rows }] })
+        }
+        ("POST", "/paapeos/v1/actions/remove") => {
+            let request: Value = serde_json::from_slice(asked.body).ok()?;
+            let title = request["params"]["title"].as_str()?;
+            removed.push(title.to_string());
+            json!({ "outcome": "succeeded", "message": format!("{title} was removed") })
+        }
+        ("GET", "/paapeos/v1/events") => json!({ "events": [], "next": "" }),
+        ("GET", "/paapeos/v1/search") => json!({ "results": [] }),
+        _ => return None,
+    };
+    Some(Reply::json(&reply))
+}
+
 const ROMM_COVER: &str = "/assets/romm/resources/roms/1/7/cover/small.png";
 
 fn romm(asked: &Asked) -> Option<Reply> {
@@ -1361,6 +1427,29 @@ fn authority(dir: &Path) -> anyhow::Result<PathBuf> {
     Ok(file)
 }
 
+/// A video converter with two consoles (ADR 61), whose slots were saved as it
+/// draws now.
+fn converter(device: &stand_in::StandIn) -> String {
+    let mut held = device.device.lock().expect("the converter");
+    held.saved = held.options;
+    format!(
+        r#"
+[[services]]
+id = "converter"
+name = "Converter"
+adapter = "gbs-control"
+url = "http://127.0.0.1:{}"
+[services.options]
+socket_port = {}
+consoles = [
+  {{ name = "Dreamcast", slot = "A", input = "HDMI 1" }},
+  {{ name = "Mega Drive", slot = "B", input = "HDMI 2" }},
+]
+"#,
+        device.port, device.socket
+    )
+}
+
 fn config_toml(
     dir: &Path,
     listen: u16,
@@ -1467,8 +1556,10 @@ fn config_toml(
         ("diary-ana", "web", "web/diary-ana", false, ""),
         ("notes-bo", "web", "web/notes-bo", false, ""),
     ];
-    // The one address an app may be installed from, when the test runs one.
-    let apps = Value::from_iter(std::env::var("PAAPEOS_LAB_APP"));
+    // Where an app may be installed from: this lab's own, and the test's when
+    // it runs one.
+    let own = upstream.trim_start_matches("http://").to_string();
+    let apps = Value::from_iter([own].into_iter().chain(std::env::var("PAAPEOS_LAB_APP")));
     let mut text = format!(
         r#"# The shell lab: every service is the fake upstream at {upstream}.
 # Written by `cargo run -p paaped --example shell_lab`; written again at
@@ -1994,10 +2085,10 @@ async fn main() -> anyhow::Result<()> {
     let port = lab_port(&dir)?;
     let program = paaped()?;
     let config = dir.join("config.toml");
-    std::fs::write(
-        &config,
-        config_toml(&dir, port, &upstream, &token, &dns, &program)?,
-    )?;
+    let device = stand_in::StandIn::start().await;
+    let mut text = config_toml(&dir, port, &upstream, &token, &dns, &program)?;
+    text.push_str(&converter(&device));
+    std::fs::write(&config, text)?;
 
     let log = std::fs::File::create(dir.join("paaped.log"))?;
     let mut server = Server(
@@ -2046,6 +2137,9 @@ async fn main() -> anyhow::Result<()> {
             None
         }
     };
+    if let Err(error) = install_bookmarks(&client, &upstream).await {
+        eprintln!("the bookmarks app was not installed: {error}");
+    }
     if let Err(error) = first_task(&client, &program).await {
         eprintln!("the first task was not submitted: {error}");
     }
@@ -2129,6 +2223,20 @@ async fn machine(dir: &Path, url: &str, client: &Client) -> anyhow::Result<paape
         ..RunOptions::default()
     };
     setup::agent(&paths, &state, options).await
+}
+
+/// Installs the bookmarks app, at the address it has now: a lab started again
+/// in the same directory installed it at another.
+async fn install_bookmarks(client: &Client, upstream: &str) -> anyhow::Result<()> {
+    let manifest = include_str!("../../../examples/apps/bookmarks/paapeos-app.toml");
+    let _ = client.remove_app("bookmarks").await;
+    let request = InstallRequest {
+        endpoint: Some(format!("{upstream}/bookmarks")),
+        grants: Grants::all(&Manifest::from_toml(manifest)?),
+        ..InstallRequest::default()
+    };
+    client.install_app(&request).await?;
+    Ok(())
 }
 
 /// A task for the pool to have run: `paaped --version`, submitted once

@@ -602,6 +602,9 @@ pub enum CardStyle {
     /// Wide pictures in one row that slides sideways: a frame of a film, with
     /// how much of it was watched.
     Still,
+    /// Cards one under another, each a row: a small picture at its side, or a
+    /// drawn tile where there is none, and its words beside it.
+    Row,
     /// A style this build does not know, sent by a newer server; drawn as
     /// [`CardStyle::Panel`]. The kernel never uses it.
     #[serde(other)]
@@ -808,6 +811,12 @@ pub enum Target {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         offset: Option<usize>,
     },
+    /// One video converter (ADR 61): what it says of itself, and its
+    /// settings.
+    Converter {
+        /// Its service id.
+        converter: String,
+    },
     /// The files of the reader's sources whose name holds a text
     /// (ADR 36).
     FileSearch {
@@ -879,6 +888,16 @@ pub enum Target {
     /// The lab's topology: its links and devices, the textual equivalent
     /// of the diagram.
     Topology,
+    /// What was asked of the request managers, followed to where each request
+    /// is now (ADR 64).
+    MediaRequests,
+    /// One search over the films and series the house has and what can be
+    /// asked for (ADR 64).
+    MediaAsk {
+        /// The text searched for; none before anything was typed.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        q: Option<String>,
+    },
     /// A place this build does not know, sent by a newer server; drawn as
     /// plain text. The kernel never builds one.
     #[serde(other)]
@@ -905,6 +924,7 @@ impl Target {
             | Target::FileSearch { .. }
             // The use case shows the games only to whom the section is for.
             | Target::GameLibrary { .. }
+            | Target::Converter { .. }
             // What is for every device of the house (ADR 59), and what
             // `/trust` tells even to who is not signed in (ADR 33).
             | Target::Programs
@@ -914,9 +934,11 @@ impl Target {
             Target::Project { .. } => crate::model::Audience::Member,
             // The use case admits whoever browses media, each in their own
             // view (ADR 49, 64).
-            Target::MediaHome | Target::MediaLibrary { .. } | Target::MediaTitle { .. } => {
-                crate::model::Audience::Member
-            }
+            Target::MediaHome
+            | Target::MediaLibrary { .. }
+            | Target::MediaTitle { .. }
+            | Target::MediaRequests
+            | Target::MediaAsk { .. } => crate::model::Audience::Member,
             _ => crate::model::Audience::Viewer,
         }
     }

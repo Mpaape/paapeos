@@ -8,7 +8,7 @@ use paapeos_core::credentials::ActorKind;
 use paapeos_core::model::{AuditFilter, AuditVia};
 use paapeos_core::Section;
 
-const GOALS: &str = "personal-finance";
+pub(super) const GOALS: &str = "personal-finance";
 
 /// Actions for members beside the fixture's own, which are for operators.
 const HOUSEHOLD: &str = r#"
@@ -50,7 +50,7 @@ confirm = "Say they were not watered?"
 audit = { verb = "plants.dry" }
 "#;
 
-fn manifest(audience: &str) -> String {
+pub(super) fn manifest(audience: &str) -> String {
     let text = HTTP.replace("\r\n", "\n").replacen(
         "section = \"finance\"",
         &format!("section = \"finance\"\naudience = \"{audience}\""),
@@ -79,9 +79,9 @@ async fn granted(audience: &str, actions: &[&str]) -> World {
     w
 }
 
-const ALL: [&str; 5] = ["archive", "tick", "untick", "water", "dry"];
+pub(super) const ALL: [&str; 5] = ["archive", "tick", "untick", "water", "dry"];
 
-async fn run(
+pub(super) async fn run(
     apps: &Apps,
     asker: &Asker,
     action: &str,

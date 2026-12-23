@@ -2,7 +2,7 @@
 
 use paapeos_core::access::Level;
 use paapeos_core::api::actions::{ActionParam, ActionSource, ActionSpec};
-use paapeos_core::apps::{ActionDeclaration, InstalledApp, ParamKind};
+use paapeos_core::apps::{app_action_id, ActionDeclaration, InstalledApp, ParamKind};
 use paapeos_core::model::Role;
 use serde_json::json;
 
@@ -961,6 +961,7 @@ pub fn native() -> Vec<ActionSpec> {
                 text("setting", 32, "resolution, scanlines, or the id of one of its filters"),
                 text("value", 32, "For resolution, one of the converter's resolutions; on or off for the others"),
             ],
+            confirm: Some("Change {setting} of {converter} to {value}? The picture changes for whoever is watching."),
             ..Native::operator(
                 CONSOLES_SET,
                 "Change a video converter",
@@ -970,6 +971,7 @@ pub fn native() -> Vec<ActionSpec> {
         .spec(),
         Native {
             params: vec![text("converter", 64, "The converter's [[services]] id, as GET /api/v1/games/consoles lists it")],
+            confirm: Some("Put {converter} back to what the slot chosen was saved with? The picture changes for whoever is watching."),
             ..Native::operator(
                 CONSOLES_RESTORE,
                 "Restore a video converter",
@@ -1223,12 +1225,6 @@ pub fn native() -> Vec<ActionSpec> {
     .into_iter()
     .chain(settings())
     .collect()
-}
-
-/// The catalog id of the action `action` of the app `app`.
-#[must_use]
-pub fn app_action_id(app: &str, action: &str) -> String {
-    format!("app.{app}.{action}")
 }
 
 /// The action `action` of `app`. Its texts are the app's own: untrusted.

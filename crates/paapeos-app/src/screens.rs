@@ -9,6 +9,7 @@ use crate::{
     Attention, AttentionKind, Code, Infra, MachineLearning, Media, MediaSource, ModelSource,
     Monitoring, Network, Overview, Storage, Vault,
 };
+use paapeos_core::media_requests::{Followed, Kind as RequestKind, Progress};
 use paapeos_core::model::{
     Agent, App, AppSource, Check, Disk, DnsOutcome, Downloads, Health, Indexers, IngressRoute,
     Jobs, LoadBalancer, Machine, ModelTransfer, ModelTransferState, Module, Pool, Principal,
@@ -36,6 +37,7 @@ pub mod personal;
 pub mod pool;
 pub mod programs;
 pub mod projects;
+pub mod requests;
 pub mod security;
 pub mod settings;
 pub mod studio;
@@ -64,6 +66,9 @@ pub struct Texts<'a> {
     /// for [`paapeos_core::people::NOBODY`].
     pub asker: &'a paapeos_core::people::Asker,
 }
+
+/// Requests listed on the media screen, the newest.
+const REQUESTS_SHOWN: usize = 20;
 
 const APPS_HINT: &str = "[[services]]\nid = \"wiki\"\nadapter = \"web\"\nurl = \"https://wiki.example.internal\"\ncategory = \"docs\"";
 const AGENTS_HINT: &str = "[[agents]]\nname = \"Assistant\"\nworkload = \"namespace/name\"";
@@ -449,7 +454,7 @@ pub fn apps(tx: &Texts, data: &Section<Vec<App>>) -> Screen {
 
 /// The media screen: one block per media server, download client, media
 /// manager and request manager.
-pub fn media(tx: &Texts, data: &Media) -> Screen {
+pub fn media(tx: &Texts, data: &Media, followed: &[Option<Vec<Followed>>]) -> Screen {
     let mut blocks = Vec::new();
     let nothing = data.servers.is_empty()
         && data.downloads.is_empty()
@@ -525,8 +530,9 @@ pub fn media(tx: &Texts, data: &Media) -> Screen {
     for source in &data.wanted {
         blocks.push(wanted_block(tx, source));
     }
-    for source in &data.requests {
-        blocks.push(requests_block(tx, source));
+    for (index, source) in data.requests.iter().enumerate() {
+        let followed = followed.get(index).and_then(Option::as_deref);
+        blocks.push(requests_block(tx, source, followed));
     }
     for source in &data.indexers {
         blocks.push(indexers_block(tx, source));
@@ -667,44 +673,92 @@ fn wanted_block(tx: &Texts, source: &MediaSource<Wanted>) -> Block {
     )
 }
 
-fn requests_block(tx: &Texts, source: &MediaSource<Requests>) -> Block {
+/// A request manager's requests. When they are followed (`followed`, the
+/// source's own), each says where it is and leads to the requests, or to its
+/// title once that opens; else what the manager listed.
+fn requests_block(
+    tx: &Texts,
+    source: &MediaSource<Requests>,
+    followed: Option<&[Followed]>,
+) -> Block {
     tx.section(
         format!("{} · {}", source.name, tx.t("media.requests")),
         &source.data,
         tx.hint_for(Capability::Requests),
-        |title, requests| {
-            if requests.items.is_empty() {
+        |title, listed| {
+            // Followed are the newest of all the managers together: a manager
+            // with none among them still lists what waits.
+            let followed = followed.filter(|own| !own.is_empty() || listed.items.is_empty());
+            if followed.map_or(listed.items.is_empty(), <[Followed]>::is_empty) {
                 return tx.note(title, Tone::Good, "media.no_requests");
             }
-            Block::Table {
-                title,
-                note: Some(format!(
-                    "{} {}",
-                    requests.pending,
-                    tx.t("media.pending_total")
-                )),
-                columns: vec![
-                    Column::text(tx.t("media.title")),
-                    Column::text(tx.t("media.kind")),
-                    Column::text(tx.t("media.requested_by")),
-                    Column::text(tx.t("media.requested_at")),
-                ],
-                rows: requests
+            let kind = |kind: &str| match kind {
+                "movie" => tx.t("media.kind_movie"),
+                "tv" => tx.t("media.kind_tv"),
+                other => other.to_string(),
+            };
+            let mut columns = vec![
+                Column::text(tx.t("media.title")),
+                Column::text(tx.t("media.kind")),
+                Column::text(tx.t("media.requested_by")),
+                Column::text(tx.t("media.requested_at")),
+            ];
+            let rows = match followed {
+                Some(followed) => {
+                    columns.insert(2, Column::text(tx.t("requests.state_column")));
+                    // What waits for approval first: the note counts it.
+                    let (waiting, others): (Vec<_>, Vec<_>) = followed
+                        .iter()
+                        .partition(|item| item.state == Progress::Asked);
+                    waiting
+                        .into_iter()
+                        .chain(others)
+                        .take(REQUESTS_SHOWN)
+                        .map(|item| {
+                            let target = item.open.as_ref().map_or(Target::MediaRequests, |open| {
+                                Target::MediaTitle {
+                                    source: open.source.clone(),
+                                    item: open.item.clone(),
+                                }
+                            });
+                            vec![
+                                Cell::Open {
+                                    text: item.title.clone(),
+                                    target,
+                                },
+                                Cell::text(match item.kind {
+                                    RequestKind::Movie => kind("movie"),
+                                    RequestKind::Tv => kind("tv"),
+                                }),
+                                Cell::text(requests::state_words(tx, item)),
+                                Cell::optional(item.asked_by.as_deref()),
+                                when(item.asked_at.as_ref()),
+                            ]
+                        })
+                        .collect()
+                }
+                None => listed
                     .items
                     .iter()
                     .map(|item| {
                         vec![
                             Cell::text(item.title.as_str()),
-                            Cell::text(match item.kind.as_str() {
-                                "movie" => tx.t("media.kind_movie"),
-                                "tv" => tx.t("media.kind_tv"),
-                                other => other.to_string(),
-                            }),
+                            Cell::text(kind(&item.kind)),
                             Cell::optional(item.requested_by.as_deref()),
                             when(item.requested_at.as_ref()),
                         ]
                     })
                     .collect(),
+            };
+            Block::Table {
+                title,
+                note: Some(format!(
+                    "{} {}",
+                    listed.pending,
+                    tx.t("media.pending_total")
+                )),
+                columns,
+                rows,
             }
         },
     )
@@ -2078,6 +2132,7 @@ mod tests {
                         indexers: Vec::new(),
                         subtitles: Vec::new(),
                     },
+                    &[],
                 ),
                 code(tx, &Code { hosts: Vec::new() }),
                 agents(tx, &Section::NotConfigured),
@@ -2534,7 +2589,7 @@ mod tests {
             indexers: Vec::new(),
             subtitles: Vec::new(),
         };
-        let screen = with(Lang::En, &[], |tx| media(tx, &data));
+        let screen = with(Lang::En, &[], |tx| media(tx, &data, &[]));
         let titles = table_titles(&screen);
         assert_eq!(
             titles,
@@ -2555,6 +2610,65 @@ mod tests {
                 ..
             }
         )));
+    }
+
+    #[test]
+    fn the_requests_that_wait_for_approval_are_listed_whatever_else_is_followed() {
+        use paapeos_core::model::MediaRequest;
+        let data = Media {
+            servers: Vec::new(),
+            downloads: Vec::new(),
+            wanted: Vec::new(),
+            requests: vec![MediaSource {
+                name: "Requests".to_string(),
+                data: Section::Ready(Requests {
+                    items: vec![MediaRequest {
+                        title: "Waiting".to_string(),
+                        kind: "movie".to_string(),
+                        requested_by: None,
+                        requested_at: None,
+                    }],
+                    pending: 1,
+                }),
+            }],
+            indexers: Vec::new(),
+            subtitles: Vec::new(),
+        };
+        let one = |title: &str, state| Followed {
+            id: format!("asks/{title}"),
+            source: "asks".into(),
+            kind: RequestKind::Movie,
+            title: title.into(),
+            year: String::new(),
+            state,
+            percent: None,
+            eta_secs: None,
+            reason: None,
+            detail: None,
+            asked_by: None,
+            asked_at: None,
+            tmdb: None,
+            tvdb: None,
+            open: None,
+            picture: None,
+        };
+        // Older than a full list of others, it is still there, and first.
+        let mut followed: Vec<Followed> = (0..REQUESTS_SHOWN)
+            .map(|index| one(&format!("Arrived {index}"), Progress::Available))
+            .collect();
+        followed.push(one("Waiting", Progress::Asked));
+        // With none of its own among the newest, the manager's list is shown.
+        for followed in [followed, Vec::new()] {
+            let screen = with(Lang::En, &[], |tx| {
+                media(tx, &data, &[Some(followed.clone())])
+            });
+            let Some(Block::Table { rows, .. }) = screen.blocks.first() else {
+                panic!("{:?}", screen.blocks);
+            };
+            assert!(rows.len() <= REQUESTS_SHOWN);
+            let first = serde_json::to_string(&rows[0][0]).unwrap();
+            assert!(first.contains("\"Waiting\""), "{first}");
+        }
     }
 
     #[test]
@@ -2596,7 +2710,7 @@ mod tests {
                 }),
             }],
         };
-        let screen = with(Lang::En, &[], |tx| media(tx, &data));
+        let screen = with(Lang::En, &[], |tx| media(tx, &data, &[]));
         let titles = table_titles(&screen);
         assert_eq!(
             titles,
@@ -2653,7 +2767,7 @@ mod tests {
             indexers: Vec::new(),
             subtitles: Vec::new(),
         };
-        let screen = with(Lang::Pt, &[], |tx| media(tx, &data));
+        let screen = with(Lang::Pt, &[], |tx| media(tx, &data, &[]));
         let json = serde_json::to_string(&screen).unwrap();
         assert!(json.contains("\"1 título\""), "{json}");
         assert!(json.contains("\"12 títulos\""), "{json}");

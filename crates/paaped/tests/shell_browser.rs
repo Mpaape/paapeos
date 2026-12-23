@@ -166,6 +166,8 @@ impl Browser {
         let process = Command::new(chromium)
             .args([
                 "--headless",
+                // What is read on a page is in English, whatever this computer speaks.
+                "--lang=en-US",
                 "--no-sandbox",
                 "--disable-gpu",
                 "--no-first-run",
@@ -1165,6 +1167,61 @@ fn open_window(browser: &mut Browser, open: &str) {
     ));
 }
 
+/// The page of a video converter, from its console in the games: a filter
+/// turned off, everything put back as the slot was saved, each asked first.
+fn walk_converter(browser: &mut Browser, base: &str, size: &str) {
+    browser.open(&format!("{base}/shell"));
+    home(browser);
+    open_window(browser, "section:games");
+    let console = "[...document.querySelectorAll('#wins .wb tr .lnk')].find(b => b.textContent === 'Mega Drive')";
+    browser.wait_for("a console of the games", console);
+    browser.eval(&format!("{console}.click()"));
+    let filter = "[...document.querySelectorAll('#wins .wb tr')].find(r => r.cells.length === 3 && r.cells[0].textContent === 'Line filter')";
+    let is = |state: &str| format!("({filter}) && ({filter}).cells[1].textContent === '{state}'");
+    browser.wait_for("the filter, on", &is("On"));
+    browser.shot(&format!("{size}-converter"));
+    browser.eval(&format!("({filter}).querySelector('button').click()"));
+    browser.wait_for(
+        "the question",
+        "document.querySelector('#wins .wb td .confirm .cq').textContent.startsWith('Turn off: Line filter?')",
+    );
+    assert_eq!(browser.eval(&is("On")), true, "changed before the answer");
+    browser.click("the answer yes", "#wins .wb td .confirm .btn.danger");
+    browser.wait_for("the filter, off", &is("Off"));
+    browser.nothing_went_wrong(&format!("{size}: a filter changed"));
+
+    // What is sent is what the form holds when the answer is yes.
+    let form = "[...document.querySelectorAll('#wins .wb form')].find(f => f.querySelector('select[name=value]'))";
+    let choose = |value: &str| format!("({form}).querySelector('select').value = '{value}'");
+    browser.eval(&choose("720p"));
+    browser.eval(&format!(
+        "({form}).querySelector('button[type=submit]').click()"
+    ));
+    browser.wait_for(
+        "the question of a form",
+        "document.querySelector('#wins .wb form > .confirm .cq').textContent.startsWith('Change the resolution?')",
+    );
+    browser.eval(&choose("960p"));
+    browser.click(
+        "the answer yes to the resolution",
+        "#wins .wb form > .confirm .btn.danger",
+    );
+    browser.wait_for(
+        "the resolution chosen last",
+        "[...document.querySelectorAll('#wins .wb tr')].some(r => r.cells.length === 3 && r.cells[0].textContent === 'Resolution' && r.cells[1].textContent === '960p')",
+    );
+
+    let back = "[...document.querySelectorAll('#wins .wb form button[type=submit]')].find(b => b.textContent === 'Put back as it was')";
+    browser.eval(&format!("({back}).click()"));
+    browser.click(
+        "the answer yes to a form",
+        "#wins .wb form > .confirm .btn.danger",
+    );
+    browser.wait_for("the filter as it was", &is("On"));
+    browser.shot(&format!("{size}-converter-back"));
+    browser.nothing_went_wrong(&format!("{size}: a converter put back"));
+}
+
 /// What the shell asks of the server itself, from the page.
 fn ask(browser: &mut Browser, method: &str, path: &str, body: &str) -> serde_json::Value {
     browser.eval(&format!(
@@ -1317,7 +1374,42 @@ fn walk_blocks(browser: &mut Browser, base: &str, token: &str) {
     );
     browser.nothing_went_wrong("a notice that leads somewhere");
 
+    walk_app_buttons(browser, base);
     walk_as_a_program(browser, base, token);
+}
+
+/// An app's own button, in the window of its section: whose it is, its
+/// question, what the app says once it ran, and the row gone.
+fn walk_app_buttons(browser: &mut Browser, base: &str) {
+    browser.open(&format!("{base}/shell"));
+    home(browser);
+    open_window(browser, "module:apps");
+    let row = "[...document.querySelectorAll('#wins .wb tr')].find(r => r.textContent.includes('recipes.example.org'))";
+    browser.wait_for("the app's row", row);
+    assert_eq!(
+        browser.eval(&format!(
+            "{row}.querySelector('td button').textContent.trim()"
+        )),
+        "Remove"
+    );
+    assert_eq!(
+        browser.eval("[...document.querySelectorAll('#wins .wb .tw')].some(t => t.getAttribute('aria-label') === 'Bookmarks: Addresses')"),
+        true,
+        "the table does not say whose it is"
+    );
+    browser.eval(&format!("{row}.querySelector('td button').click()"));
+    browser.wait_for(
+        "the question, with the app's name",
+        "document.querySelector('#wins .wb .confirm .cq').textContent === 'Bookmarks: Remove Recipes?'",
+    );
+    browser.shot("blocks-app-button");
+    browser.click("the answer yes", "#wins .wb .confirm .btn.danger");
+    browser.wait_for(
+        "the app's own sentence",
+        "document.querySelector('#toast.on') && document.querySelector('#toast').textContent === 'Recipes was removed'",
+    );
+    browser.wait_for("the row gone", &format!("!({row})"));
+    browser.nothing_went_wrong("an app's button");
 }
 
 /// The page opened as the desktop application's proxy does: a bearer
@@ -1454,6 +1546,13 @@ fn walk_chart(browser: &mut Browser, base: &str, token: &str, app: &Bookmarks) {
     // The last walk left the page without its session.
     sign_in(browser, base, token);
     home(browser);
+    // It takes the place of the lab's app, which answers in its name.
+    ask(
+        browser,
+        "DELETE",
+        "/api/v1/apps/installed/bookmarks",
+        "null",
+    );
     let installed = ask(
         browser,
         "POST",
@@ -1516,6 +1615,7 @@ fn the_shell_walks_without_an_error_at_a_desktops_and_a_phones_size() {
     for (size, width, height, phone) in sizes {
         browser.emulate(width, height, phone, false);
         walk_failures(&mut browser, &lab.url, size);
+        walk_converter(&mut browser, &lab.url, size);
         for dark in [false, true] {
             browser.emulate(width, height, phone, dark);
             let name = format!("{size}-{}", if dark { "dark" } else { "light" });
@@ -1589,11 +1689,11 @@ fn no_page_is_wider_than_a_phone() {
         );
         let pages: Vec<String> = serde_json::from_value(pages).expect("addresses");
         assert!(pages.len() > 5, "the navigation has {pages:?}");
-        for path in pages
-            .iter()
-            .map(String::as_str)
-            .chain(["/trust", "/device"])
-        {
+        for path in pages.iter().map(String::as_str).chain([
+            "/trust",
+            "/device",
+            "/games/converters/converter",
+        ]) {
             browser.open(&format!("{base}{path}"));
             browser.wait_for(
                 path,

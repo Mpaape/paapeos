@@ -1,11 +1,12 @@
 //! The games of the house in the television: the place, the row of the home
 //! screen and what choosing a thing there does. The rules are
 //! [`crate::games`].
-use super::{js, message, net, no_house, probe, sign_out, tr, watch, with, App, Ask};
+use super::{consoles, js, message, net, no_house, probe, sign_out, tr, watch, with, App, Ask};
 use crate::draw::Band;
 use crate::games::{self as rules, Begin, Computer, Device, Step, Title, Wake};
 use crate::nav::Entry;
 use crate::page::{Item, Leads, Part, Row, Shape};
+use crate::watch::Screen as Told;
 use js_sys::{Array, Function, Reflect};
 use paapeos_core::api::actions::Operation;
 use paapeos_core::gaming::ComputersView;
@@ -18,6 +19,9 @@ use wasm_bindgen_futures::spawn_local;
 thread_local! {
     /// The server has games, or computers to play on, for this account.
     static ANSWERS: Cell<bool> = const { Cell::new(false) };
+    /// The place whose library goes on, and where its next page begins; none
+    /// while that page is on its way.
+    static NEXT: Cell<Option<(u32, usize)>> = const { Cell::new(None) };
 }
 
 /// Milliseconds between two looks at a wake-up.
@@ -77,15 +81,119 @@ async fn screen(
     net::json("GET", &url, None, credential).await
 }
 
+/// The page of the library that begins at `offset`.
+async fn page(
+    server: &str,
+    offset: usize,
+    credential: Option<&str>,
+) -> Result<Screen, net::Failure> {
+    let mut path = format!("library/ui?limit={}", rules::PAGE);
+    if offset > 0 {
+        path.push_str(&format!("&offset={offset}"));
+    }
+    screen(server, &path, credential).await
+}
+
+/// The games of the libraries whose name has `encoded`, written as an address
+/// takes it; none where there is no library.
+pub(super) async fn find(
+    server: &str,
+    encoded: &str,
+    credential: Option<&str>,
+) -> Option<rules::Found> {
+    if !offered() {
+        return None;
+    }
+    let path = format!("library/ui?search={encoded}&limit={}", rules::FOUND);
+    match screen(server, &path, credential).await {
+        Ok(found) => rules::Found::read(&found),
+        Err(net::Failure::Status(403 | 404, _)) => None,
+        Err(_) => Some(rules::Found {
+            titles: Vec::new(),
+            silent: vec![tr().games.to_owned()],
+        }),
+    }
+}
+
+/// The library as far as somebody who returns had walked it, so that focus
+/// is on the same game again.
+async fn library(server: &str, credential: Option<&str>, held: usize) -> Vec<Screen> {
+    let mut pages: Vec<Screen> = Vec::new();
+    let mut next = Some(0);
+    while let Some(offset) = next.take() {
+        let Ok(more) = page(server, offset, credential).await else {
+            break;
+        };
+        pages.push(more);
+        let here = rules::titles(&pages).len();
+        if here < held {
+            next = rules::end(pages.last(), here, tr()).0;
+        }
+    }
+    pages
+}
+
+/// Asks for more of the library when focus comes near the end of what is on
+/// the screen.
+pub(super) fn walked(app: &App) {
+    let Some((shown, offset)) = NEXT.get().filter(|(shown, _)| *shown == app.shown) else {
+        return;
+    };
+    let near = app.focus.position().is_some_and(|at| {
+        rules::shelf(&app.bands) == Some(at.row)
+            && at.column + rules::AHEAD >= app.bands[at.row].length()
+    });
+    let Some(server) = app.settings.server.clone().filter(|_| near) else {
+        return;
+    };
+    NEXT.set(None);
+    let credential = app.settings.credential.clone();
+    spawn_local(async move {
+        let answer = page(&server, offset, credential.as_deref()).await;
+        with(|app| {
+            let Some(row) = rules::shelf(&app.bands).filter(|_| app.shown == shown) else {
+                return;
+            };
+            let more = match answer {
+                Ok(more) => more,
+                // The next key asks again.
+                Err(failure) => {
+                    NEXT.set(Some((shown, offset)));
+                    app.say(&super::failure::line("games", &failure));
+                    return;
+                }
+            };
+            let mut items = rules::titles([&more]);
+            if let ([], Some(name)) = (&items[..], rules::silent(&more).first()) {
+                NEXT.set(Some((shown, offset)));
+                app.say(&rules::is_silent(name, tr()));
+                return;
+            }
+            let held = app.bands[row].length() + items.len();
+            let (next, find) = rules::end(Some(&more), held, tr());
+            items.extend(find);
+            app.say("");
+            app.lengthen(row, items);
+            NEXT.set(next.map(|next| (shown, next)));
+        });
+    });
+}
+
 async fn load(shown: u32, server: String, credential: Option<String>) {
     let token = credential.as_deref();
     let games = screen(&server, "ui", token).await;
-    let (mut favourites, mut library) = (None, None);
+    let (mut favourites, mut pages, mut converters) = (None, Vec::new(), None);
     if games.is_ok() && current(shown) {
+        converters = consoles::read(&server, token).await.ok();
         favourites = screen(&server, "library/ui?favourites=true&limit=30", token)
             .await
             .ok();
-        library = screen(&server, "library/ui?limit=60", token).await.ok();
+        // What is on the screen was kept from before: as much of it again.
+        let held = with(|app| {
+            let row = rules::shelf(&app.bands).filter(|_| app.recalled)?;
+            Some(app.bands[row].length())
+        });
+        pages = library(&server, token, held.flatten().unwrap_or(0)).await;
     }
     let sign_in = with(|app| {
         if app.shown != shown {
@@ -97,7 +205,8 @@ async fn load(shown: u32, server: String, credential: Option<String>) {
                 let bands = rules::place(
                     &games,
                     favourites.as_ref(),
-                    library.as_ref(),
+                    &pages,
+                    converters.as_ref(),
                     device(),
                     tr(),
                 );
@@ -105,6 +214,9 @@ async fn load(shown: u32, server: String, credential: Option<String>) {
                     let words = tr().no_games_here_yet;
                     vec![message(title, words, None, false)]
                 } else {
+                    let held = rules::titles(&pages).len();
+                    let (next, _) = rules::end(pages.last(), held, tr());
+                    NEXT.set(next.map(|next| (shown, next)));
                     bands
                 }
             }
@@ -218,18 +330,13 @@ async fn video_application(server: &str, credential: Option<&str>) -> Option<Str
 }
 
 /// The screen of a step, with the way back once nothing else happens.
-fn draw(app: &mut App, computer: &Computer, step: &Step, woke: bool) {
+pub(super) fn draw(app: &mut App, told: &Told, last: bool) {
     if let Some(element) = app.element("handover") {
-        element.set_inner_html(&crate::watch::html(&rules::told(
-            computer,
-            step,
-            woke,
-            tr(),
-        )));
+        element.set_inner_html(&crate::watch::html(told));
     }
     app.mark("handover", true);
     let mut bands = Vec::new();
-    if step.is_last() {
+    if last {
         bands.push(Band::Part(Part::Row(Row {
             title: String::new(),
             note: None,
@@ -249,7 +356,8 @@ fn tell(shown: u32, computer: &Computer, step: &Step, woke: bool) -> bool {
     with(|app| {
         let here = app.shown == shown;
         if here {
-            draw(app, computer, step, woke);
+            let told = rules::told(computer, step, woke, tr());
+            draw(app, &told, step.is_last());
         }
         here
     })
@@ -279,7 +387,8 @@ pub(super) fn computer(app: &mut App, computer: Computer) -> Option<Ask> {
             None => Step::NoApplication,
         },
     };
-    draw(app, &computer, &first, false);
+    let told = rules::told(&computer, &first, false, tr());
+    draw(app, &told, first.is_last());
     let credential = app.settings.credential.clone();
     Some(Ask::Work(Box::pin(play(
         app.shown,

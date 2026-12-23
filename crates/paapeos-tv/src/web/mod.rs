@@ -5,6 +5,7 @@
 //! the return key leads is [`crate::nav`], what a screen becomes is
 //! [`crate::page`] and [`crate::draw`].
 
+mod consoles;
 mod detail;
 mod failure;
 mod follow;
@@ -74,6 +75,8 @@ enum Place {
     Games,
     /// A chosen gaming computer, on its way to being played on.
     Play(crate::games::Computer),
+    /// A chosen console, on its way to being the one in the converter.
+    Console(crate::consoles::Console),
     /// The page of a series, a season, a film or an episode.
     Title {
         source: String,
@@ -342,13 +345,36 @@ impl App {
             Place::Media(MediaTarget::Film { .. } | MediaTarget::Here { .. })
         ) && !self.bands.iter().any(wrong)
         {
-            self.kept.retain(|(kept, ..)| *kept != place);
-            self.kept
-                .push((place, self.title.clone(), self.bands.clone()));
-            if self.kept.len() > KEPT {
-                self.kept.remove(0);
-            }
+            self.keep(place);
         }
+    }
+
+    /// Remembers what is on the screen as what the server says of `place`.
+    fn keep(&mut self, place: Place) {
+        self.kept.retain(|(kept, ..)| *kept != place);
+        self.kept
+            .push((place, self.title.clone(), self.bands.clone()));
+        if self.kept.len() > KEPT {
+            self.kept.remove(0);
+        }
+    }
+
+    /// Adds things to the end of a row that is on the screen: the others and
+    /// the focus stay where they are.
+    fn lengthen(&mut self, row: usize, items: Vec<crate::page::Item>) {
+        let Some(Band::Part(Part::Row(part))) = self.bands.get_mut(row) else {
+            return;
+        };
+        let from = part.items.len();
+        part.items.extend(items);
+        if let Some(track) = self.element(&draw::track_id(row)) {
+            let more = draw::items_html(&self.bands, row, from);
+            let _ = track.insert_adjacent_html("beforeend", &more);
+        }
+        self.focus = self.focus.resized(&draw::lengths(&self.bands));
+        self.keep(self.history.current().clone());
+        self.show_focus();
+        pictures::fill(self);
     }
 
     /// The same, and the words of waiting go. Over a place that was on the
@@ -466,6 +492,7 @@ impl App {
             // A house not chosen yet has no places.
             Place::House
                 | Place::Play(_)
+                | Place::Console(_)
                 | Place::Media(MediaTarget::Film { .. } | MediaTarget::Here { .. })
         ) {
             return bands;
@@ -501,7 +528,7 @@ impl App {
             Place::Search => "search",
             Place::Requests => "requests",
             Place::Games => "games",
-            Place::Play(_) => "play",
+            Place::Play(_) | Place::Console(_) => "play",
             Place::Title { .. } => "title",
             Place::Details(_) => "details",
             Place::SignIn => "sign-in",
@@ -753,6 +780,11 @@ impl App {
                 title: title.clone(),
             }),
             Leads::Season { source, item } => Act::Season(source.clone(), item.clone()),
+            // From elsewhere it leads to the letters; there, and where the
+            // address is written, it is the field.
+            Leads::Search if !matches!(self.history.current(), Place::Search | Place::House) => {
+                Act::Go(Place::Search)
+            }
             Leads::Search => Act::Search,
             Leads::Results => Act::Results,
             Leads::House => Act::Go(Place::House),
@@ -776,6 +808,9 @@ impl App {
             Leads::Address(address) => Act::Link(address.clone()),
             Leads::Play(crate::games::Play::Computer(computer)) => {
                 Act::Go(Place::Play(computer.clone()))
+            }
+            Leads::Play(crate::games::Play::Console(console)) => {
+                Act::Go(Place::Console(console.clone()))
             }
             Leads::Play(crate::games::Play::Title(title)) => Act::Say(games::open_title(title)),
             Leads::Nowhere => Act::Go(Place::Details(item.clone())),
@@ -853,6 +888,7 @@ fn show() {
             Place::Requests => return follow::show(app),
             Place::Games => return games::show(app),
             Place::Play(computer) => return games::computer(app, computer),
+            Place::Console(console) => return consoles::show(app, console),
             Place::Title {
                 source,
                 item,
@@ -1517,7 +1553,10 @@ fn on_key(event: &KeyboardEvent) {
     });
     match outcome {
         Some(Outcome::Moved(_)) => {
-            with(App::show_focus);
+            with(|app| {
+                app.show_focus();
+                games::walked(app);
+            });
         }
         Some(Outcome::Open(at)) => activate(at),
         Some(Outcome::Back) => back(),

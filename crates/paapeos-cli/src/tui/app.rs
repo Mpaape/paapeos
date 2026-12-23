@@ -325,6 +325,7 @@ fn place_command(target: &Target) -> String {
         ),
         Target::StudyDeck { deck } => format!("paapeos study cards {deck}"),
         Target::StudyReview { deck, .. } => format!("paapeos study review {deck}"),
+        Target::Converter { .. } => "paapeos games".to_string(),
         Target::GameLibrary {
             search,
             platform,

@@ -166,6 +166,8 @@ h1 { font-weight: 800; font-stretch: 112%; letter-spacing: -0.02em; }
 .item.computer.focus { background: #fff; color: #0a1220; }
 .item.computer.focus p.status { color: #33415a; }
 .item.computer.focus::before { background: #0a1220; }
+.computer.console { --screen: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23000' stroke-width='1.6' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M7.5 6.5h9a4.5 4.5 0 0 1 4.4 3.6l1 5a2.6 2.6 0 0 1-4.6 2.1L15.5 15h-7l-1.8 2.2a2.6 2.6 0 0 1-4.6-2.1l1-5a4.5 4.5 0 0 1 4.4-3.6zM8.5 9v3.4M6.8 10.7h3.4M15 9.6v.1M17 11.8v.1'/%3E%3C/svg%3E"); }
+.console p.status.unknown::before { background: var(--dim); }
 .cover.machine .art::after { left: 3.3rem; top: 5.7rem; }
 .cover.machine .art .name { display: none; }
 .cover.machine p.status { white-space: normal; }

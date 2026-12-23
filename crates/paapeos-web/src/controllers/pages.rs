@@ -377,6 +377,8 @@ async fn media_place(
         Target::MediaTitle { source, item } => {
             state.service.media_title_screen(tx, source, item).await
         }
+        Target::MediaRequests => state.service.media_requests_screen(tx).await,
+        Target::MediaAsk { q } => state.service.media_ask_screen(tx, q.as_deref()).await,
         _ => return None,
     };
     let status = match place {
@@ -432,6 +434,36 @@ pub(crate) async fn media_title(
     let cx = state.ctx(&headers, &caller, None);
     let target = Target::MediaTitle { source, item };
     place_page(&state, &caller, &cx, &target, false).await
+}
+
+/// `GET /media/requests`: what was asked for, followed. It holds a form, so
+/// it does not reload by itself.
+pub(crate) async fn media_requests(
+    State(state): State<Shared>,
+    Extension(caller): Extension<Caller>,
+    headers: HeaderMap,
+) -> Response {
+    let cx = state.ctx(&headers, &caller, None);
+    place_page(&state, &caller, &cx, &Target::MediaRequests, true).await
+}
+
+/// `?q=` of the search over films and series.
+#[derive(serde::Deserialize)]
+pub(crate) struct AskQuery {
+    #[serde(default)]
+    q: Option<String>,
+}
+
+/// `GET /media/ask?q=`: what the house has and what can be asked for.
+pub(crate) async fn media_ask(
+    State(state): State<Shared>,
+    Extension(caller): Extension<Caller>,
+    headers: HeaderMap,
+    axum::extract::Query(query): axum::extract::Query<AskQuery>,
+) -> Response {
+    let cx = state.ctx(&headers, &caller, None);
+    let target = Target::MediaAsk { q: query.q };
+    place_page(&state, &caller, &cx, &target, true).await
 }
 
 /// The places of the household and of the outbox (ADR 32), each built for
@@ -525,6 +557,23 @@ async fn household_place(
                 None => (
                     StatusCode::NOT_FOUND,
                     refused_screen(title, tx.t("games.not_shown")),
+                ),
+            }
+        }
+        Target::Converter { converter } => {
+            let shown = state.service.converters_for(tx.asker).await;
+            let entry = shown
+                .into_iter()
+                .flat_map(|view| view.converters)
+                .find(|entry| entry.id == *converter);
+            match entry {
+                Some(entry) => (
+                    StatusCode::OK,
+                    paapeos_app::screens::games::converter(tx, &entry),
+                ),
+                None => (
+                    StatusCode::NOT_FOUND,
+                    refused_screen(tx.t("games.consoles"), tx.t("games.converter.not_shown")),
                 ),
             }
         }
@@ -688,6 +737,25 @@ pub(crate) async fn games_library(
         offset: (query.offset > 0).then_some(query.offset),
     };
     place_page(&state, &caller, &cx, &target, false).await
+}
+
+/// `GET /games/converters/{id}`: one video converter and its settings
+/// (ADR 61).
+pub(crate) async fn games_converter(
+    State(state): State<Shared>,
+    Extension(caller): Extension<Caller>,
+    headers: HeaderMap,
+    Path(converter): Path<String>,
+) -> Response {
+    let cx = state.ctx(&headers, &caller, Some(Module::Apps));
+    place_page(
+        &state,
+        &caller,
+        &cx,
+        &Target::Converter { converter },
+        false,
+    )
+    .await
 }
 
 /// `GET /pool/tasks/{id}`: one task of the pool.
