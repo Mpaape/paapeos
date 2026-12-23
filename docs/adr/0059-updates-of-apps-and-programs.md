@@ -62,6 +62,12 @@ A read that lowers a version or changes a published one is refused, and the
 last accepted read is kept. That is also what stops an older index, though
 genuinely signed, from being served again to a server that saw a newer one.
 
+Anyone may write such an index, and needs no tool of this repository to:
+`paapeos app index` writes the index of an app from its manifest, with the
+command alone and no server, under the same checks and `Index::successor`.
+The project's own index stays the release's (decision 8); the command
+refuses its id, `paapeos`.
+
 ### 3. Apps and programs are items of the engine of ADR 34
 
 There is no second engine. Two kinds of item are added, `app` and `program`;

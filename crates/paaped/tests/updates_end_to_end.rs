@@ -10,7 +10,8 @@
 //! installed by root's helper, over a package manager the test plays.
 //! An app of an index somebody else publishes, served by the test, is
 //! installed, told of, refused when its bytes are not the ones listed, and
-//! updated (ADR 59).
+//! updated (ADR 59). The index `paapeos app index` writes for the bookmarks
+//! example is read by the server, and the app is installed from it.
 
 mod support;
 
@@ -1239,4 +1240,80 @@ hours = 1
     let (was, is) = (before.app.origin.unwrap(), after.origin.unwrap());
     assert_eq!((&was.index, &was.address), (&is.index, &is.address));
     assert!(run.to.ends_with(&is.digest) && was.digest != is.digest);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn the_index_an_app_writes_of_itself_is_accepted_and_the_app_installs_from_it() {
+    let example = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../examples/apps/bookmarks/paapeos-app.toml");
+    let text = std::fs::read_to_string(example).unwrap();
+    // One host: the published files, and the app itself at its endpoint.
+    let host = StaticHost::default();
+    let parsed = paapeos_core::apps::Manifest::from_toml(&text).unwrap();
+    let served = serde_json::to_value(parsed).unwrap();
+    let app = Router::new()
+        .route("/{name}", get(static_file))
+        .with_state(host.clone())
+        .route(
+            "/.well-known/paapeos/manifest",
+            get(move || async move { Json(served) }),
+        );
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let authority = listener.local_addr().unwrap().to_string();
+    let base = format!("http://{authority}");
+    tokio::spawn(async move {
+        let _ = axum::serve(listener, app).await;
+    });
+    let extra = format!(
+        "[app_platform]\nenabled = true\nallowed_hosts = [\"{authority}\"]\n\n[updates]\nenabled = true\n"
+    );
+    let options = LabOptions {
+        extra,
+        ..LabOptions::default()
+    };
+    let lab = Lab::start_with("updates-own-index", options).await;
+
+    let work = TempDir::new("app-index");
+    let manifest = work.path().join("paapeos-app.toml");
+    let out = work.path().join("dist");
+    // Writes the index of `text` with the command and publishes it.
+    let write = |text: String, previous: bool| {
+        let (lab, host, base) = (&lab, &host, &base);
+        let (manifest, out) = (&manifest, &out);
+        async move {
+            std::fs::write(manifest, text).unwrap();
+            let index = out.join("index.json");
+            let mut args = vec!["app", "index", manifest.to_str().unwrap()];
+            args.extend(["--id", "home", "--name", "Home apps", "--base", base]);
+            args.extend(["--out", out.to_str().unwrap()]);
+            if previous {
+                args.extend(["--previous", index.to_str().unwrap()]);
+            }
+            command(lab, &args).await.unwrap();
+            let mut files = host.lock().unwrap();
+            for entry in std::fs::read_dir(out).unwrap() {
+                let entry = entry.unwrap();
+                let name = entry.file_name().into_string().unwrap();
+                files.insert(name, std::fs::read(entry.path()).unwrap());
+            }
+        }
+    };
+
+    write(text.clone(), false).await;
+    let address = format!("{base}/index.json");
+    let added = command(&lab, &["updates", "index", "add", &address])
+        .await
+        .unwrap();
+    assert!(added.contains("Home apps (home): 1"), "{added}");
+    let mut install = vec!["updates", "install", "home", "bookmarks"];
+    install.extend(["--endpoint", &base, "--yes"]);
+    let installed = command(&lab, &install).await.unwrap();
+    assert!(installed.contains("Installed bookmarks"), "{installed}");
+
+    // The next version, written over the first index, is offered.
+    let newer = text.replace("version = \"0.1.0\"", "version = \"0.2.0\"");
+    write(newer, true).await;
+    let overview = scan(&lab).await;
+    let found = item(&overview, "app:apps/home/bookmarks");
+    assert_eq!(found.candidate.as_ref().unwrap().version, "0.2.0");
 }
