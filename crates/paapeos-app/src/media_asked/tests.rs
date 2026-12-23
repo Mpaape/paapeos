@@ -21,6 +21,8 @@ use std::time::Duration;
 struct Manager {
     /// It was written before these routes.
     older: bool,
+    /// It does not say how many episodes a season has.
+    uncounted: bool,
     made: AtomicU64,
     /// What reached it, and what it follows.
     asked: Mutex<Vec<(u64, Option<Vec<u32>>)>>,
@@ -83,7 +85,7 @@ impl RequestProvider for Manager {
         }
         let season = |number, state| Season {
             number,
-            episodes: Some(2),
+            episodes: (!self.uncounted).then_some(2),
             date: None,
             state,
         };
@@ -424,6 +426,26 @@ async fn a_request_is_taken_back_by_who_asked_or_by_an_operator_alone() {
 }
 
 #[tokio::test]
+async fn who_may_only_look_at_the_manager_now_takes_nothing_back() {
+    let mut house = house();
+    let request = house.ask("ana", &film()).await.unwrap();
+    let rules = "[services.asks]\npeople = { ana = \"read\" }\n";
+    let providers = Providers {
+        requests: house.service.providers.requests.clone(),
+        ..Providers::default()
+    };
+    let service = Service::new(providers, Vec::new(), Duration::from_millis(500))
+        .with_audit(stamped(house.store.clone()))
+        .with_state(house.store.clone())
+        .with_access(toml::from_str(rules).unwrap());
+    house.service = Arc::new(service);
+    assert!(!house.followed("ana").await[0].can_cancel);
+    let answer = house.cancel("ana", &request).await;
+    assert!(matches!(answer, Err(RequestError::Missing)));
+    assert_eq!(house.manager.tracked.lock().unwrap().len(), 1);
+}
+
+#[tokio::test]
 async fn a_request_nobody_is_known_to_have_made_is_an_operators() {
     let house = house();
     house
@@ -507,6 +529,20 @@ async fn each_episode_of_the_seasons_asked_for_is_searched_for() {
         ["s2e1 es", "s2e2 es", "s4e1 es", "s4e2 es"]
     );
     assert_eq!(house.subtitle().await, SubtitleState::NotFound);
+}
+
+#[tokio::test]
+async fn a_subtitle_nothing_was_looked_for_is_not_said_to_be_there() {
+    let uncounted = Manager {
+        uncounted: true,
+        ..Manager::default()
+    };
+    let house = house_of(uncounted, false, Ok(Asked::Found));
+    house.ask("ana", &with(series(&[2]), "pt")).await.unwrap();
+    house.manager.arrives("1", Progress::Available);
+    house.looks(1).await;
+    assert!(house.searches().is_empty());
+    assert_eq!(house.subtitle().await, SubtitleState::Failed);
 }
 
 #[tokio::test]

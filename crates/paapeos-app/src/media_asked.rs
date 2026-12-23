@@ -369,16 +369,16 @@ impl Service {
             item.can_cancel = item.state.is_open()
                 && self.audit_log.is_some()
                 && self.request_source(source).is_some_and(|provider| {
-                    provider.withdraws() && (theirs || self.may_cancel_any(who, &provider.source))
+                    provider.withdraws() && self.may_cancel(who, &provider.source, theirs)
                 });
             item.subtitle = record.and_then(|one| one.subtitle).map(|wish| wish.told());
         }
     }
 
-    /// Whether `who` takes back anybody's request: an operator, with the
-    /// actions of the source.
-    fn may_cancel_any(&self, who: &Principal, source: &str) -> bool {
-        who.role.may_act() && self.operates(source, Capability::Requests)
+    /// Whether `who` takes back a request that is `theirs`, or anybody's as
+    /// an operator; either way only with the actions of the source.
+    fn may_cancel(&self, who: &Principal, source: &str, theirs: bool) -> bool {
+        (theirs || who.role.may_act()) && self.operates(source, Capability::Requests)
     }
 
     /// Takes the request `request` of `source` back: only who asked for it,
@@ -416,7 +416,7 @@ impl Service {
         // else and for one that does not exist.
         let Some(provider) = provider
             .filter(|provider| provider.withdraws())
-            .filter(|provider| theirs || self.may_cancel_any(who, &provider.source))
+            .filter(|provider| self.may_cancel(who, &provider.source, theirs))
             .filter(|_| valid_request(request))
         else {
             refused("no such request of theirs").await?;
@@ -535,6 +535,11 @@ impl Service {
         let works = self
             .timed(works(provider.provider.as_ref(), found, id))
             .await?;
+        // The manager does not say which episodes there are.
+        if works.is_empty() {
+            wish.state = SubtitleState::Failed;
+            return keep(&wish).await;
+        }
         for _ in 0..EPISODES_A_ROUND {
             let Some(work) = works.get(wish.done) else {
                 wish.state = match (wish.broke, wish.missed) {
