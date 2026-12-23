@@ -394,7 +394,7 @@ pub fn sign_out(doing: bool, i18n: &I18n, lang: Lang) -> String {
 #[must_use]
 pub fn download(name: &str, state: &Download, i18n: &I18n, lang: Lang) -> String {
     let t = |key: &'static str| i18n.t(lang, key);
-    let said = |key: &str| escape(&t(key).replace("{name}", name));
+    let said = |key: &'static str| escape(&t(key).replace("{name}", name));
     let problem = |text: &str| {
         let text = escape(text);
         format!("<p class=\"problem\" role=\"alert\">{text}</p>")
