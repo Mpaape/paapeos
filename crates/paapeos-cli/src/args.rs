@@ -7,7 +7,7 @@ use clap_complete::Shell;
 use paapeos_core::credentials::ActorKind;
 use paapeos_core::model::Role as CoreRole;
 use paapeos_core::model::{Module, WorkloadKind, WorkloadRef};
-use paapeos_core::pool::{Arch, Input, MachineId, Os, TaskId};
+use paapeos_core::pool::{Arch, Digest, Input, MachineId, Os, TaskId};
 use paapeos_core::presentation::i18n::Lang;
 use std::ffi::OsString;
 use std::path::PathBuf;
@@ -970,11 +970,11 @@ pub enum PoolCommand {
 /// What `paapeos pool bundles` does.
 #[derive(Debug, Clone, Subcommand)]
 pub enum BundleCommand {
-    /// Send a tar archive to the server, which keeps it under the SHA-256
-    /// of its content; run it again to go on after an interruption
-    /// (operator; audited).
+    /// Send a tar archive, or the image of a virtual machine, to the
+    /// server, which keeps it under the SHA-256 of its content; run it again
+    /// to go on after an interruption (operator; audited).
     Add {
-        /// The tar archive.
+        /// The tar archive, or the image.
         file: PathBuf,
     },
     /// Remove a bundle that no unfinished task names. Asks first
@@ -2339,7 +2339,7 @@ pub struct RunArgs {
     /// tie-break; repeatable.
     #[arg(long = "prefer", value_parser = parse::key_value, value_name = "KEY=VALUE")]
     pub preferred: Vec<(String, String)>,
-    /// A runner it accepts: process, container or cluster; repeatable
+    /// A runner it accepts: process, container, cluster or vm; repeatable
     /// [default: any that can run it].
     #[arg(long = "runner", value_enum)]
     pub runners: Vec<RunnerArg>,
@@ -2354,6 +2354,10 @@ pub struct RunArgs {
     /// `--` is then the program and its arguments, instead of the image's.
     #[arg(long)]
     pub image: Option<String>,
+    /// Run what follows `--` in a virtual machine started from this image, a
+    /// file named by its content, sha256:HEX.
+    #[arg(long, value_name = "DIGEST", conflicts_with = "image")]
+    pub vm_image: Option<Digest>,
     /// An environment variable, NAME=VALUE; repeatable.
     #[arg(long = "env", value_parser = parse::key_value, value_name = "NAME=VALUE")]
     pub env: Vec<(String, String)>,
@@ -2408,6 +2412,8 @@ pub enum RunnerArg {
     Container,
     /// A container on a node of a cluster.
     Cluster,
+    /// A virtual machine of its own, on the machine.
+    Vm,
 }
 
 /// Whether a task may run again on its own.

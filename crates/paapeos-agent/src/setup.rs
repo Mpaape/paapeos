@@ -23,7 +23,8 @@
 //! ```
 
 use crate::exec::{
-    find_program, ContainerExecutor, Engine, EngineKind, Executor, Executors, ProcessExecutor,
+    find_program, ContainerExecutor, Emulator, Engine, EngineKind, Executor, Executors,
+    ProcessExecutor, VmExecutor,
 };
 use crate::facts::{self, Announce};
 use crate::inputs::Inputs;
@@ -33,7 +34,7 @@ use anyhow::Context as _;
 use paapeos_client::{Client, ClientConfig, ClientError};
 use paapeos_core::api::pool::JoinRequest;
 use paapeos_core::model::time::now_unix;
-use paapeos_core::pool::{validate_name, UpgradeMode};
+use paapeos_core::pool::{limits, validate_name, UpgradeMode};
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Duration;
@@ -115,6 +116,9 @@ pub struct RunOptions {
     /// The container engines to try, in order; empty offers no container
     /// runner.
     pub engines: Vec<EngineKind>,
+    /// Whether virtual machines are offered, where the machine has an
+    /// emulator that answers and room for one.
+    pub virtual_machines: bool,
     /// Where input bundles are looked up before the server is asked for
     /// them; `bundles` in the agent's directory when `None`.
     pub bundles: Option<PathBuf>,
@@ -133,12 +137,13 @@ pub struct RunOptions {
 }
 
 impl Default for RunOptions {
-    /// Ten seconds of grace, Podman or else Docker, the agent's own bundle
-    /// directory, the default output buffer and no upgrades.
+    /// Ten seconds of grace, Podman or else Docker, virtual machines where
+    /// they can run, the agent's own bundle directory, the default output buffer and no upgrades.
     fn default() -> RunOptions {
         RunOptions {
             grace: Duration::from_secs(10),
             engines: vec![EngineKind::Podman, EngineKind::Docker],
+            virtual_machines: true,
             bundles: None,
             log_buffer_bytes: crate::logs::PENDING_DEFAULT_BYTES,
             load: crate::facts::Load::Measured,
@@ -175,9 +180,15 @@ pub fn warn_if_plain(server: &str) {
     }
 }
 
-/// The runners this machine offers: processes always, and containers with
-/// the first of `engines` that answers. On Android no engine is looked for.
-pub async fn executors(engines: &[EngineKind], grace: Duration) -> Executors {
+/// The runners this machine offers: processes always, containers with the
+/// first of `engines` that answers, and with `virtual_machines` those too,
+/// where an emulator answers and the machine has the memory for the smallest
+/// one and as much again for itself. On Android no engine is looked for.
+pub async fn executors(
+    engines: &[EngineKind],
+    virtual_machines: bool,
+    grace: Duration,
+) -> Executors {
     let engines = if cfg!(target_os = "android") {
         &[]
     } else {
@@ -190,6 +201,26 @@ pub async fn executors(engines: &[EngineKind], grace: Duration) -> Executors {
             "containers run with this engine"
         );
         executors.push(Arc::new(ContainerExecutor::new(engine, grace)));
+    }
+    if virtual_machines && facts::total_memory() >= 2 * limits::VM_MEMORY_MIN_BYTES {
+        if let Some(emulator) = Emulator::detect().await {
+            tracing::info!(
+                emulator = %emulator.program.display(),
+                "virtual machines run with this emulator"
+            );
+            #[cfg(target_os = "linux")]
+            if let Err(error) = std::fs::File::options()
+                .read(true)
+                .write(true)
+                .open("/dev/kvm")
+            {
+                tracing::warn!(
+                    "this account cannot use /dev/kvm ({error}): virtual machines run without \
+                     the processor's support, many times slower"
+                );
+            }
+            executors.push(Arc::new(VmExecutor::new(emulator)));
+        }
     }
     Executors::new(executors)
 }
@@ -262,7 +293,8 @@ pub async fn join(paths: &AgentPaths, options: JoinOptions) -> anyhow::Result<St
         gpus: gpus.clone(),
         phone: options.phone,
     };
-    let executors = executors(&RunOptions::default().engines, Duration::from_secs(10)).await;
+    let defaults = RunOptions::default();
+    let executors = executors(&defaults.engines, defaults.virtual_machines, defaults.grace).await;
     let registration = facts::registration(&announce, executors.runners(), &paths.work_dir());
     registration.validate().map_err(|error| {
         anyhow::anyhow!("this machine cannot be described to the pool: {error}")
@@ -330,7 +362,7 @@ pub async fn agent(
         .create()
         .with_context(|| format!("cannot create {}", paths.root().display()))?;
     warn_if_plain(&state.server);
-    let executors = executors(&options.engines, options.grace).await;
+    let executors = executors(&options.engines, options.virtual_machines, options.grace).await;
     let mut registration =
         facts::registration(&announce(state), executors.runners(), &paths.work_dir());
     if let Some(report) = &mut registration.packages {
@@ -347,6 +379,7 @@ pub async fn agent(
         state.ca_pem.as_deref(),
     )?;
     let inputs = Inputs::new(options.bundles.unwrap_or_else(|| paths.bundles_dir()), git)
+        .with_images(paths.images_dir())
         .with_server(client.clone());
     Ok(Agent {
         packages_root: Some(PathBuf::from("/")),

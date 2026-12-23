@@ -2106,6 +2106,7 @@ async fn machine(dir: &Path, url: &str, client: &Client) -> anyhow::Result<paape
     let options = RunOptions {
         grace: Duration::from_secs(2),
         engines: Vec::new(),
+        virtual_machines: false,
         ..RunOptions::default()
     };
     setup::agent(&paths, &state, options).await

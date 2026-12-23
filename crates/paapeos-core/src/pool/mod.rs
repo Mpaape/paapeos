@@ -102,7 +102,7 @@ pub use schedule::{
 pub use task::{
     steers_program, ContainerSpec, Digest, EnvVar, GpuRequest, Input, InputMismatch, Isolation,
     MachineRefusal, NetworkAccess, Priority, ProcessSpec, Requirements, RetryPolicy, Task, TaskId,
-    TaskRequest, TaskSpec, TaskState, REDACTED,
+    TaskRequest, TaskSpec, TaskState, VmSpec, REDACTED,
 };
 pub use timing::{Timing, TimingError};
 pub use upgrade::{UpgradeMode, UpgradeSettings};

@@ -271,7 +271,8 @@ pub mod task {
     use super::{choice, lines, number, pairs, required, text, FieldError, Problem, Values};
     use crate::pool::{
         limits, Arch, ContainerSpec, EnvVar, GpuRequest, Input, Isolation, NetworkAccess, PhoneUse,
-        Priority, ProcessSpec, Requirements, RetryPolicy, TaskRequest, TaskSpec,
+        Priority, ProcessSpec, Requirements, RetryPolicy, TaskRequest, TaskSpec, ValidationError,
+        VmSpec,
     };
 
     /// The task's name.
@@ -280,13 +281,13 @@ pub mod task {
     pub const KIND: &str = "kind";
     /// The operator's profile it runs under.
     pub const PROFILE: &str = "profile";
-    /// What runs it: `process` or `container`.
+    /// What runs it: `process`, `container` or `vm`.
     pub const RUNNER: &str = "runner";
     /// The program (a process), or the program instead of the image's own.
     /// Sent as `program`: `command` is what a front end sends the form's
     /// [`Command`](crate::presentation::ui::Command) under.
     pub const COMMAND: &str = "program";
-    /// The image of a container.
+    /// The image of a container, or the digest of a virtual machine's.
     pub const IMAGE: &str = "image";
     /// The program's arguments, one on each line.
     pub const ARGS: &str = "args";
@@ -338,7 +339,7 @@ pub mod task {
     ];
 
     /// The runners a task of the form can use.
-    pub const RUNNERS: [&str; 2] = ["process", "container"];
+    pub const RUNNERS: [&str; 3] = ["process", "container", "vm"];
     /// The values of [`ISOLATION`].
     pub const ISOLATIONS: [&str; 2] = ["best_effort", "required"];
     /// The values of [`NETWORK`].
@@ -530,6 +531,23 @@ pub mod task {
                 args,
                 env,
             })
+        } else if runner == "vm" {
+            let image = required(values, IMAGE, &mut errors).map(str::parse);
+            let command = required(values, COMMAND, &mut errors).unwrap_or_default();
+            match image {
+                Some(Ok(image)) => TaskSpec::VirtualMachine(VmSpec {
+                    image,
+                    command: command.to_string(),
+                    args,
+                    env,
+                }),
+                Some(Err(error)) => {
+                    let error: ValidationError = error;
+                    errors.push(FieldError::new(IMAGE, Problem::Rule(error.to_string())));
+                    TaskSpec::Unknown
+                }
+                None => TaskSpec::Unknown,
+            }
         } else {
             let command = required(values, COMMAND, &mut errors).unwrap_or_default();
             TaskSpec::Process(ProcessSpec {
@@ -780,6 +798,28 @@ pub mod task {
             };
             assert_eq!(container.image, "registry.example.org/tools:1");
             assert_eq!(container.command.as_deref(), Some("make"));
+        }
+
+        #[test]
+        fn a_virtual_machine_needs_the_digest_of_an_image_and_a_command() {
+            let mut values = filled();
+            values.insert(RUNNER.into(), "vm".into());
+            values.remove(COMMAND);
+            values.insert(IMAGE.into(), "alpine".into());
+            let found = problems(&values);
+            assert_eq!(found[0], (COMMAND.to_string(), Problem::Required));
+            assert!(
+                matches!(&found[1], (field, Problem::Rule(rule)) if field == IMAGE && rule.contains("sha256")),
+                "{found:?}"
+            );
+            let digest = format!("sha256:{}", "a".repeat(64));
+            values.insert(IMAGE.into(), digest.clone());
+            values.insert(COMMAND.into(), "make".into());
+            let TaskSpec::VirtualMachine(vm) = read(&values).unwrap().spec else {
+                panic!("a virtual machine");
+            };
+            assert_eq!(vm.image.to_string(), digest);
+            assert_eq!(vm.command, "make");
         }
 
         #[test]
