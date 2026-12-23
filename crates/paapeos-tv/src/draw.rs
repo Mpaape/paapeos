@@ -482,6 +482,41 @@ fn art_html(out: &mut String, at: Position, item: &Item) {
 }
 
 fn row_html(out: &mut String, row: usize, part: &Row) {
+    let band = match part.shape {
+        Shape::Control => "band row controls",
+        Shape::Track => "band row choices",
+        Shape::Season => "band row seasons",
+        Shape::Request => "band row request",
+        Shape::Subtitles => "band row subtitles",
+        Shape::Language => "band row tongue",
+        Shape::Ready => "band row tongue ready",
+        Shape::Field => "band row keys input",
+        Shape::Letters | Shape::Words => "band row keys",
+        Shape::Best => "band row found",
+        Shape::Chip => "band row chips",
+        Shape::Computer => "band row computers",
+        _ => "band row",
+    };
+    let _ = write!(out, r#"<section class="{band}" id="{}">"#, band_id(row));
+    tag(out, "h2", "", &part.title);
+    tag(out, "p", "note", part.note.as_deref().unwrap_or(""));
+    let _ = write!(out, r#"<div class="track" id="{}">"#, track_id(row));
+    things_html(out, row, part, 0);
+    out.push_str("</div></section>");
+}
+
+/// The things of the row of a band from the one at `from` on, to be added to
+/// those the page has already.
+#[must_use]
+pub fn items_html(bands: &[Band], row: usize, from: usize) -> String {
+    let mut out = String::new();
+    if let Some(Band::Part(Part::Row(part))) = bands.get(row) {
+        things_html(&mut out, row, part, from);
+    }
+    out
+}
+
+fn things_html(out: &mut String, row: usize, part: &Row, from: usize) {
     let shape = match part.shape {
         Shape::Poster => "poster",
         Shape::Panel => "panel",
@@ -502,26 +537,7 @@ fn row_html(out: &mut String, row: usize, part: &Row) {
         Shape::Game => "game",
         Shape::Computer => "computer",
     };
-    let band = match part.shape {
-        Shape::Control => "band row controls",
-        Shape::Track => "band row choices",
-        Shape::Season => "band row seasons",
-        Shape::Request => "band row request",
-        Shape::Subtitles => "band row subtitles",
-        Shape::Language => "band row tongue",
-        Shape::Ready => "band row tongue ready",
-        Shape::Field => "band row keys input",
-        Shape::Letters | Shape::Words => "band row keys",
-        Shape::Best => "band row found",
-        Shape::Chip => "band row chips",
-        Shape::Computer => "band row computers",
-        _ => "band row",
-    };
-    let _ = write!(out, r#"<section class="{band}" id="{}">"#, band_id(row));
-    tag(out, "h2", "", &part.title);
-    tag(out, "p", "note", part.note.as_deref().unwrap_or(""));
-    let _ = write!(out, r#"<div class="track" id="{}">"#, track_id(row));
-    for (column, item) in part.items.iter().enumerate() {
+    for (column, item) in part.items.iter().enumerate().skip(from) {
         let at = Position { row, column };
         let _ = write!(
             out,
@@ -567,7 +583,6 @@ fn row_html(out: &mut String, row: usize, part: &Row) {
         }
         out.push_str("</article>");
     }
-    out.push_str("</div></section>");
 }
 
 /// A card of the requests or of the search: a picture, when the server has
@@ -670,6 +685,7 @@ fn sign(leads: &crate::page::Leads) -> &'static str {
     use crate::media::Control;
     match leads {
         crate::page::Leads::Play(crate::games::Play::Computer(_)) => " machine",
+        crate::page::Leads::Play(crate::games::Play::Console(_)) => " console",
         crate::page::Leads::Playback(control) => match control {
             Control::Toggle | Control::Pause | Control::Resume => " toggle",
             Control::Jump(by) if *by < 0 => " back",

@@ -126,15 +126,18 @@ impl Service {
         let Some(following) = answer else {
             return (MediaPlace::Refused, requests::refused(tx));
         };
+        // A request manager, or a media manager whose queue was not read.
         let name = |id: &str| {
-            let requests = self.providers.requests.iter();
-            requests
-                .filter(|source| source.request_id() == Some(id))
-                .map(|source| source.name())
-                .next()
+            let (requests, queues) = (&self.providers.requests, &self.providers.downloads);
+            let asked = requests.iter().find(|one| one.request_id() == Some(id));
+            asked
+                .map(|one| one.name())
+                .or_else(|| Some(queues.iter().find(|one| one.source == id)?.name()))
                 .unwrap_or_else(|| id.to_owned())
         };
-        (MediaPlace::Shown, requests::followed(tx, &following, &name))
+        let managed = self.has_requests(tx.asker);
+        let screen = requests::followed(tx, &following, managed, &name);
+        (MediaPlace::Shown, screen)
     }
 
     /// The one search over what the house has and what can be asked for,

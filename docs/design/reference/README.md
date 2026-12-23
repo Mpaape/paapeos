@@ -20,6 +20,7 @@ These references contain no private service addresses or personal library data.
 | TV home | [PNG](tv-home.png) |
 | TV title details | [PNG](tv-details.png) |
 | This television | [PNG](tv-this-tv.png) |
+| TV games | [PNG](tv-games.png) |
 
 ## Portal
 
@@ -40,6 +41,8 @@ and services. Every shortcut must lead to a working destination.
 
 ![This television](tv-this-tv.png)
 
+![TV games](tv-games.png)
+
 The owner replaced the television's look in December 2026
 ([#121](https://github.com/Mpaape/paapeos/issues/121)). What it fixes:
 
@@ -59,6 +62,9 @@ The owner replaced the television's look in December 2026
 - The night city is the ground of the home, and dimmed elsewhere. A title's
   page has the title's own picture from the media server.
 - The next row always shows at the bottom edge.
+- Where to play is one row of tiles, the computers and then the consoles, each
+  with its picture, its name and its state: aqua for what is ready or chosen,
+  quiet for the rest.
 - Pictures come from the server, never from the package. Focus returns to
   where it was on Return.
 

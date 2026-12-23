@@ -90,7 +90,7 @@ pub enum Shape {
     Chip,
     /// A game of a shelf: its cover, large, and no words under it.
     Game,
-    /// A place to play: a computer, its name and its state.
+    /// A place to play: a computer or a console, its name and its state.
     Computer,
 }
 
@@ -217,7 +217,7 @@ pub enum Leads {
     Choose(crate::asking::Pick),
     /// Take back the request with this identifier: asked first, then done.
     Withdraw(String),
-    /// The field where a search is written.
+    /// The search, and in it the field that is written in.
     Search,
     /// Search for what is written.
     Results,
@@ -242,7 +242,7 @@ pub enum Leads {
     Erase,
     /// Empty the search.
     Clear,
-    /// A gaming computer or a game of a library.
+    /// A gaming computer, a console or a game of a library.
     Play(crate::games::Play),
     /// Nowhere: it is only read.
     #[default]
@@ -348,7 +348,10 @@ fn card(card: &Card) -> Item {
 /// state, and other words are read as "heading: value".
 fn line(labels: &[&str], cells: &[Cell]) -> Item {
     let words = |cell: &Cell| match cell {
-        Cell::Text { text } | Cell::Code { text } | Cell::Warning { text } => Some(text.clone()),
+        Cell::Text { text }
+        | Cell::Code { text }
+        | Cell::Warning { text }
+        | Cell::Open { text, .. } => Some(text.clone()),
         _ => None,
     };
     let mut item = Item {

@@ -1,8 +1,8 @@
 //! TV title search, film details and explicit acquisition confirmation.
 use super::follow::today;
 use super::{
-    js, message, net, no_house, show as show_again, sign_out, tr, with, App, Ask, Band, Leads,
-    MediaTarget, Part, Place, Position,
+    games, js, message, net, no_house, show as show_again, sign_out, tr, with, App, Ask, Band,
+    Leads, MediaTarget, Part, Place, Position,
 };
 use crate::asking::{withdrawn, Askable, Choice, Pick};
 use crate::draw;
@@ -272,7 +272,9 @@ fn field(app: &App) -> Option<HtmlInputElement> {
 
 /// The first row of the answers, beside the letters.
 fn beside(app: &App) -> Option<usize> {
-    first(app, Shape::Cover).or_else(|| first(app, Shape::Best))
+    [Shape::Cover, Shape::Game, Shape::Best]
+        .into_iter()
+        .find_map(|shape| first(app, shape))
 }
 
 fn draw_search(app: &mut App, fresh: bool) {
@@ -388,13 +390,12 @@ async fn search(
     let encoded = js_sys::encode_uri_component(&query)
         .as_string()
         .unwrap_or_default();
-    let routes = rules::routes(&server, &encoded);
     let mut tries = 0;
     loop {
         // Only the first answer takes the focus: later the person may be
         // anywhere.
         let first = take && tries == 0;
-        if !look(shown, &server, &routes, token.as_deref(), turn, first).await {
+        if !look(shown, &server, &encoded, token.as_deref(), turn, first).await {
             return;
         }
         let wait = super::failure::wait_ms(tries);
@@ -411,14 +412,15 @@ async fn search(
 async fn look(
     shown: u32,
     server: &str,
-    [everywhere, asking]: &[String; 2],
+    encoded: &str,
     token: Option<&str>,
     turn: u32,
     take: bool,
 ) -> bool {
-    let mut reply = net::json::<Everywhere>("GET", everywhere, None, token).await;
+    let [everywhere, asking] = rules::routes(server, encoded);
+    let mut reply = net::json::<Everywhere>("GET", &everywhere, None, token).await;
     if matches!(reply, Err(net::Failure::Status(status, _)) if rules::falls_back(status)) {
-        reply = net::json::<Asking>("GET", asking, None, token)
+        reply = net::json::<Asking>("GET", &asking, None, token)
             .await
             .map(|ask| Everywhere {
                 house: Vec::new(),
@@ -426,11 +428,13 @@ async fn look(
             });
     }
     let mut passes = false;
+    let games = games::find(server, encoded, token).await;
     let sign_in = with(|app| {
         if app.shown != shown || TURN.get() != turn {
             return false;
         }
-        if matches!(reply, Err(net::Failure::Status(403, _))) {
+        // Whoever may only look for games still finds them.
+        if matches!(reply, Err(net::Failure::Status(403, _))) && games.is_none() {
             app.account.refuse(Entry::Request);
         }
         if matches!(reply, Err(net::Failure::Status(401, _))) {
@@ -438,13 +442,21 @@ async fn look(
             return true;
         }
         let bands = match reply {
-            Ok(data) => rules::answers(&data, tr()),
+            Ok(data) => rules::answers(&data, games, tr()),
+            Err(net::Failure::Status(403 | 404, _)) if games.is_some() => {
+                rules::answers(&Everywhere::default(), games, tr())
+            }
             Err(net::Failure::Status(404, _)) => vec![rules::no_asking(tr())],
             // Beside the letters, which stay to be written with.
             Err(error) => {
                 passes = super::failure::passes(&error);
                 let said = super::failure::line("search", &error);
-                vec![message("", &said, None, true)]
+                let mut bands = games
+                    .filter(|games| *games != crate::games::Found::default())
+                    .map(|games| rules::answers(&Everywhere::default(), Some(games), tr()))
+                    .unwrap_or_default();
+                bands.push(message("", &said, None, true));
+                bands
             }
         };
         FOUND.set(bands);

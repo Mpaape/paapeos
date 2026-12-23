@@ -3287,6 +3287,24 @@
           "type": "object"
         },
         {
+          "description": "One video converter (ADR 61): what it says of itself, and its\nsettings.",
+          "properties": {
+            "converter": {
+              "description": "Its service id.",
+              "type": "string"
+            },
+            "kind": {
+              "const": "converter",
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind",
+            "converter"
+          ],
+          "type": "object"
+        },
+        {
           "description": "The files of the reader's sources whose name holds a text\n(ADR 36).",
           "properties": {
             "kind": {

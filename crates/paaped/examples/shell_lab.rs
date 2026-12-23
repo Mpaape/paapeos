@@ -36,6 +36,10 @@
 //! may be installed from that address (the browser test installs the bookmarks
 //! example to draw its chart).
 
+#[path = "../../paapeos-providers/src/gbs_control/stand_in.rs"]
+#[allow(dead_code)]
+mod stand_in;
+
 use axum::body::{Body, Bytes};
 use axum::http::{header, Method, StatusCode, Uri};
 use axum::response::Response;
@@ -1445,6 +1449,29 @@ fn authority(dir: &Path) -> anyhow::Result<PathBuf> {
     Ok(file)
 }
 
+/// A video converter with two consoles (ADR 61), whose slots were saved as it
+/// draws now.
+fn converter(device: &stand_in::StandIn) -> String {
+    let mut held = device.device.lock().expect("the converter");
+    held.saved = held.options;
+    format!(
+        r#"
+[[services]]
+id = "converter"
+name = "Converter"
+adapter = "gbs-control"
+url = "http://127.0.0.1:{}"
+[services.options]
+socket_port = {}
+consoles = [
+  {{ name = "Dreamcast", slot = "A", input = "HDMI 1" }},
+  {{ name = "Mega Drive", slot = "B", input = "HDMI 2" }},
+]
+"#,
+        device.port, device.socket
+    )
+}
+
 fn config_toml(
     dir: &Path,
     listen: u16,
@@ -2080,10 +2107,10 @@ async fn main() -> anyhow::Result<()> {
     let port = lab_port(&dir)?;
     let program = paaped()?;
     let config = dir.join("config.toml");
-    std::fs::write(
-        &config,
-        config_toml(&dir, port, &upstream, &token, &dns, &program)?,
-    )?;
+    let device = stand_in::StandIn::start().await;
+    let mut text = config_toml(&dir, port, &upstream, &token, &dns, &program)?;
+    text.push_str(&converter(&device));
+    std::fs::write(&config, text)?;
 
     let log = std::fs::File::create(dir.join("paaped.log"))?;
     let mut server = Server(

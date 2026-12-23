@@ -16,6 +16,7 @@ use paapeos_core::presentation::ui::{
     Block, Card, CardCommand, CardStyle, Cell, Choice, Column, Command, Field, FieldKind, Meter,
     Screen, Status, Target, Tone,
 };
+use paapeos_core::service::Capability;
 use serde_json::json;
 
 /// The width asked of a poster beside a title of the house.
@@ -282,10 +283,16 @@ fn request(tx: &Texts, item: &Followed, operator: bool, today: &str) -> Card {
     card
 }
 
-/// What was asked for, in three groups, under the search. `name` is what a
+/// What was asked for, in three groups, under the search. `managed` says
+/// whether the reader has a request manager to follow, and `name` what a
 /// source that did not answer is called.
 #[must_use]
-pub fn followed(tx: &Texts, following: &Following, name: &dyn Fn(&str) -> String) -> Screen {
+pub fn followed(
+    tx: &Texts,
+    following: &Following,
+    managed: bool,
+    name: &dyn Fn(&str) -> String,
+) -> Screen {
     let operator = tx.caller.is_some_and(|who| who.role.may_act());
     let today = today();
     let mut blocks = vec![search(tx, "")];
@@ -320,7 +327,9 @@ pub fn followed(tx: &Texts, following: &Following, name: &dyn Fn(&str) -> String
         .errors
         .iter()
         .any(|error| error.error == crate::media_follow::UNREAD_REQUESTS);
-    if following.items.is_empty() && !unread {
+    if !managed && operator {
+        blocks.push(tx.not_configured(tx.t("media.requests"), tx.hint_for(Capability::Requests)));
+    } else if following.items.is_empty() && !unread {
         blocks.push(sentence(tx.t("requests.none")));
     }
     screen(tx.t("requests.title"), blocks)
