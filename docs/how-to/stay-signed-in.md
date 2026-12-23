@@ -40,8 +40,8 @@ paaped --config config.toml --check
 
 ## 3. Sign in and tick "Remember this device"
 
-Open paapeOS, paste the token on the sign-in page and tick **Remember this
-device**. The hint under the box says the lengths this server uses. Leave
+Open paapeOS, open **I have a token** on the sign-in page, paste it and tick
+**Remember this device**. The hint under the box says the lengths this server uses. Leave
 it off on a shared device: the session then ends after `session_hours`.
 
 A remembered session renews itself as it is used, so opening paapeOS from
@@ -57,13 +57,14 @@ device](sign-in-on-a-new-device.md).
 
 ## 4. See and revoke devices
 
-**Devices**, next to your name at the top of every page (`/sessions`),
+**Devices** (`/sessions`), next to your name at the top of every page, and in
+the shell in **All apps** and under your name in **Settings**,
 lists the browsers and programs signed in: the device, who signed in, when
 it was last used and when it ends unless it is used again. "This device" marks the one you are using.
 
 - **Sign out here** ends this device's session.
-- **Revoke** on another row signs that device out at its next request. The
-  others stay signed in.
+- **Revoke** on another row asks first, naming the device, and signs it out at
+  its next request. The others stay signed in.
 
 An operator sees every session; a viewer sees those of their own token.
 From a terminal:
@@ -82,6 +83,12 @@ every session of a token at once, replace the token: remove its
 `[[auth.tokens]]` entry (or give it a new hash) and restart. Sessions
 opened with a token end as soon as the token leaves the configuration,
 changes its hash or changes role, and so do the devices it approved.
+
+**A new hash does not end the credentials of programs** that were issued with
+the old token: they belong to the person, not to the token. After a leak, open
+**Programs** (`/credentials`, or `paapeos agents list`) and revoke whatever you
+do not recognise, or everything issued since the leak. Removing the entry
+altogether does end them.
 
 ## Behind a reverse proxy
 

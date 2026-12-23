@@ -5,6 +5,7 @@
 
 use crate::commands::{confirm, Ctx};
 use crate::config::Settings;
+use crate::explain::Explained;
 use crate::render::{Line, Role};
 use crate::text::clean;
 use crate::{CliError, Texts};
@@ -124,11 +125,31 @@ pub fn told(error: &ClientError, texts: &Texts) -> Told {
 /// cause is there only when `verbose`; `kept`, that a report of it waits.
 #[must_use]
 pub fn error_lines(error: &CliError, texts: &Texts, verbose: bool, kept: bool) -> Vec<String> {
+    lines_of(error, texts, verbose, kept, None)
+}
+
+/// [`error_lines`], with what this command knows besides the error: which
+/// server it asked, and what repairs it there ([`crate::explain`]).
+pub(crate) fn lines_of(
+    error: &CliError,
+    texts: &Texts,
+    verbose: bool,
+    kept: bool,
+    explained: Option<Explained>,
+) -> Vec<String> {
     let CliError::Client(failure) = error else {
         // Already a plain line of the command's own.
         return vec![format!("paapeos: {}", clean(&error.to_string()))];
     };
-    let told = told(failure, texts);
+    let mut told = told(failure, texts);
+    if let Some(Explained { line, todo }) = explained {
+        told = Told {
+            line: clean(&line),
+            todo: todo.map(|todo| clean(&todo)),
+            said: None,
+            ..told
+        };
+    }
     let mut lines = vec![format!("paapeos: {}", told.line)];
     lines.extend(told.said.iter().chain(&told.todo).map(|s| format!("  {s}")));
     if let Some(envelope) = failure.envelope() {

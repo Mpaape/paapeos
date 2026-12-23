@@ -22,6 +22,8 @@ fn of(client: Client, kind: FailureKind, status: Option<u16>) -> Failure {
         url: URL.into(),
         said: "HTTP says so".into(),
         untrusted: false,
+        trouble: None,
+        misfit: None,
     }
 }
 
@@ -116,6 +118,31 @@ fn a_certificate_nobody_vouches_for_says_what_to_do_about_it() {
         assert!(page.contains("ca_cert") && page.contains(URL), "{page}");
         assert!(!page.contains("{url}"));
     }
+}
+
+#[test]
+fn what_is_wrong_with_the_way_there_is_said_as_it_is() {
+    let i18n = i18n();
+    let text = |why: &str| {
+        let reason = format!("connection failed: invalid peer certificate: {why}");
+        let error = ClientError::Unreachable(reason);
+        let failure = Failure::met(Client::Phone, "connecting", URL, &error).unwrap();
+        page(&failure, &i18n, Lang::Pt)
+    };
+    assert!(text("NotValidForName").contains("para outro nome"));
+    assert!(text("Expired").contains("venceu"));
+    let old = ClientError::Incompatible {
+        server: "9.0.0".into(),
+        reason: "the server serves clients from 9.0.0".into(),
+    };
+    let failure = Failure::met(Client::Phone, "sign_in", URL, &old).unwrap();
+    let said = page(&failure, &i18n, Lang::Pt);
+    assert!(said.contains("9.0.0") && said.contains(env!("CARGO_PKG_VERSION")));
+    // Nobody answering is what the failure says already.
+    let away = ClientError::Unreachable("connection refused".into());
+    let failure = Failure::met(Client::Phone, "connecting", URL, &away).unwrap();
+    let general = i18n.t(Lang::Pt, "failure.unreachable.text");
+    assert!(page(&failure, &i18n, Lang::Pt).contains(general));
 }
 
 #[test]

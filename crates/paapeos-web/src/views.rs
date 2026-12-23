@@ -493,6 +493,12 @@ pub(crate) enum LoginProblem {
     SsoFailed,
     /// The person's name at the provider is an API token's name here.
     SsoNameTaken,
+    /// The session this browser had is over.
+    Ended,
+    /// So was the one a form was sent with: nothing of it was saved.
+    NotSaved,
+    /// They just signed out here: nothing is wrong.
+    SignedOut,
 }
 
 impl LoginProblem {
@@ -507,6 +513,27 @@ impl LoginProblem {
             LoginProblem::SsoNotAllowed => Some("auth.sso_not_allowed"),
             LoginProblem::SsoFailed => Some("auth.sso_failed"),
             LoginProblem::SsoNameTaken => Some("auth.sso_name_taken"),
+            LoginProblem::Ended => Some("auth.session_ended"),
+            LoginProblem::NotSaved => Some("auth.not_saved"),
+            LoginProblem::SignedOut => Some("auth.signed_out_here"),
+        }
+    }
+
+    /// Whether it is about the token that was typed: its form stays open.
+    fn of_the_token(self) -> bool {
+        matches!(
+            self,
+            LoginProblem::WrongToken | LoginProblem::TooMany | LoginProblem::Unavailable
+        )
+    }
+}
+
+/// For whoever got past the browser's warning, in a house with an authority
+/// of its own (`own`): where to solve it once and for all (ADR 33).
+fn warned(cx: &Ctx, own: bool) -> Html {
+    html! {
+        @if own {
+            p class="hint" { (cx.t("trust.warned")) " " a href="/trust" { (cx.t("trust.warned_link")) } }
         }
     }
 }
@@ -533,12 +560,21 @@ fn session_terms(cx: &Ctx, auth: &Auth, key: &str) -> String {
         .replace("{max}", &duration(cx, policy.max))
 }
 
-/// The sign-in page: one password field for the API token, and the choice
-/// to stay signed in on this device when the server can keep it.
-pub(crate) fn login(cx: &Ctx, auth: &Auth, next: &str, problem: LoginProblem) -> Html {
+/// The sign-in page: the ways in that need nothing at hand first (the
+/// identity provider, another device, an invitation), then the API token,
+/// folded unless it is the only way or was just refused. `own_authority`
+/// says whether the house has a certificate authority of its own.
+pub(crate) fn login(
+    cx: &Ctx,
+    auth: &Auth,
+    next: &str,
+    problem: LoginProblem,
+    own_authority: bool,
+) -> Html {
     let title = cx.t("auth.sign_in");
     let failed = problem == LoginProblem::WrongToken;
     let provider = auth.sso_name();
+    let other_ways = provider.is_some() || auth.has_device_login();
     let body = html! {
         h1 { (title) }
         @if provider.is_some() {
@@ -546,7 +582,9 @@ pub(crate) fn login(cx: &Ctx, auth: &Auth, next: &str, problem: LoginProblem) ->
         } @else {
             p class="lead" { (cx.t("auth.login_lead")) }
         }
-        @if let Some(key) = problem.text_key() {
+        @if problem == LoginProblem::SignedOut {
+            p class="notice-inline" role="status" { (icon("check")) span { (cx.t("auth.signed_out_here")) } }
+        } @else if let Some(key) = problem.text_key() {
             p class="notice-inline failed" role="alert" { (icon("alert")) span { (cx.t(key)) } }
         }
         @if let Some(provider) = provider {
@@ -564,8 +602,47 @@ pub(crate) fn login(cx: &Ctx, auth: &Auth, next: &str, problem: LoginProblem) ->
                 }
                 p class="hint" { (cx.t("auth.sso_hint").replace("{provider}", provider)) }
             }
-            p class="or" { span { (cx.t("auth.or")) } }
         }
+        @if auth.has_device_login() {
+            @if provider.is_some() {
+                p class="or" { span { (cx.t("auth.or")) } }
+            }
+            (by_another_device(next, cx.t("device.sign_in_other"), provider.is_none()))
+            p class="hint" { (cx.t("device.sign_in_other_hint")) }
+        }
+        @if auth.remembers() {
+            p class="hint" { (cx.t("auth.first_time")) }
+        }
+        @if other_ways {
+            details class="fold" open[problem.of_the_token()] {
+                summary { (cx.t("auth.have_token")) }
+                (token_form(cx, auth, next, failed, false))
+            }
+        } @else {
+            (token_form(cx, auth, next, failed, true))
+        }
+        (warned(cx, own_authority))
+    };
+    bare(cx, title, body)
+}
+
+/// The button that asks for a code to approve on another device, coming
+/// back to `next` once approved.
+fn by_another_device(next: &str, label: &str, filled: bool) -> Html {
+    html! {
+        form method="post" action=(crate::auth::DEVICE_LOGIN_PATH) class="login" {
+            input type="hidden" name="next" value=(next);
+            button type="submit" class=(if filled { "button primary wide" } else { "button wide" }) {
+                (icon("devices")) span { (label) }
+            }
+        }
+    }
+}
+
+/// The form for the API token, and the choice to stay signed in on this
+/// device when the server can keep it.
+fn token_form(cx: &Ctx, auth: &Auth, next: &str, failed: bool, filled: bool) -> Html {
+    html! {
         form method="post" action="/login" class="login" {
             label for="token" { (cx.t("auth.token")) }
             input id="token" name="token" type="password" autocomplete="current-password"
@@ -585,21 +662,11 @@ pub(crate) fn login(cx: &Ctx, auth: &Auth, next: &str, problem: LoginProblem) ->
                 // Sessions are in memory: say what really happens.
                 p class="hint" { (session_terms(cx, auth, "auth.memory_terms")) }
             }
-            @if provider.is_some() {
-                button type="submit" class="button wide" { (icon("key")) span { (cx.t("auth.sign_in_token")) } }
-            } @else {
-                button type="submit" class="button primary wide" { (icon("key")) span { (title) } }
+            button type="submit" class=(if filled { "button primary wide" } else { "button wide" }) {
+                (icon("key")) span { (cx.t("auth.sign_in_token")) }
             }
         }
-        @if auth.has_device_login() {
-            p class="or" { span { (cx.t("auth.or")) } }
-            form method="post" action="/login/device" class="login" {
-                button type="submit" class="button wide" { (icon("devices")) span { (cx.t("device.sign_in_other")) } }
-                p class="hint" { (cx.t("device.sign_in_other_hint")) }
-            }
-        }
-    };
-    bare(cx, title, body)
+    }
 }
 
 /// What a member reads in place of a page that is not open to members:
@@ -721,6 +788,8 @@ pub(crate) fn sessions(cx: &Ctx, auth: &Auth, list: &SessionList) -> Html {
                                                 @if session.remember { span class="tag" { (cx.t("sessions.remembered")) } }
                                                 @if session.kind == SessionKind::Device { span class="tag" { (cx.t("sessions.program")) } }
                                             }
+                                            // Two of the same name are told apart by when each came in.
+                                            span class="sub" { (cx.t("sessions.since").replace("{time}", &lately(cx, &session.created_at))) }
                                             @if let Some(from) = &session.approved_from {
                                                 span class="sub" { (cx.t("sessions.approved_from").replace("{device}", if from.is_empty() { cx.t("sessions.unknown_device") } else { from })) }
                                             }
@@ -731,8 +800,8 @@ pub(crate) fn sessions(cx: &Ctx, auth: &Auth, list: &SessionList) -> Html {
                                         td data-label=(cx.t("sessions.who")) {
                                             (session.name) " · " (cx.t(&format!("role.{}", session.role.slug())))
                                         }
-                                        td data-label=(cx.t("sessions.last_used")) { (format::timestamp(&session.last_used_at)) }
-                                        td data-label=(cx.t("sessions.expires")) { (format::timestamp(&session.expires_at)) }
+                                        td data-label=(cx.t("sessions.last_used")) { (lately(cx, &session.last_used_at)) }
+                                        td data-label=(cx.t("sessions.expires")) { (shortly(cx, &session.expires_at)) }
                                         td class="act" {
                                             @if let Some(csrf) = cx.csrf() {
                                                 @if session.current {
@@ -741,10 +810,21 @@ pub(crate) fn sessions(cx: &Ctx, auth: &Auth, list: &SessionList) -> Html {
                                                         button type="submit" class="button small" { (icon("logout")) span { (cx.t("sessions.sign_out_here")) } }
                                                     }
                                                 } @else {
-                                                    form method="post" action="/sessions/revoke" class="inline" {
-                                                        input type="hidden" name="csrf" value=(csrf);
-                                                        input type="hidden" name="id" value=(session.id);
-                                                        button type="submit" class="button danger small" { (icon("close")) span { (cx.t("sessions.revoke")) } }
+                                                    details class="confirm" {
+                                                        summary class="button danger small" { (icon("close")) span { (cx.t("sessions.revoke")) } }
+                                                        div class="confirm-pop" {
+                                                            p class="confirm-title" {
+                                                                (cx.t("sessions.revoke_ask")
+                                                                    .replace("{name}", &session.name)
+                                                                    .replace("{device}", if session.device.is_empty() { cx.t("sessions.unknown_device") } else { &session.device }))
+                                                            }
+                                                            p class="hint" { (cx.t("sessions.revoke_hint")) }
+                                                            form method="post" action="/sessions/revoke" {
+                                                                input type="hidden" name="csrf" value=(csrf);
+                                                                input type="hidden" name="id" value=(session.id);
+                                                                button type="submit" class="button danger wide" { (cx.t("sessions.revoke_yes")) }
+                                                            }
+                                                        }
                                                     }
                                                 }
                                             }
@@ -763,13 +843,13 @@ pub(crate) fn sessions(cx: &Ctx, auth: &Auth, list: &SessionList) -> Html {
 
 /// What of one's own things a program may read, to tick: nothing is by
 /// default (ADR 52).
-fn reads_boxes(cx: &Ctx, hint: &str) -> Html {
+fn reads_boxes(cx: &Ctx, hint: &str, ticked: &[Own]) -> Html {
     html! {
         fieldset aria-describedby="reads-hint" {
             legend { (cx.t("device.reads")) }
             @for own in Own::ALL {
                 div class="remember" {
-                    input id=(format!("reads-{}", own.slug())) name=(format!("reads_{}", own.slug())) type="checkbox" value="on";
+                    input id=(format!("reads-{}", own.slug())) name=(format!("reads_{}", own.slug())) type="checkbox" value="on" checked[ticked.contains(&own)];
                     label for=(format!("reads-{}", own.slug())) { (cx.t(&format!("own.{}", own.slug()))) }
                 }
             }
@@ -790,6 +870,7 @@ pub(crate) fn credentials(
     >,
     outcome: &crate::controllers::credentials::Outcome<'_>,
     single_sign_on: bool,
+    provider: Option<&(String, ProviderSession)>,
 ) -> Html {
     use crate::controllers::credentials::Outcome;
     use paapeos_core::credentials::ActorKind;
@@ -805,6 +886,11 @@ pub(crate) fn credentials(
         &paapeos_app::credentials::OWN_KINDS
     };
     let in_person = cx.caller.kind == Some(ActorKind::Person);
+    let sent = match outcome {
+        Outcome::NeedsProof(form) => Some(*form),
+        _ => None,
+    };
+    let sent_role = sent.map_or(Role::Viewer.slug(), |form| form.role.as_str());
     let body = html! {
         (page_head(title, None))
         p class="lead" { (cx.t("credentials.lead")) }
@@ -822,6 +908,9 @@ pub(crate) fn credentials(
             Outcome::Problem(problem) => {
                 (state_note("state failed", "alert", cx.t("credentials.failed"), Some(problem)))
             },
+            Outcome::NeedsProof(_) => {
+                (state_note("state failed", "alert", cx.t("credentials.needs_proof"), None))
+            },
             Outcome::None => {},
         }
         @match list {
@@ -832,28 +921,36 @@ pub(crate) fn credentials(
                 @if let Some(csrf) = cx.csrf() {
                     section class="shelf" {
                         h2 { (cx.t("credentials.new")) }
-                        form method="post" action="/credentials" class="stack" {
+                        form method="post" action="/credentials" class="login approve" {
                             input type="hidden" name="csrf" value=(csrf);
-                            label { (cx.t("credentials.name")) input type="text" name="name" required maxlength="64" pattern="[A-Za-z0-9._-]{1,64}" autocomplete="off"; }
+                            label { (cx.t("credentials.name")) input type="text" name="name" required maxlength="64" pattern="[A-Za-z0-9._-]{1,64}" autocomplete="off" value=[sent.map(|form| form.name.as_str())]; }
                             label { (cx.t("credentials.kind"))
                                 select name="kind" {
                                     @for kind in kinds {
-                                        option value=(kind.slug()) { (cx.t(&format!("kind.{}", kind.slug()))) }
+                                        option value=(kind.slug()) selected[sent.is_some_and(|form| form.kind == kind.slug())] { (cx.t(&format!("kind.{}", kind.slug()))) }
                                     }
                                 }
                             }
                             label { (cx.t("credentials.role"))
                                 select name="role" {
                                     @for offered in [Role::Member, Role::Viewer, Role::Operator].into_iter().filter(|offered| *offered <= role) {
-                                        option value=(offered.slug()) selected[offered == Role::Viewer] { (cx.t(&format!("role.{}", offered.slug()))) }
+                                        option value=(offered.slug()) selected[offered.slug() == sent_role] { (cx.t(&format!("role.{}", offered.slug()))) }
                                     }
                                 }
                             }
-                            label { (cx.t("credentials.days")) input type="number" name="expires_in_days" min="1" max="3650"; }
+                            label { (cx.t("credentials.days")) input type="number" name="expires_in_days" min="1" max="3650" value=[sent.map(|form| form.expires_in_days.as_str())]; }
                             @if in_person {
-                                (reads_boxes(cx, "credentials.reads_hint"))
+                                (reads_boxes(cx, "credentials.reads_hint", &sent.map_or_else(Vec::new, |form| form.reads.reads())))
+                            }
+                            @if role.may_act() {
+                                div class="proof-operator" {
+                                    (proof_field(cx, provider, "device.confirm_token", "device.confirm_token_hint"))
+                                }
                             }
                             button type="submit" class="button" { (icon("plus")) span { (cx.t("credentials.issue")) } }
+                        }
+                        @if role.may_act() {
+                            (sso_again(cx, provider, "/credentials"))
                         }
                     }
                 }
@@ -927,7 +1024,7 @@ pub(crate) enum DeviceProblem {
     Denied,
     /// The request expired, or was already used.
     Expired,
-    /// Too many requests from here lately, or too many waiting.
+    /// Too many requests from here lately.
     TooMany,
     /// Not available on this server now.
     Unavailable,
@@ -946,8 +1043,15 @@ impl DeviceProblem {
 }
 
 /// The page of a browser that wants to sign in from another device, before
-/// it has a code: what will happen, and the button that asks for one.
-pub(crate) fn device_start(cx: &Ctx, auth: &Auth, problem: DeviceProblem) -> Html {
+/// it has a code: what will happen, and the button that asks for one. Once
+/// approved it goes to `next`.
+pub(crate) fn device_start(
+    cx: &Ctx,
+    auth: &Auth,
+    problem: DeviceProblem,
+    next: &str,
+    own_authority: bool,
+) -> Html {
     let title = cx.t("device.sign_in_other");
     let body = html! {
         h1 { (title) }
@@ -956,13 +1060,12 @@ pub(crate) fn device_start(cx: &Ctx, auth: &Auth, problem: DeviceProblem) -> Htm
             p class="notice-inline failed" role="alert" { (icon("alert")) span { (cx.t(key)) } }
         }
         @if auth.has_device_login() {
-            form method="post" action="/login/device" class="login" {
-                button type="submit" class="button primary wide" { (icon("devices")) span { (cx.t("device.get_code")) } }
-            }
+            (by_another_device(next, cx.t("device.get_code"), true))
         } @else {
             p class="hint" { (cx.t("device.unavailable")) }
         }
-        p { a href="/login" { (cx.t("device.use_token")) } }
+        p { a href=(format!("/login?next={}", crate::percent_encode(next))) { (cx.t("device.use_token")) } }
+        (warned(cx, own_authority))
     };
     bare(cx, title, body)
 }
@@ -973,9 +1076,7 @@ pub(crate) struct Waiting<'a> {
     pub(crate) user_code: &'a str,
     /// The approval page.
     pub(crate) uri: &'a str,
-    /// The approval page with the code in it.
-    pub(crate) complete: &'a str,
-    /// The QR code of `complete`, an SVG image.
+    /// The QR code of the approval page with the code in it, an SVG image.
     pub(crate) qr: Option<&'a str>,
     /// When the code expires, in unix seconds.
     pub(crate) expires_at: u64,
@@ -984,23 +1085,106 @@ pub(crate) struct Waiting<'a> {
 }
 
 /// The page of a browser waiting to be approved: the code, where to enter
-/// it and its QR code. It loads itself again until the request is decided.
+/// it and its QR code, which is for the other device to read: here it leads
+/// nowhere. It loads itself again until the request is decided.
 pub(crate) fn device_waiting(cx: &Ctx, waiting: &Waiting) -> Html {
     let title = cx.t("device.waiting_title");
-    let expires = format::timestamp(&time::rfc3339(waiting.expires_at));
     let body = html! {
         h1 { (title) }
         p class="lead" { (cx.t("device.waiting_lead").replace("{uri}", waiting.uri)) }
         p class="user-code" aria-label=(cx.t("device.code_label")) { (waiting.user_code) }
         @if let Some(qr) = waiting.qr {
-            a class="qr-link" href=(waiting.complete) { (Html::from_already_escaped(qr.into())) }
+            div class="qr-link" { (Html::from_already_escaped(qr.into())) }
         }
-        p class="hint" {
-            (cx.t("device.expires").replace("{time}", &expires).replace("{seconds}", &waiting.refresh.to_string()))
-        }
+        p class="hint" { (cx.i18n.count(cx.lang, "device.expires", minutes_left(waiting.expires_at))) }
         p { a class="button wide" href=(crate::auth::DEVICE_LOGIN_PATH) { (icon("refresh")) span { (cx.t("device.check_now")) } } }
+        form method="post" action=(crate::auth::DEVICE_LOGIN_PATH) class="login" {
+            button type="submit" name="cancel" value="on" class="button wide" { (icon("close")) span { (cx.t("device.cancel")) } }
+        }
     };
     bare_with(cx, title, waiting.refresh, body)
+}
+
+/// Where the page that trusts the house leads once it is done.
+pub(crate) enum After<'a> {
+    /// To signing in.
+    SignIn,
+    /// To the reader's home: they are signed in.
+    GoOn(&'a str),
+}
+
+/// The page a device trusts the house from (ADR 33), public and with no
+/// navigation: why, the steps of the reader's system with one button, the
+/// fingerprint to compare, the other systems, and what comes next.
+pub(crate) fn trust(
+    cx: &Ctx,
+    guide: &paapeos_app::screens::security::TrustGuide,
+    known: bool,
+    after: &After<'_>,
+) -> Html {
+    let title = cx.t("trust.title");
+    let (mine, others) = guide.guides.split_at(usize::from(known));
+    let (to, next) = match after {
+        After::SignIn => ("/login", cx.t("trust.sign_in")),
+        After::GoOn(home) => (*home, cx.t("trust.go_on")),
+    };
+    let body = html! {
+        h1 { (title) }
+        @match &guide.fingerprint {
+            Err(nothing) => {
+                p class="lead" { (nothing) }
+            },
+            Ok(fingerprint) => {
+                p class="lead" { (cx.t("trust.why")) }
+                @for guide in mine { (trust_steps(cx, guide, true)) }
+                details class="fold" {
+                    summary { (cx.t("trust.compare_title")) }
+                    p { (cx.t("trust.compare")) }
+                    p class="hint" { (cx.t("trust.compare_alone")) }
+                    (crate::render::copyable(cx, fingerprint))
+                    @if let Some(qr) = crate::qr::svg(&format!("SHA-256 {fingerprint}"), cx.t("trust.compare_title")) {
+                        p class="hint" { (cx.t("trust.qr_note")) }
+                        div class="qr-link" { (Html::from_already_escaped(qr)) }
+                    }
+                }
+                details class="fold" open[!known] {
+                    summary { (cx.t(if known { "trust.others" } else { "trust.choose" })) }
+                    @for guide in others { (trust_steps(cx, guide, false)) }
+                    p class="hint" { (cx.t("trust.profile")) " " (guide.profile) }
+                }
+            },
+        }
+        section class="trust-after" {
+            @if guide.fingerprint.is_ok() { h2 { (cx.t("trust.after")) } }
+            a class="button wide" href=(to) { (icon("key")) span { (next) } }
+        }
+    };
+    bare(cx, title, body)
+}
+
+/// The numbered steps of one system; `main` for the reader's own, whose
+/// download is the button of the page.
+fn trust_steps(cx: &Ctx, guide: &paapeos_app::screens::security::Guide, main: bool) -> Html {
+    use paapeos_app::screens::security::Step;
+    let steps: Vec<Html> = guide
+        .steps
+        .iter()
+        .map(|step| match step {
+            Step::Download { label, url } => html! {
+                a class=(if main { "button primary wide" } else { "button wide" }) href=(url) {
+                    (icon("download")) span { (label) }
+                }
+            },
+            Step::Do(text) => html! { p { (text) } },
+            Step::Run(command) => crate::render::copyable(cx, command),
+        })
+        .collect();
+    html! {
+        section class="trust-system" {
+            h2 { (guide.name) }
+            (enrol_steps(&steps))
+        }
+    }
 }
 
 /// What the page an invitation's link opens shows.
@@ -1118,7 +1302,10 @@ fn enrol_offer(cx: &Ctx) -> Html {
             }
             p class="or-line" data-enrol-or="" hidden { (cx.t("device.enrol_or")) }
             (enrol_browser(cx, true))
-            p class="lead" data-enrol-missing="" { (cx.t("device.enrol_missing")) }
+            div data-enrol-missing="" {
+                p class="lead" { (cx.t("device.enrol_missing")) }
+                a class="button" href=(crate::auth::DEVICE_LOGIN_PATH) { (cx.t("device.sign_in_other")) }
+            }
         }
         div data-enrol-over="" role="status" hidden { (enrol_over(cx)) }
     }
@@ -1129,6 +1316,8 @@ fn enrol_over(cx: &Ctx) -> Html {
     html! {
         h1 { (cx.t("device.enrol_over_title")) }
         p class="lead" { (cx.t("device.enrol_over")) }
+        // Outside what the script turns on and off with the ticket.
+        a class="button" href=(crate::auth::DEVICE_LOGIN_PATH) { (cx.t("device.sign_in_other")) }
     }
 }
 
@@ -1141,7 +1330,7 @@ fn enrol_over(cx: &Ctx) -> Html {
 /// they stay off and a hint says why. On Android the script also shows the
 /// steps that download the application and open it. `picture` says whether
 /// the server has the shell's wallpaper to draw on top.
-pub(crate) fn device_enrol(cx: &Ctx, view: &EnrolView, picture: bool) -> Html {
+pub(crate) fn device_enrol(cx: &Ctx, view: &EnrolView, picture: bool, own_authority: bool) -> Html {
     // What the script does with the ticket this tab holds: `gone` drops it.
     let state = if matches!(view, EnrolView::Gone) {
         "gone"
@@ -1196,6 +1385,7 @@ pub(crate) fn device_enrol(cx: &Ctx, view: &EnrolView, picture: bool) -> Html {
             div class="enrolment" data-enrolment=(state) data-enrolment-path=(crate::controllers::device::ENROL_PATH) {
                 p class="wordmark" { "paapeOS" }
                 (body)
+                (warned(cx, own_authority))
             }
         }
     };
@@ -1278,6 +1468,8 @@ pub(crate) enum ApproveView<'a> {
     NotFound {
         /// The code that was entered.
         code: &'a str,
+        /// Whom the device was to be let in for, as in `Enter`.
+        person: Option<&'a str>,
     },
     /// What asks, and the form to approve or deny it.
     Confirm {
@@ -1300,14 +1492,72 @@ pub(crate) enum ApproveView<'a> {
         /// name, and that session. Granting operator then needs a fresh
         /// sign-in there instead of a token.
         provider: Option<(String, ProviderSession)>,
+        /// What was sent and not accepted, to be sent again.
+        refused: Option<Box<Refused>>,
     },
     /// The decision was recorded.
     Done {
-        /// Approved, or denied.
-        approved: bool,
+        /// The code of the request approved, or none for one denied.
+        approved: Option<&'a str>,
     },
-    /// Something went wrong: the text key that says what.
-    Problem(&'static str),
+    /// Something went wrong: the text key that says what, and the page to
+    /// go on from.
+    Problem(&'static str, String),
+}
+
+/// An approval that was refused: the form is drawn again with it.
+pub(crate) struct Refused {
+    /// The text key that says why.
+    pub(crate) why: &'static str,
+    /// The role that was chosen.
+    pub(crate) role: Role,
+    /// The name that was typed for the program.
+    pub(crate) name: String,
+    /// Whether the device was to be remembered.
+    pub(crate) remember: bool,
+    /// What the program was to read.
+    pub(crate) reads: Vec<Own>,
+}
+
+/// The whole minutes until `then`, the one under way included.
+fn minutes_left(then: u64) -> u64 {
+    then.saturating_sub(time::now_unix()).div_ceil(60)
+}
+
+/// How long ago `then` was, for a person to judge whether it is just now.
+fn ago(cx: &Ctx, then: u64) -> String {
+    match time::now_unix().saturating_sub(then) / 60 {
+        0 => cx.t("device.just_now").to_string(),
+        minutes => cx.i18n.count(cx.lang, "device.minutes_ago", minutes),
+    }
+}
+
+/// `at`, an RFC 3339 time gone by, as how long ago it was: nobody has to
+/// know how far their clock is from UTC.
+fn lately(cx: &Ctx, at: &str) -> String {
+    let Some(then) = time::unix(at) else {
+        return format::timestamp(at);
+    };
+    match time::now_unix().saturating_sub(then) {
+        gone @ 3600.. => cx.t("time.ago").replace("{time}", &roughly(cx, gone)),
+        _ => ago(cx, then),
+    }
+}
+
+/// `at`, an RFC 3339 time to come, as how long is left until then.
+fn shortly(cx: &Ctx, at: &str) -> String {
+    let Some(then) = time::unix(at) else {
+        return format::timestamp(at);
+    };
+    let left = then.saturating_sub(time::now_unix());
+    cx.t("time.in").replace("{time}", &roughly(cx, left))
+}
+
+/// `seconds` in hours up to two days, then in days.
+fn roughly(cx: &Ctx, seconds: u64) -> String {
+    let unit = if seconds < 2 * 86_400 { 3600 } else { 86_400 };
+    let units = ((seconds + unit / 2) / unit).max(1);
+    duration(cx, Duration::from_secs(units * unit))
 }
 
 /// The roles `approver` may grant, the lowest first.
@@ -1343,24 +1593,48 @@ pub(crate) fn device_approve(cx: &Ctx, view: &ApproveView) -> Html {
                 p class="lead" { (cx.t("device.approve_lead")) }
                 (enter_code(cx, code, *person))
             },
-            ApproveView::NotFound { code } => {
+            ApproveView::NotFound { code, person } => {
                 (state_note("state failed", "alert", cx.t("device.not_found"), None))
-                (enter_code(cx, code, None))
+                (enter_code(cx, code, *person))
             },
-            ApproveView::Problem(key) => {
+            ApproveView::Problem(key, back) => {
                 (state_note("state failed", "alert", cx.t(key), None))
-                p { a class="button" href="/device" { (icon("refresh")) span { (cx.t("device.continue")) } } }
+                p { a class="button" href=(back) { (icon("refresh")) span { (cx.t("device.continue")) } } }
             },
             ApproveView::Done { approved } => {
-                @if *approved {
+                @if let Some(code) = approved {
                     (state_note("state good", "check", cx.t("device.approved"), None))
+                    @if let Some(csrf) = cx.csrf() {
+                        form method="post" action="/device" class="login approve" {
+                            input type="hidden" name="csrf" value=(csrf);
+                            input type="hidden" name="code" value=(code);
+                            input type="hidden" name="undo" value="on";
+                            p class="hint" { (cx.t("device.take_back_hint")) }
+                            button type="submit" name="decision" value="deny" class="button" { (icon("close")) span { (cx.t("device.take_back")) } }
+                        }
+                    }
                 } @else {
                     (state_note("state empty", "close", cx.t("device.denied_here"), None))
                 }
                 p { a class="button" href="/sessions" { (icon("devices")) span { (cx.t("sessions.title")) } } }
             },
-            ApproveView::Confirm { waiting, house, approver, person, may_decide, remembers, provider } => {
-                p class="lead" { (cx.t("device.confirm_lead")) }
+            ApproveView::Confirm { waiting, house, approver, person, may_decide, remembers, provider, refused } => {
+                @let roles = grantable(approver);
+                @let chosen = refused.as_ref().map_or(Role::Viewer, |sent| sent.role);
+                @if let Some(sent) = refused {
+                    (state_note(
+                        "state failed",
+                        "alert",
+                        &cx.t(sent.why).replace("{person}", person.as_ref().map_or("", |p| p.name.as_str())),
+                        None,
+                    ))
+                }
+                p class="lead" {
+                    @match person {
+                        Some(person) => { (cx.t("device.confirm_lead_person").replace("{person}", &person.name)) },
+                        None => { (cx.t("device.confirm_lead")) },
+                    }
+                }
                 section class="shelf" {
                     dl class="approve-facts" {
                         dt { (cx.t("device.code_label")) }
@@ -1374,7 +1648,7 @@ pub(crate) fn device_approve(cx: &Ctx, view: &ApproveView) -> Html {
                         dt { (cx.t("device.from")) }
                         dd { @if waiting.from.is_empty() { "—" } @else { (waiting.from) } }
                         dt { (cx.t("device.requested")) }
-                        dd { (format::timestamp(&time::rfc3339(waiting.requested_at))) }
+                        dd { (ago(cx, waiting.requested_at)) }
                         dt { (cx.t("device.grant")) }
                         dd {
                             @match person {
@@ -1382,9 +1656,12 @@ pub(crate) fn device_approve(cx: &Ctx, view: &ApproveView) -> Html {
                                 None => { (approver.name) },
                             }
                         }
-                        @if let Some(house) = house {
-                            dt { (cx.t("device.house_fingerprint")) }
-                            dd { code { (house) } }
+                    }
+                    @if let Some(house) = house {
+                        details class="fold" {
+                            summary { (cx.t("device.house_fingerprint")) }
+                            p class="hint" { (cx.t("device.house_compare")) }
+                            code class="fingerprint" { (house) }
                         }
                     }
                 }
@@ -1397,27 +1674,41 @@ pub(crate) fn device_approve(cx: &Ctx, view: &ApproveView) -> Html {
                                 input type="hidden" name="person" value=(person.name);
                                 input type="hidden" name="role" value=(person.role.slug());
                                 p class="hint" { (cx.t("device.for_person").replace("{person}", &person.name)) }
+                            } @else if let [only] = roles.as_slice() {
+                                // Nothing to choose.
+                                input type="hidden" name="role" value=(only.slug());
                             } @else {
                                 label for="role" { (cx.t("device.role")) }
                                 select id="role" name="role" aria-describedby="role-hint" {
-                                    @for role in grantable(approver) {
-                                        option value=(role.slug()) selected[role == Role::Viewer] { (cx.t(&format!("role.{}", role.slug()))) }
+                                    @for role in &roles {
+                                        option value=(role.slug()) selected[*role == chosen] { (cx.t(&format!("role.{}", role.slug()))) }
                                     }
                                 }
-                                p id="role-hint" class="hint" { (cx.t("device.role_hint")) }
+                                p id="role-hint" class="hint" {
+                                    @for role in &roles { (cx.t(&format!("device.role_hint.{}", role.slug()))) " " }
+                                }
                             }
                             @if waiting.kind == SessionKind::Device && person.is_none() {
                                 label for="program" { (cx.t("device.program_name")) }
-                                input id="program" name="name" type="text" maxlength="64" pattern="[A-Za-z0-9._-]{1,64}" autocomplete="off" aria-describedby="program-hint";
+                                input id="program" name="name" type="text" maxlength="64" pattern="[A-Za-z0-9._-]{1,64}" autocomplete="off" aria-describedby="program-hint"
+                                    value=[refused.as_ref().map(|sent| sent.name.as_str())];
                                 p id="program-hint" class="hint" { (cx.t("device.program_name_hint").replace("{approver}", &approver.name)) }
-                                (reads_boxes(cx, "device.reads_hint"))
+                                (reads_boxes(cx, "device.reads_hint", refused.as_ref().map_or(&[], |sent| sent.reads.as_slice())))
                             }
-                            @if person.as_ref().map_or(approver.role, |p| p.role).may_act() {
-                                (proof_field(cx, provider.as_ref(), "device.confirm_token", "device.confirm_token_hint"))
+                            // Letting somebody else in asks for the proof
+                            // whatever their role; for oneself, only operator
+                            // does, and the style shows it when it is chosen.
+                            @if person.is_some() {
+                                (proof_field(cx, provider.as_ref(), "device.invite_token", "device.person_token_hint"))
+                            } @else if approver.role.may_act() {
+                                div class="proof-operator" {
+                                    (proof_field(cx, provider.as_ref(), "device.confirm_token", "device.confirm_token_hint"))
+                                }
                             }
                             @if *remembers && waiting.kind == SessionKind::Browser {
                                 div class="remember" {
-                                    input id="remember" name="remember" type="checkbox" value="on" aria-describedby="remember-hint";
+                                    input id="remember" name="remember" type="checkbox" value="on" aria-describedby="remember-hint"
+                                        checked[refused.as_ref().is_some_and(|sent| sent.remember)];
                                     label for="remember" { (cx.t("device.remember")) }
                                 }
                                 p id="remember-hint" class="hint" { (cx.t("device.remember_hint")) }
@@ -1428,7 +1719,10 @@ pub(crate) fn device_approve(cx: &Ctx, view: &ApproveView) -> Html {
                             }
                         }
                         @if approver.role.may_act() {
-                            (sso_again(cx, provider.as_ref(), &format!("/device?code={}", waiting.user_code)))
+                            (sso_again(cx, provider.as_ref(), &crate::controllers::device::approve_path(
+                                &waiting.user_code,
+                                person.as_ref().map(|p| p.name.as_str()),
+                            )))
                         }
                     }
                 } @else {
@@ -1505,6 +1799,9 @@ pub(crate) enum InviteView<'a> {
         link: String,
         /// When it stops working, in unix seconds.
         expires_at: u64,
+        /// Where a new device learns to trust the house's certificate, when
+        /// the house has an authority of its own: it warns first.
+        trust: Option<String>,
     },
     /// Something is wrong: the text key that says what.
     Problem(&'static str),
@@ -1543,15 +1840,18 @@ pub(crate) fn device_invite(cx: &Ctx, view: &InviteView) -> Html {
                     )))
                 }
             },
-            InviteView::Made { person, link, expires_at } => {
+            InviteView::Made { person, link, expires_at, trust } => {
                 (crate::render::block(cx, &Block::Secret {
                     title: cx.t("device.invite_scan").replace("{person}", person),
                     note: cx.t("device.invite_note")
                         .replace("{person}", person)
-                        .replace("{time}", &format::timestamp(&time::rfc3339(*expires_at))),
+                        .replace("{minutes}", &minutes_left(*expires_at).to_string()),
                     text: link.clone(),
                     qr: true,
                 }))
+                @if let Some(trust) = trust {
+                    p class="note" { (cx.t("trust.warned_invite").replace("{url}", trust)) }
+                }
             },
             InviteView::Problem(key) => {
                 (state_note("state failed", "alert", cx.t(key), None))

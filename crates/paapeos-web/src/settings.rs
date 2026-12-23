@@ -26,11 +26,12 @@ pub struct ServerSettings {
     /// request gives it: its `Host` header, and `X-Forwarded-Proto` when a
     /// reverse proxy sets it (else `http`).
     pub public_url: Option<String>,
-    /// The addresses of the reverse proxies in front of this server. Only
+    /// The addresses of the reverse proxies in front of this server, or the
+    /// networks they get theirs from (`192.0.2.0/24`). Only
     /// a request from one of them may say, in `X-Forwarded-For`, where its
     /// client is; any other request is taken to come from the address that
     /// opened the connection. Empty by default: nothing is trusted.
-    pub trusted_proxies: Vec<std::net::IpAddr>,
+    pub trusted_proxies: Vec<paapeos_core::exposure::Network>,
     /// The visual shell (a desktop and a phone drawn from the API) at
     /// `/shell`, and its routes. Off by default: the current interface stays
     /// as it is, and every shell route answers 404.
@@ -111,10 +112,17 @@ mod tests {
     }
 
     #[test]
-    fn trusted_proxies_are_addresses() {
+    fn trusted_proxies_are_addresses_or_networks() {
         assert!(parse("").unwrap().trusted_proxies.is_empty());
-        let settings = parse("trusted_proxies = [\"192.0.2.1\", \"2001:db8::1\"]\n").unwrap();
-        assert_eq!(settings.trusted_proxies.len(), 2);
+        let settings =
+            parse("trusted_proxies = [\"192.0.2.1\", \"2001:db8::1\", \"198.51.100.0/24\"]\n")
+                .unwrap();
+        let trusts = |address: &str| {
+            let address = address.parse().unwrap();
+            settings.trusted_proxies.iter().any(|p| p.contains(address))
+        };
+        assert!(trusts("192.0.2.1") && trusts("2001:db8::1") && trusts("198.51.100.77"));
+        assert!(!trusts("192.0.2.2"));
         assert!(parse("trusted_proxies = [\"proxy.example.org\"]\n").is_err());
     }
 

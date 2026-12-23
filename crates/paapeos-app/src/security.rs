@@ -422,6 +422,18 @@ impl Service {
         crate::screens::security::trust(tx, &certificates, system)
     }
 
+    /// What the page `/trust` holds for a reader on `system`; `house` is this
+    /// server's address, for the command line's steps.
+    pub async fn trust_guide(
+        &self,
+        tx: &crate::screens::Texts<'_>,
+        system: Option<paapeos_core::exposure::certs::System>,
+        house: Option<&str>,
+    ) -> crate::screens::security::TrustGuide {
+        let certificates = self.issuers().await;
+        crate::screens::security::trust_guide(tx, &certificates, system, house)
+    }
+
     /// The house's authority, when one is known: public data only. Reads
     /// the issuers alone, never the services, so the public routes that
     /// serve it cost one cached read.

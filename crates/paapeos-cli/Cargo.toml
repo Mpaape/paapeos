@@ -42,6 +42,8 @@ sha2.workspace = true
 # The input bundle `tasks run --input-dir` packs from a directory.
 tar.workspace = true
 rpassword = "7.4"
+# The language Windows and macOS are set to, which no variable says there.
+sys-locale = "0.3"
 serde.workspace = true
 serde_json.workspace = true
 thiserror.workspace = true
@@ -58,3 +60,5 @@ paapeos-app-sdk = { workspace = true, features = ["router"] }
 paapeos-store.workspace = true
 paapeos-providers.workspace = true
 paapeos-web.workspace = true
+# A house with an authority of its own, in the tests of `paapeos trust`.
+tokio-rustls = { version = "0.26", default-features = false, features = ["ring", "tls12"] }

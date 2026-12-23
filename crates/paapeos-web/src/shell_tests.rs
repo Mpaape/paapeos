@@ -893,6 +893,15 @@ async fn settings_can_sign_out_where_the_bar_has_no_system_menu() {
     let settings = &page.body[page.body.find("<template id=\"settings\">").unwrap()..];
     let settings = &settings[..settings.find("</template>").unwrap()];
     assert!(settings.contains("action=\"/logout\""));
+    // Beside it, under the person's name: their devices and approving one,
+    // which All apps and the search have too.
+    let account = settings.split("data-pane=\"account\"").nth(1).unwrap();
+    for (link, name) in [("/sessions", "Devices"), ("/device", "Approve a device")] {
+        assert!(account.contains(&format!("href=\"{link}\"")), "{link}");
+        let entry = format!("data-open=\"page\" data-name=\"{name}\"");
+        assert!(page.body.contains(&entry), "{entry}");
+    }
+    assert!(page.body.contains("\"id\":\"sign-out\""));
     // Without a browser session there is nothing to sign out of.
     let auth = bearer(OPERATOR);
     let page = call(&lab, "GET", "/shell", &[("authorization", &auth)], "").await;

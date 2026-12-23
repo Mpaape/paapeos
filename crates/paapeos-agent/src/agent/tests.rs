@@ -1159,6 +1159,10 @@ async fn a_refused_credential_stops_the_agent() {
         .unwrap()
         .unwrap();
     assert!(matches!(result, Err(AgentError::Revoked(_))));
+    // `status` reads why, long after the log is gone.
+    let status = Status::load(&AgentPaths::new(running.dir.0.join("agent")).status_file()).unwrap();
+    let why = status.last_error.unwrap();
+    assert!(why.contains("removed from the pool"), "{why}");
 }
 
 #[test]

@@ -55,7 +55,7 @@ impl Shown {
 
 fn outcome(failure: &net::Failure) -> Outcome {
     match failure {
-        net::Failure::NoAnswer(_) => Outcome::NoAnswer,
+        net::Failure::NoAnswer(why) => Outcome::no_answer(why),
         net::Failure::Status(status, _) => Outcome::Status(*status),
         net::Failure::Unreadable(_) => Outcome::Unreadable,
     }
@@ -64,7 +64,7 @@ fn outcome(failure: &net::Failure) -> Outcome {
 /// A failure in one line, with its code, for a part of a place.
 pub(super) fn line(place: &str, failure: &net::Failure) -> String {
     let outcome = outcome(failure);
-    let (title, _) = rules::says(tr(), outcome.kind(), place);
+    let (title, _) = outcome.says(tr(), place);
     format!("{title} ({})", outcome.code())
 }
 
@@ -92,7 +92,7 @@ pub(super) fn screen(app: &mut App, failure: &net::Failure) {
     match &mut app.failure {
         // The same failure, asked again by itself: the screen stays as it
         // is, and so does the focus.
-        Some(shown) if shown.view == View::Screen && shown.report.code == code => {
+        Some(shown) if shown.view == View::Screen && shown.outcome == Some(outcome) => {
             shown.said = said;
             app.drawn = app.shown;
         }
@@ -134,7 +134,7 @@ fn draw(app: &mut App) {
         (View::Screen, Some(outcome)) => {
             let can_back = app.history.trail().nth(1).is_some();
             shown.actions = rules::actions(outcome.kind(), can_back);
-            rules::says(words, outcome.kind(), &shown.report.place)
+            outcome.says(words, &shown.report.place)
         }
         (View::Details, _) => {
             shown.actions = vec![Action::Back];

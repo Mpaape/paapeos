@@ -61,13 +61,23 @@ use subtle::ConstantTimeEq;
 
 /// What the origin of a session opened through single sign-on starts with.
 const SSO_ORIGIN: &str = "oidc:";
-/// The cookie that holds a sign-in session.
-pub(crate) const SESSION_COOKIE: &str = "paapeos_session";
+/// The cookie that holds a sign-in session. The `__Host-` prefix makes
+/// browsers refuse it unless this very host set it (`Secure`, `Path=/`, no
+/// `Domain`): another application under the same parent domain, the usual
+/// shape of a homelab, cannot plant one of its own.
+pub(crate) const SESSION_COOKIE: &str = "__Host-paapeos_session";
+/// The session cookie's name up to 0.14, still read so that nobody is
+/// signed out by the upgrade; it is taken off as soon as a new one is set.
+pub(crate) const OLD_SESSION_COOKIE: &str = "paapeos_session";
 /// The cookie that holds a browser's device code while it waits for
-/// approval: only sent to the waiting page.
-pub(crate) const DEVICE_LOGIN_COOKIE: &str = "paapeos_device_login";
-/// The path the device-code cookie is sent to.
+/// approval. With the prefix for the same reason: a planted one would show
+/// the planter's code, and hand the approval to whoever planted it.
+pub(crate) const DEVICE_LOGIN_COOKIE: &str = "__Host-paapeos_device_login";
+/// The page of a browser that waits for approval.
 pub(crate) const DEVICE_LOGIN_PATH: &str = "/login/device";
+/// Seconds the waiting cookie outlives its code, for the page to say that
+/// the code expired instead of starting again without a word.
+const DEVICE_LOGIN_GRACE: u64 = 15 * 60;
 
 /// What a program's credential starts with, so secret scanners and the
 /// server tell it from an API token.
@@ -454,19 +464,24 @@ impl SessionCookie {
         format!("{SESSION_COOKIE}=; Path=/; Max-Age=0; HttpOnly; Secure; SameSite=Strict")
     }
 
+    /// The `Set-Cookie` header value that removes the session cookie of the
+    /// name before this one.
+    pub(crate) fn clear_old() -> String {
+        format!("{OLD_SESSION_COOKIE}=; Path=/; Max-Age=0; HttpOnly; Secure; SameSite=Strict")
+    }
+
     /// The `Set-Cookie` header value of a browser's device code, `value`,
-    /// sent only to the waiting page.
-    pub(crate) fn device_login(value: &str, max_age: u64) -> String {
+    /// that expires in `expires_in` seconds.
+    pub(crate) fn device_login(value: &str, expires_in: u64) -> String {
         format!(
-            "{DEVICE_LOGIN_COOKIE}={value}; Path={DEVICE_LOGIN_PATH}; Max-Age={max_age}; HttpOnly; Secure; SameSite=Strict"
+            "{DEVICE_LOGIN_COOKIE}={value}; Path=/; Max-Age={}; HttpOnly; Secure; SameSite=Strict",
+            expires_in.saturating_add(DEVICE_LOGIN_GRACE)
         )
     }
 
     /// The `Set-Cookie` header value that removes the device-code cookie.
     pub(crate) fn clear_device_login() -> String {
-        format!(
-            "{DEVICE_LOGIN_COOKIE}=; Path={DEVICE_LOGIN_PATH}; Max-Age=0; HttpOnly; Secure; SameSite=Strict"
-        )
+        format!("{DEVICE_LOGIN_COOKIE}=; Path=/; Max-Age=0; HttpOnly; Secure; SameSite=Strict")
     }
 }
 
@@ -907,15 +922,21 @@ impl Auth {
 
     /// Issues the credential `request` describes, for `by`: the token,
     /// shown this once, and the credential. A name already held by an API
-    /// token of the configuration is refused.
+    /// token of the configuration is refused. From a browser's session, one
+    /// that may act needs its holder's own `proof`, as approving a device
+    /// does: the token typed again, or a fresh sign-in at the provider.
     pub(crate) async fn issue_credential(
         &self,
         by: &Principal,
         by_person: bool,
         session: Option<&str>,
+        proof: &str,
         request: NewCredential,
     ) -> Result<IssuedCredential, CredentialError> {
         let credentials = self.credentials_use_case()?;
+        if request.role.may_act() && !self.proved(by, session, proof).await? {
+            return Err(CredentialError::NeedsProof);
+        }
         let sso = self.known_only_through_sso(by, session).await?;
         let randomness = || CredentialError::Store("no randomness to make a token".into());
         let id = random_hex::<16>().map_err(|_| randomness())?;
@@ -937,6 +958,40 @@ impl Auth {
             token: format!("{CREDENTIAL_PREFIX}{}_{secret}", record.id),
             credential: record.info(),
         })
+    }
+
+    /// Whether what `by` asks with the session `session` is not only a
+    /// cookie's word. Anything but a browser's session proves itself: its
+    /// token came with the request. A failed proof is counted with the
+    /// codes looked up, so a token cannot be guessed here.
+    async fn proved(
+        &self,
+        by: &Principal,
+        session: Option<&str>,
+        proof: &str,
+    ) -> Result<bool, CredentialError> {
+        let (Some(sessions), Some(id)) = (&self.sessions, session) else {
+            return Ok(true);
+        };
+        let store = |error: String| CredentialError::Store(error);
+        let record = sessions
+            .session(id)
+            .await
+            .map_err(|error| store(error.to_string()))?;
+        let Some(record) = record.filter(|record| record.kind == SessionKind::Browser) else {
+            return Ok(true);
+        };
+        let now = time::now_unix();
+        if self.confirmed(&record, proof, now) {
+            return Ok(true);
+        }
+        if let Some(devices) = &self.devices {
+            devices
+                .count_failed_proof(by, now)
+                .await
+                .map_err(|error| store(error.to_string()))?;
+        }
+        Ok(false)
     }
 
     /// Who `by`, asking with the session `session`, is at the identity
@@ -1670,10 +1725,21 @@ impl Auth {
             Ok(Some(record)) => record.origin.starts_with(SSO_ORIGIN),
             _ => false,
         };
+        if let Some(devices) = &self.devices {
+            devices.signed_out(id).await;
+        }
         if let Err(error) = sessions.end(id, time::now_unix()).await {
             report(&error);
         }
         by_sso
+    }
+
+    /// Records that a token, session or credential sent from `place` was
+    /// refused, within limits.
+    pub(crate) async fn refused_sign_in(&self, place: &str) {
+        if let Some(sessions) = &self.sessions {
+            sessions.refused(place, time::now_unix()).await;
+        }
     }
 
     /// For the browser session `id` opened with the provider: whether it is
@@ -1870,6 +1936,30 @@ impl Auth {
         })
     }
 
+    /// Whether the browser that holds `device_code` still waits with it.
+    pub(crate) async fn device_waits(&self, device_code: &str) -> bool {
+        match (&self.devices, split_cookie(device_code)) {
+            (Some(devices), Some((id, secret))) => {
+                devices
+                    .still_waiting(id, &SecretDigest(digest(secret)), time::now_unix())
+                    .await
+            }
+            _ => false,
+        }
+    }
+
+    /// Gives up the request of the browser that holds `device_code`.
+    pub(crate) async fn withdraw_device(&self, device_code: &str) -> Result<(), DeviceLoginError> {
+        let devices = self.devices.as_ref().ok_or(DeviceLoginError::Unavailable)?;
+        let Some((id, secret)) = split_cookie(device_code) else {
+            return Ok(());
+        };
+        devices
+            .withdraw(id, &SecretDigest(digest(secret)), time::now_unix())
+            .await
+            .map_err(DeviceLoginError::Refused)
+    }
+
     /// The request waiting with the user code `code`, for `viewer` to
     /// decide on.
     pub(crate) async fn lookup_device(
@@ -1882,6 +1972,16 @@ impl Auth {
             .lookup(viewer, code, time::now_unix())
             .await
             .map_err(DeviceLoginError::Refused)
+    }
+
+    /// The request waiting with `code`, after an attempt to decide it was
+    /// refused: that attempt was counted, so this is not.
+    pub(crate) async fn refused_device(
+        &self,
+        code: &str,
+    ) -> Result<Option<Waiting>, DeviceLoginError> {
+        let devices = self.devices.as_ref().ok_or(DeviceLoginError::Unavailable)?;
+        Ok(devices.found_again(code, time::now_unix()).await)
     }
 
     /// Approves or denies the request waiting with `code`, for the browser
@@ -1922,6 +2022,10 @@ impl Auth {
                 },
             ) => {
                 if !reads.is_empty() {
+                    devices
+                        .lookup(principal, code, time::now_unix())
+                        .await
+                        .map_err(DeviceLoginError::Refused)?;
                     return Err(DeviceLoginError::Refused(DeviceError::NotAllowed(
                         NOT_ANOTHERS.to_string(),
                     )));
@@ -2107,6 +2211,16 @@ impl Auth {
             Poll::Invalid => return Ok(Collected::Invalid),
             Poll::Approved(grant) => grant,
         };
+        // What a session approved ends with it when it is revoked, found
+        // copied or ended by the provider, collected or not. A signed-out
+        // approver is not named any more, and a token's origin is checked
+        // when the session is used.
+        if let Some(session) = grant.approved_by.as_deref().filter(|by| !by.contains(':')) {
+            if !self.session_live(session, now).await {
+                devices.approver_gone(&collecting, now).await;
+                return Ok(Collected::Denied);
+            }
+        }
         // Not `open_grant`: a device let in for a person (ADR 44) keeps the
         // person's own name, and what a code approves is already named.
         let opened = self

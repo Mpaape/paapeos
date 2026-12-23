@@ -409,13 +409,13 @@ struct Pending {
 
 /// Refusals recorded in the current window, per place and in all.
 #[derive(Default)]
-struct Refusals {
+pub(crate) struct Refusals {
     places: HashMap<String, (u64, u32)>,
     all: (u64, u32),
 }
 
 /// What to write to the audit log for a refusal.
-enum Recording {
+pub(crate) enum Recording {
     /// The refusal itself.
     Refusal,
     /// That this place, or every place, reached its limit.
@@ -425,7 +425,7 @@ enum Recording {
 }
 
 impl Refusals {
-    fn admit(&mut self, place: &str, now: u64) -> Recording {
+    pub(crate) fn admit(&mut self, place: &str, now: u64) -> Recording {
         self.places
             .retain(|_, (start, _)| now < *start + REFUSALS_WINDOW);
         let key = if self.places.contains_key(place) || self.places.len() < PLACES_KEPT {
@@ -457,7 +457,7 @@ impl Refusals {
 }
 
 /// `place` as the limits and the audit log name it.
-fn place_name(place: &str) -> String {
+pub(crate) fn place_name(place: &str) -> String {
     let place: String = place.chars().filter(|c| !c.is_control()).take(80).collect();
     if place.is_empty() {
         "an unknown place".to_string()

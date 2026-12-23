@@ -58,8 +58,11 @@ tool. Token mode puts all of that behind an API token or a browser session.
    { "mode": "token", "signed_in": true, "name": "phone", "role": "operator", "via": "token" }
    ```
 
-5. In a browser, open any page: it redirects to `/login`, where the token is
-   exchanged for a session cookie (`HttpOnly`, `Secure`, `SameSite=Strict`).
+5. In a browser, open any page: it redirects to `/login`. Under **I have a
+   token**, the token is exchanged for a session cookie (`HttpOnly`, `Secure`,
+   `SameSite=Strict`, with the `__Host-` prefix, so no other host of the same
+   domain can set it). Whoever has no token signs in from another device or
+   with an invitation, which the page offers first.
    Because the cookie is `Secure`, signing in from a browser needs HTTPS
    (or `localhost`): put paapeOS behind a reverse proxy that terminates TLS.
 
@@ -76,6 +79,10 @@ device](sign-in-on-a-new-device.md).
 ## Revoking a token
 
 Remove its entry and restart. Every session opened with the token ends with
-it, and so do the devices it approved. To sign out a single browser or
+it, and so do the devices it approved and the credentials of programs it issued.
+Giving the entry a new hash instead ends the sessions and devices, **not** those
+credentials: after a leak, revoke them under **Programs** too.
+Refused tokens are in the audit log as `session.open`, with the address they
+came from and never what was sent, at most ten a minute from one address. To sign out a single browser or
 device instead, revoke it under **Devices** or with `paapeos sessions
 revoke`.

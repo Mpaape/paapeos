@@ -1,0 +1,487 @@
+//! Connecting, as a person meets it: only what a page draws is sent, and
+//! what is refused says what to do and forgets nothing.
+
+use super::*;
+
+/// The value of `attribute` in one HTML tag.
+fn attribute(tag: &str, attribute: &str) -> Option<String> {
+    let from = tag.find(&format!(" {attribute}=\""))? + attribute.len() + 3;
+    Some(tag[from..].split('"').next()?.replace("&amp;", "&"))
+}
+
+/// What a browser sends of the form of `page` that posts to `action`: the
+/// fields drawn, with `typed` in its password field when it has one, and
+/// `more` for what is chosen or pressed.
+fn drawn(page: &str, action: &str, typed: &str, more: &str) -> String {
+    let form = page
+        .split("<form ")
+        .skip(1)
+        .find(|form| form.contains(&format!("action=\"{action}\"")))
+        .unwrap_or_else(|| panic!("no form for {action}: {page}"));
+    let form = form.split("</form>").next().unwrap();
+    let mut sent = String::new();
+    for tag in form.split("<input").skip(1) {
+        let tag = tag.split('>').next().unwrap();
+        let name = attribute(tag, "name").unwrap();
+        match attribute(tag, "type").as_deref() {
+            Some("checkbox") => {}
+            Some("password") => sent.push_str(&format!("&{name}={typed}")),
+            _ => sent.push_str(&format!(
+                "&{name}={}",
+                percent_encode(&attribute(tag, "value").unwrap_or_default())
+            )),
+        }
+    }
+    format!("{}{more}", sent.trim_start_matches('&'))
+}
+
+async fn open(server: &Router, cookie: &str, path: &str) -> Answer {
+    call(server, "GET", path, &[("cookie", cookie)], "").await
+}
+
+async fn house(roster: &str) -> (Router, String, Arc<MemoryStore>) {
+    let store = Arc::new(MemoryStore::default());
+    let server = server_with_people(&store, roster).await;
+    let (phone, _) = sign_in(&server, OPERATOR, PHONE, true).await;
+    (server, phone, store)
+}
+
+#[tokio::test]
+async fn what_the_page_draws_is_enough_to_let_a_persons_device_in() {
+    let (server, phone, _) = house("[people.ana]\nrole = \"member\"\n").await;
+    let code = ask_for_a_code(&server, "ana-phone").await;
+    let user_code = code["user_code"].as_str().unwrap();
+    let path = format!("/device?code={user_code}&for=ana");
+    let page = open(&server, &phone, &path).await;
+    // Without the token typed: the same form again, for the same person.
+    let sent = drawn(&page.body, "/device", "", "&decision=approve");
+    let headers = [("cookie", phone.as_str()), FORM];
+    let refused = call(&server, "POST", "/device", &headers, &sent).await;
+    assert_eq!(refused.status, StatusCode::FORBIDDEN);
+    assert!(refused.body.contains("to let a device in for ana"));
+    assert!(!refused.body.contains("to grant operator"));
+    let sent = drawn(&refused.body, "/device", OPERATOR, "&decision=approve");
+    let approved = call(&server, "POST", "/device", &headers, &sent).await;
+    assert_eq!(approved.status, StatusCode::OK, "{}", approved.body);
+    let device_code = code["device_code"].as_str().unwrap();
+    let credential = poll(&server, device_code).await.json();
+    assert_eq!(credential["name"], "ana");
+    assert_eq!(credential["role"], "member");
+}
+
+#[tokio::test]
+async fn the_approval_page_never_forgets_whom_the_device_is_for() {
+    let (server, phone, _) = house("[people.ana]\nrole = \"member\"\n").await;
+    let mistyped = open(&server, &phone, "/device?code=BCDF-GHJK&for=ana").await;
+    assert_eq!(mistyped.status, StatusCode::NOT_FOUND);
+    assert!(mistyped.body.contains("name=\"for\" value=\"ana\""));
+    // A name that is nobody's is said, never taken for the approver.
+    let code = ask_for_a_code(&server, "zoe-phone").await;
+    let user_code = code["user_code"].as_str().unwrap();
+    let nobody = open(
+        &server,
+        &phone,
+        &format!("/device?code={user_code}&for=zoe"),
+    )
+    .await;
+    assert_eq!(nobody.status, StatusCode::NOT_FOUND);
+    assert!(nobody.body.contains("no person of this house by that name"));
+    assert!(!nobody.body.contains("value=\"approve\""));
+    let (tv, _) = sign_in(&server, VIEWER, TV, true).await;
+    let viewer = open(&server, &tv, &format!("/device?code={user_code}&for=ana")).await;
+    assert_eq!(viewer.status, StatusCode::FORBIDDEN);
+    assert!(!viewer.body.contains("value=\"approve\""));
+    // Looked up too often: the way on is the same request.
+    let mut last = mistyped;
+    for _ in 0..12 {
+        last = open(&server, &phone, "/device?code=BCDF-GHJK&for=ana").await;
+    }
+    assert_eq!(last.status, StatusCode::TOO_MANY_REQUESTS);
+    assert!(last
+        .body
+        .contains("href=\"/device?code=BCDF-GHJK&amp;for=ana\""));
+}
+
+#[tokio::test]
+async fn a_refused_approval_keeps_the_code_and_what_was_chosen() {
+    let (server, phone, _) = house("").await;
+    let code = ask_for_a_code(&server, "laptop").await;
+    let user_code = code["user_code"].as_str().unwrap();
+    let more = "&name=laptop&reads_photos=on";
+    let refused = decide_with(&server, &phone, user_code, "approve", "operator", more).await;
+    assert_eq!(refused.status, StatusCode::FORBIDDEN);
+    let page = &refused.body;
+    assert!(page.contains(&format!("name=\"code\" value=\"{user_code}\"")));
+    assert!(page.contains("value=\"operator\" selected"), "{page}");
+    assert!(page.contains("aria-describedby=\"program-hint\" value=\"laptop\""));
+    assert!(page.contains("name=\"reads_photos\" type=\"checkbox\" value=\"on\" checked"));
+    assert!(page.contains("type the token you signed in with"));
+}
+
+#[tokio::test]
+async fn an_approver_with_one_role_to_give_chooses_none() {
+    let (server, _, store) = house("[people.ana]\nrole = \"member\"\n").await;
+    let code = ask_for_a_code(&server, "ana-phone").await;
+    let cookie = member_cookie(&server, &store).await;
+    let user_code = code["user_code"].as_str().unwrap();
+    let page = open(&server, &cookie, &format!("/device?code={user_code}")).await;
+    assert_eq!(page.status, StatusCode::OK);
+    assert!(!page.body.contains("<select"), "{}", page.body);
+    assert!(page.body.contains("name=\"role\" value=\"member\""));
+}
+
+/// Ana's browser, let in by its code.
+async fn member_cookie(server: &Router, _store: &Arc<MemoryStore>) -> String {
+    let (phone, _) = sign_in(server, OPERATOR, PHONE, true).await;
+    let asked = call(server, "POST", "/login/device", &[("user-agent", TV)], "").await;
+    let waiting = asked.cookie(auth::DEVICE_LOGIN_COOKIE).unwrap().0;
+    let page = open(server, &waiting, "/login/device").await;
+    let user_code = user_code_in(&page.body);
+    let more = format!("&person=ana&token={OPERATOR}");
+    let done = decide_with(server, &phone, &user_code, "approve", "member", &more).await;
+    assert_eq!(done.status, StatusCode::OK, "{}", done.body);
+    let entered = open(server, &waiting, "/login/device").await;
+    entered.cookie(auth::SESSION_COOKIE).expect("a session").0
+}
+
+/// A house whose certificates come from an authority of its own.
+struct OwnAuthority;
+
+#[paapeos_core::async_trait]
+impl paapeos_core::exposure::certs::CertificateIssuer for OwnAuthority {
+    async fn view(&self) -> ProviderResult<paapeos_core::exposure::certs::IssuerView> {
+        use paapeos_core::exposure::certs::{fingerprint, pem, Authority, Issuer, IssuerKind};
+        let der = b"the lab's authority".to_vec();
+        Ok(paapeos_core::exposure::certs::IssuerView {
+            issuers: vec![Issuer {
+                name: "lab".into(),
+                kind: IssuerKind::Internal,
+                ready: Some(true),
+                authority: Some(Authority {
+                    subject: "CN=Lab".into(),
+                    fingerprint: fingerprint(&der),
+                    not_after: None,
+                    constraints: None,
+                    pem: pem(&der),
+                }),
+                authority_error: None,
+                acme: None,
+            }],
+            ..Default::default()
+        })
+    }
+}
+
+async fn house_with_an_authority() -> Router {
+    let providers = Providers {
+        issuers: vec![paapeos_core::network::Source {
+            id: "lab".into(),
+            name: "Lab".into(),
+            port: Arc::new(OwnAuthority),
+        }],
+        ..Providers::default()
+    };
+    let store = Arc::new(MemoryStore::default());
+    server_with_people_and(&store, "[people.ana]\nrole = \"member\"\n", providers).await
+}
+
+#[tokio::test]
+async fn whoever_was_warned_is_led_to_trust_the_house_and_back_to_sign_in() {
+    let server = house_with_an_authority().await;
+    for page in ["/login", "/login/device", "/device/enrol"] {
+        let page = open(&server, "", page).await;
+        assert!(page.body.contains("href=\"/trust\""), "{}", page.body);
+    }
+    // An address with no invitation in it has a way on too.
+    let bare = open(&server, "", "/device/enrol").await.body;
+    let missing = bare.split("data-enrol-missing").nth(1).unwrap();
+    let missing = missing.split("</div>").next().unwrap();
+    assert!(missing.contains("href=\"/login/device\""), "{missing}");
+    let agent = [("user-agent", PHONE), ("host", "lab.test")];
+    let trust = call(&server, "GET", "/trust", &agent, "").await.body;
+    // One button, for this device; the steps; what to compare; what is next.
+    assert_eq!(trust.matches("button primary").count(), 1, "{trust}");
+    let at = |text: &str| {
+        trust
+            .find(text)
+            .unwrap_or_else(|| panic!("{text}: {trust}"))
+    };
+    let first = at("class=\"button primary wide\" href=\"/trust/house.crt\"");
+    assert!(first < at("Compare before installing"));
+    assert!(at("Compare before installing") < at("Another device"));
+    assert!(at("Another device") < at("href=\"/login\""));
+    assert!(at("Now sign in") > at("Installed?"));
+    assert!(trust.contains("paapeos trust install --url http://lab.test"));
+    // A house whose certificates every device knows says nothing of it.
+    let (server, phone, _) = house("[people.ana]\nrole = \"member\"\n").await;
+    assert!(!open(&server, "", "/login").await.body.contains("/trust"));
+    let shown = invite_ana(&server, &phone).await;
+    assert!(!shown.contains("warns first"));
+    let server = house_with_an_authority().await;
+    let (phone, _) = sign_in(&server, OPERATOR, PHONE, true).await;
+    let shown = invite_ana(&server, &phone).await;
+    assert!(shown.contains("warns first"), "{shown}");
+    assert!(shown.contains("https://lab.test/trust"));
+}
+
+/// What the page shows once an operator invited ana's device.
+async fn invite_ana(server: &Router, cookie: &str) -> String {
+    let headers = [
+        ("cookie", cookie),
+        ("host", "lab.test"),
+        ("x-forwarded-proto", "https"),
+        FORM,
+    ];
+    let page = call(server, "GET", "/device/invite?for=ana", &headers, "").await;
+    let sent = drawn(&page.body, "/device/invite", OPERATOR, "");
+    let made = call(server, "POST", "/device/invite", &headers, &sent).await;
+    assert_eq!(made.status, StatusCode::OK, "{}", made.body);
+    assert!(made.body.contains("good for 10 minutes"));
+    made.body
+}
+
+#[tokio::test]
+async fn the_ways_in_that_need_nothing_come_before_the_token() {
+    let (server, ..) = house("").await;
+    let page = open(&server, "", "/login?next=/apps").await.body;
+    let at = |text: &str| page.find(text).unwrap_or_else(|| panic!("{text}: {page}"));
+    assert!(at("Sign in from another device") < at("for an invitation"));
+    assert!(at("for an invitation") < at("I have a token"));
+    assert!(!page.contains("paaped token new"));
+    assert!(page.contains("<details class=\"fold\"><summary>"));
+    // A refused token is seen where it was typed.
+    let wrong = call(&server, "POST", "/login", &[FORM], "token=nope&next=/apps").await;
+    assert_eq!(wrong.status, StatusCode::UNAUTHORIZED);
+    assert!(wrong.body.contains("<details class=\"fold\" open>"));
+}
+
+#[tokio::test]
+async fn a_session_that_ended_is_said_and_what_was_sent_is_not_lost_in_silence() {
+    let (server, phone, _) = house("").await;
+    let headers = [
+        ("cookie", phone.as_str()),
+        FORM,
+        ("host", "lab.test"),
+        ("referer", "https://lab.test/credentials?x=1"),
+    ];
+    let csrf = csrf_in(&open(&server, &phone, "/sessions").await.body);
+    let out = call(
+        &server,
+        "POST",
+        "/logout",
+        &headers,
+        &format!("csrf={csrf}"),
+    )
+    .await;
+    assert_eq!(out.location(), "/login?why=out");
+    let said = open(&server, "", out.location()).await.body;
+    assert!(said.contains("You signed out of this device"));
+    let asked = open(&server, &phone, "/apps").await;
+    assert_eq!(asked.location(), "/login?next=/apps&why=ended");
+    let said = open(&server, "", asked.location()).await.body;
+    assert!(said.contains("Your session ended. Sign in again"));
+    let sent = call(&server, "POST", "/credentials", &headers, "name=bea").await;
+    let to = "/login?next=/credentials%3Fx%3D1&why=unsaved";
+    assert_eq!(sent.location(), to);
+    let said = open(&server, "", to).await.body;
+    assert!(said.contains("was not saved"), "{said}");
+    // Another site's page is never where one goes back to.
+    let elsewhere = [
+        FORM,
+        ("host", "lab.test"),
+        ("referer", "https://elsewhere.example.org/settings"),
+    ];
+    let sent = call(&server, "POST", "/credentials", &elsewhere, "name=bea").await;
+    assert_eq!(sent.location(), "/login?next=/&why=unsaved");
+    // Somebody who was never here is told nothing of a session.
+    assert_eq!(
+        open(&server, "", "/apps").await.location(),
+        "/login?next=/apps"
+    );
+}
+
+/// Presses the button that asks for a code; its cookie.
+async fn ask(server: &Router, cookie: &str, body: &str) -> Answer {
+    let headers = [("cookie", cookie), ("user-agent", TV), FORM];
+    call(server, "POST", "/login/device", &headers, body).await
+}
+
+#[tokio::test]
+async fn a_waiting_browser_keeps_its_code_goes_where_it_was_going_and_can_give_up() {
+    let (server, phone, _) = house("").await;
+    let asked = ask(&server, "", "next=%2Fapps%3Fa%3D1").await;
+    let (waiting, set) = asked.cookie(auth::DEVICE_LOGIN_COOKIE).unwrap();
+    assert!(set.contains("Path=/;") && !set.contains("Domain"), "{set}");
+    // It outlives its code, so that the page can say that it expired.
+    assert!(max_age(&set) > 600, "{set}");
+    let page = open(&server, &waiting, "/login/device").await.body;
+    let code = user_code_in(&page);
+    assert!(page.contains("for 10 more minutes"), "{page}");
+    // The QR code is for the other device: here it leads nowhere.
+    assert!(!page.contains("/device?code="), "{page}");
+    // Asking again, more often than a place may hold, shows the same code.
+    for _ in 0..4 {
+        let again = ask(&server, &waiting, "next=%2F").await;
+        assert_eq!(again.location(), "/login/device");
+        assert!(again.cookie(auth::DEVICE_LOGIN_COOKIE).is_none());
+    }
+    let done = decide(&server, &phone, &code, "approve", "viewer").await;
+    assert_eq!(done.status, StatusCode::OK, "{}", done.body);
+    let entered = open(&server, &waiting, "/login/device").await;
+    assert_eq!(entered.location(), "/apps?a=1");
+    // Given up: the code is nobody's any more.
+    let asked = ask(&server, "", "").await;
+    let waiting = asked.cookie(auth::DEVICE_LOGIN_COOKIE).unwrap().0;
+    let page = open(&server, &waiting, "/login/device").await.body;
+    let code = user_code_in(&page);
+    let given_up = ask(&server, &waiting, "cancel=on").await;
+    assert_eq!(given_up.location(), "/login?next=/");
+    let cleared = given_up.cookie(auth::DEVICE_LOGIN_COOKIE).unwrap().1;
+    assert_eq!(max_age(&cleared), 0);
+    let gone = open(&server, &phone, &format!("/device?code={code}")).await;
+    assert_eq!(gone.status, StatusCode::NOT_FOUND);
+    // With a code that is over, the page says so instead of starting anew.
+    let over = open(&server, &waiting, "/login/device").await.body;
+    assert!(over.contains("The code expired"), "{over}");
+}
+
+#[tokio::test]
+async fn an_approval_ends_with_the_session_that_gave_it_before_it_is_collected() {
+    let (server, phone, store) = house("").await;
+    let approve = |code: Value, cookie: String| {
+        let server = server.clone();
+        async move {
+            let user_code = code["user_code"].as_str().unwrap();
+            let done = decide(&server, &cookie, user_code, "approve", "viewer").await;
+            assert_eq!(done.status, StatusCode::OK, "{}", done.body);
+            code["device_code"].as_str().unwrap().to_string()
+        }
+    };
+    let (copied, _) = sign_in(&server, OPERATOR, PHONE, true).await;
+    let kept = approve(ask_for_a_code(&server, "kept").await, copied.clone()).await;
+    let id = session_id(&server, &copied).await;
+    let csrf = csrf_in(&open(&server, &phone, "/sessions").await.body);
+    let headers = [("cookie", phone.as_str()), FORM];
+    let body = format!("id={id}&csrf={csrf}");
+    call(&server, "POST", "/sessions/revoke", &headers, &body).await;
+    assert_eq!(refusal(&poll(&server, &kept).await), "access_denied");
+    let audit = store.recent(20).await.unwrap();
+    assert!(audit
+        .iter()
+        .any(|event| event.action == "device.approve" && event.outcome.slug() == "refused"));
+    // Signing out revokes nothing: what the phone approved goes on.
+    let left = approve(ask_for_a_code(&server, "left").await, phone.clone()).await;
+    call(
+        &server,
+        "POST",
+        "/logout",
+        &headers,
+        &format!("csrf={csrf}"),
+    )
+    .await;
+    let collected = poll(&server, &left).await;
+    assert_eq!(collected.status, StatusCode::OK, "{}", collected.body);
+}
+
+#[tokio::test]
+async fn an_approval_is_taken_back_from_the_page_that_gave_it() {
+    let (server, phone, _) = house("").await;
+    let headers = [("cookie", phone.as_str()), FORM];
+    let code = ask_for_a_code(&server, "laptop").await;
+    let device_code = code["device_code"].as_str().unwrap();
+    let user_code = code["user_code"].as_str().unwrap();
+    let done = decide(&server, &phone, user_code, "approve", "viewer").await;
+    let sent = drawn(&done.body, "/device", "", "&decision=deny");
+    let back = call(&server, "POST", "/device", &headers, &sent).await;
+    assert_eq!(back.status, StatusCode::OK, "{}", back.body);
+    assert_eq!(refusal(&poll(&server, device_code).await), "access_denied");
+    // Too late: it is in, and its row is where it is revoked.
+    let code = ask_for_a_code(&server, "laptop").await;
+    let user_code = code["user_code"].as_str().unwrap();
+    let done = decide(&server, &phone, user_code, "approve", "viewer").await;
+    let collected = poll(&server, code["device_code"].as_str().unwrap()).await;
+    assert_eq!(collected.status, StatusCode::OK);
+    let sent = drawn(&done.body, "/device", "", "&decision=deny");
+    let back = call(&server, "POST", "/device", &headers, &sent).await;
+    assert_eq!(back.location(), "/sessions");
+}
+
+#[tokio::test]
+async fn cookies_of_another_host_of_the_domain_are_not_taken() {
+    let (server, phone, _) = house("").await;
+    let value = phone.split_once('=').unwrap().1;
+    // The name of before still signs in, and is replaced at the next change.
+    let old = format!("{}={value}", auth::OLD_SESSION_COOKIE);
+    let page = open(&server, &old, "/sessions").await;
+    assert_eq!(page.status, StatusCode::OK);
+    let csrf = csrf_in(&page.body);
+    let headers = [("cookie", old.as_str()), FORM];
+    let out = call(
+        &server,
+        "POST",
+        "/logout",
+        &headers,
+        &format!("csrf={csrf}"),
+    )
+    .await;
+    assert_eq!(max_age(&out.cookie(auth::OLD_SESSION_COOKIE).unwrap().1), 0);
+    assert_eq!(max_age(&out.cookie(auth::SESSION_COOKIE).unwrap().1), 0);
+    let (phone, _) = sign_in(&server, OPERATOR, PHONE, true).await;
+    let value = phone.split_once('=').unwrap().1;
+    let planted = format!("{0}=planted; {0}={value}", auth::OLD_SESSION_COOKIE);
+    assert_eq!(
+        open(&server, &planted, "/sessions").await.status,
+        StatusCode::SEE_OTHER
+    );
+    // A browser takes neither cookie from another host of the domain.
+    for name in [auth::SESSION_COOKIE, auth::DEVICE_LOGIN_COOKIE] {
+        assert!(name.starts_with("__Host-"));
+    }
+}
+
+#[tokio::test]
+async fn refused_tokens_are_recorded_with_where_they_came_from_and_never_what_they_were() {
+    let (server, _, store) = house("").await;
+    let wrong = "paapeos_wrong-token-0123456789abcdef";
+    call(
+        &server,
+        "POST",
+        "/login",
+        &[FORM],
+        &format!("token={wrong}"),
+    )
+    .await;
+    let bearer = format!("Bearer {wrong}");
+    for _ in 0..20 {
+        let answer = whoami(&server, ("authorization", &bearer)).await;
+        assert_eq!(answer.status, StatusCode::UNAUTHORIZED);
+    }
+    let audit = store.recent(100).await.unwrap();
+    let refused: Vec<_> = audit
+        .iter()
+        .filter(|event| event.action == "session.open" && event.outcome.slug() == "refused")
+        .collect();
+    assert_eq!(refused.len(), 11, "ten, and that no more are recorded");
+    assert!(refused[0].target.starts_with("sign-in from "));
+    assert!(!format!("{audit:?}").contains("wrong-token"));
+}
+
+#[tokio::test]
+async fn revoking_asks_first_and_names_the_device() {
+    let (server, phone, _) = house("").await;
+    sign_in(&server, VIEWER, TV, true).await;
+    let page = open(&server, &phone, "/sessions").await.body;
+    let row = page.split("<details class=\"confirm\">").nth(1).unwrap();
+    let row = row.split("</details>").next().unwrap();
+    assert!(row.contains("Sign out Firefox · Linux, of tv?"), "{row}");
+    assert!(row.contains("action=\"/sessions/revoke\""));
+    assert!(page.contains("Signed in just now"));
+    assert!(page.contains("in 30 days") && !page.contains(" UTC"));
+    // Letting somebody else in is said as such.
+    let (server, phone, _) = house("[people.ana]\nrole = \"member\"\n").await;
+    let code = ask_for_a_code(&server, "ana-phone").await;
+    let user_code = code["user_code"].as_str().unwrap();
+    let path = format!("/device?code={user_code}&for=ana");
+    let page = open(&server, &phone, &path).await.body;
+    assert!(page.contains("will act as ana"), "{page}");
+}
