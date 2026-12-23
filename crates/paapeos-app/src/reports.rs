@@ -372,6 +372,7 @@ impl Service {
             text: said("reports.notice_text"),
             source: "paapeOS".to_string(),
             delivery: 0,
+            place: None,
         };
         if let Err(error) = notifier.tell_operators(notice, time::now_unix()).await {
             tracing::warn!(%error, "the operators could not be told of a new report");

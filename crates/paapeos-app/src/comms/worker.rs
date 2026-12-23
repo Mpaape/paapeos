@@ -2,8 +2,8 @@
 
 use super::{unavailable, Comms, CommsError, WORKER};
 use paapeos_core::comms::{
-    digest_text, jitter_seed, Delivery, DeliveryState, DigestMerge, Envelope, Message, MessageKind,
-    NewDelivery, NewMessage, Outcome, Reason,
+    digest_text, jitter_seed, AddressKind, Delivery, DeliveryState, DigestMerge, Envelope, Message,
+    MessageKind, NewDelivery, NewMessage, Outcome, Reason,
 };
 use paapeos_core::model::AuditOutcome;
 use std::collections::{BTreeMap, BTreeSet};
@@ -220,6 +220,7 @@ impl Comms {
                 text,
                 html: None,
                 dedup_key: None,
+                place: None,
             };
             let merge = DigestMerge {
                 digest: NewMessage {
@@ -327,7 +328,12 @@ impl Comms {
             delivery: delivery.id,
             message_id: delivery.message,
             attempt,
-            message: message.clone(),
+            // The notification centre leads to the place by itself.
+            message: if channel.address_kind() == AddressKind::User {
+                message.clone()
+            } else {
+                self.with_address(message.clone())
+            },
             address: delivery.address.clone(),
             source: stored.source.clone(),
             created_at: stored.created_at,

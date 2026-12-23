@@ -69,6 +69,8 @@ reqwest.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 sha2.workspace = true
+# What `apk` keeps of each file it installed.
+sha1 = { version = "0.11", default-features = false }
 # `process` runs `docker compose` for the updates of its projects.
 tokio = { workspace = true, features = ["process"] }
 toml.workspace = true

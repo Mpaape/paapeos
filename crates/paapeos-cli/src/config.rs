@@ -24,6 +24,7 @@
 //! ```
 
 use crate::args::Global;
+use paapeos_client::Url;
 use paapeos_core::presentation::i18n::Lang;
 use serde::{Deserialize, Serialize};
 use std::io::IsTerminal;
@@ -115,6 +116,15 @@ pub fn path_of(global: &Global) -> Result<PathBuf, ConfigError> {
 }
 
 impl UserConfig {
+    /// Where the file says its server's credential is.
+    #[must_use]
+    pub fn token_source(&self) -> Option<TokenSource> {
+        let literal = self.token.clone().map(TokenSource::Literal);
+        literal
+            .or_else(|| self.token_file.clone().map(TokenSource::File))
+            .or_else(|| self.token_cmd.clone().map(TokenSource::Command))
+    }
+
     /// Reads the file; a file that does not exist is an empty configuration.
     ///
     /// # Errors
@@ -293,15 +303,24 @@ impl Settings {
         path: PathBuf,
         env: &Environment,
     ) -> Settings {
+        let url = global
+            .url
+            .as_deref()
+            .or(file.url.as_deref())
+            .map(with_scheme);
+        // The credential the file keeps is for the server it names: a
+        // mistyped address, or one left in the environment, never gets it.
+        let theirs = match (&url, &file.url) {
+            (Some(url), Some(own)) => same_server(url, &with_scheme(own)),
+            _ => true,
+        };
         let token = global
             .token
             .clone()
             .map(TokenSource::Literal)
             .or_else(|| global.token_file.clone().map(TokenSource::File))
             .or_else(|| global.token_cmd.clone().map(TokenSource::Command))
-            .or_else(|| file.token.clone().map(TokenSource::Literal))
-            .or_else(|| file.token_file.clone().map(TokenSource::File))
-            .or_else(|| file.token_cmd.clone().map(TokenSource::Command));
+            .or_else(|| file.token_source().filter(|_| theirs));
         let lang = global
             .lang
             .or_else(|| file.lang.as_deref().and_then(Lang::parse))
@@ -313,7 +332,7 @@ impl Settings {
             && env.stdout_is_terminal
             && file.color.unwrap_or(true);
         Settings {
-            url: global.url.clone().or_else(|| file.url.clone()),
+            url,
             ca_cert: global.ca_cert.clone().or_else(|| file.ca_cert.clone()),
             timeout: Duration::from_secs(
                 global.timeout.or(file.timeout_seconds).unwrap_or(10).max(1),
@@ -329,6 +348,82 @@ impl Settings {
     }
 }
 
+/// `address` with `https://` when it has no scheme, as a person types it.
+#[must_use]
+pub fn with_scheme(address: &str) -> String {
+    let address = address.trim();
+    if address.is_empty() || address.contains("://") {
+        address.to_string()
+    } else {
+        format!("https://{address}")
+    }
+}
+
+/// Whether two addresses are of one server: the same scheme, host and port.
+#[must_use]
+pub fn same_server(one: &str, other: &str) -> bool {
+    match (Url::parse(one), Url::parse(other)) {
+        (Ok(one), Ok(other)) => one.origin() == other.origin(),
+        _ => false,
+    }
+}
+
+/// Whether what is sent to `url` crosses a network where others can read it:
+/// plain `http` to another machine.
+#[must_use]
+pub fn in_clear(url: &Url) -> bool {
+    let here = url.host_str().is_some_and(|host| {
+        host.eq_ignore_ascii_case("localhost")
+            || host
+                .trim_matches(['[', ']'])
+                .parse::<std::net::IpAddr>()
+                .is_ok_and(|address| address.is_loopback())
+    });
+    url.scheme() == "http" && !here
+}
+
+/// Keeps `pem`, an authority a person compared, beside the configuration
+/// file at `path`, under `name`. Returns where.
+///
+/// # Errors
+///
+/// [`ConfigError::File`] when it cannot be written.
+pub fn keep_authority(path: &Path, name: &str, pem: &str) -> Result<PathBuf, ConfigError> {
+    let kept = path.with_file_name(name);
+    let fail = |error: std::io::Error| ConfigError::File {
+        path: kept.clone(),
+        message: error.to_string(),
+    };
+    if let Some(dir) = kept.parent().filter(|dir| !dir.as_os_str().is_empty()) {
+        create_private_dir(dir).map_err(fail)?;
+    }
+    write_private(&kept, pem.as_bytes()).map_err(fail)?;
+    Ok(kept)
+}
+
+/// Writes into the configuration file what reaches the server a sign-in
+/// spoke to: its address and, when one was given, the certificate authority
+/// it answers with, so that the next command needs neither. The authority's
+/// path is made absolute: the next command may run in another directory.
+pub fn remember_server(table: &mut toml::Table, url: &str, ca_cert: Option<&Path>) {
+    table.insert("url".into(), url.into());
+    if let Some(path) = ca_cert {
+        let path = std::path::absolute(path).unwrap_or_else(|_| path.to_path_buf());
+        table.insert("ca_cert".into(), path.display().to_string().into());
+    }
+}
+
+/// The language this system is set to, for a person: the terminal's
+/// (`LC_ALL`, `LC_MESSAGES` or `LANG`, the first one set), else the system's
+/// own, which Windows and programs opened from a menu have alone.
+#[must_use]
+pub fn system_language() -> Option<String> {
+    ["LC_ALL", "LC_MESSAGES", "LANG"]
+        .iter()
+        .find_map(|name| std::env::var(name).ok().filter(|value| !value.is_empty()))
+        .or_else(sys_locale::get_locale)
+}
+
 /// What the environment says about the terminal and the language.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Environment {
@@ -338,7 +433,7 @@ pub struct Environment {
     pub dumb_terminal: bool,
     /// Standard output is a terminal.
     pub stdout_is_terminal: bool,
-    /// `LC_ALL`, `LC_MESSAGES` or `LANG`, the first one set.
+    /// The person's language ([`system_language`]).
     pub lang: Option<String>,
 }
 
@@ -351,9 +446,7 @@ impl Environment {
             no_color: set("NO_COLOR"),
             dumb_terminal: std::env::var("TERM").is_ok_and(|term| term == "dumb"),
             stdout_is_terminal: std::io::stdout().is_terminal(),
-            lang: ["LC_ALL", "LC_MESSAGES", "LANG"]
-                .iter()
-                .find_map(|name| std::env::var(name).ok().filter(|v| !v.is_empty())),
+            lang: system_language(),
         }
     }
 }
@@ -525,6 +618,52 @@ mod tests {
             .lang,
             Lang::En
         );
+    }
+
+    #[test]
+    fn the_files_credential_goes_to_its_own_server_only() {
+        let file = UserConfig {
+            url: Some("https://paapeos.homelab.example".into()),
+            token: Some("paapeos_kept".into()),
+            ..UserConfig::default()
+        };
+        let with = |args: &[&str]| {
+            let path = PathBuf::from("c.toml");
+            Settings::combine(&global(args), file.clone(), path, &terminal())
+        };
+        let kept = Some(TokenSource::Literal("paapeos_kept".into()));
+        assert_eq!(with(&[]).token, kept);
+        for own in [
+            "https://paapeos.homelab.example/",
+            "https://PAAPEOS.homelab.example:443",
+            "paapeos.homelab.example",
+        ] {
+            assert_eq!(with(&["--url", own]).token, kept, "{own}");
+        }
+        for other in [
+            "http://paapeos.homelab.example",
+            "https://paapeos.homelab.example:8443",
+            "https://paapeos.homelab.exampel",
+            "http://127.0.0.1:8080",
+        ] {
+            let settings = with(&["--url", other]);
+            assert_eq!(settings.token, None, "{other}");
+            assert_eq!(settings.url.as_deref(), Some(other));
+        }
+        // One given for this command goes where the command says.
+        let given = with(&["--url", "http://127.0.0.1:8080", "--token", "paapeos_given"]);
+        assert_eq!(
+            given.token,
+            Some(TokenSource::Literal("paapeos_given".into()))
+        );
+    }
+
+    #[test]
+    fn plain_http_to_another_machine_is_in_clear() {
+        let clear = |url: &str| in_clear(&Url::parse(url).unwrap());
+        assert!(clear("http://192.0.2.10:8080") && clear("http://paapeos.homelab.example"));
+        assert!(!clear("https://192.0.2.10") && !clear("http://localhost:8080"));
+        assert!(!clear("http://127.0.0.1:8080") && !clear("http://[::1]:8080"));
     }
 
     fn scratch(name: &str) -> PathBuf {

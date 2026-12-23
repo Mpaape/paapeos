@@ -16,6 +16,7 @@ use axum::response::{IntoResponse, Response};
 use axum::{Extension, Json};
 use paapeos_app::apps::{AppError, Apps};
 use paapeos_app::events::{Notifier, StreamsFull, STREAMS_MAX, STREAMS_PER_HOLDER};
+use paapeos_app::updates::told_app;
 use paapeos_core::access::Subject;
 use paapeos_core::api::apps::{
     ActionRequest, AppList, AppRefusal, AppRefusalKind, InstallRequest, MarkRead, Marked,
@@ -296,7 +297,7 @@ pub(crate) async fn update(
     changed_by(&state, &caller)?
         .update(&actor, &id, request)
         .await
-        .map(ok)
+        .map(|app| ok(told_app(app, actor.role.may_act())))
         .map_err(failure)
 }
 
@@ -326,7 +327,7 @@ async fn set_enabled(
     changed_by(state, caller)?
         .set_enabled(&actor, id, enabled)
         .await
-        .map(ok)
+        .map(|app| ok(told_app(app, actor.role.may_act())))
         .map_err(failure)
 }
 
@@ -692,24 +693,23 @@ pub(crate) async fn subscribe(
     headers: HeaderMap,
     bytes: Bytes,
 ) -> Answer {
-    let who = principal(&caller, &headers)?;
-    let owner = paapeos_core::roster::state_key(&who.name, caller.generation);
+    use paapeos_app::events::SubscriptionError;
+    principal(&caller, &headers)?;
     let request: Subscriptions = body(&bytes)?;
-    let notifier = notifier(&state)?;
-    notifier
-        .subscribe(&owner, request.topics)
+    notifier(&state)?;
+    let topics = state
+        .service
+        .subscribe(&caller.asker(), &reader(&caller), request.topics)
         .await
         .map_err(|error| match error {
-            paapeos_app::events::SubscriptionError::Invalid(message) => {
+            SubscriptionError::Invalid(message) => {
                 refusal(AppRefusal::new(AppRefusalKind::Invalid, message))
             }
-            paapeos_app::events::SubscriptionError::Unavailable(message) => {
-                failure(AppError::Unavailable(message))
-            }
+            SubscriptionError::NotTheirs(_) => refusal(AppRefusal::new(
+                AppRefusalKind::Forbidden,
+                error.to_string(),
+            )),
+            SubscriptionError::Unavailable(message) => failure(AppError::Unavailable(message)),
         })?;
-    let topics = notifier
-        .subscriptions(&owner)
-        .await
-        .map_err(|error| failure(AppError::Unavailable(error.to_string())))?;
     Ok(ok(Subscriptions { topics }))
 }

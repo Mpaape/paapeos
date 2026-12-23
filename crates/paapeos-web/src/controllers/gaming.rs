@@ -43,7 +43,11 @@ pub(crate) async fn computers_ui(
     let asker = caller.asker();
     let texts = state.texts_as(lang, &asker);
     match state.service.gaming_computers_for(&asker).await {
-        Some(view) => Json(computers_screen(&texts, &view)).into_response(),
+        Some(view) => {
+            let from = caller.session.as_deref();
+            let sends = state.service.sends_games(&asker, from).await;
+            Json(computers_screen(&texts, &view, sends)).into_response()
+        }
         None => not_shown(),
     }
 }

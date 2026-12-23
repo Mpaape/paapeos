@@ -63,9 +63,14 @@ pub async fn version(lab: &Lab) -> u64 {
 
 /// A program asks to sign in: its device code and the short code it shows.
 pub async fn ask_to_sign_in(lab: &Lab) -> (String, String) {
+    ask_to_sign_in_as(lab, "Phone").await
+}
+
+/// The same, for a program that calls its device `device`.
+pub async fn ask_to_sign_in_as(lab: &Lab, device: &str) -> (String, String) {
     let response = reqwest::Client::new()
         .post(format!("{}/api/v1/device/code", lab.url()))
-        .form(&[("device_name", "Phone")])
+        .form(&[("device_name", device)])
         .send()
         .await
         .unwrap();
@@ -104,7 +109,12 @@ pub async fn admit(lab: &Lab, token: &str, name: &str, code: &str) -> (u16, Stri
 
 /// Lets a device in for `name` and returns the credential it collects.
 pub async fn device_of(lab: &Lab, name: &str) -> String {
-    let (device_code, user_code) = ask_to_sign_in(lab).await;
+    named_device_of(lab, name, "Phone").await
+}
+
+/// The same, for a device called `device`.
+pub async fn named_device_of(lab: &Lab, name: &str, device: &str) -> String {
+    let (device_code, user_code) = ask_to_sign_in_as(lab, device).await;
     let (status, invited) = admit(lab, OPERATOR_TOKEN, name, &user_code).await;
     assert_eq!(status, 200, "{invited}");
     let (status, credential) = collect(lab, &device_code).await;
@@ -206,4 +216,33 @@ pub async fn browser_of(lab: &Lab, name: &str) -> String {
         .filter_map(|value| value.split(';').next())
         .collect::<Vec<_>>()
         .join("; ")
+}
+
+/// Lets a program in as `<person>/tv`, the way the person does it: from
+/// their own browser, on the page that shows the code.
+pub async fn television(lab: &Lab, person: &str) -> String {
+    let cookie = browser_of(lab, person).await;
+    let (device_code, code) = ask_to_sign_in(lab).await;
+    let (status, asking) = page(lab, &format!("device?code={code}"), &cookie).await;
+    assert_eq!(status, 200, "{asking}");
+    let csrf = hidden(&asking, "csrf").expect("the form that approves");
+    let approved = reqwest::Client::new()
+        .post(format!("{}/device", lab.url()))
+        .header(reqwest::header::COOKIE, &cookie)
+        .header(reqwest::header::ORIGIN, lab.url())
+        .form(&[
+            ("code", code.as_str()),
+            ("role", "member"),
+            ("name", "tv"),
+            ("decision", "approve"),
+            ("csrf", &csrf),
+        ])
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(approved.status().as_u16(), 200);
+    let (status, credential) = collect(lab, &device_code).await;
+    assert_eq!(status, 200, "{credential}");
+    assert_eq!(credential["name"], format!("{person}/tv"));
+    credential["access_token"].as_str().unwrap().to_string()
 }

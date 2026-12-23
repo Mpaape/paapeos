@@ -6,7 +6,7 @@ use crate::actions::catalog::{
     UPDATES_INSTALL, UPDATES_KEEP, UPDATES_PIN, UPDATES_POSTPONE, UPDATES_RESTORE, UPDATES_RESUME,
     UPDATES_SCAN, UPDATES_SCHEDULE, UPDATES_SKIP,
 };
-use crate::updates::{By, IndexInstall};
+use crate::updates::{told_address, By, IndexInstall};
 use crate::Service;
 use paapeos_core::api::actions::{ErrorBody, ErrorKind};
 use paapeos_core::model::Principal;
@@ -265,7 +265,7 @@ impl Service {
                 serde_json::json!({
                     "index": read.index.id,
                     "name": read.index.name,
-                    "address": read.address,
+                    "address": told_address(&read.index.id, &read.address, true),
                     "trust": read.trust,
                     "entries": read.index.entries.len(),
                 })

@@ -62,6 +62,8 @@ pub const MEDIA_SUBTITLE: &str = "media_subtitle";
 pub const GAMING_WAKE: &str = "gaming_wake";
 /// Stops waiting for a gaming computer (ADR 50).
 pub const GAMING_WAKE_CANCEL: &str = "gaming_wake_cancel";
+/// Sends a game to a television of the house (ADR 50).
+pub const GAMES_SEND: &str = "games_send";
 /// Chooses a console on its video converter (ADR 61).
 pub const CONSOLES_SELECT: &str = "consoles_select";
 /// Changes a setting of a video converter (ADR 61).
@@ -84,6 +86,8 @@ pub const STUDY_DELETE_DECK: &str = "study_delete_deck";
 pub const STUDY_DELETE_CARD: &str = "study_delete_card";
 /// Mark the caller's notifications read.
 pub const NOTIFICATIONS_READ: &str = "notifications_read";
+/// What the caller chooses to be told of.
+pub const NOTIFICATIONS_CHOOSE: &str = "notifications_choose";
 /// Keep a program of an index for the house's devices (ADR 59).
 pub const UPDATES_KEEP: &str = "updates_keep";
 /// Stop keeping a program.
@@ -944,6 +948,21 @@ pub fn native() -> Vec<ActionSpec> {
         }
         .spec(),
         Native {
+            follows: true,
+            params: vec![
+                text("source", 64, "The [[services]] id of the game library or the gaming computer"),
+                from(0, "game", "For a library: the game's id, as GET /api/v1/games/library lists it").optional(),
+                from(0, "app", "For a computer: the place in its apps, from 0, as GET /api/v1/games/computers lists them").optional(),
+                text("television", 64, "The television's id, as GET /api/v1/games/televisions lists it"),
+            ],
+            ..Native::own(
+                GAMES_SEND,
+                "Send a game to a television",
+                "Ask on a television of the house whether to play a game there. The application on the television shows the question while nothing plays in it, and opens nothing by itself. The operation runs until somebody there answers: it succeeds when the game was opened, and its detail says when it was not now, when nobody answered in 60 seconds and when another game was sent after it. For who is signed in on that television, an operator, or a person a rule of access lets operate it. Use it only when the person asked. Audited without the game's name, and limited.",
+            )
+        }
+        .spec(),
+        Native {
             params: vec![
                 text("converter", 64, "The converter's [[services]] id, as GET /api/v1/games/consoles lists it"),
                 text("console", 32, "The console's id there, such as console-1"),
@@ -1053,6 +1072,24 @@ pub fn native() -> Vec<ActionSpec> {
                 NOTIFICATIONS_READ,
                 "Mark notifications read",
                 "Mark one of the caller's notifications read, or every one. Acts only on the caller's own list.",
+            )
+        }
+        .spec(),
+        Native {
+            params: [
+                ("media", "Requests for films and series: made, arrived, stopped"),
+                ("attention", "What needs somebody's attention, and that it is over"),
+                ("health", "A service that stops, and that comes back"),
+                ("tasks", "A task of the pool that ended"),
+                ("apps", "An app that came, was updated or left"),
+                ("actions", "An action somebody ran in the house"),
+            ]
+            .map(|(topic, brings)| choice(topic, &["yes", "no"], brings).optional())
+            .into(),
+            ..Native::own(
+                NOTIFICATIONS_CHOOSE,
+                "Choose what to be told of",
+                "Turn on or off what the caller is told of, topic by topic; one left out stays as it is, and so do the topics of apps. Refused for a topic whose events the caller may not read. Use it only when the person asked.",
             )
         }
         .spec(),

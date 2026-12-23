@@ -248,13 +248,19 @@ impl Service {
         record(AuditOutcome::Requested).await?;
         match tokio::time::timeout(
             self.limit,
-            provider.request_title(selection.kind, selection.id),
+            provider.request_title_as(selection.kind, selection.id),
         )
         .await
         {
-            Ok(Ok(state)) => {
-                record(AuditOutcome::Succeeded).await?;
-                Ok(state)
+            Ok(Ok(asked)) => {
+                let recorded = record(AuditOutcome::Succeeded).await;
+                // It was asked for, whether or not that could be written.
+                if let Some(request) = &asked.request {
+                    self.asked_for(who, provider.provider.as_ref(), source, request, selection)
+                        .await;
+                }
+                recorded?;
+                Ok(asked.state)
             }
             _ => {
                 record(AuditOutcome::Failed(

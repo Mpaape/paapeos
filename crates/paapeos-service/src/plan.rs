@@ -291,7 +291,7 @@ pub fn install(
     if system.os != Os::Windows {
         write_config(&mut plan, description, layout, facts, config_owner())?;
     }
-    if facts.current_exe == layout.binary {
+    if facts.current_exe == facts.installed_exe {
         plan.notes.push(format!(
             "{} is the program that runs now: it stays as it is",
             layout.binary.display()
@@ -558,7 +558,7 @@ pub fn uninstall(
             .push(format!("the service {name} is not installed")),
     }
     if facts.binary_exists {
-        if system.os == Os::Windows && facts.current_exe == layout.binary {
+        if system.os == Os::Windows && facts.current_exe == facts.installed_exe {
             plan.notes.push(format!(
                 "{} is the program that runs now: Windows keeps it; delete it once this ends",
                 layout.binary.display()

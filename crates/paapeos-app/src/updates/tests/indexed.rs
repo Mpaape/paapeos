@@ -108,6 +108,8 @@ struct Shelf {
     hang_after_apply: AtomicBool,
     reached: AtomicBool,
     health_reads: AtomicUsize,
+    /// Why every change is refused, when it is.
+    refuses: Mutex<Option<String>>,
 }
 
 fn exact(key: &str, version: &str) -> String {
@@ -141,13 +143,17 @@ impl Shelf {
     }
 
     fn program(&self, version: &str) {
+        self.program_of(version, HOME);
+    }
+
+    fn program_of(&self, version: &str, address: &str) {
         self.put(
             "program:programs/home/player",
             Installed::Program {
                 version: version.into(),
                 exact: exact("player", version),
                 index: "home".into(),
-                address: HOME.into(),
+                address: address.into(),
             },
         );
     }
@@ -178,6 +184,9 @@ impl Updater for Shelf {
     }
 
     async fn apply(&self, item: &ItemRef, target: &str) -> ProviderResult<()> {
+        if let Some(why) = self.refuses.lock().unwrap().clone() {
+            return Err(ProviderError::Unreachable(why));
+        }
         let (_, to, _) = read_exact(target).expect("a target is an exact entry");
         for known in self.items.lock().unwrap().iter_mut() {
             if known.item != *item {
@@ -576,6 +585,129 @@ async fn a_read_that_lowers_a_version_or_fails_keeps_the_last_good_one() {
 }
 
 #[tokio::test]
+async fn where_an_index_is_read_from_is_for_operators_and_its_query_for_nobody() {
+    let at = "https://index.lan.example.org/index.json?token=k3y";
+    let mut house = House::new();
+    house.settings.sources.index = true;
+    house.settings.indexes[0].address = at.into();
+    house.shelf.app("1.0.0", Some(at));
+    house.shelf.program_of("2.0.0", at);
+    let mut listed = index(
+        "home",
+        &["notes app 1.2.0 0.13.0 -", "player program 2.1.0 0.13.0 -"],
+    );
+    for entry in &mut listed.entries {
+        entry.files[0].url = "https://index.lan.example.org/file?token=k3y".into();
+        entry.page = Some("https://index.lan.example.org/notes".into());
+    }
+    house.hosts.answer(at, Ok(listed));
+    let project = &["server program 0.14.0 0.14.0 -"];
+    house.hosts.serve("project", project);
+    let updates = house.at("0.13.0");
+    let service = crate::Service::new(
+        crate::Providers::default(),
+        Vec::new(),
+        Duration::from_secs(1),
+    )
+    .with_updates(updates.clone())
+    .with_apps(installed_apps("viewer").await);
+    updates.scan().await.unwrap();
+    let viewer = Principal {
+        name: "bia".into(),
+        role: Role::Viewer,
+    };
+    let i18n = I18n::load().unwrap();
+    for (caller, told) in [
+        (None, false),
+        (Some(viewer), false),
+        (Some(operator()), true),
+    ] {
+        let overview = service.updates_overview(caller.as_ref()).await.unwrap();
+        let home = overview.indexes.iter().find(|i| i.id == "home").unwrap();
+        // The whole address was compared: both are items of the index.
+        let of_it = |scan: &Scan, item| of(scan, item).candidate.is_some();
+        let scan = overview.scan.as_ref().unwrap();
+        assert!(of_it(scan, APP) && of_it(scan, "program:programs/home/player"));
+        assert_eq!(home.entries.len(), 2);
+        let project = overview.indexes.iter().find(|i| i.id == "paapeos").unwrap();
+        assert_eq!(project.address, "https://example.org/latest/index.json");
+        assert_eq!(
+            project.entries[0].entry.files[0].url,
+            "https://example.org/file"
+        );
+        let tx = Texts {
+            i18n: &i18n,
+            lang: Lang::En,
+            site: "Home lab",
+            adapters: &[],
+            caller: caller.as_ref(),
+            asker: &paapeos_core::people::NOBODY,
+        };
+        let shown = service.updates_screen(&tx).await;
+        for text in [
+            serde_json::to_string(&overview).unwrap(),
+            serde_json::to_string(&shown).unwrap(),
+        ] {
+            assert_eq!(text.contains("index.lan"), told, "{caller:?}: {text}");
+            assert!(!text.contains("k3y"), "{caller:?}: {text}");
+        }
+    }
+    // Neither does the audit log keep a query.
+    let other = "https://other.example.org/index.json?token=k3y";
+    let down = IndexFailure::Unreachable("it is down".into());
+    house.hosts.answer(other, Err(down));
+    assert!(updates.index_add(&operator(), other).await.is_err());
+    let audit = format!("{:?}", house.store.recent(1000).await.unwrap());
+    assert!(audit.contains("other.example.org") && !audit.contains("k3y"));
+}
+
+#[tokio::test]
+async fn why_a_file_of_an_index_could_not_be_read_names_its_address_to_operators_only() {
+    let house = House::new().serves(&["player program 2.1.0 0.13.0 -"]);
+    // As the reader of indexes says it.
+    let why = "https://index.lan.example.org/player.apk: timed out";
+    *house.shelf.refuses.lock().unwrap() = Some(why.into());
+    let updates = house.at("0.13.0");
+    let service = crate::Service::new(
+        crate::Providers::default(),
+        Vec::new(),
+        Duration::from_secs(1),
+    )
+    .with_updates(updates.clone());
+    updates.scan().await.unwrap();
+    let id: ItemRef = PROGRAM.parse().unwrap();
+    updates.apply_now(&operator(), &id).await.unwrap();
+    let mut run = until_ended(&updates).await;
+    assert_eq!(run.state, RunState::Failed);
+    // One that is being put back, and one whose putting back failed too.
+    run.state = RunState::Restoring;
+    *updates.running.lock().unwrap() = Some(run);
+    let stopped = format!("run-0000000001 broken on {PROGRAM}: putting it back failed: {why}");
+    updates
+        .change_meta(|meta| meta.stopped = Some(stopped))
+        .await
+        .unwrap();
+    let viewer = Principal {
+        name: "bia".into(),
+        role: Role::Viewer,
+    };
+    for (caller, told) in [
+        (None, false),
+        (Some(viewer), false),
+        (Some(operator()), true),
+    ] {
+        let overview = service.updates_overview(caller.as_ref()).await.unwrap();
+        let runs = service.updates_runs(caller.as_ref(), None, 10).await;
+        let running = overview.running.unwrap().detail.unwrap();
+        let last = runs.unwrap()[0].detail.clone().unwrap();
+        for text in [overview.stopped.unwrap(), running, last] {
+            assert_eq!(text.contains("index.lan"), told, "{caller:?}: {text}");
+            assert!(text.ends_with(": timed out"), "{caller:?}: {text}");
+        }
+    }
+}
+
+#[tokio::test]
 async fn an_index_no_longer_named_or_moved_is_forgotten() {
     let mut house = House::new().serves(&["notes app 1.2.0 0.13.0 -"]);
     house.at("0.13.0").scan().await.unwrap();
@@ -676,6 +808,91 @@ async fn an_exploited_vulnerability_reaches_people_once() {
     let sent = house.sent(MessageKind::Alert).await;
     assert_eq!(sent.len(), 1, "{sent:?}");
     assert!(sent[0].1.contains("CVE-2026-0001"));
+}
+
+#[tokio::test]
+async fn messages_speak_the_language_of_the_server() {
+    use paapeos_core::presentation::i18n::Lang;
+    let house = House::new().serves(&["notes app 1.1.0 0.14.0 -", "player program 2.1.0 0.13.0 -"]);
+    let updates = house.at("0.13.0");
+    updates.comms.as_ref().unwrap().set_language(Lang::Pt);
+    let mut scan = updates.scan().await.unwrap();
+    let new = house.told().await;
+    assert_eq!(new[0].0, "Nova versão de notes: 1.1.0");
+    assert!(
+        new[0].1.starts_with("O aplicativo notes")
+            && new[0].1.contains("de 1.0.0 para 1.1.0, do índice home")
+            && new[0]
+                .1
+                .contains("paapeOS 0.13.0, e ela precisa do 0.14.0 ou mais novo"),
+        "{new:?}"
+    );
+    assert!(
+        new[1].1.starts_with("O programa player") && new[1].1.contains("Abra Atualizações"),
+        "{new:?}"
+    );
+
+    scan.items[0]
+        .advisories
+        .push(paapeos_core::updates::Advisory {
+            id: "CVE-2026-0001".into(),
+            aliases: vec![],
+            summary: String::new(),
+            severity: paapeos_core::updates::Severity::High,
+            package: "openssl".into(),
+            fixed: vec![],
+            url: None,
+            exploited: Some(true),
+            epss: None,
+        });
+    updates.alert_exploited(&scan).await;
+    let status = of(&scan, PROGRAM);
+    let mut run = updates
+        .apply_now(&operator(), &status.installed.item)
+        .await
+        .unwrap();
+    until_ended(&updates).await;
+    for (id, state) in [
+        ("a", RunState::Broken),
+        ("b", RunState::Failed),
+        ("c", RunState::Restored),
+    ] {
+        run.id = id.into();
+        run.state = state;
+        updates.alert_failed(&run).await;
+    }
+    let alerts = house.sent(MessageKind::Alert).await;
+    let subjects: Vec<&str> = alerts.iter().map(|(subject, _)| subject.as_str()).collect();
+    assert!(
+        subjects[0].starts_with("Vulnerabilidade explorada em "),
+        "{subjects:?}"
+    );
+    assert_eq!(
+        subjects[1..],
+        [
+            "A atualização de player precisa de você",
+            "A atualização de player falhou",
+            "A atualização de player foi desfeita"
+        ]
+    );
+    assert!(alerts[0].1.contains("Ela não será corrigida sozinha."));
+    assert!(alerts[1].1.contains("até um operador retomar"));
+
+    updates.summarise(NOON).await;
+    updates.summarise(NOON + 40 * 86_400).await;
+    let summary = house.sent(MessageKind::Digest).await;
+    assert_eq!(summary.len(), 1, "{summary:?}");
+    assert_eq!(summary[0].0, "Resumo mensal das atualizações");
+    assert!(summary[0].1.starts_with("Atualizações desde "));
+    // No sentence is left with a place nobody filled, or without its text.
+    for (subject, text) in new.iter().chain(&alerts).chain(&summary) {
+        for said in [subject, text] {
+            assert!(
+                !said.contains(['{', '}']) && !said.contains("updates."),
+                "{said}"
+            );
+        }
+    }
 }
 
 #[tokio::test]

@@ -70,6 +70,10 @@ pub struct JoinOptions {
     /// profiles that allow phones give it work. A machine on Android is one
     /// without saying so.
     pub phone: bool,
+    /// Whether virtual machines are offered, where the machine can run
+    /// them. A server that does not know them lets no machine join that
+    /// offers them.
+    pub virtual_machines: bool,
 }
 
 impl JoinOptions {
@@ -87,6 +91,7 @@ impl JoinOptions {
             identity: None,
             gpus: Vec::new(),
             phone: false,
+            virtual_machines: true,
         }
     }
 }
@@ -104,6 +109,7 @@ impl std::fmt::Debug for JoinOptions {
             .field("identity", &self.identity)
             .field("gpus", &self.gpus)
             .field("phone", &self.phone)
+            .field("virtual_machines", &self.virtual_machines)
             .finish()
     }
 }
@@ -294,7 +300,7 @@ pub async fn join(paths: &AgentPaths, options: JoinOptions) -> anyhow::Result<St
         phone: options.phone,
     };
     let defaults = RunOptions::default();
-    let executors = executors(&defaults.engines, defaults.virtual_machines, defaults.grace).await;
+    let executors = executors(&defaults.engines, options.virtual_machines, defaults.grace).await;
     let registration = facts::registration(&announce, executors.runners(), &paths.work_dir());
     registration.validate().map_err(|error| {
         anyhow::anyhow!("this machine cannot be described to the pool: {error}")
@@ -323,6 +329,12 @@ pub async fn join(paths: &AgentPaths, options: JoinOptions) -> anyhow::Result<St
                     refusal.message
                 )
             }
+            other if other.untrusted_authority() => anyhow::anyhow!(
+                "this machine does not know who signs the certificate of {base}. Download the \
+                 house's authority from {base}trust/house.crt, compare its SHA-256 fingerprint \
+                 with the one a device already in the house shows (Settings, Certificates), and \
+                 join again with --ca <file> ({other})"
+            ),
             other => anyhow::anyhow!(other),
         })?;
     let state = State {
@@ -339,6 +351,7 @@ pub async fn join(paths: &AgentPaths, options: JoinOptions) -> anyhow::Result<St
         gpus,
         // As announced: `true` on Android whatever the options say.
         phone,
+        virtual_machines: options.virtual_machines,
     };
     state.save(&paths.state_file())?;
     Ok(state)
@@ -417,6 +430,38 @@ mod tests {
         let options = RunOptions::default();
         assert_eq!(options.engines, [EngineKind::Podman, EngineKind::Docker]);
         assert_eq!(options.grace, Duration::from_secs(10));
+    }
+
+    #[tokio::test]
+    async fn a_machine_that_joins_without_virtual_machines_offers_none_from_then_on() {
+        use axum::{routing::post, Json, Router};
+        let (tell, mut told) = tokio::sync::mpsc::channel(1);
+        let joined = move |Json(request): Json<JoinRequest>| async move {
+            tell.send(request.registration).await.unwrap();
+            Json(serde_json::json!({
+                "machine": 3,
+                "name": "desk",
+                "credential": "pe_machine_x",
+                "timing": {"heartbeat_seconds": 10, "lease_seconds": 60, "poll_seconds": 30},
+            }))
+        };
+        let app = Router::new().route("/api/v1/pool/join", post(joined));
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("http://{}", listener.local_addr().unwrap());
+        tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+        let dir = std::env::temp_dir().join(format!("paapeos-agent-vms-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let paths = AgentPaths::new(&dir);
+        let mut options = JoinOptions::new(&url, "pe_enrol_x");
+        options.virtual_machines = false;
+        join(&paths, options).await.unwrap();
+        let registration = told.recv().await.unwrap();
+        let kinds: Vec<_> = registration.runners.iter().map(|r| r.kind).collect();
+        assert!(!kinds.contains(&paapeos_core::pool::RunnerKind::VirtualMachine));
+        // What the installed service, which runs plain `run`, reads.
+        let state = State::load(&paths.state_file()).unwrap().unwrap();
+        assert!(!state.virtual_machines);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[tokio::test]

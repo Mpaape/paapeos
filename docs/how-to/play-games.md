@@ -79,8 +79,9 @@ may be an address only the server reaches.
 The Games section searches the library by name; each platform opens its
 games.
 
-**Favourites shown by paapeOS are those of the account that owns the
-token**, for everyone who sees the section.
+**Favourites and "Continue playing" are those of the account that owns the
+token**, for everyone who sees the section: what that account played last, not
+what each person did. RomM lists it since 4.6; without it there is no row.
 
 ### Saves: each person their own account
 
@@ -179,6 +180,41 @@ still start. Each attempt is in the audit log.
 paapeos actions run gaming_wake computer=tower --wait
 paapeos actions run gaming_wake_cancel computer=tower
 ```
+
+## Send a game to the television
+
+From a telephone, a computer or the web, a game of the library or an
+application of a gaming computer opens a page with **Play on** and the name of
+each television. Press it, and the television asks on its screen: "Ana sends
+Steam (Tower). Play it here?". Nothing opens by itself. **Play** does what
+choosing the game there with the remote does, the wake-up included.
+
+The page says what became of it: waiting, being opened, opened, not now,
+another game sent after it, or nobody answered within 60 seconds.
+
+For a television to be offered:
+
+1. Open the paapeOS application on it and
+   [sign in there](try-the-tv-prototype.md#signing-in), under the name people
+   know it by.
+2. Leave it open. It is asked only while nothing plays in it.
+
+Whoever is signed in on the television may send to it, and so may an operator.
+To let others, name the television in a rule, which also replaces what an
+operator may:
+
+```toml
+[access.televisions.living-room]      # signed in as "Living room"
+people = { ana = "operate", bo = "operate" }
+```
+
+```sh
+paapeos games televisions
+paapeos actions run games_send source=tower app=1 television=ID --wait
+```
+
+A game of a library opens on Android TV, in its page. A Samsung television has
+nothing to open it with, and the sender reads that it did not open.
 
 ## Consoles through a video converter
 
@@ -286,6 +322,14 @@ half-way put back. The shell's browser test turns a filter off and puts it
 back on such a converter. The television's chooses a console with keys alone
 against a server the test plays.
 
+**A game sent to a television, against stand-ins.**
+`crates/paaped/tests/games_send_end_to_end.rs` runs the real server with two
+signed-in televisions the test plays: one alone is asked, a person without the
+right is refused, a second game takes the place of the first, and each end is
+read by the sender. The shell's browser test sends the game played last and
+reads "not now" and "opened" in the same window. The television's test answers
+the question with keys alone. No television and no telephone ran it.
+
 ## Still to be seen by a person
 
 Each needs hardware and a person. Do the steps, then write the date, the
@@ -309,6 +353,10 @@ result: write it too.
 5. **A console through a real converter.** From the television's remote,
    choose a console, switch to the input it names and look at the picture.
    Change a filter on the converter's page and put it back.
+6. **A game sent from a telephone.** With paapeOS open on a television, send
+   an application of a computer from a telephone. Note how long the question
+   takes, answer Play, and read what the telephone says. Send another while a
+   film plays: nothing may appear.
 
 | Check | Date | Devices and versions | Result |
 |---|---|---|---|
@@ -318,3 +366,4 @@ result: write it too.
 | Paired stream, Android | | | |
 | Controller on a television | | | |
 | Console through a converter | | | |
+| Game sent from a telephone | | | |

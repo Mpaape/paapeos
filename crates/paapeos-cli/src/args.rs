@@ -1323,6 +1323,10 @@ pub enum GamesCommand {
     /// The computers that stream games: off, free or busy, and the apps on
     /// each. Wake one with `paapeos actions run gaming_wake computer=ID`.
     Computers,
+    /// The televisions you may send a game to. Send one with
+    /// `paapeos actions run games_send source=ID television=ID`, and
+    /// `game=N` of a library or `app=N` of a computer.
+    Televisions,
 }
 
 /// What `paapeos projects` does.
@@ -2286,7 +2290,7 @@ pub enum NotificationsCommand {
     },
     /// The topics you subscribed to.
     Subscriptions,
-    /// Subscribe to exactly these topics: health, actions, apps, tasks,
+    /// Subscribe to exactly these topics: health, actions, apps, tasks, media,
     /// attention or `app:<id>`. None to subscribe to nothing.
     Subscribe {
         /// The topics.

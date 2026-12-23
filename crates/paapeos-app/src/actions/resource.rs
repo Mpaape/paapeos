@@ -62,6 +62,8 @@ pub(crate) fn about(id: &str) -> Option<About> {
         // It names a service, and stays an operator's all the same: public
         // authorities limit how many certificates they issue.
         CERTIFICATES_RENEW => About::Nothing,
+        // It names a television, whose own rule the use case asks (ADR 50).
+        GAMES_SEND => About::Nothing,
         // They name a converter, and are an operator's (ADR 61); a rule may
         // still take it from one, which the use case asks.
         CONSOLES_SELECT | CONSOLES_SET | CONSOLES_RESTORE => About::Nothing,
@@ -69,7 +71,9 @@ pub(crate) fn about(id: &str) -> Option<About> {
         REPORTS_SOLVE => About::Nothing,
         // A person's own things: the use case decides whose they are.
         MESSAGES_READ | MESSAGES_REPLY | STUDY_NEW_DECK | STUDY_ADD | STUDY_REVIEW
-        | STUDY_DELETE_DECK | STUDY_DELETE_CARD | NOTIFICATIONS_READ => About::Nothing,
+        | STUDY_DELETE_DECK | STUDY_DELETE_CARD | NOTIFICATIONS_READ | NOTIFICATIONS_CHOOSE => {
+            About::Nothing
+        }
         // Updates as a whole: the scan, the calendar, the indexes, the
         // programs kept.
         UPDATES_SCAN | UPDATES_SCHEDULE | UPDATES_RESUME | UPDATES_KEEP | UPDATES_FORGET

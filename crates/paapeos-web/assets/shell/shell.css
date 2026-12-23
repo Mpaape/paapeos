@@ -620,6 +620,33 @@ button.card:hover,a.card:hover{background:var(--sel)}
 .c-row .cmt>span:first-child{grid-column:2;grid-row:2;justify-self:end;font-size:13px;color:var(--ink2s)}
 .c-row .cmt .bar{grid-column:2/-1;grid-row:3;width:100%;height:6px}
 .c-row button.card::after{content:"";grid-column:3;grid-row:1/span 6;align-self:center;width:8px;height:8px;border:solid var(--link);border-width:2px 2px 0 0;transform:rotate(45deg);margin-right:4px}
+/* The news of one person (ADR 63): a line each, marked when it is new, as in
+   the bell. What is new is marked as read by being shown. */
+.c-news{display:flex;flex-direction:column;gap:0}
+.c-news .card{display:grid;grid-template-columns:18px minmax(0,1fr) auto;align-content:center;column-gap:14px;row-gap:2px;min-height:64px;padding:12px 4px;border-radius:0;background:none;box-shadow:none;border-bottom:1px solid var(--fill)}
+.c-news .card>*{grid-column:2;min-width:0;overflow-wrap:anywhere}
+.c-news .ct{font-size:16px;font-weight:400}
+.c-news .card:has(.pill) .ct{font-weight:700}
+.c-news .cs{font-size:13px;color:var(--ink2s)}
+.c-news .pill{grid-column:1;grid-row:1/span 2;align-self:center;justify-self:center;width:18px;height:18px;gap:0;overflow:hidden;justify-content:flex-start}
+.c-news .pill i{flex:none;margin:0 5px;background:var(--acc-hi)}
+.c-news .pill.p-degraded i{width:18px;height:18px;margin:0;border-radius:0;background:none}
+.c-news .pill.p-degraded i::before{content:"⚠\FE0E";display:block;font:18px/18px system-ui;text-align:center;color:var(--warn)}
+.c-news button.card::after{content:"";grid-column:3;grid-row:1/span 2;align-self:center;width:8px;height:8px;border:solid var(--link);border-width:2px 2px 0 0;transform:rotate(45deg);margin-right:4px}
+.blk:has(>.c-news)>:is(h2,h3,h4){font-size:13px;color:var(--ink2s)}
+.scr:has(.c-news) .frm:not(:has(.fl)){display:none}
+/* Yes or no: the words at the left, both answers at the right. */
+.fl:has(>.seg){display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:center;column-gap:20px;row-gap:0}
+.fl>.lb{font-weight:700;align-self:end}
+.fl:has(>.seg)>small{grid-column:1;grid-row:2;align-self:start}
+.fl>.lb:has(+.seg:last-child){align-self:center}
+.fl>.seg{grid-column:2;grid-row:1/span 2}
+.fl .seg label{position:relative;display:grid;place-items:center;min-width:52px;min-height:44px;padding:0 12px;border-radius:calc(12px*var(--r,1));font-size:14px;color:var(--ink2s);cursor:pointer}
+.fl .seg input{position:absolute;inset:0;min-height:0;margin:0;padding:0;opacity:0;cursor:pointer}
+.fl .seg label:has(:checked){background:var(--fill2);color:var(--ink)}
+.fl .seg label:has([value=yes]:checked){background:color-mix(in srgb,var(--acc-hi) 30%,transparent)}
+.fl .seg label:has(:focus-visible){outline:3px solid var(--focus);outline-offset:1px}
+.frm:has(.seg)>.acts .btn{width:100%;min-height:52px;font-size:16px}
 /* A search of one box: the box and its button side by side. */
 .frm:has(input[name=q]):not(:has(select)){flex-direction:row;flex-wrap:wrap;align-items:flex-end}
 .frm:has(input[name=q]):not(:has(select))>.fl{flex:1;min-width:0}
@@ -882,3 +909,7 @@ input[type=color]{width:52px;height:44px;border-radius:calc(10px*var(--r,1));bac
 #os[data-motion="glitch"].mobile #wall::after {
   background:linear-gradient(0deg,rgb(var(--surf)/.75),transparent 80%),var(--veil);
 }
+/* somebody shown no group: their own applications, or who can give them some */
+.own-apps{justify-content:start}
+.own-none{color:var(--on-wall);text-shadow:var(--wall-glow);max-width:44ch}
+#offline a{color:inherit;text-decoration:underline;font-weight:800}

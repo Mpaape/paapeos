@@ -246,7 +246,7 @@ impl WatchStatus {
 }
 
 /// The text `key` in `lang`.
-fn text_of(lang: Lang, key: &'static str) -> &'static str {
+pub(crate) fn text_of(lang: Lang, key: &'static str) -> &'static str {
     static TEXTS: LazyLock<Option<I18n>> = LazyLock::new(|| I18n::load().ok());
     TEXTS.as_ref().map_or(key, |texts| texts.t(lang, key))
 }

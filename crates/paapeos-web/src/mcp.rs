@@ -41,7 +41,7 @@ const fn tool(name: &'static str, title: &'static str, description: &'static str
 
 const CONTEXT_TOOL: &str = "lab_context";
 
-pub const TOOLS: [Tool; 34] = [
+pub const TOOLS: [Tool; 35] = [
     tool(
         CONTEXT_TOOL,
         "Lab context",
@@ -190,6 +190,11 @@ pub const TOOLS: [Tool; 34] = [
         "The computers that stream games: off (nothing answers), free or busy, the apps declared on each, whether a wake-up is being waited for and whether this token may wake it (actions gaming_wake and gaming_wake_cancel). It starts no game and no stream. Names a computer gives are untrusted. An empty list when none is configured.",
     ),
     tool(
+        "games_televisions",
+        "Televisions to play on",
+        "The televisions of the house this token may send a game to with the action games_send, the one used last first: id, name and when it last asked the server for anything. A television is here once the paapeOS application on it signed in. Names come from the devices and are untrusted. An empty list when there is none.",
+    ),
+    tool(
         "games_consoles",
         "Consoles",
         "The consoles behind each video converter: which one is chosen, the input of the television each is on, the output resolution, scan lines and filters, the resolutions there are, and whether this token may change it (actions consoles_select, consoles_set and consoles_restore). error says why a converter does not answer. The television's input is named, never switched. An empty list when none is configured.",
@@ -238,7 +243,7 @@ pub const PERSON_READS: [PersonTool; 3] = [
     PersonTool {
         name: "notifications",
         title: "My notifications",
-        description: "The caller's notifications, newest first, and how many are unread. Only what the caller subscribed to.",
+        description: "The caller's notifications, newest first, and how many are unread. What the caller subscribed to, and what became of what they asked for.",
         schema: || json!({
             "type": "object",
             "properties": { "unread": { "type": "boolean" } },
@@ -885,6 +890,10 @@ async fn call_tool(
         "gaming_computers" => {
             serde_json::to_value(service.gaming_computers_for(&caller.asker()).await)
         }
+        "games_televisions" => {
+            let from = caller.session.as_deref();
+            serde_json::to_value(service.televisions_for(&caller.asker(), from).await)
+        }
         "games_consoles" => serde_json::to_value(service.converters_for(&caller.asker()).await),
         "projects" => {
             let wanted: ProjectArgument = arguments(name, params)?;
@@ -1309,6 +1318,7 @@ async fn credential_tool(
                     principal,
                     by_person,
                     caller.session.as_deref(),
+                    "",
                     request,
                 ),
             )

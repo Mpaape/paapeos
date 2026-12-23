@@ -987,7 +987,7 @@ async fn granting_operator_needs_a_password_typed_at_the_provider_again() {
     let (page, csrf) = approval_page(&server, &fresh, &user_code).await;
     assert!(
         page.body
-            .contains("you may grant operator for five minutes"),
+            .contains("for five minutes no other proof is asked for"),
         "{}",
         page.body
     );

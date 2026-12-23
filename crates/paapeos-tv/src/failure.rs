@@ -16,6 +16,8 @@ use paapeos_core::failure::{code, Client, FailureKind, Remedy, Report, STEPS_MAX
 pub enum Outcome {
     /// No answer the application may read.
     NoAnswer,
+    /// Something answers with a certificate this device does not take.
+    Certificate,
     /// The server answered with a status that is not a success.
     Status(u16),
     /// An answer this build cannot read.
@@ -23,11 +25,35 @@ pub enum Outcome {
 }
 
 impl Outcome {
+    /// What `why`, the machine's reason for having no answer, comes to. Only
+    /// the TLS worker says that it was the certificate: a browser tells a
+    /// page no more than that it failed.
+    #[must_use]
+    pub fn no_answer(why: &str) -> Outcome {
+        if why.contains("invalid peer certificate") {
+            Outcome::Certificate
+        } else {
+            Outcome::NoAnswer
+        }
+    }
+
+    /// The title and the one sentence of it in the place called `place`.
+    #[must_use]
+    pub fn says(self, tr: Tr, place: &str) -> (String, String) {
+        match self {
+            Outcome::Certificate => (
+                tr.certificate_title.to_owned(),
+                tr.certificate_text.to_owned(),
+            ),
+            _ => says(tr, self.kind(), place),
+        }
+    }
+
     /// The kind of failure it is.
     #[must_use]
     pub fn kind(self) -> FailureKind {
         match self {
-            Outcome::NoAnswer => FailureKind::Unreachable,
+            Outcome::NoAnswer | Outcome::Certificate => FailureKind::Unreachable,
             Outcome::Status(status) => FailureKind::from_status(status),
             Outcome::Unreadable => FailureKind::Unreadable,
         }
@@ -47,7 +73,7 @@ impl Outcome {
     pub fn code(self) -> String {
         let status = match self {
             Outcome::Status(status) => Some(status),
-            Outcome::NoAnswer | Outcome::Unreadable => None,
+            Outcome::NoAnswer | Outcome::Certificate | Outcome::Unreadable => None,
         };
         code(Client::Tv, self.kind(), status)
     }
@@ -315,6 +341,19 @@ mod tests {
                 let key = format!("failure.do.{key}");
                 assert_eq!(action.label(tr), i18n.t(lang, &key), "{lang:?}");
             }
+        }
+    }
+
+    #[test]
+    fn a_certificate_that_is_not_taken_is_not_a_server_that_is_off() {
+        let refused = Outcome::no_answer("invalid peer certificate: UnknownIssuer");
+        assert_eq!(refused, Outcome::Certificate);
+        assert_eq!(refused.code(), "T-NET-000");
+        for lang in Lang::ALL {
+            let off = Outcome::no_answer("cannot reach TLS server").says(words(lang), "home");
+            let (title, sentence) = refused.says(words(lang), "home");
+            assert_ne!(title, off.0, "{lang:?}");
+            assert_ne!(sentence, off.1, "{lang:?}");
         }
     }
 

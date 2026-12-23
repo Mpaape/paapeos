@@ -343,6 +343,12 @@ pub fn target_path(target: &Target) -> Option<String> {
         Target::Converter { converter } => {
             service_id(converter).then(|| format!("/games/converters/{converter}"))
         }
+        Target::GameSend { source, game, app } => service_id(source).then(|| {
+            let mut pairs = vec![format!("source={source}")];
+            pairs.extend(game.map(|game| format!("game={game}")));
+            pairs.extend(app.map(|app| format!("app={app}")));
+            with_query("/games/send", &pairs)
+        }),
         Target::FileSearch { q, source } => {
             let mut pairs = Vec::new();
             if !q.is_empty() {
@@ -359,6 +365,7 @@ pub fn target_path(target: &Target) -> Option<String> {
             deck,
             card: Some(card),
         } => Some(format!("/study/decks/{deck}/review?card={card}")),
+        Target::Notifications => Some("/notifications".to_string()),
         Target::Outbox { state: None } => Some("/outbox".to_string()),
         Target::Outbox { state: Some(state) } => {
             Some(format!("/outbox?state={}", query_value(state)))
@@ -768,7 +775,7 @@ fn core_catalog() -> Vec<Route> {
             "GET",
             "/trust",
             Page,
-            "Trust this device: the house's authority, its fingerprint, and the one right step for the reader's system",
+            "Trust this house: the house's authority, its fingerprint, and the one right step for the reader's system",
             || get(security::trust_page),
         )
         .with(Access::Public),
@@ -923,6 +930,16 @@ fn core_catalog() -> Vec<Route> {
             || get(pages::study_review),
         )
         .with(Access::Act)
+        .for_members(),
+        route(
+            "GET",
+            "/notifications",
+            Page,
+            "The caller's own notifications, and the form that chooses what they are told of (ADR 63)",
+            || get(pages::notifications),
+        )
+        .with(Access::Act)
+        // Each person reads and chooses only their own.
         .for_members(),
         route(
             "GET",
@@ -1750,15 +1767,18 @@ fn core_catalog() -> Vec<Route> {
             "The topics the caller subscribed to",
             || get(apps::subscriptions),
         )
-        .with(Access::Act),
+        .with(Access::Act)
+        .for_members(),
         route(
             "PUT",
             "/api/v1/notifications/subscriptions",
             Api,
-            "Replace the topics the caller subscribed to (topics); nothing by default",
+            "Replace the topics the caller subscribed to (topics), each one whose events they may read; nothing by default",
             || put(apps::subscribe),
         )
-        .with(Access::Act),
+        .with(Access::Act)
+        // The use case refuses a topic whose events they could not read.
+        .for_members(),
         route(
             "GET",
             "/api/v1/shell/prefs",
@@ -1946,6 +1966,30 @@ fn core_catalog() -> Vec<Route> {
         .for_members(),
         route(
             "GET",
+            "/api/v1/games/televisions",
+            Api,
+            "The televisions of the house the caller may send a game to with games_send, the one used last first (ADR 50)",
+            || get(games::televisions),
+        )
+        .for_members(),
+        route(
+            "GET",
+            "/api/v1/games/sent",
+            Api,
+            "For the application of a television, with its own credential: the game sent to it that waits for an answer, if any (ADR 50)",
+            || get(games::sent),
+        )
+        .for_members(),
+        route(
+            "POST",
+            "/api/v1/games/sent/{id}",
+            Api,
+            "For the same television: what somebody there answered ({\"answer\": \"play\" or \"not_now\"}), then \"opened\" or \"not_opened\" (ADR 50)",
+            || post(games::sent_answer),
+        )
+        .for_members(),
+        route(
+            "GET",
             "/api/v1/games/computers",
             Api,
             "The gaming computers: off, free or busy, the apps declared, whether one is being woken and whether the caller may wake it (ADR 50)",
@@ -1974,6 +2018,14 @@ fn core_catalog() -> Vec<Route> {
             Page,
             "What to open on this device to play ?app=N of a gaming computer: it names the program, and no address or command (ADR 50)",
             || get(gaming::play),
+        )
+        .for_members(),
+        route(
+            "GET",
+            "/games/send",
+            Page,
+            "One thing to play (?source=, and &game= of a library or &app= of a computer): here, or on a television of the house, and what became of the last time it was sent (ADR 50)",
+            || get(pages::games_send),
         )
         .for_members(),
         route(

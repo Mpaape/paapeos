@@ -605,6 +605,9 @@ pub enum CardStyle {
     /// Cards one under another, each a row: a small picture at its side, or a
     /// drawn tile where there is none, and its words beside it.
     Row,
+    /// News one under another, each a line: what happened and when. `status`
+    /// marks one that is new, and one that needs a person.
+    News,
     /// A style this build does not know, sent by a newer server; drawn as
     /// [`CardStyle::Panel`]. The kernel never uses it.
     #[serde(other)]
@@ -817,6 +820,19 @@ pub enum Target {
         /// Its service id.
         converter: String,
     },
+    /// One thing to play on a television of the house (ADR 50): a game of a
+    /// library or an application of a gaming computer, the televisions the
+    /// reader may send it to, and what became of the last time they did.
+    GameSend {
+        /// The service id of the library or the computer.
+        source: String,
+        /// The game's id in the library.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        game: Option<u64>,
+        /// The application's place in the computer's declared list.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        app: Option<usize>,
+    },
     /// The files of the reader's sources whose name holds a text
     /// (ADR 36).
     FileSearch {
@@ -838,6 +854,9 @@ pub enum Target {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         state: Option<String>,
     },
+    /// The reader's own notifications, and what they choose to be told of
+    /// (ADR 15, 63).
+    Notifications,
     /// A part of the settings (ADR 30), or one item of it (a service by
     /// id, or `new:<adapter>` for the form that adds one).
     Settings {
@@ -882,7 +901,7 @@ pub enum Target {
         /// The title's id in it.
         item: String,
     },
-    /// Trust this device: the house's authority and the one right step for
+    /// Trust this house: the house's authority and the one right step for
     /// the reader's system (ADR 33).
     Trust,
     /// The lab's topology: its links and devices, the textual equivalent
@@ -906,8 +925,8 @@ pub enum Target {
 
 impl Target {
     /// Who may open it (ADR 22): a module's audience; members for a
-    /// person's own conversation and decks (ADR 31), whose use cases show
-    /// each person only theirs, for the applications, which are every
+    /// person's own conversation, decks (ADR 31) and notifications, whose use
+    /// cases show each person only theirs, for the applications, which are every
     /// device's of the house, and for trusting a device, which is public
     /// data; viewers for the pool's task and forms, the
     /// outbox, and a place this build does not know.
@@ -925,10 +944,13 @@ impl Target {
             // The use case shows the games only to whom the section is for.
             | Target::GameLibrary { .. }
             | Target::Converter { .. }
+            | Target::GameSend { .. }
             // What is for every device of the house (ADR 59), and what
             // `/trust` tells even to who is not signed in (ADR 33).
             | Target::Programs
-            | Target::Trust => crate::model::Audience::Member,
+            | Target::Trust
+            // Each person reads and chooses only their own (ADR 63).
+            | Target::Notifications => crate::model::Audience::Member,
             // The use case shows a project to a member only through its
             // declared section (ADR 37).
             Target::Project { .. } => crate::model::Audience::Member,

@@ -29,6 +29,7 @@ use crate::facts::Sampler;
 use crate::inputs::Inputs;
 use crate::logs::{self, LogBuffer, SharedLog};
 use crate::maintenance;
+use crate::packages::Sent;
 use crate::secrets::Secrets;
 use crate::state::AgentPaths;
 use crate::status::{AttemptStatus, Phase, Status};
@@ -229,9 +230,7 @@ impl Agent {
                     let began = Instant::now();
                     match Session::run(self.clone(), opened, shutdown.clone()).await {
                         End::Shutdown => return Ok(()),
-                        End::Revoked => {
-                            return Err(AgentError::Revoked("during the session".into()))
-                        }
+                        End::Revoked => return Err(self.revoked("during the session".into())),
                         End::OldIncarnation => {
                             tracing::warn!(
                                 "a later session of this machine replaced this one (is another \
@@ -245,7 +244,7 @@ impl Agent {
                     }
                 }
                 Err(ClientError::Unauthorized(message)) => {
-                    return Err(AgentError::Revoked(message))
+                    return Err(self.revoked(message));
                 }
                 Err(error) => {
                     let wait = if error.refusal() == Some(PoolRefusalKind::Disabled) {
@@ -263,6 +262,14 @@ impl Agent {
                 () = stopping(&mut shutdown) => return Ok(()),
             }
         }
+    }
+
+    /// The end of an agent whose machine was taken out of the pool, left
+    /// where `status` reads it.
+    fn revoked(&self, message: String) -> AgentError {
+        let error = AgentError::Revoked(message);
+        self.write_status(None, false, None, Some(error.to_string()), &[]);
+        error
     }
 
     fn write_status(
@@ -627,7 +634,7 @@ impl Session {
         let Some(root) = self.agent.packages_root.clone() else {
             return;
         };
-        let mut sent = None;
+        let mut sent: Option<Sent> = None;
         // The run whose end was said, together with a report read after it.
         let mut told: Option<MaintenanceReport> = None;
         loop {
@@ -650,14 +657,15 @@ impl Session {
                     .as_ref()
                     .is_some_and(|stands| stands.state != MaintenanceState::Waiting);
             if wanted && (ended || crate::packages::due(sent, changed, Instant::now())) {
-                if let Some(mut report) = crate::packages::current(&root).await {
+                let report = crate::packages::current(&root).await;
+                sent = Some(Sent::new(report.as_ref(), changed, Instant::now()));
+                if let Some(mut report) = report {
                     report.can_apply = self.agent.security_updates.is_some();
                     match validate_packages(&report) {
                         Ok(()) => self.outbox().report = Some(report),
                         Err(error) => tracing::warn!(%error, "the packages are not reported"),
                     }
                 }
-                sent = Some((changed, Instant::now()));
             }
             if ended {
                 told.clone_from(&stands);

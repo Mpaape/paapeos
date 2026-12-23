@@ -28,7 +28,7 @@ Each setting comes from the first of: a command-line option, its environment var
 | `--verbose` | | | When a command fails, also say what the machine said about it. |
 | `--state-dir` | `PAAPEOS_STATE_DIR` | | Where reports of failures wait to be sent. By default `paapeos` in the user's state directory (`$XDG_STATE_HOME`, `~/.local/state`), or in the local data directory on macOS and Windows. |
 
-Of the three token sources, the first one set wins, command line before file. A token on the command line shows in the process list; prefer `paapeos login`, a token file or a token command.
+Of the three token sources, the first one set wins, command line before file. The file's is sent only to the server of the file's `url` (same scheme, host and port). A token on the command line shows in the process list; prefer `paapeos login`, a token file or a token command.
 
 The configuration file is `config.toml` in a `paapeos` folder of the user's configuration directory:
 
@@ -387,7 +387,7 @@ the kind: 3 for `unauthorized`, `forbidden` and `not_granted`, 4 for
 
 ### `paapeos login [--device | --prompt]`
 
-Saves the server's address and a credential in the configuration file (mode 600). Any other token setting in the file is removed. A certificate authority given with `--ca-cert` or `PAAPEOS_CA_CERT` is saved too, as an absolute path in `ca_cert`, so that the commands that follow trust the same server.
+Saves the server's address and a credential in the configuration file (mode 600). Any other token setting in the file is removed. A certificate authority given with `--ca-cert` or `PAAPEOS_CA_CERT` is saved too, as an absolute path in `ca_cert`, so that the commands that follow trust the same server; its fingerprint is shown the first time. Without one, at a server whose certificate this computer cannot check, the command shows the authority the server gives, asks whether its fingerprint is the one a device already in the house shows, and keeps it beside the configuration file. Off a terminal it refuses instead.
 
 **Approved from another device.** In a terminal, when no token is given, `paapeos login` asks the server for a code and shows it with the address to approve it, then waits:
 
@@ -527,6 +527,8 @@ paapeos games --playable --offset 30
 
 `paapeos games computers` lists the gaming computers instead: off (nothing answers), free or busy, and the apps declared on each; `--json` prints `GET /api/v1/games/computers`. To wake one, or to stop waiting for it, run the action: `paapeos actions run gaming_wake computer=tower --wait` and `paapeos actions run gaming_wake_cancel computer=tower`. Stopping the wait does not withdraw a wake-up packet already sent.
 
+`paapeos games televisions` lists the televisions you may send a game to, with the id of each. Send one with `paapeos actions run games_send source=ID television=ID` and `game=N` of a library or `app=N` of a computer: the television asks on its screen first, and `--wait` prints what became of it.
+
 `paapeos games` also lists the consoles behind a video converter ([adapter](adapters.md#gbs-control)), with the input to choose on the television. An operator chooses one and changes how it is drawn with actions: `paapeos actions run consoles_select converter=converter console=console-1`, `paapeos actions run consoles_set converter=converter setting=scanlines value=on` and `paapeos actions run consoles_restore converter=converter`. The last two ask first, since the picture changes for whoever is watching; `--yes` skips the question.
 
 ### `paapeos projects [list|show]`
@@ -641,20 +643,20 @@ Who may reach each service, and the house's certificates ([ADR 33](../adr/0033-c
 
 The house's certificate authority in this machine's store: Debian, Ubuntu and Alpine (`/usr/local/share/ca-certificates`), Fedora and RHEL (`/etc/pki/ca-trust/source/anchors`), Arch (`/etc/ca-certificates/trust-source/anchors`), openSUSE (`/usr/share/pki/trust/anchors`), the macOS System keychain, the Windows Root store. A system with none of them says so. Installing and removing need an administrator (`sudo`, or a terminal run as administrator).
 
-The certificate comes from the public `GET /api/v1/trust`; it is installed only when its SHA-256 fingerprint matches the one the server gives and, when you are signed in, the one your session gives. The fingerprint is then shown: compare it with what a device you already trust shows (Settings, Certificates), or give it with `--fingerprint`.
+The certificate comes from the public `GET /api/v1/trust`; a server this machine cannot check yet is asked all the same, with no credential. It is installed only when its SHA-256 fingerprint matches the one the server gives and, when you are signed in and the connection can be checked without this authority, the one your session gives. The fingerprint is then shown: compare it with what a device you already trust shows (Settings, Certificates), or give it with `--fingerprint`.
 
 - `paapeos trust status`: the fingerprint, the store, and whether it is installed.
-- `paapeos trust install [--dry-run] [--fingerprint FP] [--yes]`: `--dry-run` prints every step and does nothing; a step that fails undoes the files already written. `--yes` needs `--fingerprint`.
+- `paapeos trust install [--dry-run] [--fingerprint FP] [--yes]`: `--dry-run` prints every step and does nothing; a step that fails undoes the files already written. `--yes` needs `--fingerprint`. When the configuration file names this server, its `ca_cert` is set too: this command does not read the system's store.
 - `paapeos trust remove [--dry-run] [--yes]`: takes it out again.
 
 ### `paapeos notifications [list|read|subscriptions|subscribe]`
 
-Your own notifications: the events of the topics you subscribed to. Nobody is subscribed to anything until they choose.
+Your own notifications: the events of the topics you subscribed to, and what became of the films and series you asked for. Nobody is subscribed to anything until they choose.
 
 - `paapeos notifications` or `paapeos notifications list [--unread]`: newest first, with how many are unread.
 - `paapeos notifications read [<id>]`: marks one read, or every one.
 - `paapeos notifications subscriptions`: your topics.
-- `paapeos notifications subscribe [<topic>...]`: subscribes to exactly these: `health`, `actions`, `apps`, `tasks`, `attention`, or `app:<id>` for an app's own events (delivered only while the app is enabled, was granted `notify`, and declares the event `opt_in`). None subscribes to nothing.
+- `paapeos notifications subscribe [<topic>...]`: subscribes to exactly these: `health`, `actions`, `apps`, `tasks`, `attention`, `media`, or `app:<id>` for an app's own events (delivered only while the app is enabled, was granted `notify`, and declares the event `opt_in`). None subscribes to nothing. A topic whose events you could not read is refused by name.
 
 ### `paapeos ui <module>`
 

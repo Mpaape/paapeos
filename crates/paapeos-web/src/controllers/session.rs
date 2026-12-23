@@ -4,6 +4,7 @@
 
 use crate::auth::{AuthMode, Caller, OpenError, SessionCookie, Via};
 use crate::controllers::actions::CSRF_HEADER;
+use crate::controllers::device::own_authority;
 use crate::controllers::pages::expired;
 use crate::controllers::sso;
 use crate::views::{self, LoginProblem};
@@ -22,6 +23,9 @@ use serde_json::json;
 #[derive(Deserialize)]
 pub(crate) struct NextQuery {
     next: Option<String>,
+    /// Why the browser was sent here: `ended`, `unsaved` or `out`.
+    #[serde(default)]
+    why: String,
 }
 
 #[derive(Deserialize)]
@@ -56,8 +60,15 @@ pub(crate) async fn login_page(
     Query(query): Query<NextQuery>,
 ) -> Response {
     let next = safe_local_path(query.next.as_deref().unwrap_or("/"));
+    let why = match query.why.as_str() {
+        "ended" => LoginProblem::Ended,
+        "unsaved" => LoginProblem::NotSaved,
+        "out" => LoginProblem::SignedOut,
+        _ => LoginProblem::None,
+    };
     let cx = state.ctx(&headers, &caller, None);
-    let markup = views::login(&cx, &state.auth, &next, LoginProblem::None);
+    let own = own_authority(&state).await;
+    let markup = views::login(&cx, &state.auth, &next, why, own);
     (StatusCode::OK, page(markup)).into_response()
 }
 
@@ -66,6 +77,7 @@ pub(crate) async fn login_page(
 pub(crate) async fn login(
     State(state): State<Shared>,
     Extension(caller): Extension<Caller>,
+    peer: sso::Peer,
     headers: HeaderMap,
     Form(form): Form<LoginForm>,
 ) -> Response {
@@ -92,7 +104,11 @@ pub(crate) async fn login(
             let to = landing(&state, principal, &next);
             return ([(header::SET_COOKIE, cookie.header())], Redirect::to(&to)).into_response();
         }
-        Ok(None) => (StatusCode::UNAUTHORIZED, LoginProblem::WrongToken),
+        Ok(None) => {
+            let place = sso::place(&state, &headers, peer);
+            state.auth.refused_sign_in(&place).await;
+            (StatusCode::UNAUTHORIZED, LoginProblem::WrongToken)
+        }
         Err(OpenError::Sessions(SessionError::TooMany { .. } | SessionError::Full)) => {
             (StatusCode::TOO_MANY_REQUESTS, LoginProblem::TooMany)
         }
@@ -101,14 +117,15 @@ pub(crate) async fn login(
         }
     };
     let cx = state.ctx(&headers, &caller, None);
-    let markup = views::login(&cx, &state.auth, &next, problem.1);
+    let own = own_authority(&state).await;
+    let markup = views::login(&cx, &state.auth, &next, problem.1, own);
     (problem.0, page(markup)).into_response()
 }
 
 /// Where a browser goes once its session has ended.
 fn signed_out(state: &Shared) -> Response {
     let to = match state.auth.mode() {
-        AuthMode::Token | AuthMode::Oidc => "/login",
+        AuthMode::Token | AuthMode::Oidc => "/login?why=out",
         AuthMode::Open => "/",
     };
     (
@@ -188,7 +205,7 @@ pub(crate) async fn form_revoke(
     };
     match state.auth.revoke(&principal, &form.id).await {
         Ok(Some(_)) if caller.session.as_deref() == Some(form.id.as_str()) => signed_out(&state),
-        Ok(_) => Redirect::to("/sessions").into_response(),
+        Ok(_) => Redirect::to(&views::Said::Done.on("/sessions")).into_response(),
         Err(problem) => {
             let cx = state.ctx(&headers, &caller, None);
             (

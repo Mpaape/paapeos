@@ -183,12 +183,12 @@ impl Updates {
         let address = address.trim();
         // What is not such an address may hold a password.
         let target = if is_index_address(address) {
-            address
+            super::told_address("", address, true)
         } else {
-            "an address no index may have"
+            "an address no index may have".to_string()
         };
         let read = self
-            .audited(principal, actions::INDEX_ADD, target, false, async {
+            .audited(principal, actions::INDEX_ADD, &target, false, async {
                 if !is_index_address(address) {
                     return Err(refused(
                         RefusalKind::Invalid,

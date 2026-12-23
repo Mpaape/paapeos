@@ -88,8 +88,8 @@ pub struct PackageReport {
     /// Updates waiting, when the reporter could ask the package manager.
     #[serde(default)]
     pub pending: Vec<PendingPackage>,
-    /// The package manager was asked and could not say what waits, so an
-    /// empty `pending` does not mean that nothing does.
+    /// The package manager was not asked, or could not say what waits, so
+    /// an empty `pending` does not mean that nothing does.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub pending_unknown: bool,
     /// Whether the system waits for a restart to finish an update.
@@ -129,6 +129,13 @@ impl PackageReport {
         self.pending.iter().filter(|p| all || p.security).count()
     }
 
+    /// Whether the package lists were more than a day old when this was
+    /// read, so that a refresh may find newer updates than it says.
+    #[must_use]
+    pub fn lists_are_old(&self) -> bool {
+        self.at.saturating_sub(self.lists_refreshed_at) > LISTS_FRESH
+    }
+
     /// What the system runs, as far as security updates go:
     /// [`NOTHING_WAITS`], or what an update would change.
     ///
@@ -148,7 +155,7 @@ impl PackageReport {
             "security updates waiting"
         } else if self.pending_unknown {
             "what waits is not known"
-        } else if self.at.saturating_sub(self.lists_refreshed_at) > LISTS_FRESH {
+        } else if self.lists_are_old() {
             "package lists more than a day old"
         } else {
             NOTHING_WAITS

@@ -187,3 +187,46 @@ fn the_web_views_data_goes_where_it_is_told() {
         assert!(dir.ends_with("paapeos-desktop"), "{}", dir.display());
     }
 }
+
+#[test]
+fn the_authority_a_person_compared_is_kept_for_the_next_opening() {
+    let dir = std::env::temp_dir().join(format!("paapeos-desktop-trust-{}", std::process::id()));
+    let path = dir.join("config.toml");
+    let mut settings = Settings::combine(&options(&[]), UserConfig::default(), path.clone());
+    let pem = "-----BEGIN CERTIFICATE-----\nAAECAwQFBgcICQoLDA0ODw==\n-----END CERTIFICATE-----\n";
+    let authority = paapeos_cli::trust::store::Authority::of(pem).unwrap();
+    settings
+        .trust("https://paapeos.homelab.example/", &authority)
+        .unwrap();
+    let file = UserConfig::load(&path).unwrap();
+    assert_eq!(
+        file.url.as_deref(),
+        Some("https://paapeos.homelab.example/")
+    );
+    let again = Settings::combine(&options(&[]), file, path);
+    assert_eq!(again.ca_cert, settings.ca_cert);
+    assert_eq!(
+        std::fs::read_to_string(again.ca_cert.unwrap()).unwrap(),
+        pem
+    );
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
+fn the_files_language_comes_before_the_systems() {
+    let file = UserConfig {
+        lang: Some("es".into()),
+        ..UserConfig::default()
+    };
+    let settings = Settings::combine(&options(&[]), file, PathBuf::from("/c/config.toml"));
+    assert_eq!(settings.language(), Lang::Es);
+}
+
+#[test]
+fn a_refused_address_is_told_in_the_persons_language() {
+    let i18n = I18n::load().unwrap();
+    let said = |typed: &str, lang| typed_address(typed).unwrap_err().text(&i18n, lang, typed);
+    let wrong = said("not an address", Lang::Pt);
+    assert!(wrong.contains("não é o endereço de um servidor"), "{wrong}");
+    assert!(said("http://192.0.2.10:8080", Lang::Es).contains("HTTPS"));
+}

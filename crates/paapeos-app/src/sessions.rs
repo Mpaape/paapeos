@@ -29,6 +29,7 @@
 //!   recorded. When [`MAX_SESSIONS`] are open, a new session is refused:
 //!   nobody's session is ended to make room for another holder's.
 
+use crate::sso::{place_name, Recording, Refusals};
 use crate::{ActionLimit, Admission, Throttle};
 use paapeos_core::credentials::holder;
 use paapeos_core::model::{time, AuditEvent, AuditOutcome, Principal, Role};
@@ -38,7 +39,7 @@ use paapeos_core::session::{
     GraceSecret, IssuedSecret, SecretDigest, SecretMatch, SessionKind, SessionRecord,
     SessionSecrets,
 };
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 /// The audit name of a sign-in.
@@ -291,6 +292,7 @@ pub struct Sessions {
     persistent: bool,
     limit: ActionLimit,
     throttle: Throttle,
+    refusals: Mutex<Refusals>,
 }
 
 impl Sessions {
@@ -310,7 +312,36 @@ impl Sessions {
             persistent,
             limit: ActionLimit::default(),
             throttle: Throttle::default(),
+            refusals: Mutex::default(),
         }
+    }
+
+    /// Records that somebody at `place` was refused at `now`: what they sent
+    /// is no token, session or credential. Never what they sent. Within the
+    /// limits of single sign-on ([`crate::sso::REFUSALS_PER_PLACE`],
+    /// [`crate::sso::REFUSALS_IN_ALL`]): anyone can be refused, so without
+    /// them anyone could fill the audit log.
+    pub async fn refused(&self, place: &str, now: u64) {
+        let place = place_name(place);
+        let admitted = self
+            .refusals
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .admit(&place, now);
+        let reason = match admitted {
+            Recording::Refusal => "the token is not valid".to_string(),
+            Recording::Limit(reason) => reason,
+            Recording::Nothing => return,
+        };
+        let refused = self.event(
+            crate::device_login::ANONYMOUS,
+            OPEN_ACTION,
+            format!("sign-in from {place}"),
+            AuditOutcome::Refused(reason),
+            now,
+        );
+        // A refusal changes nothing, so it goes ahead even unrecorded.
+        let _ = self.audit.record(refused).await;
     }
 
     /// How many sign-ins one token may make in a window; the default is
@@ -449,6 +480,7 @@ impl Sessions {
             approved_by: new.approved_by,
             reads: new.reads,
             owner_generation: new.owner_generation,
+            television: false,
             remember: (new.remember || new.kind == SessionKind::Device) && self.persistent,
             created_at: now,
             last_used_at: now,
@@ -750,6 +782,59 @@ impl Sessions {
         Ok(visible)
     }
 
+    /// The live sessions of televisions at `now`, most recently used first,
+    /// whoever signed in there: who may send something to one is for the use
+    /// case that asks.
+    ///
+    /// # Errors
+    ///
+    /// [`SessionError::Store`] when the store fails.
+    pub async fn televisions(&self, now: u64) -> Result<Vec<SessionRecord>, SessionError> {
+        let mut found: Vec<SessionRecord> = self
+            .store
+            .sessions()
+            .await
+            .map_err(store_error)?
+            .into_iter()
+            .filter(|record| record.television && now < self.policy.ends_at(record))
+            .collect();
+        found.sort_by(|a, b| {
+            b.last_used_at
+                .cmp(&a.last_used_at)
+                .then_with(|| a.id.cmp(&b.id))
+        });
+        Ok(found)
+    }
+
+    /// Remembers that the session `id` is a television's application. Writes
+    /// once: a session that is one stays one.
+    ///
+    /// # Errors
+    ///
+    /// [`SessionError::Store`] when the store fails.
+    pub async fn mark_television(&self, id: &str) -> Result<(), SessionError> {
+        for _ in 0..ATTEMPTS {
+            let Some(mut record) = self.store.session(id).await.map_err(store_error)? else {
+                return Ok(());
+            };
+            if record.television {
+                return Ok(());
+            }
+            record.television = true;
+            let version = record.version;
+            if self
+                .store
+                .save(&record, Some(version))
+                .await
+                .map_err(store_error)?
+            {
+                return Ok(());
+            }
+        }
+        // Whoever wrote each time is this same device: it asks again soon.
+        Ok(())
+    }
+
     /// Revokes the session `id` for `by`, who must be allowed to see it
     /// ([`Sessions::list`]), and the sessions it approved. The request is
     /// recorded before the session is removed, then the result. Returns the
@@ -962,6 +1047,7 @@ mod tests {
             approved_by: None,
             reads: Vec::new(),
             owner_generation: None,
+            television: false,
             remember: false,
             created_at: 0,
             last_used_at,
