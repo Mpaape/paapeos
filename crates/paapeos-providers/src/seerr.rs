@@ -392,7 +392,12 @@ impl RequestProvider for Seerr {
         let missing = || ProviderError::NotFound("seerr: no such picture".into());
         let size = size_of(picture, width).ok_or_else(missing)?;
         let key = secret(&self.key_file, "API key").await?;
-        let known = self.title(&key, kind, id, TITLE_TTL).await?;
+        // A search result names its pictures: the title is not asked for then.
+        let kept = self.titles.lock().await.get(&(kind, id)).cloned();
+        let known = match kept.filter(|known| known.read.elapsed() < TITLE_TTL) {
+            Some(known) => known,
+            None => self.title(&key, kind, id, TITLE_TTL).await?,
+        };
         let file = match picture {
             PictureKind::Poster => known.poster,
             PictureKind::Backdrop => known.backdrop,
