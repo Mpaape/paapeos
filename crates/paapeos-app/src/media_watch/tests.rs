@@ -33,6 +33,8 @@ struct Cinema {
     down: Mutex<bool>,
     played: Mutex<Vec<(String, String, bool)>>,
     refuses: bool,
+    /// How long a player takes to answer.
+    slow: Duration,
 }
 
 #[async_trait]
@@ -63,6 +65,7 @@ impl MediaProvider for Cinema {
             .lock()
             .unwrap()
             .push((player.into(), item.into(), resume));
+        tokio::time::sleep(self.slow).await;
         if self.refuses {
             return Err(ProviderError::NotFound("the player left".into()));
         }
@@ -422,6 +425,21 @@ async fn a_newer_title_takes_the_place_of_the_one_still_waiting() {
     assert!(outcomes(&store, 4)
         .await
         .contains(&("films 1 -> own".to_string(), replaced)));
+}
+
+#[tokio::test]
+async fn a_player_may_take_longer_to_start_than_a_service_to_answer() {
+    let (mut service, cinema, _) = service(Cinema {
+        slow: Duration::from_millis(600),
+        ..with(&[tv("a")])
+    });
+    service.limit = Duration::from_millis(200);
+    let answer = service
+        .media_watch(&who("op", Role::Operator), None, "films", there("a"))
+        .await
+        .unwrap();
+    assert_eq!(answer.state, WatchState::Playing, "{answer:?}");
+    assert_eq!(cinema.played.lock().unwrap().len(), 1);
 }
 
 #[tokio::test]

@@ -1,6 +1,7 @@
 //! The Android client of `paapeOS`, using the visual shell and the system `WebView`.
 
 pub mod auth;
+pub mod authorities;
 pub mod bridge;
 pub mod entry;
 pub mod links;
