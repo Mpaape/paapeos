@@ -230,7 +230,7 @@ A set of cards in one style.
 
 | Front end | Drawing |
 |---|---|
-| Web | `poster` in a `posters` grid, `panel` in a `grid`, `alert` in an `alerts` list; a `feature` large, with its picture wide; `shelf` and `still` in one row that slides sideways; `row` cards one under another, a small picture at the side. An unknown style draws as `panel`. |
+| Web | `poster` in a `posters` grid, `panel` in a `grid`, `alert` in an `alerts` list; a `feature` large, with its picture wide; `shelf` and `still` in one row that slides sideways; `row` cards one under another, a small picture at the side; `news` a line each, one under another. An unknown style draws as `panel`. |
 | Shell | The same, by the class `c-<style>`. A poster of a film or a series that has its picture is not named in words under it: the title is its accessible name, and shows when the picture does not load. The card of a row that leads to all of it stands at the end of the row's heading. |
 | Text and TUI | Heading, then each card. Cards are separated by a blank line, except the ones of `poster` and `shelf`. |
 
@@ -485,6 +485,7 @@ What a `notice` stands for.
 | `"shelf"` | Posters in one row that slides sideways: a few of many. | `poster` | As `poster`. |
 | `"still"` | Wide pictures in one row that slides sideways: a frame of a film, with how much of it was watched. | `article.card` | Every field. |
 | `"row"` | Cards one under another, each a small picture (or a drawn tile) with its words beside it: a request, a title found. | `article.card` in `rows` | Every field; the bars are not coloured as full. |
+| `"news"` | What happened, a line each: `title` says it and `subtitle` when; `status` marks what is new, and what needs a person. | `article.card` in `rows` | Every field. |
 | `"alert"` | Something that needs a person; `status` says how serious. | `card attention <health>` with an alert icon | `title`, `eyebrow`, `subtitle`, `lines`; `status` sets the colour. |
 
 The terminal draws every field of every style (see `Card` below).
@@ -681,6 +682,7 @@ never writes a route.
 | `game_library` | `search: String?`, `platform: String?`, `favourites: bool`, `playable: bool`, `offset: u64?` | The games of the libraries that match, for whom the Games section is shown to ([ADR 50](../adr/0050-playing-games.md)). | `/games/library[?search=&platform=&favourites=true&playable=true&offset=]` |
 | `file_search` | `q: String`, `source: String?` | What the reader's sources of files hold by that name, in one source when named ([ADR 36](../adr/0036-files.md)). | `/files/search[?q=&source=]` |
 | `updates` | none | The updates of the lab: what is old or vulnerable and what is planned ([ADR 34](../adr/0034-updates.md)). | `/updates` |
+| `notifications` | none | The reader's own notifications, each leading to its place, and the form that chooses what they are told of ([ADR 63](../adr/0063-what-is-told-without-being-looked-at.md#what-a-person-is-told-of-their-own-doing)). Members too. | `/notifications` |
 | `outbox` | `state: String?` | The outbox of communications, filtered by state. | `/outbox[?state=]` |
 | `settings` | `part: String`, `item: String?` | A part of the settings (ADR 30): `services`, `network`, `certificates`, `people`, `comms`, `interface` or `history`; `item` is a service's id, a route's number under `comms`, or `new:<adapter>` for the form that adds one. Viewers and operators who signed in. | `/settings/{part}`, `/settings/{part}/{item}` |
 

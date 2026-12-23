@@ -78,6 +78,7 @@ Pages (`/`, `/apps`...) and their JSON (`/api/v1/overview`, `/api/v1/apps`...) m
 | `GET` | `/files/{source}` | `paapeos files ls` | Gap | the files tab shows your roots; paapeos files ls opens a folder, find searches and get downloads |
 | `GET` | `/study/decks/{deck}` | `paapeos study cards` | TUI | Enter on a deck of tab **study** |
 | `GET` | `/study/decks/{deck}/review` | `paapeos study review` | TUI | Start on an opened deck, one card at a time |
+| `GET` | `/notifications` | `paapeos notifications list` | Gap | a person's own list, with the command |
 | `GET` | `/outbox` | `paapeos comms outbox` | Gap | the outbox is a screen of the web and the shell; in the terminal, paapeos comms, which asks first before it sends |
 | `GET` | `/settings` | `paapeos settings show` | TUI | tab **settings**: every part, one after the other; Enter runs a button, asking first when it removes something or ends an access |
 | `GET` | `/settings/{part}` | `paapeos settings open` | TUI | tab **settings** |

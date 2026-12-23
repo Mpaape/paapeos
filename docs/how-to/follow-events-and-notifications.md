@@ -4,7 +4,8 @@ paapeOS records what changes as events: a service or an app whose health
 changed, something that began to need attention or is over, an audited action
 that ran (refusals included), an app installed,
 updated, removed, enabled or disabled, a task of the pool that finished,
-and an app's own declared events. The design is
+a film or a series that was asked for, arrived or got stuck, and an app's own
+declared events. The design is
 [ADR 15](../adr/0015-event-bus.md); when a change is told is
 [ADR 63](../adr/0063-what-is-told-without-being-looked-at.md).
 
@@ -33,7 +34,21 @@ curl -N -H "Authorization: Bearer $PAAPEOS_TOKEN" \
 
 ## Get notifications
 
-Notifications are yours alone, and you get nothing until you subscribe:
+Notifications are yours alone. Whoever asked for a film or a series is told
+when it arrives or gets stuck, without choosing anything: it is the answer to
+what they asked. Of everything else you are told nothing until you choose it.
+
+On a screen, open the bell and press **Choose what to be told** (on the classic
+pages, **Notifications** at the foot). The page lists what you were told, each
+line leading to its place, and under it one question for each subject you may
+follow. Members have it too, with only the subjects whose news they could read:
+**Films and series** when they read a request manager.
+
+A device approved with a code has notifications of its own: what you asked for
+is told where you are signed in as yourself. Sign the device in with an
+invitation to have it there.
+
+From a terminal:
 
 ```sh
 paapeos notifications subscribe health attention app:personal-finance
@@ -49,7 +64,12 @@ paapeos notifications subscribe       # subscribe to nothing again
 | `actions` | an audited action ended: succeeded, failed or refused |
 | `apps` | an app was installed, updated, removed, enabled or disabled |
 | `tasks` | a task of the pool finished |
+| `media` | a film or a series was asked for through paapeOS, arrived, in part or whole, got stuck, was declined or failed; it never says who asked. For who may read that request manager |
 | `app:<id>` | that app's events, when it was granted `notify` and declares the event `opt_in` |
+
+A topic whose events you could not read is refused by name: `health`,
+`attention`, `actions`, `apps` and `tasks` are for who reads the lab (viewers
+and operators), `app:<id>` for who reads that app.
 
 Services and what needs attention are sampled only while `[state] history_days`
 is above `0`, the app platform is on, or a rule of `[[comms.events]]` sends
@@ -74,8 +94,9 @@ the messages of `[[comms.events]]`:
 | a service or an app changed health; an app was installed, updated, removed, enabled or disabled | who may `discover` it |
 | something needs attention, or is over | who may `read` the service that reported it; when no one service did (DNS, a link), those from whom nothing is hidden |
 | an app's own event | who may `read` the app |
+| a title was asked for, arrived or got stuck | who may `read` the request manager |
 | an audited action ended | who carried it out, and those from whom nothing is hidden |
-| a task of the pool finished | everyone, as before |
+| a task of the pool finished | who reads the lab |
 
 - The rules are those of the moment. After a change, a stream already open stops
   naming the service, and so do the notifications you already had.
@@ -91,4 +112,5 @@ the messages of `[[comms.events]]`:
 ## Read them
 
 Each person keeps their 500 newest notifications. An AI agent reads them
-with the MCP tools `notifications` and `notifications_read`.
+with the MCP tools `notifications` and `notifications_read`, and changes what
+you are told of with `notifications_choose`, when you ask it to.

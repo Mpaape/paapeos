@@ -649,12 +649,12 @@ The certificate comes from the public `GET /api/v1/trust`; it is installed only 
 
 ### `paapeos notifications [list|read|subscriptions|subscribe]`
 
-Your own notifications: the events of the topics you subscribed to. Nobody is subscribed to anything until they choose.
+Your own notifications: the events of the topics you subscribed to, and what became of the films and series you asked for. Nobody is subscribed to anything until they choose.
 
 - `paapeos notifications` or `paapeos notifications list [--unread]`: newest first, with how many are unread.
 - `paapeos notifications read [<id>]`: marks one read, or every one.
 - `paapeos notifications subscriptions`: your topics.
-- `paapeos notifications subscribe [<topic>...]`: subscribes to exactly these: `health`, `actions`, `apps`, `tasks`, `attention`, or `app:<id>` for an app's own events (delivered only while the app is enabled, was granted `notify`, and declares the event `opt_in`). None subscribes to nothing.
+- `paapeos notifications subscribe [<topic>...]`: subscribes to exactly these: `health`, `actions`, `apps`, `tasks`, `attention`, `media`, or `app:<id>` for an app's own events (delivered only while the app is enabled, was granted `notify`, and declares the event `opt_in`). None subscribes to nothing. A topic whose events you could not read is refused by name.
 
 ### `paapeos ui <module>`
 
