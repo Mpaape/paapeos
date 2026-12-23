@@ -69,8 +69,6 @@ pub struct Words {
     pub back: &'static str,
     /// Sign in again.
     pub sign_in: &'static str,
-    /// Look at the state of the services.
-    pub status: &'static str,
     /// What the machine said.
     pub details: &'static str,
     /// Look at the report.
@@ -105,7 +103,6 @@ const EN: Words = Words {
     retry: "Try again",
     back: "Back",
     sign_in: "Sign in",
-    status: "State of the service",
     details: "Details",
     report: "Report",
     send: "Send",
@@ -130,7 +127,6 @@ const ES: Words = Words {
     retry: "Intentar de nuevo",
     back: "Volver",
     sign_in: "Iniciar sesión",
-    status: "Estado del servicio",
     details: "Detalles",
     report: "Informar",
     send: "Enviar",
@@ -155,7 +151,6 @@ const PT: Words = Words {
     retry: "Tentar de novo",
     back: "Voltar",
     sign_in: "Entrar",
-    status: "Estado do serviço",
     details: "Detalhes",
     report: "Relatar",
     send: "Enviar",
@@ -337,8 +332,6 @@ pub enum Action {
     Back,
     /// Sign in again.
     SignIn,
-    /// Look at the state of the services.
-    Status,
     /// Look at the report.
     Report,
     /// What the machine said.
@@ -357,7 +350,6 @@ impl Action {
             Action::Retry => words.retry,
             Action::Back => words.back,
             Action::SignIn => words.sign_in,
-            Action::Status => words.status,
             Action::Report => words.report,
             Action::Details => words.details,
             Action::Send => words.send,
@@ -368,10 +360,10 @@ impl Action {
 
 /// The tiles of the screen of a failure, the first of them in focus: what can
 /// be done about the kind, then the report and the details. `can_back` says
-/// whether there is a place behind, `can_status` whether the account may open
-/// the server's overview. A tile that would do nothing is not offered.
+/// whether there is a place behind. A tile that would do nothing is not
+/// offered: the television has no place with the state of the services.
 #[must_use]
-pub fn actions(kind: FailureKind, can_back: bool, can_status: bool) -> Vec<Action> {
+pub fn actions(kind: FailureKind, can_back: bool) -> Vec<Action> {
     let mut actions: Vec<Action> = kind
         .remedies()
         .iter()
@@ -379,7 +371,7 @@ pub fn actions(kind: FailureKind, can_back: bool, can_status: bool) -> Vec<Actio
             Remedy::Retry => Some(Action::Retry),
             Remedy::Back => can_back.then_some(Action::Back),
             Remedy::SignIn => Some(Action::SignIn),
-            Remedy::Status => can_status.then_some(Action::Status),
+            Remedy::Status => None,
         })
         .collect();
     // With nowhere to go back to, asking again is all there is left.
@@ -402,7 +394,7 @@ pub fn wait_secs(tries: u32) -> u32 {
 
 /// The names of the places of the application, as a report says them: never
 /// what was in them.
-pub const PLACES: [&str; 12] = [
+pub const PLACES: [&str; 11] = [
     "home",
     "title",
     "requests",
@@ -412,8 +404,7 @@ pub const PLACES: [&str; 12] = [
     "library",
     "details",
     "film",
-    "screen",
-    "more",
+    "this_tv",
     "diagnosis",
 ];
 
@@ -547,7 +538,6 @@ mod tests {
                 (Action::Retry, "retry"),
                 (Action::Back, "back"),
                 (Action::SignIn, "sign_in"),
-                (Action::Status, "status"),
                 (Action::Details, "details"),
                 (Action::Report, "report"),
                 (Action::Send, "send"),
@@ -596,29 +586,29 @@ mod tests {
 
     #[test]
     fn what_is_in_front_is_something_that_does_something() {
-        use Action::{Back, Details, Report, Retry, SignIn, Status};
+        use Action::{Back, Details, Report, Retry, SignIn};
         assert_eq!(
-            actions(FailureKind::Unreachable, false, false),
+            actions(FailureKind::Unreachable, false),
             [Retry, Report, Details]
         );
         assert_eq!(
-            actions(FailureKind::Unreachable, true, false),
+            actions(FailureKind::Unreachable, true),
             [Retry, Back, Report, Details]
         );
         assert_eq!(
-            actions(FailureKind::SignIn, true, false),
+            actions(FailureKind::SignIn, true),
             [SignIn, Back, Report, Details]
         );
         assert_eq!(
-            actions(FailureKind::Service, true, true),
-            [Status, Retry, Back, Report, Details]
+            actions(FailureKind::Service, true),
+            [Retry, Back, Report, Details]
         );
         assert_eq!(
-            actions(FailureKind::Missing, false, false),
+            actions(FailureKind::Missing, false),
             [Retry, Report, Details]
         );
         for kind in FailureKind::ALL {
-            let actions = actions(kind, true, true);
+            let actions = actions(kind, true);
             assert_eq!(actions.last(), Some(&Details));
             assert_eq!(actions[actions.len() - 2], Report);
         }
