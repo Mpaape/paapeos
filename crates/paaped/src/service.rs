@@ -33,6 +33,7 @@ pub(crate) fn description() -> Description {
         launchd_plist: include_str!("../../../deploy/launchd/paapeos.plist"),
         systemd_dynamic_user: true,
         upgrade: None,
+        updates: None,
         config: Some(ConfigFile {
             dir: "paapeos",
             contents: first_config,
@@ -89,6 +90,7 @@ pub(crate) fn install(config: Option<&Path>, dry_run: bool) -> i32 {
             setup: &|_, _| Ok(None),
             secrets: &[],
             upgrades: &Upgrades::Off,
+            updates: None,
         },
     )
 }

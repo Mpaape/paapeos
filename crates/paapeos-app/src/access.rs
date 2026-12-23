@@ -456,6 +456,7 @@ impl Service {
         // As in `providers`, every field on purpose.
         Service {
             providers: visible.providers(&root.providers),
+            pictures: root.pictures.clone(),
             services: visible.registry(&root.services),
             declared_apps: open,
             declared_agents,
@@ -485,6 +486,7 @@ impl Service {
             follow: root.follow,
             wakes: root.wakes.clone(),
             converters: root.converters.clone(),
+            subtitle_asks: root.subtitle_asks.clone(),
             apps: root.apps.as_ref().map(|apps| {
                 if visible.rules_apps() {
                     Arc::new(apps.viewed(visible))

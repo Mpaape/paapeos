@@ -7,6 +7,7 @@
 //! ([`load_pool`], [`load_task`]) and draws it ([`view`]).
 
 pub(crate) mod commands;
+mod pack;
 pub mod parse;
 pub mod view;
 
