@@ -250,8 +250,8 @@ the request manager does not give that id, and also carries `reason`
 `manager_unreachable` when a queue did not answer.
 `reason` is `stalled`, `import_blocked`, `client_error`, `no_release`,
 `declined` or `manager_unreachable`. `open` is
-`{"source":"films","item":"123"}` when the title is available and a catalogue
-you may read has an item with its id, which Plex and Jellyfin answer. A source
+`{"source":"films","item":"123"}` when the title is `available` or `partial`
+and a catalogue you may read has an item with its id, which Plex and Jellyfin answer. A source
 that did not answer is listed in `errors` and the others still answer.
 `picture` is `null` when the request manager has no poster.
 
@@ -331,7 +331,8 @@ photos (`/api/v1/messages...`, `/api/v1/study...`,
 (`GET /messages/{inbox}/thread`, `GET /study/decks/{deck}` and
 `.../review`), the pages of films and series (`GET /media/titles`,
 `GET /media/titles/{source}/{library}` and `GET /media/title/{source}/{item}`,
-over the sources of their view), and the routes that press a screen's buttons
+over the sources of their view), the pages of the requests and of the one
+search (`GET /media/requests` and `GET /media/ask`), and the routes that press a screen's buttons
 (`POST /actions/command`, `POST /api/v1/actions/{id}`,
 `GET /api/v1/operations/{id}`). Whose things each shows is decided in its
 use case: a person's own, never anyone else's. And what a rule of access
@@ -383,6 +384,8 @@ only the `app` route, and the use case decides what the app may read (see
 | `GET` | `/media/titles` | page | act | Films and series: what the caller was watching, then a row for each library (ADR 64) |
 | `GET` | `/media/titles/{source}/{library}` | page | act | The films or series of one library, a page at a time (offset=) |
 | `GET` | `/media/title/{source}/{item}` | page | act | One film, series, season or episode |
+| `GET` | `/media/requests` | page | act | What was asked of the request managers, each followed to where it is now, under the search (ADR 64) |
+| `GET` | `/media/ask` | page | act | One search over what the house has and what can be asked for, with the button that asks (q=) |
 | `GET` | `/projects` | page | read | Projects: one sentence, what waits for the owner, one line per project (ADR 37) |
 | `GET` | `/projects/{service}/{owner}/{name}` | page | read | One project: what waits, its roadmap, what is in progress and to do, pull requests with their checks, releases |
 | `GET` | `/updates` | page | read | Updates: one sentence, what is available, everything installed and whether it was checked |
@@ -656,6 +659,7 @@ The game libraries, read only ([ADR 26](../adr/0026-smart-home-actions-and-priva
 | `GET` | `/api/v1/games/computers/ui` | api | read | The gaming computers as a screen of generic blocks, with Wake and Play |
 | `GET` | `/games/library` | page | read | What the game libraries hold that matches (`?search=`, `&platform=`, `&favourites=true`, `&playable=true`, `&offset=`): the search, posters and the way on (ADR 50) |
 | `GET` | `/games/computers/{id}/play` | page | read | What to open on this device to play `?app=N` of a gaming computer: it names the program, and no address or command (ADR 50) |
+| `GET` | `/games/converters/{id}` | page | read | One video converter: what it says of itself, its consoles and, for whoever may change it, its settings ([ADR 61](../adr/0061-consoles-through-a-converter.md)) |
 
 The parameters of `/api/v1/games/library` all hold together. `search` is text the library searches its names for; `platform` is a platform's short name, such as `snes`; `favourites=true` keeps the favourites of the account that owns the library's token, and `playable=true` what the library can play in a browser. A page holds 30 games unless `limit` says otherwise, and never more than 60; `next_offset` is the `offset` of the following one. A text with control characters or longer than 100 characters answers `422`, an unknown parameter `400`. Each game carries `url`, its page in the library, where it is played; `favourite` and `playable` are `null` when the library was not asked about them. When `has_cover` is true, `/api/v1/games/{service}/{id}/cover` serves the small cover the library itself holds, with `service` the library's `id` and `id` the game's: a JPEG, WebP, PNG, AVIF, JPEG XL or GIF of at most 2 MiB, `Cache-Control: private`. No game, cover or library answers `404`, and so does a reader without the games section; a file of another type or too large, `502`. paapeOS never fetches a cover from the address of a third party.
 
@@ -672,7 +676,7 @@ The consoles ([adapter `gbs-control`](adapters.md#gbs-control)) answer as:
   "may_act": true, "error": null}]}
 ```
 
-A converter that does not answer has `reachable` `false`, `error` in words, and nothing chosen or on. `resolution` is `null` while it draws no picture, and `custom` for the slot's own profile. A console's `id` is its place in the configuration; `current` says its slot is the one chosen. What is read is kept for ten seconds, and read again after a change. Three actions change a converter, for the role operator, audited (`consoles.select`, `consoles.set`, `consoles.restore`): `consoles_select` (`converter`, `console`) loads the console's slot, and its result carries the `console`, whose `input` is the one to choose on the television; `consoles_set` (`converter`, `setting`, `value`) takes `resolution` with one of `resolutions`, or `scanlines` or a filter's `id` with `on` or `off`; `consoles_restore` (`converter`) goes back to what the slot was saved with. When a change fails the converter is put back as it was, and the operation's `detail` says both. While one change of a converter runs, another answers `conflict`.
+A converter that does not answer has `reachable` `false`, `error` in words, and nothing chosen or on. `resolution` is `null` while it draws no picture, and `custom` for the slot's own profile. A console's `id` is its place in the configuration; `current` says its slot is the one chosen. What is read is kept for ten seconds, and read again after a change. Three actions change a converter, for the role operator, audited (`consoles.select`, `consoles.set`, `consoles.restore`): `consoles_select` (`converter`, `console`) loads the console's slot, and its result carries the `console`, whose `input` is the one to choose on the television; `consoles_set` (`converter`, `setting`, `value`) takes `resolution` with one of `resolutions`, or `scanlines` or a filter's `id` with `on` or `off`; `consoles_restore` (`converter`) goes back to what the slot was saved with. `/games/converters/{id}` is the page with those settings, in the shell and in the classic pages. When a change fails the converter is put back as it was, and the operation's `detail` says both. While one change of a converter runs, another answers `conflict`.
 
 ### Files
 

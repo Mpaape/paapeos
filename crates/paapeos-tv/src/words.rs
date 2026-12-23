@@ -145,6 +145,26 @@ table! {
     signed_out_untold: "This television is signed out. The house did not answer: the session ends by itself.", "Esta TV cerró la sesión. La casa no respondió: la sesión termina sola.", "Esta TV saiu. A casa não respondeu: a sessão acaba sozinha.";
     opening: "Opening…", "Abriendo…", "Abrindo…";
     code: "en", "es", "pt";
+    its_converter_does_not_answer: "Its converter is not answering", "Su conversor no responde", "O conversor dele não responde";
+    chosen_on_input: "Chosen now, on {input}", "Elegida ahora, en {input}", "Escolhido, na entrada {input}";
+    on_input: "On {input}", "En {input}", "Na entrada {input}";
+    who_looks_after_chooses: "Ask who looks after the house", "Pídelo a quien cuida la casa", "Peça a quem cuida da casa";
+    looking_for_its_converter: "Looking whether its converter answers", "Viendo si su conversor responde", "Vendo se o conversor dele responde";
+    choosing_console: "Choosing {console}…", "Eligiendo {console}…", "Escolhendo {console}…";
+    loading_its_profile: "Loading its profile in the converter", "Cargando su perfil en el conversor", "Carregando o perfil dele no conversor";
+    its_profile_is_loaded: "Its profile is loaded in the converter", "Su perfil está cargado en el conversor", "O perfil dele está carregado no conversor";
+    console_is_ready: "{console} is ready", "{console} está lista", "{console} está pronto";
+    choose_the_input: "Choose {input} with the television's remote.", "Elige {input} con el mando de la TV.", "Escolha {input} com o controle da TV.";
+    console_was_not_chosen: "{console} was not chosen", "{console} no se eligió", "{console} não foi escolhido";
+    consoles_are_chosen_by: "Whoever looks after the house chooses the console.", "La consola la elige quien cuida la casa.", "Quem cuida da casa escolhe o console.";
+    converter_is_silent: "Its converter is not answering. See whether it is switched on, and try again.", "Su conversor no responde. Mira si está encendido e inténtalo de nuevo.", "O conversor dele não responde. Veja se está ligado e tente de novo.";
+    converter_is_busy: "The converter is making another change. Try again in a moment.", "El conversor está haciendo otro cambio. Inténtalo en un momento.", "O conversor está fazendo outra mudança. Tente de novo daqui a pouco.";
+    too_many_changes: "Too many changes in a short time. Try again in a minute.", "Demasiados cambios en poco tiempo. Inténtalo en un minuto.", "Mudanças demais em pouco tempo. Tente de novo daqui a um minuto.";
+    converter_did_not_do_it: "The converter did not make the change. Try again.", "El conversor no hizo el cambio. Inténtalo de nuevo.", "O conversor não fez a mudança. Tente de novo.";
+    not_known_whether_chosen: "It is not known whether {console} was chosen", "No se sabe si se eligió {console}", "Não se sabe se {console} foi escolhido";
+    go_back_to_see_which: "No answer came. Go back to see which one is chosen now.", "No llegó respuesta. Vuelve para ver cuál está elegida ahora.", "Não veio resposta. Volte para ver qual está escolhido agora.";
+    it_goes_on_if_you_return: "If you go back, it goes on by itself", "Si vuelves, sigue por su cuenta", "Se você voltar, continua sozinho";
+    find_another_game: "Find another game by its name", "Busca otro juego por su nombre", "Buscar outro jogo pelo nome";
     no_games_here_yet: "There are no games and no computers here yet.", "Aquí todavía no hay juegos ni ordenadores.", "Ainda não há jogos nem computadores aqui.";
     return_word: "Return", "Volver", "Voltar";
     the_streaming_application: "the streaming application", "la aplicación de streaming", "o aplicativo de streaming";
@@ -414,7 +434,8 @@ mod tests {
     /// application, and says English.
     #[test]
     fn no_drawing_file_shows_a_sentence_from_outside_the_table() {
-        const DRAWING: [(&str, &str); 13] = [
+        const DRAWING: [(&str, &str); 14] = [
+            ("consoles", include_str!("web/consoles.rs")),
             ("detail", include_str!("web/detail.rs")),
             ("failure", include_str!("web/failure.rs")),
             ("follow", include_str!("web/follow.rs")),

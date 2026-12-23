@@ -284,6 +284,15 @@ pub fn target_path(target: &Target) -> Option<String> {
         Target::MediaTitle { source, item } => {
             (service_id(source) && valid_id(item)).then(|| format!("/media/title/{source}/{item}"))
         }
+        Target::MediaRequests => Some("/media/requests".to_string()),
+        Target::MediaAsk { q } => {
+            let pairs: Vec<String> = q
+                .iter()
+                .filter(|q| !q.is_empty())
+                .map(|q| format!("q={}", query_value(q)))
+                .collect();
+            Some(with_query("/media/ask", &pairs))
+        }
         Target::Conversation {
             inbox,
             conversation,
@@ -330,6 +339,9 @@ pub fn target_path(target: &Target) -> Option<String> {
                 pairs.push(format!("offset={offset}"));
             }
             Some(with_query("/games/library", &pairs))
+        }
+        Target::Converter { converter } => {
+            service_id(converter).then(|| format!("/games/converters/{converter}"))
         }
         Target::FileSearch { q, source } => {
             let mut pairs = Vec::new();
@@ -717,6 +729,24 @@ fn core_catalog() -> Vec<Route> {
             Page,
             "One film, series, season or episode",
             || get(pages::media_title),
+        )
+        .with(Access::Act)
+        .for_members(),
+        route(
+            "GET",
+            "/media/requests",
+            Page,
+            "What was asked of the request managers, each followed to where it is now, under the search (ADR 64)",
+            || get(pages::media_requests),
+        )
+        .with(Access::Act)
+        .for_members(),
+        route(
+            "GET",
+            "/media/ask",
+            Page,
+            "One search over what the house has and what can be asked for, with the button that asks (q=)",
+            || get(pages::media_ask),
         )
         .with(Access::Act)
         .for_members(),
@@ -1944,6 +1974,14 @@ fn core_catalog() -> Vec<Route> {
             Page,
             "What to open on this device to play ?app=N of a gaming computer: it names the program, and no address or command (ADR 50)",
             || get(gaming::play),
+        )
+        .for_members(),
+        route(
+            "GET",
+            "/games/converters/{id}",
+            Page,
+            "One video converter: what it says of itself, its consoles and, for whoever may change it, its settings (ADR 61)",
+            || get(pages::games_converter),
         )
         .for_members(),
         route(
