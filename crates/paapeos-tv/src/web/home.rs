@@ -33,7 +33,7 @@ async fn load(shown: u32, server: &str, credential: Option<&str>) -> bool {
         }
         Err(_) => return false,
     };
-    let bands = catalog::home(&home, tr);
+    let bands = catalog::home(&home, tr());
     let returning = with(|app| {
         (app.shown == shown).then(|| {
             app.libraries = catalog::libraries(&home);
@@ -112,13 +112,13 @@ async fn from_catalogue(shown: u32, server: &str, credential: Option<&str>) {
         return;
     }
     let libraries = catalog::libraries(&house);
-    let mut bands = catalog::plain_home(&house, tr);
+    let mut bands = catalog::plain_home(&house, tr());
     if bands.is_empty() {
         // Libraries this server lists no titles of, or why it lists none.
         bands = media::listed(catalogue);
     }
     if bands.is_empty() {
-        bands.push(catalog::nothing_to_watch(tr));
+        bands.push(catalog::nothing_to_watch(tr()));
     }
     bands.extend(follow::home_row(shown, server, credential).await);
     bands.extend(games::home_row(server, credential).await);

@@ -5,11 +5,11 @@
 //!
 //! The kinds, the codes and the cleaning of a report are
 //! [`paapeos_core::failure`]'s. The sentences are those of the server's
-//! locales, and are written here too because the server may be the thing
-//! that is gone.
+//! locales, and are in [`crate::words`] too because the server may be the
+//! thing that is gone.
 
+use crate::words::Tr;
 use paapeos_core::failure::{code, Client, FailureKind, Remedy, Report, STEPS_MAX};
-use paapeos_core::presentation::i18n::Lang;
 
 /// What the network half knows of a request that gave nothing to show.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -53,246 +53,18 @@ impl Outcome {
     }
 }
 
-/// The language of a page from its `lang` attribute; English when it names
-/// none that paapeOS speaks.
-#[must_use]
-pub fn lang(tag: &str) -> Lang {
-    Lang::parse(tag).unwrap_or(Lang::En)
-}
-
-/// The words around a failure that are not about its kind.
-#[derive(Debug, PartialEq, Eq)]
-pub struct Words {
-    /// Ask again.
-    pub retry: &'static str,
-    /// Return to where the person was.
-    pub back: &'static str,
-    /// Sign in again.
-    pub sign_in: &'static str,
-    /// What the machine said.
-    pub details: &'static str,
-    /// Look at the report.
-    pub report: &'static str,
-    /// Send the report.
-    pub send: &'static str,
-    /// Throw away a report kept from before.
-    pub discard: &'static str,
-    /// The line with the code, with `{code}` and `{time}`.
-    pub code_line: &'static str,
-    /// The report is on its way.
-    pub sending: &'static str,
-    /// The server took the report.
-    pub sent: &'static str,
-    /// The server has nowhere to take reports.
-    pub not_taken: &'static str,
-    /// The report could not be sent and is kept.
-    pub not_sent: &'static str,
-    /// The title over what would be sent.
-    pub preview: &'static str,
-    /// The title over a report kept from before.
-    pub waiting: &'static str,
-    /// The names of the report's lines: application, system, place, code,
-    /// time and steps.
-    pub lines: [&'static str; 6],
-    /// The service behind the media pages, the requests, the games and any
-    /// other place, to put where a sentence says `{service}`.
-    services: [&'static str; 4],
-}
-
-const EN: Words = Words {
-    retry: "Try again",
-    back: "Back",
-    sign_in: "Sign in",
-    details: "Details",
-    report: "Report",
-    send: "Send",
-    discard: "Do not send",
-    code_line: "Code {code}, at {time}.",
-    sending: "Sending…",
-    sent: "Sent to your server.",
-    not_taken: "This server does not take reports yet.",
-    not_sent: "It was not sent. The report is kept for the next time the application starts.",
-    preview: "What will be sent",
-    waiting: "A report is waiting to be sent",
-    lines: ["Application", "System", "Place", "Code", "Time", "Steps"],
-    services: [
-        "the media server",
-        "the request service",
-        "the game library",
-        "a service",
-    ],
-};
-
-const ES: Words = Words {
-    retry: "Intentar de nuevo",
-    back: "Volver",
-    sign_in: "Iniciar sesión",
-    details: "Detalles",
-    report: "Informar",
-    send: "Enviar",
-    discard: "No enviar",
-    code_line: "Código {code}, a las {time}.",
-    sending: "Enviando…",
-    sent: "Enviado a tu servidor.",
-    not_taken: "Este servidor todavía no recibe informes.",
-    not_sent: "No se envió. El informe se guarda para la próxima vez que se abra la aplicación.",
-    preview: "Lo que se enviará",
-    waiting: "Hay un informe por enviar",
-    lines: ["Aplicación", "Sistema", "Lugar", "Código", "Hora", "Pasos"],
-    services: [
-        "el servidor multimedia",
-        "el servicio de pedidos",
-        "la biblioteca de juegos",
-        "un servicio",
-    ],
-};
-
-const PT: Words = Words {
-    retry: "Tentar de novo",
-    back: "Voltar",
-    sign_in: "Entrar",
-    details: "Detalhes",
-    report: "Relatar",
-    send: "Enviar",
-    discard: "Não enviar",
-    code_line: "Código {code}, às {time}.",
-    sending: "Enviando…",
-    sent: "Enviado ao seu servidor.",
-    not_taken: "Este servidor ainda não recebe relatos.",
-    not_sent: "Não foi enviado. O relato fica guardado para a próxima vez que o aplicativo abrir.",
-    preview: "O que será enviado",
-    waiting: "Há um relato para enviar",
-    lines: ["Aplicativo", "Sistema", "Lugar", "Código", "Hora", "Passos"],
-    services: [
-        "o servidor de mídia",
-        "o serviço de pedidos",
-        "a biblioteca de jogos",
-        "um serviço",
-    ],
-};
-
-/// The words of a language.
-#[must_use]
-pub fn words(lang: Lang) -> &'static Words {
-    match lang {
-        Lang::Es => &ES,
-        Lang::Pt => &PT,
-        _ => &EN,
-    }
-}
-
 /// The title and the sentence of a kind; a `{service}` is still in them.
-fn sentences(lang: Lang, kind: FailureKind) -> (&'static str, &'static str) {
+fn sentences(tr: Tr, kind: FailureKind) -> (&'static str, &'static str) {
     use FailureKind::{Inside, Missing, Refused, Service, SignIn, Slow, Unreachable, Unreadable};
-    match lang {
-        Lang::Es => match kind {
-            Unreachable => (
-                "El servidor no responde.",
-                "Puede estar apagado o reiniciándose, o este dispositivo puede estar sin red. \
-                 Se vuelve a intentar solo.",
-            ),
-            Slow => (
-                "Esto tarda más de lo que debería.",
-                "El servidor puede estar ocupado. Se vuelve a intentar solo.",
-            ),
-            SignIn => (
-                "Este dispositivo tiene que iniciar sesión de nuevo.",
-                "Tu sesión terminó. Inicia sesión y podrás seguir desde aquí.",
-            ),
-            Refused => (
-                "No tienes permiso para abrir esto.",
-                "Quien cuida de paapeOS puede darte acceso.",
-            ),
-            Missing => (
-                "Esto ya no está aquí.",
-                "Puede que se haya movido o eliminado.",
-            ),
-            Service => (
-                "{service} no responde a paapeOS.",
-                "paapeOS funciona, pero {service} puede haberse detenido o estar \
-                 reiniciándose. Se vuelve a intentar solo.",
-            ),
-            Unreadable => (
-                "paapeOS respondió algo que esta aplicación no entiende.",
-                "Puede que uno de los dos necesite una actualización.",
-            ),
-            Inside => (
-                "Algo falló dentro de paapeOS.",
-                "No es por algo que hayas hecho. Inténtalo de nuevo en un momento.",
-            ),
-        },
-        Lang::Pt => match kind {
-            Unreachable => (
-                "O servidor não está respondendo.",
-                "Ele pode estar desligado ou reiniciando, ou este aparelho pode estar sem \
-                 rede. Tentando de novo sozinho.",
-            ),
-            Slow => (
-                "Isto está demorando mais do que deveria.",
-                "O servidor pode estar ocupado. Tentando de novo sozinho.",
-            ),
-            SignIn => (
-                "Este aparelho precisa entrar de novo.",
-                "Sua sessão terminou. Entre e você pode continuar daqui.",
-            ),
-            Refused => (
-                "Você não tem permissão para abrir isto.",
-                "Quem cuida do paapeOS pode dar acesso a você.",
-            ),
-            Missing => (
-                "Isto não está mais aqui.",
-                "Pode ter sido movido ou removido.",
-            ),
-            Service => (
-                "{service} não está respondendo ao paapeOS.",
-                "O paapeOS está funcionando, mas {service} pode ter parado ou estar \
-                 reiniciando. Tentando de novo sozinho.",
-            ),
-            Unreadable => (
-                "O paapeOS respondeu algo que este aplicativo não entende.",
-                "Um dos dois pode precisar de uma atualização.",
-            ),
-            Inside => (
-                "Algo deu errado dentro do paapeOS.",
-                "Não foi algo que você fez. Tente de novo em um instante.",
-            ),
-        },
-        _ => match kind {
-            Unreachable => (
-                "The server is not answering.",
-                "It may be turned off or restarting, or this device may be off the network. \
-                 Trying again by itself.",
-            ),
-            Slow => (
-                "This is taking longer than it should.",
-                "The server may be busy. Trying again by itself.",
-            ),
-            SignIn => (
-                "This device has to sign in again.",
-                "Your session ended. Sign in and you can go on from here.",
-            ),
-            Refused => (
-                "You are not allowed to open this.",
-                "Whoever looks after paapeOS can give you access.",
-            ),
-            Missing => (
-                "This is not here any more.",
-                "It may have been moved or removed.",
-            ),
-            Service => (
-                "{service} is not answering paapeOS.",
-                "paapeOS is working, but {service} may be stopped or restarting. \
-                 Trying again by itself.",
-            ),
-            Unreadable => (
-                "paapeOS answered something this application does not understand.",
-                "One of the two may need an update.",
-            ),
-            Inside => (
-                "Something went wrong inside paapeOS.",
-                "It is not something you did. Try again in a moment.",
-            ),
-        },
+    match kind {
+        Unreachable => (tr.unreachable_title, tr.unreachable_text),
+        Slow => (tr.slow_title, tr.slow_text),
+        SignIn => (tr.session_title, tr.session_text),
+        Refused => (tr.refused_title, tr.refused_text),
+        Missing => (tr.missing_title, tr.missing_text),
+        Service => (tr.service_down_title, tr.service_down_text),
+        Unreadable => (tr.unreadable_title, tr.unreadable_text),
+        Inside => (tr.inside_title, tr.inside_text),
     }
 }
 
@@ -308,14 +80,14 @@ fn capital(text: String) -> String {
 /// The title and the one sentence of a failure of `kind` in the place called
 /// `place` (one of [`PLACES`]).
 #[must_use]
-pub fn says(lang: Lang, kind: FailureKind, place: &str) -> (String, String) {
-    let service = words(lang).services[match place {
-        "home" | "library" | "title" | "details" | "film" => 0,
-        "requests" | "search" => 1,
-        "games" => 2,
-        _ => 3,
-    }];
-    let (title, sentence) = sentences(lang, kind);
+pub fn says(tr: Tr, kind: FailureKind, place: &str) -> (String, String) {
+    let service = match place {
+        "home" | "library" | "title" | "details" | "film" => tr.service_media,
+        "requests" | "search" => tr.service_requests,
+        "games" => tr.service_games,
+        _ => tr.service_other,
+    };
+    let (title, sentence) = sentences(tr, kind);
     (
         capital(title.replace("{service}", service)),
         sentence.replace("{service}", service),
@@ -345,15 +117,15 @@ pub enum Action {
 impl Action {
     /// What its tile says.
     #[must_use]
-    pub fn label(self, words: &Words) -> &'static str {
+    pub fn label(self, tr: Tr) -> &'static str {
         match self {
-            Action::Retry => words.retry,
-            Action::Back => words.back,
-            Action::SignIn => words.sign_in,
-            Action::Report => words.report,
-            Action::Details => words.details,
-            Action::Send => words.send,
-            Action::Discard => words.discard,
+            Action::Retry => tr.retry,
+            Action::Back => tr.back,
+            Action::SignIn => tr.sign_in,
+            Action::Report => tr.report,
+            Action::Details => tr.details,
+            Action::Send => tr.send,
+            Action::Discard => tr.discard,
         }
     }
 }
@@ -460,7 +232,7 @@ pub fn report(
 
 /// Everything a report holds, line by line.
 #[must_use]
-pub fn lines(words: &Words, report: &Report) -> Vec<String> {
+pub fn lines(tr: Tr, report: &Report) -> Vec<String> {
     let values = [
         format!("paapeOS TV {}", report.version),
         report.system.clone(),
@@ -469,18 +241,25 @@ pub fn lines(words: &Words, report: &Report) -> Vec<String> {
         report.at.clone(),
         report.steps.join(", "),
     ];
-    words
-        .lines
-        .iter()
-        .zip(values)
-        .map(|(name, value)| format!("{name}: {value}"))
-        .collect()
+    [
+        tr.line_application,
+        tr.line_system,
+        tr.line_place,
+        tr.line_code,
+        tr.line_time,
+        tr.line_steps,
+    ]
+    .iter()
+    .zip(values)
+    .map(|(name, value)| format!("{name}: {value}"))
+    .collect()
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use paapeos_core::presentation::i18n::I18n;
+    use crate::words::words;
+    use paapeos_core::presentation::i18n::{I18n, Lang};
 
     #[test]
     fn each_outcome_has_its_kind_and_code() {
@@ -500,19 +279,10 @@ mod tests {
         }
     }
 
-    #[test]
-    fn the_language_is_the_page_s_and_english_otherwise() {
-        assert_eq!(lang("pt-BR"), Lang::Pt);
-        assert_eq!(lang("es-419"), Lang::Es);
-        assert_eq!(lang("en"), Lang::En);
-        assert_eq!(lang("de"), Lang::En);
-        assert_eq!(lang(""), Lang::En);
-    }
-
     /// The sentences are those of the server's locales; only a kind that
     /// recovers says how it is tried again.
     #[test]
-    fn every_kind_and_action_is_said_in_three_languages() {
+    fn every_kind_and_action_is_said_as_the_server_says_it() {
         let i18n = I18n::load().unwrap();
         let trying = [
             (Lang::En, "Trying again by itself."),
@@ -520,8 +290,9 @@ mod tests {
             (Lang::Pt, "Tentando de novo sozinho."),
         ];
         for (lang, trying) in trying {
+            let tr = words(lang);
             for kind in FailureKind::ALL {
-                let (title, sentence) = sentences(lang, kind);
+                let (title, sentence) = sentences(tr, kind);
                 let key = |part: &str| format!("failure.{}.{part}", kind.slug());
                 assert_eq!(title, i18n.t(lang, &key("title")), "{lang:?}");
                 if kind.recovers() {
@@ -529,11 +300,9 @@ mod tests {
                 } else {
                     assert_eq!(sentence, i18n.t(lang, &key("text")), "{lang:?}");
                 }
-                let (title, sentence) = says(lang, kind, "home");
-                assert!(!title.is_empty() && !sentence.is_empty());
+                let (title, sentence) = says(tr, kind, "home");
                 assert!(!title.contains('{') && !sentence.contains('{'));
             }
-            let words = words(lang);
             for (action, key) in [
                 (Action::Retry, "retry"),
                 (Action::Back, "back"),
@@ -543,38 +312,14 @@ mod tests {
                 (Action::Send, "send"),
             ] {
                 let key = format!("failure.do.{key}");
-                assert_eq!(action.label(words), i18n.t(lang, &key), "{lang:?}");
+                assert_eq!(action.label(tr), i18n.t(lang, &key), "{lang:?}");
             }
-            for text in [
-                words.discard,
-                words.code_line,
-                words.sending,
-                words.sent,
-                words.not_taken,
-                words.not_sent,
-                words.preview,
-                words.waiting,
-            ]
-            .into_iter()
-            .chain(words.lines)
-            .chain(words.services)
-            {
-                assert!(!text.is_empty(), "{lang:?}");
-            }
-            assert!(words.code_line.contains("{code}") && words.code_line.contains("{time}"));
-        }
-        for kind in FailureKind::ALL {
-            let titles = Lang::ALL.map(|lang| says(lang, kind, "home").0);
-            assert!(
-                titles[0] != titles[1] && titles[0] != titles[2] && titles[1] != titles[2],
-                "{titles:?}"
-            );
         }
     }
 
     #[test]
     fn a_service_is_named_by_the_place() {
-        let title = |place| says(Lang::En, FailureKind::Service, place).0;
+        let title = |place| says(words(Lang::En), FailureKind::Service, place).0;
         assert_eq!(title("home"), "The media server is not answering paapeOS.");
         assert_eq!(
             title("search"),

@@ -4,9 +4,10 @@
 //! Nothing is made up: a number, a time or a language the server did not send
 //! is not drawn.
 
-use crate::catalog::{Kind, Title, Tr};
+use crate::catalog::{Kind, Title};
 use crate::draw::Band;
 use crate::page::{Item, Leads, Part, PictureRef, Row, Shape, Standing};
+use crate::words::Tr;
 use serde::{Deserialize, Serialize};
 
 /// How many of what arrived the place shows.
@@ -160,7 +161,7 @@ pub fn news(following: &Following, remembered: Option<&[String]>) -> (Vec<String
 /// "{title} is available."
 #[must_use]
 pub fn available(title: &str, tr: Tr) -> String {
-    tr("{title} is available.", "{title} chegou.").replace("{title}", title)
+    tr.title_is_available.replace("{title}", title)
 }
 
 /// The time left of a download, in words.
@@ -168,9 +169,9 @@ pub fn available(title: &str, tr: Tr) -> String {
 pub fn time_left(seconds: u64, tr: Tr) -> String {
     let minutes = seconds.div_ceil(60).max(1);
     let words = if minutes < 60 {
-        tr("{n} min left", "faltam {n} min")
+        tr.n_min_left
     } else {
-        tr("{h} h {n} min left", "faltam {h} h {n} min")
+        tr.h_h_n_min_left
     };
     words
         .replace("{h}", &(minutes / 60).to_string())
@@ -180,19 +181,10 @@ pub fn time_left(seconds: u64, tr: Tr) -> String {
 /// Why it does not move, in the television's words.
 fn why(reason: Option<&str>, tr: Tr) -> Option<&'static str> {
     Some(match reason? {
-        "stalled" => tr("the download stopped.", "o download parou."),
-        "import_blocked" => tr(
-            "it arrived and could not be put in the library.",
-            "chegou e não pôde ser guardado na biblioteca.",
-        ),
-        "client_error" => tr(
-            "the download program reported an error.",
-            "o programa de download informou um erro.",
-        ),
-        "no_release" => tr(
-            "no release was found yet.",
-            "nenhuma versão foi encontrada ainda.",
-        ),
+        "stalled" => tr.the_download_stopped,
+        "import_blocked" => tr.it_arrived_and_could_not_be,
+        "client_error" => tr.the_download_program_reported_an_error,
+        "no_release" => tr.no_release_was_found_yet,
         _ => return None,
     })
 }
@@ -205,52 +197,50 @@ pub fn words(item: &Followed, tr: Tr) -> String {
         None => format!("{state}."),
     };
     match item.state {
-        Progress::Asked => tr("Asked", "Pedido").to_owned(),
-        Progress::Approved if item.reason.as_deref() == Some("manager_unreachable") => tr(
-            "Approved. How far it is could not be read.",
-            "Aprovado. Não deu para saber o andamento.",
-        )
-        .to_owned(),
-        Progress::Approved => tr("Approved", "Aprovado").to_owned(),
-        Progress::Searching => tr("Searching", "Procurando").to_owned(),
+        Progress::Asked => tr.asked.to_owned(),
+        Progress::Approved if item.reason.as_deref() == Some("manager_unreachable") => {
+            tr.approved_how_far_it_is_could.to_owned()
+        }
+        Progress::Approved => tr.approved.to_owned(),
+        Progress::Searching => tr.searching.to_owned(),
         Progress::Downloading => {
-            let mut parts = vec![tr("Downloading", "Baixando").to_owned()];
+            let mut parts = vec![tr.downloading.to_owned()];
             parts.extend(item.percent.map(|n| format!("{}%", n.min(100))));
             parts.extend(item.eta_secs.map(|seconds| time_left(seconds, tr)));
             parts.join(" · ")
         }
-        Progress::Stuck => with_why(tr("Stuck", "Parado")),
-        Progress::Failed => with_why(tr("Failed", "Falhou")),
-        Progress::Declined => tr("Declined", "Recusado").to_owned(),
-        Progress::Available => tr("Arrived", "Chegou").to_owned(),
-        Progress::Partial => tr("Part of it arrived", "Chegou em parte").to_owned(),
+        Progress::Stuck => with_why(tr.stuck),
+        Progress::Failed => with_why(tr.failed),
+        Progress::Declined => tr.declined.to_owned(),
+        Progress::Available => tr.arrived.to_owned(),
+        Progress::Partial => tr.part_of_it_arrived.to_owned(),
         Progress::Other => String::new(),
     }
 }
 
 fn steps(tr: Tr) -> [&'static str; 5] {
     [
-        tr("Asked", "Pedido"),
-        tr("Approved", "Aprovado"),
-        tr("Searching", "Procurando"),
-        tr("Downloading", "Baixando"),
-        tr("Ready", "Pronto"),
+        tr.asked,
+        tr.approved,
+        tr.searching,
+        tr.downloading,
+        tr.ready,
     ]
 }
 
 /// What the card and the details of a request say.
 fn tile(item: &Followed, tr: Tr) -> Item {
     let kind = if item.kind == "tv" {
-        tr("Series", "Série")
+        tr.series
     } else {
-        tr("Film", "Filme")
+        tr.film
     };
     let mut meta = vec![kind.to_owned()];
     if !item.year.is_empty() {
         meta.push(item.year.clone());
     }
     if let Some(who) = &item.asked_by {
-        meta.push(tr("asked by {who}", "pedido por {who}").replace("{who}", who));
+        meta.push(tr.asked_by_who.replace("{who}", who));
     }
     let meta = meta.join(" · ");
     let mut lines = Vec::new();
@@ -258,26 +248,14 @@ fn tile(item: &Followed, tr: Tr) -> Item {
     if item.wrong() {
         lines.push(
             if item.state == Progress::Declined {
-                tr(
-                    "Ask the house's operator why.",
-                    "Pergunte o motivo a quem cuida da casa.",
-                )
+                tr.ask_the_houses_operator_why
             } else {
-                tr(
-                    "You can wait, or ask the house's operator.",
-                    "Dá para esperar ou chamar quem cuida da casa.",
-                )
+                tr.you_can_wait_or_ask_the
             }
             .to_owned(),
         );
     } else if item.arrived() && item.open.is_none() {
-        lines.push(
-            tr(
-                "It is in the house: find it in its library.",
-                "Já está na casa: procure na biblioteca.",
-            )
-            .to_owned(),
-        );
+        lines.push(tr.it_is_in_the_house_find.to_owned());
     }
     let leads = match &item.open {
         Some(open) if item.arrived() => Leads::Title {
@@ -306,7 +284,7 @@ fn tile(item: &Followed, tr: Tr) -> Item {
             _ => None,
         },
         names: steps(tr).map(str::to_owned).to_vec(),
-        button: matches!(leads, Leads::Title { .. }).then(|| tr("Open", "Abrir").to_owned()),
+        button: matches!(leads, Leads::Title { .. }).then(|| tr.open.to_owned()),
         large: false,
     };
     Item {
@@ -349,15 +327,9 @@ pub fn summary(rows: &Rows<'_>, tr: Tr) -> String {
         .filter(|item| item.state == Progress::Downloading)
         .count();
     [
-        (moving, tr("{n} downloading", "{n} baixando")),
-        (
-            rows.on_the_way.len() - moving,
-            tr("{n} on the way", "{n} a caminho"),
-        ),
-        (
-            rows.attention.len(),
-            tr("{n} with a problem", "{n} com problema"),
-        ),
+        (moving, tr.n_downloading),
+        (rows.on_the_way.len() - moving, tr.n_on_the_way),
+        (rows.attention.len(), tr.n_with_a_problem),
     ]
     .iter()
     .filter(|(n, _)| *n > 0)
@@ -383,7 +355,7 @@ pub fn place(following: &Following, fresh: &[String], tr: Tr) -> Vec<Band> {
         .chain(groups.on_the_way.iter().filter(|item| !downloads(item)))
         .chain(groups.arrived.iter().filter(|item| !new(item)));
     let mut bands = vec![row(
-        tr("Requests", "Pedidos").to_owned(),
+        tr.requests.to_owned(),
         Some(summary(&groups, tr)).filter(|words| !words.is_empty()),
         Shape::Request,
         Vec::new(),
@@ -399,11 +371,7 @@ pub fn place(following: &Following, fresh: &[String], tr: Tr) -> Vec<Band> {
     if bands.len() == 1 {
         bands.push(Band::Message {
             title: String::new(),
-            text: tr(
-                "Nothing was asked for. Search for a title to ask for it.",
-                "Nada foi pedido. Busque um título para pedir.",
-            )
-            .to_owned(),
+            text: tr.nothing_was_asked_for_search_for.to_owned(),
             detail: None,
             wrong: false,
         });
@@ -435,7 +403,7 @@ pub fn home_row(following: &Following, fresh: &[String], tr: Tr) -> Option<Band>
         })
         .collect();
     (!items.is_empty()).then(|| {
-        let title = tr("Requests on their way", "Pedidos a caminho").to_owned();
+        let title = tr.requests_on_their_way.to_owned();
         row(title, None, Shape::Still, items)
     })
 }
@@ -596,25 +564,28 @@ impl Work {
 fn mine(code: &str, viewer: &str) -> bool {
     match viewer {
         "pt" => matches!(code, "pt" | "pb" | "por" | "pob"),
+        "es" => matches!(code, "es" | "spa"),
         _ => matches!(code, "en" | "eng"),
     }
 }
 
-/// A language by the name the manager sent, or in Portuguese for the few a
-/// house here is likely to see.
-fn named(language: &Language, viewer: &str) -> String {
-    let own = match (viewer, language.code.as_str()) {
-        ("pt", "pt") => Some("Português"),
-        ("pt", "pb") => Some("Português (Brasil)"),
-        ("pt", "en") => Some("Inglês"),
-        ("pt", "es") => Some("Espanhol"),
-        ("pt", "fr") => Some("Francês"),
-        ("pt", "de") => Some("Alemão"),
-        ("pt", "it") => Some("Italiano"),
-        ("pt", "ja") => Some("Japonês"),
+/// A language by the name the manager sent, or in the viewer's own words for
+/// the few a house here is likely to see.
+fn named(language: &Language, tr: Tr) -> String {
+    let own = match language.code.as_str() {
+        "pt" => Some(tr.lang_pt),
+        "pb" => Some(tr.lang_pb),
+        "en" => Some(tr.lang_en),
+        "es" => Some(tr.lang_es),
+        "fr" => Some(tr.lang_fr),
+        "de" => Some(tr.lang_de),
+        "it" => Some(tr.lang_it),
+        "ja" => Some(tr.lang_ja),
         _ => None,
     };
-    own.map_or_else(|| language.name.clone(), str::to_owned)
+    // In English the manager's name is the name.
+    own.filter(|_| tr.code != "en")
+        .map_or_else(|| language.name.clone(), str::to_owned)
 }
 
 /// The subtitles of a title, under its actions: the line that says which are
@@ -637,50 +608,36 @@ pub fn subtitles(listing: &Listing, viewer: &str, tr: Tr) -> Vec<Band> {
     let have: Vec<String> = languages
         .iter()
         .filter(|(_, has)| *has)
-        .map(|(language, _)| named(language, viewer))
+        .map(|(language, _)| named(language, tr))
         .collect();
     let have = if have.is_empty() {
-        tr("None", "Nenhuma").to_owned()
+        tr.none.to_owned()
     } else {
         have.join(", ")
     };
     languages.sort_by_key(|(language, _)| !mine(&language.code, viewer));
-    let line = tr("Subtitles: {languages}", "Legendas: {languages}");
+    let line = tr.subtitles_languages;
     let mut bands = vec![row(
-        tr("Subtitles", "Legendas").to_owned(),
+        tr.subtitles.to_owned(),
         Some(line.replace("{languages}", &have)),
         Shape::Subtitles,
         Vec::new(),
     )];
     for (language, has) in languages {
-        let name = named(language, viewer);
+        let name = named(language, tr);
         let asked = source.asks.iter().find(|ask| ask.code == language.code);
         let asked = asked.map(|ask| ask.state.as_str());
         let (shape, note) = match asked {
-            Some("found") => (
-                Shape::Ready,
-                tr(
-                    "Found: it is there when you watch.",
-                    "Encontrada: já aparece quando você assistir.",
-                ),
-            ),
-            _ if has => (Shape::Ready, tr("Ready", "Pronta")),
-            Some("not_found") => (
-                Shape::Language,
-                tr(
-                    "None was found for now.",
-                    "Nenhuma encontrada por enquanto.",
-                ),
-            ),
-            Some("failed") => (Shape::Language, tr("The search failed.", "A busca falhou.")),
-            _ => (Shape::Language, tr("Not there", "Não tem")),
+            Some("found") => (Shape::Ready, tr.found_it_is_there_when_you),
+            _ if has => (Shape::Ready, tr.ready_to_watch),
+            Some("not_found") => (Shape::Language, tr.none_was_found_for_now),
+            Some("failed") => (Shape::Language, tr.the_search_failed),
+            _ => (Shape::Language, tr.not_there),
         };
         let button = match asked {
             _ if shape == Shape::Ready => None,
-            Some("searching") => Some(tr("Searching for {language}…", "Procurando {language}…")),
-            _ => source
-                .can_ask
-                .then(|| tr("Ask for {language}", "Pedir {language}")),
+            Some("searching") => Some(tr.searching_for_language),
+            _ => source.can_ask.then_some(tr.ask_for_language),
         };
         let items = button
             .map(|words| Item {
@@ -747,17 +704,17 @@ const ALIKE: usize = 6;
 fn found(source: &str, entry: &Found, can_request: bool, tr: Tr) -> Item {
     let can = can_request && entry.state == "missing" && matches!(&*entry.kind, "movie" | "tv");
     let status = match entry.state.as_str() {
-        "available" => tr("In the house", "Na casa"),
-        "requested" => tr("On its way", "A caminho"),
-        "partial" => tr("Partly in the house", "Em parte na casa"),
-        "missing" if can => tr("Can be asked for", "Dá para pedir"),
-        "missing" => tr("Permission required", "Sem permissão para pedir"),
-        _ => tr("Unavailable", "Indisponível"),
+        "available" => tr.in_the_house,
+        "requested" => tr.on_its_way,
+        "partial" => tr.partly_in_the_house,
+        "missing" if can => tr.can_be_asked_for,
+        "missing" => tr.permission_required,
+        _ => tr.unavailable,
     };
     let kind = if entry.kind == "tv" {
-        tr("Series", "Série")
+        tr.series
     } else {
-        tr("Film", "Filme")
+        tr.film
     };
     let meta: Vec<&str> = [kind, &entry.year, status]
         .into_iter()
@@ -782,14 +739,8 @@ fn found(source: &str, entry: &Found, can_request: bool, tr: Tr) -> Item {
         },
         standing: Some(Box::new(Standing {
             meta: meta.join(" · "),
-            button: can.then(|| tr("Request", "Pedir").to_owned()),
-            time: can.then(|| {
-                tr(
-                    "The TV tells you when it arrives.",
-                    "A TV avisa quando chegar.",
-                )
-                .to_owned()
-            }),
+            button: can.then(|| tr.request.to_owned()),
+            time: can.then(|| tr.the_tv_tells_you_when_it.to_owned()),
             ..Standing::default()
         })),
         ..Item::default()
@@ -824,17 +775,13 @@ pub fn answers(search: &Search, tr: Tr) -> Vec<Band> {
         bands.push(row(String::new(), None, Shape::Best, vec![best]));
         let alike: Vec<Item> = items.take(ALIKE).collect();
         if !alike.is_empty() {
-            let title = tr("Similar", "Parecidos").to_owned();
+            let title = tr.similar.to_owned();
             bands.push(row(title, None, Shape::Similar, alike));
         }
     } else if failures.is_empty() {
         bands.push(Band::Message {
-            title: tr("No results", "Sem resultados").to_owned(),
-            text: tr(
-                "Check the title or the request service.",
-                "Confira o nome ou o serviço de pedidos.",
-            )
-            .to_owned(),
+            title: tr.no_results.to_owned(),
+            text: tr.check_the_title_or_the_request.to_owned(),
             detail: None,
             wrong: false,
         });
@@ -868,9 +815,9 @@ pub fn keyboard(tr: Tr) -> Vec<Band> {
         bands.push(row(String::new(), None, Shape::Letters, keys));
     }
     let words = vec![
-        key(tr("Space", "Espaço"), Leads::Type(' ')),
-        key(tr("Delete", "Apagar"), Leads::Erase),
-        key(tr("Clear", "Limpar"), Leads::Clear),
+        key(tr.space, Leads::Type(' ')),
+        key(tr.delete, Leads::Erase),
+        key(tr.clear, Leads::Clear),
     ];
     bands.push(row(String::new(), None, Shape::Words, words));
     bands
@@ -899,15 +846,13 @@ pub fn typed(query: &str, key: &Leads) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use paapeos_core::presentation::i18n::Lang;
     use serde_json::{json, Value};
 
-    fn en(en: &'static str, _: &'static str) -> &'static str {
-        en
-    }
-
-    fn pt(_: &'static str, pt: &'static str) -> &'static str {
-        pt
-    }
+    #[allow(non_upper_case_globals)]
+    const en: Tr = crate::words::words(Lang::En);
+    #[allow(non_upper_case_globals)]
+    const pt: Tr = crate::words::words(Lang::Pt);
 
     fn request(id: &str, state: &str, more: Value) -> Value {
         let mut item = json!({"id": format!("asks/{id}"), "source": "asks", "kind": "movie",

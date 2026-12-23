@@ -11,7 +11,7 @@ use crate::focus::Position;
 use crate::media::Target;
 use crate::nav::Back;
 use crate::page::{Item, Part, Row, Shape};
-use crate::watch::{self as rules, Mark, Memory, Plan, Players, Screen, State, Status, Why, Words};
+use crate::watch::{self as rules, Mark, Memory, Plan, Players, Screen, State, Status, Why};
 use std::cell::{Cell, RefCell};
 use wasm_bindgen::closure::Closure;
 use wasm_bindgen::{JsCast, JsValue};
@@ -69,14 +69,6 @@ thread_local! {
     static LOOKING: Cell<u32> = const { Cell::new(0) };
 }
 
-fn said((en, pt): Words) -> String {
-    if tr("en", "pt") == "pt" {
-        pt
-    } else {
-        en
-    }
-}
-
 fn local() -> Option<web_sys::Storage> {
     web_sys::window()?.local_storage().ok().flatten()
 }
@@ -125,8 +117,8 @@ fn button(choice: Choice, label: &str) -> (Choice, Item) {
 /// so that the centre key does not start it twice.
 fn ways(playing: bool) -> (String, Vec<(Choice, Item)>) {
     let mut ways = vec![
-        button(Choice::Here, tr("Play here", "Reproduzir aqui")),
-        button(Choice::Return, tr("Return", "Voltar")),
+        button(Choice::Here, tr().play_here),
+        button(Choice::Return, tr().return_word),
     ];
     if playing {
         ways.reverse();
@@ -135,11 +127,7 @@ fn ways(playing: bool) -> (String, Vec<(Choice, Item)>) {
 }
 
 fn leave() -> String {
-    tr(
-        "Return cancels and stays in paapeOS",
-        "Voltar cancela e fica no paapeOS",
-    )
-    .to_owned()
+    tr().return_cancels_and_stays_in_paapeos.to_owned()
 }
 
 /// The screen while the film is on its way.
@@ -173,11 +161,8 @@ pub(super) fn opening(app: &mut App, title: &str) {
     REASON.with(|reason| reason.borrow_mut().take());
     HANDED.with(|handed| handed.borrow_mut().take());
     app.say("");
-    let steps = vec![(
-        Mark::Doing,
-        tr("Asking the house", "Pedindo à casa").to_owned(),
-    )];
-    let screen = going(tr("Opening…", "Abrindo…").to_owned(), title, steps);
+    let steps = vec![(Mark::Doing, tr().asking_the_house.to_owned())];
+    let screen = going(tr().opening.to_owned(), title, steps);
     draw(app, &screen, Vec::new());
 }
 
@@ -186,7 +171,7 @@ pub(super) fn opening(app: &mut App, title: &str) {
 pub(super) fn preparing(app: &mut App, title: &str) {
     let heading = REASON
         .with(|reason| reason.borrow().clone())
-        .unwrap_or_else(|| tr("Getting the film ready…", "Preparando o filme…").to_owned());
+        .unwrap_or_else(|| tr().getting_the_film_ready.to_owned());
     app.say("");
     let screen = Screen {
         heading,
@@ -432,21 +417,19 @@ pub(super) async fn hand_over(
             (id, application)
         }
         Plan::Here { why, source } => {
-            return play_here(shown, Some(said(rules::why_words(&why, &source))));
+            return play_here(shown, Some(rules::why_words(&why, &source, tr())));
         }
     };
     let Some(platform) = platform else {
         return;
     };
-    let heading = said(rules::words(State::Waiting, None, &application));
-    let open = tr("Opening {application}", "Abrindo o {application}")
+    let heading = rules::words(State::Waiting, None, &application, tr());
+    let open = tr()
+        .opening_application
         .replace("{application}", &application);
     with(|app| {
         if app.shown == shown {
-            let steps = vec![(
-                Mark::Doing,
-                tr("Asking the house", "Pedindo à casa").to_owned(),
-            )];
+            let steps = vec![(Mark::Doing, tr().asking_the_house.to_owned())];
             draw(app, &going(heading.clone(), &title, steps), Vec::new());
         }
     });
@@ -464,10 +447,7 @@ pub(super) async fn hand_over(
         // Refused at once: nothing is opened, and the person is told.
         Ok(started) if started.state == State::Failed => {
             forget(&server, &source);
-            let heading = said(rules::refused_words(
-                started.reason.as_deref(),
-                &application,
-            ));
+            let heading = rules::refused_words(started.reason.as_deref(), &application, tr());
             with(|app| told(app, heading, &title, false));
             return;
         }
@@ -477,7 +457,7 @@ pub(super) async fn hand_over(
             return unanswered(shown, &server, &title, &failure);
         }
         Err(net::Failure::Status(404 | 422, _)) => {
-            let why = said(rules::why_words(&Why::NotOffered, &application));
+            let why = rules::why_words(&Why::NotOffered, &application, tr());
             return play_here(shown, Some(why));
         }
         Err(failure) => return unanswered(shown, &server, &title, &failure),
@@ -495,7 +475,7 @@ pub(super) async fn hand_over(
     };
     HANDED.with(|slot| *slot.borrow_mut() = Some(handed.clone()));
     let looking = LOOKING.with(Cell::get);
-    let asked = tr("The house was asked", "Pedido feito à casa").to_owned();
+    let asked = tr().the_house_was_asked.to_owned();
     with(|app| {
         let steps = vec![(Mark::Done, asked.clone()), (Mark::Doing, open)];
         draw(
@@ -510,14 +490,14 @@ pub(super) async fn hand_over(
         return;
     }
     if let Err(why) = opened {
-        let why = said(rules::why_words(&rules::unopened(why), &handed.application));
+        let why = rules::why_words(&rules::unopened(why), &handed.application, tr());
         return play_here(shown, Some(why));
     }
     with(|app| {
         let steps = vec![
             (Mark::Done, asked),
             (Mark::Done, opened_words(&handed.application)),
-            (Mark::Doing, tr("Starting", "Começando").to_owned()),
+            (Mark::Doing, tr().starting.to_owned()),
         ];
         let mut screen = going(heading, &handed.title, steps);
         screen.leave = String::new();
@@ -526,7 +506,8 @@ pub(super) async fn hand_over(
 }
 
 fn opened_words(application: &str) -> String {
-    tr("{application} opened", "{application} aberto").replace("{application}", application)
+    tr().application_opened
+        .replace("{application}", application)
 }
 
 /// Listens for the page coming back to the front.
@@ -575,7 +556,7 @@ async fn what_happened(handed: Handed, looking: u32) {
             // Back after the film: the server kept the request for a while
             // only. That is no failure, and Return comes first.
             Err(net::Failure::Status(404, _)) => {
-                let heading = said(rules::forgotten_words(&handed.application));
+                let heading = rules::forgotten_words(&handed.application, tr());
                 with(|app| told(app, heading, &handed.title, true));
                 return;
             }
@@ -591,9 +572,9 @@ async fn what_happened(handed: Handed, looking: u32) {
             with(|app| {
                 let steps = vec![
                     (Mark::Done, opened_words(&handed.application)),
-                    (Mark::Doing, tr("Starting", "Começando").to_owned()),
+                    (Mark::Doing, tr().starting.to_owned()),
                 ];
-                let heading = said(rules::words(State::Waiting, None, &handed.application));
+                let heading = rules::words(State::Waiting, None, &handed.application, tr());
                 let mut screen = going(heading, &handed.title, steps);
                 screen.leave = String::new();
                 draw(app, &screen, vec![ways(false)]);
@@ -621,11 +602,7 @@ fn say_what_happened(app: &mut App, handed: &Handed, status: &Status) {
         Memory::Forget => forget(&handed.server, &handed.source),
         Memory::Keep => {}
     }
-    let heading = said(rules::words(
-        state,
-        status.reason.as_deref(),
-        &handed.application,
-    ));
+    let heading = rules::words(state, status.reason.as_deref(), &handed.application, tr());
     if !status.several() {
         told(app, heading, &handed.title, state == State::Playing);
         return;

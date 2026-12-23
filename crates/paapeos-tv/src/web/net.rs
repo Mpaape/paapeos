@@ -66,19 +66,11 @@ impl Failure {
     /// first is [`crate::failure`].
     pub(super) fn said(&self) -> String {
         match self {
-            Failure::NoAnswer(why) => format!(
-                "{} ({why})",
-                tr(
-                    "The server gave no answer this application may read.",
-                    "O servidor não deu uma resposta que este aplicativo possa ler.",
-                )
-            ),
+            Failure::NoAnswer(why) => format!("{} ({why})", tr().no_answer_detail),
             Failure::Status(status, body) => {
-                let answered = tr(
-                    "The server answered {status}.",
-                    "O servidor respondeu {status}.",
-                )
-                .replace("{status}", &status.to_string());
+                let answered = tr()
+                    .server_answered
+                    .replace("{status}", &status.to_string());
                 format!("{answered} {}", crate::diagnosis::shortened(body, 200))
             }
             Failure::Unreadable(why) => why.clone(),

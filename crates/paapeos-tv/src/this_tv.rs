@@ -3,10 +3,10 @@
 //!
 //! The half that asks the server is `web/this_tv.rs`.
 
-use crate::catalog::Tr;
 use crate::draw::{Band, Facts};
 use crate::nav::Whoami;
 use crate::page::{Item, Leads, Part, Row, Shape};
+use crate::words::Tr;
 use paapeos_core::credentials::holder;
 use paapeos_core::model::Role;
 use paapeos_core::session::SessionList;
@@ -43,24 +43,20 @@ pub fn place(tv: &About<'_>, asking: bool, tr: Tr) -> Vec<Band> {
         // An approved device signs in as `person/device`.
         card.name = holder(name).to_owned();
         card.note = if who.role == Some(Role::Operator) {
-            tr(
-                "Signed in on this television, and looks after the house",
-                "Entrou nesta TV e cuida da casa",
-            )
+            tr.signed_in_on_this_television_and
         } else {
-            tr("Signed in on this television", "Entrou nesta TV")
+            tr.signed_in_on_this_television
         }
         .to_owned();
     }
     if let Some(house) = tv.house {
-        let name = tr("House address", "Endereço da casa");
+        let name = tr.house_address;
         card.facts.push((name.to_owned(), house.to_owned()));
     }
     let version = format!("paapeOS {}", tv.version);
-    card.facts
-        .push((tr("Version", "Versão").to_owned(), version));
+    card.facts.push((tr.version.to_owned(), version));
 
-    let out = tr("Sign out of this television", "Sair desta TV");
+    let out = tr.sign_out_of_this_television;
     if !tv.signed_in {
         return vec![Band::Facts(card)];
     }
@@ -75,17 +71,11 @@ pub fn place(tv: &About<'_>, asking: bool, tr: Tr) -> Vec<Band> {
     }
     card.chosen = Some(out.to_owned());
     let question = Band::Question {
-        title: tr("Sign out of this television?", "Sair desta TV?").to_owned(),
-        text: tr(
-            "To use paapeOS here again, somebody of the house will have to approve this \
-             television from a phone.",
-            "Para usar o paapeOS aqui de novo, alguém da casa vai precisar aprovar esta TV \
-             pelo celular.",
-        )
-        .to_owned(),
+        title: tr.sign_out_of_this_television_too.to_owned(),
+        text: tr.to_use_paapeos_here_again_somebody.to_owned(),
         answers: vec![
-            button(tr("Stay", "Ficar"), Leads::Back),
-            button(tr("Sign out", "Sair"), Leads::SignOut),
+            button(tr.stay, Leads::Back),
+            button(tr.sign_out, Leads::SignOut),
         ],
     };
     vec![Band::Facts(card), question]
@@ -108,14 +98,9 @@ pub fn own_session(list: &SessionList) -> Option<&str> {
 #[must_use]
 pub fn signed_out(ended: bool, tr: Tr) -> &'static str {
     if ended {
-        tr("This television is signed out.", "Esta TV saiu do paapeOS.")
+        tr.signed_out
     } else {
-        tr(
-            "This television is signed out, but the house could not be told. Whoever looks \
-             after it can remove this television under Devices.",
-            "Esta TV saiu, mas não deu para avisar a casa. Quem cuida dela pode remover esta \
-             TV em Dispositivos.",
-        )
+        tr.signed_out_untold
     }
 }
 
@@ -123,10 +108,10 @@ pub fn signed_out(ended: bool, tr: Tr) -> &'static str {
 mod tests {
     use super::*;
     use crate::draw::lengths;
+    use paapeos_core::presentation::i18n::Lang;
 
-    fn en(en: &'static str, _: &'static str) -> &'static str {
-        en
-    }
+    #[allow(non_upper_case_globals)]
+    const en: Tr = crate::words::words(Lang::En);
 
     fn who(role: Role) -> Whoami {
         Whoami {

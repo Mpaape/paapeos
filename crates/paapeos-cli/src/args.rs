@@ -596,6 +596,10 @@ pub enum TvCommand {
         /// computer's stream with.
         #[arg(long, value_name = "ID")]
         stream_app: Option<String>,
+        /// The language the application speaks (`en`, `es` or `pt`); the
+        /// television's own when not given.
+        #[arg(long = "lang", value_name = "LANGUAGE")]
+        lang: Option<String>,
         /// The package id, ten letters or digits; the manifest's own when
         /// not given.
         #[arg(long, value_name = "ID")]
@@ -677,6 +681,10 @@ pub enum TvCommand {
         /// computer's stream with.
         #[arg(long, value_name = "ID")]
         stream_app: Option<String>,
+        /// The language the application speaks (`en`, `es` or `pt`); the
+        /// television's own when not given.
+        #[arg(long = "lang", value_name = "LANGUAGE")]
+        lang: Option<String>,
         /// The application id, such as `org.paapeos.tv`.
         #[arg(long, value_name = "ID")]
         package_id: Option<String>,

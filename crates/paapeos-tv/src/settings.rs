@@ -20,6 +20,9 @@ pub struct Settings {
     /// The id of the application this television plays a gaming
     /// computer's stream with.
     pub stream_app: Option<String>,
+    /// The language the package was made to speak, as a tag; the
+    /// television's own when none was given ([`crate::words::choose`]).
+    pub lang: Option<String>,
     /// Whether the application opens on the diagnosis page (`start` is
     /// `diagnosis`), with the home screen behind it. Nothing else opens it.
     pub start_at_diagnosis: bool,
@@ -56,6 +59,7 @@ impl Settings {
             probe_media: value("probe-media"),
             probe_app: value("probe-app"),
             stream_app: value("stream-app"),
+            lang: value("lang"),
             start_at_diagnosis: value("start").as_deref() == Some("diagnosis"),
             ..Settings::default()
         };
@@ -166,6 +170,11 @@ mod tests {
             Some("org.example.stream")
         );
         assert!(!settings.start_at_diagnosis);
+        assert_eq!(settings.lang, None);
+        assert_eq!(
+            Settings::read(none, "lang=pt-BR").lang.as_deref(),
+            Some("pt-BR")
+        );
         assert!(Settings::read(none, "start=diagnosis").start_at_diagnosis);
         assert!(!Settings::read(none, "start=elsewhere").start_at_diagnosis);
     }

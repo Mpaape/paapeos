@@ -355,6 +355,9 @@ impl Browser {
                 "--headless",
                 "--no-sandbox",
                 "--disable-gpu",
+                // What it says is asserted in English, whatever this computer speaks.
+                "--lang=en-US",
+                "--accept-lang=en-US",
                 "--no-first-run",
                 "--window-size=1920,1080",
                 "--remote-debugging-port=0",
@@ -851,7 +854,7 @@ fn the_application_starts_in_a_browser_that_is_not_a_television() {
     browser.go(RIGHT, "item-3-1");
     browser.press(ENTER);
     browser.wait_for("that the house was not told", |document| {
-        document.contains("the house could not be told")
+        document.contains("the session ends by itself")
     });
     let kept = browser.evaluate(&format!("String(localStorage.getItem('{key}'))"));
     assert_eq!(kept, "null");
@@ -939,14 +942,8 @@ fn a_server_that_is_gone_is_said_so_and_the_home_comes_back() {
     let down = Arc::new(AtomicBool::new(true));
     let (port, posted) = serve_while(PathBuf::from(dist), Media::House, Arc::clone(&down));
     let mut browser = Browser::start(&chromium, "gone");
-    browser.call("Page.enable", serde_json::json!({}));
-    browser.call(
-        "Page.addScriptToEvaluateOnNewDocument",
-        serde_json::json!({"source":
-            "addEventListener('DOMContentLoaded', \
-             function () { document.documentElement.lang = 'pt-BR'; });"}),
-    );
-    let page = format!("http://127.0.0.1:{port}/index.html?server=http://127.0.0.1:{port}");
+    let page =
+        format!("http://127.0.0.1:{port}/index.html?server=http://127.0.0.1:{port}&lang=pt-BR");
     browser.open(&page);
 
     let gone = browser.wait_for("the failure", |document| {

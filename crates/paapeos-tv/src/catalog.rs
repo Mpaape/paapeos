@@ -10,10 +10,8 @@
 use crate::draw::{Band, Hero};
 use crate::media::Target;
 use crate::page::{Item, Leads, Part, PictureRef, Row, Shape};
+use crate::words::Tr;
 use serde::Deserialize;
-
-/// Chooses between the sentence in English and in Portuguese.
-pub type Tr = fn(&'static str, &'static str) -> &'static str;
 
 /// How many posters stand side by side in a library.
 pub const ACROSS: usize = 8;
@@ -334,7 +332,7 @@ impl Title {
     /// "S2 E5".
     fn number(&self, tr: Tr) -> Option<String> {
         Some(
-            tr("S{s} E{e}", "T{s} E{e}")
+            tr.season_episode_short
                 .replace("{s}", &self.season?.to_string())
                 .replace("{e}", &self.episode?.to_string()),
         )
@@ -347,7 +345,7 @@ impl Title {
         }
         match (self.season, self.episode) {
             (Some(season), Some(episode)) => {
-                tr("Season {s}, episode {e}", "Temporada {s}, episódio {e}")
+                tr.season_episode
                     .replace("{s}", &season.to_string())
                     .replace("{e}", &episode.to_string())
                     + ": "
@@ -361,7 +359,7 @@ impl Title {
     fn facts(&self, tr: Tr) -> String {
         let mut facts = Vec::new();
         facts.extend(self.year.map(|year| year.to_string()));
-        facts.extend(self.minutes.map(|n| count(tr("{n} min", "{n} min"), n)));
+        facts.extend(self.minutes.map(|n| count(tr.n_min, n)));
         facts.join(", ")
     }
 
@@ -419,13 +417,13 @@ impl Title {
     /// A tile of what was begun: "S1 E7, 11 min left".
     fn begun_tile(&self, source: &str, tr: Tr) -> Item {
         let what = match self.kind {
-            Kind::Film => Some(tr("Film", "Filme").to_owned()),
+            Kind::Film => Some(tr.film.to_owned()),
             _ => self.number(tr),
         };
         let left = match self.reached() {
-            Some((_, left)) => Some(count(tr("{n} min left", "faltam {n} min"), left)),
+            Some((_, left)) => Some(count(tr.n_min_left, left)),
             None if self.kind == Kind::Episode && self.begun().is_none() => {
-                Some(tr("next", "próximo").to_owned())
+                Some(tr.next.to_owned())
             }
             None => None,
         };
@@ -443,7 +441,7 @@ impl Title {
         let left = self
             .unwatched
             .filter(|n| *n > 0)
-            .map(|n| count(tr("{n} left to watch", "faltam {n} para ver"), n));
+            .map(|n| count(tr.n_left_to_watch, n));
         Item {
             subtitle: match self.kind {
                 Kind::Episode => self.number(tr).or(year),
@@ -459,7 +457,7 @@ impl Title {
     /// "Season 2", in the viewer's language; the specials by their own name.
     fn season_name(&self, tr: Tr) -> String {
         match self.season {
-            Some(n) if n > 0 => count(tr("Season {n}", "Temporada {n}"), n),
+            Some(n) if n > 0 => count(tr.season_n, n),
             _ => self.title.clone(),
         }
     }
@@ -510,7 +508,7 @@ pub fn home(home: &Home, tr: Tr) -> Vec<Band> {
         };
         bands.push(match part.kind.as_str() {
             "continue" => shelf(
-                tr("Continue watching", "Continue assistindo").to_owned(),
+                tr.continue_watching.to_owned(),
                 whose(&part.source),
                 Shape::Still,
                 part.items
@@ -519,7 +517,7 @@ pub fn home(home: &Home, tr: Tr) -> Vec<Band> {
                     .collect(),
             ),
             "recent" => shelf(
-                tr("Recently added", "Adicionados há pouco").to_owned(),
+                tr.recently_added.to_owned(),
                 whose(&part.source),
                 Shape::Cover,
                 covers(),
@@ -527,10 +525,7 @@ pub fn home(home: &Home, tr: Tr) -> Vec<Band> {
             _ => {
                 let mut items = covers();
                 if let Some(library) = part.library().filter(|_| part.more) {
-                    items.push(step(
-                        tr("See all", "Ver tudo"),
-                        Leads::Media(library.target()),
-                    ));
+                    items.push(step(tr.see_all, Leads::Media(library.target())));
                 }
                 shelf(
                     part.title.clone().unwrap_or_default(),
@@ -550,12 +545,9 @@ pub fn home(home: &Home, tr: Tr) -> Vec<Band> {
     for asked in home.sources.iter().filter(|asked| asked.error.is_some()) {
         // The server says so too when only one of its shelves failed.
         let text = if home.shelves.iter().any(|shelf| shelf.source == asked.id) {
-            tr(
-                "Part of it is not answering now.",
-                "Uma parte não está respondendo agora.",
-            )
+            tr.part_of_it_is_not_answering
         } else {
-            tr("It is not answering now.", "Não está respondendo agora.")
+            tr.it_is_not_answering_now
         };
         bands.push(Band::Message {
             title: asked.name.clone(),
@@ -596,16 +588,8 @@ pub fn plain_home(house: &Home, tr: Tr) -> Vec<Band> {
 #[must_use]
 pub fn nothing_to_watch(tr: Tr) -> Band {
     Band::Message {
-        title: tr(
-            "Nothing to watch here yet.",
-            "Ainda não há nada para assistir aqui.",
-        )
-        .to_owned(),
-        text: tr(
-            "Whoever looks after the house can add a media server in Settings.",
-            "Quem cuida da casa pode adicionar um servidor de mídia nos Ajustes.",
-        )
-        .to_owned(),
+        title: tr.nothing_to_watch_here_yet.to_owned(),
+        text: tr.whoever_looks_after_the_house_can.to_owned(),
         detail: None,
         wrong: false,
     }
@@ -633,11 +617,11 @@ fn hero(home: &Home, chosen: &Chosen, tr: Tr) -> Hero {
             && shelf.items.iter().any(|item| item.id == title.id)
     });
     let eyebrow = if title.begun().is_some() {
-        tr("Continue where you left off", "Continue de onde parou")
+        tr.continue_where_you_left_off
     } else if going_on {
-        tr("Next episode", "Próximo episódio")
+        tr.next_episode
     } else {
-        tr("Recently added", "Adicionado há pouco")
+        tr.just_added
     };
     let mut actions = watch(title, source, tr);
     match title.kind {
@@ -646,14 +630,14 @@ fn hero(home: &Home, chosen: &Chosen, tr: Tr) -> Hero {
             actions.extend(
                 title
                     .series_page(source)
-                    .map(|page| step(tr("Episodes", "Episódios"), page)),
+                    .map(|page| step(tr.episodes, page)),
             );
-            actions.push(step(tr("Details", "Detalhes"), title.page(source)));
+            actions.push(step(tr.details, title.page(source)));
         }
         Kind::Series | Kind::Season => {
-            actions.push(step(tr("Episodes", "Episódios"), title.page(source)));
+            actions.push(step(tr.episodes, title.page(source)));
         }
-        Kind::Film => actions.push(step(tr("Details", "Detalhes"), title.page(source))),
+        Kind::Film => actions.push(step(tr.details, title.page(source))),
         Kind::Other => {}
     }
     let mut hero = presented(title, tr);
@@ -673,9 +657,9 @@ fn watch(title: &Title, source: &str, tr: Tr) -> Vec<Item> {
         return Vec::new();
     }
     let words = if title.begun().is_some() {
-        tr("Continue", "Continuar")
+        tr.continue_word
     } else {
-        tr("Watch", "Assistir")
+        tr.watch
     };
     vec![step(words, title.leads(source, tr))]
 }
@@ -689,7 +673,7 @@ fn presented(title: &Title, tr: Tr) -> Hero {
         summary: title.summary.clone().unwrap_or_default(),
         reached: title
             .reached()
-            .map(|(percent, left)| (percent, count(tr("{n} min left", "faltam {n} min"), left))),
+            .map(|(percent, left)| (percent, count(tr.n_min_left, left))),
         ..Hero::default()
     }
 }
@@ -714,7 +698,7 @@ pub fn library(page: &TitlePage, here: &Target, tr: Tr) -> Vec<Band> {
         .collect();
     if let Some(offset) = page.next_offset.filter(|next| next > offset) {
         items.push(step(
-            tr("Next page", "Próxima página"),
+            tr.next_page,
             Leads::Media(Target::Library {
                 source: source.clone(),
                 library: library.clone(),
@@ -736,7 +720,7 @@ pub fn single(detail: &Detail, source: &str, tr: Tr) -> Vec<Band> {
     let mut actions = watch(title, source, tr);
     if title.begun().is_some() {
         actions.push(step(
-            tr("From the beginning", "Do início"),
+            tr.from_the_beginning,
             Leads::Afresh(title.film(source, tr)),
         ));
     }
@@ -744,7 +728,7 @@ pub fn single(detail: &Detail, source: &str, tr: Tr) -> Vec<Band> {
         actions.extend(
             title
                 .series_page(source)
-                .map(|page| step(tr("Episodes", "Episódios"), page)),
+                .map(|page| step(tr.episodes, page)),
         );
     }
     vec![Band::Hero(Hero {
@@ -787,17 +771,17 @@ pub fn series(series: &Detail, source: &str, chosen: Option<&str>, tr: Tr) -> Ve
     facts.extend(title.year.map(|year| year.to_string()));
     match seasons {
         0 => {}
-        1 => facts.push(tr("1 season here", "1 temporada na casa").to_owned()),
-        n => facts.push(count(tr("{n} seasons here", "{n} temporadas na casa"), n)),
+        1 => facts.push(tr.s_1_season_here.to_owned()),
+        n => facts.push(count(tr.n_seasons_here, n)),
     }
     let actions = series.next.iter().map(|next| {
         let first = (next.season, next.episode) == (Some(1), Some(1));
         let words = if next.begun().is_some() {
-            tr("Continue", "Continuar")
+            tr.continue_word
         } else if first {
-            tr("Watch", "Assistir")
+            tr.watch
         } else {
-            tr("Next episode", "Próximo episódio")
+            tr.next_episode
         };
         let number = next.number(tr).unwrap_or_default();
         step(
@@ -809,7 +793,7 @@ pub fn series(series: &Detail, source: &str, chosen: Option<&str>, tr: Tr) -> Ve
     let subtitles = series
         .next
         .iter()
-        .map(|next| step(tr("Subtitles", "Legendas"), next.page(source)));
+        .map(|next| step(tr.subtitles, next.page(source)));
     let mut bands = vec![Band::Hero(Hero {
         page: true,
         facts: facts.join(", "),
@@ -824,7 +808,7 @@ pub fn series(series: &Detail, source: &str, chosen: Option<&str>, tr: Tr) -> Ve
             .map(|season| Item {
                 title: season.season_name(tr),
                 subtitle: season.children.zip(season.unwatched).map(|(all, left)| {
-                    tr("{w} of {n} watched", "{w} de {n} vistos")
+                    tr.w_of_n_watched
                         .replace("{w}", &all.saturating_sub(left).to_string())
                         .replace("{n}", &all.to_string())
                 }),
@@ -847,7 +831,7 @@ pub fn episodes(season: &Detail, source: &str, next: Option<&str>, tr: Tr) -> Ba
     if season.children.is_empty() {
         return Band::Message {
             title: String::new(),
-            text: tr("Nothing here yet.", "Nada aqui ainda.").to_owned(),
+            text: tr.nothing_here_yet.to_owned(),
             detail: None,
             wrong: false,
         };
@@ -857,10 +841,8 @@ pub fn episodes(season: &Detail, source: &str, next: Option<&str>, tr: Tr) -> Ba
         .children
         .iter()
         .map(|episode| {
-            let length = episode.minutes.map(|n| count(tr("{n} min", "{n} min"), n));
-            let left = episode
-                .reached()
-                .map(|(_, left)| count(tr("{n} left", "faltam {n}"), left));
+            let length = episode.minutes.map(|n| count(tr.n_min, n));
+            let left = episode.reached().map(|(_, left)| count(tr.n_left, left));
             let words: Vec<String> = length.into_iter().chain(left).collect();
             Item {
                 title: match episode.episode {
@@ -880,15 +862,13 @@ pub fn episodes(season: &Detail, source: &str, next: Option<&str>, tr: Tr) -> Ba
 #[cfg(test)]
 mod tests {
     use super::*;
+    use paapeos_core::presentation::i18n::Lang;
     use serde_json::json;
 
-    fn en(en: &'static str, _: &'static str) -> &'static str {
-        en
-    }
-
-    fn pt(_: &'static str, pt: &'static str) -> &'static str {
-        pt
-    }
+    #[allow(non_upper_case_globals)]
+    const en: Tr = crate::words::words(Lang::En);
+    #[allow(non_upper_case_globals)]
+    const pt: Tr = crate::words::words(Lang::Pt);
 
     fn read<T: serde::de::DeserializeOwned>(value: serde_json::Value) -> T {
         serde_json::from_value(value).expect("an answer of the server")
@@ -1091,7 +1071,7 @@ mod tests {
             "summary":"A signal.","pictures":["backdrop"]}})));
         let bands = home(&house, en);
         let hero = large(&bands[0]);
-        assert_eq!(hero.eyebrow, "Recently added");
+        assert_eq!(hero.eyebrow, "Just added");
         assert_eq!(
             (hero.facts.as_str(), hero.summary.as_str()),
             ("2026, 102 min", "A signal.")

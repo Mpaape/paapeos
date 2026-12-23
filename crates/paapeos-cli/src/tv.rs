@@ -15,6 +15,7 @@ use crate::args::TvCommand;
 use crate::CliError;
 use flate2::write::DeflateEncoder;
 use flate2::{Compression, Crc};
+use paapeos_core::presentation::i18n::Lang;
 use std::collections::BTreeMap;
 use std::io::Write;
 use std::path::{Path, PathBuf};
@@ -49,6 +50,9 @@ pub struct Pack {
     /// The id of the application this television plays a gaming
     /// computer's stream with.
     pub stream_app: Option<String>,
+    /// The language the application speaks; the television's own when
+    /// not given.
+    pub lang: Option<String>,
     /// The package id: ten letters or digits, the television's name for
     /// the application.
     pub package: Option<String>,
@@ -153,6 +157,7 @@ fn package_files(pack: &Pack, tizen: bool) -> Result<BTreeMap<String, Vec<u8>>, 
     let page = filled(page, "paapeos-probe-media", pack.probe_media.clone())?;
     let page = filled(page, "paapeos-probe-app", pack.probe_app.clone())?;
     let page = filled(page, "paapeos-stream-app", pack.stream_app.clone())?;
+    let page = filled(page, "paapeos-lang", language(pack.lang.as_deref())?)?;
     files.insert(PAGE.to_owned(), page.into_bytes());
 
     let mut manifest = text(&mut files, MANIFEST)?;
@@ -231,6 +236,9 @@ pub struct AndroidPack {
     /// The id of the application this television plays a gaming
     /// computer's stream with.
     pub stream_app: Option<String>,
+    /// The language the application speaks; the television's own when
+    /// not given.
+    pub lang: Option<String>,
     /// The application id, such as `org.paapeos.tv`.
     pub package: Option<String>,
     /// The version written in the manifest.
@@ -256,6 +264,7 @@ pub fn android_files(pack: &AndroidPack) -> Result<BTreeMap<String, Vec<u8>>, Pa
             probe_media: pack.probe_media.clone(),
             probe_app: pack.probe_app.clone(),
             stream_app: pack.stream_app.clone(),
+            lang: pack.lang.clone(),
             package: None,
             version: pack.version.clone(),
         },
@@ -325,8 +334,27 @@ pub fn android_files(pack: &AndroidPack) -> Result<BTreeMap<String, Vec<u8>>, Pa
         "__STREAM_APP__",
         &attribute(pack.stream_app.as_deref().unwrap_or_default()),
     )?;
+    let manifest = replaced(
+        manifest,
+        "AndroidManifest.xml",
+        "__LANG__",
+        language(pack.lang.as_deref())?
+            .as_deref()
+            .unwrap_or_default(),
+    )?;
     out.insert("AndroidManifest.xml".to_owned(), manifest.into_bytes());
     Ok(out)
+}
+
+/// The language a package is made to speak, as the page takes it.
+fn language(given: Option<&str>) -> Result<Option<String>, PackError> {
+    given
+        .map(|tag| {
+            Lang::parse(tag)
+                .map(|lang| lang.code().to_owned())
+                .ok_or_else(|| PackError::Setting(format!("\"{tag}\" is not en, es or pt")))
+        })
+        .transpose()
 }
 
 /// An Android application id: at least two dot-separated segments of
@@ -1085,6 +1113,7 @@ pub fn run(command: &TvCommand, out: &mut dyn Write) -> Result<(), CliError> {
         probe_media,
         probe_app,
         stream_app,
+        lang,
         package_id,
         sdk,
         keystore,
@@ -1099,6 +1128,7 @@ pub fn run(command: &TvCommand, out: &mut dyn Write) -> Result<(), CliError> {
             probe_media: probe_media.clone(),
             probe_app: probe_app.clone(),
             stream_app: stream_app.clone(),
+            lang: lang.clone(),
             package: package_id.clone(),
             version: env!("CARGO_PKG_VERSION").to_owned(),
         };
@@ -1122,6 +1152,7 @@ pub fn run(command: &TvCommand, out: &mut dyn Write) -> Result<(), CliError> {
         probe_media,
         probe_app,
         stream_app,
+        lang,
         package_id,
     } = command
     else {
@@ -1135,6 +1166,7 @@ pub fn run(command: &TvCommand, out: &mut dyn Write) -> Result<(), CliError> {
         probe_media: probe_media.clone(),
         probe_app: probe_app.clone(),
         stream_app: stream_app.clone(),
+        lang: lang.clone(),
         package: package_id.clone(),
         version: env!("CARGO_PKG_VERSION").to_owned(),
     };
@@ -1440,6 +1472,7 @@ mod tests {
             probe_media: Some("https://media.example.org/a film.mkv?x=\"1\"&y=<2>".to_owned()),
             probe_app: Some("org.example.player".to_owned()),
             stream_app: Some("org.example.stream".to_owned()),
+            lang: Some("pt-BR".to_owned()),
             package: Some("Ab3dEf6hIj".to_owned()),
             ..lab("settings")
         };
@@ -1453,6 +1486,13 @@ mod tests {
         ));
         assert!(page.contains(r#"<meta name="paapeos-probe-app" content="org.example.player">"#));
         assert!(page.contains(r#"<meta name="paapeos-stream-app" content="org.example.stream">"#));
+        assert!(page.contains(r#"<meta name="paapeos-lang" content="pt">"#));
+        let unknown = Pack {
+            lang: Some("tlh".to_owned()),
+            ..lab("unknown-language")
+        };
+        let refused = super::files(&unknown).expect_err("a language nobody speaks here");
+        assert!(refused.to_string().contains("tlh"), "{refused}");
         let manifest = String::from_utf8(files[MANIFEST].clone()).expect("text");
         assert!(manifest.contains(r#" version="1.2.3""#));
         assert!(
@@ -1477,6 +1517,7 @@ mod tests {
             server: Some("https://paapeos.example.org:8443/".to_owned()),
             probe_app: Some("org.example.player".to_owned()),
             stream_app: Some("org.example.stream".to_owned()),
+            lang: Some("es".to_owned()),
             ..AndroidPack {
                 app: Path::new(env!("CARGO_MANIFEST_DIR"))
                     .join("../paapeos-tv/app")
@@ -1533,6 +1574,10 @@ mod tests {
             "{manifest}"
         );
         assert!(
+            manifest.contains(r#"android:name="paapeos.lang" android:value="es""#),
+            "{manifest}"
+        );
+        assert!(
             !manifest.contains("__"),
             "every placeholder filled: {manifest}"
         );
@@ -1571,7 +1616,7 @@ mod tests {
         assert!(!manifest.contains("<access"));
         assert!(manifest.contains(DEFAULT_PACKAGE));
         let page = String::from_utf8(files[PAGE].clone()).expect("text");
-        assert_eq!(page.matches(r#"content="">"#).count(), 4);
+        assert_eq!(page.matches(r#"content="">"#).count(), 5);
     }
 
     #[test]

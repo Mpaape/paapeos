@@ -1,0 +1,444 @@
+//! Every sentence the application shows, in English, Spanish and Portuguese:
+//! one table, three languages, and nothing on the screen from outside it
+//! (the words of a title, a person, a library and a service are their own).
+//!
+//! The table is static text: nothing is built when the application starts. A
+//! sentence that lacks a language does not compile. A `{name}` in one is put
+//! in by who shows it.
+
+use paapeos_core::presentation::i18n::Lang;
+
+/// The sentences of the viewer's language, as they are handed around.
+pub type Tr = &'static Words;
+
+macro_rules! table {
+    ($($name:ident: $en:literal, $es:literal, $pt:literal;)*) => {
+        /// Every sentence of one language, each named after what it says in
+        /// English.
+        #[derive(Debug, PartialEq, Eq)]
+        #[allow(missing_docs)]
+        pub struct Words {
+            $(pub $name: &'static str,)*
+        }
+
+        const EN: Words = Words { $($name: $en,)* };
+        const ES: Words = Words { $($name: $es,)* };
+        const PT: Words = Words { $($name: $pt,)* };
+
+        /// Every entry by its name, to check the table with.
+        #[cfg(test)]
+        const ALL: &[(&str, [&str; 3])] = &[$((stringify!($name), [$en, $es, $pt]),)*];
+    };
+}
+
+table! {
+    season_episode_short: "S{s} E{e}", "T{s} E{e}", "T{s} E{e}";
+    season_episode: "Season {s}, episode {e}", "Temporada {s}, episodio {e}", "Temporada {s}, episódio {e}";
+    n_min: "{n} min", "{n} min", "{n} min";
+    film: "Film", "Película", "Filme";
+    n_min_left: "{n} min left", "Quedan {n} min", "faltam {n} min";
+    next: "next", "siguiente", "próximo";
+    n_left_to_watch: "{n} left to watch", "Te faltan {n}", "faltam {n} para ver";
+    season_n: "Season {n}", "Temporada {n}", "Temporada {n}";
+    continue_watching: "Continue watching", "Seguir viendo", "Continue assistindo";
+    recently_added: "Recently added", "Añadidos hace poco", "Adicionados há pouco";
+    see_all: "See all", "Ver todo", "Ver tudo";
+    part_of_it_is_not_answering: "Part of it is not answering now.", "Una parte no responde ahora.", "Uma parte não está respondendo agora.";
+    it_is_not_answering_now: "It is not answering now.", "No responde ahora.", "Não está respondendo agora.";
+    nothing_to_watch_here_yet: "Nothing to watch here yet.", "Todavía no hay nada que ver aquí.", "Ainda não há nada para assistir aqui.";
+    whoever_looks_after_the_house_can: "Whoever looks after the house can add a media server in Settings.", "Quien cuida la casa puede añadir un servidor multimedia en Ajustes.", "Quem cuida da casa pode adicionar um servidor de mídia nos Ajustes.";
+    continue_where_you_left_off: "Continue where you left off", "Sigue donde lo dejaste", "Continue de onde parou";
+    next_episode: "Next episode", "Siguiente episodio", "Próximo episódio";
+    just_added: "Just added", "Recién añadido", "Adicionado há pouco";
+    episodes: "Episodes", "Episodios", "Episódios";
+    details: "Details", "Detalles", "Detalhes";
+    continue_word: "Continue", "Continuar", "Continuar";
+    watch: "Watch", "Ver", "Assistir";
+    next_page: "Next page", "Página siguiente", "Próxima página";
+    from_the_beginning: "From the beginning", "Desde el principio", "Do início";
+    s_1_season_here: "1 season here", "1 temporada aquí", "1 temporada na casa";
+    n_seasons_here: "{n} seasons here", "{n} temporadas aquí", "{n} temporadas na casa";
+    subtitles: "Subtitles", "Subtítulos", "Legendas";
+    w_of_n_watched: "{w} of {n} watched", "{w} de {n} vistos", "{w} de {n} vistos";
+    nothing_here_yet: "Nothing here yet.", "Todavía no hay nada aquí.", "Nada aqui ainda.";
+    n_left: "{n} left", "Quedan {n}", "faltam {n}";
+    title_is_available: "{title} is available.", "{title} ya está disponible.", "{title} chegou.";
+    h_h_n_min_left: "{h} h {n} min left", "Quedan {h} h {n} min", "faltam {h} h {n} min";
+    the_download_stopped: "the download stopped.", "la descarga se detuvo.", "o download parou.";
+    it_arrived_and_could_not_be: "it arrived and could not be put in the library.", "llegó y no se pudo guardar en la biblioteca.", "chegou e não pôde ser guardado na biblioteca.";
+    the_download_program_reported_an_error: "the download program reported an error.", "el programa de descargas informó de un error.", "o programa de download informou um erro.";
+    no_release_was_found_yet: "no release was found yet.", "todavía no se encontró ninguna versión.", "nenhuma versão foi encontrada ainda.";
+    asked: "Asked", "Pedido", "Pedido";
+    approved_how_far_it_is_could: "Approved. How far it is could not be read.", "Aprobado. No se pudo saber hasta dónde va.", "Aprovado. Não deu para saber o andamento.";
+    approved: "Approved", "Aprobado", "Aprovado";
+    searching: "Searching", "Buscando", "Procurando";
+    downloading: "Downloading", "Descargando", "Baixando";
+    stuck: "Stuck", "Atascado", "Parado";
+    failed: "Failed", "Falló", "Falhou";
+    declined: "Declined", "Rechazado", "Recusado";
+    arrived: "Arrived", "Llegó", "Chegou";
+    part_of_it_arrived: "Part of it arrived", "Llegó una parte", "Chegou em parte";
+    ready: "Ready", "Listo", "Pronto";
+    series: "Series", "Serie", "Série";
+    asked_by_who: "asked by {who}", "pedido por {who}", "pedido por {who}";
+    ask_the_houses_operator_why: "Ask the house's operator why.", "Pregunta a quien cuida la casa por qué.", "Pergunte o motivo a quem cuida da casa.";
+    you_can_wait_or_ask_the: "You can wait, or ask the house's operator.", "Puedes esperar o preguntar a quien cuida la casa.", "Dá para esperar ou chamar quem cuida da casa.";
+    it_is_in_the_house_find: "It is in the house: find it in its library.", "Ya está en casa: búscalo en su biblioteca.", "Já está na casa: procure na biblioteca.";
+    open: "Open", "Abrir", "Abrir";
+    n_downloading: "{n} downloading", "{n} descargando", "{n} baixando";
+    n_on_the_way: "{n} on the way", "{n} en camino", "{n} a caminho";
+    n_with_a_problem: "{n} with a problem", "{n} con un problema", "{n} com problema";
+    requests: "Requests", "Pedidos", "Pedidos";
+    nothing_was_asked_for_search_for: "Nothing was asked for. Search for a title to ask for it.", "No se pidió nada. Busca un título para pedirlo.", "Nada foi pedido. Busque um título para pedir.";
+    requests_on_their_way: "Requests on their way", "Pedidos en camino", "Pedidos a caminho";
+    none: "None", "Ninguno", "Nenhuma";
+    subtitles_languages: "Subtitles: {languages}", "Subtítulos: {languages}", "Legendas: {languages}";
+    found_it_is_there_when_you: "Found: it is there when you watch.", "Encontrados: están ahí cuando lo veas.", "Encontrada: já aparece quando você assistir.";
+    ready_to_watch: "Ready to watch", "Listos", "Pronta";
+    none_was_found_for_now: "None was found for now.", "Por ahora no se encontró ninguno.", "Nenhuma encontrada por enquanto.";
+    the_search_failed: "The search failed.", "La búsqueda falló.", "A busca falhou.";
+    not_there: "Not there", "No están", "Não tem";
+    searching_for_language: "Searching for {language}…", "Buscando {language}…", "Procurando {language}…";
+    ask_for_language: "Ask for {language}", "Pedir {language}", "Pedir {language}";
+    in_the_house: "In the house", "En casa", "Na casa";
+    on_its_way: "On its way", "En camino", "A caminho";
+    partly_in_the_house: "Partly in the house", "En casa en parte", "Em parte na casa";
+    can_be_asked_for: "Can be asked for", "Se puede pedir", "Dá para pedir";
+    permission_required: "Permission required", "Hace falta permiso", "Sem permissão para pedir";
+    unavailable: "Unavailable", "No disponible", "Indisponível";
+    request: "Request", "Pedir", "Pedir";
+    the_tv_tells_you_when_it: "The TV tells you when it arrives.", "La TV te avisa cuando llegue.", "A TV avisa quando chegar.";
+    similar: "Similar", "Parecidos", "Parecidos";
+    no_results: "No results", "Sin resultados", "Sem resultados";
+    check_the_title_or_the_request: "Check the title or the request service.", "Revisa el título o el servicio de pedidos.", "Confira o nome ou o serviço de pedidos.";
+    space: "Space", "Espacio", "Espaço";
+    delete: "Delete", "Borrar", "Apagar";
+    clear: "Clear", "Limpiar", "Limpar";
+    wakes_from_here: "wakes from here", "se enciende desde aquí", "acorda daqui";
+    it_opens_in_the_application_this: "It opens in the application this television has for it.", "Se abre en la aplicación que esta TV tiene para él.", "Abre no aplicativo que esta televisão tem para ele.";
+    it_does_not_open_on_this: "It does not open on this television.", "No se abre en esta TV.", "Não abre nesta televisão.";
+    play: "Play", "Jugar", "Jogar";
+    added_lately: "Added lately", "Añadidos hace poco a tus juegos", "Adicionado há pouco";
+    your_library: "Your library", "Tu biblioteca", "Sua biblioteca";
+    favourite: "Favourite", "Favorito", "Favorito";
+    where_to_play: "Where to play", "Dónde jugar", "Onde jogar";
+    favourites: "Favourites", "Favoritos", "Favoritos";
+    games: "Games", "Juegos", "Jogos";
+    the_server_gave_no_page_to: "The server gave no page to play {game} on.", "El servidor no dio ninguna página para jugar a {game}.", "O servidor não disse onde jogar {game}.";
+    game_does_not_open_on_this: "{game} does not open on this television. Play it on a phone or a computer.", "{game} no se abre en esta TV. Juégalo en un teléfono o en un ordenador.", "{game} não abre nesta televisão. Jogue em um telefone ou computador.";
+    links_and_videos_are_not_available: "Links and videos are not available on this television: {address}", "Los enlaces y los vídeos no están disponibles en esta TV: {address}", "Links e vídeos não estão disponíveis nesta televisão: {address}";
+    opening_the_video_in_app: "Opening the video in {app}.", "Abriendo el vídeo en {app}.", "Abrindo o vídeo no {app}.";
+    opening_address_in_another_application: "Opening {address} in another application.", "Abriendo {address} en otra aplicación.", "Abrindo {address} em outro aplicativo.";
+    no_application_on_this_television_opens: "No application on this television opens {address}.", "Ninguna aplicación de esta TV abre {address}.", "Nenhum aplicativo desta televisão abre {address}.";
+    computer_is_ready: "{computer} is ready", "{computer} está listo", "{computer} está pronto";
+    computer_woke_up: "{computer} woke up", "{computer} se encendió", "{computer} acordou";
+    waiting_for_it_to_answer: "Waiting for it to answer", "Esperando a que responda", "Esperando ele responder";
+    waking_computer: "Waking {computer}…", "Encendiendo {computer}…", "Acordando {computer}…";
+    computer_is_off: "{computer} is off", "{computer} está apagado", "{computer} está desligado";
+    this_television_may_not_wake_it: "This television may not wake it. Ask whoever runs paapeOS, or wake it from a device that may.", "Esta TV no puede encenderlo. Pídelo a quien cuida de paapeOS, o enciéndelo desde un dispositivo que pueda.", "Esta televisão não pode acordá-lo. Peça a quem cuida do paapeOS, ou acorde-o de um aparelho que possa.";
+    computer_did_not_wake_up: "{computer} did not wake up", "{computer} no se encendió", "{computer} não acordou";
+    opening_app: "Opening {app}", "Abriendo {app}", "Abrindo {app}";
+    app_was_opened: "{app} was opened", "{app} se abrió", "{app} foi aberto";
+    choose_computer_and_your_game_there: "Choose {computer} and your game there.", "Elige allí {computer} y tu juego.", "Escolha {computer} e o seu jogo lá.";
+    no_streaming_application_is_set_for: "No streaming application is set for this television.", "No hay ninguna aplicación de streaming configurada para esta TV.", "Nenhum aplicativo de streaming foi configurado para esta televisão.";
+    app_is_not_installed_on_this: "{app} is not installed on this television.", "{app} no está instalado en esta TV.", "{app} não está instalado nesta televisão.";
+    app_did_not_open_why: "{app} did not open: {why}", "{app} no se abrió: {why}", "{app} não abriu: {why}";
+    return_stays_in_paapeos: "Return stays in paapeOS", "Volver se queda en paapeOS", "Voltar fica no paapeOS";
+    it_did_not_answer_the_wake: "It did not answer the wake-up.", "No respondió al encendido.", "Ele não respondeu ao sinal para acordar.";
+    signed_in_on_this_television_and: "Signed in on this television, and looks after the house", "Entró en esta TV y cuida la casa", "Entrou nesta TV e cuida da casa";
+    signed_in_on_this_television: "Signed in on this television", "Entró en esta TV", "Entrou nesta TV";
+    house_address: "House address", "Dirección de la casa", "Endereço da casa";
+    version: "Version", "Versión", "Versão";
+    sign_out_of_this_television: "Sign out of this television", "Salir de esta TV", "Sair desta TV";
+    sign_out_of_this_television_too: "Sign out of this television?", "¿Salir de esta TV?", "Sair desta TV?";
+    to_use_paapeos_here_again_somebody: "To use paapeOS here again, somebody of the house will have to approve this television from a phone.", "Para usar paapeOS aquí otra vez, alguien de la casa tendrá que aprobar esta TV desde un teléfono.", "Para usar o paapeOS aqui de novo, alguém da casa vai precisar aprovar esta TV pelo celular.";
+    stay: "Stay", "Quedarse", "Ficar";
+    sign_out: "Sign out", "Salir", "Sair";
+    signed_out: "This television is signed out.", "Esta TV cerró la sesión.", "Esta TV saiu do paapeOS.";
+    signed_out_untold: "This television is signed out. The house did not answer: the session ends by itself.", "Esta TV cerró la sesión. La casa no respondió: la sesión termina sola.", "Esta TV saiu. A casa não respondeu: a sessão acaba sozinha.";
+    opening: "Opening…", "Abriendo…", "Abrindo…";
+    no_server_is_set: "No server is set.", "No hay ningún servidor configurado.", "Servidor não configurado.";
+    code: "en", "es", "pt";
+    asking_the_server: "Asking the server…", "Preguntando al servidor…", "Consultando o servidor…";
+    the_server_sent_no_games_and: "The server sent no games and no computers.", "El servidor no envió juegos ni ordenadores.", "O servidor não enviou jogos nem computadores.";
+    return_word: "Return", "Volver", "Voltar";
+    the_streaming_application: "the streaming application", "la aplicación de streaming", "o aplicativo de streaming";
+    films: "Films", "Películas", "Filmes";
+    tv_shows: "TV", "Series", "Séries";
+    films_play_here_only_over_a: "Films play here only over a secure connection to the house.", "Las películas solo se ven aquí con una conexión segura con la casa.", "Os filmes só passam aqui com uma conexão segura com a casa.";
+    the_player_could_not_start_the: "The player could not start the film.", "El reproductor no pudo empezar la película.", "O player não conseguiu iniciar o filme.";
+    this_television_has_no_player_of: "This television has no player of its own: open the title in the media server's application.", "Esta TV no tiene reproductor propio: abre el título en la aplicación del servidor multimedia.", "Esta TV não tem um player próprio: abra o título no aplicativo do servidor de mídia.";
+    the_film_stopped_the_television_could: "The film stopped: the television could not go on with it.", "La película se detuvo: la TV no pudo seguir con ella.", "O filme parou: a TV não conseguiu continuar.";
+    back_10_s: "Back 10 s", "Atrás 10 s", "Voltar 10 s";
+    pause_resume: "Pause / resume", "Pausa / seguir", "Pausar / continuar";
+    on_30_s: "On 30 s", "Adelante 30 s", "Avançar 30 s";
+    sound_and_subtitles: "Sound and subtitles", "Sonido y subtítulos", "Áudio e legendas";
+    locale: "en-US", "es", "pt-BR";
+    track: "Track", "Pista", "Faixa";
+    sound: "Sound", "Audio", "Áudio";
+    off: "Off", "Desactivados", "Desativar";
+    playback_was_cancelled: "Playback was cancelled.", "Se canceló la reproducción.", "Reprodução cancelada.";
+    this_browser_cannot_play_the_original: "This browser cannot play the original file.", "Este navegador no puede reproducir el archivo original.", "Este navegador não consegue reproduzir o arquivo original.";
+    the_player_could_not_open_the: "The player could not open the film.", "El reproductor no pudo abrir la película.", "O player não conseguiu abrir o filme.";
+    the_player_did_not_get_the: "The player did not get the film ready in time.", "El reproductor no preparó la película a tiempo.", "O player não preparou o filme a tempo.";
+    the_player_could_not_get_the: "The player could not get the film ready.", "El reproductor no pudo preparar la película.", "O player não conseguiu preparar o filme.";
+    home: "Home", "Inicio", "Início";
+    library: "Library", "Biblioteca", "Biblioteca";
+    search: "Search", "Buscar", "Buscar";
+    this_television: "This television", "Esta TV", "Esta TV";
+    the_house_is_not_answering_this: "The house is not answering. This is from before.", "La casa no responde. Esto es de antes.", "A casa não está respondendo. Isto é de antes.";
+    this_television_is_not_connected_to: "This television is not connected to a house yet.", "Esta TV todavía no está conectada a una casa.", "Esta TV ainda não está ligada a uma casa.";
+    whoever_looks_after_the_house_has: "Whoever looks after the house has to install paapeOS here again, with the house's address.", "Quien cuida la casa tiene que instalar paapeOS aquí otra vez, con la dirección de la casa.", "Quem cuida da casa precisa instalar o paapeOS aqui de novo, com o endereço da casa.";
+    sign_in: "Sign in", "Iniciar sesión", "Entrar";
+    sign_in_to_paapeos: "Sign in to paapeOS", "Entrar en paapeOS", "Entrar no paapeOS";
+    getting_a_code: "Getting a code…", "Pidiendo un código…", "Buscando um código…";
+    opening_the_library: "Opening the library…", "Abriendo la biblioteca…", "Abrindo a biblioteca…";
+    ok_asks_for_a_new_code: "OK asks for a new code.", "OK pide un código nuevo.", "OK pede um novo código.";
+    waiting_for_a_code: "Waiting for a code", "Esperando un código", "Esperando um código";
+    other_devices_are_signing_in_now: "Other devices are signing in now.", "Otros dispositivos están entrando ahora.", "Outros aparelhos estão entrando agora.";
+    this_television_tries_again_in_one: "This television tries again in one minute.", "Esta TV lo intenta de nuevo en un minuto.", "Esta TV tenta de novo em um minuto.";
+    approve_this_television_on_a_device: "Approve this television on a device where you are signed in.", "Aprueba esta TV en un dispositivo donde ya hayas entrado.", "Aprove esta TV em um aparelho em que você já entrou.";
+    address_and_minutes: "{address} · the code lasts {n} min", "{address} · el código vale {n} min", "{address} · o código vale por {n} min";
+    the_code_expired: "The code expired", "El código venció", "O código venceu";
+    nobody_approved_this_television_in_time: "Nobody approved this television in time.", "Nadie aprobó esta TV a tiempo.", "Ninguém aprovou esta TV a tempo.";
+    not_approved: "Not approved", "No aprobada", "Não aprovada";
+    somebody_of_the_house_said_no: "Somebody of the house said no to this television.", "Alguien de la casa rechazó esta TV.", "Alguém da casa não aprovou esta TV.";
+    not_signed_in_yet: "Not signed in yet", "Todavía no entró", "Ainda não entrou";
+    the_house_did_not_accept_this: "The house did not accept this television.", "La casa no aceptó esta TV.", "A casa não aceitou esta TV.";
+    press_return_again_to_leave_paapeos: "Press return again to leave paapeOS.", "Pulsa Volver otra vez para salir de paapeOS.", "Aperte Voltar de novo para sair do paapeOS.";
+    use_the_televisions_home_key_to: "Use the television's home key to leave paapeOS.", "Usa la tecla de inicio de la TV para salir de paapeOS.", "Use a tecla de início da TV para sair do paapeOS.";
+    no_answer_detail: "The server gave no answer this application may read.", "El servidor no dio ninguna respuesta que esta aplicación pueda leer.", "O servidor não deu uma resposta que este aplicativo possa ler.";
+    server_answered: "The server answered {status}.", "El servidor respondió {status}.", "O servidor respondeu {status}.";
+    play_glyph: "▶  Play", "▶  Ver", "▶  Assistir";
+    request_all_seasons: "Request all seasons", "Pedir todas las temporadas", "Pedir todas as temporadas";
+    request_film: "Request film", "Pedir película", "Pedir filme";
+    cancel: "Cancel", "Cancelar", "Cancelar";
+    no_more_information: "No more information.", "No hay más información.", "Sem outros detalhes.";
+    back: "Back", "Volver", "Voltar";
+    title: "Title", "Título", "Título";
+    type_a_title: "Type a title", "Escribe un título", "Digite um título";
+    type_at_least_two_characters: "Type at least two characters.", "Escribe al menos dos letras.", "Digite ao menos duas letras.";
+    titles_cannot_be_asked_for_in: "Titles cannot be asked for in this house yet.", "En esta casa todavía no se pueden pedir títulos.", "Ainda não dá para pedir títulos nesta casa.";
+    sending_request: "Sending request…", "Enviando el pedido…", "Enviando pedido…";
+    titles_are_asked_for_by_somebody: "Titles are asked for by somebody signed in, over a secure connection to the house.", "Solo quien entró, con una conexión segura con la casa, puede pedir títulos.", "Só quem entrou, com uma conexão segura com a casa, pode pedir títulos.";
+    requested: "Requested", "Pedido registrado", "Pedido registrado";
+    already_in_library: "Already in library", "Ya está en la biblioteca", "Já está na biblioteca";
+    partially_available: "Partially available", "Disponible en parte", "Disponível em parte";
+    it_is_not_known_whether_the: "It is not known whether the request arrived. Search for the title again before asking.", "No se sabe si el pedido llegó. Busca el título otra vez antes de pedirlo.", "Não se sabe se o pedido chegou. Busque o título de novo antes de pedir.";
+    play_here: "Play here", "Ver aquí", "Reproduzir aqui";
+    return_cancels_and_stays_in_paapeos: "Return cancels and stays in paapeOS", "Volver cancela y se queda en paapeOS", "Voltar cancela e fica no paapeOS";
+    asking_the_house: "Asking the house", "Preguntando a la casa", "Pedindo à casa";
+    getting_the_film_ready: "Getting the film ready…", "Preparando la película…", "Preparando o filme…";
+    opening_application: "Opening {application}", "Abriendo {application}", "Abrindo o {application}";
+    the_house_was_asked: "The house was asked", "Se pidió a la casa", "Pedido feito à casa";
+    starting: "Starting", "Empezando", "Começando";
+    application_opened: "{application} opened", "{application} abierto", "{application} aberto";
+    report: "Report", "Informar", "Relatar";
+    retry: "Try again", "Intentar de nuevo", "Tentar de novo";
+    send: "Send", "Enviar", "Enviar";
+    discard: "Do not send", "No enviar", "Não enviar";
+    code_line: "Code {code}, at {time}.", "Código {code}, a las {time}.", "Código {code}, às {time}.";
+    sending: "Sending…", "Enviando…", "Enviando…";
+    sent: "Sent to your server.", "Enviado a tu servidor.", "Enviado ao seu servidor.";
+    not_taken: "This server does not take reports yet.", "Este servidor todavía no recibe informes.", "Este servidor ainda não recebe relatos.";
+    not_sent: "It was not sent. The report is kept for the next time the application starts.", "No se envió. El informe se guarda para la próxima vez que se abra la aplicación.", "Não foi enviado. O relato fica guardado para a próxima vez que o aplicativo abrir.";
+    preview: "What will be sent", "Lo que se enviará", "O que será enviado";
+    waiting_report: "A report is waiting to be sent", "Hay un informe por enviar", "Há um relato para enviar";
+    line_application: "Application", "Aplicación", "Aplicativo";
+    line_system: "System", "Sistema", "Sistema";
+    line_place: "Place", "Lugar", "Lugar";
+    line_code: "Code", "Código", "Código";
+    line_time: "Time", "Hora", "Hora";
+    line_steps: "Steps", "Pasos", "Passos";
+    service_media: "the media server", "el servidor multimedia", "o servidor de mídia";
+    service_requests: "the request service", "el servicio de pedidos", "o serviço de pedidos";
+    service_games: "the game library", "la biblioteca de juegos", "a biblioteca de jogos";
+    service_other: "a service", "un servicio", "um serviço";
+    unreachable_title: "The server is not answering.", "El servidor no responde.", "O servidor não está respondendo.";
+    unreachable_text: "It may be turned off or restarting, or this device may be off the network. Trying again by itself.", "Puede estar apagado o reiniciándose, o este dispositivo puede estar sin red. Se vuelve a intentar solo.", "Ele pode estar desligado ou reiniciando, ou este aparelho pode estar sem rede. Tentando de novo sozinho.";
+    slow_title: "This is taking longer than it should.", "Esto tarda más de lo que debería.", "Isto está demorando mais do que deveria.";
+    slow_text: "The server may be busy. Trying again by itself.", "El servidor puede estar ocupado. Se vuelve a intentar solo.", "O servidor pode estar ocupado. Tentando de novo sozinho.";
+    session_title: "This device has to sign in again.", "Este dispositivo tiene que iniciar sesión de nuevo.", "Este aparelho precisa entrar de novo.";
+    session_text: "Your session ended. Sign in and you can go on from here.", "Tu sesión terminó. Inicia sesión y podrás seguir desde aquí.", "Sua sessão terminou. Entre e você pode continuar daqui.";
+    refused_title: "You are not allowed to open this.", "No tienes permiso para abrir esto.", "Você não tem permissão para abrir isto.";
+    refused_text: "Whoever looks after paapeOS can give you access.", "Quien cuida de paapeOS puede darte acceso.", "Quem cuida do paapeOS pode dar acesso a você.";
+    missing_title: "This is not here any more.", "Esto ya no está aquí.", "Isto não está mais aqui.";
+    missing_text: "It may have been moved or removed.", "Puede que se haya movido o eliminado.", "Pode ter sido movido ou removido.";
+    service_down_title: "{service} is not answering paapeOS.", "{service} no responde a paapeOS.", "{service} não está respondendo ao paapeOS.";
+    service_down_text: "paapeOS is working, but {service} may be stopped or restarting. Trying again by itself.", "paapeOS funciona, pero {service} puede haberse detenido o estar reiniciándose. Se vuelve a intentar solo.", "O paapeOS está funcionando, mas {service} pode ter parado ou estar reiniciando. Tentando de novo sozinho.";
+    unreadable_title: "paapeOS answered something this application does not understand.", "paapeOS respondió algo que esta aplicación no entiende.", "O paapeOS respondeu algo que este aplicativo não entende.";
+    unreadable_text: "One of the two may need an update.", "Puede que uno de los dos necesite una actualización.", "Um dos dois pode precisar de uma atualização.";
+    inside_title: "Something went wrong inside paapeOS.", "Algo falló dentro de paapeOS.", "Algo deu errado dentro do paapeOS.";
+    inside_text: "It is not something you did. Try again in a moment.", "No es por algo que hayas hecho. Inténtalo de nuevo en un momento.", "Não foi algo que você fez. Tente de novo em um instante.";
+    watch_waiting: "Opening {application} on this television…", "Abriendo {application} en esta TV…", "Abrindo o {application} nesta televisão…";
+    watch_playing: "It is playing in {application}.", "Se está viendo en {application}.", "Está passando no {application}.";
+    watch_which: "Which of these is this television?", "¿Cuál de estas es esta TV?", "Qual destes é esta televisão?";
+    watch_open: "{application} is open: choose the title there.", "{application} está abierto: elige el título allí.", "O {application} está aberto: escolha o título nele.";
+    watch_refused: "{application} refused the title: choose it there.", "{application} rechazó el título: elígelo allí.", "O {application} recusou o título: escolha-o nele.";
+    watch_unreachable: "The media server could not be asked: choose the title in {application}.", "No se pudo pedir al servidor multimedia: elige el título en {application}.", "Não foi possível pedir ao servidor de mídia: escolha o título no {application}.";
+    refused_at_once: "{application} refused the title.", "{application} rechazó el título.", "O {application} recusou o título.";
+    refused_unreachable: "The media server could not be asked for {application}.", "No se pudo pedir {application} al servidor multimedia.", "Não foi possível pedir o {application} ao servidor de mídia.";
+    watch_forgotten: "{application} was opened. What came of the title there is no longer known.", "{application} se abrió. Ya no se sabe qué pasó con el título allí.", "O {application} foi aberto. O que houve com o título lá já não se sabe.";
+    here_not_offered: "This house cannot hand a film to another application yet: playing here.", "Esta casa todavía no pasa películas a otra aplicación: se reproduce aquí.", "Esta casa ainda não passa filmes a outro aplicativo: reproduzindo aqui.";
+    here_no_application: "There is no application for this television: playing here.", "No hay ninguna aplicación para esta TV: se reproduce aquí.", "Não há aplicativo para esta televisão: reproduzindo aqui.";
+    here_not_installed: "{application} is not installed on this television: playing here.", "{application} no está instalado en esta TV: se reproduce aquí.", "O {application} não está instalado nesta televisão: reproduzindo aqui.";
+    here_not_opened: "{application} did not open on this television: playing here.", "{application} no se abrió en esta TV: se reproduce aquí.", "O {application} não abriu nesta televisão: reproduzindo aqui.";
+    own_language: "English", "Español", "Português";
+    lang_pt: "Portuguese", "Portugués", "Português";
+    lang_pb: "Portuguese (Brazil)", "Portugués (Brasil)", "Português (Brasil)";
+    lang_en: "English language", "Inglés", "Inglês";
+    lang_es: "Spanish", "Español (idioma)", "Espanhol";
+    lang_fr: "French", "Francés", "Francês";
+    lang_de: "German", "Alemán", "Alemão";
+    lang_it: "Italian", "Italiano", "Italiano";
+    lang_ja: "Japanese", "Japonés", "Japonês";
+}
+
+/// The sentences of a language.
+///
+/// # Examples
+///
+/// ```
+/// use paapeos_core::presentation::i18n::Lang;
+/// use paapeos_tv::words::words;
+///
+/// assert_eq!(words(Lang::Pt).home, "Início");
+/// ```
+#[must_use]
+pub const fn words(lang: Lang) -> Tr {
+    match lang {
+        Lang::Es => &ES,
+        Lang::Pt => &PT,
+        _ => &EN,
+    }
+}
+
+/// The language of a tag such as `pt-BR` or `es-419`; English when it names
+/// none that paapeOS speaks.
+#[must_use]
+pub fn lang(tag: &str) -> Lang {
+    Lang::parse(tag).unwrap_or(Lang::En)
+}
+
+/// The language the application speaks: the package's setting when it names
+/// one paapeOS speaks, else the television's own, else English.
+///
+/// # Examples
+///
+/// ```
+/// use paapeos_core::presentation::i18n::Lang;
+/// use paapeos_tv::words::choose;
+///
+/// assert_eq!(choose(Some("pt"), Some("es-ES")), Lang::Pt);
+/// assert_eq!(choose(None, Some("es-ES")), Lang::Es);
+/// assert_eq!(choose(None, Some("de-DE")), Lang::En);
+/// ```
+#[must_use]
+pub fn choose(package: Option<&str>, television: Option<&str>) -> Lang {
+    [package, television]
+        .into_iter()
+        .flatten()
+        .find_map(Lang::parse)
+        .unwrap_or(Lang::En)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::collections::HashSet;
+
+    #[test]
+    fn a_tag_names_its_language_and_anything_else_is_english() {
+        assert_eq!(lang("pt-BR"), Lang::Pt);
+        assert_eq!(lang("es-ES"), Lang::Es);
+        assert_eq!(lang("es-419"), Lang::Es);
+        for other in ["en", "en-GB", "de", "", "*"] {
+            assert_eq!(lang(other), Lang::En, "{other}");
+        }
+    }
+
+    #[test]
+    fn the_package_s_language_wins_over_the_television_s() {
+        assert_eq!(choose(Some("es"), Some("pt-BR")), Lang::Es);
+        assert_eq!(choose(Some("en"), Some("pt-BR")), Lang::En);
+        assert_eq!(choose(None, Some("pt-BR")), Lang::Pt);
+        assert_eq!(choose(Some("tlh"), Some("pt-BR")), Lang::Pt);
+        assert_eq!(choose(None, None), Lang::En);
+    }
+
+    #[test]
+    fn every_sentence_is_in_three_languages_and_said_once_in_english() {
+        let mut english = HashSet::new();
+        for (name, sentences) in ALL {
+            for sentence in sentences {
+                assert!(!sentence.trim().is_empty(), "{name}");
+            }
+            assert!(english.insert(sentences[0]), "{name}: {}", sentences[0]);
+            // What is put into a sentence is put into all three.
+            let holes = |sentence: &str| {
+                let mut holes: Vec<String> = sentence
+                    .split('{')
+                    .skip(1)
+                    .filter_map(|rest| rest.split_once('}'))
+                    .map(|(hole, _)| hole.to_owned())
+                    .collect();
+                holes.sort_unstable();
+                holes
+            };
+            let [en, es, pt] = sentences.map(holes);
+            assert!(en == es && en == pt, "{name}: {sentences:?}");
+        }
+    }
+
+    /// What the half that runs in the television shows comes from the table:
+    /// none of its files gives a message, the line of hints or a title a
+    /// sentence of its own. The diagnosis page is for who develops the
+    /// application, and says English.
+    #[test]
+    fn no_drawing_file_shows_a_sentence_from_outside_the_table() {
+        const DRAWING: [(&str, &str); 13] = [
+            ("detail", include_str!("web/detail.rs")),
+            ("failure", include_str!("web/failure.rs")),
+            ("follow", include_str!("web/follow.rs")),
+            ("games", include_str!("web/games.rs")),
+            ("home", include_str!("web/home.rs")),
+            ("js", include_str!("web/js.rs")),
+            ("media", include_str!("web/media.rs")),
+            ("mod", include_str!("web/mod.rs")),
+            ("net", include_str!("web/net.rs")),
+            ("pictures", include_str!("web/pictures.rs")),
+            ("requests", include_str!("web/requests.rs")),
+            ("this_tv", include_str!("web/this_tv.rs")),
+            ("watch", include_str!("web/watch.rs")),
+        ];
+        // Where a sentence reaches the screen.
+        const SHOWN: [&str; 7] = [
+            "message(",
+            "say(",
+            "title =",
+            "wait(",
+            "Act::Say(",
+            "set_text_content(Some(",
+            "Band::Heading(",
+        ];
+        for (file, source) in DRAWING {
+            // The diagnosis page's own lines.
+            let source: String = source
+                .replace('\r', "")
+                .replace("app.title = \"Diagnosis\".to_owned();", "")
+                .replace("app.say(\"Up and down move.", "");
+            for shown in SHOWN {
+                for after in source.split(shown).skip(1) {
+                    // The arguments, as far as the statement goes.
+                    let rest = after.split(';').next().unwrap_or_default();
+                    for (at, piece) in rest.split('"').enumerate() {
+                        let said = at % 2 == 1
+                            && piece.split_whitespace().count() > 1
+                            && piece.chars().any(char::is_alphabetic);
+                        assert!(!said, "{file}: {shown} {piece:?}");
+                    }
+                }
+            }
+        }
+    }
+}

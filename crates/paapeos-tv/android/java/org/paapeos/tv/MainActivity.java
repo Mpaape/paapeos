@@ -160,7 +160,7 @@ public final class MainActivity extends Activity {
      *  names the module reads from its page, so a value in the package and
      *  a value in the address mean the same thing. */
     private String query() {
-        String[] names = {"server", "probe-media", "probe-app", "stream-app"};
+        String[] names = {"server", "probe-media", "probe-app", "stream-app", "lang"};
         ArrayList<String> parts = new ArrayList<String>();
         for (String name : names) {
             // A manifest's names are written with '_'.

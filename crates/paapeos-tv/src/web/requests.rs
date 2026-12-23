@@ -50,25 +50,23 @@ pub(super) fn details(app: &mut App, item: Item) {
     let mut actions = Vec::new();
     let mut description = item.lines.join(" · ");
     match &item.leads {
-        Leads::Media(MediaTarget::Film { .. }) => {
-            actions.push(action(tr("▶  Play", "▶  Assistir"), item.leads))
-        }
+        Leads::Media(MediaTarget::Film { .. }) => actions.push(action(tr().play_glyph, item.leads)),
         Leads::Request { kind, .. } => {
             let label = if kind == "tv" {
-                tr("Request all seasons", "Pedir todas as temporadas")
+                tr().request_all_seasons
             } else {
-                tr("Request film", "Pedir filme")
+                tr().request_film
             };
-            actions.push(action(tr("Cancel", "Cancelar"), Leads::Back));
+            actions.push(action(tr().cancel, Leads::Back));
             actions.push(action(label, item.leads));
         }
         _ => {}
     }
     if actions.is_empty() {
         if description.is_empty() && meta.is_empty() {
-            description = tr("No more information.", "Sem outros detalhes.").into();
+            description = tr().no_more_information.into();
         }
-        actions.push(action(tr("Back", "Voltar"), Leads::Back));
+        actions.push(action(tr().back, Leads::Back));
     }
     app.say("");
     app.put(
@@ -92,7 +90,7 @@ pub(super) fn details(app: &mut App, item: Item) {
 
 /// Draws the search: the field and the letters, with the answers beside.
 pub(super) fn show(app: &mut App) -> Option<Ask> {
-    app.title = tr("Search", "Buscar").into();
+    app.title = tr().search.into();
     app.say("");
     if app.query.chars().count() < 2 {
         FOUND.with_borrow_mut(Vec::clear);
@@ -133,7 +131,7 @@ fn field(app: &App) -> Option<HtmlInputElement> {
 }
 
 fn draw_search(app: &mut App, fresh: bool) {
-    let mut bands = rules::keyboard(tr);
+    let mut bands = rules::keyboard(tr());
     FOUND.with_borrow(|found| bands.extend(found.iter().cloned()));
     app.put(bands, fresh, true);
     // The field is a real one, so that the television's keyboard, and a
@@ -146,8 +144,8 @@ fn draw_search(app: &mut App, fresh: bool) {
     let _ = input.set_attribute("id", "request-query");
     let _ = input.set_attribute("type", "search");
     let _ = input.set_attribute("maxlength", "100");
-    let _ = input.set_attribute("aria-label", tr("Title", "Título"));
-    let _ = input.set_attribute("placeholder", tr("Type a title", "Digite um título"));
+    let _ = input.set_attribute("aria-label", tr().title);
+    let _ = input.set_attribute("placeholder", tr().type_a_title);
     let _ = host.append_child(&input);
     if let Ok(input) = input.dyn_into::<HtmlInputElement>() {
         input.set_value(&app.query);
@@ -170,10 +168,7 @@ pub(super) fn submit_search() {
         let query = input.value().trim().to_owned();
         app.query = query.clone();
         if !(2..=100).contains(&query.chars().count()) {
-            app.say(tr(
-                "Type at least two characters.",
-                "Digite ao menos duas letras.",
-            ));
+            app.say(tr().type_at_least_two_characters);
             return;
         }
         let _ = input.blur();
@@ -203,7 +198,7 @@ pub(super) fn write(key: &Leads) {
 
 fn send(app: &mut App, query: String, pause: i32) {
     let Some(server) = app.settings.server.clone() else {
-        app.say(tr("No server is set.", "Servidor não configurado."));
+        app.say(tr().no_server_is_set);
         return;
     };
     let (shown, turn) = (app.shown, next_turn());
@@ -236,13 +231,10 @@ async fn search(shown: u32, server: String, query: String, token: Option<String>
             return;
         }
         let bands = match reply {
-            Ok(data) => rules::answers(&data, tr),
+            Ok(data) => rules::answers(&data, tr()),
             Err(net::Failure::Status(404, _)) => vec![message(
-                tr("Search", "Buscar"),
-                tr(
-                    "Titles cannot be asked for in this house yet.",
-                    "Ainda não dá para pedir títulos nesta casa.",
-                ),
+                tr().search,
+                tr().titles_cannot_be_asked_for_in,
                 None,
                 true,
             )],
@@ -320,23 +312,13 @@ pub(super) fn submit(request: Leads) {
         }
         app.shown += 1;
         app.put(
-            vec![message(
-                tr("Requests", "Pedidos"),
-                tr("Sending request…", "Enviando pedido…"),
-                None,
-                false,
-            )],
+            vec![message(tr().requests, tr().sending_request, None, false)],
             true,
             true,
         );
         Some((app.shown, server, token))
     }) else {
-        with(|app| {
-            app.say(tr(
-                "Titles are asked for by somebody signed in, over a secure connection to the house.",
-                "Só quem entrou, com uma conexão segura com a casa, pode pedir títulos.",
-            ))
-        });
+        with(|app| app.say(tr().titles_are_asked_for_by_somebody));
         return;
     };
     spawn_local(async move {
@@ -358,18 +340,15 @@ pub(super) fn submit(request: Leads) {
                 _ => None,
             };
             let label = match state.as_deref() {
-                Some("requested") => tr("Requested", "Pedido registrado"),
-                Some("available") => tr("Already in library", "Já está na biblioteca"),
-                Some("partial") => tr("Partially available", "Disponível em parte"),
-                _ => tr(
-                    "It is not known whether the request arrived. Search for the title again before asking.",
-                    "Não se sabe se o pedido chegou. Busque o título de novo antes de pedir.",
-                ),
+                Some("requested") => tr().requested,
+                Some("available") => tr().already_in_library,
+                Some("partial") => tr().partially_available,
+                _ => tr().it_is_not_known_whether_the,
             };
             app.put(
                 vec![
-                    message(tr("Requests", "Pedidos"), label, None, state.is_none()),
-                    buttons(vec![action(tr("Back", "Voltar"), Leads::Back)]),
+                    message(tr().requests, label, None, state.is_none()),
+                    buttons(vec![action(tr().back, Leads::Back)]),
                 ],
                 true,
                 true,

@@ -6,6 +6,7 @@
 //! says. The half that asks and opens is `web/watch.rs`.
 
 use crate::draw::escaped;
+use crate::words::Tr;
 use serde::Deserialize;
 
 /// The answer of `GET /api/v1/media/players`, as far as the television reads.
@@ -269,108 +270,56 @@ pub fn player_key(server: &str, source: &str) -> String {
     format!("paapeos-tv-player:{server}|{source}")
 }
 
-/// A sentence in English and in Portuguese.
-pub type Words = (String, String);
-
-fn words_of(en: &str, pt: &str, application: &str) -> Words {
-    (
-        en.replace("{application}", application),
-        pt.replace("{application}", application),
-    )
+/// A sentence with the application's name in it.
+fn of(sentence: &str, application: &str) -> String {
+    sentence.replace("{application}", application)
 }
 
 /// What the screen says of a state the server answered.
 #[must_use]
-pub fn words(state: State, reason: Option<&str>, application: &str) -> Words {
-    let (en, pt) = match (state, reason) {
-        (State::Waiting, _) => (
-            "Opening {application} on this television…",
-            "Abrindo o {application} nesta televisão…",
-        ),
-        (State::Playing, _) => (
-            "It is playing in {application}.",
-            "Está passando no {application}.",
-        ),
-        (State::Open, Some("several")) => (
-            "Which of these is this television?",
-            "Qual destes é esta televisão?",
-        ),
+pub fn words(state: State, reason: Option<&str>, application: &str, tr: Tr) -> String {
+    let sentence = match (state, reason) {
+        (State::Waiting, _) => tr.watch_waiting,
+        (State::Playing, _) => tr.watch_playing,
+        (State::Open, Some("several")) => tr.watch_which,
         // `no_player`, `unconfirmed`, and a reason this build does not know.
-        (State::Open, _) => (
-            "{application} is open: choose the title there.",
-            "O {application} está aberto: escolha o título nele.",
-        ),
-        (State::Failed, Some("refused")) => (
-            "{application} refused the title: choose it there.",
-            "O {application} recusou o título: escolha-o nele.",
-        ),
-        (State::Failed, _) => (
-            "The media server could not be asked: choose the title in {application}.",
-            "Não foi possível pedir ao servidor de mídia: escolha o título no {application}.",
-        ),
+        (State::Open, _) => tr.watch_open,
+        (State::Failed, Some("refused")) => tr.watch_refused,
+        (State::Failed, _) => tr.watch_unreachable,
     };
-    words_of(en, pt, application)
+    of(sentence, application)
 }
 
 /// What the screen says of a request that was refused at once: the
 /// application was not opened.
 #[must_use]
-pub fn refused_words(reason: Option<&str>, application: &str) -> Words {
-    let (en, pt) = if reason == Some("refused") {
-        (
-            "{application} refused the title.",
-            "O {application} recusou o título.",
-        )
+pub fn refused_words(reason: Option<&str>, application: &str, tr: Tr) -> String {
+    let sentence = if reason == Some("refused") {
+        tr.refused_at_once
     } else {
-        (
-            "The media server could not be asked for {application}.",
-            "Não foi possível pedir o {application} ao servidor de mídia.",
-        )
+        tr.refused_unreachable
     };
-    words_of(en, pt, application)
+    of(sentence, application)
 }
 
 /// What the screen says when the server no longer keeps the request: it does
 /// for some minutes only, and a film is longer.
 #[must_use]
-pub fn forgotten_words(application: &str) -> Words {
-    words_of(
-        "{application} was opened. What came of the title there is no longer known.",
-        "O {application} foi aberto. O que houve com o título lá já não se sabe.",
-        application,
-    )
+pub fn forgotten_words(application: &str, tr: Tr) -> String {
+    of(tr.watch_forgotten, application)
 }
 
-/// Why the film plays here, as the screen says it.
+/// Why the film plays here, as the screen says it. What the television said
+/// of an application it did not open is not for the household.
 #[must_use]
-pub fn why_words(why: &Why, application: &str) -> Words {
-    let (en, pt) = match why {
-        Why::NotOffered => (
-            "This house cannot hand a film to another application yet: playing here.",
-            "Esta casa ainda não passa filmes a outro aplicativo: reproduzindo aqui.",
-        ),
-        Why::NoApplication => (
-            "There is no application for this television: playing here.",
-            "Não há aplicativo para esta televisão: reproduzindo aqui.",
-        ),
-        Why::NotInstalled => (
-            "{application} is not installed on this television: playing here.",
-            "O {application} não está instalado nesta televisão: reproduzindo aqui.",
-        ),
-        Why::Refused(_) => (
-            "{application} did not open on this television: playing here.",
-            "O {application} não abriu nesta televisão: reproduzindo aqui.",
-        ),
+pub fn why_words(why: &Why, application: &str, tr: Tr) -> String {
+    let sentence = match why {
+        Why::NotOffered => tr.here_not_offered,
+        Why::NoApplication => tr.here_no_application,
+        Why::NotInstalled => tr.here_not_installed,
+        Why::Refused(_) => tr.here_not_opened,
     };
-    let (mut en, mut pt) = words_of(en, pt, application);
-    if let Why::Refused(said) = why {
-        for sentence in [&mut en, &mut pt] {
-            sentence.push_str(" (");
-            sentence.push_str(&crate::diagnosis::shortened(said, 80));
-            sentence.push(')');
-        }
-    }
-    (en, pt)
+    of(sentence, application)
 }
 
 /// How far one step of the hand-over is.
@@ -433,6 +382,11 @@ pub fn html(screen: &Screen) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::words::words as of_language;
+    use paapeos_core::presentation::i18n::Lang;
+
+    const EN: Tr = of_language(Lang::En);
+    const PT: Tr = of_language(Lang::Pt);
 
     /// The answer as the server's route writes it.
     const PLAYERS: &str = r#"{"sources":[{"id":"films","name":"Films","players":[
@@ -551,12 +505,13 @@ mod tests {
             ),
         ] {
             let status = status(json);
-            let (en, pt) = words(status.state, status.reason.as_deref(), "Films");
+            let reason = status.reason.as_deref();
+            let [en, pt] = [EN, PT].map(|tr| words(status.state, reason, "Films", tr));
             assert_eq!(en, sentence);
             assert!(!pt.is_empty() && pt != en && !pt.contains('{'), "{pt}");
             assert_eq!(status.several(), sentence.starts_with("Which"));
         }
-        let (en, pt) = forgotten_words("Films");
+        let [en, pt] = [EN, PT].map(|tr| forgotten_words("Films", tr));
         assert!(
             en.starts_with("Films was opened.") && !en.contains("playing"),
             "{en}"
@@ -598,7 +553,7 @@ mod tests {
                 "The media server could not be asked for Films.",
             ),
         ] {
-            let (en, pt) = refused_words(reason, "Films");
+            let [en, pt] = [EN, PT].map(|tr| refused_words(reason, "Films", tr));
             assert_eq!(en, sentence);
             assert!(!en.contains("choose") && pt != en && pt.contains("Films"));
         }
@@ -637,10 +592,10 @@ mod tests {
             ),
             (
                 Why::Refused("UnknownError".into()),
-                "Films did not open on this television: playing here. (UnknownError)",
+                "Films did not open on this television: playing here.",
             ),
         ] {
-            let (en, pt) = why_words(&why, "Films");
+            let [en, pt] = [EN, PT].map(|tr| why_words(&why, "Films", tr));
             assert_eq!(en, sentence);
             assert!(pt.contains("reproduzindo aqui"), "{pt}");
         }

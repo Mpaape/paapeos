@@ -39,6 +39,7 @@ pub mod player;
 pub mod settings;
 pub mod this_tv;
 pub mod watch;
+pub mod words;
 
 #[cfg(target_arch = "wasm32")]
 mod web;
