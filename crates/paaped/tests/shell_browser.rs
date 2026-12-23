@@ -1547,7 +1547,7 @@ fn no_page_is_wider_than_a_phone() {
         eprintln!("skipped: PAAPEOS_SHELL_CHROMIUM is not set");
         return;
     };
-    let lab = Lab::start();
+    let lab = Lab::start(None);
     let mut browser = Browser::start(&chromium);
     let base = &lab.url;
     let ready = "document.readyState === 'complete'";
