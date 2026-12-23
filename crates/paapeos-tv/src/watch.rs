@@ -36,6 +36,41 @@ pub struct App {
     pub id: String,
 }
 
+/// The answer of `GET /api/v1/media/catalog`, as far as handing over reads.
+#[derive(Debug, Clone, Deserialize)]
+pub struct Catalogue {
+    /// One for each media source the account sees.
+    pub sources: Vec<Catalogued>,
+}
+
+/// A media source of the catalogue.
+#[derive(Debug, Clone, Deserialize)]
+pub struct Catalogued {
+    /// The source.
+    pub id: String,
+    /// What the household calls it.
+    pub name: String,
+    /// Whether paapeOS can play its titles itself. A server that does not say
+    /// is one that does.
+    #[serde(default = "yes")]
+    pub plays_here: bool,
+}
+
+fn yes() -> bool {
+    true
+}
+
+/// The name of `source` when its titles play only in its own application, so
+/// that "Play here" is not offered for them.
+#[must_use]
+pub fn only_in_its_application(catalogue: &Catalogue, source: &str) -> Option<String> {
+    catalogue
+        .sources
+        .iter()
+        .find(|listed| listed.id == source && !listed.plays_here)
+        .map(|listed| listed.name.clone())
+}
+
 /// Where a request to watch stands.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -362,7 +397,37 @@ pub fn why_words(why: &Why, application: &str) -> Words {
             "O {application} não abriu nesta televisão: reproduzindo aqui.",
         ),
     };
-    let (mut en, mut pt) = words_of(en, pt, application);
+    with_what_was_said(why, words_of(en, pt, application))
+}
+
+/// What the screen says in place of [`why_words`] when the film cannot play
+/// here either.
+#[must_use]
+pub fn elsewhere_words(why: &Why, application: &str) -> Words {
+    let (en, pt) = match why {
+        Why::NotOffered => (
+            "This server cannot hand this film to {application}, and it plays only there.",
+            "Este servidor não passa este filme ao {application}, e ele só toca lá.",
+        ),
+        Why::NoApplication => (
+            "There is no application for this television, and this film plays only in {application}.",
+            "Não há aplicativo para esta televisão, e este filme só toca no {application}.",
+        ),
+        Why::NotInstalled => (
+            "{application} is not installed on this television, and this film plays only there.",
+            "O {application} não está instalado nesta televisão, e este filme só toca nele.",
+        ),
+        Why::Refused(_) => (
+            "{application} did not open on this television, and this film plays only there.",
+            "O {application} não abriu nesta televisão, e este filme só toca nele.",
+        ),
+    };
+    with_what_was_said(why, words_of(en, pt, application))
+}
+
+/// The sentences, followed by what the television said when it would not
+/// open the application.
+fn with_what_was_said(why: &Why, (mut en, mut pt): Words) -> Words {
     if let Why::Refused(said) = why {
         for sentence in [&mut en, &mut pt] {
             sentence.push_str(" (");
@@ -643,6 +708,42 @@ mod tests {
             let (en, pt) = why_words(&why, "Films");
             assert_eq!(en, sentence);
             assert!(pt.contains("reproduzindo aqui"), "{pt}");
+        }
+    }
+
+    #[test]
+    fn a_source_that_plays_only_in_its_application_is_named_and_never_plays_here() {
+        let catalogue: Catalogue = serde_json::from_str(
+            r#"{"sources":[
+                {"id":"films","name":"Films","libraries":[],"plays_here":true},
+                {"id":"older","name":"Older","libraries":[]},
+                {"id":"house","name":"House","libraries":[],"plays_here":false}]}"#,
+        )
+        .unwrap();
+        for (source, name) in [
+            ("films", None),
+            ("older", None),
+            ("house", Some("House")),
+            ("gone", None),
+        ] {
+            let found = only_in_its_application(&catalogue, source);
+            assert_eq!(found.as_deref(), name, "{source}");
+        }
+        for why in [
+            Why::NotOffered,
+            Why::NoApplication,
+            Why::NotInstalled,
+            Why::Refused("UnknownError".into()),
+        ] {
+            let (en, pt) = elsewhere_words(&why, "House");
+            assert!(en.contains("House") && pt.contains("House"), "{en} {pt}");
+            assert!(!en.contains("playing here"), "{en}");
+            assert!(!pt.contains("reproduzindo aqui"), "{pt}");
+            assert_eq!(
+                en.ends_with("(UnknownError)"),
+                matches!(why, Why::Refused(_)),
+                "{en}"
+            );
         }
     }
 

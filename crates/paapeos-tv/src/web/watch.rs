@@ -11,7 +11,9 @@ use crate::focus::Position;
 use crate::media::Target;
 use crate::nav::Back;
 use crate::page::{Item, Part, Row, Shape};
-use crate::watch::{self as rules, Mark, Memory, Plan, Players, Screen, State, Status, Why, Words};
+use crate::watch::{
+    self as rules, Catalogue, Mark, Memory, Plan, Players, Screen, State, Status, Why, Words,
+};
 use std::cell::{Cell, RefCell};
 use wasm_bindgen::closure::Closure;
 use wasm_bindgen::{JsCast, JsValue};
@@ -65,6 +67,11 @@ thread_local! {
     static CHOSEN: RefCell<Option<(String, String, String)>> = const { RefCell::new(None) };
     /// Why the film about to play here does.
     static REASON: RefCell<Option<String>> = const { RefCell::new(None) };
+    /// The name of the source of the film being handed over, when its titles
+    /// play only in its application: "Play here" is then not offered.
+    static ONLY_THERE: RefCell<Option<String>> = const { RefCell::new(None) };
+    /// What the server said of the sources, for one sign-in.
+    static CATALOGUE: RefCell<Option<(String, Catalogue)>> = const { RefCell::new(None) };
     /// Counts the times the page came back, so only the last one is answered.
     static LOOKING: Cell<u32> = const { Cell::new(0) };
 }
@@ -122,7 +129,8 @@ fn button(choice: Choice, label: &str) -> (Choice, Item) {
 }
 
 /// Play here and Return; Return first where the film already plays, or did,
-/// so that the centre key does not start it twice.
+/// so that the centre key does not start it twice. Return alone where the
+/// film cannot play here.
 fn ways(playing: bool) -> (String, Vec<(Choice, Item)>) {
     let mut ways = vec![
         button(Choice::Here, tr("Play here", "Reproduzir aqui")),
@@ -130,6 +138,9 @@ fn ways(playing: bool) -> (String, Vec<(Choice, Item)>) {
     ];
     if playing {
         ways.reverse();
+    }
+    if ONLY_THERE.with(|only| only.borrow().is_some()) {
+        ways.retain(|(choice, _)| !matches!(choice, Choice::Here));
     }
     (String::new(), ways)
 }
@@ -224,6 +235,25 @@ pub(super) fn with_reason(why: String) -> String {
     }
 }
 
+/// The film was not handed over: it plays here, or, where it cannot, the
+/// screen says so. `application` is empty when nothing named it.
+fn instead(shown: u32, title: &str, why: &Why, application: &str) {
+    let Some(source) = ONLY_THERE.with(|only| only.borrow().clone()) else {
+        return play_here(shown, Some(said(rules::why_words(why, application))));
+    };
+    let application = if application.is_empty() {
+        &source
+    } else {
+        application
+    };
+    let heading = said(rules::elsewhere_words(why, application));
+    with(|app| {
+        if app.shown == shown {
+            told(app, heading, title, false);
+        }
+    });
+}
+
 /// Takes the place of watching for the one of playing here, so that return
 /// leads to where the film was chosen.
 fn play_here(shown: u32, reason: Option<String>) {
@@ -298,6 +328,29 @@ fn forget(server: &str, source: &str) {
 fn remembered(server: &str, source: &str) -> Option<String> {
     let key = rules::player_key(server, source);
     local()?.get_item(&key).ok().flatten()
+}
+
+/// The name of `source` when paapeOS cannot play its titles, from the
+/// catalogue asked once for a sign-in. A server that does not answer it, or
+/// does not say, is one that plays.
+async fn only_there(server: &str, token: Option<&str>, source: &str) -> Option<String> {
+    let key = format!("{server} {}", token.unwrap_or_default());
+    let kept = CATALOGUE.with(|kept| {
+        kept.borrow()
+            .as_ref()
+            .filter(|(of, _)| *of == key)
+            .map(|(_, catalogue)| rules::only_in_its_application(catalogue, source))
+    });
+    if let Some(kept) = kept {
+        return kept;
+    }
+    let url = format!("{server}/api/v1/media/catalog");
+    let catalogue = net::json::<Catalogue>("GET", &url, None, token)
+        .await
+        .ok()?;
+    let found = rules::only_in_its_application(&catalogue, source);
+    CATALOGUE.with(|kept| *kept.borrow_mut() = Some((key, catalogue)));
+    found
 }
 
 /// The applications of the media sources, asked once for a sign-in. `None`
@@ -410,6 +463,13 @@ pub(super) async fn hand_over(
         js::global(&["tizen", "application"]).is_some(),
         js::android_bridge().is_some(),
     );
+    // Before anything is offered: whether "Play here" can be.
+    ONLY_THERE.with(|only| only.borrow_mut().take());
+    let only = only_there(&server, token, &source).await;
+    if !current(shown) {
+        return;
+    }
+    ONLY_THERE.with(|slot| *slot.borrow_mut() = only);
     // A browser has no application: there is nothing to ask the server.
     let listed = match platform {
         Some(_) => players(&server, token).await,
@@ -430,9 +490,7 @@ pub(super) async fn hand_over(
             let application = name(&id).unwrap_or(named);
             (id, application)
         }
-        Plan::Here { why, source } => {
-            return play_here(shown, Some(said(rules::why_words(&why, &source))));
-        }
+        Plan::Here { why, source } => return instead(shown, &title, &why, &source),
     };
     let Some(platform) = platform else {
         return;
@@ -476,8 +534,7 @@ pub(super) async fn hand_over(
             return unanswered(shown, &server, &title, &failure);
         }
         Err(net::Failure::Status(404 | 422, _)) => {
-            let why = said(rules::why_words(&Why::NotOffered, &application));
-            return play_here(shown, Some(why));
+            return instead(shown, &title, &Why::NotOffered, &application);
         }
         Err(failure) => return unanswered(shown, &server, &title, &failure),
     };
@@ -509,8 +566,8 @@ pub(super) async fn hand_over(
         return;
     }
     if let Err(why) = opened {
-        let why = said(rules::why_words(&rules::unopened(why), &handed.application));
-        return play_here(shown, Some(why));
+        let why = rules::unopened(why);
+        return instead(shown, &handed.title, &why, &handed.application);
     }
     with(|app| {
         let steps = vec![

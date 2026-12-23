@@ -37,6 +37,8 @@ enum Media {
     Flat,
     /// The same, to somebody who reads no screen of the house.
     FlatForMember,
+    /// The same, whose source plays only in its own application.
+    FlatElsewhere,
     /// All of a [`house`], with its shelves and its pictures.
     House,
     /// The same, whose pictures take their time.
@@ -215,6 +217,10 @@ fn answer(mut stream: TcpStream, dist: &Path, media: Media, posted: &Posted, tol
         "/api/v1/whoami" if media == Media::FlatForMember => {
             Some(r#"{"signed_in":true,"name":"kid","role":"member"}"#.to_owned())
         }
+        "/api/v1/media/catalog" if media == Media::FlatElsewhere => Some(
+            r#"{"sources":[{"id":"source-a","name":"Media source","plays_here":false,"libraries":[{"id":"library-a","title":"Films","kind":"movie"}]}]}"#
+                .to_owned(),
+        ),
         "/api/v1/media/catalog" => Some(
             r#"{"sources":[{"id":"source-a","name":"Media source","libraries":[{"id":"library-a","title":"Films","kind":"movie"}]}]}"#
                 .to_owned(),
@@ -1410,5 +1416,65 @@ fn handing_over(browser: &mut Browser, page: &str, server: &str, posted: &Posted
              An HTTPS server is required for playback.",
         )
     });
+    assert_eq!(posted.lock().expect("what was posted").len(), asked);
+}
+
+/// A server that says paapeOS cannot play a source's titles: whatever keeps
+/// the application from taking the film, "Play here" is not offered.
+#[test]
+fn a_source_that_plays_only_in_its_application_offers_no_play_here() {
+    let Some((dist, chromium)) = tools() else {
+        return;
+    };
+    let (port, posted) = serve(PathBuf::from(&dist), Media::FlatElsewhere);
+    let page = format!("http://127.0.0.1:{port}/index.html");
+    let server = format!("http://127.0.0.1:{port}");
+    let mut browser = Browser::start(&chromium, "elsewhere");
+
+    // A browser has no application.
+    to_the_first_film(&mut browser, &format!("{page}?server={server}"));
+    browser.press(ENTER);
+    let told = browser.wait_for("where the film plays", |document| {
+        document.contains(
+            "<h1>There is no application for this television, \
+             and this film plays only in Media source.</h1>",
+        )
+    });
+    assert!(!told.contains("Play here"), "{told}");
+    // Return is in focus, and leads back to the details.
+    browser.press(ENTER);
+    browser.wait_for("the details again", |document| {
+        document.contains("Play</h3>") && !document.contains(r#"class="handover""#)
+    });
+
+    // A television: the application takes it, and comes back to Return alone.
+    browser.call("Page.enable", serde_json::json!({}));
+    browser.call(
+        "Page.addScriptToEvaluateOnNewDocument",
+        serde_json::json!({"source": TELEVISION}),
+    );
+    to_the_first_film(&mut browser, &format!("{page}?server={server}"));
+    browser.press(ENTER);
+    let opened = browser.wait_for("the application opened", |document| {
+        document.contains("Films app opened")
+    });
+    assert!(!opened.contains("Play here"), "{opened}");
+    browser.evaluate("document.dispatchEvent(new Event('visibilitychange'))");
+    let playing = browser.wait_for("what happened", |document| {
+        document.contains("<h1>It is playing in Films app.</h1>")
+    });
+    assert!(!playing.contains("Play here"), "{playing}");
+
+    // Not installed there: said, and nothing is asked or played.
+    let asked = posted.lock().expect("what was posted").len();
+    to_the_first_film(&mut browser, &format!("{page}?server={server}&absent=1"));
+    browser.press(ENTER);
+    let absent = browser.wait_for("why not, and where", |document| {
+        document.contains(
+            "<h1>Media source is not installed on this television, \
+             and this film plays only there.</h1>",
+        )
+    });
+    assert!(!absent.contains("Play here"), "{absent}");
     assert_eq!(posted.lock().expect("what was posted").len(), asked);
 }
