@@ -17,6 +17,7 @@ pub mod identity;
 pub mod media_catalog;
 pub mod media_players;
 pub mod media_requests;
+pub mod media_subtitles;
 pub mod messages;
 pub mod model;
 pub mod network;

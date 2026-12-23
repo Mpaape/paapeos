@@ -1,0 +1,18 @@
+[
+ {
+  "Name": "shows",
+  "Id": "00000000000000000000000000000055",
+  "Type": "Folder"
+ },
+ {
+  "Name": "Shows",
+  "Id": "fedcba9876543210fedcba9876543210",
+  "Type": "CollectionFolder",
+  "CollectionType": "tvshows"
+ },
+ {
+  "Name": "Media Folders",
+  "Id": "00000000000000000000000000000066",
+  "Type": "UserRootFolder"
+ }
+]

@@ -226,14 +226,17 @@ url = "https://vault.example.internal"
 # player_url = "http://192.0.2.10:32400"   # where televisions reach it, when not at url
 # player_apps = "tizen=<id>,webos=<id>"    # the application to open there, when not the known one
 
-# Libraries and what is playing on a Jellyfin server. token_file holds an API
-# key (Dashboard > API Keys).
+# Libraries, catalogue, what is playing and the players of a Jellyfin server.
+# token_file holds an API key (Dashboard > API Keys).
 # [[services]]
 # id = "films"
 # adapter = "jellyfin"
 # name = "Jellyfin"
 # url = "http://films.example.internal:8096"
 # token_file = "/etc/paapeos/jellyfin-key"
+# [services.options]
+# user = "ana"                             # whose watching it shows; needed with several users
+# player_apps = "tizen=<id>,webos=<id>"    # the application to open there, when not the known one
 
 # Download queue and missing episodes (sonarr) or films (radarr). token_file
 # holds the API key (Settings > General); it is sent as X-Api-Key.

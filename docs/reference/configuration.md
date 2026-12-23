@@ -457,7 +457,7 @@ Updates ([ADR 34](../adr/0034-updates.md), [reference](updates.md)). Off by defa
 | Key | Type | Default | Meaning |
 |---|---|---|---|
 | `registries` | boolean | `false` | Ask images' registries for tags and digests (anonymous pull tokens). |
-| `image_contents` | boolean | `false` | Download images' layers to read their package databases. |
+| `image_contents` | boolean | `false` | Download images' layers to read their packages and libraries. |
 | `osv` | boolean | `false` | Send package names and versions to OSV.dev for advisories. |
 | `kev` | boolean | `false` | Download CISA's catalogue of known exploited vulnerabilities, once a day. |
 | `epss` | boolean | `false` | Send CVE ids to FIRST's EPSS for their exploit prediction. |
@@ -574,7 +574,7 @@ A preset:
 | `container` | | `mp4` (with `+faststart`), `mkv` or `webm` (VP9 or AV1, Opus or no audio). Not for a thumbnail. |
 | `cpu_millis`, `memory_mb`, `disk_mb`, `gpus`, `timeout_minutes` | `2000`, `2048`, `10240`, `0`, `120` | What the task asks the scheduler for. |
 
-A job's source is a bundle of the pool (a tar archive by its SHA-256, which the agent finds in its bundle directory or a shared mount) and a file in it; the file is unpacked under `/work/in` and the result written to `/work/out`, kept as the task's artifact.
+A job's source is a bundle of the pool (a tar archive by its SHA-256, which the agent finds in its bundle directory or a shared mount, or downloads from the server) and a file in it; the file is unpacked under `/work/in` and the result written to `/work/out`, kept as the task's artifact.
 
 ### `[studio.games]`, `[[studio.games.engines]]` and `[[studio.games.projects]]`
 
@@ -628,6 +628,8 @@ Options by adapter (details in [the adapter reference](adapters.md)):
 | `truenas` | `ca_file` | path | none | CA of the certificate of the NAS. |
 | `alertmanager` | `filter` | list of strings | `[]` | Matchers passed to the API, e.g. `['severity=~"warning\|critical"']`. |
 | `alertmanager` | `ignore` | list of strings | `["Watchdog", "InfoInhibitor"]` | Alert names never shown. `[]` shows everything. |
+| `uptime-kuma` | `username` | string | empty | Only while no API key was ever made there: the login's user; `token_file` holds its password. |
+| `node-list` | `nodes` | list of strings | none (required) | The machines, from 1 to 64, each `name=address`: `http://` or `https://` for a `node_exporter`, `tcp://host:port` for a port that only has to answer. |
 | `kubernetes` | `ca_file` | path | in-cluster CA | Certificate authority of the API server. |
 | `kubernetes` | `discover_ingresses` | boolean | `true` | List Ingress hosts as apps. |
 | `kubernetes` | `longhorn` | boolean | `false` | Read Longhorn volumes for the Storage screen. |
@@ -648,6 +650,8 @@ Options by adapter (details in [the adapter reference](adapters.md)):
 | `frp` | `username` | string | none | The user of the client's web server (HTTP Basic); `token_file` holds the password. |
 | `frp` | `machine` | IP address | the IP in `url` | The machine the client runs on: what its `127.0.0.1` means. |
 | `hf-hub` | `author` | string | none | Only this user's or organization's models. Required without `url`. |
+| `jellyfin` | `user` | string | the server's only enabled user | Whose catalogue is shown, by name or id: what was watched, the point reached and what comes next. Needed when the server has several users. |
+| `jellyfin` | `player_apps` | string | [the known ones](adapters.md#jellyfin) | The application to open on a kind of device, as `"tizen=<id>,android-tv=<id>"`; replaces the default of each platform it names. |
 | `plex` | `player_url` | URL | the service's `url` | Where televisions and other players reach the media server: scheme, host and port, no path. |
 | `plex` | `player_apps` | string | [the known ones](adapters.md#plex) | The application to open on a kind of device, as `"tizen=<id>,android-tv=<id>"`; replaces the default of each platform it names. |
 | `qbittorrent` | `username` | string | none | Log in with this user; `token_file` holds the password. |
