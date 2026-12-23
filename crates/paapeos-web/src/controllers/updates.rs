@@ -115,27 +115,31 @@ pub(crate) async fn program_file(
     State(state): State<Shared>,
     Path((key, platform)): Path<(String, String)>,
 ) -> Response {
+    send_program(&state, &key, &platform)
+        .await
+        .unwrap_or_else(refusal)
+}
+
+/// The kept file of `key` for `platform`, as a download, for whoever the
+/// caller of this function has let have it.
+pub(crate) async fn send_program(
+    state: &Shared,
+    key: &str,
+    platform: &str,
+) -> Result<Response, Refusal> {
     const PIECE: usize = 64 * 1024;
-    let found = match state.service.programs_with(&key) {
-        Ok(programs) => programs.file(&key, &platform).await,
-        Err(refused) => Err(refused),
-    };
-    let (path, kept) = match found {
-        Ok(found) => found,
-        Err(refused) => return refusal(refused),
-    };
+    let programs = state.service.programs_with(key)?;
+    let (path, kept) = programs.file(key, platform).await?;
     let missing = || {
-        refusal(Refusal::new(
+        Refusal::new(
             RefusalKind::Unavailable,
             format!("the file {} is not whole on the server's disk", kept.name),
-        ))
+        )
     };
-    let Ok(file) = tokio::fs::File::open(&path).await else {
-        return missing();
-    };
+    let file = tokio::fs::File::open(&path).await.map_err(|_| missing())?;
     match file.metadata().await {
         Ok(found) if found.is_file() && found.len() == kept.size => {}
-        _ => return missing(),
+        _ => return Err(missing()),
     }
     // Read piece by piece as it is sent: a package may be large.
     let pieces = futures::stream::try_unfold(file, |mut file| async move {
@@ -162,5 +166,5 @@ pub(crate) async fn program_file(
         "cross-origin-resource-policy",
         HeaderValue::from_static("same-origin"),
     );
-    response
+    Ok(response)
 }

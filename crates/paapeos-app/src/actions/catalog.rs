@@ -58,6 +58,12 @@ pub const MEDIA_WATCH: &str = "media_watch";
 pub const GAMING_WAKE: &str = "gaming_wake";
 /// Stops waiting for a gaming computer (ADR 50).
 pub const GAMING_WAKE_CANCEL: &str = "gaming_wake_cancel";
+/// Chooses a console on its video converter (ADR 61).
+pub const CONSOLES_SELECT: &str = "consoles_select";
+/// Changes a setting of a video converter (ADR 61).
+pub const CONSOLES_SET: &str = "consoles_set";
+/// Takes a video converter back to what its slot was saved with (ADR 61).
+pub const CONSOLES_RESTORE: &str = "consoles_restore";
 /// Mark a conversation of the caller's inbox read.
 pub const MESSAGES_READ: &str = "messages_read";
 /// Reply in a conversation of the caller's inbox.
@@ -864,6 +870,7 @@ pub fn native() -> Vec<ActionSpec> {
         }
         .spec(),
         Native {
+            dry_run: true,
             follows: true,
             params: vec![
                 text("source", 64, "The media source's id, as the media catalogue lists it"),
@@ -874,7 +881,7 @@ pub fn native() -> Vec<ActionSpec> {
             ..Native::operator(
                 MEDIA_WATCH,
                 "Watch on a player",
-                "Tell the media server's own application on a television or another device to play a title. If the player is not there yet, the server looks for it for a short while, and the operation ends when the title was seen playing there or the time is over; its detail says which, and a player that took the command without playing leaves its application open for the person to choose the title in. It interrupts what that device shows: use it only when the person asked. Audited without the title's name, and limited.",
+                "Tell the media server's own application on a television or another device to play a title. If the player is not there yet, the server looks for it for a short while, and the operation ends when the title was seen playing there or the time is over; its detail says which, and a player that took the command without playing leaves its application open for the person to choose the title in. It interrupts what that device shows: use it only when the person asked. A rule of access may grant it on one source to who is not an operator. Audited without the title's name, and limited.",
             )
         }
         .spec(),
@@ -884,7 +891,7 @@ pub fn native() -> Vec<ActionSpec> {
             ..Native::operator(
                 GAMING_WAKE,
                 "Wake a gaming computer",
-                "Send the wake-up packet to a gaming computer and wait for its streaming service. The operation succeeds when it answers and fails when the computer's wait ends. It starts no game and no stream. One wait per computer. Audited and limited.",
+                "Send the wake-up packet to a gaming computer and wait for its streaming service. The operation succeeds when it answers and fails when the computer's wait ends. It starts no game and no stream. One wait per computer. A rule of access may grant it on one computer to a person who is not an operator. Audited and limited.",
             )
         }
         .spec(),
@@ -893,7 +900,41 @@ pub fn native() -> Vec<ActionSpec> {
             ..Native::operator(
                 GAMING_WAKE_CANCEL,
                 "Stop waiting for a computer",
-                "End the wait of a wake-up: its operation fails as cancelled. A wake-up packet already sent cannot be withdrawn, so the computer may still start. Audited.",
+                "End the wait of a wake-up: its operation fails as cancelled. A wake-up packet already sent cannot be withdrawn, so the computer may still start. A rule of access may grant it, as waking. Audited.",
+            )
+        }
+        .spec(),
+        Native {
+            params: vec![
+                text("converter", 64, "The converter's [[services]] id, as GET /api/v1/games/consoles lists it"),
+                text("console", 32, "The console's id there, such as console-1"),
+            ],
+            ..Native::operator(
+                CONSOLES_SELECT,
+                "Choose a console",
+                "Load the profile of a console on its video converter, and answer which input to choose on the television: the television itself is not switched. It changes the picture for whoever is watching. When it fails half-way the converter is put back as it was, and the failure says so. One change per converter at a time. Audited and limited.",
+            )
+        }
+        .spec(),
+        Native {
+            params: vec![
+                text("converter", 64, "The converter's [[services]] id, as GET /api/v1/games/consoles lists it"),
+                text("setting", 32, "resolution, scanlines, or the id of one of its filters"),
+                text("value", 32, "For resolution, one of the converter's resolutions; on or off for the others"),
+            ],
+            ..Native::operator(
+                CONSOLES_SET,
+                "Change a video converter",
+                "Change the output resolution, the scan lines or a filter of a video converter. Nothing is saved in its slot: consoles_restore brings back the slot's own filters. When it fails half-way the converter is put back as it was, and the failure says so. Audited and limited.",
+            )
+        }
+        .spec(),
+        Native {
+            params: vec![text("converter", 64, "The converter's [[services]] id, as GET /api/v1/games/consoles lists it")],
+            ..Native::operator(
+                CONSOLES_RESTORE,
+                "Restore a video converter",
+                "Take the video converter back to the picture, the scan lines and the filters its slot was saved with. When it fails half-way the converter is put back as it was, and the failure says so. Audited and limited.",
             )
         }
         .spec(),

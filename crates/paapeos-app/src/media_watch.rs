@@ -879,6 +879,34 @@ impl Service {
         Ok(answer)
     }
 
+    /// What [`Service::media_watch`] would do with `request` for another
+    /// device: why it would refuse it, or whether the player is there now.
+    /// It plays and records nothing.
+    pub(crate) async fn would_watch(
+        &self,
+        asker: &Asker,
+        source: &str,
+        request: &WatchRequest,
+    ) -> Result<bool, WatchError> {
+        let who = asker.principal().ok_or(WatchError::Forbidden)?;
+        let provider = self
+            .providers
+            .media
+            .iter()
+            .find(|provider| provider.catalog_id() == Some(source));
+        self.may_watch(asker, who, None, request, provider)
+            .map_err(|_| WatchError::Forbidden)?;
+        valid(request).map_err(WatchError::Invalid)?;
+        let provider = provider.ok_or(WatchError::Missing)?;
+        match timely(self.limit, provider.players()).await {
+            Ok(players) => Ok(players
+                .iter()
+                .any(|player| request.player.as_deref() == Some(player.id.as_str()))),
+            Err(ProviderError::Unsupported(_)) => Err(WatchError::Unsupported),
+            Err(error) => Err(WatchError::Upstream(error)),
+        }
+    }
+
     /// Whether the caller may watch there; the reason when not.
     fn may_watch(
         &self,

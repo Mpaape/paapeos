@@ -25,6 +25,10 @@ import java.util.ArrayList;
  */
 public final class MainActivity extends Activity {
     private static final int PLAYER = 4242;
+    /** The packages a video link is handed to (ADR 54), and the next name
+     *  its source gives it. Which addresses are video links is what their
+     *  own manifests say. */
+    private static final String[] VIDEO_APPS = {"org.schabi.newpipe", "net.newpipe.app"};
 
     private WebView webView;
 
@@ -37,6 +41,24 @@ public final class MainActivity extends Activity {
         return television != null
                 ? television
                 : getPackageManager().getLaunchIntentForPackage(packageName);
+    }
+
+    /** Opens what an intent names, when something on this television does. */
+    private boolean view(final Intent intent) {
+        if (intent.resolveActivity(getPackageManager()) == null) {
+            return false;
+        }
+        runOnUiThread(new Runnable() {
+            @Override
+            public void run() {
+                try {
+                    startActivity(intent);
+                } catch (RuntimeException ignored) {
+                    // It went away between the two: nothing opens.
+                }
+            }
+        });
+        return true;
     }
 
     /** What the page calls, by the name `paapeosAndroid`. */
@@ -56,21 +78,23 @@ public final class MainActivity extends Activity {
             if (url == null || url.isEmpty()) {
                 return false;
             }
-            runOnUiThread(new Runnable() {
-                @Override
-                public void run() {
-                    try {
-                        Intent intent = new Intent(Intent.ACTION_VIEW, Uri.parse(url));
-                        if (intent.resolveActivity(getPackageManager()) != null) {
-                            startActivity(intent);
-                        }
-                    } catch (RuntimeException ignored) {
-                        // No application answers: the page is told so by the
-                        // false this method then returns.
-                    }
+            return view(new Intent(Intent.ACTION_VIEW, Uri.parse(url)));
+        }
+
+        /** Hands a video link to the first video application that takes it;
+         *  false when none does. */
+        @JavascriptInterface
+        public boolean openVideo(String url) {
+            if (url == null || url.isEmpty()) {
+                return false;
+            }
+            for (String app : VIDEO_APPS) {
+                Intent intent = new Intent(Intent.ACTION_VIEW, Uri.parse(url));
+                if (view(intent.setPackage(app))) {
+                    return true;
                 }
-            });
-            return true;
+            }
+            return false;
         }
 
         @JavascriptInterface
@@ -136,10 +160,11 @@ public final class MainActivity extends Activity {
      *  names the module reads from its page, so a value in the package and
      *  a value in the address mean the same thing. */
     private String query() {
-        String[] names = {"server", "probe-media", "probe-app"};
+        String[] names = {"server", "probe-media", "probe-app", "stream-app"};
         ArrayList<String> parts = new ArrayList<String>();
         for (String name : names) {
-            String value = meta("paapeos." + name);
+            // A manifest's names are written with '_'.
+            String value = meta("paapeos." + name.replace('-', '_'));
             if (value != null && !value.isEmpty()) {
                 try {
                     parts.add(name + "=" + URLEncoder.encode(value, "UTF-8"));

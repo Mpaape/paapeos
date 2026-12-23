@@ -586,6 +586,86 @@ async fn a_change_left_unchecked_by_a_stop_is_put_back_at_start() {
     assert_eq!(actions(&lab.store).await, ["exposure.undo Succeeded"]);
 }
 
+/// What a rule grants on a service gives its reach: to declare it, and to
+/// apply it for whom also acts on what publishes it. Never another's.
+#[tokio::test]
+async fn a_rule_says_who_changes_the_reach_of_a_service() {
+    use paapeos_core::access::Subject;
+    let Lab {
+        service, enforcer, ..
+    } = lab(true, route(Some(true), None), Arc::default(), false);
+    let mut services = service.services.clone();
+    services.push(ServiceInfo {
+        id: "wiki".into(),
+        ..services[0].clone()
+    });
+    let rules = "[services.player.people]\n\
+         bo = \"operate\"\ndi = \"operate\"\ncy = \"read\"\nzoe = \"none\"\n\
+         eva = { may = \"operate\", only = [\"media\"] }\n\
+         [services.cluster.people]\ndi = \"operate\"\nbo = \"read\"\n\
+         op = \"operate\"\ncy = \"operate\"\nzoe = \"operate\"\n\
+         [services.wiki.people]\nzoe = \"none\"\nop = \"operate\"\n";
+    let house = Arc::new(
+        service
+            .with_services(services)
+            .with_access(toml::from_str(rules).unwrap()),
+    );
+    let (yes, no) = (None, Some("role"));
+    // Whom; declaring player's; applying it; declaring wiki's.
+    for (name, role, declares, applies, other) in [
+        ("di", Role::Member, yes, yes, no),
+        ("di", Role::Viewer, yes, yes, no),
+        // On the service alone, nothing of what publishes it is written.
+        ("bo", Role::Member, yes, Some("service"), no),
+        ("cy", Role::Member, Some("service"), Some("service"), no),
+        (
+            "cy",
+            Role::Operator,
+            Some("service"),
+            Some("service"),
+            Some("service"),
+        ),
+        // Its media is not its reach.
+        ("eva", Role::Member, Some("service"), Some("service"), no),
+        ("zoe", Role::Member, no, no, no),
+        (
+            "zoe",
+            Role::Operator,
+            Some("service"),
+            Some("service"),
+            Some("service"),
+        ),
+        ("op", Role::Operator, Some("service"), Some("service"), yes),
+    ] {
+        let who = Principal {
+            name: name.into(),
+            role,
+        };
+        let view = house.viewed(&house.visible_to(&Subject::person(&who)));
+        let what = format!("{name} {role:?}");
+        let field = |error: ExposureError| match error {
+            ExposureError::Refused { field, .. } => field,
+            other => panic!("{what}: {other:?}"),
+        };
+        for (service, wanted) in [("player", declares), ("wiki", other)] {
+            let home = DeclareRequest {
+                service: service.into(),
+                reach: Reach::House,
+                ..open("", false)
+            };
+            let answer = view.declare_reach(&who, &home).await.map_err(field);
+            assert_eq!(answer.err(), wanted, "{what} declares {service}");
+            let offered = view.may_change_reach(Some(&who), service);
+            assert_eq!(offered, wanted.is_none(), "{what} is offered {service}");
+        }
+        let before = enforcer.calls.lock().unwrap().len();
+        let answer = view.apply_reach(&who, &apply(true)).await.map_err(field);
+        assert_eq!(answer.err(), applies, "{what} applies");
+        let after = enforcer.calls.lock().unwrap().len();
+        assert_eq!(after > before, applies.is_none(), "{what} wrote");
+    }
+}
+
 /// A lab with a second source, `edge`, after `cluster`: what it publishes,
 /// and its enforcer when it has one.
 fn with_edge(lab: &mut Lab, routes: Vec<Route>, enforcer: Option<Arc<Enforcer>>) {
@@ -610,6 +690,45 @@ fn elsewhere() -> Route {
         hosts: vec!["wiki.home.example.org".into()],
         ..route(Some(true), None)
     }
+}
+
+/// Applying is offered to whom acts on the source that publishes the
+/// service: acting on another that can apply is not enough.
+#[tokio::test]
+async fn applying_is_offered_only_to_whom_acts_on_what_publishes_the_service() {
+    use paapeos_core::access::Subject;
+    use paapeos_core::presentation::i18n::{I18n, Lang};
+    let mut lab = lab(true, elsewhere(), Arc::default(), false);
+    let edge = Arc::new(Enforcer::default());
+    with_edge(&mut lab, vec![route(Some(true), None)], Some(edge.clone()));
+    let rules = "[services.player.people]\nbo = \"operate\"\ndi = \"operate\"\n\
+         [services.cluster.people]\nbo = \"operate\"\ndi = \"read\"\n\
+         [services.edge.people]\nbo = \"read\"\ndi = \"operate\"\n";
+    let house = Arc::new(lab.service.with_access(toml::from_str(rules).unwrap()));
+    let i18n = I18n::load().unwrap();
+    for (name, applies) in [("bo", false), ("di", true)] {
+        let who = Principal {
+            name: name.into(),
+            role: Role::Viewer,
+        };
+        let view = house.viewed(&house.visible_to(&Subject::person(&who)));
+        let tx = crate::screens::Texts {
+            i18n: &i18n,
+            lang: Lang::En,
+            site: "lab",
+            adapters: &[],
+            caller: Some(&who),
+            asker: &paapeos_core::people::Asker::person(who.clone()),
+        };
+        let screen = view.security_service_screen("player", &tx).await.unwrap();
+        let screen = serde_json::to_string(&screen).unwrap();
+        assert!(screen.contains("exposure_declare"), "{name}: {screen}");
+        assert_eq!(screen.contains("exposure_apply"), applies, "{name}");
+        view.apply_reach(&who, &apply(true)).await.unwrap();
+        let wrote = !edge.calls.lock().unwrap().is_empty();
+        assert_eq!(wrote, applies, "{name}");
+    }
+    assert!(lab.enforcer.calls.lock().unwrap().is_empty());
 }
 
 #[tokio::test]

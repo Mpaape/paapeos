@@ -8,7 +8,7 @@
 //! program's next request, without a restart. Issuing and revoking are
 //! recorded in the audit log before anything changes.
 
-use paapeos_core::credentials::{valid_name, ActorKind, CredentialRecord, NewCredential};
+use paapeos_core::credentials::{valid_name, ActorKind, CredentialRecord, NewCredential, SsoBound};
 use paapeos_core::model::{time, AuditEvent, AuditOutcome, Principal, Role};
 use paapeos_core::people::{Own, OwnGrant};
 use paapeos_core::ports::{AuditLog, StateStore};
@@ -38,10 +38,22 @@ pub const MAX_OWN_CREDENTIALS: usize = 8;
 pub const OWN_KINDS: [ActorKind; 2] = [ActorKind::Agent, ActorKind::Client];
 /// The longest a credential may be issued for, in days.
 pub const MAX_DAYS: u64 = 3650;
+/// The longest, in seconds, a credential of somebody known only through
+/// single sign-on lasts after their last sign-in: 30 days.
+pub const SSO_LASTS: u64 = 30 * 86_400;
+/// The audit action of a sign-in extending one.
+pub const RENEW_ACTION: &str = "credential.renew";
 /// The audit action of issuing one.
 pub const CREATE_ACTION: &str = "credential.create";
 /// The audit action of revoking one.
 pub const REVOKE_ACTION: &str = "credential.revoke";
+
+/// When a credential of somebody from single sign-on ends, given what was
+/// asked for and that they are known to be there at `now`.
+fn sso_end(asked_until: Option<u64>, now: u64) -> u64 {
+    let latest = now.saturating_add(SSO_LASTS);
+    asked_until.map_or(latest, |asked| asked.min(latest))
+}
 
 /// Given only for a person signed in as themselves: whether a credential
 /// they issued is still theirs (ADR 44). It is how one who is no operator
@@ -110,6 +122,10 @@ pub struct Issue {
     /// The issuer's access generation in the roster, when they are one of its
     /// people (ADR 44).
     pub owner_generation: Option<u64>,
+    /// Who the issuer is at the identity provider, when they signed in
+    /// through single sign-on and are not a person of the roster (ADR 52):
+    /// the credential then lasts [`SSO_LASTS`] at most.
+    pub sso: Option<String>,
 }
 
 /// The credentials use case.
@@ -309,7 +325,7 @@ impl Credentials {
                 by.role.slug()
             )));
         }
-        let expires_at = match request.expires_in_days {
+        let mut expires_at = match request.expires_in_days {
             None => None,
             Some(days) if (1..=MAX_DAYS).contains(&days) => Some(now + days * 86_400),
             Some(_) => {
@@ -356,6 +372,20 @@ impl Credentials {
         if !operator && own.count() >= MAX_OWN_CREDENTIALS {
             return Err(CredentialError::OwnFull);
         }
+        // One issued by a credential rests on whoever that one rests on, so
+        // that it cannot outlast them.
+        let sso = issue.sso.or_else(|| {
+            let issuer = all.iter().find(|record| record.name == by.name)?;
+            Some(issuer.sso.as_ref()?.person.clone())
+        });
+        let sso = sso.map(|person| {
+            let asked_until = expires_at;
+            expires_at = Some(sso_end(asked_until, now));
+            SsoBound {
+                person,
+                asked_until,
+            }
+        });
         let record = CredentialRecord {
             id: issue.id,
             name: request.name,
@@ -368,6 +398,7 @@ impl Credentials {
             reads,
             last_used_at: None,
             owner_generation: issue.owner_generation,
+            sso,
         };
         let target = describe(&record);
         self.audit
@@ -553,6 +584,57 @@ impl Credentials {
             Some(error) => Err(error),
             None => Ok(revoked),
         }
+    }
+
+    /// Extends the live credentials that rest on `person`, who just signed
+    /// in through single sign-on as `signed_in`, to [`SSO_LASTS`] from
+    /// `now`, and never past what was asked for each. One with a role above
+    /// the one the provider gives them now is left to end, as is one that
+    /// already ended. Returns how many were extended.
+    ///
+    /// # Errors
+    ///
+    /// [`CredentialError::Store`], and [`CredentialError::NotAudited`] when
+    /// an extension cannot be recorded (that one is not made).
+    pub async fn renew_sso(
+        &self,
+        person: &str,
+        signed_in: &Principal,
+        now: u64,
+    ) -> Result<usize, CredentialError> {
+        let _lifecycle = self.lifecycle.write().await;
+        let mut renewed = 0;
+        for mut record in self.all().await? {
+            let Some(sso) = record.sso.as_ref().filter(|sso| sso.person == person) else {
+                continue;
+            };
+            let end = sso_end(sso.asked_until, now);
+            if !record.live(now)
+                || record.role > signed_in.role
+                || record.expires_at.is_none_or(|current| end <= current)
+            {
+                continue;
+            }
+            let target = describe(&record);
+            let renew = |outcome| event(&signed_in.name, RENEW_ACTION, &target, outcome, now);
+            self.audit
+                .record(renew(AuditOutcome::Requested))
+                .await
+                .map_err(|error| CredentialError::NotAudited(error.to_string()))?;
+            record.expires_at = Some(end);
+            let bytes = serde_json::to_vec(&record)
+                .map_err(|error| CredentialError::Store(error.to_string()))?;
+            let written = self.store.put(&key(&record.id), bytes).await;
+            let outcome = match &written {
+                Ok(()) => AuditOutcome::Succeeded,
+                Err(error) => AuditOutcome::Failed(error.to_string()),
+            };
+            let recorded = self.audit.record(renew(outcome)).await;
+            written.map_err(|error| CredentialError::Store(error.to_string()))?;
+            recorded.map_err(|error| CredentialError::NotAudited(error.to_string()))?;
+            renewed += 1;
+        }
+        Ok(renewed)
     }
 
     /// Removes last-use entries with no credential and name indexes that
@@ -783,7 +865,76 @@ mod tests {
             secret: SecretDigest([id; 32]),
             by_person: true,
             owner_generation: None,
+            sso: None,
         }
+    }
+
+    #[tokio::test]
+    async fn a_credential_of_somebody_from_single_sign_on_lasts_thirty_days() {
+        const DAY: u64 = 86_400;
+        let (credentials, _) = use_case();
+        let alex = operator();
+        let from_sso = |name: &str, id: u8, days: Option<u64>| {
+            let mut asked = issue(name, id);
+            asked.sso = Some("provider:alex".into());
+            asked.request.expires_in_days = days;
+            asked.request.role = Role::Operator;
+            asked
+        };
+        let ends = |record: &CredentialRecord| record.expires_at.map(|end| end / DAY);
+        let new = |asked: Issue| credentials.issue(&alex, asked, |_| false, 0);
+        let endless = new(from_sso("endless", 1, None)).await.unwrap();
+        let long = new(from_sso("long", 2, Some(365))).await.unwrap();
+        let short = new(from_sso("short", 3, Some(20))).await.unwrap();
+        assert_eq!(
+            [ends(&endless), ends(&long), ends(&short)],
+            [Some(30), Some(30), Some(20)]
+        );
+        // Anyone else's is as asked.
+        let house = new(issue("house", 4)).await.unwrap();
+        assert_eq!(house.expires_at, None);
+        // What one of those issues rests on the same person.
+        let program = Principal {
+            name: "endless".into(),
+            role: Role::Operator,
+        };
+        let mut asked = issue("child", 5);
+        asked.by_person = false;
+        let child = credentials
+            .issue(&program, asked, |_| false, 0)
+            .await
+            .unwrap();
+        assert_eq!(ends(&child), Some(30));
+
+        // Somebody else signing in changes nothing; their own sign-in on the
+        // tenth day moves the end to the fortieth, never past what was asked.
+        let now = 10 * DAY;
+        let other = credentials.renew_sso("provider:sam", &alex, now).await;
+        assert_eq!(other.unwrap(), 0);
+        assert_eq!(
+            credentials
+                .renew_sso("provider:alex", &alex, now)
+                .await
+                .unwrap(),
+            3
+        );
+        let after = credentials.list(&alex, None).await.unwrap();
+        let end_of = |name: &str| ends(after.iter().find(|r| r.name == name).unwrap());
+        for name in ["endless", "long", "child"] {
+            assert_eq!(end_of(name), Some(40), "{name}");
+        }
+        assert_eq!(end_of("short"), Some(20));
+        assert_eq!(end_of("house"), None);
+        // A lower role at the provider extends nothing above it, and what
+        // has ended stays ended.
+        let viewer = Principal {
+            name: "phone".into(),
+            role: Role::Viewer,
+        };
+        let renewed = credentials.renew_sso("provider:alex", &viewer, 20 * DAY);
+        assert_eq!(renewed.await.unwrap(), 1, "only the viewer's child");
+        let renewed = credentials.renew_sso("provider:alex", &alex, 41 * DAY);
+        assert_eq!(renewed.await.unwrap(), 1, "the child only: it was live");
     }
 
     fn use_case() -> (Credentials, Arc<MemoryStore>) {
