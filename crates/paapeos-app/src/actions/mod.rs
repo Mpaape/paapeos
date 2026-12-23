@@ -571,6 +571,11 @@ impl Service {
                 .requests
                 .iter()
                 .any(|provider| provider.request_id().is_some())
+        } else if id == MEDIA_REQUEST_CANCEL {
+            self.providers
+                .requests
+                .iter()
+                .any(|provider| provider.request_id().is_some() && provider.withdraws())
         } else if id == MEDIA_SUBTITLE {
             self.providers
                 .subtitles
@@ -843,6 +848,7 @@ impl Service {
             HOME_ACT => self.run_home(asker, actor, arguments).await,
             MEDIA_WATCH => self.run_watch(asker, arguments, lang).await,
             MEDIA_REQUEST => self.run_media_request(actor, arguments, lang).await,
+            MEDIA_REQUEST_CANCEL => self.run_media_request_cancel(actor, arguments, lang).await,
             MEDIA_SUBTITLE => self.run_media_subtitle(actor, arguments, lang).await,
             REPORTS_SOLVE => self.run_reports_solve(actor, &arguments).await,
             GAMING_WAKE | GAMING_WAKE_CANCEL => self.run_gaming(asker, &spec.id, arguments).await,

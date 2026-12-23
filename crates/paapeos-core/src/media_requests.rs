@@ -1,14 +1,16 @@
 //! Discover titles outside the library and request their acquisition.
 
 use serde::{Deserialize, Serialize};
+use std::collections::HashSet;
 use std::fmt;
 use std::str::FromStr;
 
 /// Kind of work in a request.
-#[derive(Clone, Copy, Debug, Deserialize, Serialize, PartialEq, Eq, Hash)]
+#[derive(Clone, Copy, Debug, Default, Deserialize, Serialize, PartialEq, Eq, Hash)]
 #[serde(rename_all = "lowercase")]
 pub enum Kind {
     /// A single film.
+    #[default]
     Movie,
     /// A television series.
     Tv,
@@ -83,7 +85,7 @@ impl FromStr for Wanted {
 }
 
 /// Current availability, checked again at submission.
-#[derive(Clone, Copy, Debug, Serialize, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Deserialize, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "lowercase")]
 pub enum Availability {
     /// May be requested.
@@ -128,8 +130,103 @@ pub struct Match {
     pub picture: Option<String>,
 }
 
+/// One season of a series, as it may be asked for.
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
+pub struct Season {
+    /// Its number.
+    pub number: u32,
+    /// How many episodes it has, when the manager knows.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub episodes: Option<u32>,
+    /// The day of its first episode, `YYYY-MM-DD`: past or to come.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub date: Option<String>,
+    /// Only [`Availability::Missing`] may be asked for.
+    pub state: Availability,
+}
+
+/// One title of a request manager, read for whoever is about to ask for it.
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
+pub struct WantedTitle {
+    /// The provider's identifier for this kind of work.
+    pub id: u64,
+    /// Film or series.
+    pub kind: Kind,
+    /// Name to show.
+    pub title: String,
+    /// Release year, empty if unknown.
+    pub year: String,
+    /// Short synopsis.
+    pub summary: String,
+    /// Where all of it is.
+    pub state: Availability,
+    /// Identifier on TVDB.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tvdb: Option<u64>,
+    /// Identifier on `IMDb`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub imdb: Option<String>,
+    /// The day the manager gives, `YYYY-MM-DD`: of a film its release, of a
+    /// series its next episode. Never a promise.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub date: Option<String>,
+    /// The seasons of a series that have episodes, the specials left out.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub seasons: Vec<Season>,
+    /// Whether the manager has a poster of it, as its adapter says.
+    #[serde(skip)]
+    pub poster: bool,
+    /// Where paapeOS serves that poster ([`Wanted::address`]).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub picture: Option<String>,
+}
+
+/// A language a subtitle may be asked for in.
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
+pub struct Spoken {
+    /// Two letters, as the subtitle manager writes them.
+    pub code: String,
+    /// Name to show.
+    pub name: String,
+}
+
+/// A title with what the caller may choose when asking for it.
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
+pub struct Askable {
+    /// The title.
+    #[serde(flatten)]
+    pub title: WantedTitle,
+    /// The caller may ask this manager.
+    pub can_request: bool,
+    /// The languages a subtitle may be asked for in with it; none where no
+    /// subtitle manager is open to the caller.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub subtitles: Vec<Spoken>,
+}
+
+/// What came of asking a manager for a title.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Asked {
+    /// Where the title is now.
+    pub state: Availability,
+    /// The manager's identifier of the request, when this made one.
+    pub request: Option<String>,
+}
+
+/// What came of taking a request back.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Withdrawn {
+    /// The manager follows it no more.
+    Done,
+    /// Something of it arrived, or it was refused: nothing was changed.
+    Finished,
+}
+
+/// The most seasons asked for at once.
+pub const SEASONS_MAX: usize = 100;
+
 /// A selection the caller has confirmed.
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Default, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Selection {
     /// Provider work identifier.
@@ -142,6 +239,57 @@ pub struct Selection {
     /// Required specifically when requesting every season of a series.
     #[serde(default)]
     pub all_seasons: bool,
+    /// Only these seasons of a series, in place of `all_seasons`.
+    #[serde(default)]
+    pub seasons: Option<Vec<u32>>,
+    /// The language of a subtitle to ask for once the title arrives.
+    #[serde(default)]
+    pub subtitle: Option<String>,
+}
+
+impl Selection {
+    /// Whether it says what is asked for: a film with no word of seasons; a
+    /// series with either all of them or a list of 1 to [`SEASONS_MAX`],
+    /// none twice.
+    ///
+    /// ```
+    /// use paapeos_core::media_requests::{Kind, Selection};
+    ///
+    /// let series = |all_seasons, seasons| Selection {
+    ///     id: 1399,
+    ///     kind: Kind::Tv,
+    ///     all_seasons,
+    ///     seasons,
+    ///     ..Selection::default()
+    /// };
+    /// assert!(series(true, None).is_whole());
+    /// assert!(series(false, Some(vec![2, 3])).is_whole());
+    /// for (all, seasons) in [
+    ///     (false, None),
+    ///     (true, Some(vec![2])),
+    ///     (false, Some(vec![])),
+    ///     (false, Some(vec![2, 2])),
+    ///     (false, Some((1..=101).collect())),
+    /// ] {
+    ///     assert!(!series(all, seasons).is_whole());
+    /// }
+    /// let film = Selection { kind: Kind::Movie, ..series(false, Some(vec![1])) };
+    /// assert!(!film.is_whole());
+    /// ```
+    #[must_use]
+    pub fn is_whole(&self) -> bool {
+        let seasons = match (self.kind, &self.seasons) {
+            (Kind::Movie, None) => !self.all_seasons,
+            (Kind::Tv, None) => self.all_seasons,
+            (Kind::Movie, Some(_)) => false,
+            (Kind::Tv, Some(seasons)) => {
+                !self.all_seasons
+                    && (1..=SEASONS_MAX).contains(&seasons.len())
+                    && seasons.iter().collect::<HashSet<_>>().len() == seasons.len()
+            }
+        };
+        self.id > 0 && seasons
+    }
 }
 
 /// Search results from a single source.
@@ -238,6 +386,10 @@ pub struct Tracked {
     pub asked_at: Option<String>,
     /// Whether the manager has a poster of it.
     pub poster: bool,
+    /// The seasons asked for, of a series.
+    pub seasons: Vec<u32>,
+    /// The day the manager gives, as [`WantedTitle::date`].
+    pub date: Option<String>,
 }
 
 /// What a media manager's queue says of one title.
@@ -282,6 +434,31 @@ pub struct Open {
     pub item: String,
 }
 
+/// How far the subtitle asked for with a title is.
+#[derive(Clone, Copy, Debug, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum SubtitleState {
+    /// The title has not arrived.
+    Waiting,
+    /// The title arrived and the search goes on.
+    Searching,
+    /// It is there; it may have come with the title.
+    Found,
+    /// The search ended without one, or without one for every episode.
+    NotFound,
+    /// It could not be searched for.
+    Failed,
+}
+
+/// The subtitle asked for with a title.
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
+pub struct WithSubtitle {
+    /// The language's code, as it was asked for.
+    pub code: String,
+    /// How far it is.
+    pub state: SubtitleState,
+}
+
 /// One request, followed to where it is now.
 #[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
 pub struct Followed {
@@ -318,6 +495,30 @@ pub struct Followed {
     /// Where paapeOS serves its poster ([`Wanted::address`]), when the
     /// manager has one.
     pub picture: Option<String>,
+    /// The seasons asked for, of a series, when the manager says them.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub seasons: Vec<u32>,
+    /// The day the manager gives, as [`WantedTitle::date`].
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub date: Option<String>,
+    /// The subtitle asked for with it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub subtitle: Option<WithSubtitle>,
+    /// Whether the caller may take it back now.
+    #[serde(default)]
+    pub can_cancel: bool,
+}
+
+impl Progress {
+    /// Whether nothing arrived and nobody refused it: a request that may be
+    /// taken back.
+    #[must_use]
+    pub fn is_open(self) -> bool {
+        !matches!(
+            self,
+            Progress::Partial | Progress::Available | Progress::Declined
+        )
+    }
 }
 
 /// A source that could not be read.

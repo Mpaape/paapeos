@@ -4,10 +4,11 @@
 use crate::media_follow::Looked;
 use crate::{ActionError, Admission, Service};
 use futures::future::join_all;
-use paapeos_core::media_requests::{Availability, Kind, Search, Selection, Source};
+use paapeos_core::media_requests::{Availability, Search, Selection, Source};
 use paapeos_core::model::{time, AuditEvent, AuditOutcome, Principal, Role};
 use paapeos_core::ports::{ProviderError, ProviderResult};
 use paapeos_core::service::Capability;
+use serde::Serialize;
 use std::time::Instant;
 
 /// Why a request could not be submitted.
@@ -21,8 +22,25 @@ pub enum RequestError {
     Missing,
     /// The provider did not confirm submission.
     Upstream,
+    /// No subtitle manager open to the caller offers the language.
+    Language,
+    /// Something of the request arrived, or it was refused: it is over.
+    Finished,
     /// The caller was throttled or the audit log was unavailable.
     Action(ActionError),
+}
+
+/// What came of asking for a title.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct Submitted {
+    /// Where the title is now.
+    pub state: Availability,
+    /// `<source>/<request id>`, when this made a request.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub request: Option<String>,
+    /// The language of the subtitle that is asked for once it arrives.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub subtitle: Option<String>,
 }
 
 impl Service {
@@ -163,60 +181,94 @@ impl Service {
         }
     }
 
-    /// Submit an explicitly confirmed selection. Only the authentication
-    /// layer may supply a verified live device session.
+    /// Writes down an attempt at `action`, and tells who follows actions.
+    pub(crate) async fn note(
+        &self,
+        who: &Principal,
+        action: &str,
+        target: &str,
+        outcome: AuditOutcome,
+    ) -> Result<(), RequestError> {
+        let not_audited = || {
+            RequestError::Action(ActionError::NotAudited(
+                "media request audit unavailable".into(),
+            ))
+        };
+        let event = AuditEvent {
+            id: String::new(),
+            via: None,
+            reason: None,
+            actor: who.name.clone(),
+            at: time::rfc3339(time::now_unix()),
+            action: action.into(),
+            target: target.into(),
+            operation: None,
+            outcome,
+        };
+        let audit = self.audit_log.as_ref().ok_or_else(not_audited)?;
+        audit
+            .record(event.clone())
+            .await
+            .map_err(|_| not_audited())?;
+        self.ran(&event).await;
+        Ok(())
+    }
+
+    /// Lets `who` attempt `action`, as often as the limit allows; without an
+    /// audit log nobody.
+    pub(crate) async fn admit_ask(
+        &self,
+        who: &Principal,
+        action: &str,
+        target: &str,
+    ) -> Result<(), RequestError> {
+        if self.audit_log.is_none() {
+            return Err(RequestError::Action(ActionError::NotAudited(
+                "media request audit unavailable".into(),
+            )));
+        }
+        let retry_after = match self
+            .throttle
+            .admit(&who.name, self.action_limit, Instant::now())
+        {
+            Admission::Allowed => return Ok(()),
+            Admission::FirstOver(retry_after) => {
+                let over = AuditOutcome::Refused("request limit exceeded".into());
+                self.note(who, action, target, over).await?;
+                retry_after
+            }
+            Admission::Over(retry_after) => retry_after,
+        };
+        Err(RequestError::Action(ActionError::TooMany { retry_after }))
+    }
+
+    /// Submit an explicitly confirmed selection, and remember who asked. Only
+    /// the authentication layer may supply a verified live device session.
     ///
     /// # Errors
     ///
-    /// Refused, invalid, throttled, unavailable source, or audit failure.
+    /// Refused, invalid, throttled, unavailable source, a subtitle's language
+    /// nobody offers, or audit failure.
     pub async fn request_media(
         &self,
         who: &Principal,
         device: Option<&str>,
         source: &str,
         selection: &Selection,
-    ) -> Result<Availability, RequestError> {
-        let Some(audit) = &self.audit_log else {
-            return Err(RequestError::Action(ActionError::NotAudited(
-                "media request audit unavailable".into(),
-            )));
+    ) -> Result<Submitted, RequestError> {
+        const AUDIT: &str = "media.request";
+        let shown: String = source.escape_default().take(80).collect();
+        let seasons = match selection.seasons.as_deref() {
+            Some(seasons) if selection.is_whole() => {
+                let numbers: Vec<String> = seasons.iter().map(|n| format!("s{n}")).collect();
+                format!(" {}", numbers.join(","))
+            }
+            _ => String::new(),
         };
-        let target: String = source.escape_default().take(80).collect();
-        let record = |outcome| {
-            let event = AuditEvent {
-                id: String::new(),
-                via: None,
-                reason: None,
-                actor: who.name.clone(),
-                at: time::rfc3339(time::now_unix()),
-                action: "media.request".into(),
-                target: format!("{target} {:?} {}", selection.kind, selection.id),
-                operation: None,
-                outcome,
-            };
-            async move {
-                audit.record(event.clone()).await.map_err(|_| {
-                    RequestError::Action(ActionError::NotAudited(
-                        "media request audit unavailable".into(),
-                    ))
-                })?;
-                self.ran(&event).await;
-                Ok::<(), RequestError>(())
-            }
-        };
-        match self
-            .throttle
-            .admit(&who.name, self.action_limit, Instant::now())
-        {
-            Admission::Allowed => {}
-            Admission::FirstOver(retry_after) => {
-                record(AuditOutcome::Refused("request limit exceeded".into())).await?;
-                return Err(RequestError::Action(ActionError::TooMany { retry_after }));
-            }
-            Admission::Over(retry_after) => {
-                return Err(RequestError::Action(ActionError::TooMany { retry_after }))
-            }
-        }
+        let target = format!("{shown} {:?} {}{seasons}", selection.kind, selection.id);
+        let note = |outcome| self.note(who, AUDIT, &target, outcome);
+        let refused = |why: &str| note(AuditOutcome::Refused(why.into()));
+        self.admit_ask(who, AUDIT, &target).await?;
         let provider = self
             .providers
             .requests
@@ -224,45 +276,65 @@ impl Service {
             .find(|p| p.request_id() == Some(source));
         let id = provider.map(|p| p.source.as_str());
         if !self.may_request(who, device, id, Capability::Requests) {
-            record(AuditOutcome::Refused("requests not granted".into())).await?;
+            refused("requests not granted").await?;
             return Err(RequestError::Forbidden);
         }
-        if !selection.confirm
-            || selection.id == 0
-            || selection.all_seasons != (selection.kind == Kind::Tv)
-        {
-            record(AuditOutcome::Refused(
-                "invalid or unconfirmed selection".into(),
-            ))
-            .await?;
+        if !selection.confirm || !selection.is_whole() {
+            refused("invalid or unconfirmed selection").await?;
             return Err(RequestError::Invalid);
         }
         let Some(provider) = provider else {
-            record(AuditOutcome::Refused("unknown source".into())).await?;
+            refused("unknown source").await?;
             return Err(RequestError::Missing);
         };
         if !self.operates(&provider.source, Capability::Requests) {
-            record(AuditOutcome::Refused("source granted for reading".into())).await?;
+            refused("source granted for reading").await?;
             return Err(RequestError::Forbidden);
         }
-        record(AuditOutcome::Requested).await?;
-        match tokio::time::timeout(
-            self.limit,
-            provider.request_title(selection.kind, selection.id),
-        )
-        .await
-        {
-            Ok(Ok(state)) => {
-                record(AuditOutcome::Succeeded).await?;
-                Ok(state)
+        let wish = match selection.subtitle.as_deref() {
+            None => None,
+            Some(language) => {
+                let wish = self.wish(who, language).await;
+                if wish.is_none() {
+                    refused("no such language of subtitles").await?;
+                    return Err(RequestError::Language);
+                }
+                wish
+            }
+        };
+        note(AuditOutcome::Requested).await?;
+        let ask =
+            provider.request_title_as(selection.kind, selection.id, selection.seasons.as_deref());
+        let asked = match tokio::time::timeout(self.limit, ask).await {
+            Ok(Ok(asked)) => asked,
+            // A season the series does not have.
+            Ok(Err(ProviderError::NotFound(_))) if selection.seasons.is_some() => {
+                refused("no such title or season").await?;
+                return Err(RequestError::Invalid);
             }
             _ => {
-                record(AuditOutcome::Failed(
+                note(AuditOutcome::Failed(
                     "request unconfirmed by provider".into(),
                 ))
                 .await?;
-                Err(RequestError::Upstream)
+                return Err(RequestError::Upstream);
+            }
+        };
+        let mut subtitle = None;
+        if let Some(request) = &asked.request {
+            let title = (selection.kind, selection.id);
+            let now = time::now_unix();
+            match self.remember(who, source, request, title, wish, now).await {
+                Ok(()) => subtitle.clone_from(&selection.subtitle),
+                // The request stands; only an operator can take it back.
+                Err(error) => tracing::warn!(%error, "who asked for a title was not kept"),
             }
         }
+        note(AuditOutcome::Succeeded).await?;
+        Ok(Submitted {
+            state: asked.state,
+            request: asked.request.map(|request| format!("{source}/{request}")),
+            subtitle,
+        })
     }
 }

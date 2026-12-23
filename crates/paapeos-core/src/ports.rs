@@ -665,6 +665,71 @@ pub trait RequestProvider: Send + Sync {
         Err(ProviderError::Unsupported("requests unavailable".into()))
     }
 
+    /// The same, of only some `seasons` of a series when they are given, and
+    /// with the identifier of the request this made. A season that is not
+    /// missing any more is left out.
+    ///
+    /// # Errors
+    ///
+    /// As [`request_title`](Self::request_title);
+    /// [`ProviderError::NotFound`] for a season the series does not have,
+    /// [`ProviderError::Unsupported`] when seasons cannot be chosen.
+    async fn request_title_as(
+        &self,
+        kind: crate::media_requests::Kind,
+        id: u64,
+        seasons: Option<&[u32]>,
+    ) -> ProviderResult<crate::media_requests::Asked> {
+        if seasons.is_some() {
+            return Err(ProviderError::Unsupported("seasons unavailable".into()));
+        }
+        let state = self.request_title(kind, id).await?;
+        Ok(crate::media_requests::Asked {
+            state,
+            request: None,
+        })
+    }
+
+    /// Whether [`wanted_title`](Self::wanted_title) answers, so that a front
+    /// end offers a choice of seasons.
+    fn tells_titles(&self) -> bool {
+        false
+    }
+
+    /// One title with what may be asked for of it, read now.
+    ///
+    /// # Errors
+    ///
+    /// [`ProviderError::NotFound`] when there is none that may be asked for,
+    /// [`ProviderError::Unsupported`] when the manager tells none, or another
+    /// provider error.
+    async fn wanted_title(
+        &self,
+        _kind: crate::media_requests::Kind,
+        _id: u64,
+    ) -> ProviderResult<crate::media_requests::WantedTitle> {
+        Err(ProviderError::Unsupported("titles unavailable".into()))
+    }
+
+    /// Whether [`withdraw`](Self::withdraw) does anything.
+    fn withdraws(&self) -> bool {
+        false
+    }
+
+    /// Takes a request back, by the identifier in
+    /// [`Tracked`](crate::media_requests::Tracked), unless something of it
+    /// arrived. Nothing downloaded is deleted. Whether the caller may is
+    /// decided before.
+    ///
+    /// # Errors
+    ///
+    /// [`ProviderError::NotFound`] when there is no such request,
+    /// [`ProviderError::Unsupported`] when the manager takes none back, or
+    /// another provider error.
+    async fn withdraw(&self, _request: &str) -> ProviderResult<crate::media_requests::Withdrawn> {
+        Err(ProviderError::Unsupported("cancelling unavailable".into()))
+    }
+
     /// The name of the work `id`, for a sentence about it.
     ///
     /// # Errors
@@ -754,6 +819,15 @@ pub trait SubtitleProvider: Send + Sync {
         _work: &crate::media_subtitles::Work,
     ) -> ProviderResult<crate::media_subtitles::Subtitled> {
         Err(ProviderError::Unsupported("subtitles unavailable".into()))
+    }
+
+    /// The languages the house has subtitles in.
+    ///
+    /// # Errors
+    ///
+    /// The manager is unavailable or does not say.
+    async fn languages(&self) -> ProviderResult<Vec<crate::media_subtitles::Language>> {
+        Err(ProviderError::Unsupported("languages unavailable".into()))
     }
 
     /// Search for the best subtitle of `work` in `language` and wait for the

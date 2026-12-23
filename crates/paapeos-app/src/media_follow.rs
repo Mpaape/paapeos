@@ -178,6 +178,10 @@ fn join(tracked: Vec<(String, Tracked)>, fetching: &[Fetching]) -> Vec<Followed>
                 tvdb: one.tvdb,
                 open: None,
                 picture,
+                seasons: one.seasons,
+                date: one.date,
+                subtitle: None,
+                can_cancel: false,
             };
             // Without the id a queue goes by, nothing says how far it is.
             let known = match one.kind {
@@ -288,6 +292,7 @@ impl Service {
         items.sort_by(|a, b| b.asked_at.cmp(&a.asked_at));
         items.truncate(NEWEST);
         self.find_opens(&mut items).await;
+        self.add_what_is_ours(who, &mut items).await;
 
         Ok(Following {
             can_request: self.can_request(who, device),
@@ -395,6 +400,8 @@ mod tests {
             asked_by: Some("ana".into()),
             asked_at: Some(format!("2026-12-{day:02}T18:00:00.000Z")),
             poster: false,
+            seasons: Vec::new(),
+            date: None,
         }
     }
 

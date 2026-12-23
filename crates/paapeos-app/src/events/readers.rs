@@ -125,6 +125,16 @@ impl Readers {
             .collect()
     }
 
+    /// The generation and the role of the person `name`, when the roster has
+    /// them.
+    pub(crate) fn known(&self, name: &str) -> Option<(u64, Role)> {
+        let roster = self.roster.as_ref()?;
+        let roster = roster.read().unwrap_or_else(PoisonError::into_inner);
+        roster
+            .get(name)
+            .map(|person| (person.generation, person.role))
+    }
+
     /// Who asks with a request.
     pub(super) fn caller(&self, subject: &Subject<'_>) -> Reader {
         Reader {

@@ -27,6 +27,9 @@
 //!   the search is a job of `GET /api/system/jobs`, which the answer does not
 //!   name: it is known by its `job_name`, `Searching subtitles` until it
 //!   starts and `Searching PT for {title}` then.
+//!
+//! `GET /api/system/languages` lists every language with `code2`, `name` and
+//! `enabled`, which says that it is one of the house's.
 
 use crate::http::{base, expect, json, secret, send, text};
 use async_trait::async_trait;
@@ -45,6 +48,9 @@ const WANTED_PAGE: &str = "10";
 /// How long the lists of films and of series are kept: only which id is which
 /// title, never what subtitles it has.
 const LISTED_TTL: Duration = Duration::from_secs(300);
+/// The same for a title the list does not hold: one that arrived a moment ago
+/// is looked for again.
+const UNLISTED_TTL: Duration = Duration::from_secs(15);
 /// The longest one search may keep its request open, in the versions that
 /// answer when it ends.
 const SEARCH_LIMIT: Duration = Duration::from_secs(120);
@@ -76,6 +82,7 @@ pub struct Bazarr {
     subtitle_id: Option<String>,
     films: Kept,
     series: Kept,
+    languages: Mutex<Option<(Instant, Vec<Language>)>>,
     job_interval: Duration,
 }
 
@@ -90,6 +97,7 @@ impl Bazarr {
             subtitle_id: None,
             films: Kept::default(),
             series: Kept::default(),
+            languages: Mutex::default(),
             job_interval: JOB_INTERVAL,
         }
     }
@@ -109,16 +117,16 @@ impl Bazarr {
         json(request, "bazarr").await
     }
 
-    /// Every film or every series the manager has, read at most every five
-    /// minutes.
-    async fn listed(&self, kind: WorkKind) -> ProviderResult<Arc<Vec<Listed>>> {
+    /// Every film or every series the manager has, read at most once in
+    /// `every`.
+    async fn listed(&self, kind: WorkKind, every: Duration) -> ProviderResult<Arc<Vec<Listed>>> {
         let (kept, path, id) = match kind {
             WorkKind::Film => (&self.films, "/api/movies", "/radarrId"),
             WorkKind::Episode => (&self.series, "/api/series", "/sonarrSeriesId"),
         };
         let mut kept = kept.lock().await;
         if let Some((at, list)) = kept.as_ref() {
-            if at.elapsed() < LISTED_TTL {
+            if at.elapsed() < every {
                 return Ok(list.clone());
             }
         }
@@ -130,7 +138,10 @@ impl Bazarr {
     /// `work` as the manager has it now: the title of the film or the series,
     /// and the record with its subtitles.
     async fn record(&self, work: &Work) -> ProviderResult<Option<(String, Value)>> {
-        let list = self.listed(work.kind).await?;
+        let mut list = self.listed(work.kind, LISTED_TTL).await?;
+        if !matches!(find(&list, work), Ok(Some(_))) {
+            list = self.listed(work.kind, UNLISTED_TTL).await?;
+        }
         let Some(listed) = find(&list, work)? else {
             return Ok(None);
         };
@@ -259,6 +270,16 @@ impl SubtitleProvider for Bazarr {
             .unwrap_or_default())
     }
 
+    async fn languages(&self) -> ProviderResult<Vec<Language>> {
+        let mut kept = self.languages.lock().await;
+        if let Some((_, languages)) = kept.as_ref().filter(|(at, _)| at.elapsed() < LISTED_TTL) {
+            return Ok(languages.clone());
+        }
+        let languages = parse_enabled(&self.get("/api/system/languages", &[]).await?)?;
+        *kept = Some((Instant::now(), languages.clone()));
+        Ok(languages)
+    }
+
     async fn ask_subtitle(&self, work: &Work, language: &str) -> ProviderResult<Asked> {
         let missing = || ProviderError::NotFound("bazarr: it does not have this title".into());
         let (title, record) = self.record(work).await?.ok_or_else(missing)?;
@@ -302,6 +323,23 @@ fn job_name(title: &str, language: &Language) -> String {
         "Searching {}{kind} for {title}",
         language.code.to_uppercase()
     )
+}
+
+/// Reads `GET /api/system/languages`: those turned on.
+fn parse_enabled(body: &Value) -> ProviderResult<Vec<Language>> {
+    Ok(expect(Some(body), "bazarr", "language")?
+        .iter()
+        .filter(|item| item["enabled"].as_bool() == Some(true))
+        .filter_map(|item| {
+            let code = text(item, "/code2").filter(|code| !code.is_empty())?;
+            Some(Language {
+                name: text(item, "/name").unwrap_or_else(|| code.clone()),
+                code,
+                forced: false,
+                hi: false,
+            })
+        })
+        .collect())
 }
 
 /// Reads `GET /api/system/jobs`.
@@ -701,6 +739,8 @@ mod tests {
         search: Search,
         searches: std::sync::Mutex<Vec<String>>,
         lists: std::sync::atomic::AtomicUsize,
+        /// A film that arrived after the first look.
+        late: std::sync::atomic::AtomicBool,
         looks: std::sync::atomic::AtomicUsize,
     }
 
@@ -725,11 +765,23 @@ mod tests {
             }
             (_, "/api/movies") => {
                 assert!(
-                    ["", "radarrid%5B%5D=2"].contains(&query.as_str()),
+                    ["", "radarrid%5B%5D=2", "radarrid%5B%5D=3"].contains(&query.as_str()),
                     "{query}"
                 );
-                fixture("movies")
+                let mut body = fixture("movies");
+                if manager.late.load(SeqCst) {
+                    let mut film = body["data"][0].clone();
+                    film["radarrId"] = 3.into();
+                    film["imdbId"] = "tt0000003".into();
+                    body["data"].as_array_mut().unwrap().push(film);
+                }
+                body
             }
+            (_, "/api/system/languages") => json!([
+                { "name": "English", "code2": "en", "code3": "eng", "enabled": true },
+                { "name": "French", "code2": "fr", "code3": "fra", "enabled": false },
+                { "name": "Portuguese", "code2": "pt", "code3": "por", "enabled": true },
+            ]),
             (_, "/api/series") => {
                 manager.lists.fetch_add(1, SeqCst);
                 fixture("series")
@@ -784,6 +836,7 @@ mod tests {
             search,
             searches: std::sync::Mutex::default(),
             lists: 0.into(),
+            late: false.into(),
             looks: 0.into(),
         });
         let app = axum::Router::new()
@@ -866,6 +919,31 @@ mod tests {
             ));
         }
         assert!(manager.searches.lock().unwrap().is_empty());
+    }
+
+    #[tokio::test]
+    async fn a_title_that_arrived_a_moment_ago_is_looked_for_again() {
+        let (bazarr, manager, _files) = manager(Search::Waits { finds: false }).await;
+        let late = work(json!({"kind": "film", "imdb": "tt0000003"}));
+        assert!(!bazarr.subtitles_of(&late).await.unwrap().known);
+        manager
+            .late
+            .store(true, std::sync::atomic::Ordering::SeqCst);
+        // Not at once: whoever asks again and again reads one list.
+        assert!(!bazarr.subtitles_of(&late).await.unwrap().known);
+        if let Some((read, _)) = bazarr.films.lock().await.as_mut() {
+            *read -= UNLISTED_TTL;
+        }
+        assert!(bazarr.subtitles_of(&late).await.unwrap().known);
+    }
+
+    #[tokio::test]
+    async fn the_languages_are_those_of_the_house() {
+        let (bazarr, ..) = manager(Search::Waits { finds: false }).await;
+        let languages = bazarr.languages().await.unwrap();
+        let codes: Vec<&str> = languages.iter().map(|one| one.code.as_str()).collect();
+        assert_eq!(codes, ["en", "pt"]);
+        assert!(parse_enabled(&json!({"error": "x"})).is_err());
     }
 
     #[tokio::test]
