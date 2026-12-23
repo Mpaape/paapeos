@@ -134,23 +134,25 @@ pub(crate) async fn section_apps(
 ) -> Answer {
     // A personal section's readers (ADR 25) narrow who sees its apps too:
     // to anyone else it is no section (ADR 22).
-    if let Some(section) = state.sections.get(&id) {
-        if !crate::controllers::personal::seen_by(section, &caller) {
-            return Err(refusal(AppRefusal::new(
-                AppRefusalKind::NotFound,
-                "no such section",
-            )));
-        }
-    }
+    let Some(section) = state
+        .sections
+        .get(&id)
+        .filter(|section| crate::controllers::personal::seen_by(section, &caller))
+    else {
+        return Err(refusal(AppRefusal::new(
+            AppRefusalKind::NotFound,
+            "no such section",
+        )));
+    };
     let lang = lang_from(&headers, state.server.default_lang);
     let asker = caller.asker();
     let texts = state.texts_as(lang, &asker);
-    if id == paapeos_core::studio::SECTION && state.sections.get(&id).is_some() {
+    if id == paapeos_core::studio::SECTION {
         return Ok(ok(studio_section(&state, &caller, &texts, &id).await));
     }
     let apps = apps(&state)?;
     let lead = state.service.section_lead(&id, &texts).await;
-    apps.section_screen_led(&id, &texts, lead)
+    apps.section_screen_led(section, &texts, lead)
         .await
         .map(ok)
         .map_err(failure)

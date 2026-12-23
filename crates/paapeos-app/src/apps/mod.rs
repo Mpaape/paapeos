@@ -1588,35 +1588,32 @@ impl Apps {
     /// [`AppRefusalKind::NotFound`] for an unknown section, or
     /// [`AppError::Unavailable`] when the store cannot be read.
     pub async fn section_screen(&self, section: &str, tx: &Texts<'_>) -> Result<Screen, AppError> {
-        self.section_screen_led(section, tx, Vec::new()).await
+        let Some(declaration) = self.settings.sections.get(section) else {
+            return Err(no_section(section));
+        };
+        self.section_screen_led(declaration, tx, Vec::new()).await
     }
 
     /// Like [`section_screen`](Self::section_screen), with `lead` first: what
     /// the section shows of its own (ADR 26), such as the home in a section
-    /// `home`. The section is empty only when both are.
+    /// `home`. The section is empty only when both are. It is given whole,
+    /// since the server adds some that no app can be placed in
+    /// ([`paapeos_core::sections::IMPLICIT`]).
     ///
     /// # Errors
     ///
     /// As [`section_screen`](Self::section_screen).
     pub async fn section_screen_led(
         &self,
-        section: &str,
+        declaration: &SectionDeclaration,
         tx: &Texts<'_>,
         lead: Vec<Block>,
     ) -> Result<Screen, AppError> {
         // A section the reader is not in the audience of is no section to
         // them: it is not said to exist (ADR 22).
-        let Some(declaration) = self
-            .settings
-            .sections
-            .get(section)
-            .filter(|declaration| declaration.shown_to(tx.caller))
-        else {
-            return Err(AppError::refused(
-                AppRefusalKind::NotFound,
-                format!("no section \"{}\"", clean_to(section, 64)),
-            ));
-        };
+        if !declaration.shown_to(tx.caller) {
+            return Err(no_section(declaration.id.as_str()));
+        }
         let lang = tx.lang.code();
         let mut blocks = lead;
         blocks.extend(self.section_blocks(declaration, tx).await?);
@@ -2141,6 +2138,13 @@ impl Apps {
         }
         Ok(count)
     }
+}
+
+fn no_section(id: &str) -> AppError {
+    AppError::refused(
+        AppRefusalKind::NotFound,
+        format!("no section \"{}\"", clean_to(id, 64)),
+    )
 }
 
 fn not_installed(id: &str) -> AppError {

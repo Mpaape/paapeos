@@ -620,21 +620,33 @@ async fn last_run(lab: &Lab, of: &str) -> Run {
 /// navigation and a member does not; the screen's "Look now" scans and shows
 /// the updates again.
 async fn the_navigation_leads_to_updates_and_looking_now_comes_back(lab: &Lab) {
-    let read = |token: &'static str| {
-        let url = format!("{}/api/v1/sections", lab.url());
+    let read = |path: &'static str, token: &'static str| {
+        let url = format!("{}/{path}", lab.url());
         async move {
             let response = reqwest::Client::new()
                 .get(url)
                 .bearer_auth(token)
                 .send()
-                .await;
-            response.unwrap().text().await.unwrap()
+                .await
+                .unwrap();
+            (response.status().as_u16(), response.text().await.unwrap())
         }
     };
-    let viewer = read(support::VIEWER_TOKEN).await;
+    let (_, viewer) = read("api/v1/sections", support::VIEWER_TOKEN).await;
     assert!(viewer.contains("\"updates\""), "{viewer}");
-    let member = read(MEMBER_TOKEN).await;
+    let (_, member) = read("api/v1/sections", MEMBER_TOKEN).await;
     assert!(!member.contains("\"updates\""), "{member}");
+    // What the navigation leads to is there: the page, and its screen.
+    for path in [
+        "sections/updates",
+        "api/v1/sections/updates/screen",
+        "api/v1/sections/updates/apps",
+    ] {
+        let (status, body) = read(path, support::VIEWER_TOKEN).await;
+        assert_eq!(status, 200, "{path}: {body}");
+        let (status, body) = read(path, MEMBER_TOKEN).await;
+        assert!(matches!(status, 403 | 404), "{path}: {status} {body}");
+    }
     let screen = lab.operator.open(&Target::Updates).await.unwrap().screen;
     let look = screen
         .blocks
