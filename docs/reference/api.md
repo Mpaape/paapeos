@@ -469,9 +469,14 @@ A screen built for a caller who may act carries commands: a button in a table ce
 | Method | Path | Kind | Access | Summary |
 |---|---|---|---|---|
 | `POST` | `/api/v1/ui/open` | api | read | The screen of a place a screen leads to ({kind, ...} as a card or cell carried it), as generic blocks, translated: for any front end |
+| `POST` | `/api/v1/qr` | api | act | The QR code of a text ({text}, at most 2 KiB) as {side, path}, for a front end that shows a secret once; nothing is logged or kept |
 | `POST` | `/api/v1/commands` | api | act | Run a screen's command or form ({command, fields?}) for any front end: answers where to go, or a screen to show (the form again, a result, a refusal); the use case checks the role and audits |
 
-The body is `{"command": <the command as the screen carried it>, "fields": {"<name>": "<value>"}}`. The answer is always `{"outcome": "done", "target": <a place>}` or `{"outcome": "screen", "screen": <a screen>}`, with a status that says how it went: `200`, `400` (a command this server does not know), `403` (the role may not), `404`, `409`, `422` (the form again, with what is wrong), `429` or `503`. A body that is not a request gets `400` and `{"error"}`.
+The body is `{"command": <the command as the screen carried it>, "fields": {"<name>": "<value>"}}`. The answer is always `{"outcome": "done", "target": <a place>, "message"?: "<sentence>"}` or `{"outcome": "screen", "screen": <a screen>}`, with a status that says how it went: `200`, `202` (asked for and still under way: a command that names a place goes there all the same), `400` (a command this server does not know), `403` (the role may not), `404`, `409`, `422` (the form again, with what is wrong), `429` or `503`. A body that is not a request gets `400` and `{"error"}`.
+
+`message` is what the action said of what it did, when it said something: a front end shows it once, at the place. A call that names no place answers a `screen` with a notice, which holds the operation's id; a call that makes something no screen could name, a study deck, answers `done` with its place.
+
+A `secret` block holds text shown once. `POST /api/v1/qr` with `{"text": "..."}` (at most 2 KiB, `413` above) answers its QR code as `{"side": <modules of one side, with the four of margin>, "path": "<the d of the dark squares>"}`: a front end draws a white square of `side` by `side` and that path in black. The answer is `no-store`, and the text is neither logged, audited nor kept.
 
 ### Visual shell
 

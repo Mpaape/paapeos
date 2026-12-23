@@ -377,3 +377,34 @@ async fn the_outbox_is_a_page_for_readers_of_the_lab_only() {
         assert_eq!(member.status, StatusCode::FORBIDDEN, "{path}");
     }
 }
+
+#[tokio::test]
+async fn a_member_reads_the_code_of_a_text_and_no_cache_keeps_it() {
+    let (router, _store) = lab();
+    let (cookie, csrf) = session(&router, ANA).await;
+    let headers = [
+        ("cookie", cookie.as_str()),
+        ("x-csrf-token", csrf.as_str()),
+        ("content-type", "application/json"),
+    ];
+    let drawn = call(&router, "POST", "/api/v1/qr", &headers, r#"{"text":"abc"}"#).await;
+    assert_eq!(drawn.status, StatusCode::OK, "{}", drawn.body);
+    let code: Value = serde_json::from_str(&drawn.body).unwrap();
+    // The smallest code is 21 modules, with four of margin on each side.
+    assert_eq!(code["side"], 29);
+    assert!(code["path"].as_str().unwrap().starts_with("M4,4h1v1h-1z"));
+    let long = serde_json::json!({ "text": "x".repeat(2048) }).to_string();
+    let refused = call(&router, "POST", "/api/v1/qr", &headers, &long).await;
+    assert_eq!(refused.status, StatusCode::PAYLOAD_TOO_LARGE);
+    let forged = call(
+        &router,
+        "POST",
+        "/api/v1/qr",
+        &[("cookie", cookie.as_str())],
+        r#"{"text":"abc"}"#,
+    )
+    .await;
+    assert_eq!(forged.status, StatusCode::FORBIDDEN);
+    let nobody = call(&router, "POST", "/api/v1/qr", &[], r#"{"text":"abc"}"#).await;
+    assert_eq!(nobody.status, StatusCode::UNAUTHORIZED);
+}

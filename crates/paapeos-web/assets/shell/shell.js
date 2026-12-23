@@ -701,16 +701,81 @@
     });
     return h('section', { class: 'blk' }, heading(b.title), b.note ? h('p', { class: 'note' }, b.note) : null, f);
   }
-  function block(b, ctx) {
+  /* ---------- a secret: shown once, read by a camera or copied, never read again ---------- */
+  const copy = (text, then) => navigator.clipboard && navigator.clipboard.writeText(text).then(() => { S.toast(T.copied); if (then) then(); }, () => S.toast(T.failed));
+  /* the code is the server's: the page draws its squares as nodes, since its
+     content policy loads pictures from this server only */
+  function qrCode(box, text, label, failed) {
+    api('POST', '/api/v1/qr', { text }).then(r => {
+      if (!r.ok || !r.body || !r.body.path) { box.remove(); failed(); return; }
+      const make = (tag, attrs) => { const el = document.createElementNS(ns, tag); for (const [k, v] of Object.entries(attrs)) el.setAttribute(k, v); return el; };
+      const side = r.body.side;
+      const svg = make('svg', { viewBox: `0 0 ${side} ${side}`, role: 'img', 'aria-label': label, 'shape-rendering': 'crispEdges' });
+      svg.append(make('rect', { width: side, height: side, fill: '#fff' }), make('path', { d: r.body.path, fill: '#000' }));
+      box.append(svg);
+    }, () => { box.remove(); failed(); });
+  }
+  /* `alone`: the screen is this secret and nothing else, so one button ends it */
+  function secret(b, ctx, alone) {
+    const read = el => { const view = el.closest('.scr'); if (view) view.dataset.read = '1'; };
+    const out = h('section', { class: 'blk secret' }, heading(b.title, alone ? 'h2' : 'h4'), h('p', {}, b.note));
+    /* a whole file is folded away; a line is shown */
+    const long = String(b.text).trim().split('\n').length > 2;
+    const shown = h('div', { class: 'code' }, h('pre', { tabindex: '0', hidden: long && b.qr }, b.text));
+    const take = h('button', { class: 'btn', type: 'button' }, T.secret_copy);
+    take.addEventListener('click', () => copy(b.text, () => read(take)));
+    const acts = h('div', { class: 'acts two' }, take);
+    if (long && b.qr) {
+      const see = h('button', { class: 'btn', type: 'button', 'aria-expanded': 'false' }, T.secret_show);
+      const fold = open => { shown.firstChild.hidden = !open; see.textContent = open ? T.secret_hide : T.secret_show; see.setAttribute('aria-expanded', String(open)); };
+      see.addEventListener('click', () => fold(shown.firstChild.hidden));
+      acts.append(see);
+      out.fold = fold;
+    }
+    if (b.qr) {
+      const box = h('div', { class: 'qrc' });
+      out.append(box);
+      qrCode(box, b.text, b.title, () => { if (out.fold) out.fold(true); });
+    }
+    out.append(h('div', { class: 'once' }, warnIcon(), h('p', {}, h('strong', {}, T.secret_once), h('span', {}, T.secret_once_hint))));
+    if (alone) {
+      const done = h('button', { class: 'btn acc wide', type: 'button' }, T.secret_done);
+      done.addEventListener('click', () => { read(done); if (!backIn(ctx)) closeWin(ctx, true); });
+      out.append(done);
+    }
+    out.append(h('div', { class: 'rest' }, long && b.qr ? h('p', { class: 'note' }, T.secret_here) : null, shown, acts));
+    return out;
+  }
+  const warnIcon = () => { const icon = lineSvg('M12 4 2.8 20h18.4zM12 10v4.5M12 17.4v.1'); icon.setAttribute('stroke-width', '2'); icon.setAttribute('stroke-linejoin', 'round'); return icon; };
+  /* the view a window shows, while it holds a secret nobody has taken yet */
+  const unread = win => { const v = win.views[win.views.length - 1]; return v && v.node.dataset.secret && !v.node.dataset.read && !win.broken ? v : null; };
+  /* leaving it is asked once: `go` leaves */
+  function mayLeave(win, go) {
+    const v = unread(win);
+    if (!v) return true;
+    const old = v.node.querySelector('.leave');
+    if (old) old.remove();
+    const yes = h('button', { class: 'btn danger', type: 'button' }, T.secret_go);
+    const no = h('button', { class: 'btn', type: 'button' }, T.secret_stay);
+    const box = h('div', { class: 'confirm leave', role: 'alertdialog', 'aria-label': T.secret_leave }, h('p', { class: 'cq' }, T.secret_leave), h('div', { class: 'acts' }, no, yes));
+    no.addEventListener('click', () => box.remove());
+    yes.addEventListener('click', () => { v.node.dataset.read = '1'; box.remove(); go(); });
+    v.node.prepend(box);
+    win.body.scrollTop = 0;
+    no.focus();
+    return false;
+  }
+  function block(b, ctx, alone) {
     switch (b && b.type) {
+      case 'secret': return secret(b, ctx, alone);
       case 'hero': return h('section', { class: 'hero h-' + wordOf(b.health) }, b.eyebrow ? h('span', { class: 'eb' }, b.eyebrow) : null, h('p', { class: 'lead' }, b.headline),
         (b.facts || []).length ? h('dl', { class: 'facts' }, b.facts.map(f => h('div', {}, h('dt', {}, f.label), h('dd', {}, f.value)))) : null);
       case 'table': return table(b, ctx);
       case 'cards': return h('section', { class: 'blk' }, heading(b.title), h('div', { class: 'cards c-' + (b.style || 'panel') }, (b.cards || []).map(c => card(c, ctx))));
       case 'notice': {
-        const copy = b.code ? h('button', { class: 'lnk', type: 'button' }, '⧉') : null;
-        if (copy) { copy.setAttribute('aria-label', T.copy); copy.setAttribute('title', T.copy); copy.addEventListener('click', () => navigator.clipboard && navigator.clipboard.writeText(b.code).then(() => S.toast(T.copied), () => S.toast(T.failed))); }
-        return h('section', { class: 'blk notice t-' + (b.tone || 'empty') }, heading(b.title), h('p', {}, b.text), b.detail ? h('p', { class: 'note' }, b.detail) : null, b.code ? h('div', { class: 'code' }, h('pre', { tabindex: '0' }, b.code), copy) : null);
+        const copier = b.code ? h('button', { class: 'lnk', type: 'button' }, '⧉') : null;
+        if (copier) { copier.setAttribute('aria-label', T.copy); copier.setAttribute('title', T.copy); copier.addEventListener('click', () => copy(b.code)); }
+        return h('section', { class: 'blk notice t-' + (b.tone || 'empty') }, heading(b.title), h('p', {}, b.text), b.detail ? h('p', { class: 'note' }, b.detail) : null, b.code ? h('div', { class: 'code' }, h('pre', { tabindex: '0' }, b.code), copier) : null);
       }
       case 'form': return form(b, ctx);
       case 'log': return h('section', { class: 'blk' }, heading(b.title), b.note ? h('p', { class: 'note' }, b.note) : null,
@@ -721,8 +786,10 @@
   function screen(sc, ctx) {
     const out = h('div', { class: 'scr' });
     const first = (sc.blocks || [])[0];
-    if (!first || first.type !== 'hero') out.append(h('h2', { class: 'h1' }, sc.title));
-    for (const b of sc.blocks || []) { const el = block(b, ctx); if (el) out.append(el); }
+    const alone = (sc.blocks || []).length === 1 && first.type === 'secret';
+    if ((sc.blocks || []).some(b => b && b.type === 'secret')) out.dataset.secret = '1';
+    if (!alone && (!first || first.type !== 'hero')) out.append(h('h2', { class: 'h1' }, sc.title));
+    for (const b of sc.blocks || []) { const el = block(b, ctx, alone); if (el) out.append(el); }
     // A place with nothing in it says so quietly: that is no failure.
     if (!(sc.blocks || []).length && S.failures()) out.append(h('p', { class: 'note' }, S.failures().empty));
     return out;
@@ -775,7 +842,9 @@
   function views(win) { return win.views; }
   function show(win, title, node, replace, unasked) {
     if (!win) return;
-    if (replace && win.views.length) win.views.pop();
+    // A secret is left behind for good: nothing is drawn over it and kept.
+    const top = win.views[win.views.length - 1];
+    if (top && (replace || top.node.dataset.secret)) win.views.pop();
     win.views.push({ title, node });
     // A failure drawn over a view took a step of the phone's history
     // already: the view that comes in its place keeps it, or gives it back.
@@ -877,6 +946,7 @@
   function backIn(win) {
     if (win && backOut(win)) return true;
     if (!win || win.views.length < 2) return false;
+    if (!mayLeave(win, () => backIn(win))) return true;
     win.views.pop(); paint(win); return true;
   }
 
@@ -898,7 +968,8 @@
     $('#appname').textContent = win.name;
   }
   function restore(win) { win.el.hidden = false; focusWin(win); win.el.focus(); }
-  function closeWin(win) {
+  function closeWin(win, sure) {
+    if (sure !== true && !mayLeave(win, () => closeWin(win, true))) return;
     W.delete(win.key);
     win.el.remove();
     dockMark();
@@ -1062,6 +1133,12 @@
     const win = [...W.values()].sort((a, b) => b.el.style.zIndex - a.el.style.zIndex)[0];
     if (!win) return;
     win.stepped = false; // the browser took the step back itself
+    if (unread(win)) {
+      // Asked first: the step stays until the person says to leave.
+      if (S.phone() && S.pushStep) S.pushStep();
+      mayLeave(win, () => { if (!backIn(win)) closeWin(win, true); else if (S.phone() && S.dropStep) S.dropStep(); });
+      return;
+    }
     if (!backIn(win)) { W.delete(win.key); win.el.remove(); dockMark(); $('#appname').textContent = ''; if (win.from && win.from.isConnected) win.from.focus(); }
   };
   S.escape = () => {

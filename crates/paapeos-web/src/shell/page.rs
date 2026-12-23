@@ -279,6 +279,16 @@ pub(crate) fn render(input: &PageInput<'_>) -> Html {
         ("settings", "shell.settings"),
         ("call_hint", "action.confirm_call_hint"),
         ("call_yes", "action.confirm_call_yes"),
+        ("secret_once", "shell.secret.once"),
+        ("secret_once_hint", "shell.secret.once_hint"),
+        ("secret_done", "shell.secret.done"),
+        ("secret_here", "shell.secret.here"),
+        ("secret_copy", "shell.secret.copy"),
+        ("secret_show", "shell.secret.show"),
+        ("secret_hide", "shell.secret.hide"),
+        ("secret_leave", "shell.secret.leave"),
+        ("secret_stay", "shell.secret.stay"),
+        ("secret_go", "shell.secret.go"),
     ] {
         texts.insert(name.to_string(), serde_json::Value::String(tx.t(key)));
     }

@@ -481,6 +481,18 @@ button.card:hover,a.card:hover{background:var(--sel)}
 .btn.danger{background:#b4233a;color:#fff}
 .btn.sm{min-height:44px;padding:0 16px;font-size:13.5px}
 .acts{display:flex;align-items:center;gap:12px;flex-wrap:wrap;margin:10px 0}
+/* a secret: the code on white with its margin of four modules, and what is amber needs somebody */
+.secret{max-width:520px}
+.qrc{width:min(292px,100%);aspect-ratio:1;margin:18px auto;background:#fff;border-radius:calc(10px*var(--r,1));overflow:hidden}
+.qrc svg{display:block;width:100%;height:100%}
+.once{display:flex;gap:12px;align-items:flex-start;margin:14px 0}
+.once>svg{width:22px;height:22px;flex:none;color:var(--warn)}
+.once strong{display:block;color:var(--warn)}
+.once span{color:var(--ink2s)}
+.btn.wide{width:100%;min-height:54px}
+.secret .rest{margin-top:18px;padding-top:12px;border-top:1px solid var(--fill)}
+.acts.two .btn{flex:1}
+.code pre[hidden]{display:none}
 .confirm{margin-top:8px;padding:12px 14px;border-radius:calc(14px*var(--r,1));background:rgb(var(--surf)/.97);box-shadow:var(--sh);max-width:420px}
 .cq{font-weight:700}
 /* what went wrong (ADR 60): the sentence, what to do, the code small */
