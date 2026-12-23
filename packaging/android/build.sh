@@ -36,6 +36,9 @@ mkdir -p "$staging/wry"
 export WRY_ANDROID_PACKAGE=org.paapeos.android
 export WRY_ANDROID_LIBRARY=paapeos_android
 export WRY_ANDROID_KOTLIN_FILES_OUT_DIR=$staging/wry
+# What the client says it is (own_version in crates/paapeos-android): released
+# alone, it is ahead of Cargo.toml.
+export PAAPEOS_ANDROID_VERSION=$version
 for pair in aarch64:arm64-v8a x86_64:x86_64; do
   target=${pair%%:*}-linux-android abi=${pair##*:}
   name=${target//-/_}

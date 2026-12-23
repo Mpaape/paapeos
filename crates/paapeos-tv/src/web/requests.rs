@@ -286,9 +286,10 @@ async fn search(
         let bands = match reply {
             Ok(data) => rules::answers(&data, tr()),
             Err(net::Failure::Status(404, _)) => vec![rules::no_asking(tr())],
+            // Beside the letters, which stay to be written with.
             Err(error) => {
-                super::failure::screen(app, &error);
-                return false;
+                let said = super::failure::line("search", &error);
+                vec![message("", &said, None, true)]
             }
         };
         FOUND.set(bands);

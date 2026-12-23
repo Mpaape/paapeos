@@ -305,6 +305,18 @@ pub fn overview(tx: &Texts<'_>, view: &View) -> Screen {
 /// that change its reach.
 #[must_use]
 pub fn service(tx: &Texts<'_>, view: &View, id: &str, may_act: bool) -> Option<Screen> {
+    service_by(tx, view, id, may_act, may_act)
+}
+
+/// [`service`], for a reader who may declare its reach (`may_declare`), and
+/// who acts also on something that can apply one (`may_apply`, ADR 49).
+pub(crate) fn service_by(
+    tx: &Texts<'_>,
+    view: &View,
+    id: &str,
+    may_declare: bool,
+    may_apply: bool,
+) -> Option<Screen> {
     let s = view.reach.service(id)?;
     let mut rows = vec![
         vec![
@@ -433,7 +445,7 @@ pub fn service(tx: &Texts<'_>, view: &View, id: &str, may_act: bool) -> Option<S
                 .collect(),
         });
     }
-    if may_act {
+    if may_declare {
         blocks.push(Block::Form {
             title: tx.t("security.declare"),
             note: Some(tx.t("security.declare_note")),
@@ -479,7 +491,7 @@ pub fn service(tx: &Texts<'_>, view: &View, id: &str, may_act: bool) -> Option<S
             submit: tx.t("security.declare_submit"),
             error: None,
         });
-        if view.apply {
+        if view.apply && may_apply {
             blocks.push(Block::Table {
                 title: tx.t("security.apply"),
                 note: Some(tx.t("security.apply_note")),
@@ -505,7 +517,7 @@ pub fn service(tx: &Texts<'_>, view: &View, id: &str, may_act: bool) -> Option<S
                     }],
                 ],
             });
-        } else {
+        } else if !view.apply {
             blocks.push(Block::Notice {
                 title: tx.t("security.apply"),
                 tone: Tone::NotConfigured,

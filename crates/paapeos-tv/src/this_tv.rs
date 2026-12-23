@@ -130,7 +130,6 @@ mod tests {
             signed_in: true,
             name: Some("ana/paapeOS television".into()),
             role: Some(role),
-            mode: None,
         }
     }
 
@@ -214,7 +213,7 @@ mod tests {
         assert_eq!(bands[1].items()[0].leads, Leads::SignIn);
         // Not known yet, or the house does not answer.
         assert_eq!(place(&tv(None), false, en).len(), 1);
-        // A house that asks nobody to sign in.
+        // Somebody the house knows without a credential of the television's.
         let ana = who(Role::Operator);
         let bands = place(&tv(Some(&ana)), false, en);
         assert_eq!((card(&bands).name.as_str(), bands.len()), ("ana", 1));

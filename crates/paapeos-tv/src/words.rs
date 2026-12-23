@@ -117,10 +117,10 @@ table! {
     games: "Games", "Juegos", "Jogos";
     the_server_gave_no_page_to: "The server gave no page to play {game} on.", "El servidor no dio ninguna página para jugar a {game}.", "O servidor não disse onde jogar {game}.";
     game_does_not_open_on_this: "{game} does not open on this television. Play it on a phone or a computer.", "{game} no se abre en esta TV. Juégalo en un teléfono o en un ordenador.", "{game} não abre nesta televisão. Jogue em um telefone ou computador.";
-    links_and_videos_are_not_available: "Links and videos are not available on this television: {address}", "Los enlaces y los vídeos no están disponibles en esta TV: {address}", "Links e vídeos não estão disponíveis nesta televisão: {address}";
+    links_and_videos_are_not_available: "Links and videos are not available on this television. Open it on a phone or a computer.", "Los enlaces y los vídeos no están disponibles en esta TV. Ábrelo en un teléfono o un ordenador.", "Links e vídeos não estão disponíveis nesta televisão. Abra em um telefone ou computador.";
     opening_the_video_in_app: "Opening the video in {app}.", "Abriendo el vídeo en {app}.", "Abrindo o vídeo no {app}.";
-    opening_address_in_another_application: "Opening {address} in another application.", "Abriendo {address} en otra aplicación.", "Abrindo {address} em outro aplicativo.";
-    no_application_on_this_television_opens: "No application on this television opens {address}.", "Ninguna aplicación de esta TV abre {address}.", "Nenhum aplicativo desta televisão abre {address}.";
+    opening_another_application: "Opening another application.", "Abriendo otra aplicación.", "Abrindo outro aplicativo.";
+    no_application_on_this_television_opens: "No application on this television opens this.", "Ninguna aplicación de esta TV abre esto.", "Nenhum aplicativo desta televisão abre isto.";
     computer_is_ready: "{computer} is ready", "{computer} está listo", "{computer} está pronto";
     computer_woke_up: "{computer} woke up", "{computer} se encendió", "{computer} acordou";
     waiting_for_it_to_answer: "Waiting for it to answer", "Esperando a que responda", "Esperando ele responder";
@@ -133,7 +133,7 @@ table! {
     choose_computer_and_your_game_there: "Choose {computer} and your game there.", "Elige allí {computer} y tu juego.", "Escolha {computer} e o seu jogo lá.";
     no_streaming_application_is_set_for: "No streaming application is set for this television.", "No hay ninguna aplicación de streaming configurada para esta TV.", "Nenhum aplicativo de streaming foi configurado para esta televisão.";
     app_is_not_installed_on_this: "{app} is not installed on this television.", "{app} no está instalado en esta TV.", "{app} não está instalado nesta televisão.";
-    app_did_not_open_why: "{app} did not open: {why}", "{app} no se abrió: {why}", "{app} não abriu: {why}";
+    app_did_not_open: "{app} did not open. Open it from the television's own menu.", "{app} no se abrió. Ábrelo desde el menú de la TV.", "{app} não abriu. Abra pelo menu da própria TV.";
     return_stays_in_paapeos: "Return stays in paapeOS", "Volver se queda en paapeOS", "Voltar fica no paapeOS";
     it_did_not_answer_the_wake: "It did not answer the wake-up.", "No respondió al encendido.", "Ele não respondeu ao sinal para acordar.";
     sign_out_of_this_television: "Sign out of this television", "Salir de esta TV", "Sair desta TV";
@@ -144,10 +144,8 @@ table! {
     signed_out: "This television is signed out.", "Esta TV cerró la sesión.", "Esta TV saiu do paapeOS.";
     signed_out_untold: "This television is signed out. The house did not answer: the session ends by itself.", "Esta TV cerró la sesión. La casa no respondió: la sesión termina sola.", "Esta TV saiu. A casa não respondeu: a sessão acaba sozinha.";
     opening: "Opening…", "Abriendo…", "Abrindo…";
-    no_server_is_set: "No server is set.", "No hay ningún servidor configurado.", "Servidor não configurado.";
     code: "en", "es", "pt";
-    asking_the_server: "Asking the server…", "Preguntando al servidor…", "Consultando o servidor…";
-    the_server_sent_no_games_and: "The server sent no games and no computers.", "El servidor no envió juegos ni ordenadores.", "O servidor não enviou jogos nem computadores.";
+    no_games_here_yet: "There are no games and no computers here yet.", "Aquí todavía no hay juegos ni ordenadores.", "Ainda não há jogos nem computadores aqui.";
     return_word: "Return", "Volver", "Voltar";
     the_streaming_application: "the streaming application", "la aplicación de streaming", "o aplicativo de streaming";
     films: "Films", "Películas", "Filmes";
@@ -308,6 +306,7 @@ table! {
     lives_in_the_house: "Lives in the house", "Vive en la casa", "Mora na casa";
     only_watches_along: "Only watches along", "Solo acompaña", "Só acompanha";
     this_tv_is_called: "Name of this TV: {name}", "Nombre de esta TV: {name}", "Nome desta TV: {name}";
+    try_again_or_turn_it_on: "Try again, or turn it on by hand.", "Inténtalo de nuevo o enciéndelo a mano.", "Tente de novo ou ligue-o com a mão.";
 }
 
 /// The sentences of a language.

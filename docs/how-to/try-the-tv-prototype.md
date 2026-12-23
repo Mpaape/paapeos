@@ -169,14 +169,14 @@ can change it.
 
 ## This television
 
-The gear shows who is signed in, the address of the house (no other place of
-the application shows it) and the version. **Sign out of this television**
-asks first, and starts at **Stay**. Signing out forgets the credential on the
-television at once and ends its session on the server. When the server does
-not end it, the television says so: remove it under Devices, in the shell or
-the portal. Then the television shows a new code, for whoever signs in next,
-and nothing of what was searched for before. With nobody signed in, the gear
-says so and offers **Sign in**.
+The gear shows who is signed in, the address of the house (elsewhere only the
+page to approve the television on is named, beside its code) and the version.
+**Sign out of this television** asks first, and starts at **Stay**. Signing
+out forgets the credential on the television at once and ends its session on
+the server. When the server does not end it, the television says so: remove it
+under Devices, in the shell or the portal. Then the television shows a new
+code, for whoever signs in next, and nothing of what was searched for before.
+With nobody signed in, the gear says so and offers **Sign in**.
 
 ## Watch a title
 
@@ -277,7 +277,8 @@ server without them, or that shows this account none, has neither.
 
 The place presents a favourite large (else what was added lately), then
 where to play, the favourites and the library, with the covers the server
-holds. The library shows its first sixty games.
+holds. The library shows its first sixty games. Consoles, when the server
+lists them, are only read here, with the input of the television each is on.
 
 Name the application that plays a computer's stream when you pack
 (`pack` and `pack-android` alike), by the television's own id for it:

@@ -72,6 +72,9 @@ processors down for heat. Linux reads them from
 batteries of mice and other devices; the temperature is the battery's own,
 or that of a thermal zone named after it. On Android they come from
 Termux:API ([below](#android)). Windows and macOS report nothing.
+A reading without a temperature, or one that fails, carries the last
+temperature read for three samples, so that a hot machine that misses a
+reading is not taken for a cool one.
 What the server does with it is in `[pool.power]` of the
 [configuration](configuration.md#poolpower).
 

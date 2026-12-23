@@ -1,4 +1,5 @@
-//! The game libraries' routes (ADR 26, ADR 50): read only. The use case
+//! The game libraries' routes (ADR 26, ADR 50), and the consoles behind a
+//! video converter (ADR 61): read only. The use case
 //! decides who among the household sees them (ADR 31).
 
 use crate::auth::Caller;
@@ -45,13 +46,28 @@ pub(crate) async fn games_ui(
     let lang = lang_from(&headers, state.server.default_lang);
     let asker = caller.asker();
     let texts = state.texts_as(lang, &asker);
-    let (view, computers) = futures::future::join(
+    let all = futures::future::join3(
         state.service.game_libraries_for(&asker),
         state.service.gaming_computers_for(&asker),
+        state.service.converters_for(&asker),
     )
     .await;
-    match view.zip(computers) {
-        Some((view, computers)) => Json(games_screen(&texts, &view, &computers)).into_response(),
+    match all {
+        (Some(view), Some(computers), Some(consoles)) => {
+            Json(games_screen(&texts, &view, &computers, &consoles)).into_response()
+        }
+        _ => not_shown(),
+    }
+}
+
+/// `GET /api/v1/games/consoles`. Choosing one is the catalog's
+/// `consoles_select`, so there is no route of its own.
+pub(crate) async fn consoles(
+    State(state): State<Shared>,
+    Extension(caller): Extension<Caller>,
+) -> Response {
+    match state.service.converters_for(&caller.asker()).await {
+        Some(view) => Json(view).into_response(),
         None => not_shown(),
     }
 }

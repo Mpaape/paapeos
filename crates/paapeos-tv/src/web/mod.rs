@@ -371,7 +371,7 @@ impl App {
     /// The entries of the bar of places, with where each leads.
     fn places(&self) -> Vec<(Tab, Place)> {
         let mut places = Vec::new();
-        let games = games::OFFERED && self.account.may_open(Entry::Games);
+        let games = games::offered() && self.account.may_open(Entry::Games);
         let requests = follow::offered() && self.account.may_open(Entry::Requests);
         let others = usize::from(games) + usize::from(requests);
         let named = nav::named(self.libraries.len(), others);
@@ -472,8 +472,8 @@ impl App {
                 | Place::Media(_)
                 | Place::Diagnosis
         ) && !self.title.is_empty()
-            // A game presented large is under the bar, which names the place.
             && self.failure.is_none()
+            // A game presented large is under the bar, which names the place.
             && !matches!(bands.first(), Some(Band::Hero(_)))
             && !matches!(bands.first(), Some(Band::Part(Part::Row(row))) if row.title == self.title);
         if named {
@@ -573,11 +573,6 @@ impl App {
         if let Some(root) = self.document.document_element() {
             let _ = root.set_attribute("data-place", self.place());
         }
-        // A title with subtitles has them beside its words.
-        let beside = self.bands.iter().any(
-            |band| matches!(band, Band::Part(Part::Row(row)) if row.shape == Shape::Subtitles),
-        );
-        self.mark("beside", beside);
         self.mark("failing", self.failure.is_some());
         self.mark(
             "sheet",
@@ -589,6 +584,11 @@ impl App {
             .iter()
             .any(|band| matches!(band, Band::Message { title, .. } if title.chars().count() > 34));
         self.mark("long", long);
+        // A title with subtitles has them beside its words.
+        let beside = self.bands.iter().any(
+            |band| matches!(band, Band::Part(Part::Row(row)) if row.shape == Shape::Subtitles),
+        );
+        self.mark("beside", beside);
         if let Some(places) = self.element("places") {
             places.set_inner_html(&draw::bar_html(&self.bands));
         }
@@ -1027,6 +1027,7 @@ fn sign_out(app: &mut App, server: &str) {
     requests::forget();
     app.query.clear();
     app.within = None;
+    games::forget();
     app.libraries.clear();
     app.kept.clear();
     app.nothing_to_watch = false;

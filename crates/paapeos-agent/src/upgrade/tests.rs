@@ -9,6 +9,7 @@ use axum::extract::Path as Url;
 use axum::http::StatusCode;
 use flate2::write::GzEncoder;
 use paapeos_provenance::testing::{sign, Signing};
+use paapeos_provenance::Tag;
 use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex};
 
@@ -213,6 +214,16 @@ async fn what_the_project_did_not_sign_is_refused() {
     let (files, trust) = release("1.2.4");
     let source = serve("1.2.5", files).await;
     machine.ask("1.2.5");
+    let from = (source.as_str(), &trust);
+    machine.refuses(UpgradeMode::Any, from, "signed by").await;
+    // Sums signed for one program released alone, offered as the release of
+    // everything at the same version.
+    let (mut files, _) = release("1.2.4");
+    let alone = Tag::parse("android-v1.2.4").unwrap();
+    let (bundle, trust) = sign(&files["SHA256SUMS"], &Signing::tag(REPOSITORY, &alone));
+    files.insert("SHA256SUMS.sigstore.json".into(), bundle);
+    let source = serve("1.2.4", files).await;
+    machine.ask("1.2.4");
     let from = (source.as_str(), &trust);
     machine.refuses(UpgradeMode::Any, from, "signed by").await;
 }

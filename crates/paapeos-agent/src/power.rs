@@ -17,6 +17,45 @@ pub trait PowerSource: std::fmt::Debug + Send {
     fn read(&mut self) -> Option<Power>;
 }
 
+/// How many samples the last temperature read stands in for, while the
+/// readings have none.
+const HEAT_KEPT_FOR: u8 = 3;
+
+/// The last temperature read and how many readings have had none since. A
+/// hot phone that misses one reading is not cool: a sensor, or the add-on
+/// that asks Android, may fail to answer once.
+#[derive(Debug, Clone, Copy, Default)]
+pub(crate) struct Heat {
+    last: Option<i32>,
+    missed: u8,
+}
+
+impl Heat {
+    /// `reading` as it is to be reported: without a temperature, or without
+    /// anything, it carries the last one read, for [`HEAT_KEPT_FOR`]
+    /// readings in a row; then that one is forgotten.
+    pub(crate) fn kept(&mut self, reading: Option<Power>) -> Option<Power> {
+        if let Some(read) = reading.and_then(|power| power.temperature_millicelsius) {
+            *self = Heat {
+                last: Some(read),
+                missed: 0,
+            };
+            return reading;
+        }
+        if self.missed >= HEAT_KEPT_FOR {
+            self.last = None;
+        }
+        let Some(last) = self.last else {
+            return reading;
+        };
+        self.missed += 1;
+        Some(Power {
+            temperature_millicelsius: Some(last),
+            ..reading.unwrap_or_default()
+        })
+    }
+}
+
 /// Where this system says its power.
 #[must_use]
 pub fn of_this_system() -> Box<dyn PowerSource> {
@@ -373,6 +412,47 @@ mod tests {
         for not_a_battery in ["", "null", r#"{"error": "Termux:API is not installed"}"#] {
             assert_eq!(from_termux(not_a_battery), None, "{not_a_battery}");
         }
+    }
+
+    #[test]
+    fn a_hot_phone_that_misses_a_reading_is_not_cool() {
+        let hot = Power {
+            battery_percent: Some(80),
+            charging: Some(true),
+            temperature_millicelsius: Some(47_000),
+            throttled: false,
+        };
+        // A reading that fails altogether, and one without its temperature.
+        for missing in [
+            None,
+            Some(Power {
+                temperature_millicelsius: None,
+                ..hot
+            }),
+        ] {
+            let mut heat = Heat::default();
+            assert_eq!(heat.kept(missing), missing, "nothing was read yet");
+            assert_eq!(heat.kept(Some(hot)), Some(hot));
+            let temperatures: Vec<_> = (0..5)
+                .map(|_| {
+                    heat.kept(missing)
+                        .and_then(|power| power.temperature_millicelsius)
+                })
+                .collect();
+            let kept = Some(47_000);
+            assert_eq!(temperatures, [kept, kept, kept, None, None]);
+            // The rest is what this reading said.
+            let mut heat = Heat::default();
+            heat.kept(Some(hot));
+            let filled = heat.kept(missing).unwrap();
+            assert_eq!(filled.charging, missing.and_then(|power| power.charging));
+        }
+        // A new reading counts from the start.
+        let mut heat = Heat::default();
+        for reading in [Some(hot), None, None, Some(hot), None, None, None] {
+            assert!(heat.kept(reading).is_some());
+        }
+        assert_eq!(heat.kept(None), None);
     }
 
     #[test]

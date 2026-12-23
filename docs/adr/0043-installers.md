@@ -126,6 +126,13 @@ look for; another, which runs no Cargo, no Gradle and no cache, holds the
 keystore, signs them and reads them back. A repository without the key
 publishes its release without them, and the notes say so.
 
+The tag in the identity has two shapes: `v<version>`, a release of
+everything, and `android-v<version>`, one of the Android client alone
+([ADR 59](0059-updates-of-apps-and-programs.md)). Sums are proven for one tag.
+Whoever installs or serves a server or an agent asks for `v<version>` only, so
+sums signed for the client alone never prove one of those files; only the
+reader of the update index accepts both.
+
 ### What the line never does
 
 - **No `curl | sh`.** The script is written to a file and checked before it

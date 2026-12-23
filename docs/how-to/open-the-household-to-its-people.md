@@ -23,7 +23,7 @@ With tokens:
 [[auth.tokens]]
 name = "ana"
 role = "member"
-sha256 = "…"          # paaped --hash-token
+sha256 = "…"          # paaped token hash
 ```
 
 `paapeos whoami`, run with their token, prints the name they sign in with.

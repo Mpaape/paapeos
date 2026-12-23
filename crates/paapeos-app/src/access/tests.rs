@@ -382,3 +382,51 @@ async fn who_has_something_hidden_reads_only_their_own_audit() {
     assert_eq!(read(more.clone(), "ana", Role::Viewer, None).await.len(), 2);
     assert_eq!(read(more, "ops", Role::Operator, None).await.len(), 2);
 }
+
+/// Where a rule names the service for the caller it decides, whatever their
+/// role; where none does, the role decides as before there were rules.
+#[test]
+fn a_rule_decides_who_acts_on_what_it_names_and_the_role_on_the_rest() {
+    use Decision::{Allowed, ByRole, ByRule, Hidden};
+    let house = lab("[services.cluster.people]\n\
+         ana = \"operate\"\nbo = \"read\"\ncy = \"none\"\ndi = \"discover\"\n\
+         eva = { may = \"operate\", only = [\"alerts\"] }\n");
+    let cluster = Some(Capability::Cluster);
+    let alerts = Some(Capability::Alerts);
+    for (name, role, capability, decided) in [
+        ("ana", Role::Member, cluster, Allowed),
+        ("ana", Role::Viewer, None, Allowed),
+        ("ana", Role::Operator, cluster, Allowed),
+        ("bo", Role::Member, cluster, ByRule),
+        ("bo", Role::Operator, cluster, ByRule),
+        ("bo", Role::Operator, None, ByRule),
+        // Hidden is as never there: a role that acts nowhere is refused
+        // first, and one that acts finds nothing.
+        ("cy", Role::Member, cluster, ByRole),
+        ("cy", Role::Operator, cluster, Hidden),
+        ("cy", Role::Operator, None, Hidden),
+        ("di", Role::Operator, cluster, Hidden),
+        ("di", Role::Operator, None, ByRule),
+        // Only some capabilities: neither the others nor the service itself.
+        ("eva", Role::Member, alerts, Allowed),
+        ("eva", Role::Member, cluster, ByRole),
+        ("eva", Role::Operator, cluster, Hidden),
+        ("eva", Role::Member, None, ByRule),
+        ("eva", Role::Operator, None, ByRule),
+    ] {
+        let who = who(name, role);
+        let view = view(&house, &who);
+        let said = view.may_act_on(&who, "cluster", capability);
+        assert_eq!(said, decided, "{name} {role:?} {capability:?}");
+        // What no rule names, and what was never there: the role.
+        let by_role = if role.may_act() { Allowed } else { ByRole };
+        for id in ["alarm", "never-there"] {
+            assert_eq!(view.may_act_on(&who, id, alerts), by_role, "{name} {id}");
+        }
+    }
+    // A program let in to read never acts, whatever its person may do.
+    let tv = who("ana/tv", Role::Viewer);
+    let subject = Subject::program(&tv, ActorKind::Client, Some("ana"));
+    let view = house.viewed(&house.visible_to(&subject));
+    assert_eq!(view.may_act_on(&tv, "cluster", cluster), ByRule);
+}
