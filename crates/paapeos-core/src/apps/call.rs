@@ -3,8 +3,8 @@
 //! reads an app's screen with this, and `paapeos app check` tells an author
 //! what the core would drop with the same answer (ADR 65).
 
-use super::{ActionDeclaration, LocalId, Manifest, ParamKind};
-use crate::presentation::ui::Command;
+use super::{ActionDeclaration, LocalId, Manifest, Param, ParamKind};
+use crate::presentation::ui::{Choice, Command, Field, FieldKind};
 use crate::sections::is_hidden_format;
 use serde_json::{Map, Value};
 use std::fmt;
@@ -15,11 +15,23 @@ pub const BUTTONS_MAX: usize = 64;
 pub const ROWS_MAX: usize = 200;
 /// The most columns a table of an app keeps.
 pub const COLUMNS_MAX: usize = 16;
+/// The most forms an app's screen keeps.
+pub const FORMS_MAX: usize = 4;
+/// What the core writes before a parameter's name to name its field in a
+/// form of an app, so that no field has a name a front end uses for itself
+/// (`command`, `csrf`, `dry_run`).
+pub const FIELD_PREFIX: &str = "p.";
 
 /// The catalog id of the action `action` of the app `app`.
 #[must_use]
 pub fn app_action_id(app: &str, action: &str) -> String {
     format!("app.{app}.{action}")
+}
+
+/// Whether `id` is of the action of an app, and not of the core.
+#[must_use]
+pub fn is_app_action(id: &str) -> bool {
+    id.starts_with("app.")
 }
 
 /// Which parameters are given: all of them, or only those a screen fixes,
@@ -100,6 +112,63 @@ impl fmt::Display for NotOwnCall {
     }
 }
 
+impl Param {
+    /// Whether `value` is of its type and within its bounds.
+    #[must_use]
+    pub fn accepts(&self, value: &Value) -> bool {
+        match self.kind {
+            ParamKind::String => value.as_str().is_some_and(|text| {
+                text.chars().count() <= self.max_length() as usize
+                    && !text.chars().any(char::is_control)
+            }),
+            ParamKind::Integer => value.as_i64().is_some_and(|number| {
+                self.minimum.is_none_or(|min| number >= min)
+                    && self.maximum.is_none_or(|max| number <= max)
+            }),
+            ParamKind::Boolean => value.is_boolean(),
+            ParamKind::Choice => value
+                .as_str()
+                .is_some_and(|text| self.choices.iter().any(|c| c.as_str() == text)),
+            // An installed manifest never has one: validation refuses it.
+            ParamKind::Object | ParamKind::Unknown => false,
+        }
+    }
+
+    /// The empty field that asks for it, called as the parameter is, labelled
+    /// in the language `lang`; `yes` and `no` are the words of a boolean.
+    /// `None` when no field can ask for it.
+    #[must_use]
+    pub fn field(&self, lang: &str, [yes, no]: [&str; 2]) -> Option<Field> {
+        let bound = |bound: Option<i64>| bound.map(u64::try_from).transpose();
+        let kind = match self.kind {
+            ParamKind::String => FieldKind::Text,
+            ParamKind::Integer => match (bound(self.minimum), bound(self.maximum)) {
+                (Ok(min), Ok(max)) => FieldKind::Number { min, max },
+                // A number field has no bound below zero.
+                _ => FieldKind::Text,
+            },
+            ParamKind::Boolean => FieldKind::Choice {
+                options: vec![Choice::new("true", yes), Choice::new("false", no)],
+            },
+            ParamKind::Choice => FieldKind::Choice {
+                options: self
+                    .choices
+                    .iter()
+                    .map(|choice| Choice::new(choice.as_str(), choice.as_str()))
+                    .collect(),
+            },
+            ParamKind::Object | ParamKind::Unknown => return None,
+        };
+        let name = self.name.as_str();
+        let label = self
+            .labels
+            .pick(self.label.as_deref().unwrap_or(name), lang);
+        let mut field = Field::new(name, label, kind);
+        field.required = self.required;
+        Some(field)
+    }
+}
+
 impl ActionDeclaration {
     /// `given`, checked against the declaration: no name it does not
     /// declare, each value of its type and within its bounds and, for
@@ -128,23 +197,7 @@ impl ActionDeclaration {
                 }
                 continue;
             };
-            let valid = match param.kind {
-                ParamKind::String => value.as_str().is_some_and(|text| {
-                    text.chars().count() <= param.max_length() as usize
-                        && !text.chars().any(char::is_control)
-                }),
-                ParamKind::Integer => value.as_i64().is_some_and(|number| {
-                    param.minimum.is_none_or(|min| number >= min)
-                        && param.maximum.is_none_or(|max| number <= max)
-                }),
-                ParamKind::Boolean => value.is_boolean(),
-                ParamKind::Choice => value
-                    .as_str()
-                    .is_some_and(|text| param.choices.iter().any(|c| c.as_str() == text)),
-                // An installed manifest never has one: validation refuses it.
-                ParamKind::Object | ParamKind::Unknown => false,
-            };
-            if !valid {
+            if !param.accepts(&value) {
                 return Err(ParamProblem::NotValid(name.to_string()));
             }
             checked.insert(name.to_string(), value);

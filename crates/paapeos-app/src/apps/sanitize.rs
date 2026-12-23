@@ -4,19 +4,20 @@
 //! its own (one broken block becomes a notice, not a broken screen), only
 //! the block types the widget declares are kept, every list and text is
 //! cut to its limit, control characters are removed, any address that is
-//! not `http` or `https` becomes plain text, and every form, internal
-//! target or module link an app sends is dropped.
+//! not `http` or `https` becomes plain text, and every internal target or
+//! module link an app sends is dropped.
 //!
 //! A button is kept only when it asks for one of the app's own declared
 //! actions, for a reader who may run it (ADR 65). What it says and what it
 //! asks are then the core's to write, from what the operator saw at install,
 //! and the table that holds it carries the app's name: an app never puts a
-//! button of the core on a screen, nor one that passes for it.
+//! button of the core on a screen, nor one that passes for it. The fields of
+//! a form are the core's too, from the parameters the action declares.
 
-use super::asks;
+use super::{asks, forms, Question};
 use crate::screens::Texts;
 use paapeos_core::apps::{is_web_url, ActionDeclaration, BlockKind, Given, InstalledApp};
-pub use paapeos_core::apps::{BUTTONS_MAX, COLUMNS_MAX, ROWS_MAX};
+pub use paapeos_core::apps::{BUTTONS_MAX, COLUMNS_MAX, FORMS_MAX, ROWS_MAX};
 use paapeos_core::presentation::ui::{
     Action, Block, Card, CardStyle, Cell, Column, Command, Fact, Meter, Status, Tone,
 };
@@ -50,7 +51,7 @@ pub struct Reader<'a> {
 
 impl Reader<'_> {
     /// The app's name, in the reader's language.
-    fn name(&self) -> &str {
+    pub(super) fn name(&self) -> &str {
         let info = &self.app.manifest.app;
         info.names.pick(&info.name, self.tx.lang.code())
     }
@@ -112,6 +113,7 @@ fn kind_of(block: &Block) -> Option<BlockKind> {
         Block::Table { .. } => Some(BlockKind::Table),
         Block::Cards { .. } => Some(BlockKind::Cards),
         Block::Notice { .. } => Some(BlockKind::Notice),
+        Block::Form { .. } => Some(BlockKind::Form),
         _ => None,
     }
 }
@@ -120,7 +122,8 @@ fn kind_of(block: &Block) -> Option<BlockKind> {
 /// a call of one of its own declared actions, that this reader may run, with
 /// arguments that match their declaration. With it, that declaration, for the
 /// words around it. The question is the core's; where the app wanted to go
-/// afterwards is dropped.
+/// afterwards is dropped. A question that names what a form still asks for is
+/// the one made of the label: the values are in the form, above it.
 pub(super) fn own_call<'a>(
     command: &Command,
     which: Given,
@@ -131,7 +134,11 @@ pub(super) fn own_call<'a>(
         return None;
     }
     let confirm = asks(declared, &reader.app.grants).map(|question| {
-        let question = filled(&question.text(reader.tx), declared, &arguments);
+        let mut text = question.text(reader.tx);
+        if which == Given::Fixed && names_unknown(&text, declared, &arguments) {
+            text = Question::of_label(declared).text(reader.tx);
+        }
+        let question = filled(&text, declared, &arguments);
         format!("{}: {question}", reader.name())
     });
     let Command::Call { action, .. } = command else {
@@ -144,6 +151,14 @@ pub(super) fn own_call<'a>(
         then: None,
     };
     Some((declared, call))
+}
+
+/// Whether `question` names a parameter of `declared` that is not `given`.
+fn names_unknown(question: &str, declared: &ActionDeclaration, given: &Map<String, Value>) -> bool {
+    declared.params.iter().any(|param| {
+        let name = param.name.as_str();
+        !given.contains_key(name) && question.contains(&format!("{{{name}}}"))
+    })
 }
 
 /// `question` with each `{param}` of `declared` replaced by its value, once:
@@ -189,6 +204,12 @@ pub(super) fn marked(title: &str, reader: &Reader<'_>) -> String {
     }
 }
 
+/// The label of `declared` in the reader's language.
+pub(super) fn label_of(declared: &ActionDeclaration, reader: &Reader<'_>) -> String {
+    let lang = reader.tx.lang.code();
+    declared.labels.pick(&declared.label, lang).to_string()
+}
+
 /// A button of the app, with the label its manifest declares; empty when the
 /// core drops it. `buttons` counts the ones the screen kept.
 fn button(command: &Command, reader: &Reader<'_>, buttons: &mut usize) -> Cell {
@@ -200,10 +221,7 @@ fn button(command: &Command, reader: &Reader<'_>, buttons: &mut usize) -> Cell {
     };
     *buttons += 1;
     Cell::Command {
-        label: declared
-            .labels
-            .pick(&declared.label, reader.tx.lang.code())
-            .to_string(),
+        label: label_of(declared, reader),
         command,
     }
 }
@@ -290,13 +308,20 @@ fn card(card: Card) -> Card {
     }
 }
 
-/// One block, cleaned; `None` when its type is not allowed. A table that
-/// keeps a button says whose it is.
+/// How many of what is limited over a whole screen it kept.
+#[derive(Default)]
+struct Kept {
+    buttons: usize,
+    forms: usize,
+}
+
+/// One block, cleaned; `None` when its type is not allowed, or when it is a
+/// form the core drops. A table that keeps a button says whose it is.
 fn block(
     block: Block,
     allowed: &[BlockKind],
     reader: &Reader<'_>,
-    buttons: &mut usize,
+    kept: &mut Kept,
 ) -> Option<Block> {
     let kind = kind_of(&block)?;
     if !allowed.contains(&kind) {
@@ -336,6 +361,7 @@ fn block(
                 })
                 .collect();
             let width = columns.len();
+            let buttons = &mut kept.buttons;
             let before = *buttons;
             let rows = rows
                 .into_iter()
@@ -390,6 +416,23 @@ fn block(
             detail: detail.as_deref().map(clean),
             code: code.as_deref().map(clean),
         },
+        Block::Form {
+            title,
+            note,
+            command,
+            fields,
+            ..
+        } if kept.forms < FORMS_MAX => {
+            let sent = forms::Sent {
+                title: &title,
+                note: note.as_deref(),
+                command: &command,
+                fields: &fields,
+            };
+            let form = forms::form(&sent, reader)?;
+            kept.forms += 1;
+            form
+        }
         _ => return None,
     })
 }
@@ -399,8 +442,8 @@ fn block(
 pub struct Unreadable(pub String);
 
 /// The blocks of an app's screen answer, cleaned and limited, keeping only
-/// the `allowed` types, and only the buttons `reader` may press. A block that
-/// cannot be read is replaced by a notice saying so.
+/// the `allowed` types, and only the buttons and the forms `reader` may send.
+/// A block that cannot be read is replaced by a notice saying so.
 ///
 /// # Errors
 ///
@@ -428,10 +471,10 @@ pub fn screen_blocks(
         return Err(not_a_screen("no list of blocks"));
     };
     let mut blocks = Vec::new();
-    let mut buttons = 0;
+    let mut kept = Kept::default();
     for value in incoming.into_iter().take(BLOCKS_MAX) {
         match serde_json::from_value::<Block>(value) {
-            Ok(parsed) => blocks.extend(block(parsed, allowed, reader, &mut buttons)),
+            Ok(parsed) => blocks.extend(block(parsed, allowed, reader, &mut kept)),
             Err(_) => blocks.push(Block::Notice {
                 title: String::new(),
                 tone: Tone::Failed,
@@ -451,11 +494,12 @@ mod tests {
     use paapeos_core::presentation::i18n::{I18n, Lang};
     use serde_json::json;
 
-    const ALL: [BlockKind; 4] = [
+    const ALL: [BlockKind; 5] = [
         BlockKind::Hero,
         BlockKind::Table,
         BlockKind::Cards,
         BlockKind::Notice,
+        BlockKind::Form,
     ];
 
     /// What anybody reads of an app that was granted nothing.
