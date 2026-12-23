@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.14.0] - 2026-12-22
+
 ### Added
 
 - **paapeOS obtains and renews a certificate itself**, for houses without a cluster ([#49](https://github.com/Mpaape/paapeos/issues/49), [ADR 55](docs/adr/0055-certificates-and-proxies-outside-a-cluster.md)): a service of the adapter `acme` proves the names with a DNS record (RFC 2136, Cloudflare or acme-dns), so nothing in the house is opened, and keeps the key and the chain in files for your proxy. It renews in time and waits longer after each failure; Settings, Certificates shows how it goes, with **Renew now** for an operator (`certificates_renew`). The proxy has to be reloaded by you ([how to](docs/how-to/trust-the-house.md#without-a-cluster-let-paapeos-obtain-it)).
@@ -86,6 +88,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **The Android client reaches a server with an authority of your own** ([#72](https://github.com/Mpaape/paapeos/issues/72)): it trusts the authorities you installed in Android's settings, for the server and for the services it opens; before, it refused such a server even then. When the phone does not know who signed the certificate, a page says how to install the authority, and **Try again** is enough afterwards ([how to](docs/how-to/install-android-client.md#a-server-with-an-authority-of-your-own)).
 - The alert for a known exploited vulnerability that will not be fixed alone is sent; before, the communications layer refused it because of a space in its deduplication key, and only the server's log said so.
 - The button **Sign this device in** on the page of an invitation works in a browser again. The page asked browsers to send no referrer, which also made them hide where the button's request came from, so the server refused it as coming from another site.
 - On Windows, stopping a task, or its end, now ends every process it started, also one whose parent had already exited, which before kept running. The agent holds each task in a job object, so its tasks also end if the agent itself crashes ([issue 48](https://github.com/Mpaape/paapeos/issues/48)).
@@ -669,7 +672,8 @@ Fixes from a review of the sessions and device sign-in before the release:
 - The kind of a provider's error was lost at the edge of the use cases: a failed section held only text. `Section::Failed` now carries a `Failure` (`kind`, `message`), and the JSON of a failed section gains a `kind` field (`timeout`, `unauthorized`, `not_found`, `unreachable`, `invalid`, `unsupported`, `other`) next to `data`, which keeps the message, so existing clients read it as before. `FailureKind::is_transient` tells what may pass if asked again.
 - ZFS pools are counted once, with the space of their datasets; app titles; texts that read well in the singular and the plural.
 
-[Unreleased]: https://github.com/Mpaape/paapeos/compare/v0.13.0...HEAD
+[Unreleased]: https://github.com/Mpaape/paapeos/compare/v0.14.0...HEAD
+[0.14.0]: https://github.com/Mpaape/paapeos/compare/v0.13.0...v0.14.0
 [0.13.0]: https://github.com/Mpaape/paapeos/compare/v0.12.0...v0.13.0
 [0.12.0]: https://github.com/Mpaape/paapeos/compare/v0.11.0...v0.12.0
 [0.11.0]: https://github.com/Mpaape/paapeos/compare/v0.10.0...v0.11.0
