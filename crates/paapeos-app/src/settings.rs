@@ -523,6 +523,16 @@ fn person_refusal(field: &str, message: impl Into<String>) -> SettingsError {
     })
 }
 
+/// Whether the request running now is of a program that is not a person's
+/// client: it changes settings only when `[settings] agents` names it, and
+/// does not administer what is hidden from it.
+fn asked_by_a_program() -> bool {
+    matches!(
+        crate::audit::current().and_then(|context| context.kind),
+        Some(ActorKind::Agent | ActorKind::App | ActorKind::Machine | ActorKind::Unknown)
+    )
+}
+
 /// The person a service `actor` adds is private to (ADR 49): the one named,
 /// or whoever adds it. `None` when it is `ruled`: it has a rule already. A
 /// program must say whose it is.
@@ -657,12 +667,7 @@ impl Settings {
                 "only an operator changes settings".to_string(),
             ));
         }
-        let kind = crate::audit::current().and_then(|context| context.kind);
-        let program = matches!(
-            kind,
-            Some(ActorKind::Agent | ActorKind::App | ActorKind::Machine | ActorKind::Unknown)
-        );
-        if program && !self.policy.agents.contains(&actor.name) {
+        if asked_by_a_program() && !self.policy.agents.contains(&actor.name) {
             return Err(SettingsError::Forbidden(
                 "an agent's or an app's credential reads settings but changes them only when [settings] agents names it".to_string(),
             ));
@@ -1270,7 +1275,7 @@ impl Settings {
     /// After going back to an older version: what is hidden from who asked
     /// (`seen` is what they see) stays as it is `now`, and what is gone and
     /// had a rule then does not come back, since that rule may have hidden
-    /// it from them. Who sees everything puts everything back.
+    /// it from them. Who administers the server puts everything back.
     fn keep_hidden(
         &self,
         next: &mut Overlay,
@@ -1278,7 +1283,7 @@ impl Settings {
         merged: &toml::Table,
         seen: &Service,
     ) -> Result<(), SettingsError> {
-        if !seen.is_a_view() {
+        if !seen.is_a_view() && !asked_by_a_program() {
             return Ok(());
         }
         let gone = |id: &str| {

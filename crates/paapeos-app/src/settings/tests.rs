@@ -1097,11 +1097,22 @@ people = { ana = "open" }
 /// The service over `settings`, as it runs now.
 fn serving(settings: &Arc<Settings>) -> Arc<Service> {
     let merged = settings.merged();
-    let links = merged["apps"].clone().try_into().unwrap();
+    let links = merged
+        .get("apps")
+        .cloned()
+        .unwrap_or(toml::Value::Array(Vec::new()));
+    let rules = merged
+        .get("access")
+        .cloned()
+        .unwrap_or(toml::Value::Table(Default::default()));
     Arc::new(
-        Service::new(Default::default(), links, std::time::Duration::from_secs(1))
-            .with_settings(settings.clone())
-            .with_access(merged["access"].clone().try_into().unwrap()),
+        Service::new(
+            Default::default(),
+            links.try_into().unwrap(),
+            std::time::Duration::from_secs(1),
+        )
+        .with_settings(settings.clone())
+        .with_access(rules.try_into().unwrap()),
     )
 }
 
@@ -1143,14 +1154,18 @@ async fn asked(
     }
 }
 
-/// The settings of [`HIDING`] with `notes`, a service added here that is
+/// The settings of [`FILE`] and [`HIDING`] with `notes`, a service added here that is
 /// ana's alone, at version 2. `helper` may change settings.
 async fn hiding() -> (Arc<Settings>, Arc<MemoryStore>) {
+    with_notes(&format!("{FILE}{HIDING}")).await
+}
+
+async fn with_notes(file: &str) -> (Arc<Settings>, Arc<MemoryStore>) {
     let policy = Policy {
         agents: vec!["helper".into()],
         ..Policy::default()
     };
-    let (settings, store, _) = setup_with(&format!("{FILE}{HIDING}"), policy);
+    let (settings, store, _) = setup_with(file, policy);
     let ops = operator();
     settings.save(&ops, 0, lang("pt"), false).await.unwrap();
     let notes = ServiceRequest {
@@ -1263,6 +1278,16 @@ async fn a_program_cannot_tell_what_is_hidden_from_it_from_what_is_not_there() {
 #[tokio::test]
 async fn going_back_leaves_what_is_hidden_from_who_asks_as_it_is() {
     use serde_json::json;
+    // Also where the rule that went with the service was the only one, so
+    // that nothing is hidden from the program now.
+    let alone = format!("{FILE}\n[people.ana]\nrole = \"member\"\n");
+    let (settings, _) = with_notes(&alone).await;
+    let gone = Edit::Remove { id: "notes".into() };
+    settings.save(&operator(), 2, gone, false).await.unwrap();
+    let back = json!({"to": 2, "version": 3});
+    let nothing = asked(&settings, HELPER, "settings_restore", &back, false).await;
+    assert_eq!(nothing.unwrap_err()["message"], "this changes nothing");
+
     let (settings, _) = hiding().await;
     let back = json!({"to": 1, "version": 2});
     // To before `notes` was added: for the program that changes nothing.
