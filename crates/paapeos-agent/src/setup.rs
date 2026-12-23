@@ -115,8 +115,8 @@ pub struct RunOptions {
     /// The container engines to try, in order; empty offers no container
     /// runner.
     pub engines: Vec<EngineKind>,
-    /// Where input bundles are looked up; `bundles` in the agent's
-    /// directory when `None`.
+    /// Where input bundles are looked up before the server is asked for
+    /// them; `bundles` in the agent's directory when `None`.
     pub bundles: Option<PathBuf>,
     /// The most output of one attempt kept waiting for the server.
     pub log_buffer_bytes: usize,
@@ -333,20 +333,23 @@ pub async fn agent(
     })?;
     let path = std::env::var_os("PATH");
     let git = find_program("git", path.as_deref());
+    let client = client(
+        &state.server,
+        Some(&state.credential),
+        state.ca_pem.as_deref(),
+    )?;
+    let inputs = Inputs::new(options.bundles.unwrap_or_else(|| paths.bundles_dir()), git)
+        .with_server(client.clone());
     Ok(Agent {
         packages_root: Some(PathBuf::from("/")),
-        client: client(
-            &state.server,
-            Some(&state.credential),
-            state.ca_pem.as_deref(),
-        )?,
+        client,
         server: state.server.clone(),
         machine: state.machine,
         registration,
         executors,
         paths: paths.clone(),
         secrets: Secrets::new(paths.secrets_dir()),
-        inputs: Inputs::new(options.bundles.unwrap_or_else(|| paths.bundles_dir()), git),
+        inputs,
         grace: options.grace,
         log_buffer_bytes: options.log_buffer_bytes,
         hidden: vec![state.credential.clone()],
