@@ -150,6 +150,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - The shell's home says that this device has to sign in again when its session ended while it was open, instead of looking current.
 - `paapeos trust install` runs on a machine that does not trust the house yet, the only one it is for, and the command trusts what it installs.
 - A server that restarts, a proxy that answers 502 or a network that blinks no longer ends a sign-in that waits for approval, on the command line, the desktop and Android.
+- **A tunnel that sends every name to a service no longer hides it**: a `cloudflared` started with `--url`, or whose last rule sends the rest to a service, showed no route on the Security page. It is now one route named `any host name`, published to the internet.
+- **An alarm panel that asks for a code says so**: paapeOS sends none, so **Arm** and **Disarm** could do nothing without a word. The home now says it under the devices, and a refusal says to set a default code for the panel in Home Assistant.
+- A cluster (`kubernetes`), cert-manager and Headscale are no longer said to have accounts you can give people there.
+- A machine of `node-list` shown as down says why in the server's log, with its name and not its address.
+- A Proxmox guest's diagnosis includes the tasks that run now, not only the finished ones.
+- On Plex, a title with a comma in its name is found, and a series the server matched after paapeOS read it gets its ids without a restart.
+- The desktop client installed from a network share gets a Start menu shortcut with the ordinary `\\server\share` path.
+- The lists of devices show **Installed apps** where they showed the whole sentence of its box, and a device approved yesterday without that box is no longer told that it was approved before apps could be opened.
+- A gaming computer that another program answers for, when its wake-up ends, says what answered instead of `no answer`.
+- The line of configuration for games without a link is shown only to whoever may act, not to a member or on a television.
 
 ### Security
 
