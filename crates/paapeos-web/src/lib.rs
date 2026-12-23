@@ -1627,3 +1627,17 @@ mod tests {
 }
 #[cfg(test)]
 mod shell_tests;
+
+#[cfg(test)]
+mod home_tests {
+    use super::home;
+
+    #[test]
+    fn a_home_is_the_shell_the_overview_a_section_or_the_devices() {
+        assert_eq!(home(true, false, Some("home")), "/shell");
+        assert_eq!(home(true, true, None), "/shell");
+        assert_eq!(home(false, true, Some("home")), "/");
+        assert_eq!(home(false, false, Some("home")), "/sections/home");
+        assert_eq!(home(false, false, None), "/sessions");
+    }
+}
