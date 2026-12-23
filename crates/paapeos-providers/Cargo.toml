@@ -68,6 +68,7 @@ toml.workspace = true
 prometheus-parse = "0.3.0"
 
 [dev-dependencies]
+paapeos-provenance = { workspace = true, features = ["testing"] }
 # Certificates for the local TLS servers of the SMTP channel's tests, and for
 # the files of the ACME adapter's.
 rcgen = { version = "0.14", default-features = false, features = ["ring", "pem", "crypto"] }
