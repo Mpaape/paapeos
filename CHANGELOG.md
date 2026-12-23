@@ -73,6 +73,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- **A version with a `-`, such as `1.0.0-rc.1`, is a pre-release** ([how to](docs/how-to/publish-a-release.md#each-release)): it is published as one, and is the latest of nothing. Servers go on reading the index of the latest release, the image tag `latest` stays where it was, and the package repositories keep the newest full release. The Android client released alone has no pre-releases.
+- **Breaking (Rust API):** `CredentialError` has the variant `TooMany`, and `Service::cut_version` takes who asks.
 - **A change of health is told once it is confirmed**: two samples in a row must show it, recoveries included, so one lost probe sends nothing. With a `[state] path`, a restart neither repeats an outage nor misses one that began while the server was off.
 - **What came back is quieter than what went down**: for `health` and `attention`, the `priority` of a rule of `[[comms.events]]` is the loudest its messages get. Degraded goes one step below, and a recovery is a `notice` of priority `low`: keep a route that takes notices to hear of it.
 - Messages about events are written in the server's language (`[server] default_lang`), no longer always in English.
@@ -113,6 +115,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **A source that refuses every question is told, though its health page answers** ([ADR 63](docs/adr/0063-what-is-told-without-being-looked-at.md)): a metrics server with a wrong token was told to nobody, and what had been told of its disks and machines stayed as it was. It is now one message about the source; one that is down is still told as its health alone.
+- **A failing disk is not "over" because its machine went down**: its disks and pools left the answer with it, and two samples later people read that the problem had ended. The condition now stays as it was told until the machine is back and says how it is.
+- The winget manifests of the desktop client are checked by `winget validate` before a release, and the guide has the same command for whoever sends them.
 - The end of an update is in the audit log before the update reads as ended, so that a server that stops at that moment no longer leaves the log without it.
 - A form whose action has a question, such as the one that declares where a service may be reached from, asks it before it is sent, in the shell and in the classic pages. Only buttons did.
 - **Events of an app written with the SDK are no longer lost when it starts again** ([#131](https://github.com/Mpaape/paapeos/issues/131)): its `EventLog` counted from 1 at each start, so what happened before the server asked again could be taken for something already told. An app served by `run` also ends by itself when a container or a service asks it to stop; before, it waited to be killed. Build your app with this version to have both.
@@ -150,6 +155,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Security
 
+- **A token cannot be guessed past the limit** by who holds a copied cookie: after ten failed proofs in a minute, inviting a device, approving one and issuing a credential that acts refuse every proof, the right one too, until the minute is over, and say how long to wait. Before, wrong ones were told "too many" and the right one still passed.
+- **A loop of refused attempts no longer fills the audit log**: what a limit refuses is not recorded, and neither are the refusals of one personal token past ten a minute. One row says that the rest are not. The token itself is not held back by that.
+- **An app that was removed is told only to operators**, unless a rule of `[access]` still names it ([ADR 49](docs/adr/0049-access-to-services.md)): the events of an app only operators saw, its removal included, could be read by every viewer from the moment it was gone.
+- **A private service that is gone is not named**: once it and its rule were removed, its name came back in the history of the settings, their list and the audit log for whoever could not see it. Only who administers the server reads it there; anybody else reads that a service changed.
+- **The keys that sign a release are out of a branch's reach** ([how to](docs/how-to/publish-a-release.md#once-where-the-keys-that-sign-are-kept)): the release workflow reads them from GitHub environments that only the tags of a release reach. Whoever publishes from a copy of this repository makes the two environments and moves the secrets there; until then a release signs as before.
 - **A program no longer opens a person's apps unless they let it** ([#130](https://github.com/Mpaape/paapeos/issues/130), [ADR 52](docs/adr/0052-what-a-program-of-ones-own-reads.md)): a device or a program approved for somebody reaches an installed app as nobody in particular. **Approve your devices again**, ticking **Open my screens of installed apps and use their buttons**, to open your own apps on them; a section with an app says so on a device approved before.
 - **Look over your rules of access before upgrading** ([#111](https://github.com/Mpaape/paapeos/issues/111)): one that already says `operate` for a member or a viewer, or for the household, gave them no more than their role until now, and lets them act on that service from this version on. Write `read` where that is all you mean. A service added in Settings says `operate` for whoever added it.
 - An operator whose grant is limited to some capabilities of a service (`only`) no longer declares or applies that service's reach. One granted only `read` on a service is no longer offered buttons to postpone, skip, pin or restore the updates of what it runs, which were refused when pressed ([#111](https://github.com/Mpaape/paapeos/issues/111)).
