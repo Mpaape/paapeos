@@ -5,6 +5,7 @@ pub mod api;
 pub mod apps;
 pub mod comms;
 pub mod config;
+pub mod consoles;
 pub mod contract;
 pub mod credentials;
 pub mod events;

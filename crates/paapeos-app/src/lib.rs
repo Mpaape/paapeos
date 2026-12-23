@@ -30,6 +30,7 @@ pub mod actions;
 pub mod apps;
 pub mod audit;
 pub mod comms;
+pub mod consoles;
 pub mod credentials;
 pub mod device_login;
 pub mod domains;
@@ -374,6 +375,8 @@ pub struct Service {
     follow: actions::Follow,
     /// The wake-ups of gaming computers being waited for (ADR 50).
     wakes: Arc<gaming::Wakes>,
+    /// The video converters being changed, and what each last said (ADR 61).
+    converters: Arc<consoles::Converters>,
     apps: Option<Arc<apps::Apps>>,
     notifier: Option<Arc<events::Notifier>>,
     events: Option<Arc<dyn EventSink>>,
@@ -530,6 +533,7 @@ impl Service {
             operations: Arc::default(),
             follow: actions::Follow::default(),
             wakes: Arc::default(),
+            converters: Arc::default(),
             apps: None,
             notifier: None,
             events: None,
@@ -570,6 +574,7 @@ impl Service {
         self.operations = previous.operations.clone();
         self.throttle = previous.throttle.clone();
         self.wakes = previous.wakes.clone();
+        self.converters = previous.converters.clone();
         if let (Ok(mut mine), Ok(theirs)) = (self.last_health.lock(), previous.last_health.lock()) {
             mine.clone_from(&theirs);
         }
@@ -755,6 +760,7 @@ impl Service {
             Capability::GamingComputers => {
                 json(serde_json::to_value(self.gaming_computers().await))
             }
+            Capability::Consoles => json(serde_json::to_value(self.converters().await)),
             Capability::Projects => json(serde_json::to_value(self.projects().await)),
             // An inbox is its person's, never an app's (ADR 26).
             Capability::Messages => Err(apps::AppError::Refused(AppRefusal::new(

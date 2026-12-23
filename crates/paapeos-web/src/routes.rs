@@ -1735,6 +1735,14 @@ fn core_catalog() -> Vec<Route> {
         .for_members(),
         route(
             "GET",
+            "/api/v1/games/consoles",
+            Api,
+            "The consoles behind each video converter: the one chosen, the television's input of each, how the converter draws and whether the caller may change it (ADR 61)",
+            || get(games::consoles),
+        )
+        .for_members(),
+        route(
+            "GET",
             "/api/v1/games/computers",
             Api,
             "The gaming computers: off, free or busy, the apps declared, whether one is being woken and whether the caller may wake it (ADR 50)",
