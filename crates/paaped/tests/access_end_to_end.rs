@@ -689,3 +689,249 @@ async fn without_rules_a_viewer_is_answered_the_same_after_an_unrelated_change()
     assert!(services.contains(NOTES), "{services}");
     same(answers().await, "a private service was added");
 }
+
+// ------------------------------------------- what a rule lets a person do
+
+/// A Home Assistant with a light and a lock, and a media server under
+/// `/cinema` and `/annex`: the calls that change something, as they came.
+async fn house_and_media(
+    State(asked): State<Arc<Mutex<Vec<String>>>>,
+    uri: Uri,
+    headers: HeaderMap,
+) -> Response {
+    let path = uri.path();
+    if let Some(service) = path.strip_prefix("/api/services/") {
+        asked.lock().unwrap().push(service.to_string());
+        return axum::Json(json!([])).into_response();
+    }
+    match path {
+        "/api/states" => axum::Json(json!([
+            { "entity_id": "light.kitchen", "state": "off",
+              "attributes": { "friendly_name": "Kitchen light" } },
+            { "entity_id": "lock.front_door", "state": "locked",
+              "attributes": { "friendly_name": "Front door" } }
+        ]))
+        .into_response(),
+        "/api/template" => json!({
+            "areas": ["Kitchen"],
+            "entities": [["light.kitchen", "Kitchen", "d1"], ["lock.front_door", "Kitchen", "d2"]]
+        })
+        .to_string()
+        .into_response(),
+        _ => {
+            let uri = path.replacen("/annex", "/cinema", 1).parse().unwrap();
+            products(State(Down::default()), uri, headers).await
+        }
+    }
+}
+
+/// The calls the screen `body` offers with a button or a form.
+fn offered(body: &str) -> Vec<Value> {
+    fn walk(value: &Value, found: &mut Vec<Value>) {
+        match value {
+            Value::Object(fields) => {
+                if let Some(command) = fields.get("command").filter(|one| one.is_object()) {
+                    found.push(command.clone());
+                }
+                fields.values().for_each(|value| walk(value, found));
+            }
+            Value::Array(values) => values.iter().for_each(|value| walk(value, found)),
+            _ => {}
+        }
+    }
+    let mut found = Vec::new();
+    walk(&serde_json::from_str(body).unwrap(), &mut found);
+    found
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_member_granted_to_operate_one_service_acts_there_and_nowhere_else() {
+    let asked = Arc::new(Mutex::new(Vec::new()));
+    let router = axum::Router::new()
+        .fallback(house_and_media)
+        .with_state(asked.clone());
+    let upstream = serve(router).await;
+    let secrets = TempDir::new("access-acts-secrets");
+    let token_file = secrets.path().join("token");
+    std::fs::write(&token_file, "a-token-of-the-house").unwrap();
+    let token = toml_string(&token_file.display().to_string());
+    let lab = Lab::start_with(
+        "access-acts",
+        LabOptions {
+            extra: format!(
+                "[[services]]\nid = \"house\"\nadapter = \"home-assistant\"\n\
+                 url = \"http://{upstream}\"\ntoken_file = {token}\n\n\
+                 [[services]]\nid = \"{CINEMA}\"\nadapter = \"plex\"\n\
+                 url = \"http://{upstream}/{CINEMA}\"\ntoken_file = {token}\n\n\
+                 [[services]]\nid = \"annex\"\nadapter = \"plex\"\n\
+                 url = \"http://{upstream}/annex\"\ntoken_file = {token}\n\n\
+                 [home]\nallow = [\"light.*\", \"lock.front_door\"]\n\n\
+                 [[sections]]\nid = \"home\"\nicon = \"home\"\norder = 15\n\
+                 audience = \"member\"\n\
+                 names = {{ en = \"Home\", es = \"Casa\", pt = \"Casa\" }}\n\n\
+                 [access.services.house]\n[access.services.{CINEMA}]\n\
+                 [access.services.annex]\n",
+            ),
+            ..LabOptions::default()
+        },
+    )
+    .await;
+    for name in ["ana", "bo", "cy"] {
+        let person = json!({ "name": name, "role": "member" });
+        set(&lab, "people_add", person).await;
+    }
+    for (service, person, may) in [
+        ("house", "ana", "operate"),
+        ("house", "bo", "read"),
+        (CINEMA, "ana", "operate"),
+        (CINEMA, "bo", "read"),
+        ("annex", "ana", "read"),
+    ] {
+        grant(&lab, "service", service, person, may).await;
+    }
+    // In their browsers: signed in as themselves.
+    let (ana, bo) = (browser_of(&lab, "ana").await, browser_of(&lab, "bo").await);
+    let cy = browser_of(&lab, "cy").await;
+    let send = |cookie: &str, path: &str, body: Value| {
+        let (cookie, path) = (cookie.to_string(), path.to_string());
+        let lab = &lab;
+        async move {
+            let (_, home) = page(lab, "account", &cookie).await;
+            let csrf = hidden(&home, "csrf").expect("a form of the page");
+            let response = reqwest::Client::new()
+                .post(format!("{}/{path}", lab.url()))
+                .header(header::COOKIE, cookie)
+                .header(header::ORIGIN, lab.url())
+                .header("x-csrf-token", csrf)
+                .json(&body)
+                .send()
+                .await
+                .unwrap();
+            (response.status().as_u16(), response.text().await.unwrap())
+        }
+    };
+    let run = |id: &str, arguments: Value, dry_run: bool| {
+        (
+            format!("api/v1/actions/{id}"),
+            json!({ "arguments": arguments, "dry_run": dry_run }),
+        )
+    };
+    let light = json!({ "device": "light.kitchen", "action": "on" });
+    let lock = json!({ "device": "lock.front_door", "action": "off", "confirm": true });
+
+    // The screen offers ana the light and not the lock; bo and cy nothing.
+    let screen = |cookie: String| {
+        let lab = &lab;
+        async move { page(lab, "api/v1/home/ui", &cookie).await }
+    };
+    let (status, shown) = screen(ana.clone()).await;
+    assert_eq!(status, 200, "{shown}\n{}", lab.server_log());
+    let buttons = offered(&shown);
+    assert_eq!(buttons.len(), 1, "{buttons:?} {shown}");
+    assert!(buttons[0].to_string().contains("light.kitchen"));
+    let (status, shown) = screen(bo.clone()).await;
+    assert_eq!(status, 200, "{shown}");
+    assert!(shown.contains("Kitchen light"), "{shown}");
+    assert_eq!(offered(&shown), Vec::<Value>::new());
+    assert!(!screen(cy.clone()).await.1.contains("Kitchen light"));
+
+    // Its own button, the API of the home, and the catalogue.
+    let command = json!({ "command": buttons[0] });
+    let (path, body) = run("home_act", light.clone(), false);
+    let ways = [
+        ("api/v1/commands".to_string(), command),
+        ("api/v1/home/actions".to_string(), light.clone()),
+        (path, body),
+    ];
+    for (path, body) in &ways {
+        for other in [&bo, &cy] {
+            let (status, answer) = send(other, path, body.clone()).await;
+            assert_eq!(status, 403, "{path}: {answer}");
+        }
+        assert!(asked.lock().unwrap().is_empty());
+        let (status, answer) = send(&ana, path, body.clone()).await;
+        assert_eq!(status, 200, "{path}: {answer}");
+        assert_eq!(
+            asked.lock().unwrap().drain(..).collect::<Vec<_>>(),
+            ["light/turn_on"]
+        );
+    }
+
+    // A lock, a restart, the settings, a network service: refused.
+    let restart = json!({ "source": "cluster", "scope": "web", "kind": "service", "name": "x" });
+    let rule = json!({ "kind": "service", "id": "annex", "person": "ana", "may": "operate",
+        "version": version(&lab).await });
+    for (id, arguments, dry_run) in [
+        ("home_act", lock.clone(), false),
+        ("restart_workload", restart.clone(), false),
+        ("restart_workload", restart, true),
+        ("access_set", rule.clone(), false),
+        ("access_set", rule, true),
+        (
+            "exposure_declare",
+            json!({ "service": "annex", "reach": "house" }),
+            false,
+        ),
+        ("networking_speedtest", json!({}), false),
+    ] {
+        let (path, body) = run(id, arguments, dry_run);
+        let (status, answer) = send(&ana, &path, body).await;
+        let answer: Value = serde_json::from_str(&answer).unwrap();
+        assert_eq!(status, 403, "{id}: {answer}");
+        assert_eq!(answer["kind"], "forbidden", "{id}: {answer}");
+    }
+    let (_, answer) = send(&ana, "api/v1/home/actions", lock).await;
+    assert!(
+        answer.contains("only an operator may act on it"),
+        "{answer}"
+    );
+    assert!(asked.lock().unwrap().is_empty());
+
+    // Watching on a player: tried on the source she operates, not on the one
+    // she reads, nor by who only reads it.
+    let watch = |source: &str| json!({ "source": source, "item": "2", "player": "tv" });
+    for (who, source, wanted) in [
+        (&ana, CINEMA, 200),
+        (&ana, "annex", 403),
+        (&ana, ABSENT, 403),
+        (&bo, CINEMA, 403),
+        (&cy, CINEMA, 403),
+    ] {
+        let (path, body) = run("media_watch", watch(source), true);
+        let (status, answer) = send(who, &path, body).await;
+        assert_eq!(status, wanted, "{source}: {answer}");
+        assert_eq!(
+            answer.contains("\"would_run\":true"),
+            wanted == 200,
+            "{answer}"
+        );
+    }
+
+    // No screen opens to her that does not open to who was granted nothing.
+    for module in [
+        "overview",
+        "services",
+        "apps",
+        "media",
+        "infra",
+        "storage",
+        "network",
+        "networking",
+        "security",
+        "pool",
+    ] {
+        let target = json!({ "kind": "module", "module": module });
+        let (hers, answer) = send(&ana, "api/v1/ui/open", target.clone()).await;
+        let (nobodys, _) = send(&cy, "api/v1/ui/open", target).await;
+        assert_eq!(hers, nobodys, "{module}: {answer}");
+    }
+    for path in [
+        "api/v1/actions",
+        "api/v1/audit",
+        "api/v1/settings",
+        "api/v1/infra",
+    ] {
+        let (status, answer) = page(&lab, path, &ana).await;
+        assert_eq!(status, 403, "{path}: {answer}");
+    }
+}

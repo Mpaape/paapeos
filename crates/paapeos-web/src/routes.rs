@@ -435,7 +435,7 @@ fn studio_catalog() -> Vec<Route> {
             "POST",
             "/api/v1/studio/images",
             Api,
-            "Run a workflow ({workflow, prompt, negative?, seed?, width?, height?, steps?, model?}); operator only, audited",
+            "Run a workflow ({workflow, prompt, negative?, seed?, width?, height?, steps?, model?}); an operator, or whom a rule lets operate the generator; audited",
             || post(studio::generate),
         )
         .with(Access::Act),
@@ -1207,7 +1207,7 @@ fn core_catalog() -> Vec<Route> {
             "POST",
             "/api/v1/actions/restart",
             Api,
-            "Rolling restart of a workload ({source, scope, kind, name}; namespace still read for scope); operator only, in an allowed scope, audited",
+            "Rolling restart of a workload ({source, scope, kind, name}; namespace still read for scope); an operator, or whom a rule lets operate the source, in an allowed scope, audited",
             || post(actions::api_restart),
         )
         .with(Access::Act),
@@ -1518,7 +1518,7 @@ fn core_catalog() -> Vec<Route> {
             "POST",
             "/api/v1/apps/installed/{id}/actions/{action}",
             Api,
-            "Run an app's action it was granted (params); operators; audited",
+            "Run an app's action it was granted (params): an operator, or whom a rule lets operate the app; audited",
             || post(apps::action),
         )
         .with(Access::Act),
@@ -1705,7 +1705,7 @@ fn core_catalog() -> Vec<Route> {
             "POST",
             "/api/v1/home/actions",
             Api,
-            "Act on one device ({device, action, value?, confirm?}): an operator, or a person [home] people names on what does not open the house; only what [home] allow names, confirmed for what opens the house, audited",
+            "Act on one device ({device, action, value?, confirm?}): an operator, or a person [home] people names or a rule lets operate the home on what does not open the house; only what [home] allow names, confirmed for what opens the house, audited",
             || post(home::act),
         )
         .with(Access::Act)
@@ -2074,7 +2074,7 @@ fn core_catalog() -> Vec<Route> {
             "POST",
             "/api/v1/network/actions",
             Api,
-            "Act on a network service ({action: {action, source, ...}, confirm: true}): pause or resume filtering, add or remove a local record, allow, block or unlist a name, enrol (only with [network] remote_access; its configuration is shown once, never kept) or revoke a device; operator only, audited",
+            "Act on a network service ({action: {action, source, ...}, confirm: true}): pause or resume filtering, add or remove a local record, allow, block or unlist a name, enrol (only with [network] remote_access; its configuration is shown once, never kept) or revoke a device; an operator, or whom a rule lets operate the source; audited",
             || post(network::act),
         )
         .with(Access::Act),

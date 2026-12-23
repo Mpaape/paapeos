@@ -3,6 +3,7 @@
 //! like every action. paapeOS adds no content filter.
 
 use super::{StudioError, StudioErrorKind};
+use crate::access::Decision;
 use crate::{section, Admission, Service};
 use paapeos_core::model::{time, AuditEvent, AuditOutcome, Principal};
 use paapeos_core::ports::ProviderError;
@@ -26,6 +27,16 @@ impl Service {
             None if generators.len() == 1 => generators.first(),
             None => None,
         }
+    }
+
+    /// The generator the workflow `id` runs on, by its service's id.
+    pub(crate) fn workflow_service(&self, id: &str) -> Option<&str> {
+        let workflow = self
+            .studio
+            .workflows
+            .iter()
+            .find(|workflow| workflow.declaration.id == id)?;
+        Some(&self.generator_for(workflow)?.service)
     }
 
     fn generator(&self, service: &str) -> Result<&GeneratorEntry, StudioError> {
@@ -114,14 +125,15 @@ impl Service {
         }
     }
 
-    /// An operator runs a workflow with `request`'s parameters. Recorded as
+    /// Runs a workflow with `request`'s parameters, for an operator or whom
+    /// a rule grants its generator's actions (ADR 49). Recorded as
     /// [`GENERATE_ACTION`] with the workflow and the job, never the prompt:
     /// requested before the generator is asked, then the outcome; a refusal
     /// as one event.
     ///
     /// # Errors
     ///
-    /// A [`StudioError`]: `forbidden` for a caller who is not an operator,
+    /// A [`StudioError`]: `forbidden` for a caller who may not,
     /// `not_found` for an unknown workflow, `invalid` for a parameter that
     /// breaks a rule, `too_many` over the action limit, `failed` when the
     /// generator refused or could not be asked, `not_audited` when nothing
@@ -164,7 +176,13 @@ impl Service {
             record(AuditOutcome::Refused(why.clone())).await?;
             Err(StudioError::new(kind, why))
         };
-        if !actor.role.may_act() {
+        let generator = workflow.and_then(|workflow| self.generator_for(workflow));
+        let decision = self.may_act_on(
+            actor,
+            generator.map_or("", |entry| &entry.service),
+            Some(Capability::Images),
+        );
+        if decision == Decision::ByRole {
             return refuse(
                 StudioErrorKind::Forbidden,
                 "only an operator may generate images".into(),
@@ -174,14 +192,14 @@ impl Service {
         let Some(workflow) = workflow else {
             return refuse(StudioErrorKind::NotFound, "no such workflow".into()).await;
         };
-        let Some(entry) = self.generator_for(workflow) else {
+        let Some(entry) = generator else {
             return refuse(
                 StudioErrorKind::NotConfigured,
                 "the workflow's generator is not configured".into(),
             )
             .await;
         };
-        if !self.operates(&entry.service, Capability::Images) {
+        if decision != Decision::Allowed {
             return refuse(
                 StudioErrorKind::Forbidden,
                 "you are granted to see this generator, not to use it".into(),

@@ -32,6 +32,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- **A rule of access says who may act on a service, whatever their role** ([#111](https://github.com/Mpaape/paapeos/issues/111), [ADR 49](docs/adr/0049-access-to-services.md#what-operate-means-for-whom-the-role-does-not-act)): somebody granted `operate` on one service acts there without becoming an operator, a member too. It covers restarting its workloads, a DNS filter or a way in, the smart home's lights (never its locks), declaring and applying its reach, an image generator, updates of what it runs, and an installed app's own actions, besides asking for titles, watching on a player and waking a gaming computer, which it covered already. The buttons on the screens say the same as the call. Without a rule nothing changes ([how to](docs/how-to/manage-people.md#choose-what-they-may-use)).
+- `media_watch` can be tried first (`dry_run`): it says whether it would be allowed and whether the player is there, and plays nothing.
 - **"Playing" is said only when the title plays** ([#121](https://github.com/Mpaape/paapeos/issues/121), [ADR 62](docs/adr/0062-the-house-around-the-players.md)): after telling a player to start a title, the server asks the media server whether it plays there. When it does not, the television, the phone and the assistant read that the application is open and the title is chosen in it (`open`, with the reason `unconfirmed`). `POST /api/v1/media/catalog/{source}/watch` therefore answers `202` for a named player too, and `200` only when it was refused at once. The action `media_watch` says what came of it in a sentence, in the caller's language.
 - With the visual shell on, it is what installs as the application and where a person lands after signing in; an installation already made stays the same application. The shell's menu leads to Devices and to approving a device, its settings choose the language, and the classic pages lead back to it.
 - **A window that cannot open says what happened** ([#119](https://github.com/Mpaape/paapeos/issues/119), [ADR 60](docs/adr/0060-failures-and-reports.md)): the shell says in your language what went wrong and what you can do, with a short code to quote and the server's own words behind Details. When the server or a service comes back, the window does too, by itself. Clients read the same sentences from `GET /api/v1/failures`.
@@ -40,6 +42,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Uptime Kuma, Jellyfin and the list of machines (`node_exporter`) were tried against the real products, and needed no repair ([#46](https://github.com/Mpaape/paapeos/issues/46), [#50](https://github.com/Mpaape/paapeos/issues/50)).
 - A certificate whose renewal is planned and not late no longer reads "ends soon", however short its life.
 - **Breaking (Rust API):** `Providers` has the list `renewers`, `Certificates` has `renewals`, and `SecurityPart` has `renewals`.
+- **Breaking (Rust API):** `Service::may_act_on_network` and `Service::may_change_reach` take the service asked about ([#111](https://github.com/Mpaape/paapeos/issues/111)).
 - **Breaking (Rust API):** `Wait` of `paapeos_app::media_watch` has `confirm` in the place of `settle`, `WatchReason` has `Unconfirmed` and `Playing` has `product`.
 
 ### Fixed
@@ -54,6 +57,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Security
 
+- **Look over your rules of access before upgrading** ([#111](https://github.com/Mpaape/paapeos/issues/111)): one that already says `operate` for a member or a viewer, or for the household, gave them no more than their role until now, and lets them act on that service from this version on. Write `read` where that is all you mean. A service added in Settings says `operate` for whoever added it.
+- An operator whose grant is limited to some capabilities of a service (`only`) no longer declares or applies that service's reach. One granted only `read` on a service is no longer offered buttons to postpone, skip, pin or restore the updates of what it runs, which were refused when pressed ([#111](https://github.com/Mpaape/paapeos/issues/111)).
 - **A screen of an installed app is no longer shown to another person.** The answer an app gave one person was kept for its `refresh_seconds` and could be shown, in that time, to the next person who opened the same screen. It is now kept for whoever asked. Since 0.10.0; only apps that answer each person differently were affected.
 
 ## [0.14.0] - 2026-12-22

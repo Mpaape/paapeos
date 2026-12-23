@@ -106,17 +106,68 @@ would be forgotten in one.
 
 This record is carried out in steps, meant for one release. Services, installed
 apps and links are enforced on every page, route, MCP tool and action, and in
-events, notifications and the audit log. A rule already takes
-the actions on a service away from an operator it does not grant `operate`; it
-does not give them yet to a person whose role does not act, because each action
-still asks for its own role besides. Asking for titles is the first that a rule
-gives: it is open to whom a rule grants `operate` on the request service, a
-member included. Asking for a subtitle is the same, with `operate` on the
-subtitle manager. A member reaches the services, the apps, the media catalogue
-and the requests through their view, on those routes, the shell and their
-television, and finds there nothing that no rule grants. What a rule cannot cut
-is in the
+events, notifications and the audit log. Whom a rule names, it lets act or
+keeps from acting, whatever their role: see
+[below](#what-operate-means-for-whom-the-role-does-not-act). Asking for titles
+is given the same way, by `operate` on the request service, and asking for a
+subtitle by `operate` on the subtitle manager. A member reaches the services,
+the apps, the media catalogue and the requests through their view, on those
+routes, the shell and their television, and finds there nothing that no rule
+grants. What a rule cannot cut is in the
 [security model](../explanation/security.md).
+
+## What operate means for whom the role does not act
+
+An action is about one service, one installed app, or neither. The question is
+asked in one place (`Service::may_act_on`), by the use case that carries the
+action out, by a dry run and by the screen that offers its button:
+
+- **a rule that names the service for the caller decides**: `operate` lets them
+  act, less refuses them, whatever their role;
+- **with no rule that names it, the role decides**, as before;
+- a service hidden from them is one that is not there.
+
+| Action | About | Capability the grant must cover |
+|---|---|---|
+| `restart_workload` | its `source` | `cluster` |
+| `network_act` | its `source` | `dns_filter`, or `access` to enrol or take out a device |
+| `home_act` | the home | `home` |
+| `exposure_declare`, `exposure_apply` | the service | none in particular: a grant limited to some capabilities (`only`) does not give it. Applying also takes `operate` on what publishes the service, since it writes there |
+| `studio_image_generate` | the generator of the workflow | `images` |
+| `updates_apply`, `_postpone`, `_skip`, `_pin`, `_auto`, `_restore` | the service that runs the image | `cluster` |
+| `media_watch` | its `source` | `media` |
+| `gaming_wake`, `gaming_wake_cancel` | the computer | `gaming-computers` |
+| an installed app's own actions | the app | an app has none; the rule replaces the audience of the app and of the action |
+
+Every other action is about no single service and keeps its role: people,
+settings and rules, credentials, the pool, communications, the speed test,
+updates as a whole, and a person's own things. Renewing a certificate
+(`certificates_renew`) names a service and keeps the role all the same, since
+public authorities limit how many they issue; a rule may still take it from an
+operator. Installing, updating, removing and switching off an app keep the role
+too, also through updates: that is administering the server, not using the app. `actions/resource.rs` holds this table, and a
+test fails for an action it does not decide.
+
+What `operate` does not give:
+
+- **The house keeps its own boundary.** `operate` on the home counts as being
+  named in `[home] people` (ADR 31), and no more: signed in as oneself, on what
+  `[home] allow` names, where the home section is shown to them. What opens or
+  guards the house stays with operators.
+- **What an action asks besides stays asked**: a confirmation, the scopes of
+  `[actions]`, `[network] remote_access`, `[updates] apply`, the limit of
+  actions, the audit log.
+- **Nothing else opens**: no screen, no setting, no secret, no log of a
+  workload or of a DNS filter, and no other capability of the same service.
+- **The ceiling of a program stays**: one let in as a viewer only reads, and an
+  agent has what its person has only where the rule says `agents = true`.
+
+The lists describe the server, not the caller. `GET /api/v1/actions` stays for
+viewers and above, whole, each action with the role it needs when no rule
+speaks; it is not opened to members, whose screens carry the buttons of what
+they may do, and who may already call `POST /api/v1/actions/{id}`. MCP's
+`tools/list` was never cut to what each role may run, and is not cut by rule
+either; a member's program is offered, there, only the tools opened to members.
 
 ## Consequences
 
