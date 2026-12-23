@@ -404,6 +404,15 @@ One channel. `<name>` is 1 to 64 letters, digits and `- _ .`. Every table has `a
 | `channels` | list of strings | required | Channels of `[comms.channels]`. |
 | `digest` | boolean | `false` | Collect into the next digest instead of sending at once. |
 
+The routes can also be [changed from paapeOS](#settings-changed-here), and those saved
+there replace the file's whole list. If the file then drops a channel that a
+saved route names, the server still starts, but what was changed from paapeOS
+no longer passes the checks: it runs on the file alone, with only the changes
+to people and access kept, so the file's routes apply and every other saved
+setting waits. The log and the settings screens say why. Put the channel back
+in the file, or forget the changes with `paaped settings reset` (with the server
+stopped).
+
 ### `[comms.users.<name>]`
 
 | Key | Type | Meaning |

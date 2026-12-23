@@ -310,8 +310,8 @@ pub enum Command {
     Logout,
     /// One module's screen, drawn as text (or its blocks with `--json`).
     Ui {
-        /// overview, apps, media, code, agents, network, infra, storage,
-        /// monitoring, ml, vault or services.
+        /// overview, apps, media, code, agents, infra, pool, storage,
+        /// network, security, networking, monitoring, ml, vault or services.
         #[arg(value_parser = parse_module, value_name = "MODULE")]
         module: Module,
     },

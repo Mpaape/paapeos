@@ -36,6 +36,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `paapeos login --ca-cert` remembers the authority: the commands that follow no longer fail against a server with a certificate authority of its own.
 - A hot phone that misses one reading of its battery is no longer taken for a cool one: its agent reports the last temperature for three samples more ([#70](https://github.com/Mpaape/paapeos/issues/70)).
 - With `[pool.upgrade]` on, a release source that is away is asked again after 1, 5, 15 and then 60 minutes, and logged once for each, instead of once a minute. A machine removed from the pool frees its place among the upgrades at once ([#75](https://github.com/Mpaape/paapeos/issues/75)).
+- Documents that said what is not so: the command that hashes a token (`paaped token hash`), the systems whose packages a machine reports, the modules `paapeos ui` takes, the MCP tool `updates` in its table, the roadmap, and what happens to saved communication routes when the file drops their channel.
 
 ## [0.14.0] - 2026-12-22
 
