@@ -1052,6 +1052,7 @@ pub const ROUTES: &[Entry] = &[
         "actions run media_request",
         Tui::Gap("the television and the shell have their own screens; a command asks for a title"),
     ),
+    entry("GET", "/api/v1/media/requests/{source}/picture/{item}", "--", Tui::Gap("the television request screen")),
     entry("GET", "/api/v1/media/catalog", "--", Tui::Gap("the television catalogue and native media decoder")),
     entry(
         "GET",

@@ -157,6 +157,8 @@ impl RequestProvider for Manager {
                 tmdb: Some(603),
                 tvdb: None,
                 open: None,
+                poster: false,
+                picture: None,
             }]
         } else {
             Vec::new()
@@ -185,6 +187,7 @@ impl RequestProvider for Manager {
                 },
                 asked_by: None,
                 asked_at: None,
+                poster: false,
             }]
         } else {
             Vec::new()

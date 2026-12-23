@@ -673,6 +673,27 @@ pub trait RequestProvider: Send + Sync {
     async fn tracked(&self) -> ProviderResult<Vec<crate::media_requests::Tracked>> {
         Ok(Vec::new())
     }
+
+    /// A picture of a title, at one of
+    /// [`PICTURE_WIDTHS`](crate::media_catalog::PICTURE_WIDTHS). `id` is what
+    /// a [`Match`](crate::media_requests::Match) calls `id` and a request
+    /// `tmdb`. Only the request manager is asked for it, never the place the
+    /// picture comes from. Whether the caller may see it is decided before.
+    ///
+    /// # Errors
+    ///
+    /// [`ProviderError::NotFound`] when the title has no such picture,
+    /// [`ProviderError::Unsupported`] when the manager serves none, or
+    /// another provider error.
+    async fn wanted_picture(
+        &self,
+        _kind: crate::media_requests::Kind,
+        _id: u64,
+        _picture: crate::media_catalog::PictureKind,
+        _width: u32,
+    ) -> ProviderResult<crate::media_catalog::Picture> {
+        Err(ProviderError::Unsupported("pictures unavailable".into()))
+    }
 }
 
 /// An indexer manager: its indexers and which ones are failing.
