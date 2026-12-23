@@ -376,10 +376,16 @@ template{display:none}
 .panel{position:absolute;top:48px;right:10px;width:380px;max-width:calc(100% - 20px);border-radius:calc(26px*var(--r,1));padding:12px 10px 8px;animation:drop .22s var(--ease);max-height:calc(100% - 140px);overflow:auto}
 .panel h2{font-size:20px;font-weight:750;padding:4px 10px 8px}
 #os.mobile .panel{inset:0 0 auto 0;width:auto;max-width:none;padding:56px 10px 12px;border-radius:0 0 calc(34px*var(--r,1)) calc(34px*var(--r,1));max-height:82%}
-.n{display:flex;align-items:baseline;gap:10px;width:100%;min-height:46px;padding:11px 10px;border-radius:calc(12px*var(--r,1));text-align:left}
+.n{display:flex;align-items:center;gap:10px;width:100%;min-height:46px;padding:11px 10px;border-radius:calc(12px*var(--r,1));text-align:left}
+.n+.n{border-top:1px solid var(--fill)}
+.n .mk{width:18px;flex:none;display:flex;justify-content:center}
+.n.unread .mk:empty::before{content:"";width:9px;height:9px;border-radius:50%;background:var(--acc-hi)}
+.n .mk svg{width:18px;height:18px;color:var(--warn)}
+.n>svg{width:16px;height:16px;flex:none;color:var(--link)}
+.nl .day{font-size:13px;font-weight:700;color:var(--ink2s);padding:10px 10px 2px}
 #os.desktop .n:hover{background:var(--hover)}
 .n .tx{flex:1;min-width:0;overflow-wrap:anywhere}
-.n time{font-size:12.5px;color:var(--ink2s);flex:none}
+.n time{display:block;font-size:13px;font-weight:400;color:var(--ink2s)}
 .n.unread .tx{font-weight:650}
 .hb{position:absolute;top:48px;max-width:360px;padding:8px;border-radius:calc(20px*var(--r,1));display:flex;flex-direction:column;animation:drop .2s var(--ease)}
 .hl{display:flex;gap:10px;align-items:center;min-height:44px;padding:8px 10px;border-radius:calc(14px*var(--r,1));font-weight:550;position:relative}
@@ -417,7 +423,9 @@ template{display:none}
 /* full-screen app (phone) */
 .mapp{position:absolute;inset:0;background:var(--bg);display:flex;flex-direction:column;padding-top:48px;pointer-events:auto;animation:rise .26s var(--ease)}
 .mapp .tb{cursor:default;height:48px}
-.mapp .tt{position:static;text-align:left;font-size:14px}
+.mapp .tt{position:static;text-align:left;font-size:17px;font-weight:700}
+/* when the view was read, quietly, under what it shows */
+.foot{flex:none;margin:0;padding:2px 20px 6px;text-align:right;font-size:13px;color:var(--ink2s)}
 .mapp .wb{padding:8px 20px 30px}
 
 /* ---------- screens drawn from blocks ---------- */
@@ -470,6 +478,8 @@ button.card:hover,a.card:hover{background:var(--sel)}
 .log{max-height:360px;overflow:auto;padding:12px 14px;border-radius:calc(12px*var(--r,1));background:var(--fill);white-space:pre-wrap}
 .ln.s-error{color:var(--ink);font-weight:700}.ln.s-system{color:var(--ink2s)}
 .frm{display:flex;flex-direction:column;gap:14px;max-width:520px}
+.frm fieldset{display:flex;flex-direction:column;gap:14px;border:0;margin:0;padding:0;min-width:0}
+.frm legend{font-size:17px;font-weight:700;padding:0;margin-bottom:8px}
 .fl{display:flex;flex-direction:column;gap:6px}
 .fl label{font-weight:650}
 .fl input,.fl select,.fl textarea{min-height:44px;padding:8px 12px;border-radius:calc(12px*var(--r,1));background:var(--fill);color:var(--ink)}
