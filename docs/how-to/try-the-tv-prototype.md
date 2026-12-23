@@ -130,7 +130,7 @@ the server with the device's credential, in groups; the package holds none.
 A title without a picture shows its name in its place.
 
 The bar on top names the places: Home, the first four libraries by their own
-names, Search and More. Up from the first row reaches it, down goes back to
+names, Requests (when the server follows them), Search and More. Up from the first row reaches it, down goes back to
 where focus was. The place you are in is underlined. More holds Apps,
 Activity, System and Diagnosis, and Library when there are more than four.
 
@@ -138,7 +138,8 @@ A series is one page: what to watch next first, its seasons, and under them
 the episodes of the one chosen, each with its length, the point reached and a
 mark when it was watched. It opens at the season of the next episode; the
 centre key on another season shows it. A film or an episode is watched at
-once; **Details** on the home shows its page.
+once; **Details** on the home shows its page, and so does **Subtitles** on a
+series, for the episode to watch next.
 
 A server without these answers (`GET /api/v1/media/home` is not there) has
 the home of before: its libraries and the first films, as text.
@@ -206,9 +207,13 @@ job. Keep the NAS out of the profile. Add the resulting file to the
 library for direct playback. Leave the presets unconfigured to offer only
 the original files.
 
-With a request service configured, choose Search in the bar, search for a
-film or series and review its status. The initial action is Cancel.
-Confirming a series requests every season. The server checks availability
+With a request service configured, choose Search in the bar. Focus starts on
+the first letter; the answers come at the right as you write, the best one
+large and the others under it, each saying whether it is in the house, on its
+way or can be asked for. Right from the letters reaches them, left goes back.
+To write with the television's own keyboard, choose the field over the
+letters. Choosing **Request** shows the title once more with Cancel first:
+confirming a series requests every season. The server checks availability
 again before submission and audits the action. The phone and desktop use
 the visual shell, which keeps groups, search and pinned apps separate.
 
@@ -296,6 +301,24 @@ made for the occasion, which is enough to install and try it; with
 television's apps as paapeOS, with a leanback launcher entry. On the
 diagnosis page, the player check plays through the host's player and
 the last check opens the other application by intent.
+
+## Follow a request and ask for subtitles
+
+**Requests** in the bar, and the row **Requests on their way** on the home,
+show what was asked for: asked, approved, searching, downloading with its
+percentage and the time left, or why it does not move. The place asks again
+every 20 seconds while it is open. Choosing a card that is stuck shows the
+manager's own sentence; one that arrived opens the title. When something
+arrives the television says so once, and remembers that it did. A server
+without this route shows neither the entry nor the row.
+
+The page of a film or an episode shows, beside its words, which subtitles it
+has, and **Ask for** each language it misses, yours first. The page then
+follows the search for up to two minutes. Without a subtitle manager, or
+when the manager does not know the title, nothing is shown.
+
+Not yet confirmed on a real television: that its keyboard opens over the
+field, and how the two pages read from the sofa.
 
 ## What to photograph
 
