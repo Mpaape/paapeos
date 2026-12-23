@@ -54,6 +54,9 @@ Pages (`/`, `/apps`...) and their JSON (`/api/v1/overview`, `/api/v1/apps`...) m
 | `GET` | `/games/computers/{id}/play` | `paapeos games computers` | Gap | the page says what to open on the device that shows it |
 | `GET` | `/projects` | `paapeos projects` | TUI | tab **projects** |
 | `GET` | `/projects/{service}/{owner}/{name}` | `paapeos projects show` | Gap | the tab lists the projects; paapeos projects show opens one |
+| `GET` | `/media/titles` | `paapeos open` | TUI | module **media**: its libraries |
+| `GET` | `/media/titles/{source}/{library}` | `paapeos open` | TUI | Enter on a library of module **media** |
+| `GET` | `/media/title/{source}/{item}` | `paapeos open` | TUI | Enter on a title of a library |
 | `GET` | `/updates` | `paapeos updates` | TUI | tab **updates** |
 | `GET` | `/updates/items/{*item}` | `paapeos updates show` | Gap | the tab lists the items; paapeos updates show opens one |
 | `GET` | `/monitoring` | `paapeos monitoring` | TUI | module **monitoring** |
@@ -173,7 +176,7 @@ Pages (`/`, `/apps`...) and their JSON (`/api/v1/overview`, `/api/v1/apps`...) m
 | `POST` | `/api/v1/notifications/read` | `paapeos notifications read` | Gap | a person's own list, with the command |
 | `GET` | `/api/v1/notifications/subscriptions` | `paapeos notifications subscriptions` | Gap | a person's own list, with the command |
 | `PUT` | `/api/v1/notifications/subscriptions` | `paapeos notifications subscribe` | Gap | a person's own list, with the command |
-| `POST` | `/api/v1/ui/open` | `paapeos open` | TUI | Enter on a conversation or a deck (a task opens from the Pool tab; other places with paapeos open) |
+| `POST` | `/api/v1/ui/open` | `paapeos open` | TUI | Enter on a conversation, a deck, a library of films or a title (a task opens from the Pool tab; other places with paapeos open) |
 | `POST` | `/api/v1/commands` | `paapeos command` | Gap | the terminal interface runs the restart with its own dialog; any other command of a screen runs with paapeos command |
 | `GET` | `/api/v1/network/filters/{id}` | `paapeos net filter` | Gap | the Network tab shows every filter, way in and firewall; details and actions with paapeos net, which asks first |
 | `GET` | `/api/v1/network/firewalls/{id}` | `paapeos net firewall` | Gap | the Network tab shows every filter, way in and firewall; details and actions with paapeos net, which asks first |

@@ -538,6 +538,14 @@ pub enum CardStyle {
     Panel,
     /// Something that needs a person; `status` carries how serious it is.
     Alert,
+    /// One thing presented large: its picture wide, its words where the
+    /// picture ends.
+    Feature,
+    /// Posters in one row that slides sideways: a few of many.
+    Shelf,
+    /// Wide pictures in one row that slides sideways: a frame of a film, with
+    /// how much of it was watched.
+    Still,
     /// A style this build does not know, sent by a newer server; drawn as
     /// [`CardStyle::Panel`]. The kernel never uses it.
     #[serde(other)]
@@ -756,6 +764,26 @@ pub enum Target {
         /// The project, `service/owner/name`.
         project: String,
     },
+    /// Films and series (ADR 64): what the reader was watching, then a row
+    /// for each library of the media sources they browse.
+    MediaHome,
+    /// One library of films or series, a page at a time.
+    MediaLibrary {
+        /// The media source's service id.
+        source: String,
+        /// The library's id in it.
+        library: String,
+        /// The first title of the page; the first page when absent.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        offset: Option<usize>,
+    },
+    /// One film, series, season or episode.
+    MediaTitle {
+        /// The media source's service id.
+        source: String,
+        /// The title's id in it.
+        item: String,
+    },
     /// Trust this device: the house's authority and the one right step for
     /// the reader's system (ADR 33).
     Trust,
@@ -792,6 +820,11 @@ impl Target {
             // The use case shows a project to a member only through its
             // declared section (ADR 37).
             Target::Project { .. } => crate::model::Audience::Member,
+            // The use case admits whoever browses media, each in their own
+            // view (ADR 49, 64).
+            Target::MediaHome | Target::MediaLibrary { .. } | Target::MediaTitle { .. } => {
+                crate::model::Audience::Member
+            }
             _ => crate::model::Audience::Viewer,
         }
     }

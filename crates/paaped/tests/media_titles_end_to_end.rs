@@ -1,0 +1,311 @@
+//! Films and series in the browser, end to end (ADR 64): the real `paaped`
+//! binary over two media servers written for the test, read as the owner,
+//! as a member given one of them, through the pages, the places a front end
+//! opens and the shell's home.
+
+mod support;
+
+use axum::extract::State;
+use axum::http::{header, HeaderMap, StatusCode, Uri};
+use axum::response::{IntoResponse, Response};
+use reqwest::Method;
+use serde_json::{json, Value};
+use std::sync::{Arc, Mutex};
+use support::house::{act, browser, browser_of, call, get_as, page, version};
+use support::{toml_string, Lab, LabOptions, TempDir, OPERATOR_TOKEN};
+
+/// The media server of the whole house, and the one that is only bo's.
+const CINEMA: &str = "cinema";
+const ATTIC: &str = "attic";
+const TOKEN: &str = "a-token-of-the-media-server";
+
+fn film() -> Value {
+    json!({ "ratingKey": "5", "type": "movie", "title": "Kilometre 94", "year": 2021,
+            "duration": 5_400_000, "viewOffset": 4_320_000, "librarySectionID": 1,
+            "summary": "A road that ends early.",
+            "thumb": "/library/metadata/5/thumb/1", "art": "/library/metadata/5/art/1" })
+}
+
+fn episode(number: u64) -> Value {
+    let mut episode = json!({
+        "ratingKey": format!("81{number}"), "type": "episode", "title": format!("Part {number}"),
+        "grandparentTitle": "A Series", "grandparentRatingKey": "800", "parentRatingKey": "802",
+        "parentIndex": 2, "index": number, "duration": 2_880_000, "librarySectionID": 2,
+        "thumb": format!("/library/metadata/81{number}/thumb/1"),
+    });
+    if number == 2 {
+        episode["viewOffset"] = 1_512_000.into();
+    }
+    episode
+}
+
+fn season() -> Value {
+    json!({ "ratingKey": "802", "type": "season", "title": "Season 2", "index": 2,
+            "parentRatingKey": "800", "parentTitle": "A Series", "leafCount": 3,
+            "viewedLeafCount": 1, "thumb": "/library/metadata/802/thumb/1" })
+}
+
+fn series() -> Value {
+    json!({ "ratingKey": "800", "type": "show", "title": "A Series", "year": 2024,
+            "childCount": 1, "leafCount": 3, "viewedLeafCount": 1, "librarySectionID": 2,
+            "thumb": "/library/metadata/800/thumb/1", "OnDeck": { "Metadata": episode(2) } })
+}
+
+/// Two Plex servers with the same titles, each under a path of its own; what
+/// each was asked is kept.
+async fn products(
+    State(asked): State<Arc<Mutex<Vec<String>>>>,
+    uri: Uri,
+    headers: HeaderMap,
+) -> Response {
+    asked.lock().unwrap().push(uri.path().to_owned());
+    let path = uri.path().trim_start_matches('/');
+    let (_, rest) = path.split_once('/').unwrap_or((path, ""));
+    // Its health is asked at its own address, without the token.
+    if rest.is_empty() {
+        return StatusCode::OK.into_response();
+    }
+    if headers
+        .get("x-plex-token")
+        .is_none_or(|token| token != TOKEN)
+    {
+        return StatusCode::UNAUTHORIZED.into_response();
+    }
+    let entries = match rest {
+        "photo/:/transcode" => {
+            return ([(header::CONTENT_TYPE, "image/jpeg")], "a picture").into_response()
+        }
+        "library/sections" => {
+            let libraries = json!({ "MediaContainer": { "Directory": [
+                { "key": "2", "title": "Series at home", "type": "show" },
+                { "key": "1", "title": "Films", "type": "movie" },
+            ]}});
+            return axum::Json(libraries).into_response();
+        }
+        "library/onDeck" => json!([episode(2), film()]),
+        "library/recentlyAdded" => json!([film()]),
+        "library/sections/1/all" => {
+            let films = json!({ "MediaContainer": { "totalSize": 412, "Metadata": [film()] } });
+            return axum::Json(films).into_response();
+        }
+        "library/sections/2/all" => json!([series()]),
+        "library/metadata/5" => json!([film()]),
+        "library/metadata/800" => json!([series()]),
+        "library/metadata/800/children" => json!([season()]),
+        "library/metadata/802" => json!([season()]),
+        "library/metadata/802/children" => json!([episode(1), episode(2), episode(3)]),
+        "library/metadata/812" => json!([episode(2)]),
+        "status/sessions" => json!([]),
+        _ => return StatusCode::NOT_FOUND.into_response(),
+    };
+    let size = entries.as_array().map_or(0, Vec::len);
+    let container = json!({ "size": size, "totalSize": size, "Metadata": entries });
+    axum::Json(json!({ "MediaContainer": container })).into_response()
+}
+
+async fn set(lab: &Lab, id: &str, mut arguments: Value) {
+    arguments["version"] = version(lab).await.into();
+    let (status, answer) = act(lab, id, arguments).await;
+    assert_eq!(status, 200, "{id}: {answer}\n{}", lab.server_log());
+}
+
+/// The screen of a place, as a front end opens it, and its status.
+async fn open(lab: &Lab, token: &str, place: Value) -> (u16, String) {
+    call(lab, Method::POST, "api/v1/ui/open", token, Some(place)).await
+}
+
+struct House {
+    lab: Lab,
+    upstream: String,
+    asked: Arc<Mutex<Vec<String>>>,
+    _secrets: TempDir,
+}
+
+impl House {
+    async fn start(tag: &str, servers: &[&str]) -> House {
+        let asked = Arc::new(Mutex::new(Vec::new()));
+        let router = axum::Router::new()
+            .fallback(products)
+            .with_state(asked.clone());
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let upstream = listener.local_addr().unwrap().to_string();
+        tokio::spawn(async move { axum::serve(listener, router).await });
+        let secrets = TempDir::new(&format!("{tag}-secrets"));
+        let token_file = secrets.path().join("token");
+        std::fs::write(&token_file, TOKEN).unwrap();
+        let lab = Lab::start_with(
+            tag,
+            LabOptions {
+                extra: format!(
+                    "[settings]\nfiles_dir = {}\n",
+                    toml_string(&secrets.path().display().to_string())
+                ),
+                history: true,
+                ..LabOptions::default()
+            },
+        )
+        .await;
+        for id in servers {
+            let service = json!({
+                "id": id, "adapter": "plex", "url": format!("http://{upstream}/{id}"),
+                "token_file": token_file.display().to_string(),
+            });
+            set(&lab, "settings_service_set", service).await;
+        }
+        set(&lab, "settings_interface_set", json!({ "shell": true })).await;
+        House {
+            lab,
+            upstream,
+            asked,
+            _secrets: secrets,
+        }
+    }
+
+    /// Nothing drawn holds where the media servers are or their token.
+    fn keeps_secrets(&self, drawn: &str) {
+        for secret in [self.upstream.as_str(), TOKEN] {
+            assert!(!drawn.contains(secret), "{secret} in {drawn}");
+        }
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_member_opens_the_films_they_were_given_and_no_others() {
+    let house = House::start("titles", &[CINEMA, ATTIC]).await;
+    let lab = &house.lab;
+    for name in ["ana", "bo"] {
+        set(lab, "people_add", json!({ "name": name, "role": "member" })).await;
+    }
+    for (id, person) in [(CINEMA, "ana"), (ATTIC, "bo")] {
+        let grant = json!({ "kind": "service", "id": id, "person": person, "may": "read" });
+        set(lab, "access_set", grant).await;
+    }
+    let ana = browser_of(lab, "ana").await;
+    let ana_token = support::house::device_of(lab, "ana").await;
+
+    // From the shell, and from the navigation of the pages.
+    let (status, shell) = page(lab, "shell", &ana).await;
+    assert_eq!(status, 200);
+    assert!(shell.contains("data-key=\"sys:titles\""), "{shell}");
+    assert!(shell.contains("data-open=\"place:media_home\""), "{shell}");
+    let (status, home) = page(lab, "media/titles", &ana).await;
+    assert_eq!(status, 200, "{home}");
+    assert!(
+        home.contains("<a class=\"nav-link\" href=\"/media/titles\">"),
+        "{home}"
+    );
+    // What was being watched, then the rows, with pictures of paapeOS.
+    let at = |text: &str| {
+        home.find(text)
+            .unwrap_or_else(|| panic!("{text} is not in {home}"))
+    };
+    let order = [
+        "Season 2, episode 2: Part 2",
+        "Continue watching",
+        "Just arrived",
+        "Films</h2>",
+        "in Films",
+        "Series at home",
+    ];
+    let places: Vec<usize> = order.iter().map(|text| at(text)).collect();
+    assert!(places.is_sorted(), "{places:?}: {home}");
+    at("/api/v1/media/catalog/cinema/picture/5?kind=poster&amp;width=320");
+    assert!(!home.contains(ATTIC), "{home}");
+    house.keeps_secrets(&home);
+
+    // A library, a series, a season, an episode and the point reached.
+    for (path, reads) in [
+        (
+            "media/titles/cinema/1",
+            vec!["Kilometre 94", "/media/titles/cinema/1?offset=1"],
+        ),
+        (
+            "media/title/cinema/800",
+            vec!["S2 E2 · Part 2", "/media/title/cinema/802"],
+        ),
+        (
+            "media/title/cinema/802",
+            vec!["Part 3", "/media/title/cinema/812", "Stopped at 25:12"],
+        ),
+        (
+            "media/title/cinema/812",
+            vec!["Stopped at 25:12, 23 min left", "3. Part 3", "See season 2"],
+        ),
+        (
+            "media/title/cinema/5",
+            vec!["Film, 2021, 1h 30m", "A road that ends early."],
+        ),
+    ] {
+        let (status, body) = page(lab, path, &ana).await;
+        assert_eq!(status, 200, "{path}: {body}");
+        for text in reads {
+            assert!(body.contains(text), "{path}, {text}: {body}");
+        }
+        house.keeps_secrets(&body);
+    }
+
+    // The places a front end opens, for the one source of hers.
+    let title =
+        |source: &str, item: &str| json!({ "kind": "media_title", "source": source, "item": item });
+    let library =
+        |source: &str| json!({ "kind": "media_library", "source": source, "library": "1" });
+    let (status, screen) = open(lab, &ana_token, json!({ "kind": "media_home" })).await;
+    assert_eq!(status, 200, "{screen}");
+    assert!(
+        screen.contains(CINEMA) && !screen.contains(ATTIC),
+        "{screen}"
+    );
+    house.keeps_secrets(&screen);
+    for place in [title(CINEMA, "5"), library(CINEMA)] {
+        let (status, screen) = open(lab, &ana_token, place).await;
+        assert_eq!(status, 200, "{screen}");
+    }
+    // Bo's answers as one there never was, and is not asked.
+    house.asked.lock().unwrap().clear();
+    for (theirs, never) in [
+        (title(ATTIC, "5"), title("absent", "5")),
+        (library(ATTIC), library("absent")),
+    ] {
+        let theirs = open(lab, &ana_token, theirs).await;
+        assert_eq!(theirs.0, 404, "{}", theirs.1);
+        assert_eq!(theirs, open(lab, &ana_token, never).await);
+    }
+    let picture =
+        |source: &str| format!("api/v1/media/catalog/{source}/picture/5?kind=poster&width=320");
+    let theirs = get_as(lab, &picture(ATTIC), &ana_token).await;
+    assert_eq!(theirs.0, 404, "{}", theirs.1);
+    assert_eq!(theirs, get_as(lab, &picture("absent"), &ana_token).await);
+    for path in ["media/title/attic/5", "media/titles/attic/1"] {
+        assert_eq!(page(lab, path, &ana).await.0, 404, "{path}");
+    }
+    // Nor does an item that cannot be one reach the media server.
+    for item in ["..%2F5", "5%3Fa=b", "5%2Fchildren"] {
+        let path = format!("media/title/cinema/{item}");
+        assert_eq!(page(lab, &path, &ana).await.0, 404, "{path}");
+    }
+    let asked = house.asked.lock().unwrap().clone();
+    assert!(
+        !asked
+            .iter()
+            .any(|path| path.starts_with("/attic") || path.contains("..")),
+        "{asked:?}"
+    );
+    let (status, bytes) = get_as(lab, &picture(CINEMA), &ana_token).await;
+    assert_eq!((status, bytes.as_str()), (200, "a picture"));
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_house_without_a_media_server_says_so() {
+    let house = House::start("titles-none", &[]).await;
+    let lab = &house.lab;
+    let owner = browser(lab, OPERATOR_TOKEN).await;
+    let (_, shell) = page(lab, "shell", &owner).await;
+    assert!(!shell.contains("sys:titles"), "{shell}");
+    let (status, home) = page(lab, "media/titles", &owner).await;
+    assert_eq!(status, 200, "{home}");
+    assert!(
+        home.contains("There are no films or series here yet."),
+        "{home}"
+    );
+    assert!(!home.contains("href=\"/media/titles\""), "{home}");
+}
