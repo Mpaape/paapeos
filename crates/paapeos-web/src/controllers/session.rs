@@ -205,7 +205,7 @@ pub(crate) async fn form_revoke(
     };
     match state.auth.revoke(&principal, &form.id).await {
         Ok(Some(_)) if caller.session.as_deref() == Some(form.id.as_str()) => signed_out(&state),
-        Ok(_) => Redirect::to("/sessions").into_response(),
+        Ok(_) => Redirect::to(&views::Said::Done.on("/sessions")).into_response(),
         Err(problem) => {
             let cx = state.ctx(&headers, &caller, None);
             (

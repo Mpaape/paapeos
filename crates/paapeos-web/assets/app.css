@@ -353,7 +353,7 @@ tbody tr:nth-last-child(-n+2):not(:first-child) .confirm-pop { top: auto; bottom
 :is(.enrolment, .bare-card) .step { flex: none; display: flex; align-items: center; justify-content: center; width: 24px; height: 24px; border-radius: 12px; background: var(--fill-strong); font-size: 13px; font-weight: 700; }
 .enrolment .other { min-height: 44px; padding: 0; border: 0; background: none; color: var(--link); font: inherit; font-size: 14px; font-weight: 650; text-align: left; cursor: pointer; }
 .enrolment .or-line { margin-top: 20px; padding-top: 16px; border-top: 1px solid rgba(255, 255, 255, .1); color: var(--soft); font-size: 14px; line-height: 20px; }
-.enrolment [data-enrol-missing] { margin-top: 16px; }
+.enrolment [data-enrol-missing], .enrolment > .hint { margin-top: 16px; }
 
 /* ---- Pages without navigation: sign-in, offline ----------------------- */
 .bare-page { min-height: 100vh; }
@@ -362,6 +362,8 @@ main.bare { min-height: 100vh; display: flex; flex-direction: column; align-item
 .bare-card h1 { font-size: var(--fs-2xl); font-weight: 800; letter-spacing: -.025em; line-height: var(--lh-tight); }
 .bare-card .lead { color: var(--soft); }
 .bare .page-foot { padding: 0; }
+.bare-card .step { background: var(--surface-2); }
+@media (max-width: 480px) { .bare-card { padding: var(--sp-5); } .bare-card .button { padding: 0 var(--sp-3); } }
 /* The address of a house may be longer than a phone is wide. */
 .bare-card p, .bare-card a { overflow-wrap: anywhere; }
 .trust-system h2, .trust-after h2 { font-size: var(--fs-lg); font-weight: 800; }

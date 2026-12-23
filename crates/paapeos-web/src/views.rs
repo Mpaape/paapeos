@@ -788,7 +788,7 @@ pub(crate) fn sessions(cx: &Ctx, auth: &Auth, list: &SessionList) -> Html {
                                         td data-label=(cx.t("sessions.who")) {
                                             (session.name) " · " (cx.t(&format!("role.{}", session.role.slug())))
                                         }
-                                        td data-label=(cx.t("sessions.last_used")) { (format::timestamp(&session.last_used_at)) }
+                                        td data-label=(cx.t("sessions.last_used")) { (lately(cx, &session.last_used_at)) }
                                         td data-label=(cx.t("sessions.expires")) { (format::timestamp(&session.expires_at)) }
                                         td class="act" {
                                             @if let Some(csrf) = cx.csrf() {
@@ -798,10 +798,21 @@ pub(crate) fn sessions(cx: &Ctx, auth: &Auth, list: &SessionList) -> Html {
                                                         button type="submit" class="button small" { (icon("logout")) span { (cx.t("sessions.sign_out_here")) } }
                                                     }
                                                 } @else {
-                                                    form method="post" action="/sessions/revoke" class="inline" {
-                                                        input type="hidden" name="csrf" value=(csrf);
-                                                        input type="hidden" name="id" value=(session.id);
-                                                        button type="submit" class="button danger small" { (icon("close")) span { (cx.t("sessions.revoke")) } }
+                                                    details class="confirm" {
+                                                        summary class="button danger small" { (icon("close")) span { (cx.t("sessions.revoke")) } }
+                                                        div class="confirm-pop" {
+                                                            p class="confirm-title" {
+                                                                (cx.t("sessions.revoke_ask")
+                                                                    .replace("{name}", &session.name)
+                                                                    .replace("{device}", if session.device.is_empty() { cx.t("sessions.unknown_device") } else { &session.device }))
+                                                            }
+                                                            p class="hint" { (cx.t("sessions.revoke_hint")) }
+                                                            form method="post" action="/sessions/revoke" {
+                                                                input type="hidden" name="csrf" value=(csrf);
+                                                                input type="hidden" name="id" value=(session.id);
+                                                                button type="submit" class="button danger wide" { (cx.t("sessions.revoke_yes")) }
+                                                            }
+                                                        }
                                                     }
                                                 }
                                             }
@@ -1506,6 +1517,14 @@ fn ago(cx: &Ctx, then: u64) -> String {
     }
 }
 
+/// `at`, an RFC 3339 time: how long ago within the hour, else the time.
+fn lately(cx: &Ctx, at: &str) -> String {
+    match time::unix(at) {
+        Some(then) if time::now_unix().saturating_sub(then) < 3600 => ago(cx, then),
+        _ => format::timestamp(at),
+    }
+}
+
 /// The roles `approver` may grant, the lowest first.
 fn grantable(approver: &Principal) -> Vec<Role> {
     [Role::Member, Role::Viewer, Role::Operator]
@@ -1575,7 +1594,12 @@ pub(crate) fn device_approve(cx: &Ctx, view: &ApproveView) -> Html {
                         None,
                     ))
                 }
-                p class="lead" { (cx.t("device.confirm_lead")) }
+                p class="lead" {
+                    @match person {
+                        Some(person) => { (cx.t("device.confirm_lead_person").replace("{person}", &person.name)) },
+                        None => { (cx.t("device.confirm_lead")) },
+                    }
+                }
                 section class="shelf" {
                     dl class="approve-facts" {
                         dt { (cx.t("device.code_label")) }

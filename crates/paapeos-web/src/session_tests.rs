@@ -1427,7 +1427,7 @@ async fn revoking_one_device_keeps_the_others_signed_in() {
     )
     .await;
     assert_eq!(done.status, StatusCode::SEE_OTHER);
-    assert_eq!(done.location(), "/sessions");
+    assert_eq!(done.location(), "/sessions?said=done");
     assert_eq!(
         whoami(&server, ("cookie", &other)).await.status,
         StatusCode::UNAUTHORIZED

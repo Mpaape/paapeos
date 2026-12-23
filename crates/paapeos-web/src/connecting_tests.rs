@@ -460,3 +460,22 @@ async fn refused_tokens_are_recorded_with_where_they_came_from_and_never_what_th
     assert!(refused[0].target.starts_with("sign-in from "));
     assert!(!format!("{audit:?}").contains("wrong-token"));
 }
+
+#[tokio::test]
+async fn revoking_asks_first_and_names_the_device() {
+    let (server, phone, _) = house("").await;
+    sign_in(&server, VIEWER, TV, true).await;
+    let page = open(&server, &phone, "/sessions").await.body;
+    let row = page.split("<details class=\"confirm\">").nth(1).unwrap();
+    let row = row.split("</details>").next().unwrap();
+    assert!(row.contains("Sign out Firefox · Linux, of tv?"), "{row}");
+    assert!(row.contains("action=\"/sessions/revoke\""));
+    assert!(page.contains("just now"));
+    // Letting somebody else in is said as such.
+    let (server, phone, _) = house("[people.ana]\nrole = \"member\"\n").await;
+    let code = ask_for_a_code(&server, "ana-phone").await;
+    let user_code = code["user_code"].as_str().unwrap();
+    let path = format!("/device?code={user_code}&for=ana");
+    let page = open(&server, &phone, &path).await.body;
+    assert!(page.contains("will act as ana"), "{page}");
+}
