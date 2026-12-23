@@ -45,11 +45,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Breaking (Rust API):** `Service::may_act_on_network` and `Service::may_change_reach` take the service asked about ([#111](https://github.com/Mpaape/paapeos/issues/111)).
 - **Breaking (Rust API):** `Wait` of `paapeos_app::media_watch` has `confirm` in the place of `settle`, `WatchReason` has `Unconfirmed` and `Playing` has `product`.
 
-### Security
-
-- **Look over your rules of access before upgrading** ([#111](https://github.com/Mpaape/paapeos/issues/111)): one that already says `operate` for a member or a viewer, or for the household, gave them no more than their role until now, and lets them act on that service from this version on. Write `read` where that is all you mean. A service added in Settings says `operate` for whoever added it.
-- An operator whose grant is limited to some capabilities of a service (`only`) no longer declares or applies that service's reach. One granted only `read` on a service is no longer offered buttons to postpone, skip, pin or restore the updates of what it runs, which were refused when pressed ([#111](https://github.com/Mpaape/paapeos/issues/111)).
-
 ### Fixed
 
 - **A film never starts on the television of another room by itself** ([#121](https://github.com/Mpaape/paapeos/issues/121)): a player that was already there, and that nobody named, is no longer taken after ten seconds, even when it is the only one: the television asks which one it is. It remembers the answer only once a title played there, and forgets it when one does not.
@@ -61,6 +56,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Security
 
+- **Look over your rules of access before upgrading** ([#111](https://github.com/Mpaape/paapeos/issues/111)): one that already says `operate` for a member or a viewer, or for the household, gave them no more than their role until now, and lets them act on that service from this version on. Write `read` where that is all you mean. A service added in Settings says `operate` for whoever added it.
+- An operator whose grant is limited to some capabilities of a service (`only`) no longer declares or applies that service's reach. One granted only `read` on a service is no longer offered buttons to postpone, skip, pin or restore the updates of what it runs, which were refused when pressed ([#111](https://github.com/Mpaape/paapeos/issues/111)).
 - **A screen of an installed app is no longer shown to another person.** The answer an app gave one person was kept for its `refresh_seconds` and could be shown, in that time, to the next person who opened the same screen. It is now kept for whoever asked. Since 0.10.0; only apps that answer each person differently were affected.
 
 ## [0.14.0] - 2026-12-22
