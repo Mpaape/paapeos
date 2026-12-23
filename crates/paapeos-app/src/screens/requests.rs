@@ -498,3 +498,6 @@ pub fn home_row(tx: &Texts, following: Option<&Following>) -> Block {
     }
     rows(String::new(), cards)
 }
+
+#[cfg(test)]
+mod tests;
