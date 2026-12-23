@@ -443,10 +443,11 @@
       if (subject.startsWith('app:')) return section(subject.slice(4));
       return document.getElementById('svc-' + subject) ? from => SHELL.open('service:' + subject, null, from) : null;
     }
+    if (e.kind === 'attention_changed') return tile('module:' + e.module) ? from => place({ kind: 'module', module: e.module }, from) : null;
     return String(e.kind).startsWith('app_') ? section(e.app) : null;
   }
   /* what needs somebody is marked with more than a dot */
-  const needs = e => (e.kind === 'health_changed' && (e.to === 'down' || e.to === 'degraded')) || (e.kind === 'task_finished' && e.state !== 'succeeded' && e.state !== 'cancelled');
+  const needs = e => (e.kind === 'attention_changed' && !e.over) || (e.kind === 'health_changed' && (e.to === 'down' || e.to === 'degraded')) || (e.kind === 'task_finished' && e.state !== 'succeeded' && e.state !== 'cancelled');
   function notice(n, opener) {
     const e = n.event || {};
     const go = leads(e);
@@ -907,7 +908,7 @@
       const host = b.closest('td,th,.blk') || b.parentElement;
       host.append(box);
       no.addEventListener('click', () => { box.remove(); b.focus(); });
-      yes.addEventListener('click', () => { box.remove(); run(cmd, {}, ctx, b); });
+      yes.addEventListener('click', () => { box.remove(); b.focus({ preventScroll: true }); run(cmd, {}, ctx, b); });
       yes.focus();
     });
     return b;
@@ -1007,13 +1008,17 @@
   }
   async function reread(win, age = 0) {
     const v = topView(win);
-    if (!v || !v.ask || v.reading || Date.now() - v.at < age || !still(win, v)) return;
+    if (!v || !v.ask || Date.now() - v.at < age || !still(win, v)) return;
+    // What is being read may be from before the command that asks for this.
+    if (v.reading) { if (!age) v.again = true; return; }
     v.reading = true;
     v.tried = Date.now();
     const turn = win.turn;
     const r = await v.ask();
-    v.reading = false;
+    const again = v.again;
+    v.reading = v.again = false;
     if (win.turn !== turn || !still(win, v)) return;
+    if (again) { reread(win); return; }
     // What is shown stays when the reading fails, and the foot says so.
     v.lost = !r.body || !Array.isArray(r.body.blocks);
     if (!v.lost) {
@@ -1031,11 +1036,14 @@
     const inside = old.contains(at);
     const place = inside ? [...old.querySelectorAll(FOCUSABLE)].indexOf(at) : -1;
     const scroll = win.body.scrollTop;
+    // And what scrolls inside it: a wide table on a phone, a log.
+    const inner = [...old.querySelectorAll('.tw,.log')].map(el => [el.scrollLeft, el.scrollTop]);
     v.node = screen(sc, win);
     v.title = sc.title || v.title;
     win.body.replaceChildren(v.node);
     const head = dress(win, v);
     win.body.scrollTop = scroll;
+    v.node.querySelectorAll('.tw,.log').forEach((el, i) => { if (inner[i]) [el.scrollLeft, el.scrollTop] = inner[i]; });
     if (!inside) return;
     const next = [...v.node.querySelectorAll(FOCUSABLE)][place] || head;
     if (next) next.focus({ preventScroll: true });
@@ -1043,7 +1051,7 @@
   const front = () => [...W.values()].find(w => w.el.classList.contains('on') && !w.el.hidden);
   /* a moment later, so that the click that brought it forward lands first */
   const came = win => setTimeout(() => reread(win, STALE), 300);
-  setInterval(() => { const win = front(), v = win && topView(win); if (v && Date.now() - (v.tried || v.at) >= EVERY) reread(win); }, 5000);
+  setInterval(() => { const win = front(), v = win && topView(win); if (v && Date.now() - (v.tried || v.at) >= EVERY) reread(win, EVERY); }, 5000);
   document.addEventListener('visibilitychange', () => { const win = front(); if (win && document.visibilityState === 'visible') came(win); });
   /* ---------- what a window shows is asked for here, and so is what went wrong ---------- */
   const PATIENCE = 45000, SLOW = 6000, AGAIN = [5000, 10000, 30000];

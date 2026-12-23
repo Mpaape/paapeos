@@ -636,10 +636,6 @@ pub(crate) fn landing(state: &AppState, principal: Principal, next: &str) -> Str
     home_of(state, &caller)
 }
 
-/// Applies one route's access rule to the caller `identify` found. A
-/// caller who is known but may not use the route (a machine on any other
-/// route, a person on a machine's route, a member on a route that is not
-/// open to members) is refused with 403.
 /// Keeps the page's address while it is drawn: a form on it comes back
 /// there, and what a command left to say is said on it.
 async fn remember_page(request: Request, next: Next) -> Response {
@@ -652,6 +648,10 @@ async fn remember_page(request: Request, next: Next) -> Response {
     views::ASKED.scope(asked, next.run(request)).await
 }
 
+/// Applies one route's access rule to the caller `identify` found. A
+/// caller who is known but may not use the route (a machine on any other
+/// route, a person on a machine's route, a member on a route that is not
+/// open to members) is refused with 403.
 async fn guard(
     state: Shared,
     access: Access,

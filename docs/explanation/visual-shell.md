@@ -113,8 +113,9 @@ while a form in it has been touched, while a question is open, or when it
 holds a secret. The scroll and the focus stay where they were.
 
 A notification is a button when it leads somewhere: a finished task to the
-task, a change of health to the service in Services, an app's event to the
-app's section, and a notice that names a place to that place.
+task, a change of health to the service in Services, what needs attention to
+the module that shows it, an app's event to the app's section, and a notice
+that names a place to that place.
 
 An app with an interface of its own (a service of the registry with an
 address, a web app) opens that interface in a new tab. The lab topology
