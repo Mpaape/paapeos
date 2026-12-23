@@ -7,6 +7,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- The Plex adapter lists the applications that can play (televisions, telephones, desktops) and can start a film or an episode on one of them, from where it was left ([#121](https://github.com/Mpaape/paapeos/issues/121)): it is the first adapter **Watch** works with. Not yet confirmed with a real server and player. The options `player_url` and `player_apps` say where players reach the server and which application to open ([the adapters reference](docs/reference/adapters.md#plex)).
+
+### Changed
+
+- **The television application has a new home** ([#121](https://github.com/Mpaape/paapeos/issues/121)): the title to go on with presented large, and shelves of what was begun, what is new and each library, with the pictures of your media server. A bar on top leads to Home, each library by its own name, Search and More (Apps, Activity, System, Diagnosis). A series is one page with its seasons and episodes, what was watched of them and the episode that comes next. A server without the new answers keeps the home of before.
+- The television package no longer holds covers or a private catalogue: the `tv-artwork` and `tv-libraries` blocks in the page are not read any more. Pictures come from the server.
+
 ## [0.14.0] - 2026-12-22
 
 ### Added
@@ -32,7 +41,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   - A service added in Settings is private to whoever adds it; a program that adds one must say whose it is (`private_to`).
   - A member finds what a rule grants them on the home screen, over `GET /api/v1/services` and `/api/v1/apps` and on their television: they open their apps, browse and play the media servers they may read, search for titles, and ask for one with `operate` on the request service ([how to](docs/how-to/open-the-household-to-its-people.md)).
   - Each adapter states whether its product can tell people apart: `accounts` is `own`, `shared`, `none` or `unknown`, shown under **Who may use it**, in `/api/v1/adapters` and in [the adapters reference](docs/reference/adapters.md#summary).
-- The Plex adapter lists the applications that can play (televisions, telephones, desktops) and can start a film or an episode on one of them, from where it was left ([#121](https://github.com/Mpaape/paapeos/issues/121)): it is the first adapter **Watch** works with. Not yet confirmed with a real server and player. The options `player_url` and `player_apps` say where players reach the server and which application to open ([the adapters reference](docs/reference/adapters.md#plex)).
 - **Watch in the media server's own application** ([#121](https://github.com/Mpaape/paapeos/issues/121), [ADR 62](docs/adr/0062-the-house-around-the-players.md)): the server tells a player to start a title, from where it was left. A device about to open the application asks for itself, and the server starts the title once the player appears; an operator, or whom a rule lets operate the source, may name another device. Over the API (`GET /api/v1/media/players`, `POST /api/v1/media/catalog/{source}/watch`, `GET /api/v1/media/watch/{id}`) and as the action `media_watch`. It needs a media adapter that lists players.
 - **Controls over a film on the television**: pause, back and forward, the time, and the sound and subtitles by their names, in a light bar that leaves by itself; the remote's own play, pause, back and forward keys work too.
 - **Jellyfin in the Media screen** ([#50](https://github.com/Mpaape/paapeos/issues/50)): a `jellyfin` service shows the server's libraries, how many items each holds and what is playing, read with an API key. It does not play from Jellyfin, and it has not been run against a real server yet.
@@ -76,8 +84,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Breaking (Rust API):** `Credentials::verify` and `verify_owned` return a `Verified`, which also names the person the credential acts for, and the web `Caller` has an `owner`.
 - **Breaking (Rust API):** the eighteen lists of `Providers` now say which service each provider came from.
 - **Breaking (Rust API):** `Game` says its platform's short name, whether it is a favourite or playable when that was asked, its page and whether it has a cover; `romm::parse_roms` takes the server's address.
-- **The television application has a new home** ([#121](https://github.com/Mpaape/paapeos/issues/121)): the title to go on with presented large, and shelves of what was begun, what is new and each library, with the pictures of your media server. A bar on top leads to Home, each library by its own name, Search and More (Apps, Activity, System, Diagnosis). A series is one page with its seasons and episodes, what was watched of them and the episode that comes next. A server without the new answers keeps the home of before.
-- The television package no longer holds covers or a private catalogue: the `tv-artwork` and `tv-libraries` blocks in the page are not read any more. Pictures come from the server.
+- The TV home menu keeps Library, Request a title and Apps in front. Open More for Activity, System and Diagnosis. Return restores the previous selection at each level.
 - **Breaking (Rust API):** `Credentials::list` and `Credentials::revoke` of `paapeos-app` also take what proves a person's credentials are theirs, and `CredentialError` has the variant `OwnFull`.
 - Security reports every service behind a reverse proxy that a firewall forwards a port to. **Houses that forward a port to their proxy will see new findings**: those services were reachable from the internet before, and nothing said so. Declare the ones meant to be public; a proxy that lets only the house in is not counted ([ADR 55](docs/adr/0055-certificates-and-proxies-outside-a-cluster.md), [#49](https://github.com/Mpaape/paapeos/issues/49)).
 - Security links a route to a service by the address and port it sends to, not only by its public name.
