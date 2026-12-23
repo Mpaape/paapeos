@@ -105,6 +105,7 @@ Pages (`/`, `/apps`...) and their JSON (`/api/v1/overview`, `/api/v1/apps`...) m
 | `GET` | `/api/v1/schema` | `paapeos schema` | Gap | a reference, not a state |
 | `GET` | `/api/v1/docs` | `paapeos docs` | Gap | a reference, not a state; paapeos docs reads the copy compiled in |
 | `GET` | `/api/v1/docs/{slug}` | `paapeos docs` | Gap | a reference, not a state; paapeos docs reads the copy compiled in |
+| `GET` | `/api/v1/failures` | — | Gap | the words a graphical client shows for a failure; the terminal keeps its own messages |
 | `GET` | `/api/v1/whoami` | `paapeos whoami` | TUI | header |
 | `POST` | `/api/v1/device/invite` | `paapeos devices invite` | Gap | show a single-use link and QR code on the terminal |
 | `POST` | `/api/v1/device/enrol` | — | Gap | native clients exchange the ticket directly |
@@ -270,6 +271,8 @@ Pages (`/`, `/apps`...) and their JSON (`/api/v1/overview`, `/api/v1/apps`...) m
 | `GET` | `/healthz` | `paapeos ping` | TUI | header |
 | `GET` | `/assets/{file}` | — | Gap | the web interface's files |
 | `GET` | `/api/v1/media/requests/search` | — | Gap | the television request screen |
+| `GET` | `/api/v1/media/requests` | — | Gap | the television request screen |
+| `GET` | `/api/v1/media/search` | — | Gap | the television search screen |
 | `POST` | `/api/v1/media/requests/{source}` | — | Gap | the television request screen |
 | `GET` | `/api/v1/media/catalog` | — | Gap | the television catalogue and native media decoder |
 | `GET` | `/api/v1/media/home` | — | Gap | the television catalogue and native media decoder |

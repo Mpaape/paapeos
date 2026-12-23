@@ -21,6 +21,13 @@ The content security policy allows scripts and workers from this server only (`s
 
 Preferences that would usually need script are links that set a cookie and come back: the theme (`/theme/{auto|light|dark}`), the language and the automatic refresh (`/refresh/{on|off}`). The confirmation of an action and the "More" menu on phones are `<details>` elements.
 
+The visual shell ([ADR 27](0027-visual-shell.md)) has its own script and
+does not load `pwa.js`: that script registers the same `/sw.js`, in a
+browser's session only. The worker keeps what it kept: `/shell` is never
+cached, and a navigation to it that fails gets `/offline`. With the shell on,
+the manifest starts at `/shell` and has no shortcuts, which are pages of the
+operator and the manifest is one file for everybody.
+
 ## Consequences
 
 - paapeOS installs on Android (and other platforms) as an app, with a maskable icon and shortcuts, and shows its own offline page.
