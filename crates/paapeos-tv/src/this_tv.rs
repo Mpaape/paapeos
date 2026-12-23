@@ -53,7 +53,7 @@ pub fn place(tv: &About<'_>, asking: bool, tr: Tr) -> Vec<Band> {
         .to_owned();
     }
     if let Some(house) = tv.house {
-        let name = tr("The house's address", "Endereço da casa");
+        let name = tr("House address", "Endereço da casa");
         card.facts.push((name.to_owned(), house.to_owned()));
     }
     let version = format!("paapeOS {}", tv.version);
@@ -163,7 +163,7 @@ mod tests {
             facts.facts,
             [
                 (
-                    "The house's address".to_owned(),
+                    "House address".to_owned(),
                     "https://paapeos.example.org".to_owned()
                 ),
                 ("Version".to_owned(), "paapeOS 1.2.3".to_owned()),

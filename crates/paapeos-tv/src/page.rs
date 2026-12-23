@@ -189,7 +189,7 @@ impl Page {
     /// use paapeos_tv::page::{Page, Part};
     ///
     /// let screen = Screen {
-    ///     module: Module::Games,
+    ///     module: Module::Apps,
     ///     title: "Games".into(),
     ///     blocks: vec![Block::Cards {
     ///         title: "Tournament".into(),
@@ -269,7 +269,7 @@ mod tests {
     use serde_json::json;
 
     fn screen(blocks: serde_json::Value) -> Screen {
-        serde_json::from_value(json!({"module": "games", "title": "Games", "blocks": blocks}))
+        serde_json::from_value(json!({"module": "apps", "title": "Games", "blocks": blocks}))
             .expect("a screen")
     }
 

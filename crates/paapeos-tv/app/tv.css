@@ -188,7 +188,7 @@ h1 { font-weight: 800; font-stretch: 112%; letter-spacing: -0.02em; }
 .card p { font-size: 1.35rem; line-height: 1.75rem; color: var(--dim); }
 .card dl > div { display: flex; align-items: center; min-height: 4.6rem; padding: 0.8rem 1.6rem; font-size: 1.45rem; line-height: 1.9rem; }
 .card .who + dl > div, .card dl > div + div { box-shadow: inset 0 0.05rem rgba(188, 202, 219, 0.16); }
-.card dt { flex: none; width: 13.5rem; color: var(--dim); }
+.card dt { flex: none; width: 13.5rem; padding-right: 1rem; color: var(--dim); }
 .card dd { min-width: 0; font-weight: 650; overflow-wrap: anywhere; }
 .about .chosen { width: max-content; margin-top: 2rem; padding: 0 1.8rem; border-radius: 0.6rem; background: var(--glass); font-size: 1.45rem; line-height: 3.9rem; font-weight: 650; }
 .ask { position: absolute; left: 48.4rem; top: 7.1rem; width: 38rem; padding: 2.6rem 2.6rem 2.8rem; border-radius: 1rem; background: #1b2c4a; box-shadow: 0 1.5rem 4rem rgba(0, 0, 0, 0.55); }
