@@ -50,7 +50,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - The desktop client installed from a network share gets a Start menu shortcut with the ordinary `\\server\share` path.
 - The lists of devices show **Installed apps** where they showed the whole sentence of its box.
 - A gaming computer that another program answers for, when its wake-up ends, says what answered instead of `no answer`.
-- The line of configuration for games without a link is shown only to whoever may act, not to a member or on a television.
+- The line of configuration for games without a link is shown only to whoever may act, no longer to members.
 
 ### Security
 

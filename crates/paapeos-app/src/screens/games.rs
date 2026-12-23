@@ -113,8 +113,7 @@ fn search_blocks(tx: &Texts, query: &GameQuery) -> Vec<Block> {
 
 /// Where to set the address a game is opened at, when a library's games have
 /// no link (a `url` only the server reaches is never one). It is a line of
-/// configuration, so it is told only to whoever may act: not to a member, nor
-/// to a television.
+/// configuration, so it is told only to whoever may act, on whatever device.
 fn no_link(tx: &Texts, service: &str, name: &str, games: &[Game]) -> Option<Block> {
     let may_set = tx.caller.is_some_and(|caller| caller.role.may_act());
     let none_opens = !games.is_empty() && games.iter().all(|game| game.url.is_none());
