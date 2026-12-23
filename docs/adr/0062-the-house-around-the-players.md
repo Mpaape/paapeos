@@ -90,6 +90,17 @@ lost and read as playing.
 The same use case is the catalogue action `media_watch`
 ([ADR 23](0023-action-catalog.md)), for a named player only.
 
+**Search.** One search asks the catalogue sources and the request managers
+side by side, each within the time limit of a source: a house with a media
+server and no request manager searches its own library. A source answers films
+and series by name, never loose episodes; an adapter that does not search says
+so and is left out, and one that fails keeps its place and says it. A title the
+house lists is not offered again among those to ask for, and a match the
+manager calls available, wholly or in part, says which catalogue item opens it.
+Both compare the kind of work and its TMDB or TVDB id, never the name alone.
+Who searches what is the view of
+[ADR 49](0049-access-to-services.md): a source outside it is not asked.
+
 ## Consequences
 
 - Conversion, subtitles, sound and the point reached are the media server's,
