@@ -256,6 +256,13 @@ async fn answer(method: Method, uri: Uri) -> Response {
         "radarr" => arr(&asked, fixtures::RADARR_QUEUE, fixtures::RADARR_MISSING),
         "qbittorrent" => qbittorrent(&asked),
         "seerr" => seerr(&asked),
+        "bazarr" => Some(Reply::json(&match asked.path {
+            "/api/series" => json!({ "data": [{ "sonarrSeriesId": 1, "title": "Three Glass Moons", "tvdbId": 800 }], "total": 1 }),
+            "/api/episodes" => json!({ "data": (1..=8).map(|n| json!({ "season": 2, "episode": n, "sonarrSeriesId": 1, "sonarrEpisodeId": n,
+                "subtitles": [{ "code2": "pt", "name": "Portuguese" }, { "code2": "en", "name": "English" }],
+                "missing_subtitles": [{ "code2": "es", "name": "Spanish" }, { "code2": "fr", "name": "French" }] })).collect::<Vec<_>>() }),
+            _ => json!({ "data": [], "total": 0 }),
+        })),
         "plex" => plex(&asked),
         "firefly" => firefly(&asked),
         "wger" => wger(&asked),
@@ -690,6 +697,7 @@ fn plex_series() -> Value {
         "childCount": 2, "leafCount": 16, "viewedLeafCount": 9, "librarySectionID": 2,
         "thumb": "/library/metadata/800/thumb/1", "art": "/library/metadata/800/art/1",
         "OnDeck": { "Metadata": plex_episode(2) },
+        "Guid": [{ "id": "tvdb://800" }],
     })
 }
 
@@ -772,6 +780,9 @@ fn plex(asked: &Asked) -> Option<Reply> {
         _ => vec![plex_series()],
     };
     let reply = match asked.path {
+        "/playQueues" => json!({ "MediaContainer": { "playQueueID": 7 } }),
+        "/security/token" => json!({ "MediaContainer": { "token": "transient-example" } }),
+        "/player/playback/playMedia" => json!({}),
         "/identity" => json!({ "MediaContainer": {
             "machineIdentifier": "0123456789abcdef0123456789abcdef" } }),
         // One television with the application open.
@@ -1373,12 +1384,13 @@ fn config_toml(
         ("films", "radarr", "radarr", true, ""),
         ("torrents", "qbittorrent", "qbittorrent", false, ""),
         ("requests", "seerr", "seerr", true, ""),
+        ("subs", "bazarr", "bazarr", true, ""),
         (
             "player",
             "plex",
             "plex",
             true,
-            "[services.options]\npublic_url = \"https://films.example.org\"\n",
+            "[services.options]\npublic_url = \"https://films.example.org\"\nplayer_url = \"http://192.0.2.10:32400\"\n",
         ),
         ("money", "firefly-iii", "firefly", true, ""),
         ("health", "wger", "wger", true, ""),
@@ -1608,8 +1620,9 @@ slots = {{ prompt = "/6/inputs/text", model = "/4/inputs/ckpt_name" }}
     }
     text.push_str(&format!(
         "[access.services.player]\nhousehold = \"read\"\nagents = true\n\
-         people = {{ {OPERATOR} = \"operate\" }}\n\n"
+         people = {{ {OPERATOR} = \"operate\", ana = \"operate\" }}\n\n"
     ));
+    text.push_str("[access.services.subs]\nhousehold = \"operate\"\n\n");
     for (name, app) in MEMBERS {
         text.push_str(&format!(
             "[[auth.tokens]]\nname = \"{name}\"\nrole = \"member\"\nsha256 = \"{}\"\n\n\

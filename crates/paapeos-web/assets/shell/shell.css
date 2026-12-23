@@ -550,7 +550,7 @@ button.card:hover,a.card:hover{background:var(--sel)}
 .mapp .scr:has(>.blk>.c-feature>div.card) .c-still .card:has(.cs)::after{content:"";grid-column:-2;grid-row:1/span 2;align-self:center;width:8px;height:8px;border:solid var(--link);border-width:2px 2px 0 0;transform:rotate(45deg)}
 /* what a title offers: the buttons that send it to a player, one row for the
    media server's own page, what came of watching and the subtitles' line */
-.scr:has(>.blk>.c-feature>div.card) .blk:has(>.frm:not(:has(.fl))){margin:14px 0 0}
+.scr:has(>.blk>.c-feature>div.card) .blk:has(>.frm>[name=player][type=hidden]){margin:14px 0 0}
 .scr:has(>.blk>.c-feature>div.card) .blk>.frm:not(:has(.fl)) .acts{margin:0}
 .scr:has(>.blk>.c-feature>div.card) .blk>.frm:not(:has(.fl)) .btn{display:block;width:100%;min-height:54px;padding:8px 22px;text-align:center;white-space:pre-line;font-size:13px;line-height:1.35}
 .scr:has(>.blk>.c-feature>div.card) .blk>.frm:not(:has(.fl)) .btn::first-line{font-size:16px;font-weight:700}
@@ -558,7 +558,7 @@ button.card:hover,a.card:hover{background:var(--sel)}
 /* after pressing, and for the other start, no button is pink */
 .scr:has(>.blk>.c-feature>div.card) .blk>.frm:not(:has(.fl)):has([name=resume][value=false]) .btn,.scr:has(>.blk>.c-feature>div.card) .blk.notice~.blk>.frm:not(:has(.fl)) .btn{min-height:48px;background:var(--fill);color:var(--ink)}
 .scr:has(>.blk>.c-feature>div.card) .blk.notice~.blk>.frm:not(:has(.fl)) .btn::before{content:none}
-.win .scr:has(>.blk>.c-feature>div.card) .blk:has(>.frm:not(:has(.fl))),.win .scr:has(>.blk>.c-feature>div.card) .blk:has(>.cards>.cw){display:inline-block;vertical-align:top;margin:14px 10px 0 0}
+.win .scr:has(>.blk>.c-feature>div.card) .blk:has(>.frm>[name=player][type=hidden]),.win .scr:has(>.blk>.c-feature>div.card) .blk:has(>.cards>.cw){display:inline-block;vertical-align:top;margin:14px 10px 0 0}
 .win .scr:has(>.blk>.c-feature>div.card) .blk>.frm:not(:has(.fl)) .btn{width:auto;min-width:141px;min-height:54px}
 .scr:has(>.blk>.c-feature>div.card) .cards:has(>.cw){display:block}
 .scr:has(>.blk>.c-feature>div.card) .cw{flex-direction:row;align-items:center;justify-content:space-between;gap:12px;border-bottom:1px solid var(--fill)}

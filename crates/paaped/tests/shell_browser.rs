@@ -1544,3 +1544,36 @@ fn an_invitation_offers_the_application_on_android_and_no_request_holds_its_secr
     );
     browser.nothing_went_wrong("the usual button");
 }
+
+#[test]
+fn zz_temporary_shots() {
+    let Ok(chromium) = std::env::var("PAAPEOS_SHELL_CHROMIUM") else {
+        return;
+    };
+    let lab = Lab::start();
+    let mut browser = Browser::start(&chromium);
+    sign_in(&mut browser, &lab.url, &lab.members[0]);
+    for (size, width, height, phone) in [("desktop", 1440, 900, false), ("phone", 390, 844, true)] {
+        browser.emulate(width, height, phone, true);
+        browser.open(&format!("{}/shell", lab.url));
+        home(&mut browser);
+        browser.click("All apps", "#dock [data-sys='launcher']");
+        browser.click("films and series", "#layers .gi[data-key='sys:titles']");
+        browser.wait_for("home", "document.querySelector('#wins .c-feature button.card')");
+        browser.click("episode", "#wins .c-feature button.card");
+        browser.wait_for("episode", "document.querySelector('#wins .frm')");
+        std::thread::sleep(Duration::from_secs(2));
+        browser.shot(&format!("{size}-a-episode"));
+        browser.eval("document.querySelector('#wins .wb').scrollTop = 400");
+        std::thread::sleep(Duration::from_millis(500));
+        browser.shot(&format!("{size}-a2-episode-down"));
+        browser.eval("document.querySelector('#wins .wb').scrollTop = 0");
+        browser.click("watch", "#wins .frm .btn");
+        browser.wait_for("looking", "document.querySelector('#wins .wb').textContent.includes('Procurando')");
+        std::thread::sleep(Duration::from_secs(1));
+        browser.shot(&format!("{size}-b-looking"));
+        std::thread::sleep(Duration::from_secs(45));
+        browser.shot(&format!("{size}-c-after"));
+        browser.nothing_went_wrong(size);
+    }
+}
