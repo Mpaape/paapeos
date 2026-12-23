@@ -86,18 +86,16 @@ Not promises; the order the work makes sense in. What has shipped is in
 
 ## Next
 
-1. **Try `opnsense`, `plex` and `tailscale` against live products.** They
-   need a virtual machine or an account
+1. **Try `opnsense`, `plex`, `tailscale`, `proxmox`, `truenas` and
+   `libvirt` against live products.** They need a machine, a virtual one or
+   an account
    ([what was tried](reference/adapters.md#tried-against-live-products)).
 2. **The pool, further.** Virtual machines on Windows, and GPUs in them.
-3. **More adapters behind the existing ports.** Uptime Kuma (checks), plain
-   node lists without Kubernetes, Proxmox and libvirt (virtual machines),
-   Jellyfin (media), TrueNAS.
-4. **Native clients** (Android) in Rust, on top of
+3. **Native clients** (Android) in Rust, on top of
    `/api/v1/` and the block contract; the desktop and Android TV ones are
    in place. Next for the desktop: the shell's preferences of the person who
    approved it rather than its own, and notifications of the system.
-5. **paapeOS on Samsung TVs** (Tizen). One app installed
+4. **paapeOS on Samsung TVs** (Tizen). One app installed
    once, from which the household opens everything it watches:
    - **Its own media plays inside the app.** Libraries, what is being
      watched, requests and photos come from the services paapeOS already
@@ -127,9 +125,9 @@ Not promises; the order the work makes sense in. What has shipped is in
    long an installation made in developer mode lasts, and the installed
    app against a deployed server with a real library. The Android TV client
    (above) shares everything but the player and the packaging.
-6. **Updates, further.** SBOM attestations, and release notes from the
+5. **Updates, further.** SBOM attestations, and release notes from the
    images' source.
-7. **Modules as data.** A module is a neutral API, and the open program
+6. **Modules as data.** A module is a neutral API, and the open program
    behind it can be changed, and later installed, without a release: what
    each module has today and what is missing is in
    [the map of the modules](explanation/modules.md)

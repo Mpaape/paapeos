@@ -94,7 +94,10 @@ present on Windows 10 and 11; macOS needs nothing.
 
 ## Add it to the menu
 
-The Windows installer has done this already. Otherwise:
+The Windows installer has done this already. Whoever ran
+`paapeos-desktop install` on Windows before using the installer runs
+`paapeos-desktop uninstall` with that program first, or the Start menu shows
+two. Otherwise:
 
 ```sh
 paapeos-desktop install
