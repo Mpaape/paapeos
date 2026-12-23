@@ -813,7 +813,7 @@ async fn renew_certificates(runtime: Arc<Runtime>) {
 }
 
 /// Samples the health of every service and what needs attention once per
-/// cycle, for the history and the events: the services the router serves now, settings included.
+/// cycle, for the history and the events, of the services served now.
 async fn sample_health(runtime: Arc<Runtime>, every: Duration) {
     let mut ticker = tokio::time::interval(every);
     ticker.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
