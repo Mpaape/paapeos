@@ -51,6 +51,8 @@ serde.workspace = true
 serde_json.workspace = true
 sha2.workspace = true
 tokio.workspace = true
+# The web socket of a video converter (ADR 61).
+tokio-tungstenite.workspace = true
 toml.workspace = true
 
 [dev-dependencies]

@@ -14,6 +14,7 @@ use crate::docker::Docker;
 use crate::firefly::Firefly;
 use crate::forgejo::Forgejo;
 use crate::gatus::Gatus;
+use crate::gbs_control::{GbsControl, GbsControlOptions};
 use crate::home_assistant::HomeAssistant;
 use crate::http::{self, HttpSettings};
 use crate::immich::Immich;
@@ -119,6 +120,8 @@ pub struct Plug {
     pub games: Option<Arc<dyn paapeos_core::games::GameLibrary>>,
     /// A computer that streams games (ADR 50).
     pub gaming: Option<Arc<dyn paapeos_core::gaming::GamingComputer>>,
+    /// A video converter with consoles behind it (ADR 61).
+    pub converter: Option<Arc<dyn paapeos_core::consoles::VideoConverter>>,
     /// Projects on a code host (ADR 37).
     pub projects: Option<Arc<dyn paapeos_core::projects::ProjectSource>>,
     /// One person's photo library (ADR 29).
@@ -172,6 +175,7 @@ impl Plug {
             (Capability::Messages, self.inbox.is_some()),
             (Capability::Games, self.games.is_some()),
             (Capability::GamingComputers, self.gaming.is_some()),
+            (Capability::Consoles, self.converter.is_some()),
             (Capability::Projects, self.projects.is_some()),
             (Capability::Photos, self.photos.is_some()),
             (Capability::Images, self.images.is_some()),
@@ -493,6 +497,16 @@ pub const ADAPTERS: &[Adapter] = &[
         token: TokenUse::None,
         accounts: Accounts::Shared,
         build: sunshine,
+    },
+    Adapter {
+        name: "gbs-control",
+        summary: "Consoles behind a video converter that runs gbs-control: the profile loaded, the output and the filters; only at a private address, as it asks nobody to sign in",
+        capabilities: &[Capability::Consoles],
+        needs_url: true,
+        options: &["consoles", "socket_port"],
+        token: TokenUse::None,
+        accounts: Accounts::None,
+        build: gbs_control,
     },
     Adapter {
         name: "immich",
@@ -1449,6 +1463,36 @@ fn sunshine(entry: &ServiceEntry, cx: &Build<'_>) -> Result<Plug, String> {
     })
 }
 
+fn gbs_control(entry: &ServiceEntry, _: &Build<'_>) -> Result<Plug, String> {
+    let port = match entry.options.get("socket_port") {
+        None => None,
+        Some(value) => Some(
+            value
+                .as_integer()
+                .and_then(|port| u16::try_from(port).ok())
+                .filter(|port| *port > 0)
+                .ok_or("options.socket_port must be a port number")?,
+        ),
+    };
+    let consoles = match entry.options.get("consoles") {
+        None => Vec::new(),
+        Some(value) => value.clone().try_into().map_err(|_| {
+            "options.consoles must be a list of { name, slot, input }, all text".to_string()
+        })?,
+    };
+    Ok(Plug {
+        converter: Some(Arc::new(GbsControl::new(
+            url(entry),
+            entry.display_name(),
+            GbsControlOptions {
+                consoles,
+                socket_port: port,
+            },
+        )?)),
+        ..Plug::default()
+    })
+}
+
 fn romm(entry: &ServiceEntry, cx: &Build<'_>) -> Result<Plug, String> {
     Ok(Plug {
         games: Some(Arc::new(Romm::new(
@@ -1754,6 +1798,7 @@ fn plug_in(providers: &mut Providers, source: &str, plug: Plug) -> Result<(), St
     sourced(&mut providers.inboxes, source, plug.inbox);
     sourced(&mut providers.games, source, plug.games);
     sourced(&mut providers.gaming, source, plug.gaming);
+    sourced(&mut providers.converters, source, plug.converter);
     sourced(&mut providers.projects, source, plug.projects);
     providers.photos.extend(plug.photos);
     providers.images.extend(plug.images);
@@ -1833,6 +1878,35 @@ mod tests {
             "{raw}[services.options]\ntailnet = \"T1234CNTRL\"\noauth_client_id = \"kAbC1CNTRL\"\n"
         );
         assert!(built(&good).is_ok());
+    }
+
+    #[test]
+    fn a_video_converter_is_built_only_at_a_private_address() {
+        let converter = |address: &str, options: &str| {
+            built(&format!(
+                "[[services]]\nid = \"converter\"\nadapter = \"gbs-control\"\nurl = \"http://{address}\"\n[services.options]\n{options}\n"
+            ))
+        };
+        let consoles = "consoles = [{ name = \"Console\", slot = \"B\", input = \"HDMI 2\" }]";
+        let (providers, services) = converter("192.168.1.9", consoles).expect("private");
+        assert_eq!(services[0].capabilities, vec![Capability::Consoles]);
+        assert_eq!(providers.converters[0].source, "converter");
+        assert_eq!(providers.converters[0].provider.consoles()[0].slot, "B");
+        let public = converter("9.9.9.9", consoles).err().expect("refused");
+        assert!(
+            public.contains("services \"converter\"") && public.contains("private address"),
+            "{public}"
+        );
+        let shape = "consoles = [{ name = \"Console\", slot = 1, input = \"HDMI 2\" }]";
+        let port = format!("{consoles}\nsocket_port = 0");
+        for (options, says) in [
+            ("", "options.consoles"),
+            (shape, "options.consoles"),
+            (port.as_str(), "options.socket_port"),
+        ] {
+            let error = converter("127.0.0.1", options).err().expect(options);
+            assert!(error.contains(says), "{error}");
+        }
     }
 
     #[test]
@@ -2187,6 +2261,10 @@ mod tests {
             }
             if adapter.name == "certificate-files" {
                 raw.push_str("[services.options]\nauthority_file = \"/run/ca.pem\"\n");
+            }
+            if adapter.name == "gbs-control" {
+                raw = raw.replace("http://x", "http://127.0.0.1");
+                raw.push_str("[services.options]\nconsoles = [{ name = \"c\", slot = \"A\", input = \"HDMI 1\" }]\n");
             }
             if adapter.name == "github" {
                 raw.push_str("[services.options]\nrepositories = [\"example/site\"]\n");

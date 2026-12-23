@@ -730,6 +730,21 @@ machine_labels = { trust = "builds" }
 # apps = ["Desktop", "Steam"]    # as Sunshine names them
 # wake_seconds = 180             # how long a wake-up is waited for
 
+# Consoles behind a video converter that runs gbs-control (ADR 61), shown in
+# the section games: choosing one loads its slot, and the input to choose on
+# the television is named. The converter asks nobody to sign in, so its
+# address must be private: loopback, 10/8, 172.16/12, 192.168/16, link-local
+# or unique local; a name must resolve only to such addresses.
+# [[services]]
+# id = "converter"
+# adapter = "gbs-control"
+# url = "http://converter.homelab.example"
+# [services.options]
+# consoles = [
+#   { name = "Console", slot = "A", input = "HDMI 2" },    # the slot saved for it on the converter's page
+#   { name = "Handheld", slot = "B", input = "HDMI 2" },
+# ]
+
 # Projects (ADR 37): how the work on your repositories is going, read from
 # the code host and never stored. A public GitHub repository needs no token;
 # a token is read-only. An open issue with the label needs-decision shows as
