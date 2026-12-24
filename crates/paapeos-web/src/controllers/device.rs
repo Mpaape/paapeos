@@ -131,9 +131,11 @@ pub(crate) fn inside_of(state: &Shared, headers: &HeaderMap, peer: Option<Socket
     };
     let proxies = &state.server.trusted_proxies;
     let is_proxy = |address: IpAddr| proxies.iter().any(|proxy| proxy.contains(address));
-    let forwarded = ["x-forwarded-for", "forwarded"]
-        .iter()
-        .any(|name| headers.contains_key(*name));
+    // Any header of a proxy's, also one that names no client.
+    let forwarded = headers.keys().any(|name| {
+        let name = name.as_str();
+        name == "forwarded" || name == "via" || name.starts_with("x-forwarded-")
+    });
     let client = match (is_proxy(peer), forwarded) {
         (true, _) => match forwarded_client(headers, proxies) {
             Forwarded::For(client) => client,
@@ -1187,7 +1189,11 @@ pub(crate) async fn waiting_page(
             let old = crate::session_cookie(headers);
             let_in(&state, &caller, old, &session, &next).await
         }
-        Ok(Collected::Founding) => page(gate_view::administrator(&cx, "", None)),
+        Ok(Collected::Founding) if state.auth.in_setup() => {
+            page(gate_view::administrator(&cx, "", None))
+        }
+        // Another administrator came first: nobody is made one here any more.
+        Ok(Collected::Founding) => ended(Ended::Expired),
         Ok(Collected::Waiting | Collected::SlowDown { .. }) => {
             // Asked again too soon only waits longer for the next look.
             let refresh = match collected {

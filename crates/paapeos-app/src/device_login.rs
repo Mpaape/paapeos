@@ -703,7 +703,7 @@ fn program_name(approver: &str, pending: &Pending, name: Option<&str>) -> String
     }
 }
 
-/// One request, as kept: digests, never a code.
+/// One request, as kept: of the device and user codes only digests.
 #[derive(Debug, Clone)]
 struct Pending {
     id: String,
@@ -1430,12 +1430,25 @@ impl DeviceLogins {
     /// Every request that waits and nobody is deciding, the newest first.
     /// The front end shows an approver only those they may answer.
     pub async fn waiting_now(&self, now: u64) -> Vec<Waiting> {
+        self.waiting_that(now, |pending| pending.answered_by.is_none())
+            .await
+    }
+
+    /// The same for the server's own command, with what it answered and did
+    /// not finish, such as when nobody said whose the device is: it may be
+    /// run again.
+    pub async fn waiting_locally(&self, now: u64) -> Vec<Waiting> {
+        self.waiting_that(now, |pending| pending.free_for(BY_COMMAND))
+            .await
+    }
+
+    async fn waiting_that(&self, now: u64, may: impl Fn(&Pending) -> bool) -> Vec<Waiting> {
         let mut requests = self.requests.lock().await;
         self.expire(&mut requests, now).await;
         requests
             .iter()
             .rev()
-            .filter(|pending| pending.waiting(now) && pending.answered_by.is_none())
+            .filter(|pending| pending.waiting(now) && may(pending))
             .map(Pending::shown)
             .collect()
     }
@@ -1546,7 +1559,7 @@ impl DeviceLogins {
             .enumerate()
             .filter(|(_, pending)| {
                 pending.waiting(now)
-                    && pending.answered_by.is_none()
+                    && pending.free_for(BY_COMMAND)
                     && listed.is_none_or(|ids| ids.contains(&pending.id))
             })
             .map(|(index, _)| index)
@@ -4166,8 +4179,9 @@ mod tests {
             logins.admit_locally("unlisted", None, 1).await.is_err(),
             "nothing is let in without its code"
         );
+        let answered_code = code("unlisted").await;
         let answered = logins
-            .answer_locally(None, &code("unlisted").await, 1)
+            .answer_locally(None, &answered_code, 1)
             .await
             .unwrap();
         // The command decides what it answered, and no person called as the
@@ -4183,6 +4197,14 @@ mod tests {
             logins.decide(&namesake, "unlisted", approve, 1).await,
             Err(DeviceError::NotFound)
         );
+        // Run again, as when nobody said whose the device is: the request is
+        // still the command's, and nobody else's.
+        assert!(logins.waiting_now(1).await.is_empty());
+        assert_eq!(logins.waiting_locally(1).await.len(), 1);
+        logins
+            .answer_locally(None, &answered_code, 1)
+            .await
+            .unwrap();
         logins.admit_locally(&answered.id, None, 1).await.unwrap();
         // It gives a name before it collects anything.
         assert_eq!(

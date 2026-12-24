@@ -1317,6 +1317,14 @@ async fn sessions_in_memory_promise_nothing_they_cannot_keep() {
     .await;
     assert_eq!(list.json()["persistent"], false);
     assert_eq!(list.json()["sessions"]["data"][0]["remember"], false);
+    let devices = call(&server, "GET", "/sessions", &[("cookie", &cookie)], "").await;
+    assert!(
+        devices
+            .body
+            .contains("Sign-ins are kept in memory: each lasts 12 hours"),
+        "{}",
+        devices.body
+    );
 }
 
 #[tokio::test]
@@ -2218,9 +2226,12 @@ async fn where_a_request_came_from_is_not_taken_from_its_own_headers() {
 }
 
 /// A store whose audit log cannot record a sign-in while `failing` is set.
+#[derive(Default)]
 struct Flaky {
     inner: MemoryStore,
     failing: std::sync::atomic::AtomicBool,
+    /// Whether its sessions cannot be read.
+    unreadable: std::sync::atomic::AtomicBool,
 }
 
 #[paapeos_core::async_trait]
@@ -2229,6 +2240,11 @@ impl SessionStore for Flaky {
         self.inner.session(id).await
     }
     async fn sessions(&self) -> ProviderResult<Vec<SessionRecord>> {
+        if self.unreadable.load(std::sync::atomic::Ordering::SeqCst) {
+            return Err(paapeos_core::ports::ProviderError::Unreachable(
+                "disk gone".into(),
+            ));
+        }
         self.inner.sessions().await
     }
     async fn save(&self, record: &SessionRecord, expected: Option<u64>) -> ProviderResult<bool> {
@@ -2260,10 +2276,7 @@ impl AuditLog for Flaky {
 
 #[tokio::test]
 async fn an_approval_is_not_lost_when_the_session_cannot_be_opened_yet() {
-    let store = Arc::new(Flaky {
-        inner: MemoryStore::default(),
-        failing: std::sync::atomic::AtomicBool::new(false),
-    });
+    let store = Arc::new(Flaky::default());
     let server = server(&store, true, &both_tokens());
     let code = ask_for_a_code(&server, "laptop").await;
     let user_code = code["user_code"].as_str().unwrap().to_string();

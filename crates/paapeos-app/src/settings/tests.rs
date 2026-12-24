@@ -1549,7 +1549,13 @@ async fn the_first_administrator_is_added_where_there_was_none() {
         .iter()
         .any(|e| e.actor == "server" && e.target.contains("people.ana-lucia")));
     // Another of the name, and one whose letters no name may hold.
-    for (shown, expected) in [("ana lucia", "ana-lucia-2"), ("\u{5c71}", "user")] {
+    // Nobody is recorded as the audit log records the server.
+    for (shown, expected) in [
+        ("ana lucia", "ana-lucia-2"),
+        ("\u{5c71}", "user"),
+        ("Server", "server-2"),
+        ("anonymous", "anonymous-2"),
+    ] {
         let name = settings
             .admit_person(&server, shown, Role::Member, true)
             .await

@@ -990,24 +990,28 @@ impl Auth {
     }
 
     /// Whether an administrator is signed in on some device, a browser or a
-    /// program, and could approve another.
+    /// program, and could approve another. Taken to be so when the store
+    /// cannot say: a server is not new, nor alone, because its store failed.
     pub(crate) async fn administrator_connected(&self) -> bool {
         let everyone = Principal {
             name: String::new(),
             role: Role::Operator,
         };
         let now = time::now_unix();
-        self.list(&everyone)
-            .await
-            .unwrap_or_default()
-            .iter()
-            .any(|record| {
-                // Signed out, it can approve nothing.
-                record.locked_at.is_none()
-                    && self
-                        .still_valid(record, now)
-                        .is_ok_and(|principal| principal.role == Role::Operator)
-            })
+        let records = match self.list(&everyone).await {
+            Ok(records) => records,
+            Err(error) => {
+                eprintln!("paapeos-web: who is signed in could not be read: {error}");
+                return true;
+            }
+        };
+        records.iter().any(|record| {
+            // Signed out, it can approve nothing.
+            record.locked_at.is_none()
+                && self
+                    .still_valid(record, now)
+                    .is_ok_and(|principal| principal.role == Role::Operator)
+        })
     }
 
     /// What the sign-in page is for a request, `inside` the local networks
@@ -2988,7 +2992,7 @@ impl Auth {
     /// The requests that wait, for the server's own command.
     pub(crate) async fn waiting_locally(&self) -> Vec<Waiting> {
         match &self.devices {
-            Some(devices) => devices.waiting_now(time::now_unix()).await,
+            Some(devices) => devices.waiting_locally(time::now_unix()).await,
             None => Vec::new(),
         }
     }
