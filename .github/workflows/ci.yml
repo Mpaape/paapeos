@@ -20,7 +20,7 @@ on:
   workflow_call:       # the release workflow runs the same checks before it builds
     inputs:
       check-only:
-        description: Run only the parts of `check` (format, lint, tests, documents).
+        description: Run only the parts of `check` (format, lint, tests, documents), and the television job when it is touched.
         type: boolean
         default: false
 
@@ -60,6 +60,7 @@ jobs:
     outputs:
       programs: ${{ steps.paths.outputs.programs }}
       systems: ${{ steps.paths.outputs.systems }}
+      television: ${{ steps.paths.outputs.television }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -79,6 +80,15 @@ jobs:
             if [ -n "$files" ] && ! echo "$files" | grep -qvE "$documents"; then programs=false; fi
           fi
           echo "programs=$programs" | tee -a "$GITHUB_OUTPUT"
+          # The television's texts and pages have their tests in a job of their
+          # own: a branch that touches them is told before its pull request.
+          television=$programs
+          if [ "$CHECK_ONLY" = true ]; then
+            git fetch --quiet --depth=1 origin main
+            touched=$(git diff --name-only FETCH_HEAD HEAD)
+            if echo "$touched" | grep -qE '^(crates/paapeos-tv|packaging/tv/)'; then television=true; fi
+          fi
+          echo "television=$television" | tee -a "$GITHUB_OUTPUT"
           # The systems the programs are built and tested on. GitHub seldom has
           # a macOS computer free, so nothing that somebody waits for asks for
           # one: a pull request, the main branch and a release go without.
@@ -659,7 +669,7 @@ jobs:
   tv:
     name: television module (WebAssembly)
     needs: changes
-    if: needs.changes.outputs.programs == 'true'
+    if: needs.changes.outputs.television == 'true'
     # The TV client and its TLS worker target WebAssembly. Their
     # checks have a job of their own and add nothing to the others: lint for
     # that target, the minimum Rust, the module against the WebAssembly
