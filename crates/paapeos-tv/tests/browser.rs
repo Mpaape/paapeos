@@ -520,8 +520,7 @@ struct Browser {
 
 impl Drop for Browser {
     fn drop(&mut self) {
-        let _ = self.process.kill();
-        let _ = self.process.wait();
+        test_dir::close_browser(&mut self.process, self.socket.as_ref());
     }
 }
 
