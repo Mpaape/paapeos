@@ -43,6 +43,7 @@
 
 use crate::access::{link_slug, Resource};
 use crate::config::Config;
+use crate::exposure::reach::{Route, SignInBy};
 use crate::model::Audience;
 use crate::sections::check_text;
 use serde::Deserialize;
@@ -64,6 +65,10 @@ pub const BACK_MAX: usize = 4096;
 pub struct ForwardAuth {
     /// How long a browser's pass to one application lasts, in hours.
     pub pass_hours: u64,
+    /// The addresses at which a reverse proxy asks this server, when they
+    /// are not under its public address: `<public_url>/forward-auth`
+    /// always counts.
+    pub asked_at: Vec<String>,
     /// `[forward_auth.apps.<name>]`, one per host. A host that no entry
     /// names is refused.
     pub apps: BTreeMap<String, Entry>,
@@ -73,6 +78,7 @@ impl Default for ForwardAuth {
     fn default() -> Self {
         ForwardAuth {
             pass_hours: 12,
+            asked_at: Vec::new(),
             apps: BTreeMap::new(),
         }
     }
@@ -200,6 +206,106 @@ fn reserved(path: &str) -> bool {
 fn host_of(authority: &str, default_port: &str) -> String {
     let host = authority.strip_suffix(default_port).unwrap_or(authority);
     host.to_ascii_lowercase()
+}
+
+/// Where a proxy asks, below the server's address.
+pub const CHECK: &str = "/forward-auth";
+
+/// An `http` or `https` address, to tell whether two are one.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct Place {
+    scheme: &'static str,
+    host: String,
+    port: u16,
+    path: String,
+}
+
+impl Place {
+    /// `None` for anything else, and for an address with a user in it.
+    fn of(address: &str) -> Option<Place> {
+        let (scheme, rest) = address.split_once("://")?;
+        let (scheme, usual) = match scheme.to_ascii_lowercase().as_str() {
+            "http" => ("http", 80),
+            "https" => ("https", 443),
+            _ => return None,
+        };
+        let rest = rest.split(['?', '#']).next().unwrap_or_default();
+        let (authority, path) = match rest.find('/') {
+            Some(at) => rest.split_at(at),
+            None => (rest, "/"),
+        };
+        let (host, port) = match authority.rsplit_once(':') {
+            // The colons of an IPv6 address are inside its brackets.
+            Some((host, port)) if !port.contains(']') => (host, port.parse().ok()?),
+            _ => (authority, usual),
+        };
+        let host = host.trim_end_matches('.').to_ascii_lowercase();
+        (!host.is_empty() && !host.contains('@')).then(|| Place {
+            scheme,
+            host,
+            port,
+            path: path.to_string(),
+        })
+    }
+}
+
+/// The addresses at which a proxy asks this server: what tells whose
+/// sign-in a route asks for.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct AskedAt(Vec<Place>);
+
+impl AskedAt {
+    /// `asked_at` and, with `public_url`, the forward authentication under
+    /// it.
+    ///
+    /// ```
+    /// use paapeos_core::forward_auth::AskedAt;
+    ///
+    /// let asked = AskedAt::new(
+    ///     &["http://paapeos.internal.example:8080/forward-auth".to_string()],
+    ///     Some("https://paapeos.home.example.org/"),
+    /// );
+    /// assert!(asked.is_this_server("https://paapeos.home.example.org:443/forward-auth"));
+    /// assert!(asked.is_this_server("http://PAAPEOS.internal.example:8080/forward-auth"));
+    /// assert!(!asked.is_this_server("http://paapeos.internal.example:8081/forward-auth"));
+    /// assert!(!asked.is_this_server("http://paapeos.home.example.org/forward-auth"));
+    /// ```
+    #[must_use]
+    pub fn new(asked_at: &[String], public_url: Option<&str>) -> AskedAt {
+        let own = public_url.map(|url| format!("{}{CHECK}", url.trim().trim_end_matches('/')));
+        AskedAt(
+            asked_at
+                .iter()
+                .chain(&own)
+                .filter_map(|address| Place::of(address))
+                .collect(),
+        )
+    }
+
+    /// Whether `address` is one at which this server is asked.
+    #[must_use]
+    pub fn is_this_server(&self, address: &str) -> bool {
+        Place::of(address).is_some_and(|place| self.0.contains(&place))
+    }
+
+    /// Whose sign-in `route` asks for: this server's only when every way in
+    /// behind it asks this server; `None` when it may ask for none.
+    #[must_use]
+    pub fn judge(&self, route: &Route) -> Option<SignInBy> {
+        if route.sign_in != Some(true) {
+            return None;
+        }
+        let own = !route.asks.is_empty()
+            && route
+                .asks
+                .iter()
+                .all(|way| way.iter().any(|address| self.is_this_server(address)));
+        Some(if own {
+            SignInBy::ThisServer
+        } else {
+            SignInBy::Other
+        })
+    }
 }
 
 /// A request to an application, as the reverse proxy tells it. What it does
@@ -396,6 +502,15 @@ impl ForwardAuth {
             return Err(format!(
                 "forward_auth.pass_hours must be from 1 to {MAX_PASS_HOURS}"
             ));
+        }
+        for address in &self.asked_at {
+            let asks = Place::of(address).is_some_and(|place| place.path.ends_with(CHECK));
+            if !asks || address.contains(['?', '#']) {
+                return Err(format!(
+                    "forward_auth.asked_at: \"{}\" is not an address of this server's forward authentication, such as \"http://paapeos.internal.example:8080/forward-auth\"",
+                    address.escape_debug()
+                ));
+            }
         }
         let mut hosts = BTreeMap::new();
         for (id, entry) in &self.apps {

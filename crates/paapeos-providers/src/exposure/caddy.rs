@@ -38,6 +38,9 @@ const UNDO_TRIES: usize = 3;
 struct Passed {
     /// Whether it had to sign in; `None` when it may have had to.
     sign_in: Option<bool>,
+    /// The addresses of the forward authentications it went through, each
+    /// one surely.
+    asks: Vec<String>,
     /// The networks let in; `None` for everyone.
     allowed: Option<Vec<Network>>,
 }
@@ -46,6 +49,7 @@ impl Passed {
     fn nothing() -> Passed {
         Passed {
             sign_in: Some(false),
+            asks: Vec::new(),
             allowed: None,
         }
     }
@@ -84,6 +88,8 @@ struct Site {
     contents: Vec<Content>,
     /// Whether it has a handler this adapter does not know.
     unknown: bool,
+    /// Whether it answers over TLS, when the server's listeners say.
+    tls: Option<bool>,
 }
 
 impl Site {
@@ -147,6 +153,14 @@ impl Site {
             sign_in,
             allow_list,
             client_address: front.sees_clients,
+            asks: self
+                .contents
+                .iter()
+                .map(|c| c.passed.asks.clone())
+                .collect(),
+            sign_in_by: None,
+            tls: self.tls,
+            may_take: Vec::new(),
         }
     }
 }
@@ -302,6 +316,63 @@ fn asks_first(proxy: &Value) -> bool {
             .all(|handler| matches!(kind(handler), "vars" | "headers"))
 }
 
+/// The address a `reverse_proxy` of `forward_auth` asks, when Caddy tells
+/// the other server of the request it holds itself: one upstream, and the
+/// method, path, host and scheme as Caddy has them, never as the browser
+/// wrote them.
+fn asked_address(proxy: &Value) -> Option<String> {
+    let [upstream] = list(proxy, "upstreams") else {
+        return None;
+    };
+    if proxy.get("dynamic_upstreams").is_some() {
+        return None;
+    }
+    let set = proxy.pointer("/headers/request/set")?;
+    let writes = |header: &str, own: &[&str]| match set.get(header) {
+        Some(value) => own.iter().any(|one| *value == json!([one])),
+        // Caddy writes these two by itself; the method and the path it
+        // passes on as the browser sent them.
+        None => matches!(header, "X-Forwarded-Host" | "X-Forwarded-Proto"),
+    };
+    let told = writes("X-Forwarded-Method", &["{http.request.method}"])
+        && writes("X-Forwarded-Uri", &["{http.request.uri}"])
+        && writes(
+            "X-Forwarded-Host",
+            &["{http.request.host}", "{http.request.hostport}"],
+        )
+        && writes("X-Forwarded-Proto", &["{http.request.scheme}"]);
+    if !told {
+        return None;
+    }
+    let dial = text(upstream, "/dial")?;
+    let tls = proxy
+        .pointer("/transport/tls")
+        .is_some_and(|v| !v.is_null());
+    let scheme = if tls { "https" } else { "http" };
+    let path = text(proxy, "/rewrite/uri")?;
+    Some(format!("{scheme}://{dial}{path}"))
+}
+
+/// Whether a server answers over TLS: it says how, or listens on the port
+/// of `https`; `false` on the port of `http`.
+fn server_tls(server: &Value) -> Option<bool> {
+    let port = |wanted: &str| {
+        let listen = list(server, "listen");
+        !listen.is_empty()
+            && listen
+                .iter()
+                .filter_map(Value::as_str)
+                .all(|address| address.rsplit_once(':').is_some_and(|(_, p)| p == wanted))
+    };
+    if server.get("tls_connection_policies").is_some() || port("443") {
+        Some(true)
+    } else if port("80") {
+        Some(false)
+    } else {
+        None
+    }
+}
+
 /// Reads the routes of one server.
 struct Walk<'a> {
     server: &'a str,
@@ -349,6 +420,7 @@ impl Walk<'_> {
                         hosts: own,
                         contents: Vec::new(),
                         unknown: false,
+                        tls: server_tls(self.config),
                     });
                     self.sites.len() - 1
                 }
@@ -409,7 +481,10 @@ impl Walk<'_> {
                     state = self.handlers(handlers, &inner, state, site, depth + 1);
                 }
                 "authentication" => state.sign_in = Some(true),
-                "reverse_proxy" if asks_first(handler) => state.sign_in = Some(true),
+                "reverse_proxy" if asks_first(handler) => {
+                    state.sign_in = Some(true);
+                    state.asks.extend(asked_address(handler));
+                }
                 "reverse_proxy" => {
                     self.sites[site].contents.push(Content {
                         upstreams: json!({

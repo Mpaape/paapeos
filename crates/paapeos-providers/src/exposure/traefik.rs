@@ -160,6 +160,17 @@ fn shadows(copy: &Value, router: &Value) -> bool {
             .all(|entry| entries.contains(entry))
 }
 
+/// Whether the router answers over TLS.
+fn secure(router: &Value) -> bool {
+    router.get("tls").is_some_and(|tls| !tls.is_null())
+}
+
+/// Whether a rule answers for names it does not write: a pattern of names,
+/// or no name at all.
+fn takes_unnamed(rule: &str) -> bool {
+    hosts(rule).is_empty() || rule.to_ascii_lowercase().contains("hostregexp(")
+}
+
 /// The host names of every `Host(...)` of a rule that is not negated.
 fn hosts(rule: &str) -> Vec<String> {
     let lower = rule.to_ascii_lowercase();
@@ -381,6 +392,33 @@ impl Api {
         out
     }
 
+    /// The hosts of other routers whose requests `router` may take without
+    /// naming them: those it shares an entry point and TLS or not with,
+    /// and comes before.
+    fn may_take(&self, router: &Value) -> Vec<String> {
+        let rule = text(router, "/rule").unwrap_or_default();
+        if !takes_unnamed(&rule) {
+            return Vec::new();
+        }
+        let entries = names(router, "/entryPoints");
+        let mut out: Vec<String> = self
+            .routers
+            .iter()
+            .filter(|other| works(other) && provider_of(other) != "internal")
+            .filter(|other| secure(other) == secure(router))
+            .filter(|other| priority_of(router) >= priority_of(other))
+            .filter(|other| {
+                names(other, "/entryPoints")
+                    .iter()
+                    .any(|entry| entries.contains(entry))
+            })
+            .flat_map(|other| hosts(&text(other, "/rule").unwrap_or_default()))
+            .collect();
+        out.sort();
+        out.dedup();
+        out
+    }
+
     /// The routes of the routers that answer, without those a copy of
     /// paapeOS's shadows.
     fn routes(&self, front: &Front, machine: Option<IpAddr>) -> Vec<Route> {
@@ -410,6 +448,16 @@ impl Api {
                     .filter(|list| !list.is_empty())
                     .reduce(|first, second| both(first, &second))
                     .unwrap_or_default();
+                // What it asks is kept only when Traefik tells the other
+                // server of the request it holds itself: with
+                // `trustForwardHeader` a browser says which application,
+                // and which path, the question is about.
+                let asks: Vec<String> = through
+                    .iter()
+                    .filter_map(|m| m.get("forwardAuth"))
+                    .filter(|auth| auth.get("trustForwardHeader") != Some(&Value::Bool(true)))
+                    .filter_map(|auth| text(auth, "/address"))
+                    .collect();
                 Route {
                     source: String::new(),
                     kind: RouteKind::Proxy,
@@ -424,6 +472,14 @@ impl Api {
                     sign_in,
                     allow_list,
                     client_address: front.sees_clients,
+                    asks: if asks.is_empty() {
+                        Vec::new()
+                    } else {
+                        vec![asks]
+                    },
+                    sign_in_by: None,
+                    tls: Some(secure(router)),
+                    may_take: self.may_take(router),
                 }
             })
             .collect();

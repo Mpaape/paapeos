@@ -121,6 +121,18 @@ pub enum RouteKind {
     Unknown,
 }
 
+/// Whose sign-in a route asks for before it lets a request through (ADR 85).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+#[non_exhaustive]
+pub enum SignInBy {
+    /// This server's forward authentication, on every way in.
+    ThisServer,
+    /// Another sign-in, or one this server cannot tell for its own.
+    #[serde(other)]
+    Other,
+}
+
 /// One route of a reverse proxy or a tunnel to a service.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Route {
@@ -151,6 +163,24 @@ pub struct Route {
     /// Whether sign-in is required in front of it, when known.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub sign_in: Option<bool>,
+    /// For each way in behind the route, the addresses that a forward
+    /// authentication in front of it asks, as far as the source can read
+    /// them. Only an address the proxy asks about the request it holds,
+    /// with what the proxy itself says of it, is listed.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub asks: Vec<Vec<String>>,
+    /// Whose sign-in is in front, when there is one. Filled in by
+    /// [`AskedAt::judge`](crate::forward_auth::AskedAt::judge).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sign_in_by: Option<SignInBy>,
+    /// Whether it answers over TLS, when the source says.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tls: Option<bool>,
+    /// Hosts of other routes whose requests this one may take although it
+    /// does not name them: a rule of paths alone, or a pattern of names,
+    /// that comes before theirs.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub may_take: Vec<String>,
     /// The networks it lets in; empty for everyone.
     #[serde(default)]
     pub allow_list: Vec<Network>,
@@ -365,6 +395,12 @@ pub enum Finding {
         /// When it ended, in Unix seconds.
         until: u64,
     },
+    /// An application that is to ask for this server's sign-in (ADR 85)
+    /// can be reached without it.
+    SignInBeside {
+        /// The address that answers without it.
+        address: String,
+    },
 }
 
 impl Finding {
@@ -378,7 +414,191 @@ impl Finding {
             Finding::CredentialsOverHttp { .. } => "credentials_over_http",
             Finding::NoSignInInFront { .. } => "no_sign_in_in_front",
             Finding::Ended { .. } => "ended",
+            Finding::SignInBeside { .. } => "sign_in_beside",
         }
+    }
+}
+
+/// Whether an application is reached only through this server's sign-in,
+/// as far as this server can see (ADR 85).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(rename_all = "snake_case")]
+#[non_exhaustive]
+pub enum SignInState {
+    /// Every route of its host asks this server, and its own address did
+    /// not answer without a sign-in.
+    Required,
+    /// A route of its host asks for no sign-in, or its own address answers
+    /// without asking, or answers at all while the application trusts the
+    /// user name it is sent.
+    Beside,
+    /// Not seen, or not told.
+    #[serde(other)]
+    Unknown,
+}
+
+impl SignInState {
+    /// Its name in the API and the screens.
+    #[must_use]
+    pub fn slug(self) -> &'static str {
+        match self {
+            SignInState::Required => "required",
+            SignInState::Beside => "beside",
+            SignInState::Unknown => "unknown",
+        }
+    }
+}
+
+/// What is seen of the sign-in of one application.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SignInSeen {
+    /// How it stands.
+    pub state: SignInState,
+    /// Of [`SignInState::Beside`], the address that answers without the
+    /// sign-in.
+    pub address: Option<String>,
+    /// Whether that address is a route of the host, not the application's
+    /// own.
+    pub by_route: bool,
+    /// Whether some route of the host asks this server.
+    pub asked: bool,
+    /// Whether the address asks for a sign-in of its own, and leaves it
+    /// open all the same: the application trusts the user name sent to it,
+    /// and whoever reaches it there writes that name.
+    pub direct: bool,
+}
+
+/// The application's own address, besides the one its reverse proxy gives.
+#[derive(Debug, Clone, Copy)]
+pub enum OwnAddress<'a> {
+    /// None is known that is not the host.
+    None,
+    /// There is one, and it was not asked: not a page, or pages are not
+    /// asked here.
+    NotAsked,
+    /// What it showed when asked without credentials.
+    Asked(&'a PageProbe),
+}
+
+/// The part of `url` that is not the host of `host` as a reverse proxy
+/// serves it: `None` when `url` is that host, on the port of its scheme.
+///
+/// ```
+/// use paapeos_core::exposure::reach::own_address;
+///
+/// let host = "wiki.example.org";
+/// assert_eq!(own_address(host, "https://wiki.example.org/start"), None);
+/// assert_eq!(own_address(host, "http://WIKI.example.org:80"), None);
+/// let port = "http://wiki.example.org:8080";
+/// assert_eq!(own_address(host, port), Some(port));
+/// let inside = "http://192.0.2.21:3000";
+/// assert_eq!(own_address(host, inside), Some(inside));
+/// ```
+#[must_use]
+pub fn own_address<'a>(host: &str, url: &'a str) -> Option<&'a str> {
+    let usual = match url.split_once("://").map(|(scheme, _)| scheme) {
+        Some("https") => Some(443),
+        Some("http") => Some(80),
+        _ => None,
+    };
+    let at_the_host = endpoint(url).is_some_and(|(own, port)| {
+        own.trim_end_matches('.') == host && usual.is_some() && port.or(usual) == usual
+    });
+    (!url.is_empty() && !at_the_host).then_some(url)
+}
+
+/// Whether the name `pattern` of a route stands for `host`: `*` stands for
+/// one label.
+fn stands_for(pattern: &str, host: &str) -> bool {
+    let (mut own, mut asked) = (pattern.trim_end_matches('.').split('.'), host.split('.'));
+    loop {
+        match (own.next(), asked.next()) {
+            (None, None) => return true,
+            (Some(a), Some(b)) if a == "*" || a.eq_ignore_ascii_case(b) => {}
+            _ => return false,
+        }
+    }
+}
+
+/// How the sign-in of the application at `host` stands, from the `routes`
+/// that were read, each already judged
+/// ([`AskedAt::judge`](crate::forward_auth::AskedAt::judge)), and from its
+/// own address. `unread` says that a source of routes could not be read,
+/// and `trusts` that the application is told who asks and believes it.
+///
+/// Nothing is [`SignInState::Required`] without being seen: a source that
+/// could not be read, a route that cannot be told for this server's, or an
+/// own address that was not asked, leaves it [`SignInState::Unknown`].
+#[must_use]
+pub fn sign_in_seen(
+    host: &str,
+    routes: &[Route],
+    unread: bool,
+    own: OwnAddress<'_>,
+    trusts: bool,
+) -> SignInSeen {
+    let names = |route: &&Route, exactly: bool| {
+        route
+            .hosts
+            .iter()
+            .any(|name| name.contains('*') != exactly && stands_for(name, host))
+    };
+    let exact: Vec<&Route> = routes.iter().filter(|r| names(r, true)).collect();
+    let wider: Vec<&Route> = routes.iter().filter(|r| names(r, false)).collect();
+    // A site of its own comes before a pattern of names.
+    let primary = if exact.is_empty() { &wider } else { &exact };
+    let asked = primary
+        .iter()
+        .any(|r| r.sign_in_by == Some(SignInBy::ThisServer));
+    let seen = |state, address: Option<String>, by_route| SignInSeen {
+        state,
+        address,
+        by_route,
+        asked,
+        direct: false,
+    };
+    // An application is judged only when the proxy showed its host.
+    if primary.is_empty() {
+        return seen(SignInState::Unknown, None, false);
+    }
+    if let OwnAddress::Asked(probe) = own {
+        // An application that believes the name it is sent is open to
+        // whoever reaches it, whatever its own page asks.
+        let open = probe.asks_sign_in == Some(false);
+        if probe.answers && (open || trusts) {
+            return SignInSeen {
+                direct: !open,
+                ..seen(SignInState::Beside, Some(probe.url.clone()), false)
+            };
+        }
+    }
+    if let Some(open) = primary.iter().find(|r| r.sign_in == Some(false)) {
+        let address = match open.tls {
+            Some(true) => format!("https://{host}"),
+            Some(false) => format!("http://{host}"),
+            None => host.to_string(),
+        };
+        return seen(SignInState::Beside, Some(address), true);
+    }
+    let every_route_asks = primary
+        .iter()
+        .chain(&wider)
+        .copied()
+        .chain(
+            routes
+                .iter()
+                .filter(|r| r.may_take.iter().any(|h| h == host)),
+        )
+        .all(|r| r.sign_in_by == Some(SignInBy::ThisServer));
+    let own_shut = match own {
+        OwnAddress::None => true,
+        OwnAddress::NotAsked => false,
+        OwnAddress::Asked(probe) => !probe.answers || probe.asks_sign_in == Some(true),
+    };
+    if every_route_asks && own_shut && !unread {
+        seen(SignInState::Required, None, false)
+    } else {
+        seen(SignInState::Unknown, None, false)
     }
 }
 
