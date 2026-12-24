@@ -506,7 +506,8 @@ pub(crate) fn prove(
         None => Panel {
             title: cx.t("auth.prove"),
             close: None,
-            frame: Frame::Base,
+            // The sentence and a field: as high as a sentence and a line.
+            frame: Frame::Line,
             zone: html! {
                 (sentence(&provider.map_or_else(
                     || cx.t("auth.prove_lead").to_string(),
