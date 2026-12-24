@@ -672,15 +672,7 @@ fn pairing_html(out: &mut String, row: usize, pairing: &crate::signin::Pairing) 
     }
     out.push_str(r#"<div class="stack"><p class="mark">paapeOS</p><div class="leaf">"#);
     tag(out, "h1", "", &pairing.title);
-    out.push_str(r#"<div class="ways"><div class="lines">"#);
-    for line in &pairing.lines {
-        let _ = write!(out, "<p>{}", escaped(&line.before));
-        if !line.strong.is_empty() {
-            let _ = write!(out, "<b>{}</b>", escaped(&line.strong));
-        }
-        let _ = write!(out, "{}</p>", escaped(&line.after));
-    }
-    out.push_str("</div>");
+    out.push_str(r#"<div class="ways">"#);
     if let Some(picture) = &pairing.picture {
         // In rem, of which a screen 1920 pixels wide has 96.
         let side = f64::from(picture.side) / 20.0;
@@ -690,7 +682,15 @@ fn pairing_html(out: &mut String, row: usize, pairing: &crate::signin::Pairing) 
             escaped(&picture.src)
         );
     }
-    out.push_str("</div>");
+    out.push_str(r#"<div class="lines">"#);
+    for line in &pairing.lines {
+        let _ = write!(out, "<p>{}", escaped(&line.before));
+        if !line.strong.is_empty() {
+            let _ = write!(out, "<b>{}</b>", escaped(&line.strong));
+        }
+        let _ = write!(out, "{}</p>", escaped(&line.after));
+    }
+    out.push_str("</div></div>");
     if let Some((label, address)) = &pairing.address {
         let _ = write!(
             out,

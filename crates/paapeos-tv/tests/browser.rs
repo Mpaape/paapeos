@@ -1334,8 +1334,9 @@ fn signing_out_of_a_house_that_does_not_answer(
 
     // Who signs in next, on the way to the search, finds nothing written.
     browser.on("item-1-0");
-    browser.go(UP, "item-0-2");
-    browser.go(LEFT, "item-0-1");
+    // It begins at the home.
+    browser.go(UP, "item-0-0");
+    browser.go(RIGHT, "item-0-1");
     browser.press(ENTER);
     eventually("the code before the search", || {
         let here = browser.evaluate("document.querySelector('.place.here').textContent");
