@@ -926,9 +926,9 @@ input[type=color]{width:52px;height:44px;border-radius:calc(10px*var(--r,1));bac
 .ly.still{pointer-events:none;animation:none}
 .ly.still .dv-card,#os.mobile .ly.still{pointer-events:auto}
 #os:has(.dv) #workspace,#os:has(.dv) #notice{visibility:hidden}
-.dv{--dv-soft:var(--ink2s);--dv-ctl:56px;--dv-pair:124px;--dv-zone:80px;--dv-r:min(8px,calc(8px*var(--r,1) + 4px));position:absolute;left:96px;top:44px;bottom:0;width:432px;max-width:calc(100% - 112px);display:flex;flex-direction:column;pointer-events:none;font-size:16px;line-height:24px}
+.dv{--dv-soft:var(--ink2s);--dv-ctl:56px;--dv-pair:124px;--dv-zone:80px;--dv-r:min(8px,calc(8px*var(--r,1) + 4px));position:absolute;left:96px;top:0;bottom:0;width:432px;max-width:calc(100% - 112px);display:flex;flex-direction:column;pointer-events:none;font-size:16px;line-height:24px}
 .dv:focus-visible{outline:none}
-.dv-col{display:flex;flex-direction:column;min-height:0;margin:auto 0;padding:16px 0 24px;pointer-events:none}
+.dv-col{display:flex;flex-direction:column;min-height:0;margin:auto 0;padding:52px 0;pointer-events:none}
 #os .dv .wordmark{flex:none;height:64px;margin:0 0 24px;color:var(--on-wall);font-family:inherit;font-size:64px;font-stretch:118%;line-height:1}
 .dv-card{pointer-events:auto;position:relative;display:flex;flex-direction:column;min-height:0;overflow:hidden;padding:24px 24px 8px;border-radius:16px;background:rgb(var(--surf)/.92);-webkit-backdrop-filter:blur(18px) saturate(1.4);backdrop-filter:blur(18px) saturate(1.4);box-shadow:var(--sh);animation:rise .42s var(--ease)}
 .dv-card::before{content:"";position:absolute;inset:0 0 auto;height:2px;background:linear-gradient(90deg,var(--acc-hi) 0 62%,var(--acc))}
@@ -1022,7 +1022,7 @@ input[type=color]{width:52px;height:44px;border-radius:calc(10px*var(--r,1));bac
 @media (max-height:720px){#os.mobile .dv:is(.dv-form,.dv-ask) .wordmark,#os.mobile .dv:is(.dv-form,.dv-ask) .dv-col::before{display:none}}
 @media (max-height:700px){#os.mobile .dv-form.dv-tall .dv-label{margin-top:12px}}
 @media (max-height:720px){#os.desktop .dv .wordmark{display:none}}
-@media (max-width:379px){#notice{gap:8px;padding:8px 12px}#notice small{font-size:13px}.dv-head h2{font-size:22px}#os.mobile .dv{font-size:15px}.dv-zone .dv-how{font-size:15px}}
+@media (max-width:379px){#notice{gap:8px;padding:8px 12px}#notice small{font-size:13px}#notice:has(.x)>svg{display:none}.dv-head h2{font-size:22px}#os.mobile .dv{font-size:15px}.dv-zone .dv-how{font-size:15px}}
 
 /* the line under the home */
 #notice{position:absolute;z-index:10;left:clamp(34px,7vw,160px);bottom:94px;width:432px;display:flex;align-items:center;gap:12px;min-height:72px;padding:8px 16px;border-radius:var(--dv-r,8px);background:rgb(var(--surf)/.96);color:var(--ink);box-shadow:inset 0 2px var(--acc-hi),var(--sh);font-size:16px;line-height:20px}
