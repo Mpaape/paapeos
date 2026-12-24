@@ -362,3 +362,142 @@ fn the_extra_certificate_authorities_of_http_are_read() {
         "{error:?}"
     );
 }
+
+/// What an app got of a file: its path, its headers, its bytes, and whether
+/// they came to their end.
+type Got = (String, Headers, Vec<u8>, bool);
+
+/// An app that takes files and shows pictures, and what it got.
+async fn filing() -> (String, Arc<Mutex<Vec<Got>>>) {
+    let got: Arc<Mutex<Vec<Got>>> = Arc::default();
+    let kept = got.clone();
+    let take = move |uri: Uri, headers: Headers, body: Body| async move {
+        if uri.path().ends_with("/early") {
+            return json("{\"file\": \"early\"}");
+        }
+        let mut stream = body.into_data_stream();
+        let (mut bytes, mut whole) = (Vec::new(), true);
+        while let Some(piece) = futures::StreamExt::next(&mut stream).await {
+            match piece {
+                Ok(piece) => bytes.extend_from_slice(&piece),
+                Err(_) => whole = false,
+            }
+        }
+        let entry = (uri.path().to_string(), headers, bytes, whole);
+        kept.lock().unwrap().push(entry);
+        json("{\"file\": \"kept-1\"}")
+    };
+    let show = |uri: Uri| async move {
+        match uri.path().rsplit('/').next() {
+            // A type nobody believes.
+            Some("cover") => ([(header::CONTENT_TYPE, "text/html")], "0123456789").into_response(),
+            _ => Status::NOT_FOUND.into_response(),
+        }
+    };
+    let app = axum::Router::new()
+        .route(
+            "/paapeos/v1/files/{action}/{param}",
+            axum::routing::post(take),
+        )
+        .route("/paapeos/v1/pictures/{id}", axum::routing::get(show));
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let address = listener.local_addr().unwrap();
+    tokio::spawn(async move { axum::serve(listener, app).await });
+    (format!("http://{address}"), got)
+}
+
+/// Pieces that end well, or in an error.
+struct Sent(std::collections::VecDeque<ProviderResult<Vec<u8>>>);
+
+#[async_trait]
+impl Pieces for Sent {
+    async fn next(&mut self) -> ProviderResult<Option<Vec<u8>>> {
+        self.0.pop_front().transpose()
+    }
+}
+
+fn going(param: &str, length: Option<u64>) -> FileGoing<'_> {
+    FileGoing {
+        action: "cover",
+        param,
+        content_type: "image/png",
+        length,
+    }
+}
+
+#[tokio::test]
+async fn a_file_arrives_as_it_was_sent_with_who_sent_it() {
+    let (endpoint, got) = filing().await;
+    let actor = actor();
+    let call = AppCall {
+        person: Some("0123456789abcdef0123456789abcdef"),
+        ..call(&endpoint, &actor)
+    };
+    let pieces = [vec![1; 200_000], vec![2; 256 * 1024], vec![3; 7]];
+    let whole = pieces.concat();
+    for length in [None, Some(whole.len() as u64)] {
+        let mut sent = Sent(pieces.iter().cloned().map(Ok).collect());
+        let answer = client().send_file(call, going("picture", length), &mut sent);
+        assert_eq!(answer.await.unwrap(), b"{\"file\": \"kept-1\"}");
+        let (path, headers, bytes, ended) = got.lock().unwrap().pop().unwrap();
+        assert_eq!(path, "/paapeos/v1/files/cover/picture");
+        assert!(ended && bytes == whole);
+        assert_eq!(headers["content-type"], "image/png");
+        assert_eq!(headers["authorization"], "Bearer paapeos_app_secret");
+        assert_eq!(headers["x-paapeos-person"], call.person.unwrap());
+        let told = headers.get("content-length").map(|l| l.to_str().unwrap());
+        assert_eq!(told, length.map(|length| length.to_string()).as_deref());
+    }
+}
+
+#[tokio::test]
+async fn a_file_that_is_cut_never_looks_whole() {
+    let (endpoint, got) = filing().await;
+    let actor = actor();
+    let cut = || {
+        let gone = ProviderError::Unreachable("the device went away".into());
+        Sent([Ok(vec![1; 1000]), Err(gone)].into())
+    };
+    let sent = client()
+        .send_file(call(&endpoint, &actor), going("picture", None), &mut cut())
+        .await;
+    assert!(matches!(sent, Err(ProviderError::Unreachable(why)) if why.contains("device")));
+    let ended = tokio::time::timeout(Duration::from_secs(5), async {
+        loop {
+            if let Some((.., ended)) = got.lock().unwrap().pop() {
+                return ended;
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    });
+    assert!(!ended.await.unwrap(), "the app took a part for the whole");
+
+    // An app that answers without reading it all has answered.
+    let endless = (0..10_000).map(|_| Ok(vec![0; 64 * 1024])).collect();
+    let answer = client()
+        .send_file(
+            call(&endpoint, &actor),
+            going("early", None),
+            &mut Sent(endless),
+        )
+        .await;
+    // Some servers close the connection before the answer is read.
+    if let Ok(answer) = answer {
+        assert_eq!(answer, b"{\"file\": \"early\"}");
+    }
+}
+
+#[tokio::test]
+async fn a_picture_is_read_up_to_its_limit_whatever_it_is_said_to_be() {
+    let (endpoint, _) = filing().await;
+    let actor = actor();
+    let client = client();
+    let picture = client.picture(call(&endpoint, &actor), "cover", 10).await;
+    assert_eq!(picture.unwrap(), b"0123456789");
+    let large = client.picture(call(&endpoint, &actor), "cover", 9).await;
+    assert!(matches!(large, Err(ProviderError::Invalid(_))));
+    let none = client
+        .picture(call(&endpoint, &actor), "../cover", 10)
+        .await;
+    assert!(matches!(none, Err(ProviderError::NotFound(_))));
+}
