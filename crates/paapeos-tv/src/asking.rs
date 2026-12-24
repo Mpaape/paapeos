@@ -327,11 +327,11 @@ mod tests {
     fn what_the_house_has_and_the_date_are_said() {
         assert_eq!(
             series().about(en),
-            "Next episode: 14 January 2027 · In the house: Season 1 · \
-             Partly in the house: Season 2 · Already asked for: Season 3. A road."
+            "Next episode: 14 January 2027 · In the library: Season 1 · \
+             Partly in the library: Season 2 · Already asked for: Season 3. A road."
         );
         let past = Choice::new(series().title, "2027-01-15");
-        assert!(past.about(en).starts_with("In the house"));
+        assert!(past.about(en).starts_with("In the library"));
     }
 
     #[test]

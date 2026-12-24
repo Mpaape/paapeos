@@ -1252,7 +1252,7 @@ impl Auth {
         let roster = self.roster();
         let target = roster.get(name).ok_or_else(|| {
             DeviceLoginError::Refused(DeviceError::NotAllowed(format!(
-                "\"{name}\" is not a person of this house"
+                "\"{name}\" is not a user of this server"
             )))
         })?;
         let person = InvitedPerson {
@@ -1669,7 +1669,7 @@ impl Auth {
             }
             return match roster.role(person) {
                 None => Err(format!(
-                    "\"{person}\" is no longer a person of this house: their devices are ended"
+                    "\"{person}\" is no longer a user of this server: their devices are ended"
                 )),
                 Some(role) if role != record.origin_role => Err(format!(
                     "\"{person}\" is now {}, not {}: their devices are ended",
@@ -1701,7 +1701,7 @@ impl Auth {
         }
         let Some(holder) = self.holder_of(token) else {
             return Err(format!(
-                "\"{name}\" is no longer a person of this house: their sessions are ended"
+                "\"{name}\" is no longer a user of this server: their sessions are ended"
             ));
         };
         if holder.role != record.origin_role {
@@ -2065,7 +2065,7 @@ impl Auth {
                 let roster = self.roster();
                 let target = roster.get(name).ok_or_else(|| {
                     DeviceLoginError::Refused(DeviceError::NotAllowed(format!(
-                        "\"{name}\" is not a person of this house"
+                        "\"{name}\" is not a user of this server"
                     )))
                 })?;
                 Some((
@@ -2192,7 +2192,7 @@ impl Auth {
         let roster = self.roster();
         let target = roster.get(name).ok_or_else(|| {
             DeviceLoginError::Refused(DeviceError::NotAllowed(format!(
-                "\"{name}\" is not a person of this house"
+                "\"{name}\" is not a user of this server"
             )))
         })?;
         let person = Principal {

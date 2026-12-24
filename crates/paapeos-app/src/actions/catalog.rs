@@ -440,11 +440,11 @@ fn settings() -> Vec<ActionSpec> {
             dry_run: true,
             params: vec![
                 person(),
-                choice("role", &["operator", "viewer", "member"], "What they may do: operator acts, viewer reads every module, member sees what is shown to the household"),
+                choice("role", &["operator", "viewer", "member"], "What they may do: operator acts, viewer reads every module, member sees what is shown to all users"),
                 optional_text("display", 64, "The name people read"),
                 version(),
             ],
-            ..Native::operator(PEOPLE_ADD, "Add a person", "Add a person to the house. They hold no token: a device is let in for them from /device?for=<name>, with the approver's own proof.")
+            ..Native::operator(PEOPLE_ADD, "Add a person", "Add a user to the server. They hold no token: a device is let in for them from /device?for=<name>, with the approver's own proof.")
         }
         .spec(),
         Native {
@@ -489,7 +489,7 @@ fn settings() -> Vec<ActionSpec> {
             params: vec![
                 choice("kind", &["service", "app", "link"], "What it is about: a service, an installed app, or a link of the configuration"),
                 text("id", 120, "The service's or the app's id, or the link's name"),
-                optional_text("person", 120, "The person's name; or give household"),
+                optional_text("person", 120, "The person's name; or give household for all users"),
                 ActionParam::new("household", ParamKind::Boolean, "true: everyone who signs in as a person, instead of one person").optional(),
                 choice("may", &Level::ALL.map(Level::slug), "How far they get, each including the ones before it: discover (know it is there), open (its address), read (what it holds), operate (its actions); none takes it away").optional(),
                 object(
@@ -501,7 +501,7 @@ fn settings() -> Vec<ActionSpec> {
                 ActionParam::new("agents", ParamKind::Boolean, "Whether agents and apps get what the person behind them is granted").optional(),
                 version(),
             ],
-            ..Native::operator(ACCESS_SET, "Say who may use something", "Grant one person, or the household, a service, an installed app or a link, or take it away. The first change of something without a rule starts from what each person's role gives them now. paapeOS shows or hides the entry; the service itself decides who gets in at its own address.")
+            ..Native::operator(ACCESS_SET, "Say who may use something", "Grant one person, or all users, a service, an installed app or a link, or take it away. The first change of something without a rule starts from what each person's role gives them now. paapeOS shows or hides the entry; the service itself decides who gets in at its own address.")
         }
         .spec(),
         Native {
@@ -726,18 +726,18 @@ pub fn native() -> Vec<ActionSpec> {
         }
         .spec(),
         Native {
-            confirm: Some("Declare {service} reachable from {reach}? Opening beyond the house is recorded with your name."),
+            confirm: Some("Declare {service} reachable from {reach}? Opening beyond the local network is recorded with your name."),
             params: vec![
                 text("service", 64, "The service's id"),
                 choice("reach", &["house", "vpn", "internet"], "house (the local network only), vpn, or internet (behind sign-in)"),
-                optional_text("reason", 200, "Why; required to open beyond the house"),
-                from(1, "days", "Ends after this many days, then counts as house again").optional(),
-                ActionParam::new("confirm", ParamKind::Boolean, "true once the owner agreed; required to open beyond the house").optional(),
+                optional_text("reason", 200, "Why; required to open beyond the local network"),
+                from(1, "days", "Ends after this many days, then counts as local network only again").optional(),
+                ActionParam::new("confirm", ParamKind::Boolean, "true once the owner agreed; required to open beyond the local network").optional(),
             ],
             ..Native::operator(
                 EXPOSURE_DECLARE,
                 "Declare how far a service may be reached",
-                "Declare a service house (the default), vpn or internet. Opening beyond the house needs a reason, confirm, and sign-in seen in front of the service; it can end after some days. Changes no network by itself: it changes what is compared, and what applying writes. Audited.",
+                "Declare a service house (local network only, the default), vpn or internet. Opening beyond the local network needs a reason, confirm, and sign-in seen in front of the service; it can end after some days. Changes no network by itself: it changes what is compared, and what applying writes. Audited.",
             )
         }
         .spec(),
@@ -870,12 +870,12 @@ pub fn native() -> Vec<ActionSpec> {
                 text("device", 255, "The device's id, such as light.kitchen"),
                 choice("action", &["on", "off", "dim", "set_temperature", "run_scene"], "What to do"),
                 object("value", json!({ "type": "number" }), "The brightness from 1 to 100, or the temperature").optional(),
-                ActionParam::new("confirm", ParamKind::Boolean, "true once the owner agreed to this exact action: what opens the house needs it").optional(),
+                ActionParam::new("confirm", ParamKind::Boolean, "true once the owner agreed to this exact action: what opens the home needs it").optional(),
             ],
             ..Native::operator(
                 HOME_ACT,
                 "Act on a smart-home device",
-                "Turn a device on or off, dim a light, set a thermostat or run a scene. Only devices the owner allowed in [home] allow; what opens the house (locks, alarms, doors, garage doors, windows) only by its exact id there, and with confirm: true, only when the owner asked for exactly that. Use it only when the owner asked. Audited and limited.",
+                "Turn a device on or off, dim a light, set a thermostat or run a scene. Only devices the owner allowed in [home] allow; what opens the home (locks, alarms, doors, garage doors, windows) only by its exact id there, and with confirm: true, only when the owner asked for exactly that. Use it only when the owner asked. Audited and limited.",
             )
         }
         .spec(),
@@ -919,7 +919,7 @@ pub fn native() -> Vec<ActionSpec> {
             ..Native::own(
                 MEDIA_REQUEST,
                 "Ask for a film or a series",
-                "Ask the request manager to get a film or a series the house lacks. Search first with `media_find`; ask only for what the person named; one title per call. Read how far it got with `media_requests`. Audited and limited.",
+                "Ask the request manager to get a film or a series the library lacks. Search first with `media_find`; ask only for what the person named; one title per call. Read how far it got with `media_requests`. Audited and limited.",
             )
         }
         .spec(),
@@ -952,7 +952,7 @@ pub fn native() -> Vec<ActionSpec> {
             ..Native::own(
                 MEDIA_SUBTITLE,
                 "Ask for a subtitle",
-                "Ask the subtitle manager for a subtitle of a film or an episode the house has. Search first with `media_find`; ask only for what the person named; one title per call. Give every id you have. The operation runs until the search ends: found or not_found. Audited and limited.",
+                "Ask the subtitle manager for a subtitle of a film or an episode the library has. Search first with `media_find`; ask only for what the person named; one title per call. Give every id you have. The operation runs until the search ends: found or not_found. Audited and limited.",
             )
         }
         .spec(),
@@ -986,7 +986,7 @@ pub fn native() -> Vec<ActionSpec> {
             ..Native::own(
                 GAMES_SEND,
                 "Send a game to a television",
-                "Ask on a television of the house whether to play a game there. The application on the television shows the question while nothing plays in it, and opens nothing by itself. The operation runs until somebody there answers: it succeeds when the game was opened, and its detail says when it was not now, when nobody answered in 60 seconds and when another game was sent after it. For who is signed in on that television, an operator, or a person a rule of access lets operate it. Use it only when the person asked. Audited without the game's name, and limited.",
+                "Ask on a television whether to play a game there. The application on the television shows the question while nothing plays in it, and opens nothing by itself. The operation runs until somebody there answers: it succeeds when the game was opened, and its detail says when it was not now, when nobody answered in 60 seconds and when another game was sent after it. For who is signed in on that television, an operator, or a person a rule of access lets operate it. Use it only when the person asked. Audited without the game's name, and limited.",
             )
         }
         .spec(),
@@ -1110,7 +1110,7 @@ pub fn native() -> Vec<ActionSpec> {
                 ("health", "A service that stops, and that comes back"),
                 ("tasks", "A task of the pool that ended"),
                 ("apps", "An app that came, was updated or left"),
-                ("actions", "An action somebody ran in the house"),
+                ("actions", "An action a user ran"),
             ]
             .map(|(topic, brings)| choice(topic, &["yes", "no"], brings).optional())
             .into(),
@@ -1122,14 +1122,14 @@ pub fn native() -> Vec<ActionSpec> {
         }
         .spec(),
         Native {
-            confirm: Some("Keep {key} of the index {index} for the house's devices? An index that is not signed is trusted only for its address and the sums it gives."),
+            confirm: Some("Keep {key} of the index {index} for the network's devices? An index that is not signed is trusted only for its address and the sums it gives."),
             params: vec![
                 text("index", 64, "The index's id, as GET /api/v1/updates lists it"),
                 text("key", 64, "The program's key in that index, such as android"),
             ],
             ..Native::operator(
                 UPDATES_KEEP,
-                "Keep a program for the house's devices",
+                "Keep a program for the network's devices",
                 "Download a program an index lists, check the size and the SHA-256 of each file, and offer it from this server to every signed-in device. From then on it is an item of updates with its own version. Needs [state] path. It may take minutes. Audited.",
             )
         }
@@ -1141,7 +1141,7 @@ pub fn native() -> Vec<ActionSpec> {
             ..Native::operator(
                 UPDATES_FORGET,
                 "Stop keeping a program",
-                "Stop offering a program to the house's devices and remove its files from the server. Devices that installed it keep it. Audited.",
+                "Stop offering a program to the network's devices and remove its files from the server. Devices that installed it keep it. Audited.",
             )
         }
         .spec(),

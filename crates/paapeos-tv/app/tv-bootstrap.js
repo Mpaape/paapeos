@@ -12,9 +12,9 @@
   function failed(why) {
     var language = (navigator.language || '').slice(0, 2);
     var words = {
-      pt: 'O paapeOS não abriu nesta TV. Feche e abra de novo; se continuar assim, avise quem cuida da casa.',
-      es: 'paapeOS no se abrió en esta TV. Ciérralo y ábrelo de nuevo; si sigue así, avisa a quien cuida la casa.'
-    }[language] || 'paapeOS did not open on this television. Close it and open it again; if it stays like this, tell whoever looks after the house.';
+      pt: 'O paapeOS não abriu nesta TV. Feche e abra de novo; se continuar assim, avise o administrador.',
+      es: 'paapeOS no se abrió en esta TV. Ciérralo y ábrelo de nuevo; si sigue así, avisa al administrador.'
+    }[language] || 'paapeOS did not open on this television. Close it and open it again; if it stays like this, tell the administrator.';
     var start = document.querySelector('meta[name="paapeos-start"]');
     if ((start && start.content === 'diagnosis') || /[?&]start=diagnosis/.test(location.search)) {
       words += ' (' + why + ')';

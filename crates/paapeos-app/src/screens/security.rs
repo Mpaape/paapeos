@@ -713,7 +713,7 @@ pub fn certificate_blocks(tx: &Texts<'_>, certificates: &Certificates, now: u64)
         detail: Some(tx.t("security.which_fits")),
         code: if certificates.sources.is_empty() {
             Some(
-                "[[services]]\nid = \"certificates\"\nadapter = \"cert-manager\"   # or: certificate-files, acme\n[services.options]\nauthority_file = \"/etc/paapeos/house-ca.pem\""
+                "[[services]]\nid = \"certificates\"\nadapter = \"cert-manager\"   # or: certificate-files, acme\n[services.options]\nauthority_file = \"/etc/paapeos/ca.pem\""
                     .into(),
             )
         } else {

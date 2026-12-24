@@ -1231,7 +1231,7 @@ mod tests {
         assert!(Step::NoApplication.is_last());
         assert_eq!(
             told(&computer(Power::Off, true), &Step::Waking, false, PT).heading,
-            "Acordando Tower…"
+            "Ligando Tower…"
         );
     }
 

@@ -667,7 +667,7 @@ pub const ADAPTERS: &[Adapter] = &[
     },
     Adapter {
         name: "cert-manager",
-        summary: "Issuers and certificates of cert-manager in a Kubernetes cluster, and the house's authority from a file or a ConfigMap; never a Secret",
+        summary: "Issuers and certificates of cert-manager in a Kubernetes cluster, and the server's authority from a file or a ConfigMap; never a Secret",
         capabilities: &[Capability::Certificates],
         needs_url: false,
         options: &["ca_file", "authority_file", "authority_config_map"],
@@ -677,7 +677,7 @@ pub const ADAPTERS: &[Adapter] = &[
     },
     Adapter {
         name: "certificate-files",
-        summary: "The house's authority and the certificates it issued, from PEM files; a file with a private key is refused",
+        summary: "The server's authority and the certificates it issued, from PEM files; a file with a private key is refused",
         capabilities: &[Capability::Certificates],
         needs_url: false,
         options: &["authority_file", "issued_dir"],
@@ -1484,7 +1484,7 @@ fn cert_manager(entry: &ServiceEntry, cx: &Build<'_>) -> Result<Plug, String> {
         }
         (Some(file), None) => AuthoritySource::File(PathBuf::from(file)),
         (None, Some(map)) => AuthoritySource::config_map(&map).ok_or(
-            "options.authority_config_map is namespace/name/key, such as trust/house-bundle/ca.crt",
+            "options.authority_config_map is namespace/name/key, such as trust/ca-bundle/ca.crt",
         )?,
         (None, None) => AuthoritySource::None,
     };
@@ -1683,7 +1683,7 @@ fn daemon_machine(entry: &ServiceEntry) -> Result<Option<std::net::IpAddr>, Stri
         .filter(|address| !address.is_loopback() && !address.is_unspecified())
         .map(Some)
         .ok_or_else(|| {
-            format!("options.machine: {given:?} is not the IP address of a machine of the house")
+            format!("options.machine: {given:?} is not the IP address of a machine on the local network")
         })
 }
 

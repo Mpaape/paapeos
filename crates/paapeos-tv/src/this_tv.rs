@@ -168,17 +168,14 @@ mod tests {
         let facts = card(&bands);
         assert_eq!(facts.lead, "Who is signed in on this TV");
         assert_eq!(facts.name, "ana", "the person, not the device");
-        assert_eq!(facts.note, "Looks after the house");
+        assert_eq!(facts.note, "Operator");
         assert_eq!(facts.called, "Name of this TV: paapeOS television");
         assert_eq!(
             facts.quiet,
             ["https://paapeos.example.org", "English", "paapeOS 1.2.3"]
         );
         assert_eq!(lengths(&bands), [0, 1]);
-        for (role, words) in [
-            (Role::Member, "Lives in the house"),
-            (Role::Viewer, "Only watches along"),
-        ] {
+        for (role, words) in [(Role::Member, "Member"), (Role::Viewer, "Viewer")] {
             let who = who(role);
             assert_eq!(card(&place(&about(Some(&who)), false, en)).note, words);
         }
