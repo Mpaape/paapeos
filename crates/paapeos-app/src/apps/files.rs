@@ -51,6 +51,13 @@ pub(super) struct Passing {
     pictures: Arc<Semaphore>,
 }
 
+#[cfg(test)]
+impl Passing {
+    pub(super) fn on_their_way(&self) -> usize {
+        lock(&self.sending).len()
+    }
+}
+
 impl Default for Passing {
     fn default() -> Passing {
         Passing {

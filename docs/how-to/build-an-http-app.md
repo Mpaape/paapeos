@@ -75,6 +75,47 @@ give each a `label` in the manifest, and brings the form back with what is wrong
 when a value is out of its bounds
 ([the rules](../reference/app-manifest.md#forms)).
 
+### Ask for a date, a number, a file
+
+Say what a parameter is, and paapeOS draws the control of each device for it:
+
+```toml
+[[actions.params]]
+name = "due"
+type = "date"
+
+[[actions.params]]
+name = "sum"
+type = "amount"
+currency = "EUR"
+
+[[actions.params]]
+name = "account"
+type = "choice"
+options = "app"
+
+[[actions.params]]
+name = "receipt"
+type = "file"
+kinds = ["image", "pdf"]
+max_megabytes = 5
+```
+
+1. **A day, a number, an amount** arrive as text (`"2027-01-31"`, `"12.50"`), checked
+   against the declaration. Read them with an exact type, never as floating point.
+2. **A choice of the person's own things** (`options = "app"`): send its options in the
+   form's field, for the person the screen is for, and check in the action that the
+   value is one of theirs.
+3. **A photograph or a file** comes first, by itself, at
+   `POST /paapeos/v1/files/{action}/{param}`. Keep it for `X-Paapeos-Person`, answer
+   `{"file": "<your name for it>"}`, and take it when the action names it. Drop what no
+   action claimed within an hour. paapeOS keeps nothing of it: say in your app what you
+   keep, and for how long ([the rules](../reference/app-manifest.md#bytes)).
+4. **To show a picture**, name it in a card (`"picture": {"id", "alt", "private"}`) and
+   serve it at `GET /paapeos/v1/pictures/{id}`, only to the person whose it is.
+
+An app that uses these says `paapeos = ">=0.16.0"` in its manifest.
+
 ## 4. Carry out actions
 
 For each action, accept `POST /paapeos/v1/actions/{id}` with

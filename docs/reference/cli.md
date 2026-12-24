@@ -357,6 +357,7 @@ paapeos actions                                   # the list: id, role, what it 
 paapeos actions run restart_workload namespace=web kind=Deployment name=site --wait
 paapeos actions run pool_submit --arguments "$(cat task.json)" --dry-run
 paapeos actions run pool_cancel task=7 --idempotency-key cancel-7 --yes
+paapeos actions run app.bookmarks.cover bookmark=0 private=true --file picture=cover.jpg
 paapeos actions run media_request source=requests kind=movie id=603 confirm=true
 paapeos actions run media_subtitle source=subtitles kind=film tmdb=603 imdb=tt0133093 language=pt confirm=true --wait
 paapeos actions operation op-3f2a9c0d1e4b5a67 --wait

@@ -12,7 +12,8 @@ use paapeos_app::{ActionLimit, Providers};
 use paapeos_core::apps::{AppId, AppRecord, ManifestRevision};
 use paapeos_core::config::AppPlatform;
 use paapeos_core::ports::{
-    AppCall, AppClient, AppRequest, AppStore, ManualClock, ProviderError, ProviderResult,
+    AppCall, AppClient, AppRequest, AppStore, FileGoing, ManualClock, Pieces, ProviderError,
+    ProviderResult,
 };
 use paapeos_store::MemoryStore;
 use serde_json::{json, Value};
@@ -76,7 +77,23 @@ label = "Clear the week"
 role = "operator"
 confirm = "Clear the week?"
 audit = { verb = "week.clear" }
+[[actions]]
+id = "badge"
+label = "Save the badge"
+role = "member"
+confirm = "Save it?"
+audit = { verb = "badge.save" }
+[[actions.params]]
+name = "picture"
+type = "photo"
+max_megabytes = 1
+[[actions.params]]
+name = "name"
+type = "string"
 "#;
+
+/// A picture, as far as its first bytes say.
+const PNG: &[u8] = b"\x89PNG\r\n\x1a\n and the rest";
 
 #[paapeos_core::async_trait]
 impl AppClient for Quests {
@@ -99,6 +116,29 @@ impl AppClient for Quests {
             _ => return Err(ProviderError::NotFound("nothing there".into())),
         };
         Ok(answer.to_string().into_bytes())
+    }
+    /// It keeps nothing, and calls a file by its type and size.
+    async fn send_file(
+        &self,
+        _: AppCall<'_>,
+        file: FileGoing<'_>,
+        pieces: &mut dyn Pieces,
+    ) -> ProviderResult<Vec<u8>> {
+        let mut size = 0;
+        while let Some(piece) = pieces.next().await? {
+            size += piece.len();
+        }
+        let kind = file.content_type.replace('/', ".");
+        Ok(json!({ "file": format!("{kind}-{size}") })
+            .to_string()
+            .into_bytes())
+    }
+    async fn picture(&self, _: AppCall<'_>, id: &str, _: usize) -> ProviderResult<Vec<u8>> {
+        match id {
+            "badge" => Ok(PNG.to_vec()),
+            "page" => Ok(b"<script>alert(1)</script>".to_vec()),
+            _ => Err(ProviderError::NotFound("nothing there".into())),
+        }
     }
     async fn is_up(&self, _: &str, _: &paapeos_core::apps::HealthCheck) -> ProviderResult<bool> {
         Ok(true)
@@ -939,7 +979,7 @@ impl Lab {
     /// Installs [`Quests`], granted every action it asks for but those in
     /// `without`.
     async fn install_quests(&self, without: &[&str]) {
-        let actions: Vec<&str> = ["tick", "untick", "plan", "clear"]
+        let actions: Vec<&str> = ["tick", "untick", "plan", "clear", "badge"]
             .into_iter()
             .filter(|action| !without.contains(action))
             .collect();
@@ -1152,4 +1192,216 @@ async fn a_viewer_finds_nothing_of_another_persons_personal_action() {
     for word in ["tick", "river", "lost", "cold"] {
         assert!(!text.contains(word), "{word} in {text}");
     }
+}
+
+/// Sends `request` and reads the whole answer.
+async fn answer(lab: &Lab, request: Request<Body>) -> (StatusCode, HeaderMap, Vec<u8>) {
+    let response = lab.router.clone().oneshot(request).await.unwrap();
+    let (parts, body) = response.into_parts();
+    let bytes = axum::body::to_bytes(body, usize::MAX).await.unwrap();
+    (parts.status, parts.headers, bytes.to_vec())
+}
+
+#[tokio::test]
+async fn a_file_for_an_app_is_sent_raw_and_refused_with_its_field() {
+    let lab = lab().await;
+    lab.install_quests(&[]).await;
+    let put = async |query: &str, token: Option<&str>, bytes: Vec<u8>| {
+        let mut request = Request::put(format!("/api/v1/files/sent?{query}"))
+            // What a device says it is decides nothing.
+            .header("content-type", "text/html")
+            .header("content-length", bytes.len());
+        if let Some(token) = token {
+            request = request.header("authorization", format!("Bearer {token}"));
+        }
+        let (status, _, body) = answer(&lab, request.body(Body::from(bytes)).unwrap()).await;
+        let body: Value = serde_json::from_slice(&body).unwrap_or(Value::Null);
+        (status, body)
+    };
+    let badge = "action=app.quests.badge&field=p.picture";
+    let (status, body) = put(badge, Some(MEMBER), PNG.to_vec()).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body, json!({ "file": format!("image.png-{}", PNG.len()) }));
+
+    let mut large = PNG.to_vec();
+    large.resize(1024 * 1024 + 1, 0);
+    for (query, token, bytes, status, kind) in [
+        (badge, MEMBER, b"PK\x03\x04".to_vec(), 415, "not_accepted"),
+        (badge, MEMBER, large, 413, "too_large"),
+        (
+            "action=app.quests.badge&field=p.name",
+            MEMBER,
+            PNG.to_vec(),
+            404,
+            "not_found",
+        ),
+        (
+            "action=app.quests.badge&field=picture",
+            MEMBER,
+            PNG.to_vec(),
+            404,
+            "not_found",
+        ),
+        (
+            "action=app.other.badge&field=p.picture",
+            MEMBER,
+            PNG.to_vec(),
+            404,
+            "not_found",
+        ),
+        (
+            "action=restart_workload&field=p.name",
+            OPERATOR,
+            PNG.to_vec(),
+            404,
+            "not_found",
+        ),
+    ] {
+        let (found, body) = put(query, Some(token), bytes).await;
+        assert_eq!(found.as_u16(), status, "{query}: {body}");
+        assert_eq!(body["kind"], kind, "{query}: {body}");
+        assert_eq!(body["error"], body["message"]);
+        if status == 415 || status == 413 {
+            assert_eq!(body["field"], "p.picture");
+        }
+    }
+    let (status, _) = put(badge, None, PNG.to_vec()).await;
+    assert_eq!(status, StatusCode::UNAUTHORIZED);
+    // A browser's session sends its token, as for a command.
+    let (cookie, csrf) = signed_in(&lab).await;
+    for (token, status) in [(None, StatusCode::FORBIDDEN), (Some(&csrf), StatusCode::OK)] {
+        let mut request =
+            Request::put(format!("/api/v1/files/sent?{badge}")).header("cookie", &cookie);
+        if let Some(token) = token {
+            request = request.header("x-csrf-token", token);
+        }
+        let sent = answer(&lab, request.body(Body::from(PNG)).unwrap()).await;
+        assert_eq!(sent.0, status);
+    }
+}
+
+#[tokio::test]
+async fn a_picture_of_an_app_is_kept_nowhere_and_runs_nothing() {
+    let lab = lab().await;
+    lab.install_quests(&[]).await;
+    let get = async |path: &str, token: &str| {
+        let request = Request::get(format!("/api/v1/apps/installed/{path}"))
+            .header("authorization", format!("Bearer {token}"));
+        answer(&lab, request.body(Body::empty()).unwrap()).await
+    };
+    let (status, headers, body) = get("quests/pictures/badge", MEMBER).await;
+    assert_eq!((status, &*body), (StatusCode::OK, PNG));
+    for (name, value) in [
+        ("content-type", "image/png"),
+        ("cache-control", "no-store"),
+        ("x-content-type-options", "nosniff"),
+        ("content-security-policy", "default-src 'none'; sandbox"),
+        ("cross-origin-resource-policy", "same-origin"),
+    ] {
+        let all: Vec<_> = headers.get_all(name).iter().collect();
+        assert_eq!(all, [value], "{name}");
+    }
+    assert!(headers.get("content-disposition").is_none());
+    let none = get("nowhere/pictures/badge", MEMBER).await;
+    assert_eq!(none.0, StatusCode::NOT_FOUND);
+    for path in [
+        "quests/pictures/page",
+        "quests/pictures/gone",
+        "quests/pictures/a%2Fb",
+    ] {
+        let other = get(path, MEMBER).await;
+        assert_eq!((other.0, other.2), (none.0, none.2.clone()), "{path}");
+    }
+}
+
+/// A form in parts, each `(name, file name, value)`.
+fn in_parts(parts: &[(&str, Option<&str>, &[u8])]) -> Vec<u8> {
+    let mut body = Vec::new();
+    for (name, file, value) in parts {
+        let file = file.map_or(String::new(), |file| {
+            format!("; filename=\"{file}\"\r\nContent-Type: image/png")
+        });
+        let head =
+            format!("--edge\r\nContent-Disposition: form-data; name=\"{name}\"{file}\r\n\r\n");
+        body.extend_from_slice(head.as_bytes());
+        body.extend_from_slice(value);
+        body.extend_from_slice(b"\r\n");
+    }
+    body.extend_from_slice(b"--edge--\r\n");
+    body
+}
+
+#[tokio::test]
+async fn a_form_with_a_file_works_without_a_script() {
+    let lab = lab().await;
+    lab.install_quests(&[]).await;
+    let (cookie, csrf) = signed_in(&lab).await;
+    let command =
+        json!({ "action": "call", "id": "app.quests.badge", "arguments": {} }).to_string();
+    let send = async |parts: &[(&str, Option<&str>, &[u8])]| {
+        let request = Request::post("/actions/command")
+            .header("cookie", &cookie)
+            .header("content-type", "multipart/form-data; boundary=edge")
+            .body(Body::from(in_parts(parts)))
+            .unwrap();
+        let (status, _, body) = answer(&lab, request).await;
+        (status, String::from_utf8(body).unwrap())
+    };
+    let own = [
+        ("csrf", None, csrf.as_bytes()),
+        ("command", None, command.as_bytes()),
+    ];
+    let back = ("_back", None, &b"/apps"[..]);
+    let picture = ("p.picture", Some("cat.txt"), PNG);
+    let name = ("p.name", None, &b"Cat"[..]);
+
+    let (status, page) = send(&[own[0], own[1], back, picture, name]).await;
+    assert_eq!(status, StatusCode::SEE_OTHER, "{page}");
+    let audited = lab.last_audited().await;
+    assert_eq!(audited["action"], "app.quests.badge.save", "{audited}");
+
+    // A file before the page's own two is not read, whatever it is.
+    for parts in [
+        &[picture, own[0], own[1], name][..],
+        &[own[0], picture, own[1], name],
+        &[name, own[0], own[1], picture],
+    ] {
+        assert_eq!(send(parts).await.0, StatusCode::BAD_REQUEST);
+    }
+    // Nor with the token of another session.
+    let forged = ("csrf", None, &b"forged"[..]);
+    let (status, _) = send(&[forged, own[1], picture, name]).await;
+    assert_eq!(status, StatusCode::FORBIDDEN);
+    assert_eq!(lab.last_audited().await, audited, "nothing was asked");
+
+    // One that is refused comes back in its field, with what was written.
+    let page_as_picture = ("p.picture", Some("cat.png"), &b"<html>"[..]);
+    let (status, page) = send(&[own[0], own[1], page_as_picture, name]).await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{page}");
+    assert!(page.contains("This file is not accepted. Accepted: picture."));
+    assert!(page.contains("enctype=\"multipart/form-data\""), "{page}");
+    assert!(
+        page.contains("name=\"p.name\" type=\"text\" value=\"Cat\""),
+        "{page}"
+    );
+
+    // No file chosen is a field that was not given.
+    let empty = ("p.picture", Some(""), &b""[..]);
+    let (status, page) = send(&[own[0], own[1], empty, name]).await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
+    assert!(page.contains("Fill this in."), "{page}");
+
+    // What the app already holds stays when another field was wrong.
+    let nameless = ("p.name", None, &b""[..]);
+    let (status, page) = send(&[own[0], own[1], picture, nameless]).await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
+    let held = format!("image.png-{}", PNG.len());
+    let kept = format!("<input type=\"hidden\" name=\"p.picture\" value=\"{held}\">");
+    assert!(
+        page.contains(&kept) && page.contains("File received."),
+        "{page}"
+    );
+    let kept = ("p.picture", None, held.as_bytes());
+    let (status, page) = send(&[own[0], own[1], back, kept, empty, name]).await;
+    assert_eq!(status, StatusCode::SEE_OTHER, "{page}");
 }

@@ -1637,11 +1637,155 @@ mod tests {
         assert!(html.contains(">all\ninstall</textarea>"));
         assert!(html.contains("type=\"number\""));
         assert!(html.contains("min=\"1\" max=\"64\""));
-        assert!(html.contains("<option value=\"idempotent\" selected>Safe to repeat</option>"));
+        // Two short choices are buttons.
+        assert!(html.contains("<legend>Retry</legend>"), "{html}");
+        assert!(html.contains(
+            "<input type=\"radio\" name=\"retry\" value=\"idempotent\" checked><span>Safe to repeat</span>"
+        ));
+        assert!(!html.contains("<select") && !html.contains("enctype"));
         assert!(html.contains("<input type=\"hidden\" name=\"key\" value=\"k-1\">"));
         assert!(html.contains("<button type=\"submit\" class=\"button primary\">Submit</button>"));
         assert!(!html.contains("aria-invalid"));
         assert!(!html.contains("style="));
+    }
+
+    fn drawn(field: Field) -> String {
+        let form = Block::Form {
+            title: String::new(),
+            note: None,
+            command: Command::call("app.a.b", serde_json::json!({})),
+            fields: vec![field],
+            submit: "Send".into(),
+            error: None,
+        };
+        with_cx(Some("token"), |cx| block(cx, &form)).into_string()
+    }
+
+    fn choice(count: usize, label: &str) -> Field {
+        let options = (0..count).map(|n| Choice::new(n.to_string(), format!("{label}{n}")));
+        let options = options.collect();
+        Field::new("p.a", "Which", FieldKind::Choice { options })
+    }
+
+    #[test]
+    fn a_few_short_choices_are_buttons_and_the_rest_a_list() {
+        for (count, label, buttons) in [
+            (3, "One ", true),
+            (8, "One ", true),
+            (9, "One ", false),
+            (2, "Twenty four characters..", false),
+        ] {
+            let html = drawn(choice(count, label));
+            assert_eq!(html.contains("type=\"radio\""), buttons, "{count} {label}");
+            assert_eq!(html.contains("<select"), !buttons, "{count} {label}");
+        }
+        // One that may be left out has a way to say so; one that must be
+        // given has none, and nothing is chosen for the person.
+        let mut must = choice(3, "One ");
+        assert_eq!(drawn(must.clone()).matches("type=\"radio\"").count(), 4);
+        must.required = true;
+        let html = drawn(must.clone());
+        assert_eq!(html.matches("type=\"radio\"").count(), 3);
+        assert!(!html.contains(" checked"), "{html}");
+        must.error = Some("Pick one".into());
+        let html = drawn(must);
+        assert!(html.contains("aria-invalid=\"true\" aria-describedby=\"field-p.a-error\""));
+    }
+
+    #[test]
+    fn a_day_and_a_number_have_their_inputs_and_a_file_its_form() {
+        let mut day = Field::new(
+            "p.day",
+            "Day",
+            FieldKind::Date {
+                min: Some("2027-01-01".into()),
+                max: None,
+            },
+        );
+        day.value = "2027-01-31".into();
+        let html = drawn(day);
+        assert!(
+            html.contains("type=\"date\" min=\"2027-01-01\" value=\"2027-01-31\""),
+            "{html}"
+        );
+        let weight = |min: Option<&str>| {
+            let kind = FieldKind::Decimal {
+                min: min.map(str::to_string),
+                max: None,
+                places: 1,
+                step: Some("0.1".into()),
+                unit: Some("kg".into()),
+            };
+            Field::new("p.w", "Weight", kind)
+        };
+        let html = drawn(weight(None));
+        assert!(html.contains("inputmode=\"decimal\""), "{html}");
+        assert!(html.contains("aria-labelledby=\"field-p.w-label field-p.w-unit\""));
+        assert!(html.contains("<span id=\"field-p.w-unit\" class=\"unit\">kg</span>"));
+        // A telephone's keys for numbers have no minus.
+        assert!(drawn(weight(Some("-5"))).contains("inputmode=\"text\""));
+        for (code, sign) in [("BRL", "R$"), ("CHF", "CHF")] {
+            let kind = FieldKind::Amount {
+                currency: code.into(),
+                min: None,
+                max: None,
+                places: 2,
+            };
+            let html = drawn(Field::new("p.m", "Price", kind));
+            assert!(
+                html.contains(&format!("class=\"unit\">{sign}</span><input")),
+                "{html}"
+            );
+        }
+        let kind = FieldKind::File {
+            kinds: vec![FileKind::Pdf],
+            max_bytes: 1024,
+            camera: false,
+        };
+        let html = drawn(Field::new("p.f", "Paper", kind));
+        assert!(html.contains("enctype=\"multipart/form-data\""), "{html}");
+        assert!(
+            html.contains("type=\"file\" accept=\"application/pdf\""),
+            "{html}"
+        );
+    }
+
+    #[test]
+    fn a_private_picture_is_a_cover_until_the_page_is_asked_for_it() {
+        let path = "/api/v1/apps/installed/a/pictures/scan-1";
+        let card = |private: bool| Card {
+            title: "Scan".into(),
+            image: (!private).then(|| path.to_string()),
+            picture: Some(Picture {
+                id: None,
+                path: Some(path.into()),
+                alt: "The sheet".into(),
+                private,
+            }),
+            ..Card::default()
+        };
+        let draw = |card: &Card, at: &str| {
+            let asked = crate::views::Asked::of(at);
+            crate::views::ASKED
+                .sync_scope(asked, || with_cx(None, |cx| panel(cx, card)).into_string())
+        };
+        let html = draw(&card(false), "/apps");
+        assert!(
+            html.contains(&format!("src=\"{path}\" alt=\"The sheet\"")),
+            "{html}"
+        );
+        let html = draw(&card(true), "/apps?a=1");
+        assert!(!html.contains(path) && !html.contains("<img"), "{html}");
+        assert!(html.contains("aria-label=\"Covered picture: The sheet\""));
+        assert!(
+            html.contains("href=\"/apps?a=1&amp;shown=scan-1\""),
+            "{html}"
+        );
+        let html = draw(&card(true), "/apps?a=1&shown=scan-1");
+        assert!(html.contains(&format!("src=\"{path}\"")), "{html}");
+        assert!(html.contains("href=\"/apps?a=1\">Cover</a>"), "{html}");
+        // Another one's name uncovers nothing.
+        assert!(!draw(&card(true), "/apps?shown=scan-12").contains("<img"));
     }
 
     #[test]

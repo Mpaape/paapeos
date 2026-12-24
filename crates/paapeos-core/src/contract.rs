@@ -34,6 +34,9 @@ pub const MIN_CLIENT: &str = "0.10.0";
 
 /// What a server can do, as words a client checks before using it.
 pub mod feature {
+    /// The fields of an app's form that take a day, an exact number, an
+    /// amount, a photograph or a file, and an app's pictures (ADR 87).
+    pub const APP_FIELDS: &str = "app_fields";
     /// Installed apps, `/api/v1/apps/...`.
     pub const APPS: &str = "apps";
     /// The communications layer, `/api/v1/comms/...`.
@@ -53,7 +56,8 @@ pub mod feature {
 }
 
 /// Every feature a server of this build announces, sorted.
-pub const FEATURES: [&str; 8] = [
+pub const FEATURES: [&str; 9] = [
+    feature::APP_FIELDS,
     feature::APPS,
     feature::COMMS,
     feature::DOCS,

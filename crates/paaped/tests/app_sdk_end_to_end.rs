@@ -149,6 +149,127 @@ async fn grant_all_asks_and_the_new_app_knows_who_asks(notes: &Path, work: &Path
     assert_eq!(shown(&lab.viewer).await.1, "Wave");
 }
 
+/// `GET` of a path of the server with `token`, whole.
+async fn get(lab: &Lab, token: &str, path: &str) -> (u16, String, Vec<u8>) {
+    let answer = reqwest::Client::new()
+        .get(format!("{}{path}", lab.url()))
+        .bearer_auth(token)
+        .send()
+        .await
+        .unwrap();
+    let kind = answer.headers().get("content-type").cloned();
+    let kind = kind.map_or(String::new(), |kind| kind.to_str().unwrap().to_string());
+    let status = answer.status().as_u16();
+    (status, kind, answer.bytes().await.unwrap().to_vec())
+}
+
+/// A person gives the app a day, a measure and an amount, a picture, which
+/// comes back to them alone byte for byte, and a list of addresses. What the
+/// operator reads of it afterwards has none of the bytes and no handle.
+async fn bytes_go_in_and_come_back(lab: &Lab, work: &Path) {
+    use paapeos_core::presentation::ui::{Card, FieldKind};
+    let filing = async |client: &paapeos_client::Client| {
+        client.app_screen("bookmarks", "filing").await.unwrap()
+    };
+    let cards_of = |screen: &Screen| -> Vec<Card> {
+        match screen.blocks.first() {
+            Some(Block::Cards { cards, .. }) => cards.clone(),
+            _ => Vec::new(),
+        }
+    };
+    let form_of = |screen: &Screen, action: &str| -> Press {
+        let id = format!("app.bookmarks.{action}");
+        let mut forms = screen.blocks.iter().filter_map(|block| match block {
+            Block::Form { command, .. } => Some(command),
+            _ => None,
+        });
+        let found = forms.find(|command| command.action_id() == Some(&id));
+        found.expect("the form").clone()
+    };
+    let fields = |pairs: &[(&str, &str)]| -> std::collections::BTreeMap<String, String> {
+        let own = |(name, value): &(&str, &str)| (format!("p.{name}"), value.to_string());
+        pairs.iter().map(own).collect()
+    };
+    let screen = filing(&lab.viewer).await;
+    let Block::Form { fields: asked, .. } = &screen.blocks[0] else {
+        panic!("a form: {screen:?}")
+    };
+    assert!(
+        matches!(&asked[0].kind, FieldKind::Choice { options } if options[1].value == "study"),
+        "{asked:?}"
+    );
+    assert!(matches!(asked[2].kind, FieldKind::Decimal { .. }) && asked[2].value == "30");
+
+    // Written as people write: a comma is the same as a dot.
+    let plan = form_of(&screen, "plan");
+    let mut written = fields(&[
+        ("folder", "study"),
+        ("read_by", "2027-02-30"),
+        ("minutes", "45"),
+        ("price", "12,50"),
+    ]);
+    let refused = lab.viewer.run_command(&plan, &written).await.unwrap();
+    assert_eq!(refused.status, 422, "{refused:?}");
+    written.insert("p.read_by".into(), "2027-01-31".into());
+    let saved = lab.viewer.run_command(&plan, &written).await.unwrap();
+    assert_eq!(saved.status, 200, "{saved:?}");
+    let cards = cards_of(&filing(&lab.viewer).await);
+    assert_eq!(cards[0].subtitle.as_deref(), Some("2027-01-31"));
+    assert_eq!(cards[0].lines, ["45 min", "12.50 EUR"]);
+    assert!(
+        cards_of(&filing(&lab.operator).await).is_empty(),
+        "their own"
+    );
+
+    let picture = std::fs::read(root().join("crates/paapeos-web/assets/icon-192.png")).unwrap();
+    let cover = "app.bookmarks.cover";
+    let handle = lab
+        .viewer
+        .send_file(cover, "picture", picture.clone())
+        .await;
+    let handle = handle.unwrap();
+    let values = fields(&[("bookmark", "0"), ("picture", &handle), ("private", "true")]);
+    let cover = form_of(&screen, "cover");
+    // Another person's handle is of no use.
+    let stolen = lab.operator.run_command(&cover, &values).await.unwrap();
+    assert_eq!(stolen.status, 422, "{stolen:?}");
+    let saved = lab.viewer.run_command(&cover, &values).await.unwrap();
+    assert_eq!(saved.status, 200, "{saved:?}");
+    let cards = cards_of(&filing(&lab.viewer).await);
+    let shown = cards[1].picture.as_ref().expect("a picture");
+    assert!(shown.private && cards[1].image.is_none(), "{shown:?}");
+    let path = shown.path.as_deref().unwrap();
+    let (status, kind, bytes) = get(lab, support::VIEWER_TOKEN, path).await;
+    assert_eq!((status, &*kind), (200, "image/png"));
+    assert_eq!(bytes, picture, "byte for byte");
+    assert_eq!(get(lab, support::OPERATOR_TOKEN, path).await.0, 404);
+
+    // From the terminal, which sends the file and then runs the action.
+    let list = work.join("addresses.txt");
+    std::fs::write(&list, "https://one.example.org/\nnot one\n").unwrap();
+    let file = format!("addresses={}", list.display());
+    let id = "app.bookmarks.import";
+    let run = ["actions", "run", id, "--yes", "--file", &file];
+    let said = cli(lab, work, &run).await.unwrap();
+    assert!(said.contains("1 addresses were added."), "{said}");
+    std::fs::write(&list, b"PK\x03\x04").unwrap();
+    let refused = cli(lab, work, &run).await.unwrap_err().to_string();
+    assert!(refused.contains("Accepted: text file."), "{refused}");
+
+    let audit = lab.audit().await;
+    let sent: Vec<_> = audit
+        .iter()
+        .filter(|event| event.action == "app.bookmarks.file")
+        .filter(|event| event.outcome == AuditOutcome::Succeeded)
+        .map(|event| event.target.as_str())
+        .collect();
+    let of_the_picture = format!("cover: image, {} bytes", picture.len());
+    assert!(sent.contains(&&*of_the_picture), "{sent:?}");
+    let all = serde_json::to_string(&audit).unwrap() + &lab.server_log();
+    assert!(!all.contains(&handle), "the handle was kept");
+    assert!(!all.contains("one.example.org"), "the file was kept");
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn an_app_on_the_sdk_alone_is_built_checked_installed_and_used() {
     let work = TempDir::new("sdk");
@@ -241,7 +362,7 @@ async fn an_app_on_the_sdk_alone_is_built_checked_installed_and_used() {
         .install_app(&InstallRequest {
             endpoint: Some(url.clone()),
             grants: Grants {
-                actions: ["add", "remove"]
+                actions: ["add", "remove", "plan", "cover", "import"]
                     .map(|id| LocalId::new(id).unwrap())
                     .to_vec(),
                 notify: true,
@@ -366,7 +487,12 @@ async fn an_app_on_the_sdk_alone_is_built_checked_installed_and_used() {
         .filter(|check| check.name.starts_with("action ") && check.detail.contains("\"param\""))
         .map(|check| (check.name.as_str(), check.ok))
         .collect();
-    assert_eq!(noted, [("action add", None)]);
+    let with_a_form = ["add", "plan", "cover", "import"].map(|id| format!("action {id}"));
+    assert_eq!(noted.len(), with_a_form.len(), "{noted:?}");
+    assert!(noted
+        .iter()
+        .zip(&with_a_form)
+        .all(|(at, id)| at.0 == id && at.1.is_none()));
 
     // Through paapeOS: its label, whose it is, and what is asked first are
     // the core's; a viewer reads the same rows without it.
@@ -514,6 +640,8 @@ async fn an_app_on_the_sdk_alone_is_built_checked_installed_and_used() {
         panic!("a table: {screen:?}")
     };
     assert_eq!(rows[0][0], Cell::text("Maps"));
+
+    bytes_go_in_and_come_back(&lab, work.path()).await;
 
     if let Some(author) = author {
         app_repository::follow_the_first_guide(author, &lab, &url, &secret_file).await;

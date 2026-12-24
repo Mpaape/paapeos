@@ -1230,6 +1230,35 @@ session or its CSRF token is missing. Clients with a token use the JSON
 routes of the pool instead; the use cases, their checks and their audit are
 the same.
 
+A form with a file is `multipart/form-data`. `csrf` and `command` are its first two
+parts, or it is refused unread; the file goes to the app as it comes, and the name the
+app gives it becomes the value of its field. An empty file part is a field that was not
+given.
+
+### `PUT /api/v1/files/sent`
+
+A photograph or a file for one field of an app's form
+([bytes](app-manifest.md#bytes)): the raw body, with `?action=` the action's id in the
+catalog (`app.bookmarks.cover`) and `&field=` the field's name in the form
+(`p.picture`). It takes a bearer token, or a browser session with its CSRF token in
+`X-CSRF-Token`. What the file is comes from its bytes, never from `Content-Type`.
+
+```json
+{"file": "picture-12"}
+```
+
+The form is then sent with that as the value of the field. A refusal is
+`{"error", "kind", "message", "field"}`, in the language of `Accept-Language`:
+
+| Status | `kind` | Why |
+|---|---|---|
+| `403` | `forbidden`, `not_granted` | The caller may not run the action, or is no person. |
+| `404` | `not_found` | No such app, action or field for the caller. |
+| `413` | `too_large` | Larger than the parameter's `max_megabytes`. |
+| `415` | `not_accepted` | Of a kind the parameter does not take. |
+| `429` | `too_many` | Another file is on its way, or 30 were sent in the last hour. |
+| `502` | `unreachable` | The app did not take it. |
+
 ### `GET /api/v1/networking`
 
 Connectivity observations from the server's configured targets and adapters

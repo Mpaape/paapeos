@@ -514,6 +514,7 @@ present (use `[]`); the `Option` fields may be `null` or left out.
 | `action` | `Option<Action>` | A button inside the card. |
 | `command` | `Option<CardCommand>` | A button beside the card that asks for something about it: `{ "label": String, "command": Command }`, drawn and confirmed as a `command` cell. Left out when there is none; the terminal interface draws the card alone, and an app's card loses it. |
 | `image` | `Option<String>` | A picture of what the card is about: a path on this server, such as `/api/v1/games/games/7/cover`, never another site's address. A front end ignores anything else (`Card::own_image`), and draws a card without one as before. |
+| `picture` | `Option<Picture>` | A picture an app shows, with its words ([`Picture`](#picture)). Left out when there is none. |
 
 ```json
 {
@@ -540,6 +541,23 @@ present (use `[]`); the `Option` fields may be `null` or left out.
 | Web | See `CardStyle`. Poster and panel links (the whole poster tile, the panel title and the panel `action` button) open with `rel="noopener noreferrer"`; alert cards link without `rel`. A card with `target` and no `url` links to that place's page (see `Target`); one with only `module`, to that module's page. `image` fills a poster and heads a panel; an alert does not draw it. |
 | Television | Does not draw `image`. |
 | Text and TUI | `symbol title  eyebrow  status-label` on the first line (symbol from `status`, else `▲` for alerts, `•` otherwise). Then subtitle, lines, one bar per meter with aligned labels, footer (muted), `url` (code colour), and `↗ label: url` for the action. In the TUI, a card with `module` and no `url` opens that module with Enter. |
+
+### `Picture`
+
+A picture of an app on a card ([bytes](app-manifest.md#bytes)).
+
+| Field | Type | Meaning |
+|---|---|---|
+| `id` | `Option<String>` | The app's own name for it. Only an app sends it; paapeOS leaves it out. |
+| `path` | `Option<String>` | Where this server serves it, written by paapeOS: the only address a front end reads. |
+| `alt` | `String` | What it shows, in words. |
+| `private` | `bool` | Whether others in the room should not see it. |
+
+`image` of the card is the same path unless the picture is private, so a front end that
+does not know `picture` draws a private one not at all. The shell and the classic pages
+draw a private one as a cover named "Covered picture: {alt}", which asks for the bytes
+only when pressed; on the pages it is a link to the same page with `?shown=<id>`. The
+terminal prints `alt`. The television draws none.
 
 ### `Status`
 
@@ -738,12 +756,20 @@ Tagged by `type`.
 | `text` | none | One line of text. | `<input type="text">` |
 | `number` | `min: Option<u64>`, `max: Option<u64>` | A whole number. | `<input type="number" step="1" inputmode="numeric">` with `min` and `max` |
 | `lines` | none | Several lines, one item on each (arguments, `NAME=value` pairs). | `<textarea>`, as wide as the form |
-| `choice` | `options: Vec<Choice>` | One of a few values. | `<select>`; a value that is none of the options shows as `–` |
+| `choice` | `options: Vec<Choice>` | One of a few values. | At most 8 options of at most 24 characters each: a group of buttons (`<input type="radio">`), one pressed at a time, with `–` first when it may be left out. Otherwise a `<select>`; a value that is none of the options shows as `–` |
 | `many` | `options: Vec<Choice>` | Any of a few values, none included: one text with those chosen separated by commas, such as `2,4`. A parameter of an action that is a list gets a list. | One `<input type="checkbox">` each; the server joins them |
+| `date` | `min`, `max: Option<String>` | A day, `YYYY-MM-DD`, without an hour or a zone. | `<input type="date">` with `min` and `max` |
+| `decimal` | `min`, `max`, `step`, `unit: Option<String>`, `places: u8` | An exact number, as text with a dot. | A field with the decimal keyboard and the unit beside it. In the shell, one with `min`, `max`, `step`, a value and at most 5 000 steps is a ruler, moved by a finger or the keys, with **Type the value** under it |
+| `amount` | `currency: String`, `min`, `max: Option<String>`, `places: u8` | An exact amount of money, as text with a dot. | The same field, with `R$`, `US$`, `€` or the currency's code before it |
+| `file` | `kinds: Vec<FileKind>` (`image`, `pdf`, `text`), `max_bytes: u64`, `camera: bool` | The app's name for a file it was sent. | In the shell, buttons that take or choose the file, which is sent at once ([`PUT /api/v1/files/sent`](api.md#put-apiv1filessent)), and its state in words. On the pages, `<input type="file">` in a form sent as `multipart/form-data` |
 | `hidden` | none | A value sent back as it is, without showing it, such as a task's idempotency key. | `<input type="hidden">` |
 
 `Choice` is `{ "value": String, "label": String }`: what is sent and what a
 person reads. In Rust, `Choice::new(value, label)`.
+
+The numbers of `decimal` and `amount` are shown with the reader's decimal mark and may
+be written with a comma or a dot. The terminal says the form of each field in the
+command it prints: `read_by=YYYY-MM-DD minutes=0.0 --file cover=…`.
 
 The browser's checks (`required`, `min`, `max`) only help the person: the
 server checks every field again, with the same rules, in
