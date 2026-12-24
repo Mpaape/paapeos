@@ -2449,6 +2449,191 @@ fn no_page_is_wider_than_a_phone() {
     );
 }
 
+/// The colours of a built-in theme, as a browser writes them.
+struct Worn {
+    id: &'static str,
+    ground: String,
+    accent: String,
+    /// The two offsets of the wordmark, in the themes that split it.
+    offsets: Option<[String; 2]>,
+    dark: bool,
+}
+
+impl Worn {
+    fn of(id: &'static str) -> Worn {
+        use paapeos_core::shell::theme::{self, Base, Motion, Role};
+        let theme = theme::builtin(id).expect(id);
+        let written = |role| {
+            let colour = theme.colors.get(role);
+            format!("rgb({}, {}, {})", colour.0, colour.1, colour.2)
+        };
+        Worn {
+            id,
+            ground: written(Role::Background),
+            accent: written(Role::Accent),
+            offsets: (theme.motion == Motion::Glitch)
+                .then(|| [written(Role::AccentGlow), written(Role::Accent)]),
+            dark: theme.base == Base::Dark,
+        }
+    }
+
+    /// Looks at the page that is open: its ground, its main button and its
+    /// wordmark are the theme's, and on a dark theme nothing is white but
+    /// what must be (a logo's tile, a QR code, a thumbnail of a theme).
+    fn seen(&self, browser: &mut Browser, what: &str) {
+        let looked = browser.eval(
+            "(() => { const css = (e, p) => getComputedStyle(e)[p], \
+             all = q => [...document.querySelectorAll(q)].filter(e => e.offsetParent !== null), \
+             own = '.ic, .ic *, .qr-link, .qrc, .qr, .tm *, .swt, .swt *, .wl *'; \
+             return { \
+               ground: css(document.body, 'backgroundColor'), \
+               main: all('.button.primary, .btn.acc').map(e => css(e, 'backgroundColor')), \
+               marks: all('.wordmark, .brand').map(e => css(e, 'textShadow')), \
+               white: [document.documentElement, ...document.querySelectorAll('body, body *')] \
+                 .filter(e => !e.matches(own) && ['rgb(255, 255, 255)', 'rgb(243, 246, 246)'].includes(css(e, 'backgroundColor'))) \
+                 .map(e => e.tagName + '.' + (e.getAttribute('class') || e.id)), \
+             }; })()",
+        );
+        let what = format!("{what}, {}", self.id);
+        assert_eq!(looked["ground"], self.ground, "the ground of {what}");
+        for main in looked["main"].as_array().expect("a list") {
+            assert_eq!(main, &self.accent, "the main button of {what}");
+        }
+        if let Some(offsets) = &self.offsets {
+            for mark in looked["marks"].as_array().expect("a list") {
+                let mark = mark.as_str().expect("a shadow");
+                assert!(
+                    offsets.iter().all(|colour| mark.contains(colour)),
+                    "the wordmark of {what}: {mark}"
+                );
+            }
+        }
+        if self.dark {
+            assert_eq!(looked["white"], serde_json::json!([]), "white on {what}");
+        }
+    }
+}
+
+const SIZES: [(&str, u32, u32, bool); 2] =
+    [("phone", 390, 844, true), ("computer", 1280, 800, false)];
+
+/// Every page a browser meets before it is let in, in the server's theme.
+fn wears_before_the_sign_in(browser: &mut Browser, base: &str, worn: &Worn) {
+    let ready = "document.readyState === 'complete'";
+    for (size, width, height, phone) in SIZES {
+        browser.emulate(width, height, phone, false);
+        browser.call("Network.clearBrowserCookies", serde_json::json!({}));
+        for (path, shown) in [
+            ("/login", "#token"),
+            ("/trust", ".code-box code"),
+            ("/offline", "a[href='/']"),
+            ("/nowhere", "h1"),
+        ] {
+            browser.open(&format!("{base}{path}"));
+            browser.wait_for(
+                path,
+                &format!("document.querySelector(\"{shown}\") && {ready}"),
+            );
+            worn.seen(browser, &format!("{path} on a {size}"));
+            browser.shot(&format!("{}-{size}{}", worn.id, path.replace('/', "-")));
+        }
+        browser.open(&format!("{base}/login"));
+        browser.wait_for("the sign-in page", "document.querySelector('#token')");
+        browser.eval("document.querySelector('form[action=\"/login/device\"] button').click()");
+        browser.wait_for(
+            "a code",
+            &format!("document.querySelector('.user-code') && {ready}"),
+        );
+        worn.seen(browser, &format!("the waiting page on a {size}"));
+        browser.shot(&format!("{}-{size}-waiting", worn.id));
+    }
+    // A page that does not exist is a failure to the browser; asked for here.
+    browser.problems.clear();
+}
+
+/// The home and one classic page of each kind, as the person signed in now
+/// sees them.
+fn wears_signed_in(browser: &mut Browser, base: &str, worn: &Worn) {
+    for (size, width, height, phone) in SIZES {
+        // The device prefers light: a theme that is dark stays dark.
+        browser.emulate(width, height, phone, false);
+        for (what, path, shown) in [
+            ("home", "/shell", "#os .wordmark"),
+            ("overview", "/", ".hero"),
+            ("module", "/infra", "main .shelf"),
+            ("settings", "/settings", "main h1"),
+            ("settings-form", "/settings/interface", "main form"),
+            ("devices", "/sessions", "main h1"),
+            ("notifications", "/notifications", "main h1"),
+            ("approve", "/device", "main form"),
+            ("programs", "/get", "h1"),
+        ] {
+            browser.open(&format!("{base}{path}"));
+            browser.wait_for(
+                path,
+                &format!(
+                    "location.pathname === '{path}' && document.querySelector('{shown}') && document.readyState === 'complete'"
+                ),
+            );
+            worn.seen(browser, &format!("{path} on a {size}"));
+            browser.shot(&format!("{}-{size}-{what}", worn.id));
+        }
+        browser.nothing_went_wrong(&format!("{size}: {}", worn.id));
+    }
+}
+
+/// One look on every page a person meets (ADR 86): the default theme with
+/// nothing configured, another one set in Settings at the next request, and
+/// a person's own choice on their pages and never before the sign-in.
+#[test]
+fn every_page_wears_the_theme_of_the_server_or_of_the_person() {
+    let Ok(chromium) = std::env::var("PAAPEOS_SHELL_CHROMIUM") else {
+        eprintln!("skipped: PAAPEOS_SHELL_CHROMIUM is not set");
+        return;
+    };
+    let lab = Lab::start(None);
+    let mut browser = Browser::start(&chromium);
+    let base = &lab.url;
+    let approved = Worn::of("cyberpunk");
+    wears_before_the_sign_in(&mut browser, base, &approved);
+    sign_in(&mut browser, base, &lab.token);
+    wears_signed_in(&mut browser, base, &approved);
+
+    // The operator changes it for everyone, while the server runs.
+    browser.open(&format!("{base}/shell"));
+    browser.wait_for("the home", "window.paapeosShell && paapeosShell.api");
+    let set = browser.eval(
+        "(async () => { const { api } = paapeosShell, now = await api('GET', '/api/v1/settings'); \
+         const r = await api('POST', '/api/v1/actions/settings_interface_set', \
+           { arguments: { theme: 'tokyo-night', version: now.body.version } }); \
+         return r.ok ? '' : JSON.stringify(r.body); })()",
+    );
+    assert_eq!(set, "", "the theme of the server is set");
+    let other = Worn::of("tokyo-night");
+    wears_signed_in(&mut browser, base, &other);
+    wears_before_the_sign_in(&mut browser, base, &other);
+
+    // One person's own choice is on their pages alone.
+    sign_in(&mut browser, base, &lab.members[0]);
+    browser.wait_for("the home", "window.paapeosShell && paapeosShell.savePrefs");
+    let kept = browser.eval("paapeosShell.savePrefs(p => { p.theme = 'light'; })");
+    assert_eq!(kept, true, "ana keeps a theme");
+    for path in ["/shell", "/sessions", "/notifications"] {
+        browser.open(&format!("{base}{path}"));
+        browser.wait_for(
+            path,
+            &format!("location.pathname === '{path}' && document.readyState === 'complete'"),
+        );
+        Worn::of("light").seen(&mut browser, &format!("{path} of ana"));
+    }
+    browser.click("signing out", "form[action='/logout'] button");
+    browser.wait_for(
+        "the sign-in page",
+        "location.pathname === '/login' && document.readyState === 'complete'",
+    );
+    other.seen(&mut browser, "/login after ana");
+}
+
 /// A home that stays open after its session ended, as a screen on a wall
 /// does, says so and leads back in.
 #[test]
