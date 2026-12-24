@@ -4,7 +4,7 @@
 
 use crate::auth::{AuthMode, Caller, OpenError, SessionCookie, Via};
 use crate::controllers::actions::CSRF_HEADER;
-use crate::controllers::device::{base_url, inside_of, own_authority, waits_with};
+use crate::controllers::device::{base_url, inside_of, own_authority, provider_of, waits_with};
 use crate::controllers::pages::expired;
 use crate::controllers::sso;
 use crate::gate_view::{self, SignIn, With};
@@ -24,12 +24,16 @@ use serde_json::json;
 #[derive(Deserialize)]
 pub(crate) struct NextQuery {
     next: Option<String>,
-    /// Why the browser was sent here: `ended`, `unsaved` or `out`.
+    /// Why the browser was sent here: `ended`, `unsaved`, `out` or `prove`.
     #[serde(default)]
     why: String,
     /// The way in that was chosen: `device`, `server` or `token`.
     #[serde(default)]
     with: String,
+    /// Present once the browser was sent to the provider's host: it is not
+    /// sent again, whatever name a proxy gives this server.
+    #[serde(default)]
+    moved: Option<String>,
 }
 
 /// The sign-in page drawn for one request: what it goes on to, and what to
@@ -75,6 +79,7 @@ pub(crate) async fn entrance(
             own_authority: own_authority(state).await,
             name: page_of.name,
             address: &base_url(state, headers),
+            other_account: page_of.problem.is_some_and(LoginProblem::of_the_account),
         },
     )
 }
@@ -112,6 +117,29 @@ pub(crate) async fn login_page(
     Query(query): Query<NextQuery>,
 ) -> Response {
     let next = safe_local_path(query.next.as_deref().unwrap_or("/"));
+    let mut path = format!("/login?next={}", crate::percent_encode(&next));
+    if matches!(query.why.as_str(), "ended" | "unsaved" | "out" | "prove") {
+        path.push_str(&format!("&why={}", query.why));
+    }
+    if matches!(query.with.as_str(), "device" | "server" | "token") {
+        path.push_str(&format!("&with={}", query.with));
+    }
+    path.push_str("&moved=1");
+    if let Some(there) =
+        sso::at_the_provider_s_host(&state, &headers, &path).filter(|_| query.moved.is_none())
+    {
+        return (StatusCode::FOUND, [(header::LOCATION, there)]).into_response();
+    }
+    if query.why == "prove" && caller.via == Via::Session {
+        let cx = state.ctx(&headers, &caller, None);
+        let provider = provider_of(&state, &caller).await;
+        return page(gate_view::prove(
+            &cx,
+            provider.as_ref(),
+            &next,
+            state.auth.remembers(),
+        ));
+    }
     let problem = match query.why.as_str() {
         "ended" => Some(LoginProblem::Ended),
         "unsaved" => Some(LoginProblem::NotSaved),

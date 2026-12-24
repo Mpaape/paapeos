@@ -245,6 +245,7 @@ const DESTRUCTIVE: &[&str] = &[
     "home_act",
     "media_request_cancel",
     "network_act",
+    "people_account_unlink",
     "people_end_session",
     "people_remove",
     "people_revoke_credential",

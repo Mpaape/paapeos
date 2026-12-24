@@ -250,7 +250,7 @@ async fn serve(
         pool_kubernetes,
         uses_legacy_providers,
         policy,
-        people: _,
+        people,
     } = file_settings.clone();
     if uses_legacy_providers {
         tracing::warn!("{}: {}", cli.config.display(), legacy::DEPRECATION);
@@ -312,7 +312,17 @@ async fn serve(
         &http,
     )
     .map_err(|error| anyhow::anyhow!("[updates]: {error}"))?;
-    let warnings = config_warnings(&config, &services, state_settings.path.is_some());
+    let mut warnings = config_warnings(&config, &services, state_settings.path.is_some());
+    if cli.check {
+        // Only a warning: people may have accounts given in Settings, which
+        // this does not read. The server itself refuses to start.
+        warnings.extend(
+            auth_settings
+                .oidc
+                .as_ref()
+                .and_then(|oidc| oidc.lets_somebody_in(&people).err()),
+        );
+    }
     for warning in &warnings {
         tracing::warn!("{}: {warning}", cli.config.display());
     }
@@ -368,6 +378,16 @@ async fn serve(
     }
     let (command, key_file) = local::prepare(&state_settings, &server, &cli.config);
     let line = command.lines.first().map(|line| line.line.clone());
+    if let Some(oidc) = &auth_settings.oidc {
+        let empty = oidc.lets_somebody_in(&effective.people);
+        // Accounts may have been given, and taken out again, in Settings:
+        // what was changed there never keeps the server from starting.
+        match (empty, loaded.overlay.people.is_empty()) {
+            (Err(error), true) => anyhow::bail!("{error}"),
+            (Err(error), false) => tracing::warn!("{error}"),
+            (Ok(()), _) => {}
+        }
+    }
     let mut auth = auth
         .with_command(command)
         .with_sessions(
@@ -382,19 +402,25 @@ async fn serve(
     // The people of the house: the file's, with the settings changed here
     // over them (ADR 44). Replaced at every save that applies.
     auth.set_roster(effective.people.clone());
-    // What a person removed or changed while the server was down held is
-    // ended now, not only refused.
-    auth.reconcile_roster_access("settings").await;
-    auth.remember_setup().await;
     if let Some((config, provider)) = sso {
         tracing::info!(issuer = %config.issuer, "[auth.oidc] single sign-on is on");
-        auth = auth.with_sso(Sso::new(
+        let sso = Sso::new(
             config,
             Arc::new(provider),
             stores.audit.clone(),
             stores.state.clone(),
-        ));
+        );
+        sso.recall_accounts().await.map_err(|error| {
+            anyhow::anyhow!("[auth.oidc]: the accounts people signed in with: {error}")
+        })?;
+        auth = auth.with_sso(sso);
     }
+    // What a person removed or changed while the server was down held is
+    // ended now, not only refused. After single sign-on is known, so that an
+    // account taken out of the file is forgotten too, and does not sign in
+    // again if its address is ever listed for somebody else (ADR 84).
+    auth.reconcile_roster_access("settings").await;
+    auth.remember_setup().await;
     match auth.mode() {
         AuthMode::Open => tracing::warn!(
             tokens = auth.token_count(),

@@ -1097,7 +1097,7 @@ fn core_catalog() -> Vec<Route> {
             "POST",
             "/login/sso",
             Page,
-            "Sign in with the identity provider (next, remember): redirects there with PKCE, state and nonce; same site only",
+            "Sign in with the identity provider (next, remember, fresh: prove it there again, choose: another account): a page that moves on there with PKCE, state and nonce; same site only",
             || post(sso::start),
         )
         .with(Access::Public),

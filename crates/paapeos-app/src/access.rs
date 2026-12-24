@@ -800,7 +800,8 @@ impl Service {
     /// text that names services and apps, so who has any of them hidden
     /// reads only what they did themselves; an operator who administers
     /// the server reads the whole log. The text of a change of settings is
-    /// told as [`tells_setting`](Self::tells_setting) says. That somebody ran
+    /// told as [`tells_setting`](Self::tells_setting) says, and the address
+    /// somebody signed in with to who reads the roster. That somebody ran
     /// a personal action of an app is read by such an operator and by them,
     /// and by nobody else.
     pub async fn audit_for(
@@ -912,6 +913,9 @@ impl Service {
         let acts = asker.principal().is_some_and(|who| who.role.may_act());
         if !acts && event.action.starts_with("updates.") {
             crate::updates::cut_event(&mut event);
+        }
+        if !asker.reads_roster() {
+            crate::sso::cut_event(&mut event);
         }
         if event.action != CHANGE_ACTION {
             return event;
