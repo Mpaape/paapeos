@@ -1190,6 +1190,7 @@ pub(crate) fn answered(cx: &Ctx, answer: &Answered) -> Html {
 fn notice(cx: &Ctx, title: &str, zone: Html, acts: Html) -> Html {
     let panel = Panel {
         title,
+        close: None,
         frame: Frame::Base,
         zone,
         acts,

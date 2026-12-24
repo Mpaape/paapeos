@@ -588,6 +588,35 @@ fn the_stylesheets_own_colours_are_the_default_themes() {
     assert!(css.contains(&wanted), "write in app.css:\n{wanted}");
 }
 
+/// The same for the pages before the sign-in, which use some of them.
+#[test]
+fn the_gates_own_colours_are_the_default_themes() {
+    let css = include_str!("../assets/gate.css");
+    let theme = paapeos_core::shell::theme::builtin(paapeos_core::settings::DEFAULT_THEME);
+    let wanted: std::collections::BTreeMap<_, _> =
+        theme.unwrap().page_variables().into_iter().collect();
+    let root = css.split(":root {").nth(1).unwrap();
+    let mut compared = 0;
+    for written in root.split('}').next().unwrap().split(';') {
+        let Some((name, value)) = written.trim().split_once(": ") else {
+            continue;
+        };
+        if let Some(wanted) = wanted.get(name) {
+            assert_eq!(value, wanted, "{name} in gate.css");
+            compared += 1;
+        }
+    }
+    assert!(compared > 15, "{compared}");
+    // What it uses it sets, but for the place of a picture that is no city.
+    for used in css.split("var(").skip(1) {
+        let name = used.split([',', ')']).next().unwrap();
+        assert!(
+            css.contains(&format!("{name}: ")) || name == "--wallpaper-place",
+            "{name} is set nowhere"
+        );
+    }
+}
+
 /// A lab whose people have a notification centre.
 async fn shell_lab_with_centre() -> Router {
     use paapeos_app::events::{Bus, Notifier};

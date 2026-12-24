@@ -2885,7 +2885,7 @@ impl Worn {
              all = q => [...document.querySelectorAll(q)].filter(e => e.offsetParent !== null), \
              own = '.ic, .ic *, .qr-link, .qrc, .qr, .tm *, .swt, .swt *, .wl *'; \
              return { \
-               ground: css(document.body, 'backgroundColor'), \
+               ground: [document.body, document.documentElement].map(e => css(e, 'backgroundColor')).find(c => c !== 'rgba(0, 0, 0, 0)'), \
                main: all('.button.primary, .btn.acc').map(e => css(e, 'backgroundColor')), \
                marks: all('.wordmark, .brand').map(e => css(e, 'textShadow')), \
                white: [document.documentElement, ...document.querySelectorAll('body, body *')] \
@@ -2917,16 +2917,19 @@ const SIZES: [(&str, u32, u32, bool); 2] =
     [("phone", 390, 844, true), ("computer", 1280, 800, false)];
 
 /// Every page a browser meets before it is let in, in the server's theme.
+/// The last of them leaves a request that waits.
 fn wears_before_the_sign_in(browser: &mut Browser, base: &str, worn: &Worn) {
     let ready = "document.readyState === 'complete'";
     for (size, width, height, phone) in SIZES {
         browser.emulate(width, height, phone, false);
         browser.call("Network.clearBrowserCookies", serde_json::json!({}));
         for (path, shown) in [
-            ("/login", "#token"),
+            ("/login", "input[name=name]"),
+            ("/login?with=token", "#token"),
             ("/trust", ".code-box code"),
-            ("/offline", "a[href='/']"),
-            ("/nowhere", "h1"),
+            ("/get", "h1"),
+            ("/offline", "a[href='/'].button"),
+            ("/nowhere", "a[href='/login']"),
         ] {
             browser.open(&format!("{base}{path}"));
             browser.wait_for(
@@ -2934,17 +2937,31 @@ fn wears_before_the_sign_in(browser: &mut Browser, base: &str, worn: &Worn) {
                 &format!("document.querySelector(\"{shown}\") && {ready}"),
             );
             worn.seen(browser, &format!("{path} on a {size}"));
-            browser.shot(&format!("{}-{size}{}", worn.id, path.replace('/', "-")));
+            let name = path.replace(['/', '?', '='], "-");
+            browser.shot(&format!("{}-{size}{name}", worn.id));
         }
         browser.open(&format!("{base}/login"));
-        browser.wait_for("the sign-in page", "document.querySelector('#token')");
-        browser.eval("document.querySelector('form[action=\"/login/device\"] button').click()");
+        browser.wait_for(
+            "the sign-in page",
+            "document.querySelector('input[name=name]')",
+        );
+        browser.eval(
+            "document.querySelector('input[name=name]').value = 'Bo'; \
+             document.querySelector('.button.primary').click()",
+        );
         browser.wait_for(
             "a code",
-            &format!("document.querySelector('.user-code') && {ready}"),
+            &format!("document.querySelector('.moon.code') && {ready}"),
         );
         worn.seen(browser, &format!("the waiting page on a {size}"));
         browser.shot(&format!("{}-{size}-waiting", worn.id));
+        if phone {
+            browser.click("giving up", "[name=cancel]");
+            browser.wait_for(
+                "the sign-in page",
+                &format!("location.pathname === '/login' && {ready}"),
+            );
+        }
     }
     // A page that does not exist is a failure to the browser; asked for here.
     browser.problems.clear();
@@ -2964,7 +2981,7 @@ fn wears_signed_in(browser: &mut Browser, base: &str, worn: &Worn) {
             ("settings-form", "/settings/interface", "main form"),
             ("devices", "/sessions", "main h1"),
             ("notifications", "/notifications", "main h1"),
-            ("approve", "/device", "main form"),
+            ("approve", "/device", ".codes button"),
             ("programs", "/get", "h1"),
         ] {
             browser.open(&format!("{base}{path}"));
@@ -2994,6 +3011,18 @@ fn every_page_wears_the_theme_of_the_server_or_of_the_person() {
     let mut browser = Browser::start(&chromium);
     let base = &lab.url;
     let approved = Worn::of("cyberpunk");
+    // Nobody signed in to it yet: the page of the initial setup.
+    for (size, width, height, phone) in SIZES {
+        browser.emulate(width, height, phone, false);
+        browser.open(&format!("{base}/login"));
+        browser.wait_for(
+            "the initial setup",
+            "document.querySelector('.line code') && document.readyState === 'complete'",
+        );
+        approved.seen(&mut browser, &format!("the initial setup on a {size}"));
+        browser.shot(&format!("cyberpunk-{size}-setup"));
+    }
+    sign_in(&mut browser, base, &lab.token);
     wears_before_the_sign_in(&mut browser, base, &approved);
     sign_in(&mut browser, base, &lab.token);
     wears_signed_in(&mut browser, base, &approved);

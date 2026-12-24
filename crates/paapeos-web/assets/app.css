@@ -67,6 +67,7 @@
   --on-wall: #ffffff;
   --veil: rgb(0 0 0/0.00);
   --wallpaper: url("/shell/wallpapers/night-city.webp");
+  --city: 1;
   --wallpaper-place: initial;
   color-scheme: dark;
 }

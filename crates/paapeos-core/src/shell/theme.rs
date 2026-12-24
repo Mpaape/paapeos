@@ -1172,6 +1172,7 @@ fn page_variables(original: &Theme) -> Vec<(&'static str, String)> {
             wall_of(t)
         },
     ));
+    out.push(("--city", if city { "1" } else { "0" }.to_string()));
     // The page itself places the city, whose moon holds the hour and the
     // code: `initial` leaves it to it.
     out.push((
