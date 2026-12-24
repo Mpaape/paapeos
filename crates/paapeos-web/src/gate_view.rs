@@ -18,7 +18,7 @@ use maud::{html, Html, DOCTYPE};
 use paapeos_app::device_login::{Asking, Waiting, NAME_MAX, REQUEST_TTL};
 use paapeos_core::model::{time, Principal, Role};
 use paapeos_core::people::Own;
-use paapeos_core::session::SessionKind;
+use paapeos_core::session::{SessionKind, PHONE_CLIENT};
 use std::time::Duration;
 
 /// What the moon says.
@@ -897,10 +897,10 @@ fn shown_of(request: &Request, whom: &For) -> String {
 pub(crate) fn request(cx: &Ctx, request: &Request) -> Html {
     let waiting = request.waiting;
     let access = request.access;
-    let device = if waiting.device.is_empty() {
-        cx.t("approve.unknown")
-    } else {
-        waiting.device.as_str()
+    let device = match waiting.device.as_str() {
+        "" => cx.t("approve.unknown"),
+        PHONE_CLIENT => cx.t("client.app"),
+        device => device,
     };
     // The client alone, as [`crate::controllers::device::place_of`] writes it:
     // through which proxy it came is in the audit log.
@@ -942,7 +942,7 @@ pub(crate) fn request(cx: &Ctx, request: &Request) -> Html {
             }
             @if request.may_answer {
                 @if request.choose {
-                    p class="label" id="how" { (cx.t("approve.choose")) }
+                    p class="label" id="how" { (cx.t(if waiting.device == PHONE_CLIENT { "approve.choose.app" } else { "approve.choose" })) }
                 } @else {
                     label class="label" for="typed" { (cx.t(if waiting.inside { "approve.type" } else { "approve.type_outside" })) }
                 }
@@ -1171,7 +1171,10 @@ pub(crate) fn answered(cx: &Ctx, answer: &Answered) -> Html {
                 close: None,
                 frame: Frame::Base,
                 zone: html! {
-                    p role="status" { (cx.t("approve.as").replace("{name}", whom).replace("{role}", &capital(role_name(cx, *role)))) }
+                    p role="status" {
+                        @if application.is_some() { (cx.t("client.app")) " · " }
+                        (cx.t("approve.as").replace("{name}", whom).replace("{role}", &capital(role_name(cx, *role))))
+                    }
                 },
                 acts,
                 last: Some(last),

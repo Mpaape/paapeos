@@ -44,7 +44,7 @@ The server, not the page, decides how the code is given:
 | two digits | viewer, administrator | anybody | typing it |
 | six digits | any | anybody | typing it |
 
-A choice where typing is asked for counts as a wrong answer. A wrong answer ends the request, is audited, and both devices say so. A program is always answered by typing its code: the verification code, or the user code that older clients show.
+A choice where typing is asked for counts as a wrong answer. A wrong answer ends the request, is audited, and both devices say so. A program that sends the name of whoever asks shows its verification code, and is answered as a browser is. Any other may be older than that code, and three codes to choose among would be a guess: it is answered by typing the verification code, or the user code that older clients show.
 
 Approving a new user creates them, through the use case that Settings uses, and each step is audited. A browser let in is remembered where the server can remember it, unless "Today only".
 

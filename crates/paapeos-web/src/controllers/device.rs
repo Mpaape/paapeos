@@ -35,7 +35,7 @@ use paapeos_core::events::EventKind;
 use paapeos_core::model::{time, Principal, Role};
 use paapeos_core::people::Own;
 use paapeos_core::session::{
-    DeviceAsking, DeviceAuthorization, DeviceRefusal, DeviceRefusalBody, SessionKind,
+    DeviceAsking, DeviceAuthorization, DeviceRefusal, DeviceRefusalBody, SessionKind, PHONE_CLIENT,
 };
 use serde::Deserialize;
 use std::net::{IpAddr, SocketAddr};
@@ -1702,7 +1702,7 @@ fn access_of(
 /// Both are only said, and nothing but a button depends on it.
 fn application_here(headers: &HeaderMap, waiting: &Waiting) -> bool {
     waiting.kind == SessionKind::Device
-        && waiting.device == paapeos_core::session::PHONE_CLIENT
+        && waiting.device == PHONE_CLIENT
         && reader(headers) == Some(Reader::Android)
 }
 
@@ -1821,7 +1821,7 @@ pub(crate) async fn approve_page(
         .collect();
     let authority = state.service.house_authority().await;
     let request = gate_view::Request {
-        choose: may_choose(waiting.inside, waiting.kind, access.role, whom_of(&access)),
+        choose: may_choose(waiting.choices.is_some(), access.role, whom_of(&access)),
         waiting: &waiting,
         access: &access,
         approver: &approver,

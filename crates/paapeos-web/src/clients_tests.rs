@@ -96,6 +96,61 @@ async fn the_application_of_this_phone_is_one_tap_away_after_the_approval() {
     }
 }
 
+/// Bo asks on the phone and answers in its browser, signed in as Bo.
+#[tokio::test]
+async fn whoever_asked_by_name_in_the_application_chooses_the_code_it_shows() {
+    const BO: &str = "paapeos_member-token-0123456789abcdef";
+    let tokens = auth_toml(&[("phone", "operator", OPERATOR), ("bo", "member", BO)]);
+    let server = server(&Arc::new(MemoryStore::default()), true, &tokens);
+    let (cookie, _) = sign_in(&server, BO, PHONE, true).await;
+    let headers = [("cookie", cookie.as_str()), ("user-agent", PHONE)];
+    let form = |body: String| {
+        let headers = [
+            ("cookie", cookie.as_str()),
+            ("user-agent", PHONE),
+            FORM,
+            ("host", "lab.test"),
+            ("x-forwarded-proto", "https"),
+        ];
+        let server = &server;
+        async move { call(server, "POST", "/device", &headers, &body).await }
+    };
+    // Without a name, the program may show no such code: it is typed.
+    let nameless = ask_as(&server, PHONE_CLIENT, "").await;
+    let path = format!("/device?code={}", nameless["user_code"].as_str().unwrap());
+    let page = call(&server, "GET", &path, &headers, "").await;
+    assert!(!page.body.contains("name=\"choice\""), "{}", page.body);
+
+    let asked = ask_as(&server, PHONE_CLIENT, "bo").await;
+    let code = asked["verification_code"].as_str().unwrap();
+    let path = format!("/device?code={}", asked["user_code"].as_str().unwrap());
+    let page = call(&server, "GET", &path, &headers, "").await;
+    assert_eq!(
+        page.body.matches("name=\"choice\"").count(),
+        3,
+        "{}",
+        page.body
+    );
+    for said in [
+        "Select the code shown in the application",
+        "paapeOS application",
+        "bo · you",
+    ] {
+        assert!(page.body.contains(said), "{said}: {}", page.body);
+    }
+    let user_code = asked["user_code"].as_str().unwrap();
+    let done = form(format!(
+        "csrf={}&code={user_code}&choice={code}",
+        csrf_in(&page.body)
+    ))
+    .await;
+    assert_eq!(done.status, StatusCode::OK, "{}", done.body);
+    assert!(done.body.contains("paapeOS application · bo · Member"));
+    assert!(done.body.contains("Back to the application"));
+    let let_in = poll(&server, asked["device_code"].as_str().unwrap()).await;
+    assert_eq!(let_in.json()["role"], "member", "{}", let_in.body);
+}
+
 #[tokio::test]
 async fn a_program_learns_that_the_code_given_was_another() {
     let server = server(&Arc::new(MemoryStore::default()), true, &both_tokens());
