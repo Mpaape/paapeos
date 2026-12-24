@@ -391,7 +391,8 @@ async fn everybody_of_the_house_gets_the_applications_and_an_invited_phone_too()
     for agent in [IPHONE, MAC] {
         let page = get_page(&lab, MEMBER_TOKEN, agent).await;
         assert!(page.contains("href=\"/get/iphone\""), "{page}");
-        assert!(!page.contains(&release), "{page}");
+        // A computer may take the file for a phone.
+        assert_eq!(page.contains(&release), agent == MAC, "{page}");
     }
     let iphone = page_at(&lab, "/get/iphone", MEMBER_TOKEN, IPHONE).await;
     assert!(iphone.contains("Add to Home Screen"));
