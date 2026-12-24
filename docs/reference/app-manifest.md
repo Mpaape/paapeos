@@ -440,14 +440,14 @@ their own names. A form that is refused is drawn again where it was sent from, w
 its title, its hints, its words for the choices and what was written:
 
 - **a value that its declaration does not take** has the reason beside its field,
-  and the app is not called;
+  and the action is not sent to the app;
 - **when the app answers `failed`**, its `message` stands above the button, or
   under the field of the parameter that the answer names in `param`, which gets
   the focus. `param` is optional: one that is not a string, that the action does
   not declare or that the form does not ask for is ignored, and the message
   stands above the button;
-- **when the app could not be asked or understood**, nobody knows whether the
-  action was carried out: a notice says so, and no form is drawn.
+- **when the app could not be asked or understood**, a notice says that the action
+  failed, and no form is drawn: the action may have been carried out.
 
 `ActionAnswer::failed_at("url", "...")` of the kit writes `param`. paapeOS 0.15.0 and
 older ignore it and show the message in a notice.
