@@ -17,13 +17,12 @@
 //! trail.visit("overview");
 //! let report = app.report("overview", "C-APP-500".into(), &trail);
 //!
-//! let directory = std::env::temp_dir().join("paapeos-reports-example");
-//! let shelf = Shelf::new(directory.clone());
+//! let files = tempfile::TempDir::with_prefix("paapeos-reports-")?;
+//! let shelf = Shelf::new(files.path().to_path_buf());
 //! shelf.keep(&report)?;
 //! assert_eq!(shelf.waiting(), [(Why::Unsent, report)]);
 //! shelf.discard(Why::Unsent);
 //! assert!(shelf.waiting().is_empty());
-//! # std::fs::remove_dir_all(directory)?;
 //! # Ok::<(), std::io::Error>(())
 //! ```
 
@@ -458,14 +457,13 @@ mod tests {
 
     #[test]
     fn a_file_that_makes_no_sense_is_not_offered_and_does_not_stay() {
-        let directory =
-            std::env::temp_dir().join(format!("paapeos-shelf-odd-{}", std::process::id()));
+        let directory = tempfile::TempDir::with_prefix("paapeos-shelf-odd-").unwrap();
+        let directory = directory.path().join("d");
         fs::create_dir_all(&directory).unwrap();
         fs::write(directory.join("ended.json"), "{\"client\":").unwrap();
         let shelf = Shelf::new(directory.clone());
         assert!(shelf.waiting().is_empty());
         assert!(!directory.join("ended.json").exists());
-        fs::remove_dir_all(directory).unwrap();
     }
 
     #[test]

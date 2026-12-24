@@ -338,7 +338,8 @@ mod tests {
 
     #[test]
     fn the_secret_is_read_from_its_file_and_trimmed() {
-        let dir = std::env::temp_dir().join(format!("paapeos-oidc-{}", std::process::id()));
+        let dir = tempfile::TempDir::with_prefix("paapeos-oidc-").unwrap();
+        let dir = dir.path().join("d");
         std::fs::create_dir_all(&dir).unwrap();
         let file = dir.join("secret");
         std::fs::write(&file, "s3cret-from-a-file\n").unwrap();
@@ -350,6 +351,5 @@ mod tests {
         assert_eq!(config.client_secret.as_deref(), Some("s3cret-from-a-file"));
         std::fs::write(&file, "  \n").unwrap();
         assert!(settings.config(BASE).unwrap_err().contains("empty"));
-        std::fs::remove_dir_all(&dir).unwrap();
     }
 }

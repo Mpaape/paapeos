@@ -155,6 +155,8 @@ jobs:
           test -n "$PAAPEOS_SHELL_CHROMIUM" || { echo "::error::no Chrome on the runner"; exit 1; }
           cargo test -p paaped --test shell_browser --locked
           test -n "$(ls -A "$PAAPEOS_SHELL_SHOTS")" || { echo "::error::the browser test took no screenshot"; exit 1; }
+      - uses: ./.github/actions/no-test-leftovers
+        if: matrix.part != 'lint'
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: (success() || failure()) && matrix.part == 'shell'
         with:
@@ -294,6 +296,8 @@ jobs:
       - name: Test the desktop client's window rules on this system
         if: matrix.part == 'all' || matrix.part == 'window'
         run: cargo test --locked -p paapeos-desktop --features window --bin paapeos-desktop
+      - uses: ./.github/actions/no-test-leftovers
+        if: runner.os == 'Linux'
       - name: Build the desktop client
         if: matrix.part == 'all' || matrix.part == 'window'
         shell: bash
@@ -647,6 +651,7 @@ jobs:
           PAAPEOS_SMB_TEST_PASSWORD_FILE: /tmp/paapeos-smb/password
           PAAPEOS_SMB_TEST_SMB2_URL: smb://127.0.0.1:4451/contract
         run: cargo test --locked -p paapeos-providers --test smb_samba -- --nocapture
+      - uses: ./.github/actions/no-test-leftovers
       - name: Samba's log
         if: failure()
         run: docker logs samba
@@ -694,6 +699,7 @@ jobs:
         run: |
           PAAPEOS_TV_DIST="$PWD/dist" PAAPEOS_TV_CHROMIUM="$(command -v google-chrome)" \
             cargo test -p paapeos-tv --test browser --locked
+      - uses: ./.github/actions/no-test-leftovers
       - name: Pack for Android TV with a debug key
         # What a person does with a server of their own; the packages of a
         # release are the job below.

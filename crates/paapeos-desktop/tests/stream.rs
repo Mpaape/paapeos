@@ -22,7 +22,8 @@ fn stand_in_for_stream() {
 
 #[test]
 fn the_program_gets_each_value_as_one_argument() {
-    let file = std::env::temp_dir().join(format!("paapeos-play-{}", std::process::id()));
+    let file = tempfile::TempDir::with_prefix("paapeos-play-").unwrap();
+    let file = file.path().join("d");
     let app = "Big Picture \"4K\" & more";
     let ran = stream::command(&std::env::current_exe().unwrap(), "192.0.2.40:47989", app)
         .unwrap()
@@ -31,7 +32,6 @@ fn the_program_gets_each_value_as_one_argument() {
         .unwrap();
     assert!(ran.success());
     let given = std::fs::read_to_string(&file).unwrap();
-    std::fs::remove_file(&file).unwrap();
     assert_eq!(
         given.lines().collect::<Vec<_>>(),
         ["stream", "192.0.2.40:47989", app]

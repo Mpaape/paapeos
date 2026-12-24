@@ -98,12 +98,12 @@ async fn jellyfin() {
     );
     assert!(playing.iter().all(|p| p.user.as_deref() == Some("ana")));
 
-    let wrong = std::env::temp_dir().join(format!("paapeos-jellyfin-{}", std::process::id()));
+    let wrong = tempfile::TempDir::with_prefix("paapeos-jellyfin-").unwrap();
+    let wrong = wrong.path().join("d");
     std::fs::write(&wrong, "0123456789abcdef0123456789abcdef").unwrap();
     let refused = entry(&wrong.display().to_string()).media[0]
         .libraries()
         .await;
-    std::fs::remove_file(wrong).unwrap();
     assert!(
         matches!(refused, Err(ProviderError::Unauthorized(_))),
         "{refused:?}"

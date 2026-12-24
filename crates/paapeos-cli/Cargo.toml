@@ -47,7 +47,7 @@ rpassword = "7.4"
 # The language Windows and macOS are set to, which no variable says there.
 sys-locale = "0.3"
 # Where the module file of the television is unpacked.
-tempfile = "3"
+tempfile.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 thiserror.workspace = true

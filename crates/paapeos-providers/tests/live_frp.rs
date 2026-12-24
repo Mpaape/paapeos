@@ -48,11 +48,11 @@ async fn frp() {
     assert_eq!(own.backends, ["192.0.2.11:7400"]);
 
     // Without the password, nothing is read.
-    let wrong = std::env::temp_dir().join(format!("paapeos-live-frp-{}", std::process::id()));
+    let wrong = tempfile::TempDir::with_prefix("paapeos-live-frp-").unwrap();
+    let wrong = wrong.path().join("d");
     std::fs::write(&wrong, "not-it\n").unwrap();
     let providers = entry(&wrong.display().to_string());
     let refused = providers.routes[0].port.published().await;
-    std::fs::remove_file(&wrong).unwrap();
     assert!(
         matches!(refused, Err(ProviderError::Unauthorized(_))),
         "{refused:?}"

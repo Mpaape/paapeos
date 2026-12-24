@@ -459,7 +459,8 @@ mod tests {
             enforces: paapeos_core::pool::Enforcement::default(),
             platform: None,
         }];
-        let registration = registration(&announce, runners, &std::env::temp_dir());
+        let data = tempfile::TempDir::with_prefix("paapeos-agent-").unwrap();
+        let registration = registration(&announce, runners, data.path());
         registration.validate().unwrap();
         assert_eq!(registration.arch, Arch::current());
         assert_eq!(registration.allocatable().max_tasks, 2);
@@ -471,7 +472,8 @@ mod tests {
     #[test]
     fn temporary_directory_has_disk_capacity() {
         let disks = Disks::new_with_refreshed_list();
-        let (total, free) = disk_space(&disks, &std::env::temp_dir());
+        let data = tempfile::TempDir::with_prefix("paapeos-agent-").unwrap();
+        let (total, free) = disk_space(&disks, data.path());
         assert!(total > 0);
         assert!(free <= total);
     }
@@ -505,7 +507,8 @@ mod tests {
     #[test]
     fn a_system_that_hides_its_load_leaves_free_what_the_tasks_do_not_use() {
         assert!(processors(&System::new()) > 0, "counted without the list");
-        let mut sampler = Sampler::new(std::env::temp_dir());
+        let data = tempfile::TempDir::with_prefix("paapeos-agent-").unwrap();
+        let mut sampler = Sampler::new(data.path().to_path_buf());
         sampler.own = Some(OwnUse::new());
         let key = AttemptKey {
             task: TaskId(1),
@@ -527,7 +530,8 @@ mod tests {
 
     #[test]
     fn samples_are_numbered_and_measure_running_attempts() {
-        let mut sampler = Sampler::new(std::env::temp_dir());
+        let data = tempfile::TempDir::with_prefix("paapeos-agent-").unwrap();
+        let mut sampler = Sampler::new(data.path().to_path_buf());
         std::thread::sleep(std::time::Duration::from_millis(250));
         let key = AttemptKey {
             task: TaskId(1),

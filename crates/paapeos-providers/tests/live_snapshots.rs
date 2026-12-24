@@ -81,7 +81,8 @@ fn restore(snapshot: &str, image: &str) {
             },
         },
     });
-    let file = std::env::temp_dir().join("paapeos-restored-claim.json");
+    let file = tempfile::TempDir::with_prefix("paapeos-restored-claim.json-").unwrap();
+    let file = file.path().join("d");
     std::fs::write(&file, claim.to_string()).expect("written");
     kubectl(&["apply", "-f", file.to_str().expect("a path")]);
     kubectl(&["scale", "deploy/site", "--replicas=1"]);

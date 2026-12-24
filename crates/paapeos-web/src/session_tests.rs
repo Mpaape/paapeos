@@ -1240,25 +1240,17 @@ async fn actions(store: &dyn AuditLog) -> Vec<String> {
 }
 
 /// A redb file in a fresh directory, removed when dropped.
-struct StateFile(std::path::PathBuf);
+struct StateFile(
+    std::path::PathBuf,
+    #[expect(dead_code, reason = "removed when dropped")] tempfile::TempDir,
+);
 
 impl StateFile {
     fn new(name: &str) -> StateFile {
-        let dir = std::env::temp_dir().join(format!(
-            "paapeos-web-{}-{name}-{}",
-            std::process::id(),
-            time::now_unix()
-        ));
+        let guard = tempfile::TempDir::with_prefix(format!("paapeos-web-{name}-")).unwrap();
+        let dir = guard.path().join("d");
         std::fs::create_dir_all(&dir).unwrap();
-        StateFile(dir.join("state.redb"))
-    }
-}
-
-impl Drop for StateFile {
-    fn drop(&mut self) {
-        if let Some(dir) = self.0.parent() {
-            let _ = std::fs::remove_dir_all(dir);
-        }
+        StateFile(dir.join("state.redb"), guard)
     }
 }
 

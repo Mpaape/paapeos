@@ -297,8 +297,10 @@ mod tests {
         (format!("http://{address}"), asked)
     }
 
-    fn key_file(tag: &str, key: &str) -> PathBuf {
-        let dir = std::env::temp_dir().join(format!("paapeos-kavita-{tag}-{}", std::process::id()));
+    fn key_file(files: &tempfile::TempDir, tag: &str, key: &str) -> PathBuf {
+        let dir = files
+            .path()
+            .join(format!("paapeos-kavita-{tag}-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         std::fs::write(dir.join("key"), key).unwrap();
         dir.join("key")
@@ -306,8 +308,14 @@ mod tests {
 
     #[tokio::test]
     async fn the_key_goes_in_its_header() {
+        let files = tempfile::TempDir::with_prefix("paapeos-kavita-").unwrap();
         let (url, asked) = fake(true).await;
-        let kavita = Kavita::new(Client::new(), &url, None, key_file("header", "key-123"));
+        let kavita = Kavita::new(
+            Client::new(),
+            &url,
+            None,
+            key_file(&files, "header", "key-123"),
+        );
         let library = kavita.library().await.unwrap();
         assert_eq!(library.reading.len(), 2);
         assert_eq!(
@@ -318,8 +326,14 @@ mod tests {
 
     #[tokio::test]
     async fn an_older_server_gets_the_plugin_token() {
+        let files = tempfile::TempDir::with_prefix("paapeos-kavita-").unwrap();
         let (url, asked) = fake(false).await;
-        let kavita = Kavita::new(Client::new(), &url, None, key_file("plugin", "key-123"));
+        let kavita = Kavita::new(
+            Client::new(),
+            &url,
+            None,
+            key_file(&files, "plugin", "key-123"),
+        );
         let library = kavita.library().await.unwrap();
         assert_eq!(library.shelves.len(), 3);
         assert_eq!(
@@ -332,7 +346,7 @@ mod tests {
             ]
         );
         let (url, _) = fake(false).await;
-        let wrong = Kavita::new(Client::new(), &url, None, key_file("wrong", "nope"));
+        let wrong = Kavita::new(Client::new(), &url, None, key_file(&files, "wrong", "nope"));
         let error = wrong.library().await.unwrap_err();
         assert!(matches!(error, ProviderError::Unauthorized(_)), "{error}");
         assert!(!error.to_string().contains("nope"), "{error}");
