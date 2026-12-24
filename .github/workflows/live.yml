@@ -104,6 +104,15 @@ jobs:
         with:
           cache-key: live
           shared-key: ${{ matrix.cache }}
+      - name: Build the test
+        # Before the script: what the script starts must not wait for a
+        # compiler. A Docker Engine keeps its last 256 events, and the one a
+        # test asks for was gone after a build of a minute and a half.
+        if: matrix.package != ''
+        env:
+          PACKAGE: ${{ matrix.package }}
+          SUITE: ${{ matrix.suite }}
+        run: cargo test --locked -p "$PACKAGE" --test "$SUITE" --no-run
       - name: Run the script
         run: |
           export LIVE_DIR="$RUNNER_TEMP/live"

@@ -55,7 +55,9 @@ call POST /Library/Refresh
 items() { call GET "/Items?recursive=true&includeItemTypes=$1"; }
 scanned() {
   [ "$(items Episode | jq .TotalRecordCount)" = 2 ] && [ "$(items Movie | jq .TotalRecordCount)" = 2 ] &&
-    items Episode | jq -e 'any(.Items[]; .Name == "Pilot")'
+    items Episode | jq -e 'any(.Items[]; .Name == "Pilot")' &&
+    # Counted under the name of its folder first, and named a moment later.
+    items Movie | jq -e 'any(.Items[]; .Name == "Paper Boat")'
 }
 live_until 180 "the scan" scanned
 
