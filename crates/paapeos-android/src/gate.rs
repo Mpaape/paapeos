@@ -198,6 +198,19 @@ mod tests {
         assert!(shown.len() < 600 * 1024, "{}", shown.len());
     }
 
+    /// These pages mark with `data-send` the buttons that send a message, and
+    /// the server's script the ones that copy: it must leave ours alone, or
+    /// Cancel would put `name_again` in the clipboard.
+    #[test]
+    fn the_script_of_the_server_does_not_copy_what_a_button_sends() {
+        let taken: Vec<&str> = GATE.split("all(\"[data-send]").skip(1).collect();
+        assert!(!taken.is_empty());
+        for rest in taken {
+            assert!(rest.starts_with("[data-done]\")"), "{}", &rest[..40]);
+        }
+        assert!(!SCRIPT.contains("data-done") && !SENDS.contains("data-done"));
+    }
+
     #[test]
     fn only_the_messages_of_these_pages_are_read() {
         for (text, message) in [

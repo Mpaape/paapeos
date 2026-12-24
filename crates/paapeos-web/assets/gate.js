@@ -54,7 +54,9 @@
     label.textContent = button.dataset.done;
     window.setTimeout(function () { label.textContent = before; }, 2000);
   }
-  all("[data-send]").forEach(function (button) {
+  // Only a button that says when it copied: the phone's application draws its
+  // pages with this script too, and its own buttons send messages.
+  all("[data-send][data-done]").forEach(function (button) {
     var shares = button.dataset.how === "share" && typeof navigator.share === "function";
     button.hidden = false;
     button.addEventListener("click", function () {
