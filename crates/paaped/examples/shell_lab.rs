@@ -2230,16 +2230,6 @@ async fn serve(
     Ok(server)
 }
 
-/// The certificate of an authority made for this lab.
-fn authority() -> anyhow::Result<String> {
-    let mut params = rcgen::CertificateParams::new(Vec::<String>::new())?;
-    params
-        .distinguished_name
-        .push(rcgen::DnType::CommonName, "paapeOS lab");
-    params.is_ca = rcgen::IsCa::Ca(rcgen::BasicConstraints::Unconstrained);
-    Ok(params.self_signed(&rcgen::KeyPair::generate()?)?.pem())
-}
-
 /// A server with nothing on it but its door, in the state `door` names.
 async fn open_door(dir: &Path, door: &str, until_stdin_closes: bool) -> anyhow::Result<()> {
     anyhow::ensure!(
@@ -2277,8 +2267,7 @@ async fn open_door(dir: &Path, door: &str, until_stdin_closes: bool) -> anyhow::
                 &address,
                 "public_url = \"https://paapeos.homelab.example\"\n",
             );
-            let file = dir.join("authority.pem");
-            std::fs::write(&file, authority()?)?;
+            let file = authority(dir)?;
             text.push_str(&format!(
                 "\n[[services]]\nid = \"authority\"\nadapter = \"certificate-files\"\n\
                  [services.options]\nauthority_file = {}\n",

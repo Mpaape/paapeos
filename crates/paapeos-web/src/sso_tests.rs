@@ -451,6 +451,11 @@ async fn signing_in_for_an_application_goes_on_to_it() {
         "/login/continue?to=https%3A//wiki.example.com/page%3Fx%3D1&try={}",
         "A".repeat(43)
     );
+    let (url, cookie) = start(&server, &own).await;
+    let token = fake.id_token(&param(&url, "nonce"), json!(["lab-admins"]), "alex");
+    let back = come_back(&server, &fake, &url, &cookie, token).await;
+    assert_eq!(back.header("refresh"), format!("0;url={own}&sent=1"));
+    // The next to come reads what they sign in for.
     let page = call(
         &server,
         "GET",
@@ -464,10 +469,6 @@ async fn signing_in_for_an_application_goes_on_to_it() {
         "{}",
         page.body
     );
-    let (url, cookie) = start(&server, &own).await;
-    let token = fake.id_token(&param(&url, "nonce"), json!(["family"]), "alex");
-    let back = come_back(&server, &fake, &url, &cookie, token).await;
-    assert_eq!(back.header("refresh"), format!("0;url={own}"));
     let session = pair(&back.set_cookie(auth::SESSION_COOKIE).unwrap());
     let ready = call(&server, "GET", &own, &[("cookie", &session)], "").await;
     assert!(

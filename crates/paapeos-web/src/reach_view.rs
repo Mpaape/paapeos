@@ -589,12 +589,10 @@ pub(crate) fn applications_page(cx: &Ctx, page: &Applications) -> Html {
                         h2 { (device) }
                         @match own {
                             Own::File(file, href) => {
-                                p {
-                                    "paapeOS " (file.version)
-                                    @if let Some(size) = &file.size { " · " (size) }
-                                }
-                                @if file.size.is_none() {
-                                    p class="from" { (from.trim_end()) br; (file.name) }
+                                // The name of the project's own file has the version in it.
+                                @match &file.size {
+                                    Some(size) => { p { "paapeOS " (file.version) " · " (size) } },
+                                    None => { p class="from" { (from.trim_end()) br; (file.name) } },
                                 }
                                 (button(href, cx.t("auth.get_app"), "button primary", true))
                             },

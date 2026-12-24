@@ -356,21 +356,28 @@ pub(crate) fn sign_in(cx: &Ctx, page: &SignIn) -> Html {
     }
 }
 
+/// What the page is for: the title under `key`, or, when `next` leads to an
+/// application behind the reverse proxy (ADR 85), its name and its address.
+fn purpose(cx: &Ctx, next: &str, key: &str) -> (String, Option<Html>) {
+    match crate::controllers::forward_auth::application_of(cx.forward_auth, next) {
+        Some(app) => (
+            cx.t("auth.continue_to").replace("{app}", app.shown()),
+            Some(labelled(cx.t("auth.address"), &app.host)),
+        ),
+        None => (cx.t(key).to_string(), None),
+    }
+}
+
 fn ordinary(cx: &Ctx, page: &SignIn, said: &dyn Fn(Html) -> Html) -> Html {
-    // Signing in for an application says which, and where it is (ADR 85).
-    let application = crate::controllers::forward_auth::application_of(cx.forward_auth, page.next);
-    let title = match application {
-        Some(app) => cx.t("auth.continue_to").replace("{app}", app.shown()),
-        None => cx.t("auth.title").to_string(),
-    };
+    let (title, address) = purpose(cx, page.next, "auth.title");
     let title = title.as_str();
     if let (Some(provider), With::Any) = (page.provider, page.with) {
         let panel = Panel {
             title,
             close: None,
             frame: Frame::Base,
-            zone: said(match application {
-                Some(app) => labelled(cx.t("auth.address"), &app.host),
+            zone: said(match address {
+                Some(address) => address,
                 None => sentence(
                     &cx.t("auth.with_provider_lead")
                         .replace("{provider}", provider),
@@ -391,7 +398,7 @@ fn ordinary(cx: &Ctx, page: &SignIn, said: &dyn Fn(Html) -> Html) -> Html {
         close: None,
         frame: Frame::Base,
         zone: html! {
-            @if let Some(app) = application { (labelled(cx.t("auth.address"), &app.host)) }
+            @if let Some(address) = address { (address) }
             form id=(form) method="post" action=(DEVICE_LOGIN_PATH) {
                 input type="hidden" name="next" value=(page.next);
                 (name_field(cx, page.name, page.problem.is_some()))
@@ -464,11 +471,13 @@ fn setup(cx: &Ctx, page: &SignIn, registered: bool) -> Html {
 
 fn token(cx: &Ctx, page: &SignIn) -> Html {
     let form = "by-token";
+    let (title, address) = purpose(cx, page.next, "auth.with_token");
     let panel = Panel {
-        title: cx.t("auth.with_token"),
+        title: &title,
         close: None,
         frame: Frame::Base,
         zone: html! {
+            @if let Some(address) = address { (address) }
             form id=(form) method="post" action="/login" {
                 input type="hidden" name="next" value=(page.next);
                 @if page.remembers { input type="hidden" name="remember" value="on"; }

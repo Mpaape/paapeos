@@ -212,7 +212,7 @@ details code { overflow-wrap: anywhere; font-size: 13px; }
 /* ---- steps, and a picture of the system's own dialog ---- */
 .steps { display: flex; flex-direction: column; gap: var(--g3); margin: var(--g2) 0 0; padding: 0; list-style: none; }
 .steps li { display: flex; gap: var(--g3); }
-.steps li > div { flex: 1; min-width: 0; }
+.steps li > div { flex: 1; min-width: 0; text-wrap: pretty; }
 .steps .number { flex: none; display: grid; place-items: center; width: 24px; height: 24px; border-radius: 50%; background: var(--fill-strong); font-size: 13px; line-height: 1; font-weight: 750; }
 .steps .done { color: var(--muted); }
 .steps .done .number { background: var(--focus); color: var(--bg); }
@@ -226,7 +226,7 @@ details code { overflow-wrap: anywhere; font-size: 13px; }
 .steps small { display: block; color: var(--muted); font-size: 14px; line-height: 20px; text-wrap: balance; }
 .steps a { color: #6beaff; }
 .with-line .steps { font-size: 15px; line-height: 22px; }
-.lines code { font-size: 12px; white-space: pre; overflow-x: auto; }
+.lines code { font-size: 12px; }
 .system { margin: var(--g2) 0; padding: var(--g3) var(--g3) var(--g2); border-radius: var(--radius); background: #eef0f6; color: #1b1c22; font: 500 13px/18px Roboto, "Segoe UI", system-ui, sans-serif; }
 .system strong { display: block; color: #111; font-size: 14px; line-height: 20px; font-weight: 600; }
 .zone .system p { margin: 0; color: inherit; font-size: 13px; letter-spacing: 0; text-wrap: balance; }
@@ -241,7 +241,7 @@ details code { overflow-wrap: anywhere; font-size: 13px; }
 .well > .qr svg, .card > .qr svg { width: 100%; height: 100%; }
 .well > .qr { width: 200px; height: 200px; }
 /* A browser that knows the certificate already goes on before it sees this. */
-.base:has([data-probe]) .panel { animation: rise .42s .5s cubic-bezier(.2, .8, .2, 1) backwards; }
+@media (prefers-reduced-motion: no-preference) { .base:has([data-probe]) .panel { animation: rise .42s .5s cubic-bezier(.2, .8, .2, 1) backwards; } }
 
 /* ---- the page of the applications ---- */
 .applications { --mark: 44px; --moon-x: calc(100vw + 170 * var(--s)); --gap: 32px; --row: 64px; }
