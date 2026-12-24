@@ -185,17 +185,46 @@ fn the_projects_index_is_beside_its_releases() {
 }
 
 #[test]
-fn nothing_is_built_while_updates_are_off() {
-    let build = |enabled| {
+fn nothing_is_built_while_updates_are_off_and_no_client_is_kept() {
+    let build = |enabled, keep_clients| {
         let settings = UpdatesSettings {
             enabled,
+            keep_clients,
             ..UpdatesSettings::default()
         };
         let releases = Arc::new(Sums(None));
         build(&settings, None, None, releases, &HttpSettings::default()).unwrap()
     };
-    assert!(build(false).is_none());
-    assert!(build(true).is_some());
+    assert!(build(false, false).is_none());
+    assert!(build(true, false).is_some());
+    assert!(build(false, true).is_some());
+}
+
+#[tokio::test]
+async fn the_index_of_one_release_is_read_from_that_release_and_no_other() {
+    let bytes = index("paapeos", "v0.14.0", PUBLISHED);
+    let other = index("paapeos", "v0.13.0", PUBLISHED);
+    let source = site(vec![
+        ("/v0.14.0/index.json", page(bytes.clone())),
+        ("/v0.15.0/index.json", page(other)),
+    ])
+    .await;
+    let at = |version: &str| IndexPlace::Release {
+        version: version.into(),
+    };
+    let indexes = adapter(Some(&source), listing("index.json", &bytes));
+    let read = indexes.read(&at("0.14.0")).await.unwrap();
+    // Told by the address of every release's, so that the next updates it.
+    assert_eq!(read.address, format!("{source}/index.json"));
+    assert!(matches!(read.trust, Trust::Signed { .. }));
+    not_trusted(indexes.read(&at("0.15.0")).await, "of another");
+    assert!(matches!(
+        indexes.read(&at("0.16.0")).await,
+        Err(IndexFailure::Unreachable(_))
+    ));
+    // Its sums must list it.
+    let unsigned = adapter(Some(&source), Sums(None));
+    not_trusted(unsigned.read(&at("0.14.0")).await, "cannot be checked");
 }
 
 #[tokio::test]

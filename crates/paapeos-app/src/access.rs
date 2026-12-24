@@ -570,6 +570,7 @@ impl Service {
             study: root.study.clone(),
             studio: root.studio.clone(),
             updates: root.updates.clone(),
+            programs: root.programs.clone(),
             sections: root.sections.clone(),
             settings: root.settings.clone(),
             people: root.people.clone(),

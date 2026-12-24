@@ -63,6 +63,8 @@ pub(crate) struct Runtime {
     pub comms: Option<Arc<Comms>>,
     /// The machine pool, when on.
     pub pool: Option<Arc<Pool>>,
+    /// The programs kept for devices, also while updates are off (ADR 59).
+    pub programs: Option<Arc<paapeos_app::updates::Programs>>,
     /// Updates, when on (ADR 34).
     pub updates: Option<Arc<paapeos_app::updates::Updates>>,
     /// Whether installed apps are on: they learn of services at start.
@@ -160,6 +162,9 @@ impl Runtime {
         }
         if let Some(pool) = &self.pool {
             service = service.with_pool(pool.clone());
+        }
+        if let Some(programs) = &self.programs {
+            service = service.with_programs(programs.clone());
         }
         if let Some(updates) = &self.updates {
             service = service.with_updates(updates.clone());

@@ -67,7 +67,7 @@ impl Hosts {
 impl Indexes for Hosts {
     async fn read(&self, place: &IndexPlace) -> Result<ReadIndex, IndexFailure> {
         let (at, address, trust) = match place {
-            IndexPlace::Project => (
+            IndexPlace::Project | IndexPlace::Release { .. } => (
                 "project",
                 "https://example.org/latest/index.json",
                 Trust::Signed {

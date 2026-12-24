@@ -15,15 +15,16 @@ use paapeos_core::model::{Principal, WorkloadRef};
 use paapeos_core::ports::{ProviderError, ProviderResult, StateStore};
 use paapeos_core::presentation::ui::{Block, Screen};
 use paapeos_core::sections::is_slug;
-use paapeos_core::updates::index::{Entry, EntryKind, Fit, Offer, OfferFile, Offers};
+use paapeos_core::updates::index::{Entry, EntryKind, Fit, Offer, OfferFile, Offers, PROJECT};
 use paapeos_core::updates::view::{Refusal, RefusalKind};
 use paapeos_core::updates::{
-    FileAt, IndexFailure, Indexes, Installed, InstalledItem, Inventory, ItemHealth, ItemKind,
-    ItemRef, Traits, Updater,
+    FileAt, IndexFailure, IndexPlace, Indexes, Installed, InstalledItem, Inventory, ItemHealth,
+    ItemKind, ItemRef, Traits, Updater,
 };
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 
 /// Where what is kept is recorded, by the program's key.
@@ -238,6 +239,9 @@ pub struct Programs {
     directory: Option<PathBuf>,
     /// One change of the records and the files at a time.
     writing: tokio::sync::Mutex<()>,
+    /// Whether the project's releases could not be reached for the client
+    /// this server keeps by itself.
+    away: AtomicBool,
 }
 
 impl Programs {
@@ -257,6 +261,7 @@ impl Programs {
             indexes,
             directory,
             writing: tokio::sync::Mutex::new(()),
+            away: AtomicBool::new(false),
         }
     }
 
@@ -520,6 +525,78 @@ impl Programs {
         self.fetch(before, &offered).await
     }
 
+    /// Keeps the project's own program `key` at this server's version, for
+    /// the devices that have none yet, without anybody asking (ADR 86). What
+    /// an operator chose stays as it is: another index's, or a newer one.
+    /// Answers whether it was downloaded now.
+    ///
+    /// # Errors
+    ///
+    /// A [`Refusal`]: nowhere to keep it, the release cannot be reached or
+    /// is not signed, or it has no such program at this version.
+    pub async fn keep_own(&self, key: &str) -> Result<bool, Refusal> {
+        self.directory()?;
+        let version = self.looks.server().cloned().ok_or_else(|| {
+            refused(
+                RefusalKind::Conflict,
+                "this server's version cannot be read",
+            )
+        })?;
+        let _one = self.writing.lock().await;
+        let before = self.kept(key).await?;
+        if let Some(kept) = &before {
+            let own = kept.index == PROJECT && kept.now.version <= version;
+            if !own || (kept.now.version == version && self.present(key, &kept.now).await) {
+                return Ok(false);
+            }
+        }
+        let indexes = self
+            .indexes
+            .as_ref()
+            .ok_or_else(|| refused(RefusalKind::Unavailable, "nothing here reads indexes"))?;
+        let place = IndexPlace::Release {
+            version: version.to_string(),
+        };
+        let read = match indexes.read(&place).await {
+            // A mirror may hold the last index alone: the entry is taken
+            // only at this very version.
+            Err(IndexFailure::Unreachable(_)) => indexes.read(&IndexPlace::Project).await,
+            read => read,
+        };
+        self.away.store(
+            matches!(read, Err(IndexFailure::Unreachable(_))),
+            Ordering::Relaxed,
+        );
+        let read = read.map_err(not_taken)?;
+        let entry = read
+            .index
+            .entry(key)
+            .filter(|entry| entry.version == version)
+            .cloned()
+            .ok_or_else(|| {
+                refused(
+                    RefusalKind::NotFound,
+                    format!("the project's index has no {key} {version}"),
+                )
+            })?;
+        let offered = Offered {
+            fit: Fit::Fits,
+            index: read.index.id,
+            address: read.address,
+            trust: read.trust,
+            entry,
+        };
+        keepable(&offered)?;
+        self.fetch(before, &offered).await.map(|_| true)
+    }
+
+    /// Whether the last try at [`keep_own`](Self::keep_own) found no way to
+    /// the project's releases.
+    #[must_use]
+    pub fn releases_away(&self) -> bool {
+        self.away.load(Ordering::Relaxed)
+    }
+
     async fn forget(&self, key: &str) -> Result<(), Refusal> {
         let _one = self.writing.lock().await;
         let kept = self.kept(key).await?.ok_or_else(|| not_kept(key))?;
@@ -717,14 +794,42 @@ impl Updates {
 }
 
 impl crate::Service {
-    /// What the house's devices are offered, as `caller` reads it; nothing
-    /// while updates are off.
+    /// Keeps `programs` for devices, also while updates are off.
+    #[must_use]
+    pub fn with_programs(mut self, programs: Arc<Programs>) -> crate::Service {
+        self.programs = Some(programs);
+        self
+    }
+
+    /// The programs kept, when the server was built to keep any.
+    #[must_use]
+    pub fn programs(&self) -> Option<&Arc<Programs>> {
+        self.programs
+            .as_ref()
+            .or_else(|| self.updates().and_then(|updates| updates.programs()))
+    }
+
+    /// The project's own clients kept here: public releases, which whoever
+    /// reaches the server may take (ADR 86). Never what an operator kept
+    /// from another index.
+    ///
+    /// # Errors
+    ///
+    /// When the state store cannot be read.
+    pub async fn own_clients(&self) -> Result<Offers, Refusal> {
+        let mut offers = self.program_offers(None).await?;
+        offers.programs.retain(|offer| offer.index == PROJECT);
+        Ok(offers)
+    }
+
+    /// What the devices are offered, as `caller` reads it; nothing while
+    /// updates are off and no client is kept.
     ///
     /// # Errors
     ///
     /// When the state store cannot be read.
     pub async fn program_offers(&self, caller: Option<&Principal>) -> Result<Offers, Refusal> {
-        match self.updates().and_then(|updates| updates.programs()) {
+        match self.programs() {
             Some(programs) => programs.offers(may_act(caller)).await,
             None => Ok(Offers::default()),
         }
@@ -777,7 +882,7 @@ impl crate::Service {
         reader: Option<Reader>,
         shell: bool,
     ) -> Screen {
-        let programs = self.updates().and_then(|updates| updates.programs());
+        let programs = self.programs();
         let offers = self.program_offers(tx.caller).await;
         let place = Place {
             offers: offers.as_ref(),
@@ -795,8 +900,6 @@ impl crate::Service {
     ///
     /// `not_found` for any `key` while updates are off.
     pub fn programs_with(&self, key: &str) -> Result<&Arc<Programs>, Refusal> {
-        self.updates()
-            .and_then(|updates| updates.programs())
-            .ok_or_else(|| not_kept(key))
+        self.programs().ok_or_else(|| not_kept(key))
     }
 }

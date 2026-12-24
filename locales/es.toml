@@ -445,7 +445,6 @@
 "connect.cookies.allow" = "Permita cookies para {host}."
 "connect.retry" = "Intentar de nuevo"
 "connect.back" = "Volver"
-"auth.login_failed" = "Ese token no es válido."
 "auth.login_failed" = "Token no válido."
 "attention.job" = "Tarea programada con fallos"
 "attention.storage" = "Problema de almacenamiento"
