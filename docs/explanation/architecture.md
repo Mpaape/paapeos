@@ -49,7 +49,7 @@ the core.
 | `paapeos-core` | The contract every client uses. Domain: model, ports, service registry types, the aggregates of the JSON API (`api`), the kernel's part of the configuration. Presentation (`presentation::{ui, i18n, format}`): screen blocks, translations, formatting. No I/O. | nothing internal |
 | `paapeos-app` | Use cases. Calls ports concurrently with a time limit, reuses each module's data for a few seconds, and builds every screen as blocks (`screens`). | core |
 | `paapeos-providers` | Outbound adapters, one module per kind of service, and the registry that builds them from `[[services]]`. Reads `[http]`, and migrates the deprecated `[providers]` section. | core |
-| `paapeos-store` | paapeOS's own state: the audit log, the health history, the browser sessions, the machine pool's machines, tasks, attempts and output, the installed apps and their manifests, the event log, notifications, and small key-value state, in one redb file or in memory. Reads `[state]`. | core |
+| `paapeos-store` | paapeOS's own state: the audit log, the health history, a day and a month of a few numbers, the browser sessions, the machine pool's machines, tasks, attempts and output, the installed apps and their manifests, the event log, notifications, and small key-value state, in one redb file or in memory. Reads `[state]`. | core |
 | `paapeos-web` | Inbound adapter. A route catalog with each route's access rule, controllers (pages, JSON API, MCP, sign-in, actions, system), API tokens and sessions, one renderer of screen blocks. Reads `[server]` and `[auth]`. | core, app |
 | `paaped` | The composition root: splits the configuration file between the layers, builds the configured adapters and the store, serves. | all |
 | `paapeos-client` | A typed HTTP client of the JSON API and the MCP endpoint, for Rust front ends. Reads answers into the server's own types, all from `paapeos-core` (`model`, `api`, `presentation::ui`). | core |
@@ -99,6 +99,28 @@ Every piece of data on a screen is a `Section<T>`:
 There is no fourth state and no default value. A front end cannot draw a
 number that no service supplied, and an unreachable service is itself
 something that needs attention, never a green screen.
+
+## What is kept of the numbers
+
+The screens show what a service reported now. So that a figure can also show
+the day before, the last day and the last month, the server keeps a few of the
+numbers it reads (the `MeasureHistory` port, ADR 88): a machine's processor,
+memory and root filesystem, a pool's space used, a disk's temperature and how
+long a passing check took to answer.
+
+The round that samples health and what needs attention records them; nothing
+is asked of a service for this. Each series is two rings of fixed size, 96
+quarters of an hour and 32 days (from midnight UTC), and a slot holds the mean
+of what it got. A slot with no reading is unknown, never zero. A series is
+kept under the source that said it, so whoever does not see the source does
+not see its numbers.
+
+The cost does not grow with time: 524 bytes a series, so about 138 KB for 50
+machines, 4 pools and 60 checks, and at most 512 series (a new one past that is
+not kept). A series with no reading for 35 days is forgotten. `[state]
+history_days = 0` keeps none of them, and without `[state] path` they live in
+memory and are lost on restart. A metrics provider, where one is configured,
+is asked for its own series as before.
 
 ## Where a change belongs
 

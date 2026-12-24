@@ -540,6 +540,7 @@ impl Service {
             watch_wait: root.watch_wait,
             opens: root.opens.clone(),
             health_history: root.health_history.clone(),
+            measures: root.measures.clone(),
             retention: root.retention,
             network: root.network.clone(),
             networking: root.networking.clone(),

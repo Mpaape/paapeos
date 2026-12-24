@@ -696,6 +696,7 @@ async fn serve(
         state: stores.state.clone(),
         audit: stores.audit.clone(),
         history: stores.history.clone(),
+        measures: stores.measures.clone(),
         study: stores.study.clone(),
         speedtest: Arc::new(paapeos_app::speedtest::SpeedTestHandle::new()),
         renewals: Arc::default(),
