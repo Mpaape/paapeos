@@ -103,10 +103,9 @@ impl Lab {
             let line = lines
                 .next()
                 .unwrap_or_else(|| {
-                    panic!(
-                        "the lab stopped; see {}",
-                        dir.path().join("paaped.log").display()
-                    )
+                    // Its directory goes with this test: say what it holds.
+                    let log = std::fs::read(dir.path().join("paaped.log")).unwrap_or_default();
+                    panic!("the lab stopped:\n{}", String::from_utf8_lossy(&log))
                 })
                 .expect("a line");
             if let Some(shell) = line.strip_prefix("SHELL_URL=") {
