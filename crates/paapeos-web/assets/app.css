@@ -56,8 +56,12 @@
   --shadow-2: 0 12px 32px rgb(0 0 0/.5);
   --scrim: rgb(0 0 0/.55);
   --r: 0.40;
-  --mark: -.02em .01em #27e3ff,.02em -.01em #ff2f92;
-  --mark-style: italic;
+  --wordmark: -.02em .01em #27e3ff,.02em -.01em #ff2f92;
+  --wordmark-style: italic;
+  --on-wall: #ffffff;
+  --veil: rgb(0 0 0/0.00);
+  --wallpaper: url("/shell/wallpapers/night-city.webp");
+  --wallpaper-place: initial;
   color-scheme: dark;
 }
 
@@ -82,7 +86,7 @@ main:focus { outline: none; }
 .skip:focus { left: var(--sp-2); }
 
 /* ---- Brand: the wordmark of the home --------------------------------- */
-.brand { display: inline-flex; align-items: center; min-height: var(--touch); max-width: 100%; color: var(--ink); text-decoration: none; font: var(--mark-style) 900 var(--fs-2xl)/1.12 var(--display); letter-spacing: -.07em; word-spacing: .16em; text-shadow: var(--mark); }
+.brand { display: inline-flex; align-items: center; min-height: var(--touch); max-width: 100%; color: var(--ink); text-decoration: none; font: var(--wordmark-style) 900 var(--fs-2xl)/1.12 var(--display); letter-spacing: -.07em; word-spacing: .16em; text-shadow: var(--wordmark); }
 .brand span { overflow-wrap: anywhere; padding-right: .1em; }
 .brand:hover { text-decoration: none; }
 

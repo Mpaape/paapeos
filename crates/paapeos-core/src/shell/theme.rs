@@ -845,6 +845,40 @@ fn css_rgba(c: Rgb, alpha: f64) -> String {
     format!("rgb({} {} {}/{:.3})", c.0, c.1, c.2, alpha)
 }
 
+/// The plain layer over the wallpaper.
+fn veil_of(t: &Theme) -> String {
+    let veil = f64::from(t.wallpaper.veil()) / 100.0;
+    match t.base {
+        Base::Dark => format!("rgb(0 0 0/{veil:.2})"),
+        Base::Light => format!("rgb(255 255 255/{veil:.2})"),
+    }
+}
+
+/// The wallpaper, as an image of a stylesheet.
+fn wall_of(t: &Theme) -> String {
+    match &t.wallpaper {
+        Wallpaper::BuiltIn {
+            name: WallpaperName::City,
+            ..
+        } if t.base == Base::Dark => "url(\"/shell/wallpapers/night-city.png\")".to_owned(),
+        Wallpaper::BuiltIn { name, .. } => {
+            format!(
+                "url(\"/shell/wallpapers/{}-{}.svg\")",
+                name.slug(),
+                t.base.slug()
+            )
+        }
+        Wallpaper::Gradient { colors, angle, .. } => format!(
+            "linear-gradient({angle}deg,{})",
+            colors
+                .iter()
+                .map(ToString::to_string)
+                .collect::<Vec<_>>()
+                .join(",")
+        ),
+    }
+}
+
 fn variables(t: &Theme) -> Vec<(&'static str, String)> {
     let c = |role| t.colors.get(role);
     let g = glass(t.transparency);
@@ -937,39 +971,8 @@ fn variables(t: &Theme) -> Vec<(&'static str, String)> {
             )
         },
     ));
-    let veil = f64::from(t.wallpaper.veil()) / 100.0;
-    out.push((
-        "--veil",
-        if dark {
-            format!("rgb(0 0 0/{veil:.2})")
-        } else {
-            format!("rgb(255 255 255/{veil:.2})")
-        },
-    ));
-    out.push((
-        "--wall",
-        match &t.wallpaper {
-            Wallpaper::BuiltIn {
-                name: WallpaperName::City,
-                ..
-            } if dark => "url(\"/shell/wallpapers/night-city.png\")".to_owned(),
-            Wallpaper::BuiltIn { name, .. } => {
-                format!(
-                    "url(\"/shell/wallpapers/{}-{}.svg\")",
-                    name.slug(),
-                    t.base.slug()
-                )
-            }
-            Wallpaper::Gradient { colors, angle, .. } => format!(
-                "linear-gradient({angle}deg,{})",
-                colors
-                    .iter()
-                    .map(ToString::to_string)
-                    .collect::<Vec<_>>()
-                    .join(",")
-            ),
-        },
-    ));
+    out.push(("--veil", veil_of(t)));
+    out.push(("--wall", wall_of(t)));
     let by_base: [(&'static str, &str, &str); 8] = [
         ("--fill", "rgb(13 27 34/.07)", "rgb(255 255 255/.09)"),
         ("--fill2", "rgb(13 27 34/.42)", "rgb(255 255 255/.40)"),
@@ -1125,7 +1128,7 @@ fn page_variables(original: &Theme) -> Vec<(&'static str, String)> {
     // home draws it so.
     let split = t.motion == Motion::Glitch;
     out.push((
-        "--mark",
+        "--wordmark",
         if split {
             format!("-.02em .01em {},.02em -.01em {accent}", c(Role::AccentGlow))
         } else {
@@ -1133,8 +1136,33 @@ fn page_variables(original: &Theme) -> Vec<(&'static str, String)> {
         },
     ));
     out.push((
-        "--mark-style",
+        "--wordmark-style",
         if split { "italic" } else { "normal" }.to_string(),
+    ));
+    // Before the sign-in the wallpaper stands behind the panel (ADR 86).
+    out.push(("--on-wall", c(Role::TextOnWallpaper).to_string()));
+    out.push(("--veil", veil_of(t)));
+    let city = matches!(
+        &t.wallpaper,
+        Wallpaper::BuiltIn {
+            name: WallpaperName::City,
+            ..
+        }
+    ) && dark;
+    out.push((
+        "--wallpaper",
+        if city {
+            // The same picture as the shell's, compressed.
+            "url(\"/shell/wallpapers/night-city.webp\")".to_string()
+        } else {
+            wall_of(t)
+        },
+    ));
+    // The page itself places the city, whose moon holds the hour and the
+    // code: `initial` leaves it to it.
+    out.push((
+        "--wallpaper-place",
+        if city { "initial" } else { "center/cover" }.to_string(),
     ));
     out.push(("color-scheme", t.base.slug().to_string()));
     out
@@ -2037,10 +2065,19 @@ mod tests {
         assert_eq!(variables["--bg"], "#08070f");
         assert_eq!(variables["--accent"], "#ff2f92");
         assert_eq!(
-            variables["--mark"],
+            variables["--wordmark"],
             "-.02em .01em #27e3ff,.02em -.01em #ff2f92"
         );
         assert_eq!(variables["color-scheme"], "dark");
+        assert!(variables["--wallpaper"].contains("night-city.webp"));
+        assert_eq!(variables["--wallpaper-place"], "initial");
+        let other: std::collections::BTreeMap<_, _> = builtin("tokyo-night")
+            .unwrap()
+            .page_variables()
+            .into_iter()
+            .collect();
+        assert!(other["--wallpaper"].contains("/pane-dark.svg"));
+        assert_eq!(other["--wallpaper-place"], "center/cover");
         for (name, value) in variables {
             assert!(name.starts_with("--") || name == "color-scheme");
             assert!(
