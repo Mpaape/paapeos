@@ -32,11 +32,19 @@ from also ends what it approved.
 
 ## A program or a television
 
-These show an eight-letter code such as `BCDF-GHJK` with a link and a QR code
-([RFC 8628](https://www.rfc-editor.org/rfc/rfc8628)). Open the link, or type
-the code on `/device`, and then type a code that the device shows. The
-Android application asks for a name first, and its request is answered as a
-browser's is: a member on the local network is approved by choosing the code.
+A program shows an eight-letter code such as `BCDF-GHJK` with a link
+([RFC 8628](https://www.rfc-editor.org/rfc/rfc8628)), the desktop application
+with a QR code too, and the verification code. Open the link, or type the
+letters on `/device`, and then type the verification code.
+
+A television shows the QR code of its link and the verification code, without
+the letters. Read the QR code with a phone that is signed in. An administrator
+can also open `/device`, where the request is listed; anybody else needs the
+QR code.
+
+The Android application asks for a name first, and its request is answered as
+a browser's is: a member on the local network is approved by choosing the
+code.
 
 You can also approve from a terminal configured with your own API token:
 `paapeos devices approve BCDF-GHJK --role viewer --remember`. It shows what

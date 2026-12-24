@@ -221,8 +221,9 @@ Both are public, as everything in the page is.
 A television that needs a user asks for access by itself when it opens. Over
 the moon it shows the verification code: two digits on the local network, six
 from anywhere else. The panel at the left says what to do: read the QR code
-with a phone that is signed in, or open the address of the server there, and
-give the code. The television goes on by itself once somebody approves it.
+with a phone that is signed in, and give the code. An administrator can open
+the address of the server instead, where the request is listed; anybody else
+needs the QR code. The television goes on by itself once somebody approves it.
 
 **New code** has the focus, and asks for another at any time. A request that
 nobody answers in five minutes is asked again by itself, twelve times, which
