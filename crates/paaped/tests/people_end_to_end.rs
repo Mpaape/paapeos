@@ -333,28 +333,14 @@ async fn a_person_is_invited_by_qr_code_from_the_screens_alone() {
     .await;
     saved(status, &body);
 
-    // ---- Invited: her page links to the invitation, which asks who asks.
+    // ---- Invited: her page links to the invitation. Looking makes nothing.
     let (_, shown) = page(&lab, person, &cookie).await;
     assert!(shown.contains("href=\"/device/invite?for=ana\""), "{shown}");
     let invite = "device/invite?for=ana";
-    let (status, refused) = submit(
-        &lab,
-        &cookie,
-        invite,
-        &["/device/invite"],
-        &[("token", "not the token")],
-    )
-    .await;
-    assert_eq!(status, 403, "a session's cookie alone invites nobody");
-    assert!(!refused.contains("/device/enrol#"), "{refused}");
-    let (status, made) = submit(
-        &lab,
-        &cookie,
-        invite,
-        &["/device/invite"],
-        &[("token", support::OPERATOR_TOKEN)],
-    )
-    .await;
+    let (status, asked) = page(&lab, invite, &cookie).await;
+    assert_eq!(status, 200);
+    assert!(!asked.contains("/device/enrol#"), "{asked}");
+    let (status, made) = submit(&lab, &cookie, invite, &["/device/invite"], &[]).await;
     assert_eq!(status, 200, "{made}");
     assert!(made.contains("<svg"), "a QR code: {made}");
     let ticket: String = made
