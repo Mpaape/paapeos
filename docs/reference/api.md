@@ -491,6 +491,7 @@ only the `app` route, and the use case decides what the app may read (see
 | `POST` | `/login/sso` | page | public | Sign in with the identity provider (next, remember, fresh: ask the provider for the password again): a page that moves on there by itself (a `Refresh` header and a link, not a redirect), with PKCE, state and nonce; same site only |
 | `GET` | `/login/sso/callback` | page | public | Where the identity provider sends the browser back (state, code, iss, error): checks the ID token and opens a session |
 | `POST` | `/login/sso/logout` | api | public | Back-channel logout from the identity provider (form: logout_token): ends the sessions it names |
+| `GET` | `/login/continue` | page | public | Go on to an [application behind the reverse proxy](#applications-behind-the-reverse-proxy) (`to`, `try`): a page that moves on there with a ticket for whoever is signed in and granted it, else to sign in first |
 | `GET` | `/login/device` | page | public | The page of a browser that waits to be let in: its verification code, looked at again until answered (`every`: the command for each kind of installation) |
 | `GET` | `/login/device/state` | page | public | How the request of this browser stands, for the waiting page's script: `{"state": "waiting"}`, `quiet` (nobody answered for a minute), `answered`, `none`, or `removed` for a browser whose approval was undone |
 | `POST` | `/login/administrator` | page | public | Create the first administrator (name), for the browser that `paaped approve` let in; same site only, audited |
@@ -882,6 +883,7 @@ Where a person creates things with the lab's machines ([ADR 29](../adr/0029-stud
 
 | Method | Path | Kind | Access | Summary |
 |---|---|---|---|---|
+| `GET` | `/forward-auth` | system | public | Asked by a reverse proxy: whether a request may go on to its application ([below](#applications-behind-the-reverse-proxy)); `404` without `[forward_auth]` |
 | `GET` | `/healthz` | system | public | Liveness probe |
 | `GET` | `/assets/{file}` | system | public | Files of the web interface: app.css, pwa.js, icon.svg and the app icons |
 | `GET` | `/tv/` | system | public | The television client when `PAAPEOS_TV_ASSETS` is set |
@@ -954,6 +956,31 @@ A program that signed in from another device (`paapeos login`) sends its own cre
 
 
 How to switch it on, step by step: [Turn on token sign-in](../how-to/enable-token-login.md).
+
+## Applications behind the reverse proxy
+
+With [`[forward_auth]`](configuration.md#forward_auth) a reverse proxy asks paapeOS about each request to an application before passing it on ([how](../how-to/put-apps-behind-the-same-provider.md#way-2-forward-authentication-at-the-reverse-proxy), [ADR 85](../adr/0085-forward-authentication.md)).
+
+`GET /forward-auth` reads `X-Forwarded-Method`, `X-Forwarded-Proto`, `X-Forwarded-Host` and `X-Forwarded-Uri`, and of the browser's own headers `Cookie`, `Accept`, `Sec-Fetch-Mode`, `Sec-Fetch-Dest` and `Sec-WebSocket-Key`. It never reads `Authorization`. The first row that applies answers, always with `Cache-Control: no-store`:
+
+| When | Answer |
+|---|---|
+| The peer is not in `server.trusted_proxies` | `403 {"error":"not_a_proxy"}` |
+| No entry names the host, or it is missing or sent twice | `403 {"error":"unknown_host"}` |
+| The request came by `http` | `GET` and `HEAD`: `302` to the same address by `https`. Anything else, and a scheme that is not said: `401` as below |
+| `GET /.paapeos/enter?ticket=…` | `302` to the page asked for, with the pass; or `302` to `/login/continue?…&problem=cookie` |
+| Any other path under `/.paapeos/` | `404 {"error":"not_found"}` |
+| A path under one of the entry's `skip` | `200`, with no name |
+| A valid pass, whose session lives and whose person is granted `open` | `200`; with `identity_headers`, also `Remote-User`, `Remote-Name` and `Remote-Groups` |
+| A page being opened | `302` to `/login/continue?to=…&try=…`, with the cookie `__Host-paapeos_try` |
+| Anything else: a script, a program, a frame, a web socket | `401 {"error":"sign_in_required","sign_in":"<address>"}` |
+| The state store cannot be read or written | `503 {"error":"unavailable"}` |
+
+A page being opened is a `GET` that opens no web socket, with `Sec-Fetch-Mode: navigate` and `Sec-Fetch-Dest: document`, or without `Sec-Fetch-Mode` and with an `Accept` that has `text/html`.
+
+`/.paapeos/` is reserved on the host of every application: the proxy answers it from `/forward-auth`, and the application never sees it.
+
+`GET /login/continue?to=<address>&try=<challenge>` is a page for people. `to` is an `https` address whose host an entry names; any other answers `404`. Who is signed in and granted `open` is sent on with a ticket, good for 60 seconds, once, and only in the browser that asked. Who is signed in and not granted gets `403`. A bearer token gets `403 {"error":"browser_session_required"}`: only a person's browser session opens an application.
 
 ## Machine pool
 

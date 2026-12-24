@@ -157,6 +157,8 @@ summary { display: flex; align-items: center; min-height: 44px; font-weight: 600
 details code { overflow-wrap: anywhere; font-size: 13px; }
 
 .lines > * { display: block; }
+.labelled { display: flex; flex-wrap: wrap; column-gap: var(--g3); }
+.labelled b { min-width: 0; overflow-wrap: anywhere; }
 .lines a { color: #6beaff; font-weight: 650; text-decoration: none; }
 @media (max-width: 379px) {
   body, .zone p { font-size: 15px; }

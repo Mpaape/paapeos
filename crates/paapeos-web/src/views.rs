@@ -54,6 +54,8 @@ pub struct Ctx<'a> {
     pub titles: bool,
     /// Whether the reader follows requests of films and series.
     pub requests: bool,
+    /// The applications behind the reverse proxy (ADR 85).
+    pub(crate) forward_auth: Option<&'a paapeos_core::forward_auth::ForwardAuth>,
 }
 
 /// What a command left to say on the page it came back to: one of three
@@ -603,6 +605,60 @@ pub(crate) fn sso_leaving(cx: &Ctx, provider: &str, url: &str) -> Html {
         p { a class="button primary wide" href=(url) rel="noreferrer" { (cx.t("auth.sso_continue")) } }
     };
     bare(cx, &title, body)
+}
+
+/// On the way to an application behind the reverse proxy: the page moves on
+/// by itself, and this link does the same.
+pub(crate) fn forward_continuing(cx: &Ctx, app: &str, url: &str) -> Html {
+    let title = cx.t("forward.continuing").replace("{app}", app);
+    let body = html! {
+        h1 { (title) }
+        span class="spinner" aria-hidden="true" {}
+        p { a class="button wide" href=(url) rel="noreferrer" { (cx.t("auth.sso_continue")) } }
+    };
+    bare(cx, &title, body)
+}
+
+/// Signed in as `user`, who is not granted the application `app`.
+pub(crate) fn forward_denied(cx: &Ctx, app: &str, user: &str, sign_in: &str) -> Html {
+    let title = cx.t("forward.denied");
+    let who = cx.t("forward.denied_who");
+    let body = html! {
+        h1 { (title) }
+        p class="lead" { (who.replace("{app}", app).replace("{user}", user)) }
+        p class="hint" { (cx.t("forward.denied_how")) }
+        p { a class="button primary wide" href=(sign_in) { (cx.t("forward.other_user")) } }
+        p { a class="button wide" href="/" { (cx.t("forward.open_paapeos")) } }
+    };
+    bare(cx, title, body)
+}
+
+/// Asked to go on to an address that `[forward_auth]` does not name.
+pub(crate) fn forward_unknown(cx: &Ctx) -> Html {
+    let title = cx.t("forward.unknown");
+    let body = html! {
+        h1 { (title) }
+        p class="lead" { (cx.t("forward.unknown_why")) }
+        p { a class="button primary wide" href="/" { (cx.t("forward.open_paapeos")) } }
+    };
+    bare(cx, title, body)
+}
+
+/// The browser came back from paapeOS without the cookie of the
+/// application's host.
+pub(crate) fn forward_cookie(cx: &Ctx, host: &str, again: &str) -> Html {
+    let title = cx.t("forward.cookie");
+    let (before, after) = cx
+        .t("forward.cookie_how")
+        .split_once("{host}")
+        .unwrap_or_default();
+    let body = html! {
+        h1 { (title) }
+        p class="lead" { (cx.t("forward.cookie_why")) }
+        p class="lead" { (before) strong { (host) } (after) }
+        p { a class="button primary wide" href=(again) rel="noreferrer" { (cx.t("forward.try_again")) } }
+    };
+    bare(cx, title, body)
 }
 
 /// Signed out of a session opened with the provider: a link to sign out at

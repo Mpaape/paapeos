@@ -13,6 +13,7 @@ pub(crate) mod known;
 
 use crate::auth::{CommandLine, Door, Installation, DEVICE_LOGIN_PATH};
 use crate::controllers::device::{ADMINISTRATOR_PATH, APPROVE_PATH};
+use crate::controllers::forward_auth::application_of;
 use crate::icons::icon;
 use crate::percent_encode;
 use crate::views::Ctx;
@@ -358,7 +359,43 @@ pub(crate) fn sign_in(cx: &Ctx, page: &SignIn) -> Html {
     }
 }
 
+/// Signing in to go on to an application behind the reverse proxy (ADR 85):
+/// which one, and where it is, before anything is pressed.
+fn onto_an_application(
+    cx: &Ctx,
+    page: &SignIn,
+    app: &paapeos_core::forward_auth::Entry,
+    said: &dyn Fn(Html) -> Html,
+) -> Html {
+    let title = cx.t("auth.continue_to").replace("{app}", app.shown());
+    let by_device = |first| {
+        let path = onward("/login?with=device", page.next);
+        link(&path, cx.t("auth.with_device"), first)
+    };
+    let panel = Panel {
+        title: &title,
+        close: None,
+        frame: Frame::Base,
+        zone: said(html! {
+            p class="labelled" { span { (cx.t("auth.address")) } " " b { (app.host) } }
+        }),
+        acts: html! {
+            @if let Some(provider) = page.provider {
+                (provider_button(cx, provider, page.next, page.remembers))
+            }
+            (by_device(page.provider.is_none()))
+        },
+        last: Some(ways(cx, page)),
+    };
+    gate(cx, &Moon::Hour, None, &panel)
+}
+
 fn ordinary(cx: &Ctx, page: &SignIn, said: &dyn Fn(Html) -> Html) -> Html {
+    if page.with == With::Any {
+        if let Some(app) = application_of(cx.forward_auth, page.next) {
+            return onto_an_application(cx, page, app, said);
+        }
+    }
     let title = cx.t("auth.title");
     if let (Some(provider), With::Any) = (page.provider, page.with) {
         let panel = Panel {

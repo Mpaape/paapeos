@@ -525,6 +525,29 @@ impl Sessions {
             .filter(|record| record.locked_at.is_none() && now < self.policy.ends_at(record)))
     }
 
+    /// Records that `record`, a live session just read, was used at `now`
+    /// by something that does not present its secret (a pass to an
+    /// application, ADR 85): its last use, at most every [`TOUCH_EVERY`]
+    /// seconds. Its secret stays as it is.
+    ///
+    /// # Errors
+    ///
+    /// [`SessionError::Store`] when the store fails.
+    pub async fn touch(&self, record: &SessionRecord, now: u64) -> Result<(), SessionError> {
+        if now.saturating_sub(record.last_used_at) < TOUCH_EVERY {
+            return Ok(());
+        }
+        let mut next = record.clone();
+        next.last_used_at = now;
+        next.expires_at = self.policy.expiry(&next);
+        // Another write that came first recorded a use too, or ended it.
+        self.store
+            .save(&next, Some(record.version))
+            .await
+            .map(|_| ())
+            .map_err(store_error)
+    }
+
     /// Opens a session at `now` (unix seconds) and records the sign-in.
     ///
     /// Expired sessions are dropped first. When the holder already has
@@ -2011,6 +2034,28 @@ mod tests {
             Checked::Invalid,
             "the thief is out too"
         );
+    }
+
+    #[tokio::test]
+    async fn a_use_without_the_secret_is_written_once_a_minute_and_keeps_the_secret() {
+        let lab = lab(true);
+        let opened = lab
+            .sessions
+            .open(new("s", 1, phone(), true), 0)
+            .await
+            .unwrap();
+        lab.sessions.touch(&opened, TOUCH_EVERY - 1).await.unwrap();
+        let read = || async { lab.sessions.session("s").await.unwrap().unwrap() };
+        assert_eq!(read().await.version, opened.version, "nothing written");
+        lab.sessions.touch(&opened, DAY).await.unwrap();
+        let used = read().await;
+        assert_eq!(used.last_used_at, DAY);
+        assert!(used.expires_at > opened.expires_at);
+        assert_eq!(used.secrets, opened.secrets);
+        // One that was ended meanwhile stays ended.
+        lab.sessions.end("s", DAY).await.unwrap();
+        lab.sessions.touch(&used, 2 * DAY).await.unwrap();
+        assert!(lab.sessions.session("s").await.unwrap().is_none());
     }
 
     /// A store whose writes all lose the race once, as when another tab

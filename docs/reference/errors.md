@@ -128,3 +128,21 @@ channel). Read the operation and the service before trying again.
 
 HTTP 503. The store or the audit log could not be used. When the request
 itself could not be recorded nothing was done; try again later.
+
+## Answers to a reverse proxy
+
+`GET /forward-auth` ([its table](api.md#applications-behind-the-reverse-proxy))
+answers with `{"error": "<word>"}` alone. A person may meet one when the proxy
+passes it on:
+
+| `error` | Status | What to do |
+|---|---|---|
+| `not_configured` | 404 | Write [`[forward_auth]`](configuration.md#forward_auth). |
+| `not_a_proxy` | 403 | Name the proxy's address in `server.trusted_proxies`. |
+| `unknown_host` | 403 | Give the host an entry in `[forward_auth.apps]`, or take the middleware off its router. |
+| `sign_in_required` | 401 | Open the address in `sign_in` with a browser. |
+| `not_found` | 404 | Nothing: `/.paapeos/` is reserved. |
+| `unavailable` | 503 | The state store or the audit log could not be used. The server's log says why. |
+
+`/login/continue` answers `403` with `browser_session_required` to a bearer
+token: programs do not open applications this way.

@@ -3,10 +3,10 @@
 //! for agents lists it, so the three cannot drift apart.
 
 use crate::controllers::{
-    actions, api, apps, catalog, comms, contract, credentials, device, files, games, gaming, home,
-    install, mcp, media_catalog, media_requests, media_subtitles, media_titles, media_watch,
-    messages, network, pages, personal, pool, projects, reports, security, session, settings_pages,
-    sso, study, system, topology, updates, workloads,
+    actions, api, apps, catalog, comms, contract, credentials, device, files, forward_auth, games,
+    gaming, home, install, mcp, media_catalog, media_requests, media_subtitles, media_titles,
+    media_watch, messages, network, pages, personal, pool, projects, reports, security, session,
+    settings_pages, sso, study, system, topology, updates, workloads,
 };
 use crate::shell;
 use crate::Shared;
@@ -1116,6 +1116,14 @@ fn core_catalog() -> Vec<Route> {
             Api,
             "Back-channel logout from the identity provider (form: logout_token): ends the sessions it names",
             || post(sso::backchannel),
+        )
+        .with(Access::Public),
+        route(
+            "GET",
+            "/login/continue",
+            Page,
+            "Go on to an application behind the reverse proxy (to, try): a page that moves on there with a ticket for whoever is signed in and granted it, else to sign in first",
+            || get(forward_auth::go_on),
         )
         .with(Access::Public),
         route(
@@ -2740,6 +2748,14 @@ fn core_catalog() -> Vec<Route> {
             System,
             "A logo of the dashboard-icons collection (Apache-2.0), for the shell",
             || get(shell::logo),
+        ),
+        // Answered outside the layers of the other routes (`crate::router`).
+        route(
+            "GET",
+            forward_auth::CHECK_PATH,
+            System,
+            "Asked by a reverse proxy: whether the request it holds (X-Forwarded-*, Cookie) may go on to its application; 200, a redirect to sign in, 401 or 403",
+            || get(forward_auth::check),
         ),
         route("GET", "/healthz", System, "Liveness probe", || {
             get(system::healthz)
