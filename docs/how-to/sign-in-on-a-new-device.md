@@ -34,7 +34,9 @@ from also ends what it approved.
 
 These show an eight-letter code such as `BCDF-GHJK` with a link and a QR code
 ([RFC 8628](https://www.rfc-editor.org/rfc/rfc8628)). Open the link, or type
-the code on `/device`, and then type a code that the device shows.
+the code on `/device`, and then type a code that the device shows. The
+Android application asks for a name first, and its request is answered as a
+browser's is: a member on the local network is approved by choosing the code.
 
 You can also approve from a terminal configured with your own API token:
 `paapeos devices approve BCDF-GHJK --role viewer --remember`. It shows what
