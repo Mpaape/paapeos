@@ -1517,6 +1517,14 @@ mod tests {
                             command: Command::call("media_request_cancel", serde_json::json!({})),
                         }),
                         image: Some("/api/v1/games/games/7/cover".to_string()),
+                        icon: Some("wallet".to_string()),
+                        mark: Some(Mark::Todo),
+                        value: Some("3 of 4".to_string()),
+                        picture: Some(Picture {
+                            path: Some("/api/v1/x".to_string()),
+                            alt: "The cover".to_string(),
+                            ..Picture::default()
+                        }),
                     }],
                 },
                 Block::Notice {
@@ -1536,6 +1544,60 @@ mod tests {
         let json = serde_json::to_string(&screen).expect("serializes");
         let back: Screen = serde_json::from_str(&json).expect("deserializes");
         assert_eq!(back, screen);
+    }
+
+    /// The pieces of ADR 87, in the JSON the record shows.
+    #[test]
+    fn the_pieces_of_an_app_s_screen_read_as_they_are_written() {
+        let place = |screen: &str| {
+            serde_json::json!({
+                "kind": "app_screen", "app": "bookmarks", "screen": screen, "item": null
+            })
+        };
+        let field = |kind: serde_json::Value| {
+            serde_json::json!({ "name": "x", "label": "X", "kind": kind, "required": false,
+                "value": "", "hint": null, "error": null, "group": null })
+        };
+        let written = serde_json::json!({ "module": "apps", "title": "All", "blocks": [
+            { "type": "places", "app": "bookmarks", "name": "Bookmarks", "icon": "apps",
+              "section": "apps", "places": [
+                { "title": "All", "target": place("all"), "current": true },
+                { "title": "By site", "target": place("by_site"), "current": false }
+            ] },
+            { "type": "main" },
+            { "type": "form", "title": "", "note": null,
+              "command": { "action": "open", "target": place("one") },
+              "fields": [
+                field(serde_json::json!({ "type": "date", "min": "2027-01-01" })),
+                field(serde_json::json!({ "type": "decimal", "places": 1, "step": "0.1", "unit": "kg" })),
+                field(serde_json::json!({ "type": "amount", "currency": "BRL", "places": 2 })),
+                field(serde_json::json!({ "type": "file", "kinds": ["image", "pdf", "text"],
+                    "max_bytes": 1024, "camera": true }))
+              ], "submit": "Open", "error": null },
+            { "type": "days", "title": "Last weeks", "note": null, "first": "2027-04-12",
+              "series": [ { "label": "Walk", "days": ["done", "rest", "none"] } ], "summary": "s" },
+            { "type": "chart", "title": "Weight", "note": null, "unit": "kg", "style": "line",
+              "start": 0, "step": 86400, "series": [], "summary": "s",
+              "axis": { "every": "day", "first": "2027-01-01", "labels": [] } }
+        ] });
+        let screen: Screen = serde_json::from_value(written.clone()).unwrap();
+        assert!(!screen.blocks.contains(&Block::Unknown));
+        assert_eq!(serde_json::to_value(&screen).unwrap(), written);
+        // What is not said is not in the JSON: no screen of before changes.
+        let card = serde_json::to_value(Card::default()).unwrap();
+        for new in ["icon", "mark", "value", "picture"] {
+            assert!(card.get(new).is_none(), "{new}");
+        }
+        // What an app sends of a picture, and a place without its item.
+        let sent: Picture = serde_json::from_str(r#"{ "id": "cover-7" }"#).unwrap();
+        assert_eq!(sent.id.as_deref(), Some("cover-7"));
+        let bare = r#"{ "kind": "app_screen", "app": "a", "screen": "b" }"#;
+        let bare: Target = serde_json::from_str(bare).unwrap();
+        assert!(matches!(bare, Target::AppScreen { item: None, .. }));
+        assert_eq!(bare.audience(), crate::model::Audience::Member);
+        // A word of a newer server is one this build does not know.
+        let newer: DayState = serde_json::from_str("\"moved\"").unwrap();
+        assert_eq!(newer, DayState::Unknown);
     }
 
     /// A screen with the pieces a screen of the machine pool uses.
