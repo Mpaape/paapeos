@@ -102,9 +102,8 @@ fn memory() -> Option<u64> {
 
 #[tokio::test(flavor = "current_thread")]
 async fn ten_thousand_checks_are_answered_from_memory() {
-    let path =
-        std::env::temp_dir().join(format!("paapeos-forward-auth-{}.redb", std::process::id()));
-    let router = server(&path);
+    let dir = tempfile::TempDir::with_prefix("paapeos-forward-auth-").unwrap();
+    let router = server(&dir.path().join("state.redb"));
     let send = |request: Request<Body>| {
         let router = router.clone();
         async move { router.oneshot(request).await.unwrap() }
@@ -160,6 +159,4 @@ async fn ten_thousand_checks_are_answered_from_memory() {
         println!("memory grew by {grown} kB");
         assert!(grown < 2_048, "{grown} kB");
     }
-    drop(router);
-    let _ = std::fs::remove_file(path);
 }
