@@ -302,7 +302,7 @@ before `settings`, in the environment or in the configuration.
   `paapeos people access` lets others.
 - `remove` and `restore` ask first; `--yes` skips it.
 
-### `paapeos people [list|show|add|rename|role|sees|remove|invite|sign-out|link|access|programs]`
+### `paapeos people [list|show|add|rename|role|sees|accounts|remove|invite|sign-out|link|access|programs]`
 
 The people of the house, their devices and accounts, and the programs
 ([ADR 44](../adr/0044-people-in-settings.md),
@@ -318,6 +318,9 @@ paapeos people                                     # name, role, devices, origin
 paapeos people show ana                            # what ana sees, her devices, her accounts
 paapeos people add ana --role member --display "Ana" --test
 paapeos people add ana --role member --display "Ana"
+paapeos people add bo --role member --account bo@example.org   # signs in with the identity provider; repeat --account
+paapeos people accounts ana ana@example.org        # exactly these addresses; none takes every one away
+paapeos people accounts ana --unlink ana@example.org   # the next sign-in links it anew; asks first, --yes skips it
 paapeos people invite ana                          # a single-use link and QR code for ana's device
 paapeos people invite ana BCDF-GHJK                # the code ana's new device shows; --yes skips the question
 paapeos people sees ana games files                # exactly these sections (of those that name their readers)

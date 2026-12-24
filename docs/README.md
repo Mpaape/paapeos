@@ -22,6 +22,7 @@ crate documentation.
 
 - [Add a service](how-to/add-a-service.md)
 - [Change settings from paapeOS](how-to/change-settings-from-paapeos.md): services, DNS and the interface, over a read-only file
+- [Sign in with Google](how-to/sign-in-with-google.md): people sign in with the account they have, each listed by its address
 - [Manage people](how-to/manage-people.md): add people, let their devices in, choose what they see, link their accounts, from Settings
 - [Turn on token sign-in](how-to/enable-token-login.md)
 - [Stay signed in on your devices](how-to/stay-signed-in.md), and see or revoke them

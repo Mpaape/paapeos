@@ -24,12 +24,12 @@ a new status.
 | [14](0014-app-protocol.md) | The app protocol over HTTP, and its threat model | 2026-12-15 | Proposed, amended by 65 |
 | [15](0015-event-bus.md) | A typed event bus over a durable log | 2026-12-15 | Proposed |
 | [16](0016-sections-as-data.md) | Sections are declared values | 2026-12-15 | Proposed |
-| [17](0017-single-sign-on.md) | Single sign-on: paapeOS as an OpenID Connect relying party | 2026-12-16 | Proposed |
+| [17](0017-single-sign-on.md) | Single sign-on: paapeOS as an OpenID Connect relying party | 2026-12-16 | Proposed, amended by 84 |
 | [18](0018-communications.md) | One outbound port for messages, a durable outbox, channels as adapters | 2026-12-16 | Proposed |
 | [19](0019-screens-are-the-front-end-contract.md) | Front ends open places and run commands as the screen carried them | 2026-12-17 | Proposed, amended by 65 |
 | [20](0020-binaries-install-themselves-as-services.md) | The binaries install themselves as services | 2026-12-17 | Proposed |
 | [21](0021-public-contract-and-extension.md) | A public contract that does not break silently, and extension by a separate process | 2026-12-17 | Proposed, amended by 67 |
-| [22](0022-credentials-and-audience.md) | Credentials of programs, and who sees what | 2026-12-17 | Proposed, amended by 49 and 52 |
+| [22](0022-credentials-and-audience.md) | Credentials of programs, and who sees what | 2026-12-17 | Proposed, amended by 49, 52 and 84 |
 | [23](0023-action-catalog.md) | One action catalog, one execution path, operations that can be asked | 2026-12-17 | Proposed |
 | [24](0024-neutral-workloads.md) | Workloads in neutral words, from several sources, with their diagnosis | 2026-12-17 | Proposed |
 | [25](0025-personal-modules.md) | A module is a personal capability shown by a declared section; sensitive ones are private by default | 2026-12-17 | Proposed, amended by 49 |
@@ -50,7 +50,7 @@ a new status.
 | [41](0041-android-client.md) | The Android client: the visual shell in the system's webview | 2026-12-19 | Proposed |
 | [42](0042-desktop-client.md) | The desktop client: the system's webview, the shell through a local scheme, the credential in the system's vault | 2026-12-18 | Accepted |
 | [43](0043-installers.md) | Installers: one checked line per system, and packages that only wrap the binaries | 2026-12-18 | Proposed |
-| [44](0044-people-in-settings.md) | People, their sign-in and their devices, set from Settings | 2026-12-18 | Accepted, amended by 49 |
+| [44](0044-people-in-settings.md) | People, their sign-in and their devices, set from Settings | 2026-12-18 | Accepted, amended by 49 and 84 |
 | [45](0045-networking.md) | Networking: declared probes, throughput and speed tests | 2026-12-19 | Proposed |
 | [46](0046-television-client-on-android-tv.md) | The television client on Android TV: the same module, in an installed application | 2026-12-19 | Accepted |
 | [47](0047-tizen-https.md) | HTTPS trust for installed television clients | 2026-12-20 | Proposed |
@@ -74,6 +74,7 @@ a new status.
 | [65](0065-what-an-apps-screen-may-hold.md) | What an app's screen may hold: its own declared actions as buttons and forms | 2026-12-23 | Proposed |
 | [66](0066-modules-are-neutral-apis.md) | Modules are neutral APIs, and the open program behind one is data | 2026-12-23 | Proposed |
 | [67](0067-apps-live-in-repositories-of-their-own.md) | Apps live in repositories of their own | 2026-12-23 | Proposed |
+| [84](0084-provider-accounts-belong-to-people.md) | An account of the identity provider belongs to a person | 2026-12-23 | Proposed |
 
 ## Writing a new record
 
