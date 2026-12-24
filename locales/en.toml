@@ -3720,7 +3720,6 @@
 "wait.tell_outside" = "External network. Give the code to the administrator by phone."
 "wait.expires.one" = "Expires in {count} minute. The page continues after approval."
 "wait.expires.other" = "Expires in {count} minutes. The page continues after approval."
-"wait.qr" = "Or read the QR code with a signed-in phone."
 "wait.qr" = "Or read the QR code with a signed-in phone."
 "wait.quiet" = "No answer so far. The code {code} is still valid."
 "wait.again" = "Notify again"
