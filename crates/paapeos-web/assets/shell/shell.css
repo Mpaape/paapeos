@@ -703,7 +703,10 @@ button.card:hover,a.card:hover{background:var(--sel)}
 .fl .pick label:has(:focus-visible){outline:3px solid var(--focus);outline-offset:1px}
 /* A number with what it is counted in beside it. */
 .fl .num{display:flex;align-items:center;gap:10px;border-radius:calc(12px*var(--r,1));background:var(--fill)}
+.fl:has(>:is(.pick,.fbox))>.lb{align-self:start}
 .fl .num input{flex:1;background:none;font-size:20px;font-variant-numeric:tabular-nums}
+.fl .num:focus-within{outline:3px solid var(--focus);outline-offset:1px}
+.fl .num input:focus-visible{outline:none!important}
 .fl .num .un{padding:0 14px;color:var(--ink2s);font-weight:650}
 .fl .num .un:first-child{padding-right:0}
 .fl .num .un+input{padding-left:4px}

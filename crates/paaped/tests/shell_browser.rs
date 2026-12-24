@@ -2311,12 +2311,12 @@ fn walk_fields(browser: &mut Browser, base: &str, app: &Bookmarks, since: Instan
     let cover = form("bookmark");
     holds(
         browser,
-        "seven bookmarks are buttons too",
-        &format!("{cover}.querySelectorAll('.pick [name=\"p.bookmark\"]').length === 7"),
+        "nine bookmarks are a list",
+        &format!("{cover}.querySelectorAll('select[name=\"p.bookmark\"] option:not([value=\"\"])').length === 9"),
     );
     let picture = example_app::root().join("crates/paapeos-web/assets/icon-192.png");
     browser.eval(&format!(
-        "(f => {{ f.querySelector('[name=\"p.bookmark\"]').click(); f.querySelector('[name=\"p.private\"][value=true]').click(); \
+        "(f => {{ f.querySelector('[name=\"p.bookmark\"]').value = '0'; f.querySelector('[name=\"p.private\"][value=true]').click(); \
          f.querySelector('[type=file]').setAttribute('data-walk', 'file'); }})({cover})"
     ));
     let choose = |browser: &mut Browser, path: &Path| {

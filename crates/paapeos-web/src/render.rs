@@ -1846,7 +1846,7 @@ mod tests {
         }
         let html = with_cx(Some("token"), |cx| block(cx, &form)).into_string();
         assert!(!html.contains("autofocus"));
-        let (last, said) = (at(&html, "id=\"field-retry\""), at(&html, "Not today"));
+        let (last, said) = (at(&html, "name=\"retry\""), at(&html, "Not today"));
         assert!(last < said && said < at(&html, "form-actions"), "{html}");
     }
 

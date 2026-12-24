@@ -103,10 +103,9 @@ const FOR_MEMBERS: &[(&str, &str)] = &[
     ("GET", "/api/v1/sections/{id}/data"),
     ("GET", "/api/v1/sections/{id}/screen"),
     ("GET", "/api/v1/apps/installed/{id}/screens/{widget}"),
-    // What a person sends an app and what it shows them (ADR 87): the use
-    // case asks what a button of the app asks.
+    // What an app shows a person and what they send it (ADR 87): the use case
+    // asks what a button of the app asks.
     ("GET", "/api/v1/apps/installed/{id}/pictures/{picture}"),
-    ("PUT", "/api/v1/files/sent"),
     ("GET", "/api/v1/apps/search"),
     // A person's own notifications (ADR 44): where a member is told of a
     // device let in as them.
@@ -160,6 +159,7 @@ const FOR_MEMBERS: &[(&str, &str)] = &[
     ("GET", "/api/v1/files"),
     ("GET", "/api/v1/files/ui"),
     ("GET", "/api/v1/files/search"),
+    ("PUT", "/api/v1/files/sent"),
     ("GET", "/api/v1/files/{source}"),
     ("GET", "/api/v1/files/{source}/item"),
     ("GET", "/api/v1/files/{source}/content"),

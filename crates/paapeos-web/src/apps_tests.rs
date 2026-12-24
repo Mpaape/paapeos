@@ -1134,7 +1134,7 @@ async fn a_program_issued_to_read_runs_no_action_of_the_household() {
     let (status, body) = lab.run(tablet, "tick", json!({ "quest": "river" })).await;
     assert_eq!(status, StatusCode::OK, "{body}");
     // Nor is it offered one; its person and their other program are.
-    for (token, offered) in [(reader, 1), (tablet, 4), (VIEWER, 4)] {
+    for (token, offered) in [(reader, 1), (tablet, 5), (VIEWER, 5)] {
         let (_, list) = lab.call("GET", "/api/v1/actions", Some(token), None).await;
         let of_the_app = list["actions"]
             .as_array()
