@@ -15,7 +15,8 @@
 //! member_groups = ["kids"]
 //! ```
 
-use paapeos_app::sso::{RoleMapping, SsoConfig};
+use paapeos_app::sso::{Confirm, RoleMapping, SsoConfig};
+use paapeos_core::roster::Roster;
 use serde::Deserialize;
 use std::path::PathBuf;
 
@@ -67,6 +68,10 @@ pub struct OidcSettings {
     /// groups out of the ID token. Off by default.
     #[serde(default)]
     pub userinfo: bool,
+    /// What proves that somebody is at the provider now, before a role that
+    /// may act is granted: `authentication` (the default) or `session`.
+    #[serde(default)]
+    pub confirm: ConfirmBy,
     /// Whether signing out of paapeOS offers signing out at the provider
     /// too, when it supports RP-initiated logout. On by default.
     #[serde(default = "yes")]
@@ -79,6 +84,18 @@ pub struct OidcSettings {
     /// 9600.
     #[serde(default = "default_reauthenticate_after_hours")]
     pub reauthenticate_after_hours: u64,
+}
+
+/// `[auth.oidc] confirm` ([`Confirm`], ADR 84).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ConfirmBy {
+    /// They authenticated at the provider again, and it says when.
+    #[default]
+    Authentication,
+    /// They chose the same account at the provider again. Whoever sits at
+    /// their unlocked browser can do it too.
+    Session,
 }
 
 fn default_reauthenticate_after_hours() -> u64 {
@@ -133,8 +150,9 @@ impl OidcSettings {
     /// A sentence naming the key: an empty or long provider name; an issuer
     /// or redirect URL that is not `https` (or local `http`); a redirect URL
     /// that does not end in `/login/sso/callback`, or none when
-    /// `server.public_url` is unset; an empty client id or claim; no group
-    /// at all; a secret file that cannot be read or is empty.
+    /// `server.public_url` is unset; an empty client id or claim; a secret
+    /// file that cannot be read or is empty. Whether anybody could sign in
+    /// depends on the people too: [`OidcSettings::lets_somebody_in`].
     ///
     /// # Examples
     ///
@@ -203,12 +221,6 @@ impl OidcSettings {
             groups(&self.viewer_groups),
             groups(&self.member_groups),
         );
-        if operator.is_empty() && viewer.is_empty() && member.is_empty() {
-            return Err(
-                "auth.oidc lists no operator_groups, viewer_groups nor member_groups: nobody could sign in"
-                    .to_string(),
-            );
-        }
         let client_secret = match &self.client_secret_file {
             Some(path) => {
                 let secret = std::fs::read_to_string(path).map_err(|error| {
@@ -250,7 +262,33 @@ impl OidcSettings {
             userinfo: self.userinfo,
             logout: self.logout,
             reauthenticate_after: self.reauthenticate_after_hours * 3600,
+            confirm: match self.confirm {
+                ConfirmBy::Authentication => Confirm::Authentication,
+                ConfirmBy::Session => Confirm::Session,
+            },
         })
+    }
+
+    /// Whether anybody could sign in with the provider: a group is listed,
+    /// or a person of `roster` has an account there.
+    ///
+    /// # Errors
+    ///
+    /// A sentence naming the keys, when neither is so.
+    pub fn lets_somebody_in(&self, roster: &Roster) -> Result<(), String> {
+        let groups = [
+            &self.operator_groups,
+            &self.viewer_groups,
+            &self.member_groups,
+        ];
+        let listed = groups
+            .into_iter()
+            .flatten()
+            .any(|group| !group.trim().is_empty());
+        if listed || roster.has_accounts() {
+            return Ok(());
+        }
+        Err("auth.oidc lists no operator_groups, viewer_groups nor member_groups, and no person has accounts ([people.<name>] accounts): nobody could sign in with the provider".to_string())
     }
 }
 
@@ -276,6 +314,9 @@ mod tests {
         assert!(config.client_secret.is_none());
         assert!(config.logout && !config.userinfo);
         assert_eq!(config.reauthenticate_after, 168 * 3600);
+        assert_eq!(config.confirm, Confirm::Authentication);
+        let session = parse("confirm = \"session\"").config(BASE).unwrap();
+        assert_eq!(session.confirm, Confirm::Session);
         assert_eq!(
             parse("reauthenticate_after_hours = 12")
                 .config(BASE)
@@ -330,7 +371,13 @@ mod tests {
             operator_groups: vec![" ".into()],
             ..parse("")
         };
-        assert!(none.config(BASE).unwrap_err().contains("nobody"));
+        let roster = |raw: &str| Roster::from_table(&toml::from_str(raw).unwrap()).unwrap();
+        let nobody = roster("[people.ana]\nrole = \"operator\"\n");
+        let refused = none.lets_somebody_in(&nobody).unwrap_err();
+        assert!(refused.contains("nobody"), "{refused}");
+        let ana = roster("[people.ana]\nrole = \"member\"\naccounts = [\"ana@example.com\"]\n");
+        assert_eq!(none.lets_somebody_in(&ana), Ok(()), "an account is enough");
+        assert_eq!(parse("").lets_somebody_in(&nobody), Ok(()), "so is a group");
         let missing = parse("client_secret_file = \"/nonexistent/paapeos-oidc-secret\"");
         assert!(missing.config(BASE).unwrap_err().contains("cannot read"));
         assert!(toml::from_str::<OidcSettings>("provider_name = \"x\"\nissuer = \"https://x\"\nclient_id = \"x\"\nclient_secret = \"inline\"").is_err(), "a secret never goes inline");

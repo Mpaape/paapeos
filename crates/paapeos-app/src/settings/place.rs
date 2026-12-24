@@ -183,6 +183,7 @@ impl Service {
         let data = screens::People {
             roster: &roster,
             provider: ways.provider.as_deref(),
+            links: &ways.links,
             sessions: &sessions,
             credentials: &credentials,
         };

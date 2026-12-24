@@ -9,13 +9,14 @@
 //! places from one state to the next. `assets/gate.js` adds what a script can;
 //! every page works without it.
 
-use crate::auth::{CommandLine, Door, Installation, DEVICE_LOGIN_PATH};
+use crate::auth::{CommandLine, Door, Installation, ProviderSession, DEVICE_LOGIN_PATH};
 use crate::controllers::device::{ADMINISTRATOR_PATH, APPROVE_PATH};
 use crate::icons::icon;
 use crate::percent_encode;
 use crate::views::Ctx;
 use maud::{html, Html, DOCTYPE};
 use paapeos_app::device_login::{Asking, Waiting, NAME_MAX, REQUEST_TTL};
+use paapeos_app::sso::Confirm;
 use paapeos_core::model::{time, Principal, Role};
 use paapeos_core::people::Own;
 use paapeos_core::session::SessionKind;
@@ -219,14 +220,19 @@ fn back(cx: &Ctx, href: &str) -> Html {
     html! { a href=(href) { (cx.t("auth.back")) } }
 }
 
-/// The identity provider's button. The way of the provider's own rules for
-/// its mark is `feat/provider-accounts`'.
-fn provider_button(cx: &Ctx, provider: &str, next: &str, remembers: bool) -> Html {
+/// The identity provider's button; after a refused account, the one that has
+/// the provider offer the others.
+fn provider_button(cx: &Ctx, provider: &str, page: &SignIn) -> Html {
+    let label = match page.other_account {
+        true => cx.t("auth.sso_other_account").to_string(),
+        false => cx.t("auth.with_provider").replace("{provider}", provider),
+    };
     html! {
         form method="post" action="/login/sso" {
-            input type="hidden" name="next" value=(next);
-            @if remembers { input type="hidden" name="remember" value="on"; }
-            button type="submit" class="button primary" { (cx.t("auth.with_provider").replace("{provider}", provider)) }
+            input type="hidden" name="next" value=(page.next);
+            @if page.other_account { input type="hidden" name="choose" value="on"; }
+            @if page.remembers { input type="hidden" name="remember" value="on"; }
+            button type="submit" class="button primary" { (label) }
         }
     }
 }
@@ -274,6 +280,16 @@ pub(crate) struct SignIn<'a> {
     pub(crate) name: &'a str,
     /// This server's address, to send to the administrator.
     pub(crate) address: &'a str,
+    /// Whether the account at the provider was refused: another is offered.
+    pub(crate) other_account: bool,
+}
+
+impl SignIn<'_> {
+    /// The sentence of the problem `key`.
+    fn wrong(&self, cx: &Ctx, key: &str) -> String {
+        cx.t(key)
+            .replace("{provider}", self.provider.unwrap_or_default())
+    }
 }
 
 /// The way in a reader chose on the sign-in page.
@@ -293,7 +309,7 @@ pub(crate) enum With {
 /// The sign-in page, in the state its [`Door`] says.
 pub(crate) fn sign_in(cx: &Ctx, page: &SignIn) -> Html {
     let said = |sentence_of: Html| match (page.problem, page.notice) {
-        (Some(key), _) => problem(cx.t(key)),
+        (Some(key), _) => problem(&page.wrong(cx, key)),
         (None, Some(key)) => html! { p role="status" { (lines(cx.t(key))) } },
         (None, None) => sentence_of,
     };
@@ -326,7 +342,7 @@ pub(crate) fn sign_in(cx: &Ctx, page: &SignIn) -> Html {
                 zone: said(sentence(cx.t("none.lead"))),
                 acts: html! {
                     @match page.provider {
-                        Some(provider) => { (provider_button(cx, provider, page.next, page.remembers)) },
+                        Some(provider) => { (provider_button(cx, provider, page)) },
                         None => { (tell) },
                     }
                     (link(&onward("/login?with=server", page.next), cx.t("none.server"), false))
@@ -363,7 +379,7 @@ fn ordinary(cx: &Ctx, page: &SignIn, said: &dyn Fn(Html) -> Html) -> Html {
                 )
             })),
             acts: html! {
-                (provider_button(cx, provider, page.next, page.remembers))
+                (provider_button(cx, provider, page))
                 (link(&onward("/login?with=device", page.next), cx.t("auth.with_device"), false))
             },
             last: Some(ways(cx, page)),
@@ -411,7 +427,7 @@ fn setup(cx: &Ctx, page: &SignIn, registered: bool) -> Html {
         "setup.none"
     });
     let provider = html! {
-        @if let Some(provider) = page.provider { (provider_button(cx, provider, page.next, page.remembers)) }
+        @if let Some(provider) = page.provider { (provider_button(cx, provider, page)) }
     };
     let panel = if page.remembers {
         let ask = html! {
@@ -423,7 +439,7 @@ fn setup(cx: &Ctx, page: &SignIn, registered: bool) -> Html {
             frame: Frame::Line,
             zone: html! {
                 (sentence(none))
-                @if let Some(key) = page.problem { (problem(cx.t(key))) }
+                @if let Some(key) = page.problem { (problem(&page.wrong(cx, key))) }
             },
             acts: html! {
                 (provider)
@@ -445,6 +461,72 @@ fn setup(cx: &Ctx, page: &SignIn, registered: bool) -> Html {
             acts: html! { (provider) (note(cx.t("setup.no_state_lead"))) },
             last: Some(ways(cx, page)),
         }
+    };
+    gate(cx, &Moon::Hour, None, &panel)
+}
+
+/// `/login?why=prove`: whoever is signed in confirms who they are, at the
+/// provider, by a token or from the server itself, and goes on to `next`. Each
+/// opens a new session, so a copy of the cookie of before is worth nothing
+/// more (ADR 84, 86).
+pub(crate) fn prove(
+    cx: &Ctx,
+    provider: Option<&(String, ProviderSession)>,
+    next: &str,
+    remembers: bool,
+) -> Html {
+    let form = "by-token";
+    let confirms = provider.and_then(|(name, session)| Some((name, session, session.proof?)));
+    let by_server = onward("/login?with=server", next);
+    let panel = match confirms {
+        Some((name, session, proof)) => Panel {
+            title: cx.t("auth.prove"),
+            close: None,
+            frame: Frame::Base,
+            zone: sentence(cx.t("auth.prove_lead")),
+            acts: html! {
+                form method="post" action="/login/sso" {
+                    input type="hidden" name="next" value=(next);
+                    input type="hidden" name="fresh" value="on";
+                    @if session.remember { input type="hidden" name="remember" value="on"; }
+                    button type="submit" class="button primary" {
+                        (cx.t(match proof {
+                            Confirm::Authentication => "device.sso_again",
+                            Confirm::Session => "device.sso_confirm",
+                        }).replace("{provider}", name))
+                    }
+                }
+                (link(&onward("/login?with=token", next), cx.t("auth.with_token"), false))
+            },
+            last: Some(html! {
+                (back(cx, next))
+                a href=(by_server) { (cx.t("none.server")) }
+            }),
+        },
+        None => Panel {
+            title: cx.t("auth.prove"),
+            close: None,
+            frame: Frame::Base,
+            zone: html! {
+                (sentence(&provider.map_or_else(
+                    || cx.t("auth.prove_lead").to_string(),
+                    |(name, _)| cx.t("auth.prove_no_provider").replace("{provider}", name),
+                )))
+                form id=(form) method="post" action="/login" {
+                    input type="hidden" name="next" value=(next);
+                    @if remembers { input type="hidden" name="remember" value="on"; }
+                    label class="field" {
+                        input id="token" name="token" type="password" autocomplete="current-password" required;
+                        span { (cx.t("auth.token_label")) }
+                    }
+                }
+            },
+            acts: html! {
+                button type="submit" form=(form) class="button primary" { (cx.t("auth.title")) }
+                (link(&by_server, cx.t("none.server"), false))
+            },
+            last: Some(back(cx, next)),
+        },
     };
     gate(cx, &Moon::Hour, None, &panel)
 }
@@ -1255,6 +1337,15 @@ pub(crate) fn sso_leaving(cx: &Ctx, provider: &str, url: &str) -> Html {
         a class="button primary" href=(url) rel="noreferrer" { (cx.t("auth.sso_continue")) }
     };
     notice(cx, &title, html! {}, acts)
+}
+
+/// A confirmation at the provider that was not taken: `why`, and the way
+/// back to `next`, the page that asked for it.
+pub(crate) fn sso_not_confirmed(cx: &Ctx, provider: &str, why: &str, next: &str) -> Html {
+    let title = cx.t("device.sso_confirm").replace("{provider}", provider);
+    let why = cx.t(why).replace("{provider}", provider);
+    let acts = link(next, cx.t("form.go_back"), true);
+    notice(cx, &title, problem(&why), acts)
 }
 
 /// On the way to an application behind the reverse proxy (ADR 85): the page

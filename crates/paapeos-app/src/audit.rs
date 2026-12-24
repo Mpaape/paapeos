@@ -28,18 +28,24 @@ pub struct AuditContext {
     /// program its credential was issued for (ADR 22). Use cases that
     /// treat programs apart (settings, ADR 30) read it here.
     pub kind: Option<paapeos_core::credentials::ActorKind>,
+    /// Whether all that says who it is, is the cookie of a browser session
+    /// whose holder did not prove who they are just now: it may be a copy.
+    /// What would let somebody in for good asks for more (ADR 12, 84).
+    pub cookie_alone: bool,
 }
 
 impl AuditContext {
     /// A context for `via`, with `reason` cleaned. The kind of caller is
-    /// the one of the request already running, if any: a context made
-    /// inside another (MCP's, inside the request's) keeps who is calling.
+    /// the one of the request already running, if any, and so is what is
+    /// known of them: a context made inside another (MCP's, inside the
+    /// request's) keeps who is calling.
     #[must_use]
     pub fn new(via: AuditVia, reason: Option<&str>) -> AuditContext {
         AuditContext {
             via,
             reason: reason.and_then(clean_reason),
             kind: current().and_then(|context| context.kind),
+            cookie_alone: current().is_some_and(|context| context.cookie_alone),
         }
     }
 
@@ -47,6 +53,13 @@ impl AuditContext {
     #[must_use]
     pub fn with_kind(mut self, kind: Option<paapeos_core::credentials::ActorKind>) -> AuditContext {
         self.kind = kind;
+        self
+    }
+
+    /// The same context, for a caller of whom only a cookie is known.
+    #[must_use]
+    pub fn with_cookie_alone(mut self, cookie_alone: bool) -> AuditContext {
+        self.cookie_alone = cookie_alone;
         self
     }
 }

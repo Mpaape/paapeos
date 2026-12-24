@@ -115,15 +115,26 @@ itself is first reached when someone signs in.
 | `role_claim` | string | `"groups"` | The claim that gives the role: a name, or a dotted path into nested claims (`realm_access.roles`). A name that exists as it is wins over a path. |
 | `operator_groups` | list of strings | `[]` | Values of the role claim that make someone an operator. |
 | `viewer_groups` | list of strings | `[]` | Values of the role claim that make someone a viewer. |
-| `member_groups` | list of strings | `[]` | Values of the role claim that make someone a member ([ADR 22](../adr/0022-credentials-and-audience.md)). Anyone in none of the three lists is refused; at least one list must name a group. Someone in several gets the highest role. Setting it ends the sessions opened with the provider before, as changing the other lists does. |
+| `member_groups` | list of strings | `[]` | Values of the role claim that make someone a member ([ADR 22](../adr/0022-credentials-and-audience.md)). Anyone in none of the three lists is refused, unless their address is an account of a person ([`[people]`](#people)). At least one list must name a group, or one person have an account: otherwise the server does not start, and `--check` warns. Someone in several gets the highest role. Setting it ends the sessions opened with the provider before, as changing the other lists does. |
 | `name_claim` | string | `"preferred_username"` | The claim that names the person in paapeOS and its audit log. When it is missing, the subject is used; when it is not a plain name (letters, digits, `- _ . @`, at most 64, not starting with `sso-`), `sso-` and a fingerprint of the subject. A name belongs to the first subject that signs in with it (kept in `[state]`); another subject with the same name gets `sso-` and a fingerprint of its own subject. A name that is also an API token's is refused, and a token given a signed-in name later ends that name's sessions. |
 | `userinfo` | boolean | `false` | Also read the userinfo endpoint, for providers that leave groups out of the ID token. |
-| `reauthenticate_after_hours` | integer, 1–9600 | `168` | How long one sign-in with the provider is trusted. A session it opened, remembered or not, and every device that session approved, ends this long after the sign-in, whatever `remember_max_days` says; the person then signs in with the provider again, which reads their groups again. A change of group at the provider reaches paapeOS within this time. |
+| `confirm` | `"authentication"`, `"session"` | `"authentication"` | What proves that a person is at the provider now, before a program gets a role that may act, a device is invited or an account is added ([ADR 84](../adr/0084-provider-accounts-belong-to-people.md)). `authentication`: they signed in there again, and the token's `auth_time` says so; a provider whose metadata lists its claims without `auth_time` cannot confirm it, so the pages say that and take a token of the file, or an approval from the server, instead. `session`: they chose the same account there again within five minutes. That proves that this browser holds their session at the provider, not that they typed a password: whoever sits at an administrator's unlocked browser can do it too. |
+| `reauthenticate_after_hours` | integer, 1–9600 | `168` | How long one sign-in with the provider is trusted, for somebody known by their groups; not for a person signed in by one of their `accounts`. A session it opened, remembered or not, and every device that session approved, ends this long after the sign-in, whatever `remember_max_days` says; the person then signs in with the provider again, which reads their groups again. A change of group at the provider reaches paapeOS within this time. |
 | `logout` | boolean | `true` | After signing out of paapeOS, offer a link to sign out at the provider too, when it supports RP-initiated logout. Register `<base>/login` as a post-logout redirect URL at the provider. |
 
 Sessions opened with the provider are the sessions above: remembered or
 not, listed on the Devices page, revoked there or with `paapeos sessions`.
-They end `reauthenticate_after_hours` after the sign-in at the provider (and
+
+A person of [`[people]`](#people) whose `accounts` list the address of who
+signed in is that person, with the role given there, whatever their groups
+say. Such a session has the limits of every session, and ends, with the devices
+it approved, when the address is taken out, the account is unlinked, the person
+leaves or changes role, the issuer or the client id changes, or the provider
+sends a back-channel logout. `GET /login` at another host name, but for
+`localhost`, goes to the host of `redirect_url`, where the provider comes back
+to.
+
+Those of somebody known by their groups end `reauthenticate_after_hours` after the sign-in at the provider (and
 so do the devices they approved), when single sign-on is turned off or
 pointed at another issuer or client id, when `operator_groups`, `viewer_groups`, `role_claim` or
 `name_claim` change (their role came from the old mapping), and when the provider sends a back-channel logout to
@@ -969,10 +980,11 @@ display = "Ana"
 | `<name>` | table | | The person's name: letters, digits, `-`, `_` and `.`, at most 64, not starting with `sso-`. It is what the audit log, sessions, `options.person` and `readers` say, and it never changes. |
 | `role` | `"member"`, `"viewer"`, `"operator"` | the token's role | What they may do. Required for a person with no token; for a token's holder it wins over the token's role. |
 | `display` | string | none | The name people read, 1 to 64 characters. |
+| `accounts` | list of strings | `[]` | The addresses of their accounts at the identity provider of [`[auth.oidc]`](#authoidc) ([ADR 84](../adr/0084-provider-accounts-belong-to-people.md)): at most 8, each with one `@`, at most 254 characters, no space; kept and compared in lower case. An address belongs to one person. The first sign-in with one the provider verified (`email_verified`) links that account, by its subject; from then on only that account signs in by that address, until it is unlinked. |
 | `removed` | boolean | `false` | Taken out: a token with this name is refused. Written by Settings when a person is removed; in this file, take the token out instead. |
 
-A person with no token gets in by a device an operator lets in for them
-(Settings → People → the person → Invite a device, or `/device?for=<name>`).
+A person with no token signs in with an account at the identity provider, or
+gets in by a device an operator lets in for them (Settings → People → the person → Invite a device, or `/device?for=<name>`).
 
 ## `[access]`
 
@@ -1130,7 +1142,7 @@ the `[state]` store, never in this file, and wins over it:
 | `comms.routes` | The whole list. It may name only channels of `[comms.channels]`. |
 | `server.default_lang`, `server.shell` | The value. |
 | `interface.theme`, `interface.sections.<id>` | The value; a section's `order` and `hidden` one by one. |
-| `people.<name>` | The person's `role` and `display`, the sections (among `[[sections]]` that name their `readers`) whose `readers.people` name them, or their removal, which also takes them out of every section's readers and every service's `person` and `readers` and every rule of `[access]` ([ADR 44](../adr/0044-people-in-settings.md)). A change that would leave no operator is refused. |
+| `people.<name>` | The person's `role`, `display` and `accounts`, the sections (among `[[sections]]` that name their `readers`) whose `readers.people` name them, or their removal, which also takes them out of every section's readers and every service's `person` and `readers` and every rule of `[access]` ([ADR 44](../adr/0044-people-in-settings.md)). A change that would leave no operator is refused. |
 | `access.services.<id>`, `access.apps.<id>`, `access.links.<slug>` | The whole rule. Shown only to an operator person, as `people.*` is. |
 
 Everything else stays in this file only: `[auth]` (but the people of
