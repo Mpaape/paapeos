@@ -250,7 +250,16 @@ pub(crate) fn enrol(cx: &Ctx, view: &EnrolView, own_authority: bool) -> Html {
             frame: Frame::Base,
             zone: html! {
                 (missing)
-                p data-enrol-live="" hidden { (cx.t("invite.once")) }
+                // One sentence, one line; the way to trust the server takes
+                // the second line where devices warn of its certificate.
+                p class="lines" data-enrol-live="" hidden {
+                    @if own_authority {
+                        span { (cx.t("invite.once")) }
+                        (trust)
+                    } @else {
+                        @for sentence in cx.t("invite.once").split_inclusive(". ") { span { (sentence.trim_end()) } }
+                    }
+                }
             },
             acts: html! {
                 (enter(cx))
@@ -261,7 +270,7 @@ pub(crate) fn enrol(cx: &Ctx, view: &EnrolView, own_authority: bool) -> Html {
                 }
                 a class="button" href="/get" data-enrol-apps="" { (icon("download")) span { (cx.t("auth.get_app")) } }
             },
-            last: Some(html! { (other_device) (in_application) (trust) }),
+            last: Some(html! { (other_device) (in_application) }),
         },
         EnrolView::Gone => Panel {
             title: cx.t("invite.expired.title"),

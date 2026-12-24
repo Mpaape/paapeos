@@ -26,7 +26,7 @@ and gains the sessions table.
 [auth]
 mode = "token"
 session_hours = 12        # a session that is not remembered
-remember_idle_days = 30   # a remembered device unused this long signs out
+remember_idle_days = 30   # a remembered device unused this long signs out, and comes back with one button
 remember_max_days = 90    # and signs out after this long in any case
 ```
 
@@ -60,7 +60,10 @@ the shell in **All apps** and under your name in **Settings**,
 lists the browsers and programs signed in: the device, who signed in, when
 it was last used and when it ends unless it is used again. "This device" marks the one you are using.
 
-- **Sign out here** ends this device's session.
+- **Sign out** on a remembered browser keeps the device known: its sign-in page
+  shows who and which device, and **Sign in** opens it again, until
+  `remember_max_days`. **Sign out and forget this device** ends it for good, as
+  signing out does where the browser is not remembered.
 - **Revoke** on another row asks first, naming the device, and signs it out at
   its next request. The others stay signed in.
 

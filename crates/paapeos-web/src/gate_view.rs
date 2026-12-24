@@ -421,7 +421,7 @@ fn setup(cx: &Ctx, page: &SignIn, registered: bool) -> Html {
 }
 
 fn token(cx: &Ctx, page: &SignIn) -> Html {
-    let form = "token";
+    let form = "by-token";
     let panel = Panel {
         title: cx.t("auth.with_token"),
         frame: Frame::Base,

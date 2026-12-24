@@ -1439,7 +1439,8 @@ async fn tell_of_request(state: &Shared, device: &str, from: &str, name: &str) {
 async fn tell_of_enrolment(state: &Shared, let_in: Option<&LetIn>) {
     if let Some(one) = let_in {
         let approval = &one.approval;
-        tell_of_admission(state, &one.name, &approval.by, &one.device, &approval.id).await;
+        let shown = state.auth.shown_name(&one.name);
+        tell_of_admission(state, &shown, &approval.by, &one.device, &approval.id).await;
     }
 }
 
@@ -1962,10 +1963,11 @@ async fn give(
         return Err(of(error));
     }
     let who = person.unwrap_or_else(|| approver.name.clone());
-    tell_of_admission(state, &who, &approver.name, &waiting.device, &waiting.id).await;
+    let shown = state.auth.shown_name(&who);
+    tell_of_admission(state, &shown, &approver.name, &waiting.device, &waiting.id).await;
     Ok(Given {
         approval: waiting.id,
-        shown: state.auth.shown_name(&who),
+        shown,
         role: access.role,
         device: waiting.device,
     })

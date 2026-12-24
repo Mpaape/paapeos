@@ -2100,7 +2100,7 @@
   if (!D) return;
   const { h, api, $, $$, T } = S;
   const os = $('#os');
-  const glyph = name => S.glyph($('#action-icons').content.querySelector(`[data-l="${name}"] svg`));
+  const glyph = name => { const svg = $('#action-icons').content.querySelector(`[data-l="${name}"] svg`); return svg ? svg.cloneNode(true) : ''; };
   const kept = key => { try { return localStorage.getItem('paapeos.shell.' + key); } catch (e) { return null; } };
   const keep = (key, value) => { try { localStorage.setItem('paapeos.shell.' + key, value); } catch (e) { } };
   const at = (...parts) => '/api/v1/device/' + parts.map(encodeURIComponent).join('/');
@@ -2124,10 +2124,10 @@
   const mine = () => (open && open.box.isConnected ? open : (open = null));
   const button = (text, name, primary, ...more) => h('button', { class: 'dv-b' + (primary ? ' acc' : ''), type: 'button' }, name ? glyph(name) : null, text, more);
   const link = (text, go) => { const b = h('button', { type: 'button' }, text); b.addEventListener('click', go); return b; };
-  function problem(box, text) {
+  function problem(box, text, first) {
     const old = $('.dv-wrong', box);
     if (old) old.remove();
-    $('.dv-zone', box).append(h('p', { class: 'dv-wrong', role: 'alert' }, glyph('alert'), h('span', {}, text)));
+    $('.dv-zone', box)[first ? 'prepend' : 'append'](h('p', { class: 'dv-wrong', role: 'alert' }, glyph('alert'), h('span', {}, text)));
   }
   const failed = r => (r && r.body && r.body.error) || S.wrong(r);
   /* the server's code, drawn as nodes: no markup comes from data */
@@ -2190,7 +2190,7 @@
   const sentences = text => String(text).split(/(?<=\.) (?=\p{Lu})/u).map(s => h('span', { class: 'dv-line' }, s));
   /* a second device opened the address the first one came with */
   function taken(request, box) {
-    if (request.added && now && now.offer && now.offer.contested && !$('.dv-wrong', box)) problem(box, T.add_taken);
+    if (request.added && now && now.offer && now.offer.contested && !$('.dv-wrong', box)) problem(box, T.add_taken, true);
   }
   let handing = false;
   function askAbout(request, set = {}, opts = {}) {
@@ -2331,7 +2331,7 @@
       act.addEventListener('click', () => { if (shares) navigator.share({ url: one.url }).catch(e => { if (e && e.name !== 'AbortError') copy(); }); else copy(); });
     }
     const last = [one.url && shares ? link(T.invite_copy, copy) : null, link(T.invite_cancel, async () => { if (await cancel(one.id)) S.closeLayer(); })];
-    panel('dv-made dv-tall', one.title, { zone: [h('p', {}, h('span', { class: 'dv-line' }, one.terms), one.url ? null : h('span', { class: 'dv-line' }, T.screen_only)), h('div', { class: 'dv-well' }, one.qr ? qr(one.qr, one.title) : null)], acts: act, last }, { from, close: true, focus: act });
+    panel('dv-made dv-tall', one.title, { zone: [h('p', {}, one.terms), h('div', { class: 'dv-well' }, one.qr ? qr(one.qr, one.title) : null)], acts: act, last }, { from, close: true, focus: act });
     look();
   }
   async function cancel(id) {

@@ -367,7 +367,10 @@ closed to members until it says otherwise. Those routes are: `POST /logout`,
 `GET /credentials`, `POST /credentials`, `POST /credentials/revoke`,
 `/api/v1/credentials` (`GET`, `POST`) and `DELETE /api/v1/credentials/{id}`
 (a person's own programs, [ADR 52](../adr/0052-what-a-program-of-ones-own-reads.md)),
-`GET /sections/{id}`, `GET /api/v1/whoami`, `POST /api/v1/device/approve`, `POST /api/v1/device/lookup`, `GET /api/v1/sessions`,
+`GET /sections/{id}`, `GET /api/v1/whoami`, `POST /api/v1/device/approve`, `POST /api/v1/device/lookup`,
+`/api/v1/device/requests` (`GET`), `/api/v1/device/requests/{id}` (`GET`, `POST`),
+`POST /api/v1/device/approvals/{id}/undo`, `/api/v1/device/offer` (`POST`, `DELETE`),
+`POST /sessions/approves`, `GET /api/v1/sessions`,
 `DELETE /api/v1/sessions/{id}`, `GET /api/v1/ui/{module}`,
 `GET /api/v1/sections`, `GET /api/v1/sections/{id}/apps`, `GET /api/v1/sections/{id}/data`, `GET /api/v1/sections/{id}/screen`,
 `GET /api/v1/apps/installed/{id}/screens/{widget}`, `GET /api/v1/apps/search`,
@@ -480,6 +483,7 @@ only the `app` route, and the use case decides what the app may read (see
 | `POST` | `/logout` | page | act | Sign out form (csrf, forget): a remembered browser is signed out and kept, to come back with one button; `forget`, or any other session, ends it |
 | `GET` | `/sessions` | page | act | Devices: the signed-in sessions the caller may see, to sign out or revoke |
 | `GET` | `/get` | page | read | Get the applications: the program for the reader's own device first, then every one this server keeps (ADR 59). Members too |
+| `POST` | `/sessions/approves` | page | act | Whether this device answers the requests of others (csrf; `never` to answer none): for the browser that asks, alone |
 | `POST` | `/sessions/revoke` | page | act | Revoke button of the Devices page (id, csrf); audited |
 | `GET` | `/credentials` | page | act | Programs: the credentials of agents, clients and other programs, to issue and revoke (operators every one, anyone else in person their own) |
 | `POST` | `/credentials` | page | act | Issue form of the Programs page (name, kind, role, expires_in_days, reads_messages, reads_photos, reads_study, reads_files, reads_apps, csrf): shows the token once; audited |
@@ -488,14 +492,15 @@ only the `app` route, and the use case decides what the app may read (see
 | `GET` | `/login/sso/callback` | page | public | Where the identity provider sends the browser back (state, code, iss, error): checks the ID token and opens a session |
 | `POST` | `/login/sso/logout` | api | public | Back-channel logout from the identity provider (form: logout_token): ends the sessions it names |
 | `GET` | `/login/device` | page | public | The page of a browser that waits to be let in: its verification code, looked at again until answered (`every`: the command for each kind of installation) |
-| `GET` | `/login/device/state` | page | public | How the request of this browser stands, for the waiting page's script: `{"state": "waiting"}`, `quiet` (nobody answered for a minute), `answered` or `none` |
+| `GET` | `/login/device/state` | page | public | How the request of this browser stands, for the waiting page's script: `{"state": "waiting"}`, `quiet` (nobody answered for a minute), `answered`, `none`, or `removed` for a browser whose approval was undone |
 | `POST` | `/login/administrator` | page | public | Create the first administrator (name), for the browser that `paaped approve` let in; same site only, audited |
-| `POST` | `/login/device` | page | public | Ask to be let in (name, next; `server` to be approved by the server's own command); `again` tells the approvers once more, `cancel` gives the request up; same site only |
+| `POST` | `/login/device` | page | public | Ask to be let in (name, or `add` with the marker of an address shown by `/api/v1/device/offer`; next; `server` to be approved by the server's own command); `again` tells the approvers once more, `cancel` gives the request up; same site only |
 | `GET` | `/device/enrol` | page | public | The page an invitation's link opens (its ticket in the fragment): the same for every invitation, with a button; spends and reveals nothing |
 | `POST` | `/device/enrol` | page | public | Redeem a single-use invitation (form: ticket) for a remembered browser session; same site only, the same answer for an unknown, spent or expired ticket |
+| `POST` | `/device/enrol/name` | page | public | The display name of whom a live invitation is for (form: ticket), and nothing else: `{"name": ...}`; same site only, `410` alike for an unknown, spent or expired ticket, `429` past the limit of the downloads |
 | `POST` | `/device/enrol/app` | page | public | Download the kept Android application with a live invitation (form: ticket, platform), which stays good; same site only, one same page for any other ticket or when nothing is kept |
-| `GET` | `/device/invite` | page | act | Invite a person's device by QR code (`for`, operators): what it does and the form that asks for the operator's proof; makes nothing |
-| `POST` | `/device/invite` | page | act | Make a single-use invitation for a person of the roster (person, csrf, the operator's token or a fresh provider sign-in) and show its link and QR code once; audited |
+| `GET` | `/device/invite` | page | act | Invite a person's device by QR code (`for`, operators): what it does and its button; makes nothing |
+| `POST` | `/device/invite` | page | act | Make a single-use invitation for a person of the roster (person, csrf) and show its QR code once, with its link for a member; audited |
 | `GET` | `/device` | page | act | Approve a device: what asks to sign in, the request `code` names or the newest one (`for`, an operator letting it in for a person of the roster, ADR 44); changes nothing |
 | `POST` | `/device` | page | act | Answer a request (code, csrf; `choice` or `typed` with the verification code; who: `me`, `new` or `person:<name>`; role; `term=today`; name for a program and reads_messages, reads_photos, reads_study, reads_files, reads_apps for what it reads of one's own), or `decision=deny`; one answer each, audited |
 | `POST` | `/actions/restart` | page | act | Restart button of the Infra page (source, scope, kind, name, csrf); audited |
@@ -517,6 +522,14 @@ only the `app` route, and the use case decides what the app may read (see
 | `GET` | `/api/v1/reports` | api | act | The reports of the last 30 days (at most 500), grouped by `key`, newest first: `groups` (`key`, `code`, `client`, `place`, `count`, `first`, `last`, `versions`, `systems`, `ended`, `notes` at most five, `solved`, `issue`: the address of a new issue of the project with the facts written, which the server never opens). Operators |
 | `POST` | `/api/v1/reports/{key}/solved` | api | act | Mark the reports of one failure solved; a later report of it opens it again. Operators; audited as `reports.solve` |
 | `GET` | `/api/v1/whoami` | api | read | Who the caller is: the access mode, and the caller's name, role and kind |
+| `GET` | `/api/v1/device/requests` | api | act | What waits for the caller to answer, and what else of other devices their home shows ([below](#answering-a-request-from-the-home)); browser sessions only |
+| `GET` | `/api/v1/device/requests/{id}` | api | act | One request as it would be approved with `who`, `role` and `term`, and the users and roles to choose from; browser sessions only |
+| `POST` | `/api/v1/device/requests/{id}` | api | act | The one answer to a request; browser sessions only, audited |
+| `POST` | `/api/v1/device/approvals/{id}/undo` | api | act | Undo an approval of the last day: its device is out, with what it approved, and the user it created when nothing else is theirs; browser sessions only, audited |
+| `POST` | `/api/v1/device/offer` | api | act | Show an address for another device of the caller: `url`, `address`, `qr` and `expires_in`; browser sessions only |
+| `DELETE` | `/api/v1/device/offer` | api | act | End the address the caller shows |
+| `POST` | `/api/v1/device/invitations` | api | act | Invite a person ({name, role}), created when the name is new; `url` only for a member; operators, browser sessions only, audited |
+| `DELETE` | `/api/v1/device/invitations/{id}` | api | act | Take back an invitation that waits; operators, browser sessions only, audited |
 | `POST` | `/api/v1/device/invite` | api | act | Create a single-use device invitation with a personal operator token: of one's own ({name, role}), or of a person of the roster ({person}, ADR 44) |
 | `POST` | `/api/v1/device/enrol` | api | public | Redeem a single-use invitation for a native device credential |
 | `POST` | `/api/v1/device/approve` | api | act | Approve a short code with a personal API token; `reads` grants a program one's own things (ADR 52); with `person`, an operator lets it in for that person of the roster (ADR 44) |
@@ -1388,23 +1401,25 @@ Revokes one session the caller may see, and the sessions it approved: that devic
 A personal operator token and persistent sessions are required to issue
 a link. Send JSON `{"name":"Pocket","role":"viewer"}` to the first route.
 The answer is `{"url", "id", "expires_in"}`: `url` is secret and valid
-once for `expires_in` seconds; `id` names the invitation in the audit
-log and is no part of the ticket. The ticket is in the link's fragment,
+once for `expires_in` seconds: 86,400 when it is for a person who is a
+member, 600 for anybody else and for a device of the operator's own (ADR
+86); `id` names the invitation in the audit log and is no part of the
+ticket. The ticket is in the link's fragment,
 `https://…/device/enrol#<ticket>`, which a browser never sends: it
 reaches no access log, proxy or `Referer`. `GET /device/enrol` is the
 same page for every invitation (`Referrer-Policy: same-origin`,
 `Cache-Control: no-store`, no cookie): it spends and reveals nothing.
 Its script copies the fragment into the form and takes it off the
-address; the button, `POST /device/enrol` with the form field `ticket`,
+address, and asks `POST /device/enrol/name` with the ticket in the body for
+the display name of whom it is for; the button, `POST /device/enrol` with the form field `ticket`,
 spends it, sets a remembered browser cookie and redirects to `/`. That
 `POST` is refused (403) when its `Origin` names another host or its
 `Sec-Fetch-Site` is not `same-origin`; a ticket in its address counts
 for nothing. A native client can instead exchange the ticket via
 the second route for a bearer. See the [exchange format](../how-to/build-a-client-app.md#use-an-invitation-on-the-first-device).
 Spent, unknown, expired and malformed tickets get the same answer, 410.
-The page's script keeps the ticket in the tab's session storage for the ten
-minutes it can last, so a reload does not lose it, and drops it when it is
-redeemed. On Android the page also offers the application: `POST
+The page's script keeps the ticket in the tab's session storage, so a reload
+does not lose it, and drops it when it is redeemed or over. On Android the page also offers the application: `POST
 /device/enrol/app`, with the form fields `ticket` and `platform`
 (`android-arm64` or `android-x86_64`), answers the file kept for that
 platform and leaves the invitation good. A ticket that is not live, another
@@ -1424,8 +1439,67 @@ program that redeems it is `ana` herself. She is told in her notification
 centre before the device is let in; an invitation whose person changed role
 or left since gets the same 410. Such a session ends with her place in the
 roster, not with the inviting token. The page `/device/invite?for=ana` makes
-the same invitation for a browser, after the operator's token typed again or
-a fresh sign-in with the provider, and shows its QR code.
+the same invitation for a browser session with its CSRF token, and shows its
+QR code; so does `POST /api/v1/device/invitations`, which creates the person
+when the name is new. Both give the link only when the person is a member.
+
+### Answering a request from the home
+
+`GET /api/v1/device/requests` is what the shell reads every three seconds while
+its page is visible. It answers a browser session on a page of this site, and
+nobody else (`403`): a program answers with `POST /api/v1/device/approve`. The
+words come in the language of `Accept-Language`.
+
+```json
+{
+  "more": 0,
+  "requests": [{
+    "id": "3f9c0d2a7b1e4c58", "device": "Chrome · Android", "from": "192.0.2.41", "local": true,
+    "requested_at": "2026-12-24T12:00:00Z", "expires_at": "2026-12-24T12:05:00Z",
+    "meta": "Chrome · Android · 192.0.2.41 · local network",
+    "whom": "Bo · new user", "access": "Member: applications and media", "how": "Select the code shown on the device",
+    "phone": true, "user": "new", "role": "member", "today": false,
+    "answer": "choose", "choices": ["12", "47", "83"], "digits": 2,
+    "letters": false, "added": false, "change": null
+  }],
+  "approvals": [{"id": "91bc55e0a4f7d210", "line": "Ana · Member", "removed": "Ana · Firefox · Windows", "mine": true, "at": "2026-12-24T11:40:00Z"}],
+  "invitations": [{"id": "0a1b2c3d", "title": "Invitation for Caio", "terms": "Member · valid for 24 hours · single use", "expires_at": "2026-12-25T11:00:00Z"}],
+  "offer": {"contested": false},
+  "devices": 2,
+  "first_day": null
+}
+```
+
+- `requests`: the newest first; every one for an operator, and for anybody else
+  those that name them. `answer` is `choose`, with the three `choices` in their
+  order, or `type`, with how many `digits`: the choices are then not sent.
+  `letters` is for a program, which may show the eight-letter code. `added` is
+  true for the device that opened the address this session shows. `change` is
+  the page where a program's own name and reads are chosen.
+- `approvals`: those of the last day that the caller may undo. `mine` are those
+  they gave.
+- `offer`: the address this session shows, or `null`; `contested` when a second
+  device opened it.
+- `first_day`: until when this device may not approve, invite or offer as an
+  operator or a viewer, or `null`.
+
+`GET /api/v1/device/requests/{id}?who=new&role=viewer&term=today` gives that
+request (`request`) as it would be approved, with the `users` and `roles` to
+choose from.
+
+`POST /api/v1/device/requests/{id}`, with the session's CSRF token in
+`X-CSRF-Token`, is the one answer:
+
+```json
+{"answer": "47", "chosen": true, "user": "new", "role": "member", "today": false}
+```
+
+`chosen` says that the code was picked among the three; without it the code was
+typed. `user` is `me`, `new` or `person:<name>`. `{"refuse": true}` refuses.
+The answer is `{"approved": {"id": ..., "line": ...}}` or `{"refused": true}`;
+otherwise `error`, in words, and `code`: `mismatch` (`409`: the request is
+ended), `gone` (`404`), `first_day`, `never` (this device answers no request),
+`access` or `role` (`403`), `too_many` (`429`).
 
 ### `POST /api/v1/device/approve`
 

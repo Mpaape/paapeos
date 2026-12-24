@@ -340,6 +340,11 @@ tbody tr:nth-last-child(-n+2):not(:first-child) .confirm-pop { top: auto; bottom
 .copy[hidden] { display: none; }
 .copy.done { border-color: var(--ok); color: var(--ok); }
 
+/* ---- A choice that is on or off, sent as it is pressed ----------------- */
+.switch { display: inline-flex; align-items: center; gap: var(--sp-3); min-height: 44px; padding: 0; border: 0; background: none; color: var(--ink); font: inherit; font-weight: 600; text-align: left; cursor: pointer; }
+.switch::before { content: ""; flex: none; box-sizing: border-box; width: 40px; height: 24px; border: 2px solid var(--soft); border-radius: 12px; background: radial-gradient(circle, var(--soft) 6px, transparent 7px) -8px 50% no-repeat; }
+.switch[aria-checked="true"]::before { border-color: var(--accent); background: radial-gradient(circle, var(--accent-ink) 6px, transparent 7px) 8px 50% no-repeat, var(--accent); }
+
 /* ---- Pages without navigation: sign-in, offline ----------------------- */
 .bare-page { min-height: 100vh; }
 main.bare { min-height: 100vh; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: var(--sp-5); padding: var(--sp-6) var(--sp-4); background: radial-gradient(70% 60% at 50% 0%, var(--hero-ok) 0%, transparent 70%); }

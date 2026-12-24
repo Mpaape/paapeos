@@ -365,7 +365,6 @@ pub(crate) fn render(input: &PageInput<'_>) -> Html {
         ("invite_send", "invite.send"),
         ("invite_copy", "invite.copy"),
         ("invite_cancel", "invite.cancel"),
-        ("screen_only", "invite.screen_only"),
         ("first_single", "first.single"),
         ("first_another", "first.add_another"),
         ("first_add", "first.add"),

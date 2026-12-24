@@ -263,3 +263,95 @@ impl InvitationWaiting {
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use paapeos_store::MemoryStore;
+
+    fn logins() -> DeviceLogins {
+        DeviceLogins::new(Arc::new(MemoryStore::default()))
+    }
+
+    #[test]
+    fn a_session_shows_one_address_at_a_time_and_each_has_its_own_marker() {
+        let logins = logins();
+        let first = logins.offer("eva", "s1", [0xff, 0xff], 0);
+        assert_eq!(first, "ffff");
+        // The same bits again are another marker, not somebody else's.
+        let other = logins.offer("ana", "s2", [0xff, 0xff], 0);
+        assert_eq!(other, "0000");
+        assert_eq!(logins.offer_of("ffff", 1).as_deref(), Some("eva"));
+        assert_eq!(logins.offer_of("0000", 1).as_deref(), Some("ana"));
+        let again = logins.offer("eva", "s1", [0, 9], 5);
+        assert_eq!(logins.offer_of(&first, 6), None, "the last one ended");
+        logins.contest(&again);
+        assert!(logins.offered_on("s1", 6).unwrap().contested);
+        assert!(!logins.offered_on("s2", 6).unwrap().contested);
+        assert_eq!(logins.offer_of(&again, 5 + OFFER_TTL), None, "over");
+        logins.end_offer("s2");
+        assert_eq!(logins.offered_on("s2", 6), None);
+    }
+
+    #[test]
+    fn many_addresses_at_once_leave_the_newest() {
+        let logins = logins();
+        for n in 0..=MAX_OFFERS {
+            let session = format!("s{n}");
+            logins.offer("eva", &session, [1, n as u8], 0);
+        }
+        assert_eq!(logins.offered_on("s0", 1), None);
+        assert!(logins.offered_on("s1", 1).is_some());
+        assert!(logins.offered_on(&format!("s{MAX_OFFERS}"), 1).is_some());
+    }
+
+    #[tokio::test]
+    async fn an_invitation_lasts_a_day_for_a_member_and_ten_minutes_for_anybody_else() {
+        let logins = logins();
+        let by = Approver {
+            session: Some("s1".to_string()),
+            principal: Principal {
+                name: "eva".to_string(),
+                role: Role::Operator,
+            },
+            origin: "token:0011".to_string(),
+            origin_role: Role::Operator,
+            device: "Firefox".to_string(),
+            by_person: true,
+            owner_generation: None,
+        };
+        for (n, role, lasts) in [
+            (1, Role::Member, MEMBER_INVITATION_TTL),
+            (2, Role::Viewer, INVITATION_TTL),
+            (3, Role::Operator, INVITATION_TTL),
+        ] {
+            let new = NewInvitation {
+                id: format!("i{n}"),
+                secret: SecretDigest([n; 32]),
+                device: "ana".to_string(),
+                role,
+                person: Some(InvitedPerson {
+                    name: format!("ana{n}"),
+                    generation: 0,
+                    identity_generation: 0,
+                }),
+                made: true,
+            };
+            assert_eq!(logins.invite(&by, new, 100).await, Ok(lasts), "{role:?}");
+        }
+        assert_eq!(logins.invitations(101).await.len(), 3);
+        let later = logins.invitations(100 + INVITATION_TTL).await;
+        assert_eq!(later.len(), 1, "{later:?}");
+        assert_eq!((later[0].person.as_str(), later[0].made), ("ana1", true));
+        // Only an operator takes one back, once.
+        let viewer = Principal {
+            name: "vic".to_string(),
+            role: Role::Viewer,
+        };
+        assert!(logins.cancel_invitation(&viewer, "i1", 101).await.is_err());
+        let gone = logins.cancel_invitation(&by.principal, "i1", 101).await;
+        assert_eq!(gone.unwrap().unwrap().person, "ana1");
+        let again = logins.cancel_invitation(&by.principal, "i1", 101).await;
+        assert_eq!(again.unwrap(), None);
+    }
+}

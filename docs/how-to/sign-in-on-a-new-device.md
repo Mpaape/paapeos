@@ -11,9 +11,10 @@ time](sign-in-for-the-first-time.md).
    choose **Sign in with another device**. The page shows a verification code:
    two digits on the local network, six from anywhere else. It goes on by
    itself once approved.
-2. On a device where you are signed in, open the notification, or
-   **Approve a device** (`/device`; also in the search and in **Settings**). On
-   a computer that asks, its page also has a QR code for your phone.
+2. On a device where you are signed in, the request appears on the home within
+   a few seconds; also in the notifications, and under **Approve a device**
+   (`/device`). On a computer that asks, its page also has a QR code for your
+   phone.
 3. Read what asks, from where, for whom and as what. An administrator may
    **Change** the user, the role and how long it lasts (**Today only** for a
    borrowed computer).
@@ -26,9 +27,29 @@ request; everybody else only those for themselves, with a role up to their
 own. **There is one answer**: a wrong code ends the request and lets nobody in.
 
 Within a few seconds the new device is signed in and appears under
-**Devices**. Approved by mistake? **Undo** on the same page, before it signs
-in; afterwards, revoke it under **Devices**. Revoking the browser you approved
-from also ends what it approved.
+**Devices**. Approved by mistake? Press **Undo** in the line that appears, or in
+the notification, for a day; afterwards, revoke it under **Devices**. That also
+ends what the device approved in turn, and removes the user if the approval
+created them and nothing else is theirs.
+
+A tablet that a child uses, for one, can be kept from answering: on it, choose
+**This device does not approve requests** under **Devices**.
+
+## A device of your own
+
+1. On the home, choose the person with a plus sign in the top bar (**Add
+   device**). It shows the server's address and its QR code, which holds nothing
+   else.
+2. Read it with the camera of the new phone, or open the address on the new
+   computer. It asks by itself.
+3. Type the code that the new device shows in the panel that takes the place of
+   the first one.
+
+If the panel says "Another device read this code first.", refuse the request
+and start again.
+
+A device added this way has less on its first 24 hours: it approves and invites
+members only, and ends no session older than itself.
 
 ## A program or a television
 

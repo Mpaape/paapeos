@@ -1432,3 +1432,68 @@ async fn the_first_administrator_is_added_where_there_was_none() {
         assert_eq!(name, expected);
     }
 }
+
+/// ADR 86: a device let in today could otherwise make, as a person of the
+/// roster, the administrator it may not admit, or take the owner out.
+#[tokio::test]
+async fn a_device_let_in_today_changes_nobodys_authority_and_still_adds_a_member() {
+    let (settings, store, _fake) = setup(Policy::default());
+    let person = |name: &str, role: Option<Role>, new: bool| Edit::Person {
+        name: name.into(),
+        display: None,
+        role,
+        sees: None,
+        new,
+    };
+    settings
+        .save(
+            &operator(),
+            0,
+            person("eva", Some(Role::Viewer), true),
+            false,
+        )
+        .await
+        .unwrap();
+    let today = crate::sessions::FirstDay {
+        since: time::now_unix(),
+    };
+    let context = AuditContext::new(AuditVia::Web, None).with_first_day(Some(today));
+    let member = person("ana", Some(Role::Member), true);
+    let version = within(
+        context.clone(),
+        settings.save(&operator(), 1, member, false),
+    )
+    .await
+    .unwrap()
+    .version;
+    for edit in [
+        person("bo", Some(Role::Operator), true),
+        person("bo", Some(Role::Viewer), true),
+        person("ana", Some(Role::Operator), false),
+        person("eva", Some(Role::Member), false),
+        Edit::RemovePerson { name: "eva".into() },
+        Edit::Reset {
+            key: "people.eva".into(),
+        },
+        Edit::Restore { version: 1 },
+    ] {
+        let told = format!("{edit:?}");
+        let refused = within(
+            context.clone(),
+            settings.save(&operator(), version, edit, false),
+        )
+        .await;
+        assert!(
+            matches!(&refused, Err(SettingsError::Forbidden(why)) if why.contains("added today")),
+            "{told}: {refused:?}"
+        );
+    }
+    let as_reader = settings.admit_person(&operator(), "Bo", Role::Viewer, false);
+    let as_reader = within(context, as_reader).await;
+    assert!(matches!(as_reader, Err(SettingsError::Forbidden(_))));
+    assert_eq!(load(store.as_ref()).await.unwrap().version, version);
+    // Another device of theirs does it, and undoing takes out who was added.
+    settings.remove_admitted(&operator(), "ana").await.unwrap();
+    let roster = Roster::from_table(&settings.merged()).unwrap();
+    assert!(roster.get("ana").is_none() && roster.get("eva").is_some());
+}

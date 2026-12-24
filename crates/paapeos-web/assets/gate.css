@@ -132,7 +132,13 @@ details { margin-top: var(--s4); color: var(--muted); font-size: 14px; line-heig
 summary { display: flex; align-items: center; min-height: 44px; font-weight: 600; cursor: pointer; }
 details code { overflow-wrap: anywhere; font-size: 13px; }
 
-@media (max-width: 379px) { h1 { font-size: 22px; } }
+.lines > * { display: block; }
+.lines a { color: #6beaff; font-weight: 650; text-decoration: none; }
+@media (max-width: 379px) {
+  h1 { font-size: 22px; }
+  /* The application is the shorter way on a telephone that has it. */
+  .last:has([data-enrol-app]:not([hidden])) > a:first-child { display: none; }
+}
 /* A short phone: the panel comes first. */
 @media (max-width: 899px) and (max-height: 700px) { .column:has(.form) > .wordmark, .column:has(.form)::before { display: none; } }
 

@@ -651,11 +651,10 @@ pub(crate) fn sessions(cx: &Ctx, auth: &Auth, list: &SessionList) -> Html {
             p { a class="button" href="/device" { (icon("devices")) span { (cx.t("device.approve_title")) } } }
         }
         @if let (Some(csrf), Some(here)) = (cx.csrf(), this_browser(list)) {
-            form method="post" action="/sessions/approves" class="inline" {
+            form method="post" action="/sessions/approves" {
                 input type="hidden" name="csrf" value=(csrf);
                 @if !here.never_approves { input type="hidden" name="never" value="on"; }
-                button type="submit" class="button small" role="switch" aria-checked=(here.never_approves) {
-                    @if here.never_approves { (icon("check")) }
+                button type="submit" class="switch" role="switch" aria-checked=(here.never_approves) {
                     span { (cx.t("devices.no_approve")) }
                 }
             }

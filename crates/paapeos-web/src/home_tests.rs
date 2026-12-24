@@ -4,6 +4,7 @@
 
 use super::connecting_tests::{drawn, house, open};
 use super::*;
+use serde_json::json;
 
 const REQUESTS: &str = "/api/v1/device/requests";
 const LOCAL: &str = "10.0.0.7:4000";
