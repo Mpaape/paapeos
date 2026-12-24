@@ -135,11 +135,6 @@ pub(crate) fn module(module: Module) -> Html {
     icon(module.slug())
 }
 
-/// The mark, as an image the browser caches; decorative, next to the name.
-pub(crate) fn logo(version: &str) -> Html {
-    html! { img class="logo" src=(format!("/assets/icon.svg?v={version}")) alt="" width="32" height="32"; }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;

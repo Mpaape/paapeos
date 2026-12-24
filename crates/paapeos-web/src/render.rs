@@ -1175,6 +1175,7 @@ mod tests {
                 refresh_off: false,
                 reduced_motion: false,
             },
+            look: crate::shell::Look::plain(paapeos_core::shell::theme::Base::Dark),
             active: None,
             caller: &caller,
             sections: &sections,

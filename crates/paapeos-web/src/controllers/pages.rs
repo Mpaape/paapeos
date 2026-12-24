@@ -1251,7 +1251,11 @@ pub(crate) async fn not_found(
             &nobody
         }
     };
-    let cx = state.ctx(&headers, caller, None);
+    // No route: nothing before this looked up the reader's theme.
+    let cx = views::Ctx {
+        look: crate::shell::look_of(&state, caller).await,
+        ..state.ctx(&headers, caller, None)
+    };
     (StatusCode::NOT_FOUND, page(views::not_found(&cx))).into_response()
 }
 

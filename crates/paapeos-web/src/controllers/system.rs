@@ -32,6 +32,17 @@ const ASSETS: &[Asset] = &[
         content_type: "text/javascript; charset=utf-8",
         bytes: INSTALLER.as_bytes(),
     },
+    // Archivo (SIL OFL 1.1), the one the television packs.
+    Asset {
+        name: "archivo.woff2",
+        content_type: "font/woff2",
+        bytes: include_bytes!("../../../paapeos-tv/app/archivo.woff2"),
+    },
+    Asset {
+        name: "archivo-OFL.txt",
+        content_type: "text/plain; charset=utf-8",
+        bytes: include_bytes!("../../../paapeos-tv/app/archivo-OFL.txt"),
+    },
     Asset {
         name: "icon.svg",
         content_type: "image/svg+xml",
@@ -168,6 +179,14 @@ pub(crate) async fn manifest(State(state): State<Shared>) -> Response {
             .map(shortcut)
             .to_vec()
     };
+    // The ground of the server's theme, so an installed home opens in it.
+    let ground = crate::shell::Look::of(
+        &paapeos_core::shell::prefs::Prefs::default(),
+        crate::shell::server_theme(&state),
+    )
+    .day
+    .1
+    .to_string();
     let manifest = serde_json::json!({
         "id": "/",
         "name": title,
@@ -178,8 +197,8 @@ pub(crate) async fn manifest(State(state): State<Shared>) -> Response {
         "scope": "/",
         "display": "standalone",
         "orientation": "any",
-        "background_color": "#0b1114",
-        "theme_color": "#0b1114",
+        "background_color": ground,
+        "theme_color": ground,
         "categories": ["utilities", "productivity"],
         "icons": [
             { "src": "/assets/icon.svg", "sizes": "any", "type": "image/svg+xml", "purpose": "any" },

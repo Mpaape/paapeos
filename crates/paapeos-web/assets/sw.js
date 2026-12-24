@@ -10,6 +10,7 @@ const CACHE = "paapeos-{version}";
 const FILES = [
   "/offline",
   "/assets/app.css?v={version}",
+  "/assets/archivo.woff2",
   "/assets/icon.svg?v={version}",
   "/assets/pwa.js?v={version}",
   "/assets/icon-192.png",

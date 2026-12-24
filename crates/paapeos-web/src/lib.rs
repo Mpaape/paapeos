@@ -87,6 +87,10 @@ impl AppState {
             refresh_seconds: self.server.refresh_seconds,
             shell: self.server.shell,
             prefs: prefs::Prefs::from_headers(headers),
+            look: views::LOOK.try_with(|look| *look).unwrap_or_else(|_| {
+                let nobody = paapeos_core::shell::prefs::Prefs::default();
+                shell::Look::of(&nobody, shell::server_theme(self))
+            }),
             active,
             caller,
             sections: &self.sections,
@@ -231,7 +235,10 @@ fn routes_over(shared: Shared) -> Router {
             },
         ));
         if kind == Kind::Page {
-            handler = handler.route_layer(middleware::from_fn(remember_page));
+            handler = handler.route_layer(middleware::from_fn_with_state(
+                shared.clone(),
+                remember_page,
+            ));
         }
         if let Some(deprecation) = route.deprecated {
             handler =
@@ -676,15 +683,22 @@ pub(crate) fn landing(state: &AppState, principal: Principal, next: &str) -> Str
 }
 
 /// Keeps the page's address while it is drawn: a form on it comes back
-/// there, and what a command left to say is said on it.
-async fn remember_page(request: Request, next: Next) -> Response {
+/// there, and what a command left to say is said on it. And the theme of
+/// whoever reads it.
+async fn remember_page(State(state): State<Shared>, request: Request, next: Next) -> Response {
+    let caller = request.extensions().get::<Caller>().cloned();
+    let look = match &caller {
+        Some(caller) => shell::look_of(&state, caller).await,
+        None => shell::look_of(&state, &Caller::nobody(state.auth.mode())).await,
+    };
     let asked = views::Asked::of(
         request
             .uri()
             .path_and_query()
             .map_or("/", |path| path.as_str()),
     );
-    views::ASKED.scope(asked, next.run(request)).await
+    let drawn = views::ASKED.scope(asked, next.run(request));
+    views::LOOK.scope(look, drawn).await
 }
 
 /// Applies one route's access rule to the caller `identify` found. A

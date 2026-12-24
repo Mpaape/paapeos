@@ -37,6 +37,7 @@
 
 use crate::presentation::palette::{self, Palette, Rgb};
 use serde_json::{json, Map, Value};
+use std::sync::LazyLock;
 
 /// What a theme document says it is.
 pub const FORMAT: &str = "paapeos.theme";
@@ -647,6 +648,18 @@ impl Theme {
     pub fn variables(&self) -> Vec<(&'static str, String)> {
         variables(self)
     }
+
+    /// The style variables that draw this theme on the pages with a
+    /// navigation (tables, forms) and before the sign-in: opaque surfaces
+    /// that step from its background towards its text, and the colours of a
+    /// state, chosen by its base. A theme whose text cannot be read is
+    /// [fixed](fix) first, so every text reaches [`AA`] on every surface.
+    /// Values are numbers and colours, as those of
+    /// [`variables`](Theme::variables).
+    #[must_use]
+    pub fn page_variables(&self) -> Vec<(&'static str, String)> {
+        page_variables(self)
+    }
 }
 
 const MOTION_WORDS: [&str; 4] = ["spring", "smooth", "glitch", "none"];
@@ -980,6 +993,149 @@ fn variables(t: &Theme) -> Vec<(&'static str, String)> {
     }
     out.push(("--motion", t.motion.slug().to_string()));
     out.push(("--base", t.base.slug().to_string()));
+    out.push(("color-scheme", t.base.slug().to_string()));
+    out
+}
+
+/// `c` moved towards black or white, whichever is further from `on[0]`, as
+/// little as it takes to be read on every colour of `on`.
+fn read_on(c: Rgb, on: &[Rgb]) -> Rgb {
+    let end = far_end(on[0]);
+    (0..=20)
+        .map(|n| to_rgb(mix(mixed(end), mixed(c), f64::from(n) / 20.0)))
+        .find(|moved| on.iter().all(|b| moved.contrast(*b) >= AA))
+        .unwrap_or(end)
+}
+
+/// Black or white, whichever is read best on `ground`.
+fn far_end(ground: Rgb) -> Rgb {
+    if WHITE.contrast(ground) >= Rgb(0, 0, 0).contrast(ground) {
+        WHITE
+    } else {
+        Rgb(0, 0, 0)
+    }
+}
+
+/// `p` of `tint` over `ground`: less of it when one of `read` could then no
+/// longer be read there.
+fn tinted(ground: Rgb, tint: Rgb, p: f64, read: &[Rgb]) -> Rgb {
+    let mut p = p;
+    for _ in 0..8 {
+        let made = to_rgb(mix(mixed(tint), mixed(ground), p));
+        if read.iter().all(|c| c.contrast(made) >= AA) {
+            return made;
+        }
+        p /= 2.0;
+    }
+    ground
+}
+
+fn page_variables(original: &Theme) -> Vec<(&'static str, String)> {
+    let fixed;
+    let t = if failures(original).is_empty() {
+        original
+    } else {
+        fixed = fix(original);
+        &fixed
+    };
+    let c = |role| t.colors.get(role);
+    let dark = t.base == Base::Dark;
+    let g = glass(t.transparency);
+    let ground = c(Role::Background);
+    let text = c(Role::Text);
+    // The glass over the ground, lifted from it: towards the text on a dark
+    // theme, towards white on a light one.
+    let pane = to_rgb(mix(mixed(c(Role::Surface)), mixed(ground), g.panel));
+    let (lift, much) = if dark { (text, 0.05) } else { (WHITE, 0.7) };
+    let surface = tinted(pane, lift, much, &[text]);
+    let second = tinted(surface, text, 0.06, &[text]);
+    let third = tinted(surface, text, 0.12, &[text]);
+    let all = [ground, surface, second, third];
+    let ink = read_on(text, &all);
+    let soft = read_on(c(Role::TextSecondary), &all);
+    let faint = read_on(to_rgb(mix(mixed(ground), mixed(soft), 0.2)), &all[..3]);
+    let link = read_on(c(Role::AccentText), &all);
+    let focus = read_on(c(Role::Focus), &all[..2]);
+    let accent = c(Role::Accent);
+    let (ok, warn, bad) = if dark {
+        (0x6e_e7a8, 0xff_d166, 0xff_8f75)
+    } else {
+        (0x12_703f, 0x8a_5300, 0xb3_261e)
+    };
+    let state = |colour: u32| {
+        let shown = read_on(hex(colour), &all);
+        (shown, tinted(surface, shown, 0.18, &[ink, soft, shown]))
+    };
+    let ((ok, ok_soft), (warn, warn_soft), (bad, bad_soft)) = (state(ok), state(warn), state(bad));
+    let colours = [
+        ("--bg", ground),
+        ("--surface", surface),
+        ("--surface-2", second),
+        ("--surface-3", third),
+        ("--line", to_rgb(mix(mixed(text), mixed(surface), 0.16))),
+        ("--ink", ink),
+        ("--soft", soft),
+        ("--faint", faint),
+        ("--accent", accent),
+        ("--accent-ink", c(Role::OnAccent)),
+        (
+            "--accent-soft",
+            tinted(surface, accent, 0.2, &[ink, soft, link]),
+        ),
+        ("--link", link),
+        ("--ok", ok),
+        ("--ok-soft", ok_soft),
+        ("--warn", warn),
+        ("--warn-soft", warn_soft),
+        ("--bad", bad),
+        ("--bad-soft", bad_soft),
+        ("--bad-ink", legible_on(bad)),
+        ("--focus", focus),
+    ];
+    let mut out: Vec<(&'static str, String)> = colours
+        .into_iter()
+        .map(|(name, colour)| (name, colour.to_string()))
+        .collect();
+    out.push(("--glass", css_rgba(surface, g.active)));
+    out.push(("--glass-blur", format!("{}px", g.blur)));
+    for (name, colour, strength) in [
+        ("--hero-ok", accent, 0.2),
+        ("--hero-warn", warn, 0.2),
+        ("--hero-bad", bad, 0.2),
+    ] {
+        out.push((name, css_rgba(colour, strength)));
+    }
+    for (name, light, night) in [
+        (
+            "--shadow-1",
+            "0 1px 2px rgb(13 27 30/.06),0 1px 1px rgb(13 27 30/.04)",
+            "none",
+        ),
+        (
+            "--shadow-2",
+            "0 10px 30px rgb(13 27 30/.12),0 2px 6px rgb(13 27 30/.06)",
+            "0 12px 32px rgb(0 0 0/.5)",
+        ),
+        ("--scrim", "rgb(13 27 30/.4)", "rgb(0 0 0/.55)"),
+    ] {
+        out.push((name, if dark { night } else { light }.to_string()));
+    }
+    out.push(("--r", format!("{:.2}", f64::from(t.corners) / 100.0)));
+    // The wordmark of the home: slanted, with its two offsets, where the
+    // home draws it so.
+    let split = t.motion == Motion::Glitch;
+    out.push((
+        "--mark",
+        if split {
+            format!("-.02em .01em {},.02em -.01em {accent}", c(Role::AccentGlow))
+        } else {
+            "none".to_string()
+        },
+    ));
+    out.push((
+        "--mark-style",
+        if split { "italic" } else { "normal" }.to_string(),
+    ));
     out.push(("color-scheme", t.base.slug().to_string()));
     out
 }
@@ -1538,6 +1694,19 @@ fn from_terminal(id: &str, name: &str) -> Option<Theme> {
 /// A built-in theme by its id (see [`BUILT_IN_IDS`]).
 #[must_use]
 pub fn builtin(id: &str) -> Option<Theme> {
+    // Every page asks for one, and two are derived from a terminal palette.
+    static MADE: LazyLock<Vec<(&str, Theme)>> = LazyLock::new(|| {
+        BUILT_IN_IDS
+            .iter()
+            .filter_map(|id| make(id).map(|theme| (*id, theme)))
+            .collect()
+    });
+    MADE.iter()
+        .find(|(made, _)| *made == id)
+        .map(|(_, theme)| theme.clone())
+}
+
+fn make(id: &str) -> Option<Theme> {
     Some(match id {
         "light" => default_of(Base::Light),
         "dark" => default_of(Base::Dark),
@@ -1799,6 +1968,80 @@ mod tests {
             .into_iter()
             .chain(theme.variables())
         {
+            assert!(name.starts_with("--") || name == "color-scheme");
+            assert!(
+                !value.contains(['<', '>', ';', '{', '}']),
+                "{name}: {value}"
+            );
+        }
+    }
+
+    /// Every text of the pages with a navigation, on every surface it is
+    /// drawn on.
+    fn unreadable_on_pages(theme: &Theme) -> Vec<String> {
+        let variables: std::collections::BTreeMap<_, _> =
+            theme.page_variables().into_iter().collect();
+        let colour = |name: &str| Rgb::parse(&variables[name]).expect(name);
+        let everywhere = ["--bg", "--surface", "--surface-2", "--surface-3"];
+        let mut pairs: Vec<(&str, &str)> = Vec::new();
+        for text in ["--ink", "--soft", "--link", "--ok", "--warn", "--bad"] {
+            pairs.extend(everywhere.map(|on| (text, on)));
+        }
+        pairs.extend(everywhere[..3].iter().map(|on| ("--faint", *on)));
+        pairs.extend(everywhere[..2].iter().map(|on| ("--focus", *on)));
+        for soft in ["--accent-soft", "--ok-soft", "--warn-soft", "--bad-soft"] {
+            pairs.extend([("--ink", soft), ("--soft", soft)]);
+        }
+        pairs.extend([
+            ("--accent-ink", "--accent"),
+            ("--link", "--accent-soft"),
+            ("--ok", "--ok-soft"),
+            ("--warn", "--warn-soft"),
+            ("--bad", "--bad-soft"),
+            ("--bad-ink", "--bad"),
+        ]);
+        pairs
+            .into_iter()
+            .filter(|(text, on)| colour(text).contrast(colour(on)) < AA)
+            .map(|(text, on)| {
+                let ratio = colour(text).contrast(colour(on));
+                format!("{}: {text} on {on}: {ratio:.2}", theme.name)
+            })
+            .collect()
+    }
+
+    #[test]
+    fn every_text_of_the_pages_can_be_read_in_every_theme() {
+        for id in BUILT_IN_IDS {
+            let failing = unreadable_on_pages(&builtin(id).unwrap());
+            assert!(failing.is_empty(), "{failing:?}");
+        }
+        // A person's own theme may hold anything: grey on grey, a dark base
+        // with light surfaces, an accent nobody could read.
+        for colours in [
+            r##""text":"#777777","background":"#888888","surface":"#808080","accent":"#7f7f7f""##,
+            r##""text":"#111111","background":"#fefefe","surface":"#ffffff""##,
+            r##""accent":"#0000ff","accent_text":"#0000ff","on_accent":"#000000","focus":"#000000""##,
+        ] {
+            let theme = Theme::parse(&doc(&format!(r#","colors":{{{colours}}}"#))).unwrap();
+            let failing = unreadable_on_pages(&theme);
+            assert!(failing.is_empty(), "{colours}: {failing:?}");
+        }
+    }
+
+    #[test]
+    fn the_pages_take_the_themes_own_colours() {
+        let theme = builtin("cyberpunk").unwrap();
+        let variables: std::collections::BTreeMap<_, _> =
+            theme.page_variables().into_iter().collect();
+        assert_eq!(variables["--bg"], "#08070f");
+        assert_eq!(variables["--accent"], "#ff2f92");
+        assert_eq!(
+            variables["--mark"],
+            "-.02em .01em #27e3ff,.02em -.01em #ff2f92"
+        );
+        assert_eq!(variables["color-scheme"], "dark");
+        for (name, value) in variables {
             assert!(name.starts_with("--") || name == "color-scheme");
             assert!(
                 !value.contains(['<', '>', ';', '{', '}']),

@@ -95,6 +95,16 @@ panels are `1 − 0.38 t` opaque, the dock `0.72 − 0.52 t`, the blur is
 `6 + 44 t` px, secondary text mixes `x`% of `text`, and links
 `min(100, 22 + x)`%.
 
+## Pages with a navigation, and before the sign-in
+
+The pages of tables and forms, and those of the sign-in, are drawn from the
+same theme, served as `GET /theme.css`: the signed-in person's, and for
+anybody else the server's default (`[interface] theme`). Their surfaces are
+opaque steps from `background` towards `text`; `accent`, `accent_text`
+(links) and `focus` are the theme's; the colours of a state (well, warning,
+failure) go by its `base`. A theme that fails the check above is fixed
+before it is drawn there, and every text reaches 4.5:1 on every surface.
+
 ## Built-in themes
 
 | Id | Name | Colours from | Wallpaper |
@@ -118,8 +128,8 @@ person:
 
 ```json
 {
-  "version": 1,
-  "theme": "auto",
+  "version": 2,
+  "theme": "default",
   "auto": { "light": "light", "dark": "cyberpunk" },
   "accent": null,
   "wallpaper": "horizon",
@@ -137,9 +147,14 @@ person:
 }
 ```
 
-- `theme` is `auto` or a theme's id: a built-in one, or `t1`... `t999` for
-  the person's own (at most 30). `auto` follows the device's light or dark
-  preference with the two themes in `auto`.
+- `theme` is `default`, `auto` or a theme's id: a built-in one, or `t1`...
+  `t999` for the person's own (at most 30). `default`, which a new document
+  holds, is the server's default theme (`[interface] theme`), whatever it is
+  at the time. `auto` follows the device's light or dark preference with the
+  two themes in `auto`. A document of version 1 that says `auto` is read as
+  `default`: there it was also what a person who had chosen nothing held.
+- The answer also says `server_theme`, the id of the server's default theme.
+  It is not part of the document: a `PUT` ignores it.
 - `accent`, `wallpaper` and `transparency` are quick changes over the
   chosen theme; `null` keeps the theme's own.
 - `arrangement` names groups (a section's id, or `own:<n>`) and apps by key:

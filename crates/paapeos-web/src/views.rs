@@ -6,8 +6,9 @@
 //! length, a line's points) are SVG attributes; colours are classes.
 
 use crate::auth::{Auth, Caller, ProviderSession};
-use crate::icons::{icon, logo, module as module_icon};
+use crate::icons::{icon, module as module_icon};
 use crate::prefs::{Prefs, Theme};
+use crate::shell::Look;
 use maud::{html, Html, DOCTYPE};
 use paapeos_app::device_login::Waiting as WaitingDevice;
 use paapeos_core::model::Module;
@@ -45,6 +46,8 @@ pub struct Ctx<'a> {
     pub shell: bool,
     /// The reader's theme and refresh choices.
     pub(crate) prefs: Prefs,
+    /// The theme of the person, or of the server for whoever is nobody.
+    pub(crate) look: Look,
     /// The module whose page this is, if any.
     pub active: Option<Module>,
     /// Who is looking at the page.
@@ -132,6 +135,8 @@ impl Asked {
 tokio::task_local! {
     /// The page being drawn, set around the handlers of pages.
     pub(crate) static ASKED: Asked;
+    /// The theme of whoever reads it, set there too.
+    pub(crate) static LOOK: Look;
 }
 
 /// The page being drawn; empty outside a page's request.
@@ -224,9 +229,9 @@ fn preferences(cx: &Ctx, with_refresh: bool) -> Html {
                 @for theme in Theme::ALL {
                     a href=(format!("/theme/{}", theme.slug())) referrerpolicy=(back)
                         aria-current=[(theme == cx.prefs.theme).then_some("true")]
-                        title=(cx.t(&format!("theme.{}", theme.slug()))) {
+                        title=(cx.t(theme.text_key())) {
                         (icon(theme.icon()))
-                        span class="sr-only" { (cx.t(&format!("theme.{}", theme.slug()))) }
+                        span class="sr-only" { (cx.t(theme.text_key())) }
                     }
                 }
             }))
@@ -301,7 +306,6 @@ fn titles_link(cx: &Ctx) -> Html {
 fn brand(cx: &Ctx) -> Html {
     html! {
         a class="brand" href="/" {
-            (logo(cx.version))
             span { (cx.title) }
         }
     }
@@ -309,26 +313,19 @@ fn brand(cx: &Ctx) -> Html {
 
 /// `<head>` and `<body>` around any content.
 fn document(cx: &Ctx, heading: &str, refresh: u64, body_class: &str, content: &Html) -> Html {
-    let scheme = match cx.prefs.theme {
-        Theme::Auto => "light dark",
-        Theme::Light => "light",
-        Theme::Dark => "dark",
+    let asked_base = cx.prefs.theme.base();
+    let look = asked_base.map_or(cx.look, Look::plain);
+    let theme = match asked_base {
+        Some(base) => format!("/theme.css?base={}", base.slug()),
+        None => "/theme.css".to_string(),
     };
     html! {
         (DOCTYPE)
-        html lang=(cx.lang.code()) data-theme=[(cx.prefs.theme != Theme::Auto).then_some(cx.prefs.theme.slug())] {
+        html lang=(cx.lang.code()) {
             head {
                 meta charset="utf-8";
                 meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover";
-                meta name="color-scheme" content=(scheme);
-                @match cx.prefs.theme {
-                    Theme::Auto => {
-                        meta name="theme-color" media="(prefers-color-scheme: light)" content="#f3f6f6";
-                        meta name="theme-color" media="(prefers-color-scheme: dark)" content="#0b1114";
-                    },
-                    Theme::Light => { meta name="theme-color" content="#f3f6f6"; },
-                    Theme::Dark => { meta name="theme-color" content="#0b1114"; },
-                }
+                (look.marks())
                 @if refresh > 0 {
                     // What a command left to say is said once: the page
                     // loads itself again without it.
@@ -341,6 +338,7 @@ fn document(cx: &Ctx, heading: &str, refresh: u64, body_class: &str, content: &H
                 }
                 title { (heading) " · " (cx.title) }
                 link rel="stylesheet" href=(format!("/assets/app.css?v={}", cx.version));
+                link rel="stylesheet" href=(theme);
                 link rel="icon" href=(format!("/assets/icon.svg?v={}", cx.version)) type="image/svg+xml";
                 link rel="apple-touch-icon" href="/assets/apple-touch-icon.png";
                 link rel="manifest" href="/manifest.webmanifest";

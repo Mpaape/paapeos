@@ -171,7 +171,8 @@ async fn each_person_keeps_their_own_preferences() {
     )
     .await;
     assert_eq!(mine.status, StatusCode::OK);
-    assert_eq!(mine.json()["theme"], "auto");
+    assert_eq!(mine.json()["theme"], "default");
+    assert_eq!(mine.json()["server_theme"], "cyberpunk");
     let sent = json!({
         "theme": "cyberpunk",
         "unknown": "<script>",
@@ -206,7 +207,7 @@ async fn each_person_keeps_their_own_preferences() {
         "",
     )
     .await;
-    assert_eq!(theirs.json()["theme"], "auto");
+    assert_eq!(theirs.json()["theme"], "default");
     // A viewer arranges their own screen too: it changes nothing of the lab.
     let theirs = call(
         &lab,
@@ -267,7 +268,7 @@ async fn wrong_preferences_are_refused_whole_and_nothing_changes() {
         "",
     )
     .await;
-    assert_eq!(answer.json()["theme"], "auto");
+    assert_eq!(answer.json()["theme"], "default");
 }
 
 #[tokio::test]
@@ -382,7 +383,7 @@ async fn a_browser_session_must_send_its_csrf_token_to_keep_preferences() {
         "",
     )
     .await;
-    assert_eq!(kept.json()["theme"], "auto");
+    assert_eq!(kept.json()["theme"], "default");
     let answer = call(
         &lab,
         "PUT",
@@ -401,9 +402,153 @@ async fn nobody_keeps_preferences_in_open_mode_but_sees_the_default_theme() {
     assert_eq!(answer.status, StatusCode::UNAUTHORIZED);
     let answer = call(&lab, "PUT", "/api/v1/shell/prefs", &[], "{}").await;
     assert_eq!(answer.status, StatusCode::UNAUTHORIZED);
-    let css = call(&lab, "GET", "/shell/theme.css", &[], "").await;
-    assert_eq!(css.status, StatusCode::OK);
+    // The approved look by day and by night, on every page.
+    for path in ["/shell/theme.css", "/theme.css"] {
+        let css = call(&lab, "GET", path, &[], "").await;
+        assert_eq!(css.status, StatusCode::OK, "{path}");
+        assert!(css.body.contains("--bg:#08070f;"), "{path}: {}", css.body);
+        assert!(css.body.contains("#ff2f92"), "{path}");
+        assert!(!css.body.contains("prefers-color-scheme"), "{path}");
+    }
+}
+
+/// A lab whose server's theme is `theme`.
+fn shell_lab_in(theme: &str) -> Router {
+    let interface = paapeos_core::settings::Interface {
+        theme: Some(theme.to_string()),
+        ..Default::default()
+    };
+    shell_lab_on(
+        true,
+        false,
+        paapeos_core::sections::SectionCatalog::default(),
+        Vec::new(),
+        Arc::new(MemoryStore::default()),
+        |service| service.with_interface(interface),
+    )
+}
+
+#[tokio::test]
+async fn the_theme_of_the_server_reaches_every_page() {
+    let ground = |id: &str| {
+        paapeos_core::shell::theme::builtin(id)
+            .unwrap()
+            .colors
+            .get(paapeos_core::shell::theme::Role::Background)
+            .to_string()
+    };
+    for theme in ["cyberpunk", "tokyo-night", "light"] {
+        let lab = shell_lab_in(theme);
+        let auth = bearer(VIEWER);
+        let headers: [&[(&str, &str)]; 2] = [&[], &[("authorization", &auth)]];
+        for headers in headers {
+            for path in ["/shell/theme.css", "/theme.css"] {
+                if headers.is_empty() && path == "/shell/theme.css" {
+                    continue;
+                }
+                let css = call(&lab, "GET", path, headers, "").await;
+                let wanted = format!("--bg:{};", ground(theme));
+                assert!(css.body.contains(&wanted), "{theme} {path}: {}", css.body);
+            }
+        }
+        // What a page says before its stylesheet arrives, and an installed
+        // home before its page does.
+        let mark = format!("name=\"theme-color\" content=\"{}\"", ground(theme));
+        for path in ["/login", "/offline", "/sessions", "/shell", "/nowhere"] {
+            let page = call(&lab, "GET", path, headers[1], "").await;
+            assert!(page.body.contains(&mark), "{theme} {path}: {}", page.body);
+            assert!(!page.body.contains("prefers-color-scheme"), "{path}");
+        }
+        let manifest = call(&lab, "GET", "/manifest.webmanifest", &[], "").await;
+        assert_eq!(manifest.json()["background_color"], ground(theme));
+        assert_eq!(manifest.json()["theme_color"], ground(theme));
+    }
+    // `auto` is still there for whoever sets it.
+    let lab = shell_lab_in("auto");
+    let css = call(&lab, "GET", "/theme.css", &[], "").await;
     assert!(css.body.contains("@media (prefers-color-scheme: dark)"));
+    let login = call(&lab, "GET", "/login", &[], "").await;
+    assert!(login.body.contains("content=\"light dark\""));
+}
+
+#[tokio::test]
+async fn before_the_sign_in_a_page_says_nothing_of_who_uses_the_device() {
+    let lab = shell_lab(true, false);
+    let (_, cookie) = signs_in(&lab, VIEWER).await;
+    let page = call(&lab, "GET", "/sessions", &[("cookie", &cookie)], "").await;
+    let csrf = csrf_in(&page.body);
+    let kept = call(
+        &lab,
+        "PUT",
+        "/api/v1/shell/prefs",
+        &[("cookie", &cookie), ("x-csrf-token", &csrf)],
+        r#"{"theme":"light"}"#,
+    )
+    .await;
+    assert_eq!(kept.status, StatusCode::OK, "{}", kept.body);
+    let mine = call(&lab, "GET", "/theme.css", &[("cookie", &cookie)], "").await;
+    assert!(mine.body.contains("--bg:#f3f5f5;"), "{}", mine.body);
+    assert_eq!(mine.headers["cache-control"], "private, no-cache");
+    let etag = mine.headers["etag"].to_str().unwrap().to_string();
+    let again = [("cookie", cookie.as_str()), ("if-none-match", &etag)];
+    let again = call(&lab, "GET", "/theme.css", &again, "").await;
+    assert_eq!(again.status, StatusCode::NOT_MODIFIED);
+    // Signed out, the browser asks again with what it kept and is given the
+    // server's, on the page and in its stylesheet.
+    let out = call(
+        &lab,
+        "POST",
+        "/logout",
+        &[
+            ("cookie", &cookie),
+            ("content-type", "application/x-www-form-urlencoded"),
+        ],
+        &format!("csrf={csrf}"),
+    )
+    .await;
+    assert_eq!(out.status, StatusCode::SEE_OTHER);
+    let ended = [("cookie", cookie.as_str()), ("if-none-match", &etag)];
+    let theirs = call(&lab, "GET", "/theme.css", &ended, "").await;
+    assert_eq!(theirs.status, StatusCode::OK);
+    assert!(theirs.body.contains("--bg:#08070f;"), "{}", theirs.body);
+    let login = call(&lab, "GET", "/login", &[("cookie", &cookie)], "").await;
+    assert!(login.body.contains("content=\"#08070f\""), "{}", login.body);
+}
+
+#[tokio::test]
+async fn light_or_dark_asked_on_a_classic_page_wins_there() {
+    let lab = shell_lab(true, false);
+    let auth = bearer(VIEWER);
+    let page = call(
+        &lab,
+        "GET",
+        "/sessions",
+        &[("authorization", &auth), ("cookie", "paapeos_theme=light")],
+        "",
+    )
+    .await;
+    assert!(page.body.contains("href=\"/theme.css?base=light\""));
+    assert!(page.body.contains("content=\"#f3f5f5\""));
+    let css = call(&lab, "GET", "/theme.css?base=light", &[], "").await;
+    assert!(css.body.contains("--bg:#f3f5f5;"), "{}", css.body);
+    // Any other word is nobody's theme.
+    let css = call(&lab, "GET", "/theme.css?base=pink", &[], "").await;
+    assert!(css.body.contains("--bg:#08070f;"));
+}
+
+/// The colours written in the stylesheet, for a page drawn without the
+/// theme's, are those of the default theme.
+#[test]
+fn the_stylesheets_own_colours_are_the_default_themes() {
+    let css = include_str!("../assets/app.css").replace("\r\n", "\n");
+    let theme = paapeos_core::shell::theme::builtin(paapeos_core::settings::DEFAULT_THEME);
+    let wanted: String = theme
+        .unwrap()
+        .page_variables()
+        .into_iter()
+        .map(|(name, value)| format!("  {name}: {value};\n"))
+        .collect();
+    assert!(css.contains(&wanted), "write in app.css:\n{wanted}");
 }
 
 /// A lab whose people have a notification centre.
