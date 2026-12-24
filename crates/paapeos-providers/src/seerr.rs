@@ -1019,8 +1019,8 @@ mod tests {
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let address = listener.local_addr().unwrap();
         let server = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
-        let key_file =
-            std::env::temp_dir().join(format!("paapeos-seerr-followed-{}", std::process::id()));
+        let key_file = tempfile::TempDir::with_prefix("paapeos-seerr-followed-").unwrap();
+        let key_file = key_file.path().join("d");
         std::fs::write(&key_file, "fixture-key").unwrap();
         let seerr = Seerr::new(
             Client::new(),
@@ -1040,7 +1040,6 @@ mod tests {
             ("TMDB 95479", "")
         );
         server.abort();
-        std::fs::remove_file(key_file).unwrap();
     }
 
     #[test]

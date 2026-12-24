@@ -1320,16 +1320,15 @@ pub(crate) async fn start(
             }
             return waiting_page();
         }
-        if form.cancel.is_some() || other_way {
-            if state
+        if (form.cancel.is_some() || other_way)
+            && state
                 .auth
                 .withdraw_device(&waiting.device_code)
                 .await
                 .is_err()
-            {
-                // It ends by itself in some minutes; this browser is done.
-                eprintln!("paapeos-web: a device sign-in given up could not be recorded");
-            }
+        {
+            // It ends by itself in some minutes; this browser is done.
+            eprintln!("paapeos-web: a device sign-in given up could not be recorded");
         }
         if form.cancel.is_some() {
             let to = format!("/login?next={}", crate::percent_encode(&waiting.next));

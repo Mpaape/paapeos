@@ -34,8 +34,8 @@ fn nobody() -> String {
 
 #[test]
 fn a_command_whose_server_is_away_says_what_to_do_and_leaves_a_report() {
-    let home = std::env::temp_dir().join(format!("paapeos-cli-failure-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&home);
+    let home = tempfile::TempDir::with_prefix("paapeos-cli-failure-").unwrap();
+    let home = home.path().join("d");
     let url = nobody();
 
     let failed = paapeos(&home, &["--url", &url, "infra"]);
@@ -84,5 +84,4 @@ fn a_command_whose_server_is_away_says_what_to_do_and_leaves_a_report() {
     let none = paapeos(&home, &["report"]);
     assert_eq!(none.status.code(), Some(0));
     assert_eq!(text(&none.stdout), "○ No report is waiting to be sent.\n");
-    std::fs::remove_dir_all(home).unwrap();
 }

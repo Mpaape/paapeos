@@ -234,7 +234,7 @@ pub async fn television(lab: &Lab, person: &str) -> String {
             ("code", code.as_str()),
             ("role", "member"),
             ("name", "tv"),
-            ("decision", "approve"),
+            ("typed", code.as_str()),
             ("csrf", &csrf),
         ])
         .send()

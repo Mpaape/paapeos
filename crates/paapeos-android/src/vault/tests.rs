@@ -1,6 +1,5 @@
 use super::*;
 use std::collections::HashMap;
-use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
 
 const FIRST: &str = "https://one.example.org/";
@@ -60,24 +59,17 @@ impl Cipher for TestCipher {
     }
 }
 
-struct Directory(PathBuf);
+struct Directory(
+    PathBuf,
+    #[expect(dead_code, reason = "removed when dropped")] tempfile::TempDir,
+);
 
 impl Directory {
     fn new() -> Self {
-        static NEXT: AtomicU64 = AtomicU64::new(0);
-        let directory = std::env::temp_dir().join(format!(
-            "paapeos-android-vault-{}-{}",
-            std::process::id(),
-            NEXT.fetch_add(1, Ordering::Relaxed)
-        ));
+        let guard = tempfile::TempDir::with_prefix("paapeos-android-vault-").unwrap();
+        let directory = guard.path().join("d");
         std::fs::create_dir_all(&directory).unwrap();
-        Self(directory)
-    }
-}
-
-impl Drop for Directory {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.0);
+        Self(directory, guard)
     }
 }
 

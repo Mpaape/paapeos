@@ -54,11 +54,11 @@ async fn peer(way_in: &Arc<dyn AccessPath>, what: &str, is: impl Fn(&Peer) -> bo
 
 /// A credential the product does not know is said to be that.
 async fn refuses_a_wrong_credential(adapter: &str, url: &str, options: &str) {
-    let wrong = std::env::temp_dir().join(format!("paapeos-live-access-{}", std::process::id()));
+    let wrong = tempfile::TempDir::with_prefix("paapeos-live-access-").unwrap();
+    let wrong = wrong.path().join("d");
     std::fs::write(&wrong, "not-a-credential").expect("a file");
     let stranger = way_in(adapter, url, wrong.to_str().expect("a UTF-8 path"), options);
     let refused = stranger.peers().await;
-    std::fs::remove_file(wrong).ok();
     let refused = refused.expect_err("a wrong credential");
     assert!(
         matches!(refused, ProviderError::Unauthorized(_)),

@@ -38,6 +38,8 @@ enum Frame {
     Line,
     /// What asks, for whom, and how to answer.
     Asks,
+    /// Several commands.
+    Tall,
     /// As tall as its choices.
     Form,
 }
@@ -45,10 +47,11 @@ enum Frame {
 impl Frame {
     fn class(self) -> &'static str {
         match self {
-            Frame::Base => "panel",
-            Frame::Line => "panel with-line",
-            Frame::Asks => "panel asks",
-            Frame::Form => "panel form",
+            Frame::Base => "base",
+            Frame::Line => "with-line",
+            Frame::Asks => "asks",
+            Frame::Tall => "tall",
+            Frame::Form => "form",
         }
     }
 }
@@ -56,6 +59,8 @@ impl Frame {
 /// One panel.
 struct Panel<'a> {
     title: &'a str,
+    /// Where its X goes.
+    close: Option<String>,
     frame: Frame,
     zone: Html,
     /// The controls, one below the other.
@@ -90,7 +95,7 @@ fn gate(cx: &Ctx, moon: &Moon, refresh: Option<u64>, panel: &Panel) -> Html {
                 script src=(format!("/assets/pwa.js?v={version}")) defer {}
                 script src=(format!("/assets/gate.js?v={version}")) defer {}
             }
-            body {
+            body class=(panel.frame.class()) {
                 div class="sky" {
                     @match moon {
                         Moon::Hour => {
@@ -106,8 +111,15 @@ fn gate(cx: &Ctx, moon: &Moon, refresh: Option<u64>, panel: &Panel) -> Html {
                 main id="main" class="gate" {
                     div class="column" {
                         a class="wordmark" href="/" { "paapeOS" }
-                        section class=(panel.frame.class()) {
-                            h1 { (panel.title) }
+                        section class="panel" {
+                            @if let Some(href) = &panel.close {
+                                div class="heading" {
+                                    h1 { (panel.title) }
+                                    a class="close" href=(href) aria-label=(cx.t("approve.close")) { (icon("close")) }
+                                }
+                            } @else {
+                                h1 { (panel.title) }
+                            }
                             div class="zone" { (panel.zone) }
                             div class="acts" { (panel.acts) }
                             @match &panel.last {
@@ -131,21 +143,36 @@ fn spaced(code: &str) -> String {
     }
 }
 
-/// The sentence `key` with the verification code in it, set apart.
+/// Each sentence of `text` on a line of its own.
+fn lines(text: &str) -> Html {
+    html! {
+        @for (at, sentence) in text.split_inclusive(". ").enumerate() {
+            @if at > 0 { br; }
+            (sentence)
+        }
+    }
+}
+
+/// The sentences of `key` with the verification code in them, set apart.
 fn with_code(cx: &Ctx, key: &str, code: &str) -> Html {
     let text = cx.t(key);
     html! {
         p {
             @match text.split_once("{code}") {
-                Some((before, after)) => { (before) b { (spaced(code)) } (after) },
-                None => { (text) },
+                Some((before, after)) => { (lines(before)) b { (spaced(code)) } (lines(after)) },
+                None => { (lines(text)) },
             }
         }
     }
 }
 
 fn sentence(text: &str) -> Html {
-    html! { p { (text) } }
+    html! { p { (lines(text)) } }
+}
+
+/// What stands in the place of a control and explains the one above it.
+fn note(text: &str) -> Html {
+    html! { p class="note" { (lines(text)) } }
 }
 
 fn problem(text: &str) -> Html {
@@ -267,7 +294,7 @@ pub(crate) enum With {
 pub(crate) fn sign_in(cx: &Ctx, page: &SignIn) -> Html {
     let said = |sentence_of: Html| match (page.problem, page.notice) {
         (Some(key), _) => problem(cx.t(key)),
-        (None, Some(key)) => html! { p role="status" { (cx.t(key)) } },
+        (None, Some(key)) => html! { p role="status" { (lines(cx.t(key))) } },
         (None, None) => sentence_of,
     };
     if page.with == With::Token || !page.by_device {
@@ -277,6 +304,7 @@ pub(crate) fn sign_in(cx: &Ctx, page: &SignIn) -> Html {
         let ask = html! { button type="submit" class="button primary" { (cx.t("wait.ask")) } };
         let panel = Panel {
             title: cx.t("none.server"),
+            close: None,
             frame: Frame::Line,
             zone: said(sentence(cx.t("auth.device_lead"))),
             acts: ask_form(page.next, true, page.problem.is_none(), &ask),
@@ -293,6 +321,7 @@ pub(crate) fn sign_in(cx: &Ctx, page: &SignIn) -> Html {
             };
             let panel = Panel {
                 title: cx.t("auth.title"),
+                close: None,
                 frame: Frame::Base,
                 zone: said(sentence(cx.t("none.lead"))),
                 acts: html! {
@@ -315,6 +344,7 @@ fn ordinary(cx: &Ctx, page: &SignIn, said: &dyn Fn(Html) -> Html) -> Html {
     if let (Some(provider), With::Any) = (page.provider, page.with) {
         let panel = Panel {
             title,
+            close: None,
             frame: Frame::Base,
             zone: said(sentence(
                 &cx.t("auth.with_provider_lead")
@@ -332,6 +362,7 @@ fn ordinary(cx: &Ctx, page: &SignIn, said: &dyn Fn(Html) -> Html) -> Html {
     let form = "ask";
     let panel = Panel {
         title,
+        close: None,
         frame: Frame::Base,
         zone: html! {
             form id=(form) method="post" action=(DEVICE_LOGIN_PATH) {
@@ -374,6 +405,7 @@ fn setup(cx: &Ctx, page: &SignIn, registered: bool) -> Html {
         };
         Panel {
             title: cx.t("setup.title"),
+            close: None,
             frame: Frame::Line,
             zone: html! {
                 (sentence(none))
@@ -389,13 +421,14 @@ fn setup(cx: &Ctx, page: &SignIn, registered: bool) -> Html {
     } else {
         Panel {
             title: cx.t("setup.title"),
+            close: None,
             frame: Frame::Line,
             zone: html! {
                 (sentence(none))
                 p class="label" { (cx.t("setup.no_state")) }
                 div class="line" { code { "[state]\npath = \"/var/lib/paapeos/state.redb\"" } }
             },
-            acts: html! { (provider) p class="note" { (cx.t("setup.no_state_lead")) } },
+            acts: html! { (provider) (note(cx.t("setup.no_state_lead"))) },
             last: Some(ways(cx, page)),
         }
     };
@@ -403,9 +436,10 @@ fn setup(cx: &Ctx, page: &SignIn, registered: bool) -> Html {
 }
 
 fn token(cx: &Ctx, page: &SignIn) -> Html {
-    let form = "token";
+    let form = "by-token";
     let panel = Panel {
         title: cx.t("auth.with_token"),
+        close: None,
         frame: Frame::Base,
         zone: html! {
             form id=(form) method="post" action="/login" {
@@ -442,10 +476,10 @@ fn send_button(cx: &Ctx, text: &str, label: &str, how: &str, size: Option<&str>)
 }
 
 /// How the server is told to approve: its own line, and where to run it.
-fn command(cx: &Ctx, line: Option<&CommandLine>) -> Html {
+fn command(cx: &Ctx, line: Option<&CommandLine>, label: fn(Installation) -> &'static str) -> Html {
     html! {
         @if let Some(line) = line {
-            p class="label" { (cx.t(run_key(line.on))) }
+            p class="label" { (cx.t(label(line.on))) }
             div class="line" { code { (line.line) } }
         }
     }
@@ -456,6 +490,15 @@ fn run_key(on: Installation) -> &'static str {
         Installation::Cluster => "setup.run.cluster",
         Installation::Container => "setup.run.container",
         Installation::Service => "setup.run.service",
+    }
+}
+
+/// The same after a sentence that says to run it.
+fn where_key(on: Installation) -> &'static str {
+    match on {
+        Installation::Cluster => "none.run.cluster",
+        Installation::Container => "none.run.container",
+        Installation::Service => "none.run.service",
     }
 }
 
@@ -507,7 +550,8 @@ pub(crate) fn waiting(cx: &Ctx, wait: &Wait) -> Html {
     if wait.every {
         let panel = Panel {
             title: cx.t("setup.by_install"),
-            frame: Frame::Line,
+            close: None,
+            frame: Frame::Tall,
             zone: html! {
                 @for line in wait.lines {
                     p class="label" { (cx.t(match line.on {
@@ -538,14 +582,15 @@ pub(crate) fn waiting(cx: &Ctx, wait: &Wait) -> Html {
     if let Some(registered) = wait.setup {
         let panel = Panel {
             title: cx.t("setup.title"),
+            close: None,
             frame: Frame::Line,
             zone: html! {
                 (sentence(cx.t(if registered { "setup.never" } else { "setup.none" })))
-                (command(cx, own))
+                (command(cx, own, run_key))
             },
             acts: html! {
                 (take_line(cx, own))
-                p class="note waits" data-waits=(state) { i {} (cx.t("setup.waiting").replace("{code}", &spaced(code))) }
+                p class="note waits" data-waits=(state) { span { i {} (cx.t("setup.waiting").replace("{code}", &spaced(code))) } }
             },
             last: Some(html! { (others) (applications(cx)) }),
         };
@@ -554,11 +599,12 @@ pub(crate) fn waiting(cx: &Ctx, wait: &Wait) -> Html {
     if asking.by_server {
         let panel = Panel {
             title: cx.t("none.server"),
+            close: None,
             frame: Frame::Line,
-            zone: html! { (with_code(cx, "none.server_lead", code)) (command(cx, own)) },
+            zone: html! { (with_code(cx, "none.server_lead", code)) (command(cx, own, where_key)) },
             acts: html! {
                 (take_line(cx, own))
-                p class="note waits" data-waits=(state) { i {} (cx.t("wait.server")) }
+                p class="note waits" data-waits=(state) { span { i {} (cx.t("wait.server")) } }
             },
             last: Some(html! {
                 (others)
@@ -571,8 +617,8 @@ pub(crate) fn waiting(cx: &Ctx, wait: &Wait) -> Html {
     }
     let left = asking.expires_at.saturating_sub(time::now_unix());
     let expires = cx
-        .t("wait.expires")
-        .replace("{minutes}", &left.div_ceil(60).max(1).to_string());
+        .i18n
+        .count(cx.lang, "wait.expires", left.div_ceil(60).max(1));
     let again = html! {
         form method="post" action=(DEVICE_LOGIN_PATH) {
             button type="submit" name="again" value="on" class="button primary" { (cx.t("wait.again")) }
@@ -583,6 +629,7 @@ pub(crate) fn waiting(cx: &Ctx, wait: &Wait) -> Html {
     let qr = wait.qr.filter(|_| asking.inside && !asking.quiet);
     let panel = Panel {
         title: cx.t("wait.title"),
+        close: None,
         frame: Frame::Base,
         zone: html! {
             div data-waits=(state) role="status" {
@@ -604,12 +651,11 @@ pub(crate) fn waiting(cx: &Ctx, wait: &Wait) -> Html {
                 @if let Some(qr) = qr {
                     div class="with-code on-computer" {
                         div class="qr" { (Html::from_already_escaped(qr.into())) }
-                        div { p { (cx.t("wait.qr")) } p { (expires) } }
+                        div { p { (cx.t("wait.qr")) } p { (lines(&expires)) } }
                     }
                 }
-                @let where_ = if qr.is_some() { "button on-phone" } else { "button" };
-                (cancel(where_))
-                p class=(if qr.is_some() { "note on-phone" } else { "note" }) { (expires) }
+                p class=(if qr.is_some() { "note on-phone" } else { "note" }) { (lines(&expires)) }
+                (cancel(if qr.is_some() { "button on-phone" } else { "button" }))
             }
         },
         last: Some(html! {
@@ -631,6 +677,7 @@ pub(crate) fn administrator(cx: &Ctx, name: &str, wrong: Option<&str>) -> Html {
     let form = "administrator";
     let panel = Panel {
         title: cx.t("setup.create"),
+        close: None,
         frame: Frame::Base,
         zone: html! {
             form id=(form) method="post" action=(ADMINISTRATOR_PATH) { (name_field(cx, name, wrong.is_some())) }
@@ -639,7 +686,7 @@ pub(crate) fn administrator(cx: &Ctx, name: &str, wrong: Option<&str>) -> Html {
             button type="submit" form=(form) class="button primary" { (cx.t("setup.create")) }
             @match wrong {
                 Some(key) => { p class="problem" role="alert" { (icon("alert")) span { (cx.t(key)) } } },
-                None => { p class="note" { (cx.t("setup.approved")) } },
+                None => { (note(cx.t("setup.approved"))) },
             }
         },
         last: Some(applications(cx)),
@@ -663,17 +710,18 @@ pub(crate) enum Ended {
 
 /// One sentence, and the button that asks again with the name kept.
 pub(crate) fn ended(cx: &Ctx, how: Ended, name: &str, next: &str, by_server: bool) -> Html {
-    let minutes = |key: &str, minutes: u64| cx.t(key).replace("{minutes}", &minutes.to_string());
     let (title, text) = match how {
         Ended::Refused => ("end.refused.title", cx.t("end.refused").to_string()),
         Ended::Mismatch => ("end.refused.title", cx.t("end.mismatch").to_string()),
         Ended::Expired => (
             "end.expired.title",
-            minutes("end.expired", REQUEST_TTL / 60),
+            cx.t("end.expired")
+                .replace("{minutes}", &(REQUEST_TTL / 60).to_string()),
         ),
         Ended::TooMany(wait) => (
             "end.refused.title",
-            minutes("end.wait", wait.as_secs().div_ceil(60).max(1)),
+            cx.i18n
+                .count(cx.lang, "end.wait", wait.as_secs().div_ceil(60).max(1)),
         ),
         Ended::Unavailable => ("end.refused.title", cx.t("end.unavailable").to_string()),
         Ended::NotKept => ("end.refused.title", cx.t("end.not_kept").to_string()),
@@ -684,6 +732,7 @@ pub(crate) fn ended(cx: &Ctx, how: Ended, name: &str, next: &str, by_server: boo
     };
     let panel = Panel {
         title: cx.t(title),
+        close: None,
         frame: Frame::Base,
         zone: html! { div role="alert" { (sentence(&text)) } },
         acts: html! {
@@ -853,6 +902,13 @@ pub(crate) fn request(cx: &Ctx, request: &Request) -> Html {
     } else {
         waiting.device.as_str()
     };
+    // The client alone, as [`crate::controllers::device::place_of`] writes it:
+    // through which proxy it came is in the audit log.
+    let from = match waiting.from.split_once(" (via ") {
+        Some((client, _)) => client,
+        None if waiting.from.starts_with("unknown, through ") => cx.t("approve.no_origin"),
+        None => waiting.from.as_str(),
+    };
     let shown = shown_of(request, &access.whom);
     let whom = match &access.whom {
         For::Me => cx.t("approve.you").replace("{name}", &shown),
@@ -871,12 +927,13 @@ pub(crate) fn request(cx: &Ctx, request: &Request) -> Html {
     let program = waiting.kind == SessionKind::Device;
     let panel = Panel {
         title: cx.t("approve.title"),
+        close: None,
         frame: Frame::Asks,
         zone: html! {
             p class="meta" {
                 (device) " · "
-                @if !waiting.from.is_empty() { (waiting.from) " · " }
-                (cx.t(if waiting.inside { "approve.local" } else { "approve.outside" })) " · " (ago(cx, waiting.requested_at))
+                @if !from.is_empty() { (from) " · " }
+                (cx.t(if waiting.inside { "approve.local" } else { "approve.outside" }))
             }
             div class="row" {
                 (icon(if phone { "phone" } else { "screen" }))
@@ -893,7 +950,7 @@ pub(crate) fn request(cx: &Ctx, request: &Request) -> Html {
         },
         acts: html! {
             @if !request.may_answer {
-                p class="note" { (cx.t("device.no_session")) }
+                (note(cx.t("device.no_session")))
             } @else {
                 form id=(form) method="post" action=(APPROVE_PATH) autocomplete="off" { (hidden(cx, request, true)) }
                 @match (&waiting.choices, request.choose) {
@@ -925,6 +982,7 @@ pub(crate) fn request(cx: &Ctx, request: &Request) -> Html {
             @if let Some((count, next)) = request.more {
                 a href=(request_path(next)) { (cx.t("approve.more").replace("{count}", &count.to_string())) }
             }
+            span class="since" { (ago(cx, waiting.requested_at)) }
             @if let Some(fingerprint) = request.fingerprint {
                 details {
                     summary { (cx.t("device.house_fingerprint")) }
@@ -976,6 +1034,7 @@ pub(crate) fn change(cx: &Ctx, request: &Request) -> Html {
     let form = "change";
     let panel = Panel {
         title: cx.t("approve.change.title"),
+        close: Some(request_path(&request.waiting.id)),
         frame: Frame::Form,
         zone: html! {
             form id=(form) method="get" action=(APPROVE_PATH) {
@@ -1033,6 +1092,7 @@ pub(crate) fn no_request(cx: &Ctx, missing: bool, whom: Option<&str>) -> Html {
     let form = "find";
     let panel = Panel {
         title: cx.t("approve.title"),
+        close: None,
         frame: Frame::Base,
         zone: html! {
             form id=(form) method="get" action=(APPROVE_PATH) {
@@ -1048,7 +1108,7 @@ pub(crate) fn no_request(cx: &Ctx, missing: bool, whom: Option<&str>) -> Html {
             @if missing {
                 p class="problem" role="alert" { (icon("alert")) span { (cx.t("device.not_found")) } }
             } @else {
-                p class="note" { (cx.t("approve.none")) }
+                (note(cx.t("approve.none")))
             }
         },
         last: Some(
@@ -1108,6 +1168,7 @@ pub(crate) fn answered(cx: &Ctx, answer: &Answered) -> Html {
             };
             Panel {
                 title: cx.t("approve.done"),
+                close: None,
                 frame: Frame::Base,
                 zone: html! {
                     p role="status" { (cx.t("approve.as").replace("{name}", whom).replace("{role}", &capital(role_name(cx, *role)))) }
@@ -1118,6 +1179,7 @@ pub(crate) fn answered(cx: &Ctx, answer: &Answered) -> Html {
         }
         Answered::Refused => Panel {
             title: cx.t("end.refused.title"),
+            close: None,
             frame: Frame::Base,
             zone: html! { p role="status" { (cx.t("approve.refused")) } },
             acts: close(true),
@@ -1125,15 +1187,17 @@ pub(crate) fn answered(cx: &Ctx, answer: &Answered) -> Html {
         },
         Answered::Wrong => Panel {
             title: cx.t("approve.wrong.title"),
+            close: None,
             frame: Frame::Base,
-            zone: html! { p role="alert" { (cx.t("approve.wrong")) } },
+            zone: html! { p role="alert" { (lines(cx.t("approve.wrong"))) } },
             acts: close(true),
             last: None,
         },
         Answered::Problem(why, back_to) => Panel {
             title: cx.t("approve.title"),
+            close: None,
             frame: Frame::Base,
-            zone: html! { p role="alert" { (why) } },
+            zone: html! { p role="alert" { (lines(why)) } },
             acts: link(back_to, cx.t("auth.back"), true),
             last: None,
         },

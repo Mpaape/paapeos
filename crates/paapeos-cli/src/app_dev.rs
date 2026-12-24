@@ -1231,8 +1231,8 @@ mod tests {
 
     /// A new app written with `files`: its names and their texts.
     fn written(tag: &str, files: Files) -> Vec<(String, String)> {
-        let dir = std::env::temp_dir().join(format!("paapeos-app-{tag}-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
+        let dir = tempfile::TempDir::with_prefix(format!("paapeos-app-{tag}-")).unwrap();
+        let dir = dir.path().join("d");
         let (_, names) = new(&dir, Some("my-notes"), None, files).unwrap();
         let written = names
             .into_iter()
@@ -1242,7 +1242,6 @@ mod tests {
             })
             .collect();
         validate(&dir).unwrap();
-        std::fs::remove_dir_all(&dir).unwrap();
         written
     }
 
@@ -1370,8 +1369,8 @@ mod tests {
 
     #[tokio::test]
     async fn an_index_is_not_written_over_one_that_was_not_read() {
-        let dir = std::env::temp_dir().join(format!("paapeos-app-index-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
+        let dir = tempfile::TempDir::with_prefix("paapeos-app-index-").unwrap();
+        let dir = dir.path().join("d");
         let out = dir.join("out");
         for app in ["one", "two"] {
             new(&dir.join(app), None, None, Files::Program).unwrap();
@@ -1401,7 +1400,6 @@ mod tests {
             both.contains("\"one\"") && both.contains("\"two\""),
             "{both}"
         );
-        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]
@@ -1412,8 +1410,8 @@ mod tests {
 
     #[test]
     fn a_new_app_has_a_valid_manifest_and_refuses_a_used_directory() {
-        let dir = std::env::temp_dir().join(format!("paapeos-app-new-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
+        let dir = tempfile::TempDir::with_prefix("paapeos-app-new-").unwrap();
+        let dir = dir.path().join("d");
         let (id, files) = new(
             &dir,
             Some("hello-world"),
@@ -1434,13 +1432,12 @@ mod tests {
             new(&dir, None, None, REPOSITORY),
             Err(CliError::Usage(_))
         ));
-        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]
     fn an_invalid_id_is_refused_before_anything_is_written() {
-        let dir = std::env::temp_dir().join(format!("paapeos-app-bad-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
+        let dir = tempfile::TempDir::with_prefix("paapeos-app-bad-").unwrap();
+        let dir = dir.path().join("d");
         assert!(matches!(
             new(&dir, Some("Not An Id!"), None, REPOSITORY),
             Err(CliError::Usage(_))
@@ -1450,15 +1447,14 @@ mod tests {
 
     #[test]
     fn the_default_sdk_is_the_release_of_this_command() {
-        let dir = std::env::temp_dir().join(format!("paapeos-app-git-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
+        let dir = tempfile::TempDir::with_prefix("paapeos-app-git-").unwrap();
+        let dir = dir.path().join("d");
         new(&dir, Some("git-sdk"), None, REPOSITORY).unwrap();
         let cargo = std::fs::read_to_string(dir.join("Cargo.toml")).unwrap();
         assert!(
             cargo.contains(&format!("tag = \"v{}\"", env!("CARGO_PKG_VERSION"))),
             "{cargo}"
         );
-        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     const HOUSE: &str = r#"
@@ -1567,12 +1563,8 @@ audit = { verb = "quest.reset" }
     }
 
     async fn checked_app(house: House) -> (bool, String) {
-        let dir = std::env::temp_dir().join(format!(
-            "paapeos-app-check-{}-{}-{}",
-            std::process::id(),
-            house.1.len(),
-            house.2.len()
-        ));
+        let dir = tempfile::TempDir::with_prefix("paapeos-app-check-").unwrap();
+        let dir = dir.path().join("d");
         std::fs::write(&dir, "s3cret").unwrap();
         let app = paapeos_app_sdk::router(
             std::sync::Arc::new(house),
@@ -1592,7 +1584,6 @@ audit = { verb = "quest.reset" }
         };
         let ran = run(&command, false, &mut out).await;
         server.abort();
-        std::fs::remove_file(&dir).unwrap();
         (ran.is_ok(), String::from_utf8(out).unwrap())
     }
 

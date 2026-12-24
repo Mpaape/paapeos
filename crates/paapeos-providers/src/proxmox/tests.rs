@@ -6,7 +6,6 @@ use axum::extract::State;
 use axum::http::{HeaderMap, Method, StatusCode, Uri};
 use axum::response::{IntoResponse, Response};
 use serde_json::json;
-use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 
 const RESOURCES: &str = include_str!("../../tests/fixtures/proxmox/resources.json");
@@ -51,24 +50,17 @@ async fn api(State(fake): State<Fake>, method: Method, uri: Uri, headers: Header
 }
 
 /// A token file of one test, removed with it.
-struct TokenFile(PathBuf);
+struct TokenFile(
+    PathBuf,
+    #[expect(dead_code, reason = "removed when dropped")] tempfile::TempDir,
+);
 
 impl TokenFile {
     fn new() -> TokenFile {
-        static NEXT: AtomicUsize = AtomicUsize::new(0);
-        let path = std::env::temp_dir().join(format!(
-            "paapeos-proxmox-{}-{}",
-            std::process::id(),
-            NEXT.fetch_add(1, Ordering::Relaxed)
-        ));
+        let guard = tempfile::TempDir::with_prefix("paapeos-proxmox-").unwrap();
+        let path = guard.path().join("d");
         std::fs::write(&path, format!("{TOKEN}\n")).unwrap();
-        TokenFile(path)
-    }
-}
-
-impl Drop for TokenFile {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_file(&self.0);
+        TokenFile(path, guard)
     }
 }
 

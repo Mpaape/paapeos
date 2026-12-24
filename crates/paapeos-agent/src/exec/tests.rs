@@ -1073,4 +1073,59 @@ mod windows_tree {
         }
         panic!("the processes under the leader never started");
     }
+
+    /// Where [`agent_that_crashes`] runs its task.
+    const CRASH_SCRATCH: &str = "PAAPEOS_CRASH_SCRATCH";
+
+    /// The agent of the test below: it runs a task that stays, until it is
+    /// ended. Run by anything else, it does nothing.
+    #[tokio::test]
+    #[ignore = "the agent a test starts and ends"]
+    async fn agent_that_crashes() {
+        let Some(scratch) = std::env::var_os(CRASH_SCRATCH) else {
+            return;
+        };
+        let script = format!("{}Start-Sleep 120\n", linger("child"));
+        run(Path::new(&scratch), &script, Duration::from_secs(150)).await;
+    }
+
+    #[tokio::test]
+    async fn a_task_ends_when_the_agent_crashes() {
+        let dir = TempDir::new("agent-crash");
+        let mut agent = std::process::Command::new(std::env::current_exe().unwrap())
+            .args([
+                "exec::tests::windows_tree::agent_that_crashes",
+                "--exact",
+                "--ignored",
+                "--nocapture",
+            ])
+            .env(CRASH_SCRATCH, &dir.0)
+            .stdin(std::process::Stdio::null())
+            .spawn()
+            .unwrap();
+        let begun = Instant::now();
+        let child = loop {
+            if let Some(child) = pid(&dir.0, "child") {
+                break Some(child);
+            }
+            if begun.elapsed() > Duration::from_secs(120) {
+                break None;
+            }
+            tokio::time::sleep(Duration::from_millis(100)).await;
+        };
+        let ran = child.is_some_and(tree::alive);
+        // As a crash ends it: nothing of the agent runs any more.
+        agent.kill().unwrap();
+        agent.wait().unwrap();
+        let child = child.expect("the task never started");
+        assert!(ran, "the task was not running");
+        let ended = Instant::now();
+        while tree::alive(child) {
+            assert!(
+                ended.elapsed() < Duration::from_secs(20),
+                "the task outlived its agent"
+            );
+            tokio::time::sleep(Duration::from_millis(100)).await;
+        }
+    }
 }
