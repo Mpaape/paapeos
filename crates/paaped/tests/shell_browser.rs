@@ -2867,6 +2867,8 @@ fn signing_in_for_an_application_names_it_on_a_phone() {
     let base = &lab.url;
     let portuguese = serde_json::json!({"headers": {"Accept-Language": "pt-BR"}});
     browser.call("Network.setExtraHTTPHeaders", portuguese);
+    // The server is set up: an administrator is signed in (ADR 86).
+    sign_in(&mut browser, base, &lab.token);
     // The proxy in front of the wiki is not here: only that the browser
     // gets there is looked at.
     browser.held = (200, "arrived");
@@ -2878,9 +2880,11 @@ fn signing_in_for_an_application_names_it_on_a_phone() {
         text.as_str().expect("a text").to_owned()
     };
     let sign_in_as = |browser: &mut Browser, token: &str| {
+        browser.click("the way with a token", "a[href^=\"/login?with=token\"]");
+        browser.wait_for("the token's page", "document.querySelector('#token')");
         browser.eval(&format!(
             "document.querySelector('#token').value = '{token}'; \
-             document.querySelector('form[action=\"/login\"] button').click()"
+             document.querySelector('#token').form.requestSubmit()"
         ));
     };
     for (width, height) in [(360, 740), (390, 844)] {
@@ -2892,11 +2896,11 @@ fn signing_in_for_an_application_names_it_on_a_phone() {
         };
 
         browser.open(&page);
-        browser.wait_for("the sign-in form", "document.querySelector('#token')");
+        browser.wait_for("the sign-in page", "document.querySelector('.fact b')");
         assert_eq!(text(&mut browser, "h1"), "Continuar para Wiki");
-        assert_eq!(text(&mut browser, ".lead"), WIKI);
+        assert_eq!(text(&mut browser, ".fact b"), WIKI);
         let in_order = browser.eval(
-            "[...document.querySelectorAll('h1, .lead, .bare-card button')].slice(0, 3) \
+            "[...document.querySelectorAll('h1, .fact, .panel button')].slice(0, 3) \
              .map(e => e.getBoundingClientRect()).every((r, i, all) => \
                r.height > 0 && (i === 0 || r.top >= all[i - 1].bottom))",
         );
@@ -2912,7 +2916,7 @@ fn signing_in_for_an_application_names_it_on_a_phone() {
         assert_eq!(said, "Wiki não está liberado para ana.");
         look(&mut browser, "denied");
         browser.click("another user", "a[href^=\"/login?next=\"]");
-        browser.wait_for("the sign-in form", "document.querySelector('#token')");
+        browser.wait_for("the sign-in page", "document.querySelector('.fact b')");
         assert_eq!(text(&mut browser, "h1"), "Continuar para Wiki");
 
         // What is seen for a moment, kept still: read by a script, the page
@@ -2950,7 +2954,7 @@ fn signing_in_for_an_application_names_it_on_a_phone() {
             "document.querySelector('a[href^=\"/login?next=\"]')",
         );
         browser.click("another user", "a[href^=\"/login?next=\"]");
-        browser.wait_for("the sign-in form", "document.querySelector('#token')");
+        browser.wait_for("the sign-in page", "document.querySelector('.fact b')");
         sign_in_as(&mut browser, &lab.token);
         browser.wait_for(
             "the wiki",
