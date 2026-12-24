@@ -2031,7 +2031,7 @@ async fn granting_operator_needs_the_code_typed_once() {
     // Its place waits a minute before it asks again.
     let again = call(&server, "POST", "/login/device", &[FORM], "name=Bo").await;
     assert_eq!(again.status, StatusCode::TOO_MANY_REQUESTS);
-    assert!(again.body.contains("Wait 1 minutes"), "{}", again.body);
+    assert!(again.body.contains("Wait 1 minute."), "{}", again.body);
 }
 
 #[tokio::test]
