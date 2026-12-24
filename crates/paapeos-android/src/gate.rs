@@ -28,11 +28,11 @@ const TYPE_AT: &str = "/assets/archivo.woff2";
 /// buttons (`.shared`).
 const MORE: &str = "\
 .gate .last button{text-align:left}\
-.last p{padding-bottom:8px}\
 .moon.code.letters{font-size:min(calc(.076 * var(--h)),11vw)}\
 .zone p b{white-space:nowrap}\
 .zone:has(.time){padding-bottom:24px}\
-.acts .problem{margin-top:0}.acts>.labelled{margin-top:0;font-size:14px;line-height:20px}\
+.acts .problem{align-items:center;min-height:56px;margin-top:0;padding-block:8px;overflow-wrap:anywhere}\
+.note .wrong{color:#ffd9e0;font-weight:600}\
 .labelled{display:flex;gap:12px;margin-top:8px;line-height:24px}\
 .note .labelled{margin:0;font-size:14px;line-height:20px}\
 .zone p+.labelled{margin-top:0}\
@@ -116,21 +116,16 @@ pub struct Panel<'a> {
     pub zone: &'a str,
     /// The controls, one below the other.
     pub acts: &'a str,
-    /// The last line; empty for none.
+    /// The last line. Empty, it keeps its place.
     pub last: &'a str,
 }
 
 impl Panel<'_> {
     fn html(&self) -> String {
-        let last = if self.last.is_empty() {
-            "<div class=\"end\"></div>".to_owned()
-        } else {
-            format!("<div class=\"last\">{}</div>", self.last)
-        };
         format!(
             "<section class=\"panel\"><h1>{}</h1><div class=\"zone\">{}</div>\
-             <div class=\"acts\">{}</div>{last}</section>",
-            self.title, self.zone, self.acts
+             <div class=\"acts\">{}</div><div class=\"last\">{}</div></section>",
+            self.title, self.zone, self.acts, self.last
         )
     }
 }
@@ -138,17 +133,19 @@ impl Panel<'_> {
 /// The whole page of `panel`.
 #[must_use]
 pub fn panel(lang: Lang, moon: Moon<'_>, panel: &Panel<'_>) -> String {
-    page(lang, moon, &panel.html())
+    page(lang, "base", moon, &panel.html())
 }
 
 /// The whole page of a body shared with the desktop client.
 #[must_use]
 pub fn shared(lang: Lang, body: &str) -> String {
-    let body = format!("<section class=\"panel form shared\">{body}</section>");
-    page(lang, Moon::Hour, &body)
+    let body = format!("<section class=\"panel shared\">{body}</section>");
+    page(lang, "form", Moon::Hour, &body)
 }
 
-fn page(lang: Lang, moon: Moon<'_>, column: &str) -> String {
+/// `frame` is the stylesheet's name for the height of the panel, on which the
+/// size of the picture depends.
+fn page(lang: Lang, frame: &str, moon: Moon<'_>, column: &str) -> String {
     let moon = match moon {
         Moon::Hour => "<p class=\"day\" data-day></p>\
                        <p class=\"moon hour\" data-hour aria-hidden=\"true\"></p>"
@@ -174,7 +171,7 @@ fn page(lang: Lang, moon: Moon<'_>, column: &str) -> String {
         "<!doctype html><html lang=\"{}\"><head><meta charset=\"utf-8\">\
          <meta name=\"viewport\" content=\"width=device-width, initial-scale=1, viewport-fit=cover\">\
          <title>paapeOS</title><style>{}</style></head>\
-         <body><div class=\"sky\">{moon}</div><main class=\"gate\"><div class=\"column\">\
+         <body class=\"{frame}\"><div class=\"sky\">{moon}</div><main class=\"gate\"><div class=\"column\">\
          <p class=\"wordmark\">paapeOS</p>{column}</div></main>\
          <script>{SCRIPT}</script><script>{SENDS}</script><script>{GATE}</script></body></html>",
         lang.code(),

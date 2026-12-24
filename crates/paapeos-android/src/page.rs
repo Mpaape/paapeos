@@ -432,15 +432,13 @@ fn field(id: &str, name: &str, kind: &str, value: &str) -> String {
     )
 }
 
-/// What went wrong, in the place of the note under the first button.
-fn problem_or(problem: Option<&str>, note: &str) -> String {
-    match problem {
-        Some(problem) => format!(
-            "<p class=\"problem\" role=\"alert\">{}</p>",
-            escape(problem)
-        ),
-        None => note.to_owned(),
+/// The note in the place of a control: a line for each sentence.
+fn note(sentences: &[&str]) -> String {
+    let mut out = String::from("<div class=\"note\">");
+    for sentence in sentences {
+        out += &format!("<p>{}</p>", escape(sentence));
     }
+    out + "</div>"
 }
 
 fn address(
@@ -480,10 +478,13 @@ fn address(
             acts: &format!(
                 "<button type=\"submit\" form=\"address\" class=\"button primary\">{}</button>{}",
                 t("client.continue"),
-                problem_or(
-                    problem.as_deref(),
-                    &format!("<p class=\"note\">{}</p>", t("client.address_lead"))
-                ),
+                match &problem {
+                    Some(problem) => format!(
+                        "<p class=\"problem\" role=\"alert\">{}</p>",
+                        escape(problem)
+                    ),
+                    None => note(&[i18n.t(lang, "client.address_lead")]),
+                },
             ),
             last: &format!(
                 "<button type=\"button\" data-certificate>{}</button>{look}",
@@ -495,11 +496,12 @@ fn address(
 
 fn name(url: &str, value: &str, wrong: bool, i18n: &I18n, lang: Lang) -> String {
     let t = |key: &str| escape(i18n.t(lang, key));
-    let note = format!(
-        "<div class=\"note\"><p>{}</p>{}</div>",
-        t("auth.device_lead"),
-        server(url, i18n, lang)
-    );
+    // What is wrong takes the place of the sentence: the server stays.
+    let lead = if wrong {
+        format!("<p class=\"wrong\" role=\"alert\">{}</p>", t("end.name"))
+    } else {
+        format!("<p>{}</p>", t("auth.device_lead"))
+    };
     gate::panel(
         lang,
         Moon::Hour,
@@ -515,14 +517,10 @@ fn name(url: &str, value: &str, wrong: bool, i18n: &I18n, lang: Lang) -> String 
                 )
             ),
             acts: &format!(
-                "<button type=\"submit\" form=\"who\" class=\"button primary\">{}</button>{}{}",
+                "<button type=\"submit\" form=\"who\" class=\"button primary\">{}</button>\
+                 <div class=\"note\">{lead}{}</div>",
                 t("auth.with_device"),
-                problem_or(wrong.then(|| i18n.t(lang, "end.name")), &note),
-                if wrong {
-                    server(url, i18n, lang)
-                } else {
-                    String::new()
-                },
+                server(url, i18n, lang),
             ),
             last: &format!(
                 "<button data-send=\"change_address\">{}</button>",
@@ -563,35 +561,38 @@ fn approval(request: &Request<'_>, i18n: &I18n, lang: Lang) -> String {
         .any(|scheme| request.link.starts_with(scheme))
     {
         format!(
-            "<a class=\"button primary\" href=\"{}\">{}</a>",
+            "<a href=\"{}\">{}</a>",
             escape(request.link),
             t("client.in_browser")
         )
     } else {
         String::new()
     };
+    let mut told: Vec<&str> = expires.split_inclusive(". ").map(str::trim).collect();
+    if request.now {
+        // It stands where the sentence about what follows did: the note has
+        // two lines.
+        told.truncate(1);
+        told.insert(0, i18n.t(lang, "desktop.signin.now"));
+    }
     gate::panel(
         lang,
         Moon::Code(code, &code_name),
         &Panel {
             title: &t("wait.title"),
             zone: &format!(
-                "{}<p>{tell}</p>{}<progress class=\"time\" data-left max=\"{left}\" \
+                "<p>{tell}</p>{}<progress class=\"time\" data-left max=\"{left}\" \
                  value=\"{left}\" aria-label=\"{}\"></progress>",
-                if request.now {
-                    format!("<p role=\"status\">{}</p>", t("desktop.signin.now"))
-                } else {
-                    String::new()
-                },
                 server(place, i18n, lang),
                 escape(&expires),
                 left = request.expires_in,
             ),
             acts: &format!(
-                "{browser}{}",
+                "{}{}",
+                note(&told),
                 control("name_again", false, &t("wait.cancel"))
             ),
-            last: &format!("<p>{}</p>", escape(&expires)),
+            last: &browser,
         },
     )
 }
@@ -657,10 +658,15 @@ fn draw(screen: &Screen, i18n: &I18n, lang: Lang, remembering: bool) -> String {
                 &Panel {
                     title: &t("client.connecting"),
                     zone: &server(url, i18n, lang),
-                    acts: &control("change_address", false, &t("client.other_server")),
+                    // Where Cancel is on the page that follows.
+                    acts: &format!(
+                        "{}{}",
+                        note(&[]),
+                        control("change_address", false, &t("client.other_server"))
+                    ),
                     last: "",
                 },
-            )
+            );
         }
         Screen::Name {
             url,
@@ -904,13 +910,18 @@ mod tests {
             "<span>Servidor</span><b>paapeos.example.org</b>",
             "href=\"https://paapeos.example.org/device?code=BCDF-GHJK\">Continuar no navegador</a>",
             "data-send=\"name_again\">Cancelar</button>",
-            "Expira em 5 minutos. O aplicativo continua após a aprovação.",
+            "<p>Expira em 5 minutos.</p><p>O aplicativo continua após a aprovação.</p>",
         ] {
             assert!(page.contains(part), "{part}");
         }
         assert!(
             render(&waiting(Some("482 913"), false), &i18n, Lang::En).contains("moon code long")
         );
+        // A server that let everybody in until now says that it no longer does.
+        let now = render(&waiting(Some("47"), true), &i18n, Lang::Pt);
+        assert!(now.contains(
+            "<p>Este servidor agora pede que você entre.</p><p>Expira em 5 minutos.</p></div>"
+        ));
         // The link leaves for the browser, and nothing else does.
         assert!(matches!(
             crate::links::decide(

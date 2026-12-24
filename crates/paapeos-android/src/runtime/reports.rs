@@ -56,7 +56,8 @@ impl State {
         }
         if let Some(entry) = self.entry.clone() {
             self.trying = true;
-            let attempt = self.attempt(entry, Given::Asked, None);
+            let given = Given::again(&entry);
+            let attempt = self.attempt(entry, given, None);
             connect(self.attempt, attempt, self.proxy.clone());
         }
     }

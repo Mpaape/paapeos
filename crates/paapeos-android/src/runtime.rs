@@ -541,7 +541,7 @@ impl State {
                     return self.ask_name(webview, typed, true);
                 };
                 self.name = Some(name.clone());
-                self.connect_as(webview, entry, Given::Asked, Some(name));
+                self.connect_as(webview, entry.confirmed(), Given::Asked, Some(name));
             }
             gate::Message::NameAgain => {
                 self.leave();
@@ -589,7 +589,8 @@ impl State {
             Message::ChangeAddress => self.change_server(webview),
             Message::Retry => {
                 if let Some(entry) = self.entry.clone() {
-                    self.connect(webview, entry, Given::Asked);
+                    let given = Given::again(&entry);
+                    self.connect(webview, entry, given);
                 }
             }
             Message::KeepTrying => self.keep_trying(),

@@ -36,6 +36,16 @@ impl Entry {
         self.linked
     }
 
+    /// The same, once the person saw the address and went on: from then on it
+    /// is as one they typed.
+    #[must_use]
+    pub fn confirmed(self) -> Entry {
+        Entry {
+            linked: false,
+            ..self
+        }
+    }
+
     /// The address as a person was given it, for the form: an invitation's
     /// link, its ticket included, however it reached the application. Never
     /// log it.

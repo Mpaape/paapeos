@@ -1,6 +1,7 @@
 //! Device approval and per-server credential lifecycle for the Android shell.
 
 use crate::authorities;
+use crate::entry::Entry;
 use crate::links::Listing;
 use paapeos_client::{Client, ClientError, Url};
 use paapeos_core::gaming::ComputersView;
@@ -128,6 +129,19 @@ pub enum Given {
     Asked,
     /// A link of some page brought it: a stranger may have made it.
     Linked,
+}
+
+impl Given {
+    /// Where the address of `entry` came from when it is tried again: what a
+    /// link brought stays a stranger's until the person answers its page.
+    #[must_use]
+    pub fn again(entry: &Entry) -> Given {
+        if entry.linked() {
+            Given::Linked
+        } else {
+            Given::Asked
+        }
+    }
 }
 
 /// Decides what to do about `server`.
@@ -436,6 +450,12 @@ mod tests {
             assert_eq!(who(None, bo(), given), bo());
         }
         assert_eq!(who(None, bo(), Given::Linked), None);
+        // Trying it again after a failure is no answer about whose it is.
+        let link = crate::entry::parse("paapeos://example.org/").unwrap();
+        assert_eq!(who(None, bo(), Given::again(&link)), None);
+        assert_eq!(who(None, bo(), Given::again(&link.confirmed())), bo());
+        let typed = crate::entry::parse("example.org").unwrap();
+        assert_eq!(Given::again(&typed), Given::Asked);
         assert_eq!(who(bo(), None, Given::Linked), bo());
         assert_eq!(who(None, None, Given::Asked), None);
     }
