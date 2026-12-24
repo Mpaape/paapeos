@@ -545,7 +545,12 @@ impl paapeos_core::ports::MeasureHistory for RedbStore {
         }
         let samples = samples.to_vec();
         self.blocking(move |db| {
-            let write = db.begin_write()?;
+            let mut write = db.begin_write()?;
+            // Not flushed to disk on its own, which is what would cost: the
+            // next commit that is (the health samples of the next round) takes
+            // these with it, and so does closing the file. A crash loses the
+            // last readings, which are one of many in their slots.
+            write.set_durability(redb::Durability::None)?;
             {
                 let mut table = write.open_table(MEASURES)?;
                 // A series is a row of each resolution.

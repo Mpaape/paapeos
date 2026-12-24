@@ -314,6 +314,17 @@ mod measures {
     }
 
     #[tokio::test]
+    async fn the_series_survive_a_reopen() {
+        let dir = tempfile::TempDir::with_prefix("paapeos-store-measures-").unwrap();
+        let path = dir.path().join("state.redb");
+        let store = RedbStore::open(&path).unwrap();
+        put(&store, "alfa", 3.0, T).await;
+        drop(store);
+        let store = RedbStore::open(&path).unwrap();
+        assert_eq!(day(&store, "alfa", T).await[95], Some(3.0));
+    }
+
+    #[tokio::test]
     async fn the_store_stays_under_its_bound() {
         // 50 machines with four measures, 4 pools and 60 checks.
         let server: Vec<(MeasureKey, f32)> = (0..50 * 4 + 4 + 60)
