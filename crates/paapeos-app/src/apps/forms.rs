@@ -4,9 +4,12 @@
 //! install.
 
 use super::sanitize::{clean, clean_to, label_of, marked, own_call, Reader};
-use super::Apps;
+use super::{lock, Apps, AskedFor, Reach};
 use crate::screens::Texts;
-use paapeos_core::apps::{ActionDeclaration, Given, Param, ParamKind, FIELD_PREFIX};
+use paapeos_core::api::apps::ActionDone;
+use paapeos_core::apps::{
+    ActionDeclaration, AppRecord, BlockKind, Given, Param, ParamKind, FIELD_PREFIX,
+};
 use paapeos_core::presentation::forms::Values;
 use paapeos_core::presentation::ui::{Block, Command, Field, FieldKind, Screen};
 use serde_json::{Map, Value};
@@ -197,18 +200,94 @@ pub struct Filled<'a> {
     /// The arguments it came to: the fixed ones and each value read by the
     /// type of its parameter.
     pub arguments: &'a Map<String, Value>,
+    /// The form as it was drawn, when it is still known
+    /// ([`Apps::form_kept`]).
+    pub before: Option<&'a Block>,
+    /// What the app answered, when it was asked and said that it failed;
+    /// `None` when what was written was refused before that.
+    pub answer: Option<&'a ActionDone>,
+}
+
+/// Whether `block` is the form that sends `command`.
+fn sends(block: &Block, command: &Command) -> bool {
+    let (
+        Block::Form {
+            command: Command::Call {
+                action, arguments, ..
+            },
+            ..
+        },
+        Command::Call {
+            action: sent,
+            arguments: given,
+            ..
+        },
+    ) = (block, command)
+    else {
+        return false;
+    };
+    action == sent && arguments == given
 }
 
 impl Apps {
-    /// The form again, as the reader sent it, with what is wrong beside each
-    /// field; `None` when it is not theirs to send, or when no field of it is
-    /// wrong.
+    /// The form of `command` as the reader was last shown it, with the app's
+    /// own words. The app is not asked: a press may forget what is kept of
+    /// it, so this is read before the action runs.
+    #[must_use]
+    pub fn form_kept(&self, command: &Command, tx: &Texts<'_>) -> Option<Block> {
+        let Command::Call { action, .. } = command else {
+            return None;
+        };
+        let (app, _) = action.strip_prefix("app.")?.rsplit_once('.')?;
+        let (reader, ruled) = (AskedFor::of(tx), self.visible.app(app));
+        lock(&self.screens)
+            .iter()
+            .filter(|((of, _, lang, who, rule), _)| {
+                of.as_str() == app && lang == tx.lang.code() && *who == reader && *rule == ruled
+            })
+            .flat_map(|(_, (_, blocks))| blocks)
+            .find(|block| sends(block, command))
+            .cloned()
+    }
+
+    /// The form of `command` as the app gives it to the reader now, when one
+    /// of its screens still has it.
+    async fn form_asked(
+        &self,
+        record: &AppRecord,
+        command: &Command,
+        tx: &Texts<'_>,
+    ) -> Option<Block> {
+        if !self.shown(record, tx.caller, Reach::Read) {
+            return None;
+        }
+        for widget in &record.app.manifest.widgets {
+            if !widget.blocks.contains(&BlockKind::Form) {
+                continue;
+            }
+            // One that does not answer is not asked for its other screens.
+            let blocks = self.widget_blocks(record, widget, tx).await.ok()?;
+            if let Some(form) = blocks.into_iter().find(|block| sends(block, command)) {
+                return Some(form);
+            }
+        }
+        None
+    }
+
+    /// The form again, as the reader sent it: the same words, what was
+    /// written, and what is wrong beside each field, or what the app said
+    /// beside the field it is about, or of the form. `None` when it is not
+    /// theirs to send, or when nothing is wrong with it.
     pub async fn form_again(&self, sent: Filled<'_>, tx: &Texts<'_>) -> Option<Screen> {
         let Command::Call { action, .. } = sent.command else {
             return None;
         };
         let (app, _) = action.strip_prefix("app.")?.rsplit_once('.')?;
         let record = self.record(app).await.ok()?;
+        let as_drawn = match sent.before {
+            Some(before) => Some(before.clone()),
+            None => self.form_asked(&record, sent.command, tx).await,
+        };
         let may_run =
             |declared: &ActionDeclaration| self.may_run(tx.asker, &record, declared).is_ok();
         let reader = Reader {
@@ -217,27 +296,51 @@ impl Apps {
             may_run: &may_run,
         };
         let (declared, command) = own_call(sent.command, Given::Fixed, &reader)?;
-        let mut fields = asked(declared, &command, tx)?;
-        for (param, field) in &mut fields {
-            let name = param.name.as_str();
-            field.value = sent.values.get(name).cloned().unwrap_or_default();
-            field.error = problem(param, sent.arguments.get(name), tx);
-        }
-        if fields.iter().all(|(_, field)| field.error.is_none()) {
-            return None;
-        }
-        let label = label_of(declared, &reader);
-        Some(Screen {
-            module: self.module_of(record.app.manifest.app.section.as_str()),
-            title: reader.name().to_string(),
-            blocks: vec![Block::Form {
+        let fields = named(asked(declared, &command, tx)?);
+        let mut form = as_drawn.unwrap_or_else(|| {
+            let label = label_of(declared, &reader);
+            Block::Form {
                 title: marked(&label, &reader),
                 note: None,
                 command,
-                fields: named(fields),
+                fields,
                 submit: label,
-                error: Some(tx.t("pool.form_errors")),
-            }],
+                error: None,
+            }
+        });
+        let Block::Form { fields, error, .. } = &mut form else {
+            return None;
+        };
+        let said = sent.answer.map(|answer| {
+            let words = answer.message.clone();
+            words
+                .filter(|words| !words.trim().is_empty())
+                .unwrap_or_else(|| tx.t("action.call_failed"))
+        });
+        for field in fields.iter_mut() {
+            let name = field.name.strip_prefix(FIELD_PREFIX).unwrap_or_default();
+            field.value = sent.values.get(name).cloned().unwrap_or_default();
+            field.error = match sent.answer {
+                Some(answer) => said
+                    .clone()
+                    .filter(|_| answer.param.as_ref().is_some_and(|at| at.as_str() == name)),
+                None => declared
+                    .params
+                    .iter()
+                    .find(|param| param.name.as_str() == name)
+                    .and_then(|param| problem(param, sent.arguments.get(name), tx)),
+            };
+        }
+        let beside = fields.iter().any(|field| field.error.is_some());
+        *error = match said {
+            Some(said) => (!beside).then_some(said),
+            None if beside => Some(tx.t("pool.form_errors")),
+            None => return None,
+        };
+        Some(Screen {
+            module: self.module_of(record.app.manifest.app.section.as_str()),
+            title: reader.name().to_string(),
+            blocks: vec![form],
         })
     }
 }

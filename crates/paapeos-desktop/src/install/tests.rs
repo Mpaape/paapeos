@@ -167,7 +167,8 @@ fn macos_gets_a_bundle_whose_program_is_a_link_to_the_binary() {
 
 #[test]
 fn install_then_uninstall_leaves_nothing_but_what_was_there() {
-    let root = std::env::temp_dir().join(format!("paapeos-desktop-install-{}", std::process::id()));
+    let root = tempfile::TempDir::with_prefix("paapeos-desktop-install-").unwrap();
+    let root = root.path().join("d");
     let places = places(&root);
     // Something of someone else's in the same directory stays.
     let others = places.data_home.join("applications/other.desktop");
@@ -193,12 +194,12 @@ fn install_then_uninstall_leaves_nothing_but_what_was_there() {
     assert!(others.is_file());
     // Nothing to remove is not an error.
     assert_eq!(uninstall(&plan).unwrap(), Vec::<PathBuf>::new());
-    std::fs::remove_dir_all(&root).unwrap();
 }
 
 #[test]
 fn a_failed_install_undoes_what_it_wrote() {
-    let root = std::env::temp_dir().join(format!("paapeos-desktop-undo-{}", std::process::id()));
+    let root = tempfile::TempDir::with_prefix("paapeos-desktop-undo-").unwrap();
+    let root = root.path().join("d");
     let places = places(&root);
     let plan = plan(
         System::Linux,
@@ -213,5 +214,4 @@ fn a_failed_install_undoes_what_it_wrote() {
         !plan.items[0].path().exists(),
         "the icon written first was removed"
     );
-    std::fs::remove_dir_all(&root).unwrap();
 }

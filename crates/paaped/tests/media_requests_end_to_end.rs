@@ -505,7 +505,7 @@ async fn a_film_is_searched_asked_for_after_a_question_and_followed_until_it_ope
             "Needs attention",
             "A Slow Film",
             "The download stopped.",
-            "It may start again by itself.",
+            "It may resume automatically; if it is still stopped tomorrow, talk to the administrator.",
         ],
     );
     // The manager's own sentence is for who operates the lab.
@@ -556,7 +556,7 @@ async fn a_film_is_searched_asked_for_after_a_question_and_followed_until_it_ope
         json!({ "kind": "media_ask", "q": "A Film" }),
     )
     .await;
-    assert!(screen.to_string().contains("In the house"), "{screen}");
+    assert!(screen.to_string().contains("In the library"), "{screen}");
     assert_eq!(buttons(&screen), Vec::<Value>::new(), "{screen}");
 
     // Who was given no source sees none of it.
@@ -737,7 +737,7 @@ async fn whoever_asked_is_told_how_it_ends_and_others_what_they_chose() {
                 title
             ),
             (
-                "A Slow Film is stuck: the download stopped.".to_owned(),
+                "A Slow Film: the download stopped.".to_owned(),
                 "message".to_owned(),
                 json!({ "kind": "media_requests" })
             ),
@@ -803,7 +803,7 @@ async fn whoever_asked_is_told_how_it_ends_and_others_what_they_chose() {
             "href=\"/notifications\"",
             "href=\"/media/title/cinema/77\"",
             "A Film is available.",
-            "What to tell me",
+            "Notification topics",
         ],
     );
     assert!(!own.contains("approved with a code"), "{own}");
@@ -845,7 +845,7 @@ async fn seasons_are_chosen_and_only_who_asked_takes_the_request_back() {
         &choice,
         &[
             "Next episode: 14 January 2099",
-            "In the house: Season 1",
+            "In the library: Season 1",
             "Ask for A Series (2021)?",
             "name=\"seasons\" value=\"2\" checked",
             "Season 2 · 8 episodes · 14 January 2022",

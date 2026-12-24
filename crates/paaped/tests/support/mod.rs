@@ -20,6 +20,7 @@
 #![allow(dead_code)]
 
 pub mod house;
+pub mod test_dir;
 
 use paapeos_agent::facts::Load;
 use paapeos_agent::setup::{self, JoinOptions, RunOptions};
@@ -111,6 +112,11 @@ pub struct LabOptions {
     pub extra: String,
     /// Give `[server] public_url` the lab's own address.
     pub public_url: bool,
+    /// More keys of `[server]`.
+    pub server: String,
+    /// Where it listens, when not on a free port of the loopback interface:
+    /// for a program in a container.
+    pub listen: Option<std::net::SocketAddr>,
     /// Keep a day of history, with the health of every service sampled as
     /// often as the server allows: every ten seconds.
     pub history: bool,
@@ -118,34 +124,17 @@ pub struct LabOptions {
 
 /// A directory removed when dropped.
 #[derive(Debug)]
-pub struct TempDir(PathBuf);
+pub struct TempDir(test_dir::TestDir);
 
 impl TempDir {
     /// A new, empty directory under the system's temporary directory.
     pub fn new(tag: &str) -> TempDir {
-        static NEXT: AtomicU64 = AtomicU64::new(0);
-        let unique = format!(
-            "paapeos-e2e-{tag}-{}-{}-{}",
-            std::process::id(),
-            NEXT.fetch_add(1, Ordering::Relaxed),
-            std::time::SystemTime::now()
-                .duration_since(std::time::UNIX_EPOCH)
-                .map_or(0, |since| since.subsec_nanos())
-        );
-        let path = std::env::temp_dir().join(unique);
-        std::fs::create_dir_all(&path).unwrap();
-        TempDir(path)
+        TempDir(test_dir::TestDir::new(&format!("paapeos-e2e-{tag}-")))
     }
 
     /// Its path.
     pub fn path(&self) -> &Path {
-        &self.0
-    }
-}
-
-impl Drop for TempDir {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.0);
+        self.0.path()
     }
 }
 
@@ -224,13 +213,17 @@ impl Lab {
     /// Starts a server configured by `options`.
     pub async fn start_with(tag: &str, options: LabOptions) -> Lab {
         let dir = TempDir::new(tag);
-        let port = free_port();
+        let listen = options
+            .listen
+            .unwrap_or_else(|| ([127, 0, 0, 1], free_port()).into());
+        let port = listen.port();
         let config = dir.path().join("config.toml");
         let c = options.clocks;
         let text = format!(
             r#"[server]
-listen = "127.0.0.1:{port}"
+listen = "{listen}"
 {public_url}
+{server}
 
 [auth]
 mode = "token"
@@ -276,6 +269,7 @@ max_disk_bytes = 1099511627776
             } else {
                 String::new()
             },
+            server = options.server,
             history = if options.history {
                 "history_days = 1\nsample_seconds = 10"
             } else {

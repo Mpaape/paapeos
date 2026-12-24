@@ -17,6 +17,8 @@
 //! browser.
 
 mod house;
+#[path = "../../paaped/tests/support/test_dir.rs"]
+mod test_dir;
 
 use base64::Engine as _;
 use std::io::{BufRead, BufReader, Read, Write};
@@ -526,25 +528,20 @@ const PATIENCE: Duration = Duration::from_secs(60);
 /// A headless Chromium and the debugging connection to its one page.
 struct Browser {
     process: Child,
-    profile: PathBuf,
+    profile: test_dir::TestDir,
     socket: Option<TcpStream>,
     sent: u64,
 }
 
 impl Drop for Browser {
     fn drop(&mut self) {
-        let _ = self.process.kill();
-        let _ = self.process.wait();
-        let _ = std::fs::remove_dir_all(&self.profile);
+        test_dir::close_browser(&mut self.process, self.socket.as_ref());
     }
 }
 
 impl Browser {
     fn start(chromium: &str, name: &str) -> Browser {
-        let profile =
-            std::env::temp_dir().join(format!("paapeos-tv-{name}-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&profile);
-        std::fs::create_dir_all(&profile).expect("a profile directory");
+        let profile = test_dir::TestDir::new(&format!("paapeos-tv-{name}-"));
         let process = Command::new(chromium)
             .args([
                 "--headless",
@@ -557,7 +554,7 @@ impl Browser {
                 "--window-size=1920,1080",
                 "--remote-debugging-port=0",
             ])
-            .arg(format!("--user-data-dir={}", profile.display()))
+            .arg(format!("--user-data-dir={}", profile.path().display()))
             .arg("about:blank")
             .stdout(Stdio::null())
             .stderr(Stdio::null())
@@ -572,7 +569,7 @@ impl Browser {
         };
         // Chromium writes the port it chose into its profile.
         let port: u16 = eventually("the DevTools port", || {
-            std::fs::read_to_string(browser.profile.join("DevToolsActivePort"))
+            std::fs::read_to_string(browser.profile.path().join("DevToolsActivePort"))
                 .ok()?
                 .lines()
                 .next()?
@@ -902,8 +899,8 @@ const GONE: [&str; 22] = [
 ];
 
 /// Why nothing plays inside paapeOS in a house at a plain address.
-const INSECURE: &str = "This television was set up without the house's secure address. \
-                        Whoever looks after the house has to install paapeOS here again.";
+const INSECURE: &str = "This television was set up without the server's secure address. \
+                        The administrator has to install paapeOS here again.";
 
 const LEFT: u32 = 37;
 const UP: u32 = 38;
@@ -932,7 +929,7 @@ fn the_application_starts_in_a_browser_that_is_not_a_television() {
     // that asks for the address, and nothing else can be opened.
     browser.open(&page);
     let place = browser.wait_for("the place of the address", |document| {
-        document.contains("Where is your house?")
+        document.contains("Server address")
     });
     assert!(!place.contains(r#"id="boot""#), "{place}");
     assert!(place.contains(r#"<nav id="places"></nav>"#), "{place}");
@@ -1030,7 +1027,7 @@ fn the_application_starts_in_a_browser_that_is_not_a_television() {
     });
     assert!(
         home.contains(
-            "Whoever looks after the house can add a media server in the settings of paapeOS, \
+            "The administrator can add a media server in the settings of paapeOS, \
              on a phone or a computer."
         ),
         "{home}"
@@ -1102,7 +1099,7 @@ fn a_package_without_a_house_asks_for_its_address_with_the_remote_alone() {
     let mut browser = Browser::start(&chromium, "address");
     browser.open(&page);
     let place = browser.wait_for("the place of the address", |document| {
-        document.contains("Where is your house?")
+        document.contains("Server address")
     });
     assert!(place.contains("paapeos tv pack --server"), "{place}");
     assert_eq!(browser.evaluate(written), "https://");
@@ -1158,7 +1155,7 @@ fn a_package_without_a_house_asks_for_its_address_with_the_remote_alone() {
     to_the_gear(&mut browser);
     browser.press(ENTER);
     browser.wait_for("the way to change the address", |document| {
-        document.contains("Change the address of the house")
+        document.contains("Change the server address")
             && document.contains(&format!("<li>{server}</li>"))
     });
     browser.on("item-3-0");
@@ -1166,7 +1163,7 @@ fn a_package_without_a_house_asks_for_its_address_with_the_remote_alone() {
     browser.shot("tv-address-change.png");
     browser.press(ENTER);
     browser.wait_for("the address again", |document| {
-        document.contains("Where is your house?")
+        document.contains("Server address")
     });
     assert_eq!(browser.evaluate(written), server);
     browser.press(RETURN);
@@ -1179,7 +1176,7 @@ fn a_package_without_a_house_asks_for_its_address_with_the_remote_alone() {
     get(port, "/close").expect("the house is closed");
     browser.press(ENTER);
     browser.wait_for("the address once more", |document| {
-        document.contains("Where is your house?")
+        document.contains("Server address")
     });
     choose_key(&mut browser, "Connect");
     browser.wait_for("the sign-in place of the closed house", |document| {
@@ -1254,7 +1251,7 @@ fn signing_out_of_a_house_that_does_not_answer(
     }
     browser.press(ENTER);
     browser.wait_for("that nobody can be asked", |document| {
-        document.contains("Titles cannot be asked for in this house yet.")
+        document.contains("Titles cannot be requested from this server yet.")
     });
     browser.homely();
     let written = "document.getElementById('request-query').value";
@@ -1277,7 +1274,7 @@ fn signing_out_of_a_house_that_does_not_answer(
     browser.go(RIGHT, "item-3-1");
     browser.press(ENTER);
     browser.wait_for("that the house was not told", |document| {
-        code(document) && document.contains("the session ends by itself")
+        code(document) && document.contains("the session expires automatically")
     });
     assert_eq!(browser.evaluate(&kept), "null");
 
@@ -1420,7 +1417,7 @@ fn a_server_that_is_gone_is_said_so_and_the_home_comes_back() {
         document.contains("O servidor não está respondendo.")
     });
     for words in [
-        "Tentando de novo sozinho.",
+        "Há novas tentativas automáticas.",
         "Código T-NET-000, às ",
         "Tentar de novo</h3>",
         "Relatar</h3>",
@@ -1934,7 +1931,7 @@ fn this_television_says_whose_it_is_and_signs_out_after_a_question() {
     let version = format!("<li>paapeOS {}</li>", env!("CARGO_PKG_VERSION"));
     for words in [
         "Who is signed in on this TV",
-        "Looks after the house",
+        "Operator",
         "Name of this TV: Television",
         &format!("<li>{server}</li>"),
         "<li>English</li>",
@@ -2050,7 +2047,7 @@ fn what_was_asked_for_is_followed_and_a_subtitle_asked_with_the_remote_alone() {
     browser.go(DOWN, "item-3-0");
     browser.press(ENTER);
     let why = browser.wait_for("why it is stuck", |document| {
-        document.contains("You can wait, or ask whoever looks after the house.")
+        document.contains("You can wait, or ask the administrator.")
     });
     assert!(
         why.contains("Stuck: the download stopped.") && !why.contains("The download has no peers."),
@@ -2092,7 +2089,7 @@ fn what_was_asked_for_is_followed_and_a_subtitle_asked_with_the_remote_alone() {
         document.contains("Searching for Portuguese…")
     });
     browser.wait_for("the subtitle found", |document| {
-        document.contains("Found: it is there when you watch.")
+        document.contains("Subtitle found.")
     });
     browser.shot("tv-subtitles-found.png");
     let sent = posted.lock().expect("what was posted").clone();
@@ -2130,7 +2127,7 @@ fn what_was_asked_for_is_followed_and_a_subtitle_asked_with_the_remote_alone() {
         browser.evaluate("document.getElementById('request-query').value"),
         "co"
     );
-    assert!(!browser.document().contains("In the house</h2>"));
+    assert!(!browser.document().contains("In the library</h2>"));
     for row in 6..11 {
         browser.press(DOWN);
         browser.on(&format!("item-{row}-0"));
@@ -2152,7 +2149,7 @@ fn what_was_asked_for_is_followed_and_a_subtitle_asked_with_the_remote_alone() {
     browser.evaluate("window.fetch = plain; held[0](); ''");
     std::thread::sleep(Duration::from_secs(1));
     browser.on("item-8-0");
-    assert!(!browser.document().contains("In the house</h2>"));
+    assert!(!browser.document().contains("In the library</h2>"));
     browser.go(DOWN, "item-9-0");
     browser.go(RIGHT, "item-9-1");
     browser.press(ENTER);
@@ -2260,7 +2257,7 @@ fn seasons_and_a_subtitle_are_chosen_and_a_request_is_taken_back() {
     });
     for words in [
         "Next episode: 14 January 2099",
-        "In the house: Season 1",
+        "In the library: Season 1",
         "Already asked for: Season 2",
         "Season 4</h3>",
         "Portuguese</h3>",
@@ -2406,7 +2403,7 @@ fn what_the_server_did_not_do_is_not_shown_as_done() {
     });
     get(port, "/break").expect("the requests break");
     let old = browser.wait_for("that it is old", |document| {
-        document.contains("This is from before.")
+        document.contains("Showing the last data received.")
     });
     assert!(old.contains("1 on the way, 1 with a problem"), "{old}");
 }
@@ -2659,7 +2656,7 @@ fn a_game_is_chosen_and_not_a_computer_with_the_remote_alone() {
     browser.go(DOWN, "item-2-0");
     browser.press(ENTER);
     let refused = browser.wait_for("why not", |document| {
-        document.contains("<h1>Living room computer is being used by somebody else</h1>")
+        document.contains("<h1>Living room computer is in use by another user</h1>")
     });
     assert!(!refused.contains("data-launched"), "{refused}");
     browser.press(RETURN);
@@ -3003,14 +3000,14 @@ fn a_television_that_may_not_choose_a_console_says_who_does() {
     games_house(&mut browser, SAMSUNG, &page);
     to_the_games(&mut browser);
     let games = browser.document();
-    assert!(games.contains("Ask who looks after the house"), "{games}");
+    assert!(games.contains("Ask the administrator"), "{games}");
     browser.go(DOWN, "item-2-0");
     along(&mut browser, 2, 1..=5);
     browser.shot("tv-console-viewer.png");
     browser.press(ENTER);
     browser.wait_for("who chooses it", |document| {
         document.contains("<h1>Mega Drive was not chosen</h1>")
-            && document.contains("Whoever looks after the house chooses the console.")
+            && document.contains("The administrator chooses the console.")
     });
     browser.homely();
     assert!(posted.lock().expect("what was posted").is_empty());
@@ -3379,7 +3376,7 @@ fn a_wrong_player_is_corrected_and_none_of_them_is_an_answer() {
     browser.evaluate(back_in_front);
     browser.wait_for("the players to choose from", |document| {
         document.contains("<h1>Which TV are you at?</h1>")
-            && document.contains("Films app shows 2 TVs of the house.")
+            && document.contains("Films app shows 2 TVs.")
     });
     browser.on("item-0-0");
     browser.homely();

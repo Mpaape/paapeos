@@ -186,7 +186,7 @@ names = {{ en = "Projects", es = "Proyectos", pt = "Projetos" }}
         .unwrap();
     assert!(
         matches!(&screen.blocks[0], Block::Hero { headline, .. }
-            if headline == "2 things are waiting for you"),
+            if headline == "2 items are waiting for you"),
         "{screen:?}"
     );
     assert_eq!(table(&screen, "Waiting for you").len(), 2);

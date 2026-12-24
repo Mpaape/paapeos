@@ -331,8 +331,8 @@ pub async fn join(paths: &AgentPaths, options: JoinOptions) -> anyhow::Result<St
             }
             other if other.untrusted_authority() => anyhow::anyhow!(
                 "this machine does not know who signs the certificate of {base}. Download the \
-                 house's authority from {base}trust/house.crt, compare its SHA-256 fingerprint \
-                 with the one a device already in the house shows (Settings, Certificates), and \
+                 server's authority from {base}trust/house.crt, compare its SHA-256 fingerprint \
+                 with the one a device already signed in shows (Settings, Certificates), and \
                  join again with --ca <file> ({other})"
             ),
             other => anyhow::anyhow!(other),
@@ -449,8 +449,8 @@ mod tests {
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let url = format!("http://{}", listener.local_addr().unwrap());
         tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
-        let dir = std::env::temp_dir().join(format!("paapeos-agent-vms-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
+        let dir = tempfile::TempDir::with_prefix("paapeos-agent-vms-").unwrap();
+        let dir = dir.path().join("d");
         let paths = AgentPaths::new(&dir);
         let mut options = JoinOptions::new(&url, "pe_enrol_x");
         options.virtual_machines = false;
@@ -461,17 +461,16 @@ mod tests {
         // What the installed service, which runs plain `run`, reads.
         let state = State::load(&paths.state_file()).unwrap().unwrap();
         assert!(!state.virtual_machines);
-        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[tokio::test]
     async fn joining_refuses_a_bad_name_before_calling_the_server() {
-        let dir = std::env::temp_dir().join(format!("paapeos-agent-setup-{}", std::process::id()));
+        let dir = tempfile::TempDir::with_prefix("paapeos-agent-setup-").unwrap();
+        let dir = dir.path().join("d");
         let paths = AgentPaths::new(&dir);
         let mut options = JoinOptions::new("http://192.0.2.1:9", "pe_enrol_x");
         options.name = Some("not a name".into());
         let error = join(&paths, options).await.unwrap_err();
         assert!(error.to_string().starts_with("--name"), "{error}");
-        let _ = std::fs::remove_dir_all(&dir);
     }
 }

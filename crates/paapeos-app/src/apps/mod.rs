@@ -2112,18 +2112,29 @@ impl Apps {
                 },
             )
             .await;
-        let answered = answer.is_ok();
-        let (outcome, message) = match answer {
-            Ok(bytes) => read_outcome(&bytes),
-            Err(error) => (AuditOutcome::Failed(clean_to(error.message(), 300)), None),
+        let reached = answer.is_ok();
+        let Said {
+            outcome,
+            message,
+            param,
+            answered,
+        } = match answer {
+            Ok(bytes) => read_outcome(&bytes, &declared),
+            Err(error) => Said::nothing(clean_to(error.message(), 300)),
         };
-        let done = if personal {
-            let (outcome, message) = acts::unsaid(outcome, message, answered);
+        let (event, message) = if personal {
+            let (outcome, message) = acts::unsaid(outcome, message, reached);
             let event = self.ended(actor, &audit_name, &target, outcome).await?;
-            ActionDone { event, message }
+            (event, message)
         } else {
             let event = self.done(actor, &audit_name, &target, outcome).await?;
-            ActionDone { event, message }
+            (event, message)
+        };
+        let done = ActionDone {
+            event,
+            message,
+            param,
+            answered,
         };
         lock(&self.screens).retain(|(app, ..), _| app != record.app.id());
         Ok(done)
@@ -2500,16 +2511,35 @@ struct Outcome {
     outcome: String,
     #[serde(default)]
     message: Option<String>,
+    /// Anything: what is no declared parameter is ignored.
+    #[serde(default)]
+    param: Value,
 }
 
-/// The app's answer to an action, read as untrusted data.
-fn read_outcome(bytes: &[u8]) -> (AuditOutcome, Option<String>) {
-    let unreadable = || {
-        (
-            AuditOutcome::Failed("the app's answer could not be read".into()),
-            None,
-        )
-    };
+/// What an app said of an action it was asked to run.
+struct Said {
+    outcome: AuditOutcome,
+    message: Option<String>,
+    param: Option<LocalId>,
+    /// Whether it said how it went.
+    answered: bool,
+}
+
+impl Said {
+    /// It said nothing that could be read, and `why`.
+    fn nothing(why: String) -> Said {
+        Said {
+            outcome: AuditOutcome::Failed(why),
+            message: None,
+            param: None,
+            answered: false,
+        }
+    }
+}
+
+/// The app's answer to the action `declared`, read as untrusted data.
+fn read_outcome(bytes: &[u8], declared: &ActionDeclaration) -> Said {
+    let unreadable = || Said::nothing("the app's answer could not be read".into());
     if bytes.len() > SMALL_ANSWER_MAX {
         return unreadable();
     }
@@ -2518,15 +2548,27 @@ fn read_outcome(bytes: &[u8]) -> (AuditOutcome, Option<String>) {
     };
     let message = answer.message.as_deref().map(|m| clean_to(m, 500));
     match answer.outcome.as_str() {
-        "succeeded" => (AuditOutcome::Succeeded, message),
-        "failed" => (
-            AuditOutcome::Failed(
+        "succeeded" => Said {
+            outcome: AuditOutcome::Succeeded,
+            message,
+            param: None,
+            answered: true,
+        },
+        "failed" => Said {
+            outcome: AuditOutcome::Failed(
                 message
                     .clone()
                     .unwrap_or_else(|| "the app says it failed".into()),
             ),
             message,
-        ),
+            param: declared
+                .params
+                .iter()
+                .map(|param| &param.name)
+                .find(|name| answer.param == name.as_str())
+                .cloned(),
+            answered: true,
+        },
         _ => unreadable(),
     }
 }

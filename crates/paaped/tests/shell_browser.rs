@@ -15,7 +15,9 @@
 //! is kept there (CI keeps them as an artefact).
 //!
 //! Last, the bookmarks example of `examples/apps` is built, run and
-//! installed, and the chart it sends is looked for in its window.
+//! installed, and the chart it sends is looked for in its window; its form is
+//! filled in wrong and corrected, in the shell and on the page without a
+//! script.
 //!
 //! The lab is the `shell_lab` example of this crate (`cargo test` builds
 //! it): one fake upstream answers as the products behind the adapters do,
@@ -25,13 +27,14 @@
 
 #[path = "support/example_app.rs"]
 mod example_app;
+#[path = "support/test_dir.rs"]
+mod test_dir;
 
 use base64::Engine as _;
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::TcpStream;
 use std::path::{Path, PathBuf};
 use std::process::{Child, ChildStdin, Command, Stdio};
-use std::sync::atomic::{AtomicU32, Ordering};
 use std::time::{Duration, Instant};
 
 /// How long a step may take before the test gives up.
@@ -46,7 +49,8 @@ struct Lab {
     process: Child,
     /// Held open: the lab stops when it closes.
     input: Option<ChildStdin>,
-    dir: PathBuf,
+    /// Where the server keeps its state: removed once the lab has ended.
+    _dir: test_dir::TestDir,
     url: String,
     token: String,
     /// The tokens of the members ana and bo.
@@ -60,20 +64,27 @@ impl Drop for Lab {
         let started = Instant::now();
         while started.elapsed() < Duration::from_secs(20) {
             if matches!(self.process.try_wait(), Ok(Some(_))) {
-                let _ = std::fs::remove_dir_all(&self.dir);
                 return;
             }
             std::thread::sleep(Duration::from_millis(100));
         }
         let _ = self.process.kill();
         let _ = self.process.wait();
-        let _ = std::fs::remove_dir_all(&self.dir);
     }
 }
 
 impl Lab {
     /// The lab, which lets apps be installed from `app` when there is one.
     fn start(app: Option<&str>) -> Lab {
+        Lab::started_with(app.map(|app| ("PAAPEOS_LAB_APP", app)))
+    }
+
+    /// The lab behind a reverse proxy that asks it about a wiki.
+    fn behind_a_proxy() -> Lab {
+        Lab::started_with(Some(("PAAPEOS_LAB_BEHIND_A_PROXY", PUBLIC)))
+    }
+
+    fn started_with(variable: Option<(&str, &str)>) -> Lab {
         let server = PathBuf::from(env!("CARGO_BIN_EXE_paaped"));
         let name = format!("shell_lab{}", std::env::consts::EXE_SUFFIX);
         let program = server.parent().unwrap().join("examples").join(name);
@@ -82,14 +93,11 @@ impl Lab {
             "{} is missing: build it with cargo build -p paaped --examples",
             program.display()
         );
-        let dir = own_directory("paapeos-shell-browser");
-        let _ = std::fs::remove_dir_all(&dir);
+        let dir = test_dir::TestDir::new("paapeos-shell-browser-");
         let mut command = Command::new(program);
-        if let Some(app) = app {
-            command.env("PAAPEOS_LAB_APP", app);
-        }
+        command.envs(variable);
         let mut process = command
-            .arg(&dir)
+            .arg(dir.path())
             .arg("--until-stdin-closes")
             .env("PAAPED", &server)
             .stdin(Stdio::piped())
@@ -104,7 +112,9 @@ impl Lab {
             let line = lines
                 .next()
                 .unwrap_or_else(|| {
-                    panic!("the lab stopped; see {}", dir.join("paaped.log").display())
+                    // Its directory goes with this test: say what it holds.
+                    let log = std::fs::read(dir.path().join("paaped.log")).unwrap_or_default();
+                    panic!("the lab stopped:\n{}", String::from_utf8_lossy(&log))
                 })
                 .expect("a line");
             if let Some(shell) = line.strip_prefix("SHELL_URL=") {
@@ -126,7 +136,7 @@ impl Lab {
         Lab {
             process,
             input,
-            dir,
+            _dir: dir,
             url: url.unwrap(),
             token: token.unwrap(),
             members: [ana.expect("ana's token"), bo.expect("bo's token")],
@@ -138,7 +148,7 @@ impl Lab {
 /// what went wrong on the page since it was last asked.
 struct Browser {
     process: Child,
-    profile: PathBuf,
+    profile: test_dir::TestDir,
     socket: Option<TcpStream>,
     sent: u64,
     problems: Vec<String>,
@@ -152,17 +162,13 @@ struct Browser {
 
 impl Drop for Browser {
     fn drop(&mut self) {
-        let _ = self.process.kill();
-        let _ = self.process.wait();
-        let _ = std::fs::remove_dir_all(&self.profile);
+        test_dir::close_browser(&mut self.process, self.socket.as_ref());
     }
 }
 
 impl Browser {
     fn start(chromium: &str) -> Browser {
-        let profile = own_directory("paapeos-shell-chromium");
-        let _ = std::fs::remove_dir_all(&profile);
-        std::fs::create_dir_all(&profile).expect("a profile directory");
+        let profile = test_dir::TestDir::new("paapeos-shell-chromium-");
         let process = Command::new(chromium)
             .args([
                 "--headless",
@@ -174,7 +180,7 @@ impl Browser {
                 "--hide-scrollbars",
                 "--remote-debugging-port=0",
             ])
-            .arg(format!("--user-data-dir={}", profile.display()))
+            .arg(format!("--user-data-dir={}", profile.path().display()))
             .arg("about:blank")
             .stdout(Stdio::null())
             .stderr(Stdio::null())
@@ -191,7 +197,7 @@ impl Browser {
             held: (502, ""),
         };
         let port: u16 = eventually("the DevTools port", || {
-            std::fs::read_to_string(browser.profile.join("DevToolsActivePort"))
+            std::fs::read_to_string(browser.profile.path().join("DevToolsActivePort"))
                 .ok()?
                 .lines()
                 .next()?
@@ -561,14 +567,6 @@ impl Browser {
         let problems = std::mem::take(&mut self.problems);
         assert!(problems.is_empty(), "{step}:\n  {}", problems.join("\n  "));
     }
-}
-
-/// A temporary directory's path no other lab or browser has, also of the
-/// other test of this program.
-fn own_directory(name: &str) -> PathBuf {
-    static NAMED: AtomicU32 = AtomicU32::new(0);
-    let number = NAMED.fetch_add(1, Ordering::Relaxed);
-    std::env::temp_dir().join(format!("{name}-{}-{number}", std::process::id()))
 }
 
 /// Tries until it gives something, for as long as [`PATIENCE`].
@@ -1694,10 +1692,7 @@ fn walk_sending(browser: &mut Browser, base: &str, size: &str, token: &str) {
     browser.wait_for("the television's button", &button);
     browser.shot(&format!("{size}-send"));
     for (answers, said) in [
-        (
-            &["not_now"][..],
-            format!("Not now, was the answer on {name}."),
-        ),
+        (&["not_now"][..], format!("Declined on {name}.")),
         (
             &["play", "opened"][..],
             format!("Advance Wars was opened on {name}."),
@@ -1753,7 +1748,7 @@ fn walk_playing(browser: &mut Browser, base: &str, size: &str) {
     browser.wait_for("where it is played", &says("On Attic, which is free"));
     browser.wait_for(
         "why not on the other",
-        &says("Tower is being used by somebody else"),
+        &says("Tower is in use by another user"),
     );
     browser.shot(&format!("{size}-play"));
     browser.eval(&format!("{}.click()", button("Play on Attic")));
@@ -2175,21 +2170,14 @@ fn walk_as_a_program(browser: &mut Browser, base: &str, token: &str) {
 /// days before.
 struct Bookmarks {
     _app: example_app::Running,
-    dir: PathBuf,
+    dir: test_dir::TestDir,
     authority: String,
 }
 
-impl Drop for Bookmarks {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.dir);
-    }
-}
-
 fn bookmarks() -> Bookmarks {
-    let dir = own_directory("paapeos-shell-bookmarks");
-    let _ = std::fs::remove_dir_all(&dir);
+    let dir = test_dir::TestDir::new("paapeos-shell-bookmarks-");
     let source = example_app::root().join("examples/apps/bookmarks");
-    let binary = example_app::build(&source, &dir.join("build"), "bookmarks");
+    let binary = example_app::build(&source, &dir.path().join("build"), "bookmarks");
     let today = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .expect("after 1970")
@@ -2205,10 +2193,10 @@ fn bookmarks() -> Bookmarks {
             })
         })
         .collect();
-    let file = dir.join("bookmarks.json");
+    let file = dir.path().join("bookmarks.json");
     std::fs::write(&file, serde_json::Value::from(items).to_string()).expect("written");
     let authority = format!("127.0.0.1:{}", example_app::free_port());
-    let app = example_app::run_bookmarks(&binary, &authority, &dir.join("secret"), &file);
+    let app = example_app::run_bookmarks(&binary, &authority, &dir.path().join("secret"), &file);
     eventually("the app", || TcpStream::connect(&authority).ok());
     Bookmarks {
         _app: app,
@@ -2235,12 +2223,15 @@ fn walk_chart(browser: &mut Browser, base: &str, token: &str, app: &Bookmarks) {
         browser,
         "POST",
         "/api/v1/apps/installed",
-        &format!("{{endpoint: 'http://{}'}}", app.authority),
+        &format!(
+            "{{endpoint: 'http://{}', grants: {{ actions: ['add', 'remove'] }}}}",
+            app.authority
+        ),
     );
     let secret = installed["secret"]
         .as_str()
         .unwrap_or_else(|| panic!("the app was not installed: {installed}"));
-    std::fs::write(app.dir.join("secret"), secret).expect("the app's secret");
+    std::fs::write(app.dir.path().join("secret"), secret).expect("the app's secret");
     for (size, width, height, phone) in [("desktop", 1440, 900, false), ("phone", 390, 844, true)] {
         browser.emulate(width, height, phone, false);
         browser.open(&format!("{base}/shell"));
@@ -2261,6 +2252,301 @@ fn walk_chart(browser: &mut Browser, base: &str, token: &str, app: &Bookmarks) {
         browser.shot(&format!("{size}-chart"));
         browser.nothing_went_wrong(&format!("{size}: a chart"));
     }
+}
+
+/// Taps the middle of the element that `of`, a script, finds.
+fn tap_on(browser: &mut Browser, of: &str) {
+    let at = browser.eval(&format!(
+        "(r => [r.left + r.width / 2, r.top + r.height / 2])({of}.getBoundingClientRect())"
+    ));
+    let (x, y) = (at[0].as_f64().expect("x"), at[1].as_f64().expect("y"));
+    browser.tap(x, y);
+}
+
+/// What the app refuses is read under the field it names, in the window it
+/// was sent from, with what was typed; corrected, it is saved. Then the same
+/// on the page, without a script. In Portuguese, on a phone.
+fn walk_form_answers(browser: &mut Browser, base: &str) {
+    let refused = "O endereço deve começar com https:// ou http://.";
+    let title = "Favoritos: Adicionar um favorito";
+    browser.open(&format!("{base}/lang/pt"));
+    browser.wait_for(
+        "the pages in Portuguese",
+        "document.readyState === 'complete' && document.documentElement.lang.startsWith('pt')",
+    );
+    browser.open(&format!("{base}/shell"));
+    home(browser);
+    open_window(browser, "module:apps");
+    let form = "document.querySelector('#wins .wb .frm')";
+    let field = |name: &str| format!("{form}.querySelector('[name=\"p.{name}\"]')");
+    browser.wait_for(
+        "the app's form",
+        &format!("{form} && {form}.closest('.blk').textContent.includes('{title}')"),
+    );
+    let write = |browser: &mut Browser, name: &str, value: &str| {
+        browser.eval(&format!("{0}.focus(); {0}.select()", field(name)));
+        browser.type_text(value);
+    };
+    let send = |browser: &mut Browser| {
+        let press = format!("{form}.querySelector('button[type=submit]')");
+        browser.eval(&format!("{press}.scrollIntoView({{ block: 'center' }})"));
+        // The rest after what was drawn anew is over.
+        std::thread::sleep(Duration::from_millis(1100));
+        tap_on(browser, &press);
+        let yes = "document.querySelector('#wins .wb .confirm .btn.acc')";
+        browser.wait_for("the question", yes);
+        browser.eval(&format!("{yes}.scrollIntoView({{ block: 'center' }})"));
+        tap_on(browser, yes);
+    };
+    write(browser, "title", "Mapas");
+    write(browser, "url", "maps.example.org");
+    send(browser);
+    let url = field("url");
+    browser.wait_for(
+        "what the app said, under the field",
+        &format!(
+            "{url} && {url}.closest('.fl').querySelector('.err')?.textContent === '{refused}'"
+        ),
+    );
+    browser.shot("360-form-refused");
+    for (what, holds) in [
+        (
+            "the focus is there",
+            format!("document.activeElement === {url}"),
+        ),
+        (
+            "it is said to be invalid",
+            format!("{url}.getAttribute('aria-invalid') === 'true'"),
+        ),
+        (
+            "the address typed",
+            format!("{url}.value === 'maps.example.org'"),
+        ),
+        (
+            "the title typed",
+            format!("{}.value === 'Mapas'", field("title")),
+        ),
+        (
+            "the form's own title",
+            format!("{form}.closest('.blk').textContent.includes('{title}')"),
+        ),
+        (
+            "it is said once",
+            format!("{form}.querySelectorAll('.err').length === 1"),
+        ),
+        (
+            "the list above it",
+            "!!document.querySelector('#wins .wb table')".to_string(),
+        ),
+        (
+            "no operation's id",
+            "!document.querySelector('#wins .wb').textContent.includes('op-')".to_string(),
+        ),
+        (
+            "in sight",
+            format!("(r => r.top >= 0 && r.bottom <= innerHeight)({url}.getBoundingClientRect())"),
+        ),
+    ] {
+        assert_eq!(browser.eval(&holds), true, "{what}: {holds}");
+    }
+    write(browser, "url", "https://maps.example.org/");
+    send(browser);
+    let height = format!("{form}.querySelector('button[type=submit]').getBoundingClientRect().top");
+    let before = browser.eval(&height).as_f64().expect("a height");
+    browser.wait_for(
+        "what the app said of it",
+        "document.querySelector('#toast.on')?.textContent === 'Mapas foi adicionado'",
+    );
+    browser.wait_for(
+        "the new row",
+        "[...document.querySelectorAll('#wins .wb tr')].some(r => r.textContent.includes('maps.example.org'))",
+    );
+    // A row more above it, and its button is where it was pressed.
+    let after = browser.eval(&height).as_f64().expect("a height");
+    assert!(
+        (after - before).abs() < 4.0,
+        "the form's button went from {before} to {after}"
+    );
+    browser.only_this_went_wrong("a form that the app refused", "422");
+
+    // The page, as a browser that runs no script shows it.
+    browser.call(
+        "Emulation.setScriptExecutionDisabled",
+        serde_json::json!({ "value": true }),
+    );
+    browser.open(&format!("{base}/apps"));
+    let form = "document.querySelector('form.form:has([name=\"p.url\"])')";
+    let fill = |browser: &mut Browser, title: &str, url: &str| {
+        browser.wait_for(
+            "the page's form",
+            &format!("document.readyState === 'complete' && {form}"),
+        );
+        browser.eval(&format!(
+            "(f => {{ f.querySelector('[name=\"p.title\"]').value = '{title}'; \
+             f.querySelector('[name=\"p.url\"]').value = '{url}'; \
+             f.querySelector('details.confirm').open = true; \
+             f.querySelector('.confirm-pop button').click(); }})({form})"
+        ));
+    };
+    fill(browser, "Receitas", "recipes.example.org");
+    let url = format!("{form}.querySelector('[name=\"p.url\"]')");
+    browser.wait_for(
+        "what the app said, under the field of the page",
+        &format!("{form} && {url}.closest('.field').querySelector('.field-error')?.textContent.trim() === '{refused}'"),
+    );
+    browser.shot("360-page-refused");
+    for (what, holds) in [
+        (
+            "the focus is there",
+            format!("document.activeElement === {url}"),
+        ),
+        (
+            "the address typed",
+            format!("{url}.value === 'recipes.example.org'"),
+        ),
+        (
+            "the form's own title",
+            format!("{form}.closest('section').textContent.includes('{title}')"),
+        ),
+        (
+            "no operation's id",
+            "!document.querySelector('main').textContent.includes('op-')".to_string(),
+        ),
+    ] {
+        assert_eq!(browser.eval(&holds), true, "{what}: {holds}");
+    }
+    fill(browser, "Receitas", "https://recipes.example.org/");
+    browser.wait_for(
+        "the new row on the page it was sent from",
+        "location.pathname === '/apps' && [...document.querySelectorAll('tr')].some(r => r.textContent.includes('recipes.example.org'))",
+    );
+    browser.only_this_went_wrong("a page's form that the app refused", "422");
+    browser.call(
+        "Emulation.setScriptExecutionDisabled",
+        serde_json::json!({ "value": false }),
+    );
+}
+
+/// A row that opens under itself, while another above it closes, stays at
+/// its height under the finger: found by its command, or by its first cell
+/// when the command is another one now.
+fn walk_kept_height(browser: &mut Browser, base: &str) {
+    for toggles in [true, false] {
+        browser.open(&format!("{base}/shell?toggles={toggles}"));
+        home(browser);
+        browser.eval(&format!(
+            "(() => {{ const real = window.fetch; window.ran = []; window.opened = 'Row 3'; \
+             const answer = body => Promise.resolve(new Response(JSON.stringify(body), {{ headers: {{ 'content-type': 'application/json' }} }})); \
+             const text = t => ({{ type: 'text', text: t }}); \
+             const row = id => {{ const shut = window.opened !== id; \
+               const press = {{ type: 'command', label: shut ? 'Open' : 'Close', command: {{ action: 'call', id: 'app.todo.' + ({toggles} || shut ? 'open' : 'close'), arguments: {{ id }} }} }}; \
+               return [[text(id), press], ...(shut ? [] : [1, 2, 3, 4, 5, 6].map(n => [text('Part ' + n), text('')]))]; }}; \
+             const list = () => ({{ title: 'Rows', blocks: [{{ type: 'table', title: '', columns: [{{ label: 'What' }}, {{ label: '' }}], \
+               rows: Array.from({{ length: 30 }}, (_, n) => row('Row ' + (n + 1))).flat() }}] }}); \
+             window.fetch = (path, options) => {{ \
+               if (String(path).endsWith('/sections/home/screen')) return answer(list()); \
+               if (!String(path).endsWith('/api/v1/commands')) return real(path, options); \
+               const id = JSON.parse(options.body).command.arguments.id; \
+               window.ran.push(id); window.opened = id; \
+               return answer({{ outcome: 'screen', screen: {{ title: 'Done', blocks: [{{ type: 'notice', tone: 'good', title: '', text: 'Done' }}] }} }}); }}; }})()"
+        ));
+        open_window(browser, "section:home");
+        let row = "[...document.querySelectorAll('#wins .wb tbody tr')].find(r => r.cells[0].textContent === 'Row 12')";
+        browser.wait_for("the rows", row);
+        browser.wait_for(
+            "the window at rest",
+            "document.getAnimations().every(a => a.playState !== 'running' || a.effect.getComputedTiming().iterations === Infinity)",
+        );
+        browser.eval(&format!("{row}.scrollIntoView({{ block: 'center' }})"));
+        std::thread::sleep(Duration::from_millis(1100));
+        let top = format!("{row}.getBoundingClientRect().top");
+        let before = browser.eval(&top).as_f64().expect("a height");
+        let button = format!("{row}.querySelector('button')");
+        tap_on(browser, &button);
+        browser.wait_for(
+            "the row opened, and the other one closed",
+            &format!("window.opened === 'Row 12' && {row}.nextElementSibling.cells[0].textContent === 'Part 1' && document.querySelectorAll('#wins .wb tbody tr').length === 36"),
+        );
+        let after = browser.eval(&top).as_f64().expect("a height");
+        assert!(
+            (after - before).abs() < 4.0,
+            "toggles {toggles}: the row went from {before} to {after}"
+        );
+        assert_eq!(
+            browser.eval(&format!("document.activeElement === {button}")),
+            true,
+            "toggles {toggles}: the focus left the row"
+        );
+        if !toggles {
+            // Another command under the finger: the second tap sends none.
+            tap_on(browser, &button);
+            assert_eq!(browser.eval("window.ran.join()"), "Row 12");
+        }
+        browser.nothing_went_wrong("a row that opens under itself");
+    }
+}
+
+/// A row that goes away when it is pressed leaves the scroll where it was,
+/// also when another one has its first cell; and a form sent back about a
+/// yes or no has the focus on the answer that was given.
+fn walk_gone_and_yes_or_no(browser: &mut Browser, base: &str) {
+    browser.open(&format!("{base}/shell"));
+    home(browser);
+    browser.eval(
+        "(() => { const real = window.fetch; let gone = false; \
+         const answer = (body, status = 200) => Promise.resolve(new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } })); \
+         const call = (id, args) => ({ action: 'call', id: 'app.todo.' + id, arguments: args }); \
+         const row = n => [{ type: 'text', text: n === 2 || n === 20 ? 'Rent' : 'Row ' + n }, { type: 'command', label: 'Pay ' + n, command: call('pay', { n }) }]; \
+         const form = error => ({ type: 'form', title: 'Weekly', command: call('plan', {}), submit: 'Send', \
+           fields: [{ name: 'p.weekly', label: 'Weekly', kind: { type: 'choice', options: [{ value: 'yes', label: 'Yes' }, { value: 'no', label: 'No' }] }, value: 'no', required: true, error }] }); \
+         window.fetch = (path, options) => { \
+           if (String(path).endsWith('/sections/home/screen')) return answer({ title: 'Rows', blocks: [ \
+             { type: 'table', title: '', columns: [{ label: 'What' }, { label: '' }], rows: Array.from({ length: 30 }, (_, n) => n + 1).filter(n => !gone || n !== 20).map(row) }, form() ] }); \
+           if (!String(path).endsWith('/api/v1/commands')) return real(path, options); \
+           if (JSON.parse(options.body).command.id.endsWith('plan')) return answer({ outcome: 'screen', screen: { title: 'Todo', blocks: [form('Not weekly')] } }, 422); \
+           gone = true; \
+           return answer({ outcome: 'screen', screen: { title: 'Done', blocks: [{ type: 'notice', tone: 'good', title: '', text: 'Done' }] } }); }; })()",
+    );
+    open_window(browser, "section:home");
+    let pay = "[...document.querySelectorAll('#wins .wb td button')].find(b => b.textContent === 'Pay 20')";
+    browser.wait_for("the rows", pay);
+    browser.wait_for(
+        "the window at rest",
+        "document.getAnimations().every(a => a.playState !== 'running' || a.effect.getComputedTiming().iterations === Infinity)",
+    );
+    browser.eval(&format!("{pay}.scrollIntoView({{ block: 'center' }})"));
+    std::thread::sleep(Duration::from_millis(1100));
+    let scroll = "document.querySelector('#wins .wb').scrollTop";
+    let before = browser.eval(scroll).as_f64().expect("an offset");
+    assert!(before > 100.0, "the list is longer than the screen");
+    tap_on(browser, pay);
+    browser.wait_for(
+        "the row gone",
+        "document.querySelectorAll('#wins .wb tbody tr').length === 29",
+    );
+    let after = browser.eval(scroll).as_f64().expect("an offset");
+    assert!(
+        (after - before).abs() < 4.0,
+        "the list went from {before} to {after}"
+    );
+    browser.nothing_went_wrong("a row that goes away");
+
+    let send = "document.querySelector('#wins .wb .frm button[type=submit]')";
+    browser.eval(&format!("{send}.scrollIntoView({{ block: 'center' }})"));
+    std::thread::sleep(Duration::from_millis(1100));
+    tap_on(browser, send);
+    browser.wait_for(
+        "what was said of it",
+        "document.querySelector('#wins .wb .frm .err')?.textContent === 'Not weekly'",
+    );
+    assert_eq!(
+        browser.eval(
+            "(a => a.name === 'p.weekly' && a.value === 'no' && a.checked)(document.activeElement)"
+        ),
+        true,
+        "the focus is on the answer given"
+    );
+    browser.nothing_went_wrong("a yes or no that is refused");
 }
 
 #[test]
@@ -2316,6 +2602,9 @@ fn the_shell_walks_without_an_error_at_a_desktops_and_a_phones_size() {
     walk_phone_enrolment(&mut browser, &lab.url);
     browser.emulate(360, 740, true, false);
     walk_double_tap(&mut browser, &lab.url);
+    walk_kept_height(&mut browser, &lab.url);
+    walk_gone_and_yes_or_no(&mut browser, &lab.url);
+    walk_form_answers(&mut browser, &lab.url);
 }
 
 /// What sticks out of the screen on the page that is open, if anything: the
@@ -2447,6 +2736,113 @@ fn no_page_is_wider_than_a_phone() {
         "wider than the screen:\n  {}",
         wide.join("\n  ")
     );
+}
+
+/// Somebody on a telephone opens an application behind the reverse proxy
+/// (ADR 85): the sign-in page says which and where it is, and each page they
+/// may meet on the way is read whole.
+#[test]
+fn signing_in_for_an_application_names_it_on_a_phone() {
+    const WIKI: &str = "wiki.homelab.example";
+    let Ok(chromium) = std::env::var("PAAPEOS_SHELL_CHROMIUM") else {
+        eprintln!("skipped: PAAPEOS_SHELL_CHROMIUM is not set");
+        return;
+    };
+    let lab = Lab::behind_a_proxy();
+    let mut browser = Browser::start(&chromium);
+    let base = &lab.url;
+    let portuguese = serde_json::json!({"headers": {"Accept-Language": "pt-BR"}});
+    browser.call("Network.setExtraHTTPHeaders", portuguese);
+    // The proxy in front of the wiki is not here: only that the browser
+    // gets there is looked at.
+    browser.held = (200, "arrived");
+    browser.hold(&["https://wiki.homelab.example/*"]);
+    let to = |host: &str| format!("{base}/login/continue?to=https%3A//{host}/page%3Fx%3D1");
+    let page = format!("{}&try={}", to(WIKI), "A".repeat(43));
+    let text = |browser: &mut Browser, selector: &str| {
+        let text = browser.eval(&format!("document.querySelector('{selector}').textContent"));
+        text.as_str().expect("a text").to_owned()
+    };
+    let sign_in_as = |browser: &mut Browser, token: &str| {
+        browser.eval(&format!(
+            "document.querySelector('#token').value = '{token}'; \
+             document.querySelector('form[action=\"/login\"] button').click()"
+        ));
+    };
+    for (width, height) in [(360, 740), (390, 844)] {
+        browser.emulate(width, height, true, true);
+        browser.call("Network.clearBrowserCookies", serde_json::json!({}));
+        let look = |browser: &mut Browser, name: &str| {
+            assert_eq!(sticking_out(browser), "", "{name} at {width}");
+            browser.shot(&format!("{width}-forward-{name}"));
+        };
+
+        browser.open(&page);
+        browser.wait_for("the sign-in form", "document.querySelector('#token')");
+        assert_eq!(text(&mut browser, "h1"), "Continuar para Wiki");
+        assert_eq!(text(&mut browser, ".lead"), WIKI);
+        let in_order = browser.eval(
+            "[...document.querySelectorAll('h1, .lead, .bare-card button')].slice(0, 3) \
+             .map(e => e.getBoundingClientRect()).every((r, i, all) => \
+               r.height > 0 && (i === 0 || r.top >= all[i - 1].bottom))",
+        );
+        assert_eq!(in_order, true, "the title, the host, the first button");
+        look(&mut browser, "sign-in");
+
+        // A member whom no rule grants it.
+        sign_in_as(&mut browser, &lab.members[0]);
+        browser.wait_for("the answer", "location.pathname === '/login/continue'");
+        browser.wait_for("its title", "document.querySelector('h1')");
+        assert_eq!(text(&mut browser, "h1"), "Acesso negado");
+        let said = text(&mut browser, ".lead");
+        assert_eq!(said, "Wiki não está liberado para ana.");
+        look(&mut browser, "denied");
+        browser.click("another user", "a[href^=\"/login?next=\"]");
+        browser.wait_for("the sign-in form", "document.querySelector('#token')");
+        assert_eq!(text(&mut browser, "h1"), "Continuar para Wiki");
+
+        // What is seen for a moment, kept still: read by a script, the page
+        // does not move on.
+        browser.eval(&format!(
+            "fetch('{page}', {{credentials: 'omit'}}).then(r => r.text()).then(t => {{ document.documentElement.innerHTML = t; }})"
+        ));
+        assert_eq!(text(&mut browser, "h1"), "Continuando para Wiki");
+        look(&mut browser, "continuing");
+
+        for (address, title, name) in [
+            (
+                to("other.homelab.example"),
+                "Aplicativo desconhecido",
+                "unknown",
+            ),
+            (
+                format!("{}&problem=cookie", to(WIKI)),
+                "Cookies bloqueados",
+                "cookies",
+            ),
+        ] {
+            browser.open(&address);
+            browser.wait_for(
+                name,
+                &format!("document.querySelector('h1')?.textContent === '{title}'"),
+            );
+            look(&mut browser, name);
+        }
+
+        // Granted: there, with a ticket.
+        browser.open(&page);
+        browser.wait_for(
+            "the answer",
+            "document.querySelector('a[href^=\"/login?next=\"]')",
+        );
+        browser.click("another user", "a[href^=\"/login?next=\"]");
+        browser.wait_for("the sign-in form", "document.querySelector('#token')");
+        sign_in_as(&mut browser, &lab.token);
+        browser.wait_for(
+            "the wiki",
+            &format!("location.host === '{WIKI}' && location.pathname === '/.paapeos/enter' && /^\\?ticket=[\\w-]{{43}}$/.test(location.search)"),
+        );
+    }
 }
 
 /// A home that stays open after its session ended, as a screen on a wall

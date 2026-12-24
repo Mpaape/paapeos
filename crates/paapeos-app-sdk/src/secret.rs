@@ -102,7 +102,8 @@ mod tests {
 
     #[test]
     fn no_secret_yet_refuses_everything() {
-        let missing = Secret::File(std::env::temp_dir().join("paapeos-sdk-no-such-secret"));
+        let dir = tempfile::TempDir::with_prefix("paapeos-sdk-").unwrap();
+        let missing = Secret::File(dir.path().join("no-such-secret"));
         assert!(!missing.verify(Some("Bearer anything")));
         assert!(!missing.verify(Some("Bearer ")));
         let empty = Secret::Value("  ".into());
@@ -111,7 +112,8 @@ mod tests {
 
     #[test]
     fn a_file_is_read_again_at_each_check() {
-        let path = std::env::temp_dir().join(format!("paapeos-sdk-secret-{}", std::process::id()));
+        let path = tempfile::TempDir::with_prefix("paapeos-sdk-secret-").unwrap();
+        let path = path.path().join("d");
         let secret = Secret::File(path.clone());
         assert!(!secret.verify(Some("Bearer first")));
         std::fs::write(&path, "first\n").unwrap();
@@ -119,7 +121,6 @@ mod tests {
         std::fs::write(&path, "second").unwrap();
         assert!(!secret.verify(Some("Bearer first")));
         assert!(secret.verify(Some("Bearer second")));
-        std::fs::remove_file(path).unwrap();
     }
 
     #[test]

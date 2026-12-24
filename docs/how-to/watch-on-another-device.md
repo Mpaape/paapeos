@@ -46,15 +46,15 @@ A series' and a season's page offer the same for the episode that comes next.
 | …is open on Living room: choose the title there. | The application came up and the title did not start by itself. Choose it on the television, or press **Try again** |
 | Living room did not answer. | Turn the device on, open the application and try again |
 | Living room refused the title. | The device answered and did not take it. Try again, or choose the title on the device |
-| The media server did not answer. | Nothing is known of the device. Try again in a while |
-| That device is no longer there. | The list was old. Choose another one |
+| The media server did not answer. | Nothing is known of the device. Try again later |
+| That device is no longer available. | The list was old. Choose another one |
 
 The line is about your latest watch of that title and is gone after ten
 minutes.
 
 **No button at all?** A sentence says why: no player is open (open the
 application on the television and come back), or you may not name another
-device (ask whoever looks after the house).
+device (ask the administrator).
 
 ## Subtitles
 

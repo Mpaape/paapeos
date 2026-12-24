@@ -423,10 +423,10 @@ fn integrated() -> bool {
 mod tests {
     use super::*;
 
-    fn scratch(name: &str) -> PathBuf {
-        let dir =
-            std::env::temp_dir().join(format!("paapeos-themes-{name}-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
+    fn scratch(files: &tempfile::TempDir, name: &str) -> PathBuf {
+        let dir = files
+            .path()
+            .join(format!("paapeos-themes-{name}-{}", std::process::id()));
         dir
     }
 
@@ -455,7 +455,8 @@ mod tests {
 
     #[tokio::test]
     async fn a_theme_of_ones_own_is_added_and_wins_over_a_built_in_one() {
-        let dir = scratch("own");
+        let files = tempfile::TempDir::with_prefix("paapeos-themes-").unwrap();
+        let dir = scratch(&files, "own");
         std::fs::create_dir_all(&dir).unwrap();
         let file = dir.join("nord.toml");
         std::fs::write(&file, "background = \"#010203\"\nforeground = \"#ffffff\"").unwrap();
@@ -471,7 +472,6 @@ mod tests {
         assert!(add(&themes, file.to_str().unwrap(), Some("../x"))
             .await
             .is_err());
-        std::fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]

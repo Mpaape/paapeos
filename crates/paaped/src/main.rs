@@ -10,6 +10,7 @@ use compose::{Applier, Runtime};
 use paapeos_app::apps::{Apps, AppsSettings};
 use paapeos_app::comms::{CentreChannel, Comms, EventRelay};
 use paapeos_app::events::{publishing_pool, Bus, Notifier, NOTIFICATIONS_KEPT};
+use paapeos_app::kept_sessions::KeptSessions;
 use paapeos_app::pool::{Pool, RunnerOptions};
 use paapeos_app::sso::Sso;
 use paapeos_app::ActionLimit;
@@ -335,11 +336,14 @@ async fn serve(
     }
     let mut auth = auth
         .with_sessions(
-            stores.sessions.clone(),
+            // Answered from memory: a reverse proxy asks for the session at
+            // every request to an application (ADR 85).
+            Arc::new(KeptSessions::new(stores.sessions.clone())),
             stores.audit.clone(),
             stores.persistent,
         )
-        .with_credentials(stores.state.clone(), stores.audit.clone());
+        .with_credentials(stores.state.clone(), stores.audit.clone())
+        .with_passes(stores.state.clone(), stores.audit.clone());
     // The people of the house: the file's, with the settings changed here
     // over them (ADR 44). Replaced at every save that applies.
     auth.set_roster(effective.people.clone());

@@ -273,7 +273,10 @@ fn answer(
 static DIRS: AtomicU64 = AtomicU64::new(0);
 
 /// A runner talking to a new fake cluster, and the fake.
-async fn runner(settings: JobRunnerSettings) -> (KubernetesJobs, Shared) {
+async fn runner(
+    files: &tempfile::TempDir,
+    settings: JobRunnerSettings,
+) -> (KubernetesJobs, Shared) {
     let fake: Shared = Arc::default();
     let app = axum::Router::new()
         .fallback(handle)
@@ -281,7 +284,7 @@ async fn runner(settings: JobRunnerSettings) -> (KubernetesJobs, Shared) {
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let address = listener.local_addr().unwrap();
     tokio::spawn(async move { axum::serve(listener, app).await });
-    let dir = std::env::temp_dir().join(format!(
+    let dir = files.path().join(format!(
         "paapeos-jobs-test-{}-{}",
         std::process::id(),
         DIRS.fetch_add(1, Ordering::SeqCst)
@@ -392,7 +395,8 @@ fn pod_of(job: &Value, name: &str, phase: &str) -> Value {
 
 #[tokio::test]
 async fn an_attempt_is_created_suspended_given_its_secret_then_released() {
-    let (runner, fake) = runner(JobRunnerSettings::default()).await;
+    let files = tempfile::TempDir::with_prefix("paapeos-jobs-test-").unwrap();
+    let (runner, fake) = runner(&files, JobRunnerSettings::default()).await;
     let task = task(vec![
         EnvVar::plain("MODE", "draft"),
         EnvVar::sensitive("TOKEN", "hunter22"),
@@ -430,7 +434,8 @@ async fn an_attempt_is_created_suspended_given_its_secret_then_released() {
 
 #[tokio::test]
 async fn a_start_asked_again_finds_its_job_and_never_takes_another_attempts() {
-    let (runner, fake) = runner(JobRunnerSettings::default()).await;
+    let files = tempfile::TempDir::with_prefix("paapeos-jobs-test-").unwrap();
+    let (runner, fake) = runner(&files, JobRunnerSettings::default()).await;
     // An earlier try created it and its answer was lost: still suspended.
     let mut waiting = running_job(NOW, 45);
     waiting["spec"]["suspend"] = json!(true);
@@ -470,7 +475,8 @@ async fn a_start_asked_again_finds_its_job_and_never_takes_another_attempts() {
 
 #[tokio::test]
 async fn a_create_the_cluster_refuses_runs_nothing() {
-    let (runner, fake) = runner(JobRunnerSettings::default()).await;
+    let files = tempfile::TempDir::with_prefix("paapeos-jobs-test-").unwrap();
+    let (runner, fake) = runner(&files, JobRunnerSettings::default()).await;
     fake.lock()
         .unwrap()
         .fail
@@ -500,7 +506,8 @@ async fn a_create_the_cluster_refuses_runs_nothing() {
 
 #[tokio::test]
 async fn a_release_that_did_not_happen_deletes_the_job_and_one_that_may_have_runs_on() {
-    let (runner, fake) = runner(JobRunnerSettings::default()).await;
+    let files = tempfile::TempDir::with_prefix("paapeos-jobs-test-").unwrap();
+    let (runner, fake) = runner(&files, JobRunnerSettings::default()).await;
     fake.lock()
         .unwrap()
         .fail
@@ -542,11 +549,12 @@ async fn a_release_that_did_not_happen_deletes_the_job_and_one_that_may_have_run
 
 #[tokio::test]
 async fn a_secret_by_reference_must_exist_before_anything_is_created() {
+    let files = tempfile::TempDir::with_prefix("paapeos-jobs-test-").unwrap();
     let settings = JobRunnerSettings {
         secret: Some("task-secrets".into()),
         ..JobRunnerSettings::default()
     };
-    let (runner, fake) = runner(settings).await;
+    let (runner, fake) = runner(&files, settings).await;
     let task = task(vec![EnvVar::secret("REGISTRY", "registry-password")]);
     let refused = runner.start(&task, &attempt(), &machine(), &[]).await;
     assert!(
@@ -580,7 +588,8 @@ async fn a_secret_by_reference_must_exist_before_anything_is_created() {
 
 #[tokio::test]
 async fn listing_reports_every_attempt_and_pushes_running_deadlines_one_lease() {
-    let (runner, fake) = runner(JobRunnerSettings::default()).await;
+    let files = tempfile::TempDir::with_prefix("paapeos-jobs-test-").unwrap();
+    let (runner, fake) = runner(&files, JobRunnerSettings::default()).await;
     // Started 30 s ago with a 45 s deadline: 15 s left, less than half a
     // lease, so it is pushed to 30 + 45.
     let job = running_job(NOW - 30, 45);
@@ -627,7 +636,8 @@ async fn listing_reports_every_attempt_and_pushes_running_deadlines_one_lease() 
 
 #[tokio::test]
 async fn stopping_deletes_the_job_with_its_pods_or_the_pods_it_left() {
-    let (runner, fake) = runner(JobRunnerSettings::default()).await;
+    let files = tempfile::TempDir::with_prefix("paapeos-jobs-test-").unwrap();
+    let (runner, fake) = runner(&files, JobRunnerSettings::default()).await;
     let job = running_job(NOW, 45);
     let pod = pod_of(&job, "paapeos-12-2-x1", "Running");
     {
@@ -661,11 +671,12 @@ async fn stopping_deletes_the_job_with_its_pods_or_the_pods_it_left() {
 
 #[tokio::test]
 async fn output_is_read_after_the_cursor_and_secret_values_are_redacted() {
+    let files = tempfile::TempDir::with_prefix("paapeos-jobs-test-").unwrap();
     let settings = JobRunnerSettings {
         secret: Some("task-secrets".into()),
         ..JobRunnerSettings::default()
     };
-    let (runner, fake) = runner(settings).await;
+    let (runner, fake) = runner(&files, settings).await;
     let mut job = running_job(NOW, 45);
     job["metadata"]["annotations"]["paapeos/secrets"] = json!("registry-password");
     let pod = pod_of(&job, "paapeos-12-2-x1", "Running");
@@ -698,7 +709,8 @@ async fn output_is_read_after_the_cursor_and_secret_values_are_redacted() {
 
 #[tokio::test]
 async fn nodes_are_read_page_by_page_with_or_without_metrics() {
-    let (runner, fake) = runner(JobRunnerSettings::default()).await;
+    let files = tempfile::TempDir::with_prefix("paapeos-jobs-test-").unwrap();
+    let (runner, fake) = runner(&files, JobRunnerSettings::default()).await;
     let node = |name: &str| {
         let mut node = nodes::tests_support::node(name);
         node["status"]["nodeInfo"]["machineID"] = json!(format!("{name}-0123456789abcdef"));
@@ -740,7 +752,8 @@ async fn nodes_are_read_page_by_page_with_or_without_metrics() {
 
 #[tokio::test]
 async fn a_wrong_token_is_refused_and_settings_are_checked() {
-    let (runner, fake) = runner(JobRunnerSettings::default()).await;
+    let files = tempfile::TempDir::with_prefix("paapeos-jobs-test-").unwrap();
+    let (runner, fake) = runner(&files, JobRunnerSettings::default()).await;
     std::fs::write(runner.token_file.clone(), "wrong").unwrap();
     assert!(matches!(
         runner.attempts().await,

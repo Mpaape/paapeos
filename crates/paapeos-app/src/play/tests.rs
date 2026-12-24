@@ -294,10 +294,10 @@ async fn when_none_can_be_taken_the_sentence_says_why_and_nothing_is_touched() {
     let (service, _) = house(&[&tower, &attic]);
     let ana = person("ana", Role::Operator);
     let refused = rally(&service, &ana, None).await.unwrap_err();
-    let every = "Every computer that has it is being used by somebody else";
+    let every = "Every computer that has it is in use";
     assert_eq!(refused, (ErrorKind::Conflict, every.to_string()));
     let refused = rally(&service, &ana, Some("attic")).await.unwrap_err();
-    let one = "Attic is being used by somebody else";
+    let one = "Attic is in use by another user";
     assert_eq!(refused, (ErrorKind::Conflict, one.to_string()));
 
     // Who may not wake reads that, and still plays on what is free.
@@ -442,7 +442,7 @@ async fn who_sends_a_game_is_not_told_what_the_other_left_running() {
     };
     let chess = |asker| service.chosen_for(asker, &who, "chess", None, Lang::En);
     let (_, _, why) = chess(&owner).await.unwrap_err();
-    assert_eq!(why, "Tower is being used by somebody else");
+    assert_eq!(why, "Tower is in use by another user");
     let (_, _, why) = chess(&ana).await.unwrap_err();
     assert!(why.contains("another game of yours"), "{why}");
 }
@@ -467,7 +467,7 @@ async fn why_a_computer_is_not_given_back_is_said_in_the_readers_language() {
     rally(&service, &bo, None).await.unwrap();
     tower.is(ComputerStatus::Busy);
     let why = refused(give(&ana, false).await.unwrap().0);
-    assert!(why.starts_with("Outra pessoa pode estar jogando"), "{why}");
+    assert!(why.starts_with("Outro usuário pode estar jogando"), "{why}");
     assert_eq!(tower.told().1, 0);
     // It was told, and streams on: that is no success.
     tower.stuck.store(true, Ordering::SeqCst);

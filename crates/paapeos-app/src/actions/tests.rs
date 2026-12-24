@@ -936,11 +936,7 @@ mod media_asks {
     #[tokio::test]
     async fn the_operation_of_a_subtitle_ends_when_the_search_does() {
         for (end, state, sentence) in [
-            (
-                Asked::Found,
-                OperationState::Succeeded,
-                "Found: it is there when you watch.",
-            ),
+            (Asked::Found, OperationState::Succeeded, "Subtitle found."),
             (
                 Asked::NotFound,
                 OperationState::Failed,

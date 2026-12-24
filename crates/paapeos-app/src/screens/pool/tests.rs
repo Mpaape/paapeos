@@ -478,7 +478,7 @@ async fn a_waiting_task_says_why_for_every_machine_and_can_be_cancelled() {
     let page = TaskPage::load(&pool, waits, T0).await.unwrap();
     let screen = with(Lang::En, Some(&operator()), |tx| task(tx, &page));
     json(&screen);
-    let (_, rows) = table(&screen, "How the scheduler saw each machine");
+    let (_, rows) = table(&screen, "Scheduler's evaluation of each machine");
     assert_eq!(rows[0][0], Cell::text("builder"));
     assert_eq!(
         rows[0][2],

@@ -238,7 +238,7 @@ fn a_failed_load_keeps_the_old_lines_and_says_why() {
     let (text, role) = app.status.clone().unwrap();
     assert_eq!(
         text,
-        "✖ This is taking longer than it should. · C-SLO-000 · enter: what to do"
+        "✖ The answer is taking too long. · C-SLO-000 · enter: what to do"
     );
     assert_eq!(role, Role::Bad);
 }
