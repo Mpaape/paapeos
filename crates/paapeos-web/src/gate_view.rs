@@ -914,6 +914,13 @@ pub(crate) fn request(cx: &Ctx, request: &Request) -> Html {
     } else {
         waiting.device.as_str()
     };
+    // The client alone, as [`crate::controllers::device::place_of`] writes it:
+    // through which proxy it came is in the audit log.
+    let from = match waiting.from.split_once(" (via ") {
+        Some((client, _)) => client,
+        None if waiting.from.starts_with("unknown, through ") => cx.t("approve.no_origin"),
+        None => waiting.from.as_str(),
+    };
     let shown = shown_of(request, &access.whom);
     let whom = match &access.whom {
         For::Me => cx.t("approve.you").replace("{name}", &shown),
@@ -937,8 +944,8 @@ pub(crate) fn request(cx: &Ctx, request: &Request) -> Html {
         zone: html! {
             p class="meta" {
                 (device) " · "
-                @if !waiting.from.is_empty() { (waiting.from) " · " }
-                (cx.t(if waiting.inside { "approve.local" } else { "approve.outside" })) " · " (ago(cx, waiting.requested_at))
+                @if !from.is_empty() { (from) " · " }
+                (cx.t(if waiting.inside { "approve.local" } else { "approve.outside" }))
             }
             div class="row" {
                 (icon(if phone { "phone" } else { "screen" }))
@@ -987,6 +994,7 @@ pub(crate) fn request(cx: &Ctx, request: &Request) -> Html {
             @if let Some((count, next)) = request.more {
                 a href=(request_path(next)) { (cx.t("approve.more").replace("{count}", &count.to_string())) }
             }
+            span class="since" { (ago(cx, waiting.requested_at)) }
             @if let Some(fingerprint) = request.fingerprint {
                 details {
                     summary { (cx.t("device.house_fingerprint")) }

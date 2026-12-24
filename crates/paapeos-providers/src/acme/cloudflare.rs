@@ -232,7 +232,7 @@ mod tests {
     }
 
     /// The fake service, an adapter for it and the token file of one test.
-    async fn service(test: &str) -> (Shared, Cloudflare, PathBuf) {
+    async fn service(files: &tempfile::TempDir, test: &str) -> (Shared, Cloudflare, PathBuf) {
         let zone = Shared::default();
         let app = Router::new()
             .route("/zones", get(zones))
@@ -242,7 +242,9 @@ mod tests {
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let url = format!("http://{}", listener.local_addr().unwrap());
         tokio::spawn(async move { axum::serve(listener, app).await });
-        let file = std::env::temp_dir().join(format!("paapeos-cf-{}-{test}", std::process::id()));
+        let file = files
+            .path()
+            .join(format!("paapeos-cf-{}-{test}", std::process::id()));
         std::fs::write(&file, "t0ken\n").unwrap();
         let http = client(&HttpSettings::default(), None).unwrap();
         (zone, Cloudflare::new(http, &url, file.clone()), file)
@@ -258,7 +260,8 @@ mod tests {
 
     #[tokio::test]
     async fn two_values_at_one_name_are_added_once_and_removed_one_at_a_time() {
-        let (zone, dns, file) = service("values").await;
+        let files = tempfile::TempDir::with_prefix("paapeos-cf-").unwrap();
+        let (zone, dns, _) = service(&files, "values").await;
         dns.present(NAME, FIRST).await.unwrap();
         dns.present(&format!("{NAME}."), SECOND).await.unwrap();
         dns.present(NAME, FIRST).await.unwrap();
@@ -269,12 +272,12 @@ mod tests {
         dns.clean(NAME, FIRST).await.unwrap();
         dns.clean(NAME, SECOND).await.unwrap();
         assert_eq!(held(&zone), Vec::<String>::new());
-        std::fs::remove_file(file).unwrap();
     }
 
     #[tokio::test]
     async fn a_failed_clean_is_reported_and_fails_nothing() {
-        let (zone, dns, file) = service("clean").await;
+        let files = tempfile::TempDir::with_prefix("paapeos-cf-").unwrap();
+        let (zone, dns, _) = service(&files, "clean").await;
         dns.present(NAME, FIRST).await.unwrap();
         dns.present(NAME, SECOND).await.unwrap();
         zone.lock().unwrap().refuses_delete = true;
@@ -287,12 +290,12 @@ mod tests {
             "{left:?}"
         );
         assert_eq!(held(&zone), [FIRST, SECOND]);
-        std::fs::remove_file(file).unwrap();
     }
 
     #[tokio::test]
     async fn a_wrong_token_and_an_unknown_zone_are_said() {
-        let (zone, dns, file) = service("wrong").await;
+        let files = tempfile::TempDir::with_prefix("paapeos-cf-").unwrap();
+        let (zone, dns, file) = service(&files, "wrong").await;
         let error = dns
             .present("_acme-challenge.example.net", FIRST)
             .await
@@ -305,6 +308,5 @@ mod tests {
         assert!(matches!(error, ProviderError::Unauthorized(_)), "{error}");
         assert!(!error.message().contains("another"), "{error}");
         assert_eq!(held(&zone), Vec::<String>::new());
-        std::fs::remove_file(file).unwrap();
     }
 }

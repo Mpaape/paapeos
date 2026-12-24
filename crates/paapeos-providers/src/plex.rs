@@ -637,8 +637,8 @@ mod tests {
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let address = listener.local_addr().unwrap();
         let task = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
-        let token_file =
-            std::env::temp_dir().join(format!("paapeos-plex-catalog-{}", std::process::id()));
+        let token_file = tempfile::TempDir::with_prefix("paapeos-plex-catalog-").unwrap();
+        let token_file = token_file.path().join("d");
         std::fs::write(&token_file, TOKEN).unwrap();
         let plex = Plex::new(
             Client::new(),
@@ -660,6 +660,5 @@ mod tests {
         assert_eq!(media.content_type, "video/x-matroska");
         assert_eq!(media.reader.read(3, 3).await.unwrap(), b"def");
         task.abort();
-        std::fs::remove_file(token_file).unwrap();
     }
 }

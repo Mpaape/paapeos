@@ -201,8 +201,10 @@ impl Verification {
     /// wait, is used again, so a choice is never another request's code.
     fn new(random: &[u8; 32], inside: bool, waiting: &[&Verification]) -> Verification {
         let mut draws = random
-            .chunks_exact(4)
-            .map(|bytes| u32::from_be_bytes([bytes[0], bytes[1], bytes[2], bytes[3]]));
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .map(|bytes| u32::from_be_bytes(*bytes));
         let mut below = move |limit: usize| {
             let limit = u32::try_from(limit.max(1)).unwrap_or(u32::MAX);
             draws.next().unwrap_or_default() % limit

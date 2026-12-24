@@ -25,9 +25,10 @@ const ANA: &str = "paapeos_ana-token-0123456789abcdef01";
 const BRUNO: &str = "paapeos_bruno-token-0123456789abcdef";
 const ROOT: &str = "paapeos_root-token-0123456789abcdef0";
 
-fn scratch(name: &str) -> PathBuf {
-    let dir = std::env::temp_dir().join(format!("paapeos-cli-files-{}-{name}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&dir);
+fn scratch(files: &tempfile::TempDir, name: &str) -> PathBuf {
+    let dir = files
+        .path()
+        .join(format!("paapeos-cli-files-{}-{name}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
     dir
 }
@@ -102,7 +103,8 @@ async fn run(url: &str, token: &str, args: &[&str], config: &Path) -> Result<Str
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_person_lists_finds_and_downloads_their_own_files() {
-    let dir = scratch("own");
+    let files = tempfile::TempDir::with_prefix("paapeos-cli-files-").unwrap();
+    let dir = scratch(&files, "own");
     let url = serve(&dir).await;
     let config = dir.join("config.toml");
     let roots = run(&url, ANA, &["files"], &config).await.unwrap();
@@ -163,12 +165,12 @@ async fn a_person_lists_finds_and_downloads_their_own_files() {
     .await;
     assert_eq!(again.unwrap_err().exit_code(), 2);
     assert_eq!(std::fs::read(&out).unwrap().len(), files_contract::BIG);
-    let _ = std::fs::remove_dir_all(&dir);
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn someone_elses_folder_is_not_found_for_a_person_and_an_operator() {
-    let dir = scratch("theirs");
+    let files = tempfile::TempDir::with_prefix("paapeos-cli-files-").unwrap();
+    let dir = scratch(&files, "theirs");
     let url = serve(&dir).await;
     let config = dir.join("config.toml");
     for token in [BRUNO, ROOT] {
@@ -207,15 +209,15 @@ async fn someone_elses_folder_is_not_found_for_a_person_and_an_operator() {
     }
     let hostile = run(&url, ANA, &["files", "ls", "ana-files:../outside"], &config).await;
     assert_eq!(hostile.unwrap_err().exit_code(), 2);
-    let _ = std::fs::remove_dir_all(&dir);
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_stream_or_a_drive_in_a_name_reads_nothing_of_the_file() {
+    let files = tempfile::TempDir::with_prefix("paapeos-cli-files-").unwrap();
     // On Windows `notes.txt::$DATA` is the file itself and `notes.txt:s` a
     // stream of it: neither is a file of the folder. Elsewhere they are
     // names that are not there. Either way: not found.
-    let dir = scratch("streams");
+    let dir = scratch(&files, "streams");
     let url = serve(&dir).await;
     let config = dir.join("config.toml");
     for place in [
@@ -234,12 +236,12 @@ async fn a_stream_or_a_drive_in_a_name_reads_nothing_of_the_file() {
         assert_eq!(got.unwrap_err().exit_code(), 4, "{place}");
         assert!(!out.exists(), "{place} wrote a file");
     }
-    let _ = std::fs::remove_dir_all(&dir);
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_failed_download_leaves_the_file_that_was_there() {
-    let dir = scratch("keep");
+    let files = tempfile::TempDir::with_prefix("paapeos-cli-files-").unwrap();
+    let dir = scratch(&files, "keep");
     let url = serve(&dir).await;
     let config = dir.join("config.toml");
     let kept = dir.join("kept.txt");
@@ -282,5 +284,4 @@ async fn a_failed_download_leaves_the_file_that_was_there() {
         .filter(|entry| entry.file_name().to_string_lossy().ends_with(".part"))
         .collect();
     assert!(beside.is_empty(), "a partial file was left");
-    let _ = std::fs::remove_dir_all(&dir);
 }

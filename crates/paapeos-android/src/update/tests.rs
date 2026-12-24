@@ -11,16 +11,17 @@ const ARM: &str = "android-arm64";
 const PACKAGE: &[u8] = b"a synthetic package, a little longer than one piece of it";
 
 /// A directory of this test's own, removed when it is dropped.
-struct Scratch(PathBuf);
+struct Scratch(
+    PathBuf,
+    #[expect(dead_code, reason = "removed when dropped")] tempfile::TempDir,
+);
 
 impl Scratch {
     fn new(name: &str) -> Scratch {
-        let path = std::env::temp_dir().join(format!(
-            "paapeos-android-update-{name}-{}",
-            std::process::id()
-        ));
-        let _ = fs::remove_dir_all(&path);
-        Scratch(path)
+        let guard =
+            tempfile::TempDir::with_prefix(format!("paapeos-android-update-{name}-")).unwrap();
+        let path = guard.path().join("d");
+        Scratch(path, guard)
     }
 
     /// The names of the files in it.
@@ -30,12 +31,6 @@ impl Scratch {
             .flatten()
             .map(|entry| entry.unwrap().file_name().into_string().unwrap())
             .collect()
-    }
-}
-
-impl Drop for Scratch {
-    fn drop(&mut self) {
-        let _ = fs::remove_dir_all(&self.0);
     }
 }
 

@@ -410,14 +410,17 @@ fn a_redirect_never_leaves_https_nor_reaches_this_computer() {
 }
 
 /// A directory of one test, removed with it.
-struct Dir(PathBuf);
+struct Dir(
+    PathBuf,
+    #[expect(dead_code, reason = "removed when dropped")] tempfile::TempDir,
+);
 
 impl Dir {
     fn new(name: &str) -> Dir {
-        let dir = std::env::temp_dir().join(format!("paapeos-index-{name}-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
+        let guard = tempfile::TempDir::with_prefix(format!("paapeos-index-{name}-")).unwrap();
+        let dir = guard.path().join("d");
         std::fs::create_dir_all(&dir).unwrap();
-        Dir(dir)
+        Dir(dir, guard)
     }
 
     fn names(&self) -> Vec<String> {
@@ -425,12 +428,6 @@ impl Dir {
             .unwrap()
             .map(|entry| entry.unwrap().file_name().into_string().unwrap())
             .collect()
-    }
-}
-
-impl Drop for Dir {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.0);
     }
 }
 

@@ -17,7 +17,6 @@ use paapeos_providers::files_contract;
 use paapeos_providers::folder::Folder;
 use paapeos_store::MemoryStore;
 use serde_json::{json, Value};
-use std::path::PathBuf;
 use std::time::Duration;
 use tower::ServiceExt;
 
@@ -46,19 +45,14 @@ impl FileLibrary for Falls {
 }
 
 struct Lab {
+    /// Where its files are, removed with it.
+    _files: tempfile::TempDir,
     router: Router,
-    dir: PathBuf,
-}
-
-impl Drop for Lab {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.dir);
-    }
 }
 
 fn lab(name: &str) -> Lab {
-    let dir = std::env::temp_dir().join(format!("paapeos-web-files-{name}-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&dir);
+    let guard = tempfile::TempDir::with_prefix(format!("paapeos-web-files-{name}-")).unwrap();
+    let dir = guard.path().join("d");
     let ana = dir.join("ana");
     files_contract::write_tree(&ana, &dir.join("outside")).unwrap();
     std::fs::write(ana.join("docs/logo.svg"), "<svg onload='alert(1)'/>").unwrap();
@@ -133,7 +127,10 @@ fn lab(name: &str) -> Lab {
         sections,
         version: "test",
     });
-    Lab { router, dir }
+    Lab {
+        _files: guard,
+        router,
+    }
 }
 
 async fn send(lab: &Lab, path: &str, token: &str, range: Option<&str>) -> axum::response::Response {

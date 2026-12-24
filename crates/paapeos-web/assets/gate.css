@@ -89,7 +89,9 @@ b { color: var(--text); font-weight: 650; }
 .button:hover { background: var(--fill-hover); }
 .button.primary { background: var(--accent); color: var(--on-accent); }
 .button.primary:hover { background: var(--accent-strong); }
-.button:disabled { opacity: .55; cursor: default; }
+/* The hour of the request, away from what may be pressed. */
+.since { margin-left: auto; }
+.button:disabled:not([data-wakes]) { opacity: .55; cursor: default; }
 .button svg { width: 20px; height: 20px; }
 /* A note keeps the height of a control and stands at its top. */
 .note { min-height: var(--control); color: var(--muted); font-size: 14px; line-height: 20px; text-wrap: pretty; }
@@ -194,7 +196,7 @@ details code { overflow-wrap: anywhere; font-size: 13px; }
   .wordmark { margin-left: 0; margin-right: 0; }
   .panel { border-radius: var(--radius-panel); padding-bottom: var(--g2); }
   .with-code { display: flex; align-items: center; gap: var(--g4); height: var(--pair); }
-  .with-code .qr { flex: none; width: var(--pair); height: var(--pair); padding: var(--g2); border-radius: var(--radius); background: #fff; }
+  .with-code .qr { flex: none; width: var(--pair); height: var(--pair); overflow: hidden; border-radius: var(--radius); background: #fff; }
   .with-code .qr svg { width: 100%; height: 100%; }
   .with-code p { color: var(--muted); font-size: 14px; line-height: 20px; text-wrap: balance; }
   .with-code p + p { margin-top: var(--g3); }
