@@ -2334,7 +2334,9 @@ impl Auth {
             return false;
         };
         let presented = SecretDigest(digest(secret));
-        let undone = sessions.undone(id, &presented, time::now_unix(), false).await;
+        let undone = sessions
+            .undone(id, &presented, time::now_unix(), false)
+            .await;
         matches!(undone, Ok(Some(_)))
     }
 

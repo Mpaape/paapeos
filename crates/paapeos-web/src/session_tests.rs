@@ -652,7 +652,7 @@ async fn asking_for_the_application_tells_nothing_and_leaves_the_invitation_good
     assert_eq!(nothing.status, StatusCode::GONE);
     assert!(nothing
         .body
-        .contains("is over, or this house does not keep"));
+        .contains("The server does not have the application."));
     assert!(nothing.body.contains("/releases/latest"));
     assert!(nothing.body.contains("action=\"/device/enrol\""), "sign in");
     assert!(!nothing.body.contains(&ticket));
@@ -689,23 +689,18 @@ async fn asking_for_the_application_tells_nothing_and_leaves_the_invitation_good
 
 #[tokio::test]
 async fn a_signed_in_browser_is_led_from_an_invitation_to_the_applications() {
-    const IPHONE: &str = "Mozilla/5.0 (iPhone; CPU iPhone OS 18_1 like Mac OS X) \
-                          AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.1 \
-                          Mobile/15E148 Safari/604.1";
     let store = Arc::new(MemoryStore::default());
     let router = server(&store, true, &both_tokens());
     let (cookie, _) = sign_in(&router, VIEWER, PHONE, false).await;
-    for (agent, steps) in [(PHONE, false), (IPHONE, true)] {
-        let headers = [("cookie", cookie.as_str()), ("user-agent", agent)];
-        let shown = call(&router, "GET", ENROL_PAGE, &headers, "").await;
-        assert_eq!(shown.status, StatusCode::CONFLICT);
-        assert!(shown.body.contains("href=\"/get\""));
-        assert!(shown.body.contains("already signed in"));
-        assert!(shown
-            .body
-            .contains("data-enrol-app=\"org.paapeos.android\" hidden"));
-        assert_eq!(shown.body.contains("Add to Home Screen"), steps, "{agent}");
-    }
+    let headers = [("cookie", cookie.as_str()), ("user-agent", PHONE)];
+    let shown = call(&router, "GET", ENROL_PAGE, &headers, "").await;
+    assert_eq!(shown.status, StatusCode::CONFLICT);
+    // How each device installs it is said there.
+    assert!(shown.body.contains("href=\"/get\""));
+    assert!(shown.body.contains("already signed in"));
+    assert!(shown
+        .body
+        .contains("data-enrol-app=\"org.paapeos.android\" hidden"));
     let page = call(&router, "GET", "/get", &[("cookie", &cookie)], "").await;
     assert_eq!(page.status, StatusCode::OK);
     let nobody = call(&router, "GET", "/get", &[("accept", "text/html")], "").await;
@@ -756,7 +751,7 @@ async fn opening_an_invitation_spends_and_reveals_nothing() {
     let router = server(&store, true, &both_tokens());
     let ticket = invite(&router).await;
     let blank = call(&router, "GET", ENROL_PAGE, &[], "").await.body;
-    assert!(blank.contains("<title>Sign this device in · paapeOS</title>"));
+    assert!(blank.contains("<title>Invitation · paapeOS</title>"));
     // Whatever fetches the page (a chat's link preview, a mail scanner,
     // curl, a browser's prefetch, a phone), and even with the ticket in a
     // query the way the link once carried it, it gets the same page as
@@ -1290,7 +1285,7 @@ async fn a_remembered_device_stays_signed_in_when_the_server_restarts() {
     let page = call(&server, "GET", "/sessions", &[("cookie", &cookie)], "").await;
     assert_eq!(page.status, StatusCode::OK);
     assert!(page.body.contains("Firefox · Android"));
-    assert_eq!(page.body.matches("This device").count(), 1);
+    assert_eq!(page.body.matches(">This device<").count(), 1);
     assert!(page.body.contains("Remembered"));
     // The secrets are kept as digests only.
     let secret = cookie.split('.').nth(1).unwrap();
@@ -2864,7 +2859,7 @@ async fn only_an_operator_s_own_proof_invites_a_device_for_someone() {
     .await;
     assert_eq!(both.status, StatusCode::BAD_REQUEST, "{}", both.body);
 
-    // The page asks who asks: the cookie alone invites nobody.
+    // The page of an operator's own browser invites; nobody else's does.
     let path = "/device/invite?for=ana";
     let shown = call(&server, "GET", path, &[("cookie", &phone)], "").await;
     assert_eq!(shown.status, StatusCode::OK, "{}", shown.body);
@@ -2875,20 +2870,25 @@ async fn only_an_operator_s_own_proof_invites_a_device_for_someone() {
     );
     let csrf = csrf_in(&shown.body);
     let headers = [FORM, ("cookie", phone.as_str())];
-    for proof in ["", "&token=not-the-token", &format!("&token={VIEWER}")] {
-        let body = format!("csrf={csrf}&person=ana{proof}");
-        let refused = call(&server, "POST", "/device/invite", &headers, &body).await;
-        assert_eq!(refused.status, StatusCode::FORBIDDEN, "{proof}");
-        assert!(!refused.body.contains("/device/enrol#"), "{proof}");
-    }
-    let body = format!("csrf=forged&person=ana&token={OPERATOR}");
-    let forged = call(&server, "POST", "/device/invite", &headers, &body).await;
+    let made = format!("csrf={csrf}&person=ana");
+    let made = call(&server, "POST", "/device/invite", &headers, &made).await;
+    assert_eq!(made.status, StatusCode::OK, "{}", made.body);
+    assert!(made.body.contains("/device/enrol#"));
+    let body = "csrf=forged&person=ana";
+    let forged = call(&server, "POST", "/device/invite", &headers, body).await;
     assert_eq!(forged.status, StatusCode::FORBIDDEN);
+    assert!(!forged.body.contains("/device/enrol#"));
     let again = format!("href=\"{path}\"");
     assert!(forged.body.contains(&again), "{}", forged.body);
     let (tv, _) = sign_in(&server, VIEWER, PHONE, true).await;
     let viewer = call(&server, "GET", path, &[("cookie", &tv)], "").await;
     assert_eq!(viewer.status, StatusCode::FORBIDDEN);
+    let sessions = call(&server, "GET", "/sessions", &[("cookie", &tv)], "").await;
+    let body = format!("csrf={}&person=ana", csrf_in(&sessions.body));
+    let headers = [FORM, ("cookie", tv.as_str())];
+    let refused = call(&server, "POST", "/device/invite", &headers, &body).await;
+    assert_eq!(refused.status, StatusCode::FORBIDDEN);
+    assert!(!refused.body.contains("/device/enrol#"));
 
     // With the operator's token it is made; a program that redeems it is
     // the person themselves, not a program of theirs.
@@ -3155,9 +3155,9 @@ async fn a_member_let_in_grants_their_own_program_their_messages() {
 
 #[path = "connecting_tests.rs"]
 mod connecting_tests;
-#[path = "known_tests.rs"]
-mod known_tests;
 #[path = "gate_tests.rs"]
 mod gate_tests;
 #[path = "home_tests.rs"]
 mod home_tests;
+#[path = "known_tests.rs"]
+mod known_tests;

@@ -153,7 +153,12 @@ async fn somebody_else_who_signs_in_there_ends_what_was_kept() {
     let page = open(&server, &kept, "/login").await;
     assert!(page.body.contains("/login?as=other"), "{}", page.body);
     let page = open(&server, &kept, "/login?as=other").await;
-    assert!(page.body.contains("action=\"/login\""), "{}", page.body);
+    assert!(!page.body.contains(BACK), "{}", page.body);
+    assert!(
+        page.body.contains("action=\"/login/device\""),
+        "{}",
+        page.body
+    );
     let headers = [("cookie", kept.as_str()), FORM];
     let body = format!("token={VIEWER}&next=%2F");
     let entered = call(&server, "POST", "/login", &headers, &body).await;

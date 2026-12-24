@@ -91,12 +91,23 @@ async fn only_a_browser_of_this_site_reads_and_answers_requests() {
     let good = ("x-csrf-token", home.csrf.as_str());
     let its = ("cookie", phone.as_str());
     for (why, headers) in [
-        ("a token", vec![("authorization", bearer.as_str()), json_type]),
+        (
+            "a token",
+            vec![("authorization", bearer.as_str()), json_type],
+        ),
         ("no CSRF token", vec![its, json_type]),
-        ("a wrong one", vec![its, json_type, ("x-csrf-token", "0000")]),
+        (
+            "a wrong one",
+            vec![its, json_type, ("x-csrf-token", "0000")],
+        ),
         (
             "another origin",
-            vec![its, json_type, good, ("origin", "https://elsewhere.example")],
+            vec![
+                its,
+                json_type,
+                good,
+                ("origin", "https://elsewhere.example"),
+            ],
         ),
         (
             "another site",
@@ -135,7 +146,10 @@ async fn a_request_says_what_asks_and_how_it_is_answered() {
     let home = Home::of(&server, &phone).await;
     let empty = home.look().await;
     assert_eq!(empty["requests"], json!([]));
-    assert_eq!((&empty["devices"], &empty["offer"]), (&json!(1), &Value::Null));
+    assert_eq!(
+        (&empty["devices"], &empty["offer"]),
+        (&json!(1), &Value::Null)
+    );
 
     // Somebody new: three codes, one of them right.
     let (_, code) = asks(&server, "name=Bo").await;
@@ -143,18 +157,29 @@ async fn a_request_says_what_asks_and_how_it_is_answered() {
     let one = &now["requests"][0];
     assert_eq!(one["whom"], "Bo · new user");
     assert_eq!(one["access"], "Member: applications and media");
-    assert_eq!((&one["answer"], &one["local"]), (&json!("choose"), &json!(true)));
+    assert_eq!(
+        (&one["answer"], &one["local"]),
+        (&json!("choose"), &json!(true))
+    );
     let meta = one["meta"].as_str().unwrap();
     assert!(meta.contains("10.0.0.7 · local network"), "{meta}");
     let choices = one["choices"].as_array().unwrap();
-    assert!(choices.len() == 3 && choices.contains(&json!(code)), "{now}");
+    assert!(
+        choices.len() == 3 && choices.contains(&json!(code)),
+        "{now}"
+    );
     // Somebody who exists: the code is typed, and never sent here.
     let (_, code) = asks(&server, "name=ana+lima").await;
     let now = home.look().await;
-    assert_eq!((&now["more"], &now["requests"][0]["whom"]), (&json!(1), &json!("Ana Lima")));
+    assert_eq!(
+        (&now["more"], &now["requests"][0]["whom"]),
+        (&json!(1), &json!("Ana Lima"))
+    );
     assert_eq!(now["requests"][0]["answer"], "type");
     assert_eq!(now["requests"][0]["choices"], Value::Null);
-    assert!(!now["requests"][0].to_string().contains(&format!("\"{code}\"")));
+    assert!(!now["requests"][0]
+        .to_string()
+        .contains(&format!("\"{code}\"")));
 
     // What may be set, and how that is answered: more than a member is typed.
     let id = now["requests"][1]["id"].as_str().unwrap();
@@ -169,7 +194,10 @@ async fn a_request_says_what_asks_and_how_it_is_answered() {
         .iter()
         .map(|user| user["user"].as_str().unwrap())
         .collect();
-    assert!(users.starts_with(&["new", "me"]) && users.contains(&"person:ana"), "{users:?}");
+    assert!(
+        users.starts_with(&["new", "me"]) && users.contains(&"person:ana"),
+        "{users:?}"
+    );
     assert_eq!(set["roles"].as_array().unwrap().len(), 3);
     let nobody = format!("{REQUESTS}/{id}?who=person:nobody");
     let nobody = home.ask("GET", &nobody, Value::Null).await;
@@ -214,9 +242,16 @@ async fn a_wrong_code_a_refusal_and_a_choice_where_one_types_let_nobody_in() {
     let (waiting, code) = asks(&server, "name=Ana+Lima").await;
     let sent = json!({ "answer": code, "chosen": true });
     let wrong = home.answer(&newest().await, sent).await;
-    assert_eq!((wrong.status, &wrong.json()["code"]), (StatusCode::CONFLICT, &json!("mismatch")));
+    assert_eq!(
+        (wrong.status, &wrong.json()["code"]),
+        (StatusCode::CONFLICT, &json!("mismatch"))
+    );
     let ended = open(&server, &waiting, "/login/device").await;
-    assert!(ended.body.contains("The code given does not match."), "{}", ended.body);
+    assert!(
+        ended.body.contains("The code given does not match."),
+        "{}",
+        ended.body
+    );
     assert_eq!(home.look().await["requests"], json!([]), "one answer each");
 }
 
@@ -264,7 +299,10 @@ async fn an_approval_is_undone_and_the_device_is_told() {
     // Undone after the device was in: it is out, and its next page says so.
     let (id, ana) = let_in(true).await;
     let listed = home.look().await["approvals"].clone();
-    assert_eq!((&listed[0]["id"], &listed[0]["mine"]), (&json!(id), &json!(true)));
+    assert_eq!(
+        (&listed[0]["id"], &listed[0]["mine"]),
+        (&json!(id), &json!(true))
+    );
     assert!(is_in(&server, &ana).await);
     let undone = home.ask("POST", &undo(&id), json!({})).await;
     assert_eq!(undone.status, StatusCode::OK, "{}", undone.body);
@@ -273,7 +311,11 @@ async fn an_approval_is_undone_and_the_device_is_told() {
     assert_eq!(state.json()["state"], "removed");
     let asked = open(&server, &ana, "/sessions").await;
     let told = open(&server, &ana, asked.location()).await;
-    for text in ["Access removed", "The administrator removed this device.", "value=\"Ana Lima\""] {
+    for text in [
+        "Access removed",
+        "The administrator removed this device.",
+        "value=\"Ana Lima\"",
+    ] {
         assert!(told.body.contains(text), "{text}: {}", told.body);
     }
     assert_eq!(max_age(&told.cookie(auth::SESSION_COOKIE).unwrap().1), 0);
@@ -339,8 +381,14 @@ async fn the_address_of_add_device_gives_nothing_but_whose_it_is() {
     // Its owner's sheet knows it; the code is typed, for a member too.
     let now = home.look().await;
     let one = &now["requests"][0];
-    assert_eq!((&one["added"], &one["whom"]), (&json!(true), &json!("Eva · you")));
-    assert_eq!((&one["answer"], &one["choices"]), (&json!("type"), &Value::Null));
+    assert_eq!(
+        (&one["added"], &one["whom"]),
+        (&json!(true), &json!("Eva · you"))
+    );
+    assert_eq!(
+        (&one["answer"], &one["choices"]),
+        (&json!("type"), &Value::Null)
+    );
     let id = one["id"].as_str().unwrap();
     let less = format!("{REQUESTS}/{id}?role=member");
     let less = home.ask("GET", &less, Value::Null).await.json();
@@ -358,11 +406,15 @@ async fn the_address_of_add_device_gives_nothing_but_whose_it_is() {
     let given = home.answer(id, json!({ "answer": code })).await;
     assert_eq!(given.status, StatusCode::OK, "{}", given.body);
     let laptop = collects(&server, &waiting).await;
-    assert_eq!(whoami(&server, ("cookie", &laptop)).await.json()["role"], "operator");
+    assert_eq!(
+        whoami(&server, ("cookie", &laptop)).await.json()["role"],
+        "operator"
+    );
     assert_eq!(home.look().await["devices"], 2);
 
     // Closed, or of nobody: the ordinary page, where a name is typed.
-    home.ask("DELETE", "/api/v1/device/offer", Value::Null).await;
+    home.ask("DELETE", "/api/v1/device/offer", Value::Null)
+        .await;
     for marker in [marker, "ffff", "%3Cb%3E"] {
         let page = open(&server, "", &format!("/login?add={marker}")).await;
         assert!(page.body.contains("name=\"name\""), "{}", page.body);
@@ -407,7 +459,10 @@ async fn an_invitation_lasts_by_its_role_and_only_a_members_is_a_link() {
 
     // Taken back, it lets nobody in.
     let ticket = member["url"].as_str().unwrap().split('#').nth(1).unwrap();
-    let path = format!("/api/v1/device/invitations/{}", member["id"].as_str().unwrap());
+    let path = format!(
+        "/api/v1/device/invitations/{}",
+        member["id"].as_str().unwrap()
+    );
     let gone = home.ask("DELETE", &path, Value::Null).await;
     assert_eq!(gone.status, StatusCode::NO_CONTENT, "{}", gone.body);
     let sent = format!("ticket={ticket}");
@@ -441,8 +496,15 @@ async fn the_page_of_an_invitation_learns_a_name_and_nothing_else() {
         }
     };
     let told = name(ticket.to_string(), vec![]).await;
-    assert_eq!(told.json(), json!({ "name": "Ana Lima" }), "not the role, not who invited");
-    for foreign in [("origin", "https://elsewhere.example"), ("sec-fetch-site", "cross-site")] {
+    assert_eq!(
+        told.json(),
+        json!({ "name": "Ana Lima" }),
+        "not the role, not who invited"
+    );
+    for foreign in [
+        ("origin", "https://elsewhere.example"),
+        ("sec-fetch-site", "cross-site"),
+    ] {
         let refused = name(ticket.to_string(), vec![foreign]).await;
         assert_eq!(refused.status, StatusCode::FORBIDDEN);
         assert!(!refused.body.contains("Ana"));
@@ -450,28 +512,44 @@ async fn the_page_of_an_invitation_learns_a_name_and_nothing_else() {
     // Asking spent nothing: it signs in.
     let sent = format!("ticket={ticket}");
     let entered = call(&server, "POST", "/device/enrol", &[FORM], &sent).await;
-    assert!(entered.cookie(auth::SESSION_COOKIE).is_some(), "{}", entered.body);
+    assert!(
+        entered.cookie(auth::SESSION_COOKIE).is_some(),
+        "{}",
+        entered.body
+    );
     // Spent, unknown and no ticket at all are one answer.
     let spent = name(ticket.to_string(), vec![]).await;
     let unknown = name("0".repeat(64), vec![]).await;
     let nothing = name("nothing".into(), vec![]).await;
     for late in [&spent, &unknown, &nothing] {
-        assert_eq!((late.status, late.body.as_str()), (StatusCode::GONE, spent.body.as_str()));
+        assert_eq!(
+            (late.status, late.body.as_str()),
+            (StatusCode::GONE, spent.body.as_str())
+        );
     }
     // The page is the same for every one, and says it is over when told so.
     let page = open(&server, "", "/device/enrol").await.body;
-    assert!(page.contains("data-enrolment=\"held\"") && !page.contains("Ana"), "{page}");
+    assert!(
+        page.contains("data-enrolment=\"held\"") && !page.contains("Ana"),
+        "{page}"
+    );
     let over = open(&server, "", "/device/enrol?over=1").await.body;
-    for text in ["Invitation expired", "Request access from the administrator.", "name=\"name\""] {
+    for text in [
+        "Invitation expired",
+        "Request access from the administrator.",
+        "name=\"name\"",
+    ] {
         assert!(over.contains(text), "{text}: {over}");
     }
 }
 
 #[tokio::test]
 async fn a_device_let_in_today_neither_makes_administrators_nor_removes_older_devices() {
-    let (server, phone, _) = house(PEOPLE).await;
+    let (server, phone, store) = house(PEOPLE).await;
     let home = Home::of(&server, &phone).await;
     let (old, _) = sign_in(&server, VIEWER, TV, true).await;
+    // Sessions tell their age in seconds: those are older by one.
+    tokio::time::sleep(std::time::Duration::from_millis(1100)).await;
     // The administrator's own second device, let in a moment ago.
     let (waiting, code) = asks(&server, "name=Eva").await;
     let id = home.look().await["requests"][0]["id"]
@@ -511,6 +589,14 @@ async fn a_device_let_in_today_neither_makes_administrators_nor_removes_older_de
         says(&new.ask("DELETE", &path, Value::Null).await);
     }
     assert!(is_in(&server, &old).await && is_in(&server, &phone).await);
+    // A loop of refusals does not fill the audit log.
+    for _ in 0..30 {
+        let body = json!({ "name": "Eva", "role": "operator" });
+        says(&new.ask("POST", "/api/v1/device/invitations", body).await);
+    }
+    let rows = store.recent(200).await.unwrap();
+    let rows = rows.iter().filter(|event| event.action == "device.admit");
+    assert_eq!(rows.count(), 11, "ten, and the limiter's");
     // The older device does all of it, and undoes the new one.
     assert_eq!(home.look().await["first_day"], Value::Null);
     let offered = home.ask("POST", "/api/v1/device/offer", json!({})).await;
@@ -531,12 +617,19 @@ async fn a_device_that_does_not_approve_is_shown_nothing_and_answers_nothing() {
     let sent = drawn(&page.body, "/sessions/approves", "", "");
     let headers = [("cookie", phone.as_str()), FORM];
     let without = call(&server, "POST", "/sessions/approves", &headers, "never=on").await;
-    assert!(!without.location().contains("done"), "{}", without.location());
+    assert!(
+        !without.location().contains("done"),
+        "{}",
+        without.location()
+    );
     let set = call(&server, "POST", "/sessions/approves", &headers, &sent).await;
     assert_eq!(set.status, StatusCode::SEE_OTHER, "{}", set.body);
     assert_eq!(home.look().await["requests"], json!([]));
     let refused = home.answer(&id, json!({ "answer": code })).await;
-    assert_eq!((refused.status, &refused.json()["code"]), (StatusCode::FORBIDDEN, &json!("never")));
+    assert_eq!(
+        (refused.status, &refused.json()["code"]),
+        (StatusCode::FORBIDDEN, &json!("never"))
+    );
     // Of this device alone: another one of theirs still answers.
     let (laptop, _) = sign_in(&server, OPERATOR, TV, true).await;
     let laptop = Home::of(&server, &laptop).await;

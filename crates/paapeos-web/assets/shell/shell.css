@@ -957,6 +957,7 @@ input[type=color]{width:52px;height:44px;border-radius:calc(10px*var(--r,1));bac
 .dv-row>svg{flex:none;width:24px;height:24px;color:var(--acc-hi)}
 .dv-row>span{flex:1;min-width:0;font-weight:650;line-height:20px;overflow-wrap:anywhere}
 .dv-row small{display:block;color:var(--dv-soft);font-size:14px;line-height:20px;font-weight:450}
+.dv-row>button{margin:-2px 0}
 .dv-row>button,.dv-in{display:inline-flex;align-items:center;min-height:44px;color:var(--link);font-size:14px;font-weight:650}
 .dv-row>button:hover,.dv-in:hover{color:var(--ink)}
 .dv-acts,.dv-last,.dv-end{flex:none}

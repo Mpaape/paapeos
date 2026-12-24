@@ -1729,8 +1729,10 @@ fn chosen_among(waiting: &Waiting, access: &Access) -> bool {
 /// What a device let in today may not do yet, and until when.
 pub(crate) fn first_day_words(cx: &views::Ctx<'_>, day: FirstDay) -> String {
     let until = time::rfc3339(day.until());
-    cx.t("devices.first_day")
-        .replace("{time}", &paapeos_core::presentation::format::timestamp(&until))
+    cx.t("devices.first_day").replace(
+        "{time}",
+        &paapeos_core::presentation::format::timestamp(&until),
+    )
 }
 
 /// How the use case names whom a request is approved for.
@@ -2030,9 +2032,8 @@ pub(crate) async fn decide(
     headers: HeaderMap,
     Form(form): Form<DecideForm>,
 ) -> Response {
-    let session_ok = caller.via == Via::Session
-        && from_this_site(&headers)
-        && caller.csrf_matches(&form.csrf);
+    let session_ok =
+        caller.via == Via::Session && from_this_site(&headers) && caller.csrf_matches(&form.csrf);
     let back = gate_view::request_path(form.code.trim());
     let (Some(approver), Some(session), true) =
         (caller.principal.clone(), caller.session.clone(), session_ok)

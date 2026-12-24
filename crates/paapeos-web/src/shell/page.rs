@@ -975,6 +975,10 @@ fn settings(tx: &Tx<'_>, input: &PageInput<'_>) -> Html {
                                 form method="post" action="/logout" {
                                     input type="hidden" name="csrf" value=(csrf);
                                     button class="btn" type="submit" { (tx.t("shell.sign_out")) }
+                                    @if input.devices.as_ref().is_some_and(|devices| devices.remembered) {
+                                        " "
+                                        button class="btn" type="submit" name="forget" value="on" { (tx.t("out.sign_out_forget")) }
+                                    }
                                 }
                             }
                             @for (path, key, _) in client_links(input) {

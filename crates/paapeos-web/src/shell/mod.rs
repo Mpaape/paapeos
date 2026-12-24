@@ -426,11 +426,7 @@ pub(crate) async fn logo(State(state): State<Shared>, Path(file): Path<String>) 
 
 /// What the shell does about other devices and people, for the holder of a
 /// browser session (ADR 86). A program answers no request.
-async fn devices_of(
-    state: &Shared,
-    caller: &Caller,
-    headers: &HeaderMap,
-) -> Option<page::Devices> {
+async fn devices_of(state: &Shared, caller: &Caller, headers: &HeaderMap) -> Option<page::Devices> {
     let who = person(caller)?;
     let session = caller.session.as_deref()?;
     if caller.via != Via::Session || !state.auth.has_device_login() {

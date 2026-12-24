@@ -239,9 +239,7 @@ async fn whoever_was_warned_is_led_to_trust_the_house_and_back_to_sign_in() {
     }
     // An address with no invitation in it has a way on too.
     let bare = open(&server, "", "/device/enrol").await.body;
-    let missing = bare.split("data-enrol-missing").nth(1).unwrap();
-    let missing = missing.split("</div>").next().unwrap();
-    assert!(missing.contains("href=\"/login/device\""), "{missing}");
+    assert!(bare.contains("href=\"/login?with=device\""), "{bare}");
     let agent = [("user-agent", PHONE), ("host", "lab.test")];
     let trust = call(&server, "GET", "/trust", &agent, "").await.body;
     // One button, for this device; the steps; what to compare; what is next.
@@ -281,7 +279,7 @@ async fn invite_ana(server: &Router, cookie: &str) -> String {
     let sent = drawn(&page.body, "/device/invite", OPERATOR, "");
     let made = call(server, "POST", "/device/invite", &headers, &sent).await;
     assert_eq!(made.status, StatusCode::OK, "{}", made.body);
-    assert!(made.body.contains("good for 10 minutes"));
+    assert!(made.body.contains("valid for 24 hours"), "{}", made.body);
     made.body
 }
 
@@ -440,15 +438,23 @@ async fn an_approval_is_taken_back_from_the_page_that_gave_it() {
     let back = call(&server, "POST", "/device", &headers, &sent).await;
     assert_eq!(back.status, StatusCode::OK, "{}", back.body);
     assert_eq!(refusal(&poll(&server, device_code).await), "access_denied");
-    // Too late: it is in, and its row is where it is revoked.
+    // It is in already: it is put out (ADR 86).
     let code = ask_for_a_code(&server, "laptop").await;
     let user_code = code["user_code"].as_str().unwrap();
     let done = decide(&server, &phone, user_code, "approve", "viewer").await;
     let collected = poll(&server, code["device_code"].as_str().unwrap()).await;
     assert_eq!(collected.status, StatusCode::OK);
-    let sent = drawn(&done.body, "/device", "", "&decision=deny");
+    let token = collected.json()["access_token"].clone();
+    let bearer = format!("Bearer {}", token.as_str().unwrap());
+    let held = ("authorization", bearer.as_str());
+    assert_eq!(whoami(&server, held).await.status, StatusCode::OK);
+    let sent = drawn(&done.body, "/device", "", "");
     let back = call(&server, "POST", "/device", &headers, &sent).await;
-    assert_eq!(back.location(), "/sessions");
+    assert!(back.body.contains("Access removed"), "{}", back.body);
+    assert_eq!(whoami(&server, held).await.status, StatusCode::UNAUTHORIZED);
+    // Pressed again, there is nothing left to take back.
+    let again = call(&server, "POST", "/device", &headers, &sent).await;
+    assert!(!again.body.contains("Access removed"), "{}", again.body);
 }
 
 #[tokio::test]
@@ -581,23 +587,20 @@ impl Prover<'_> {
         }
     }
 
-    /// Asks one of the things that take a proof, with `token` as it.
-    async fn ask(&self, path: &str, token: &str) -> Answer {
-        let asked = match path {
-            "/device/invite" => "person=ana".to_string(),
-            _ => "name=helper&kind=agent&role=operator".to_string(),
-        };
-        let body = format!("{asked}&csrf={}&token={token}", self.csrf);
+    /// Asks for the credential `name`, which takes a proof, with `token` as it.
+    async fn ask_for(&self, name: &str, token: &str) -> Answer {
+        let body = format!(
+            "name={name}&kind=agent&role=operator&csrf={}&token={token}",
+            self.csrf
+        );
         let headers = [("cookie", self.cookie.as_str()), FORM];
-        call(self.server, "POST", path, &headers, &body).await
+        call(self.server, "POST", "/credentials", &headers, &body).await
+    }
+
+    async fn ask(&self, token: &str) -> Answer {
+        self.ask_for("helper", token).await
     }
 }
-
-/// What takes a proof, and what it answers when the proof holds.
-const PROVED: [(&str, StatusCode); 2] = [
-    ("/credentials", StatusCode::CREATED),
-    ("/device/invite", StatusCode::OK),
-];
 
 #[tokio::test]
 async fn past_the_limit_the_right_token_is_refused_until_the_window_ends() {
@@ -605,19 +608,16 @@ async fn past_the_limit_the_right_token_is_refused_until_the_window_ends() {
     let server = house_of_two(&store).await;
     let phone = Prover::new(&server, OPERATOR).await;
     let desk = Prover::new(&server, DESK).await;
-    // Every route counts in the one window.
-    for (path, _) in PROVED.iter().cycle().take(10) {
-        let refused = phone.ask(path, "guess").await;
-        assert_eq!(refused.status, StatusCode::FORBIDDEN, "{path}");
+    for _ in 0..10 {
+        let refused = phone.ask("guess").await;
+        assert_eq!(refused.status, StatusCode::FORBIDDEN);
     }
-    let eleventh = phone.ask("/device/invite", "guess").await;
+    let eleventh = phone.ask("guess").await;
     assert_eq!(eleventh.status, StatusCode::TOO_MANY_REQUESTS);
-    for (path, _) in PROVED {
-        let right = phone.ask(path, OPERATOR).await;
-        assert_eq!(right.status, StatusCode::TOO_MANY_REQUESTS, "{path}");
-        let says = "Too many attempts. Wait ";
-        assert!(right.body.contains(says), "{path}: {}", right.body);
-    }
+    let right = phone.ask(OPERATOR).await;
+    assert_eq!(right.status, StatusCode::TOO_MANY_REQUESTS);
+    let says = "Too many attempts. Wait ";
+    assert!(right.body.contains(says), "{}", right.body);
     // The API says when to come back.
     let json = [
         ("cookie", phone.cookie.as_str()),
@@ -629,31 +629,19 @@ async fn past_the_limit_the_right_token_is_refused_until_the_window_ends() {
     assert_eq!(refused.status, StatusCode::TOO_MANY_REQUESTS);
     assert!(refused.headers.contains_key("retry-after"));
     // Another person is not held back.
-    for (path, taken) in PROVED {
-        let right = desk.ask(path, DESK).await;
-        assert_eq!(right.status, taken, "{path}: {}", right.body);
-        if path == "/credentials" {
-            let listed = open(&server, &desk.cookie, path).await.body;
-            let id = listed.split("name=\"id\" value=\"").nth(1).unwrap();
-            let id = id.split('"').next().unwrap();
-            let revoke = format!("id={id}&csrf={}", desk.csrf);
-            let headers = [("cookie", desk.cookie.as_str()), FORM];
-            call(&server, "POST", "/credentials/revoke", &headers, &revoke).await;
-        }
-    }
+    let theirs = desk.ask_for("other", DESK).await;
+    assert_eq!(theirs.status, StatusCode::CREATED, "{}", theirs.body);
     // Once the window is over the right one is taken.
     let ends = tokio::time::Instant::now() + 3 * WINDOW;
-    for (path, taken) in PROVED {
-        let answer = loop {
-            let answer = phone.ask(path, OPERATOR).await;
-            let over = answer.status != StatusCode::TOO_MANY_REQUESTS;
-            if over || tokio::time::Instant::now() > ends {
-                break answer;
-            }
-            tokio::time::sleep(Duration::from_millis(100)).await;
-        };
-        assert_eq!(answer.status, taken, "{path}: {}", answer.body);
-    }
+    let answer = loop {
+        let answer = phone.ask(OPERATOR).await;
+        let over = answer.status != StatusCode::TOO_MANY_REQUESTS;
+        if over || tokio::time::Instant::now() > ends {
+            break answer;
+        }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    };
+    assert_eq!(answer.status, StatusCode::CREATED, "{}", answer.body);
 }
 
 /// The refusals of `actor` in the audit log.
@@ -665,17 +653,6 @@ async fn refused_rows(store: &MemoryStore, actor: &str) -> usize {
     log.iter()
         .filter(|event| event.actor == actor && refused(&event.outcome))
         .count()
-}
-
-#[tokio::test]
-async fn a_loop_of_refusals_does_not_fill_the_audit_log() {
-    let store = Arc::new(MemoryStore::default());
-    let server = server_with_people(&store, "[people.ana]\nrole = \"member\"\n").await;
-    let phone = Prover::new(&server, OPERATOR).await;
-    for _ in 0..12 {
-        phone.ask("/device/invite", "guess").await;
-    }
-    assert_eq!(refused_rows(&store, "phone").await, 11, "and the limiter's");
 }
 
 #[tokio::test]

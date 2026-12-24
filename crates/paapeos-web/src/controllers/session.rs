@@ -175,9 +175,8 @@ pub(crate) async fn login_page(
         _ => With::Any,
     };
     // What this browser asked already is shown again: nothing asks twice.
-    let asks_itself = with == With::Server
-        || !add.is_empty()
-        || (with == With::Any && state.auth.in_setup());
+    let asks_itself =
+        with == With::Server || !add.is_empty() || (with == With::Any && state.auth.in_setup());
     if asks_itself && waits_with(&state, &headers, with == With::Server).await {
         return Redirect::to(crate::auth::DEVICE_LOGIN_PATH).into_response();
     }
@@ -417,7 +416,9 @@ pub(crate) async fn form_approves(
     let Some(session) = caller.session.clone().filter(|_| session_ok) else {
         return expired(&state, &caller, &headers, "/sessions");
     };
-    let set = state.auth.set_never_approves(&session, form.never.is_some());
+    let set = state
+        .auth
+        .set_never_approves(&session, form.never.is_some());
     match set.await {
         Ok(()) => Redirect::to(&views::Said::Done.on("/sessions")).into_response(),
         Err(problem) => {

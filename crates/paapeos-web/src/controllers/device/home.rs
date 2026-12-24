@@ -78,9 +78,11 @@ fn person_acts<'a>(
 /// How `error` is told.
 fn told(cx: &views::Ctx<'_>, error: &DeviceLoginError) -> Response {
     match error {
-        DeviceLoginError::Refused(DeviceError::FirstDay(day)) => {
-            refused(StatusCode::FORBIDDEN, "first_day", &first_day_words(cx, *day))
-        }
+        DeviceLoginError::Refused(DeviceError::FirstDay(day)) => refused(
+            StatusCode::FORBIDDEN,
+            "first_day",
+            &first_day_words(cx, *day),
+        ),
         DeviceLoginError::Refused(DeviceError::TooMany { retry_after }) => refused(
             StatusCode::TOO_MANY_REQUESTS,
             "too_many",
@@ -199,9 +201,7 @@ pub(crate) async fn requests(
     };
     let requests: Vec<Value> = waiting
         .iter()
-        .filter_map(|one| {
-            drawn(&state, &cx, principal, session, one, &Set::default()).ok()
-        })
+        .filter_map(|one| drawn(&state, &cx, principal, session, one, &Set::default()).ok())
         .collect();
     let approvals: Vec<Value> = state
         .auth
@@ -371,14 +371,10 @@ pub(crate) async fn answer(
             Json(json!({ "approved": { "id": given.approval, "line": line } })).into_response()
         }
         Err(Unanswered::Missing) => gone(&cx),
-        Err(Unanswered::Wrong) => {
-            refused(StatusCode::CONFLICT, "mismatch", cx.t("approve.wrong"))
+        Err(Unanswered::Wrong) => refused(StatusCode::CONFLICT, "mismatch", cx.t("approve.wrong")),
+        Err(Unanswered::Never) => {
+            refused(StatusCode::FORBIDDEN, "never", cx.t("devices.no_approve"))
         }
-        Err(Unanswered::Never) => refused(
-            StatusCode::FORBIDDEN,
-            "never",
-            cx.t("devices.no_approve"),
-        ),
         Err(Unanswered::Cannot(status, key)) => refused(status, "access", cx.t(key)),
         Err(Unanswered::NotAdded) => refused(
             StatusCode::SERVICE_UNAVAILABLE,
@@ -408,9 +404,11 @@ pub(crate) async fn undo_approval(
             Json(json!({ "undone": { "id": id, "line": line } })).into_response()
         }
         Ok(None) => gone(&cx),
-        Err(SessionError::FirstDay(day)) => {
-            refused(StatusCode::FORBIDDEN, "first_day", &first_day_words(&cx, day))
-        }
+        Err(SessionError::FirstDay(day)) => refused(
+            StatusCode::FORBIDDEN,
+            "first_day",
+            &first_day_words(&cx, day),
+        ),
         Err(error) => told(&cx, &DeviceLoginError::Sessions(error)),
     }
 }
@@ -506,7 +504,10 @@ pub(crate) async fn invite(
         .map(|person| (person.name.clone(), person.role));
     let role = known.as_ref().map_or(asked.role, |(_, role)| *role);
     if let (true, Some(day)) = (role.may_read(), caller.first_day) {
-        return refused(StatusCode::FORBIDDEN, "first_day", &first_day_words(&cx, day));
+        let error = DeviceLoginError::Refused(DeviceError::FirstDay(day));
+        let whom = known.as_ref().map_or(shown.as_str(), |(name, _)| name);
+        state.auth.admit_refused(&by.name, whom, &error).await;
+        return told(&cx, &error);
     }
     let made = known.is_none();
     let name = match known {

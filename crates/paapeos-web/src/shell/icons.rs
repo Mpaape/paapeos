@@ -393,9 +393,7 @@ pub(crate) fn line(name: &str) -> Html {
         "add-person" => {
             r#"<circle cx="10" cy="8" r="4"/><path d="M2.5 20.5c.8-4 3.6-6 7.5-6 1.6 0 3 .3 4.2 1M19 14v6M16 17h6"/>"#
         }
-        "phone" => {
-            r#"<rect x="7" y="2.5" width="10" height="19" rx="2.2"/><path d="M11 18.3h2"/>"#
-        }
+        "phone" => r#"<rect x="7" y="2.5" width="10" height="19" rx="2.2"/><path d="M11 18.3h2"/>"#,
         "screen" => {
             r#"<rect x="3" y="4" width="18" height="12" rx="1.6"/><path d="M8.5 20.5h7M12 16v4.5"/>"#
         }
