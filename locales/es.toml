@@ -439,6 +439,7 @@
 "connect.invitation_over" = "Esta invitación ya se usó, o pasaron sus diez minutos. Pide otra a quien cuida de la casa."
 "connect.may_not_let_in" = "No puedes dejar entrar este dispositivo. Lo hace un operador, con su propio token, y solo para una persona de la casa."
 "connect.too_old" = "Este programa ({own}) no encaja con este servidor ({server}): hay que actualizar uno de los dos."
+"connect.https_required" = "Use HTTPS: {url}"
 "auth.login_failed" = "Ese token no es válido."
 "attention.job" = "Tarea programada con fallos"
 "attention.storage" = "Problema de almacenamiento"

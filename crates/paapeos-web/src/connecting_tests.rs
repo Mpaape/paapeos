@@ -673,3 +673,109 @@ async fn refusals_of_a_bearer_token_are_recorded_up_to_a_limit_too() {
         assert_eq!(made.status, StatusCode::OK, "{path} {actor}");
     }
 }
+
+/// A server people reach at `https://lab.example.org`, set up as `more`
+/// says, as [`server_with_people_and`] builds one.
+async fn server_at(public_url: Option<&str>, providers: Providers) -> Router {
+    let settings: auth::AuthSettings = toml::from_str(&both_tokens()).unwrap();
+    let store = Arc::new(MemoryStore::default());
+    router(AppState {
+        service: Arc::new(Service::new(
+            providers,
+            Vec::new(),
+            Duration::from_millis(200),
+        )),
+        adapters: Vec::new(),
+        config: Config::default(),
+        server: ServerSettings {
+            public_url: public_url.map(str::to_string),
+            ..ServerSettings::default()
+        },
+        auth: Auth::from_settings(&settings)
+            .unwrap()
+            .with_sessions(store.clone(), store, true),
+        i18n: I18n::load().unwrap(),
+        sections: paapeos_core::sections::SectionCatalog::default(),
+        version: "test",
+    })
+}
+
+const AT: &str = "https://lab.example.org";
+/// A browser that opens a page.
+const OPENS: (&str, &str) = ("accept", "text/html,application/xhtml+xml");
+
+#[tokio::test]
+async fn a_page_opened_over_http_goes_to_https_and_everything_else_is_refused() {
+    let server = server_at(Some(AT), Providers::default()).await;
+    let from = |method, path, headers| {
+        let server = server.clone();
+        async move { call_from(&server, DEVICE_AT, method, path, headers, "token=secret").await }
+    };
+    for path in ["/login", "/login?next=/apps%3Fa%3D1", "/", "/nothing/here"] {
+        let page = from("GET", path, &[OPENS]).await;
+        assert_eq!(page.status, StatusCode::PERMANENT_REDIRECT, "{path}");
+        assert_eq!(page.location(), format!("{AT}{path}"));
+        assert!(!page.headers.contains_key("strict-transport-security"));
+        assert!(!page.headers.contains_key(header::SET_COOKIE));
+        assert_eq!(page.headers["cache-control"], "no-store");
+    }
+    let bearer = format!("Bearer {OPERATOR}");
+    let program = [("authorization", bearer.as_str())];
+    for (method, path, headers) in [
+        ("POST", "/login", &[OPENS, FORM][..]),
+        ("POST", "/login/device", &[OPENS, FORM]),
+        ("GET", "/api/v1/whoami", &program),
+        ("POST", "/mcp", &program),
+        ("GET", "/assets/app.css", &[("accept", "text/css,*/*")]),
+    ] {
+        let refused = from(method, path, headers).await;
+        assert_eq!(refused.status, StatusCode::BAD_REQUEST, "{method} {path}");
+        assert_eq!(refused.json()["kind"], "https_required");
+        assert_eq!(refused.json()["error"], format!("Use HTTPS: {AT}"));
+        assert!(refused.location().is_empty());
+        assert!(!refused.headers.contains_key(header::SET_COOKIE));
+    }
+    // What says that the server is alive answers as before.
+    assert_eq!(from("GET", "/healthz", &[]).await.status, StatusCode::OK);
+    let probe = [("user-agent", "paapeos/0.1"), OPENS];
+    let probed = from("GET", "/login", &probe).await;
+    assert_eq!(
+        (probed.status, probed.body.as_str()),
+        (StatusCode::NO_CONTENT, "")
+    );
+    // Nobody is sent round for ever: https, this computer, and a proxy that
+    // does not say.
+    for headers in [
+        &[OPENS, ("x-forwarded-proto", "https")][..],
+        &[OPENS, ("x-forwarded-for", "192.0.2.9")],
+        &[OPENS, ("sec-fetch-mode", "navigate")],
+    ] {
+        assert_eq!(from("GET", "/login", headers).await.status, StatusCode::OK);
+    }
+    let here = call_from(&server, "127.0.0.1:4000", "GET", "/login", &[OPENS], "").await;
+    assert_eq!(here.status, StatusCode::OK);
+    // A server whose address is http has nowhere to send anybody.
+    let plain = server_at(Some("http://192.0.2.10:8080"), Providers::default()).await;
+    let page = call_from(&plain, DEVICE_AT, "GET", "/healthz", &[OPENS], "").await;
+    assert_eq!(page.status, StatusCode::OK);
+}
+
+#[tokio::test]
+async fn what_is_sent_over_http_is_refused_before_it_is_read() {
+    let server = server_at(Some(AT), Providers::default()).await;
+    let peer: std::net::SocketAddr = DEVICE_AT.parse().unwrap();
+    let body = Body::from_stream(futures::stream::poll_fn(
+        |_| -> std::task::Poll<Option<Result<axum::body::Bytes, std::io::Error>>> {
+            panic!("the body was read")
+        },
+    ));
+    let request = Request::builder()
+        .method("POST")
+        .uri("/login")
+        .header(FORM.0, FORM.1)
+        .extension(axum::extract::ConnectInfo(peer))
+        .body(body)
+        .unwrap();
+    let answer = server.oneshot(request).await.unwrap();
+    assert_eq!(answer.status(), StatusCode::BAD_REQUEST);
+}
