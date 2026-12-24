@@ -1839,6 +1839,10 @@ pub enum PeopleCommand {
         /// The name people read.
         #[arg(long)]
         display: Option<String>,
+        /// The address of an account of theirs at the identity provider;
+        /// give it again for each one.
+        #[arg(long = "account", value_name = "ADDRESS")]
+        accounts: Vec<String>,
         /// Check everything, change nothing.
         #[arg(long)]
         test: bool,
@@ -1865,6 +1869,22 @@ pub enum PeopleCommand {
         name: String,
         /// Section ids.
         sections: Vec<String>,
+    },
+    /// Exactly the addresses of a person's accounts at the identity
+    /// provider; none to take every one away. Signing in there with one the
+    /// provider verified is signing in as them.
+    Accounts {
+        /// Their name.
+        name: String,
+        /// The addresses, such as ana@example.com.
+        addresses: Vec<String>,
+        /// Instead, forget which account at the provider this address of
+        /// theirs is: the next sign-in with it links it anew.
+        #[arg(long, value_name = "ADDRESS", conflicts_with = "addresses")]
+        unlink: Option<String>,
+        /// Do not ask for confirmation.
+        #[arg(long, short = 'y', requires = "unlink")]
+        yes: bool,
     },
     /// Remove a person: their devices end, their accounts are unlinked.
     Remove {

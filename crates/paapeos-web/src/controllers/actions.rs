@@ -11,8 +11,10 @@ use axum::extract::{DefaultBodyLimit, FromRequest as _, Request, State};
 use axum::http::{header, HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Redirect, Response};
 use axum::{Extension, Form, Json};
-use paapeos_app::actions::catalog::{EXPOSURE_APPLY, MEDIA_WATCH, RESTART, STUDY_NEW_DECK};
-use paapeos_app::actions::{confirmed, CallError, Called};
+use paapeos_app::actions::catalog::{
+    EXPOSURE_APPLY, MEDIA_WATCH, PEOPLE_SET, RESTART, STUDY_NEW_DECK,
+};
+use paapeos_app::actions::{confirmed, CallError, Called, PROOF};
 use paapeos_app::apps::{clean_to, exact_text, sent_values, AppError, FileFor, Filled};
 use paapeos_app::pool::PoolError;
 use paapeos_app::screens::pool::{self as screens, FormState, PoolOverview};
@@ -31,7 +33,7 @@ use paapeos_core::model::{
 use paapeos_core::people::Asker;
 use paapeos_core::ports::{Pieces, ProviderError, ProviderResult};
 use paapeos_core::presentation::forms::{self, Values};
-use paapeos_core::presentation::ui::{Block, Command, Screen, Target, Tone};
+use paapeos_core::presentation::ui::{Block, Cell, Column, Command, Screen, Target, Tone};
 use serde::Deserialize;
 use serde_json::json;
 use std::collections::btree_map::Entry;
@@ -626,7 +628,9 @@ async fn call_from_screen(state: &Shared, tx: &Texts<'_>, command: Command, valu
             .and_then(|spec| spec.params.iter().find(|p| p.name == name))
             .map(|param| param.kind);
         let value = match kind {
-            _ if text.is_empty() => continue,
+            // The accounts of a person are all in the field: left empty, it
+            // takes the last one out.
+            _ if text.is_empty() && !(action == PEOPLE_SET && name == "accounts") => continue,
             Some(ParamKind::Integer) => text
                 .trim()
                 .parse::<i64>()
@@ -756,6 +760,24 @@ async fn call_from_screen(state: &Shared, tx: &Texts<'_>, command: Command, valu
             }
             let status = StatusCode::from_u16(body.kind.status())
                 .unwrap_or(StatusCode::INTERNAL_SERVER_ERROR);
+            if body.needs.as_deref() == Some(PROOF) {
+                let mut screen = notice(tx, module, Tone::Failed, "people.needs_proof", None);
+                let person = arguments.get("name").and_then(serde_json::Value::as_str);
+                let back = match person.filter(|_| action == PEOPLE_SET) {
+                    Some(name) => format!("/settings/people/{}", crate::percent_encode(name)),
+                    None => "/settings/people".to_string(),
+                };
+                screen.blocks.push(Block::Table {
+                    title: String::new(),
+                    note: None,
+                    columns: vec![Column::text(String::new())],
+                    rows: vec![vec![Cell::Link {
+                        text: tx.t("auth.prove"),
+                        url: format!("/login?why=prove&next={}", crate::percent_encode(&back)),
+                    }]],
+                });
+                return Ran::Screen(status, screen);
+            }
             let key = if body.kind == ErrorKind::TooMany {
                 "action.too_many"
             } else {

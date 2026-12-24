@@ -7,10 +7,13 @@ use super::access::{may_use, Thing};
 use super::{asking, button, call, header, open, screen, test_or_save, text_field, Basis, Texts};
 use crate::actions::catalog::{
     PEOPLE_ADD, PEOPLE_END_SESSION, PEOPLE_LINK, PEOPLE_REMOVE, PEOPLE_REVOKE, PEOPLE_SET,
+    PEOPLE_UNLINK_ACCOUNT,
 };
+use crate::sso::Link;
 use paapeos_core::config::ServiceEntry;
 use paapeos_core::credentials::{holder, CredentialRecord};
 use paapeos_core::model::{time, Health, Module, Role};
+use paapeos_core::presentation::format::day;
 use paapeos_core::presentation::ui::{
     Block, Cell, Choice, Column, Command, Fact, Field, FieldKind, Screen, Tone,
 };
@@ -25,6 +28,8 @@ pub struct People<'a> {
     pub roster: &'a Roster,
     /// The identity provider's name, when people also sign in with one.
     pub provider: Option<&'a str>,
+    /// The accounts there the people signed in with.
+    pub links: &'a [Link],
     /// The live sessions the caller may see.
     pub sessions: &'a [SessionRecord],
     /// The credentials of programs, for an operator.
@@ -66,6 +71,98 @@ fn role_choices(tx: &Texts<'_>) -> Vec<Choice> {
         .into_iter()
         .map(|role| Choice::new(role.slug(), role_text(tx, role)))
         .collect()
+}
+
+/// The addresses of somebody's accounts at the identity provider, one per
+/// line.
+fn accounts_field(tx: &Texts<'_>, provider: &str, theirs: &[String]) -> Field {
+    Field {
+        value: theirs.join("\n"),
+        hint: Some(tx.t("people.accounts_hint")),
+        ..Field::new(
+            "accounts",
+            tx.t("people.accounts").replace("{provider}", provider),
+            FieldKind::Lines,
+        )
+    }
+}
+
+/// The accounts of `person` at the identity provider: which were signed in
+/// with, and the buttons that unlink one or take it away.
+fn provider_accounts(
+    tx: &Texts<'_>,
+    provider: &str,
+    links: &[Link],
+    person: &Person,
+    may: bool,
+    version: u64,
+) -> Block {
+    let rows = person
+        .accounts
+        .iter()
+        .map(|address| {
+            let link = links
+                .iter()
+                .find(|link| link.person == person.name && link.address == *address);
+            let state = link.map_or_else(
+                || tx.t("people.account_unused"),
+                |link| {
+                    let at = time::rfc3339(link.at);
+                    let date = at.get(..10).unwrap_or(&at);
+                    tx.t("people.account_linked").replace(
+                        "{date}",
+                        &day(tx.lang, date).unwrap_or_else(|| date.to_string()),
+                    )
+                },
+            );
+            let mut row = vec![Cell::text(address.clone()), Cell::text(state)];
+            if may {
+                row.push(match link {
+                    Some(_) => button(
+                        tx.t("people.account_unlink"),
+                        asking(
+                            tx,
+                            "people.ask_unlink",
+                            address,
+                            Command::call(
+                                PEOPLE_UNLINK_ACCOUNT,
+                                json!({ "name": person.name, "account": address }),
+                            ),
+                        ),
+                    ),
+                    None => Cell::Empty,
+                });
+                let rest: Vec<&String> = person.accounts.iter().filter(|a| *a != address).collect();
+                row.push(button(
+                    tx.t("settings.remove"),
+                    asking(
+                        tx,
+                        "people.ask_remove_account",
+                        address,
+                        call(
+                            PEOPLE_SET,
+                            version,
+                            json!({ "name": person.name, "accounts": rest }),
+                        ),
+                    ),
+                ));
+            }
+            row
+        })
+        .collect();
+    let mut columns = vec![
+        Column::text(tx.t("people.account")),
+        Column::text(String::new()),
+    ];
+    if may {
+        columns.extend([Column::text(String::new()), Column::text(String::new())]);
+    }
+    Block::Table {
+        title: tx.t("people.accounts").replace("{provider}", provider),
+        note: None,
+        columns,
+        rows,
+    }
 }
 
 /// The People part: one line per person, the form to add one, and the
@@ -114,7 +211,11 @@ pub fn people(tx: &Texts<'_>, basis: &Basis<'_>, data: &People<'_>) -> Screen {
     let provider_sessions: Vec<_> = data
         .sessions
         .iter()
-        .filter(|session| session.origin.starts_with("oidc:"))
+        .filter(|session| {
+            session.origin.starts_with("oidc:")
+                // Those of a person of the roster are on their own page.
+                && data.roster.get(holder(&session.principal.name)).is_none()
+        })
         .collect();
     if !provider_sessions.is_empty() {
         blocks.push(Block::Table {
@@ -152,11 +253,14 @@ pub fn people(tx: &Texts<'_>, basis: &Basis<'_>, data: &People<'_>) -> Screen {
         });
     }
     if may_change(tx, basis) {
+        let accounts = data
+            .provider
+            .map(|provider| accounts_field(tx, provider, &[]));
         blocks.push(Block::Form {
             title: tx.t("settings.add_person"),
             note: Some(tx.t("settings.add_person_note")),
             command: call(PEOPLE_ADD, basis.current.version, json!({})),
-            fields: vec![
+            fields: [
                 Field {
                     required: true,
                     hint: Some(tx.t("settings.person_name_hint")),
@@ -174,8 +278,11 @@ pub fn people(tx: &Texts<'_>, basis: &Basis<'_>, data: &People<'_>) -> Screen {
                         },
                     )
                 },
-                test_or_save(tx),
-            ],
+            ]
+            .into_iter()
+            .chain(accounts)
+            .chain([test_or_save(tx)])
+            .collect(),
             submit: tx.t("settings.go"),
             error: None,
         });
@@ -360,13 +467,21 @@ pub fn person(
             ],
         });
     }
+    if let Some(provider) = data.provider.filter(|_| !person.accounts.is_empty()) {
+        blocks.push(provider_accounts(
+            tx, provider, data.links, person, may, version,
+        ));
+    }
     blocks.push(accounts(tx, person, services, may, version, tx.adapters));
     if may {
+        let theirs = data
+            .provider
+            .map(|provider| accounts_field(tx, provider, &person.accounts));
         blocks.push(Block::Form {
             title: tx.t("settings.edit"),
             note: Some(tx.t("settings.person_edit_note")),
             command: call(PEOPLE_SET, version, json!({ "name": person.name })),
-            fields: vec![
+            fields: [
                 text_field(
                     "display",
                     tx.t("settings.display"),
@@ -384,8 +499,11 @@ pub fn person(
                         },
                     )
                 },
-                test_or_save(tx),
-            ],
+            ]
+            .into_iter()
+            .chain(theirs)
+            .chain([test_or_save(tx)])
+            .collect(),
             submit: tx.t("settings.go"),
             error: None,
         });
@@ -599,6 +717,10 @@ path = "/srv/ana"
 person = "ana"
 "#;
 
+    fn json_of(value: &impl serde::Serialize) -> String {
+        serde_json::to_string(value).unwrap()
+    }
+
     fn with<R>(role: Role, run: impl FnOnce(&Texts) -> R) -> R {
         let i18n = I18n::load().unwrap();
         let caller = Principal {
@@ -646,6 +768,7 @@ person = "ana"
         let data = People {
             roster: &roster,
             provider: None,
+            links: &[],
             sessions: &[],
             credentials: &[],
         };
@@ -680,6 +803,77 @@ person = "ana"
     }
 
     #[test]
+    fn a_person_s_accounts_say_whether_they_were_signed_in_with() {
+        let raw = HOUSE.replace(
+            "display = \"Ana\"",
+            "display = \"Ana\"\naccounts = [\"ana@example.com\", \"ana.work@example.com\"]",
+        );
+        let file: toml::Table = toml::from_str(&raw).unwrap();
+        let roster = Roster::from_table(&file).unwrap();
+        let current = Version::empty();
+        let basis = Basis {
+            file: &file,
+            merged: &file,
+            current: &current,
+            ignored: None,
+            enabled: true,
+        };
+        let links = [Link {
+            person: "ana".into(),
+            address: "ana@example.com".into(),
+            // 2026-12-23.
+            at: 1_798_000_000,
+        }];
+        let data = |provider| People {
+            roster: &roster,
+            provider,
+            links: &links,
+            sessions: &[],
+            credentials: &[],
+        };
+        let ana = roster.get("ana").unwrap();
+        let shown = |role, provider| {
+            with(role, |tx| {
+                person(tx, &basis, &data(provider), ana, &[], &[])
+            })
+        };
+        let screen = shown(Role::Operator, Some("Example ID"));
+        let rows = screen
+            .blocks
+            .iter()
+            .find_map(|block| match block {
+                Block::Table { title, rows, .. } if title == "Accounts at Example ID" => Some(rows),
+                _ => None,
+            })
+            .expect("the accounts");
+        let row = |at: usize| json_of(&rows[at]);
+        assert!(row(0).contains("Linked on 23 December 2026"), "{}", row(0));
+        assert!(row(0).contains(PEOPLE_UNLINK_ACCOUNT));
+        assert!(row(1).contains("Not used yet"), "{}", row(1));
+        assert!(!row(1).contains(PEOPLE_UNLINK_ACCOUNT));
+        assert!(
+            row(1).contains("\"accounts\":[\"ana@example.com\"]"),
+            "taking one away keeps the other: {}",
+            row(1)
+        );
+        let text = json(&screen);
+        assert!(
+            text.contains("ana@example.com\\nana.work@example.com"),
+            "{text}"
+        );
+        assert!(!json(&shown(Role::Viewer, Some("Example ID"))).contains(PEOPLE_UNLINK_ACCOUNT));
+        // Without a provider there is nothing to say about them.
+        assert!(!json(&shown(Role::Operator, None)).contains("ana@example.com"));
+        let list = json(&with(Role::Operator, |tx| {
+            people(tx, &basis, &data(Some("Example ID")))
+        }));
+        assert!(
+            list.contains("\"accounts\""),
+            "the form that adds one: {list}"
+        );
+    }
+
+    #[test]
     fn a_viewer_has_no_change_controls_even_when_a_people_screen_is_rendered() {
         // settings_screen refuses this whole place to viewers. The rendering
         // also carries no action controls, rather than relying on hiding a
@@ -697,6 +891,7 @@ person = "ana"
         let data = People {
             roster: &roster,
             provider: Some("Example ID"),
+            links: &[],
             sessions: &[],
             credentials: &[],
         };
@@ -733,6 +928,7 @@ person = "ana"
         let data = People {
             roster: &roster,
             provider: None,
+            links: &[],
             sessions: &[],
             credentials: &[],
         };

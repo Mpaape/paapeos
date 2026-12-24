@@ -27,6 +27,8 @@
 
 #[path = "support/example_app.rs"]
 mod example_app;
+#[path = "support/provider.rs"]
+mod provider;
 #[path = "support/test_dir.rs"]
 mod test_dir;
 
@@ -3232,4 +3234,199 @@ fn an_invitation_offers_the_application_on_android_and_no_request_holds_its_secr
         "document.readyState === 'complete' && sessionStorage.length === 0",
     );
     browser.nothing_went_wrong("the usual button");
+}
+
+/// A server of its own that signs people in with `provider`: `people` is
+/// its `[people]`. Stopped when dropped.
+struct WithAccounts {
+    process: Child,
+    /// Removed once the process has ended.
+    _dir: test_dir::TestDir,
+    url: String,
+}
+
+impl Drop for WithAccounts {
+    fn drop(&mut self) {
+        let _ = self.process.kill();
+        let _ = self.process.wait();
+    }
+}
+
+impl WithAccounts {
+    fn start(provider: &provider::Provider, people: &str) -> WithAccounts {
+        let dir = test_dir::TestDir::new("paapeos-shell-accounts-");
+        let free = std::net::TcpListener::bind("127.0.0.1:0").expect("a port");
+        let port = free.local_addr().expect("its address").port();
+        drop(free);
+        let state = toml::Value::String(dir.path().join("state.redb").display().to_string());
+        let config = dir.path().join("config.toml");
+        let text = format!(
+            "[server]\nlisten = \"127.0.0.1:{port}\"\npublic_url = \"http://127.0.0.1:{port}\"\n\
+             [state]\npath = {state}\n[auth]\nmode = \"oidc\"\n{}confirm = \"session\"\n{people}",
+            provider.section()
+        );
+        std::fs::write(&config, text).expect("the configuration");
+        let process = Command::new(env!("CARGO_BIN_EXE_paaped"))
+            .arg("--config")
+            .arg(&config)
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::inherit())
+            .spawn()
+            .expect("paaped starts");
+        let server = WithAccounts {
+            process,
+            _dir: dir,
+            url: format!("http://127.0.0.1:{port}"),
+        };
+        eventually("the server", || get(port, "/healthz"));
+        server
+    }
+}
+
+/// Signing in with an account of the identity provider (ADR 84), on a phone
+/// and in Portuguese: its button first, the refusal that offers another
+/// account, the proof asked for by the approval page, and Settings, where
+/// one account was signed in with and one was not.
+#[test]
+fn signing_in_with_an_account_fits_a_phone() {
+    let Ok(chromium) = std::env::var("PAAPEOS_SHELL_CHROMIUM") else {
+        eprintln!("skipped: PAAPEOS_SHELL_CHROMIUM is not set");
+        return;
+    };
+    let provider = provider::Provider::start();
+    let server = WithAccounts::start(
+        &provider,
+        "[people.ana]\nrole = \"operator\"\n\
+         accounts = [\"ana@example.com\", \"ana.souza.with.a.long.address@mail.example.com\"]\n",
+    );
+    let base = &server.url;
+    let mut browser = Browser::start(&chromium);
+    let ready = "document.readyState === 'complete'";
+    for (width, height) in [(360, 740), (390, 844)] {
+        browser.emulate(width, height, true, true);
+        browser.call("Network.clearBrowserCookies", serde_json::json!({}));
+        let look = |browser: &mut Browser, what: &str| {
+            assert_eq!(sticking_out(browser), "", "{what} at {width}");
+            browser.shot(&format!("{width}-account-{what}"));
+        };
+        browser.open(&format!("{base}/lang/pt"));
+        browser.wait_for("Portuguese", "document.documentElement?.lang === 'pt'");
+
+        browser.open(&format!("{base}/login"));
+        browser.wait_for(
+            "the sign-in page",
+            &format!("document.querySelector('#token') && {ready}"),
+        );
+        let first = browser.eval("document.querySelector('main button').textContent.trim()");
+        assert_eq!(first, "Entrar com o Example ID");
+        let filled =
+            browser.eval("document.querySelectorAll('main button.primary').length === 1 && document.querySelector('main button').classList.contains('primary')");
+        assert_eq!(filled, true, "it is the primary one, alone");
+        look(&mut browser, "login");
+
+        provider.is("2001", "eve@example.net", true);
+        let press = "document.querySelector('main form[action=\"/login/sso\"] button').click()";
+        browser.eval(press);
+        browser.wait_for(
+            "the refusal",
+            "document.querySelector('main [role=\"alert\"]') && document.querySelector('[name=\"choose\"]')",
+        );
+        let text = browser.eval("document.querySelector('main').textContent");
+        let text = text.as_str().expect("a text");
+        for said in [
+            "Esta conta não está cadastrada neste servidor",
+            "Usar outra conta",
+        ] {
+            assert!(text.contains(said), "{said}: {text}");
+        }
+        assert!(!text.contains("eve@example.net"), "{text}");
+        look(&mut browser, "refused");
+
+        // Another one: the provider is asked to let them choose.
+        provider.is("2002", "ana@example.com", true);
+        browser.eval(press);
+        browser.wait_for(
+            "the pages of a person who signed in",
+            "!location.pathname.startsWith('/login') && document.querySelector('a.nav-link')",
+        );
+        assert_eq!(provider.last_prompt().as_deref(), Some("select_account"));
+
+        browser.open(&format!("{base}/settings/people/ana"));
+        browser.wait_for(
+            "her accounts",
+            &format!("document.querySelector('main')?.textContent.includes('Contas do Example ID') && {ready}"),
+        );
+        let text = browser.eval("document.querySelector('main').textContent");
+        let text = text.as_str().expect("a text");
+        for said in ["Vinculada em", "Ainda não usada", "Desvincular"] {
+            assert!(text.contains(said), "{said}: {text}");
+        }
+        browser.eval(
+            "[...document.querySelectorAll('main h2')].find(h => h.textContent.includes('Contas do')).scrollIntoView()",
+        );
+        look(&mut browser, "settings");
+
+        // One more account is given only after a proof.
+        let give = format!(
+            "(() => {{ const field = document.querySelector('[name=\"accounts\"]'); field.value += '\\nana{width}@example.com'; field.form.elements.dry_run.value = 'false'; field.form.requestSubmit(); }})()"
+        );
+        browser.eval(&give);
+        browser.wait_for(
+            "the refusal of a cookie alone",
+            "document.querySelector('main')?.textContent.includes('Nada foi alterado')",
+        );
+        look(&mut browser, "needs-proof");
+        browser.eval("document.querySelector('main a[href^=\"/login?why=prove\"]').click()");
+        browser.wait_for(
+            "the proof",
+            &format!("location.pathname === '/login' && document.querySelector('[name=\"fresh\"]') && {ready}"),
+        );
+        look(&mut browser, "prove");
+        let code = browser.eval(
+            "fetch('/api/v1/device/code', { method: 'POST', body: new URLSearchParams({ device_name: 'laptop' }) }) \
+             .then(r => r.json()).then(a => a.user_code)",
+        );
+        let code = code.as_str().expect("a code").to_owned();
+        browser.open(&format!("{base}/device?code={code}"));
+        browser.wait_for(
+            "the approval page",
+            &format!("document.querySelector('[name=\"fresh\"]') && {ready}"),
+        );
+        let last = browser.eval(
+            "document.querySelector('form[action=\"/login/sso\"] button').textContent.trim()",
+        );
+        assert_eq!(last, "Confirmar com o Example ID");
+        browser.eval("document.querySelector('form[action=\"/login/sso\"]').scrollIntoView({ block: 'center' })");
+        look(&mut browser, "confirm");
+        // The same account confirms, another is refused and changes nothing.
+        provider.is("2003", "eve@example.net", true);
+        browser.eval("document.querySelector('form[action=\"/login/sso\"] button').click()");
+        browser.wait_for(
+            "the other account",
+            "document.querySelector('main')?.textContent.includes('Essa é outra conta')",
+        );
+        look(&mut browser, "other-account");
+        browser.eval("document.querySelector('main a.primary').click()");
+        browser.wait_for("the way back", "document.querySelector('[name=\"fresh\"]')");
+        provider.is("2002", "ana@example.com", true);
+        browser.eval("document.querySelector('form[action=\"/login/sso\"] button').click()");
+        browser.wait_for(
+            "the proof",
+            "location.pathname === '/device' && document.querySelector('form.approve') && !document.querySelector('[name=\"fresh\"]')",
+        );
+
+        browser.open(&format!("{base}/settings/people/ana"));
+        browser.wait_for(
+            "her page again",
+            &format!("document.querySelector('[name=\"accounts\"]') && {ready}"),
+        );
+        browser.eval(&give);
+        browser.wait_for(
+            "the account given",
+            &format!(
+                "document.querySelector('main')?.textContent.includes('ana{width}@example.com')"
+            ),
+        );
+    }
 }

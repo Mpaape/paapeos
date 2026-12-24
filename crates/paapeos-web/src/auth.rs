@@ -42,7 +42,7 @@ use paapeos_app::device_login::{
 };
 use paapeos_app::forward_auth::Passes;
 use paapeos_app::sessions::{Checked, NewSession, Policy, Renewal, SessionError, Sessions};
-use paapeos_app::sso::{LogoutTarget, SignedIn, Sso};
+use paapeos_app::sso::{Confirm, LogoutTarget, SignedIn, Sso, FRESH_FOR};
 use paapeos_core::access::Subject;
 use paapeos_core::credentials::{
     split_token, ActorKind, CredentialRecord, IssuedCredential, NewCredential, CREDENTIAL_PREFIX,
@@ -51,7 +51,7 @@ use paapeos_core::model::{time, AuditEvent, Principal, Role};
 use paapeos_core::people::{Asker, Own, OwnGrant};
 use paapeos_core::pool::MachineId;
 use paapeos_core::ports::{AuditLog, SessionStore, StateStore};
-use paapeos_core::roster::{Roster, PERSON_ORIGIN};
+use paapeos_core::roster::{Person, Roster, PERSON_ORIGIN};
 use paapeos_core::session::{DeviceCredential, SecretDigest, SessionKind, SessionRecord};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
@@ -62,6 +62,8 @@ use subtle::ConstantTimeEq;
 
 /// What the origin of a session opened through single sign-on starts with.
 const SSO_ORIGIN: &str = "oidc:";
+/// What the origin of a session opened with an API token starts with.
+const TOKEN_ORIGIN: &str = "token:";
 /// The cookie that holds a sign-in session. The `__Host-` prefix makes
 /// browsers refuse it unless this very host set it (`Secure`, `Path=/`, no
 /// `Domain`): another application under the same parent domain, the usual
@@ -238,11 +240,15 @@ pub enum Via {
 /// page needs it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct ProviderSession {
-    /// It may grant a role that may act: the person authenticated at the
-    /// provider again within the last five minutes.
+    /// It may grant a role that may act: the person proved at the provider
+    /// that it is them, within the last five minutes.
     pub fresh: bool,
     /// It is remembered on this device.
     pub remember: bool,
+    /// How they prove it there; `None` when the provider cannot confirm it.
+    pub proof: Option<Confirm>,
+    /// Whether a token of the file is theirs, which proves it too.
+    pub token: bool,
 }
 
 /// What the holder of a personal API token asks for a device they approve.
@@ -303,6 +309,9 @@ pub struct Caller {
     /// The roster identity generation of the person, or of a program grant's
     /// target person, whose state this caller reads (ADR 44).
     pub generation: u64,
+    /// Whether all that is known of the caller is the cookie of a session
+    /// whose holder did not prove who they are in the last five minutes.
+    pub cookie_alone: bool,
 }
 
 impl Caller {
@@ -320,6 +329,7 @@ impl Caller {
             owner: None,
             grant: None,
             generation: 0,
+            cookie_alone: false,
         }
     }
 
@@ -427,6 +437,9 @@ pub(crate) struct Resumed {
     /// Whether it was let in for a person (ADR 44): a program holding it
     /// is that person's own device, not a program acting for them.
     pub(crate) for_person: bool,
+    /// Whether its cookie is all that says who it is
+    /// ([`Caller::cookie_alone`]).
+    pub(crate) cookie_alone: bool,
     /// What a program approved from another device reads of its
     /// approver's own things (ADR 52).
     pub(crate) grant: Option<OwnGrant>,
@@ -821,8 +834,7 @@ impl Auth {
             if let Err(error) = sessions
                 .end_where(
                     |record| {
-                        !record.origin.starts_with(SSO_ORIGIN)
-                            && self.still_valid(record, now).is_err()
+                        self.of_the_roster(&record.origin) && self.still_valid(record, now).is_err()
                     },
                     by,
                     reason,
@@ -844,6 +856,19 @@ impl Auth {
                 eprintln!("paapeos-web: cleaning credential leftovers: {error}");
             }
         }
+        if let Some(sso) = &self.sso {
+            if let Err(error) = sso.forget_unlisted().await {
+                eprintln!("paapeos-web: forgetting accounts taken out: {error}");
+            }
+        }
+    }
+
+    /// Whether a session with `origin` rests on the roster. One of somebody
+    /// known by their groups does not, and until single sign-on is on
+    /// nothing is known of any the provider opened: those are checked when
+    /// they are used.
+    fn of_the_roster(&self, origin: &str) -> bool {
+        !origin.starts_with(SSO_ORIGIN) || self.sso.as_ref().is_some_and(|sso| !sso.owns(origin))
     }
 
     /// Whether the credential `record` still belongs to its issuer: not
@@ -1347,19 +1372,43 @@ impl Auth {
     /// the session was opened with, typed again, or a sign-in at the
     /// identity provider just now. A copy of the cookie alone is neither.
     /// Only [`proof_holds`](Self::proof_holds) asks, which counts.
+    ///
+    /// The holder of a session opened by an account of theirs (ADR 84) typed
+    /// no token for it: any token of the file that is theirs is their word.
     fn confirmed(&self, record: &SessionRecord, confirm: &str, now: u64) -> bool {
         // A sign-in at the provider counts only when the person
         // authenticated there again during it (not a provider session
         // that was still open), less than five minutes ago, in this
         // browser itself rather than one it approved.
-        self.token(confirm)
-            .is_some_and(|token| self.token_origin(token) == record.origin)
+        self.token(confirm).is_some_and(|token| {
+            self.token_origin(token) == record.origin
+                || (record.kind == SessionKind::Browser
+                    && self.holder_of(token).is_some_and(|holder| {
+                        self.account_holder(&record.origin).as_deref() == Some(&holder.name)
+                    }))
+        }) || self.proved_there(record, now)
+    }
+
+    /// Whether the holder of the browser session `record` proved who they
+    /// are at the identity provider just now, in this browser itself.
+    fn proved_there(&self, record: &SessionRecord, now: u64) -> bool {
+        record.kind == SessionKind::Browser
+            && record.approved_from.is_none()
+            && self
+                .sso
+                .as_ref()
+                .is_some_and(|sso| sso.fresh(&record.origin, now))
+    }
+
+    /// Whether the browser session `record` was opened less than five
+    /// minutes ago by a token typed in it, or a proof at the provider. A
+    /// copy of an older cookie is neither, and signing in again replaces it.
+    fn just_proved(&self, record: &SessionRecord, now: u64) -> bool {
+        self.proved_there(record, now)
             || (record.kind == SessionKind::Browser
                 && record.approved_from.is_none()
-                && self
-                    .sso
-                    .as_ref()
-                    .is_some_and(|sso| sso.fresh(&record.origin, now)))
+                && record.origin.starts_with(TOKEN_ORIGIN)
+                && now < record.created_at.saturating_add(FRESH_FOR))
     }
 
     /// Spends the invitation `ticket` for `by` and opens its session.
@@ -1567,6 +1616,7 @@ impl Auth {
         };
         let principal = self.standing(&record, kind, now).await?;
         let csrf = self.csrf_for(&record.id)?;
+        let cookie_alone = kind == SessionKind::Browser && !self.just_proved(&record, now);
         // A program such a device approved (`ana/laptop`) has a person's
         // origin too, but is a program all the same.
         let for_person =
@@ -1585,6 +1635,7 @@ impl Auth {
             kind,
             remember: record.remember,
             for_person,
+            cookie_alone,
             grant,
             presented,
         })
@@ -1665,6 +1716,15 @@ impl Auth {
                 record.principal.name
             ));
         }
+        // By an account of a person of the roster (ADR 84): that person,
+        // as if a device had been let in for them.
+        if let Some(person) = self.account_holder(&record.origin) {
+            let roster = self
+                .roster
+                .read()
+                .map_err(|_| "the roster cannot be read".to_string())?;
+            return as_person(record, &person, roster.get(&person));
+        }
         if record.origin.starts_with(SSO_ORIGIN) {
             // Signed in with the provider: valid while single sign-on is on,
             // with the same provider, client id and role mapping, for a
@@ -1714,20 +1774,7 @@ impl Auth {
                     "\"{person}\" was removed and added again: the devices of the one before are ended"
                 ));
             }
-            return match roster.role(person) {
-                None => Err(format!(
-                    "\"{person}\" is no longer a user of this server: their devices are ended"
-                )),
-                Some(role) if role != record.origin_role => Err(format!(
-                    "\"{person}\" is now {}, not {}: their devices are ended",
-                    role.slug(),
-                    record.origin_role.slug()
-                )),
-                Some(role) => Ok(Principal {
-                    name: record.principal.name.clone(),
-                    role: record.principal.role.min(role),
-                }),
-            };
+            return as_person(record, person, roster.get(person));
         }
         // A program approved from another device acts as
         // `<approver>/<program>`: it lives as long as its approver's token.
@@ -1826,21 +1873,58 @@ impl Auth {
     /// `None` for any other session.
     pub(crate) async fn provider_session(&self, id: &str, now: u64) -> Option<ProviderSession> {
         let sso = self.sso.as_ref()?;
-        let record = self.sessions.as_ref()?.session(id).await.ok()??;
-        if !record.origin.starts_with(SSO_ORIGIN) || record.kind != SessionKind::Browser {
-            return None;
-        }
+        let record = self.sso_session(id).await?;
+        let person = self.account_holder(&record.origin);
         Some(ProviderSession {
             fresh: record.approved_from.is_none() && sso.fresh(&record.origin, now),
             remember: record.remember,
+            proof: match sso.config().confirm {
+                // While the provider does not answer, its button stays, and
+                // says so.
+                Confirm::Authentication if sso.says_when(now).await == Ok(false) => None,
+                proof => Some(proof),
+            },
+            token: person
+                .is_some_and(|name| self.roster().get(&name).is_some_and(|person| person.token)),
         })
     }
 
-    /// Adds single sign-on: people may then sign in with the provider.
+    /// The browser session `id`, when the provider opened it.
+    async fn sso_session(&self, id: &str) -> Option<SessionRecord> {
+        let record = self.sessions.as_ref()?.session(id).await.ok()??;
+        (record.origin.starts_with(SSO_ORIGIN) && record.kind == SessionKind::Browser)
+            .then_some(record)
+    }
+
+    /// The origin of the browser session `id`, when the provider opened it:
+    /// what a confirmation there is held against.
+    pub(crate) async fn sso_origin(&self, id: &str) -> Option<String> {
+        self.sso_session(id).await.map(|record| record.origin)
+    }
+
+    /// The person of the roster whose session has `origin`, by an account
+    /// of theirs at the provider.
+    fn account_holder(&self, origin: &str) -> Option<String> {
+        self.sso.as_ref()?.person_of(origin)
+    }
+
+    /// Adds single sign-on: people may then sign in with the provider, those
+    /// of the roster with their accounts there. Call
+    /// [`Sso::recall_accounts`] before, or none of them is known.
     #[must_use]
     pub fn with_sso(mut self, sso: Sso) -> Auth {
-        self.sso = Some(Arc::new(sso));
+        self.sso = Some(Arc::new(sso.with_roster(self.roster.clone())));
         self
+    }
+
+    /// Who, of the operators of `roster`, can sign in with the provider: a
+    /// person whose account was signed in with before (ADR 84).
+    #[must_use]
+    pub fn operators_linked(&self, roster: &Roster) -> Vec<String> {
+        self.sso
+            .as_ref()
+            .map(|sso| sso.operators_linked(roster))
+            .unwrap_or_default()
     }
 
     /// The single sign-on use case, when it is on.
@@ -2396,6 +2480,29 @@ impl Auth {
     }
 }
 
+/// Who the session `record`, of the person `name` of the roster, is now:
+/// `person`, while they are there with the role they had when it was opened.
+fn as_person(
+    record: &SessionRecord,
+    name: &str,
+    person: Option<&Person>,
+) -> Result<Principal, String> {
+    match person.map(|person| person.role) {
+        None => Err(format!(
+            "\"{name}\" is no longer a user of this server: their devices are ended"
+        )),
+        Some(role) if role != record.origin_role => Err(format!(
+            "\"{name}\" is now {}, not {}: their devices are ended",
+            role.slug(),
+            record.origin_role.slug()
+        )),
+        Some(role) => Ok(Principal {
+            name: record.principal.name.clone(),
+            role: record.principal.role.min(role),
+        }),
+    }
+}
+
 /// An error of the sessions use case met while serving a request is not the
 /// caller's business: the request goes on as if it carried no session. It
 /// goes to the standard error, which the service manager's log collects.
@@ -2429,7 +2536,7 @@ fn split_credential(token: &str) -> Option<(&str, &str)> {
 /// configuration file does not.
 fn origin_of(hash: &[u8; 32]) -> String {
     let fingerprint = Sha256::digest(hash);
-    format!("token:{}", &hex(&fingerprint)[..16])
+    format!("{TOKEN_ORIGIN}{}", &hex(&fingerprint)[..16])
 }
 
 /// A device's own name for itself, as a program sends it when it asks to
@@ -2579,10 +2686,11 @@ impl paapeos_app::people::Directory for Auth {
                 })
                 .collect(),
             provider: self.sso_name.clone().filter(|_| self.sso.is_some()),
-            provider_operators: self
-                .sso
-                .as_ref()
-                .is_some_and(|sso| !sso.config().roles.operator.is_empty()),
+            provider_operators: self.sso.as_ref().is_some_and(|sso| {
+                !sso.config().roles.operator.is_empty()
+                    || !sso.operators_linked(&self.roster()).is_empty()
+            }),
+            links: self.sso.as_ref().map(|sso| sso.links()).unwrap_or_default(),
         }
     }
 
@@ -2648,6 +2756,26 @@ impl paapeos_app::people::Directory for Auth {
         Auth::revoke_credential(self, by, false, id)
             .await
             .map_err(|error| error.to_string())
+    }
+
+    async fn unlink_account(
+        &self,
+        by: &Principal,
+        name: &str,
+        address: &str,
+    ) -> Result<Option<AuditEvent>, String> {
+        let Some(sso) = &self.sso else {
+            return Ok(None);
+        };
+        let unlinked = sso
+            .unlink(by, name, address, time::now_unix())
+            .await
+            .map_err(|error| error.to_string())?;
+        if unlinked.is_some() {
+            // The sessions it opened, and what they approved, end now.
+            self.reconcile_roster_access(&by.name).await;
+        }
+        Ok(unlinked)
     }
 }
 
@@ -2964,6 +3092,7 @@ mod tests {
             owner: None,
             grant: None,
             generation: 0,
+            cookie_alone: false,
         };
         assert!(caller.csrf_matches(&session.csrf));
         assert!(!caller.csrf_matches(""));

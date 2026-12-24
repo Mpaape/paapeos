@@ -3500,6 +3500,7 @@ dependencies = [
  "base64 0.23.1",
  "clap",
  "clap_mangen",
+ "ed25519-dalek",
  "flate2",
  "futures",
  "paapeos-agent",

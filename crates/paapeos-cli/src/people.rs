@@ -44,11 +44,15 @@ pub(crate) async fn run(
             name,
             role,
             display,
+            accounts,
             test,
         } => {
             let mut fields = object(json!({ "name": name, "role": role.slug() }));
             if let Some(display) = display {
                 fields.insert("display".into(), json!(display));
+            }
+            if !accounts.is_empty() {
+                fields.insert("accounts".into(), json!(accounts));
             }
             (
                 "people_add",
@@ -75,6 +79,25 @@ pub(crate) async fn run(
         PeopleCommand::Sees { name, sections } => (
             "people_set",
             object(json!({ "name": name, "sees": sections })),
+            plain,
+            true,
+        ),
+        PeopleCommand::Accounts {
+            name,
+            unlink: Some(address),
+            yes,
+            ..
+        } => (
+            "people_account_unlink",
+            object(json!({ "name": name, "account": address })),
+            RunOptions { yes: *yes, ..plain },
+            false,
+        ),
+        PeopleCommand::Accounts {
+            name, addresses, ..
+        } => (
+            "people_set",
+            object(json!({ "name": name, "accounts": addresses })),
             plain,
             true,
         ),

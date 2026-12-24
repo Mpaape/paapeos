@@ -146,6 +146,8 @@ pub const SETTINGS_RESTORE: &str = "settings_restore";
 pub const PEOPLE_END_SESSION: &str = "people_end_session";
 /// Revoke a program's credential.
 pub const PEOPLE_REVOKE: &str = "people_revoke_credential";
+/// Unlink a person's account at the identity provider (ADR 84).
+pub const PEOPLE_UNLINK_ACCOUNT: &str = "people_account_unlink";
 /// Add a person (ADR 44).
 pub const PEOPLE_ADD: &str = "people_add";
 /// Change a person: display name, role, sections.
@@ -303,6 +305,17 @@ fn person() -> ActionParam {
     )
 }
 
+/// A person's accounts at the identity provider, in the actions that set
+/// them.
+fn accounts(description: &str) -> ActionParam {
+    object(
+        "accounts",
+        json!({ "type": ["array", "string"], "items": { "type": "string" } }),
+        description,
+    )
+    .optional()
+}
+
 fn optional_text(name: &str, max: u32, description: &str) -> ActionParam {
     text(name, max, description).optional()
 }
@@ -446,9 +459,10 @@ fn settings() -> Vec<ActionSpec> {
                 person(),
                 choice("role", &["operator", "viewer", "member"], "What they may do: operator acts, viewer reads every module, member sees what is shown to all users"),
                 optional_text("display", 64, "The name people read"),
+                accounts("The addresses of their accounts at the identity provider, at most 8: a list, or one per line. Signing in there with one the provider verified is signing in as them"),
                 version(),
             ],
-            ..Native::operator(PEOPLE_ADD, "Add a person", "Add a user to the server. They hold no token: a device is let in for them from /device?for=<name>, with the approver's own proof.")
+            ..Native::operator(PEOPLE_ADD, "Add a person", "Add a user to the server. They hold no token: they sign in with an account at the identity provider, or a device is let in for them from /device?for=<name>, with the approver's own proof.")
         }
         .spec(),
         Native {
@@ -463,9 +477,10 @@ fn settings() -> Vec<ActionSpec> {
                     "Exactly the sections, among those that name their readers, they read: a list of section ids, or one per line",
                 )
                 .optional(),
+                accounts("Exactly the addresses of their accounts at the identity provider, at most 8: a list, or one per line. Taking one out ends the sessions opened with it"),
                 version(),
             ],
-            ..Native::operator(PEOPLE_SET, "Change a person", "Rename a person (their display name), change their role, or choose the sections they read. Their name never changes.")
+            ..Native::operator(PEOPLE_SET, "Change a person", "Rename a person (their display name), change their role, choose the sections they read, or set their accounts at the identity provider. Their name never changes.")
         }
         .spec(),
         Native {
@@ -520,6 +535,16 @@ fn settings() -> Vec<ActionSpec> {
             confirm: Some("Revoke this credential? The program holding it is refused from now on."),
             params: vec![text("id", 64, "The credential's id, as GET /api/v1/credentials lists it")],
             ..Native::operator(PEOPLE_REVOKE, "Revoke a credential", "Revoke a program's credential. The last way an operator has in is never revoked.")
+        }
+        .spec(),
+        Native {
+            destructive: true,
+            confirm: Some("Unlink {account} from {name}? The sessions opened with it end; the next sign-in with this verified address links it again."),
+            params: vec![
+                person(),
+                text("account", 254, "The address of the account, one of theirs"),
+            ],
+            ..Native::operator(PEOPLE_UNLINK_ACCOUNT, "Unlink an account", "Forget which account at the identity provider an address of a person is, for when it was replaced there. The address stays theirs: the next sign-in with it, verified by the provider, links it anew.")
         }
         .spec(),
     ]
