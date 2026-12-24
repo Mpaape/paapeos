@@ -93,9 +93,8 @@ Restart paapeOS.
 
 ## 4. Sign in
 
-Open `https://paapeos.example.com/login`. Above the token form there is now
-**Sign in with Example ID**. Tick "Remember this device" if this is your own
-device, and press it.
+Open `https://paapeos.example.com/login`. The first button is now
+**Sign in with Example ID**. Press it.
 
 Your browser goes to the provider; sign in there as you always do. It comes
 back to paapeOS, which shows "Signed in" for a moment and opens the page
