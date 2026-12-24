@@ -603,6 +603,31 @@ async fn a_device_let_in_today_neither_makes_administrators_nor_removes_older_de
     assert_eq!(offered.status, StatusCode::OK);
 }
 
+/// Nobody proves again who they are to approve (ADR 86): a copied cookie must
+/// leave no administrator nor reader behind once its session is ended.
+#[tokio::test]
+async fn who_reads_everything_ends_with_the_session_that_let_them_in_and_a_member_stays() {
+    let roster = format!("{PEOPLE}\n[people.vic]\nrole = \"viewer\"\n");
+    let (server, phone, _) = house(&roster).await;
+    let (copied, _) = sign_in(&server, OPERATOR, PHONE, true).await;
+    let thief = Home::of(&server, &copied).await;
+    let mut let_in = Vec::new();
+    for name in ["vic", "Ana+Lima"] {
+        let (waiting, code) = asks(&server, &format!("name={name}")).await;
+        let id = thief.look().await["requests"][0]["id"].clone();
+        let answered = thief.answer(id.as_str().unwrap(), json!({ "answer": code }));
+        assert_eq!(answered.await.status, StatusCode::OK, "{name}");
+        let_in.push(collects(&server, &waiting).await);
+    }
+    assert!(is_in(&server, &let_in[0]).await && is_in(&server, &let_in[1]).await);
+    let home = Home::of(&server, &phone).await;
+    let path = format!("/api/v1/sessions/{}", session_id(&server, &copied).await);
+    let ended = home.ask("DELETE", &path, Value::Null).await;
+    assert_eq!(ended.status, StatusCode::OK, "{}", ended.body);
+    assert!(!is_in(&server, &let_in[0]).await, "the viewer");
+    assert!(is_in(&server, &let_in[1]).await, "the member");
+}
+
 #[tokio::test]
 async fn a_device_that_does_not_approve_is_shown_nothing_and_answers_nothing() {
     let (server, phone, _) = house(PEOPLE).await;

@@ -340,6 +340,14 @@ mod tests {
             assert_eq!(logins.invite(&by, new, 100).await, Ok(lasts), "{role:?}");
         }
         assert_eq!(logins.invitations(101).await.len(), 3);
+        // Only who reads or changes everything ends with the inviter's session.
+        let made = logins.invitations.lock().await;
+        let ends: Vec<_> = made
+            .iter()
+            .map(|one| one.grant.approved_by.clone())
+            .collect();
+        drop(made);
+        assert_eq!(ends, [None, Some("s1".into()), Some("s1".into())]);
         let later = logins.invitations(100 + INVITATION_TTL).await;
         assert_eq!(later.len(), 1, "{later:?}");
         assert_eq!((later[0].person.as_str(), later[0].made), ("ana1", true));

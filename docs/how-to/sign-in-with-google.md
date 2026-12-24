@@ -96,8 +96,8 @@ paapeOS holds the person to the account, not to the address.
 
 ## Confirm that it is you
 
-Giving somebody an account in Settings, or inviting their device, asks for a
-new proof that it is you. A device that waits to be approved asks for its
+Giving somebody an account in Settings, or a program a credential that may
+change things, asks for a new proof that it is you. A device that waits to be approved asks for its
 verification code instead ([how](sign-in-on-a-new-device.md)). Google
 does not say when somebody typed their password, so it cannot give that proof.
 There are three ways:

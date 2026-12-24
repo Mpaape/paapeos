@@ -146,8 +146,8 @@ It shows a code. In the browser, open **Devices**, then **Approve a device**,
 type the code to see what asks, and type it again to approve it, as viewer
 unless you choose **Change**.
 
-Some things ask for more than your being signed in: inviting somebody's device,
-or giving somebody an account in Settings. There, **Sign in again with Example
+Some things ask for more than your being signed in: giving somebody an account
+in Settings, or a program a credential that may change things. There, **Sign in again with Example
 ID** has Example ID ask for your password again, even though you are signed in
 there, and counts for five minutes. Signing out and back in is not
 enough: while your session at the provider is open, it lets you straight

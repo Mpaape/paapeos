@@ -82,7 +82,7 @@ The command shows what asks, from where and since when, and takes the code once:
 **ADR 12 and 44: to admit an administrator, or another user's device, the approver proves who they are again.** No longer asked on `/device`.
 
 - *Opens:* a copy of an administrator's cookie admits the thief's own device as administrator.
-- *Answers:* what a session approved ends with it when the copy is found by the rotation of its secret, or the session is revoked. The code is typed, so a page under the thief's control cannot have the owner tap it. Every administrator is told at once.
+- *Answers:* what a session approved ends with it when the copy is found by the rotation of its secret, or the session is revoked: the approver's own devices, and another administrator's or a viewer's that it let in or invited. A member's stays, so that ending an administrator's old phone puts no member out. The code is typed, so a page under the thief's control cannot have the owner tap it. Every administrator is told at once.
 - *Not answered:* a program that runs on the approver's own unlocked device.
 
 **ADR 84: a new account that may sign in is added after a token typed or a proof at the provider.** The server's own command is a third proof, for five minutes in the browser it let in, and for whatever still asks who one is (an invitation, a program that may act). The administrator this decision is for has neither of the other two.
@@ -117,7 +117,7 @@ The command shows what asks, from where and since when, and takes the code once:
 - *Opens:* a stolen link shows a name.
 - *Answers:* the same holder could take the whole grant. The role and the inviter stay hidden. The question is asked with the ticket in the body, from this site only, and is limited. A preview of the link still learns nothing, because the ticket is in the fragment. A ticket that is spent, expired or unknown gets one answer.
 
-**ADR 44: the inviter proves who they are again.** No longer asked, as for an approval: the first day of a device and the notice to every administrator stand in its place.
+**ADR 44: the inviter proves who they are again.** No longer asked, as for an approval: the first day of a device, the notice to every administrator, and that an administrator's or a viewer's device ends with the session that invited it, stand in its place. Giving a person an account at the identity provider keeps its proof (ADR 84): that way in would outlive the session.
 
 **ADR 44: the operator names the user, in Settings.** The asking device types a name, and approving may create the user.
 

@@ -1021,7 +1021,7 @@ impl DeviceLogins {
                 device,
                 // Shown in the person's own list of devices: who let it in.
                 approved_from: format!("{}, {}", by.principal.name, by.device),
-                approved_by: None,
+                approved_by: ends_with(by, role),
                 reads: Vec::new(),
                 owner_generation: None,
                 remember: true,
@@ -1982,7 +1982,7 @@ impl DeviceLogins {
             device: pending.device.clone(),
             // Shown in the person's own list of devices: who let it in.
             approved_from: format!("{}, {}", by.principal.name, by.device),
-            approved_by: None,
+            approved_by: ends_with(by, person.role),
             // Nobody grants what is another person's.
             reads: Vec::new(),
             owner_generation: None,
@@ -2338,16 +2338,15 @@ impl DeviceLogins {
     }
 }
 
-/// What a device let in by the server's command, or as its first
-/// administrator, collects: a session of `person` that rests on the roster.
-/// Whether `record` is of a device let in with the server's own command. What
-/// a person approved names their device and their session, and what they
-/// invited says who did.
+/// Whether `record` is of a device let in with the server's own command: no
+/// session and no person stands in its approver's place.
 #[must_use]
 pub fn let_in_by_the_server(record: &SessionRecord) -> bool {
-    record.approved_by.is_none() && record.approved_from.as_deref() == Some(SERVER)
+    record.approved_by.as_deref() == Some(SERVER_ORIGIN)
 }
 
+/// What a device let in by the server's command, or as its first
+/// administrator, collects: a session of `person` that rests on the roster.
 fn local_grant(pending: &Pending, person: &Principal, generation: u64) -> Grant {
     Grant {
         principal: person.clone(),
@@ -2366,6 +2365,14 @@ fn local_grant(pending: &Pending, person: &Principal, generation: u64) -> Grant 
             made: false,
         },
     }
+}
+
+/// The session a device let in for another person ends with, when that one is
+/// found copied or is revoked. The approver proves nothing again (ADR 86), so
+/// a copy of their cookie must leave nobody behind who reads or changes
+/// everything; a member's device stays when an administrator's goes.
+fn ends_with(by: &Approver, role: Role) -> Option<String> {
+    by.session.clone().filter(|_| role.may_read())
 }
 
 /// The index of the request waiting with the user code, or the id, that
