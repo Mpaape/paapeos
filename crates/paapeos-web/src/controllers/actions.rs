@@ -21,6 +21,7 @@ use paapeos_app::screens::security::plan_blocks;
 use paapeos_app::screens::Texts;
 use paapeos_app::ActionError;
 use paapeos_core::api::actions::ErrorKind;
+use paapeos_core::api::apps::ActionDone;
 use paapeos_core::api::commands::{CommandAnswer, CommandRequest};
 use paapeos_core::api::pool::DrainRequest;
 use paapeos_core::exposure::enforce::ApplyAnswer;
@@ -537,7 +538,8 @@ async fn network(
 /// Runs [`Command::Call`]: the screen's fixed arguments, with a form's
 /// fields read by the type the catalog gives each parameter, through the
 /// one execution path of the catalog. A form of an app comes back with what
-/// is wrong beside each field, as the core's own do.
+/// is wrong beside each field, as the core's own do, and with what the app
+/// says it could not do.
 async fn call_from_screen(state: &Shared, tx: &Texts<'_>, command: Command, values: Values) -> Ran {
     use paapeos_core::api::actions::{CallRequest, OperationState};
     use paapeos_core::apps::{is_app_action, ParamKind};
@@ -585,6 +587,11 @@ async fn call_from_screen(state: &Shared, tx: &Texts<'_>, command: Command, valu
         };
     }
     let written = if own { values.clone() } else { Values::new() };
+    let apps = state
+        .service
+        .installed_apps()
+        .filter(|_| !written.is_empty());
+    let before = apps.and_then(|apps| apps.form_kept(&command, tx));
     // A form may give each key of an object parameter as a field of its
     // own (`options.filter`): a JSON value, or else text.
     let dotted: Vec<String> = values
@@ -647,6 +654,25 @@ async fn call_from_screen(state: &Shared, tx: &Texts<'_>, command: Command, valu
     {
         Ok(Called::Ran(answer)) => {
             let operation = answer.operation;
+            // What the app says it could not do is read in the form itself.
+            if let Some(apps) = apps.filter(|_| operation.state == OperationState::Failed) {
+                let done = operation.result.clone();
+                let done = done
+                    .and_then(|done| serde_json::from_value::<ActionDone>(done).ok())
+                    .filter(|done| done.answered);
+                if done.is_some() {
+                    let sent = Filled {
+                        command: &command,
+                        values: &written,
+                        arguments: &arguments,
+                        before: before.as_ref(),
+                        answer: done.as_ref(),
+                    };
+                    if let Some(again) = apps.form_again(sent, tx).await {
+                        return Ran::Screen(StatusCode::UNPROCESSABLE_ENTITY, again);
+                    }
+                }
+            }
             let (status, tone, key, said) = match operation.state {
                 OperationState::Succeeded => (
                     StatusCode::OK,
@@ -713,16 +739,16 @@ async fn call_from_screen(state: &Shared, tx: &Texts<'_>, command: Command, valu
             Ran::Screen(StatusCode::OK, screen)
         }
         Err(CallError { body, .. }) => {
-            if let Some(apps) = state.service.installed_apps() {
-                if body.kind == ErrorKind::Invalid && !written.is_empty() {
-                    let sent = Filled {
-                        command: &command,
-                        values: &written,
-                        arguments: &arguments,
-                    };
-                    if let Some(again) = apps.form_again(sent, tx).await {
-                        return Ran::Screen(StatusCode::UNPROCESSABLE_ENTITY, again);
-                    }
+            if let Some(apps) = apps.filter(|_| body.kind == ErrorKind::Invalid) {
+                let sent = Filled {
+                    command: &command,
+                    values: &written,
+                    arguments: &arguments,
+                    before: before.as_ref(),
+                    answer: None,
+                };
+                if let Some(again) = apps.form_again(sent, tx).await {
+                    return Ran::Screen(StatusCode::UNPROCESSABLE_ENTITY, again);
                 }
             }
             let status = StatusCode::from_u16(body.kind.status())

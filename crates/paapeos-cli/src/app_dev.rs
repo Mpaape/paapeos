@@ -777,9 +777,17 @@ pub async fn check(url: &str, secret: Option<&str>, timeout: Duration, seen: &Se
     }
 
     for action in &manifest.actions {
+        let mut detail =
+            "not called: an action changes something; run it from paapeOS once installed"
+                .to_string();
+        if buttons.forms.contains(action.id.as_str()) {
+            detail.push_str(
+                ". A failure may name a \"param\" of its form: that is seen only in an answer",
+            );
+        }
         checks.push(Check::note(
             format!("action {}", action.id.as_str()),
-            "not called: an action changes something; run it from paapeOS once installed",
+            detail,
         ));
     }
     checks
@@ -792,6 +800,8 @@ struct Buttons {
     kept: usize,
     /// The actions some screen offers, whoever may press them.
     offered: BTreeSet<String>,
+    /// The actions some screen has a form for.
+    forms: BTreeSet<String>,
 }
 
 impl Buttons {
@@ -961,6 +971,7 @@ fn form(
         return Err((why, true));
     }
     buttons.offered.insert(declared.id.to_string());
+    buttons.forms.insert(declared.id.to_string());
     match seen.refused(manifest, declared) {
         Some(why) => Err((why, false)),
         None => Ok(()),

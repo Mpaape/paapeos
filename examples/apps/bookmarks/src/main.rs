@@ -202,7 +202,7 @@ impl App for Bookmarks {
 
     async fn action(
         &self,
-        _: &Caller,
+        caller: &Caller,
         action: &str,
         request: ActionRequest,
     ) -> Result<ActionAnswer, AppError> {
@@ -212,17 +212,34 @@ impl App for Bookmarks {
             "add" => {
                 let url = request.text("url").unwrap_or_default().trim().to_string();
                 if !(url.starts_with("https://") || url.starts_with("http://")) {
-                    return Ok(ActionAnswer::failed(
-                        "the address must start with https:// or http://",
+                    // About one parameter: read under its field.
+                    return Ok(ActionAnswer::failed_at(
+                        "url",
+                        say(
+                            caller,
+                            "The address must start with https:// or http://.",
+                            "La dirección debe empezar por https:// o http://.",
+                            "O endereço deve começar com https:// ou http://.",
+                        ),
                     ));
                 }
                 if title.is_empty() {
-                    return Ok(ActionAnswer::failed("a bookmark needs a title"));
+                    let why = say(
+                        caller,
+                        "Write a title.",
+                        "Escribe un título.",
+                        "Escreva um título.",
+                    );
+                    return Ok(ActionAnswer::failed_at("title", why));
                 }
                 if items.iter().any(|item| item.title == title) {
-                    return Ok(ActionAnswer::failed(format!(
-                        "{title} is already a bookmark"
-                    )));
+                    let why = say(
+                        caller,
+                        "A bookmark with this title already exists.",
+                        "Ya existe un marcador con este título.",
+                        "Já existe um favorito com este título.",
+                    );
+                    return Ok(ActionAnswer::failed_at("title", why));
                 }
                 let mut next = items.clone();
                 next.push(Bookmark {
@@ -240,7 +257,12 @@ impl App for Bookmarks {
                     &format!("Bookmark added: {title}"),
                     Some(&url),
                 );
-                Ok(ActionAnswer::succeeded(format!("{title} was added")))
+                Ok(ActionAnswer::succeeded(say(
+                    caller,
+                    &format!("{title} was added"),
+                    &format!("{title} se añadió"),
+                    &format!("{title} foi adicionado"),
+                )))
             }
             "remove" => {
                 let next: Vec<Bookmark> = items
@@ -249,13 +271,23 @@ impl App for Bookmarks {
                     .cloned()
                     .collect();
                 if next.len() == items.len() {
-                    return Ok(ActionAnswer::failed(format!("{title} is not a bookmark")));
+                    return Ok(ActionAnswer::failed(say(
+                        caller,
+                        &format!("{title} is not a bookmark"),
+                        &format!("{title} no es un marcador"),
+                        &format!("{title} não é um favorito"),
+                    )));
                 }
                 if let Err(error) = self.save(&next) {
                     return Ok(ActionAnswer::failed(error));
                 }
                 *items = next;
-                Ok(ActionAnswer::succeeded(format!("{title} was removed")))
+                Ok(ActionAnswer::succeeded(say(
+                    caller,
+                    &format!("{title} was removed"),
+                    &format!("{title} se eliminó"),
+                    &format!("{title} foi removido"),
+                )))
             }
             _ => Err(AppError::NotFound),
         }
