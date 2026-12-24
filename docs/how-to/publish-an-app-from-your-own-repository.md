@@ -12,7 +12,8 @@ which is what its workflows are written for. The test
 `crates/paaped/tests/app_sdk_end_to_end.rs` follows it, from an empty
 directory to the second version on a real server, with the steps of `ci.yml`
 and of the release job run from their files and a local directory in the
-place of GitHub.
+place of GitHub. It does not build the container image, nor the programs for
+both architectures.
 
 ## 1. Push the repository
 
@@ -102,16 +103,18 @@ paapeos app update notes --grant-action wave --grant-action unwave
 
 ## 6. Take a newer version
 
-Release it as in step 2, with the version raised. The server is told of it,
-and with `[updates] apply = true` one command takes its manifest:
+Release it as in step 2, with the version raised. The server offers it after
+it next reads the index, and with `[updates] apply = true` one command takes
+its manifest:
 
 ```sh
-paapeos updates scan        # look now; else within twelve hours
+paapeos updates scan        # read it now; else within twelve hours
 paapeos updates show app:apps/notes/notes
 paapeos updates apply app:apps/notes/notes
 ```
 
-What was granted stays. Updating the program that runs is yours to do.
+What was granted and is still asked for stays granted. Updating the program
+that runs is yours to do.
 
 ## A private repository
 
