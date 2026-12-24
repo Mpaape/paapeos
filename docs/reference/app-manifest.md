@@ -160,7 +160,7 @@ At most 16.
 | `id` | yes | Local id. |
 | `placement` | yes | `overview` (one block, `cards` or `notice`), `section` (after the section's own blocks) or `screen` (a screen of its own). |
 | `title`, `titles` | yes, no | 1 to 120 characters. |
-| `blocks` | yes | The block types it may send: `hero`, `table`, `cards`, `notice`, `chart` ([cleaned and limited](blocks.md#chart) as the core's own) and, for `section` and `screen`, [`form`](#forms). Not empty, no repeats. Any other block is dropped. A paapeOS older than 0.15.1 refuses a manifest that lists `form`: say so in `app.paapeos`. |
+| `blocks` | yes | The block types it may send: `hero`, `table`, `cards`, `notice`, `chart` ([cleaned and limited](blocks.md#chart) as the core's own) and, for `section` and `screen`, [`form`](#forms) and [`days`](blocks.md#days). Not empty, no repeats. Any other block is dropped. A paapeOS older than 0.15.1 refuses a manifest that lists `form`, and one older than 0.16.0 a manifest that lists `days`: say so in `app.paapeos`. |
 | `screen` | yes | The local id the app serves at `GET /paapeos/v1/screens/{screen}`. |
 | `refresh_seconds` | no | 10 to 86 400; 30 by default. How long the core reuses the answer, for the person it was given to: another person, or the same one with another role, makes the core ask again. |
 
@@ -242,7 +242,7 @@ At most 32.
 | `id` | yes | Local id. |
 | `title`, `titles` | yes, no | 1 to 120 characters. |
 | `severity` | yes | `info`, `warning` or `critical`. |
-| `notify` | no | `off` (the default: recorded only) or `opt_in` (a person may subscribe), which needs `permissions.notify = true`. |
+| `notify` | no | `off` (the default: recorded only) or `opt_in` (a person may subscribe, and [one person may be told](#a-notice-for-one-user)), which needs `permissions.notify = true`. |
 | `attention` | no | Whether an unresolved event needs attention. |
 
 ## `[search]`
@@ -322,7 +322,7 @@ devices of one person share it, and nobody else does.
 | `GET <health.path>` | `health` | A status in `expect_status`; the body is not read. |
 | `GET /paapeos/v1/screens/{screen}` | `overview`, `screen` | `{"blocks": [...]}`: [screen blocks](blocks.md). Anything else in the object (`module`, `title`) is ignored. |
 | `POST /paapeos/v1/actions/{id}` | `actions` | Body `{"request_id", "params"}`; answer `{"outcome": "succeeded" \| "failed", "message", "param"?}`; `param` is [the parameter a failure is about](#forms). Carry out one `request_id` at most once; [two presses have two](#buttons). |
-| `GET /paapeos/v1/events?after={cursor}` | `notifications` | `{"events": [{"id", "key", "text", "url"?, "resolved"?}], "next": "<cursor>"}`. Honour `after`: what was sent before it is not sent again. `next` is printable text of at most 512 bytes and, with events, differs from `after`: a page of events without such a cursor is not published. |
+| `GET /paapeos/v1/events?after={cursor}` | `notifications` | `{"events": [{"id", "key", "text", "url"?, "resolved"?, "person"?, "screen"?, "item"?}], "next": "<cursor>"}`. Honour `after`: what was sent before it is not sent again. `next` is printable text of at most 512 bytes and, with events, differs from `after`: a page of events without such a cursor is not published. |
 | `GET /paapeos/v1/search?q={query}&limit={n}` | `search` | `{"results": [{"kind", "title", "subtitle"?, "url"?, "screen"?}]}`. |
 
 ### What the core does with an answer
@@ -333,8 +333,11 @@ Everything is untrusted data:
   becomes a notice. Only the widget's declared block types are kept, at most
   32 blocks, 200 rows and 16 columns per table (cells cut or padded to the
   columns), 64 cards per block, 16 facts, lines, meters or tags, 64 trend
-  points, 4 series of 360 points per chart (and 32 bytes of its unit), 2 KiB
-  per text, control characters removed. A link, a card's
+  points, 4 series of 360 points per chart (and 32 bytes of its unit), 92 days
+  of one series or 7 of eight per board of days, 48 bytes of a row's `value`,
+  2 KiB per text, control characters removed. A row's `icon` is kept when it
+  has the form of a name, its `mark` when it is one of the four. The labels of
+  a chart's `axis` are the core's, whatever the app sent. A link, a card's
   address or a card's action is kept only when `http` or `https`. Of the
   commands only [the app's own buttons](#buttons) are kept, and of the forms
   only [the ones for its own actions](#forms), written again. Logs,
@@ -349,9 +352,48 @@ Everything is untrusted data:
 - **Events.** Read at most once a minute, at most 100 a call; an undeclared
   id is dropped; the severity is the declaration's; texts cut to 500
   characters, keys to 128; an address only when `http` or `https`. The
-  cursor is kept before the events are published.
+  cursor is kept before the events are published. One with a `person` is
+  published to nobody: see [below](#a-notice-for-one-user).
 - **Search.** Only declared kinds, at most `max_results`; an address only
   when `http` or `https`; a screen only when the app declares it.
+
+### A notice for one user
+
+An event may be for one person
+([ADR 87](../adr/0087-the-screen-language-of-an-app.md)):
+
+```json
+{ "id": "due", "key": "lease", "text": "The lease ends on Friday.",
+  "person": "4f1c...", "screen": "unread", "item": "lease" }
+```
+
+| Member | Meaning |
+|---|---|
+| `person` | The key the app was given for them in `X-Paapeos-Person`. An event that has the member at all, also as `null`, is for one person and is never published: leave it out of an event for everybody. |
+| `screen` | The id of a widget with `placement = "screen"`, where the notice leads. Any other is dropped. |
+| `item` | Which thing of that screen: 1 to 64 of `A-Z a-z 0-9 _ . -`; dropped otherwise. |
+
+- **It reaches them only after their own yes.** The event is declared with
+  `notify = "opt_in"` and the operator granted `notify`: that lets the app
+  speak. Whether anybody is told is each person's to say, under **Notices for
+  me** on their notifications screen, off until then.
+- **Nobody else reads it**, an operator included. It is in that person's
+  notifications and nowhere else: not in the event log, its stream, the audit
+  log or the server's own log. A message that leaves the server by a route of
+  [`[comms]`](configuration.md#comms) says the app's name, the event's declared
+  title and "Open paapeOS to read it."; the outbox shows operators that one was
+  sent, with those words.
+- **The app is not told what became of it.** A key it guessed, a person who
+  left, one who may no longer open the app and one who did not say yes get the
+  same answer: none.
+- `resolved` marks the notice with the same `id` and `key` as read, and tells
+  nothing. Sent again with the same `key`, it takes the place of the one before.
+- At most 20 a day (UTC) for one person and one app. The rest are dropped, and
+  the operators are told once that day that the app sent too many, without its
+  words or the person's name.
+- **A paapeOS older than 0.16.0 would publish it to every subscriber.** Send one
+  only to a server whose `X-Paapeos-Version` is 0.16.0 or newer. The router of
+  the kit leaves them out for an older one, and moves the cursor past them.
 
 ### Buttons
 

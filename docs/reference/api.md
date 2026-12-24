@@ -1140,7 +1140,7 @@ The native actions: `restart_workload`, `pool_enrol`, `pool_submit`,
 `comms_retry`, `network_act`, `networking_speedtest`, `home_act`, `media_watch`, `media_request`, `media_request_cancel`, `media_subtitle`, `gaming_wake`, `gaming_wake_cancel`, `gaming_play`, `gaming_release`, `games_send`, `consoles_select`, `consoles_set`, `consoles_restore`, `messages_read`, `messages_reply`,
 `study_new_deck`, `study_add`, `study_review`, `study_delete_deck`,
 `study_delete_card`, `studio_image_generate`, `studio_video_submit`,
-`studio_build`, `reports_solve`, `notifications_read`, `notifications_choose` and the fourteen `updates_*` actions
+`studio_build`, `reports_solve`, `notifications_read`, `notifications_choose`, `notifications_choose_app` and the fourteen `updates_*` actions
 (ADR 34, ADR 59), each listed while its module is on.
 An app's texts (title, confirmation, parameter labels) are untrusted. An app's
 action [for members](app-manifest.md#actions-of-the-household) is listed only to
