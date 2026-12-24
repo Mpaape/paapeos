@@ -1113,8 +1113,24 @@ fn core_catalog() -> Vec<Route> {
             "POST",
             "/login/device",
             Page,
-            "Ask for a code to be approved from a signed-in device; same site only",
+            "Ask to be let in (name, next; server, again or cancel): shows a verification code; same site only",
             || post(device::start),
+        )
+        .with(Access::Public),
+        route(
+            "GET",
+            "/login/device/state",
+            Page,
+            "How the request of this browser stands, for the waiting page's script: waiting, quiet, answered or none",
+            || get(device::waiting_state),
+        )
+        .with(Access::Public),
+        route(
+            "POST",
+            "/login/administrator",
+            Page,
+            "Create the first administrator (name), for the browser that paaped approve let in; same site only, audited",
+            || post(device::administrator),
         )
         .with(Access::Public),
         route(
@@ -1161,7 +1177,7 @@ fn core_catalog() -> Vec<Route> {
             "GET",
             "/device",
             Page,
-            "Approve a device (code): shows what asks to sign in; changes nothing",
+            "Approve a device: what asks to sign in, the request of code or the newest one; changes nothing",
             || get(device::approve_page),
         )
         .with(Access::Act)
@@ -1170,7 +1186,7 @@ fn core_catalog() -> Vec<Route> {
             "POST",
             "/device",
             Page,
-            "Approve or deny a device (code, role, decision, csrf; token to grant operator, remember for a browser); audited",
+            "Answer a request (code, csrf; choice or typed with the verification code, who, role, term; or decision=deny); one answer each, audited",
             || post(device::decide),
         )
         .with(Access::Act)
@@ -2603,6 +2619,14 @@ fn core_catalog() -> Vec<Route> {
         .for_members(),
         route(
             "GET",
+            "/shell/wallpapers/night-city.webp",
+            System,
+            "The city behind the pages of signing in, served whether or not the shell is on",
+            || get(system::night_city),
+        )
+        .with(Access::Public),
+        route(
+            "GET",
             "/shell/wallpapers/{file}",
             System,
             "A built-in wallpaper of the shell, drawn as SVG",
@@ -2635,7 +2659,7 @@ fn core_catalog() -> Vec<Route> {
             "GET",
             "/assets/{file}",
             System,
-            "Files of the web interface: app.css, pwa.js, icon.svg and the app icons",
+            "Files of the web interface: app.css, pwa.js, those of the sign-in pages, icon.svg and the app icons",
             || get(system::asset),
         ),
         route(

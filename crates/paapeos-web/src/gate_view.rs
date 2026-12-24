@@ -1,0 +1,1117 @@
+//! The pages of whoever is not in yet, and the one that lets them in (ADR
+//! 86): signing in, setting up a new server, waiting, and answering a
+//! device's request.
+//!
+//! One skeleton for all of them, whose measures are in `assets/gate.css`: the
+//! city, what its moon says (the hour, or the verification code), the
+//! wordmark, and a panel with a title, a zone, two places for controls and a
+//! last line. The panel's title, first control and last line keep their
+//! places from one state to the next. `assets/gate.js` adds what a script can;
+//! every page works without it.
+
+use crate::auth::{CommandLine, Door, Installation, DEVICE_LOGIN_PATH};
+use crate::controllers::device::{ADMINISTRATOR_PATH, APPROVE_PATH};
+use crate::icons::icon;
+use crate::percent_encode;
+use crate::views::Ctx;
+use maud::{html, Html, DOCTYPE};
+use paapeos_app::device_login::{Asking, Waiting, NAME_MAX, REQUEST_TTL};
+use paapeos_core::model::{time, Principal, Role};
+use paapeos_core::people::Own;
+use paapeos_core::session::SessionKind;
+use std::time::Duration;
+
+/// What the moon says.
+enum Moon<'a> {
+    /// The hour of the reader's device, which the script writes.
+    Hour,
+    /// The verification code.
+    Code(&'a str),
+}
+
+/// The height of the panel's zone.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Frame {
+    /// Two lines of text, or a field.
+    Base,
+    /// A sentence, a label and a command.
+    Line,
+    /// What asks, for whom, and how to answer.
+    Asks,
+    /// As tall as its choices.
+    Form,
+}
+
+impl Frame {
+    fn class(self) -> &'static str {
+        match self {
+            Frame::Base => "panel",
+            Frame::Line => "panel with-line",
+            Frame::Asks => "panel asks",
+            Frame::Form => "panel form",
+        }
+    }
+}
+
+/// One panel.
+struct Panel<'a> {
+    title: &'a str,
+    frame: Frame,
+    zone: Html,
+    /// The controls, one below the other.
+    acts: Html,
+    /// The last line; none leaves the space of a panel's edge.
+    last: Option<Html>,
+}
+
+/// The whole page. `refresh` is after how many seconds it loads itself again
+/// where no script runs.
+fn gate(cx: &Ctx, moon: &Moon, refresh: Option<u64>, panel: &Panel) -> Html {
+    let version = cx.version;
+    html! {
+        (DOCTYPE)
+        html lang=(cx.lang.code()) {
+            head {
+                meta charset="utf-8";
+                meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover";
+                meta name="color-scheme" content="dark";
+                meta name="theme-color" content="#08070f";
+                @if let Some(seconds) = refresh {
+                    noscript { meta http-equiv="refresh" content=(seconds); }
+                }
+                title { (panel.title) " · paapeOS" }
+                link rel="stylesheet" href=(format!("/assets/gate.css?v={version}"));
+                link rel="icon" href=(format!("/assets/icon.svg?v={version}")) type="image/svg+xml";
+                link rel="apple-touch-icon" href="/assets/apple-touch-icon.png";
+                link rel="manifest" href="/manifest.webmanifest";
+                meta name="apple-mobile-web-app-capable" content="yes";
+                meta name="mobile-web-app-capable" content="yes";
+                meta name="application-name" content="paapeOS";
+                script src=(format!("/assets/pwa.js?v={version}")) defer {}
+                script src=(format!("/assets/gate.js?v={version}")) defer {}
+            }
+            body {
+                div class="sky" {
+                    @match moon {
+                        Moon::Hour => {
+                            p class="day" data-day="" {}
+                            p class="moon hour" data-hour="" aria-hidden="true" {}
+                        },
+                        Moon::Code(code) => {
+                            p class=(if code.len() > 2 { "moon code long" } else { "moon code" })
+                                role="img" aria-label=(cx.t("wait.code").replace("{code}", &spaced(code))) { (spaced(code)) }
+                        },
+                    }
+                }
+                main id="main" class="gate" {
+                    div class="column" {
+                        a class="wordmark" href="/" { "paapeOS" }
+                        section class=(panel.frame.class()) {
+                            h1 { (panel.title) }
+                            div class="zone" { (panel.zone) }
+                            div class="acts" { (panel.acts) }
+                            @match &panel.last {
+                                Some(last) => { div class="last" { (last) } },
+                                None => { div class="end" {} },
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// A code as it is read aloud: six digits in two groups.
+fn spaced(code: &str) -> String {
+    if code.len() == 6 && code.is_ascii() {
+        format!("{} {}", &code[..3], &code[3..])
+    } else {
+        code.to_string()
+    }
+}
+
+/// The sentence `key` with the verification code in it, set apart.
+fn with_code(cx: &Ctx, key: &str, code: &str) -> Html {
+    let text = cx.t(key);
+    html! {
+        p {
+            @match text.split_once("{code}") {
+                Some((before, after)) => { (before) b { (spaced(code)) } (after) },
+                None => { (text) },
+            }
+        }
+    }
+}
+
+fn sentence(text: &str) -> Html {
+    html! { p { (text) } }
+}
+
+fn problem(text: &str) -> Html {
+    html! { p class="problem" role="alert" { (icon("alert")) span { (text) } } }
+}
+
+/// A link that is one of the two controls.
+fn link(href: &str, label: &str, primary: bool) -> Html {
+    html! { a class=(if primary { "button primary" } else { "button" }) href=(href) { (label) } }
+}
+
+/// `path` of the sign-in page, going on to `next`.
+fn onward(path: &str, next: &str) -> String {
+    if next == "/" {
+        return path.to_string();
+    }
+    let join = if path.contains('?') { '&' } else { '?' };
+    format!("{path}{join}next={}", percent_encode(next))
+}
+
+/// The page of the applications, by its name on each size.
+fn applications(cx: &Ctx) -> Html {
+    html! {
+        a class="on-phone" href="/get" { (cx.t("auth.get_app")) }
+        a class="on-computer" href="/get" { (cx.t("auth.applications")) }
+    }
+}
+
+fn with_token(cx: &Ctx, next: &str) -> Html {
+    html! { a href=(onward("/login?with=token", next)) { (cx.t("auth.with_token")) } }
+}
+
+/// The other ways: the applications, a token, and the server's certificate
+/// where devices do not know it.
+fn ways(cx: &Ctx, page: &SignIn) -> Html {
+    html! {
+        (applications(cx))
+        (with_token(cx, page.next))
+        @if page.own_authority { a href="/trust" { (cx.t("auth.certificate")) } }
+    }
+}
+
+fn back(cx: &Ctx, href: &str) -> Html {
+    html! { a href=(href) { (cx.t("auth.back")) } }
+}
+
+/// The identity provider's button. The way of the provider's own rules for
+/// its mark is `feat/provider-accounts`'.
+fn provider_button(cx: &Ctx, provider: &str, next: &str, remembers: bool) -> Html {
+    html! {
+        form method="post" action="/login/sso" {
+            input type="hidden" name="next" value=(next);
+            @if remembers { input type="hidden" name="remember" value="on"; }
+            button type="submit" class="button primary" { (cx.t("auth.with_provider").replace("{provider}", provider)) }
+        }
+    }
+}
+
+fn name_field(cx: &Ctx, value: &str, wrong: bool) -> Html {
+    html! {
+        label class="field" {
+            input name="name" type="text" required maxlength=(NAME_MAX) autocomplete="name" autocapitalize="words" spellcheck="false" value=(value) aria-invalid=[wrong.then_some("true")];
+            span { (cx.t("auth.name")) }
+        }
+    }
+}
+
+/// The form that asks for access: hidden fields around `inside`.
+fn ask_form(next: &str, by_server: bool, itself: bool, inside: &Html) -> Html {
+    html! {
+        form method="post" action=(DEVICE_LOGIN_PATH) data-ask=[itself.then_some("")] {
+            input type="hidden" name="next" value=(next);
+            @if by_server { input type="hidden" name="server" value="on"; }
+            (inside)
+        }
+    }
+}
+
+/// What the sign-in page is made from.
+pub(crate) struct SignIn<'a> {
+    pub(crate) door: Door,
+    /// The page to go to once signed in.
+    pub(crate) next: &'a str,
+    /// The identity provider's name, when single sign-on is on.
+    pub(crate) provider: Option<&'a str>,
+    /// Whether a device may be remembered: users can be kept too.
+    pub(crate) remembers: bool,
+    /// Whether a browser may be let in from another device.
+    pub(crate) by_device: bool,
+    /// The way the reader chose.
+    pub(crate) with: With,
+    /// What went wrong, by its text key.
+    pub(crate) problem: Option<&'a str>,
+    /// What else is said once: that a sign-in ended, for one.
+    pub(crate) notice: Option<&'a str>,
+    /// Whether the server's certificate is of its own authority (ADR 33).
+    pub(crate) own_authority: bool,
+    /// The name typed before.
+    pub(crate) name: &'a str,
+    /// This server's address, to send to the administrator.
+    pub(crate) address: &'a str,
+}
+
+/// The way in a reader chose on the sign-in page.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub(crate) enum With {
+    /// None yet.
+    #[default]
+    Any,
+    /// Another device approves.
+    Device,
+    /// The server's own command approves.
+    Server,
+    /// An API token.
+    Token,
+}
+
+/// The sign-in page, in the state its [`Door`] says.
+pub(crate) fn sign_in(cx: &Ctx, page: &SignIn) -> Html {
+    let said = |sentence_of: Html| match (page.problem, page.notice) {
+        (Some(key), _) => problem(cx.t(key)),
+        (None, Some(key)) => html! { p role="status" { (cx.t(key)) } },
+        (None, None) => sentence_of,
+    };
+    if page.with == With::Token || !page.by_device {
+        return token(cx, page);
+    }
+    if page.with == With::Server && !matches!(page.door, Door::Setup { .. }) {
+        let ask = html! { button type="submit" class="button primary" { (cx.t("wait.ask")) } };
+        let panel = Panel {
+            title: cx.t("none.server"),
+            frame: Frame::Line,
+            zone: said(sentence(cx.t("auth.device_lead"))),
+            acts: ask_form(page.next, true, page.problem.is_none(), &ask),
+            last: Some(back(cx, &onward("/login", page.next))),
+        };
+        return gate(cx, &Moon::Hour, None, &panel);
+    }
+    match page.door {
+        Door::Setup { registered } => setup(cx, page, registered),
+        Door::NoApprover if page.with == With::Any => {
+            let tell = html! {
+                (send_button(cx, page.address, "none.tell", "share", None))
+                p class="note" data-unscripted="" { (page.address) }
+            };
+            let panel = Panel {
+                title: cx.t("auth.title"),
+                frame: Frame::Base,
+                zone: said(sentence(cx.t("none.lead"))),
+                acts: html! {
+                    @match page.provider {
+                        Some(provider) => { (provider_button(cx, provider, page.next, page.remembers)) },
+                        None => { (tell) },
+                    }
+                    (link(&onward("/login?with=server", page.next), cx.t("none.server"), false))
+                },
+                last: Some(ways(cx, page)),
+            };
+            gate(cx, &Moon::Hour, None, &panel)
+        }
+        Door::NoApprover | Door::Ordinary => ordinary(cx, page, &said),
+    }
+}
+
+fn ordinary(cx: &Ctx, page: &SignIn, said: &dyn Fn(Html) -> Html) -> Html {
+    let title = cx.t("auth.title");
+    if let (Some(provider), With::Any) = (page.provider, page.with) {
+        let panel = Panel {
+            title,
+            frame: Frame::Base,
+            zone: said(sentence(
+                &cx.t("auth.with_provider_lead")
+                    .replace("{provider}", provider),
+            )),
+            acts: html! {
+                (provider_button(cx, provider, page.next, page.remembers))
+                (link(&onward("/login?with=device", page.next), cx.t("auth.with_device"), false))
+            },
+            last: Some(ways(cx, page)),
+        };
+        return gate(cx, &Moon::Hour, None, &panel);
+    }
+    // The field is in the zone and its button below it: one form holds both.
+    let form = "ask";
+    let panel = Panel {
+        title,
+        frame: Frame::Base,
+        zone: html! {
+            form id=(form) method="post" action=(DEVICE_LOGIN_PATH) {
+                input type="hidden" name="next" value=(page.next);
+                (name_field(cx, page.name, page.problem.is_some()))
+            }
+        },
+        acts: html! {
+            button type="submit" form=(form) class="button primary" { (cx.t("auth.with_device")) }
+            @match page.problem {
+                Some(key) => { p class="problem" role="alert" { (icon("alert")) span { (cx.t(key)) } } },
+                None => { p class="note" role=[page.notice.map(|_| "status")] { (cx.t(page.notice.unwrap_or("auth.device_lead"))) } },
+            }
+        },
+        last: Some(html! {
+            @if page.provider.is_some() {
+                (back(cx, &onward("/login", page.next)))
+                (with_token(cx, page.next))
+            } @else {
+                (ways(cx, page))
+            }
+        }),
+    };
+    gate(cx, &Moon::Hour, None, &panel)
+}
+
+/// A new server, before this browser asked: it does by itself.
+fn setup(cx: &Ctx, page: &SignIn, registered: bool) -> Html {
+    let none = cx.t(if registered {
+        "setup.never"
+    } else {
+        "setup.none"
+    });
+    let provider = html! {
+        @if let Some(provider) = page.provider { (provider_button(cx, provider, page.next, page.remembers)) }
+    };
+    let panel = if page.remembers {
+        let ask = html! {
+            button type="submit" class=(if page.provider.is_some() { "button" } else { "button primary" }) { (cx.t("wait.ask")) }
+        };
+        Panel {
+            title: cx.t("setup.title"),
+            frame: Frame::Line,
+            zone: html! {
+                (sentence(none))
+                @if let Some(key) = page.problem { (problem(cx.t(key))) }
+            },
+            acts: html! {
+                (provider)
+                // With a provider the person may choose it instead.
+                (ask_form(page.next, false, page.problem.is_none() && page.provider.is_none(), &ask))
+            },
+            last: Some(ways(cx, page)),
+        }
+    } else {
+        Panel {
+            title: cx.t("setup.title"),
+            frame: Frame::Line,
+            zone: html! {
+                (sentence(none))
+                p class="label" { (cx.t("setup.no_state")) }
+                div class="line" { code { "[state]\npath = \"/var/lib/paapeos/state.redb\"" } }
+            },
+            acts: html! { (provider) p class="note" { (cx.t("setup.no_state_lead")) } },
+            last: Some(ways(cx, page)),
+        }
+    };
+    gate(cx, &Moon::Hour, None, &panel)
+}
+
+fn token(cx: &Ctx, page: &SignIn) -> Html {
+    let form = "token";
+    let panel = Panel {
+        title: cx.t("auth.with_token"),
+        frame: Frame::Base,
+        zone: html! {
+            form id=(form) method="post" action="/login" {
+                input type="hidden" name="next" value=(page.next);
+                @if page.remembers { input type="hidden" name="remember" value="on"; }
+                label class="field" {
+                    input id="token" name="token" type="password" autocomplete="current-password" required aria-invalid=[page.problem.map(|_| "true")];
+                    span { (cx.t("auth.token_label")) }
+                }
+            }
+            @if let Some(key) = page.problem { (problem(cx.t(key))) }
+        },
+        acts: html! {
+            button type="submit" form=(form) class="button primary" { (cx.t("auth.title")) }
+            @if page.by_device { (link(&onward("/login", page.next), cx.t("auth.back"), false)) }
+        },
+        last: Some(applications(cx)),
+    };
+    gate(cx, &Moon::Hour, None, &panel)
+}
+
+/// The button that hands `text` to another person or another computer: a
+/// sheet to share it on a telephone, a copy elsewhere. The script shows it.
+fn send_button(cx: &Ctx, text: &str, label: &str, how: &str, size: Option<&str>) -> Html {
+    let class = match size {
+        Some(size) => format!("button primary {size}"),
+        None => "button primary".to_string(),
+    };
+    html! {
+        button type="button" class=(class) hidden data-send=(text) data-how=(how) data-done=(cx.t("copy.done")) {
+            (icon(how)) span { (cx.t(label)) }
+        }
+    }
+}
+
+/// How the server is told to approve: its own line, and where to run it.
+fn command(cx: &Ctx, line: Option<&CommandLine>) -> Html {
+    html! {
+        @if let Some(line) = line {
+            p class="label" { (cx.t(run_key(line.on))) }
+            div class="line" { code { (line.line) } }
+        }
+    }
+}
+
+fn run_key(on: Installation) -> &'static str {
+    match on {
+        Installation::Cluster => "setup.run.cluster",
+        Installation::Container => "setup.run.container",
+        Installation::Service => "setup.run.service",
+    }
+}
+
+/// Both buttons that take the line elsewhere.
+fn take_line(cx: &Ctx, line: Option<&CommandLine>) -> Html {
+    html! {
+        @if let Some(line) = line {
+            (send_button(cx, &line.line, "setup.send", "share", Some("on-phone")))
+            (send_button(cx, &line.line, "setup.copy", "copy", Some("on-computer")))
+        }
+    }
+}
+
+/// What the waiting page shows.
+pub(crate) struct Wait<'a> {
+    pub(crate) asking: &'a Asking,
+    /// Set while the server waits for its first administrator: whether one is
+    /// registered already.
+    pub(crate) setup: Option<bool>,
+    /// The lines that approve from the server, this installation's first.
+    pub(crate) lines: &'a [CommandLine],
+    /// Whether to show every one of them.
+    pub(crate) every: bool,
+    /// The QR code of the approval link, an SVG image.
+    pub(crate) qr: Option<&'a str>,
+    /// Seconds before a browser without a script looks again.
+    pub(crate) refresh: u64,
+}
+
+impl Wait<'_> {
+    /// The word the script compares with `/login/device/state`.
+    pub(crate) fn state(asking: &Asking) -> &'static str {
+        match (asking.undecided, asking.quiet) {
+            (false, _) => "answered",
+            (true, false) => "waiting",
+            (true, true) => "quiet",
+        }
+    }
+}
+
+/// The page of a browser that waits to be let in. It goes on by itself.
+pub(crate) fn waiting(cx: &Ctx, wait: &Wait) -> Html {
+    let asking = wait.asking;
+    let code = asking.verification.as_str();
+    let moon = Moon::Code(code);
+    let state = Wait::state(asking);
+    let refresh = Some(wait.refresh);
+    let own = wait.lines.first();
+    if wait.every {
+        let panel = Panel {
+            title: cx.t("setup.by_install"),
+            frame: Frame::Line,
+            zone: html! {
+                @for line in wait.lines {
+                    p class="label" { (cx.t(match line.on {
+                        Installation::Cluster => "setup.kind.cluster",
+                        Installation::Container => "setup.kind.container",
+                        Installation::Service => "setup.kind.service",
+                    })) }
+                    div class="line" { code { (line.line) } }
+                }
+            },
+            acts: html! { div data-waits=(state) { (link(DEVICE_LOGIN_PATH, cx.t("auth.back"), false)) } },
+            last: None,
+        };
+        return gate(cx, &moon, refresh, &panel);
+    }
+    let cancel = |class: &str| {
+        html! {
+            form method="post" action=(DEVICE_LOGIN_PATH) {
+                button type="submit" name="cancel" value="on" class=(class) { (cx.t("wait.cancel")) }
+            }
+        }
+    };
+    let others = html! {
+        @if wait.lines.len() > 1 {
+            a href=(format!("{DEVICE_LOGIN_PATH}?every=on")) { (cx.t("setup.other")) }
+        }
+    };
+    if let Some(registered) = wait.setup {
+        let panel = Panel {
+            title: cx.t("setup.title"),
+            frame: Frame::Line,
+            zone: html! {
+                (sentence(cx.t(if registered { "setup.never" } else { "setup.none" })))
+                (command(cx, own))
+            },
+            acts: html! {
+                (take_line(cx, own))
+                p class="note waits" data-waits=(state) { i {} (cx.t("setup.waiting").replace("{code}", &spaced(code))) }
+            },
+            last: Some(html! { (others) (applications(cx)) }),
+        };
+        return gate(cx, &moon, refresh, &panel);
+    }
+    if asking.by_server {
+        let panel = Panel {
+            title: cx.t("none.server"),
+            frame: Frame::Line,
+            zone: html! { (with_code(cx, "none.server_lead", code)) (command(cx, own)) },
+            acts: html! {
+                (take_line(cx, own))
+                p class="note waits" data-waits=(state) { i {} (cx.t("wait.server")) }
+            },
+            last: Some(html! {
+                (others)
+                form method="post" action=(DEVICE_LOGIN_PATH) {
+                    button type="submit" name="cancel" value="on" { (cx.t("auth.back")) }
+                }
+            }),
+        };
+        return gate(cx, &moon, refresh, &panel);
+    }
+    let left = asking.expires_at.saturating_sub(time::now_unix());
+    let expires = cx
+        .t("wait.expires")
+        .replace("{minutes}", &left.div_ceil(60).max(1).to_string());
+    let again = html! {
+        form method="post" action=(DEVICE_LOGIN_PATH) {
+            button type="submit" name="again" value="on" class="button primary" { (cx.t("wait.again")) }
+        }
+    };
+    // A code a phone may read: on a computer, and of who is inside. A code
+    // of six digits is said by phone.
+    let qr = wait.qr.filter(|_| asking.inside && !asking.quiet);
+    let panel = Panel {
+        title: cx.t("wait.title"),
+        frame: Frame::Base,
+        zone: html! {
+            div data-waits=(state) role="status" {
+                @if asking.quiet {
+                    (with_code(cx, "wait.quiet", code))
+                } @else if asking.inside {
+                    (with_code(cx, "wait.tell", code))
+                } @else {
+                    (sentence(cx.t("wait.tell_outside")))
+                }
+            }
+            progress class="time" data-left="" max=(REQUEST_TTL) value=(left) aria-label=(expires) {}
+        },
+        acts: html! {
+            @if asking.quiet {
+                (again)
+                (cancel("button"))
+            } @else {
+                @if let Some(qr) = qr {
+                    div class="with-code on-computer" {
+                        div class="qr" { (Html::from_already_escaped(qr.into())) }
+                        div { p { (cx.t("wait.qr")) } p { (expires) } }
+                    }
+                }
+                @let where_ = if qr.is_some() { "button on-phone" } else { "button" };
+                (cancel(where_))
+                p class=(if qr.is_some() { "note on-phone" } else { "note" }) { (expires) }
+            }
+        },
+        last: Some(html! {
+            @if qr.is_some() {
+                form method="post" action=(DEVICE_LOGIN_PATH) {
+                    button type="submit" name="cancel" value="on" class="on-computer" { (cx.t("wait.cancel")) }
+                }
+                a class="on-phone" href="/get" { (cx.t("auth.get_app")) }
+            } @else {
+                (applications(cx))
+            }
+        }),
+    };
+    gate(cx, &moon, refresh, &panel)
+}
+
+/// The first administrator, let in by the server's command, gives a name.
+pub(crate) fn administrator(cx: &Ctx, name: &str, wrong: Option<&str>) -> Html {
+    let form = "administrator";
+    let panel = Panel {
+        title: cx.t("setup.create"),
+        frame: Frame::Base,
+        zone: html! {
+            form id=(form) method="post" action=(ADMINISTRATOR_PATH) { (name_field(cx, name, wrong.is_some())) }
+        },
+        acts: html! {
+            button type="submit" form=(form) class="button primary" { (cx.t("setup.create")) }
+            @match wrong {
+                Some(key) => { p class="problem" role="alert" { (icon("alert")) span { (cx.t(key)) } } },
+                None => { p class="note" { (cx.t("setup.approved")) } },
+            }
+        },
+        last: Some(applications(cx)),
+    };
+    gate(cx, &Moon::Hour, None, &panel)
+}
+
+/// How a request ended without letting its browser in.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Ended {
+    Refused,
+    Mismatch,
+    Expired,
+    /// Asked too often from here.
+    TooMany(Duration),
+    Unavailable,
+}
+
+/// One sentence, and the button that asks again with the name kept.
+pub(crate) fn ended(cx: &Ctx, how: Ended, name: &str, next: &str, by_server: bool) -> Html {
+    let minutes = |key: &str, minutes: u64| cx.t(key).replace("{minutes}", &minutes.to_string());
+    let (title, text) = match how {
+        Ended::Refused => ("end.refused.title", cx.t("end.refused").to_string()),
+        Ended::Mismatch => ("end.refused.title", cx.t("end.mismatch").to_string()),
+        Ended::Expired => (
+            "end.expired.title",
+            minutes("end.expired", REQUEST_TTL / 60),
+        ),
+        Ended::TooMany(wait) => (
+            "end.refused.title",
+            minutes("end.wait", wait.as_secs().div_ceil(60).max(1)),
+        ),
+        Ended::Unavailable => ("end.refused.title", cx.t("end.unavailable").to_string()),
+    };
+    let again = html! {
+        @if !name.is_empty() { input type="hidden" name="name" value=(name); }
+        button type="submit" class="button primary" { (cx.t("end.again")) }
+    };
+    let panel = Panel {
+        title: cx.t(title),
+        frame: Frame::Base,
+        zone: html! { div role="alert" { (sentence(&text)) } },
+        acts: html! {
+            (ask_form(next, by_server, false, &again))
+            (link(&onward("/login", next), cx.t("auth.back"), false))
+        },
+        last: Some(html! { (applications(cx)) (with_token(cx, next)) }),
+    };
+    gate(cx, &Moon::Hour, None, &panel)
+}
+
+// ------------------------------------------------ the device that approves
+
+/// Whom a request would be approved for, as the page says it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum For {
+    /// The approver.
+    Me,
+    /// A person who does not exist yet.
+    New,
+    /// Another person of the roster, by name.
+    Person(String),
+}
+
+impl For {
+    /// As it travels in a form or an address.
+    pub(crate) fn slug(&self) -> String {
+        match self {
+            For::Me => "me".to_string(),
+            For::New => "new".to_string(),
+            For::Person(name) => format!("person:{name}"),
+        }
+    }
+
+    pub(crate) fn read(text: &str) -> Option<For> {
+        match text {
+            "me" => Some(For::Me),
+            "new" => Some(For::New),
+            _ => text
+                .strip_prefix("person:")
+                .filter(|name| !name.is_empty())
+                .map(|name| For::Person(name.to_string())),
+        }
+    }
+}
+
+/// What a request would be approved as.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct Access {
+    pub(crate) whom: For,
+    pub(crate) role: Role,
+    /// Whether it ends today.
+    pub(crate) today: bool,
+    /// A program's own name (ADR 22).
+    pub(crate) program: String,
+    /// What a program reads of the approver's own things (ADR 52).
+    pub(crate) reads: Vec<Own>,
+}
+
+/// One request, for its approver.
+pub(crate) struct Request<'a> {
+    pub(crate) waiting: &'a Waiting,
+    pub(crate) access: &'a Access,
+    pub(crate) approver: &'a Principal,
+    /// Whether it may be answered by choosing among three codes.
+    pub(crate) choose: bool,
+    /// The people it may be approved for, by name and by the name shown.
+    pub(crate) people: &'a [(String, String)],
+    /// How many more wait, and the next one's id.
+    pub(crate) more: Option<(usize, &'a str)>,
+    /// Whether the caller may answer: a browser session.
+    pub(crate) may_answer: bool,
+    /// The fingerprint of the server's own certificate authority (ADR 33).
+    pub(crate) fingerprint: Option<&'a str>,
+}
+
+/// The page of this request: `code` names it.
+pub(crate) fn request_path(id: &str) -> String {
+    format!("{APPROVE_PATH}?code={}", percent_encode(id))
+}
+
+fn role_name<'a>(cx: &'a Ctx, role: Role) -> &'a str {
+    cx.t(match role {
+        Role::Operator => "role.operator",
+        Role::Viewer => "role.viewer",
+        _ => "role.member",
+    })
+}
+
+/// A word at the start of a line.
+fn capital(word: &str) -> String {
+    let mut letters = word.chars();
+    letters
+        .next()
+        .map(|first| first.to_uppercase().chain(letters).collect())
+        .unwrap_or_default()
+}
+
+/// How long ago `then` was, short enough for one line.
+fn ago(cx: &Ctx, then: u64) -> String {
+    match time::now_unix().saturating_sub(then) / 60 {
+        0 => cx.t("device.just_now").to_string(),
+        minutes => cx.i18n.count(cx.lang, "device.minutes_ago", minutes),
+    }
+}
+
+/// The fields every form of a request carries: what it is and what was set.
+fn hidden(cx: &Ctx, request: &Request, whole: bool) -> Html {
+    let access = request.access;
+    html! {
+        input type="hidden" name="code" value=(request.waiting.id);
+        @if whole {
+            @if let Some(csrf) = cx.csrf() { input type="hidden" name="csrf" value=(csrf); }
+            input type="hidden" name="who" value=(access.whom.slug());
+            input type="hidden" name="role" value=(access.role.slug());
+            @if access.today { input type="hidden" name="term" value="today"; }
+            @if !access.program.is_empty() { input type="hidden" name="name" value=(access.program); }
+            @for own in &access.reads { input type="hidden" name=(format!("reads_{}", own.slug())) value="on"; }
+        }
+    }
+}
+
+/// `path?...` with what was set, for the page that changes it.
+fn change_path(request: &Request) -> String {
+    let access = request.access;
+    let mut path = format!(
+        "{}&change=on&who={}&role={}",
+        request_path(&request.waiting.id),
+        percent_encode(&access.whom.slug()),
+        access.role.slug()
+    );
+    if access.today {
+        path.push_str("&term=today");
+    }
+    if !access.program.is_empty() {
+        path.push_str(&format!("&name={}", percent_encode(&access.program)));
+    }
+    for own in &access.reads {
+        path.push_str(&format!("&reads_{}=on", own.slug()));
+    }
+    path
+}
+
+/// The name a request is approved for, as people read it.
+fn shown_of(request: &Request, whom: &For) -> String {
+    match whom {
+        For::Me => request
+            .people
+            .iter()
+            .find(|(name, _)| *name == request.approver.name)
+            .map_or_else(|| request.approver.name.clone(), |(_, shown)| shown.clone()),
+        For::New => request.waiting.name.clone(),
+        For::Person(name) => request
+            .people
+            .iter()
+            .find(|(known, _)| known == name)
+            .map_or_else(|| name.clone(), |(_, shown)| shown.clone()),
+    }
+}
+
+/// What asks, from where, for whom and as what; and the answer.
+pub(crate) fn request(cx: &Ctx, request: &Request) -> Html {
+    let waiting = request.waiting;
+    let access = request.access;
+    let device = if waiting.device.is_empty() {
+        cx.t("approve.unknown")
+    } else {
+        waiting.device.as_str()
+    };
+    let shown = shown_of(request, &access.whom);
+    let whom = match &access.whom {
+        For::Me => cx.t("approve.you").replace("{name}", &shown),
+        For::New => cx.t("approve.new_user").replace("{name}", &shown),
+        For::Person(_) => shown,
+    };
+    let role = cx.t(match access.role {
+        Role::Operator => "approve.role.operator",
+        Role::Viewer => "approve.role.viewer",
+        _ => "approve.role.member",
+    });
+    let phone = ["Android", "iPhone", "iPad"]
+        .iter()
+        .any(|name| waiting.device.contains(name));
+    let form = "answer";
+    let program = waiting.kind == SessionKind::Device;
+    let panel = Panel {
+        title: cx.t("approve.title"),
+        frame: Frame::Asks,
+        zone: html! {
+            p class="meta" {
+                (device) " · "
+                @if !waiting.from.is_empty() { (waiting.from) " · " }
+                (cx.t(if waiting.inside { "approve.local" } else { "approve.outside" })) " · " (ago(cx, waiting.requested_at))
+            }
+            div class="row" {
+                (icon(if phone { "phone" } else { "screen" }))
+                span { (whom) small { (role) } }
+                @if request.may_answer { a href=(change_path(request)) { (cx.t("approve.change")) } }
+            }
+            @if request.may_answer {
+                @if request.choose {
+                    p class="label" id="how" { (cx.t("approve.choose")) }
+                } @else {
+                    label class="label" for="typed" { (cx.t(if waiting.inside { "approve.type" } else { "approve.type_outside" })) }
+                }
+            }
+        },
+        acts: html! {
+            @if !request.may_answer {
+                p class="note" { (cx.t("device.no_session")) }
+            } @else {
+                form id=(form) method="post" action=(APPROVE_PATH) autocomplete="off" { (hidden(cx, request, true)) }
+                @match (&waiting.choices, request.choose) {
+                    (Some(choices), true) => {
+                        div class="asleep" {
+                            div class="codes" role="group" aria-labelledby="how" {
+                                @for code in choices {
+                                    button type="submit" form=(form) name="choice" value=(code) data-wakes=""
+                                        aria-label=(code) { (code) }
+                                }
+                            }
+                        }
+                    },
+                    _ => {
+                        input id="typed" class=(if program { "typed letters" } else { "typed" }) form=(form) name="typed" type="text" required
+                            inputmode=(if program { "text" } else { "numeric" }) autocomplete="off" spellcheck="false" autocapitalize="characters"
+                            maxlength=(if program { 12 } else { waiting.digits + 1 });
+                        div class="asleep" {
+                            button type="submit" form=(form) name="decision" value="approve" class="button primary" data-wakes="" { (cx.t("approve.yes")) }
+                        }
+                    },
+                }
+            }
+        },
+        last: Some(html! {
+            @if request.may_answer {
+                button type="submit" form=(form) name="decision" value="deny" formnovalidate { (cx.t("approve.no")) }
+            }
+            @if let Some((count, next)) = request.more {
+                a href=(request_path(next)) { (cx.t("approve.more").replace("{count}", &count.to_string())) }
+            }
+            @if let Some(fingerprint) = request.fingerprint {
+                details {
+                    summary { (cx.t("device.house_fingerprint")) }
+                    p { (cx.t("device.house_compare")) }
+                    code { (fingerprint) }
+                }
+            }
+        }),
+    };
+    gate(cx, &Moon::Hour, None, &panel)
+}
+
+/// Whom the device is for, as what and for how long.
+pub(crate) fn change(cx: &Ctx, request: &Request) -> Html {
+    let access = request.access;
+    let program = request.waiting.kind == SessionKind::Device;
+    let operator = request.approver.role.may_act();
+    let mut people = Vec::new();
+    if operator && !program {
+        let name = if request.waiting.name.is_empty() {
+            None
+        } else {
+            Some(cx.t("approve.new").replace("{name}", &request.waiting.name))
+        };
+        people.extend(name.map(|label| (For::New, label)));
+    }
+    people.push((
+        For::Me,
+        cx.t("approve.you")
+            .replace("{name}", &shown_of(request, &For::Me)),
+    ));
+    if operator {
+        people.extend(
+            request
+                .people
+                .iter()
+                .filter(|(name, _)| *name != request.approver.name)
+                .map(|(name, shown)| (For::Person(name.clone()), shown.clone())),
+        );
+    }
+    let roles: Vec<(Role, &str)> = [
+        (Role::Member, "approve.member"),
+        (Role::Viewer, "approve.viewer"),
+        (Role::Operator, "approve.operator"),
+    ]
+    .into_iter()
+    .filter(|(role, _)| *role <= request.approver.role)
+    .collect();
+    let form = "change";
+    let panel = Panel {
+        title: cx.t("approve.change.title"),
+        frame: Frame::Form,
+        zone: html! {
+            form id=(form) method="get" action=(APPROVE_PATH) {
+                (hidden(cx, request, false))
+                p class="label" id="whose" { (cx.t("approve.user")) }
+                div class="chips" role="radiogroup" aria-labelledby="whose" {
+                    @for (whom, label) in &people {
+                        label class="chip" {
+                            input type="radio" name="who" value=(whom.slug()) checked[*whom == access.whom];
+                            (label)
+                        }
+                    }
+                }
+                p class="label" id="as" { (cx.t("approve.role")) }
+                div class="rows" role="radiogroup" aria-labelledby="as" {
+                    @for (role, does) in &roles {
+                        label class="row choice" {
+                            input type="radio" name="role" value=(role.slug()) checked[*role == access.role];
+                            span { (capital(role_name(cx, *role))) small { (cx.t(does)) } }
+                        }
+                    }
+                }
+                @if program {
+                    label class="field" {
+                        input name="name" type="text" maxlength="64" pattern="[A-Za-z0-9._-]{1,64}" autocomplete="off" value=(access.program);
+                        span { (cx.t("device.program_name")) }
+                    }
+                    p class="label" id="reads" { (cx.t("device.reads")) }
+                    div class="rows" role="group" aria-labelledby="reads" {
+                        @for own in Own::ALL {
+                            label class="row choice box" {
+                                input type="checkbox" name=(format!("reads_{}", own.slug())) value="on" checked[access.reads.contains(&own)];
+                                span { (cx.t(&match own { Own::Apps => "own.apps_ask".to_string(), own => format!("own.{}", own.slug()) })) }
+                            }
+                        }
+                    }
+                } @else {
+                    p class="label" id="term" { (cx.t("approve.term")) }
+                    div class="chips" role="radiogroup" aria-labelledby="term" {
+                        label class="chip" { input type="radio" name="term" value="keep" checked[!access.today]; (cx.t("approve.term.keep")) }
+                        label class="chip" { input type="radio" name="term" value="today" checked[access.today]; (cx.t("approve.term.today")) }
+                    }
+                }
+            }
+        },
+        acts: html! { button type="submit" form=(form) class="button primary" { (cx.t("approve.save")) } },
+        last: None,
+    };
+    gate(cx, &Moon::Hour, None, &panel)
+}
+
+/// Nothing waits for this approver; `missing` when a code was given that
+/// names no request. A code may be typed: a program shows one.
+pub(crate) fn no_request(cx: &Ctx, missing: bool, whom: Option<&str>) -> Html {
+    let form = "find";
+    let panel = Panel {
+        title: cx.t("approve.title"),
+        frame: Frame::Base,
+        zone: html! {
+            form id=(form) method="get" action=(APPROVE_PATH) {
+                @if let Some(name) = whom { input type="hidden" name="for" value=(name); }
+                label class="field" {
+                    input id="code" name="code" type="text" required maxlength="12" autocomplete="off" autocapitalize="characters" spellcheck="false" placeholder="BCDF-GHJK";
+                    span { (cx.t("device.enter_code")) }
+                }
+            }
+        },
+        acts: html! {
+            button type="submit" form=(form) class="button primary" { (cx.t("device.continue")) }
+            @if missing {
+                p class="problem" role="alert" { (icon("alert")) span { (cx.t("device.not_found")) } }
+            } @else {
+                p class="note" { (cx.t("approve.none")) }
+            }
+        },
+        last: Some(
+            html! { a href="/" { (cx.t("approve.close")) } a href="/sessions" { (cx.t("sessions.title")) } },
+        ),
+    };
+    gate(cx, &Moon::Hour, None, &panel)
+}
+
+/// How an answer ended.
+pub(crate) enum Answered<'a> {
+    /// Let in; `code` names a request that may still be taken back.
+    Approved {
+        whom: String,
+        role: Role,
+        code: &'a str,
+    },
+    Refused,
+    /// The code was another: nothing was granted.
+    Wrong,
+    /// What went wrong, in the reader's language, and where to go on.
+    Problem(String, String),
+}
+
+pub(crate) fn answered(cx: &Ctx, answer: &Answered) -> Html {
+    let close = |primary| link("/", cx.t("approve.close"), primary);
+    let panel = match answer {
+        Answered::Approved { whom, role, code } => Panel {
+            title: cx.t("approve.done"),
+            frame: Frame::Base,
+            zone: html! {
+                p role="status" { (cx.t("approve.as").replace("{name}", whom).replace("{role}", &capital(role_name(cx, *role)))) }
+            },
+            acts: html! {
+                (close(true))
+                @if let Some(csrf) = cx.csrf() {
+                    form method="post" action=(APPROVE_PATH) {
+                        input type="hidden" name="csrf" value=(csrf);
+                        input type="hidden" name="code" value=(code);
+                        input type="hidden" name="undo" value="on";
+                        button type="submit" name="decision" value="deny" class="button" { (cx.t("device.take_back")) }
+                    }
+                }
+            },
+            last: Some(html! { a href="/sessions" { (cx.t("sessions.title")) } }),
+        },
+        Answered::Refused => Panel {
+            title: cx.t("end.refused.title"),
+            frame: Frame::Base,
+            zone: html! { p role="status" { (cx.t("approve.refused")) } },
+            acts: close(true),
+            last: None,
+        },
+        Answered::Wrong => Panel {
+            title: cx.t("approve.wrong.title"),
+            frame: Frame::Base,
+            zone: html! { p role="alert" { (cx.t("approve.wrong")) } },
+            acts: close(true),
+            last: None,
+        },
+        Answered::Problem(why, back_to) => Panel {
+            title: cx.t("approve.title"),
+            frame: Frame::Base,
+            zone: html! { p role="alert" { (why) } },
+            acts: link(back_to, cx.t("auth.back"), true),
+            last: None,
+        },
+    };
+    gate(cx, &Moon::Hour, None, &panel)
+}
