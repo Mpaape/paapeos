@@ -32,7 +32,40 @@ paapeos people add ana --role member --display "Ana" --test
 paapeos people add ana --role member --display "Ana"
 ```
 
-The person holds no token. They get in by a device you let in for them.
+The person holds no token. They sign in with their account at the identity
+provider, or by a device you let in for them.
+
+## Let them sign in with the identity provider
+
+With [single sign-on](../reference/configuration.md#authoidc) on, the form has
+**Accounts at** the provider: the addresses of this person's accounts there, one
+per line. Signing in at the provider with one of them is signing in as this
+person, with the role you gave them
+([ADR 84](../adr/0084-provider-accounts-belong-to-people.md)).
+
+```sh
+paapeos people add bo --role member --account bo@example.org
+paapeos people accounts ana ana@example.org        # exactly these
+```
+
+- Adding an address asks you to confirm that it is you, when you signed in more
+  than five minutes ago. **Confirm that it is you** leads to the page that asks
+  for your token, or for a proof at the provider; with neither, choose **Approve
+  from the server** there and run the line it shows. Then send the form again.
+  The command asks for nothing more.
+- The provider must say that it verified the address. The first sign-in links
+  the account; the person's page then says **Linked on** and the date, and
+  until then **Not used yet**.
+- From then on that account signs in by this address and no other does. When it
+  was replaced at the provider, press **Unlink**: the address stays, and the
+  next sign-in links the new account.
+
+  ```sh
+  paapeos people accounts ana --unlink ana@example.org
+  ```
+
+- Taking an address out, or unlinking it, ends the sessions opened with it and
+  the devices they approved.
 
 ## Let their device in
 
@@ -181,8 +214,9 @@ current version is read just before acting.
 
 The server is never left without an operator: removing, or taking the role
 from, the last operator is refused, and so is removing yourself while no
-other operator with a live device or file token exists. An operator group
-from the configured provider also gives a way in.
+other operator with a live device or file token exists. An operator who signed
+in with an account at the identity provider, and an operator group there, also
+give a way in.
 
 ## Programs
 
@@ -201,6 +235,6 @@ Its token is shown once, when it is created, and never again.
 ## What stays in the file
 
 The way people sign in (`[auth] mode`, the tokens themselves, single sign-on)
-stays in the file. People who sign in with the identity provider get their
-role from its groups and are not added to the list; their sessions are
-shown. See [the configuration reference](../reference/configuration.md#people).
+stays in the file. People who sign in with the identity provider and have no
+account in the list get their role from its groups and are not added to it;
+their sessions are shown. See [the configuration reference](../reference/configuration.md#people).

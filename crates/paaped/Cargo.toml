@@ -47,6 +47,8 @@ sha2.workspace = true
 tar.workspace = true
 # The web socket of the converter the consoles' test plays (ADR 61).
 tokio-tungstenite.workspace = true
+# The tokens of the identity provider the sign-in tests play (ADR 84).
+ed25519-dalek = { version = "3", default-features = false }
 # Image layers of the fake registry of the updates tests.
 flate2.workspace = true
 # ADR 33 end to end: an internal authority with name constraints.

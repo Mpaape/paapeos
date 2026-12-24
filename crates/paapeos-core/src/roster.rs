@@ -106,7 +106,48 @@ pub const DISPLAY_MAX: usize = 64;
 #[must_use]
 pub fn valid_display(text: &str) -> bool {
     let count = text.trim().chars().count();
-    (1..=DISPLAY_MAX).contains(&count) && !text.chars().any(|c| c.is_control() || matches!(c, '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}' | '\u{200b}'..='\u{200f}' | '\u{feff}'))
+    (1..=DISPLAY_MAX).contains(&count) && !text.chars().any(unreadable)
+}
+
+/// A control character, or one that shows nothing and may hide what a text
+/// says.
+fn unreadable(c: char) -> bool {
+    c.is_control()
+        || matches!(c, '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}' | '\u{200b}'..='\u{200f}' | '\u{feff}')
+}
+
+/// The most accounts at the identity provider one person has.
+pub const ACCOUNTS_MAX: usize = 8;
+/// The longest address of an account, in characters.
+pub const ACCOUNT_LEN: usize = 254;
+
+/// `text` as the address of an account at the identity provider is kept and
+/// compared: its ASCII letters in lower case. `None` when it is not one:
+/// exactly one `@` with something on each side, at most 254 characters, no
+/// space and no character that cannot be read.
+///
+/// Only ASCII letters change: a letter of another script that a full
+/// conversion would turn into an ASCII one (the Kelvin sign into `k`) stays
+/// what it is, so it is never another person's address.
+///
+/// ```
+/// use paapeos_core::roster::account_address;
+///
+/// assert_eq!(account_address("Ana@Example.com").as_deref(), Some("ana@example.com"));
+/// assert_eq!(account_address("ana"), None);
+/// assert_eq!(account_address("a@b@example.com"), None);
+/// assert_eq!(account_address("ana @example.com"), None);
+/// assert_ne!(account_address("\u{212a}@example.com").as_deref(), Some("k@example.com"));
+/// ```
+#[must_use]
+pub fn account_address(text: &str) -> Option<String> {
+    let (user, host) = text.split_once('@')?;
+    let good = !user.is_empty()
+        && !host.is_empty()
+        && !host.contains('@')
+        && text.chars().count() <= ACCOUNT_LEN
+        && !text.chars().any(|c| c.is_whitespace() || unreadable(c));
+    good.then(|| text.to_ascii_lowercase())
 }
 
 /// The name, as everything records it, of a person who typed `shown`: its
@@ -149,6 +190,11 @@ pub struct PersonEntry {
     /// The name people read.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub display: Option<String>,
+    /// The addresses of their accounts at the identity provider
+    /// ([`account_address`]): signing in there with one of them is signing
+    /// in as this person (ADR 84).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub accounts: Vec<String>,
     /// Taken out of the roster, their token with them.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub removed: bool,
@@ -173,6 +219,10 @@ pub struct Person {
     pub display: Option<String>,
     /// What they may do.
     pub role: Role,
+    /// Their accounts at the identity provider, as [`account_address`]
+    /// keeps them.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub accounts: Vec<String>,
     /// Whether a token of the file is theirs.
     pub token: bool,
     /// The sections whose readers name them, by id.
@@ -198,6 +248,8 @@ impl Person {
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Roster {
     people: BTreeMap<String, Person>,
+    /// Whose each address of an account is.
+    accounts: BTreeMap<String, String>,
     removed: BTreeSet<String>,
     provider_operators: bool,
 }
@@ -219,8 +271,10 @@ impl Roster {
     /// A sentence naming the key: a name that is not valid
     /// ([`crate::credentials::valid_name`]), a role that is not one of a
     /// person, a display name that is empty, too long or holds control
-    /// characters, a key `[people.<name>]` does not take, or a person
-    /// declared with no role and no token.
+    /// characters, an account that is not an address, more than
+    /// [`ACCOUNTS_MAX`] of them or one that is another person's too, a key
+    /// `[people.<name>]` does not take, or a person declared with no role
+    /// and no token.
     pub fn from_table(table: &toml::Table) -> Result<Roster, String> {
         let mut roster = Roster::default();
         let auth = table.get("auth").and_then(toml::Value::as_table);
@@ -249,6 +303,7 @@ impl Roster {
                 .try_into()
                 .map_err(|error: toml::de::Error| format!("[people]: {error}"))?,
         };
+        let mut accounts = BTreeMap::new();
         for (name, entry) in &declared {
             if !crate::credentials::valid_name(name) {
                 return Err(format!(
@@ -271,6 +326,8 @@ impl Roster {
             }
             if entry.removed {
                 roster.removed.insert(name.clone());
+            } else {
+                accounts.insert(name, roster.take_accounts(name, &entry.accounts)?);
             }
         }
         let names: BTreeSet<&String> = token_roles.keys().chain(declared.keys()).collect();
@@ -291,6 +348,7 @@ impl Roster {
                     name: name.clone(),
                     display: entry.and_then(|entry| entry.display.clone()),
                     role,
+                    accounts: accounts.remove(name).unwrap_or_default(),
                     token: token.is_some()
                         && entry.and_then(|entry| entry.generation).unwrap_or(0) == 0,
                     sees: Vec::new(),
@@ -324,6 +382,35 @@ impl Roster {
         Ok(roster)
     }
 
+    /// Notes the accounts `listed` as those of `name`, each once. An error
+    /// says which one by its place: it goes to the server's log, where no
+    /// address is written.
+    fn take_accounts(&mut self, name: &str, listed: &[String]) -> Result<Vec<String>, String> {
+        let mut theirs = Vec::new();
+        for (place, text) in (1..).zip(listed) {
+            let address = account_address(text).ok_or_else(|| {
+                format!(
+                    "people.{name}.accounts: number {place} is not an address (one @, at most {ACCOUNT_LEN} characters, no space)"
+                )
+            })?;
+            if theirs.contains(&address) {
+                continue;
+            }
+            if let Some(other) = self.accounts.insert(address.clone(), name.to_string()) {
+                return Err(format!(
+                    "people.{name}.accounts: number {place} is also in people.{other}.accounts; an account belongs to one person"
+                ));
+            }
+            theirs.push(address);
+        }
+        if theirs.len() > ACCOUNTS_MAX {
+            return Err(format!(
+                "people.{name}.accounts: at most {ACCOUNTS_MAX} addresses"
+            ));
+        }
+        Ok(theirs)
+    }
+
     /// The roster of tokens alone: each holder a person with the token's
     /// role. What authentication starts from before the configuration's
     /// roster is handed to it.
@@ -337,6 +424,7 @@ impl Roster {
                         name: name.clone(),
                         display: None,
                         role,
+                        accounts: Vec::new(),
                         token: true,
                         sees: Vec::new(),
                         generation: 0,
@@ -366,6 +454,32 @@ impl Roster {
             .clone()
             .find(|person| is(&person.name))
             .or_else(|| people.find(|person| is(person.shown())))
+    }
+
+    /// Whose the account `address` at the identity provider is, whatever
+    /// the case of its letters.
+    #[must_use]
+    pub fn account(&self, address: &str) -> Option<&Person> {
+        self.get(self.accounts.get(&account_address(address)?)?)
+    }
+
+    /// Whether some person has an account at the identity provider.
+    #[must_use]
+    pub fn has_accounts(&self) -> bool {
+        !self.accounts.is_empty()
+    }
+
+    /// Whether an account signs somebody in here that was not theirs in
+    /// `before`: an address that is new, or that is now another person's.
+    #[must_use]
+    pub fn lets_in_more_than(&self, before: &Roster) -> bool {
+        let whose = |roster: &Roster, address: &str| {
+            let person = roster.get(roster.accounts.get(address)?)?;
+            Some((person.name.clone(), person.generation))
+        };
+        self.accounts
+            .keys()
+            .any(|address| whose(self, address) != whose(before, address))
     }
 
     /// The role of the person `name`, when they are in the roster.
@@ -506,6 +620,78 @@ mod tests {
         assert_eq!(roster.called("OPS").unwrap().name, "ops");
         assert!(roster.called("Ana L").is_none());
         assert!(roster.called("").is_none());
+    }
+
+    #[test]
+    fn an_account_is_one_persons_whatever_its_letters() {
+        let raw = format!(
+            "{TOKENS}[people.ops]\naccounts = [\"Ops@Example.com\", \"ops@example.com\"]\n\
+             [people.ana]\nrole = \"member\"\naccounts = [\"ana@example.com\"]\n\
+             [people.bo]\nremoved = true\naccounts = [\"ana@example.com\"]\n"
+        );
+        let roster = Roster::from_table(&table(&raw)).unwrap();
+        assert_eq!(
+            roster.get("ops").unwrap().accounts,
+            ["ops@example.com"],
+            "in lower case, once"
+        );
+        assert_eq!(roster.account("OPS@example.COM").unwrap().name, "ops");
+        assert_eq!(roster.account("ana@example.com").unwrap().name, "ana");
+        assert!(roster.account("bo@example.com").is_none());
+        assert!(roster.has_accounts());
+        assert!(!Roster::from_table(&table(TOKENS)).unwrap().has_accounts());
+    }
+
+    #[test]
+    fn an_account_lets_more_in_when_it_is_new_or_changes_hands() {
+        let with = |name: &str, generation: u64, address: &str| {
+            let raw = format!(
+                "{TOKENS}[people.{name}]\nrole = \"member\"\ngeneration = {generation}\naccounts = [\"{address}\"]\n"
+            );
+            Roster::from_table(&table(&raw)).unwrap()
+        };
+        let none = Roster::from_table(&table(TOKENS)).unwrap();
+        let ana = with("ana", 1, "ana@example.com");
+        assert!(ana.lets_in_more_than(&none));
+        assert!(!none.lets_in_more_than(&ana));
+        assert!(!ana.lets_in_more_than(&with("ana", 1, "ANA@example.com")));
+        assert!(ana.lets_in_more_than(&with("ana", 1, "other@example.com")));
+        assert!(ana.lets_in_more_than(&with("bo", 1, "ana@example.com")));
+        assert!(ana.lets_in_more_than(&with("ana", 2, "ana@example.com")));
+    }
+
+    #[test]
+    fn a_wrong_account_names_its_key() {
+        let ana =
+            |accounts: &str| format!("[people.ana]\nrole = \"member\"\naccounts = [{accounts}]\n");
+        let nine: Vec<String> = (0..9).map(|n| format!("\"a{n}@example.com\"")).collect();
+        assert!(Roster::from_table(&table(&ana(&nine[..8].join(", ")))).is_ok());
+        let long = format!("\"{}@example.com\"", "a".repeat(243));
+        for wrong in [
+            nine.join(", ").as_str(),
+            "\"ana @example.com\"",
+            "\"ana\"",
+            "\"a@b@example.com\"",
+            "\"@example.com\"",
+            "\"ana@\"",
+            "\"ana@example.com\\n\"",
+            "\"an\\u200ba@example.com\"",
+            long.as_str(),
+        ] {
+            let error = Roster::from_table(&table(&ana(wrong))).unwrap_err();
+            assert!(error.starts_with("people.ana.accounts"), "{wrong}: {error}");
+            assert!(!error.contains("ana@"), "no address in a log: {error}");
+        }
+        let two = format!(
+            "{}[people.bo]\nrole = \"viewer\"\naccounts = [\"ANA@example.com\"]\n",
+            ana("\"ana@example.com\"")
+        );
+        let error = Roster::from_table(&table(&two)).unwrap_err();
+        assert!(
+            error.contains("people.ana.accounts") && error.contains("people.bo.accounts"),
+            "{error}"
+        );
+        assert!(!error.contains("example.com"), "{error}");
     }
 
     #[test]

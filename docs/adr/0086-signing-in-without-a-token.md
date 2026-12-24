@@ -85,6 +85,11 @@ The command shows what asks, from where and since when, and takes the code once:
 - *Answers:* what a session approved ends with it when the copy is found by the rotation of its secret, or the session is revoked. The code is typed, so a page under the thief's control cannot have the owner tap it. Every administrator is told at once.
 - *Not answered:* a program that runs on the approver's own unlocked device.
 
+**ADR 84: a new account that may sign in is added after a token typed or a proof at the provider.** The server's own command is a third proof, for five minutes in the browser it let in, and for whatever still asks who one is (an invitation, a program that may act). The administrator this decision is for has neither of the other two.
+
+- *Opens:* a copy of that browser's cookie, taken within those five minutes, may add an account.
+- *Answers:* so it is after a token typed. The command needs the server's account, and the code of the browser that asks. A browser approved from another device proves nothing, whoever approved it.
+
 **ADR 12: not remembered unless ticked; ten minutes.** A device let in is remembered unless "Today only"; a request lasts five minutes.
 
 - *Opens:* a borrowed computer stays signed in.
