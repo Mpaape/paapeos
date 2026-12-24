@@ -3143,7 +3143,9 @@ fn signing_in_with_an_account_fits_a_phone() {
         browser.eval(&give);
         browser.wait_for(
             "the account given",
-            "location.pathname === '/actions/command' && document.querySelector('main .state.good')",
+            &format!(
+                "document.querySelector('main')?.textContent.includes('ana{width}@example.com')"
+            ),
         );
     }
 }
