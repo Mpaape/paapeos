@@ -921,6 +921,10 @@ async fn a_browser_that_keeps_no_cookie_is_told_and_never_goes_round() {
 
 /// The page of a server whose certificate is of its own authority.
 async fn server_with_its_own_certificate() -> Router {
+    server_of_an_authority(Some(AT)).await
+}
+
+async fn server_of_an_authority(public_url: Option<&str>) -> Router {
     let providers = Providers {
         issuers: vec![paapeos_core::network::Source {
             id: "lab".into(),
@@ -929,7 +933,29 @@ async fn server_with_its_own_certificate() -> Router {
         }],
         ..Providers::default()
     };
-    server_at(Some(AT), providers).await
+    server_at(public_url, providers).await
+}
+
+#[tokio::test]
+async fn no_page_in_clear_prints_the_fingerprint_beside_the_certificate() {
+    // With no https address to go to, the page of the certificate is the
+    // one of https: over http it leaves the comparison to other devices.
+    for url in [None, Some("http://192.0.2.10:8080")] {
+        let server = server_of_an_authority(url).await;
+        let own = call(&server, "GET", "/api/v1/trust", &[HTTPS], "").await;
+        let own = own.json()["fingerprint"].as_str().unwrap().to_string();
+        let trust = |headers: Vec<(&'static str, &'static str)>| {
+            let server = server.clone();
+            async move { call_from(&server, DEVICE_AT, "GET", "/trust", &headers, "").await }
+        };
+        for clear in [vec![OPENS], vec![OPENS, ("x-forwarded-proto", "http")]] {
+            let page = trust(clear).await.body;
+            assert!(page.contains("href=\"/trust/house.crt\""), "{page}");
+            assert!(page.contains("Compare the SHA-256 fingerprints."));
+            assert!(!page.contains(&own), "{page}");
+        }
+        assert!(trust(vec![OPENS, HTTPS]).await.body.contains(&own));
+    }
 }
 
 #[tokio::test]
@@ -986,6 +1012,12 @@ async fn an_unknown_certificate_is_dealt_with_before_the_browser_warns() {
     assert!(page.body.contains("Download the certificate"));
     let page = from(IPHONE, "/login").await;
     assert!(page.body.contains("Download the profile"), "{}", page.body);
+    // From a certificate that differs nothing goes on to https by itself.
+    let page = from(PHONE, "/trust?step=differs&system=android&to=/apps").await;
+    let back = "href=\"/trust?step=check&amp;system=android&amp;to=/apps\"";
+    assert!(page.body.contains(back), "{}", page.body);
+    let page = from(PHONE, "/trust?step=check&system=android&to=/apps").await;
+    assert!(!page.body.contains("data-probe"), "{}", page.body);
     // Where it leads stays on the server.
     for path in [
         "/trust?step=check&to=//elsewhere.example.org",

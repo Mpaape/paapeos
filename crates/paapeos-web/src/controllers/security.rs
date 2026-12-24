@@ -3,6 +3,7 @@
 //! two actions go through the catalog (`POST /api/v1/actions/{id}`).
 
 use crate::auth::Caller;
+use crate::reach::Arrival;
 use crate::reach_view::{self, After};
 use crate::{page, Shared};
 use axum::extract::{Path, State};
@@ -102,10 +103,12 @@ fn system(headers: &HeaderMap) -> Option<System> {
 /// `GET /trust`: the server's certificate. One button and the steps for the
 /// reader's system; the fingerprint to compare, as text and as a QR code to
 /// read with a device already signed in (ADR 33); then the other systems.
-/// Asked for in clear, the page of [`crate::reach`] answers instead.
+/// Asked for in clear, the page of [`crate::reach`] answers instead when the
+/// server has an https address; without one, this one has no fingerprint.
 pub(crate) async fn trust_page(
     State(state): State<Shared>,
     Extension(caller): Extension<Caller>,
+    Extension(arrived): Extension<Arrival>,
     headers: HeaderMap,
 ) -> Response {
     let cx = state.ctx(&headers, &caller, Some(Module::Security));
@@ -118,5 +121,12 @@ pub(crate) async fn trust_page(
         Some(_) => After::GoOn(&home),
         None => After::SignIn,
     };
-    page(reach_view::trust(&cx, &guide, system.is_some(), &then))
+    let in_clear = arrived == Arrival::Http;
+    page(reach_view::trust(
+        &cx,
+        &guide,
+        system.is_some(),
+        &then,
+        in_clear,
+    ))
 }

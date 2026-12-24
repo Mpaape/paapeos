@@ -277,12 +277,9 @@ pub(crate) fn certificate(cx: &Ctx, page: &Certificate) -> Html {
                     p class="problem" role="alert" { (icon("alert")) span { (lines(cx.t("trust.differ.warn"))) } }
                     p class="named" { (marked(&remove.replace("{name}", page.name))) }
                 },
-                button(
-                    &page.step("unknown", system),
-                    cx.t("connect.back"),
-                    "button",
-                    false,
-                ),
+                // Never to the page that goes on by itself: the certificate
+                // that differs may still be installed, and https answers.
+                button(&check, cx.t("connect.back"), "button", false),
                 None,
             )
         }
@@ -401,8 +398,15 @@ pub(crate) enum After<'a> {
 
 /// The page of the server's certificate over https (ADR 33): the steps of
 /// the reader's system with one button, the fingerprint to compare, and the
-/// other systems.
-pub(crate) fn trust(cx: &Ctx, guide: &TrustGuide, known: bool, after: &After<'_>) -> Html {
+/// other systems. Read `in_clear`, from a server that has no https address,
+/// it prints no fingerprint either, and says where to compare.
+pub(crate) fn trust(
+    cx: &Ctx,
+    guide: &TrustGuide,
+    known: bool,
+    after: &After<'_>,
+    in_clear: bool,
+) -> Html {
     let (to, next) = match after {
         After::SignIn => ("/login", cx.t("trust.sign_in")),
         After::GoOn(home) => (*home, cx.t("trust.go_on")),
@@ -441,14 +445,22 @@ pub(crate) fn trust(cx: &Ctx, guide: &TrustGuide, known: bool, after: &After<'_>
                 p class="label" { (guide.name) }
                 (numbered(guide))
             }
-            details open {
-                summary { (cx.t("trust.compare_title")) }
-                p { (cx.t("trust.compare")) }
-                p { (cx.t("trust.compare_alone")) }
-                div class="line" { code { (fingerprint) } }
-                @if let Some(qr) = crate::qr::svg(&format!("SHA-256 {fingerprint}"), cx.t("trust.compare_title")) {
-                    p { (cx.t("trust.qr_note")) }
-                    div class="well" { div class="qr" { (Html::from_already_escaped(qr)) } }
+            @if in_clear {
+                details open {
+                    summary { (cx.t("trust.check.title")) }
+                    p { (marked(cx.t("trust.check.other"))) }
+                    p { (cx.t("trust.check.compare")) }
+                }
+            } @else {
+                details open {
+                    summary { (cx.t("trust.compare_title")) }
+                    p { (cx.t("trust.compare")) }
+                    p { (cx.t("trust.compare_alone")) }
+                    div class="line" { code { (fingerprint) } }
+                    @if let Some(qr) = crate::qr::svg(&format!("SHA-256 {fingerprint}"), cx.t("trust.compare_title")) {
+                        p { (cx.t("trust.qr_note")) }
+                        div class="well" { div class="qr" { (Html::from_already_escaped(qr)) } }
+                    }
                 }
             }
             details open[!known] {
