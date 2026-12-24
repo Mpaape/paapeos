@@ -6,8 +6,9 @@
 mod live;
 
 use paapeos_core::exposure::enforce::{Plan, ReachEnforcer, Refusal, Target};
-use paapeos_core::exposure::reach::{PublishedRoutes, Reach, Route};
+use paapeos_core::exposure::reach::{PublishedRoutes, Reach, Route, SignInBy};
 use paapeos_core::exposure::{House, Network};
+use paapeos_core::forward_auth::AskedAt;
 use serde_json::{json, Value};
 use std::process::{Command, Output};
 
@@ -116,6 +117,7 @@ async fn caddy() {
             // The servers are numbered by the addresses they listen on:
             // `:443` first.
             "srv0/secure.home.example.org",
+            "srv1/diary.home.example.org",
             "srv1/files.home.example.org",
             "srv1/half.home.example.org",
             "srv1/notes.lab.example.org",
@@ -131,6 +133,17 @@ async fn caddy() {
         let of = |r: &&Route| r.hosts.iter().any(|h| h == host);
         published.iter().find(of).expect("a route").sign_in
     };
+    // Whom each asks: the lines of the settings page are told for this
+    // server, another server is not.
+    let own = AskedAt::new(&["http://paapeos.internal:18090/forward-auth".into()], None);
+    let asks = |host: &str| {
+        let of = |r: &&Route| r.hosts.iter().any(|h| h == host);
+        own.judge(published.iter().find(of).expect("a route"))
+    };
+    assert_eq!(asks("diary.home.example.org"), Some(SignInBy::ThisServer));
+    assert_eq!(asks(tasks), Some(SignInBy::Other));
+    assert_eq!(asks(photos), Some(SignInBy::Other));
+    assert_eq!(asks(wiki), None);
     assert_eq!(sign_in(wiki), Some(false));
     assert_eq!((sign_in(photos), sign_in(tasks)), (Some(true), Some(true)));
     assert_eq!((asked("inside", wiki), asked("stranger", wiki)), (200, 200));
