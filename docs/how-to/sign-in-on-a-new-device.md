@@ -84,10 +84,10 @@ Waiting for approval; the code expires in 5 min…
 ```
 
 If the server or the network goes away for a moment, the command keeps waiting
-while the code is good. At a house whose certificate this computer does not
+while the code is good. At a server whose certificate this computer does not
 know, it first shows the authority's fingerprint and asks you to compare it with
-the one a device already in the house shows
-([trust the house](trust-the-house.md#compare-the-fingerprint)).
+the one a signed-in device shows
+([trust the server's certificate](trust-the-house.md#compare-the-fingerprint)).
 
 Approve it on your phone as above, and give the program a name (`laptop`,
 `backup`): it then acts as `<you>/<name>`, an actor of its own in the audit
@@ -109,7 +109,7 @@ app know the device is you, so it shows what it keeps for you there. A device
 approved without it, or before it existed, says so where an app is: "This
 device was not allowed to open your own apps. To allow it, approve it again
 and tick 'Open my screens of installed apps and use their buttons', or ask
-whoever looks after the house to let it in as you."
+the administrator to let it in as you."
 
 A
 program that cannot show a code gets [a credential of its own](give-a-program-its-own-credential.md)
@@ -161,21 +161,21 @@ The terminal prints the invitation's id, a link such as
 `https://paapeos.homelab.example/device/enrol#3f9c…` and a QR code of the
 same link. Scan the QR code with the new device or open the link in its
 browser. The page asks before anything happens, and signs in only when
-you press **Sign in with the browser** on it; it then stays signed in after a
-restart. Opening the link alone spends nothing and shows nothing about
-the invitation, so a chat's link preview or a mail scanner that fetches
-it neither takes the invitation nor learns what it grants. The page
+you press **Sign in** on it; it then stays signed in after a
+restart. Opening the link in a browser shows whom it is for and spends
+nothing; a chat's link preview or a mail scanner that fetches it learns
+nothing at all. The page
 needs JavaScript to read the link: without it, the button stays off.
-In a house with a certificate authority of its own, a new device first warns
+Where the server has a certificate authority of its own, a new device first warns
 that the page is not safe: it is solved once, on that device, at
 [`/trust`](trust-the-house.md#4-trust-it-on-each-device).
 On an Android phone the page also offers **Open in the
 application**, which hands the invitation to the
-[Android client](install-android-client.md) instead, and **Get the
+[Android client](install-android-client.md) instead, and **Download the
 application**, which downloads that client from the server
 [when it keeps it](offer-programs-to-devices.md).
 Check the label under **Devices** or with `paapeos devices list`.
-Use `--role member` for household access. Use `--role operator` only
+Use `--role member` for a member's access. Use `--role operator` only
 when you intend to give the device control.
 
 The link and QR code contain the same secret, after the `#`. Anyone who

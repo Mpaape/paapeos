@@ -434,7 +434,7 @@ mod tests {
         let unknown = drawn(Role::Member, &place(&kept, None));
         assert!(links(&unknown, "For this device").is_empty());
         assert_eq!(links(&unknown, "Every program").len(), 5);
-        assert!(text(&unknown).contains("This house signs its own certificates"));
+        assert!(text(&unknown).contains("This server signs its own certificates"));
     }
 
     #[test]
@@ -489,7 +489,7 @@ mod tests {
         let mut place = place(&none, Some(Reader::Android));
         place.shell = false;
         let member = text(&drawn(Role::Member, &place));
-        assert_eq!(member.matches("ask who runs this house").count(), 2);
+        assert_eq!(member.matches("ask the administrator").count(), 2);
         assert!(!member.contains("shell = true") && !member.contains("/updates"));
         let operator = drawn(Role::Operator, &place);
         assert_eq!(links(&operator, "Every program"), ["/updates"]);

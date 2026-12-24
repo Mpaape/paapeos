@@ -253,7 +253,7 @@ impl Service {
         if !self.may_act_at_home(asker, sensitive) {
             return refuse(
                 format!(
-                    "{} opens or guards the house: only an operator may act on it",
+                    "{} opens or guards the home: only an operator may act on it",
                     device.id
                 ),
                 false,
@@ -263,7 +263,7 @@ impl Service {
         if !self.home.settings.allows(&device.id, sensitive) {
             let reason = if sensitive {
                 format!(
-                    "{} opens or guards the house: it is read-only unless [home] allow names it exactly",
+                    "{} opens or guards the home: it is read-only unless [home] allow names it exactly",
                     device.id
                 )
             } else {
@@ -288,7 +288,7 @@ impl Service {
         if sensitive && !request.confirm {
             return refuse(
                 format!(
-                    "{} opens or guards the house: confirm the action to carry it out",
+                    "{} opens or guards the home: confirm the action to carry it out",
                     device.id
                 ),
                 true,

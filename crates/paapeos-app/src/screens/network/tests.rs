@@ -339,7 +339,7 @@ fn a_firewall_alone_says_what_is_open_and_offers_nothing_to_press() {
         assert_eq!(
             headline_of(&blocks),
             (
-                "1 thing is open to the outside".to_string(),
+                "1 item is open to the outside".to_string(),
                 Health::Degraded
             )
         );

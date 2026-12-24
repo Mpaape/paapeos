@@ -126,7 +126,7 @@ paapeos people access ana --service films --may operate --only media  # starts a
 They act on that service and on no other, and no other screen opens to them. On
 the smart home they switch what `[home] allow` names, never a lock, an alarm or
 a door, and a member also needs the home section
-([open the household](open-the-household-to-its-people.md)). For an operator,
+([give users access](open-the-household-to-its-people.md)). For an operator,
 `read` takes the actions on that service away.
 
 - A service you add in Settings is yours alone until you let others in.

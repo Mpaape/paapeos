@@ -246,7 +246,7 @@ async fn a_server_killed_mid_delivery_never_sends_it_twice() {
         .unwrap();
     let text = viewed.to_string();
     assert!(
-        text.contains("needs you") || text.contains("need you"),
+        text.contains("needs action") || text.contains("need action"),
         "{text}"
     );
     assert!(

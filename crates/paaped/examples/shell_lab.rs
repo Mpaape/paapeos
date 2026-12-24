@@ -1830,7 +1830,7 @@ slots = {{ prompt = "/6/inputs/text", model = "/4/inputs/ckpt_name" }}
         text.push('\n');
     }
     text.push_str(&format!(
-        "[[services]]\nid = \"house-ca\"\nname = \"House authority\"\n\
+        "[[services]]\nid = \"house-ca\"\nname = \"Server authority\"\n\
          adapter = \"certificate-files\"\n[services.options]\nauthority_file = {}\n\n",
         toml_path(&authority(dir)?)
     ));
