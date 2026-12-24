@@ -37,6 +37,7 @@ pub mod netprobe;
 pub mod network;
 pub mod node_list;
 pub mod oidc;
+mod pinned;
 mod player_apps;
 pub mod plex;
 pub mod probe;

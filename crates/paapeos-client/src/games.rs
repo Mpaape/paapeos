@@ -3,7 +3,7 @@
 
 use crate::{Client, ClientError};
 use paapeos_core::games::{GameBrowse, GameQuery, GamesView, TelevisionsView};
-use paapeos_core::gaming::ComputersView;
+use paapeos_core::gaming::{ComputersView, GamesToPlay};
 use paapeos_core::presentation::ui::Screen;
 
 impl Client {
@@ -23,6 +23,16 @@ impl Client {
     /// Any [`ClientError`].
     pub async fn games_screen(&self) -> Result<Screen, ClientError> {
         self.get("api/v1/games/ui").await
+    }
+
+    /// `GET /api/v1/games/play`: the games of the gaming computers, each
+    /// with the one it would be played on now.
+    ///
+    /// # Errors
+    ///
+    /// Any [`ClientError`].
+    pub async fn games_to_play(&self) -> Result<GamesToPlay, ClientError> {
+        self.get("api/v1/games/play").await
     }
 
     /// `GET /api/v1/games/computers`: every gaming computer.

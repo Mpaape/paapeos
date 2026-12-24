@@ -67,6 +67,9 @@ enum Media {
     /// A house whose server tells what can be chosen of a title before it is
     /// asked for, and takes a request back.
     Asking,
+    /// The same, with games that several gaming computers have: one is busy
+    /// and one asleep.
+    Choice,
     /// All of the house, with its games and its gaming computers.
     Games,
     /// The same, whose games wait for `/release`.
@@ -92,6 +95,7 @@ struct Told {
     approved: AtomicBool,
     cancelled: AtomicBool,
     converter: Mutex<house::Converter>,
+    choice: Mutex<house::Choice>,
     closed: AtomicBool,
     /// The game that waits for an answer here.
     sent: Mutex<Option<&'static str>>,
@@ -356,6 +360,13 @@ fn answer(
             asking(path, verb, told).or_else(|| house::answer(path))
         }
         _ if media == Media::Consoles => consoles(path, &sent, told),
+        _ if media == Media::Choice => {
+            let mut choice = told.choice.lock().expect("the choice");
+            choice
+                .answer(path, &sent)
+                .or_else(|| house::games(path))
+                .or_else(|| house::answer(path))
+        }
         _ if media == Media::Sent => {
             sending(path, &sent, line.starts_with("POST "), signed_in, told)
         }
@@ -2598,6 +2609,112 @@ fn games_and_their_computers_are_walked_with_the_remote_alone() {
     browser.wait_for("the games again", |document| {
         document.contains("Where to play")
     });
+}
+
+#[test]
+fn a_game_is_chosen_and_not_a_computer_with_the_remote_alone() {
+    let Some((dist, chromium)) = tools() else {
+        return;
+    };
+    let (port, posted) = serve(PathBuf::from(dist), Media::Choice);
+    let mut browser = Browser::start(&chromium, "choice");
+    let page = format!(
+        "http://127.0.0.1:{port}/index.html?server=http://127.0.0.1:{port}&stream-app=org.example.stream"
+    );
+    games_house(&mut browser, SAMSUNG, &page);
+    to_the_games(&mut browser);
+    let games = browser.document();
+    let at = |words: &str| {
+        games
+            .find(words)
+            .unwrap_or_else(|| panic!("{words}: {games}"))
+    };
+    assert!(at("On your gaming computers") < at("Where to play"));
+    browser.go(DOWN, "item-2-0");
+    browser.homely();
+    browser.shot("tv-choice-games.png");
+    assert!(posted.lock().expect("what was posted").is_empty());
+
+    // The one that sleeps is chosen, since the other is in use, and it is
+    // woken only by Play.
+    browser.press(ENTER);
+    let choice = browser.wait_for("where it is played", |document| {
+        document.contains("Attic computer is off: it will be woken")
+    });
+    for words in ["<h1>Rally</h1>", "Change computer", "In use"] {
+        assert!(choice.contains(words), "{words}: {choice}");
+    }
+    browser.homely();
+    browser.shot("tv-choice.png");
+    assert!(posted.lock().expect("what was posted").is_empty());
+
+    // One in use is not taken: the server's sentence says so.
+    browser.go(DOWN, "item-2-0");
+    browser.press(ENTER);
+    let refused = browser.wait_for("why not", |document| {
+        document.contains("<h1>Living room computer is being used by somebody else</h1>")
+    });
+    assert!(!refused.contains("data-launched"), "{refused}");
+    browser.press(RETURN);
+    browser.wait_for("the choice again", |document| {
+        document.contains("Change computer")
+    });
+    browser.on("item-2-0");
+    browser.go(UP, "item-1-0");
+    browser.press(ENTER);
+    browser.wait_for("the wake-up", |document| {
+        document.contains("<h1>Waking Attic computer…</h1>")
+    });
+    let ready = browser.wait_for("the application opened", |document| {
+        document.contains("Stream app was opened")
+    });
+    for words in [
+        "<h1>Attic computer is ready</h1>",
+        "Attic computer woke up",
+        "host-2",
+    ] {
+        assert!(ready.contains(words), "{words}: {ready}");
+    }
+    assert_eq!(
+        posted.lock().expect("what was posted").as_slice(),
+        [
+            r#"{"arguments":{"computer":"tower","game":"rally"}}"#,
+            r#"{"arguments":{"computer":"attic","game":"rally"}}"#,
+        ]
+    );
+
+    // Back at the game, it goes on there or is given back.
+    browser.press(RETURN);
+    browser.wait_for("where it was left", |document| {
+        document.contains("On Attic computer, where you left it")
+            && document.contains("Give Attic computer back")
+    });
+    browser.go(RIGHT, "item-1-1");
+    browser.shot("tv-choice-back.png");
+    browser.press(ENTER);
+    hint(&mut browser, "Attic computer is free.");
+    browser.wait_for("the games again", |document| {
+        document.contains("Where to play")
+    });
+    let last = posted.lock().expect("what was posted").last().cloned();
+    assert_eq!(
+        last.as_deref(),
+        Some(r#"{"arguments":{"computer":"attic"}}"#)
+    );
+
+    // A game of one computer that is free asks nothing, and nothing woke.
+    browser.go(RIGHT, "item-2-1");
+    browser.press(ENTER);
+    browser.wait_for("the application opened", |document| {
+        document.contains("<h1>Attic computer is ready</h1>")
+            && document.contains("Stream app was opened")
+            && !document.contains("woke up")
+    });
+    let last = posted.lock().expect("what was posted").last().cloned();
+    assert_eq!(
+        last.as_deref(),
+        Some(r#"{"arguments":{"computer":"attic","game":"chess"}}"#)
+    );
 }
 
 /// Waits for the question of a game sent here, over the screen it came to.

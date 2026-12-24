@@ -139,10 +139,12 @@ const FOR_MEMBERS: &[(&str, &str)] = &[
     ("GET", "/api/v1/games/televisions"),
     ("GET", "/api/v1/games/sent"),
     ("POST", "/api/v1/games/sent/{id}"),
+    ("GET", "/api/v1/games/play"),
     ("GET", "/api/v1/games/computers"),
     ("GET", "/api/v1/games/computers/ui"),
     ("GET", "/games/library"),
     ("GET", "/games/computers/{id}/play"),
+    ("GET", "/games/play"),
     ("GET", "/games/send"),
     ("GET", "/games/converters/{id}"),
     // The projects through their declared section (ADR 37).

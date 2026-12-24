@@ -179,6 +179,7 @@ pub const ROUTES: &[Entry] = &[
     ),
     entry("GET", "/games/converters/{id}", "games", Tui::Opened),
     entry("GET", "/games/send", "actions run", Tui::Opened),
+    entry("GET", "/games/play", "actions run", Tui::Opened),
     entry("GET", "/projects", "projects", Tui::Module("projects")),
     entry(
         "GET",
@@ -792,6 +793,7 @@ pub const ROUTES: &[Entry] = &[
         "--",
         Tui::Gap("a television answers for itself, with its own credential"),
     ),
+    entry("GET", "/api/v1/games/play", "games play", Tui::Module("games")),
     entry(
         "GET",
         "/api/v1/games/computers",

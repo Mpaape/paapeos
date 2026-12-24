@@ -60,6 +60,7 @@ pub mod network;
 pub mod notices;
 pub mod people;
 pub mod personal;
+pub mod play;
 pub mod pool;
 pub mod projects;
 pub mod reports;
@@ -448,6 +449,8 @@ pub struct Service {
     converters: Arc<consoles::Converters>,
     /// The games sent to televisions, waiting for an answer (ADR 50).
     sends: Arc<games_send::Sends>,
+    /// What was started on the gaming computers (ADR 50).
+    played: Arc<play::Played>,
     /// The subtitles asked for lately.
     subtitle_asks: Arc<media_subtitles::Asks>,
     apps: Option<Arc<apps::Apps>>,
@@ -605,6 +608,7 @@ impl Service {
             wakes: Arc::default(),
             converters: Arc::default(),
             sends: Arc::default(),
+            played: Arc::default(),
             subtitle_asks: Arc::default(),
             apps: None,
             notifier: None,
@@ -651,6 +655,7 @@ impl Service {
         self.confirm = previous.confirm.clone();
         self.converters = previous.converters.clone();
         self.sends = previous.sends.clone();
+        self.played = previous.played.clone();
         self.subtitle_asks = previous.subtitle_asks.clone();
         self
     }
