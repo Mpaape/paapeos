@@ -1205,6 +1205,12 @@ async fn a_viewer_finds_nothing_of_another_persons_personal_action() {
     }
 }
 
+/// What a page holds besides its navigation.
+fn main_of(html: &str) -> &str {
+    let after = html.split("<main").nth(1).unwrap();
+    after.split("</main>").next().unwrap()
+}
+
 /// A screen of an app's own as a page (ADR 87), with no script: whose it is
 /// and the way back, the bar, a row that opens a detail, and the main button.
 #[tokio::test]
@@ -1227,7 +1233,7 @@ async fn a_place_of_an_app_is_a_page_in_a_frame() {
     };
     let (status, html) = read("/apps/quests/screens/week", "en").await;
     assert_eq!(status, StatusCode::OK, "{html}");
-    let main = html.split("<main").nth(1).unwrap();
+    let main = main_of(&html);
     for held in [
         r#"<p class="place-app"><a href="/sections/house">"#,
         "<h1>This week</h1>",
@@ -1258,7 +1264,7 @@ async fn a_place_of_an_app_is_a_page_in_a_frame() {
     // A detail is none of the places, and goes back to the first one.
     let (status, html) = read("/apps/quests/screens/one?item=run", "en").await;
     assert_eq!(status, StatusCode::OK);
-    let main = html.split("<main").nth(1).unwrap();
+    let main = main_of(&html);
     assert!(main.contains("about Some(&quot;run&quot;)"), "{main}");
     assert!(!main.contains("aria-current"), "{main}");
     let back = r#"<p class="place-app"><a href="/apps/quests/screens/week">"#;

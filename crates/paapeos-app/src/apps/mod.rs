@@ -2035,7 +2035,8 @@ impl Apps {
                 .iter()
                 .filter(|widget| widget.placement == Placement::Section)
             {
-                match self.widget_blocks(record, widget, None, tx).await {
+                // On the heap: every screen of a module holds this one.
+                match Box::pin(self.widget_blocks(record, widget, None, tx)).await {
                     Ok(found) => blocks.extend(found),
                     Err(error) => blocks.push(Block::Notice {
                         title: widget.titles.pick(&widget.title, lang).to_string(),

@@ -304,7 +304,8 @@ pub(crate) async fn place_screen(
         return Some(answer);
     }
     if let Target::AppScreen { app, screen, item } = target {
-        return app_place(state, tx, (app, screen, item.as_deref())).await;
+        // On the heap: what asks for any place holds the largest of them.
+        return Box::pin(app_place(state, tx, (app, screen, item.as_deref()))).await;
     }
     let Some(pool) = state.pool() else {
         // Like a module's page: what is missing, not an error.
