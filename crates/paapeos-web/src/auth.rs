@@ -55,9 +55,7 @@ use paapeos_core::people::{Asker, Own, OwnGrant};
 use paapeos_core::pool::MachineId;
 use paapeos_core::ports::{AuditLog, SessionStore, StateStore};
 use paapeos_core::roster::{Person, Roster, PERSON_ORIGIN};
-use paapeos_core::session::{
-    Approval, DeviceCredential, SecretDigest, SecretMatch, SessionKind, SessionRecord,
-};
+use paapeos_core::session::{Approval, DeviceCredential, SecretDigest, SessionKind, SessionRecord};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::path::PathBuf;
@@ -1709,8 +1707,22 @@ impl Auth {
             standing: &standing,
             notice,
         };
+        let secret = SecretDigest(digest(ticket));
+        if let Some(inviter) = devices.invited_on(&secret).await {
+            let sessions = self
+                .sessions
+                .as_ref()
+                .ok_or(DeviceLoginError::Unavailable)?;
+            let kept = sessions
+                .kept(&inviter, now)
+                .await
+                .map_err(DeviceLoginError::Sessions)?;
+            if !kept.is_some_and(|record| self.still_valid(&record, now).is_ok()) {
+                devices.inviter_gone(&secret, now).await;
+            }
+        }
         let grant = devices
-            .redeem(&SecretDigest(digest(ticket)), by, &check, now)
+            .redeem(&secret, by, &check, now)
             .await
             .map_err(DeviceLoginError::Refused)?;
         let (record, secret) = self
@@ -2346,8 +2358,7 @@ impl Auth {
         // What is over is removed by the look itself: its name is read first.
         let over = match sessions.session(id).await {
             Ok(Some(record))
-                if record.remember
-                    && record.secrets.classify(&presented, now) == SecretMatch::Current =>
+                if record.remember && paapeos_app::sessions::holds(&record, &presented, now) =>
             {
                 Known::Over {
                     name: paapeos_core::credentials::holder(&record.principal.name).to_string(),
@@ -2594,7 +2605,8 @@ impl Auth {
     }
 
     /// Whether the person `name`, let in with `role`, has nothing here but
-    /// that: no device, credential, invitation or section, and the same role.
+    /// that: no device, let in or about to be, no credential, invitation,
+    /// account at the provider or section, and the same role.
     pub(crate) async fn has_nothing_else(&self, name: &str, role: Role) -> bool {
         let roster = self.roster();
         let Some(person) = roster.get(name) else {
@@ -2616,6 +2628,11 @@ impl Auth {
                 Err(_) => true,
             },
         };
+        let coming = match &self.devices {
+            Some(devices) => devices.approved(&everyone, time::now_unix()).await,
+            None => Vec::new(),
+        };
+        let coming = coming.iter().any(|one| theirs(&one.principal.name));
         let invited = self
             .invitations()
             .await
@@ -2624,7 +2641,9 @@ impl Auth {
         person.role == role
             && !person.token
             && person.sees.is_empty()
+            && person.accounts.is_empty()
             && !device
+            && !coming
             && !credential
             && !invited
     }

@@ -166,8 +166,8 @@ impl DeviceLogins {
             .any(|pending| pending.id == approval && matches!(pending.state, State::Collecting(_)))
     }
 
-    /// The approvals `viewer` gave or received that no device collected yet:
-    /// their grants, the newest first, each with when it was asked.
+    /// The approvals `viewer` gave, or every one for an operator, that no
+    /// device collected yet: their grants, the newest first.
     pub async fn approved(&self, viewer: &Principal, now: u64) -> Vec<Grant> {
         self.requests
             .lock()
@@ -230,6 +230,36 @@ impl DeviceLogins {
         )
         .await?;
         Ok(Some(InvitationWaiting::of(&invitations.swap_remove(index))))
+    }
+
+    /// The session the device of the invitation `secret` would end with, when
+    /// it is a session: nobody may redeem it once that one is gone, or the
+    /// device would have nothing left to end with.
+    pub async fn invited_on(&self, secret: &SecretDigest) -> Option<String> {
+        let invitations = self.invitations.lock().await;
+        invitations
+            .iter()
+            .find(|invitation| invitation.secret.matches(secret))
+            .and_then(|invitation| invitation.grant.approved_by.clone())
+            .filter(|by| !by.contains(':'))
+    }
+
+    /// Ends the invitation `secret`, because the session that made it ended.
+    pub async fn inviter_gone(&self, secret: &SecretDigest, now: u64) {
+        let mut invitations = self.invitations.lock().await;
+        let Some(index) = invitations
+            .iter()
+            .position(|one| one.secret.matches(secret))
+        else {
+            return;
+        };
+        let invitation = invitations.swap_remove(index);
+        let refused = AuditOutcome::Refused("the session that made it ended before its use".into());
+        // Refused all the same when it cannot be recorded.
+        let _ = self
+            .audit
+            .record(invitation.audit(ENROL_ACTION, refused, now))
+            .await;
     }
 
     /// Whom the invitation `secret` is for, by the name everything records,

@@ -285,7 +285,8 @@ async fn an_approval_is_undone_and_the_device_is_told() {
                 .unwrap()
                 .to_string();
             let given = home.answer(&id, json!({ "answer": code })).await;
-            assert_eq!(given.json()["approved"]["line"], "Ana Lima · Member");
+            let line = &given.json()["approved"]["line"];
+            assert_eq!(line, "Ana Lima · Firefox · Linux · Member");
             let cookie = if collected {
                 collects(server, &waiting).await
             } else {
@@ -603,6 +604,61 @@ async fn a_device_let_in_today_neither_makes_administrators_nor_removes_older_de
     assert_eq!(offered.status, StatusCode::OK);
 }
 
+/// The device an administrator's or a viewer's invitation lets in ends with the
+/// session that made it: one redeemed after that session is gone would have
+/// nothing left to end with.
+#[tokio::test]
+async fn an_invitation_that_reads_everything_ends_with_the_session_that_made_it() {
+    let roster = format!("{PEOPLE}\n[people.vic]\nrole = \"viewer\"\n");
+    let store = Arc::new(MemoryStore::default());
+    // Its ticket is only in a QR code on that screen: it is read here instead.
+    let mut within = None;
+    let keep = |auth: Auth| {
+        within = Some(auth.clone());
+        auth
+    };
+    let server = server_of(&store, &both_tokens(), keep, &roster, Providers::default()).await;
+    let within = within.unwrap();
+    let (phone, _) = sign_in(&server, OPERATOR, PHONE, true).await;
+    let home = Home::of(&server, &phone).await;
+    let (copied, _) = sign_in(&server, OPERATOR, PHONE, true).await;
+    let session = session_id(&server, &copied).await;
+    let eva = Principal {
+        name: "phone".into(),
+        role: Role::Operator,
+    };
+    let invites = |name: &'static str| {
+        let (within, session, eva) = (&within, &session, &eva);
+        async move {
+            let made = within.invite_person_with_session(eva, session, name, false);
+            format!("ticket={}", made.await.unwrap().0)
+        }
+    };
+    let (kept, viewer, member) = (
+        invites("vic").await,
+        invites("vic").await,
+        invites("ana").await,
+    );
+    let redeem = |sent: String| {
+        let server = &server;
+        async move { call(server, "POST", "/device/enrol", &[FORM], &sent).await }
+    };
+    // While that session lasts it lets them in.
+    let vic = redeem(kept).await.cookie(auth::SESSION_COOKIE).expect("in");
+    assert!(is_in(&server, &vic.0).await);
+    let path = format!("/api/v1/sessions/{session}");
+    let ended = home.ask("DELETE", &path, Value::Null).await;
+    assert_eq!(ended.status, StatusCode::OK, "{}", ended.body);
+    assert!(!is_in(&server, &vic.0).await);
+
+    let late = redeem(viewer).await;
+    assert_eq!(late.status, StatusCode::GONE, "{}", late.body);
+    assert!(late.cookie(auth::SESSION_COOKIE).is_none());
+    // A member's was sent to them, and stays good.
+    let ana = redeem(member).await;
+    assert!(ana.cookie(auth::SESSION_COOKIE).is_some(), "{}", ana.body);
+}
+
 /// Nobody proves again who they are to approve (ADR 86): a copied cookie must
 /// leave no administrator nor reader behind once its session is ended.
 #[tokio::test]
@@ -626,6 +682,29 @@ async fn who_reads_everything_ends_with_the_session_that_let_them_in_and_a_membe
     assert_eq!(ended.status, StatusCode::OK, "{}", ended.body);
     assert!(!is_in(&server, &let_in[0]).await, "the viewer");
     assert!(is_in(&server, &let_in[1]).await, "the member");
+}
+
+/// Undoing takes out the user an approval made only when nothing else is theirs.
+#[tokio::test]
+async fn an_account_at_the_provider_or_a_device_about_to_come_in_is_something_of_theirs() {
+    let roster = "[people.bo]\nrole = \"member\"\n\n[people.caio]\nrole = \"member\"\naccounts = [\"caio@example.org\"]\n";
+    let store = Arc::new(MemoryStore::default());
+    let mut within = None;
+    let keep = |auth: Auth| {
+        within = Some(auth.clone());
+        auth
+    };
+    let server = server_of(&store, &both_tokens(), keep, roster, Providers::default()).await;
+    let within = within.unwrap();
+    assert!(within.has_nothing_else("bo", Role::Member).await);
+    assert!(!within.has_nothing_else("caio", Role::Member).await);
+    let (phone, _) = sign_in(&server, OPERATOR, PHONE, true).await;
+    let home = Home::of(&server, &phone).await;
+    let (_, code) = asks(&server, "name=bo").await;
+    let id = home.look().await["requests"][0]["id"].clone();
+    let given = home.answer(id.as_str().unwrap(), json!({ "answer": code }));
+    assert_eq!(given.await.status, StatusCode::OK);
+    assert!(!within.has_nothing_else("bo", Role::Member).await);
 }
 
 #[tokio::test]
@@ -653,6 +732,12 @@ async fn a_device_that_does_not_approve_is_shown_nothing_and_answers_nothing() {
     let refused = home.answer(&id, json!({ "answer": code })).await;
     assert_eq!(
         (refused.status, &refused.json()["code"]),
+        (StatusCode::FORBIDDEN, &json!("never"))
+    );
+    // Nor does it show an address whose request it would never show.
+    let offered = home.ask("POST", "/api/v1/device/offer", json!({})).await;
+    assert_eq!(
+        (offered.status, &offered.json()["code"]),
         (StatusCode::FORBIDDEN, &json!("never"))
     );
     // Of this device alone: another one of theirs still answers.

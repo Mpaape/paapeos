@@ -3521,7 +3521,7 @@ fn walk_a_request(
     );
     let line = home.eval("document.querySelector('#notice').innerText");
     let line = line.as_str().unwrap_or_default();
-    for said in ["Acesso aprovado", "Beto · Membro", "Desfazer"] {
+    for said in ["Acesso aprovado", "Beto · ", " · Membro", "Desfazer"] {
         assert!(line.contains(said), "{said}: {line}");
     }
     home.shot(&format!("{}-approved", size.0));

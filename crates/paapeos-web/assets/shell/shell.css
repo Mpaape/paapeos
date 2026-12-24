@@ -1031,6 +1031,8 @@ input[type=color]{width:52px;height:44px;border-radius:calc(10px*var(--r,1));bac
 #notice>span{flex:1;min-width:0}
 #notice b{display:block;font-weight:650}
 #notice small{display:block;color:var(--ink2s);font-size:14px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+/* who, on what and as what is read whole, on two lines when it must */
+#notice[data-kind="approved"] small,#notice[data-kind="removed"] small{white-space:normal;overflow-wrap:anywhere}
 #notice .x{width:32px;margin-right:-8px}
 #notice .x svg{width:16px;height:16px}
 #os.mobile #notice{left:16px;right:16px;bottom:96px;width:auto}

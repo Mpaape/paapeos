@@ -233,19 +233,21 @@ pub(crate) async fn requests(
     .into_response()
 }
 
-fn approval(cx: &views::Ctx<'_>, viewer: &Principal, one: &LetIn, shown: &str) -> Value {
-    let role = known::role_word(cx, one.role);
-    let device = if one.device.is_empty() {
+/// The line `key` about somebody let in: who, on what device and as what.
+fn words_of(cx: &views::Ctx<'_>, key: &str, shown: &str, device: &str, role: Role) -> String {
+    let device = if device.is_empty() {
         cx.t("approve.unknown")
     } else {
-        &one.device
+        device
     };
-    let say = |key: &str| {
-        cx.t(key)
-            .replace("{name}", shown)
-            .replace("{device}", device)
-            .replace("{role}", &role)
-    };
+    cx.t(key)
+        .replace("{device}", device)
+        .replace("{role}", &known::role_word(cx, role))
+        .replace("{name}", shown)
+}
+
+fn approval(cx: &views::Ctx<'_>, viewer: &Principal, one: &LetIn, shown: &str) -> Value {
+    let say = |key: &str| words_of(cx, key, shown, &one.device, one.role);
     json!({
         "id": one.approval.id,
         "line": say("undo.line"),
@@ -362,12 +364,7 @@ pub(crate) async fn answer(
     };
     match give(&state, approver, session, &id, &answer, &set).await {
         Ok(given) => {
-            let role = known::role_word(&cx, given.role);
-            let line = cx
-                .t("undo.line")
-                .replace("{name}", &given.shown)
-                .replace("{device}", &given.device)
-                .replace("{role}", &role);
+            let line = words_of(&cx, "undo.line", &given.shown, &given.device, given.role);
             Json(json!({ "approved": { "id": given.approval, "line": line } })).into_response()
         }
         Err(Unanswered::Missing) => gone(&cx),
@@ -426,6 +423,10 @@ pub(crate) async fn offer(
         Err(response) => return response,
     };
     let cx = state.ctx(&headers, &caller, None);
+    if state.auth.never_approves(session).await {
+        // Its request would never be shown here.
+        return refused(StatusCode::FORBIDDEN, "never", cx.t("devices.no_approve"));
+    }
     let marker = match state.auth.offer_device(principal, session) {
         Ok(marker) => marker,
         Err(error) => return told(&cx, &error),
