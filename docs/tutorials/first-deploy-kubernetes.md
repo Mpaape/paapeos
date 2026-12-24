@@ -2,8 +2,8 @@
 
 In this tutorial you deploy paapeOS inside a Kubernetes cluster with the
 manifests in `deploy/kubernetes/`, see the cluster's nodes and workloads on
-the Infrastructure screen, and keep the audit log and health history on a
-volume. It takes about fifteen minutes.
+the Infrastructure screen, and become its administrator. Its users, audit log
+and health history are kept on a volume. It takes about fifteen minutes.
 
 ## What you need
 
@@ -29,6 +29,8 @@ It creates:
   ConfigMaps, and it cannot change anything. The comments say which screen
   needs each resource; a resource you remove from the role shows as failed
   (HTTP 403) on its screen and nothing else breaks;
+- a PersistentVolumeClaim of 1 GiB for paapeOS's own state, from the
+  cluster's default storage class;
 - a Deployment of one replica, non-root, with a read-only root file system
   and every capability dropped;
 - a Service on port 80.
@@ -51,7 +53,10 @@ adapter = "kubernetes"
 discover_ingresses = true
 
 [auth]
-mode = "open"
+mode = "token"
+
+[state]
+path = "/var/lib/paapeos/state.redb"
 ```
 
 Add any other service you run (Prometheus, Alertmanager, Gatus...) as more
@@ -74,6 +79,16 @@ content, so changing `config.toml` and applying again replaces the pod.
 kubectl -n paapeos port-forward service/paapeos 8080:80
 ```
 
+Open `http://localhost:8080`. The page **Initial setup** shows a two-digit
+code and a line. Run it in another terminal and type the code:
+
+```sh
+kubectl exec -it -n paapeos deploy/paapeos -- paaped approve
+```
+
+The page then asks for your name, and you are its administrator
+([more](../how-to/sign-in-for-the-first-time.md)).
+
 Open `http://localhost:8080/infra`. You see the cluster's nodes with their
 roles and version, and every deployment and stateful set with its ready and
 desired replicas. **Apps** lists every Ingress host, already checked.
@@ -81,21 +96,11 @@ desired replicas. **Apps** lists every Ingress host, already checked.
 To reach it from other devices, add an Ingress for a host name of yours
 (for example `paapeos.homelab.example`) pointing at the `paapeos` service.
 
-## 5. Keep the audit log and the health history
+## 5. Its own state
 
-Without `[state] path` paapeOS keeps its own state in memory, and loses it
-when the pod restarts. Give it a small volume:
-
-1. Create a PersistentVolumeClaim of a few megabytes in the `paapeos`
-   namespace, mount it at `/var/lib/paapeos` in the deployment, and add
-   to `config.toml`:
-
-   ```toml
-   [state]
-   path = "/var/lib/paapeos/state.redb"
-   ```
-
-2. Apply again.
+`[state] path` is on the volume the manifest mounts at `/var/lib/paapeos`: the
+users, the signed-in devices, the audit log and the health history. In a
+cluster with no default storage class, set `storageClassName` in the claim.
 
 The state file has a single writer: redb locks it, and a ReadWriteOnce volume
 attaches to one node. Keep `replicas: 1` and `strategy: Recreate`, as the
@@ -114,8 +119,7 @@ samples as a small line.
 
 ## Next steps
 
-- [Turn on token sign-in](../how-to/enable-token-login.md): in open mode,
-  anyone who reaches the service reads everything it shows.
+- [Let your other devices in](../how-to/sign-in-on-a-new-device.md).
 - [Allow the restart action](../how-to/allow-restart.md) for the namespaces
   you choose.
 - [Connect an agent over MCP](../how-to/connect-an-agent-mcp.md).
