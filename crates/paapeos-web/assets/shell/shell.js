@@ -991,7 +991,7 @@
   function appScreen(frame, sc, ctx, over) {
     const mine = ctx && ctx.key === 'app:' + frame.app, places = frame.places || [];
     if (mine) { ctx.name = frame.name; ctx.places = places.map(p => p.target); }
-    const out = h('div', { class: 'scr place' }), flow = h('div', { class: 'flow' });
+    const out = h('div', { class: 'scr place' }), flow = h('div', { class: 'pflow' });
     const foot = h('div', { class: 'pf' }), act = h('div', { class: 'pact' });
     const blocks = (sc.blocks || []).slice(1);
     let bar = null;
@@ -1014,7 +1014,7 @@
       if (b.type !== 'hero' && !el.classList.contains('bare')) drawn++;
       flow.append(el);
     }
-    if (drawn > 1) flow.classList.add('cols');
+    if (drawn > 1) flow.classList.add('pcols');
     if (!blocks.length && S.failures()) flow.append(h('p', { class: 'note' }, S.failures().empty));
     if (act.childNodes.length) foot.append(act);
     if (bar && S.phone()) foot.append(bar);

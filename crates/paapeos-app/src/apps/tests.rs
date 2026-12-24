@@ -1435,12 +1435,15 @@ async fn household() -> World {
     w
 }
 
+/// The apps a section shows, without the rows of their own screens.
 fn cards_of(screen: &Screen) -> Vec<String> {
     screen
         .blocks
         .iter()
         .filter_map(|block| match block {
-            Block::Cards { cards, .. } => Some(cards.iter().map(|card| card.title.clone())),
+            Block::Cards { cards, style, .. } if *style != CardStyle::Row => {
+                Some(cards.iter().map(|card| card.title.clone()))
+            }
             _ => None,
         })
         .flatten()

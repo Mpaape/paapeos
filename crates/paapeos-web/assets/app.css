@@ -448,6 +448,15 @@ td .sub, th .sub { display: block; color: var(--soft); font-size: var(--fs-sm); 
 .place-bar a { display: inline-flex; align-items: center; min-height: var(--touch); border-bottom: 3px solid transparent; color: var(--soft); font-weight: 650; text-decoration: none; }
 .place-bar a:hover { color: var(--ink); }
 .place-bar a[aria-current] { border-bottom-color: var(--accent); color: var(--ink); }
+/* A row is a line, and what is filled in stands on the page: no boxes. */
+.place-blocks .rows { gap: 0; }
+.place-blocks .rows .card { position: relative; gap: 2px; padding: var(--sp-3) var(--sp-5) var(--sp-3) 0; border: 0; border-bottom: 1px solid var(--line); border-radius: 0; background: none; box-shadow: none; }
+.place-blocks .rows .card-head h3 a { text-decoration: none; }
+.place-blocks .rows .card-head h3 a::after { content: ""; position: absolute; inset: 0; }
+.place-blocks .rows .card:has(h3 a):hover { background: var(--surface-2); }
+.place-blocks .rows .card:has(h3 a)::after { content: ""; position: absolute; right: 6px; top: calc(50% - 4px); width: 8px; height: 8px; border: solid var(--accent); border-width: 2px 2px 0 0; transform: rotate(45deg); }
+.place-blocks .rows .card p { color: var(--soft); }
+.place-blocks .form { padding: 0; border: 0; background: none; box-shadow: none; }
 /* The main button stays at the foot of the window until the page ends, where it rests after the last block. */
 .place-act { position: sticky; z-index: 20; bottom: 0; padding: var(--sp-3) var(--gutter); background: var(--bg); }
 .place-act .form { margin: 0; padding: 0; border: 0; }
