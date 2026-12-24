@@ -28,6 +28,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- `paapeos app show` lists what the app asks for, with each action's id and label. It listed only what was granted, so nobody could read from it what to grant.
 - **The first tag of a new app publishes it**: the `CHANGELOG.md` that `paapeos app new` writes has a line under `[Unreleased]`. It had none, so the release refused the tag for a version that says nothing.
 - **A form of an app that fails keeps what was typed** ([#130](https://github.com/Mpaape/paapeos/issues/130), [reference](docs/reference/app-manifest.md#forms)): the app's sentence is read in the form, where it was a page of its own with the operation's id. A form that paapeOS refuses keeps the app's title, hints and words for the choices, and in the shell the rest of the screen stays around it. A program that sends the form gets `422` with the form, where it got `502` with a notice.
 - **In the shell, the row that was pressed stays under the finger** when another one above it opens or closes ([#130](https://github.com/Mpaape/paapeos/issues/130)).

@@ -1797,6 +1797,7 @@
 "cli.app.installed" = "Installed {id}. Its secret, shown only now; give it to the app: {secret}"
 "cli.app.updated" = "{id} is at {version}."
 "cli.app.for_members" = "for everybody of the house"
+"cli.app.asks" = "{id} asks for:"
 "cli.app.asks_for" = "{id} asks for this. Until you answer it is installed but disabled, and nothing is granted:"
 "cli.app.asks_nothing" = "{id} asks for nothing."
 "cli.app.left_disabled" = "{id} is still installed, disabled and granted nothing: remove it with paapeos app remove {id}."
