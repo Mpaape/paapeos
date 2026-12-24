@@ -116,6 +116,9 @@ struct Surroundings {
     /// Whether the environment says where the configuration is, for a command
     /// run in the same container too.
     config_in_environment: bool,
+    /// Where this program is, on a system whose terminals do not find it by
+    /// its name.
+    program: Option<PathBuf>,
 }
 
 impl Surroundings {
@@ -143,6 +146,9 @@ impl Surroundings {
                 None
             },
             config_in_environment: std::env::var_os(CONFIG_VARIABLE).is_some(),
+            // The installer puts it in Program Files, which no terminal
+            // searches; elsewhere it is in a directory that all do.
+            program: std::env::current_exe().ok().filter(|_| cfg!(windows)),
         }
     }
 }
@@ -168,14 +174,33 @@ fn workload(pod: &str) -> String {
     format!("pod/{pod}")
 }
 
+/// `path` as a terminal takes it: whole, whatever directory it is in, and in
+/// quotes when it holds a space.
+fn typed(path: &Path) -> String {
+    let whole = std::path::absolute(path).unwrap_or_else(|_| path.to_path_buf());
+    let text = whole.display().to_string();
+    let text = text.strip_prefix(r"\\?\").unwrap_or(&text);
+    if text.contains(char::is_whitespace) {
+        format!("\"{text}\"")
+    } else {
+        text.to_string()
+    }
+}
+
 /// The line for each kind of installation, this server's first and exact.
 fn lines(here: &Surroundings, config: &Path) -> Vec<CommandLine> {
     let elsewhere = config != Path::new(DEFAULT_CONFIG);
     let approve = |inside_same: bool| {
+        let program = match here.program.as_deref().filter(|_| !inside_same).map(typed) {
+            // PowerShell runs a quoted text only when told to.
+            Some(program) if program.starts_with('"') => format!("& {program}"),
+            Some(program) => program,
+            None => "paaped".to_string(),
+        };
         if elsewhere && !(inside_same && here.config_in_environment) {
-            format!("paaped --config {} approve", config.display())
+            format!("{program} --config {} approve", typed(config))
         } else {
-            "paaped approve".to_string()
+            format!("{program} approve")
         }
     };
     let host = here.host.as_deref();
@@ -651,6 +676,7 @@ mod tests {
             host: Some(host.to_string()),
             container,
             config_in_environment: false,
+            program: None,
         }
     }
 
@@ -681,15 +707,29 @@ mod tests {
             container.line,
             "docker exec -it 1f2e3d4c5b6a paaped approve"
         );
-        let service = first(surroundings(None, "server", None), "/srv/paapeos.toml");
+        let config = std::path::absolute("/srv/paapeos.toml").unwrap();
+        let config = config.display().to_string();
+        let service = first(surroundings(None, "server", None), &config);
         assert_eq!(service.on, Installation::Service);
         assert!(
             service
                 .line
-                .ends_with("paaped --config /srv/paapeos.toml approve"),
+                .ends_with(&format!("paaped --config {config} approve")),
             "{}",
             service.line
         );
+        // Paths with a space, as macOS and Windows have them.
+        let mut here = surroundings(None, "server", None);
+        let directory = std::path::absolute("a place").unwrap();
+        here.program = Some(directory.join("paaped"));
+        let config = directory.join("config.toml");
+        let line = lines(&here, &config).remove(0).line;
+        let expected = format!(
+            "& \"{}\" --config \"{}\" approve",
+            directory.join("paaped").display(),
+            config.display()
+        );
+        assert!(line.ends_with(&expected), "{line}");
         let all = lines(
             &surroundings(None, "server", None),
             Path::new(DEFAULT_CONFIG),
