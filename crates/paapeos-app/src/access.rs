@@ -438,6 +438,15 @@ impl Service {
         Visible::new(&whole.access, subject)
     }
 
+    /// Whether `subject` may open `resource`, by the rules in force: asked
+    /// of the whole service, from memory.
+    #[must_use]
+    pub fn may_open(&self, subject: &Subject, resource: &Resource) -> bool {
+        self.whole()
+            .access
+            .allows(subject, resource, None, Level::Open)
+    }
+
     /// This service cut to `visible`: what is hidden was never given to it.
     /// It reads for itself, so what it keeps for a while is its own; the
     /// stores, the limits, the operations, the pool and everything else that

@@ -3545,6 +3545,7 @@ dependencies = [
  "ed25519-dalek",
  "futures",
  "getrandom 0.4.4",
+ "hmac",
  "p256",
  "p384",
  "paapeos-core",
