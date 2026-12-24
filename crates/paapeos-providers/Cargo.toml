@@ -58,6 +58,7 @@ auditable-info = { version = "0.10.1", default-features = false }
 flate2.workspace = true
 tar.workspace = true
 futures.workspace = true
+percent-encoding = "2"
 paapeos-core.workspace = true
 # Gaming computers (ADR 50): Sunshine's XML, and the magic packet that wakes
 # one.

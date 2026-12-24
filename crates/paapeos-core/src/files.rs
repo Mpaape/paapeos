@@ -19,8 +19,8 @@ mod sniff;
 
 pub use path::{check_name, PathError, RelPath, DEPTH_MAX, NAME_MAX, PATH_MAX};
 pub use sniff::{
-    content_disposition, display_name, sent_kind, sniff, Inline, MediaKind, Served, DOWNLOAD_TYPE, INLINE,
-    SNIFF_LEN,
+    content_disposition, display_name, sent_kind, sniff, Inline, MediaKind, Served, DOWNLOAD_TYPE,
+    INLINE, SNIFF_LEN,
 };
 
 use crate::ports::ProviderResult;

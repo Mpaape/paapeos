@@ -303,6 +303,7 @@ async fn a_refused_form_comes_back_with_each_problem_beside_its_field() {
         arguments: &arguments,
         before: None,
         answer: None,
+        unsent: None,
     };
     let screen = w.apps.form_again(sent, &tx).await.expect("the form");
     let fields = fields_of(&screen.blocks[0]);
@@ -334,6 +335,7 @@ async fn a_refused_form_comes_back_with_each_problem_beside_its_field() {
         arguments: &arguments,
         before: None,
         answer: None,
+        unsent: None,
     };
     assert!(w.apps.form_again(sound, &tx).await.is_none());
     let nobody = Asker::nobody();
@@ -376,6 +378,7 @@ async fn a_form_that_comes_back_keeps_the_apps_words() {
         arguments: &arguments,
         before: Some(&before),
         answer: None,
+        unsent: None,
     };
     let words = |screen: &Screen| -> Vec<String> {
         let Block::Form { title, note, .. } = &screen.blocks[0] else {
@@ -477,6 +480,7 @@ async fn what_the_app_says_stands_beside_the_field_it_names_or_above_the_button(
             arguments: &params(given.clone()),
             before: None,
             answer: Some(&done),
+            unsent: None,
         };
         let screen = w.apps.form_again(sent, &tx).await.expect("the form");
         let Block::Form { error, fields, .. } = &screen.blocks[0] else {

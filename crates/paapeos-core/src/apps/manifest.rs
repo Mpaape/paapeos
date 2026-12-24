@@ -1804,10 +1804,7 @@ fn validate_param(at: &str, param: &Param) -> Result<(), ManifestError> {
 }
 
 /// The keys of a `date`, a `decimal` and an `amount`.
-fn validate_exact(
-    field: &impl Fn(&str) -> String,
-    param: &Param,
-) -> Result<(), ManifestError> {
+fn validate_exact(field: &impl Fn(&str) -> String, param: &Param) -> Result<(), ManifestError> {
     let refused = |name: &str, rule| Err(ManifestError::new(field(name), rule));
     if let Some(places) = param.places {
         let most = i64::from(exact::PLACES_MAX);
@@ -1826,7 +1823,10 @@ fn validate_exact(
             let Some(text) = text else { continue };
             bounds[at] = exact::date(text);
             if bounds[at].is_none() {
-                return refused(name, ManifestRule::OneOf("the days that exist, as 2027-01-31"));
+                return refused(
+                    name,
+                    ManifestRule::OneOf("the days that exist, as 2027-01-31"),
+                );
             }
         }
         if let [Some(from), Some(to)] = bounds {
@@ -1837,9 +1837,13 @@ fn validate_exact(
         return Ok(());
     }
     let mut read = [None, None, None];
-    for (at, (name, text)) in [("from", &param.from), ("to", &param.to), ("step", &param.step)]
-        .into_iter()
-        .enumerate()
+    for (at, (name, text)) in [
+        ("from", &param.from),
+        ("to", &param.to),
+        ("step", &param.step),
+    ]
+    .into_iter()
+    .enumerate()
     {
         let Some(text) = text else { continue };
         read[at] = exact::Decimal::read(text, param.places());

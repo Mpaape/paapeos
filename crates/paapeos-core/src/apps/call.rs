@@ -165,7 +165,9 @@ impl Param {
         if self.kind == ParamKind::Date {
             return match exact::date(text) {
                 None => Some(ExactProblem::Form),
-                Some(day) if !within(&day, from.and_then(exact::date), to.and_then(exact::date)) => {
+                Some(day)
+                    if !within(&day, from.and_then(exact::date), to.and_then(exact::date)) =>
+                {
                     Some(ExactProblem::Outside)
                 }
                 Some(_) => None,
@@ -499,9 +501,8 @@ mod tests {
         assert_eq!(day.exact_problem("2028-01-01"), Some(ExactProblem::Outside));
         assert!(!day.accepts(&json!(20270101)));
 
-        let weight = param(
-            "type = \"decimal\"\nfrom = \"30.5\"\nto = \"250\"\nplaces = 1\nstep = \"0.5\"",
-        );
+        let weight =
+            param("type = \"decimal\"\nfrom = \"30.5\"\nto = \"250\"\nplaces = 1\nstep = \"0.5\"");
         for good in ["30.5", "70", "70.0", "250.0"] {
             assert!(weight.accepts(&json!(good)), "{good}");
         }
@@ -526,7 +527,14 @@ mod tests {
             let param = param(keys);
             assert!(param.accepts(&json!("Cover_7.a-b")), "{keys}");
             assert!(param.accepts(&json!("x".repeat(max))), "{keys}");
-            for bad in ["", "a/b", "a b", "\u{e9}", "a\u{202e}b", &"x".repeat(max + 1)] {
+            for bad in [
+                "",
+                "a/b",
+                "a b",
+                "\u{e9}",
+                "a\u{202e}b",
+                &"x".repeat(max + 1),
+            ] {
                 assert!(!param.accepts(&json!(bad)), "{keys}: {bad}");
             }
             assert!(!param.accepts(&json!(7)), "{keys}");

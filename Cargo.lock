@@ -3688,7 +3688,9 @@ version = "0.15.0"
 dependencies = [
  "async-trait",
  "icu_normalizer",
+ "jiff",
  "percent-encoding",
+ "rust_decimal",
  "schemars",
  "serde",
  "serde_ignored",
@@ -3795,6 +3797,7 @@ dependencies = [
  "paapeos-app",
  "paapeos-core",
  "paapeos-provenance",
+ "percent-encoding",
  "prometheus-parse",
  "rcgen",
  "reqwest",
@@ -4718,6 +4721,16 @@ checksum = "9a1efe12a1469752d0e6ff5ebec0b6ef4924cc5c4c71046b0ec730040535819d"
 dependencies = [
  "libc",
  "windows-sys 0.61.2",
+]
+
+[[package]]
+name = "rust_decimal"
+version = "1.43.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "7653272e75dcac41dc199fbea6f5797633994fafd339943c06c9af16bf29cd3a"
+dependencies = [
+ "arrayvec",
+ "num-traits",
 ]
 
 [[package]]

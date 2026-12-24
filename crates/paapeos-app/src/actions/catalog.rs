@@ -1333,7 +1333,10 @@ fn described(param: &Param) -> String {
         }
         ParamKind::Date => "a day as text, YYYY-MM-DD".to_string(),
         ParamKind::Decimal | ParamKind::Amount => {
-            format!("a number as text with a dot, at most {} digits after it", param.places())
+            format!(
+                "a number as text with a dot, at most {} digits after it",
+                param.places()
+            )
         }
         ParamKind::Photo | ParamKind::File => {
             return format!(

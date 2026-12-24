@@ -1,8 +1,10 @@
 //! Values that are exact (ADR 87, part 2): a calendar day without an hour or
-//! a zone, and a number kept as whole digits. Neither is ever read as a
-//! floating-point number, which has no `0.1`.
+//! a zone, and a number that is never a floating-point one, which has no
+//! `0.1`. The calendar is `jiff`'s and the numbers `rust_decimal`'s; what is
+//! here is the one form each has on the wire.
 
-use crate::model::time::{civil_from_days, days_from_civil};
+use jiff::civil;
+use rust_decimal::Decimal as Exact;
 use std::cmp::Ordering;
 use std::fmt;
 
@@ -11,17 +13,13 @@ pub const WHOLE_DIGITS_MAX: usize = 12;
 /// The most digits of a number after its decimal mark.
 pub const PLACES_MAX: u8 = 6;
 
-/// A calendar day that exists.
+/// A calendar day that exists, from the year 1 to 9999.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
-pub struct Date {
-    year: u16,
-    month: u8,
-    day: u8,
-}
+pub struct Date(civil::Date);
 
 impl fmt::Display for Date {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "{:04}-{:02}-{:02}", self.year, self.month, self.day)
+        self.0.fmt(f)
     }
 }
 
@@ -39,37 +37,16 @@ impl fmt::Display for Date {
 /// ```
 #[must_use]
 pub fn date(text: &str) -> Option<Date> {
-    let bytes = text.as_bytes();
-    let formed = bytes.len() == 10
-        && bytes.iter().enumerate().all(|(at, byte)| match at {
-            4 | 7 => *byte == b'-',
-            _ => byte.is_ascii_digit(),
-        });
-    if !formed {
-        return None;
-    }
-    let year: u16 = text[..4].parse().ok()?;
-    let month: u8 = text[5..7].parse().ok()?;
-    let day: u8 = text[8..].parse().ok()?;
-    if year == 0 || !(1..=12).contains(&month) || day == 0 {
-        return None;
-    }
-    // The calendar repeats every 400 years, and the days of the model count
-    // from 1970: the same day of a later cycle exists when this one does.
-    let (cycle, month_, day_) = (
-        2000 + u64::from(year % 400),
-        u64::from(month),
-        u64::from(day),
-    );
-    let there = civil_from_days(days_from_civil(cycle, month_, day_)) == (cycle, month_, day_);
-    there.then_some(Date { year, month, day })
+    let day: civil::Date = text.parse().ok()?;
+    // It also reads other ways to write a day: only this one is a value.
+    (day.year() > 0 && day.to_string() == text).then_some(Date(day))
 }
 
-/// A number as its text, with what it is worth in millionths.
+/// A number as its text, with what it is worth.
 #[derive(Debug, Clone)]
 pub struct Decimal {
     text: String,
-    scaled: i64,
+    value: Exact,
 }
 
 impl Decimal {
@@ -88,30 +65,21 @@ impl Decimal {
     /// ```
     #[must_use]
     pub fn read(text: &str, places: u8) -> Option<Decimal> {
-        let (negative, digits) = match text.strip_prefix('-') {
-            Some(digits) => (true, digits),
-            None => (false, text),
+        let unsigned = text.strip_prefix('-').unwrap_or(text);
+        let (whole, after) = match unsigned.split_once('.') {
+            Some((whole, after)) => (whole, Some(after)),
+            None => (unsigned, None),
         };
-        let (whole, after) = match digits.split_once('.') {
-            Some((_, "")) => return None,
-            Some((whole, after)) => (whole, after),
-            None => (digits, ""),
+        let written = |digits: &str, max: usize| {
+            (1..=max).contains(&digits.len()) && digits.bytes().all(|b| b.is_ascii_digit())
         };
-        let digits = |text: &str| text.bytes().all(|byte| byte.is_ascii_digit());
-        if whole.is_empty()
-            || whole.len() > WHOLE_DIGITS_MAX
-            || after.len() > usize::from(places.min(PLACES_MAX))
-            || !digits(whole)
-            || !digits(after)
-        {
-            return None;
-        }
-        // Eighteen digits at most: within an `i64`.
-        let full = format!("{whole}{after:0<width$}", width = usize::from(PLACES_MAX));
-        let scaled: i64 = full.parse().ok()?;
+        let places = usize::from(places.min(PLACES_MAX));
+        let formed =
+            written(whole, WHOLE_DIGITS_MAX) && after.is_none_or(|after| written(after, places));
+        let value = Exact::from_str_exact(text).ok().filter(|_| formed)?;
         Some(Decimal {
             text: text.to_string(),
-            scaled: if negative { -scaled } else { scaled },
+            value,
         })
     }
 
@@ -124,7 +92,7 @@ impl Decimal {
     /// Whether it is above zero.
     #[must_use]
     pub fn is_positive(&self) -> bool {
-        self.scaled > 0
+        self.value > Exact::ZERO
     }
 
     /// Whether it is a whole number of `step`s from `from`, or from zero.
@@ -140,15 +108,14 @@ impl Decimal {
     /// ```
     #[must_use]
     pub fn on_step(&self, from: Option<&Decimal>, step: &Decimal) -> bool {
-        let start = from.map_or(0, |from| from.scaled);
-        step.scaled > 0 && (self.scaled - start) % step.scaled == 0
+        let start = from.map_or(Exact::ZERO, |from| from.value);
+        step.is_positive() && ((self.value - start) % step.value).is_zero()
     }
-
 }
 
 impl PartialEq for Decimal {
     fn eq(&self, other: &Decimal) -> bool {
-        self.scaled == other.scaled
+        self.value == other.value
     }
 }
 
@@ -162,7 +129,7 @@ impl PartialOrd for Decimal {
 
 impl Ord for Decimal {
     fn cmp(&self, other: &Decimal) -> Ordering {
-        self.scaled.cmp(&other.scaled)
+        self.value.cmp(&other.value)
     }
 }
 
@@ -231,10 +198,7 @@ mod tests {
             "0001-01-01",
             "9999-12-31",
         ] {
-            assert_eq!(
-                date(good).map(|day| day.to_string()).as_deref(),
-                Some(good)
-            );
+            assert_eq!(date(good).map(|day| day.to_string()).as_deref(), Some(good));
         }
         for bad in [
             "2027-02-30",
@@ -313,10 +277,7 @@ mod tests {
         assert!(number("-10").on_step(Some(&number("5")), &number("5")));
         assert!(!number("70.25").on_step(Some(&number("30")), &number("0.1")));
         assert!(!number("1").on_step(None, &number("0")));
-        assert!(number("999999999999").on_step(
-            Some(&number("-999999999999")),
-            &number("2")
-        ));
+        assert!(number("999999999999").on_step(Some(&number("-999999999999")), &number("2")));
         assert!(number("0.000001").is_positive() && !number("-0.0").is_positive());
     }
 

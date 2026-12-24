@@ -21,12 +21,13 @@
 //! untrusted data.
 
 use crate::http::HttpSettings;
+use futures::{SinkExt as _, StreamExt as _};
 use paapeos_core::apps::HealthCheck;
 use paapeos_core::async_trait;
 use paapeos_core::ports::{
     AppCall, AppClient, AppRequest, FileGoing, Pieces, ProviderError, ProviderResult,
 };
-use futures::{SinkExt as _, StreamExt as _};
+use percent_encoding::{utf8_percent_encode, AsciiSet, NON_ALPHANUMERIC};
 use reqwest::header::{
     HeaderMap, HeaderValue, ACCEPT, ACCEPT_LANGUAGE, AUTHORIZATION, CONTENT_LENGTH, CONTENT_TYPE,
 };
@@ -287,9 +288,8 @@ fn good(response: Response) -> ProviderResult<Response> {
 
 /// The body of an answer, at most `most` bytes, whatever its length says.
 async fn bytes_of(mut response: Response, most: usize) -> ProviderResult<Vec<u8>> {
-    let too_large = || {
-        ProviderError::Invalid(format!("app: the answer is larger than {most} bytes"))
-    };
+    let too_large =
+        || ProviderError::Invalid(format!("app: the answer is larger than {most} bytes"));
     if response
         .content_length()
         .is_some_and(|length| length > most as u64)
@@ -308,15 +308,12 @@ async fn bytes_of(mut response: Response, most: usize) -> ProviderResult<Vec<u8>
 
 /// Percent-encodes everything but unreserved characters.
 fn encode(text: &str) -> String {
-    let mut out = String::with_capacity(text.len());
-    for byte in text.bytes() {
-        if byte.is_ascii_alphanumeric() || b"-._~".contains(&byte) {
-            out.push(char::from(byte));
-        } else {
-            out.push_str(&format!("%{byte:02X}"));
-        }
-    }
-    out
+    const RESERVED: &AsciiSet = &NON_ALPHANUMERIC
+        .remove(b'-')
+        .remove(b'.')
+        .remove(b'_')
+        .remove(b'~');
+    utf8_percent_encode(text, RESERVED).to_string()
 }
 
 /// The protocol's route of a request, and its JSON body when it has one.

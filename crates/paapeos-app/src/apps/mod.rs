@@ -2475,6 +2475,15 @@ fn new_secret() -> Result<String, String> {
     ))
 }
 
+/// What is said to whoever asks for an action without the file it needs: MCP
+/// and the catalog carry no bytes.
+#[must_use]
+pub(crate) fn file_not_given(name: &str) -> String {
+    format!(
+        "{name} is a file, which is sent from a form of paapeOS or with `paapeos actions run --file`: a program that only calls actions cannot send it"
+    )
+}
+
 /// The parameters, checked against their declaration: no unknown name,
 /// every required one, each of its type and within its bounds.
 fn check_params(
@@ -2491,9 +2500,7 @@ fn check_params(
             kind: AppRefusalKind::Invalid,
             message: match problem {
                 ParamProblem::Undeclared(_) => ParamProblem::Undeclared(name.clone()).to_string(),
-                ParamProblem::Missing(_) if is_file => format!(
-                    "{name} is a file, which is sent from a form of paapeOS or with `paapeos actions run --file`: a program that only calls actions cannot send it"
-                ),
+                ParamProblem::Missing(_) if is_file => file_not_given(&name),
                 known => known.to_string(),
             },
             field: Some(format!("params.{name}")),

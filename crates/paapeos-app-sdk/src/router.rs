@@ -727,7 +727,9 @@ kinds = ["greeting"]
         };
         let response = ask("p-1").await.unwrap();
         assert_eq!(response.headers()[header::CONTENT_TYPE], "image/png");
-        let bytes = axum::body::to_bytes(response.into_body(), 100).await.unwrap();
+        let bytes = axum::body::to_bytes(response.into_body(), 100)
+            .await
+            .unwrap();
         assert_eq!(bytes, PNG);
         for other in ["p-2", "%2e%2e%2fetc"] {
             let status = ask(other).await.unwrap().status();

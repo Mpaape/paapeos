@@ -322,7 +322,10 @@ fn href(card: &Card) -> Option<String> {
 /// The picture of a card, with its words when it is one of an app's. A private
 /// one is no image of the card: [`covered`] draws it.
 fn art(card: &Card, class: &str) -> Html {
-    let alt = card.picture.as_ref().map_or("", |picture| picture.alt.as_str());
+    let alt = card
+        .picture
+        .as_ref()
+        .map_or("", |picture| picture.alt.as_str());
     html! {
         @if let Some(image) = card.own_image() {
             img class=(class) src=(image) alt=(alt) loading="lazy" decoding="async";
@@ -352,9 +355,11 @@ fn page_showing(id: Option<&str>) -> String {
 /// Whether the address of the page being drawn uncovers the picture `id`.
 fn is_shown(id: &str) -> bool {
     let asked = asked().path;
-    asked
-        .split_once('?')
-        .is_some_and(|(_, query)| query.split('&').any(|pair| pair.strip_prefix("shown=") == Some(id)))
+    asked.split_once('?').is_some_and(|(_, query)| {
+        query
+            .split('&')
+            .any(|pair| pair.strip_prefix("shown=") == Some(id))
+    })
 }
 
 /// The private picture of a card: a cover that says what it is, and a link to
@@ -791,7 +796,9 @@ fn plot(
 fn is_short(options: &[Choice]) -> bool {
     !options.is_empty()
         && options.len() <= 8
-        && options.iter().all(|option| option.label.chars().count() <= 24)
+        && options
+            .iter()
+            .all(|option| option.label.chars().count() <= 24)
 }
 
 /// A choice as buttons, one of them pressed at a time: real radio inputs, so
@@ -874,7 +881,8 @@ fn field(cx: &Ctx, item: &Field, focused: bool) -> Html {
                 autofocus[focused] aria-invalid=[invalid] aria-labelledby=[named]
                 aria-describedby=[described.as_deref()];
         };
-        let unit = html! { @if let Some(sign) = sign { span id=(unit_id) class="unit" { (sign) } } };
+        let unit =
+            html! { @if let Some(sign) = sign { span id=(unit_id) class="unit" { (sign) } } };
         html! {
             div class="exact" {
                 @if before { (unit) (input) } @else { (input) (unit) }
@@ -891,7 +899,11 @@ fn field(cx: &Ctx, item: &Field, focused: bool) -> Html {
         FieldKind::Amount { currency, min, .. } => {
             let key = format!("currency.{currency}");
             let known = CURRENCIES.contains(&currency.as_str());
-            exact(Some(if known { cx.t(&key) } else { currency }), true, min.as_deref())
+            exact(
+                Some(if known { cx.t(&key) } else { currency }),
+                true,
+                min.as_deref(),
+            )
         }
         // The file goes with the form; one that is there already, whose name
         // is the app's own, stays unless another is chosen.
@@ -951,8 +963,11 @@ fn field(cx: &Ctx, item: &Field, focused: bool) -> Html {
         },
     };
     // Only a number with its unit is named by more than its label.
-    let label_id = matches!(item.kind, FieldKind::Decimal { .. } | FieldKind::Amount { .. })
-        .then(|| format!("{id}-label"));
+    let label_id = matches!(
+        item.kind,
+        FieldKind::Decimal { .. } | FieldKind::Amount { .. }
+    )
+    .then(|| format!("{id}-label"));
     html! {
         div class=(if item.error.is_some() { "field invalid" } else { "field" }) {
             label id=[label_id] for=(id) { (item.label) }

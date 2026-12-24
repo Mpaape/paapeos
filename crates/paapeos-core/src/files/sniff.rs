@@ -253,13 +253,7 @@ fn is_text(head: &[u8], whole: bool) -> bool {
 #[must_use]
 pub fn sent_kind(head: &[u8]) -> Option<(FileKind, &'static str)> {
     /// The first bytes of an archive or a program.
-    const REFUSED: [&[u8]; 5] = [
-        b"PK",
-        b"MZ",
-        b"\x7fELF",
-        b"\x1f\x8b",
-        b"7z\xBC\xAF\x27\x1C",
-    ];
+    const REFUSED: [&[u8]; 5] = [b"PK", b"MZ", b"\x7fELF", b"\x1f\x8b", b"7z\xBC\xAF\x27\x1C"];
     let head = &head[..head.len().min(SNIFF_LEN)];
     match signature(head) {
         Some("application/pdf") => return Some((FileKind::Pdf, "application/pdf")),

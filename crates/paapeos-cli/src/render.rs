@@ -16,7 +16,8 @@ use paapeos_core::model::{Health, Module, WorkloadKind, WorkloadRef};
 use paapeos_core::pool::{MachineId, TaskId};
 use paapeos_core::presentation::chart::{height, scale};
 use paapeos_core::presentation::ui::{
-    Block, Card, CardStyle, Cell, ChartStyle, Command, Field, FieldKind, Screen, Series, Target, Tone,
+    Block, Card, CardStyle, Cell, ChartStyle, Command, Field, FieldKind, Screen, Series, Target,
+    Tone,
 };
 use serde_json::{Map, Value};
 

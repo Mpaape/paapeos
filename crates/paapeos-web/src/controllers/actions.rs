@@ -23,11 +23,11 @@ use paapeos_core::api::actions::ErrorKind;
 use paapeos_core::api::apps::ActionDone;
 use paapeos_core::api::commands::{CommandAnswer, CommandRequest};
 use paapeos_core::api::pool::DrainRequest;
+use paapeos_core::apps::{FIELD_PREFIX, FILE_MEGABYTES_MAX};
 use paapeos_core::exposure::enforce::ApplyAnswer;
 use paapeos_core::model::{
     time, AuditEvent, AuditOutcome, Module, Principal, WorkloadKind, WorkloadRef,
 };
-use paapeos_core::apps::{FIELD_PREFIX, FILE_MEGABYTES_MAX};
 use paapeos_core::people::Asker;
 use paapeos_core::ports::{Pieces, ProviderError, ProviderResult};
 use paapeos_core::presentation::forms::{self, Values};
@@ -849,7 +849,9 @@ async fn read_parts(
         .map_err(IntoResponse::into_response)?
     {
         let name = part.name().unwrap_or_default().to_string();
-        let first = ["csrf", "command"].into_iter().find(|own| form.first(own).is_none());
+        let first = ["csrf", "command"]
+            .into_iter()
+            .find(|own| form.first(own).is_none());
         if first.is_some_and(|own| own != name) || (first.is_some() && part.file_name().is_some()) {
             return Err(refused("the form does not begin with csrf and command"));
         }
@@ -915,7 +917,13 @@ async fn unsent(
 ) -> Screen {
     let refused = || {
         let detail = Some(why.to_string());
-        notice(tx, Module::Overview, Tone::Failed, "action.call_refused", detail)
+        notice(
+            tx,
+            Module::Overview,
+            Tone::Failed,
+            "action.call_refused",
+            detail,
+        )
     };
     let (Some(apps), Ok(values)) = (state.service.installed_apps(), sent_values(values)) else {
         return refused();

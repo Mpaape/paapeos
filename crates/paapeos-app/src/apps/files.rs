@@ -194,8 +194,7 @@ impl Problem {
                     .filter_map(|kind| kind_slug(*kind))
                     .map(|kind| tx.t(&format!("file.kind.{kind}")))
                     .collect();
-                tx.t("form.file_kind")
-                    .replace("{kinds}", &kinds.join(", "))
+                tx.t("form.file_kind").replace("{kinds}", &kinds.join(", "))
             }
             Problem::NotSent => tx.t("form.file_failed"),
         }
@@ -413,7 +412,8 @@ impl Apps {
             Ok(found) => found,
             Err(refusal) => return Err(refuse(refusal, None).await),
         };
-        let about = |problem: Problem| refuse(problem.refusal(param, tx), Some(problem.kept(param)));
+        let about =
+            |problem: Problem| refuse(problem.refusal(param, tx), Some(problem.kept(param)));
         let Some(owner) = tx.asker.storage_owner(Own::Apps) else {
             let refusal = AppRefusal::new(
                 AppRefusalKind::Forbidden,
@@ -504,7 +504,11 @@ impl Apps {
         let missing = |what: &str, name: &str| {
             AppRefusal::new(
                 AppRefusalKind::NotFound,
-                format!("{} declares no {what} \"{}\"", record.app.id(), clean_to(name, 64)),
+                format!(
+                    "{} declares no {what} \"{}\"",
+                    record.app.id(),
+                    clean_to(name, 64)
+                ),
             )
         };
         let declared = record
@@ -532,7 +536,13 @@ impl Apps {
     ) -> Result<Vec<u8>, ProviderError> {
         let request = request_id();
         let (client, person) = self.reached(record, Some(owner)).await?;
-        let call = Self::call_of(record, tx.lang.code(), Some(actor), person.as_deref(), &request);
+        let call = Self::call_of(
+            record,
+            tx.lang.code(),
+            Some(actor),
+            person.as_deref(),
+            &request,
+        );
         tokio::time::timeout(FILE_TIME, client.send_file(call, file, pieces))
             .await
             .unwrap_or_else(|_| {
@@ -574,8 +584,13 @@ impl Apps {
         let asked = async {
             let _place = self.passing.pictures.acquire().await.ok()?;
             let (client, person) = self.reached(&record, Some(&owner)).await.ok()?;
-            let call =
-                Self::call_of(&record, tx.lang.code(), tx.caller, person.as_deref(), &request);
+            let call = Self::call_of(
+                &record,
+                tx.lang.code(),
+                tx.caller,
+                person.as_deref(),
+                &request,
+            );
             let bytes = client.picture(call, picture, PICTURE_MAX);
             tokio::time::timeout(self.settings.limit, bytes)
                 .await

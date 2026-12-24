@@ -5,9 +5,9 @@
 
 use super::sanitize::{clean, clean_to, label_of, marked, own_call, Reader};
 use super::{lock, Apps, AskedFor, Reach};
-use paapeos_core::apps::exact::written;
 use crate::screens::Texts;
 use paapeos_core::api::apps::ActionDone;
+use paapeos_core::apps::exact::written;
 use paapeos_core::apps::{
     is_own_id, ActionDeclaration, AppRecord, BlockKind, ExactProblem, Given, Param, ParamKind,
     FIELD_PREFIX, OPTIONS_MAX, OPTION_MAX,
@@ -189,7 +189,10 @@ fn problem(param: &Param, value: Option<&Value>, tx: &Texts<'_>) -> Option<Strin
     if param.accepts(value) {
         return None;
     }
-    if let Some(problem) = value.as_str().and_then(|text| exact_problem(param, text, tx)) {
+    if let Some(problem) = value
+        .as_str()
+        .and_then(|text| exact_problem(param, text, tx))
+    {
         return Some(problem);
     }
     Some(match (param.kind, param.minimum, param.maximum) {

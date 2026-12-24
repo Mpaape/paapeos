@@ -291,6 +291,9 @@ fn check(
     for param in &spec.params {
         let name = param.name.as_str();
         let Some(value) = arguments.remove(name).filter(|value| !value.is_null()) else {
+            if param.required && param.kind.is_file() {
+                return Err(bad(name, crate::apps::file_not_given(name)));
+            }
             if param.required {
                 return Err(bad(name, format!("{name} is required")));
             }
@@ -307,6 +310,14 @@ fn check(
                     && param.maximum.is_none_or(|max| number <= max)
             }),
             ParamKind::Boolean => value.is_boolean(),
+            // The app's own declaration, which has their bounds, is held to
+            // them where its action runs.
+            ParamKind::Date
+            | ParamKind::Decimal
+            | ParamKind::Amount
+            | ParamKind::Photo
+            | ParamKind::File => value.is_string(),
+            ParamKind::Choice if param.choices.is_empty() => value.is_string(),
             ParamKind::Choice => value
                 .as_str()
                 .is_some_and(|text| param.choices.iter().any(|choice| choice == text)),

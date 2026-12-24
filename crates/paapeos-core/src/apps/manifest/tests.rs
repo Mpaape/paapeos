@@ -1,4 +1,5 @@
 use super::*;
+use crate::apps::Grants;
 use crate::sections::SectionDeclaration;
 
 const HTTP: &str = include_str!("fixtures/http.toml");
@@ -1014,8 +1015,14 @@ fn a_day_a_number_an_amount_and_a_file_are_declared_with_their_own_keys() {
         ("type = \"integer\"\nto = \"1\"", "to"),
         ("type = \"photo\"\nto = \"1\"", "to"),
         ("type = \"date\"\nplaces = 1", "places"),
-        ("type = \"amount\"\ncurrency = \"EUR\"\nstep = \"1\"", "step"),
-        ("type = \"amount\"\ncurrency = \"EUR\"\nunit = \"kg\"", "unit"),
+        (
+            "type = \"amount\"\ncurrency = \"EUR\"\nstep = \"1\"",
+            "step",
+        ),
+        (
+            "type = \"amount\"\ncurrency = \"EUR\"\nunit = \"kg\"",
+            "unit",
+        ),
         ("type = \"decimal\"\ncurrency = \"EUR\"", "currency"),
         ("type = \"photo\"\nkinds = [\"image\"]", "kinds"),
         ("type = \"string\"\nmax_megabytes = 1", "max_megabytes"),
@@ -1023,12 +1030,18 @@ fn a_day_a_number_an_amount_and_a_file_are_declared_with_their_own_keys() {
         ("type = \"decimal\"\nminimum = 1", "minimum"),
         ("type = \"decimal\"\nmaximum = 1", "maximum"),
         // A value the key does not take.
-        ("type = \"choice\"\noptions = \"app\"\nchoices = [\"a\"]", "choices"),
+        (
+            "type = \"choice\"\noptions = \"app\"\nchoices = [\"a\"]",
+            "choices",
+        ),
         ("type = \"choice\"\noptions = \"user\"", "options"),
         ("type = \"choice\"", "choices"),
         ("type = \"date\"\nfrom = \"2027-02-30\"", "from"),
         ("type = \"date\"\nto = \"12\"", "to"),
-        ("type = \"date\"\nfrom = \"2027-02-02\"\nto = \"2027-02-01\"", "to"),
+        (
+            "type = \"date\"\nfrom = \"2027-02-02\"\nto = \"2027-02-01\"",
+            "to",
+        ),
         ("type = \"decimal\"\nfrom = \"1,5\"", "from"),
         ("type = \"decimal\"\nfrom = \"10\"\nto = \"9.5\"", "to"),
         ("type = \"decimal\"\nto = \"0.125\"", "to"),
@@ -1047,7 +1060,11 @@ fn a_day_a_number_an_amount_and_a_file_are_declared_with_their_own_keys() {
         ("type = \"photo\"\nmax_megabytes = 17", "max_megabytes"),
     ] {
         let error = refused(&with_param(asks, keys));
-        assert_eq!(error.field, format!("actions[2].params[0].{field}"), "{keys}");
+        assert_eq!(
+            error.field,
+            format!("actions[2].params[0].{field}"),
+            "{keys}"
+        );
     }
     let wrong = refused(&with_param(asks, "type = \"integer\"\nfrom = \"1\""));
     assert_eq!(wrong.rule, ManifestRule::NotForType);
@@ -1057,7 +1074,9 @@ fn a_day_a_number_an_amount_and_a_file_are_declared_with_their_own_keys() {
 fn an_action_receives_one_file_and_no_sentence_names_it() {
     let asks = "confirm = \"Sure?\"";
     let photo = "type = \"photo\"";
-    let two = format!("{photo}\n\n[[actions.params]]\nname = \"other\"\ntype = \"file\"\nkinds = [\"pdf\"]");
+    let two = format!(
+        "{photo}\n\n[[actions.params]]\nname = \"other\"\ntype = \"file\"\nkinds = [\"pdf\"]"
+    );
     let error = refused(&with_param(asks, &two));
     assert_eq!(error.field, "actions[2].params[1].type");
     let dangerous = format!("{asks}\ndanger = true");
@@ -1083,9 +1102,7 @@ fn an_action_receives_one_file_and_no_sentence_names_it() {
 
 #[test]
 fn an_update_that_changes_what_a_file_may_be_asks_for_the_grant_again() {
-    let read = |keys: &str| {
-        Manifest::from_toml(&with_param("confirm = \"Sure?\"", keys)).unwrap()
-    };
+    let read = |keys: &str| Manifest::from_toml(&with_param("confirm = \"Sure?\"", keys)).unwrap();
     let before = read("type = \"file\"\nkinds = [\"pdf\"]");
     let mut grants = Grants::default();
     grants.actions.push(LocalId::new("plan").unwrap());
