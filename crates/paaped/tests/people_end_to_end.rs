@@ -1000,6 +1000,12 @@ async fn through_the_provider(lab: &Lab) -> (u16, String, Option<String>) {
     (done.status().as_u16(), done.text().await.unwrap(), session)
 }
 
+/// The name of whoever has the cookie `session`; null for nobody.
+async fn whoami(lab: &Lab, session: &str) -> Value {
+    let (_, body) = page(lab, "api/v1/whoami", session).await;
+    serde_json::from_str::<Value>(&body).unwrap()["name"].clone()
+}
+
 /// An account of the identity provider belongs to a person (ADR 84): added
 /// through the catalog, signed in with, the same person as by any other way
 /// in, through a restart, until it is unlinked or taken out.
@@ -1067,14 +1073,7 @@ async fn a_person_added_with_an_account_signs_in_through_the_provider() {
     let (_, _, session) = through_the_provider(&lab).await;
     let session = session.unwrap();
     lab.restart().await;
-    let me = |session: String| {
-        let lab = &lab;
-        async move {
-            let (_, body) = page(lab, "api/v1/whoami", &session).await;
-            serde_json::from_str::<Value>(&body).unwrap()["name"].clone()
-        }
-    };
-    assert_eq!(me(session.clone()).await, "ana", "{}", lab.server_log());
+    assert_eq!(whoami(&lab, &session).await, "ana", "{}", lab.server_log());
 
     // Another account with her address is refused, until hers is unlinked.
     provider.is("1003", "ana@example.com", true);
@@ -1093,19 +1092,38 @@ async fn a_person_added_with_an_account_signs_in_through_the_provider() {
     assert_eq!(status, 403, "only an operator unlinks");
     let (status, unlinked) = act(&lab, "people_account_unlink", unlink).await;
     assert_eq!(status, 200, "{unlinked}");
-    assert!(me(session).await.is_null());
+    assert!(whoami(&lab, &session).await.is_null());
     let (status, _, session) = through_the_provider(&lab).await;
     assert_eq!(status, 200);
     let session = session.unwrap();
-    assert_eq!(me(session.clone()).await, "ana");
+    assert_eq!(whoami(&lab, &session).await, "ana");
 
     // Taken out of her accounts, it lets nobody in.
     let v = version(&lab).await;
     let emptied = json!({ "name": "ana", "accounts": [], "version": v });
     let (status, answer) = act(&lab, "people_set", emptied).await;
     assert_eq!(status, 200, "{answer}");
-    assert!(me(session).await.is_null());
+    assert!(whoami(&lab, &session).await.is_null());
     assert_eq!(through_the_provider(&lab).await.0, 403);
+
+    // One the file lists is forgotten when it is taken out there: listed
+    // again, it is not still the account of before.
+    provider.is("1001", "viewer@example.com", true);
+    let (status, _, session) = through_the_provider(&lab).await;
+    assert_eq!(status, 200);
+    let session = session.unwrap();
+    let listed = "accounts = [\"viewer@example.com\"]";
+    lab.configure(|text| {
+        assert!(text.contains(listed), "{text}");
+        text.replace(listed, "accounts = []")
+    });
+    lab.restart().await;
+    lab.configure(|text| text.replace("accounts = []", listed));
+    lab.restart().await;
+    assert!(whoami(&lab, &session).await.is_null());
+    provider.is("1004", "viewer@example.com", true);
+    let (status, body, _) = through_the_provider(&lab).await;
+    assert_eq!(status, 200, "{body}");
 
     // An address goes to the audit log, never to the server's.
     let (_, audit) = get_as(&lab, "api/v1/audit", support::OPERATOR_TOKEN).await;

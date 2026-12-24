@@ -389,6 +389,12 @@ max_disk_bytes = 1099511627776
         self.boot().await;
     }
 
+    /// Changes the text of the configuration file, for the next start.
+    pub fn configure(&self, change: impl FnOnce(String) -> String) {
+        let text = std::fs::read_to_string(&self.config).unwrap();
+        std::fs::write(&self.config, change(text)).unwrap();
+    }
+
     /// What every start of the server wrote to its log, for a failing
     /// assertion.
     pub fn server_log(&self) -> String {

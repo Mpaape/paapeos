@@ -363,9 +363,6 @@ async fn serve(
     // The people of the house: the file's, with the settings changed here
     // over them (ADR 44). Replaced at every save that applies.
     auth.set_roster(effective.people.clone());
-    // What a person removed or changed while the server was down held is
-    // ended now, not only refused.
-    auth.reconcile_roster_access("settings").await;
     if let Some((config, provider)) = sso {
         tracing::info!(issuer = %config.issuer, "[auth.oidc] single sign-on is on");
         let sso = Sso::new(
@@ -379,6 +376,11 @@ async fn serve(
         })?;
         auth = auth.with_sso(sso);
     }
+    // What a person removed or changed while the server was down held is
+    // ended now, not only refused. After single sign-on is known, so that an
+    // account taken out of the file is forgotten too, and does not sign in
+    // again if its address is ever listed for somebody else (ADR 84).
+    auth.reconcile_roster_access("settings").await;
     match auth.mode() {
         AuthMode::Open => tracing::warn!(
             tokens = auth.token_count(),
