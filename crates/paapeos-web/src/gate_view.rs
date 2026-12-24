@@ -715,9 +715,6 @@ pub(crate) enum Ended {
     /// Asked too often from here.
     TooMany(Duration),
     Unavailable,
-    /// The browser did not keep the cookie of its request, as over plain
-    /// HTTP: it would wait for nothing.
-    NotKept,
 }
 
 /// One sentence, and the button that asks again with the name kept.
@@ -736,7 +733,6 @@ pub(crate) fn ended(cx: &Ctx, how: Ended, name: &str, next: &str, by_server: boo
                 .count(cx.lang, "end.wait", wait.as_secs().div_ceil(60).max(1)),
         ),
         Ended::Unavailable => ("end.refused.title", cx.t("end.unavailable").to_string()),
-        Ended::NotKept => ("end.refused.title", cx.t("end.not_kept").to_string()),
     };
     let again = html! {
         @if !name.is_empty() { input type="hidden" name="name" value=(name); }

@@ -39,11 +39,12 @@ async fn gate(store: &Arc<MemoryStore>, raw: &str, roster: &str) -> Router {
 const NEW: &str = "mode = \"token\"\n";
 
 async fn page(server: &Router, peer: &str, path: &str, cookie: &str) -> Answer {
-    call_from(server, peer, "GET", path, &[("cookie", cookie)], "").await
+    let headers = [("cookie", cookie), HTTPS];
+    call_from(server, peer, "GET", path, &headers, "").await
 }
 
 async fn asks(server: &Router, peer: &str, body: &str, more: &[(&str, &str)]) -> Answer {
-    let mut headers = vec![FORM, ("user-agent", PHONE)];
+    let mut headers = vec![FORM, HTTPS, ("user-agent", PHONE)];
     headers.extend_from_slice(more);
     call_from(server, peer, "POST", "/login/device", &headers, body).await
 }
@@ -246,12 +247,14 @@ async fn a_new_member_from_near_is_let_in_with_one_tap_and_nobody_else() {
                 "{case}"
             );
         } else {
-            assert!(
-                !shown.body.contains(&format!("\"{right}\"")),
-                "never told: {case}"
-            );
+            // Told as a button, in a field or by itself; an icon may be as
+            // wide as the code says.
+            for told in ["aria-label=\"@\"", "value=\"@\"", ">@<"] {
+                let told = told.replace('@', &right);
+                assert!(!shown.body.contains(&told), "never told: {case}");
+            }
         }
-        let headers = [("cookie", cookie.as_str()), FORM];
+        let headers = [("cookie", cookie.as_str()), FORM, HTTPS];
         call_from(
             &server,
             LOCAL,
@@ -353,7 +356,7 @@ async fn a_new_server_shows_the_line_and_the_page_says_how_it_stands() {
     // A browser that keeps no cookie does not ask for ever.
     let lost = page(&server, LOCAL, "/login/device?sent=1", "").await.body;
     assert!(
-        lost.contains("over HTTPS") && !lost.contains("data-ask"),
+        lost.contains("Cookies blocked") && !lost.contains("data-ask"),
         "{lost}"
     );
 }

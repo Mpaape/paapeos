@@ -3822,5 +3822,4 @@
 "cli.approve.expired" = "Nenhuma solicitação em 5 minutos."
 
 # Signing in, setting up a new server and approving a device (ADR 86).
-"end.not_kept" = "O navegador não manteve a solicitação. Abra o servidor por HTTPS."
 "auth.certificate" = "Certificado do servidor"

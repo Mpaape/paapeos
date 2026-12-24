@@ -790,8 +790,9 @@ async fn who_is_not_signed_in_is_offered_the_projects_clients_alone_and_not_for_
     let updates = shelter.started().await;
     let ana = operator();
     updates.keep(&ana, "home", "films").await.unwrap();
-    updates.keep(&ana, "paapeos", "android").await.unwrap();
-    updates.keep(&ana, "paapeos", "agent").await.unwrap();
+    let own = keeper(&shelter, "0.14.0");
+    assert!(own.keep_own("android").await.unwrap());
+    assert!(own.keep_own("agent").await.unwrap());
     let service = crate::Service::new(crate::Providers::default(), Vec::new(), Duration::ZERO)
         .with_updates(updates.clone());
     let keys = |offers: Offers| {

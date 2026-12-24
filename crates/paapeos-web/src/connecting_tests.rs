@@ -244,18 +244,17 @@ async fn whoever_was_warned_is_led_to_trust_the_house_and_back_to_sign_in() {
     assert!(missing.contains("href=\"/login/device\""), "{missing}");
     let agent = [("user-agent", PHONE), ("host", "lab.test")];
     let trust = call(&server, "GET", "/trust", &agent, "").await.body;
-    // One button, for this device; the steps; what to compare; what is next.
+    // One main button, for this device; the steps; what to compare.
     assert_eq!(trust.matches("button primary").count(), 1, "{trust}");
     let at = |text: &str| {
         trust
             .find(text)
             .unwrap_or_else(|| panic!("{text}: {trust}"))
     };
-    let first = at("class=\"button primary wide\" href=\"/trust/house.crt\"");
-    assert!(first < at("Compare before installing"));
+    at("class=\"button primary\" href=\"/trust/house.crt\"");
+    assert!(at("CA certificate") < at("Compare before installing"));
     assert!(at("Compare before installing") < at("Another device"));
     assert!(at("Another device") < at("href=\"/login\""));
-    assert!(at("Now sign in") > at("Installed?"));
     assert!(trust.contains("paapeos trust install --url http://lab.test"));
     // A house whose certificates every device knows says nothing of it.
     let (server, phone, _) = house("[people.ana]\nrole = \"member\"\n").await;
@@ -711,14 +710,23 @@ async fn refusals_of_a_bearer_token_are_recorded_up_to_a_limit_too() {
 /// A server people reach at `https://lab.example.org`, set up as `more`
 /// says, as [`server_with_people_and`] builds one.
 async fn server_at(public_url: Option<&str>, providers: Providers) -> Router {
+    server_keeping(public_url, providers, None).await
+}
+
+/// The same, with `programs` kept for devices.
+async fn server_keeping(
+    public_url: Option<&str>,
+    providers: Providers,
+    programs: Option<Arc<paapeos_app::updates::Programs>>,
+) -> Router {
+    let mut service = Service::new(providers, Vec::new(), Duration::from_millis(200));
+    if let Some(programs) = programs {
+        service = service.with_programs(programs);
+    }
     let settings: auth::AuthSettings = toml::from_str(&both_tokens()).unwrap();
     let store = Arc::new(MemoryStore::default());
     router(AppState {
-        service: Arc::new(Service::new(
-            providers,
-            Vec::new(),
-            Duration::from_millis(200),
-        )),
+        service: Arc::new(service),
         adapters: Vec::new(),
         config: Config::default(),
         server: ServerSettings {
@@ -865,14 +873,16 @@ async fn a_browser_that_keeps_no_cookie_is_told_and_never_goes_round() {
     let form = format!("token={OPERATOR}&next=%2Fapps%3Fa%3D1");
     let entered = call(&server, "POST", "/login", &[FORM], &form).await;
     assert_eq!(entered.location(), "/apps?a=1&sent=1");
-    let asked = ask(&server, "", "").await;
+    let asked = ask(&server, "", "name=Bo").await;
     assert_eq!(asked.location(), "/login/device?sent=1");
     let host = ("host", "lab.example.org:8443");
     for to in [entered.location(), asked.location(), "/shell?sent=1"] {
         let lost = call(&server, "GET", to, &[host], "").await;
         assert_eq!(lost.status, StatusCode::OK, "{to}");
         assert!(lost.body.contains("Cookies blocked"), "{to}");
-        assert!(lost.body.contains("Allow cookies for lab.example.org."));
+        assert!(lost
+            .body
+            .contains("Allow cookies for <b class=\"free\">lab.example.org</b>."));
         assert!(lost.body.contains("href=\"/login\""));
         assert!(lost.location().is_empty());
         assert!(!lost.body.contains("<form method=\"post\" action=\"/login"));
@@ -900,4 +910,292 @@ async fn a_browser_that_keeps_no_cookie_is_told_and_never_goes_round() {
     let api = open(&server, "", "/api/v1/version?sent=1").await;
     assert_eq!(api.status, StatusCode::OK);
     assert!(!api.body.contains("Cookies blocked"));
+}
+
+/// The page of a server whose certificate is of its own authority.
+async fn server_with_its_own_certificate() -> Router {
+    let providers = Providers {
+        issuers: vec![paapeos_core::network::Source {
+            id: "lab".into(),
+            name: "Lab".into(),
+            port: Arc::new(OwnAuthority),
+        }],
+        ..Providers::default()
+    };
+    server_at(Some(AT), providers).await
+}
+
+#[tokio::test]
+async fn an_unknown_certificate_is_dealt_with_before_the_browser_warns() {
+    let server = server_with_its_own_certificate().await;
+    const IPHONE: &str = "Mozilla/5.0 (iPhone; CPU iPhone OS 18_1 like Mac OS X) Safari/604.1";
+    let from = |agent, path| {
+        let server = server.clone();
+        async move {
+            let headers = [OPENS, ("user-agent", agent)];
+            call_from(&server, DEVICE_AT, "GET", path, &headers, "").await
+        }
+    };
+    let fingerprint = {
+        let own = call(&server, "GET", "/api/v1/trust", &[HTTPS], "").await;
+        own.json()["fingerprint"].as_str().unwrap().to_string()
+    };
+    // Every step, and an address that is none, is the same: nothing of a
+    // user, of an application or of the true fingerprint, and no form.
+    for path in [
+        "/login?next=/apps%3Fa%3D1",
+        "/get",
+        "/nothing",
+        "/trust?step=install&system=android&start=1&to=/apps",
+        "/trust?step=install&system=apple&to=/apps",
+        "/trust?step=install&system=windows",
+        "/trust?step=install&system=linux",
+        "/trust?step=check&system=android",
+        "/trust?step=differs&system=apple",
+        "/trust?step=nonsense&system=nonsense",
+    ] {
+        let page = from(PHONE, path).await;
+        assert_eq!(page.status, StatusCode::OK, "{path}");
+        assert!(page.location().is_empty(), "{path}");
+        assert!(!page.headers.contains_key(header::SET_COOKIE), "{path}");
+        assert_eq!(page.headers["cache-control"], "no-store", "{path}");
+        for never in ["<form", "<input", &fingerprint, "/get/", "releases", ".apk"] {
+            assert!(!page.body.contains(never), "{path} holds {never}");
+        }
+    }
+    // Its script asks that one address, and goes where the reader was going.
+    let page = from(PHONE, "/login?next=/apps%3Fa%3D1").await;
+    assert!(page.body.contains("Certificate not recognised"));
+    assert!(page.body.contains(&format!("data-probe=\"{AT}/healthz\"")));
+    let then = format!("data-then=\"{AT}/login?next=/apps%3Fa%3D1\"");
+    assert!(page.body.contains(&then), "{}", page.body);
+    let policy = page.headers["content-security-policy"].to_str().unwrap();
+    assert!(
+        policy.ends_with(&format!("connect-src 'self' {AT}")),
+        "{policy}"
+    );
+    assert_eq!(policy.matches("connect-src").count(), 1, "the first counts");
+    // One step for this device.
+    assert!(page.body.contains("Download the certificate"));
+    let page = from(IPHONE, "/login").await;
+    assert!(page.body.contains("Download the profile"), "{}", page.body);
+    // Where it leads stays on the server.
+    for path in [
+        "/trust?step=check&to=//elsewhere.example.org",
+        "/trust?step=check&to=https://elsewhere.example.org",
+    ] {
+        let page = from(PHONE, path).await;
+        assert!(!page.body.contains("elsewhere"), "{path}: {}", page.body);
+    }
+    // The download starts with the steps, and once.
+    let refresh = |page: &Answer| page.headers.get("refresh").cloned();
+    let page = from(PHONE, "/trust?step=install&system=android&start=1").await;
+    assert_eq!(refresh(&page).unwrap(), "0;url=/trust/house.crt");
+    assert!(page.body.contains("paapeos-ca.crt downloaded"));
+    assert!(page.body.contains("aria-label=\"Android screen"));
+    let page = from(IPHONE, "/trust?step=install&system=apple&start=1").await;
+    assert_eq!(refresh(&page).unwrap(), "0;url=/trust/house.mobileconfig");
+    let page = from(PHONE, "/trust?step=install&system=android&start=0").await;
+    assert!(refresh(&page).is_none() && page.body.contains("paapeos-ca.crt downloaded"));
+    // The two files, and what the page is drawn with, are read in clear;
+    // with a credential nothing is.
+    for path in [
+        "/trust/house.crt",
+        "/trust/house.mobileconfig",
+        "/assets/gate.css",
+        "/assets/gate.js",
+    ] {
+        let file = call_from(&server, DEVICE_AT, "GET", path, &[], "").await;
+        assert_eq!(file.status, StatusCode::OK, "{path}");
+        assert!(!file.headers.contains_key(header::SET_COOKIE), "{path}");
+        let bearer = format!("Bearer {OPERATOR}");
+        let with = [("authorization", bearer.as_str())];
+        let refused = call_from(&server, DEVICE_AT, "GET", path, &with, "").await;
+        assert_eq!(refused.status, StatusCode::BAD_REQUEST, "{path}");
+    }
+    let form = call_from(&server, DEVICE_AT, "POST", "/login", &[OPENS, FORM], "a=b").await;
+    assert_eq!(form.json()["kind"], "https_required");
+}
+
+/// The project's releases: one, with the Android client.
+struct Releases;
+
+#[paapeos_core::async_trait]
+impl paapeos_core::updates::Indexes for Releases {
+    async fn read(
+        &self,
+        place: &paapeos_core::updates::IndexPlace,
+    ) -> Result<paapeos_core::updates::ReadIndex, paapeos_core::updates::IndexFailure> {
+        use paapeos_core::updates::{IndexFailure, IndexPlace, ReadIndex, Trust};
+        let IndexPlace::Release { version } = place else {
+            return Err(IndexFailure::Unreachable("not served".into()));
+        };
+        let file = |platform: &str| {
+            serde_json::json!({
+                "platform": platform,
+                "url": format!("https://example.org/paapeos-{platform}.apk"),
+                "size": 7, "sha256": "0".repeat(64),
+            })
+        };
+        let entry = |key: &str| {
+            serde_json::json!({
+                "key": key, "kind": "program", "name": key, "version": version,
+                "server": {"min": version},
+                "files": [file("android-arm64"), file("android-x86_64")],
+            })
+        };
+        let index = serde_json::json!({
+            "format": 1, "id": "paapeos", "name": "paapeOS",
+            "entries": [entry("android"), entry("agent")],
+        });
+        Ok(ReadIndex {
+            index: serde_json::from_value(index).unwrap(),
+            address: "https://example.org/index.json".into(),
+            trust: Trust::Unsigned,
+        })
+    }
+
+    async fn bytes(
+        &self,
+        _: &paapeos_core::updates::FileAt,
+    ) -> Result<Vec<u8>, paapeos_core::updates::IndexFailure> {
+        Ok(b"package".to_vec())
+    }
+
+    async fn save(
+        &self,
+        _: &paapeos_core::updates::FileAt,
+        to: &std::path::Path,
+    ) -> Result<(), paapeos_core::updates::IndexFailure> {
+        tokio::fs::write(to, b"package").await.unwrap();
+        Ok(())
+    }
+}
+
+/// What a server at version 0.15.0 keeps, in `directory`; nothing yet.
+fn kept_in(directory: &std::path::Path) -> Arc<paapeos_app::updates::Programs> {
+    let store = Arc::new(MemoryStore::default());
+    Arc::new(paapeos_app::updates::Programs::new(
+        store.clone(),
+        paapeos_app::updates::Looks::new(store, "0.15.0"),
+        Some(Arc::new(Releases)),
+        Some(directory.to_path_buf()),
+    ))
+}
+
+#[tokio::test]
+async fn the_way_in_is_downloaded_without_signing_in_and_nothing_else_is() {
+    let files = tempfile::TempDir::new().unwrap();
+    let programs = kept_in(files.path());
+    for key in ["android", "agent"] {
+        assert!(programs.keep_own(key).await.unwrap(), "{key}");
+    }
+    let server = server_keeping(Some(AT), Providers::default(), Some(programs)).await;
+    let get = |headers: Vec<(&'static str, &'static str)>, path: &'static str| {
+        let server = server.clone();
+        async move { call_from(&server, DEVICE_AT, "GET", path, &headers, "").await }
+    };
+    let phone = || vec![HTTPS, OPENS, ("user-agent", PHONE)];
+    let page = get(phone(), "/get").await;
+    assert_eq!(page.status, StatusCode::OK);
+    assert!(page.body.contains("Download without signing in."));
+    assert!(
+        page.body.contains("paapeOS 0.15.0 \u{b7} 7 B"),
+        "{}",
+        page.body
+    );
+    assert!(page.body.contains("href=\"/get/android?start=1\""));
+    assert!(page.body.contains("href=\"/login\""));
+    // What an operator kept is for who signs in.
+    assert!(!page.body.contains("agent"), "{}", page.body);
+    assert_eq!(
+        get(phone(), "/get/agent/android-arm64").await.status,
+        StatusCode::NOT_FOUND
+    );
+    let bearer = format!("Bearer {OPERATOR}");
+    let headers = [HTTPS, OPENS, ("authorization", bearer.as_str())];
+    let signed_in = call(&server, "GET", "/get", &headers, "").await;
+    assert!(signed_in.body.contains("/api/v1/updates/programs/agent/"));
+    // Where "Download the application" leads: a phone goes on at once.
+    assert_eq!(
+        get(phone(), "/get?now=1").await.location(),
+        "/get/android?start=1"
+    );
+    let computer = vec![HTTPS, OPENS, ("user-agent", TV)];
+    let page = get(computer, "/get?now=1").await;
+    assert_eq!(page.status, StatusCode::OK, "a computer has a choice");
+    // The steps, with the download started and Android's own refusal drawn.
+    let steps = get(phone(), "/get/android?start=1").await;
+    assert_eq!(steps.headers["refresh"], "0;url=/get/android/android-arm64");
+    assert!(steps.body.contains("aria-label=\"Android screen"));
+    let link = steps.body.split("href=\"intent:").nth(1).unwrap();
+    let link = link.split('"').next().unwrap();
+    assert_eq!(
+        link,
+        "//lab.example.org/#Intent;scheme=paapeos;package=org.paapeos.android;\
+         S.browser_fallback_url=https%3A%2F%2Flab.example.org%2Fget%2Fandroid%3Fmissing%3D1;end"
+    );
+    let missing = get(phone(), "/get/android?missing=1").await;
+    assert!(missing
+        .body
+        .contains("Application not installed on this device."));
+    assert!(!missing.headers.contains_key("refresh"));
+    // An iPhone is offered its browser, and no file.
+    let iphone = vec![HTTPS, OPENS, ("user-agent", "Mozilla/5.0 (iPhone) Safari")];
+    let page = get(iphone.clone(), "/get").await;
+    assert!(page.body.contains("href=\"/get/iphone\""));
+    assert!(!get(iphone, "/get/iphone").await.body.contains(".apk"));
+    // The file itself, six times a minute from one address.
+    for _ in 0..6 {
+        let file = get(phone(), "/get/android/android-arm64").await;
+        assert_eq!(
+            (file.status, file.body.as_str()),
+            (StatusCode::OK, "package")
+        );
+    }
+    let busy = get(phone(), "/get/android/android-arm64").await;
+    assert_eq!(busy.status, StatusCode::TOO_MANY_REQUESTS);
+    assert_eq!(busy.headers["retry-after"], "60");
+    assert!(busy.body.contains("Too many downloads"), "{}", busy.body);
+    let path = "/get/android/android-arm64";
+    let other = call_from(&server, OPERATOR_AT, "GET", path, &[HTTPS], "").await;
+    assert_eq!(other.status, StatusCode::OK, "another address is another");
+}
+
+#[tokio::test]
+async fn the_servers_own_copy_is_never_sent_in_clear() {
+    let files = tempfile::TempDir::new().unwrap();
+    let programs = kept_in(files.path());
+    // Until it is kept, and where the way is not certain, the project's own
+    // release over https.
+    let server = server_keeping(None, Providers::default(), Some(programs.clone())).await;
+    let release = "/releases/download/vtest/paapeos-android-test-arm64-v8a.apk";
+    let open = |headers: Vec<(&'static str, &'static str)>, path: &'static str| {
+        let server = server.clone();
+        async move {
+            let mut headers = headers;
+            headers.extend([OPENS, ("user-agent", PHONE)]);
+            call_from(&server, DEVICE_AT, "GET", path, &headers, "").await
+        }
+    };
+    let own = "/get/android/android-arm64";
+    let refresh = |page: &Answer| page.headers["refresh"].to_str().unwrap().to_string();
+    let page = open(vec![HTTPS], "/get").await;
+    assert!(page.body.contains("File from the project"), "{}", page.body);
+    let steps = open(vec![HTTPS], "/get/android?start=1").await;
+    assert!(refresh(&steps).starts_with("0;url=https://"));
+    assert!(refresh(&steps).ends_with(release), "{}", refresh(&steps));
+    assert!(programs.keep_own("android").await.unwrap());
+    for (how, kept) in [
+        (vec![HTTPS], true),
+        (vec![], false),
+        (vec![("x-forwarded-proto", "http")], false),
+        (vec![("x-forwarded-for", "192.0.2.9")], false),
+    ] {
+        let steps = open(how.clone(), "/get/android?start=1").await;
+        assert_eq!(refresh(&steps).ends_with(own), kept, "{how:?}");
+        assert_eq!(refresh(&steps).ends_with(release), !kept, "{how:?}");
+        let file = open(how.clone(), own).await;
+        assert_eq!(file.status == StatusCode::OK, kept, "{how:?}");
+    }
 }

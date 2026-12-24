@@ -363,7 +363,7 @@ A **member** (the role below `viewer`, ADR 22) reaches only the routes the
 catalog opens to members (`"members": true` in `GET /api/v1/routes`); every
 other route answers a member `403`, whatever its access, so a new route is
 closed to members until it says otherwise. Those routes are: `POST /logout`,
-`GET /sessions`, `POST /sessions/revoke`, `GET /get`, `GET /device`, `POST /device`,
+`GET /sessions`, `POST /sessions/revoke`, `GET /device`, `POST /device`,
 `GET /credentials`, `POST /credentials`, `POST /credentials/revoke`,
 `/api/v1/credentials` (`GET`, `POST`) and `DELETE /api/v1/credentials/{id}`
 (a person's own programs, [ADR 52](../adr/0052-what-a-program-of-ones-own-reads.md)),
@@ -478,7 +478,9 @@ only the `app` route, and the use case decides what the app may read (see
 | `POST` | `/login` | page | public | Sign in form (token, next, remember): sets an HttpOnly session cookie |
 | `POST` | `/logout` | page | act | Sign out form (csrf): closes the session |
 | `GET` | `/sessions` | page | act | Devices: the signed-in sessions the caller may see, to sign out or revoke |
-| `GET` | `/get` | page | read | Get the applications: the program for the reader's own device first, then every one this server keeps (ADR 59). Members too |
+| `GET` | `/get` | page | public | Applications: the project's own for the reader's device first, then the others (ADR 59, ADR 86); signed in, also every other program this server keeps |
+| `GET` | `/get/{device}` | page | public | The steps that install the application on one kind of device: `android`, `iphone`, `tv` or `computer`; `start=1` starts the download |
+| `GET` | `/get/{key}/{platform}` | page | public | The kept file of one of the project's own clients, over https only; 6 a minute and 30 an hour from one address, then `429` |
 | `POST` | `/sessions/revoke` | page | act | Revoke button of the Devices page (id, csrf); audited |
 | `GET` | `/credentials` | page | act | Programs: the credentials of agents, clients and other programs, to issue and revoke (operators every one, anyone else in person their own) |
 | `POST` | `/credentials` | page | act | Issue form of the Programs page (name, kind, role, expires_in_days, reads_messages, reads_photos, reads_study, reads_files, reads_apps, csrf): shows the token once; audited |

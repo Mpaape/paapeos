@@ -710,8 +710,9 @@ async fn a_signed_in_browser_is_led_from_an_invitation_to_the_applications() {
     }
     let page = call(&router, "GET", "/get", &[("cookie", &cookie)], "").await;
     assert_eq!(page.status, StatusCode::OK);
+    // The way in is taken before anybody signed in.
     let nobody = call(&router, "GET", "/get", &[("accept", "text/html")], "").await;
-    assert_eq!(nobody.location(), "/login?next=/get");
+    assert_eq!(nobody.status, StatusCode::OK);
 }
 
 #[tokio::test]
