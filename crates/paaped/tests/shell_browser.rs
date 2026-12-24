@@ -285,13 +285,19 @@ impl Browser {
     /// Sends one debugging command and waits for its answer; the events
     /// that come before it are looked at on the way.
     fn call(&mut self, method: &str, params: serde_json::Value) -> serde_json::Value {
-        let id = self.send(method, &params);
+        let answer = self.answer(method, &params);
+        assert!(answer["error"].is_null(), "{method}: {answer}");
+        answer["result"].clone()
+    }
+
+    /// The same, with the error when that is the answer.
+    fn answer(&mut self, method: &str, params: &serde_json::Value) -> serde_json::Value {
+        let id = self.send(method, params);
         loop {
             let answer: serde_json::Value =
                 serde_json::from_slice(&self.message()).expect("DevTools answers JSON");
             if answer["id"] == id {
-                assert!(answer["error"].is_null(), "{method}: {answer}");
-                return answer["result"].clone();
+                return answer;
             }
             self.event(&answer);
         }
@@ -432,27 +438,41 @@ impl Browser {
 
     /// The value of a script run on the page.
     fn eval(&mut self, expression: &str) -> serde_json::Value {
-        let result = self.call(
+        self.eval_unless_it_left(expression)
+            .unwrap_or_else(|| panic!("the page was left during {expression}"))
+    }
+
+    /// The same, or nothing when the page was left before it answered.
+    fn eval_unless_it_left(&mut self, expression: &str) -> Option<serde_json::Value> {
+        let answer = self.answer(
             "Runtime.evaluate",
-            serde_json::json!({
+            &serde_json::json!({
                 "expression": expression,
                 "returnByValue": true,
                 "awaitPromise": true,
             }),
         );
+        let error = &answer["error"];
+        if error["message"] == "Inspected target navigated or closed" {
+            return None;
+        }
+        assert!(error.is_null(), "{expression}: {answer}");
+        let result = &answer["result"];
         assert!(
             result["exceptionDetails"].is_null(),
             "{expression}: {}",
             result["exceptionDetails"]
         );
-        result["result"]["value"].clone()
+        Some(result["result"]["value"].clone())
     }
 
     /// Waits until `condition`, a script, is true on the page.
     fn wait_for(&mut self, what: &str, condition: &str) {
         let started = Instant::now();
         loop {
-            if self.eval(&format!("!!({condition})")) == true {
+            // A page on its way to the next one is asked again there.
+            let asked = self.eval_unless_it_left(&format!("!!({condition})"));
+            if asked == Some(serde_json::Value::Bool(true)) {
                 return;
             }
             assert!(
