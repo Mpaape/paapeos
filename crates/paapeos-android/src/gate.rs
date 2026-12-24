@@ -28,7 +28,7 @@ const TYPE_AT: &str = "/assets/archivo.woff2";
 /// buttons (`.shared`).
 const MORE: &str = "\
 .gate .last button{text-align:left}\
-.moon.code.letters{font-size:min(calc(.076 * var(--h)),11vw)}\
+.moon.code.letters{font-size:calc(42 * var(--s))}\
 .zone p b{white-space:nowrap}\
 .zone:has(.time){padding-bottom:24px}\
 .acts .problem{align-items:center;min-height:56px;margin-top:0;padding-block:8px;overflow-wrap:anywhere}\
