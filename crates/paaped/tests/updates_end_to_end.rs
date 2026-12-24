@@ -1493,7 +1493,10 @@ async fn the_index_an_app_writes_of_itself_is_accepted_and_the_app_installs_from
     assert!(installed.contains("Installed bookmarks"), "{installed}");
 
     // The next version, written over the first index, is offered.
-    let written = parsed.app.version.to_string();
+    let written = paapeos_core::apps::Manifest::from_toml(&text)
+        .unwrap()
+        .app
+        .version;
     let newer = text.replace(&format!("version = \"{written}\""), "version = \"9.0.0\"");
     write(newer, true).await;
     let overview = scan(&lab).await;
