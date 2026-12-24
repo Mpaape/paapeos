@@ -352,6 +352,13 @@ pub fn target_path(target: &Target) -> Option<String> {
             pairs.extend(app.map(|app| format!("app={app}")));
             with_query("/games/send", &pairs)
         }),
+        Target::GamePlay { game, computer } => {
+            let mut pairs = vec![format!("game={}", query_value(game))];
+            if let Some(computer) = computer {
+                pairs.push(format!("computer={}", query_value(computer)));
+            }
+            Some(with_query("/games/play", &pairs))
+        }
         Target::FileSearch { q, source } => {
             let mut pairs = Vec::new();
             if !q.is_empty() {
@@ -2004,9 +2011,17 @@ fn core_catalog() -> Vec<Route> {
         .for_members(),
         route(
             "GET",
+            "/api/v1/games/play",
+            Api,
+            "The games of the gaming computers, each once: the computers that have it, the one it would be played on now, and why, in the caller's language (ADR 50)",
+            || get(gaming::games_to_play),
+        )
+        .for_members(),
+        route(
+            "GET",
             "/api/v1/games/computers",
             Api,
-            "The gaming computers: off, free or busy, the apps declared, whether one is being woken and whether the caller may wake it (ADR 50)",
+            "The gaming computers: off, free or busy, the apps declared, whether one is being woken and whether the caller may wake it or give it back (ADR 50)",
             || get(gaming::computers),
         )
         .for_members(),
@@ -2032,6 +2047,14 @@ fn core_catalog() -> Vec<Route> {
             Page,
             "What to open on this device to play ?app=N of a gaming computer: it names the program, and no address or command (ADR 50)",
             || get(gaming::play),
+        )
+        .for_members(),
+        route(
+            "GET",
+            "/games/play",
+            Page,
+            "One game of the gaming computers (?game=, and &computer= to change it): the computer it is played on and why, playing it, and giving the computer back (ADR 50)",
+            || get(pages::games_play),
         )
         .for_members(),
         route(

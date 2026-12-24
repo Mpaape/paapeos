@@ -653,7 +653,7 @@ One block per service. See [add a service](../how-to/add-a-service.md).
 | `adapter` | string | yes | The kind of service (`paaped --adapters` lists them): `prometheus`, `alertmanager`, `gatus`, `uptime-kuma`, `node-list`, `kubernetes`, `proxmox`, `libvirt`, `truenas`, `vaultwarden`, `openai`, `hf-hub`, `hangar`, `forgejo`, `plex`, `jellyfin`, `sonarr`, `radarr`, `qbittorrent`, `seerr`, `prowlarr`, `bazarr`, `speedtest-tracker`, `adguard-home`, `pihole`, `headscale`, `wg-easy`, `tailscale`, `opnsense`, `cert-manager`, `certificate-files`, `acme`, `traefik`, `caddy`, `cloudflared`, `frp`, `sunshine`, `gbs-control`, `newpipe`, `web`. |
 | `name` | string | no | What people see; the id when not given. |
 | `url` | string | per adapter | Where it answers. Required by most adapters; `kubernetes` and `hf-hub` have a default, and `libvirt` reads this machine without one. |
-| `token_file` | path | per adapter | File with the token or key, read on every request. Refused on adapters that send no token (`node-list`, `cloudflared`, `libvirt`, `vaultwarden`, `sunshine`, `gbs-control`, `newpipe`, `web`); required by `plex`, `jellyfin`, `sonarr`, `radarr`, `seerr`, `prowlarr`, `bazarr`, `speedtest-tracker` and the others whose table in the [adapter reference](adapters.md) says so. |
+| `token_file` | path | per adapter | File with the token or key, read on every request. Refused on adapters that send no token (`node-list`, `cloudflared`, `libvirt`, `vaultwarden`, `gbs-control`, `newpipe`, `web`); required by `plex`, `jellyfin`, `sonarr`, `radarr`, `seerr`, `prowlarr`, `bazarr`, `speedtest-tracker` and the others whose table in the [adapter reference](adapters.md) says so. |
 | `runs_on` | string | no | Where it runs, in your own words; shown on the service map. |
 | `category` | string | no | When set, the service is also a tile on the Apps screen, in this group, if its `url` is a page to open (`http://` or `https://`); a source of files never is. |
 | `health_path` | string | no | Path (starting with `/`) asked to learn whether it answers; `url` itself when not given. |
@@ -705,8 +705,11 @@ Options by adapter (details in [the adapter reference](adapters.md)):
 | `acme` | `username`, `subdomain` | string | none (required) | With `dns = "acme-dns"`: the account there; `url` is its server. |
 | `sunshine` | `mac` | string | none | The computer's hardware address, `aa:bb:cc:dd:ee:ff`; without it the computer cannot be woken. |
 | `sunshine` | `broadcast` | string | `255.255.255.255:9` | Where the magic packet goes: an IPv4 address, with or without a port. It does not leave a container or pod network ([adapter](adapters.md#sunshine)). |
-| `sunshine` | `apps` | list of strings | `[]` | The apps to offer, named as in Sunshine; they are declared, not read. |
+| `sunshine` | `apps` | list of strings or `{ name, game }` | `[]` | The apps to offer, named as in Sunshine; they are declared, not read. `game` is the name that joins it to the same game on another computer, or `false` when it is no game ([adapter](adapters.md#sunshine)). |
 | `sunshine` | `wake_seconds` | integer | `180` | How long a wake-up is waited for, from 1 to 900. |
+| `sunshine` | `username` | string | none | The user of Sunshine's web page, whose password `token_file` holds: with both, what the computer streams can be ended from paapeOS. |
+| `sunshine` | `certificate_file` | path | none | The certificate that page presents (PEM): it alone is accepted. |
+| `sunshine` | `admin_url` | address | `https`, one port after `url` | Where that page answers. |
 | `gbs-control` | `consoles` | list of tables | none (required) | The consoles connected to the converter, each `{ name, slot, input }`: the name people read, the converter's slot saved for it (one character, as its page shows it) and the television's input the converter is on. |
 | `gbs-control` | `socket_port` | integer | `81` | The port of the converter's web socket, only when something forwards it elsewhere. |
 | `folder` | `path` | absolute path | none (required) | The folder that is the source's root; read only, never left by `..` or a link. |

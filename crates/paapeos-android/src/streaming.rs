@@ -164,6 +164,8 @@ mod tests {
                 state: Section::Ready(state),
                 may_wake: false,
                 waking: false,
+                may_release: false,
+                yours: false,
             }],
         }
     }

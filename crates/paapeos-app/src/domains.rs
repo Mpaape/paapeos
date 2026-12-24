@@ -33,14 +33,16 @@ impl Service {
             }
             "games" => match futures::future::join4(
                 self.game_libraries_for(tx.asker),
-                self.gaming_computers_for(tx.asker),
+                self.games_and_computers_for(tx.asker, tx.lang),
                 self.converters_for(tx.asker),
                 self.sends_games(tx.asker, None),
             )
             .await
             {
-                (Some(games), Some(computers), Some(consoles), sends) => {
-                    crate::screens::games::section_blocks(tx, &games, &computers, &consoles, sends)
+                (Some(games), Some((play, computers)), Some(consoles), sends) => {
+                    crate::screens::games::section_blocks(
+                        tx, &games, &play, &computers, &consoles, sends,
+                    )
                 }
                 _ => Vec::new(),
             },

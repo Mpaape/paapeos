@@ -127,6 +127,18 @@ table! {
     opening_the_video_in_app: "Opening the video in {app}.", "Abriendo el vídeo en {app}.", "Abrindo o vídeo no {app}.";
     opening_another_application: "Opening another application.", "Abriendo otra aplicación.", "Abrindo outro aplicativo.";
     no_application_on_this_television_opens: "No application on this television opens this.", "Ninguna aplicación de esta TV abre esto.", "Nenhum aplicativo desta televisão abre isto.";
+    on_your_gaming_computers: "On your gaming computers", "En tus ordenadores de juegos", "Nos seus computadores de jogos";
+    computer_free: "Free", "Libre", "Livre";
+    computer_off: "Turned off", "Apagado", "Desligado";
+    computer_waking: "Waking", "Encendiéndose", "Ligando";
+    computer_in_use: "In use", "En uso", "Em uso";
+    change_computer: "Change computer", "Cambiar de ordenador", "Trocar de computador";
+    give_computer_back: "Give {computer} back", "Devolver {computer}", "Devolver {computer}";
+    giving_computer_back: "Closing the game on {computer}…", "Cerrando el juego en {computer}…", "Fechando o jogo no {computer}…";
+    computer_was_given_back: "{computer} is free.", "{computer} está libre.", "{computer} está livre.";
+    computer_was_not_given_back: "{computer} could not be given back.", "No se pudo devolver {computer}.", "Não foi possível devolver {computer}.";
+    game_is_no_longer_there: "No gaming computer has this game any more.", "Ningún ordenador de juegos tiene ya este juego.", "Nenhum computador de jogos tem mais este jogo.";
+    pair_this_television_once: "If it asks for a PIN, pair this television once. The page of the game, on a phone or a computer, leads to the guide.", "Si pide un PIN, vincula esta TV una vez. La página del juego, en un teléfono o un ordenador, lleva a la guía.", "Se pedir um PIN, pareie esta televisão uma vez. A página do jogo, em um telefone ou computador, leva ao guia.";
     computer_is_ready: "{computer} is ready", "{computer} está listo", "{computer} está pronto";
     computer_woke_up: "{computer} woke up", "{computer} se encendió", "{computer} acordou";
     waiting_for_it_to_answer: "Waiting for it to answer", "Esperando a que responda", "Esperando ele responder";

@@ -48,15 +48,16 @@ pub(crate) async fn games_ui(
     let texts = state.texts_as(lang, &asker);
     let all = futures::future::join4(
         state.service.game_libraries_for(&asker),
-        state.service.gaming_computers_for(&asker),
+        state.service.games_and_computers_for(&asker, lang),
         state.service.converters_for(&asker),
         state.service.sends_games(&asker, caller.session.as_deref()),
     )
     .await;
     match all {
-        (Some(view), Some(computers), Some(consoles), sends) => {
-            Json(games_screen(&texts, &view, &computers, &consoles, sends)).into_response()
-        }
+        (Some(view), Some((play, computers)), Some(consoles), sends) => Json(games_screen(
+            &texts, &view, &play, &computers, &consoles, sends,
+        ))
+        .into_response(),
         _ => not_shown(),
     }
 }
