@@ -515,7 +515,7 @@ impl Choice {
 }
 
 /// What the server says of the first.
-const IN_USE: &str = "Living room computer is being used by somebody else";
+const IN_USE: &str = "Living room computer is in use by another user";
 
 /// The games' screen of a house where one was played yesterday.
 pub fn played_yesterday() -> Option<String> {

@@ -387,7 +387,7 @@ the kind: 3 for `unauthorized`, `forbidden` and `not_granted`, 4 for
 
 ### `paapeos login [--device | --prompt]`
 
-Saves the server's address and a credential in the configuration file (mode 600). Any other token setting in the file is removed. A certificate authority given with `--ca-cert` or `PAAPEOS_CA_CERT` is saved too, as an absolute path in `ca_cert`, so that the commands that follow trust the same server; its fingerprint is shown the first time. Without one, at a server whose certificate this computer cannot check, the command shows the authority the server gives, asks whether its fingerprint is the one a device already in the house shows, and keeps it beside the configuration file. Off a terminal it refuses instead.
+Saves the server's address and a credential in the configuration file (mode 600). Any other token setting in the file is removed. A certificate authority given with `--ca-cert` or `PAAPEOS_CA_CERT` is saved too, as an absolute path in `ca_cert`, so that the commands that follow trust the same server; its fingerprint is shown the first time. Without one, at a server whose certificate this computer cannot check, the command shows the authority the server gives, asks whether its fingerprint is the one a device signed in shows, and keeps it beside the configuration file. Off a terminal it refuses instead.
 
 **Approved from another device.** In a terminal, when no token is given, `paapeos login` asks the server for a code and shows it with the address to approve it, then waits:
 
@@ -458,7 +458,7 @@ Tasks of the machine pool. A task says what it needs; it never names a machine. 
 Installed apps ([apps over HTTP](api.md#apps), [the manifest](app-manifest.md)). Installing is off unless the server's configuration turns it on (`[app_platform] enabled = true`). Reading needs a viewer token; everything that changes an app, or runs one of its actions, needs an operator token, and the server audits it. A first walk through: [install your first app](../tutorials/install-an-app.md).
 
 - `paapeos app list` (`ls`): every installed app: id, name, version, entry kind (`http`, `link`, `native`), section, enabled or disabled, health. `--json`: `/api/v1/apps/installed`.
-- `paapeos app show <id>`: the app, what it was granted (what it reads, which actions, whether it notifies) and every manifest it was installed with. `--json`: `/api/v1/apps/installed/{id}`.
+- `paapeos app show <id>`: the app, what it was granted (what it reads, which actions, whether it notifies), every manifest it was installed with, and what it asks for, with each action's id and label: what may be granted with `app update`. `--json`: `/api/v1/apps/installed/{id}`.
 - `paapeos app install (--endpoint URL | --manifest FILE) [--grant-read CAP]... [--grant-action ID]... [--grant-notify] [--grant-all] [--service ID] [--disabled] [--yes]`: an app served over HTTP is installed from its address, and the server reads the manifest the app serves; a link or native app from its manifest file. Nothing is granted unless named; `--grant-all` grants everything the manifest asks for. For an app served over HTTP it asks first: the app is installed disabled and granted nothing, its actions are listed with their labels beside what else it asks for, and after a yes exactly that is granted and the app enabled; a no removes it again. `--yes` skips the question and is needed with `--json` or without a terminal. Prints the app's secret once: give it to the app, which checks it on every call of the server. `--json`: `{"app", "secret"}`.
 - `paapeos app update <id> [--manifest FILE] [--grant-...] [--set-grants]`: reads an HTTP app's manifest again (or takes the new file of a link or native app); a newer version replaces the installed one and keeps the grants it still asks for. With grants named (or `--set-grants` and none), the grants are replaced.
 - `paapeos app remove <id> [--yes]`: removes the app and its manifests; asks `[y/N]` first. `paapeos app enable <id>` and `paapeos app disable <id>`: a disabled app is kept, but never contacted nor shown.
@@ -502,7 +502,7 @@ paapeos command '{"action": "create_enrolment"}' --field ttl=900 --field note=la
 
 The smart home ([ADR 26](../adr/0026-smart-home-actions-and-private-messages.md)). Reading needs a viewer's token (or none in open mode); acting needs an operator's, and every attempt is audited.
 
-- `paapeos home`: how the house is, what needs you (a lock that jammed, an alarm that went off, a device the server lost, a low battery), then every device by area, with what you may do on each. `--json` prints `GET /api/v1/home`.
+- `paapeos home`: the state of the smart home, what needs attention (a lock that jammed, an alarm that went off, a device the server lost, a low battery), then every device by area, with what you may do on each. `--json` prints `GET /api/v1/home`.
 - `paapeos home act <device> <action> [value] [--yes]`: `action` is `on`, `off`, `dim` (a value from 1 to 100), `set_temperature` (a value, in the thermostat's unit) or `run_scene`. Only devices `[home] allow` names. A lock, an alarm, a door, a gate, a garage door or a window is read-only unless `[home] allow` names its exact id, and then the command asks first (`--yes` confirms without asking). Exits with 6 when refused or failed.
 
 ### `paapeos games`
@@ -558,7 +558,7 @@ Updates of the lab ([ADR 34](../adr/0034-updates.md)): what is installed, what n
 - `paapeos updates`: one sentence, then what is available and when, then everything installed. `--json` (or `paapeos updates list --json`) gives the whole answer of `GET /api/v1/updates`.
 - `paapeos updates show <item>`: one item in detail; `<item>` is `kind:source/scope/name[/part]`, such as `image:cluster/web/site/app`.
 - `paapeos updates runs [--item <item>]`: what was applied, put back, proposed or not started, newest first.
-- `paapeos updates programs`: the programs the server keeps for the house's devices, each with its version, its index and the address of each file ([how to](../how-to/offer-programs-to-devices.md)).
+- `paapeos updates programs`: the programs the server keeps for the network's devices, each with its version, its index and the address of each file ([how to](../how-to/offer-programs-to-devices.md)).
 - `paapeos updates keep <index> <key>`: download a program of an index, check it, and offer it from the server, such as `paapeos updates keep paapeos android`. It answers when the download ends. Needs `[state] path`.
 - `paapeos updates forget <key> [--yes]`: stop keeping one and remove its files; asks first.
 - `paapeos updates scan`: look now, with the sources `[updates.sources]` turns on.
@@ -635,15 +635,15 @@ The network services of the lab ([ADR 28](../adr/0028-network-services.md)). `SO
 
 ### `paapeos security [show|declare|apply]`
 
-Who may reach each service, and the house's certificates ([ADR 33](../adr/0033-certificates-and-reach.md)). Alone: one sentence, what to look at with the correction next to it, what is not known, and every service with its declared and seen reach.
+Who may reach each service, and the server's certificates ([ADR 33](../adr/0033-certificates-and-reach.md)). Alone: one sentence, what to look at with the correction next to it, what is not known, and every service with its declared and seen reach.
 
 - `paapeos security show <id>`: one service: declared and seen reach, the routes that lead to it (sign-in in front, allow-list, whether the proxy sees the client's address), each finding with what to do.
-- `paapeos security declare <id> <house|vpn|internet> [--reason TEXT] [--days N]`: says how far it may be reached. Operators. Opening beyond the house asks first (`--yes` skips the question), needs `--reason` and sign-in seen in front of the service, and is recorded with your name; `--days` ends it. It changes no network.
+- `paapeos security declare <id> <house|vpn|internet> [--reason TEXT] [--days N]`: says how far it may be reached. Operators. Opening beyond the local network asks first (`--yes` skips the question), needs `--reason` and sign-in seen in front of the service, and is recorded with your name; `--days` ends it. It changes no network.
 - `paapeos security apply <id> [--reach R]`: shows the exact change first (the objects as they are and as they would be), asks, writes it, checks that the service and paapeOS still answer, and undoes it by itself when one does not. Off unless the server has `[exposure] apply = true`; refused when the proxy in front does not see the client's own address.
 
 ### `paapeos trust [status|install|remove]`
 
-The house's certificate authority in this machine's store: Debian, Ubuntu and Alpine (`/usr/local/share/ca-certificates`), Fedora and RHEL (`/etc/pki/ca-trust/source/anchors`), Arch (`/etc/ca-certificates/trust-source/anchors`), openSUSE (`/usr/share/pki/trust/anchors`), the macOS System keychain, the Windows Root store. A system with none of them says so. Installing and removing need an administrator (`sudo`, or a terminal run as administrator).
+The server's certificate authority in this machine's store: Debian, Ubuntu and Alpine (`/usr/local/share/ca-certificates`), Fedora and RHEL (`/etc/pki/ca-trust/source/anchors`), Arch (`/etc/ca-certificates/trust-source/anchors`), openSUSE (`/usr/share/pki/trust/anchors`), the macOS System keychain, the Windows Root store. A system with none of them says so. Installing and removing need an administrator (`sudo`, or a terminal run as administrator).
 
 The certificate comes from the public `GET /api/v1/trust`; a server this machine cannot check yet is asked all the same, with no credential. It is installed only when its SHA-256 fingerprint matches the one the server gives and, when you are signed in and the connection can be checked without this authority, the one your session gives. The fingerprint is then shown: compare it with what a device you already trust shows (Settings, Certificates), or give it with `--fingerprint`.
 

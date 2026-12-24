@@ -366,28 +366,18 @@ fn check_private(path: &Path) -> Result<(), StateError> {
 
 /// A scratch directory for tests, removed when dropped.
 #[cfg(test)]
-pub(crate) struct TempDir(pub PathBuf);
+pub(crate) struct TempDir(
+    pub PathBuf,
+    #[expect(dead_code, reason = "removed when dropped")] tempfile::TempDir,
+);
 
 #[cfg(test)]
 impl TempDir {
     pub(crate) fn new(name: &str) -> TempDir {
-        use std::sync::atomic::{AtomicU64, Ordering};
-        static NEXT: AtomicU64 = AtomicU64::new(0);
-        let path = std::env::temp_dir().join(format!(
-            "paapeos-agent-test-{}-{name}-{}",
-            std::process::id(),
-            NEXT.fetch_add(1, Ordering::Relaxed)
-        ));
-        let _ = std::fs::remove_dir_all(&path);
+        let guard = tempfile::TempDir::with_prefix(format!("paapeos-agent-test-{name}-")).unwrap();
+        let path = guard.path().join("d");
         std::fs::create_dir_all(&path).unwrap();
-        TempDir(path)
-    }
-}
-
-#[cfg(test)]
-impl Drop for TempDir {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.0);
+        TempDir(path, guard)
     }
 }
 

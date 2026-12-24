@@ -30,6 +30,8 @@ struct Nas {
 
 /// A running server, its certificate and the key file of the adapter.
 struct Server {
+    /// Where its files are, removed with it.
+    _files: tempfile::TempDir,
     port: u16,
     dir: PathBuf,
     /// The path of each connection, then each method with its parameters.
@@ -69,20 +71,10 @@ impl Server {
     }
 }
 
-impl Drop for Server {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.dir);
-    }
-}
-
 async fn serve(nas: Nas) -> Server {
-    static NEXT: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
     let certified = rcgen::generate_simple_self_signed(vec!["127.0.0.1".to_string()]).unwrap();
-    let dir = std::env::temp_dir().join(format!(
-        "paapeos-truenas-{}-{}",
-        std::process::id(),
-        NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
-    ));
+    let guard = tempfile::TempDir::with_prefix("paapeos-truenas-").unwrap();
+    let dir = guard.path().join("d");
     std::fs::create_dir_all(&dir).unwrap();
     std::fs::write(dir.join("ca.pem"), certified.cert.pem()).unwrap();
     std::fs::write(dir.join("key"), format!("{KEY}\n")).unwrap();
@@ -105,7 +97,12 @@ async fn serve(nas: Nas) -> Server {
             tokio::spawn(converse(nas.clone(), acceptor.clone(), tcp, record.clone()));
         }
     });
-    Server { port, dir, seen }
+    Server {
+        _files: guard,
+        port,
+        dir,
+        seen,
+    }
 }
 
 #[allow(clippy::result_large_err)] // the signature the library asks for

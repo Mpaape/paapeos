@@ -713,7 +713,7 @@ pub fn certificate_blocks(tx: &Texts<'_>, certificates: &Certificates, now: u64)
         detail: Some(tx.t("security.which_fits")),
         code: if certificates.sources.is_empty() {
             Some(
-                "[[services]]\nid = \"certificates\"\nadapter = \"cert-manager\"   # or: certificate-files, acme\n[services.options]\nauthority_file = \"/etc/paapeos/house-ca.pem\""
+                "[[services]]\nid = \"certificates\"\nadapter = \"cert-manager\"   # or: certificate-files, acme\n[services.options]\nauthority_file = \"/etc/paapeos/ca.pem\""
                     .into(),
             )
         } else {
@@ -1252,7 +1252,7 @@ mod tests {
             let clear = overview(tx, &view(vec![service("wiki", vec![], vec![])]));
             assert_eq!(
                 headline(&clear),
-                ("Everything stays in the house".into(), Health::Up)
+                ("Every service is reached as declared".into(), Health::Up)
             );
             let two = overview(
                 tx,
@@ -1269,7 +1269,7 @@ mod tests {
                     vec![],
                 )]),
             );
-            assert_eq!(headline(&two), ("2 things to look at".into(), Health::Down));
+            assert_eq!(headline(&two), ("2 items to check".into(), Health::Down));
             // The correction is next to the finding.
             let Block::Table { rows, .. } = &two.blocks[1] else {
                 panic!("the list");
@@ -1298,7 +1298,7 @@ mod tests {
                     },
                 },
             );
-            assert_eq!(row[1], Cell::text("Wider than the house: ::/0"));
+            assert_eq!(row[1], Cell::text("Wider than the local names: ::/0"));
         });
     }
 

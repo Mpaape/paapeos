@@ -112,7 +112,7 @@ async fn serve(app: Router) -> String {
     url
 }
 
-async fn lab(sent: Arc<Mutex<Vec<Value>>>) -> Lab {
+async fn lab(sent: Arc<Mutex<Vec<Value>>>) -> (Lab, support::TempDir) {
     let immich = immich().await;
     let comfy = comfyui(sent).await;
     let dir = support::TempDir::new("studio-files");
@@ -164,14 +164,12 @@ slots = {{ prompt = "/6/inputs/text", model = "/4/inputs/ckpt_name" }}
         },
     )
     .await;
-    // The files are read when the server starts; keep them until it has.
-    std::mem::forget(dir);
-    lab
+    (lab, dir)
 }
 
 #[tokio::test]
 async fn photos_reach_only_their_person_through_the_real_server() {
-    let lab = lab(Arc::default()).await;
+    let (lab, _files) = lab(Arc::default()).await;
     let mine = lab.viewer.studio_photos().await.unwrap();
     assert_eq!(mine.libraries.len(), 1);
     let text = serde_json::to_string(&mine).unwrap();
@@ -222,7 +220,7 @@ async fn photos_reach_only_their_person_through_the_real_server() {
 #[tokio::test]
 async fn an_operator_generates_an_image_audited_without_the_prompt() {
     let sent: Arc<Mutex<Vec<Value>>> = Arc::default();
-    let lab = lab(sent.clone()).await;
+    let (lab, _files) = lab(sent.clone()).await;
     let view = lab.viewer.studio_images().await.unwrap();
     assert_eq!(view.workflows[0].id, "poster");
     let request = GenerateRequest {

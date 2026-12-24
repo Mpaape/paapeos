@@ -133,6 +133,11 @@ And check that:
   Deprecated, Removed, Fixed, Security). Releases are planned from it: a
   pull request without an entry does not pass, unless it has the label
   `no-changelog`.
+- **A test leaves nothing behind**: what it writes goes in a
+  `tempfile::TempDir` named `paapeos-*` and held for as long as the test (CI
+  fails when the temporary directory keeps one; `PAAPEOS_KEEP_TEST_FILES=1`
+  keeps the server's state and the browser's profile of a failed browser or
+  end-to-end test).
 - **Nothing is made up.** paapeOS shows what services report. Do not add
   default or placeholder values to make a screen look complete.
 - **Nothing personal.** Examples and tests use made-up names

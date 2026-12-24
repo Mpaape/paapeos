@@ -870,7 +870,7 @@ async fn messages_speak_the_language_of_the_server() {
     assert_eq!(
         subjects[1..],
         [
-            "A atualização de player precisa de você",
+            "A atualização de player requer ação",
             "A atualização de player falhou",
             "A atualização de player foi desfeita"
         ]

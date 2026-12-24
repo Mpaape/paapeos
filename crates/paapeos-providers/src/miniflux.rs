@@ -321,7 +321,8 @@ mod tests {
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let address = listener.local_addr().unwrap();
         tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
-        let dir = std::env::temp_dir().join(format!("paapeos-miniflux-{}", std::process::id()));
+        let dir = tempfile::TempDir::with_prefix("paapeos-miniflux-").unwrap();
+        let dir = dir.path().join("d");
         std::fs::create_dir_all(&dir).unwrap();
         std::fs::write(dir.join("key"), "key-123\n").unwrap();
         let miniflux = Miniflux::new(
@@ -343,7 +344,6 @@ mod tests {
                 "feeds [] key-123",
             ]
         );
-        std::fs::remove_dir_all(dir).ok();
     }
 
     #[tokio::test]

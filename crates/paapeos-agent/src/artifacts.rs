@@ -195,8 +195,8 @@ mod tests {
 
     #[test]
     fn only_regular_files_inside_the_directory_are_collected() {
-        let scratch = std::env::temp_dir().join(format!("paapeos-art-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&scratch);
+        let scratch = tempfile::TempDir::with_prefix("paapeos-art-").unwrap();
+        let scratch = scratch.path().join("d");
         std::fs::create_dir_all(scratch.join("out/web")).unwrap();
         std::fs::write(scratch.join("out/game.x86_64"), b"elf").unwrap();
         std::fs::write(scratch.join("out/web/index.html"), b"<html>").unwrap();
@@ -219,6 +219,5 @@ mod tests {
         }
         std::fs::write(scratch.join("out/bad name"), b"x").unwrap();
         assert!(collect(&scratch, "out").unwrap_err().contains("bad name"));
-        let _ = std::fs::remove_dir_all(&scratch);
     }
 }

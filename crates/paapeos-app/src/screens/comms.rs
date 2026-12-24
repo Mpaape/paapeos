@@ -289,7 +289,7 @@ mod tests {
         };
         let screen = outbox(&tx, &list, None, true);
         assert!(
-            matches!(&screen.blocks[0], Block::Hero { headline, .. } if headline == "2 need you")
+            matches!(&screen.blocks[0], Block::Hero { headline, .. } if headline == "2 need action")
         );
         let Block::Table { rows, columns, .. } = table(&screen, "Deliveries") else {
             panic!("a table")

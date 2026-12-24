@@ -1,6 +1,6 @@
 # 17. Single sign-on: paapeOS as an OpenID Connect relying party
 
-Date: 2026-12-16. Status: proposed. Amends [ADR 4](0004-actions-with-tokens-and-audit.md) (a third way to prove who you are) and builds on [ADR 12](0012-remembered-devices.md) (sessions).
+Date: 2026-12-16. Status: proposed. Amends [ADR 4](0004-actions-with-tokens-and-audit.md) (a third way to prove who you are) and builds on [ADR 12](0012-remembered-devices.md) (sessions). Amended by [ADR 85](0085-forward-authentication.md): paapeOS also answers a reverse proxy that asks who may pass.
 
 ## Context
 

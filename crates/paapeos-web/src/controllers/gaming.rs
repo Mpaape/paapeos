@@ -16,7 +16,7 @@ fn not_shown() -> Response {
     (
         StatusCode::NOT_FOUND,
         Json(serde_json::json!({
-            "error": "there are no games here for you: ask whoever runs paapeOS to open the games section to you"
+            "error": "there are no games here for you: ask the administrator to open the games section to you"
         })),
     )
         .into_response()

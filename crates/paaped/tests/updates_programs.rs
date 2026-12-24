@@ -344,7 +344,7 @@ async fn everybody_of_the_house_gets_the_applications_and_an_invited_phone_too()
         .contains("href=\"/updates\""));
     assert!(get_page(&lab, MEMBER_TOKEN, ANDROID)
         .await
-        .contains("ask who runs this house"));
+        .contains("ask the administrator"));
 
     act(&lab, "updates_scan", json!({})).await.unwrap();
     for key in ["android", "player"] {

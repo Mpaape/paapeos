@@ -691,7 +691,7 @@ pub fn apple_profile(name: &str, der: &[u8]) -> String {
     </dict>
   </array>
   <key>PayloadDescription</key>
-  <string>The certificate authority of the house. SHA-256 {fingerprint}</string>
+  <string>The certificate authority of the server. SHA-256 {fingerprint}</string>
   <key>PayloadDisplayName</key>
   <string>{name}</string>
   <key>PayloadIdentifier</key>

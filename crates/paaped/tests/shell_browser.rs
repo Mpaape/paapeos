@@ -27,13 +27,14 @@
 
 #[path = "support/example_app.rs"]
 mod example_app;
+#[path = "support/test_dir.rs"]
+mod test_dir;
 
 use base64::Engine as _;
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::TcpStream;
 use std::path::{Path, PathBuf};
 use std::process::{Child, ChildStdin, Command, Stdio};
-use std::sync::atomic::{AtomicU32, Ordering};
 use std::time::{Duration, Instant};
 
 /// How long a step may take before the test gives up.
@@ -48,7 +49,8 @@ struct Lab {
     process: Child,
     /// Held open: the lab stops when it closes.
     input: Option<ChildStdin>,
-    dir: PathBuf,
+    /// Where the server keeps its state: removed once the lab has ended.
+    _dir: test_dir::TestDir,
     url: String,
     token: String,
     /// The tokens of the members ana and bo.
@@ -62,20 +64,27 @@ impl Drop for Lab {
         let started = Instant::now();
         while started.elapsed() < Duration::from_secs(20) {
             if matches!(self.process.try_wait(), Ok(Some(_))) {
-                let _ = std::fs::remove_dir_all(&self.dir);
                 return;
             }
             std::thread::sleep(Duration::from_millis(100));
         }
         let _ = self.process.kill();
         let _ = self.process.wait();
-        let _ = std::fs::remove_dir_all(&self.dir);
     }
 }
 
 impl Lab {
     /// The lab, which lets apps be installed from `app` when there is one.
     fn start(app: Option<&str>) -> Lab {
+        Lab::started_with(app.map(|app| ("PAAPEOS_LAB_APP", app)))
+    }
+
+    /// The lab behind a reverse proxy that asks it about a wiki.
+    fn behind_a_proxy() -> Lab {
+        Lab::started_with(Some(("PAAPEOS_LAB_BEHIND_A_PROXY", PUBLIC)))
+    }
+
+    fn started_with(variable: Option<(&str, &str)>) -> Lab {
         let server = PathBuf::from(env!("CARGO_BIN_EXE_paaped"));
         let name = format!("shell_lab{}", std::env::consts::EXE_SUFFIX);
         let program = server.parent().unwrap().join("examples").join(name);
@@ -84,14 +93,11 @@ impl Lab {
             "{} is missing: build it with cargo build -p paaped --examples",
             program.display()
         );
-        let dir = own_directory("paapeos-shell-browser");
-        let _ = std::fs::remove_dir_all(&dir);
+        let dir = test_dir::TestDir::new("paapeos-shell-browser-");
         let mut command = Command::new(program);
-        if let Some(app) = app {
-            command.env("PAAPEOS_LAB_APP", app);
-        }
+        command.envs(variable);
         let mut process = command
-            .arg(&dir)
+            .arg(dir.path())
             .arg("--until-stdin-closes")
             .env("PAAPED", &server)
             .stdin(Stdio::piped())
@@ -106,7 +112,9 @@ impl Lab {
             let line = lines
                 .next()
                 .unwrap_or_else(|| {
-                    panic!("the lab stopped; see {}", dir.join("paaped.log").display())
+                    // Its directory goes with this test: say what it holds.
+                    let log = std::fs::read(dir.path().join("paaped.log")).unwrap_or_default();
+                    panic!("the lab stopped:\n{}", String::from_utf8_lossy(&log))
                 })
                 .expect("a line");
             if let Some(shell) = line.strip_prefix("SHELL_URL=") {
@@ -128,7 +136,7 @@ impl Lab {
         Lab {
             process,
             input,
-            dir,
+            _dir: dir,
             url: url.unwrap(),
             token: token.unwrap(),
             members: [ana.expect("ana's token"), bo.expect("bo's token")],
@@ -140,7 +148,7 @@ impl Lab {
 /// what went wrong on the page since it was last asked.
 struct Browser {
     process: Child,
-    profile: PathBuf,
+    profile: test_dir::TestDir,
     socket: Option<TcpStream>,
     sent: u64,
     problems: Vec<String>,
@@ -154,17 +162,13 @@ struct Browser {
 
 impl Drop for Browser {
     fn drop(&mut self) {
-        let _ = self.process.kill();
-        let _ = self.process.wait();
-        let _ = std::fs::remove_dir_all(&self.profile);
+        test_dir::close_browser(&mut self.process, self.socket.as_ref());
     }
 }
 
 impl Browser {
     fn start(chromium: &str) -> Browser {
-        let profile = own_directory("paapeos-shell-chromium");
-        let _ = std::fs::remove_dir_all(&profile);
-        std::fs::create_dir_all(&profile).expect("a profile directory");
+        let profile = test_dir::TestDir::new("paapeos-shell-chromium-");
         let process = Command::new(chromium)
             .args([
                 "--headless",
@@ -176,7 +180,7 @@ impl Browser {
                 "--hide-scrollbars",
                 "--remote-debugging-port=0",
             ])
-            .arg(format!("--user-data-dir={}", profile.display()))
+            .arg(format!("--user-data-dir={}", profile.path().display()))
             .arg("about:blank")
             .stdout(Stdio::null())
             .stderr(Stdio::null())
@@ -193,7 +197,7 @@ impl Browser {
             held: (502, ""),
         };
         let port: u16 = eventually("the DevTools port", || {
-            std::fs::read_to_string(browser.profile.join("DevToolsActivePort"))
+            std::fs::read_to_string(browser.profile.path().join("DevToolsActivePort"))
                 .ok()?
                 .lines()
                 .next()?
@@ -563,14 +567,6 @@ impl Browser {
         let problems = std::mem::take(&mut self.problems);
         assert!(problems.is_empty(), "{step}:\n  {}", problems.join("\n  "));
     }
-}
-
-/// A temporary directory's path no other lab or browser has, also of the
-/// other test of this program.
-fn own_directory(name: &str) -> PathBuf {
-    static NAMED: AtomicU32 = AtomicU32::new(0);
-    let number = NAMED.fetch_add(1, Ordering::Relaxed);
-    std::env::temp_dir().join(format!("{name}-{}-{number}", std::process::id()))
 }
 
 /// Tries until it gives something, for as long as [`PATIENCE`].
@@ -1696,10 +1692,7 @@ fn walk_sending(browser: &mut Browser, base: &str, size: &str, token: &str) {
     browser.wait_for("the television's button", &button);
     browser.shot(&format!("{size}-send"));
     for (answers, said) in [
-        (
-            &["not_now"][..],
-            format!("Not now, was the answer on {name}."),
-        ),
+        (&["not_now"][..], format!("Declined on {name}.")),
         (
             &["play", "opened"][..],
             format!("Advance Wars was opened on {name}."),
@@ -1755,7 +1748,7 @@ fn walk_playing(browser: &mut Browser, base: &str, size: &str) {
     browser.wait_for("where it is played", &says("On Attic, which is free"));
     browser.wait_for(
         "why not on the other",
-        &says("Tower is being used by somebody else"),
+        &says("Tower is in use by another user"),
     );
     browser.shot(&format!("{size}-play"));
     browser.eval(&format!("{}.click()", button("Play on Attic")));
@@ -2177,21 +2170,14 @@ fn walk_as_a_program(browser: &mut Browser, base: &str, token: &str) {
 /// days before.
 struct Bookmarks {
     _app: example_app::Running,
-    dir: PathBuf,
+    dir: test_dir::TestDir,
     authority: String,
 }
 
-impl Drop for Bookmarks {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.dir);
-    }
-}
-
 fn bookmarks() -> Bookmarks {
-    let dir = own_directory("paapeos-shell-bookmarks");
-    let _ = std::fs::remove_dir_all(&dir);
+    let dir = test_dir::TestDir::new("paapeos-shell-bookmarks-");
     let source = example_app::root().join("examples/apps/bookmarks");
-    let binary = example_app::build(&source, &dir.join("build"), "bookmarks");
+    let binary = example_app::build(&source, &dir.path().join("build"), "bookmarks");
     let today = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .expect("after 1970")
@@ -2207,10 +2193,10 @@ fn bookmarks() -> Bookmarks {
             })
         })
         .collect();
-    let file = dir.join("bookmarks.json");
+    let file = dir.path().join("bookmarks.json");
     std::fs::write(&file, serde_json::Value::from(items).to_string()).expect("written");
     let authority = format!("127.0.0.1:{}", example_app::free_port());
-    let app = example_app::run_bookmarks(&binary, &authority, &dir.join("secret"), &file);
+    let app = example_app::run_bookmarks(&binary, &authority, &dir.path().join("secret"), &file);
     eventually("the app", || TcpStream::connect(&authority).ok());
     Bookmarks {
         _app: app,
@@ -2245,7 +2231,7 @@ fn walk_chart(browser: &mut Browser, base: &str, token: &str, app: &Bookmarks) {
     let secret = installed["secret"]
         .as_str()
         .unwrap_or_else(|| panic!("the app was not installed: {installed}"));
-    std::fs::write(app.dir.join("secret"), secret).expect("the app's secret");
+    std::fs::write(app.dir.path().join("secret"), secret).expect("the app's secret");
     for (size, width, height, phone) in [("desktop", 1440, 900, false), ("phone", 390, 844, true)] {
         browser.emulate(width, height, phone, false);
         browser.open(&format!("{base}/shell"));
@@ -2750,6 +2736,113 @@ fn no_page_is_wider_than_a_phone() {
         "wider than the screen:\n  {}",
         wide.join("\n  ")
     );
+}
+
+/// Somebody on a telephone opens an application behind the reverse proxy
+/// (ADR 85): the sign-in page says which and where it is, and each page they
+/// may meet on the way is read whole.
+#[test]
+fn signing_in_for_an_application_names_it_on_a_phone() {
+    const WIKI: &str = "wiki.homelab.example";
+    let Ok(chromium) = std::env::var("PAAPEOS_SHELL_CHROMIUM") else {
+        eprintln!("skipped: PAAPEOS_SHELL_CHROMIUM is not set");
+        return;
+    };
+    let lab = Lab::behind_a_proxy();
+    let mut browser = Browser::start(&chromium);
+    let base = &lab.url;
+    let portuguese = serde_json::json!({"headers": {"Accept-Language": "pt-BR"}});
+    browser.call("Network.setExtraHTTPHeaders", portuguese);
+    // The proxy in front of the wiki is not here: only that the browser
+    // gets there is looked at.
+    browser.held = (200, "arrived");
+    browser.hold(&["https://wiki.homelab.example/*"]);
+    let to = |host: &str| format!("{base}/login/continue?to=https%3A//{host}/page%3Fx%3D1");
+    let page = format!("{}&try={}", to(WIKI), "A".repeat(43));
+    let text = |browser: &mut Browser, selector: &str| {
+        let text = browser.eval(&format!("document.querySelector('{selector}').textContent"));
+        text.as_str().expect("a text").to_owned()
+    };
+    let sign_in_as = |browser: &mut Browser, token: &str| {
+        browser.eval(&format!(
+            "document.querySelector('#token').value = '{token}'; \
+             document.querySelector('form[action=\"/login\"] button').click()"
+        ));
+    };
+    for (width, height) in [(360, 740), (390, 844)] {
+        browser.emulate(width, height, true, true);
+        browser.call("Network.clearBrowserCookies", serde_json::json!({}));
+        let look = |browser: &mut Browser, name: &str| {
+            assert_eq!(sticking_out(browser), "", "{name} at {width}");
+            browser.shot(&format!("{width}-forward-{name}"));
+        };
+
+        browser.open(&page);
+        browser.wait_for("the sign-in form", "document.querySelector('#token')");
+        assert_eq!(text(&mut browser, "h1"), "Continuar para Wiki");
+        assert_eq!(text(&mut browser, ".lead"), WIKI);
+        let in_order = browser.eval(
+            "[...document.querySelectorAll('h1, .lead, .bare-card button')].slice(0, 3) \
+             .map(e => e.getBoundingClientRect()).every((r, i, all) => \
+               r.height > 0 && (i === 0 || r.top >= all[i - 1].bottom))",
+        );
+        assert_eq!(in_order, true, "the title, the host, the first button");
+        look(&mut browser, "sign-in");
+
+        // A member whom no rule grants it.
+        sign_in_as(&mut browser, &lab.members[0]);
+        browser.wait_for("the answer", "location.pathname === '/login/continue'");
+        browser.wait_for("its title", "document.querySelector('h1')");
+        assert_eq!(text(&mut browser, "h1"), "Acesso negado");
+        let said = text(&mut browser, ".lead");
+        assert_eq!(said, "Wiki não está liberado para ana.");
+        look(&mut browser, "denied");
+        browser.click("another user", "a[href^=\"/login?next=\"]");
+        browser.wait_for("the sign-in form", "document.querySelector('#token')");
+        assert_eq!(text(&mut browser, "h1"), "Continuar para Wiki");
+
+        // What is seen for a moment, kept still: read by a script, the page
+        // does not move on.
+        browser.eval(&format!(
+            "fetch('{page}', {{credentials: 'omit'}}).then(r => r.text()).then(t => {{ document.documentElement.innerHTML = t; }})"
+        ));
+        assert_eq!(text(&mut browser, "h1"), "Continuando para Wiki");
+        look(&mut browser, "continuing");
+
+        for (address, title, name) in [
+            (
+                to("other.homelab.example"),
+                "Aplicativo desconhecido",
+                "unknown",
+            ),
+            (
+                format!("{}&problem=cookie", to(WIKI)),
+                "Cookies bloqueados",
+                "cookies",
+            ),
+        ] {
+            browser.open(&address);
+            browser.wait_for(
+                name,
+                &format!("document.querySelector('h1')?.textContent === '{title}'"),
+            );
+            look(&mut browser, name);
+        }
+
+        // Granted: there, with a ticket.
+        browser.open(&page);
+        browser.wait_for(
+            "the answer",
+            "document.querySelector('a[href^=\"/login?next=\"]')",
+        );
+        browser.click("another user", "a[href^=\"/login?next=\"]");
+        browser.wait_for("the sign-in form", "document.querySelector('#token')");
+        sign_in_as(&mut browser, &lab.token);
+        browser.wait_for(
+            "the wiki",
+            &format!("location.host === '{WIKI}' && location.pathname === '/.paapeos/enter' && /^\\?ticket=[\\w-]{{43}}$/.test(location.search)"),
+        );
+    }
 }
 
 /// A home that stays open after its session ended, as a screen on a wall

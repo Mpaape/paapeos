@@ -98,7 +98,8 @@ to escalate to the machine, keep their access, or exfiltrate secrets.
 
 - **File only:** `[server] listen`, `public_url`, `trusted_proxies`,
   `title`; all of `[auth]` (mode, tokens, token files, single sign-on);
-  `[state]`; `[http]` (time limit and extra CA files); `[pool]` and
+  `[forward_auth]` (which hosts are let through, ADR 85); `[state]`;
+  `[http]` (time limit and extra CA files); `[pool]` and
   `[pool.kubernetes]` (they run commands); `[app_platform]`; `[comms]`
   (channels hold credentials); `[actions]`, `[home]` (what may be acted
   on); `[studio]` (it reads workflow files); `[context]` (it reads a

@@ -12,6 +12,7 @@ pub mod events;
 pub mod exposure;
 pub mod failure;
 pub mod files;
+pub mod forward_auth;
 pub mod games;
 pub mod gaming;
 pub mod home;

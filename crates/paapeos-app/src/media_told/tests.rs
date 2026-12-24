@@ -404,7 +404,7 @@ async fn only_who_asked_is_told_and_the_house_by_an_event_that_names_nobody() {
     assert_eq!(
         lab.told("kid").await,
         [(
-            "A Film is stuck: the download stopped.".to_owned(),
+            "A Film: the download stopped.".to_owned(),
             Some(Target::MediaRequests)
         )]
     );

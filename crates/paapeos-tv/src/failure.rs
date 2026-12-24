@@ -312,9 +312,9 @@ mod tests {
     fn every_kind_and_action_is_said_as_the_server_says_it() {
         let i18n = I18n::load().unwrap();
         let trying = [
-            (Lang::En, "Trying again by itself."),
-            (Lang::Es, "Se vuelve a intentar solo."),
-            (Lang::Pt, "Tentando de novo sozinho."),
+            (Lang::En, "It is tried again automatically."),
+            (Lang::Es, "Se vuelve a intentar automáticamente."),
+            (Lang::Pt, "Há novas tentativas automáticas."),
         ];
         for (lang, trying) in trying {
             let tr = words(lang);

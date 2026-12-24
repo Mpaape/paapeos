@@ -85,9 +85,10 @@ async fn serve(pool: bool) -> (String, Option<Arc<Pool>>) {
     (format!("http://{address}"), handle)
 }
 
-fn scratch(name: &str) -> PathBuf {
-    let dir = std::env::temp_dir().join(format!("paapeos-cli-pool-{}-{name}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&dir);
+fn scratch(files: &tempfile::TempDir, name: &str) -> PathBuf {
+    let dir = files
+        .path()
+        .join(format!("paapeos-cli-pool-{}-{name}", std::process::id()));
     dir.join("config.toml")
 }
 
@@ -230,8 +231,9 @@ impl Agent {
 
 #[tokio::test]
 async fn an_operator_adds_lists_and_removes_a_bundle() {
+    let files = tempfile::TempDir::with_prefix("paapeos-cli-pool-").unwrap();
     let (url, _pool) = serve(true).await;
-    let config = scratch("bundles");
+    let config = scratch(&files, "bundles");
     let dir = config.parent().unwrap();
     std::fs::create_dir_all(dir).unwrap();
     // Two pieces and a bit.
@@ -266,13 +268,13 @@ async fn an_operator_adds_lists_and_removes_a_bundle() {
         .unwrap();
     let list: Value = serde_json::from_str(&list).unwrap();
     assert_eq!(list["bundles"], serde_json::json!([]));
-    let _ = std::fs::remove_dir_all(dir);
 }
 
 #[tokio::test]
 async fn a_pool_that_is_off_says_so_and_refuses_changes() {
+    let files = tempfile::TempDir::with_prefix("paapeos-cli-pool-").unwrap();
     let (url, _) = serve(false).await;
-    let config = scratch("off");
+    let config = scratch(&files, "off");
     for args in [&["pool"][..], &["pool", "machines"], &["tasks", "list"]] {
         let out = run(&url, VIEWER, args, &config).await.unwrap();
         assert!(out.contains("○ The machine pool is off"), "{args:?}: {out}");
@@ -292,9 +294,10 @@ async fn a_pool_that_is_off_says_so_and_refuses_changes() {
 
 #[tokio::test]
 async fn an_operator_enrolls_a_machine_and_a_task_runs_on_it() {
+    let files = tempfile::TempDir::with_prefix("paapeos-cli-pool-").unwrap();
     let (url, pool) = serve(true).await;
     let pool = pool.unwrap();
-    let config = scratch("flow");
+    let config = scratch(&files, "flow");
 
     // Enrolling prints the one line to paste on the new machine.
     let printed = run(
@@ -467,7 +470,7 @@ async fn an_operator_enrolls_a_machine_and_a_task_runs_on_it() {
         .unwrap();
     assert!(shown.contains("Runs make release"), "{shown}");
     assert!(shown.contains("API_TOKEN=[redacted]"), "{shown}");
-    assert!(shown.contains("What the scheduler saw"), "{shown}");
+    assert!(shown.contains("Scheduler's evaluation"), "{shown}");
     assert!(
         shown.contains("builder"),
         "the attempt names its machine: {shown}"
@@ -531,9 +534,10 @@ async fn an_operator_enrolls_a_machine_and_a_task_runs_on_it() {
 
 #[tokio::test]
 async fn following_a_task_prints_its_output_and_exits_with_its_outcome() {
+    let files = tempfile::TempDir::with_prefix("paapeos-cli-pool-").unwrap();
     let (url, pool) = serve(true).await;
     let pool = pool.unwrap();
-    let config = scratch("follow");
+    let config = scratch(&files, "follow");
     let printed = run(&url, OPERATOR, &["pool", "enroll"], &config)
         .await
         .unwrap();

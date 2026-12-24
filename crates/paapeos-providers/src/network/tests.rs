@@ -97,10 +97,12 @@ async fn serve(answer: Answer, rules: &[&str]) -> (String, Arc<Fake>) {
 
 /// A file of its own for each call: tests run at once, and two that wrote
 /// the same file truncated it under each other's reads.
-fn password_file(name: &str, password: &str) -> std::path::PathBuf {
+fn password_file(files: &tempfile::TempDir, name: &str, password: &str) -> std::path::PathBuf {
     static NEXT: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
     let call = NEXT.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
-    let dir = std::env::temp_dir().join(format!("paapeos-network-{}", std::process::id()));
+    let dir = files
+        .path()
+        .join(format!("paapeos-network-{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
     let path = dir.join(format!("{name}-{call}"));
     std::fs::write(&path, format!("{password}\n")).unwrap();
@@ -164,11 +166,11 @@ fn adguard_answer(fake: &Fake, seen: &Seen) -> (StatusCode, Value) {
     }
 }
 
-async fn adguard(rules: &[&str]) -> (AdGuardHome, Arc<Fake>) {
+async fn adguard(files: &tempfile::TempDir, rules: &[&str]) -> (AdGuardHome, Arc<Fake>) {
     let (url, fake) = serve(adguard_answer, rules).await;
     let login = Login {
         username: "ana".into(),
-        password_file: password_file("adguard", "secret"),
+        password_file: password_file(files, "adguard", "secret"),
     };
     (
         AdGuardHome::new(reqwest::Client::new(), &url, Some(login)),
@@ -178,7 +180,12 @@ async fn adguard(rules: &[&str]) -> (AdGuardHome, Arc<Fake>) {
 
 #[tokio::test]
 async fn adguard_reads_a_pause_its_counts_and_its_lists() {
-    let (filter, _) = adguard(&["||ads.example.org^", "@@||ok.example.org^", "/regex/"]).await;
+    let files = tempfile::TempDir::with_prefix("paapeos-network-").unwrap();
+    let (filter, _) = adguard(
+        &files,
+        &["||ads.example.org^", "@@||ok.example.org^", "/regex/"],
+    )
+    .await;
     let status = filter.status().await.unwrap();
     assert_eq!(status.protection, Protection::Paused);
     assert_eq!(status.resumes_in_seconds, Some(300));
@@ -204,7 +211,8 @@ async fn adguard_reads_a_pause_its_counts_and_its_lists() {
 
 #[tokio::test]
 async fn adguard_pauses_in_milliseconds_and_keeps_the_owners_other_rules() {
-    let (filter, fake) = adguard(&["# mine", "||ads.example.org^", "/regex/"]).await;
+    let files = tempfile::TempDir::with_prefix("paapeos-network-").unwrap();
+    let (filter, fake) = adguard(&files, &["# mine", "||ads.example.org^", "/regex/"]).await;
     filter.pause(Duration::from_secs(600)).await.unwrap();
     filter.resume().await.unwrap();
     filter
@@ -224,7 +232,8 @@ async fn adguard_pauses_in_milliseconds_and_keeps_the_owners_other_rules() {
 
 #[tokio::test]
 async fn adguard_removes_only_a_record_it_has() {
-    let (filter, fake) = adguard(&[]).await;
+    let files = tempfile::TempDir::with_prefix("paapeos-network-").unwrap();
+    let (filter, fake) = adguard(&files, &[]).await;
     let missing = LocalRecord {
         name: "nas.example.org".into(),
         answer: "192.0.2.99".into(),
@@ -245,10 +254,11 @@ async fn adguard_removes_only_a_record_it_has() {
 
 #[tokio::test]
 async fn adguard_with_a_wrong_password_is_unauthorized() {
+    let files = tempfile::TempDir::with_prefix("paapeos-network-").unwrap();
     let (url, _) = serve(adguard_answer, &[]).await;
     let login = Login {
         username: "ana".into(),
-        password_file: password_file("adguard-wrong", "nope"),
+        password_file: password_file(&files, "adguard-wrong", "nope"),
     };
     let filter = AdGuardHome::new(reqwest::Client::new(), &url, Some(login));
     assert!(matches!(
@@ -351,15 +361,16 @@ fn pihole_answer(fake: &Fake, seen: &Seen) -> (StatusCode, Value) {
     }
 }
 
-async fn pihole(password: &str) -> (PiHole, Arc<Fake>) {
+async fn pihole(files: &tempfile::TempDir, password: &str) -> (PiHole, Arc<Fake>) {
     let (url, fake) = serve(pihole_answer, &[]).await;
-    let file = password_file(&format!("pihole-{password}"), password);
+    let file = password_file(files, &format!("pihole-{password}"), password);
     (PiHole::new(reqwest::Client::new(), &url, Some(file)), fake)
 }
 
 #[tokio::test]
 async fn pihole_signs_in_reads_and_always_signs_out() {
-    let (filter, fake) = pihole("app-password").await;
+    let files = tempfile::TempDir::with_prefix("paapeos-network-").unwrap();
+    let (filter, fake) = pihole(&files, "app-password").await;
     let status = filter.status().await.unwrap();
     assert_eq!(status.protection, Protection::On);
     assert_eq!((status.queries, status.blocked), (1000, 345));
@@ -382,7 +393,8 @@ async fn pihole_signs_in_reads_and_always_signs_out() {
 
 #[tokio::test]
 async fn pihole_changes_through_its_documented_calls() {
-    let (filter, fake) = pihole("app-password").await;
+    let files = tempfile::TempDir::with_prefix("paapeos-network-").unwrap();
+    let (filter, fake) = pihole(&files, "app-password").await;
     filter.pause(Duration::from_secs(60)).await.unwrap();
     let record = LocalRecord {
         name: "nas.example.org".into(),
@@ -411,7 +423,8 @@ async fn pihole_changes_through_its_documented_calls() {
 
 #[tokio::test]
 async fn pihole_with_a_wrong_password_is_unauthorized() {
-    let (filter, fake) = pihole("wrong").await;
+    let files = tempfile::TempDir::with_prefix("paapeos-network-").unwrap();
+    let (filter, fake) = pihole(&files, "wrong").await;
     assert!(matches!(
         filter.status().await,
         Err(ProviderError::Unauthorized(_))
@@ -423,6 +436,7 @@ async fn pihole_with_a_wrong_password_is_unauthorized() {
 /// answers 429 to the fourth, right or wrong.
 #[tokio::test]
 async fn pihole_read_five_ways_at_once_signs_in_one_at_a_time() {
+    let files = tempfile::TempDir::with_prefix("paapeos-network-").unwrap();
     use std::sync::atomic::{AtomicUsize, Ordering};
     static CHECKING: AtomicUsize = AtomicUsize::new(0);
     async fn sign_in() -> Response {
@@ -442,7 +456,7 @@ async fn pihole_read_five_ways_at_once_signs_in_one_at_a_time() {
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let url = format!("http://{}", listener.local_addr().unwrap());
     tokio::spawn(async move { axum::serve(listener, app).await });
-    let file = password_file("pihole-at-once", "app-password");
+    let file = password_file(&files, "pihole-at-once", "app-password");
     let filter = PiHole::new(reqwest::Client::new(), &url, Some(file));
     let (status, top, records, rules, leases) = tokio::join!(
         filter.status(),
@@ -512,6 +526,7 @@ fn headscale_answer(_fake: &Fake, seen: &Seen) -> (StatusCode, Value) {
 
 #[tokio::test]
 async fn headscale_lists_enrols_with_a_single_use_key_and_revokes() {
+    let files = tempfile::TempDir::with_prefix("paapeos-network-").unwrap();
     use super::headscale::Headscale;
     use paapeos_core::network::AccessPath;
     let (url, fake) = serve(headscale_answer, &[]).await;
@@ -520,7 +535,7 @@ async fn headscale_lists_enrols_with_a_single_use_key_and_revokes() {
         &url,
         Some("https://vpn.example.org"),
         Some("family".into()),
-        password_file("headscale", "hs-api-key"),
+        password_file(&files, "headscale", "hs-api-key"),
     );
     let peers = mesh.peers().await.unwrap();
     assert_eq!(peers[0].name, "ana-laptop");
@@ -553,6 +568,7 @@ async fn headscale_lists_enrols_with_a_single_use_key_and_revokes() {
 
 #[tokio::test]
 async fn headscale_without_a_user_does_not_enrol() {
+    let files = tempfile::TempDir::with_prefix("paapeos-network-").unwrap();
     use super::headscale::Headscale;
     use paapeos_core::network::AccessPath;
     let (url, fake) = serve(headscale_answer, &[]).await;
@@ -561,7 +577,7 @@ async fn headscale_without_a_user_does_not_enrol() {
         &url,
         None,
         None,
-        password_file("headscale-2", "hs-api-key"),
+        password_file(&files, "headscale-2", "hs-api-key"),
     );
     assert!(matches!(
         mesh.enrol("x").await,
@@ -603,6 +619,7 @@ fn wg_easy_answer(_fake: &Fake, seen: &Seen) -> (StatusCode, Value) {
 
 #[tokio::test]
 async fn wg_easy_lists_enrols_with_a_configuration_and_revokes() {
+    let files = tempfile::TempDir::with_prefix("paapeos-network-").unwrap();
     use super::wg_easy::{Login, WgEasy};
     use paapeos_core::network::AccessPath;
     let (url, fake) = serve(wg_easy_answer, &[]).await;
@@ -612,7 +629,7 @@ async fn wg_easy_lists_enrols_with_a_configuration_and_revokes() {
         Some("192.0.2.80:51820".into()),
         Login {
             username: "admin".into(),
-            password_file: password_file("wg", "wg-password"),
+            password_file: password_file(&files, "wg", "wg-password"),
         },
     );
     let peers = tunnel.peers().await.unwrap();
@@ -717,11 +734,12 @@ fn opnsense_answer(_fake: &Fake, seen: &Seen) -> (StatusCode, Value) {
 
 #[tokio::test]
 async fn opnsense_reads_rules_forwards_leases_and_certificates_and_says_what_is_open() {
+    let files = tempfile::TempDir::with_prefix("paapeos-network-").unwrap();
     use super::opnsense::OpnSense;
     use paapeos_core::network::firewall::{exposure, RuleAction};
     use paapeos_core::network::Firewall;
     let (url, fake) = serve(opnsense_answer, &[]).await;
-    let file = password_file("opnsense", "");
+    let file = password_file(&files, "opnsense", "");
     std::fs::write(&file, "key=key\nsecret=secret\n").unwrap();
     let firewall = OpnSense::new(reqwest::Client::new(), &url, file, vec!["wan".into()]);
     let zones = firewall.zones().await.unwrap();
@@ -758,6 +776,7 @@ async fn opnsense_reads_rules_forwards_leases_and_certificates_and_says_what_is_
 
 #[tokio::test]
 async fn an_older_opnsense_has_no_forwards_and_a_wrong_key_is_unauthorized() {
+    let files = tempfile::TempDir::with_prefix("paapeos-network-").unwrap();
     use super::opnsense::{credentials, OpnSense};
     use paapeos_core::network::Firewall;
     fn older(fake: &Fake, seen: &Seen) -> (StatusCode, Value) {
@@ -767,7 +786,7 @@ async fn an_older_opnsense_has_no_forwards_and_a_wrong_key_is_unauthorized() {
         opnsense_answer(fake, seen)
     }
     let (url, _) = serve(older, &[]).await;
-    let file = password_file("opnsense-old", "key:secret");
+    let file = password_file(&files, "opnsense-old", "key:secret");
     let firewall = OpnSense::new(reqwest::Client::new(), &url, file, vec!["wan".into()]);
     assert!(matches!(
         firewall.forwards().await,
@@ -776,7 +795,7 @@ async fn an_older_opnsense_has_no_forwards_and_a_wrong_key_is_unauthorized() {
     let wrong = OpnSense::new(
         reqwest::Client::new(),
         &url,
-        password_file("opnsense-wrong", "key:nope"),
+        password_file(&files, "opnsense-wrong", "key:nope"),
         Vec::new(),
     );
     assert!(matches!(
@@ -889,13 +908,18 @@ fn tailscale_answer(_fake: &Fake, seen: &Seen) -> (StatusCode, Value) {
     }
 }
 
-fn tailscale_with(url: &str, tailnet: Option<&str>, token: &str) -> super::tailscale::Tailscale {
+fn tailscale_with(
+    files: &tempfile::TempDir,
+    url: &str,
+    tailnet: Option<&str>,
+    token: &str,
+) -> super::tailscale::Tailscale {
     super::tailscale::Tailscale::new(
         reqwest::Client::new(),
         Some(url),
         tailnet.map(str::to_string),
         super::tailscale::Credential {
-            token_file: password_file("tailscale", token),
+            token_file: password_file(files, "tailscale", token),
             oauth_client_id: None,
         },
     )
@@ -903,10 +927,11 @@ fn tailscale_with(url: &str, tailnet: Option<&str>, token: &str) -> super::tails
 
 #[tokio::test]
 async fn tailscale_reads_who_is_in_what_they_offer_and_when_keys_end() {
+    let files = tempfile::TempDir::with_prefix("paapeos-network-").unwrap();
     use paapeos_core::network::access::{KeyExpiry, KeyKind};
     use paapeos_core::network::AccessPath;
     let (url, fake) = serve(tailscale_answer, &[]).await;
-    let tailnet = tailscale_with(&url, None, "tskey-api-READ");
+    let tailnet = tailscale_with(&files, &url, None, "tskey-api-READ");
     assert!(tailnet.read_only());
     let peers = tailnet.peers().await.unwrap();
     assert_eq!(fake.paths(), vec![format!("GET {TS_DEVICES}")]);
@@ -971,9 +996,10 @@ async fn tailscale_reads_who_is_in_what_they_offer_and_when_keys_end() {
 
 #[tokio::test]
 async fn tailscale_never_enrols_nor_revokes() {
+    let files = tempfile::TempDir::with_prefix("paapeos-network-").unwrap();
     use paapeos_core::network::AccessPath;
     let (url, fake) = serve(tailscale_answer, &[]).await;
-    let tailnet = tailscale_with(&url, None, "tskey-api-READ");
+    let tailnet = tailscale_with(&files, &url, None, "tskey-api-READ");
     assert!(matches!(
         tailnet.enrol("tablet").await,
         Err(ProviderError::Unsupported(_))
@@ -987,6 +1013,7 @@ async fn tailscale_never_enrols_nor_revokes() {
 
 #[tokio::test]
 async fn tailscale_signs_in_with_an_oauth_client_and_keeps_its_token() {
+    let files = tempfile::TempDir::with_prefix("paapeos-network-").unwrap();
     use paapeos_core::network::AccessPath;
     let (url, fake) = serve(tailscale_answer, &[]).await;
     let tailnet = super::tailscale::Tailscale::new(
@@ -994,7 +1021,7 @@ async fn tailscale_signs_in_with_an_oauth_client_and_keeps_its_token() {
         Some(&url),
         None,
         super::tailscale::Credential {
-            token_file: password_file("tailscale-oauth", "tskey-client-SECRET"),
+            token_file: password_file(&files, "tailscale-oauth", "tskey-client-SECRET"),
             oauth_client_id: Some("kClient1CNTRL".into()),
         },
     );
@@ -1019,7 +1046,7 @@ async fn tailscale_signs_in_with_an_oauth_client_and_keeps_its_token() {
         Some(&url),
         None,
         super::tailscale::Credential {
-            token_file: password_file("tailscale-oauth-2", "tskey-client-WRONG"),
+            token_file: password_file(&files, "tailscale-oauth-2", "tskey-client-WRONG"),
             oauth_client_id: Some("kClient1CNTRL".into()),
         },
     );
@@ -1031,9 +1058,10 @@ async fn tailscale_signs_in_with_an_oauth_client_and_keeps_its_token() {
 
 #[tokio::test]
 async fn tailscale_says_what_went_wrong_and_never_makes_a_list_up() {
+    let files = tempfile::TempDir::with_prefix("paapeos-network-").unwrap();
     use paapeos_core::network::AccessPath;
     let (url, _) = serve(tailscale_answer, &[]).await;
-    let wrong = tailscale_with(&url, None, "tskey-api-WRONG");
+    let wrong = tailscale_with(&files, &url, None, "tskey-api-WRONG");
     assert!(matches!(
         wrong.peers().await,
         Err(ProviderError::Unauthorized(_))
@@ -1042,17 +1070,17 @@ async fn tailscale_says_what_went_wrong_and_never_makes_a_list_up() {
         wrong.keys().await,
         Err(ProviderError::Unauthorized(_))
     ));
-    let elsewhere = tailscale_with(&url, Some("T9999CNTRL"), "tskey-api-READ");
+    let elsewhere = tailscale_with(&files, &url, Some("T9999CNTRL"), "tskey-api-READ");
     assert!(matches!(
         elsewhere.peers().await,
         Err(ProviderError::NotFound(_))
     ));
-    let broken = tailscale_with(&url, Some("Tbroken"), "tskey-api-READ");
+    let broken = tailscale_with(&files, &url, Some("Tbroken"), "tskey-api-READ");
     assert!(matches!(
         broken.peers().await,
         Err(ProviderError::Invalid(_))
     ));
-    let huge = tailscale_with(&url, Some("Thuge"), "tskey-api-READ");
+    let huge = tailscale_with(&files, &url, Some("Thuge"), "tskey-api-READ");
     match huge.peers().await {
         Err(ProviderError::Invalid(message)) => assert!(message.contains("longer than")),
         other => panic!("a body too long was read: {other:?}"),
