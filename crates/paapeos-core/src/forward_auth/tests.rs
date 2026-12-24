@@ -57,6 +57,8 @@ fn a_path_that_could_mean_another_is_never_skipped() {
         "/api/%00",
         "/api/%ff",
         "/api/%zz",
+        "/api/#/../admin",
+        "/api/x#",
         "api/x",
         "",
     ] {

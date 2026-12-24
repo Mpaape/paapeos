@@ -95,7 +95,8 @@ device, and what each person may open.
   answer. Tested, here and through a real proxy.
 - **A path that means one thing to the proxy and another to the application.**
   A path is decoded once; one with `..`, `//`, `\`, a control character, an
-  encoded slash or an encoding inside an encoding is never skipped. Tested.
+  encoded slash, an encoding inside an encoding or a bare `#` is never skipped.
+  Tested.
 - **A stolen or planted ticket.** It works once, for a minute, on one host and
   in the browser whose try it was made for. Tested.
 - **A stolen pass.** It opens one application, as long as the session lives, for

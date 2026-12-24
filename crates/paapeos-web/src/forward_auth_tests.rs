@@ -802,6 +802,8 @@ async fn a_ticket_that_is_not_for_this_is_refused_without_going_round() {
     browser.visit(&router, NOTES, "/").await;
     let elsewhere = browser.visit(&router, NOTES, &enter).await;
     is_told_of_cookies(&browser, &router, &elsewhere).await;
+    // Nor does it say there what was asked for on its own host.
+    assert!(!elsewhere.location().contains("page"));
 
     // Older than a minute.
     let attempt = "A".repeat(43);

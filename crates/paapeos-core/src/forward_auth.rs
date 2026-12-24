@@ -342,7 +342,9 @@ impl ForwardAuth {
         if reserved(path) {
             return About::Reserved;
         }
-        if entry.skips(path) {
+        // A browser sends no `#`. To some applications it is part of the path,
+        // and what follows it was not looked at.
+        if !uri.contains('#') && entry.skips(path) {
             return About::Skipped;
         }
         About::Guarded {
