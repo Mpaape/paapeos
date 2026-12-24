@@ -23,7 +23,10 @@ paapeos-service.workspace = true
 paapeos-providers.workspace = true
 paapeos-store.workspace = true
 paapeos-web.workspace = true
+# `paaped approve` calls the server on this machine.
+reqwest.workspace = true
 serde.workspace = true
+serde_json.workspace = true
 tokio.workspace = true
 toml.workspace = true
 tracing.workspace = true
@@ -39,9 +42,6 @@ paapeos-agent.workspace = true
 paapeos-client.workspace = true
 # The app SDK end to end: `paapeos app new`, `validate` and `check`.
 paapeos-cli.workspace = true
-# Pages and routes the client has no method for, as a browser would ask.
-reqwest.workspace = true
-serde_json.workspace = true
 sha2.workspace = true
 tar.workspace = true
 # The web socket of the converter the consoles' test plays (ADR 61).

@@ -5,8 +5,9 @@ pub mod auth;
 mod context;
 mod controllers;
 mod diagram;
+mod gate_view;
 mod icons;
-mod known_view;
+pub mod local;
 mod mcp;
 mod mcp_personal;
 mod mcp_studio;
@@ -214,9 +215,12 @@ pub fn router(state: AppState) -> Router {
             let views = views.clone();
             async move { Ok::<_, std::convert::Infallible>(views.answer(request).await) }
         }))
-        .layer(middleware::from_fn_with_state(shared, identify))
+        .layer(middleware::from_fn_with_state(shared.clone(), identify))
         .layer(middleware::from_fn(secure_headers))
         .layer(middleware::from_fn(answer_own_probes))
+        // Before anything identifies a caller: the server's own command
+        // (ADR 86). To everybody else these addresses do not exist.
+        .layer(middleware::from_fn_with_state(shared, local::answer))
 }
 
 /// Every route of the catalog, each with its guard, over `shared`: for

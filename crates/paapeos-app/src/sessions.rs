@@ -338,18 +338,20 @@ pub struct FirstDay {
 impl FirstDay {
     /// The first day of the device that holds `record`, while it lasts at
     /// `now`. None for a session opened with a proof of its holder's own (a
-    /// token, the identity provider), and none for a device that a
-    /// configured token let in: whoever holds the token needs no device.
+    /// token, the identity provider), and none for a device let in with a
+    /// configured token or the server's own command: whoever holds the token,
+    /// or the server, needs no device.
     #[must_use]
     pub fn of(record: &SessionRecord, now: u64) -> Option<FirstDay> {
-        let by_token = record
+        // The id of a session has no colon; an origin does.
+        let by_origin = record
             .approved_by
             .as_deref()
-            .is_some_and(|by| by.starts_with("token:"));
+            .is_some_and(|by| by.contains(':'));
         let day = FirstDay {
             since: record.created_at,
         };
-        (record.approved_from.is_some() && !by_token && now < day.until()).then_some(day)
+        (record.approved_from.is_some() && !by_origin && now < day.until()).then_some(day)
     }
 
     /// When it is over, in unix seconds.

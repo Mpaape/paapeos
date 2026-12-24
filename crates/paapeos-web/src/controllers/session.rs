@@ -4,16 +4,17 @@
 
 use crate::auth::{equal, AuthMode, Caller, Known, OpenError, SessionCookie, Via};
 use crate::controllers::actions::CSRF_HEADER;
-use crate::controllers::device::{from_this_site, own_authority};
+use crate::controllers::device::{base_url, from_this_site, inside_of, own_authority, waits_with};
 use crate::controllers::pages::expired;
 use crate::controllers::sso;
-use crate::known_view;
+use crate::gate_view::{self, SignIn, With};
 use crate::views::{self, LoginProblem};
 use crate::{home_of, landing, page, safe_local_path, same_origin, Shared};
 use axum::extract::{Path, Query, State};
 use axum::http::{header, HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Redirect, Response};
 use axum::{Extension, Form, Json};
+use paapeos_app::people::Directory;
 use paapeos_app::sessions::SessionError;
 use paapeos_core::model::Principal;
 use paapeos_core::section::{Failure, FailureKind};
@@ -31,6 +32,56 @@ pub(crate) struct NextQuery {
     /// `other`: somebody else signs in on a device the server knows.
     #[serde(default, rename = "as")]
     who: String,
+    /// The way in that was chosen: `device`, `server` or `token`.
+    #[serde(default)]
+    with: String,
+}
+
+/// The sign-in page drawn for one request: what it goes on to, and what to
+/// say of it.
+#[derive(Default)]
+pub(crate) struct Entrance<'a> {
+    pub(crate) next: &'a str,
+    pub(crate) with: With,
+    pub(crate) problem: Option<LoginProblem>,
+    /// Another problem, by its text key.
+    pub(crate) wrong: Option<&'a str>,
+    /// The name typed before.
+    pub(crate) name: &'a str,
+}
+
+/// The sign-in page, in the state this server is in (ADR 86).
+pub(crate) async fn entrance(
+    state: &Shared,
+    caller: &Caller,
+    headers: &HeaderMap,
+    inside: bool,
+    page_of: Entrance<'_>,
+) -> maud::Html {
+    let cx = state.ctx(headers, caller, None);
+    let said = page_of.problem.and_then(LoginProblem::text_key);
+    let notice = page_of.problem.is_some_and(LoginProblem::is_notice);
+    let with = if page_of.problem.is_some_and(LoginProblem::of_the_token) {
+        With::Token
+    } else {
+        page_of.with
+    };
+    gate_view::sign_in(
+        &cx,
+        &SignIn {
+            door: state.auth.door(inside).await,
+            next: page_of.next,
+            provider: state.auth.sso_name(),
+            remembers: state.auth.remembers(),
+            by_device: state.auth.has_device_login(),
+            with,
+            problem: page_of.wrong.or(said.filter(|_| !notice)),
+            notice: said.filter(|_| notice),
+            own_authority: own_authority(state).await,
+            name: page_of.name,
+            address: &base_url(state, headers),
+        },
+    )
 }
 
 #[derive(Deserialize)]
@@ -72,30 +123,50 @@ pub(crate) struct RevokeForm {
     csrf: String,
 }
 
-/// The sign-in form.
+/// `GET /login`: the ways in, or how a new server is set up.
 pub(crate) async fn login_page(
     State(state): State<Shared>,
     Extension(caller): Extension<Caller>,
+    peer: sso::Peer,
     headers: HeaderMap,
     Query(query): Query<NextQuery>,
 ) -> Response {
     let next = safe_local_path(query.next.as_deref().unwrap_or("/"));
-    if query.who != "other" {
-        if let Known::Locked(known) = known(&state, &caller, &headers).await {
-            let cx = state.ctx(&headers, &caller, None);
-            return page(known_view::signed_out(&cx, &state.auth, &known, &next));
-        }
+    let known = known(&state, &caller, &headers).await;
+    if let (Known::Locked(known), false) = (&known, query.who == "other") {
+        let cx = state.ctx(&headers, &caller, None);
+        return page(gate_view::known::signed_out(&cx, &state.auth, known, &next));
     }
-    let why = match query.why.as_str() {
-        "ended" => LoginProblem::Ended,
-        "unsaved" => LoginProblem::NotSaved,
-        "out" => LoginProblem::SignedOut,
-        _ => LoginProblem::None,
+    let over = match known {
+        Known::Over { name } => state.auth.shown_name(&name),
+        _ => String::new(),
     };
-    let cx = state.ctx(&headers, &caller, None);
-    let own = own_authority(&state).await;
-    let markup = views::login(&cx, &state.auth, &next, why, own);
-    (StatusCode::OK, page(markup)).into_response()
+    let problem = match query.why.as_str() {
+        "ended" => Some(LoginProblem::Ended),
+        "unsaved" => Some(LoginProblem::NotSaved),
+        "out" => Some(LoginProblem::SignedOut),
+        _ => None,
+    };
+    let with = match query.with.as_str() {
+        "device" => With::Device,
+        "server" => With::Server,
+        "token" => With::Token,
+        _ => With::Any,
+    };
+    // What this browser asked already is shown again: nothing asks twice.
+    let asks_itself = with == With::Server || (with == With::Any && state.auth.in_setup());
+    if asks_itself && waits_with(&state, &headers, with == With::Server).await {
+        return Redirect::to(crate::auth::DEVICE_LOGIN_PATH).into_response();
+    }
+    let inside = inside_of(&state, &headers, sso::peer_of(peer));
+    let entrance_ = Entrance {
+        next: &next,
+        with,
+        problem,
+        name: &over,
+        ..Entrance::default()
+    };
+    page(entrance(&state, &caller, &headers, inside, entrance_).await)
 }
 
 /// The signed-out session this browser holds, when nobody is signed in.
@@ -160,9 +231,12 @@ pub(crate) async fn come_back(
                 }
                 _ => (StatusCode::SERVICE_UNAVAILABLE, LoginProblem::Unavailable),
             };
-            let cx = state.ctx(&headers, &caller, None);
-            let own = own_authority(&state).await;
-            let markup = views::login(&cx, &state.auth, &next, problem, own);
+            let page_of = Entrance {
+                next: &next,
+                problem: Some(problem),
+                ..Entrance::default()
+            };
+            let markup = entrance(&state, &caller, &headers, false, page_of).await;
             (status, page(markup)).into_response()
         }
     }
@@ -208,9 +282,12 @@ pub(crate) async fn login(
             (StatusCode::SERVICE_UNAVAILABLE, LoginProblem::Unavailable)
         }
     };
-    let cx = state.ctx(&headers, &caller, None);
-    let own = own_authority(&state).await;
-    let markup = views::login(&cx, &state.auth, &next, problem.1, own);
+    let entrance_ = Entrance {
+        next: &next,
+        problem: Some(problem.1),
+        ..Entrance::default()
+    };
+    let markup = entrance(&state, &caller, &headers, false, entrance_).await;
     (problem.0, page(markup)).into_response()
 }
 

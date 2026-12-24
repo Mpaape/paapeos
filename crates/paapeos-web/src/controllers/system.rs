@@ -32,6 +32,23 @@ const ASSETS: &[Asset] = &[
         content_type: "text/javascript; charset=utf-8",
         bytes: INSTALLER.as_bytes(),
     },
+    // The pages of signing in (ADR 86).
+    Asset {
+        name: "gate.css",
+        content_type: "text/css; charset=utf-8",
+        bytes: include_bytes!("../../assets/gate.css"),
+    },
+    Asset {
+        name: "gate.js",
+        content_type: "text/javascript; charset=utf-8",
+        bytes: include_bytes!("../../assets/gate.js"),
+    },
+    // Archivo, under the SIL Open Font License: the television's copy.
+    Asset {
+        name: "archivo.woff2",
+        content_type: "font/woff2",
+        bytes: include_bytes!("../../../paapeos-tv/app/archivo.woff2"),
+    },
     Asset {
         name: "icon.svg",
         content_type: "image/svg+xml",
@@ -63,6 +80,19 @@ const ASSETS: &[Asset] = &[
         bytes: include_bytes!("../../assets/apple-touch-icon.png"),
     },
 ];
+
+/// `GET /shell/wallpapers/night-city.webp`: the city behind the pages of who
+/// is not in yet, whether or not the shell is on.
+pub(crate) async fn night_city() -> Response {
+    (
+        [
+            (header::CONTENT_TYPE, "image/webp"),
+            (header::CACHE_CONTROL, "public, max-age=86400"),
+        ],
+        include_bytes!("../../assets/night-city.webp").as_slice(),
+    )
+        .into_response()
+}
 
 pub(crate) async fn healthz() -> &'static str {
     "ok"

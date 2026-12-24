@@ -19,13 +19,19 @@
 //!    ([`DeviceLogins::give_back`]), so the device gets it at its next
 //!    poll. A grant opens one session.
 //!
+//! A person who approves compares a *verification code* (ADR 86): the asking
+//! device shows it, and whoever approves chooses it among three or types it
+//! ([`DeviceLogins::answer`]). It has two digits inside the local networks
+//! and six anywhere else. One answer settles a request, right or wrong.
+//!
 //! The user code alone is never enough: whoever collects the grant must
 //! hold the device code. Both codes are kept only as digests, and compared
-//! in constant time. A request lasts [`REQUEST_TTL`] seconds; at most
+//! in constant time; the verification code opens nothing and is kept as it
+//! is shown. A request lasts [`REQUEST_TTL`] seconds; at most
 //! [`MAX_PENDING`] wait at once, at most [`MAX_PENDING_PER_PLACE`] from one
 //! place: one more takes the place of the oldest of the place that holds
 //! most, so nobody waits for what somebody else gave up. Each place may ask
-//! a few times a minute. Requests live in
+//! a few times a minute, and waits after a refusal. Requests live in
 //! memory: a restart of the server cancels them, and the device asks again.
 //! Every request, approval, denial and expiry is audited.
 
@@ -36,6 +42,7 @@ use paapeos_core::model::{time, AuditEvent, AuditOutcome, Principal, Role};
 use paapeos_core::people::Own;
 use paapeos_core::ports::AuditLog;
 use paapeos_core::session::{SecretDigest, SessionKind};
+use std::collections::HashMap;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 use tokio::sync::Mutex;
@@ -44,6 +51,8 @@ use tokio::sync::Mutex;
 pub const REQUEST_ACTION: &str = "device.request";
 /// The audit name of a person approving a device.
 pub const APPROVE_ACTION: &str = "device.approve";
+/// The audit name of a device approved by the server's own command (ADR 86).
+pub const APPROVE_LOCAL_ACTION: &str = "device.approve_local";
 /// The audit name of a person denying a device.
 pub const DENY_ACTION: &str = "device.deny";
 /// What the audit log calls letting a device in for a person (ADR 44).
@@ -60,8 +69,30 @@ pub const LOOKUP_ACTION: &str = "device.lookup";
 /// Who the audit log names for a device that is not signed in yet.
 pub const ANONYMOUS: &str = "anonymous";
 
+/// Who the audit log names for what `paaped approve` did.
+pub const SERVER: &str = "server";
+/// What stands in the place of an approving session for what it did: such a
+/// device waits for no first day.
+pub const SERVER_ORIGIN: &str = "server:approve";
+
 /// Seconds a request waits for approval.
-pub const REQUEST_TTL: u64 = 600;
+pub const REQUEST_TTL: u64 = 300;
+/// Seconds an invitation waits to be used.
+pub const INVITATION_TTL: u64 = 600;
+/// Seconds without an answer until the approvers may be told again, and
+/// between two times they are.
+pub const QUIET_AFTER: u64 = 60;
+/// The most requests that wait at once while no administrator ever signed
+/// in: one from each place.
+pub const MAX_PENDING_SETUP: usize = 3;
+/// The longest name a person types for a request, in characters.
+pub const NAME_MAX: usize = 40;
+/// Seconds a place waits after a refusal or a wrong code.
+const WAIT_AFTER_REFUSAL: u64 = 60;
+/// Seconds it waits after [`REFUSALS`] of them within [`REFUSALS_WITHIN`].
+const WAIT_AFTER_REFUSALS: u64 = 3600;
+const REFUSALS: usize = 3;
+const REFUSALS_WITHIN: u64 = 600;
 /// Seconds a device waits between two polls at first.
 pub const INTERVAL: u64 = 5;
 /// Seconds added to the interval each time a device polls too soon.
@@ -137,6 +168,94 @@ pub fn format_user_code(code: &str) -> String {
     }
 }
 
+/// The name a person types when a device asks for them, trimmed; `None` when
+/// it is empty, longer than [`NAME_MAX`] or holds a character that cannot be
+/// read.
+///
+/// ```
+/// use paapeos_app::device_login::request_name;
+///
+/// assert_eq!(request_name(" Bo ").as_deref(), Some("Bo"));
+/// assert_eq!(request_name("  "), None);
+/// assert_eq!(request_name("a\nb"), None);
+/// assert_eq!(request_name(&"a".repeat(41)), None);
+/// ```
+#[must_use]
+pub fn request_name(text: &str) -> Option<String> {
+    let name = text.trim();
+    (name.chars().count() <= NAME_MAX && paapeos_core::roster::valid_display(name))
+        .then(|| name.to_string())
+}
+
+/// The code the asking device shows and whoever approves gives back.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct Verification {
+    code: String,
+    /// The code and two others, in the order every approver sees; only for
+    /// a code of two digits.
+    choices: Option<[String; 3]>,
+}
+
+impl Verification {
+    /// Made from `random`. No code or choice of `waiting`, the requests that
+    /// wait, is used again, so a choice is never another request's code.
+    fn new(random: &[u8; 32], inside: bool, waiting: &[&Verification]) -> Verification {
+        let mut draws = random
+            .chunks_exact(4)
+            .map(|bytes| u32::from_be_bytes([bytes[0], bytes[1], bytes[2], bytes[3]]));
+        let mut below = move |limit: usize| {
+            let limit = u32::try_from(limit.max(1)).unwrap_or(u32::MAX);
+            draws.next().unwrap_or_default() % limit
+        };
+        if !inside {
+            let mut code = 100_000 + below(900_000);
+            while waiting.iter().any(|other| other.code == code.to_string()) {
+                code = 100_000 + (code + 1 - 100_000) % 900_000;
+            }
+            return Verification {
+                code: code.to_string(),
+                choices: None,
+            };
+        }
+        let mut free: Vec<String> = (10..=99)
+            .map(|number: u32| number.to_string())
+            .filter(|code| {
+                !waiting.iter().any(|other| {
+                    other.code == *code
+                        || other
+                            .choices
+                            .as_ref()
+                            .is_some_and(|choices| choices.contains(code))
+                })
+            })
+            .collect();
+        let code = free.swap_remove(below(free.len()) as usize);
+        let mut choices = [code.clone(), String::new(), String::new()];
+        for at in 1..3 {
+            let unlike = |other: &&String| {
+                choices[..at]
+                    .iter()
+                    .all(|known| known.bytes().zip(other.bytes()).all(|(a, b)| a != b))
+            };
+            let apart: Vec<&String> = free.iter().filter(unlike).collect();
+            let apart = if apart.is_empty() {
+                free.iter().collect()
+            } else {
+                apart
+            };
+            let chosen = apart[below(apart.len()) as usize].clone();
+            free.retain(|other| *other != chosen);
+            choices[at] = chosen;
+        }
+        choices.swap(2, below(3) as usize);
+        choices.swap(1, below(2) as usize);
+        Verification {
+            code,
+            choices: Some(choices),
+        }
+    }
+}
+
 /// The digest of a normalised user code, as requests keep it.
 fn code_digest(code: &str) -> SecretDigest {
     use sha2::{Digest, Sha256};
@@ -165,11 +284,26 @@ pub struct DeviceRequest {
     /// client holds. Empty when it cannot be told, which counts as one
     /// place.
     pub place: String,
+    /// The name the person typed ([`request_name`]); empty for a program,
+    /// which acts for whoever approves it.
+    pub name: String,
+    /// Whether it came from the local networks, as far as the front end can
+    /// tell: the verification code then has two digits, and six otherwise.
+    pub inside: bool,
+    /// Whether no administrator ever signed in: fewer requests wait.
+    pub setup: bool,
+    /// Whether the device asks to be approved with the server's own command.
+    pub by_server: bool,
+    /// Random bytes the verification code is made from.
+    pub random: [u8; 32],
 }
 
 /// What a request was given.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Ticket {
+    /// The code to show, for whoever approves to compare. For the asking
+    /// device only.
+    pub verification: String,
     /// When it expires, in unix seconds.
     pub expires_at: u64,
     /// Seconds between two polls.
@@ -179,8 +313,17 @@ pub struct Ticket {
 /// A request waiting for approval, as the approval screen shows it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Waiting {
-    /// Its user code, in two groups of four.
-    pub user_code: String,
+    /// Its public id, by which an approver who was shown it answers.
+    pub id: String,
+    /// The name the person typed; empty for a program.
+    pub name: String,
+    /// Whether it came from the local networks.
+    pub inside: bool,
+    /// How many digits its verification code has.
+    pub digits: usize,
+    /// The three codes to choose among, one of them right, when it may be
+    /// answered with a choice ([`may_choose`]). For approvers only.
+    pub choices: Option<[String; 3]>,
     /// What will hold the session.
     pub kind: SessionKind,
     /// A rough name for the device; empty when it could not be told.
@@ -191,6 +334,56 @@ pub struct Waiting {
     pub requested_at: u64,
     /// When it expires, in unix seconds.
     pub expires_at: u64,
+}
+
+/// How a request of one's own stands, for the asking device to show.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Asking {
+    /// The code to show.
+    pub verification: String,
+    /// The name that was typed.
+    pub name: String,
+    /// Whether it came from the local networks.
+    pub inside: bool,
+    /// Whether it asks to be approved with the server's own command.
+    pub by_server: bool,
+    /// When it was made, in unix seconds.
+    pub requested_at: u64,
+    /// When it expires, in unix seconds.
+    pub expires_at: u64,
+    /// Whether nobody answered for a while: the approvers may be told again.
+    pub quiet: bool,
+    /// Whether it is still undecided.
+    pub undecided: bool,
+}
+
+/// The verification code as whoever approves gives it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Answer {
+    /// Chosen among the three.
+    Chosen(String),
+    /// Typed.
+    Typed(String),
+}
+
+/// Whom a request is approved for.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Whom {
+    /// The approver themselves.
+    Approver,
+    /// A person who does not exist yet.
+    New,
+    /// Another person, who exists.
+    Another,
+}
+
+/// Whether a request may be answered by choosing its code among three: a
+/// browser on the local networks, as a member, for a new person or the
+/// approver. Everything else is typed: a tap in the wrong place then lets in
+/// one time out of three, as a member and nothing more.
+#[must_use]
+pub fn may_choose(inside: bool, kind: SessionKind, role: Role, whom: Whom) -> bool {
+    inside && kind == SessionKind::Browser && role == Role::Member && whom != Whom::Another
 }
 
 /// An invitation an operator makes, before it is kept.
@@ -306,6 +499,9 @@ pub struct DeviceAdmission<'a> {
     pub generation: u64,
     /// Their identity generation, which scopes the private admission notice.
     pub identity_generation: u64,
+    /// Their role in the roster, which `person` never has more than: the
+    /// session ends when it changes.
+    pub standing: Role,
     /// Whether their browser should stay signed in.
     pub remember: bool,
     /// The mandatory private notice.
@@ -369,8 +565,16 @@ pub enum Poll {
     /// [`DeviceLogins::collected`] or gives it back, other polls read
     /// [`Poll::Pending`].
     Approved(Box<Grant>),
+    /// The server's command approved it as the first administrator: it waits
+    /// for their name ([`DeviceLogins::founded`]).
+    Founding {
+        /// When it expires, in unix seconds.
+        expires_at: u64,
+    },
     /// Denied.
     Denied,
+    /// Ended by an answer with another verification code.
+    Mismatch,
     /// Expired before it was collected.
     Expired,
     /// No request with this device code: never made, already collected, or
@@ -392,6 +596,8 @@ pub enum DeviceError {
     Full,
     /// No request waits with that user code.
     NotFound,
+    /// The verification code given is not the request's: it is ended.
+    Mismatch,
     /// The approver may not grant that role.
     NotAllowed(String),
     /// The audit log could not be written, so nothing was done.
@@ -414,6 +620,9 @@ impl std::fmt::Display for DeviceError {
             DeviceError::NotFound => {
                 f.write_str("no device is waiting with this code: it may have expired")
             }
+            DeviceError::Mismatch => f.write_str(
+                "the verification code does not match: the request is ended and nothing was granted",
+            ),
             DeviceError::NotAllowed(message)
             | DeviceError::NotAudited(message)
             | DeviceError::NoticeUnavailable(message) => f.write_str(message),
@@ -430,7 +639,11 @@ enum State {
     Approved(Box<Grant>),
     /// Handed to the front end, which is opening its session.
     Collecting(Box<Grant>),
+    /// Approved as the first administrator, whose name it still gives.
+    Founding,
     Denied,
+    /// Answered with a wrong code.
+    Mismatch,
 }
 
 /// Who an approved device acts as: the approver for a browser, and for a
@@ -470,11 +683,49 @@ struct Pending {
     state: State,
     /// Whether its expiry was recorded.
     expiry_recorded: bool,
+    name: String,
+    inside: bool,
+    by_server: bool,
+    verification: Verification,
+    /// Who gave the right code and is about to decide: nobody else may.
+    answered_by: Option<String>,
+    /// When the approvers were last told of it.
+    told_at: u64,
 }
 
 impl Pending {
     fn waiting(&self, now: u64) -> bool {
         matches!(self.state, State::Waiting) && now < self.expires_at
+    }
+
+    /// Whether `by` may decide it: nobody else has given its code.
+    fn free_for(&self, by: &str) -> bool {
+        self.answered_by.as_deref().is_none_or(|who| who == by)
+    }
+
+    fn shown(&self) -> Waiting {
+        Waiting {
+            id: self.id.clone(),
+            name: self.name.clone(),
+            inside: self.inside,
+            digits: self.verification.code.len(),
+            choices: self.verification.choices.clone(),
+            kind: self.kind,
+            device: self.device.clone(),
+            from: self.from.clone(),
+            requested_at: self.requested_at,
+            expires_at: self.expires_at,
+        }
+    }
+
+    /// Whether `answer` is its code. A program shows its user code too, and
+    /// a program older than the verification code shows nothing else.
+    fn answers(&self, answer: &str) -> bool {
+        let digits: String = answer.chars().filter(|c| !c.is_whitespace()).collect();
+        digits == self.verification.code
+            || (self.kind == SessionKind::Device
+                && normalize_user_code(answer)
+                    .is_some_and(|code| self.user_code.matches(&code_digest(&code))))
     }
 
     fn describe(&self) -> String {
@@ -520,6 +771,11 @@ impl Pending {
 ///     device: "Command line · linux".into(),
 ///     from: "192.0.2.10".into(),
 ///     place: "192.0.2.10".into(),
+///     name: String::new(),
+///     inside: true,
+///     setup: false,
+///     by_server: false,
+///     random: [9; 32],
 /// }, 1_000).await.unwrap();
 /// let phone = Approver {
 ///     session: Some("s1".into()),
@@ -552,6 +808,8 @@ pub struct DeviceLogins {
     /// Refused admissions by actor: how many are recorded, no more.
     refusals: Throttle,
     downloads: Throttle,
+    /// When requests of each place were refused or answered wrongly.
+    turned_away: std::sync::Mutex<HashMap<String, Vec<u64>>>,
 }
 
 /// How often one place may ask for the application with an invitation.
@@ -707,7 +965,7 @@ impl DeviceLogins {
         let invitation = Invitation {
             id,
             secret,
-            expires_at: now.saturating_add(REQUEST_TTL),
+            expires_at: now.saturating_add(INVITATION_TTL),
             grant,
             by: by.principal.name.clone(),
             person: person.map(|person| Invited {
@@ -721,7 +979,7 @@ impl DeviceLogins {
         )
         .await?;
         invitations.push(invitation);
-        Ok(REQUEST_TTL)
+        Ok(INVITATION_TTL)
     }
 
     /// Consume once under the same lock for browser and native callers,
@@ -940,6 +1198,7 @@ impl DeviceLogins {
             },
             refusals: Throttle::default(),
             downloads: Throttle::default(),
+            turned_away: std::sync::Mutex::default(),
         }
     }
 
@@ -964,6 +1223,9 @@ impl DeviceLogins {
         } else {
             new.place.chars().take(80).collect()
         };
+        if let Some(retry_after) = self.held_back(&place, now) {
+            return Err(DeviceError::TooMany { retry_after });
+        }
         match self.asks.admit(&place, self.ask_limit, Instant::now()) {
             Admission::Allowed => {}
             Admission::FirstOver(retry_after) => {
@@ -986,7 +1248,7 @@ impl DeviceLogins {
         }
         let mut requests = self.requests.lock().await;
         self.expire(&mut requests, now).await;
-        while let Some(index) = one_too_many(&requests, &place, now) {
+        while let Some(index) = one_too_many(&requests, &place, new.setup, now) {
             let replaced = event(
                 ANONYMOUS,
                 EXPIRE_ACTION,
@@ -999,6 +1261,12 @@ impl DeviceLogins {
             requests.remove(index);
         }
         let hint = new.user_code.chars().skip(4).collect();
+        let taken: Vec<&Verification> = requests
+            .iter()
+            .filter(|pending| pending.waiting(now))
+            .map(|pending| &pending.verification)
+            .collect();
+        let verification = Verification::new(&new.random, new.inside, &taken);
         let pending = Pending {
             id: new.id,
             secret: new.secret,
@@ -1014,6 +1282,12 @@ impl DeviceLogins {
             last_poll: None,
             state: State::Waiting,
             expiry_recorded: false,
+            name: new.name,
+            inside: new.inside,
+            by_server: new.by_server,
+            verification,
+            answered_by: None,
+            told_at: now,
         };
         let asked = event(
             ANONYMOUS,
@@ -1028,6 +1302,7 @@ impl DeviceLogins {
         )
         .await?;
         let ticket = Ticket {
+            verification: pending.verification.code.clone(),
             expires_at: pending.expires_at,
             interval: pending.interval,
         };
@@ -1064,20 +1339,332 @@ impl DeviceLogins {
     /// the approval again after a refusal, whose attempt was counted already.
     /// Never for a code nobody looked up: [`DeviceLogins::lookup`] is.
     pub async fn found_again(&self, code: &str, now: u64) -> Option<Waiting> {
-        let code = normalize_user_code(code)?;
         let mut requests = self.requests.lock().await;
         self.expire(&mut requests, now).await;
-        find(&requests, &code, now).map(|index| {
-            let pending = &requests[index];
-            Waiting {
-                user_code: format_user_code(&code),
-                kind: pending.kind,
-                device: pending.device.clone(),
-                from: pending.from.clone(),
+        find(&requests, code, now).map(|index| requests[index].shown())
+    }
+
+    /// Every request that waits and nobody is deciding, the newest first.
+    /// The front end shows an approver only those they may answer.
+    pub async fn waiting_now(&self, now: u64) -> Vec<Waiting> {
+        let mut requests = self.requests.lock().await;
+        self.expire(&mut requests, now).await;
+        requests
+            .iter()
+            .rev()
+            .filter(|pending| pending.waiting(now) && pending.answered_by.is_none())
+            .map(Pending::shown)
+            .collect()
+    }
+
+    /// Takes `by`'s one answer to the request `reference` names, before it is
+    /// approved with `role` for `whom`. The right code keeps the request for
+    /// `by` to decide ([`DeviceLogins::decide_named`],
+    /// [`DeviceLogins::admit`]) or give back ([`DeviceLogins::undecided`]).
+    /// A wrong one, or a choice where [`may_choose`] asks for a typed code,
+    /// ends the request and makes its place wait.
+    ///
+    /// # Errors
+    ///
+    /// [`DeviceError::Mismatch`] for a wrong answer;
+    /// [`DeviceError::NotAllowed`] when `by` may not grant this, which leaves
+    /// the request as it was; otherwise as [`DeviceLogins::decide`].
+    pub async fn answer(
+        &self,
+        by: &Approver,
+        reference: &str,
+        answer: &Answer,
+        role: Role,
+        whom: Whom,
+        now: u64,
+    ) -> Result<(), DeviceError> {
+        let who = &by.principal;
+        if !who.role.for_people() || !role.for_people() || role > who.role {
+            return Err(DeviceError::NotAllowed(format!(
+                "a {} may grant at most the role {}",
+                who.role.slug(),
+                who.role.slug()
+            )));
+        }
+        if whom != Whom::Approver && !who.role.may_act() {
+            return Err(DeviceError::NotAllowed(
+                "only an operator lets a device in for someone else".to_string(),
+            ));
+        }
+        self.admit_lookup(who, now).await?;
+        let mut requests = self.requests.lock().await;
+        self.expire(&mut requests, now).await;
+        let index = find(&requests, reference, now).ok_or(DeviceError::NotFound)?;
+        let pending = &mut requests[index];
+        if pending.answered_by.is_some() {
+            return Err(DeviceError::NotFound);
+        }
+        let right = match answer {
+            Answer::Chosen(code) => {
+                may_choose(pending.inside, pending.kind, role, whom) && pending.answers(code)
+            }
+            Answer::Typed(code) => pending.answers(code),
+        };
+        if right {
+            pending.answered_by = Some(who.name.clone());
+            return Ok(());
+        }
+        self.mismatch(pending, &who.name, APPROVE_ACTION, now).await;
+        Err(DeviceError::Mismatch)
+    }
+
+    /// Ends `pending`, answered with another code. It ends even when that
+    /// cannot be recorded.
+    async fn mismatch(&self, pending: &mut Pending, by: &str, action: &str, now: u64) {
+        pending.state = State::Mismatch;
+        self.turn_away(&pending.place, now);
+        let refused = AuditOutcome::Refused("the verification code does not match".into());
+        let _ = self
+            .audit
+            .record(event(by, action, pending.describe(), refused, now))
+            .await;
+    }
+
+    /// Lets others answer the request `reference` names again: `by` gave the
+    /// right code and what followed could not be done.
+    pub async fn undecided(&self, by: &str, reference: &str, now: u64) {
+        let mut requests = self.requests.lock().await;
+        if let Some(index) = find(&requests, reference, now) {
+            let pending = &mut requests[index];
+            if pending.answered_by.as_deref() == Some(by) {
+                pending.answered_by = None;
+            }
+        }
+    }
+
+    /// Takes the one answer typed at the server's own command to the requests
+    /// it listed, or to every one that waits. The right code of one keeps it
+    /// for [`DeviceLogins::admit_locally`]; any other ends all of them.
+    ///
+    /// # Errors
+    ///
+    /// [`DeviceError::NotFound`] when none of them waits any more, and
+    /// [`DeviceError::Mismatch`].
+    pub async fn answer_locally(
+        &self,
+        listed: Option<&[String]>,
+        answer: &str,
+        now: u64,
+    ) -> Result<Waiting, DeviceError> {
+        let mut requests = self.requests.lock().await;
+        self.expire(&mut requests, now).await;
+        let asked: Vec<usize> = requests
+            .iter()
+            .enumerate()
+            .filter(|(_, pending)| {
+                pending.waiting(now)
+                    && pending.answered_by.is_none()
+                    && listed.is_none_or(|ids| ids.contains(&pending.id))
+            })
+            .map(|(index, _)| index)
+            .collect();
+        if asked.is_empty() {
+            return Err(DeviceError::NotFound);
+        }
+        if let Some(index) = asked
+            .iter()
+            .copied()
+            .find(|index| requests[*index].answers(answer))
+        {
+            requests[index].answered_by = Some(SERVER.to_string());
+            return Ok(requests[index].shown());
+        }
+        for index in asked {
+            self.mismatch(&mut requests[index], SERVER, APPROVE_LOCAL_ACTION, now)
+                .await;
+        }
+        Err(DeviceError::Mismatch)
+    }
+
+    /// Lets in the request `id`, answered with the server's own command: for
+    /// a person of the roster, of the access generation `generation`, with
+    /// their own role, or, with `None`, as the first administrator, who gives
+    /// their name next. Returns what was let in.
+    ///
+    /// # Errors
+    ///
+    /// [`DeviceError::NotFound`] when the command did not answer it, or it
+    /// expired; [`DeviceError::NotAudited`], and nothing is done then.
+    pub async fn admit_locally(
+        &self,
+        id: &str,
+        person: Option<(&Principal, u64)>,
+        now: u64,
+    ) -> Result<Admitted, DeviceError> {
+        let mut requests = self.requests.lock().await;
+        self.expire(&mut requests, now).await;
+        let index = find(&requests, id, now)
+            .filter(|index| requests[*index].answered_by.as_deref() == Some(SERVER))
+            .ok_or(DeviceError::NotFound)?;
+        let pending = &mut requests[index];
+        if person.is_none() && pending.kind != SessionKind::Browser {
+            // It has no page to give a name on.
+            pending.answered_by = None;
+            return Err(DeviceError::NotAllowed(
+                "a program does not become the first administrator: open the server in a browser"
+                    .to_string(),
+            ));
+        }
+        let device = pending.describe();
+        let (target, state, name) = match person {
+            Some((person, generation)) => (
+                format!("{device} for {} as {}", person.name, person.role.slug()),
+                State::Approved(Box::new(local_grant(pending, person, generation))),
+                person.name.clone(),
+            ),
+            None => (
+                format!("{device} as the first administrator"),
+                State::Founding,
+                String::new(),
+            ),
+        };
+        self.record(
+            event(
+                SERVER,
+                APPROVE_LOCAL_ACTION,
+                target,
+                AuditOutcome::Succeeded,
+                now,
+            ),
+            "the approval could not be recorded, so nothing was done",
+        )
+        .await?;
+        if matches!(state, State::Founding) {
+            // Time to type a name.
+            pending.expires_at = pending.expires_at.max(now.saturating_add(REQUEST_TTL));
+        }
+        pending.state = state;
+        Ok(Admitted {
+            person: name,
+            by: SERVER.to_string(),
+            device,
+            from: SERVER.to_string(),
+        })
+    }
+
+    /// Whether the request `id` of a device presenting `presented` was
+    /// approved as the first administrator and waits for their name.
+    pub async fn founding(&self, id: &str, presented: &SecretDigest, now: u64) -> bool {
+        self.requests.lock().await.iter().any(|pending| {
+            pending.id == id
+                && pending.secret.matches(presented)
+                && now < pending.expires_at
+                && matches!(pending.state, State::Founding)
+        })
+    }
+
+    /// The first administrator was made, as `person` of the access
+    /// generation `generation`: the device `id` collects their session at its
+    /// next poll.
+    ///
+    /// # Errors
+    ///
+    /// [`DeviceError::NotFound`] unless the device waits for that.
+    pub async fn founded(
+        &self,
+        id: &str,
+        presented: &SecretDigest,
+        person: &Principal,
+        generation: u64,
+        now: u64,
+    ) -> Result<(), DeviceError> {
+        let mut requests = self.requests.lock().await;
+        let pending = requests
+            .iter_mut()
+            .find(|pending| {
+                pending.id == id
+                    && pending.secret.matches(presented)
+                    && now < pending.expires_at
+                    && matches!(pending.state, State::Founding)
+            })
+            .ok_or(DeviceError::NotFound)?;
+        pending.state = State::Approved(Box::new(local_grant(pending, person, generation)));
+        Ok(())
+    }
+
+    /// How the request `id` of a device presenting the secret whose digest is
+    /// `presented` stands, for its own page. Not a poll: nothing is counted
+    /// or told only once.
+    pub async fn asking(&self, id: &str, presented: &SecretDigest, now: u64) -> Option<Asking> {
+        let requests = self.requests.lock().await;
+        requests
+            .iter()
+            .find(|pending| {
+                pending.id == id && pending.secret.matches(presented) && now < pending.expires_at
+            })
+            .map(|pending| Asking {
+                verification: pending.verification.code.clone(),
+                name: pending.name.clone(),
+                inside: pending.inside,
+                by_server: pending.by_server,
                 requested_at: pending.requested_at,
                 expires_at: pending.expires_at,
-            }
-        })
+                quiet: now.saturating_sub(pending.told_at) >= QUIET_AFTER,
+                undecided: matches!(pending.state, State::Waiting),
+            })
+    }
+
+    /// Whether the approvers may be told again now of the request `id`, whose
+    /// device presents `presented`: at most once in [`QUIET_AFTER`] seconds.
+    /// Its code stays.
+    pub async fn tell_again(
+        &self,
+        id: &str,
+        presented: &SecretDigest,
+        now: u64,
+    ) -> Option<Waiting> {
+        let mut requests = self.requests.lock().await;
+        let pending = requests.iter_mut().find(|pending| {
+            pending.id == id
+                && pending.secret.matches(presented)
+                && pending.waiting(now)
+                && now.saturating_sub(pending.told_at) >= QUIET_AFTER
+        })?;
+        pending.told_at = now;
+        Some(pending.shown())
+    }
+
+    /// Notes that a request of `place` was turned away at `now`.
+    fn turn_away(&self, place: &str, now: u64) {
+        let mut places = self
+            .turned_away
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        places.retain(|_, times| {
+            times.retain(|at| now.saturating_sub(*at) < WAIT_AFTER_REFUSALS + REFUSALS_WITHIN);
+            !times.is_empty()
+        });
+        places.entry(place.to_string()).or_default().push(now);
+    }
+
+    /// How long `place` still waits before it may ask again, after it was
+    /// turned away: a minute, or an hour after three times in ten minutes.
+    fn held_back(&self, place: &str, now: u64) -> Option<Duration> {
+        let places = self
+            .turned_away
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let times = places.get(place)?;
+        let until = times
+            .iter()
+            .enumerate()
+            .map(|(index, at)| {
+                let often = (index + 1)
+                    .checked_sub(REFUSALS)
+                    .is_some_and(|first| at.saturating_sub(times[first]) <= REFUSALS_WITHIN);
+                at + if often {
+                    WAIT_AFTER_REFUSALS
+                } else {
+                    WAIT_AFTER_REFUSAL
+                }
+            })
+            .max()?;
+        (now < until).then(|| Duration::from_secs(until - now))
     }
 
     /// Approves or denies the request waiting with the user code `code`,
@@ -1130,7 +1717,7 @@ impl DeviceLogins {
                 by.principal.role.slug()
             )));
         }
-        self.admit_lookup(&by.principal, now).await?;
+        self.admit_decision(&by.principal, code, now).await?;
         if let Some(name) = name.map(str::trim).filter(|name| !name.is_empty()) {
             if !paapeos_core::credentials::valid_name(name) {
                 return Err(DeviceError::NotAllowed(format!(
@@ -1153,14 +1740,14 @@ impl DeviceLogins {
             reads = granted_reads(asked, by.by_person)
                 .map_err(|error| DeviceError::NotAllowed(error.to_string()))?;
         }
-        let code = normalize_user_code(code).ok_or(DeviceError::NotFound)?;
         let mut requests = self.requests.lock().await;
         self.expire(&mut requests, now).await;
-        let index = find(&requests, &code, now)
+        let index = find(&requests, code, now)
+            .filter(|index| requests[*index].free_for(&by.principal.name))
             .or_else(|| match decision {
                 // An approval nobody collected yet is taken back by whoever
                 // gave it.
-                Decision::Deny => approved_by(&requests, &code, by, now),
+                Decision::Deny => approved_by(&requests, code, by, now),
                 Decision::Approve { .. } => None,
             })
             .ok_or(DeviceError::NotFound)?;
@@ -1215,6 +1802,9 @@ impl DeviceLogins {
             "the decision could not be recorded, so nothing was done",
         )
         .await?;
+        if matches!((&pending.state, &state), (State::Waiting, State::Denied)) {
+            self.turn_away(&pending.place, now);
+        }
         pending.state = state;
         Ok(())
     }
@@ -1254,6 +1844,7 @@ impl DeviceLogins {
             person,
             generation,
             identity_generation,
+            standing,
             remember,
             notice,
         } = admission;
@@ -1269,11 +1860,12 @@ impl DeviceLogins {
                 by.principal.role.slug()
             )));
         }
-        self.admit_lookup(&by.principal, now).await?;
-        let code = normalize_user_code(code).ok_or(DeviceError::NotFound)?;
+        self.admit_decision(&by.principal, code, now).await?;
         let mut requests = self.requests.lock().await;
         self.expire(&mut requests, now).await;
-        let index = find(&requests, &code, now).ok_or(DeviceError::NotFound)?;
+        let index = find(&requests, code, now)
+            .filter(|index| requests[*index].free_for(&by.principal.name))
+            .ok_or(DeviceError::NotFound)?;
         let pending = &mut requests[index];
         let remember = remember && pending.kind == SessionKind::Browser;
         let device = pending.describe();
@@ -1287,7 +1879,7 @@ impl DeviceLogins {
         let state = State::Approved(Box::new(Grant {
             principal: person.clone(),
             origin: paapeos_core::roster::person_origin(&person.name, generation),
-            origin_role: person.role,
+            origin_role: standing,
             kind: pending.kind,
             device: pending.device.clone(),
             // Shown in the person's own list of devices: who let it in.
@@ -1400,11 +1992,19 @@ impl DeviceLogins {
                 pending.state = State::Collecting(grant.clone());
                 return Ok(Poll::Approved(grant));
             }
-            State::Denied => requests.remove(index),
+            State::Founding => {
+                return Ok(Poll::Founding {
+                    expires_at: pending.expires_at,
+                })
+            }
+            State::Denied | State::Mismatch => requests.remove(index),
         };
         Ok(match decided.state {
             State::Denied => Poll::Denied,
-            State::Waiting | State::Approved(_) | State::Collecting(_) => Poll::Invalid,
+            State::Mismatch => Poll::Mismatch,
+            State::Founding | State::Waiting | State::Approved(_) | State::Collecting(_) => {
+                Poll::Invalid
+            }
         })
     }
 
@@ -1527,6 +2127,25 @@ impl DeviceLogins {
             .count()
     }
 
+    /// Counts a decision about `reference` like a lookup, unless `viewer`
+    /// just gave its verification code, which was counted.
+    async fn admit_decision(
+        &self,
+        viewer: &Principal,
+        reference: &str,
+        now: u64,
+    ) -> Result<(), DeviceError> {
+        let answered = {
+            let requests = self.requests.lock().await;
+            find(&requests, reference, now)
+                .is_some_and(|index| requests[index].answered_by.as_ref() == Some(&viewer.name))
+        };
+        if answered {
+            return Ok(());
+        }
+        self.admit_lookup(viewer, now).await
+    }
+
     /// Counts one lookup by `viewer` against the limit.
     async fn admit_lookup(&self, viewer: &Principal, now: u64) -> Result<(), DeviceError> {
         match self
@@ -1562,7 +2181,8 @@ impl DeviceLogins {
             if now >= pending.expires_at && !pending.expiry_recorded {
                 let what = match pending.state {
                     State::Approved(_) | State::Collecting(_) => "approved but never collected",
-                    State::Denied => "denied, and the device never asked again",
+                    State::Founding => "approved as the first administrator, but no name was given",
+                    State::Denied | State::Mismatch => "denied, and the device never asked again",
                     State::Waiting => "nobody approved it in time",
                 };
                 let expired = event(
@@ -1611,10 +2231,33 @@ impl DeviceLogins {
     }
 }
 
-/// The index of the request waiting with the user code `code`. Every
-/// request is compared, in constant time, whatever matches.
-fn find(requests: &[Pending], code: &str, now: u64) -> Option<usize> {
-    let digest = code_digest(code);
+/// What a device let in by the server's command, or as its first
+/// administrator, collects: a session of `person` that rests on the roster.
+fn local_grant(pending: &Pending, person: &Principal, generation: u64) -> Grant {
+    Grant {
+        principal: person.clone(),
+        origin: paapeos_core::roster::person_origin(&person.name, generation),
+        origin_role: person.role,
+        kind: pending.kind,
+        device: pending.device.clone(),
+        approved_from: SERVER.to_string(),
+        approved_by: Some(SERVER_ORIGIN.to_string()),
+        reads: Vec::new(),
+        owner_generation: None,
+        remember: pending.kind == SessionKind::Browser,
+    }
+}
+
+/// The index of the request waiting with the user code, or the id, that
+/// `reference` is. Every request's user code is compared, in constant time,
+/// whatever matches. The id is random and shown only to who may answer.
+fn find(requests: &[Pending], reference: &str, now: u64) -> Option<usize> {
+    let Some(code) = normalize_user_code(reference) else {
+        return requests
+            .iter()
+            .position(|pending| pending.id == reference && pending.waiting(now));
+    };
+    let digest = code_digest(&code);
     let mut found = None;
     for (index, pending) in requests.iter().enumerate() {
         if pending.user_code.matches(&digest) && pending.waiting(now) {
@@ -1624,12 +2267,12 @@ fn find(requests: &[Pending], code: &str, now: u64) -> Option<usize> {
     found
 }
 
-/// The index of the request with the user code `code` that `by` approved and
-/// whose device has not collected it.
-fn approved_by(requests: &[Pending], code: &str, by: &Approver, now: u64) -> Option<usize> {
-    let digest = code_digest(code);
+/// The index of the request with the user code or id `reference` that `by`
+/// approved and whose device has not collected it.
+fn approved_by(requests: &[Pending], reference: &str, by: &Approver, now: u64) -> Option<usize> {
+    let digest = normalize_user_code(reference).map(|code| code_digest(&code));
     requests.iter().position(|pending| {
-        pending.user_code.matches(&digest)
+        (pending.id == reference || digest.is_some_and(|digest| pending.user_code.matches(&digest)))
             && now < pending.expires_at
             && matches!(&pending.state, State::Approved(grant)
                 if by.session.is_some() && grant.approved_by == by.session)
@@ -1639,7 +2282,13 @@ fn approved_by(requests: &[Pending], code: &str, by: &Approver, now: u64) -> Opt
 /// The index of the request that has to go before `place` may ask: its own
 /// oldest when it holds as many as one place may, or the oldest of the place
 /// that holds most when no more may wait. `None` when there is room.
-fn one_too_many(requests: &[Pending], place: &str, now: u64) -> Option<usize> {
+/// In `setup` fewer wait: one from a place, and three in all.
+fn one_too_many(requests: &[Pending], place: &str, setup: bool, now: u64) -> Option<usize> {
+    let (from_one, in_all) = if setup {
+        (1, MAX_PENDING_SETUP)
+    } else {
+        (MAX_PENDING_PER_PLACE, MAX_PENDING)
+    };
     let waiting = || {
         requests
             .iter()
@@ -1652,12 +2301,12 @@ fn one_too_many(requests: &[Pending], place: &str, now: u64) -> Option<usize> {
             .count()
     };
     // The oldest is the first: requests are kept as they come.
-    if held(place) >= MAX_PENDING_PER_PLACE {
+    if held(place) >= from_one {
         return waiting()
             .find(|(_, pending)| pending.place == place)
             .map(|(index, _)| index);
     }
-    if waiting().count() < MAX_PENDING {
+    if waiting().count() < in_all {
         return None;
     }
     waiting()
@@ -1699,6 +2348,11 @@ mod tests {
             device: "Command line · linux".to_string(),
             from: "192.0.2.10".to_string(),
             place: "192.0.2.10".to_string(),
+            name: String::new(),
+            inside: true,
+            setup: false,
+            by_server: false,
+            random: [secret; 32],
         }
     }
 
@@ -1788,7 +2442,7 @@ mod tests {
             .unwrap();
         assert!(matches!(
             logins
-                .redeem(&digest(9), &browser(), &alone(), 1 + REQUEST_TTL)
+                .redeem(&digest(9), &browser(), &alone(), 1 + INVITATION_TTL)
                 .await,
             Err(DeviceError::NotFound)
         ));
@@ -1797,20 +2451,20 @@ mod tests {
             .iter()
             .any(|(_, action, _)| action == EXPIRE_ACTION));
         logins
-            .invite(&issuer, invitation("i10", 10), 3 + REQUEST_TTL)
+            .invite(&issuer, invitation("i10", 10), 3 + INVITATION_TTL)
             .await
             .unwrap();
         assert!(logins
-            .redeem(&digest(11), &browser(), &alone(), 4 + REQUEST_TTL)
+            .redeem(&digest(11), &browser(), &alone(), 4 + INVITATION_TTL)
             .await
             .is_err());
         let granted = logins
-            .redeem(&digest(10), &browser(), &alone(), 4 + REQUEST_TTL)
+            .redeem(&digest(10), &browser(), &alone(), 4 + INVITATION_TTL)
             .await
             .unwrap();
         assert_eq!(granted.principal.role, Role::Viewer);
         assert!(logins
-            .redeem(&digest(10), &browser(), &alone(), 4 + REQUEST_TTL)
+            .redeem(&digest(10), &browser(), &alone(), 4 + INVITATION_TTL)
             .await
             .is_err());
     }
@@ -1839,11 +2493,11 @@ mod tests {
         let ana = |name: &str| (name == "ana").then_some((Role::Member, 3));
         for _ in 0..2 {
             assert!(logins.invited(&digest(1), &|_| None, 2).await);
-            assert!(logins.invited(&digest(2), &ana, REQUEST_TTL).await);
+            assert!(logins.invited(&digest(2), &ana, INVITATION_TTL).await);
         }
         assert!(!logins.invited(&digest(9), &ana, 2).await, "unknown");
         assert!(
-            !logins.invited(&digest(1), &ana, 1 + REQUEST_TTL).await,
+            !logins.invited(&digest(1), &ana, 1 + INVITATION_TTL).await,
             "expired"
         );
         for changed in [None, Some((Role::Viewer, 3)), Some((Role::Member, 4))] {
@@ -2006,7 +2660,7 @@ mod tests {
             .await
             .unwrap()
             .expect("waiting");
-        assert_eq!(waiting.user_code, "BCDF-GHJK");
+        assert_eq!(waiting.digits, 2);
         assert_eq!(waiting.kind, SessionKind::Device);
         assert_eq!(waiting.from, "192.0.2.10");
         assert_eq!(waiting.requested_at, 0);
@@ -2753,6 +3407,7 @@ mod tests {
                     "BCDF-GHJK",
                     DeviceAdmission {
                         person: &ana,
+                        standing: ana.role,
                         generation: 0,
                         identity_generation: 0,
                         remember: false,
@@ -2775,6 +3430,7 @@ mod tests {
                     "BCDF-GHJK",
                     DeviceAdmission {
                         person: &machine,
+                        standing: machine.role,
                         generation: 0,
                         identity_generation: 0,
                         remember: false,
@@ -2792,6 +3448,7 @@ mod tests {
                     "ZZZZ-ZZZZ",
                     DeviceAdmission {
                         person: &ana,
+                        standing: ana.role,
                         generation: 0,
                         identity_generation: 0,
                         remember: true,
@@ -2809,6 +3466,7 @@ mod tests {
                 "bcdf ghjk",
                 DeviceAdmission {
                     person: &ana,
+                    standing: ana.role,
                     generation: 3,
                     identity_generation: 3,
                     remember: true,
@@ -3070,5 +3728,341 @@ mod tests {
         };
         assert!(grant.reads.is_empty());
         assert_eq!(grant.owner_generation, None);
+    }
+
+    #[test]
+    fn a_verification_code_and_its_choices_are_nobody_elses() {
+        let mut waiting: Vec<Verification> = Vec::new();
+        for turn in 0..16u8 {
+            let mut random = [0u8; 32];
+            for (at, byte) in random.iter_mut().enumerate() {
+                *byte = turn
+                    .wrapping_mul(37)
+                    .wrapping_add((at as u8).wrapping_mul(91));
+            }
+            let known: Vec<&Verification> = waiting.iter().collect();
+            let made = Verification::new(&random, true, &known);
+            assert_eq!(
+                made,
+                Verification::new(&random, true, &known),
+                "the same for every approver"
+            );
+            let choices = made.choices.clone().unwrap();
+            assert!(choices.contains(&made.code), "{made:?}");
+            for choice in &choices {
+                let number: u32 = choice.parse().unwrap();
+                assert!((10..=99).contains(&number));
+                assert!(!waiting.iter().any(|other| other
+                    .choices
+                    .as_ref()
+                    .unwrap()
+                    .contains(choice)));
+                if *choice != made.code {
+                    assert!(
+                        choice.bytes().zip(made.code.bytes()).all(|(a, b)| a != b),
+                        "{made:?}"
+                    );
+                }
+            }
+            waiting.push(made);
+        }
+        // The right one is not always in the same place.
+        let places: std::collections::HashSet<_> = waiting
+            .iter()
+            .map(|one| {
+                let choices = one.choices.as_ref().unwrap();
+                choices.iter().position(|code| *code == one.code)
+            })
+            .collect();
+        assert!(places.len() > 1, "{waiting:?}");
+        let one = Verification::new(&[255; 32], false, &[]);
+        assert_eq!((one.code.len(), &one.choices), (6, &None));
+        let next = Verification::new(&[255; 32], false, &[&one]);
+        assert_eq!(next.code.len(), 6);
+        assert_ne!(one.code, next.code);
+    }
+
+    /// Bo's browser asks from the local network, or from outside.
+    async fn bo_asks(logins: &DeviceLogins, id: &str, place: &str, inside: bool, now: u64) {
+        logins
+            .request(
+                DeviceRequest {
+                    name: "Bo".to_string(),
+                    place: place.to_string(),
+                    inside,
+                    ..ask(id, 1, "BCDFGHJK", SessionKind::Browser)
+                },
+                now,
+            )
+            .await
+            .unwrap();
+    }
+
+    #[tokio::test]
+    async fn one_answer_settles_a_request() {
+        use Role::{Member, Operator, Viewer};
+        use Whom::{Another, Approver as Me, New};
+        // Inside, role, whom, chosen rather than typed: taken or not.
+        for (inside, role, whom, chosen, taken) in [
+            (true, Member, New, true, true),
+            (true, Member, Me, true, true),
+            (true, Member, New, false, true),
+            (true, Member, Another, true, false),
+            (true, Member, Another, false, true),
+            (true, Viewer, New, true, false),
+            (true, Viewer, New, false, true),
+            (true, Operator, Me, true, false),
+            (true, Operator, Me, false, true),
+            (false, Member, New, true, false),
+            (false, Member, New, false, true),
+        ] {
+            let Lab { logins, audit } = lab();
+            bo_asks(&logins, "r", "192.0.2.10", inside, 0).await;
+            let shown = logins.asking("r", &digest(1), 0).await.unwrap();
+            assert_eq!(shown.verification.len(), if inside { 2 } else { 6 });
+            let answer = if chosen {
+                Answer::Chosen(shown.verification)
+            } else {
+                Answer::Typed(shown.verification)
+            };
+            let by = approver(Operator);
+            let told = logins.answer(&by, "r", &answer, role, whom, 1).await;
+            let case = format!("{inside} {role:?} {whom:?} {chosen}");
+            if taken {
+                told.unwrap();
+                // Nobody else answers it meanwhile, not even rightly.
+                assert_eq!(
+                    logins.answer(&by, "r", &answer, role, whom, 1).await,
+                    Err(DeviceError::NotFound),
+                    "{case}"
+                );
+                assert!(logins.waiting_now(1).await.is_empty());
+                logins.undecided("phone", "r", 1).await;
+                assert_eq!(logins.waiting_now(1).await.len(), 1);
+            } else {
+                assert_eq!(told, Err(DeviceError::Mismatch), "{case}");
+                assert_eq!(
+                    logins
+                        .poll("r", &digest(1), SessionKind::Browser, 2)
+                        .await
+                        .unwrap(),
+                    Poll::Mismatch,
+                    "{case}"
+                );
+                assert!(actions(&audit)
+                    .await
+                    .iter()
+                    .any(|(_, action, outcome)| action == APPROVE_ACTION && outcome == "refused"));
+            }
+        }
+    }
+
+    #[tokio::test]
+    async fn a_wrong_code_ends_the_request_and_only_an_operator_answers_for_others() {
+        let Lab { logins, .. } = lab();
+        bo_asks(&logins, "r", "192.0.2.10", true, 0).await;
+        let right = logins
+            .asking("r", &digest(1), 0)
+            .await
+            .unwrap()
+            .verification;
+        let viewer = approver(Role::Viewer);
+        for (role, whom) in [
+            (Role::Member, Whom::New),
+            (Role::Member, Whom::Another),
+            (Role::Operator, Whom::Approver),
+        ] {
+            assert!(matches!(
+                logins
+                    .answer(&viewer, "r", &Answer::Typed(right.clone()), role, whom, 1)
+                    .await,
+                Err(DeviceError::NotAllowed(_))
+            ));
+        }
+        assert_eq!(logins.waiting_now(1).await.len(), 1, "left as it was");
+        let wrong = Answer::Typed("9".to_string());
+        assert_eq!(
+            logins
+                .answer(&viewer, "r", &wrong, Role::Member, Whom::Approver, 1)
+                .await,
+            Err(DeviceError::Mismatch)
+        );
+        let right = Answer::Typed(right);
+        assert_eq!(
+            logins
+                .answer(&viewer, "r", &right, Role::Member, Whom::Approver, 1)
+                .await,
+            Err(DeviceError::NotFound),
+            "one answer, and it was wrong"
+        );
+    }
+
+    #[tokio::test]
+    async fn a_program_may_be_answered_with_the_user_code_it_shows() {
+        let Lab { logins, .. } = lab();
+        logins
+            .request(ask("r", 1, "BCDFGHJK", SessionKind::Device), 0)
+            .await
+            .unwrap();
+        let typed = Answer::Typed("bcdf-ghjk".to_string());
+        logins
+            .answer(
+                &approver(Role::Viewer),
+                "BCDF-GHJK",
+                &typed,
+                Role::Viewer,
+                Whom::Approver,
+                1,
+            )
+            .await
+            .unwrap();
+        bo_asks(&logins, "s", "192.0.2.11", true, 0).await;
+        assert_eq!(
+            logins
+                .answer(
+                    &approver(Role::Viewer),
+                    "s",
+                    &typed,
+                    Role::Member,
+                    Whom::Approver,
+                    1
+                )
+                .await,
+            Err(DeviceError::Mismatch),
+            "a browser is recognised by its verification code"
+        );
+    }
+
+    #[tokio::test]
+    async fn a_place_turned_away_waits_before_it_asks_again() {
+        let Lab { logins, .. } = lab();
+        let by = approver(Role::Operator);
+        let mut now = 0;
+        let again = |id: &str| DeviceRequest {
+            name: "Bo".to_string(),
+            ..ask(id, 1, "BCDFGHJK", SessionKind::Browser)
+        };
+        for (turn, wait) in [60, 60, 3600].into_iter().enumerate() {
+            bo_asks(&logins, &format!("r{turn}"), "192.0.2.10", true, now).await;
+            logins
+                .decide(&by, "BCDFGHJK", Decision::Deny, now)
+                .await
+                .unwrap();
+            let refused = logins.request(again("no"), now + wait - 1).await;
+            assert_eq!(
+                refused.unwrap_err(),
+                DeviceError::TooMany {
+                    retry_after: Duration::from_secs(1)
+                }
+            );
+            // Another place does not wait for it.
+            now += wait;
+        }
+        bo_asks(&logins, "elsewhere", "192.0.2.11", true, now - 1).await;
+        logins.request(again("after"), now).await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn on_a_new_server_three_wait_and_one_from_a_place() {
+        let Lab { logins, .. } = lab();
+        let new = |id: &str, place: &str| DeviceRequest {
+            place: place.to_string(),
+            setup: true,
+            ..ask(id, 1, "BCDFGHJK", SessionKind::Browser)
+        };
+        for (id, place) in [("a", "p1"), ("b", "p1"), ("c", "p2"), ("d", "p3")] {
+            logins.request(new(id, place), 0).await.unwrap();
+        }
+        let ids = |waiting: Vec<Waiting>| waiting.into_iter().map(|w| w.id).collect::<Vec<_>>();
+        assert_eq!(ids(logins.waiting_now(0).await), ["d", "c", "b"]);
+        logins.request(new("e", "p4"), 0).await.unwrap();
+        assert_eq!(logins.waiting_now(0).await.len(), 3);
+    }
+
+    #[tokio::test]
+    async fn the_approvers_are_told_again_at_most_once_a_minute() {
+        let Lab { logins, .. } = lab();
+        bo_asks(&logins, "r", "192.0.2.10", true, 0).await;
+        let quiet = |now| {
+            let logins = &logins;
+            async move { logins.asking("r", &digest(1), now).await.unwrap().quiet }
+        };
+        assert!(!quiet(59).await && quiet(60).await);
+        assert!(logins.tell_again("r", &digest(1), 59).await.is_none());
+        assert!(logins.tell_again("r", &digest(2), 60).await.is_none());
+        let before = logins.asking("r", &digest(1), 60).await.unwrap();
+        assert!(logins.tell_again("r", &digest(1), 60).await.is_some());
+        assert!(logins.tell_again("r", &digest(1), 61).await.is_none());
+        let after = logins.asking("r", &digest(1), 61).await.unwrap();
+        assert_eq!(before.verification, after.verification);
+        assert!(!after.quiet);
+    }
+
+    #[tokio::test]
+    async fn the_servers_command_answers_once_for_what_it_listed() {
+        let Lab { logins, audit } = lab();
+        bo_asks(&logins, "r", "192.0.2.10", true, 0).await;
+        bo_asks(&logins, "unlisted", "192.0.2.12", true, 0).await;
+        let code = |id: &'static str| {
+            let logins = &logins;
+            async move { logins.asking(id, &digest(1), 0).await.unwrap().verification }
+        };
+        // The right code of a request that was not listed is a wrong one.
+        let listed = ["r".to_string()];
+        assert_eq!(
+            logins
+                .answer_locally(Some(&listed), &code("unlisted").await, 1)
+                .await
+                .unwrap_err(),
+            DeviceError::Mismatch
+        );
+        assert_eq!(logins.waiting_now(1).await.len(), 1);
+        assert!(
+            logins.admit_locally("unlisted", None, 1).await.is_err(),
+            "nothing is let in without its code"
+        );
+        let answered = logins
+            .answer_locally(None, &code("unlisted").await, 1)
+            .await
+            .unwrap();
+        logins.admit_locally(&answered.id, None, 1).await.unwrap();
+        // It gives a name before it collects anything.
+        assert_eq!(
+            logins
+                .poll("unlisted", &digest(1), SessionKind::Browser, 2)
+                .await
+                .unwrap(),
+            Poll::Founding {
+                expires_at: 1 + REQUEST_TTL
+            }
+        );
+        let ana = Principal {
+            name: "ana".to_string(),
+            role: Role::Operator,
+        };
+        assert!(logins
+            .founded("unlisted", &digest(2), &ana, 4, 3)
+            .await
+            .is_err());
+        logins
+            .founded("unlisted", &digest(1), &ana, 4, 3)
+            .await
+            .unwrap();
+        let Poll::Approved(grant) = logins
+            .poll("unlisted", &digest(1), SessionKind::Browser, 9)
+            .await
+            .unwrap()
+        else {
+            panic!("approved");
+        };
+        assert_eq!((&grant.principal, grant.remember), (&ana, true));
+        assert_eq!(grant.origin, "person:ana#4");
+        let log = actions(&audit).await;
+        let local: Vec<_> = log
+            .iter()
+            .filter(|(who, action, _)| who == SERVER && action == APPROVE_LOCAL_ACTION)
+            .map(|(_, _, outcome)| outcome.as_str())
+            .collect();
+        assert_eq!(local, ["refused", "succeeded"]);
     }
 }
