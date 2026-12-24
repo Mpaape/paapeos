@@ -1465,7 +1465,7 @@ approving, unless given `--yes`.
 
 ### `POST /api/v1/device/code`
 
-A device asks to sign in without a token ([RFC 8628](https://www.rfc-editor.org/rfc/rfc8628) §3.1). Form fields: `device_name`, the program's own short name for the device (optional; at most 40 plain characters are kept), and `client_id`, accepted and ignored.
+A device asks to sign in without a token ([RFC 8628](https://www.rfc-editor.org/rfc/rfc8628) §3.1). Form fields: `device_name`, the program's own short name for the device (optional; at most 40 plain characters are kept), `name`, what the person who asks typed as their own (optional; at most 40 characters, and one that cannot be a name is ignored: it is shown to whoever approves and proves nothing), and `client_id`, accepted and ignored.
 
 ```sh
 curl -s -X POST -d device_name=laptop https://paapeos.homelab.example/api/v1/device/code
@@ -1495,7 +1495,7 @@ Until then the answer is `400` with `{"error": …, "error_description": …}` a
 |---|---|
 | `authorization_pending` | nobody decided yet: ask again after `interval` |
 | `slow_down` | polled too soon: wait 5 seconds more from now on |
-| `access_denied` | a person denied it |
+| `access_denied` | a person denied it; with `"mismatch": true`, nobody did: the verification code given was another one, which ends the request |
 | `expired_token` | it expired before it was approved |
 | `invalid_grant` | not a device code this server handed out (a restart forgets them), already collected, or replaced by a newer request: ask for another |
 | `unsupported_grant_type`, `invalid_request` | the form is wrong |

@@ -125,8 +125,8 @@ Without the worker files the original browser transport remains available.
 On first launch, approve the television from a phone: see
 [signing in](#signing-in). Reopening the application resumes a pending
 approval until the code expires.
-If the server has reached its limit of pending requests, the television
-waits a minute before trying again. Return there leaves the application, on
+If the server takes no more requests for now, the television waits a minute
+before trying again. Return there leaves the application, on
 the second press; opened from [this television](#this-television), it goes
 back to it.
 
@@ -218,14 +218,22 @@ Both are public, as everything in the page is.
 
 ## Signing in
 
-A television that needs a person shows a QR code at the left: point a phone's
-camera at it and approve. At the right is the second way: the address of the
-server's `/device` page and the short code to type there, with the minutes the
-code still lasts. A server that draws no QR code leaves the right half alone.
-The television goes on by itself once somebody approves it. A code that
-expired, or that was refused on the phone, leaves the screen, and OK asks for
-another. To leave, press Return twice: it never goes back to a place that
-would only ask for the sign-in again.
+A television that needs a user asks for access by itself when it opens. Over
+the moon it shows the verification code: two digits on the local network, six
+from anywhere else. The panel at the left says what to do: read the QR code
+with a phone that is signed in, or open the address of the server there, and
+give the code. The television goes on by itself once somebody approves it.
+
+**New code** has the focus, and asks for another at any time. A request that
+nobody answers in five minutes is asked again by itself, twelve times, which
+is an hour; then the television waits for its remote, because the
+administrators are told of each request. After a refusal, or a code that did
+not match, it asks again only when somebody presses the button.
+
+Up from the button reaches the bar of places. To leave, press Return twice: it
+never goes back to a place that would only ask for the sign-in again. A server
+older than the verification code is signed in to by the short code of eight
+letters, on its `/device` page.
 
 ## The home, the bar of places and a title's page
 

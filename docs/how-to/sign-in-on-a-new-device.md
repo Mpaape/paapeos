@@ -126,8 +126,12 @@ prints it with the address and the link:
 ```text
 On a device where you are signed in, open https://paapeos.homelab.example/device and enter the code BCDF-GHJK
 Or open this link there: https://paapeos.homelab.example/device?code=BCDF-GHJK
-Waiting for approval; the code expires in 10 min…
+Verification code: 47
+Waiting for approval; the code expires in 5 min…
 ```
+
+Whoever approves is asked for the verification code, which only this terminal
+shows.
 
 If the server or the network goes away for a moment, the command keeps waiting
 while the code is good. At a house whose certificate this computer does not

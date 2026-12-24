@@ -21,6 +21,7 @@ These references contain no private service addresses or personal library data.
 | TV title details | [PNG](tv-details.png) |
 | This television | [PNG](tv-this-tv.png) |
 | TV games | [PNG](tv-games.png) |
+| TV sign-in | [PNG](tv-sign-in.png) |
 
 ## Portal
 
@@ -43,6 +44,8 @@ and services. Every shortcut must lead to a working destination.
 
 ![TV games](tv-games.png)
 
+![TV sign-in](tv-sign-in.png)
+
 The owner replaced the television's look in December 2026
 ([#121](https://github.com/Mpaape/paapeos/issues/121)). What it fixes:
 
@@ -61,6 +64,11 @@ The owner replaced the television's look in December 2026
   `#ff9db0` (needs somebody).
 - The night city is the ground of the home, and dimmed elsewhere. A title's
   page has the title's own picture from the media server.
+- Signing in is a place of its own: the city in full, the verification code
+  between the moon's edge and the figure, and one panel at the left, 864 px
+  wide, with the italic wordmark over it. The title and the button keep their
+  places when a request ends. The phone's client draws its own pages with the
+  server's stylesheet for signing in (`crates/paapeos-web/assets/gate.css`).
 - The next row always shows at the bottom edge.
 - Where to play is one row of tiles, the computers and then the consoles, each
   with its picture, its name and its state: aqua for what is ready or chosen,
