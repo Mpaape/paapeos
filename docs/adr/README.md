@@ -75,6 +75,7 @@ a new status.
 | [66](0066-modules-are-neutral-apis.md) | Modules are neutral APIs, and the open program behind one is data | 2026-12-23 | Proposed |
 | [67](0067-apps-live-in-repositories-of-their-own.md) | Apps live in repositories of their own | 2026-12-23 | Proposed |
 | [85](0085-forward-authentication.md) | One sign-in for the applications behind the reverse proxy | 2026-12-23 | Proposed |
+| [87](0087-the-screen-language-of-an-app.md) | One screen language for apps: places, fields and marks | 2026-12-23 | Proposed |
 
 ## Writing a new record
 

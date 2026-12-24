@@ -594,6 +594,7 @@ pub(crate) fn block(cx: &Ctx, block: &Block) -> Html {
             step,
             series,
             summary,
+            axis: _,
         } => html! {
             section class="shelf" {
                 (heading(title))
@@ -1114,6 +1115,7 @@ mod tests {
             step: 3600,
             series,
             summary: "Now 3 Mbit/s, average 2, peak 3.".into(),
+            axis: None,
         }
     }
 

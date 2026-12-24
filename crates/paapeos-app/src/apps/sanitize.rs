@@ -310,6 +310,14 @@ fn card(card: Card) -> Card {
         }),
         // An app has no picture served by paapeOS to point at.
         image: None,
+        // Kept by the change that brings the marks of a row (ADR 87).
+        icon: None,
+        // Kept by the change that brings the marks of a row (ADR 87).
+        mark: None,
+        // Kept by the change that brings the marks of a row (ADR 87).
+        value: None,
+        // Kept by the change that brings the fields and pictures (ADR 87).
+        picture: None,
     }
 }
 
@@ -447,6 +455,8 @@ fn block(
             step,
             series,
             summary,
+            // `axis` is kept by the change that brings the marks (ADR 87).
+            axis: _,
         } => Chart {
             title: clean(&title),
             note: note.as_deref().map(clean),

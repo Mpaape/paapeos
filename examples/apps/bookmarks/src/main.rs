@@ -15,6 +15,10 @@
 //! | `PAAPEOS_APP_SECRET` or `PAAPEOS_APP_SECRET_FILE` | none | the secret paapeOS printed at install |
 //! | `BOOKMARKS_FILE` | `bookmarks.json` | where the bookmarks are kept |
 
+mod fields;
+mod marks;
+mod places;
+
 use paapeos_app_sdk::serde::{Deserialize, Serialize};
 use paapeos_app_sdk::ui::{Block, Cell, ChartStyle, Column, Series, Tone};
 use paapeos_app_sdk::{
@@ -84,6 +88,7 @@ fn added_per_day(items: &[Bookmark], now: u64, caller: &Caller) -> Option<Block>
             points,
         }],
         summary: String::new(),
+        axis: None,
     })
 }
 
