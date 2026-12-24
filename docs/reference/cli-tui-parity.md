@@ -96,6 +96,8 @@ Pages (`/`, `/apps`...) and their JSON (`/api/v1/overview`, `/api/v1/apps`...) m
 | `POST` | `/logout` | `paapeos logout` | Gap | sign out with paapeos logout |
 | `GET` | `/sessions` | `paapeos devices list` | Gap | a list to act on once; paapeos devices |
 | `GET` | `/get` | `paapeos updates programs` | Gap | the Updates tab lists the programs kept; paapeos updates programs gives each file's address, for a device to download |
+| `GET` | `/get/{device}` | `paapeos updates programs` | Gap | the steps a person follows on the device itself; paapeos updates programs lists what is kept |
+| `GET` | `/get/{key}/{platform}` | `paapeos updates programs` | Gap | the Updates tab lists the programs kept; paapeos updates programs gives each file's address, for a device to download |
 | `POST` | `/sessions/revoke` | `paapeos devices revoke` | Gap | a list to act on once; paapeos devices |
 | `GET` | `/credentials` | `paapeos agents list` | Gap | a token is shown once; paapeos agents |
 | `POST` | `/credentials` | `paapeos agents new` | Gap | a token is shown once; paapeos agents |

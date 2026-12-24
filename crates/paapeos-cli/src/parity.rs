@@ -91,6 +91,9 @@ const STUDY: &str = "the interface opens, reviews and deletes a deck, but has no
 /// Why the programs kept for devices are a command only.
 const PROGRAMS: &str =
     "the Updates tab lists the programs kept; paapeos updates programs gives each file's address, for a device to download";
+/// Why the steps that install an application are not in the interface.
+const INSTALLS: &str =
+    "the steps a person follows on the device itself; paapeos updates programs lists what is kept";
 /// Why acting on updates is a command only.
 const UPDATES: &str =
     "the Updates tab shows what is available and when; paapeos updates acts, and any action runs with paapeos actions run";
@@ -261,6 +264,13 @@ pub const ROUTES: &[Entry] = &[
         Tui::Gap("a list to act on once; paapeos devices"),
     ),
     entry("GET", "/get", "updates programs", Tui::Gap(PROGRAMS)),
+    entry("GET", "/get/{device}", "updates programs", Tui::Gap(INSTALLS)),
+    entry(
+        "GET",
+        "/get/{key}/{platform}",
+        "updates programs",
+        Tui::Gap(PROGRAMS),
+    ),
     entry(
         "POST",
         "/sessions/revoke",

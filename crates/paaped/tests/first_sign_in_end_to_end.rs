@@ -308,7 +308,7 @@ async fn a_new_server_lets_its_first_administrator_in_with_its_own_command() {
     let (status, to) = phone
         .send("/login/administrator", &[("name", "Ana Lima")])
         .await;
-    assert_eq!((status, to.as_str()), (303, "/"), "{}", server.log());
+    assert_eq!((status, to.as_str()), (303, "/?sent=1"), "{}", server.log());
     let (status, home) = phone.open("/").await;
     assert_eq!(status, 200, "{home}");
     assert_eq!(phone.who().await, ("ana-lima".into(), "operator".into()));
