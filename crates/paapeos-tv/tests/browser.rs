@@ -387,7 +387,7 @@ fn answer(
             .bytes()
             .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'-' | b'_'));
     let account = match path {
-        "/api/v1/device/code" => Some(asked(media)),
+        "/api/v1/device/code" => Some(device_code(media)),
         _ => account(path, media, signed_in, told).map(str::to_owned),
     };
     let locked = media == Media::Codes;
@@ -532,7 +532,7 @@ fn answer(
 
 /// What the server answers a television that asks to be let in, its QR code
 /// included, as `paapeos_web` draws it.
-fn asked(media: Media) -> String {
+fn device_code(media: Media) -> String {
     let interval = if media == Media::Nothing { 1 } else { 60 };
     serde_json::json!({
         "device_code": "secret", "user_code": "WDJB-MJHT",

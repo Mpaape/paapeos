@@ -1195,9 +1195,6 @@
 "cli.login.ask_authority" = "Is this the fingerprint a signed-in device shows (Settings, Certificates)? Trust it from this command?"
 "cli.login.nobody_compares" = "It cannot be compared here: run paapeos login in a terminal, or give the server's authority with --ca-cert."
 "cli.login.no_authority" = "This computer does not know who signs the certificate of {url}, and the server does not say. Ask the administrator for the authority's file, and give it with --ca-cert."
-"cli.login.ask_authority" = "Is this the fingerprint a device already in the house shows (Settings, Certificates)? Trust it from this command?"
-"cli.login.nobody_compares" = "Nobody is here to compare it. Run paapeos login in a terminal, or give the house's authority with --ca-cert."
-"cli.login.no_authority" = "This computer does not know who signs the certificate of {url}, and the server does not say. Ask whoever looks after the house for the authority's file, and give it with --ca-cert."
 "cli.logout.done" = "The token was removed from {path}."
 "cli.logout.not_revoked" = "The credential was removed from this computer, but the server could not be told, so it still works for whoever has a copy. On another device where you are signed in, open Devices and revoke {device}."
 "cli.login.device_open" = "On a device where you are signed in, open {uri} and enter the code {code}"
@@ -3334,7 +3331,6 @@
 "client.removed" = "The server no longer accepts this device."
 "programs.certificate" = "The server's certificate"
 "client.verification" = "Verification code"
-"desktop.address.title" = "Which paapeOS?"
 "desktop.address.title" = "paapeOS server"
 "desktop.address.lead" = "Type the address of your paapeOS server, as you would open it in a browser, such as https://paapeos.homelab.example."
 "desktop.address.label" = "Server address"
@@ -3624,7 +3620,6 @@
 "tui.ended" = "paapeos tui ended unexpectedly last time. Leave and run paapeos report to see what was kept, and send it or discard it."
 "chart.summary" = "Now {now}, average {average}, peak {peak}."
 "chart.summary_gap" = "Last known {now}, average {average}, peak {peak}."
-"chart.nothing" = "Nothing is known yet."
 
 # Signing in, setting up a new server and approving a device (ADR 86).
 "auth.title" = "Sign in"

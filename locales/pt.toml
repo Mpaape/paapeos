@@ -1195,9 +1195,6 @@
 "cli.login.ask_authority" = "É a impressão digital que um dispositivo já conectado mostra (Ajustes, Certificados)? Confiar nela a partir deste comando?"
 "cli.login.nobody_compares" = "Não é possível compará-la aqui: execute paapeos login em um terminal, ou informe a autoridade do servidor com --ca-cert."
 "cli.login.no_authority" = "Este computador não conhece quem assina o certificado de {url}, e o servidor não diz. Peça ao administrador o arquivo da autoridade e informe-o com --ca-cert."
-"cli.login.ask_authority" = "É a impressão digital que um dispositivo que já está na casa mostra (Ajustes, Certificados)? Confiar nela a partir deste comando?"
-"cli.login.nobody_compares" = "Não há ninguém aqui para compará-la. Execute paapeos login em um terminal, ou dê a autoridade da casa com --ca-cert."
-"cli.login.no_authority" = "Este computador não conhece quem assina o certificado de {url}, e o servidor não diz. Peça a quem cuida da casa o arquivo da autoridade e informe-o com --ca-cert."
 "cli.logout.done" = "O token foi removido de {path}."
 "cli.logout.not_revoked" = "A credencial foi tirada deste computador, mas não foi possível avisar o servidor, então ainda serve a quem tiver uma cópia. Em outro dispositivo onde você entrou, abra Dispositivos e revogue {device}."
 "cli.login.device_open" = "Em um dispositivo onde você entrou, abra {uri} e digite o código {code}"
@@ -3334,7 +3331,6 @@
 "client.removed" = "O servidor não aceita mais este dispositivo."
 "programs.certificate" = "Certificado do servidor"
 "client.verification" = "Código de verificação"
-"desktop.address.title" = "Qual paapeOS?"
 "desktop.address.title" = "Servidor paapeOS"
 "desktop.address.lead" = "Digite o endereço do seu servidor paapeOS, como você o abriria num navegador, por exemplo https://paapeos.homelab.example."
 "desktop.address.label" = "Endereço do servidor"
@@ -3624,7 +3620,6 @@
 "tui.ended" = "Da última vez, o paapeos tui fechou inesperadamente. Saia e rode paapeos report para ver o que ficou guardado, e enviar ou descartar."
 "chart.summary" = "Agora {now}, média {average}, pico {peak}."
 "chart.summary_gap" = "Último dado {now}, média {average}, pico {peak}."
-"chart.nothing" = "Ainda não se sabe nada."
 
 # Signing in, setting up a new server and approving a device (ADR 86).
 "auth.title" = "Entrar"
