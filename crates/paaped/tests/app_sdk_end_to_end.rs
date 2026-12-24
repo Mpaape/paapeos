@@ -350,6 +350,14 @@ async fn an_app_on_the_sdk_alone_is_built_checked_installed_and_used() {
     assert!(checks
         .iter()
         .any(|check| check.name == "button \"Remove\" of screen bookmarks"));
+    // Which parameter a failure is about is seen only in an answer, and said
+    // of the action that has a form.
+    let noted: Vec<_> = checks
+        .iter()
+        .filter(|check| check.name.starts_with("action ") && check.detail.contains("\"param\""))
+        .map(|check| (check.name.as_str(), check.ok))
+        .collect();
+    assert_eq!(noted, [("action add", None)]);
 
     // Through paapeOS: its label, whose it is, and what is asked first are
     // the core's; a viewer reads the same rows without it.
@@ -454,6 +462,32 @@ async fn an_app_on_the_sdk_alone_is_built_checked_installed_and_used() {
     );
     assert_eq!(fields[1].error, None);
     assert_eq!(fields[1].value, "https://maps.example.org/");
+
+    // One the app refuses comes back too, with its sentence where it says,
+    // and the form's own title.
+    let mut wrong = filled("Maps");
+    wrong.insert("p.url".into(), "maps.example.org".into());
+    let refused = lab.operator.run_command(add, &wrong).await.unwrap();
+    assert_eq!(refused.status, 422, "{refused:?}");
+    let CommandAnswer::Screen { screen } = &refused.answer else {
+        panic!("the form again: {refused:?}")
+    };
+    let Block::Form {
+        title,
+        fields,
+        error,
+        ..
+    } = &screen.blocks[0]
+    else {
+        panic!("the form again: {screen:?}")
+    };
+    assert_eq!(title, "Bookmarks: Add a bookmark");
+    assert_eq!((error, &fields[0].error), (&None, &None));
+    assert_eq!(fields[1].value, "maps.example.org");
+    assert_eq!(
+        fields[1].error.as_deref(),
+        Some("The address must start with https:// or http://.")
+    );
 
     // Filled in right, the row is there.
     let sent = lab
