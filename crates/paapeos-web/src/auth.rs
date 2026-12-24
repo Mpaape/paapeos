@@ -2630,6 +2630,16 @@ impl paapeos_app::people::Directory for Auth {
         holder.split('@').next().unwrap_or(holder).to_string()
     }
 
+    fn principals(&self) -> Vec<Principal> {
+        self.roster()
+            .people()
+            .map(|person| Principal {
+                name: person.name.clone(),
+                role: person.role,
+            })
+            .collect()
+    }
+
     async fn credentials(&self, by: &Principal) -> Result<Vec<CredentialRecord>, String> {
         if self.credentials.is_none() {
             return Ok(Vec::new());

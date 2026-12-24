@@ -447,12 +447,13 @@ pub(crate) async fn shell_page(
             _ => Vec::new(),
         }
     };
-    let ((prefs, kept), services, apps, overview, installed) = tokio::join!(
+    let ((prefs, kept), services, apps, overview, installed, sign_ins) = tokio::join!(
         prefs_of(&state, &caller),
         in_time(state.service.services()),
         tokio::time::timeout(deadline, state.service.apps()),
         tokio::time::timeout(deadline, state.service.overview()),
         tokio::time::timeout(deadline, installed),
+        tokio::time::timeout(deadline, state.service.sign_ins()),
     );
     // The registry is known without asking anyone; only health takes time.
     let services = services.unwrap_or_else(|_| {
@@ -471,6 +472,8 @@ pub(crate) async fn shell_page(
         _ => Vec::new(),
     };
     let installed = installed.unwrap_or_default();
+    // Without an answer in time there is no mark, and none says "required".
+    let sign_ins = sign_ins.unwrap_or_default();
     let i18n = &state.i18n;
     let built = home::build(
         &home::Sources {
@@ -479,6 +482,7 @@ pub(crate) async fn shell_page(
             services: &services,
             apps: &apps,
             installed: &installed,
+            sign_ins: &sign_ins,
             topology_name: i18n.t(lang, "topology.title"),
             titles_name: state
                 .service

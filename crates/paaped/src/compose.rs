@@ -155,6 +155,16 @@ impl Runtime {
         security.renewals = self.renewals.clone();
         security.own_url = settings.server.public_url.clone();
         service = service.with_security(security);
+        if let Some(apps) = &config.forward_auth {
+            let public = settings.server.public_url.as_deref();
+            let lines = apps.ask_address(public).map_or_else(Vec::new, |ask| {
+                paapeos_providers::exposure::lines::proxy_lines(&ask)
+                    .into_iter()
+                    .map(|(name, lines)| (name.to_string(), lines))
+                    .collect()
+            });
+            service = service.with_sign_in(apps, public, lines);
+        }
         if let Some(comms) = &self.comms {
             service = service.with_comms(comms.clone());
         }

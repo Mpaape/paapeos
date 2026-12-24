@@ -6,9 +6,11 @@
 //! name of the condition that stays the same while it lasts. [`List`] gathers
 //! both from the same answers, so no service is asked twice.
 
+use crate::sign_in::{Of, SignIn};
 use crate::workloads::Unhealthy;
 use crate::{same_address, Attention, AttentionKind, Dns, Overview};
 use paapeos_core::exposure::certs::{Issued, IssuedState, ENDS_SOON};
+use paapeos_core::exposure::reach::SignInState;
 use paapeos_core::exposure::Certificates;
 use paapeos_core::model::{
     time, Agent, Alert, App, AppSource, Check, Disk, DnsOutcome, Health, Jobs, Machine, Module,
@@ -740,6 +742,44 @@ impl<'a> List<'a> {
                     origin,
                 ),
                 None => self.cannot_tell(AttentionKind::Workload, &title, origin),
+            }
+        }
+    }
+
+    /// The applications that are to ask for this server's sign-in and can
+    /// be reached without it (ADR 85). One whose state is not known keeps
+    /// what was told of it; without a source of routes nothing is said.
+    pub fn sign_ins(&mut self, entries: &[SignIn], sources: usize, at: Instant) {
+        if sources == 0 {
+            return;
+        }
+        let part = part_id("sign_in", "routes");
+        self.part(part.clone(), at, true);
+        for entry in entries.iter().filter(|entry| entry.to_act_on) {
+            let origin = Origin {
+                part: part.clone(),
+                apart: &entry.host,
+                outage_of: None,
+            };
+            match (entry.state, &entry.address) {
+                (SignInState::Beside, Some(address)) => self.add(
+                    Attention {
+                        kind: AttentionKind::SignIn,
+                        severity: Health::Degraded,
+                        title: entry.name.clone(),
+                        // The address: nothing to translate.
+                        detail: address.clone(),
+                        module: Module::Security,
+                        suggestion: None,
+                        source: match &entry.of {
+                            Of::Service(id) => Some(id.clone()),
+                            _ => None,
+                        },
+                    },
+                    origin,
+                ),
+                (SignInState::Required, _) => {}
+                _ => self.cannot_tell(AttentionKind::SignIn, &entry.name, origin),
             }
         }
     }

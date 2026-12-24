@@ -3,11 +3,12 @@
 //! button and form is an action of the catalog that carries the version
 //! the screen was built from, so a save over a newer one is refused.
 
-use super::Texts;
+use super::{sign_in_cell, Texts};
 use crate::actions::catalog::{
     SETTINGS_DISABLE, SETTINGS_INTERFACE, SETTINGS_NETWORK, SETTINGS_REMOVE, SETTINGS_RESET,
     SETTINGS_RESTORE, SETTINGS_SERVICE,
 };
+use crate::sign_in::{Of, SignIn};
 use paapeos_core::config::ServiceEntry;
 use paapeos_core::model::{time, Health, Module};
 use paapeos_core::presentation::i18n::{Lang, TextKey};
@@ -275,6 +276,100 @@ pub fn refused(tx: &Texts<'_>, key: &str) -> Screen {
             code: None,
         }],
     )
+}
+
+/// The applications a reverse proxy asks this server about, how each
+/// stands, and the lines each proxy needs. Nothing here changes anything:
+/// the entries are written in the configuration file.
+#[must_use]
+pub fn sign_in(
+    tx: &Texts<'_>,
+    entries: &[SignIn],
+    granted: &BTreeMap<String, u64>,
+    lines: &[(String, String)],
+    address_told: bool,
+) -> Screen {
+    let mut blocks = Vec::new();
+    if entries.is_empty() {
+        blocks.push(Block::Notice {
+            title: tx.t("settings.forward.title"),
+            tone: Tone::NotConfigured,
+            text: tx.t("settings.forward.empty"),
+            detail: None,
+            code: None,
+        });
+    } else {
+        let columns = [
+            "forward.column.app",
+            "forward.column.host",
+            "forward.column.rule",
+            "forward.column.users",
+            "forward.column.sign_in",
+            "forward.column.headers",
+            "forward.column.skip",
+        ];
+        let rows = entries
+            .iter()
+            .map(|entry| {
+                let (key, id) = match &entry.of {
+                    Of::Link(slug) => ("forward.of.link", slug),
+                    Of::Service(id) => ("forward.of.service", id),
+                    Of::App(id) => ("forward.of.app", id),
+                };
+                vec![
+                    Cell::text(entry.name.clone()),
+                    Cell::code(entry.host.clone()),
+                    Cell::text(tx.t(key).replace("{id}", id)),
+                    granted.get(&entry.id).map_or(Cell::Empty, |count| {
+                        Cell::text(tx.count("settings.forward.granted", *count))
+                    }),
+                    sign_in_cell(tx, &entry.mark()),
+                    if entry.identity_headers {
+                        Cell::text(tx.t("settings.forward.headers"))
+                    } else {
+                        Cell::Empty
+                    },
+                    if entry.skip.is_empty() {
+                        Cell::Empty
+                    } else {
+                        Cell::Tags {
+                            tags: entry.skip.clone(),
+                        }
+                    },
+                ]
+            })
+            .collect();
+        blocks.push(Block::Table {
+            title: tx.t("settings.forward.title"),
+            note: Some(tx.t("settings.forward.lead")),
+            columns: columns.map(|key| Column::text(tx.t(key))).to_vec(),
+            rows,
+        });
+    }
+    if !lines.is_empty() {
+        let hint = if address_told {
+            "settings.forward.asked_at"
+        } else {
+            "settings.forward.ask_hint"
+        };
+        blocks.push(Block::Notice {
+            title: tx.t("settings.forward.proxy"),
+            tone: Tone::Empty,
+            text: tx.t(hint),
+            detail: None,
+            code: None,
+        });
+        for (name, text) in lines {
+            blocks.push(Block::Notice {
+                title: name.clone(),
+                tone: Tone::Empty,
+                text: tx.t("settings.forward.copy"),
+                detail: None,
+                code: Some(text.clone()),
+            });
+        }
+    }
+    screen(tx, Module::Overview, Some(SettingsPart::SignIn), blocks)
 }
 
 /// One service as the Services list shows it.

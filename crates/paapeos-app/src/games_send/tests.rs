@@ -77,6 +77,9 @@ impl Directory for House {
     fn ways_in(&self) -> WaysIn {
         WaysIn::default()
     }
+    fn principals(&self) -> Vec<Principal> {
+        Vec::new()
+    }
     async fn sessions(&self, _viewer: &Principal) -> Result<Vec<SessionRecord>, String> {
         Ok(self.0.lock().unwrap().clone())
     }

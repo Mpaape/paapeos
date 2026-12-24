@@ -71,6 +71,7 @@ pub mod security;
 pub mod sessions;
 pub mod settings;
 pub mod shell;
+pub mod sign_in;
 pub mod speedtest;
 pub mod sso;
 pub mod studio;
@@ -485,6 +486,9 @@ pub struct Service {
     certificates: Option<Arc<dyn paapeos_core::settings::CertificateWatch>>,
     /// The Security module (ADR 33).
     security: security::SecurityPart,
+    /// The applications a reverse proxy asks about, and what is seen of
+    /// each (ADR 85).
+    sign_in: sign_in::SignInPart,
     /// The permits to read files' content (ADR 36).
     file_reads: files::Reads,
     /// The language of what is written with no reader to ask (`[server]
@@ -628,6 +632,7 @@ impl Service {
             interface: paapeos_core::settings::Interface::default(),
             certificates: None,
             security: security::SecurityPart::default(),
+            sign_in: sign_in::SignInPart::default(),
             file_reads: files::Reads::default(),
             language: Lang::En,
             access: Arc::default(),
@@ -1460,6 +1465,7 @@ impl Service {
             disks,
             (workloads_at, workloads, workload_parts),
             (issuers_at, issuers),
+            (sign_ins_at, sign_ins),
         ) = tokio::join!(
             asked(&p.machines, limit, |m| m.machines()),
             asked(&p.alerts, limit, |a| a.alerts()),
@@ -1472,6 +1478,7 @@ impl Service {
             asked(&p.machines, limit, |m| m.disks()),
             self.unhealthy_workloads(),
             self.issuers_at(),
+            self.sign_ins_at(),
         );
         let at = Instant::now();
         let apps = probed.apps;
@@ -1520,6 +1527,11 @@ impl Service {
         list.pools(&pools, &machines, at);
         list.disks(&disks, &machines, at);
         list.certificates(&issuers, time::now_unix(), issuers_at);
+        list.sign_ins(
+            &self.shown_sign_ins(&sign_ins),
+            sign_ins.sources,
+            sign_ins_at,
+        );
         let attention::List {
             items: mut attention,
             found,
@@ -1554,7 +1566,10 @@ impl Service {
 
     /// The apps and whether each answers, probed at most once every `PROBE_TTL`.
     pub async fn apps(&self) -> Section<Vec<App>> {
-        self.apps_cache.get(|| self.probe_apps()).await.apps
+        match self.apps_cache.get(|| self.probe_apps()).await.apps {
+            Section::Ready(apps) => Section::Ready(self.marked(apps).await),
+            other => other,
+        }
     }
 
     /// The declared agents, each with its workload and whether its URL answers.
@@ -1794,6 +1809,7 @@ impl Service {
                 category: entry.category.clone(),
                 source: AppSource::Declared,
                 health: Health::Unknown,
+                sign_in: None,
             })
             .collect();
         // Those this caller knows by name alone: asked at their address
@@ -1806,6 +1822,7 @@ impl Service {
             category: entry.category.clone(),
             source: AppSource::Declared,
             health: Health::Unknown,
+            sign_in: None,
         }));
         let named = opened..apps.len();
         let (discovered, outcomes) = joined(&self.providers.cluster, "apps", self.limit, |c| {
@@ -2045,7 +2062,7 @@ impl Service {
             Module::Services => {
                 let services = self.services().await;
                 let trends = self.trends(&services).await;
-                screens::services(tx, &services, &trends)
+                screens::services(tx, &services, &trends, &self.sign_ins().await)
             }
         }
     }

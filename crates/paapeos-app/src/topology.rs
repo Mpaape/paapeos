@@ -661,6 +661,7 @@ mod tests {
             source: paapeos_core::model::AppSource::Declared,
             url: "https://private@WWW.example.org:443/private?private".into(),
             health: Health::Up,
+            sign_in: None,
         });
         g.edge(
             "resolver",

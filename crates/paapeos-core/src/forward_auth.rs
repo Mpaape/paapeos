@@ -415,6 +415,15 @@ impl ForwardAuth {
         self.apps.values().find(|entry| entry.host == host)
     }
 
+    /// Where a reverse proxy is told to ask this server: the first of
+    /// `asked_at`, or the forward authentication under `public_url`.
+    #[must_use]
+    pub fn ask_address(&self, public_url: Option<&str>) -> Option<String> {
+        self.asked_at.first().cloned().or_else(|| {
+            public_url.map(|url| format!("{}{CHECK}", url.trim().trim_end_matches('/')))
+        })
+    }
+
     /// What kind of question `request` is. Everything not recognised is
     /// guarded or refused; nothing here lets a request through but
     /// [`About::Skipped`].
