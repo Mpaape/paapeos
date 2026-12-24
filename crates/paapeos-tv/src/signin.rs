@@ -132,6 +132,7 @@ mod tests {
         DeviceAuthorization {
             device_code: "secret".to_owned(),
             user_code: "BCDF-GHJK".to_owned(),
+            verification_code: Some("47".to_owned()),
             verification_uri: "https://paapeos.example.org/device".to_owned(),
             verification_uri_complete: "https://paapeos.example.org/device?code=BCDF-GHJK"
                 .to_owned(),

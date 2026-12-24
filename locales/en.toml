@@ -1202,7 +1202,7 @@
 "cli.login.prompt" = "API token: "
 "cli.login.saved" = "Signed in as {name} ({role}). Saved to {path}."
 "cli.login.not_recognised" = "The server did not recognise the token. Check it, or run paapeos login without one to be let in from another device."
-"cli.login.authority" = "The authority you gave, SHA-256. The page that approves this computer shows the house's, under The house's certificate: they have to be the same."
+"cli.login.authority" = "SHA-256 of the authority you gave; the page that approves this computer shows the server's, and both must match."
 "cli.login.ask_authority" = "Is this the fingerprint a device already in the house shows (Settings, Certificates)? Trust it from this command?"
 "cli.login.nobody_compares" = "Nobody is here to compare it. Run paapeos login in a terminal, or give the house's authority with --ca-cert."
 "cli.login.no_authority" = "This computer does not know who signs the certificate of {url}, and the server does not say. Ask whoever looks after the house for the authority's file, and give it with --ca-cert."

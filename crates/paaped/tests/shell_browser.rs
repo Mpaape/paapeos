@@ -2788,7 +2788,7 @@ fn no_page_is_wider_than_a_phone() {
         browser.call("Network.clearBrowserCookies", serde_json::json!({}));
         for (path, shown) in [
             ("/login?with=token", "#token"),
-            ("/device", "form"),
+            ("/device", ".panel"),
             ("/trust", ".code-box code"),
         ] {
             browser.open(&format!("{base}{path}"));
