@@ -432,7 +432,7 @@ mod tests {
         let series = films(json!([{"id": "1", "kind": "series", "title": "A Series"}]));
         let bands = answers(&answer(series), games.clone(), en);
         let headings: Vec<_> = bands.iter().map(|band| heading(band).0).collect();
-        assert_eq!(headings, ["In the house", "Games", "To ask for"]);
+        assert_eq!(headings, ["In the library", "Games", "To ask for"]);
         assert_eq!(tops(&bands), [2.0, 36.0, 62.0]);
         // Only games: nothing says that nothing has the name.
         assert_eq!(answers(&Everywhere::default(), games, en).len(), 1);
@@ -461,7 +461,7 @@ mod tests {
         let missing = entry(7, "tv", "missing", Value::Null);
         let bands = found(house, true, asks(vec![missing]));
         assert_eq!(bands.len(), 2);
-        assert_eq!(heading(&bands[0]), ("In the house", None));
+        assert_eq!(heading(&bands[0]), ("In the library", None));
         assert!(matches!(
             &bands[0].items()[0].leads,
             Leads::Title { source, item, .. } if source == "films" && item == "1"
@@ -533,7 +533,7 @@ mod tests {
             );
             let card = card_of(&bands[0]);
             assert_eq!(card.leads, Leads::Nowhere);
-            assert_eq!(card.lines[1], "It is in the house: find it in its library.");
+            assert_eq!(card.lines[1], "It is in the library: find it there.");
         }
     }
 
@@ -548,7 +548,7 @@ mod tests {
             heading(&bands[0]),
             (
                 "To ask for",
-                Some("You cannot ask for titles here. Speak to whoever looks after the house.")
+                Some("You cannot request titles here. Talk to the administrator.")
             )
         );
         assert_eq!(heading(&bands[1]), ("", None));
@@ -561,7 +561,7 @@ mod tests {
         let house = films(json!([{"id": "1", "kind": "series", "title": "A Series"}]));
         let bands = found(house, false, json!([]));
         assert_eq!(bands.len(), 1);
-        assert_eq!(heading(&bands[0]).0, "In the house");
+        assert_eq!(heading(&bands[0]).0, "In the library");
     }
 
     #[test]
@@ -587,7 +587,7 @@ mod tests {
         let [Band::Message { title, .. }] = &bands[..] else {
             panic!("one sentence");
         };
-        assert_eq!(title, "We found nothing with that name.");
+        assert_eq!(title, "Nothing was found with that name.");
     }
 
     #[test]

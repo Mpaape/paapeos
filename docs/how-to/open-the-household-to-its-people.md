@@ -1,15 +1,15 @@
-# How to open the household to its people
+# How to give users access
 
-The people of a household sign in as **members** ([ADR 22](../adr/0022-credentials-and-audience.md)):
+Users sign in as **members** ([ADR 22](../adr/0022-credentials-and-audience.md)):
 they see none of the lab, only what you show them. This guide gives each
 of them their own messages, photos and study decks, and shows them the
-house and the games, with buttons to act. The decision behind it is
+smart home and the games, with buttons to act. The decision behind it is
 [ADR 31](../adr/0031-household-people.md).
 
 | Section | Whose | What a member needs |
 |---|---|---|
 | Messages, photos, study | each person's own | an account linked to them (study needs none) |
-| Home, games | the household's | the section declared for members |
+| Home, games | shared by all | the section declared for members |
 
 Nobody, an operator included, reads another person's messages, photos or
 decks; a person with nothing linked is told it is not set up for them.
@@ -96,7 +96,7 @@ Without `audience = "member"`, a section is no section to a member. On
 
 ## 4. Let people switch the lights
 
-Acting on the house is an operator's. Name the people who may switch what
+Acting on the smart home is an operator's. Name the people who may switch what
 `[home] allow` allows:
 
 ```toml
@@ -135,14 +135,14 @@ gets in; with `discover`, a tile with its name and state that opens nothing.
 On the home screen a tile joins the member's section whose id or name is the
 app's category, and otherwise is under "All apps".
 
-Her television, approved from her account, has what she has: its menu is the
+A television approved from her account has what she has: its menu is the
 library, the title search and the diagnosis. Playing needs a device
 approved this way, over HTTPS.
 
 ## 6. Check
 
-A member who signs in, redeems an invitation or opens the address lands on
-their own home: the shell when it is on, else the page of the first section
+A member who signs in, redeems an invitation or opens the address arrives at
+their own first page: the shell when it is on, else the page of the first section
 they may open, else their devices. A page of the lab says it is not theirs
 and leads back there.
 

@@ -493,7 +493,7 @@ category = "media"
 # Each one is up when its workload is ready and, when given, its URL answers.
 [[agents]]
 name = "Assistant"
-role = "Household assistant"
+role = "General assistant"
 workload = "ai/assistant"                    # namespace/name; needs a kubernetes service
 url = "http://assistant.example.internal"
 
@@ -927,6 +927,19 @@ machine_labels = { trust = "builds" }
 # household = "open"
 # [access.televisions.living-room]                # who may send a game to it
 # people = { ana = "operate", bo = "operate" }
+
+# One sign-in for the applications behind the reverse proxy (ADR 85), which
+# asks GET /forward-auth. Needs [auth] mode = "token" or "oidc", an https
+# [server] public_url and [server] trusted_proxies. A host that is not named
+# is refused. See docs/how-to/put-apps-behind-the-same-provider.md.
+# [forward_auth]
+# pass_hours = 12
+# [forward_auth.apps.wiki]
+# host = "wiki.home.example.org"
+# name = "Wiki"                     # read by who has not signed in yet
+# link = "wiki"                     # or service, or app: its rule of [access]
+# skip = ["/api/"]                  # let through for anybody
+# identity_headers = false          # Remote-User and the others
 
 # Settings changed from paapeOS itself (ADR 30): kept in [state], laid over
 # this file, never written into it. On by default; what may be changed and

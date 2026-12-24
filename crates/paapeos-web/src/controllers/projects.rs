@@ -15,7 +15,7 @@ fn not_shown() -> Response {
     (
         StatusCode::NOT_FOUND,
         Json(serde_json::json!({
-            "error": "there is no such project here for you: GET /api/v1/projects lists the ones there are, and whoever runs paapeOS opens the projects section to members"
+            "error": "there is no such project here for you: GET /api/v1/projects lists the ones there are, and the administrator opens the projects section to members"
         })),
     )
         .into_response()

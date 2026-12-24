@@ -400,7 +400,7 @@ people = {{ operator = "operate" }}
     assert_eq!(tile["text"], "attic is off: it will be woken");
     assert_eq!(
         tile["computers"][0]["text"],
-        "tower is being used by somebody else"
+        "tower is in use by another user"
     );
     let (_, told) = mcp(
         &lab,
@@ -453,7 +453,7 @@ people = {{ operator = "operate" }}
     // Both are in use for him: nothing is taken, and the sentence says it.
     let (status, refused) = act_as(&lab, "gaming_play", &bo, wants, false).await;
     assert_eq!(status, 409, "{refused}");
-    let every = "Every computer that has it is being used by somebody else";
+    let every = "Every computer that has it is in use";
     assert_eq!(refused["message"], every);
     let back = json!({ "computer": "attic", "confirm": true });
     let (status, refused) = act_as(&lab, "gaming_release", &bo, back, false).await;

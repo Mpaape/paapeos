@@ -452,7 +452,7 @@ async fn the_house_is_compared_its_authority_served_and_a_reach_applied() {
         .screen(paapeos_core::model::Module::Security)
         .await
         .unwrap();
-    assert!(serde_json::to_string(&screen).unwrap().contains("thing"));
+    assert!(serde_json::to_string(&screen).unwrap().contains("to check"));
 
     // A device that is not signed in fetches the authority, and its
     // fingerprint matches what the signed-in session gives.

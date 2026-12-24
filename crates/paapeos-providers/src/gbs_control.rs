@@ -149,7 +149,7 @@ fn private_only(host: &str, addresses: &[IpAddr]) -> Result<IpAddr, String> {
         .any(|address| !matches!(reach(*address), Reach::Loopback | Reach::Private))
     {
         return Err(format!(
-            "url: {host} is not only a private address. The converter asks nobody to sign in, so it is used only on the house's own network (loopback, 10/8, 172.16/12, 192.168/16, link-local or unique local addresses)"
+            "url: {host} is not only a private address. The converter asks nobody to sign in, so it is used only on the local network (loopback, 10/8, 172.16/12, 192.168/16, link-local or unique local addresses)"
         ));
     }
     addresses
