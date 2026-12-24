@@ -84,11 +84,16 @@ impl Server {
 
     /// One whose operator holds a token, signed in on a browser.
     async fn with_operator(tag: &str) -> (Server, Browser) {
+        Server::with_operator_and(tag, "").await
+    }
+
+    /// The same, with `more` of the configuration.
+    async fn with_operator_and(tag: &str, more: &str) -> (Server, Browser) {
         let hash = paapeos_web::auth::hash_token(TOKEN);
         let server = Server::start(
             tag,
             &format!(
-                "\n[[auth.tokens]]\nname = \"ops\"\nrole = \"operator\"\nsha256 = \"{hash}\"\n"
+                "\n[[auth.tokens]]\nname = \"ops\"\nrole = \"operator\"\nsha256 = \"{hash}\"\n{more}"
             ),
         )
         .await;
@@ -432,7 +437,8 @@ async fn a_browser_from_outside_shows_six_digits_that_are_typed() {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn an_administrator_signed_in_nowhere_comes_back_by_the_command() {
-    let (server, mut operator) = Server::with_operator("back").await;
+    let (server, mut operator) =
+        Server::with_operator_and("back", "\n[people.ana]\nrole = \"member\"\n").await;
     let (_, page) = operator.open("/sessions").await;
     let csrf = hidden(&page, "csrf").unwrap();
     operator.send("/logout", &[("csrf", &csrf)]).await;
@@ -446,6 +452,10 @@ async fn an_administrator_signed_in_nowhere_comes_back_by_the_command() {
     let code = phone.ask(&[("server", "on")]).await;
     let (end, said) = server.approve(&[&code, "--user", "nobody"]).await;
     assert_eq!(end, 2, "{said}");
+    // Of several users it does not guess, and it may be told which.
+    let (end, said) = server.approve(&[&code]).await;
+    assert_eq!(end, 2, "{said}");
+    assert!(said.contains("--user") && said.contains("ana"), "{said}");
     let (end, said) = server.approve(&[&code, "--user", "ops"]).await;
     assert_eq!(end, 0, "{said}");
     phone.goes_on().await;

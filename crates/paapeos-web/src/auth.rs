@@ -2509,7 +2509,7 @@ impl Auth {
     /// The requests that wait, for the server's own command.
     pub(crate) async fn waiting_locally(&self) -> Vec<Waiting> {
         match &self.devices {
-            Some(devices) => devices.waiting_now(time::now_unix()).await,
+            Some(devices) => devices.waiting_locally(time::now_unix()).await,
             None => Vec::new(),
         }
     }
