@@ -375,6 +375,18 @@ mod tests {
             let error = Settings::from_toml(&good.replace(from, to)).expect_err(to);
             assert!(error.to_string().contains(named), "{to}: {error}");
         }
+        let example = include_str!("../../../config.example.toml");
+        let block: String = example
+            .lines()
+            .skip_while(|line| *line != "# [forward_auth]")
+            .take_while(|line| line.starts_with('#'))
+            .map(|line| format!("{}\n", line.trim_start_matches('#').trim_start()))
+            .collect();
+        let start = good.split("[forward_auth").next().unwrap();
+        let link = "[[apps]]\nname = \"Wiki\"\nurl = \"https://wiki.home.example.org\"\n";
+        let settings = Settings::from_toml(&format!("{start}{link}{block}"))
+            .expect("the commented [forward_auth] of config.example.toml must stay valid");
+        assert_eq!(settings.config.forward_auth.unwrap().apps.len(), 1);
     }
 
     #[test]
