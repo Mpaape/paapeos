@@ -30,7 +30,8 @@ struct Lab {
 }
 
 /// An app of the household, served over HTTP: whatever is asked of `tick`
-/// succeeds, unless the quest is `lost`.
+/// succeeds, unless the quest is `lost`, is `cold`, which it says of its
+/// parameter, or is `gone`, when it does not answer.
 struct Quests;
 
 const QUESTS: &str = r#"
@@ -87,6 +88,12 @@ impl AppClient for Quests {
             }
             AppRequest::Action { body, .. } if String::from_utf8_lossy(body).contains("lost") => {
                 json!({ "outcome": "failed", "message": "the river was too cold" })
+            }
+            AppRequest::Action { body, .. } if String::from_utf8_lossy(body).contains("cold") => {
+                json!({ "outcome": "failed", "message": "Wear a coat.", "param": "quest" })
+            }
+            AppRequest::Action { body, .. } if String::from_utf8_lossy(body).contains("gone") => {
+                return Err(ProviderError::Timeout("slow".into()))
             }
             AppRequest::Action { .. } => json!({ "outcome": "succeeded" }),
             _ => return Err(ProviderError::NotFound("nothing there".into())),
@@ -1012,6 +1019,32 @@ async fn an_apps_form_is_sent_by_the_names_the_core_gave_its_fields() {
         );
         assert!(field["error"].as_str().unwrap().starts_with(why), "{field}");
     }
+
+    // So does one the app says it could not do: its sentence in the form,
+    // and no operation's id.
+    let above = json!("the river was too cold");
+    for (value, form_error, field_error) in [
+        ("lost", above, Value::Null),
+        ("cold", Value::Null, json!("Wear a coat.")),
+    ] {
+        let (status, body) = send(tick, json!({ "p.quest": value })).await;
+        assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{body}");
+        let form = &body["screen"]["blocks"][0];
+        assert_eq!(
+            (&form["type"], &form["error"]),
+            (&json!("form"), &form_error)
+        );
+        let field = &form["fields"][0];
+        assert_eq!(
+            (&field["value"], &field["error"]),
+            (&json!(value), &field_error)
+        );
+        assert!(!body.to_string().contains("op-"), "{body}");
+    }
+    // Nobody knows what one that did not answer did: no form to send again.
+    let (status, body) = send(tick, json!({ "p.quest": "gone" })).await;
+    assert_eq!(status, StatusCode::BAD_GATEWAY, "{body}");
+    assert_eq!(body["screen"]["blocks"][0]["type"], "notice");
 }
 
 #[tokio::test]

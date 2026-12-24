@@ -4,7 +4,9 @@
 #
 #   list.sh all
 #   list.sh only "<target>[/<product>] ..."
-#   list.sh changed < paths     those whose script or test file is in the paths
+#   list.sh changed < paths     those whose script or test file is in the paths,
+#                               without macOS: no pull request waits for one,
+#                               it runs on the schedule and by name
 set -euo pipefail
 cd "$(dirname "$0")/../../.."
 
@@ -50,7 +52,9 @@ for file in .github/live/*/*.sh; do
 
   case "$mode" in
     only) named "$script" || named "$target" || continue ;;
-    changed) named "$file" || { [ -n "$source" ] && named "$source"; } || continue ;;
+    changed)
+      [[ $runs_on != macos-* ]] || continue
+      named "$file" || { [ -n "$source" ] && named "$source"; } || continue ;;
   esac
   rows+="${rows:+,}{\"target\":\"$target\",\"product\":\"$product\",\"runs_on\":\"$runs_on\",\"cache\":\"$cache\",\"package\":\"$package\",\"suite\":\"$suite\",\"filter\":\"$filter\"}"
 done
