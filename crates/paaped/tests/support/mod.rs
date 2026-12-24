@@ -114,6 +114,9 @@ pub struct LabOptions {
     /// Keep a day of history, with the health of every service sampled as
     /// often as the server allows: every ten seconds.
     pub history: bool,
+    /// Single sign-on: an `[auth.oidc]` section. The lab then has its own
+    /// address as `public_url`, which the provider comes back to.
+    pub oidc: Option<String>,
 }
 
 /// A directory removed when dropped.
@@ -233,7 +236,7 @@ listen = "127.0.0.1:{port}"
 {public_url}
 
 [auth]
-mode = "token"
+mode = "{mode}"
 
 [[auth.tokens]]
 name = "operator"
@@ -244,6 +247,8 @@ sha256 = "{operator}"
 name = "viewer"
 role = "viewer"
 sha256 = "{viewer}"
+
+{oidc}
 
 [state]
 path = {state}
@@ -271,7 +276,12 @@ max_disk_bytes = 1099511627776
 
 {extra}
 "#,
-            public_url = if options.public_url {
+            mode = if options.oidc.is_some() {
+                "oidc"
+            } else {
+                "token"
+            },
+            public_url = if options.public_url || options.oidc.is_some() {
                 format!("public_url = \"http://127.0.0.1:{port}\"")
             } else {
                 String::new()
@@ -283,6 +293,7 @@ max_disk_bytes = 1099511627776
             },
             operator = paapeos_web::auth::hash_token(OPERATOR_TOKEN),
             viewer = paapeos_web::auth::hash_token(VIEWER_TOKEN),
+            oidc = options.oidc.unwrap_or_default(),
             state = toml_string(&dir.path().join("state.redb").display().to_string()),
             heartbeat = c.heartbeat,
             lease = c.lease,

@@ -11,6 +11,8 @@
 //! The same is walked once more as a browser does it, with nothing but
 //! pages and their forms, the device invited by QR code.
 
+#[path = "support/provider.rs"]
+mod provider;
 mod support;
 
 use serde_json::{json, Value};
@@ -957,4 +959,152 @@ async fn current_access_after_a_role_change_survives_restart_and_keeps_an_operat
         401
     );
     assert_eq!(get_as(&lab, "api/v1/settings", &device).await.0, 200);
+}
+
+/// Signs a browser in with the provider, as far as its answer: the status,
+/// the page and the session's cookie, when there is one.
+async fn through_the_provider(lab: &Lab) -> (u16, String, Option<String>) {
+    let http = reqwest::Client::builder()
+        .redirect(reqwest::redirect::Policy::none())
+        .build()
+        .unwrap();
+    let header = |answer: &reqwest::Response, name: &str| {
+        let value = answer.headers().get(name)?.to_str().ok()?;
+        Some(value.to_string())
+    };
+    let pressed = http
+        .post(format!("{}/login/sso", lab.url()))
+        .form(&[("next", "/")])
+        .send()
+        .await
+        .unwrap();
+    let kept = header(&pressed, "set-cookie").expect("the state cookie");
+    let there = header(&pressed, "refresh").expect("the way to the provider");
+    let there = there.trim_start_matches("0;url=");
+    let answered = http.get(there).send().await.unwrap();
+    let back = header(&answered, "location").expect("the way back");
+    assert!(back.starts_with(&lab.url()), "{back}");
+    let done = http
+        .get(back)
+        .header("cookie", kept.split(';').next().unwrap())
+        .send()
+        .await
+        .unwrap();
+    let session = done
+        .headers()
+        .get_all("set-cookie")
+        .iter()
+        .filter_map(|value| value.to_str().ok()?.split(';').next())
+        .find(|pair| pair.starts_with("__Host-paapeos_session=") && !pair.ends_with('='))
+        .map(str::to_string);
+    (done.status().as_u16(), done.text().await.unwrap(), session)
+}
+
+/// An account of the identity provider belongs to a person (ADR 84): added
+/// through the catalog, signed in with, the same person as by any other way
+/// in, through a restart, until it is unlinked or taken out.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_person_added_with_an_account_signs_in_through_the_provider() {
+    let provider = provider::Provider::start();
+    let mut lab = Lab::start_with(
+        "people-accounts",
+        LabOptions {
+            // The holder of a token of the file has one from the start:
+            // no group is listed, and somebody must be let in.
+            extra: "[people.viewer]\naccounts = [\"viewer@example.com\"]\n".to_string(),
+            oidc: Some(provider.section()),
+            ..LabOptions::default()
+        },
+    )
+    .await;
+    let set = |id: &'static str, mut arguments: Value| {
+        let lab = &lab;
+        async move {
+            arguments["version"] = json!(version(lab).await);
+            let (status, answer) = act(lab, id, arguments).await;
+            assert_eq!(status, 200, "{id}: {answer}\n{}", lab.server_log());
+        }
+    };
+    set("settings_interface_set", json!({ "shell": true })).await;
+    set(
+        "people_add",
+        json!({ "name": "ana", "role": "member", "accounts": ["Ana@Example.com"] }),
+    )
+    .await;
+
+    // What each saved by the way in they had, they read by their account.
+    let ana = device_of(&lab, "ana").await;
+    let prefs = "api/v1/shell/prefs";
+    for (token, sub, address, theme) in [
+        (support::VIEWER_TOKEN, "1001", "viewer@example.com", "nord"),
+        (ana.as_str(), "1002", "ana@example.com", "cyberpunk"),
+    ] {
+        let theme = json!({ "theme": theme });
+        let (status, saved) = call(
+            &lab,
+            reqwest::Method::PUT,
+            prefs,
+            token,
+            Some(theme.clone()),
+        )
+        .await;
+        assert_eq!(status, 200, "{saved}");
+        provider.is(sub, address, true);
+        let (status, body, session) = through_the_provider(&lab).await;
+        assert_eq!(status, 200, "{body}\n{}", lab.server_log());
+        let (status, read) = page(&lab, prefs, &session.expect("a session")).await;
+        assert_eq!(status, 200, "{read}");
+        let read: Value = serde_json::from_str(&read).unwrap();
+        assert_eq!(read["theme"], theme["theme"], "{read}");
+    }
+
+    // The same person after a restart, the account linked still.
+    let (_, _, session) = through_the_provider(&lab).await;
+    let session = session.unwrap();
+    lab.restart().await;
+    let me = |session: String| {
+        let lab = &lab;
+        async move {
+            let (_, body) = page(lab, "api/v1/whoami", &session).await;
+            serde_json::from_str::<Value>(&body).unwrap()["name"].clone()
+        }
+    };
+    assert_eq!(me(session.clone()).await, "ana", "{}", lab.server_log());
+
+    // Another account with her address is refused, until hers is unlinked.
+    provider.is("1003", "ana@example.com", true);
+    let (status, refused, none) = through_the_provider(&lab).await;
+    assert_eq!(status, 403, "{refused}");
+    assert!(none.is_none());
+    let unlink = json!({ "name": "ana", "account": "ana@example.com" });
+    let (status, _) = act_as(
+        &lab,
+        "people_account_unlink",
+        support::VIEWER_TOKEN,
+        unlink.clone(),
+        false,
+    )
+    .await;
+    assert_eq!(status, 403, "only an operator unlinks");
+    let (status, unlinked) = act(&lab, "people_account_unlink", unlink).await;
+    assert_eq!(status, 200, "{unlinked}");
+    assert!(me(session).await.is_null());
+    let (status, _, session) = through_the_provider(&lab).await;
+    assert_eq!(status, 200);
+    let session = session.unwrap();
+    assert_eq!(me(session.clone()).await, "ana");
+
+    // Taken out of her accounts, it lets nobody in.
+    let v = version(&lab).await;
+    let emptied = json!({ "name": "ana", "accounts": [], "version": v });
+    let (status, answer) = act(&lab, "people_set", emptied).await;
+    assert_eq!(status, 200, "{answer}");
+    assert!(me(session).await.is_null());
+    assert_eq!(through_the_provider(&lab).await.0, 403);
+
+    // An address goes to the audit log, never to the server's.
+    let (_, audit) = get_as(&lab, "api/v1/audit", support::OPERATOR_TOKEN).await;
+    assert!(audit.contains("sso_account_bound"), "{audit}");
+    let log = lab.server_log();
+    assert!(!log.contains("@example.com"), "{log}");
 }
