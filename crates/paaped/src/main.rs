@@ -1,6 +1,7 @@
 #![doc = include_str!("../README.md")]
 
 mod compose;
+mod local;
 mod service;
 mod settings;
 
@@ -39,7 +40,7 @@ struct Cli {
         long,
         short,
         env = "PAAPEOS_CONFIG",
-        default_value = "/etc/paapeos/config.toml"
+        default_value = local::DEFAULT_CONFIG
     )]
     config: PathBuf,
     /// Validate the configuration file and exit.
@@ -62,6 +63,19 @@ enum Command {
     Token {
         #[command(subcommand)]
         action: TokenAction,
+    },
+    /// Let a device in from the server itself. On a server whose
+    /// administrator never signed in, the device becomes one; otherwise it
+    /// is for a user who exists, with their own role. The device shows a
+    /// verification code. Run it on the server, as its account or as root.
+    Approve {
+        /// The verification code shown on the device; asked for when absent
+        /// and there is a terminal. A wrong one ends the requests that wait.
+        #[arg(value_name = "CODE")]
+        code: Option<String>,
+        /// The user the device is for.
+        #[arg(long, value_name = "NAME")]
+        user: Option<String>,
     },
     /// Install paapeOS as a service of this system (systemd or `OpenRC` on
     /// Linux, launchd on macOS, a Windows service) and start it. A new
@@ -214,6 +228,16 @@ async fn serve(
     let file: toml::Table = toml::from_str(&raw)
         .map_err(|error| paapeos_core::config::ConfigError::Parse(error.to_string()))?;
     let file_settings = Settings::from_table(file.clone())?;
+    if let Some(Command::Approve { code, user }) = &cli.command {
+        let end = local::approve(
+            &file_settings.state,
+            &file_settings.server,
+            code.as_deref(),
+            user.as_deref(),
+        )
+        .await?;
+        std::process::exit(end);
+    }
     if let Some(Command::Settings { action }) = &cli.command {
         return settings_command(action, &file_settings).await;
     }
@@ -233,6 +257,14 @@ async fn serve(
     }
     let (_, services) = registry::build(&config.services, &http).map_err(anyhow::Error::msg)?;
     let auth = Auth::from_settings(&auth_settings).map_err(anyhow::Error::msg)?;
+    // Without a token the first administrator is let in by `paaped approve`
+    // and kept in the state (ADR 86).
+    anyhow::ensure!(
+        auth.mode() != AuthMode::Token
+            || auth.token_count() > 0
+            || state_settings.path.is_some(),
+        "auth.mode is \"token\" with no [[auth.tokens]] and no [state] path: nobody could sign in. Set [state] path"
+    );
     let public_base = server.public_base().map_err(anyhow::Error::msg)?;
     // Single sign-on: checked here, secret file included, so `--check`
     // catches a mistake; the provider itself is only reached when someone
@@ -344,6 +376,8 @@ async fn serve(
     if ignored.is_some() && !people_only.is_empty() {
         effective = merged_settings(&file, &people_only, &http).map_err(anyhow::Error::msg)?;
     }
+    let (command, key_file) = local::prepare(&state_settings, &server, &cli.config);
+    let line = command.lines.first().map(|line| line.line.clone());
     if let Some(oidc) = &auth_settings.oidc {
         let empty = oidc.lets_somebody_in(&effective.people);
         // Accounts may have been given, and taken out again, in Settings:
@@ -355,6 +389,7 @@ async fn serve(
         }
     }
     let mut auth = auth
+        .with_command(command)
         .with_sessions(
             // Answered from memory: a reverse proxy asks for the session at
             // every request to an application (ADR 85).
@@ -385,6 +420,7 @@ async fn serve(
     // account taken out of the file is forgotten too, and does not sign in
     // again if its address is ever listed for somebody else (ADR 84).
     auth.reconcile_roster_access("settings").await;
+    auth.remember_setup().await;
     match auth.mode() {
         AuthMode::Open => tracing::warn!(
             tokens = auth.token_count(),
@@ -785,6 +821,10 @@ async fn serve(
         .await
         .with_context(|| format!("cannot listen on {listen}"))?;
     tracing::info!(%listen, version = env!("CARGO_PKG_VERSION"), "paapeOS is serving");
+    if let Some(line) = line.filter(|_| runtime.auth.in_setup()) {
+        let address = public_base.unwrap_or_else(|| format!("http://{listen}"));
+        tracing::info!(%address, %line, "no administrator has signed in yet: open the address, then run the line on the server");
+    }
     if let Ok(mut current) = runtime.current.write() {
         *current = Some(state.service.clone());
     }
@@ -798,6 +838,7 @@ async fn serve(
     axum::serve(listener, app)
         .with_graceful_shutdown(stop)
         .await?;
+    drop(key_file);
     Ok(())
 }
 

@@ -60,6 +60,7 @@ fn needs(event: &EventKind) -> bool {
         EventKind::RequestChanged { state, .. } => {
             matches!(state.as_str(), "stuck" | "declined" | "failed")
         }
+        EventKind::DeviceAsking { .. } => true,
         _ => false,
     }
 }
@@ -96,7 +97,9 @@ fn line(tx: &Texts, event: &Event) -> Option<String> {
         } else {
             subject.clone()
         }),
-        EventKind::DeviceAdmitted { text, .. } => Some(text.clone()),
+        EventKind::DeviceAdmitted { text, .. } | EventKind::DeviceAsking { text, .. } => {
+            Some(text.clone())
+        }
         _ => describe(event, tx.i18n, tx.lang).map(|(subject, _)| subject),
     }
 }
@@ -136,6 +139,9 @@ fn card(tx: &Texts, now: u64, one: &Notification) -> Option<Card> {
         subtitle: ago,
         status,
         target: place(tx, &one.event.kind),
+        // Answered on a page of its own, which is no screen of blocks.
+        url: matches!(one.event.kind, EventKind::DeviceAsking { .. })
+            .then(|| "/device".to_string()),
         ..Card::default()
     })
 }

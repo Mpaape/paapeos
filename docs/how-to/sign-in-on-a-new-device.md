@@ -1,118 +1,61 @@
 # How to sign in on a new device
 
-## First device
+A new device asks to be let in and shows a verification code; you approve it
+from a device where you are signed in, or from the server itself. Nobody types
+a token. On a server that nobody signed in to yet, see [sign in for the first
+time](sign-in-for-the-first-time.md).
 
-On a trusted terminal configured with your personal operator token, run
+## A browser
 
-```sh
-paapeos devices invite --role viewer --name "Pocket"
-```
+1. On the new device, open paapeOS, type the name of who will use it and
+   choose **Sign in with another device**. The page shows a verification code:
+   two digits on the local network, six from anywhere else. It goes on by
+   itself once approved.
+2. On a device where you are signed in, open the notification, or
+   **Approve a device** (`/device`; also in the search and in **Settings**). On
+   a computer that asks, its page also has a QR code for your phone.
+3. Read what asks, from where, for whom and as what. An administrator may
+   **Change** the user, the role and how long it lasts (**Today only** for a
+   borrowed computer).
+4. Choose the code that the new device shows, or type it. It is typed for an
+   administrator or a viewer, for another user who exists, and for a request
+   from outside the local network: ask for it by phone.
 
-The terminal prints the invitation's id, a link such as
-`https://paapeos.homelab.example/device/enrol#3f9c…` and a QR code of the
-same link. Scan the QR code with the new device or open the link in its
-browser. The page asks before anything happens, and signs in only when
-you press **Sign in with the browser** on it; it then stays signed in after a
-restart. Opening the link alone spends nothing and shows nothing about
-the invitation, so a chat's link preview or a mail scanner that fetches
-it neither takes the invitation nor learns what it grants. The page
-needs JavaScript to read the link: without it, the button stays off.
-Where the server has a certificate authority of its own, a new device first
-warns that the page is not safe: it is solved once, on that device, at
-[`/trust`](trust-the-house.md#4-trust-it-on-each-device).
-On an Android phone the page also offers **Open in the
-application**, which hands the invitation to the
-[Android client](install-android-client.md) instead, and **Get the
-application**, which downloads that client from the server
-[when it keeps it](offer-programs-to-devices.md).
-Check the label under **Devices** or with `paapeos devices list`.
-Use `--role member` for a member's access. Use `--role operator` only
-when you intend to give the device control.
+A name that is no user yet creates one, a member. An administrator sees every
+request; everybody else only those for themselves, with a role up to their
+own. **There is one answer**: a wrong code ends the request and lets nobody in.
 
-The link and QR code contain the same secret, after the `#`. Anyone who
-opens it and presses the button can take that session. Show it privately
-and keep terminal output out of logs. It expires after ten minutes, on
-first use or when the server restarts. If someone else used it, revoke
-the unexpected session before issuing a new link.
+Within a few seconds the new device is signed in and appears under
+**Devices**. Approved by mistake? **Undo** on the same page, before it signs
+in; afterwards, revoke it under **Devices**. Revoking the browser you approved
+from also ends what it approved.
 
-Set `[state] path` and use the HTTPS address the new device can reach.
-Set `[server] public_url` explicitly behind a proxy. The secret is in the
-link's fragment, which a browser never sends: it reaches no server,
-proxy log or `Referer`. The server records `device.invite` and
-`device.enrol` with the invitation's id, and for `device.enrol` what
-redeemed it (browser or program), its rough name and its address, never
-the link. The session belongs to your token: it ends when that token
-leaves the configuration or is replaced.
-See [ADR 40](../adr/0040-device-enrolment.md).
+## A program or a television
 
-## Approve a short code
+A program shows an eight-letter code such as `BCDF-GHJK` with a link
+([RFC 8628](https://www.rfc-editor.org/rfc/rfc8628)), the desktop application
+with a QR code too, and the verification code. Open the link, or type the
+letters on `/device`, and then type the verification code.
 
-A new browser, a television or a terminal can sign in to paapeOS without
-anyone typing or pasting a token: the new device shows a short code, and
-you approve it from a phone or computer where you are already signed in.
-This is the device authorization grant of OAuth 2.0
-([RFC 8628](https://www.rfc-editor.org/rfc/rfc8628)); the reasons and the
-threats it answers are in [ADR 12](../adr/0012-remembered-devices.md).
+A television shows the QR code of its link and the verification code, without
+the letters. Read the QR code with a phone that is signed in. An administrator
+can also open `/device`, where the request is listed; anybody else needs the
+QR code.
 
-You can also approve from a terminal configured with your own API token.
-Check the code on the device you intend to sign in, then run
-`paapeos devices approve BCDF-GHJK --role viewer --remember` with its code.
-It shows what asks (a browser or a program, its rough name, the address
-it came from and when) and asks before approving; approve only if you
-started that sign-in yourself. A program that approves passes `--yes`,
-and off a terminal the command refuses without it.
-Only a personal operator token can grant `--role operator` from the terminal.
+The Android application asks for a name first, and its request is answered as
+a browser's is: a member on the local network is approved by choosing the
+code.
 
-With `[state]
-path` set, the new device also stays signed in across restarts of the
-server; see [stay signed in on your devices](stay-signed-in.md).
+You can also approve from a terminal configured with your own API token:
+`paapeos devices approve BCDF-GHJK --role viewer --remember`. It shows what
+asks and asks before approving; approve only what you started yourself. A
+program that approves passes `--yes`, and off a terminal the command refuses
+without it.
 
-## Optional: set the public address
+## When nobody is signed in
 
-The approval link and its QR code start with the address the new device
-used to reach paapeOS. Behind a reverse proxy, or when that address is not
-the one your phone uses, set it:
-
-```toml
-[server]
-public_url = "https://paapeos.homelab.example"
-# The reverse proxy's own address, or the network it gets one from, as in a
-# cluster ("198.51.100.0/24"): only it may say where a client is.
-trusted_proxies = ["192.0.2.1"]
-```
-
-Without `trusted_proxies`, the approval page shows the proxy's address for
-every request, and the limits count all requests through it as one place. The
-server's log says so the first time it happens. When the proxy passes on
-something that is no address, the page says *unknown, through* the proxy.
-
-## A browser or a television
-
-1. On the new device, open paapeOS. On the sign-in page, choose **Sign in
-   from another device**.
-2. It shows a code such as `BCDF-GHJK`, the address to approve it and a QR
-   code of that address with the code in it. The page checks every few
-   seconds automatically, and then goes on to the page you had asked for.
-   **Cancel** gives the code up; asking again shows the same one.
-3. On your phone, scan the QR code, or open **Approve a device** (in **All
-   apps**, under your name in **Settings**, or from the search), and type the
-   code.
-4. The phone shows what asks: a browser or a program, its rough name, the
-   address it came from and when it asked. Approve it only if you started
-   this sign-in yourself, on a device in front of you that shows this same
-   code.
-5. Choose the role to grant, at most your own: an operator grants member,
-   viewer or operator, a viewer member or viewer, a member only member. To grant operator, type the token you
-   signed in with on the phone again: a copy of the phone's cookie alone
-   cannot grant it.
-6. For a browser, tick **Remember that device** to keep it signed in after
-   its browser closes, and across restarts when the server keeps sessions
-   in its state file. Leave it off on a shared or borrowed computer. Press
-   **Approve**.
-7. Within a few seconds the new device is signed in and appears under
-   **Devices**. Approved by mistake? **Take it back** on the same page, before
-   it signs in; afterwards, revoke it under **Devices**. Revoking the browser
-   you approved from also ends what it approved, signed in already or not.
+On the server, run `paaped approve`
+([how](sign-in-for-the-first-time.md#when-no-administrator-is-signed-in-any-more)).
 
 ## The command line
 
@@ -126,8 +69,12 @@ prints it with the address and the link:
 ```text
 On a device where you are signed in, open https://paapeos.homelab.example/device and enter the code BCDF-GHJK
 Or open this link there: https://paapeos.homelab.example/device?code=BCDF-GHJK
-Waiting for approval; the code expires in 10 min…
+Verification code: 47
+Waiting for approval; the code expires in 5 min…
 ```
+
+Whoever approves is asked for the verification code, which only this terminal
+shows.
 
 If the server or the network goes away for a moment, the command keeps waiting
 while the code is good. At a server whose certificate this computer does not
@@ -172,23 +119,89 @@ reference](../reference/api.md#sessions-and-devices): `POST
 /api/v1/device/code`, then `POST /api/v1/device/token` every `interval`
 seconds until it gets its credential.
 
+## Optional: set the public address
+
+The approval link and its QR code start with the address the new device
+used to reach paapeOS. Behind a reverse proxy, or when that address is not
+the one your phone uses, set it:
+
+```toml
+[server]
+public_url = "https://paapeos.homelab.example"
+# The reverse proxy's own address, or the network it gets one from, as in a
+# cluster ("198.51.100.0/24"): only it may say where a client is.
+trusted_proxies = ["192.0.2.1"]
+```
+
+`[server] local_networks` says which networks count as local: the private
+ranges, unless you list others, for example to leave out the one for guests.
+
+Without `trusted_proxies`, the approval page shows the proxy's address for
+every request, every verification code has six digits, and the limits count all
+requests through the proxy as one place. The
+server's log says so the first time it happens. When the proxy passes on
+something that is no address, the page says *unknown, through* the proxy.
+
+## With an invitation link
+
+A link lets one device in without a code. On a trusted terminal configured with your personal operator token, run
+
+```sh
+paapeos devices invite --role viewer --name "Pocket"
+```
+
+The terminal prints the invitation's id, a link such as
+`https://paapeos.homelab.example/device/enrol#3f9c…` and a QR code of the
+same link. Scan the QR code with the new device or open the link in its
+browser. The page asks before anything happens, and signs in only when
+you press **Sign in with the browser** on it; it then stays signed in after a
+restart. Opening the link alone spends nothing and shows nothing about
+the invitation, so a chat's link preview or a mail scanner that fetches
+it neither takes the invitation nor learns what it grants. The page
+needs JavaScript to read the link: without it, the button stays off.
+In a house with a certificate authority of its own, a new device first warns
+that the page is not safe: it is solved once, on that device, at
+[`/trust`](trust-the-house.md#4-trust-it-on-each-device).
+On an Android phone the page also offers **Open in the
+application**, which hands the invitation to the
+[Android client](install-android-client.md) instead, and **Get the
+application**, which downloads that client from the server
+[when it keeps it](offer-programs-to-devices.md).
+Check the label under **Devices** or with `paapeos devices list`.
+Use `--role member` for household access. Use `--role operator` only
+when you intend to give the device control.
+
+The link and QR code contain the same secret, after the `#`. Anyone who
+opens it and presses the button can take that session. Show it privately
+and keep terminal output out of logs. It expires after ten minutes, on
+first use or when the server restarts. If someone else used it, revoke
+the unexpected session before issuing a new link.
+
+Set `[state] path` and use the HTTPS address the new device can reach.
+Set `[server] public_url` explicitly behind a proxy. The secret is in the
+link's fragment, which a browser never sends: it reaches no server,
+proxy log or `Referer`. The server records `device.invite` and
+`device.enrol` with the invitation's id, and for `device.enrol` what
+redeemed it (browser or program), its rough name and its address, never
+the link. The session belongs to your token: it ends when that token
+leaves the configuration or is replaced.
+See [ADR 40](../adr/0040-device-enrolment.md).
+
 ## When it does not work
 
 | The new device says | Why, and what to do |
 |---|---|
-| The code expired or was already used | A code lasts 10 minutes and works once. Get a new one. |
-| The request was denied | Someone pressed **Deny**. Get a new code if that was a mistake. |
-| Too many codes were asked for from here | Each address may ask 5 times a minute (an IPv6 client counts by its /64 network). Wait a minute. At most 3 devices wait from one address and 16 in all: one more takes the place of the oldest, which then says that its code expired. |
-| Not available on this server now | The server has no session store or cannot write its audit log; its log says why. |
+| Request expired | A request lasts 5 minutes and works once. Ask again: the name is kept. |
+| Access refused | An administrator refused it, or the code given was another. Ask again if that was a mistake. |
+| Too many requests | After a refusal or a wrong code an address waits a minute; after three in ten minutes, an hour. Each address may ask 5 times a minute (an IPv6 client counts by its /64 network), at most 3 devices wait from one address and 16 in all: one more takes the place of the oldest. |
+| The browser did not keep the request. | Browsers keep it only over HTTPS, or on the server's own computer. |
 
-| The approving phone says | Why, and what to do |
+| The approving device says | Why, and what to do |
 |---|---|
-| No device is waiting with this code | It was mistyped, has expired, or was used. Check the code on the new device. |
-| To approve, use a browser where you signed in | Approving needs a browser session, not a token sent by a program. Sign in on the phone first. |
-| Not approved yet | Granting operator, or letting in somebody else's device, needs the token you signed in with, typed again, or a fresh sign-in at the identity provider. The code and what you chose are still in the form. |
-| There is no person of this house by that name | The link named somebody who is not under **Settings → People**. Nothing was approved. |
-| You cannot grant a role above your own | A viewer can grant member or viewer, a member only member. |
-| Too many attempts in a short time | More than 10 codes looked up or tokens mistyped in a minute. Wait as long as it says: until then the right token is refused too, so that nobody can guess it with a copied cookie. |
+| No request with this code | It was mistyped, has expired, or was answered. |
+| Wrong code | The code was not the one the device shows. The request is closed; let the device ask again. |
+| To approve, sign in with the browser | Approving needs a browser session, not a token sent by a program. |
+| Your role does not allow this approval | You cannot grant a role above your own, nor approve for somebody else unless you are an administrator. |
 
 A restart of the server cancels the codes that are waiting: ask again.
 

@@ -323,6 +323,18 @@ pub const ROUTES: &[Entry] = &[
     ),
     entry(
         "GET",
+        "/login/device/state",
+        "login",
+        Tui::Gap("paapeos login shows the code and waits"),
+    ),
+    entry(
+        "POST",
+        "/login/administrator",
+        "--",
+        Tui::Gap("the first administrator gives a name in the browser that paaped approve let in"),
+    ),
+    entry(
+        "GET",
         "/device/enrol",
         "--",
         Tui::Gap("open the invitation on the new device"),
@@ -1159,6 +1171,12 @@ pub const ROUTES: &[Entry] = &[
     entry("GET", "/shell", "--", Tui::Gap(SHELL)),
     entry("GET", "/shell/theme.css", "--", Tui::Gap(SHELL)),
     entry("GET", "/shell/wallpapers/{file}", "--", Tui::Gap(SHELL)),
+    entry(
+        "GET",
+        "/shell/wallpapers/night-city.webp",
+        "--",
+        Tui::Gap(SHELL),
+    ),
     entry("GET", "/shell/assets/{file}", "--", Tui::Gap(SHELL)),
     entry("GET", "/shell/logos/{file}", "--", Tui::Gap(SHELL)),
     entry("GET", "/api/v1/shell/prefs", "--", Tui::Gap(SHELL)),

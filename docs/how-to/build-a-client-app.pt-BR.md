@@ -75,9 +75,16 @@ Use a concessão de dispositivo ([entrar num dispositivo novo](sign-in-on-a-new-
 
 1. `client.device_code("Celular da Ana")` devolve um `user_code` curto e um
    `verification_uri_complete`. Mostre os dois, e o link como QR code.
+   `verification()` é o código de verificação, `47` ou `482 913`: mostre-o
+   grande, porque quem aprova o escolhe ou digita
+   ([ADR 86](../adr/0086-signing-in-without-a-token.md)). Um servidor mais
+   antigo não o envia. Quando a pessoa digita o nome no seu programa,
+   `client.device_code_for("Celular da Ana", "Ana")` pede em nome dela.
 2. A pessoa aprova num dispositivo já conectado.
 3. Consulte `client.device_token(&device_code)` a cada `interval` segundos
    (mais cinco depois de `slow_down`) até `DevicePoll::Approved(credential)`.
+   Uma recusa com `mismatch` verdadeiro não foi uma recusa: o código informado
+   era outro.
 4. Guarde `credential.access_token` no cofre de chaves do sistema (Android
    Keystore; o chaveiro do Windows, macOS ou Linux), nunca num arquivo
    comum nem num log, e crie um cliente novo `with_token`.

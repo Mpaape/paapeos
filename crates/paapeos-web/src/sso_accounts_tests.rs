@@ -9,6 +9,7 @@ use paapeos_core::roster::Roster;
 const ANA: &str = "110169484474386276334";
 const OTHER: &str = "104527681150022000001";
 const PEOPLE: &str = "[people.ana]\nrole = \"operator\"\naccounts = [\"ana@example.com\"]\n";
+const INVITE: &str = "/device/invite?for=owner";
 const CONFIRM: &str = "confirm = \"session\"\n";
 
 /// The provider, with the claims it lists.
@@ -96,7 +97,7 @@ impl Lab {
     async fn program(&self, cookie: &str) -> String {
         let (user_code, device_code) = ask_device(&self.server).await;
         let (_, csrf) = approval_page(&self.server, cookie, &user_code).await;
-        let body = format!("code={user_code}&role=viewer&decision=approve&csrf={csrf}");
+        let body = format!("code={user_code}&typed={user_code}&role=viewer&csrf={csrf}");
         let approved = call(
             &self.server,
             "POST",
@@ -116,6 +117,48 @@ impl Lab {
         .await;
         let token = collected.json()["access_token"].clone();
         format!("Bearer {}", token.as_str().expect(&collected.body))
+    }
+
+    /// Where the device of `owner` is invited: what asks its maker for a proof
+    /// of who they are.
+    async fn invite_page(&self, cookie: &str) -> Answer {
+        let headers = [("cookie", cookie), ("host", "localhost")];
+        call(&self.server, "GET", INVITE, &headers, "").await
+    }
+
+    /// Invites it with `token` as the proof.
+    async fn invite(&self, cookie: &str, token: &str) -> Answer {
+        let (user_code, _) = ask_device(&self.server).await;
+        let (_, csrf) = approval_page(&self.server, cookie, &user_code).await;
+        let headers = [("cookie", cookie), ("host", "localhost"), FORM];
+        let body = format!("person=owner&csrf={csrf}&token={token}");
+        call(&self.server, "POST", "/device/invite", &headers, &body).await
+    }
+
+    /// The session of a browser that the server's own command lets in as
+    /// `name` (ADR 86).
+    async fn by_the_server(&self, name: &str) -> String {
+        let headers = [FORM, ("user-agent", PHONE)];
+        let asked = call(&self.server, "POST", "/login/device", &headers, "server=on").await;
+        let waiting = pair(&asked.set_cookie(auth::DEVICE_LOGIN_COOKIE).unwrap());
+        let headers = [("cookie", waiting.as_str())];
+        let page = call(&self.server, "GET", "/login/device", &headers, "").await;
+        let code = page.body.split("Verification code ").nth(1).unwrap();
+        let code = code.split('"').next().unwrap();
+        let request = self.auth.answer_locally(None, code).await.unwrap();
+        let admitted = self.auth.admit_locally(&request.id, Some(name)).await;
+        admitted.unwrap();
+        let entered = call(&self.server, "GET", "/login/device", &headers, "").await;
+        // Asked too soon it only waits longer.
+        let entered = match entered.set_cookie(auth::SESSION_COOKIE) {
+            Some(session) => session,
+            None => {
+                tokio::time::sleep(Duration::from_secs(6)).await;
+                let entered = call(&self.server, "GET", "/login/device", &headers, "").await;
+                entered.set_cookie(auth::SESSION_COOKIE).expect("a session")
+            }
+        };
+        pair(&entered)
     }
 
     async fn status_of(&self, bearer: &str) -> StatusCode {
@@ -334,9 +377,12 @@ async fn the_provider_s_button_is_the_first_control_of_the_sign_in_page() {
         "{after_form}"
     );
     let first = |what: &str| page.find(what).unwrap_or(usize::MAX);
-    assert!(first("<button") < first("type=\"checkbox\""), "{page}");
+    assert!(
+        first("<button") < first("href=\"/login?with=device\""),
+        "{page}"
+    );
     let button = page.split_once("<button").unwrap().1;
-    assert!(button.starts_with(" type=\"submit\" class=\"button primary wide\""));
+    assert!(button.starts_with(" type=\"submit\" class=\"button primary\""));
     assert!(button
         .split_once("</button>")
         .unwrap()
@@ -348,14 +394,15 @@ async fn the_provider_s_button_is_the_first_control_of_the_sign_in_page() {
 async fn a_provider_that_cannot_confirm_is_not_said_to() {
     let lab = lab(PEOPLE, "");
     let browser = lab.ana().await;
-    let (user_code, _) = ask_device(&lab.server).await;
-    let (page, csrf) = approval_page(&lab.server, &browser, &user_code).await;
     let sentence = "Example ID does not confirm a new authentication";
+    // The page that asks for a proof does not offer what cannot be sent.
+    let page = lab.invite_page(&browser).await;
     assert!(page.body.contains(sentence), "{}", page.body);
     assert!(!page.body.contains("Sign in again"));
     assert!(!page.body.contains("name=\"fresh\""));
     assert!(!page.body.contains("name=\"token\""), "ana holds none");
-    let refused = approve_operator(&lab.server, &browser, &user_code, &csrf).await;
+    assert!(!page.body.contains("name=\"person\""), "{}", page.body);
+    let refused = lab.invite(&browser, "").await;
     assert_eq!(refused.status, StatusCode::FORBIDDEN);
     assert!(refused.body.contains(sentence), "{}", refused.body);
     // Written by hand, it is refused before the provider is asked.
@@ -363,12 +410,13 @@ async fn a_provider_that_cannot_confirm_is_not_said_to() {
     assert_eq!(pressed.status, StatusCode::FORBIDDEN);
     assert!(pressed.header("refresh").is_empty());
     assert!(pressed.body.contains(sentence));
-    // Nor does the page that invites somebody's device offer what cannot
-    // be sent.
-    let headers = [("cookie", browser.as_str()), ("host", "localhost")];
-    let invite = call(&lab.server, "GET", "/device/invite?for=owner", &headers, "").await;
-    assert!(invite.body.contains(sentence), "{}", invite.body);
-    assert!(!invite.body.contains("name=\"person\""), "{}", invite.body);
+    // Letting a device in asks for its code, not for a proof (ADR 86).
+    let (user_code, _) = ask_device(&lab.server).await;
+    let (page, csrf) = approval_page(&lab.server, &browser, &user_code).await;
+    assert!(!page.body.contains(sentence), "{}", page.body);
+    assert!(page.body.contains("name=\"typed\""));
+    let approved = approve_operator(&lab.server, &browser, &user_code, &csrf).await;
+    assert_eq!(approved.status, StatusCode::OK, "{}", approved.body);
 }
 
 #[tokio::test]
@@ -377,22 +425,17 @@ async fn a_token_of_their_own_proves_a_person_who_signed_in_by_an_account() {
     let lab = lab(owner, "");
     let back = lab.try_in(ANA, "owner@example.com", true).await;
     let browser = pair(&back.set_cookie(auth::SESSION_COOKIE).unwrap());
-    let (user_code, _) = ask_device(&lab.server).await;
-    let (page, csrf) = approval_page(&lab.server, &browser, &user_code).await;
+    let page = lab.invite_page(&browser).await;
     assert!(page.body.contains("name=\"token\""), "{}", page.body);
-    let approve = |token: &'static str| {
-        let body =
-            format!("code={user_code}&role=operator&decision=approve&csrf={csrf}&token={token}");
-        let (server, browser) = (lab.server.clone(), browser.clone());
-        async move {
-            let headers = [("cookie", browser.as_str()), FORM];
-            call(&server, "POST", "/device", &headers, &body).await
-        }
-    };
     // Another person's token is not their word.
-    assert_eq!(approve(KIOSK).await.status, StatusCode::FORBIDDEN);
-    assert_eq!(approve("nonsense").await.status, StatusCode::FORBIDDEN);
-    assert_eq!(approve(OPERATOR).await.status, StatusCode::OK);
+    for (token, status) in [
+        (KIOSK, StatusCode::FORBIDDEN),
+        ("nonsense", StatusCode::FORBIDDEN),
+        (OPERATOR, StatusCode::OK),
+    ] {
+        let answer = lab.invite(&browser, token).await;
+        assert_eq!(answer.status, status, "{}", answer.body);
+    }
 }
 
 #[tokio::test]
@@ -400,16 +443,15 @@ async fn choosing_the_same_account_again_confirms_where_the_owner_allows_it() {
     let bo = "[people.bo]\nrole = \"operator\"\naccounts = [\"bo@example.com\"]\n";
     let lab = lab(&format!("{PEOPLE}{bo}"), CONFIRM);
     let browser = lab.ana().await;
-    let (user_code, _) = ask_device(&lab.server).await;
-    let next = format!("/device?code={user_code}");
-    let (page, csrf) = approval_page(&lab.server, &browser, &user_code).await;
+    let next = INVITE.to_string();
+    let page = lab.invite_page(&browser).await;
     assert!(
         page.body.contains("Confirm with Example ID"),
         "{}",
         page.body
     );
     assert!(page.body.contains("name=\"fresh\" value=\"on\""));
-    let refused = approve_operator(&lab.server, &browser, &user_code, &csrf).await;
+    let refused = lab.invite(&browser, "").await;
     assert_eq!(
         refused.status,
         StatusCode::FORBIDDEN,
@@ -457,9 +499,8 @@ async fn choosing_the_same_account_again_confirms_where_the_owner_allows_it() {
         let session = lab.auth.provider_session(id, at).await.unwrap();
         assert_eq!(session.fresh, holds, "{}", at - now);
     }
-    let (_, csrf) = approval_page(&lab.server, &fresh, &user_code).await;
-    let approved = approve_operator(&lab.server, &fresh, &user_code, &csrf).await;
-    assert_eq!(approved.status, StatusCode::OK, "{}", approved.body);
+    let made = lab.invite(&fresh, "").await;
+    assert_eq!(made.status, StatusCode::OK, "{}", made.body);
 }
 
 #[tokio::test]
@@ -504,6 +545,34 @@ async fn only_a_proof_just_given_makes_a_cookie_more_than_a_copy() {
     assert!(!alone(typed.clone(), 0).await);
     assert!(!alone(typed.clone(), 290).await);
     assert!(alone(typed.clone(), 301).await);
+
+    // The server's own command, for five minutes: whoever it let in may have
+    // no token, and nothing at the provider.
+    let there = lab.by_the_server("ana").await;
+    assert!(!alone(there.clone(), 0).await);
+    assert!(!alone(there.clone(), 290).await);
+    assert!(alone(there.clone(), 301).await);
+    // A browser approved from another one is a cookie and nothing more, also
+    // when that one had just proved who it is.
+    let headers = [FORM, ("user-agent", PHONE)];
+    let asked = call(&lab.server, "POST", "/login/device", &headers, "name=ana").await;
+    let waiting = pair(&asked.set_cookie(auth::DEVICE_LOGIN_COOKIE).unwrap());
+    let headers = [("cookie", waiting.as_str())];
+    let user_code = waiting.split('.').nth(2).unwrap();
+    let (page, csrf) = approval_page(&lab.server, &there, user_code).await;
+    let id = page.body.split("name=\"code\" value=\"").nth(1).unwrap();
+    let id = id.split('"').next().unwrap();
+    let shown = call(&lab.server, "GET", "/login/device", &headers, "").await;
+    let code = shown.body.split("Verification code ").nth(1).unwrap();
+    let code = code.split('"').next().unwrap().replace(' ', "");
+    let body = format!("code={id}&who=me&role=operator&typed={code}&csrf={csrf}");
+    let headers_of = [("cookie", there.as_str()), FORM];
+    let approved = call(&lab.server, "POST", "/device", &headers_of, &body).await;
+    assert_eq!(approved.status, StatusCode::OK, "{}", approved.body);
+    tokio::time::sleep(Duration::from_secs(6)).await;
+    let entered = call(&lab.server, "GET", "/login/device", &headers, "").await;
+    let copy = pair(&entered.set_cookie(auth::SESSION_COOKIE).unwrap());
+    assert!(alone(copy, 0).await);
 
     // A sign-in at the provider is none, since a session may be open there;
     // choosing the account again is, where the owner takes it as one.

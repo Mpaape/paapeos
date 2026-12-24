@@ -221,9 +221,10 @@ pub fn describe(event: &Event, i18n: &I18n, lang: Lang) -> Option<(String, Strin
                 &[("title", &clean(title, 150))],
             )
         }
-        EventKind::Message { .. } | EventKind::DeviceAdmitted { .. } | EventKind::Unknown => {
-            return None
-        }
+        EventKind::Message { .. }
+        | EventKind::DeviceAdmitted { .. }
+        | EventKind::DeviceAsking { .. }
+        | EventKind::Unknown => return None,
     };
     Some((
         clean(&subject, SUBJECT_MAX),

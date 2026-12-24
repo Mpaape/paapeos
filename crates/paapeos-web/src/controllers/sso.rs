@@ -22,12 +22,11 @@ use std::net::SocketAddr;
 pub(super) type Peer = Option<Extension<ConnectInfo<SocketAddr>>>;
 
 pub(super) fn place(state: &Shared, headers: &HeaderMap, peer: Peer) -> String {
-    place_of(
-        state,
-        headers,
-        peer.map(|Extension(ConnectInfo(peer))| peer),
-    )
-    .1
+    place_of(state, headers, peer_of(peer)).1
+}
+
+pub(super) fn peer_of(peer: Peer) -> Option<SocketAddr> {
+    peer.map(|Extension(ConnectInfo(peer))| peer)
 }
 
 /// The cookie that ties the provider's answer to the browser that started
@@ -75,9 +74,12 @@ async fn problem(
     status: StatusCode,
     problem: LoginProblem,
 ) -> Response {
-    let cx = state.ctx(headers, caller, None);
-    let own = super::device::own_authority(state).await;
-    let markup = views::login(&cx, &state.auth, next, problem, own);
+    let entrance = super::session::Entrance {
+        next,
+        problem: Some(problem),
+        ..Default::default()
+    };
+    let markup = super::session::entrance(state, caller, headers, false, entrance).await;
     let mut response = (status, page(markup)).into_response();
     if let Ok(clear) = clear_state_cookie().parse() {
         response.headers_mut().append(header::SET_COOKIE, clear);
