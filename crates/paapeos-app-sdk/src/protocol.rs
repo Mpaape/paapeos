@@ -158,6 +158,10 @@ pub struct ActionAnswer {
     /// A sentence for people; the core keeps 500 characters.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub message: Option<String>,
+    /// The declared parameter a failure is about: in a form, the message
+    /// stands under its field. One that is not declared is ignored.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub param: Option<String>,
 }
 
 impl ActionAnswer {
@@ -167,6 +171,7 @@ impl ActionAnswer {
         ActionAnswer {
             outcome: Outcome::Succeeded,
             message: Some(message.into()),
+            param: None,
         }
     }
 
@@ -176,6 +181,26 @@ impl ActionAnswer {
         ActionAnswer {
             outcome: Outcome::Failed,
             message: Some(message.into()),
+            param: None,
+        }
+    }
+
+    /// Not carried out because of what the parameter `param` was given, and
+    /// why.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use paapeos_app_sdk::ActionAnswer;
+    ///
+    /// let answer = ActionAnswer::failed_at("url", "It must start with https://.");
+    /// assert_eq!(answer.param.as_deref(), Some("url"));
+    /// ```
+    #[must_use]
+    pub fn failed_at(param: impl Into<String>, message: impl Into<String>) -> ActionAnswer {
+        ActionAnswer {
+            param: Some(param.into()),
+            ..ActionAnswer::failed(message)
         }
     }
 }
@@ -266,6 +291,11 @@ mod tests {
         assert_eq!(
             serde_json::to_value(&answer).unwrap(),
             json!({ "outcome": "succeeded", "message": "Saved." })
+        );
+        let answer = ActionAnswer::failed_at("url", "No.");
+        assert_eq!(
+            serde_json::to_value(&answer).unwrap(),
+            json!({ "outcome": "failed", "message": "No.", "param": "url" })
         );
         let events = EventsAnswer {
             events: vec![AppEvent {
