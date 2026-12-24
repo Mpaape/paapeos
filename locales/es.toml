@@ -1160,7 +1160,7 @@
 "cli.login.prompt" = "Token de API: "
 "cli.login.saved" = "Sesión iniciada como {name} ({role}). Guardado en {path}."
 "cli.login.not_recognised" = "El servidor no reconoció el token. Revísalo, o ejecuta paapeos login sin ninguno para que te dejen entrar desde otro dispositivo."
-"cli.login.authority" = "La autoridad que diste, SHA-256. La página que aprueba este ordenador muestra la de la casa, en El certificado de la casa: tienen que ser la misma."
+"cli.login.authority" = "SHA-256 de la autoridad indicada; la página que aprueba este ordenador muestra la del servidor, y las dos deben coincidir."
 "cli.login.ask_authority" = "¿Es la huella que muestra un dispositivo que ya está en la casa (Ajustes, Certificados)? ¿Confiar en ella desde este comando?"
 "cli.login.nobody_compares" = "No hay nadie aquí para compararla. Ejecuta paapeos login en una terminal, o da la autoridad de la casa con --ca-cert."
 "cli.login.no_authority" = "Este equipo no conoce a quien firma el certificado de {url}, y el servidor no lo dice. Pide a quien cuida la casa el archivo de la autoridad e indícalo con --ca-cert."

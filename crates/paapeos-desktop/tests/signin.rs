@@ -96,7 +96,7 @@ async fn approve(url: &str, user_code: &str, name: &str) {
             ("code", user_code),
             ("role", "viewer"),
             ("name", name),
-            ("decision", "approve"),
+            ("typed", user_code),
             ("csrf", csrf),
         ])
         .send()
