@@ -1390,11 +1390,11 @@ The sessions the caller may see: every one for an operator; for a viewer, those 
       "expires_at": "2027-01-14T08:10:00Z", "current": false } ] } }
 ```
 
-`kind` is `browser` or `device` (a program's credential); `approved_from` names the device that approved it, when another device did; `reads` lists what a program's approver let it read of their own things. `expires_at` is when it ends unless it is used again.
+`kind` is `browser` or `device` (a program's credential); `approved_from` names the device that approved it, when another device did; `reads` lists what a program's approver let it read of their own things. `expires_at` is when it ends unless it is used again. `signed_out` is true for a remembered browser whose holder signed out: it identifies nobody until its page opens it again. `never_approves` is true for a device set not to answer requests.
 
 ### `DELETE /api/v1/sessions/{id}`
 
-Revokes one session the caller may see, and the sessions it approved: that device is signed out at its next request, the others stay signed in. The request is audited (`session.revoke`, `requested` then the result) and the answer is the last event. 404 for a session that does not exist or that the caller may not see; 503 when the audit log cannot be written (nothing was done). A browser session sends its CSRF token in `X-CSRF-Token`.
+Revokes one session the caller may see, and the sessions it approved: that device is signed out at its next request, the others stay signed in. The request is audited (`session.revoke`, `requested` then the result) and the answer is the last event. 403 when the caller's own device was let in today and the session is older than it; 404 for a session that does not exist or that the caller may not see; 503 when the audit log cannot be written (nothing was done). A browser session sends its CSRF token in `X-CSRF-Token`.
 
 ### `POST /api/v1/device/invite` and `POST /api/v1/device/enrol`
 

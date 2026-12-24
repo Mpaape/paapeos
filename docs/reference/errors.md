@@ -53,7 +53,10 @@ about; such a rule shows the thing and does not grant its actions
 (`needs` is `[access]`); a program ran an app's action made for the
 people of the house, without the grant of one of them to open their apps; a browser session did not send its CSRF token in
 `X-CSRF-Token` from the same origin, or a policy refused it (the pool's
-profile, an app's host). The attempt is audited.
+profile, an app's host). A device that another device let in less than 24
+hours ago is told until when it waits to give or take an administrator's or a
+viewer's access ([ADR 86](../adr/0086-signing-in-without-a-token.md)). The
+attempt is audited.
 
 ### `invalid`
 
