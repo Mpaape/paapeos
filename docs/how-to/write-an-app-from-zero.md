@@ -147,6 +147,31 @@ was written in one field is why the action fails, answer
 sentence is read under that field, with what was written still there. Write it in
 `caller.lang`, for the person who reads it.
 
+### Places
+
+The example has screens of its own besides its table in the section: the manifest
+lists two in `places`, and a third, the detail of one bookmark, is opened by a row.
+`place_of` builds the target of a row, and `screen_item` answers it:
+
+```rust
+Card {
+    title: item.title.clone(),
+    target: Some(place_of(&self.manifest, "one", name(&item.title))?),
+    ..Card::default()
+}
+
+async fn screen_item(&self, caller: &Caller, screen: &str, item: Option<&str>)
+    -> Result<ScreenAnswer, AppError> {
+    // "one" with Some(item) is one bookmark; without it, say what to do.
+}
+```
+
+`main_button(form(..)?)` gives the two blocks of the screen's main button, and
+`main_opens(&self.manifest, "one")?` one that opens another screen. `place(..)` in the
+`then` of a button's command is where to go once it is done: removing a bookmark goes
+back to the list. What each device draws of it is paapeOS's
+([the rules](../reference/app-manifest.md#places)).
+
 ## 4. Run it
 
 ```sh

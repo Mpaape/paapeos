@@ -891,7 +891,7 @@ const MAIN_FORM: &str = "main-form";
 /// which stands where the form does, and the button, which the page keeps at
 /// the foot of the window. `None` for a block that is no form, or without a
 /// session.
-fn main_button(cx: &Ctx, item: &Block) -> Option<(Html, Html)> {
+fn main_button(cx: &Ctx, item: &Block) -> Option<(Option<Html>, Html)> {
     let Block::Form {
         title,
         note,
@@ -906,7 +906,7 @@ fn main_button(cx: &Ctx, item: &Block) -> Option<(Html, Html)> {
     if let Command::Open { target } = command {
         let path = target_path(target)?;
         let link = html! { a class="button primary" href=(path) { (submit) } };
-        return Some((html! {}, link));
+        return Some((None, link));
     }
     let (csrf, json) = (cx.csrf()?, serde_json::to_string(command).ok()?);
     let body = form_body((csrf, &json), command, fields, error.as_deref());
@@ -916,7 +916,7 @@ fn main_button(cx: &Ctx, item: &Block) -> Option<(Html, Html)> {
         form id=(MAIN_FORM) class="form" method="post" action=(COMMAND_PATH) { (body) }
     };
     if !shown {
-        return Some((html! {}, html! { (form) (button) }));
+        return Some((None, html! { (form) (button) }));
     }
     let stands = html! {
         section class="shelf" {
@@ -925,7 +925,7 @@ fn main_button(cx: &Ctx, item: &Block) -> Option<(Html, Html)> {
             (form)
         }
     };
-    Some((stands, button))
+    Some((Some(stands), button))
 }
 
 /// A screen of an app (ADR 87) in its frame: the app's name, which leads back
@@ -951,7 +951,7 @@ fn framed(cx: &Ctx, title: &str, frame: &Frame<'_>, blocks: &[Block]) -> Html {
     for item in blocks {
         let was = std::mem::replace(&mut marked, matches!(item, Block::Main));
         if let Some((stands, button)) = was.then(|| main_button(cx, item)).flatten() {
-            drawn.push(stands);
+            drawn.extend(stands);
             main = html! { div class="place-act" { (button) } };
         } else if !matches!(item, Block::Main) {
             drawn.push(block(cx, item));
@@ -961,7 +961,7 @@ fn framed(cx: &Ctx, title: &str, frame: &Frame<'_>, blocks: &[Block]) -> Html {
         .iter()
         .filter(|item| matches!(item, Block::Hero { .. }))
         .count();
-    let two = drawn.iter().filter(|html| !html.0.is_empty()).count() > heroes + 1;
+    let two = drawn.len() > heroes + 1;
     let name = cx.t("apps.places").replace("{app}", frame.name);
     html! {
         header class="place-head" {

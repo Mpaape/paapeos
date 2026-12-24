@@ -103,6 +103,8 @@ const FOR_MEMBERS: &[(&str, &str)] = &[
     ("GET", "/api/v1/sections/{id}/data"),
     ("GET", "/api/v1/sections/{id}/screen"),
     ("GET", "/api/v1/apps/installed/{id}/screens/{widget}"),
+    // The same as a page (ADR 87): an app they do not see is not there.
+    ("GET", "/apps/{id}/screens/{widget}"),
     ("GET", "/api/v1/apps/search"),
     // A person's own notifications (ADR 44): where a member is told of a
     // device let in as them.

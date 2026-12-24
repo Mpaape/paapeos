@@ -597,6 +597,12 @@ pub const ROUTES: &[Entry] = &[
     ),
     entry(
         "GET",
+        "/apps/{id}/screens/{widget}",
+        "open",
+        Tui::Opened,
+    ),
+    entry(
+        "GET",
         "/api/v1/sections",
         "sections",
         Tui::Gap("a reference, not a state"),

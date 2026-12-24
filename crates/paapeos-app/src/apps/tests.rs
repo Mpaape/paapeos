@@ -9,7 +9,7 @@ use paapeos_core::model::Role;
 use paapeos_core::people::OwnGrant;
 use paapeos_core::ports::{EventLog, ManualClock, ProviderResult};
 use paapeos_core::presentation::i18n::{I18n, Lang};
-use paapeos_core::presentation::ui::Cell;
+use paapeos_core::presentation::ui::{Cell, Target};
 use paapeos_core::sections::SectionDeclaration;
 use paapeos_store::MemoryStore;
 use serde_json::json;
