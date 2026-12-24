@@ -317,6 +317,12 @@ pub const ROUTES: &[Entry] = &[
     ),
     entry(
         "GET",
+        "/login/device/state",
+        "login",
+        Tui::Gap("paapeos login shows the code and waits"),
+    ),
+    entry(
+        "GET",
         "/device/enrol",
         "--",
         Tui::Gap("open the invitation on the new device"),
