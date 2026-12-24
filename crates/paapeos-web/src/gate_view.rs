@@ -227,11 +227,6 @@ fn ways(cx: &Ctx, page: &SignIn) -> Html {
     }
 }
 
-/// One fact with its name before it: "Address  grafana.example.org".
-pub(crate) fn labelled(label: &str, value: &str) -> Html {
-    html! { p class="labelled" { span { (label) } b { (value) } } }
-}
-
 fn back(cx: &Ctx, href: &str) -> Html {
     html! { a href=(href) { (cx.t("auth.back")) } }
 }
@@ -356,33 +351,29 @@ pub(crate) fn sign_in(cx: &Ctx, page: &SignIn) -> Html {
     }
 }
 
-/// What the page is for: the title under `key`, or, when `next` leads to an
-/// application behind the reverse proxy (ADR 85), its name and its address.
-fn purpose(cx: &Ctx, next: &str, key: &str) -> (String, Option<Html>) {
-    match crate::controllers::forward_auth::application_of(cx.forward_auth, next) {
-        Some(app) => (
-            cx.t("auth.continue_to").replace("{app}", app.shown()),
-            Some(labelled(cx.t("auth.address"), &app.host)),
-        ),
-        None => (cx.t(key).to_string(), None),
-    }
-}
-
 fn ordinary(cx: &Ctx, page: &SignIn, said: &dyn Fn(Html) -> Html) -> Html {
-    let (title, address) = purpose(cx, page.next, "auth.title");
+    // Signing in for an application behind the reverse proxy says which, and
+    // where it is (ADR 85).
+    let application = crate::controllers::forward_auth::application_of(cx.forward_auth, page.next);
+    let title = match application {
+        Some(app) => cx.t("auth.continue_to").replace("{app}", app.shown()),
+        None => cx.t("auth.title").to_string(),
+    };
     let title = title.as_str();
+    let at = application.map(|app| {
+        html! { p class="fact" { span { (cx.t("auth.address")) } b { (app.host) } } }
+    });
     if let (Some(provider), With::Any) = (page.provider, page.with) {
         let panel = Panel {
             title,
             close: None,
             frame: Frame::Base,
-            zone: said(match address {
-                Some(address) => address,
-                None => sentence(
+            zone: said(at.unwrap_or_else(|| {
+                sentence(
                     &cx.t("auth.with_provider_lead")
                         .replace("{provider}", provider),
-                ),
-            }),
+                )
+            })),
             acts: html! {
                 (provider_button(cx, provider, page.next, page.remembers))
                 (link(&onward("/login?with=device", page.next), cx.t("auth.with_device"), false))
@@ -398,7 +389,8 @@ fn ordinary(cx: &Ctx, page: &SignIn, said: &dyn Fn(Html) -> Html) -> Html {
         close: None,
         frame: Frame::Base,
         zone: html! {
-            @if let Some(address) = address { (address) }
+            // Read before anything is pressed.
+            @if let Some(at) = at { (at) }
             form id=(form) method="post" action=(DEVICE_LOGIN_PATH) {
                 input type="hidden" name="next" value=(page.next);
                 (name_field(cx, page.name, page.problem.is_some()))
@@ -471,13 +463,11 @@ fn setup(cx: &Ctx, page: &SignIn, registered: bool) -> Html {
 
 fn token(cx: &Ctx, page: &SignIn) -> Html {
     let form = "by-token";
-    let (title, address) = purpose(cx, page.next, "auth.with_token");
     let panel = Panel {
-        title: &title,
+        title: cx.t("auth.with_token"),
         close: None,
         frame: Frame::Base,
         zone: html! {
-            @if let Some(address) = address { (address) }
             form id=(form) method="post" action="/login" {
                 input type="hidden" name="next" value=(page.next);
                 @if page.remembers { input type="hidden" name="remember" value="on"; }
@@ -1099,7 +1089,15 @@ pub(crate) fn change(cx: &Ctx, request: &Request) -> Html {
                         @for own in Own::ALL {
                             label class="row choice box" {
                                 input type="checkbox" name=(format!("reads_{}", own.slug())) value="on" checked[access.reads.contains(&own)];
-                                span { (cx.t(&match own { Own::Apps => "own.apps_ask".to_string(), own => format!("own.{}", own.slug()) })) }
+                                span {
+                                    (cx.t(&match own { Own::Apps => "own.apps_ask".to_string(), own => format!("own.{}", own.slug()) }))
+                                    // More than reading: said where it is ticked.
+                                    @match own {
+                                        Own::Messages => { small { (cx.t("approve.replies")) } },
+                                        Own::Study => { small { (cx.t("approve.edits")) } },
+                                        _ => {},
+                                    }
+                                }
                             }
                         }
                     }

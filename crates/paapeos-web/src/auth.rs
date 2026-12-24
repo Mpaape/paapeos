@@ -2384,7 +2384,7 @@ impl Auth {
             let roster = self.roster();
             let target = roster.get(name).ok_or_else(|| {
                 DeviceLoginError::Refused(DeviceError::NotAllowed(format!(
-                    "\"{name}\" is not a person of this house"
+                    "\"{name}\" is not a user of this server"
                 )))
             })?;
             let person = Principal {
