@@ -830,11 +830,16 @@ machine_labels = { trust = "builds" }
 # adapter = "sunshine"
 # url = "http://192.0.2.40:47989"
 # health_path = "/serverinfo"
+# token_file = "/run/secrets/paapeos/tower"   # Sunshine's password, only to give the computer back
 # [services.options]
 # mac = "02:00:5e:10:00:01"      # without it, the computer cannot be woken
 # broadcast = "192.0.2.255"      # 255.255.255.255:9 without it
-# apps = ["Desktop", "Steam"]    # as Sunshine names them
+# # As Sunshine names them. One game on two computers is joined by its name,
+# # or by `game`; `game = false` is for what is no game.
+# apps = ["Desktop", "Rally", { name = "chess.exe", game = "Chess" }]
 # wake_seconds = 180             # how long a wake-up is waited for
+# username = "admin"             # with token_file: end what it streams
+# certificate_file = "/etc/paapeos/tower.pem"   # Sunshine's own cacert.pem
 
 # Consoles behind a video converter that runs gbs-control (ADR 61), shown in
 # the section games: choosing one loads its slot, and the input to choose on

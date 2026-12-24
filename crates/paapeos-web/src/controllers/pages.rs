@@ -631,6 +631,23 @@ async fn household_place(
                 ),
             }
         }
+        Target::GamePlay { game, computer } => {
+            match state
+                .service
+                .play_page(tx.asker, game, computer.as_deref(), tx.lang)
+                .await
+            {
+                Ok(found) => (
+                    StatusCode::OK,
+                    paapeos_app::screens::games::game_play(tx, &found),
+                ),
+                Err((kind, why)) => (
+                    StatusCode::from_u16(kind.status())
+                        .unwrap_or(StatusCode::INTERNAL_SERVER_ERROR),
+                    refused_screen(tx.t("games.title"), why),
+                ),
+            }
+        }
         Target::Outbox { state: filter } => {
             match state.service.outbox_screen(tx, filter.as_deref()).await {
                 Ok(screen) => (StatusCode::OK, screen),
@@ -828,6 +845,31 @@ pub(crate) async fn games_send(
         source: query.source,
         game: query.game,
         app: query.app,
+    };
+    place_page(&state, &caller, &cx, &target, false).await
+}
+
+/// Which game to play, of `?game=`.
+#[derive(serde::Deserialize)]
+pub(crate) struct PlayQuery {
+    #[serde(default)]
+    game: String,
+    #[serde(default)]
+    computer: Option<String>,
+}
+
+/// `GET /games/play?game=&computer=`: one game of the gaming computers, the
+/// computer it is played on and why (ADR 50).
+pub(crate) async fn games_play(
+    State(state): State<Shared>,
+    Extension(caller): Extension<Caller>,
+    headers: HeaderMap,
+    axum::extract::Query(query): axum::extract::Query<PlayQuery>,
+) -> Response {
+    let cx = state.ctx(&headers, &caller, Some(Module::Apps));
+    let target = Target::GamePlay {
+        game: query.game,
+        computer: query.computer,
     };
     place_page(&state, &caller, &cx, &target, false).await
 }

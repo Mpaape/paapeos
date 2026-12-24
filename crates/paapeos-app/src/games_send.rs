@@ -18,6 +18,7 @@ use paapeos_core::credentials::{holder, ActorKind};
 use paapeos_core::games::{
     SentAnswer, SentGame, SentView, SentWhat, Television, TelevisionsView, SENT_SECONDS,
 };
+use paapeos_core::gaming::game_key;
 use paapeos_core::model::{time, AuditOutcome, Role};
 use paapeos_core::people::Asker;
 use paapeos_core::ports::{AuditLog, ProviderError};
@@ -41,7 +42,9 @@ const OPENS_WITHIN: Duration = Duration::from_secs(120);
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct SendRequest {
-    /// The service id of the library or the gaming computer.
+    /// The service id of the library or the gaming computer; empty for a
+    /// game of the gaming computers on the best of them.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
     pub source: String,
     /// The game's id in the library.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -49,14 +52,12 @@ pub struct SendRequest {
     /// The application's place in the computer's declared list.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub app: Option<usize>,
+    /// A game of the gaming computers, by the id of its tile or its name.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub play: Option<String>,
     /// The television, by the id the list of them gives.
     pub television: String,
 }
-
-/// How many of the caller's last operations are looked through for one.
-const LATEST_AMONG: usize = 50;
-/// For how long the page of a game tells what became of sending it.
-const TOLD_SECONDS: u64 = 600;
 
 /// One thing to play, and where it may be sent.
 #[derive(Debug, Clone, PartialEq)]
@@ -86,6 +87,8 @@ struct Sending {
     game: SentGame,
     /// The library or the computer it is of.
     source: String,
+    /// The game of the gaming computers it is, when one was sent.
+    play: Option<String>,
     actor: String,
     /// What it is about, as the audit log names it.
     target: String,
@@ -211,6 +214,17 @@ async fn finish(
 /// Why a game was not sent: the kind, what is missing, and a sentence.
 pub(crate) type Refusal = (ErrorKind, &'static str, String);
 
+/// Whether `asker` is a person, or a device of theirs, or a program that is
+/// let in to do more than read. A device approved by a person (`ana/phone`)
+/// is them, whatever its role; an issued credential (`bot`) is no device of
+/// anybody's.
+pub(crate) fn acts_as_somebody(asker: &Asker) -> bool {
+    asker.principal().is_some_and(|actor| {
+        let theirs = asker.kind == Some(ActorKind::Client) && holder(&actor.name) != actor.name;
+        theirs || asker.is_person() || actor.role != Role::Viewer
+    })
+}
+
 impl Service {
     /// Whether `asker` may send something to `television`: whoever it is
     /// signed in as, in person or from a device of theirs; else as a rule of
@@ -224,10 +238,7 @@ impl Service {
             return false;
         };
         if holder(&actor.name) == holder(&television.principal.name) {
-            // A device approved by them (`ana/phone`) is them, whatever its
-            // role; an issued credential (`bot`) is no device of anybody's.
-            let theirs = asker.kind == Some(ActorKind::Client) && holder(&actor.name) != actor.name;
-            return theirs || asker.is_person() || actor.role != Role::Viewer;
+            return acts_as_somebody(asker);
         }
         let resource = Resource::Television(&television.device);
         if self.access.rule(&resource).is_none() {
@@ -292,19 +303,13 @@ impl Service {
             .await
             .map_err(|(kind, _, why)| (kind, why))?;
         let televisions = self.televisions_for(asker, None).await.televisions;
-        let now = time::now_unix();
-        let latest = asker.principal().and_then(|who| {
-            self.operations_of(who, LATEST_AMONG)
-                .into_iter()
-                .filter(|one| one.action == crate::actions::catalog::GAMES_SEND)
-                .filter(|one| now.saturating_sub(one.updated_unix) < TOLD_SECONDS)
-                .find(|one| {
-                    let sent = one.result.clone().map(serde_json::from_value);
-                    matches!(sent, Some(Ok(SendRequest { source: of, game: g, app: a, .. }))
-                        if of == source && g == game && a == app)
-                })
-                .and_then(|one| Some((one.state, one.detail?)))
-        });
+        let same = |sent: &serde_json::Value| {
+            matches!(serde_json::from_value(sent.clone()), Ok(SendRequest { source: of, game: g, app: a, play: None, .. })
+                if of == source && g == game && a == app)
+        };
+        let latest = self
+            .told_lately(asker, crate::actions::catalog::GAMES_SEND, same)
+            .and_then(|one| Some((one.state, one.detail?)));
         Ok(SendPage {
             what,
             source: source.to_string(),
@@ -334,11 +339,14 @@ impl Service {
                 return Err((ErrorKind::Invalid, "app", why));
             }
             let app = match app {
-                Some(place) => Some(computer.provider.apps().into_iter().nth(place).ok_or((
-                    ErrorKind::NotFound,
-                    "app",
-                    format!("{source} has no such application declared"),
-                ))?),
+                Some(place) => {
+                    let declared = computer.provider.apps().into_iter().nth(place);
+                    let none = || {
+                        let why = format!("{source} has no such application declared");
+                        (ErrorKind::NotFound, "app", why)
+                    };
+                    Some(declared.ok_or_else(none)?.name)
+                }
                 None => None,
             };
             return Ok(SentWhat::Computer {
@@ -366,12 +374,14 @@ impl Service {
         }
     }
 
-    /// The television to send to and what to play there, or why not.
+    /// The television to send to, the library or the computer to play from,
+    /// and what to play there, or why not.
     async fn to_send(
         &self,
         asker: &Asker,
         request: &SendRequest,
-    ) -> Result<(SessionRecord, SentWhat), Refusal> {
+        lang: Lang,
+    ) -> Result<(SessionRecord, String, SentWhat), Refusal> {
         let gone = || {
             let why = "no such television is signed in".to_string();
             (ErrorKind::NotFound, "television", why)
@@ -389,10 +399,30 @@ impl Service {
             let why = "only who is signed in on that television, an operator, or a person [access] lets operate it, may send a game to it";
             return Err((ErrorKind::Forbidden, "television", why.to_string()));
         }
-        let what = self
-            .sendable(asker, &request.source, request.game, request.app)
-            .await?;
-        Ok((television, what))
+        let (source, app) = match &request.play {
+            None => (request.source.clone(), request.app),
+            Some(_) if request.game.is_some() || request.app.is_some() => {
+                let why = "play takes neither game nor app".to_string();
+                return Err((ErrorKind::Invalid, "play", why));
+            }
+            // Whoever is signed in there wakes the computer, or may not.
+            Some(play) => {
+                let named = Some(request.source.as_str()).filter(|source| !source.is_empty());
+                let who = &television.principal;
+                let chosen = self.chosen_for(asker, who, play, named, lang).await;
+                let chosen = chosen.map_err(|(kind, needs, why)| match kind {
+                    ErrorKind::Forbidden => {
+                        let why = text_of(lang, "games.send.may_not_wake")
+                            .replace("{television}", &television.device);
+                        (kind, needs, why)
+                    }
+                    _ => (kind, needs, why),
+                })?;
+                (chosen.computer, Some(chosen.app))
+            }
+        };
+        let what = self.sendable(asker, &source, request.game, app).await?;
+        Ok((television, source, what))
     }
 
     /// Sends a game to a television for `asker` and begins waiting for an
@@ -410,17 +440,19 @@ impl Service {
         request: &SendRequest,
         lang: Lang,
     ) -> Result<(GamingAnswer, String), ActionError> {
-        let mut admitted: Admitted = self
-            .admit_gaming(asker, SEND_AUDIT, &request.source)
-            .await?;
-        let (television, what) = match self.to_send(asker, request).await {
+        let about = match request.source.as_str() {
+            "" => "any",
+            source => source,
+        };
+        let mut admitted: Admitted = self.admit_gaming(asker, SEND_AUDIT, about).await?;
+        let (television, source, what) = match self.to_send(asker, request, lang).await {
             Ok(found) => found,
             Err((kind, needs, why)) => {
                 let refused = self.refuse_gaming(&admitted, kind, needs, why).await?;
                 return Ok((refused, String::new()));
             }
         };
-        admitted.target = format!("{} on {}", admitted.target, television.device);
+        admitted.target = format!("{source} on {}", television.device);
         let Some(id) = crate::actions::operation_now() else {
             let why = "a game is sent by the action games_send alone".to_string();
             let refused = self
@@ -428,8 +460,9 @@ impl Service {
                 .await?;
             return Ok((refused, String::new()));
         };
+        let play = request.play.as_deref().map(game_key);
         let wakes = self
-            .computer(&request.source)
+            .computer(&source)
             .map_or(Duration::ZERO, |one| one.provider.wake_wait());
         let sending = Sending {
             game: SentGame {
@@ -441,7 +474,8 @@ impl Service {
                     .unwrap_or_default(),
                 what,
             },
-            source: request.source.clone(),
+            source,
+            play,
             actor: admitted.actor.name.clone(),
             target: admitted.target.clone(),
             television: television.device.clone(),
@@ -603,6 +637,9 @@ impl Service {
         let Some(held) = self.sends.take(session, id, after_yes) else {
             return false;
         };
+        if let (End::Opened, Some(play), Some(who)) = (end, &held.play, asker.principal()) {
+            self.started(who, play, &held.source).await;
+        }
         self.finish_there(asker, &held, end).await;
         true
     }

@@ -64,6 +64,9 @@ pub(crate) fn about(id: &str) -> Option<About> {
         CERTIFICATES_RENEW => About::Nothing,
         // It names a television, whose own rule the use case asks (ADR 50).
         GAMES_SEND => About::Nothing,
+        // The use case reads the rule of the computer it chooses, and lets
+        // who started something end it whatever their role (ADR 50).
+        GAMING_PLAY | GAMING_RELEASE => About::Nothing,
         // They name a converter, and are an operator's (ADR 61); a rule may
         // still take it from one, which the use case asks.
         CONSOLES_SELECT | CONSOLES_SET | CONSOLES_RESTORE => About::Nothing,
