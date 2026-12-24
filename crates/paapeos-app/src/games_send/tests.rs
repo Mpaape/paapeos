@@ -129,6 +129,9 @@ fn television(id: &str, name: &str, who: &str) -> SessionRecord {
         last_used_at: 0,
         expires_at: u64::MAX,
         locked_at: None,
+        approval: None,
+        undone: false,
+        never_approves: false,
         secrets: SessionSecrets::new(SecretDigest([1; 32]), 0),
         version: 0,
     }

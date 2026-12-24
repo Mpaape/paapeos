@@ -41,7 +41,7 @@ use paapeos_core::model::{time, AuditEvent, AuditOutcome, Principal, Role};
 use paapeos_core::people::Own;
 use paapeos_core::ports::{AuditLog, SessionStore};
 use paapeos_core::session::{
-    GraceSecret, IssuedSecret, SecretDigest, SecretMatch, SessionKind, SessionRecord,
+    Approval, GraceSecret, IssuedSecret, SecretDigest, SecretMatch, SessionKind, SessionRecord,
     SessionSecrets,
 };
 use std::sync::{Arc, Mutex};
@@ -185,6 +185,8 @@ pub struct NewSession {
     /// The approver's access generation, when they granted `reads` (see
     /// [`SessionRecord::owner_generation`]).
     pub owner_generation: Option<u64>,
+    /// How it was let in, when somebody approved or invited it.
+    pub approval: Option<Approval>,
     /// Whether they asked to stay signed in on this device; a program's
     /// credential always is. Ignored when sessions do not survive a
     /// restart.
@@ -215,6 +217,7 @@ impl NewSession {
             approved_by: None,
             reads: Vec::new(),
             owner_generation: None,
+            approval: None,
             remember,
         }
     }
@@ -322,6 +325,9 @@ pub enum Unlocked {
     /// There is no such session for this secret, or it is over.
     Gone,
 }
+
+/// How long an approval can be undone, in seconds.
+pub const UNDO_WITHIN: u64 = 24 * 3600;
 
 /// How long a device let in by another one waits before it may admit
 /// administrators or readers, end older sessions, change people or change
@@ -619,6 +625,9 @@ impl Sessions {
             last_used_at: now,
             expires_at: 0,
             locked_at: None,
+            approval: new.approval,
+            undone: false,
+            never_approves: false,
             secrets: SessionSecrets::new(new.secret, now),
             version: 0,
         };
@@ -821,6 +830,7 @@ impl Sessions {
         self.check(id, presented, now).await?;
         Ok(self.session(id).await?.filter(|record| {
             record.locked_at.is_some()
+                && !record.undone
                 && now < self.policy.ends_at(record)
                 && record.secrets.classify(presented, now) == SecretMatch::Current
         }))
@@ -878,6 +888,112 @@ impl Sessions {
             return Ok(Unlocked::Open(Box::new(next)));
         }
         Ok(Unlocked::Gone)
+    }
+
+    /// The devices let in within the last day that `viewer` may see at `now`,
+    /// the newest first, each with who let it in: what can still be undone.
+    ///
+    /// # Errors
+    ///
+    /// [`SessionError::Store`] when the store fails.
+    pub async fn let_in(
+        &self,
+        viewer: &Principal,
+        now: u64,
+    ) -> Result<Vec<SessionRecord>, SessionError> {
+        let mut found = self.list(viewer, now).await?;
+        found.retain(|record| {
+            record.approval.is_some() && now.saturating_sub(record.created_at) < UNDO_WITHIN
+        });
+        found.sort_by_key(|record| std::cmp::Reverse(record.created_at));
+        Ok(found)
+    }
+
+    /// Takes back the approval `approval`, given within the last day, for
+    /// `by`, who must be allowed to see the device ([`Sessions::list`]): its
+    /// session ends, and what it approved in turn. A browser's is kept for a
+    /// day, identifying nobody, so that its own page can say so
+    /// ([`Sessions::undone`]). Returns what ended, or `None` when there is
+    /// nothing to undo.
+    ///
+    /// # Errors
+    ///
+    /// As [`Sessions::revoke`].
+    pub async fn undo(
+        &self,
+        by: &Principal,
+        approval: &str,
+        now: u64,
+    ) -> Result<Option<SessionRecord>, SessionError> {
+        let named = |record: &SessionRecord| {
+            record
+                .approval
+                .as_ref()
+                .is_some_and(|given| given.id == approval)
+        };
+        let Some(record) = self.let_in(by, now).await?.into_iter().find(named) else {
+            return Ok(None);
+        };
+        // Ended as a revocation is, with its audit and what it approved.
+        if self.revoke(by, &record.id, now).await?.is_none() {
+            return Ok(None);
+        }
+        if record.kind == SessionKind::Browser {
+            let mut kept = record.clone();
+            kept.undone = true;
+            kept.locked_at = Some(now);
+            kept.expires_at = now.saturating_add(UNDO_WITHIN);
+            self.store.save(&kept, None).await.map_err(store_error)?;
+        }
+        Ok(Some(record))
+    }
+
+    /// Whether the approval of the session `id` was undone, for the browser
+    /// that presents its secret. Told once: it is forgotten then.
+    ///
+    /// # Errors
+    ///
+    /// [`SessionError::Store`] when the store fails.
+    pub async fn undone(
+        &self,
+        id: &str,
+        presented: &SecretDigest,
+        now: u64,
+    ) -> Result<bool, SessionError> {
+        let Some(record) = self.session(id).await? else {
+            return Ok(false);
+        };
+        let its = matches!(
+            record.secrets.classify(presented, now),
+            SecretMatch::Current | SecretMatch::Pending | SecretMatch::Previous
+        );
+        if !record.undone || !its {
+            return Ok(false);
+        }
+        self.store.remove(id).await.map_err(store_error)?;
+        Ok(true)
+    }
+
+    /// Whether the device that holds the session `id` answers requests, as
+    /// its holder wants.
+    ///
+    /// # Errors
+    ///
+    /// [`SessionError::Store`] when the store fails.
+    pub async fn set_never_approves(&self, id: &str, never: bool) -> Result<(), SessionError> {
+        for _ in 0..ATTEMPTS {
+            let Some(record) = self.session(id).await? else {
+                return Ok(());
+            };
+            let mut next = record.clone();
+            next.never_approves = never;
+            if record.never_approves == never || self.save_over(&next, &record).await? {
+                return Ok(());
+            }
+        }
+        Err(SessionError::Store(
+            "sessions: it was written by others at once: try again".to_string(),
+        ))
     }
 
     /// Locks `record` when it is a remembered browser's left unused too long.
@@ -1084,7 +1200,9 @@ impl Sessions {
             .await
             .map_err(store_error)?
             .into_iter()
-            .filter(|record| now < self.policy.ends_at(record) && may_see(viewer, record))
+            .filter(|record| {
+                !record.undone && now < self.policy.ends_at(record) && may_see(viewer, record)
+            })
             .collect();
         visible.sort_by(|a, b| {
             b.last_used_at
@@ -1170,7 +1288,7 @@ impl Sessions {
         let Some(record) = self.store.session(id).await.map_err(store_error)? else {
             return Ok(None);
         };
-        if now >= self.policy.ends_at(&record) || !may_see(by, &record) {
+        if record.undone || now >= self.policy.ends_at(&record) || !may_see(by, &record) {
             return Ok(None);
         }
         let target = format!("{} of {}", describe(&record), record.principal.name);
@@ -1394,6 +1512,9 @@ mod tests {
             last_used_at,
             expires_at,
             locked_at: None,
+            approval: None,
+            undone: false,
+            never_approves: false,
             secrets: SessionSecrets::new(digest(1), 0),
             version: 0,
         }

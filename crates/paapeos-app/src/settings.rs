@@ -741,6 +741,29 @@ impl Settings {
         Err(refused)
     }
 
+    /// Removes the person `name`, whom an approval created, because `by`
+    /// undid it (ADR 86). The caller says that nothing else is theirs.
+    ///
+    /// # Errors
+    ///
+    /// As a person removed from Settings.
+    pub async fn remove_admitted(&self, by: &Principal, name: &str) -> Result<(), SettingsError> {
+        let whole = Service::new(Default::default(), Vec::new(), std::time::Duration::ZERO);
+        for _ in 0..ADMITTED_NAMES {
+            let edit = Edit::RemovePerson {
+                name: name.to_string(),
+            };
+            let expected = self.current().version;
+            match self.save_as(by, expected, edit, false, &whole, false).await {
+                Err(SettingsError::Conflict { .. }) => {}
+                done => return done.map(|_| ()),
+            }
+        }
+        Err(SettingsError::Invalid(
+            "the settings are being changed: try again".to_string(),
+        ))
+    }
+
     /// Makes the change `edit` for `actor`, on top of `expected`, the
     /// version the caller read. A dry run checks and builds everything,
     /// tries the service when the change is one, and writes nothing.

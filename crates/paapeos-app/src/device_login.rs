@@ -35,13 +35,18 @@
 //! memory: a restart of the server cancels them, and the device asks again.
 //! Every request, approval, denial and expiry is audited.
 
+mod approvals;
+
+pub use approvals::{InvitationWaiting, Offered, OFFER_TTL};
+
 use crate::credentials::{granted_reads, reading};
+use crate::sessions::FirstDay;
 use crate::{ActionLimit, Admission, Throttle};
 use paapeos_core::credentials::holder;
 use paapeos_core::model::{time, AuditEvent, AuditOutcome, Principal, Role};
 use paapeos_core::people::Own;
 use paapeos_core::ports::AuditLog;
-use paapeos_core::session::{SecretDigest, SessionKind};
+use paapeos_core::session::{Approval, SecretDigest, SessionKind};
 use std::collections::HashMap;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -79,6 +84,12 @@ pub const SERVER_ORIGIN: &str = "server:approve";
 pub const REQUEST_TTL: u64 = 300;
 /// Seconds an invitation waits to be used.
 pub const INVITATION_TTL: u64 = 600;
+/// Seconds an invitation for a member waits: it may be sent to them.
+pub const MEMBER_INVITATION_TTL: u64 = 24 * 3600;
+/// The audit name of an invitation taken back before it was used.
+pub const CANCEL_ACTION: &str = "device.invite_cancel";
+/// The audit name of an approval undone before its device collected it.
+pub const UNDO_ACTION: &str = "device.undo";
 /// Seconds without an answer until the approvers may be told again, and
 /// between two times they are.
 pub const QUIET_AFTER: u64 = 60;
@@ -296,6 +307,10 @@ pub struct DeviceRequest {
     pub by_server: bool,
     /// Random bytes the verification code is made from.
     pub random: [u8; 32],
+    /// The marker of the "Add device" whose address was opened
+    /// ([`DeviceLogins::offer`]). The request is then for its owner, whatever
+    /// `name` says, and its code is always typed.
+    pub marker: Option<String>,
 }
 
 /// What a request was given.
@@ -324,6 +339,8 @@ pub struct Waiting {
     /// The three codes to choose among, one of them right, when it may be
     /// answered with a choice ([`may_choose`]). For approvers only.
     pub choices: Option<[String; 3]>,
+    /// The session whose "Add device" this one opened, if it did.
+    pub offered_by: Option<String>,
     /// What will hold the session.
     pub kind: SessionKind,
     /// A rough name for the device; empty when it could not be told.
@@ -401,6 +418,8 @@ pub struct NewInvitation {
     /// The person of the roster it is for (ADR 44), when it is not the
     /// operator's own device.
     pub person: Option<InvitedPerson>,
+    /// Whether that person was created with it.
+    pub made: bool,
 }
 
 /// Whom an invitation is for, when not the operator who makes it.
@@ -504,6 +523,8 @@ pub struct DeviceAdmission<'a> {
     pub standing: Role,
     /// Whether their browser should stay signed in.
     pub remember: bool,
+    /// Whether the person was created by this approval.
+    pub made: bool,
     /// The mandatory private notice.
     pub notice: &'a AdmissionNotice<'a>,
 }
@@ -544,6 +565,8 @@ pub struct Grant {
     pub owner_generation: Option<u64>,
     /// Whether the approver asked that a browser stay signed in.
     pub remember: bool,
+    /// What the approval is undone by.
+    pub approval: Approval,
 }
 
 /// What a poll finds.
@@ -575,6 +598,8 @@ pub enum Poll {
     Denied,
     /// Ended by an answer with another verification code.
     Mismatch,
+    /// Approved, and undone before it was collected.
+    Undone,
     /// Expired before it was collected.
     Expired,
     /// No request with this device code: never made, already collected, or
@@ -598,6 +623,10 @@ pub enum DeviceError {
     NotFound,
     /// The verification code given is not the request's: it is ended.
     Mismatch,
+    /// The approver's own device was let in today.
+    FirstDay(FirstDay),
+    /// Another device already asks with this marker.
+    Taken,
     /// The approver may not grant that role.
     NotAllowed(String),
     /// The audit log could not be written, so nothing was done.
@@ -620,6 +649,8 @@ impl std::fmt::Display for DeviceError {
             DeviceError::NotFound => {
                 f.write_str("no device is waiting with this code: it may have expired")
             }
+            DeviceError::FirstDay(day) => day.fmt(f),
+            DeviceError::Taken => f.write_str("another device read this code first"),
             DeviceError::Mismatch => f.write_str(
                 "the verification code does not match: the request is ended and nothing was granted",
             ),
@@ -644,6 +675,8 @@ enum State {
     Denied,
     /// Answered with a wrong code.
     Mismatch,
+    /// Approved, and taken back before it was collected.
+    Undone,
 }
 
 /// Who an approved device acts as: the approver for a browser, and for a
@@ -687,6 +720,8 @@ struct Pending {
     inside: bool,
     by_server: bool,
     verification: Verification,
+    /// The marker it came with, and the session that showed it.
+    offered: Option<(String, String)>,
     /// Who gave the right code and is about to decide: nobody else may.
     answered_by: Option<String>,
     /// When the approvers were last told of it.
@@ -709,7 +744,13 @@ impl Pending {
             name: self.name.clone(),
             inside: self.inside,
             digits: self.verification.code.len(),
-            choices: self.verification.choices.clone(),
+            // The device of somebody who is there: its code is typed.
+            choices: self
+                .verification
+                .choices
+                .clone()
+                .filter(|_| self.offered.is_none()),
+            offered_by: self.offered.as_ref().map(|(_, session)| session.clone()),
             kind: self.kind,
             device: self.device.clone(),
             from: self.from.clone(),
@@ -776,6 +817,7 @@ impl Pending {
 ///     setup: false,
 ///     by_server: false,
 ///     random: [9; 32],
+///     marker: None,
 /// }, 1_000).await.unwrap();
 /// let phone = Approver {
 ///     session: Some("s1".into()),
@@ -808,6 +850,8 @@ pub struct DeviceLogins {
     /// Refused admissions by actor: how many are recorded, no more.
     refusals: Throttle,
     downloads: Throttle,
+    /// What "Add device" shows, by session.
+    offers: std::sync::Mutex<Vec<approvals::Offer>>,
     /// When requests of each place were refused or answered wrongly.
     turned_away: std::sync::Mutex<HashMap<String, Vec<u64>>>,
 }
@@ -907,6 +951,7 @@ impl DeviceLogins {
             device,
             role,
             person,
+            made,
         } = new;
         let delegated = by.session.is_some() || by.origin_role != Role::Operator;
         if person.is_none() && (delegated || by.principal.role != Role::Operator) {
@@ -924,6 +969,19 @@ impl DeviceLogins {
                 "choose a device name and a human role".into(),
             ));
         }
+        if role.may_read() {
+            FirstDay::over().map_err(DeviceError::FirstDay)?;
+        }
+        let approval = Approval {
+            id: id.clone(),
+            by: by.principal.name.clone(),
+            made,
+        };
+        let lifetime = if person.is_some() && role == Role::Member {
+            MEMBER_INVITATION_TTL
+        } else {
+            INVITATION_TTL
+        };
         let mut invitations = self.invitations.lock().await;
         self.expire_invitations(&mut invitations, now).await?;
         if invitations.len() >= MAX_PENDING {
@@ -944,6 +1002,7 @@ impl DeviceLogins {
                 reads: Vec::new(),
                 owner_generation: None,
                 remember: true,
+                approval,
             },
             Some(person) => Grant {
                 principal: Principal {
@@ -960,12 +1019,13 @@ impl DeviceLogins {
                 reads: Vec::new(),
                 owner_generation: None,
                 remember: true,
+                approval,
             },
         };
         let invitation = Invitation {
             id,
             secret,
-            expires_at: now.saturating_add(INVITATION_TTL),
+            expires_at: now.saturating_add(lifetime),
             grant,
             by: by.principal.name.clone(),
             person: person.map(|person| Invited {
@@ -979,7 +1039,7 @@ impl DeviceLogins {
         )
         .await?;
         invitations.push(invitation);
-        Ok(INVITATION_TTL)
+        Ok(lifetime)
     }
 
     /// Consume once under the same lock for browser and native callers,
@@ -1120,6 +1180,7 @@ impl DeviceLogins {
                     by: invitation.by.clone(),
                     device,
                     from: invited.from.clone(),
+                    approval: None,
                 },
                 now,
             )
@@ -1198,6 +1259,7 @@ impl DeviceLogins {
             },
             refusals: Throttle::default(),
             downloads: Throttle::default(),
+            offers: std::sync::Mutex::default(),
             turned_away: std::sync::Mutex::default(),
         }
     }
@@ -1261,6 +1323,20 @@ impl DeviceLogins {
             requests.remove(index);
         }
         let hint = new.user_code.chars().skip(4).collect();
+        let offered = match &new.marker {
+            None => None,
+            Some(marker) => {
+                let session = self.offered(marker, now).ok_or(DeviceError::NotFound)?;
+                if requests.iter().any(|pending| {
+                    now < pending.expires_at
+                        && pending.offered.as_ref().is_some_and(|(m, _)| m == marker)
+                }) {
+                    self.contest(marker);
+                    return Err(DeviceError::Taken);
+                }
+                Some((marker.clone(), session))
+            }
+        };
         let taken: Vec<&Verification> = requests
             .iter()
             .filter(|pending| pending.waiting(now))
@@ -1286,6 +1362,7 @@ impl DeviceLogins {
             inside: new.inside,
             by_server: new.by_server,
             verification,
+            offered,
             answered_by: None,
             told_at: now,
         };
@@ -1391,6 +1468,9 @@ impl DeviceLogins {
                 "only an operator lets a device in for someone else".to_string(),
             ));
         }
+        if role.may_read() {
+            FirstDay::over().map_err(DeviceError::FirstDay)?;
+        }
         self.admit_lookup(who, now).await?;
         let mut requests = self.requests.lock().await;
         self.expire(&mut requests, now).await;
@@ -1401,7 +1481,9 @@ impl DeviceLogins {
         }
         let right = match answer {
             Answer::Chosen(code) => {
-                may_choose(pending.inside, pending.kind, role, whom) && pending.answers(code)
+                pending.offered.is_none()
+                    && may_choose(pending.inside, pending.kind, role, whom)
+                    && pending.answers(code)
             }
             Answer::Typed(code) => pending.answers(code),
         };
@@ -1599,7 +1681,11 @@ impl DeviceLogins {
             })
             .map(|pending| Asking {
                 verification: pending.verification.code.clone(),
-                name: pending.name.clone(),
+                // Whose it is was not typed there, and is not told.
+                name: match pending.offered {
+                    Some(_) => String::new(),
+                    None => pending.name.clone(),
+                },
                 inside: pending.inside,
                 by_server: pending.by_server,
                 requested_at: pending.requested_at,
@@ -1786,6 +1872,11 @@ impl DeviceLogins {
                     owner_generation: by.owner_generation.filter(|_| !reads.is_empty()),
                     reads,
                     remember,
+                    approval: Approval {
+                        id: pending.id.clone(),
+                        by: by.principal.name.clone(),
+                        made: false,
+                    },
                 })),
             ),
             Decision::Deny => (DENY_ACTION, pending.describe(), State::Denied),
@@ -1846,6 +1937,7 @@ impl DeviceLogins {
             identity_generation,
             standing,
             remember,
+            made,
             notice,
         } = admission;
         if !by.principal.role.may_act() {
@@ -1889,6 +1981,11 @@ impl DeviceLogins {
             reads: Vec::new(),
             owner_generation: None,
             remember,
+            approval: Approval {
+                id: pending.id.clone(),
+                by: by.principal.name.clone(),
+                made,
+            },
         }));
         let admitted = Admitted {
             person: person.name.clone(),
@@ -1913,6 +2010,7 @@ impl DeviceLogins {
                     by: admitted.by.clone(),
                     device: admitted.device.clone(),
                     from: admitted.from.clone(),
+                    approval: None,
                 },
                 now,
             )
@@ -1997,11 +2095,12 @@ impl DeviceLogins {
                     expires_at: pending.expires_at,
                 })
             }
-            State::Denied | State::Mismatch => requests.remove(index),
+            State::Denied | State::Mismatch | State::Undone => requests.remove(index),
         };
         Ok(match decided.state {
             State::Denied => Poll::Denied,
             State::Mismatch => Poll::Mismatch,
+            State::Undone => Poll::Undone,
             State::Founding | State::Waiting | State::Approved(_) | State::Collecting(_) => {
                 Poll::Invalid
             }
@@ -2182,7 +2281,9 @@ impl DeviceLogins {
                 let what = match pending.state {
                     State::Approved(_) | State::Collecting(_) => "approved but never collected",
                     State::Founding => "approved as the first administrator, but no name was given",
-                    State::Denied | State::Mismatch => "denied, and the device never asked again",
+                    State::Denied | State::Mismatch | State::Undone => {
+                        "denied, and the device never asked again"
+                    }
                     State::Waiting => "nobody approved it in time",
                 };
                 let expired = event(
@@ -2245,6 +2346,11 @@ fn local_grant(pending: &Pending, person: &Principal, generation: u64) -> Grant 
         reads: Vec::new(),
         owner_generation: None,
         remember: pending.kind == SessionKind::Browser,
+        approval: Approval {
+            id: pending.id.clone(),
+            by: SERVER.to_string(),
+            made: false,
+        },
     }
 }
 

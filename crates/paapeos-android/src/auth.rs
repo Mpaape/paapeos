@@ -392,6 +392,7 @@ mod tests {
             last_used_at: "2026-12-01T00:00:00Z".into(),
             expires_at: "2027-12-01T00:00:00Z".into(),
             signed_out: false,
+            never_approves: false,
             current,
         };
         let list = SessionList {
