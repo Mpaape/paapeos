@@ -108,6 +108,19 @@ subjects:
     name: paapeos
     namespace: paapeos
 ---
+# What paapeOS keeps itself: its users, the signed-in devices, the audit log.
+# The cluster's default storage class; one writer, so ReadWriteOnce is enough.
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: paapeos-state
+  namespace: paapeos
+spec:
+  accessModes: [ReadWriteOnce]
+  resources:
+    requests:
+      storage: 1Gi
+---
 apiVersion: apps/v1
 kind: Deployment
 metadata:
@@ -136,6 +149,8 @@ spec:
       securityContext:
         runAsNonRoot: true
         runAsUser: 65532
+        # The volume of the state belongs to the account paaped runs as.
+        fsGroup: 65532
         seccompProfile:
           type: RuntimeDefault
       containers:
@@ -171,6 +186,8 @@ spec:
             - name: config
               mountPath: /etc/paapeos
               readOnly: true
+            - name: state
+              mountPath: /var/lib/paapeos
             # The root filesystem is read-only: updates read images' layers
             # one at a time into /tmp ([updates.limits] layer_mib, 512 MiB
             # by default), and only when image_contents is on.
@@ -180,6 +197,9 @@ spec:
         - name: config
           configMap:
             name: paapeos-config
+        - name: state
+          persistentVolumeClaim:
+            claimName: paapeos-state
         - name: tmp
           emptyDir:
             sizeLimit: 1Gi
