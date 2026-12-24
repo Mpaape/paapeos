@@ -24,4 +24,37 @@ jobs:
       contents: read
     uses: ./.github/workflows/ci.yml
     with:
-      check-only: true
+      check-only: false
+  windows:
+    name: windows ${{ matrix.part }}
+    runs-on: windows-latest
+    permissions:
+      contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [unit, server]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup-rust
+        with:
+          cache-key: tests
+      - name: Test
+        shell: bash
+        run: |
+          mkdir -p "$RUNNER_TEMP/t"; export TMP="$(cygpath -w "$RUNNER_TEMP/t")"; export TEMP="$TMP"
+          if [ "${{ matrix.part }}" = unit ]; then
+            cargo test --workspace --exclude paaped --all-targets --locked --no-fail-fast
+          else
+            cargo build --locked -p paaped --examples
+            export PAAPEOS_SHELL_CHROMIUM="$(command -v chrome || echo 'C:/Program Files/Google/Chrome/Application/chrome.exe')"
+            export PAAPEOS_SHELL_SHOTS="$PWD/shots"
+            cargo test -p paaped --all-targets --locked --no-fail-fast
+          fi
+      - name: What was left
+        if: always()
+        shell: bash
+        run: |
+          cd "$RUNNER_TEMP/t"; echo "LEFT $(ls -A | grep -c '^paapeos-') paapeos entries"; ls -lA; find . -path './paapeos-*' | head -200
