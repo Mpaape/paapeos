@@ -973,7 +973,7 @@ mod tests {
         );
         assert_eq!(
             say("failed", json!({"reason":"client_error"}), en),
-            "Failed: something went wrong with the download."
+            "Failed: the download failed."
         );
         assert_eq!(
             say("stuck", json!({"reason":"no_release"}), en),
@@ -1031,7 +1031,7 @@ mod tests {
         assert_eq!(row.items()[3].leads, Leads::Nowhere);
         assert_eq!(
             row.items()[3].lines,
-            ["You can wait, or ask whoever looks after the house."],
+            ["You can wait, or ask the administrator."],
             "and not the manager's own sentence"
         );
         let many: Vec<_> = (0..12)
@@ -1087,9 +1087,9 @@ mod tests {
             said(&subtitles(&listing, "pt", pt)),
             [
                 one("Legendas", "Legendas: Inglês", &[]),
-                one("Português", "Não tem", &["Pedir Português"]),
+                one("Português", "Não há", &["Pedir Português"]),
                 one("Inglês", "Pronta", &[]),
-                one("Espanhol", "Não tem", &["Pedir Espanhol"]),
+                one("Espanhol", "Não há", &["Pedir Espanhol"]),
             ]
         );
         assert_eq!(
@@ -1107,7 +1107,7 @@ mod tests {
         assert!(!listing.searching());
         assert_eq!(
             said(&subtitles(&listing, "en", en))[3],
-            one("Portuguese", "Found: it is there when you watch.", &[])
+            one("Portuguese", "Subtitle found.", &[])
         );
         listing.sources[0].asks[0].state = "not_found".into();
         assert_eq!(

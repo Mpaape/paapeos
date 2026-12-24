@@ -164,7 +164,7 @@ In a container, `localhost` is the container's own, not the machine's.
 
 ## 3. Read the Security page
 
-One sentence ("Everything stays in the house", or "2 things to look at"),
+One sentence ("Every service is reached as declared", or "2 items to check"),
 then the list with the correction next to each finding, then what is not
 known, then every service. `paapeos security` shows the same; MCP has the
 `security` tool.

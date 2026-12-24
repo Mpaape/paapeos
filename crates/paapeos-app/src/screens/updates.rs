@@ -1455,12 +1455,12 @@ mod tests {
         let (both, health) = sentence(vec![free(), old(), new()]);
         assert_eq!(
             both,
-            "1 update needs you · 2 newer versions held back by the version of paapeOS"
+            "1 update needs action · 2 newer versions held back by the version of paapeOS"
         );
         assert_eq!(health, Health::Degraded);
         let (held, health) = sentence(vec![old()]);
         assert_eq!(held, "1 newer version held back by the version of paapeOS");
         assert_eq!(health, Health::Up, "nobody has to do anything here");
-        assert_eq!(sentence(vec![free()]).0, "1 update needs you");
+        assert_eq!(sentence(vec![free()]).0, "1 update needs action");
     }
 }

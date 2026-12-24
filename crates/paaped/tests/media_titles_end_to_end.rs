@@ -250,7 +250,7 @@ async fn a_member_opens_the_films_they_were_given_and_no_others() {
     let order = [
         "Season 2, episode 2: Part 2",
         "Continue watching",
-        "Just arrived",
+        "Recently added",
         "Films</h2>",
         "in Films",
         "Series at home",
@@ -426,7 +426,7 @@ async fn a_title_is_sent_to_the_television_from_its_page_and_only_what_was_seen_
     let (status, drawn) = page(lab, path, &ana).await;
     assert_eq!(status, 200, "{drawn}");
     assert!(
-        drawn.contains("Whoever looks after the house can allow watching from here."),
+        drawn.contains("The administrator can allow watching from here."),
         "{drawn}"
     );
     assert!(!drawn.contains(TELEVISION), "{drawn}");
@@ -473,7 +473,7 @@ async fn a_title_is_sent_to_the_television_from_its_page_and_only_what_was_seen_
     )
     .await;
     assert!(
-        drawn.contains("The film did not start by itself."),
+        drawn.contains("The film did not start automatically."),
         "{drawn}"
     );
     assert!(!drawn.contains("Playing on"), "{drawn}");

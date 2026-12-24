@@ -475,7 +475,7 @@ household = { may = "read", only = ["media"] }
             ACCESS_SET,
             "\"version\":4",
             "family-wiki",
-            "with the household",
+            "with all users",
             "by their role",
             "the service itself decides who gets in at its own address",
         ] {
