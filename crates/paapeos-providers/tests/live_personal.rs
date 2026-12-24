@@ -25,10 +25,10 @@ where
     F: FnOnce(String) -> Fut,
     Fut: Future<Output = Result<T, ProviderError>>,
 {
-    let file = std::env::temp_dir().join(format!("paapeos-live-{name}-{}", std::process::id()));
+    let file = tempfile::TempDir::with_prefix(format!("paapeos-live-{name}-")).unwrap();
+    let file = file.path().join("d");
     std::fs::write(&file, key).expect("a file");
     let answer = ask(file.to_str().expect("a UTF-8 path").to_string()).await;
-    std::fs::remove_file(file).ok();
     assert!(
         matches!(answer, Err(ProviderError::Unauthorized(_))),
         "{answer:?}"

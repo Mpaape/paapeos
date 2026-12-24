@@ -42,7 +42,8 @@ fn the_folders_are_in_the_local_data_directory() {
 
 #[test]
 fn a_folder_is_prepared_for_the_user_only() {
-    let base = std::env::temp_dir().join(format!("paapeos-desktop-profile-{}", std::process::id()));
+    let base = tempfile::TempDir::with_prefix("paapeos-desktop-profile-").unwrap();
+    let base = base.path().join("d");
     let dir = base.join("shell").join("abc");
     prepare(&dir).unwrap();
     assert!(dir.is_dir());
@@ -60,5 +61,4 @@ fn a_folder_is_prepared_for_the_user_only() {
         let mode = std::fs::metadata(&dir).unwrap().permissions().mode() & 0o777;
         assert_eq!(mode, 0o700);
     }
-    std::fs::remove_dir_all(&base).unwrap();
 }

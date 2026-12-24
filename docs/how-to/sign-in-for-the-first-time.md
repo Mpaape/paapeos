@@ -24,7 +24,7 @@ You need:
    |---|---|
    | Kubernetes | `kubectl exec -it -n paapeos deploy/paapeos -- paaped approve` |
    | Container | `docker exec -it paapeos paaped approve` |
-   | System service | `sudo paaped approve` (on Windows, in an elevated terminal, `paaped approve`) |
+   | System service | `sudo paaped approve` (on Windows, in an elevated PowerShell, with the whole path of `paaped`) |
 
    The server's log has the same line at each start until somebody signed in.
 3. The command shows which device asks, from where and since when. If that is

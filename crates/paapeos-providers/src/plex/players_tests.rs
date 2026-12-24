@@ -6,7 +6,6 @@ use paapeos_core::ports::MediaProvider;
 use reqwest::Client;
 use serde_json::json;
 use std::collections::HashMap;
-use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 
 const TOKEN: &str = "fixture-plex-token";
@@ -36,17 +35,8 @@ struct Answers {
     makes_tokens: bool,
 }
 
-/// The file with the token, gone with the test.
-struct TokenFile(PathBuf);
-
-impl Drop for TokenFile {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_file(&self.0);
-    }
-}
-
 /// A server with one player, which writes down what it is asked.
-async fn server(answers: Answers) -> (Plex, Arc<Mutex<Vec<Seen>>>, TokenFile) {
+async fn server(answers: Answers) -> (Plex, Arc<Mutex<Vec<Seen>>>, tempfile::TempDir) {
     let seen = Arc::new(Mutex::new(Vec::new()));
     let notes = seen.clone();
     let app = axum::Router::new().fallback(move |method: Method, uri: Uri, headers: HeaderMap| {
@@ -74,7 +64,8 @@ async fn server(answers: Answers) -> (Plex, Arc<Mutex<Vec<Seen>>>, TokenFile) {
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let address = listener.local_addr().unwrap();
     tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
-    let token_file = std::env::temp_dir().join(format!("paapeos-plex-players-{}", address.port()));
+    let guard = tempfile::TempDir::with_prefix("paapeos-plex-players-").unwrap();
+    let token_file = guard.path().join("d");
     std::fs::write(&token_file, TOKEN).unwrap();
     let mut plex = Plex::new(
         Client::new(),
@@ -86,7 +77,7 @@ async fn server(answers: Answers) -> (Plex, Arc<Mutex<Vec<Seen>>>, TokenFile) {
     .with_players(Some("https://media.example.org"), None)
     .unwrap();
     plex.companion.patience = Duration::from_millis(300);
-    (plex, seen, TokenFile(token_file))
+    (plex, seen, guard)
 }
 
 async fn answer(line: &str, answers: Answers) -> Response {

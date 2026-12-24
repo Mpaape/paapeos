@@ -1488,7 +1488,8 @@ async fn a_device_let_in_today_changes_nobodys_authority_and_still_adds_a_member
             "{told}: {refused:?}"
         );
     }
-    let as_reader = settings.admit_person(&operator(), "Bo", Role::Viewer, false);
+    let eva = operator();
+    let as_reader = settings.admit_person(&eva, "Bo", Role::Viewer, false);
     let as_reader = within(context, as_reader).await;
     assert!(matches!(as_reader, Err(SettingsError::Forbidden(_))));
     assert_eq!(load(store.as_ref()).await.unwrap().version, version);

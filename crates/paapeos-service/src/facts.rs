@@ -331,8 +331,8 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn a_program_in_a_linked_directory_is_known_where_it_is() {
-        let dir = std::env::temp_dir().join(format!("paapeos-linked-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
+        let dir = tempfile::TempDir::with_prefix("paapeos-linked-").unwrap();
+        let dir = dir.path().join("d");
         std::fs::create_dir_all(dir.join("data/bin")).unwrap();
         std::os::unix::fs::symlink(dir.join("data"), dir.join("local")).unwrap();
         let real = dir.join("data/bin/demo-agent");
@@ -347,7 +347,6 @@ mod tests {
         assert_ne!(resolved(&named), named.canonicalize().unwrap());
         let nowhere = dir.join("none/bin/demo-agent");
         assert_eq!(resolved(&nowhere), nowhere);
-        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]

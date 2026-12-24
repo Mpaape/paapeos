@@ -102,7 +102,7 @@ async fn the_approval_page_never_forgets_whom_the_device_is_for() {
         last = open(&server, &phone, "/device?code=BCDF-GHJK&for=ana").await;
     }
     assert_eq!(last.status, StatusCode::TOO_MANY_REQUESTS);
-    assert!(last.body.contains("Too many attempts. Wait "));
+    assert!(last.body.contains("Too many attempts. <br>Wait "));
 }
 
 #[tokio::test]

@@ -497,7 +497,8 @@ mod tests {
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let address = listener.local_addr().unwrap();
         tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
-        let key = std::env::temp_dir().join(format!("paapeos-arr-{}", address.port()));
+        let key = tempfile::TempDir::with_prefix("paapeos-arr-").unwrap();
+        let key = key.path().join("d");
         std::fs::write(&key, "fixture-key").unwrap();
         let films = Arr::new(
             Client::new(),
@@ -507,7 +508,6 @@ mod tests {
             key.clone(),
         );
         let found = films.fetching().await;
-        let _ = std::fs::remove_file(key);
         (found, asked.load(Ordering::SeqCst))
     }
 

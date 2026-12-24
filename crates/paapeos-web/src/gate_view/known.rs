@@ -28,6 +28,7 @@ pub(crate) fn signed_out(cx: &Ctx, auth: &Auth, known: &Locked, next: &str) -> H
     let form = "known";
     let panel = Panel {
         title: cx.t("out.title"),
+        close: None,
         frame: Frame::Base,
         zone: html! {
             form id=(form) method="post" action="/login/known" {
@@ -247,6 +248,7 @@ pub(crate) fn enrol(cx: &Ctx, view: &EnrolView, own_authority: bool) -> Html {
     let mut panel = match view {
         EnrolView::Offer => Panel {
             title: cx.t("invite.title"),
+            close: None,
             frame: Frame::Base,
             zone: html! {
                 (missing)
@@ -274,6 +276,7 @@ pub(crate) fn enrol(cx: &Ctx, view: &EnrolView, own_authority: bool) -> Html {
         },
         EnrolView::Gone => Panel {
             title: cx.t("invite.expired.title"),
+            close: None,
             frame: Frame::Base,
             zone: html! {
                 form id="ask" method="post" action=(DEVICE_LOGIN_PATH) {
@@ -289,6 +292,7 @@ pub(crate) fn enrol(cx: &Ctx, view: &EnrolView, own_authority: bool) -> Html {
         },
         EnrolView::SignedIn => Panel {
             title: cx.t("invite.title"),
+            close: None,
             frame: Frame::Base,
             zone: sentence(cx.t("invite.signed_in")),
             acts: html! {
@@ -299,6 +303,7 @@ pub(crate) fn enrol(cx: &Ctx, view: &EnrolView, own_authority: bool) -> Html {
         },
         EnrolView::NoApplication | EnrolView::Busy | EnrolView::Unavailable => Panel {
             title: cx.t("invite.title"),
+            close: None,
             frame: Frame::Base,
             zone: wrong(match view {
                 EnrolView::NoApplication => "invite.no_app",

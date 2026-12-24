@@ -152,10 +152,10 @@ mod tests {
     use super::*;
 
     /// A directory of its own with `files` written in the order given.
-    fn directory(name: &str, files: &[(&str, &str)]) -> PathBuf {
-        let root =
-            std::env::temp_dir().join(format!("paapeos-cli-pack-{}-{name}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&root);
+    fn directory(temps: &tempfile::TempDir, name: &str, files: &[(&str, &str)]) -> PathBuf {
+        let root = temps
+            .path()
+            .join(format!("paapeos-cli-pack-{}-{name}", std::process::id()));
         for (path, content) in files {
             let path = root.join(path);
             std::fs::create_dir_all(path.parent().unwrap()).unwrap();
@@ -170,6 +170,7 @@ mod tests {
 
     #[test]
     fn the_same_content_packs_to_the_same_bytes() {
+        let temps = tempfile::TempDir::with_prefix("paapeos-cli-pack-").unwrap();
         let long = format!("deep/{}.txt", "n".repeat(150));
         let files = [
             ("b.txt", "two"),
@@ -177,10 +178,10 @@ mod tests {
             ("sub/c.txt", "three"),
             (long.as_str(), "far"),
         ];
-        let first = directory("first", &files);
+        let first = directory(&temps, "first", &files);
         let mut reversed = files;
         reversed.reverse();
-        let second = directory("second", &reversed);
+        let second = directory(&temps, "second", &reversed);
         // Another time on disk changes nothing.
         File::options()
             .write(true)
@@ -215,15 +216,14 @@ mod tests {
         std::fs::write(second.join("a.txt"), "uno").unwrap();
         assert_ne!(bytes(&first), bytes(&second));
         assert!(pack(&first.join("a.txt"), Vec::new()).is_err());
-        let _ = std::fs::remove_dir_all(first);
-        let _ = std::fs::remove_dir_all(second);
     }
 
     #[cfg(unix)]
     #[test]
     fn a_link_stays_a_link() {
-        let outside = directory("outside", &[("secret.txt", "not to be sent")]);
-        let root = directory("linked", &[("a.txt", "one")]);
+        let temps = tempfile::TempDir::with_prefix("paapeos-cli-pack-").unwrap();
+        let outside = directory(&temps, "outside", &[("secret.txt", "not to be sent")]);
+        let root = directory(&temps, "linked", &[("a.txt", "one")]);
         std::os::unix::fs::symlink(&outside, root.join("out")).unwrap();
         let packed = bytes(&root);
         let mut archive = tar::Archive::new(packed.as_slice());
@@ -242,13 +242,12 @@ mod tests {
             entries,
             [("a.txt".to_string(), false), ("out".to_string(), true)]
         );
-        let _ = std::fs::remove_dir_all(outside);
-        let _ = std::fs::remove_dir_all(root);
     }
 
     #[test]
     fn the_temporary_file_is_removed() {
-        let root = directory("temporary", &[("a.txt", "one")]);
+        let temps = tempfile::TempDir::with_prefix("paapeos-cli-pack-").unwrap();
+        let root = directory(&temps, "temporary", &[("a.txt", "one")]);
         let mut packed = Packed::new(&root).unwrap();
         let path = packed.path.clone();
         let mut read = Vec::new();
@@ -256,6 +255,5 @@ mod tests {
         assert_eq!(read, bytes(&root));
         drop(packed);
         assert!(!path.exists());
-        let _ = std::fs::remove_dir_all(root);
     }
 }

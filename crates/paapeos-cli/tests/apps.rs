@@ -84,9 +84,10 @@ async fn serve() -> String {
     format!("http://{address}")
 }
 
-fn scratch(name: &str) -> PathBuf {
-    let dir = std::env::temp_dir().join(format!("paapeos-cli-apps-{}-{name}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&dir);
+fn scratch(files: &tempfile::TempDir, name: &str) -> PathBuf {
+    let dir = files
+        .path()
+        .join(format!("paapeos-cli-apps-{}-{name}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
     dir
 }
@@ -108,8 +109,9 @@ async fn run(args: &[&str], config: &Path) -> Result<String, CliError> {
 
 #[tokio::test]
 async fn an_operator_installs_and_a_viewer_is_notified() {
+    let files = tempfile::TempDir::with_prefix("paapeos-cli-apps-").unwrap();
     let url = serve().await;
-    let dir = scratch("install");
+    let dir = scratch(&files, "install");
     let config = dir.join("config.toml");
     let manifest = dir.join("paapeos-app.toml");
     std::fs::write(&manifest, LINK).unwrap();
