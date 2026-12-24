@@ -1437,7 +1437,7 @@ async fn the_first_administrator_is_added_where_there_was_none() {
 /// roster, the administrator it may not admit, or take the owner out.
 #[tokio::test]
 async fn a_device_let_in_today_changes_nobodys_authority_and_still_adds_a_member() {
-    let (settings, store, _fake) = setup(Policy::default());
+    let (settings, store) = house();
     let person = |name: &str, role: Option<Role>, new: bool| Edit::Person {
         name: name.into(),
         display: None,
@@ -1445,15 +1445,13 @@ async fn a_device_let_in_today_changes_nobodys_authority_and_still_adds_a_member
         sees: None,
         new,
     };
-    settings
-        .save(
-            &operator(),
-            0,
-            person("eva", Some(Role::Viewer), true),
-            false,
-        )
-        .await
-        .unwrap();
+    for (before, name, role) in [(0, "kim", Role::Operator), (1, "eva", Role::Viewer)] {
+        let added = person(name, Some(role), true);
+        settings
+            .save(&operator(), before, added, false)
+            .await
+            .unwrap();
+    }
     let today = crate::sessions::FirstDay {
         since: time::now_unix(),
     };
@@ -1461,7 +1459,7 @@ async fn a_device_let_in_today_changes_nobodys_authority_and_still_adds_a_member
     let member = person("ana", Some(Role::Member), true);
     let version = within(
         context.clone(),
-        settings.save(&operator(), 1, member, false),
+        settings.save(&operator(), 2, member, false),
     )
     .await
     .unwrap()
