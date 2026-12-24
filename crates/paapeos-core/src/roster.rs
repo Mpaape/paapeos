@@ -352,13 +352,15 @@ impl Roster {
         Ok(roster)
     }
 
-    /// Notes the accounts `listed` as those of `name`, each once.
+    /// Notes the accounts `listed` as those of `name`, each once. An error
+    /// says which one by its place: it goes to the server's log, where no
+    /// address is written.
     fn take_accounts(&mut self, name: &str, listed: &[String]) -> Result<Vec<String>, String> {
         let mut theirs = Vec::new();
-        for text in listed {
+        for (place, text) in (1..).zip(listed) {
             let address = account_address(text).ok_or_else(|| {
                 format!(
-                    "people.{name}.accounts: {text:?} is not an address (one @, at most {ACCOUNT_LEN} characters, no space)"
+                    "people.{name}.accounts: number {place} is not an address (one @, at most {ACCOUNT_LEN} characters, no space)"
                 )
             })?;
             if theirs.contains(&address) {
@@ -366,7 +368,7 @@ impl Roster {
             }
             if let Some(other) = self.accounts.insert(address.clone(), name.to_string()) {
                 return Err(format!(
-                    "people.{name}.accounts: {address:?} is also in people.{other}.accounts; an account belongs to one person"
+                    "people.{name}.accounts: number {place} is also in people.{other}.accounts; an account belongs to one person"
                 ));
             }
             theirs.push(address);
@@ -623,6 +625,7 @@ mod tests {
         ] {
             let error = Roster::from_table(&table(&ana(wrong))).unwrap_err();
             assert!(error.starts_with("people.ana.accounts"), "{wrong}: {error}");
+            assert!(!error.contains("ana@"), "no address in a log: {error}");
         }
         let two = format!(
             "{}[people.bo]\nrole = \"viewer\"\naccounts = [\"ANA@example.com\"]\n",
@@ -633,6 +636,7 @@ mod tests {
             error.contains("people.ana.accounts") && error.contains("people.bo.accounts"),
             "{error}"
         );
+        assert!(!error.contains("example.com"), "{error}");
     }
 
     #[test]
