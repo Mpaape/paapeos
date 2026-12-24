@@ -3,6 +3,8 @@
 //! an expired token, a replayed state or nonce, an unsigned or HMAC token,
 //! a key rollover, a mix-up, and a forged back-channel logout.
 
+mod accounts;
+
 use super::*;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use base64::Engine;
@@ -165,6 +167,7 @@ impl FakeProvider {
                 id_token_signing_alg_values_supported: None,
                 authorization_response_iss_parameter_supported: None,
                 backchannel_logout_supported: Some(true),
+                claims_supported: None,
             }),
             published: Mutex::new(keys.iter().map(|key| key.jwk()).collect()),
             tokens: Mutex::new(HashMap::new()),
@@ -258,6 +261,7 @@ fn config() -> SsoConfig {
         userinfo: false,
         logout: true,
         reauthenticate_after: 7 * 24 * 3600,
+        confirm: Confirm::Authentication,
     }
 }
 

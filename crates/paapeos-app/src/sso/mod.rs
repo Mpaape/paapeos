@@ -31,21 +31,30 @@
 //! ([`Sso::logout_target`]). A name belongs to the first subject that signs
 //! in with it.
 //!
+//! Somebody whose address is an account of a person of the roster signs in
+//! as that person instead, with the role the roster gives them, whatever
+//! their groups say (ADR 84, [`Sso::person_of`]).
+//!
 //! [RFC 9207]: https://www.rfc-editor.org/rfc/rfc9207
 
+mod accounts;
 mod jws;
 #[cfg(test)]
 mod tests;
 
+pub(crate) use accounts::cut_event;
+use accounts::Bound;
+pub use accounts::{Link, BOUND_ACTION, UNLINK_ACTION};
 use jws::{JwsError, Verified};
 use paapeos_core::identity::{
     ClaimValue, Claims, CodeExchange, IdentityProvider, JwkSet, ProviderMetadata,
 };
 use paapeos_core::model::{time, AuditEvent, AuditOutcome, Principal, Role};
 use paapeos_core::ports::{AuditLog, ProviderError, StateStore};
+use paapeos_core::roster::Roster;
 use sha2::{Digest, Sha256};
 use std::collections::HashMap;
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, RwLock};
 
 /// The audit action of a refused single sign-on.
 pub const SIGN_IN_ACTION: &str = "sso.sign_in";
@@ -144,6 +153,21 @@ impl RoleMapping {
     }
 }
 
+/// What proves that somebody is at the provider now, before a role that may
+/// act is granted (ADR 84).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum Confirm {
+    /// They authenticated there again just now, and the provider says when
+    /// (`auth_time`). One that never says cannot prove it, and nothing else
+    /// is taken in its place.
+    #[default]
+    Authentication,
+    /// They chose the same account there again just now. It proves that this
+    /// browser holds the person's session at the provider, which a copied
+    /// cookie of paapeOS does not; not that they typed a password.
+    Session,
+}
+
 /// How paapeOS signs people in with a provider: the `[auth.oidc]` section,
 /// checked.
 #[derive(Clone)]
@@ -172,8 +196,11 @@ pub struct SsoConfig {
     /// How long one sign-in with the provider is trusted, in seconds: the
     /// session it opens, and every device that session approves, ends this
     /// long after it, and the person signs in with the provider again,
-    /// which reads their groups again.
+    /// which reads their groups again. Not for a person signed in by one of
+    /// their accounts, whose role is the roster's (ADR 84).
     pub reauthenticate_after: u64,
+    /// What proves that somebody is at the provider now.
+    pub confirm: Confirm,
 }
 
 impl SsoConfig {
@@ -217,6 +244,7 @@ impl std::fmt::Debug for SsoConfig {
             .field("userinfo", &self.userinfo)
             .field("logout", &self.logout)
             .field("reauthenticate_after", &self.reauthenticate_after)
+            .field("confirm", &self.confirm)
             .finish()
     }
 }
@@ -256,12 +284,19 @@ pub struct Callback {
 /// Someone the provider signed in, and what to do next.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SignedIn {
-    /// Who, with the role the mapping gave.
+    /// Who: a person of the roster with their role there, or somebody with
+    /// the role the mapping gave.
     pub principal: Principal,
+    /// Whether it is a person of the roster, by one of their accounts
+    /// (ADR 84).
+    pub of_roster: bool,
     /// What their session carries:
-    /// `oidc:<provider>:<role mapping>:<subject>:<signed in at>[f][:<session>]`,
+    /// `oidc:<provider>:<role mapping>:<subject>:<signed in at>[f|s][:<session>]`,
     /// fingerprints only, and the time of this sign-in in unix seconds,
-    /// marked `f` when the person authenticated at the provider during it.
+    /// marked `f` when the person authenticated at the provider during it,
+    /// and `s` when they confirmed their session there ([`Confirm`]). For a
+    /// person of the roster, a fingerprint of who they are stands where the
+    /// role mapping does.
     pub origin: String,
     /// The local page to go to.
     pub next: String,
@@ -291,34 +326,38 @@ pub fn identity(origin: &str) -> Option<String> {
     Some(format!("{provider}:{subject}"))
 }
 
-/// The parts of a session's origin after `oidc:<provider>:<role mapping>:`:
-/// `<subject>:<signed in at>[f][:<session>]`, where `f` marks a sign-in in
-/// which the person authenticated at the provider just then.
+/// The parts of a session's origin after `oidc:<provider>:`:
+/// `<role mapping>:<subject>:<signed in at>[f|s][:<session>]`, where the
+/// mark is what the person proved at the provider just then.
 struct OriginParts<'a> {
+    /// The fingerprint of the role mapping, or of the person of the roster.
+    mapping: &'a str,
     subject: &'a str,
     signed_in_at: u64,
-    fresh: bool,
+    proved: Option<Confirm>,
     session: Option<&'a str>,
 }
 
 impl<'a> OriginParts<'a> {
     fn parse(rest: &'a str) -> Option<OriginParts<'a>> {
         let mut parts = rest.split(':');
+        let mapping = parts.next()?;
         let subject = parts.next().filter(|subject| !subject.is_empty())?;
         let time = parts.next()?;
-        let (time, fresh) = match time.strip_suffix('f') {
-            Some(time) => (time, true),
-            None => (time, false),
-        };
+        let marked = |mark: char, proof| Some((time.strip_suffix(mark)?, Some(proof)));
+        let (time, proved) = marked('f', Confirm::Authentication)
+            .or_else(|| marked('s', Confirm::Session))
+            .unwrap_or((time, None));
         let signed_in_at = time.parse().ok()?;
         let session = parts.next();
         if parts.next().is_some() {
             return None;
         }
         Some(OriginParts {
+            mapping,
             subject,
             signed_in_at,
-            fresh,
+            proved,
             session,
         })
     }
@@ -362,6 +401,21 @@ pub enum SsoError {
     Token(String),
     /// Signed in at the provider, but given no role here.
     NotAllowed(String),
+    /// The address is a person's account here, and the provider does not say
+    /// that it checked it.
+    NotVerified(String),
+    /// The address is a person's account here, and belongs to another
+    /// account at the provider.
+    AccountTaken(String),
+    /// Asked to confirm who they are, somebody came back as another account.
+    /// The session they had stays; `next` is the page they came from.
+    OtherAccount {
+        /// The local page.
+        next: String,
+    },
+    /// The provider never says when somebody authenticated, so it cannot
+    /// prove that they did just now.
+    NoProof,
 }
 
 impl std::fmt::Display for SsoError {
@@ -372,7 +426,15 @@ impl std::fmt::Display for SsoError {
             SsoError::State(why) => write!(f, "this sign-in cannot be completed: {why}"),
             SsoError::Refused(why) => write!(f, "the identity provider refused: {why}"),
             SsoError::Token(why) => write!(f, "the identity provider's token was refused: {why}"),
-            SsoError::NotAllowed(why) => write!(f, "{why}"),
+            SsoError::NotAllowed(why)
+            | SsoError::NotVerified(why)
+            | SsoError::AccountTaken(why) => write!(f, "{why}"),
+            SsoError::OtherAccount { .. } => {
+                f.write_str("the confirmation came from another account at the provider")
+            }
+            SsoError::NoProof => f.write_str(
+                "the provider does not say when somebody authenticated (auth_time), so it cannot confirm a new authentication",
+            ),
         }
     }
 }
@@ -402,9 +464,22 @@ struct Pending {
     remember: bool,
     place: String,
     replaces: Option<String>,
-    /// The person was asked to authenticate at the provider again.
-    fresh: bool,
+    asked: Asked,
     started_at: u64,
+}
+
+/// What the provider is asked to do with a session that is open there.
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum Asked {
+    /// Whatever it usually does: most often, answer at once.
+    Nothing,
+    /// Let the person choose the account.
+    Choose,
+    /// Authenticate the person again, and say when.
+    Authenticate,
+    /// Let the person choose the account of this subject (its fingerprint)
+    /// again.
+    Confirm(String),
 }
 
 /// Refusals recorded in the current window, per place and in all.
@@ -505,13 +580,19 @@ pub struct Sso {
     /// Which subject each name belongs to: a name is bound to the first
     /// subject that signs in with it.
     names: Arc<dyn StateStore>,
-    /// Held while a name is looked up and bound.
+    /// Held while a name or an account is looked up and bound.
     naming: tokio::sync::Mutex<()>,
+    /// The people of the roster, with their accounts (ADR 84).
+    roster: Arc<RwLock<Roster>>,
+    /// Whose each subject is: the records of the store, by the subject's
+    /// fingerprint.
+    bound: RwLock<HashMap<String, Bound>>,
     /// The fingerprint of the issuer and the client id.
     provider_id: String,
-    /// `oidc:<fingerprint of issuer and client id>:<fingerprint of the
-    /// role mapping and the name claim>:`.
+    /// `oidc:<fingerprint of issuer and client id>:`.
     prefix: String,
+    /// The fingerprint of the role mapping and the name claim.
+    mapping: String,
     metadata: Mutex<Metadata>,
     keys: Mutex<Keys>,
     /// Held while the provider is asked for its metadata or keys, so that
@@ -535,8 +616,12 @@ impl Sso {
         names: Arc<dyn StateStore>,
     ) -> Sso {
         let provider_id = fingerprint(&format!("{}\n{}", config.issuer, config.client_id));
-        let prefix = format!("oidc:{provider_id}:{}:", config.policy_fingerprint());
+        let prefix = format!("oidc:{provider_id}:");
+        let mapping = config.policy_fingerprint();
         Sso {
+            roster: Arc::default(),
+            bound: RwLock::default(),
+            mapping,
             config,
             provider,
             audit,
@@ -566,20 +651,32 @@ impl Sso {
     /// came from a mapping that no longer holds.
     #[must_use]
     pub fn owns(&self, origin: &str) -> bool {
-        origin.starts_with(&self.prefix)
+        self.parts(origin)
+            .is_some_and(|parts| parts.mapping == self.mapping)
+    }
+
+    /// The parts of an `origin` of this provider and client id.
+    fn parts<'o>(&self, origin: &'o str) -> Option<OriginParts<'o>> {
+        OriginParts::parse(origin.strip_prefix(&self.prefix)?)
     }
 
     /// Whether a session with `origin` comes from a sign-in, at most
     /// [`FRESH_FOR`] seconds before `now`, in which the person authenticated
     /// at the provider again (an `auth_time` within the sign-in): proof
     /// enough to grant a role that may act, as typing a token is. A
-    /// provider session that is still open does not make a sign-in fresh.
+    /// provider session that is still open does not make a sign-in fresh,
+    /// unless the owner chose [`Confirm::Session`] and the person confirmed
+    /// it ([`Sso::begin_confirm`]).
     #[must_use]
     pub fn fresh(&self, origin: &str, now: u64) -> bool {
-        origin
-            .strip_prefix(&self.prefix)
-            .and_then(OriginParts::parse)
-            .is_some_and(|parts| parts.fresh && now < parts.signed_in_at.saturating_add(FRESH_FOR))
+        self.parts(origin).is_some_and(|parts| {
+            let proof = match parts.proved {
+                Some(Confirm::Authentication) => true,
+                Some(Confirm::Session) => self.config.confirm == Confirm::Session,
+                None => false,
+            };
+            proof && now < parts.signed_in_at.saturating_add(FRESH_FOR)
+        })
     }
 
     /// Whether a session with `origin` may still be used at `now`, or why
@@ -593,13 +690,10 @@ impl Sso {
     ///
     /// A sentence saying why the session has ended.
     pub fn still_trusted(&self, origin: &str, now: u64) -> Result<(), String> {
-        if !self.owns(origin) {
-            return Err("single sign-on is off, uses another provider, or gives roles or names differently now".into());
-        }
-        let parts = origin
-            .strip_prefix(&self.prefix)
-            .and_then(OriginParts::parse)
-            .ok_or("the session's origin cannot be read")?;
+        let parts = self
+            .parts(origin)
+            .filter(|parts| parts.mapping == self.mapping)
+            .ok_or("single sign-on uses another provider, gives roles or names differently now, or no longer knows this account as this person's")?;
         if now
             >= parts
                 .signed_in_at
@@ -699,7 +793,70 @@ impl Sso {
         place: &str,
         now: u64,
     ) -> Result<Started, SsoError> {
-        self.start(secrets, next, remember, place, false, now).await
+        self.start(secrets, next, remember, place, Asked::Nothing, now)
+            .await
+    }
+
+    /// As [`Sso::begin`], and the provider lets the person choose the
+    /// account, also when one is open there: after an account was refused,
+    /// the same one would otherwise answer at once.
+    ///
+    /// # Errors
+    ///
+    /// As [`Sso::metadata`].
+    pub async fn begin_choosing(
+        &self,
+        secrets: &Secrets,
+        next: String,
+        remember: bool,
+        place: &str,
+        now: u64,
+    ) -> Result<Started, SsoError> {
+        self.start(secrets, next, remember, place, Asked::Choose, now)
+            .await
+    }
+
+    /// As [`Sso::begin_choosing`], for the holder of a session with `origin`
+    /// to confirm that they are at the provider ([`Confirm::Session`]): the
+    /// answer is refused when it is about another subject, or comes back
+    /// more than [`FRESH_FOR`] seconds later. The session it opens is
+    /// [fresh](Sso::fresh).
+    ///
+    /// # Errors
+    ///
+    /// As [`Sso::metadata`], and [`SsoError::State`] when `origin` is not of
+    /// this provider.
+    pub async fn begin_confirm(
+        &self,
+        secrets: &Secrets,
+        next: String,
+        remember: bool,
+        place: &str,
+        origin: &str,
+        now: u64,
+    ) -> Result<Started, SsoError> {
+        let subject = self
+            .parts(origin)
+            .map(|parts| parts.subject.to_string())
+            .ok_or_else(|| {
+                SsoError::State("the session was not opened with this provider".into())
+            })?;
+        self.start(secrets, next, remember, place, Asked::Confirm(subject), now)
+            .await
+    }
+
+    /// Whether the provider can say when somebody authenticated there: it
+    /// lists `auth_time` among its claims, or does not list its claims.
+    ///
+    /// # Errors
+    ///
+    /// As [`Sso::metadata`].
+    pub async fn says_when(&self, now: u64) -> Result<bool, SsoError> {
+        Ok(self
+            .metadata(now)
+            .await?
+            .claims_supported
+            .is_none_or(|claims| claims.iter().any(|claim| claim == "auth_time")))
     }
 
     /// As [`Sso::begin`], and the person must authenticate at the provider
@@ -709,7 +866,9 @@ impl Sso {
     ///
     /// # Errors
     ///
-    /// As [`Sso::metadata`].
+    /// As [`Sso::metadata`], and [`SsoError::NoProof`] when the provider
+    /// [never says](Sso::says_when) when somebody authenticated: it is not
+    /// asked for what it cannot answer.
     pub async fn begin_fresh(
         &self,
         secrets: &Secrets,
@@ -718,7 +877,11 @@ impl Sso {
         place: &str,
         now: u64,
     ) -> Result<Started, SsoError> {
-        self.start(secrets, next, remember, place, true, now).await
+        if !self.says_when(now).await? {
+            return Err(SsoError::NoProof);
+        }
+        self.start(secrets, next, remember, place, Asked::Authenticate, now)
+            .await
     }
 
     async fn start(
@@ -727,7 +890,7 @@ impl Sso {
         next: String,
         remember: bool,
         place: &str,
-        fresh: bool,
+        asked: Asked,
         now: u64,
     ) -> Result<Started, SsoError> {
         let metadata = self.metadata(now).await?;
@@ -749,10 +912,12 @@ impl Sso {
             ("code_challenge", challenge.as_str()),
             ("code_challenge_method", "S256"),
         ];
-        if fresh {
+        match asked {
+            Asked::Nothing => {}
             // OpenID Connect Core 3.1.2.1: authenticate again, and send
             // auth_time (required in the answer when max_age is asked).
-            query.extend([("prompt", "login"), ("max_age", "0")]);
+            Asked::Authenticate => query.extend([("prompt", "login"), ("max_age", "0")]),
+            Asked::Choose | Asked::Confirm(_) => query.push(("prompt", "select_account")),
         }
         let authorization_url = with_query(&metadata.authorization_endpoint, &query);
         let place = place_name(place);
@@ -792,7 +957,7 @@ impl Sso {
                 remember,
                 place,
                 replaces: None,
-                fresh,
+                asked,
                 started_at: now,
             },
         );
@@ -819,7 +984,10 @@ impl Sso {
     /// [`SsoError::Refused`] when the provider said no or names another
     /// issuer; [`SsoError::Provider`] and [`SsoError::Config`] as
     /// [`Sso::metadata`]; [`SsoError::Token`] when a token fails a check;
-    /// [`SsoError::NotAllowed`] when the person gets no role.
+    /// [`SsoError::NotAllowed`] when the person gets no role;
+    /// [`SsoError::NotVerified`] and [`SsoError::AccountTaken`] when their
+    /// address is a person's account and is not proven theirs;
+    /// [`SsoError::OtherAccount`] when they confirmed as somebody else.
     pub async fn finish(
         &self,
         callback: &Callback,
@@ -875,7 +1043,7 @@ impl Sso {
                 )
                 .await);
         }
-        match self.complete(callback, &pending, now).await {
+        match self.complete(callback, &pending, place, now).await {
             Ok(signed_in) => Ok(signed_in),
             Err((who, error)) => Err(self.refuse(&who, error, place, now).await),
         }
@@ -885,6 +1053,7 @@ impl Sso {
         &self,
         callback: &Callback,
         pending: &Pending,
+        place: &str,
         now: u64,
     ) -> Result<SignedIn, (String, SsoError)> {
         let unknown = |error| ("unknown".to_string(), error);
@@ -945,6 +1114,7 @@ impl Sso {
             }
         }
         let mut claims = verified.claims;
+        let mut address = accounts::Address::of(&claims);
         if self.config.userinfo {
             if let (Some(endpoint), Some(access_token)) =
                 (&metadata.userinfo_endpoint, tokens.access_token.as_deref())
@@ -959,57 +1129,104 @@ impl Sso {
                         "the userinfo answer is about another subject".into(),
                     )));
                 }
+                address = address.or_from(&extra);
                 for (name, value) in extra {
                     // The signed token's claims win over the userinfo answer.
                     claims.entry(name).or_insert(value);
                 }
             }
         }
-        let name = self.name_for(&claims, &subject);
-        let Some(role) = self.config.roles.role(&claims) else {
-            return Err((
-                name.clone(),
-                SsoError::NotAllowed(format!(
-                    "{name} signed in at the provider, but no value of the claim {:?} is listed as an operator or viewer group",
-                    self.config.roles.claim
-                )),
-            ));
-        };
+        if let Asked::Confirm(expected) = &pending.asked {
+            // Before anything else is decided about whoever this is: the
+            // session they had stays as it was.
+            if &fingerprint(&subject) != expected {
+                return Err(unknown(SsoError::OtherAccount {
+                    next: pending.next.clone(),
+                }));
+            }
+            if now >= pending.started_at.saturating_add(FRESH_FOR) {
+                return Err(unknown(SsoError::State(
+                    "the confirmation took more than five minutes".into(),
+                )));
+            }
+        }
         // Fresh: the person authenticated at the provider during this
         // sign-in, not earlier in a provider session that was still open.
         let authenticated_now = number(&claims, "auth_time").is_some_and(|at| {
             at.saturating_add(LEEWAY) >= pending.started_at && at <= now + LEEWAY
         });
-        let name = self
-            .bind_name(name, &subject)
-            .await
-            .map_err(|error| ("unknown".to_string(), error))?;
-        if pending.fresh && !authenticated_now {
+        if pending.asked == Asked::Authenticate && !authenticated_now {
             return Err((
-                name,
+                self.name_for(&claims, &subject),
                 SsoError::Token(
                     "the provider did not ask for the password again (auth_time is missing or older than this sign-in)"
                         .into(),
                 ),
             ));
         }
+        // Who it is: the person of the roster whose account it is (ADR 84),
+        // else whoever the provider's groups say.
+        let person = self.person_for(&subject, &address, place, now).await?;
+        let of_roster = person.is_some();
+        let (principal, mapping) = match person {
+            Some(found) => found,
+            None => (
+                self.by_groups(&claims, &subject).await?,
+                self.mapping.clone(),
+            ),
+        };
+        let mark = if authenticated_now {
+            "f"
+        } else if matches!(pending.asked, Asked::Confirm(_)) {
+            "s"
+        } else {
+            ""
+        };
         let mut origin = format!(
-            "{}{}:{now}{}",
+            "{}{mapping}:{}:{now}{mark}",
             self.prefix,
             fingerprint(&subject),
-            if authenticated_now { "f" } else { "" }
         );
         if let Some(sid) = claims.get("sid").and_then(ClaimValue::as_text) {
             origin.push(':');
             origin.push_str(&fingerprint(sid));
         }
         Ok(SignedIn {
-            principal: Principal { name, role },
+            principal,
+            of_roster,
             origin,
             next: pending.next.clone(),
             remember: pending.remember,
             replaces: pending.replaces.clone(),
         })
+    }
+
+    /// Whoever the claims describe, with the role their groups give, or the
+    /// refusal of somebody in none.
+    async fn by_groups(
+        &self,
+        claims: &Claims,
+        subject: &str,
+    ) -> Result<Principal, (String, SsoError)> {
+        let name = self.name_for(claims, subject);
+        let Some(role) = self.config.roles.role(claims) else {
+            // Never an address: this is written to the server's log too.
+            let who = if name.contains('@') {
+                "somebody"
+            } else {
+                &name
+            };
+            let why = format!(
+                "{who} signed in at the provider, but no value of the claim {:?} is listed as an operator, viewer or member group, and their address is no person's account",
+                self.config.roles.claim
+            );
+            return Err((name, SsoError::NotAllowed(why)));
+        };
+        let name = self
+            .bind_name(name, subject)
+            .await
+            .map_err(|error| ("unknown".to_string(), error))?;
+        Ok(Principal { name, role })
     }
 
     /// Records a sign-in of `who`, from `place`, refused at `now` for

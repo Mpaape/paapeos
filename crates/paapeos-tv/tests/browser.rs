@@ -1417,7 +1417,7 @@ fn a_server_that_is_gone_is_said_so_and_the_home_comes_back() {
         document.contains("O servidor não está respondendo.")
     });
     for words in [
-        "Tentando de novo sozinho.",
+        "Há novas tentativas automáticas.",
         "Código T-NET-000, às ",
         "Tentar de novo</h3>",
         "Relatar</h3>",
