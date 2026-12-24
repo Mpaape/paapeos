@@ -914,6 +914,16 @@ mod tests {
         ] {
             assert!(page.contains(part), "{part}");
         }
+        // The note, then Cancel where every page that waits has it, and the
+        // browser in the last line.
+        let places = [
+            "class=\"note\"",
+            ">Cancelar<",
+            "class=\"last\"",
+            ">Continuar no",
+        ]
+        .map(|part| page.find(part).expect(part));
+        assert!(places.is_sorted(), "{places:?}");
         assert!(
             render(&waiting(Some("482 913"), false), &i18n, Lang::En).contains("moon code long")
         );

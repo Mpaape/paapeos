@@ -61,7 +61,10 @@ fn config(url: &str) -> ClientConfig {
 /// naming it `name`.
 async fn approve(url: &str, pending: &signin::Pending, name: &str) {
     let user_code = pending.user_code.as_str();
-    let shown = pending.verification.as_deref().expect("the code to compare");
+    let shown = pending
+        .verification
+        .as_deref()
+        .expect("the code to compare");
     let http = reqwest::Client::builder()
         .redirect(reqwest::redirect::Policy::none())
         .no_proxy()
