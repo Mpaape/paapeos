@@ -252,7 +252,8 @@ mod tests {
     #[tokio::test]
     async fn every_page_is_read_and_totals_are_per_currency() {
         let (url, asked) = fake().await;
-        let dir = std::env::temp_dir().join(format!("paapeos-firefly-{}", std::process::id()));
+        let dir = tempfile::TempDir::with_prefix("paapeos-firefly-").unwrap();
+        let dir = dir.path().join("d");
         std::fs::create_dir_all(&dir).unwrap();
         let token = dir.join("token");
         std::fs::write(&token, "pat-123\n").unwrap();
@@ -281,7 +282,6 @@ mod tests {
             .collect();
         // 1234.56 + 0.1 + 0.2 counted in EUR; the savings are not counted.
         assert_eq!(totals, ["1234.86 EUR"]);
-        std::fs::remove_dir_all(dir).ok();
     }
 
     #[tokio::test]
@@ -293,7 +293,8 @@ mod tests {
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let address = listener.local_addr().unwrap();
         tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
-        let dir = std::env::temp_dir().join(format!("paapeos-firefly-401-{}", std::process::id()));
+        let dir = tempfile::TempDir::with_prefix("paapeos-firefly-401-").unwrap();
+        let dir = dir.path().join("d");
         std::fs::create_dir_all(&dir).unwrap();
         std::fs::write(dir.join("token"), "wrong").unwrap();
         let firefly = Firefly::new(
@@ -304,7 +305,6 @@ mod tests {
         );
         let error = firefly.finance().await.unwrap_err();
         assert!(matches!(error, ProviderError::Unauthorized(_)), "{error}");
-        std::fs::remove_dir_all(dir).ok();
     }
 
     #[tokio::test]

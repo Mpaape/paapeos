@@ -1371,18 +1371,18 @@ mod tests {
         }
     }
 
-    fn temp(name: &str) -> PathBuf {
-        let dir =
-            std::env::temp_dir().join(format!("paapeos-tv-pack-{}-{name}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
+    fn temp(temps: &tempfile::TempDir, name: &str) -> PathBuf {
+        let dir = temps
+            .path()
+            .join(format!("paapeos-tv-pack-{}-{name}", std::process::id()));
         std::fs::create_dir_all(&dir).expect("a temporary directory");
         dir
     }
 
     /// The repository's own page, manifest and style, and a module made up
     /// of bytes that deflate and bytes that do not.
-    fn lab(name: &str) -> Pack {
-        let module = temp(name);
+    fn lab(temps: &tempfile::TempDir, name: &str) -> Pack {
+        let module = temp(temps, name);
         std::fs::write(
             module.join("paapeos_tv.js"),
             "let wasm_bindgen;\n".repeat(200),
@@ -1410,7 +1410,8 @@ mod tests {
 
     #[test]
     fn private_root_is_explicit_signed_and_scoped_to_https() {
-        let mut p = lab("worker");
+        let temps = tempfile::TempDir::with_prefix("paapeos-tv-pack-").unwrap();
+        let mut p = lab(&temps, "worker");
         let ca = p.module.join("root.pem");
         let mut params = rcgen::CertificateParams::default();
         params.is_ca = rcgen::IsCa::Ca(rcgen::BasicConstraints::Unconstrained);
@@ -1467,7 +1468,8 @@ mod tests {
 
     #[test]
     fn deployment_refuses_a_missing_widget_or_other_file_type() {
-        let dir = temp("deployment");
+        let temps = tempfile::TempDir::with_prefix("paapeos-tv-pack-").unwrap();
+        let dir = temp(&temps, "deployment");
         let missing = dir.join("missing.wgt");
         assert!(widget_path(&missing).is_err());
         let apk = dir.join("other.apk");
@@ -1476,7 +1478,7 @@ mod tests {
         let widget = dir.join("test package.wgt");
         std::fs::write(
             &widget,
-            package(&lab("deployment-widget")).expect("package"),
+            package(&lab(&temps, "deployment-widget")).expect("package"),
         )
         .expect("widget");
         assert_eq!(widget_path(&widget).expect("path"), widget);
@@ -1543,7 +1545,8 @@ mod tests {
 
     #[test]
     fn the_package_reads_back_as_the_files_that_went_in() {
-        let pack = lab("round-trip");
+        let temps = tempfile::TempDir::with_prefix("paapeos-tv-pack-").unwrap();
+        let pack = lab(&temps, "round-trip");
         let archive = package(&pack).expect("a package");
         let read = unzip(&archive);
         assert_eq!(read, files(&pack).expect("files"));
@@ -1574,6 +1577,7 @@ mod tests {
 
     #[test]
     fn the_settings_are_written_in_the_package_and_nowhere_else() {
+        let temps = tempfile::TempDir::with_prefix("paapeos-tv-pack-").unwrap();
         let pack = Pack {
             server: Some("https://paapeos.example.org:8443/".to_owned()),
             probe_media: Some("https://media.example.org/a film.mkv?x=\"1\"&y=<2>".to_owned()),
@@ -1582,7 +1586,7 @@ mod tests {
             lang: Some("pt-BR".to_owned()),
             name: Some("Living room".to_owned()),
             package: Some("Ab3dEf6hIj".to_owned()),
-            ..lab("settings")
+            ..lab(&temps, "settings")
         };
         let files = files(&pack).expect("files");
         let page = String::from_utf8(files[PAGE].clone()).expect("text");
@@ -1598,7 +1602,7 @@ mod tests {
         assert!(page.contains(r#"<meta name="paapeos-name" content="Living room">"#));
         let unknown = Pack {
             lang: Some("tlh".to_owned()),
-            ..lab("unknown-language")
+            ..lab(&temps, "unknown-language")
         };
         let refused = super::files(&unknown).expect_err("a language nobody speaks here");
         assert!(refused.to_string().contains("tlh"), "{refused}");
@@ -1621,6 +1625,7 @@ mod tests {
 
     #[test]
     fn the_android_application_carries_the_page_as_assets() {
+        let temps = tempfile::TempDir::with_prefix("paapeos-tv-pack-").unwrap();
         let pack = AndroidPack {
             android: Path::new(env!("CARGO_MANIFEST_DIR")).join("../paapeos-tv/android"),
             server: Some("https://paapeos.example.org:8443/".to_owned()),
@@ -1632,7 +1637,7 @@ mod tests {
                 app: Path::new(env!("CARGO_MANIFEST_DIR"))
                     .join("../paapeos-tv/app")
                     .to_path_buf(),
-                module: lab("android").module,
+                module: lab(&temps, "android").module,
                 version: "1.2.3".to_owned(),
                 ..AndroidPack::default()
             }
@@ -1704,7 +1709,8 @@ mod tests {
 
     #[test]
     fn each_package_has_the_pictures_of_the_module_file() {
-        let app = temp("pictures-app");
+        let temps = tempfile::TempDir::with_prefix("paapeos-tv-pack-").unwrap();
+        let app = temp(&temps, "pictures-app");
         let repository = Path::new(env!("CARGO_MANIFEST_DIR")).join("../paapeos-tv");
         for name in [PAGE, MANIFEST] {
             std::fs::copy(repository.join("app").join(name), app.join(name)).expect("copied");
@@ -1712,14 +1718,14 @@ mod tests {
         std::fs::write(app.join(TILE), "a tile").expect("written");
         let pack = Pack {
             app: app.clone(),
-            ..lab("pictures")
+            ..lab(&temps, "pictures")
         };
         let samsung = files(&pack).expect("files");
         assert_eq!(samsung[TILE], b"a tile");
         let manifest = String::from_utf8(samsung[MANIFEST].clone()).expect("text");
         assert!(manifest.contains(r#"<icon src="icon.png"/>"#), "{manifest}");
 
-        let android = temp("pictures-android");
+        let android = temp(&temps, "pictures-android");
         std::fs::copy(
             repository.join("android/AndroidManifest.xml"),
             android.join("AndroidManifest.xml"),
@@ -1750,6 +1756,7 @@ mod tests {
 
     #[test]
     fn an_android_application_id_that_does_not_fit_is_refused() {
+        let temps = tempfile::TempDir::with_prefix("paapeos-tv-pack-").unwrap();
         let pack = AndroidPack {
             android: Path::new(env!("CARGO_MANIFEST_DIR")).join("../paapeos-tv/android"),
             package: Some("Paapeos TV".to_owned()),
@@ -1757,7 +1764,7 @@ mod tests {
                 app: Path::new(env!("CARGO_MANIFEST_DIR"))
                     .join("../paapeos-tv/app")
                     .to_path_buf(),
-                module: lab("android-id").module,
+                module: lab(&temps, "android-id").module,
                 version: "1.2.3".to_owned(),
                 ..AndroidPack::default()
             }
@@ -1768,7 +1775,8 @@ mod tests {
 
     #[test]
     fn with_no_settings_the_package_reaches_nothing() {
-        let files = files(&lab("bare")).expect("files");
+        let temps = tempfile::TempDir::with_prefix("paapeos-tv-pack-").unwrap();
+        let files = files(&lab(&temps, "bare")).expect("files");
         let manifest = String::from_utf8(files[MANIFEST].clone()).expect("text");
         assert!(!manifest.contains("<access"));
         assert!(manifest.contains(DEFAULT_PACKAGE));
@@ -1778,11 +1786,12 @@ mod tests {
 
     #[test]
     fn what_cannot_be_packed_is_refused_with_the_reason() {
+        let temps = tempfile::TempDir::with_prefix("paapeos-tv-pack-").unwrap();
         let refused = |pack: &Pack| package(pack).expect_err("refused").to_string();
 
         let pack = Pack {
             package: Some("short".to_owned()),
-            ..lab("package-id")
+            ..lab(&temps, "package-id")
         };
         assert!(refused(&pack).contains("ten letters or digits"));
 
@@ -1794,22 +1803,22 @@ mod tests {
         ] {
             let pack = Pack {
                 server: Some(address.to_owned()),
-                ..lab("address")
+                ..lab(&temps, "address")
             };
             assert!(refused(&pack).contains(address), "{address}");
         }
 
-        let pack = lab("no-module");
+        let pack = lab(&temps, "no-module");
         std::fs::remove_file(pack.module.join("paapeos_tv_bg.wasm")).expect("removed");
         assert!(refused(&pack).contains("run wasm-bindgen first"));
 
-        let pack = lab("signature");
+        let pack = lab(&temps, "signature");
         std::fs::write(pack.module.join("signature1.xml.js"), "").expect("written");
         assert!(
             package(&pack).is_ok(),
             "only the exact names are signatures"
         );
-        let app = temp("signed-app");
+        let app = temp(&temps, "signed-app");
         for name in [PAGE, MANIFEST] {
             std::fs::copy(pack.app.join(name), app.join(name)).expect("copied");
         }

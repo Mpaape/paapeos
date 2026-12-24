@@ -558,7 +558,8 @@ mod tests {
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let url = format!("http://{}", listener.local_addr().unwrap());
         tokio::spawn(async move { axum::serve(listener, app).await });
-        let token = std::env::temp_dir().join(format!("paapeos-ha-code-{}", std::process::id()));
+        let token = tempfile::TempDir::with_prefix("paapeos-ha-code-").unwrap();
+        let token = token.path().join("d");
         std::fs::write(&token, "a-token").unwrap();
         let house = HomeAssistant::new(Client::new(), &url, None, token.clone());
         for (needed, said) in [
@@ -574,7 +575,6 @@ mod tests {
             };
             assert!(message.contains(said), "{message}");
         }
-        std::fs::remove_file(token).ok();
     }
 
     /// What Home Assistant 2026.12.3 answered about its `demo` integration
@@ -629,7 +629,8 @@ mod tests {
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let url = format!("http://{}", listener.local_addr().unwrap());
         tokio::spawn(async move { axum::serve(listener, app).await });
-        let token = std::env::temp_dir().join(format!("paapeos-ha-{}", std::process::id()));
+        let token = tempfile::TempDir::with_prefix("paapeos-ha-").unwrap();
+        let token = token.path().join("d");
         std::fs::write(&token, "a-reader").unwrap();
         let house = HomeAssistant::new(Client::new(), &url, None, token.clone());
         for _ in 0..2 {
@@ -641,7 +642,6 @@ mod tests {
         std::fs::write(&token, "someone-else").unwrap();
         house.home().await.unwrap();
         assert_eq!(asked.load(Ordering::SeqCst), 2);
-        std::fs::remove_file(token).ok();
     }
 
     #[test]

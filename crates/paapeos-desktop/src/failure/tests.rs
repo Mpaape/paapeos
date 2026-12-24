@@ -28,10 +28,10 @@ fn of(client: Client, kind: FailureKind, status: Option<u16>) -> Failure {
 }
 
 /// A desk with a directory of this test's own.
-fn desk(name: &str) -> (Desk, PathBuf) {
-    let directory =
-        std::env::temp_dir().join(format!("paapeos-desk-{name}-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&directory);
+fn desk(files: &tempfile::TempDir, name: &str) -> (Desk, PathBuf) {
+    let directory = files
+        .path()
+        .join(format!("paapeos-desk-{name}-{}", std::process::id()));
     (again(&directory), directory)
 }
 
@@ -175,7 +175,8 @@ fn what_the_server_said_is_text_and_never_markup() {
 
 #[test]
 fn the_same_failure_met_again_leaves_the_page_as_it_is() {
-    let (mut desk, directory) = desk("again");
+    let files = tempfile::TempDir::with_prefix("paapeos-desk-").unwrap();
+    let (mut desk, _) = desk(&files, "again");
     let mut away = of(Client::Desktop, FailureKind::Unreachable, None);
     assert!(desk.failed(&away));
     away.said = "another way to say it".into();
@@ -183,12 +184,12 @@ fn the_same_failure_met_again_leaves_the_page_as_it_is() {
     assert!(desk.failed(&of(Client::Desktop, FailureKind::Unreachable, Some(502))));
     desk.visit("connecting");
     assert!(desk.failed(&away), "a person pressed Try again");
-    std::fs::remove_dir_all(directory).unwrap();
 }
 
 #[test]
 fn a_report_shows_every_line_that_is_sent_and_nothing_private() {
-    let (mut desk, directory) = desk("shown");
+    let files = tempfile::TempDir::with_prefix("paapeos-desk-").unwrap();
+    let (mut desk, directory) = desk(&files, "shown");
     assert!(desk.ask().is_none(), "nothing failed");
     desk.visit("address");
     let mut failure = of(Client::Desktop, FailureKind::Inside, Some(500));
@@ -219,12 +220,12 @@ fn a_report_shows_every_line_that_is_sent_and_nothing_private() {
     assert_eq!(desk.close(false), Some(failure), "back to the failure");
     assert!(!desk.is_open());
     assert!(again(&directory).offer().is_none());
-    std::fs::remove_dir_all(directory).unwrap();
 }
 
 #[test]
 fn a_report_nobody_answered_is_offered_at_the_next_start_until_it_is_dismissed() {
-    let (mut first, directory) = desk("kept");
+    let files = tempfile::TempDir::with_prefix("paapeos-desk-").unwrap();
+    let (mut first, directory) = desk(&files, "kept");
     first.failed(&of(Client::Desktop, FailureKind::Inside, Some(500)));
     first.ask().unwrap();
     first.send("twice").unwrap();
@@ -243,12 +244,12 @@ fn a_report_nobody_answered_is_offered_at_the_next_start_until_it_is_dismissed()
     next.offer().unwrap();
     assert_eq!(next.close(true), None);
     assert!(again(&directory).offer().is_none());
-    std::fs::remove_dir_all(directory).unwrap();
 }
 
 #[test]
 fn a_report_kept_in_the_place_of_another_is_not_lost_with_it() {
-    let (mut first, directory) = desk("two");
+    let files = tempfile::TempDir::with_prefix("paapeos-desk-").unwrap();
+    let (mut first, directory) = desk(&files, "two");
     first.failed(&of(Client::Desktop, FailureKind::Inside, Some(500)));
     first.ask().unwrap();
     first.send("the older").unwrap();
@@ -270,19 +271,18 @@ fn a_report_kept_in_the_place_of_another_is_not_lost_with_it() {
     assert!(next.offer().is_none(), "the older one is gone");
     let kept = again(&directory).offer().unwrap();
     assert_eq!(kept.report.code, "D-APP-000");
-    std::fs::remove_dir_all(directory).unwrap();
 }
 
 #[test]
 fn a_report_the_server_refuses_for_good_says_why_and_does_not_wait() {
-    let (mut desk, directory) = desk("refused");
+    let files = tempfile::TempDir::with_prefix("paapeos-desk-").unwrap();
+    let (mut desk, directory) = desk(&files, "refused");
     desk.failed(&of(Client::Desktop, FailureKind::Inside, Some(500)));
     desk.ask().unwrap();
     desk.send("").unwrap();
     let told = desk.answered(Err(status(422))).unwrap();
     assert_eq!(told.state, Sending::Refused("it is off".into()));
     assert!(again(&directory).offer().is_none());
-    std::fs::remove_dir_all(directory).unwrap();
 }
 
 #[test]

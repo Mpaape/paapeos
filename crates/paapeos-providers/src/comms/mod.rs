@@ -183,7 +183,8 @@ mod tests {
 
     #[test]
     fn secrets_come_from_files_and_never_print() {
-        let dir = std::env::temp_dir().join(format!("paapeos-secret-{}", std::process::id()));
+        let dir = tempfile::TempDir::with_prefix("paapeos-secret-").unwrap();
+        let dir = dir.path().join("d");
         std::fs::create_dir_all(&dir).unwrap();
         let file = dir.join("pw");
         std::fs::write(&file, "s3cret\n").unwrap();
@@ -197,7 +198,6 @@ mod tests {
         std::fs::write(&file, "x".repeat(5000)).unwrap();
         assert!(Secret::from_file(&file).is_err());
         assert!(Secret::from_file(&dir.join("missing")).is_err());
-        let _ = std::fs::remove_dir_all(dir);
     }
 
     #[test]

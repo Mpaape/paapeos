@@ -137,20 +137,17 @@ fn github_at(url: &str, token_file: Option<PathBuf>) -> Projects<github::GitHub>
 }
 
 /// A file holding `content`, removed when dropped.
-struct TempFile(PathBuf);
+struct TempFile(
+    PathBuf,
+    #[expect(dead_code, reason = "removed when dropped")] tempfile::TempDir,
+);
 
 impl TempFile {
     fn new(name: &str, content: &str) -> TempFile {
-        let path =
-            std::env::temp_dir().join(format!("paapeos-projects-{}-{name}", std::process::id()));
+        let guard = tempfile::TempDir::with_prefix(format!("paapeos-projects-{name}-")).unwrap();
+        let path = guard.path().join("d");
         std::fs::write(&path, content).unwrap();
-        TempFile(path)
-    }
-}
-
-impl Drop for TempFile {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_file(&self.0);
+        TempFile(path, guard)
     }
 }
 
@@ -287,8 +284,9 @@ async fn a_token_comes_from_its_file_and_never_reaches_an_error() {
     assert!(!error.message().contains("other-value"));
 
     // No file: said, and not as "no projects".
-    let missing = std::env::temp_dir().join("paapeos-projects-no-such-token");
-    let source = github_at(&url, Some(missing));
+    let guard = tempfile::TempDir::with_prefix("paapeos-projects-no-such-token-").unwrap();
+    let missing = guard.path().join("d");
+    let source = github_at(&url, Some(missing.clone()));
     let error = source.project("example/site").await.unwrap_err();
     assert!(matches!(error, ProviderError::Invalid(_)), "{error:?}");
     // The sentence reaches every reader of the section: it says what the
@@ -298,7 +296,7 @@ async fn a_token_comes_from_its_file_and_never_reaches_an_error() {
         !error.message().contains("paapeos-projects-no-such-token")
             && !error
                 .message()
-                .contains(&std::env::temp_dir().display().to_string()),
+                .contains(&missing.parent().unwrap().display().to_string()),
         "{error:?}"
     );
 }

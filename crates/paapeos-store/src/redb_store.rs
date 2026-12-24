@@ -901,25 +901,17 @@ mod tests {
 
     /// A file in a fresh directory under the system's temporary directory,
     /// removed when dropped.
-    struct TempFile(std::path::PathBuf);
+    struct TempFile(
+        std::path::PathBuf,
+        #[expect(dead_code, reason = "removed when dropped")] tempfile::TempDir,
+    );
 
     impl TempFile {
         fn new(name: &str) -> TempFile {
-            let dir = std::env::temp_dir().join(format!(
-                "paapeos-store-{}-{name}-{}",
-                std::process::id(),
-                time::now_unix()
-            ));
+            let guard = tempfile::TempDir::with_prefix(format!("paapeos-store-{name}-")).unwrap();
+            let dir = guard.path().join("d");
             std::fs::create_dir_all(&dir).unwrap();
-            TempFile(dir.join("state.redb"))
-        }
-    }
-
-    impl Drop for TempFile {
-        fn drop(&mut self) {
-            if let Some(dir) = self.0.parent() {
-                let _ = std::fs::remove_dir_all(dir);
-            }
+            TempFile(dir.join("state.redb"), guard)
         }
     }
 

@@ -639,8 +639,8 @@ mod tests {
             std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o755)).unwrap();
         }
 
-        let root = std::env::temp_dir().join(format!("paapeos-android-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&root);
+        let root = tempfile::TempDir::with_prefix("paapeos-android-").unwrap();
+        let root = root.path().join("d");
         let (bin, prefix) = (root.join("bin"), root.join("usr"));
         let name = "paapeos-agent-1.2.3-aarch64-linux-android";
         for dir in [&bin, &prefix.join("bin"), &root.join(name)] {
@@ -723,7 +723,6 @@ mod tests {
         assert!(std::fs::read_to_string(&calls)
             .unwrap()
             .ends_with("uninstall --purge\n"));
-        std::fs::remove_dir_all(&root).unwrap();
     }
 
     #[test]

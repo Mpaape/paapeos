@@ -181,7 +181,8 @@ mod tests {
             }),
         );
         let url = serve(app).await;
-        let dir = std::env::temp_dir().join(format!("paapeos-kuma-{}", std::process::id()));
+        let dir = tempfile::TempDir::with_prefix("paapeos-kuma-").unwrap();
+        let dir = dir.path().join("d");
         std::fs::create_dir_all(&dir).unwrap();
         let (good, bad) = (dir.join("good"), dir.join("bad"));
         std::fs::write(&good, "uk1_key\n").unwrap();
@@ -198,6 +199,5 @@ mod tests {
         let error = elsewhere.checks().await.unwrap_err();
         assert!(matches!(error, ProviderError::NotFound(_)));
         assert!(error.to_string().contains("Prometheus setting"), "{error}");
-        std::fs::remove_dir_all(dir).unwrap();
     }
 }
