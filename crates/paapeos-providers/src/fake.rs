@@ -9,7 +9,6 @@ use axum::body::Body;
 use axum::http::{HeaderMap, Request, StatusCode};
 use axum::response::{IntoResponse, Response};
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -80,13 +79,13 @@ type Log = Arc<Mutex<Vec<String>>>;
 
 /// A running fake server; its token directory goes when it is dropped.
 pub(crate) struct Fake {
+    /// Where its files are, removed with it.
+    _files: tempfile::TempDir,
     /// `http://127.0.0.1:<port>`.
     pub url: String,
     seen: Log,
     dir: PathBuf,
 }
-
-static DIRS: AtomicU64 = AtomicU64::new(0);
 
 impl Fake {
     /// A server that answers each route, a `"METHOD /path"` key, with its
@@ -107,13 +106,11 @@ impl Fake {
             .expect("a free port");
         let address = listener.local_addr().expect("an address");
         tokio::spawn(async move { axum::serve(listener, app).await });
-        let dir = std::env::temp_dir().join(format!(
-            "paapeos-fake-{}-{}",
-            std::process::id(),
-            DIRS.fetch_add(1, Ordering::SeqCst)
-        ));
+        let guard = tempfile::TempDir::with_prefix("paapeos-fake-").unwrap();
+        let dir = guard.path().join("d");
         std::fs::create_dir_all(&dir).expect("a temporary directory");
         Fake {
+            _files: guard,
             url: format!("http://{address}"),
             seen,
             dir,
@@ -135,12 +132,6 @@ impl Fake {
     /// The path of every request received so far.
     pub(crate) fn seen(&self) -> Vec<String> {
         self.seen.lock().expect("not poisoned").clone()
-    }
-}
-
-impl Drop for Fake {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.dir);
     }
 }
 

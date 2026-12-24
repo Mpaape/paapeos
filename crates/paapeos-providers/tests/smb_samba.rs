@@ -96,7 +96,8 @@ async fn a_wrong_password_is_refused_never_taken_as_a_guest() {
         eprintln!("skipped: no Samba to test against");
         return;
     };
-    let wrong = std::env::temp_dir().join(format!("paapeos-smb-wrong-{}", std::process::id()));
+    let wrong = tempfile::TempDir::with_prefix("paapeos-smb-wrong-").unwrap();
+    let wrong = wrong.path().join("d");
     std::fs::write(&wrong, "not-the-password").expect("a file");
     // The server maps a bad password to its guest account: the adapter
     // must refuse that session, not read the share as a guest.
@@ -109,7 +110,6 @@ async fn a_wrong_password_is_refused_never_taken_as_a_guest() {
         );
         assert!(!error.to_string().contains("not-the-password"));
     }
-    std::fs::remove_file(wrong).ok();
 }
 
 #[tokio::test]
@@ -211,7 +211,8 @@ async fn a_server_of_smb_2_is_refused_before_the_password_is_sent() {
         eprintln!("skipped: no SMB 2 server to test against");
         return;
     };
-    let wrong = std::env::temp_dir().join(format!("paapeos-smb2-wrong-{}", std::process::id()));
+    let wrong = tempfile::TempDir::with_prefix("paapeos-smb2-wrong-").unwrap();
+    let wrong = wrong.path().join("d");
     std::fs::write(&wrong, "not-the-password").expect("a file");
     let only_smb2 = Server { url: old, ..server };
     let share = smb(
@@ -227,5 +228,4 @@ async fn a_server_of_smb_2_is_refused_before_the_password_is_sent() {
         matches!(&error, ProviderError::Invalid(message) if message.contains("SMB 2")),
         "{error:?}"
     );
-    std::fs::remove_file(wrong).ok();
 }

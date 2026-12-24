@@ -80,6 +80,7 @@ webview2-com = { version = "0.39", optional = true }
 windows = { version = "0.62", optional = true }
 
 [dev-dependencies]
+tempfile.workspace = true
 axum.workspace = true
 futures.workspace = true
 paapeos-app.workspace = true

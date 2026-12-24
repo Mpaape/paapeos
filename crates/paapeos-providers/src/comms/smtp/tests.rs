@@ -10,6 +10,8 @@ use tokio::net::TcpListener;
 /// A self-signed certificate for `localhost`, written as PEM to a fresh
 /// directory, with the server's TLS acceptor.
 struct Tls {
+    /// Where its files are, removed with it.
+    _files: tempfile::TempDir,
     dir: PathBuf,
     acceptor: tokio_rustls::TlsAcceptor,
 }
@@ -17,11 +19,8 @@ struct Tls {
 impl Tls {
     fn new(name: &str) -> Tls {
         let certified = rcgen::generate_simple_self_signed(vec!["localhost".to_string()]).unwrap();
-        let dir = std::env::temp_dir().join(format!(
-            "paapeos-smtp-{}-{name}-{}",
-            std::process::id(),
-            time::now_unix()
-        ));
+        let guard = tempfile::TempDir::with_prefix(format!("paapeos-smtp-{name}-")).unwrap();
+        let dir = guard.path().join("d");
         std::fs::create_dir_all(&dir).unwrap();
         std::fs::write(dir.join("ca.pem"), certified.cert.pem()).unwrap();
         std::fs::write(dir.join("password"), "hunter2-hunter2\n").unwrap();
@@ -36,15 +35,10 @@ impl Tls {
             .with_single_cert(vec![certified.cert.der().clone()], key)
             .unwrap();
         Tls {
+            _files: guard,
             dir,
             acceptor: tokio_rustls::TlsAcceptor::from(Arc::new(config)),
         }
-    }
-}
-
-impl Drop for Tls {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.dir);
     }
 }
 

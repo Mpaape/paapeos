@@ -44,7 +44,8 @@ fn paths_on_the_share_stay_under_its_folder() {
 
 #[tokio::test]
 async fn a_server_that_is_not_there_did_not_answer() {
-    let dir = std::env::temp_dir().join(format!("paapeos-smb-{}", std::process::id()));
+    let dir = tempfile::TempDir::with_prefix("paapeos-smb-").unwrap();
+    let dir = dir.path().join("d");
     std::fs::create_dir_all(&dir).unwrap();
     std::fs::write(dir.join("password"), "not-a-real-password").unwrap();
     // A port nothing listens on, on this machine.
@@ -71,5 +72,4 @@ async fn a_server_that_is_not_there_did_not_answer() {
         "{error:?}"
     );
     assert!(!error.to_string().contains("not-a-real-password"));
-    std::fs::remove_dir_all(&dir).unwrap();
 }

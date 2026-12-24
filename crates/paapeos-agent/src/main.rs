@@ -1508,8 +1508,8 @@ mod tests {
 
     #[tokio::test]
     async fn in_termux_an_agent_that_joined_is_installed_and_removed_without_root() {
-        let home = std::env::temp_dir().join(format!("paapeos-termux-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&home);
+        let home = tempfile::TempDir::with_prefix("paapeos-termux-").unwrap();
+        let home = home.path().join("d");
         let termux = Termux::new(&home, "/usr");
         let paths = AgentPaths::new(home.join("agent"));
         let agent = std::path::Path::new("/opt/paapeos-agent");
@@ -1596,7 +1596,6 @@ mod tests {
             uninstall_in_termux(&termux, &paths, true, false).unwrap();
             assert!(!paths.root().exists());
         }
-        let _ = std::fs::remove_dir_all(&home);
     }
 
     #[test]

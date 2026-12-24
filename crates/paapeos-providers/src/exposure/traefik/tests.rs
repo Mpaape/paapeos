@@ -452,9 +452,15 @@ async fn answer(
     ([("X-Next-Page", next.to_string())], axum::Json(some)).into_response()
 }
 
-async fn proxy(name: &str, refuses: bool, patience: Duration) -> (Traefik, PathBuf) {
-    let dir = std::env::temp_dir().join(format!("paapeos-traefik-{name}-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&dir);
+async fn proxy(
+    files: &tempfile::TempDir,
+    name: &str,
+    refuses: bool,
+    patience: Duration,
+) -> (Traefik, PathBuf) {
+    let dir = files
+        .path()
+        .join(format!("paapeos-traefik-{name}-{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
     std::fs::write(dir.join("password"), "s3cret\n").unwrap();
     let fake = Fake {
@@ -487,7 +493,8 @@ async fn plan(proxy: &Traefik, reach: Reach) -> Plan {
 
 #[tokio::test]
 async fn a_reach_is_applied_widened_and_undone_through_one_file() {
-    let (proxy, dir) = proxy("apply", false, Duration::from_secs(20)).await;
+    let files = tempfile::TempDir::with_prefix("paapeos-traefik-").unwrap();
+    let (proxy, dir) = proxy(&files, "apply", false, Duration::from_secs(20)).await;
     let path = dir.join("paapeos-reach-wiki.toml");
     let first = plan(&proxy, Reach::House).await;
     assert_eq!(first.refusal, None);
@@ -530,12 +537,12 @@ async fn a_reach_is_applied_widened_and_undone_through_one_file() {
     proxy.undo(&first).await.unwrap();
     assert!(!path.exists());
     proxy.undo(&first).await.unwrap();
-    std::fs::remove_dir_all(dir).unwrap();
 }
 
 #[tokio::test]
 async fn a_file_paapeos_did_not_write_is_never_touched() {
-    let (proxy, dir) = proxy("owner", false, Duration::from_secs(20)).await;
+    let files = tempfile::TempDir::with_prefix("paapeos-traefik-").unwrap();
+    let (proxy, dir) = proxy(&files, "owner", false, Duration::from_secs(20)).await;
     let path = dir.join("paapeos-reach-wiki.toml");
     let written = plan(&proxy, Reach::House).await;
     std::fs::write(&path, "# mine\n").unwrap();
@@ -559,29 +566,28 @@ async fn a_file_paapeos_did_not_write_is_never_touched() {
         other.changes[0].object = object.into();
         assert!(proxy.apply(&other).await.is_err(), "{object}");
     }
-    std::fs::remove_dir_all(dir).unwrap();
 }
 
 #[tokio::test]
 async fn a_file_traefik_does_not_take_is_an_error() {
-    let (refusing, dir) = proxy("refuses", true, Duration::from_secs(20)).await;
+    let files = tempfile::TempDir::with_prefix("paapeos-traefik-").unwrap();
+    let (refusing, _) = proxy(&files, "refuses", true, Duration::from_secs(20)).await;
     let change = plan(&refusing, Reach::House).await;
     let error = refusing.apply(&change).await.unwrap_err().to_string();
     assert!(error.contains("no such thing"), "{error}");
-    std::fs::remove_dir_all(dir).unwrap();
 
     // It watches another directory.
-    let (blind, dir) = proxy("blind", false, Duration::ZERO).await;
+    let (blind, _) = proxy(&files, "blind", false, Duration::ZERO).await;
     let change = plan(&blind, Reach::House).await;
     let error = blind.apply(&change).await.unwrap_err();
     assert!(matches!(error, ProviderError::Timeout(_)), "{error}");
     assert!(error.to_string().contains("dynamic_dir"), "{error}");
-    std::fs::remove_dir_all(dir).unwrap();
 }
 
 #[tokio::test]
 async fn an_allow_list_needs_the_house_and_the_clients_address() {
-    let (proxy, dir) = proxy("trap", false, Duration::from_secs(20)).await;
+    let files = tempfile::TempDir::with_prefix("paapeos-traefik-").unwrap();
+    let (proxy, _) = proxy(&files, "trap", false, Duration::from_secs(20)).await;
     let base = target(&recorded(), "wiki", WIKI, Reach::House);
     let refused = |change: fn(&mut Target)| {
         let mut target = base.clone();
@@ -611,5 +617,4 @@ async fn an_allow_list_needs_the_house_and_the_clients_address() {
     ] {
         assert_eq!(refused(change).await, slug);
     }
-    std::fs::remove_dir_all(dir).unwrap();
 }

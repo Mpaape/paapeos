@@ -20,6 +20,7 @@ serde_json.workspace = true
 thiserror.workspace = true
 
 [dev-dependencies]
+tempfile.workspace = true
 axum.workspace = true
 paapeos-app.workspace = true
 paapeos-store.workspace = true

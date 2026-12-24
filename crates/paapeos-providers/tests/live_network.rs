@@ -264,12 +264,12 @@ async fn try_filter(name: &str) {
         );
     }
 
-    let wrong = std::env::temp_dir().join(format!("paapeos-live-{name}-{}", std::process::id()));
+    let wrong = tempfile::TempDir::with_prefix("paapeos-live-").unwrap();
+    let wrong = wrong.path().join("d");
     std::fs::write(&wrong, "not-the-password").expect("a file");
     let refused = filter(name, product, wrong.to_str().expect("a UTF-8 path"))
         .status()
         .await;
-    std::fs::remove_file(wrong).ok();
     assert!(
         matches!(refused, Err(ProviderError::Unauthorized(_))),
         "{refused:?}"

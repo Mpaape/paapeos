@@ -197,7 +197,8 @@ mod tests {
 
     #[test]
     fn a_debian_system_is_read_and_others_report_nothing() {
-        let dir = std::env::temp_dir().join(format!("paapeos-packages-{}", std::process::id()));
+        let dir = tempfile::TempDir::with_prefix("paapeos-packages-").unwrap();
+        let dir = dir.path().join("d");
         std::fs::create_dir_all(dir.join("etc")).unwrap();
         std::fs::create_dir_all(dir.join("var/lib/dpkg")).unwrap();
         std::fs::create_dir_all(dir.join("run")).unwrap();
@@ -215,7 +216,6 @@ mod tests {
         assert_eq!(report.packages.len(), 1);
         assert!(report.reboot_required);
         assert!(report.pending_unknown, "nobody asked the package manager");
-        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]
@@ -285,7 +285,8 @@ ca-certificates-bundle-20230506-r0      < 20261020-r0
 
     #[test]
     fn the_time_of_the_lists_is_known_only_where_there_are_lists() {
-        let root = std::env::temp_dir().join(format!("paapeos-lists-{}", std::process::id()));
+        let root = tempfile::TempDir::with_prefix("paapeos-lists-").unwrap();
+        let root = root.path().join("d");
         let lists = root.join("var/lib/apt/lists");
         std::fs::create_dir_all(lists.join("partial")).unwrap();
         std::fs::create_dir_all(root.join("var/cache/apk")).unwrap();
@@ -296,7 +297,6 @@ ca-certificates-bundle-20230506-r0      < 20261020-r0
         std::fs::write(root.join("var/cache/apk/APKINDEX.0.tar.gz"), "").unwrap();
         assert!(lists_refreshed_at(&root, "dpkg") > 0);
         assert!(lists_refreshed_at(&root, "apk") > 0);
-        std::fs::remove_dir_all(&root).unwrap();
     }
 
     #[test]

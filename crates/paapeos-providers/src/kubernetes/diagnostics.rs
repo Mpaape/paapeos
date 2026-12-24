@@ -552,13 +552,13 @@ mod tests {
             }
         }
 
-        async fn serve() -> (Kubernetes, Asked) {
+        async fn serve(files: &tempfile::TempDir) -> (Kubernetes, Asked) {
             let asked: Asked = Arc::default();
             let app = axum::Router::new().fallback(api).with_state(asked.clone());
             let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
             let address = listener.local_addr().unwrap();
             tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
-            let token = std::env::temp_dir().join(format!(
+            let token = files.path().join(format!(
                 "paapeos-k8s-diagnosis-{}-{}",
                 std::process::id(),
                 address.port()
@@ -576,7 +576,8 @@ mod tests {
 
         #[tokio::test]
         async fn a_deployment_is_found_and_its_pods_events_and_logs_read() {
-            let (kubernetes, asked) = serve().await;
+            let files = tempfile::TempDir::with_prefix("paapeos-k8s-diagnosis-").unwrap();
+            let (kubernetes, asked) = serve(&files).await;
             let site = WorkloadRef::new("cluster", "web", "site");
             let diagnosis = kubernetes.diagnose(&site).await.unwrap();
             assert_eq!(diagnosis.kind, WorkloadKind::Service);
@@ -613,7 +614,8 @@ mod tests {
 
         #[tokio::test]
         async fn a_missing_workload_is_not_found_and_a_bad_name_sends_nothing() {
-            let (kubernetes, asked) = serve().await;
+            let files = tempfile::TempDir::with_prefix("paapeos-k8s-diagnosis-").unwrap();
+            let (kubernetes, asked) = serve(&files).await;
             let gone = kubernetes
                 .diagnose(&WorkloadRef::new("cluster", "web", "gone"))
                 .await;

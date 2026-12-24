@@ -546,13 +546,13 @@ mod tests {
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let url = format!("http://{}", listener.local_addr().unwrap());
         tokio::spawn(async move { axum::serve(listener, app).await });
-        let token = std::env::temp_dir().join(format!("paapeos-matrix-{}", std::process::id()));
+        let token = tempfile::TempDir::with_prefix("paapeos-matrix-").unwrap();
+        let token = token.path().join("d");
         std::fs::write(&token, "token").unwrap();
         let matrix = Matrix::new(Client::new(), &url, "chat", None, "ana", token.clone());
         for _ in 0..2 {
             matrix.inbox().await.unwrap();
         }
-        std::fs::remove_file(token).ok();
         let seen = seen.lock().unwrap();
         assert_eq!(seen.len(), 2);
         assert_ne!(seen[0], seen[1]);
