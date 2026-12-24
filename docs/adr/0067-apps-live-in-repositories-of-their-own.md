@@ -39,9 +39,12 @@ and had nothing to release it with.
 - The kit moves with the releases of paapeOS: an app takes a new version by
   changing the tag, and what it can use is what that release has. What a
   generated repository downloads is the command of that same release.
-- What the generated workflows do is checked by no test of this repository,
-  which cannot run them: the first repository made from them proves them. A
-  repository made earlier keeps the files it was given; nothing rewrites
+- A test of this repository (`app_sdk_end_to_end.rs`) runs the `run:` steps
+  of `ci.yml` and of the release job, as the generated files have them, with a
+  local directory in the place of GitHub. What needs GitHub or the network (the
+  actions, the downloads, the cross compiled programs, the container image) is
+  proven only by a repository made from them.
+- A repository made earlier keeps the files it was given; nothing rewrites
   them.
 - A house trusts whoever serves an app's index (ADR 59): nobody signs it.
 - An index in a private repository cannot be read: paapeOS sends no

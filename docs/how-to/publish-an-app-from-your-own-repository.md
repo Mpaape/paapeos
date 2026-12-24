@@ -10,8 +10,9 @@ This guide takes a repository made by `paapeos app new notes`
 ([write an app from zero](write-an-app-from-zero.md)) and hosted on GitHub,
 which is what its workflows are written for. The test
 `crates/paaped/tests/app_sdk_end_to_end.rs` follows it, from an empty
-directory to the second version on a real server, with the workflows' steps
-run from their files and a local directory in the place of GitHub.
+directory to the second version on a real server, with the steps of `ci.yml`
+and of the release job run from their files and a local directory in the
+place of GitHub.
 
 ## 1. Push the repository
 
