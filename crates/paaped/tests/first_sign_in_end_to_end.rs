@@ -606,7 +606,7 @@ async fn a_request_is_answered_on_the_home_and_undone() {
     let (_, people) = operator.open("/settings/people").await;
     assert!(!people.contains("people/bo"), "{people}");
     let audit = server.audit(&mut operator).await;
-    for action in ["device.request", "device.approve", "session.revoke"] {
+    for action in ["device.request", "device.admit", "session.revoke"] {
         assert!(audit.contains(action), "{action}: {audit}");
     }
 }
@@ -666,7 +666,7 @@ async fn a_user_is_invited_by_a_link_that_is_used_once() {
         .await;
     assert_eq!((status, name.as_str()), (200, "{\"name\":\"Ana Lima\"}"));
     let (status, page) = phone.send("/device/enrol", &[("ticket", ticket)]).await;
-    assert_eq!(status, 200, "{page}");
+    assert_eq!(status, 303, "{page}");
     assert_eq!(phone.who().await, ("ana-lima".into(), "member".into()));
     let mut second = Browser::at(&server, FAR);
     let (status, _) = second
