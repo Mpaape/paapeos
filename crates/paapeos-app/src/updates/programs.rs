@@ -8,7 +8,7 @@
 //! record names; [`Programs::sweep`] removes what no record does.
 
 use super::{actions, refused, unavailable, Looks, Offered, Updates};
-use crate::screens::programs::{Place, Reader};
+use crate::screens::programs::{Place, Reader, CLIENTS};
 use crate::screens::{updates as screen, Texts};
 use paapeos_core::apps::Version;
 use paapeos_core::model::{Principal, WorkloadRef};
@@ -26,6 +26,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
+use std::time::{Duration, Instant};
 
 /// Where what is kept is recorded, by the program's key.
 const KEPT_PREFIX: &str = "updates.kept/";
@@ -242,7 +243,22 @@ pub struct Programs {
     /// Whether the project's releases could not be reached for the client
     /// this server keeps by itself.
     away: AtomicBool,
+    /// The downloads of each place that is not signed in, by the minute and
+    /// by the hour.
+    asked: [crate::Throttle; 2],
 }
+
+/// How often one place that is not signed in may download a client.
+const DOWNLOADS: [crate::ActionLimit; 2] = [
+    crate::ActionLimit {
+        burst: 6,
+        window: Duration::from_secs(60),
+    },
+    crate::ActionLimit {
+        burst: 30,
+        window: Duration::from_secs(3600),
+    },
+];
 
 impl Programs {
     /// Over the records in `state`, what the `looks` found, the port that
@@ -262,7 +278,22 @@ impl Programs {
             directory,
             writing: tokio::sync::Mutex::new(()),
             away: AtomicBool::new(false),
+            asked: Default::default(),
         }
+    }
+
+    /// Whether `place`, where nobody is signed in, may download a client
+    /// once more: 6 times a minute and 30 an hour.
+    #[must_use]
+    pub fn may_download(&self, place: &str) -> bool {
+        self.may_download_at(place, Instant::now())
+    }
+
+    fn may_download_at(&self, place: &str, now: Instant) -> bool {
+        self.asked
+            .iter()
+            .zip(DOWNLOADS)
+            .all(|(asked, limit)| asked.admit(place, limit, now) == crate::Admission::Allowed)
     }
 
     /// Whether there is somewhere to keep programs.
@@ -818,7 +849,9 @@ impl crate::Service {
     /// When the state store cannot be read.
     pub async fn own_clients(&self) -> Result<Offers, Refusal> {
         let mut offers = self.program_offers(None).await?;
-        offers.programs.retain(|offer| offer.index == PROJECT);
+        offers.programs.retain(|offer| {
+            offer.index == PROJECT && CLIENTS.contains(&offer.key.as_str())
+        });
         Ok(offers)
     }
 

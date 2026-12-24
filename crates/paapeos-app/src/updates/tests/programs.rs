@@ -781,3 +781,45 @@ async fn a_client_that_cannot_be_kept_by_itself_says_why_and_changes_nothing() {
     );
     assert!(nowhere.keep_own("android").await.is_err());
 }
+
+#[tokio::test]
+async fn who_is_not_signed_in_is_offered_the_projects_clients_alone_and_not_for_ever() {
+    let shelter = Shelter::new(&["films program 1.0.0 0.14.0"]);
+    shelter.host.serve_project(
+        "paapeos",
+        &["android program 0.14.0 0.14.0", "agent program 0.14.0 0.14.0"],
+    );
+    let updates = shelter.started().await;
+    let ana = operator();
+    updates.keep(&ana, "home", "films").await.unwrap();
+    updates.keep(&ana, "paapeos", "android").await.unwrap();
+    updates.keep(&ana, "paapeos", "agent").await.unwrap();
+    let service = crate::Service::new(crate::Providers::default(), Vec::new(), Duration::ZERO)
+        .with_updates(updates.clone());
+    let keys = |offers: Offers| {
+        let keys = offers.programs.into_iter().map(|offer| offer.key);
+        keys.collect::<Vec<_>>()
+    };
+    assert_eq!(
+        keys(service.program_offers(Some(&ana)).await.unwrap()).len(),
+        3
+    );
+    assert_eq!(keys(service.own_clients().await.unwrap()), ["android"]);
+
+    let programs = service.programs().unwrap();
+    let start = Instant::now();
+    let at = |seconds: u64| start + Duration::from_secs(seconds);
+    for _ in 0..6 {
+        assert!(programs.may_download_at("192.0.2.20", at(0)));
+    }
+    assert!(!programs.may_download_at("192.0.2.20", at(0)));
+    assert!(programs.may_download_at("192.0.2.21", at(0)));
+    // The next minute, and until the hour's thirty are used up.
+    for minute in 1..5 {
+        for _ in 0..6 {
+            assert!(programs.may_download_at("192.0.2.20", at(minute * 60)));
+        }
+    }
+    assert!(!programs.may_download_at("192.0.2.20", at(300)));
+    assert!(programs.may_download_at("192.0.2.20", at(3601)));
+}
