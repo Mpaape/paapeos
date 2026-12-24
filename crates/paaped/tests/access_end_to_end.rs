@@ -383,13 +383,13 @@ async fn each_sees_their_own(tag: &str, role: &str) {
 
     // What one arranges is not the other's.
     let prefs = "api/v1/shell/prefs";
-    let theme = json!({ "theme": "cyberpunk" });
+    let theme = json!({ "theme": "tokyo-night" });
     let (status, saved) = call(lab, Method::PUT, prefs, &house.ana, Some(theme)).await;
     assert_eq!(status, 200, "{saved}");
-    assert!(get_as(lab, prefs, &house.ana).await.1.contains("cyberpunk"));
+    assert!(get_as(lab, prefs, &house.ana).await.1.contains("tokyo-night"));
     let (status, theirs) = get_as(lab, prefs, &house.bo).await;
     assert_eq!(status, 200, "{theirs}");
-    assert!(!theirs.contains("cyberpunk"), "{theirs}");
+    assert!(!theirs.contains("tokyo-night"), "{theirs}");
     house.unedited();
 }
 

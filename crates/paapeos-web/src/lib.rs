@@ -1630,7 +1630,7 @@ mod tests {
         assert!(cookie.starts_with("paapeos_theme=dark;") && !cookie.contains("Secure"));
 
         let (_, _, body) = get_full(app(), "/", &[("cookie", "paapeos_theme=dark")]).await;
-        assert!(body.contains("data-theme=\"dark\""));
+        assert!(body.contains("href=\"/theme.css?base=dark\""));
         assert!(body.contains("http-equiv=\"refresh\""));
         let (_, _, body) = get_full(app(), "/", &[("cookie", "paapeos_refresh=off")]).await;
         assert!(!body.contains("http-equiv=\"refresh\""));
