@@ -156,6 +156,7 @@ b { color: var(--ink); font-weight: 650; }
 .chip { position: relative; display: flex; align-items: center; justify-content: center; min-height: var(--control); padding: var(--g1) var(--g2); border-radius: var(--radius); background: var(--fill); font-size: 16px; line-height: 20px; font-weight: 650; text-align: center; overflow-wrap: anywhere; cursor: pointer; }
 .chip input { position: absolute; inset: 0; width: 100%; height: 100%; margin: 0; opacity: 0; cursor: pointer; }
 .chip:has(:checked) { background: var(--ink); color: var(--bg); }
+.last details { margin-top: 0; }
 details { margin-top: var(--g4); color: var(--soft); font-size: 14px; line-height: 20px; }
 summary { display: flex; align-items: center; min-height: 44px; font-weight: 600; cursor: pointer; }
 details code { overflow-wrap: anywhere; font-size: 13px; }

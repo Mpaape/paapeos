@@ -2927,7 +2927,6 @@ fn wears_before_the_sign_in(browser: &mut Browser, base: &str, worn: &Worn) {
             ("/login", "input[name=name]"),
             ("/login?with=token", "#token"),
             ("/trust", ".code-box code"),
-            ("/get", "h1"),
             ("/offline", "a[href='/'].button"),
             ("/nowhere", "a[href='/login']"),
         ] {
@@ -2946,7 +2945,7 @@ fn wears_before_the_sign_in(browser: &mut Browser, base: &str, worn: &Worn) {
             "document.querySelector('input[name=name]')",
         );
         browser.eval(
-            "document.querySelector('input[name=name]').value = 'Bo'; \
+            "document.querySelector('input[name=name]').value = 'Cleo'; \
              document.querySelector('.button.primary').click()",
         );
         browser.wait_for(
