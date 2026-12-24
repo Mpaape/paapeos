@@ -13,6 +13,10 @@ on:
   push:
     branches: [main]
   pull_request:
+  # Once a week, and by hand: the only runs that try macOS.
+  schedule:
+    - cron: "17 5 * * 0"
+  workflow_dispatch:
   workflow_call:       # the release workflow runs the same checks before it builds
     inputs:
       check-only:
@@ -55,6 +59,7 @@ jobs:
       contents: read
     outputs:
       programs: ${{ steps.paths.outputs.programs }}
+      systems: ${{ steps.paths.outputs.systems }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -74,6 +79,15 @@ jobs:
             if [ -n "$files" ] && ! echo "$files" | grep -qvE "$documents"; then programs=false; fi
           fi
           echo "programs=$programs" | tee -a "$GITHUB_OUTPUT"
+          # The systems the programs are built and tested on. GitHub seldom has
+          # a macOS computer free, so nothing that somebody waits for asks for
+          # one: a pull request, the main branch and a release go without.
+          systems='{"os":"ubuntu-latest","part":"all"}'
+          for part in tests window services; do systems="$systems,{\"os\":\"windows-latest\",\"part\":\"$part\"}"; done
+          case "$GITHUB_EVENT_NAME" in schedule | workflow_dispatch)
+            for part in tests window services; do systems="$systems,{\"os\":\"macos-15-intel\",\"part\":\"$part\"}"; done ;;
+          esac
+          echo "systems=[$systems]" | tee -a "$GITHUB_OUTPUT"
 
   check-parts:
     name: check (${{ matrix.part }})
@@ -242,21 +256,13 @@ jobs:
     if: needs.changes.outputs.programs == 'true'
     # The paapeos command, the machine agent and the desktop client run on
     # Linux, macOS and Windows: build and test them, and the client they
-    # use, on each. macOS and Windows take the longest, so their tests, the
-    # desktop client's window and the installed services run side by side.
+    # use, on each system `changes` names. macOS and Windows take the longest,
+    # so their tests, the desktop client's window and the installed services
+    # run side by side.
     strategy:
       fail-fast: false
       matrix:
-        # The Intel runner: the arm64 ones are often out of capacity, and a
-        # job GitHub never starts fails the whole run after 15 minutes.
-        include:
-          - { os: ubuntu-latest, part: all }
-          - { os: macos-15-intel, part: tests }
-          - { os: macos-15-intel, part: window }
-          - { os: macos-15-intel, part: services }
-          - { os: windows-latest, part: tests }
-          - { os: windows-latest, part: window }
-          - { os: windows-latest, part: services }
+        include: ${{ fromJSON(needs.changes.outputs.systems) }}
     runs-on: ${{ matrix.os }}
     permissions:
       contents: read
@@ -519,7 +525,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, macos-15-intel, windows-latest]
+        os: [ubuntu-latest, windows-latest]
     runs-on: ubuntu-latest
     permissions: {}
     steps:
@@ -532,6 +538,19 @@ jobs:
           echo "changes $CHANGES, programs $PROGRAMS, parts $PARTS"
           test "$CHANGES" = success
           if [ "$PROGRAMS" = false ]; then test "$PARTS" = skipped; else test "$PARTS" = success; fi
+
+  cli-macos:
+    # Skipped, which counts as passed, wherever macOS is not tried.
+    name: paapeos command and agent (macos-15-intel)
+    needs: cli-parts
+    if: always() && (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch')
+    runs-on: ubuntu-latest
+    permissions: {}
+    steps:
+      - name: Every part passed, macOS included
+        env:
+          PARTS: ${{ needs.cli-parts.result }}
+        run: test "$PARTS" = success
 
   samba:
     name: SMB against a real Samba

@@ -1724,6 +1724,63 @@ fn walk_sending(browser: &mut Browser, base: &str, size: &str, token: &str) {
     browser.nothing_went_wrong(&format!("{size}: a game sent to a television"));
 }
 
+/// A game of two gaming computers: the free one is chosen and the busy one
+/// said, the window leads to the player, and gives the computer back.
+fn walk_playing(browser: &mut Browser, base: &str, size: &str) {
+    fn the_game(browser: &mut Browser, base: &str) {
+        browser.open(&format!("{base}/shell"));
+        home(browser);
+        open_window(browser, "section:games");
+        let card = "[...document.querySelectorAll('#wins .wb .card')].find(c => c.textContent.includes('Night Rally'))";
+        browser.wait_for("the game of the computers", card);
+        browser.eval(&format!("{card}.scrollIntoView()"));
+        browser.eval(&format!("{card}.click()"));
+        browser.wait_for(
+            "the other computers",
+            "document.querySelector('#wins .wb').textContent.includes('Change computer')",
+        );
+    }
+    let says = |words: &str| {
+        format!("document.querySelector('#wins .wb').textContent.includes('{words}')")
+    };
+    let button = |words: &str| {
+        format!("[...document.querySelectorAll('#wins .wb td button')].find(b => b.textContent.trim() === '{words}')")
+    };
+    the_game(browser, base);
+    browser.wait_for("where it is played", &says("On Attic, which is free"));
+    browser.wait_for(
+        "why not on the other",
+        &says("Tower is in use by another user"),
+    );
+    browser.shot(&format!("{size}-play"));
+    browser.eval(&format!("{}.click()", button("Play on Attic")));
+    let player = "[...document.querySelectorAll('#wins .wb td a')].find(a => a.textContent.trim() === 'Open Moonlight')";
+    browser.wait_for("the way to the player", player);
+    let leads = browser.eval(&format!(
+        "new URL({player}.href).pathname + new URL({player}.href).search"
+    ));
+    assert_eq!(leads, "/games/computers/attic/play?app=1");
+    browser.shot(&format!("{size}-play-ready"));
+
+    // The player opened, which nobody sees here: the computer is in use.
+    let computers = ask(browser, "GET", "/api/v1/games/computers", "undefined");
+    let address = computers["computers"][0]["address"]
+        .as_str()
+        .expect("where it answers");
+    let mut stream = std::net::TcpStream::connect(address).expect("the computer");
+    let start = format!(
+        "GET /sunshine/attic/start HTTP/1.1\r\nHost: {address}\r\nConnection: close\r\n\r\n"
+    );
+    std::io::Write::write_all(&mut stream, start.as_bytes()).expect("asked");
+    std::io::Read::read_to_end(&mut stream, &mut Vec::new()).expect("answered");
+    the_game(browser, base);
+    browser.wait_for("where it was left", &says("On Attic, where you left it"));
+    browser.shot(&format!("{size}-play-left"));
+    browser.eval(&format!("{}.click()", button("Give it back")));
+    browser.wait_for("that it is free", &button("Play on Attic"));
+    browser.nothing_went_wrong(&format!("{size}: a game played and a computer given back"));
+}
+
 /// What the shell asks of the server itself, from the page.
 fn ask(browser: &mut Browser, method: &str, path: &str, body: &str) -> serde_json::Value {
     browser.eval(&format!(
@@ -2237,6 +2294,7 @@ fn the_shell_walks_without_an_error_at_a_desktops_and_a_phones_size() {
         walk_requests(&mut browser, &lab.url, size);
         walk_converter(&mut browser, &lab.url, size);
         walk_sending(&mut browser, &lab.url, size, &lab.token);
+        walk_playing(&mut browser, &lab.url, size);
         for dark in [false, true] {
             browser.emulate(width, height, phone, dark);
             let name = format!("{size}-{}", if dark { "dark" } else { "light" });

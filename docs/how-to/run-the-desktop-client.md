@@ -170,8 +170,9 @@ downloads it itself, with its own credential.
 
 ## Play on a gaming computer
 
-In the Games section, choosing an app of a
-[gaming computer](../adr/0050-playing-games.md) starts
+In the Games section, **Open Moonlight** on the page of
+[a game](play-games.md#play-a-game-on-whichever-computer-is-free), or choosing
+an app of a [gaming computer](../adr/0050-playing-games.md), starts
 [Moonlight](https://moonlight-stream.org) on this computer, streaming that
 app. Install Moonlight first, and **pair this computer with the gaming
 computer inside Moonlight**: paapeOS neither pairs nor streams, and

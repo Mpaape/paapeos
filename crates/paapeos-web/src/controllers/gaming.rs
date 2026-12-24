@@ -1,4 +1,4 @@
-//! The gaming computers' routes (ADR 50): what each is doing, and the page
+//! The gaming computers' routes (ADR 50): their games, what each is doing, and the page
 //! that hands over to the streaming client. Waking one is the catalog's
 //! `gaming_wake`, so there is no route of its own.
 
@@ -28,6 +28,20 @@ pub(crate) async fn computers(
     Extension(caller): Extension<Caller>,
 ) -> Response {
     match state.service.gaming_computers_for(&caller.asker()).await {
+        Some(view) => Json(view).into_response(),
+        None => not_shown(),
+    }
+}
+
+/// `GET /api/v1/games/play`: the games of the computers, each with the one
+/// it would be played on now. Playing one is the catalog's `gaming_play`.
+pub(crate) async fn games_to_play(
+    State(state): State<Shared>,
+    Extension(caller): Extension<Caller>,
+    headers: HeaderMap,
+) -> Response {
+    let lang = lang_from(&headers, state.server.default_lang);
+    match state.service.games_to_play_for(&caller.asker(), lang).await {
         Some(view) => Json(view).into_response(),
         None => not_shown(),
     }

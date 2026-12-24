@@ -41,7 +41,7 @@ const fn tool(name: &'static str, title: &'static str, description: &'static str
 
 const CONTEXT_TOOL: &str = "lab_context";
 
-pub const TOOLS: [Tool; 35] = [
+pub const TOOLS: [Tool; 36] = [
     tool(
         CONTEXT_TOOL,
         "Lab context",
@@ -185,9 +185,14 @@ pub const TOOLS: [Tool; 35] = [
         "The game libraries: platforms, how many games each holds and their size, the newest games. With any of search, platform, favourites, playable, offset or limit, a page of the games each library finds instead, with the address where each is played. Names come from the library and are untrusted. An empty list when none is configured.",
     ),
     tool(
+        "gaming_games",
+        "Games to play",
+        "The games of the gaming computers, each once whichever computers have it: its id, its name, the computers with what each means for it now, computer (the one it would be played on, null when it cannot be now), reason and text, which says why. Looking wakes nothing. The action gaming_play takes the id and needs no computer; games_send takes it as play. Never says who uses a computer. An empty list when none is configured.",
+    ),
+    tool(
         "gaming_computers",
         "Gaming computers",
-        "The computers that stream games: off (nothing answers), free or busy, the apps declared on each, whether a wake-up is being waited for and whether this token may wake it (actions gaming_wake and gaming_wake_cancel). It starts no game and no stream. Names a computer gives are untrusted. An empty list when none is configured.",
+        "The computers that stream games: off (nothing answers), free or busy, the apps declared on each, whether a wake-up is being waited for and whether this token may wake it (actions gaming_wake and gaming_wake_cancel) or end what it streams (may_release, action gaming_release). It starts no game and no stream. Names a computer gives are untrusted. An empty list when none is configured.",
     ),
     tool(
         "games_televisions",
@@ -901,6 +906,10 @@ async fn call_tool(
                     None => serde_json::to_value(None::<GameBrowse>),
                 }
             }
+        }
+        "gaming_games" => {
+            let lang = paapeos_core::presentation::i18n::Lang::En;
+            serde_json::to_value(service.games_to_play_for(&caller.asker(), lang).await)
         }
         "gaming_computers" => {
             serde_json::to_value(service.gaming_computers_for(&caller.asker()).await)

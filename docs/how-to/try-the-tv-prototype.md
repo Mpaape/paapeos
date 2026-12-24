@@ -374,15 +374,24 @@ Remove retired IDs from this setting when devices are replaced.
 
 With games or gaming computers on the server
 ([ADR 50](../adr/0050-playing-games.md)), the bar has **Games** and the home
-ends with a row of the games the library can play and of the computers. A
+ends with a row of the games of your computers, those the library can play,
+and the computers. A
 server without them, or that shows this account none, has neither.
 
 The place presents what was played last large (else a favourite, else what
-was added lately), then the row **Continue playing**, where to play, the
+was added lately), then the row **Continue playing**, the games of your
+gaming computers, where to play, the
 favourites and the library, with the covers the server holds. The home has
 **Continue playing** beside **Continue watching**. The library asks for more as you near the end of the row, up to 180
 games; its last tile then leads to **Search**, which finds a game of the
 library by its name, whether or not it is in the row.
+
+**A game of your computers** goes on at once when one computer has it and can
+be used: it is woken when it sleeps, and the streaming application opens. When
+several have it, or it cannot be played now, a page says where it would be
+played and why, with **Play**, **Change computer** and, when you left it
+running, **Give back**
+([how to](play-games.md#play-a-game-on-whichever-computer-is-free)).
 
 **The consoles** ([ADR 61](../adr/0061-consoles-through-a-converter.md)) are
 tiles after the computers, each with the input it is seen on, whether it is
@@ -421,7 +430,9 @@ Choosing a computer says each step:
 - one that is off, where it may not: it says so. An operator may wake it, or
   a person `[access]` lets `operate` on it, signed in on their own
   television;
-- no `--stream-app`, or one that is not installed: it says so.
+- no `--stream-app`, or one that is not installed: it says so;
+- one that was opened a minute ago and still streams nothing: it says what to
+  do when the application asks for a PIN.
 
 A Samsung television also gives the application the computer's id, which
 Moonlight for Tizen reads to show that computer's applications (read in its

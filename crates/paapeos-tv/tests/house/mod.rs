@@ -429,6 +429,94 @@ pub fn games(path: &str) -> Option<String> {
     Some(answer.to_string())
 }
 
+/// Two gaming computers, one in use and one asleep, that have one game, and
+/// another game of the second alone.
+#[derive(Default)]
+pub struct Choice {
+    /// The game runs on the second for this television.
+    playing: bool,
+    /// The second was woken.
+    awake: bool,
+}
+
+impl Choice {
+    /// What the server answers of it; `None` for the rest of the house.
+    pub fn answer(&mut self, path: &str, sent: &str) -> Option<String> {
+        let answer = match path.split('?').next()?.strip_prefix("/api/v1/")? {
+            "games/ui" => {
+                let mut screen: Value = serde_json::from_str(&games("/api/v1/games/ui")?).ok()?;
+                let card = |id: &str, name: &str, text: &str| {
+                    json!({"title": name, "subtitle": text, "lines": [], "meters": [],
+                           "target": {"kind": "game_play", "game": id}})
+                };
+                let row = json!({"type": "cards", "title": "On your gaming computers",
+                "style": "poster", "cards": [
+                    card("rally", "Rally", self.sentence()),
+                    card("chess", "Chess", self.sentence()),
+                ]});
+                screen["blocks"].as_array_mut()?.insert(0, row);
+                screen
+            }
+            "games/play" => {
+                let attic = |app: u32| {
+                    json!({"id": "attic", "name": "Attic computer", "app": app,
+                           "reason": self.reason(), "text": self.sentence(),
+                           "may_release": self.playing})
+                };
+                let tile = |id: &str, name: &str, computers: Value| {
+                    json!({"id": id, "name": name, "cover": null, "computers": computers,
+                           "computer": "attic", "reason": self.reason(), "text": self.sentence()})
+                };
+                let tower = json!({"id": "tower", "name": "Living room computer", "app": 1,
+                    "reason": "busy", "text": IN_USE, "may_release": false});
+                json!({"games": [
+                    tile("chess", "Chess", json!([attic(1)])),
+                    tile("rally", "Rally", json!([tower, attic(0)])),
+                ]})
+            }
+            "actions/gaming_play" if sent.contains("tower") => {
+                json!({"kind": "conflict", "message": IN_USE, "needs": "computer"})
+            }
+            "actions/gaming_play" => {
+                let state = if self.awake { "succeeded" } else { "running" };
+                (self.awake, self.playing) = (true, true);
+                json!({"operation": operation(state), "replayed": false})
+            }
+            "actions/gaming_release" => {
+                self.playing = false;
+                json!({"operation": operation("succeeded"), "replayed": false})
+            }
+            "games/computers" => json!({"computers": [{
+                "id": "attic", "name": "Attic computer", "address": "192.0.2.41:47989",
+                "program": "Client", "apps": ["Rally", "Chess"], "may_wake": true,
+                "waking": false, "state": {"state": "ready",
+                    "data": {"status": "busy", "client_id": "host-2"}},
+            }]}),
+            _ => return None,
+        };
+        Some(answer.to_string())
+    }
+
+    fn reason(&self) -> &'static str {
+        match (self.playing, self.awake) {
+            (true, _) => "yours",
+            (false, true) => "free",
+            (false, false) => "off",
+        }
+    }
+
+    fn sentence(&self) -> &'static str {
+        match self.reason() {
+            "yours" => "On Attic computer, where you left it",
+            "free" => "On Attic computer, which is free",
+            _ => "Attic computer is off: it will be woken",
+        }
+    }
+}
+
+/// What the server says of the first.
+const IN_USE: &str = "Living room computer is in use by another user";
+
 /// The games' screen of a house where one was played yesterday.
 pub fn played_yesterday() -> Option<String> {
     let mut screen: Value = serde_json::from_str(&games("/api/v1/games/ui")?).ok()?;

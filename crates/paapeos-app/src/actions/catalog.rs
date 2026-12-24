@@ -66,6 +66,10 @@ pub const GAMING_WAKE: &str = "gaming_wake";
 pub const GAMING_WAKE_CANCEL: &str = "gaming_wake_cancel";
 /// Sends a game to a television of the house (ADR 50).
 pub const GAMES_SEND: &str = "games_send";
+/// Playing a game on the best gaming computer (ADR 50).
+pub const GAMING_PLAY: &str = "gaming_play";
+/// Ending what a gaming computer streams (ADR 50).
+pub const GAMING_RELEASE: &str = "gaming_release";
 /// Chooses a console on its video converter (ADR 61).
 pub const CONSOLES_SELECT: &str = "consoles_select";
 /// Changes a setting of a video converter (ADR 61).
@@ -978,9 +982,36 @@ pub fn native() -> Vec<ActionSpec> {
         Native {
             follows: true,
             params: vec![
-                text("source", 64, "The [[services]] id of the game library or the gaming computer"),
+                text("game", 200, "The game's id or its name, as GET /api/v1/games/play lists it"),
+                text("computer", 64, "The computer's [[services]] id, to play it on that one; the best one when left out").optional(),
+            ],
+            ..Native::own(
+                GAMING_PLAY,
+                "Play a game on a gaming computer",
+                "Choose the computer to play a game on and make it ready: the one that is free, else one that is off, which is woken when the caller may wake it. A computer in use is never taken, and the refusal says why none can be. The operation succeeds when the computer answers; its result names the computer, the application and the reason in the caller's language. It opens no player: the device does. It costs electricity: use it only when the person asked to play. Audited without the game's name, and limited.",
+            )
+        }
+        .spec(),
+        Native {
+            params: vec![
+                text("computer", 64, "The computer's [[services]] id, as GET /api/v1/games/computers lists it"),
+                ActionParam::new("confirm", ParamKind::Boolean, "true once the person knows that progress that was not saved is lost: needed unless nobody but the caller started it").optional(),
+            ],
+            destructive: true,
+            ..Native::own(
+                GAMING_RELEASE,
+                "Give a gaming computer back",
+                "End what a gaming computer streams, so that it is free for the next and may sleep by its own settings. Progress that was not saved is lost. For who started it through paapeOS, and for an operator. Audited and limited.",
+            )
+        }
+        .spec(),
+        Native {
+            follows: true,
+            params: vec![
+                text("source", 64, "The [[services]] id of the game library or the gaming computer; with play, the computer to play it on, the best one when left out").optional(),
                 from(0, "game", "For a library: the game's id, as GET /api/v1/games/library lists it").optional(),
                 from(0, "app", "For a computer: the place in its apps, from 0, as GET /api/v1/games/computers lists them").optional(),
+                text("play", 200, "In place of game and app: the id or the name of a game of the gaming computers, as GET /api/v1/games/play lists it").optional(),
                 text("television", 64, "The television's id, as GET /api/v1/games/televisions lists it"),
             ],
             ..Native::own(

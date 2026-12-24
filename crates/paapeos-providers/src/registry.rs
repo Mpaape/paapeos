@@ -36,7 +36,7 @@ use crate::qbittorrent::{Login, QBittorrent};
 use crate::romm::Romm;
 use crate::seerr::Seerr;
 use crate::speedtest_tracker::SpeedTestTracker;
-use crate::sunshine::{Sunshine, SunshineOptions};
+use crate::sunshine::{declared_app, Admin, Sunshine, SunshineOptions};
 use crate::truenas::Truenas;
 use crate::uptime_kuma::UptimeKuma;
 use crate::vaultwarden::Vaultwarden;
@@ -550,8 +550,16 @@ pub const ADAPTERS: &[Adapter] = &[
         summary: "A gaming computer that streams with Sunshine: off, free or busy, and woken up over the network",
         capabilities: &[Capability::GamingComputers],
         needs_url: true,
-        options: &["mac", "broadcast", "apps", "wake_seconds"],
-        token: TokenUse::None,
+        options: &[
+            "mac",
+            "broadcast",
+            "apps",
+            "wake_seconds",
+            "username",
+            "admin_url",
+            "certificate_file",
+        ],
+        token: TokenUse::Optional,
         accounts: Accounts::Shared,
         build: sunshine,
     },
@@ -1818,14 +1826,39 @@ fn sunshine(entry: &ServiceEntry, cx: &Build<'_>) -> Result<Plug, String> {
                 .ok_or("options.wake_seconds must be a whole number")?,
         ),
     };
+    let apps = match entry.options.get("apps") {
+        None => Vec::new(),
+        Some(apps) => apps
+            .as_array()
+            .ok_or("options.apps must be a list")?
+            .iter()
+            .map(declared_app)
+            .collect::<Result<_, _>>()?,
+    };
+    let certificate = text("certificate_file")?.map(PathBuf::from);
+    let admin =
+        match (text("username")?, entry.token_file.clone()) {
+            (Some(username), Some(password_file)) => Some(Admin {
+                url: text("admin_url")?,
+                username,
+                password_file,
+                client: match &certificate {
+                    Some(file) => crate::pinned::client(cx.http, file)?,
+                    None => cx.client.clone(),
+                },
+            }),
+            (None, None) if certificate.is_none() && text("admin_url")?.is_none() => None,
+            _ => return Err(
+                "ending what it streams needs options.username and a token_file with the password"
+                    .into(),
+            ),
+        };
     let options = SunshineOptions {
         mac: text("mac")?,
         broadcast: text("broadcast")?,
-        apps: entry
-            .strings("apps")
-            .map_err(|error| error.to_string())?
-            .unwrap_or_default(),
+        apps,
         wake_seconds,
+        admin,
     };
     Ok(Plug {
         gaming: Some(Arc::new(Sunshine::new(
@@ -2483,6 +2516,32 @@ mod tests {
         assert_eq!(ids(&p.inboxes), ["matrix"]);
         assert_eq!(ids(&p.games), ["romm"]);
         assert_eq!(ids(&p.gaming), ["sunshine"]);
+    }
+
+    #[test]
+    fn a_gaming_computer_is_given_back_only_with_a_name_and_a_password() {
+        let with = |token: &str, options: &str| {
+            let raw = format!(
+                "[[services]]\nid = \"tower\"\nadapter = \"sunshine\"\n\
+                 url = \"http://192.0.2.40:47989\"\n{token}[services.options]\n{options}"
+            );
+            built(&raw).map(|(providers, _)| providers.gaming[0].provider.can_release())
+        };
+        let (token, name) = ("token_file = \"/run/k\"\n", "username = \"admin\"\n");
+        assert_eq!(with("", ""), Ok(false));
+        assert_eq!(with(token, name), Ok(true));
+        for (token, options) in [
+            (token, ""),
+            ("", name),
+            ("", "certificate_file = \"/run/c\"\n"),
+            (token, "username = \"admin\"\nadmin_url = \"tower\"\n"),
+            (
+                token,
+                "username = \"admin\"\ncertificate_file = \"/none\"\n",
+            ),
+        ] {
+            assert!(with(token, options).is_err(), "{token}{options}");
+        }
     }
 
     #[test]

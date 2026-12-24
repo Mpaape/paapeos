@@ -280,6 +280,7 @@ async fn answer(method: Method, uri: Uri, body: Bytes) -> Response {
         "home-assistant" => home_assistant(&asked),
         "matrix" => matrix(&asked),
         "romm" => romm(&asked),
+        "sunshine" => sunshine(&asked),
         "immich" => immich(&asked),
         "comfyui" => comfyui(&asked),
         "openai" => openai(&asked),
@@ -1155,6 +1156,37 @@ fn romm(asked: &Asked) -> Option<Reply> {
     Some(Reply::json(&reply))
 }
 
+/// Two gaming computers: `tower`, which somebody always uses, and `attic`,
+/// free until `/start` and again once what it streams is ended.
+fn sunshine(asked: &Asked) -> Option<Reply> {
+    use std::sync::atomic::{AtomicBool, Ordering};
+    static PLAYING: AtomicBool = AtomicBool::new(false);
+    let (computer, path) = asked.path.trim_start_matches('/').split_once('/')?;
+    match path {
+        "serverinfo" => {
+            let busy = computer == "tower" || PLAYING.load(Ordering::SeqCst);
+            let state = if busy { "BUSY" } else { "FREE" };
+            Some(Reply {
+                content_type: "application/xml",
+                ..Reply::raw(format!(
+                    "<?xml version=\"1.0\" encoding=\"utf-8\"?><root status_code=\"200\">\
+                     <hostname>{computer}</hostname><uniqueid>{computer}-1</uniqueid>\
+                     <state>SUNSHINE_SERVER_{state}</state></root>"
+                ))
+            })
+        }
+        "start" => {
+            PLAYING.store(true, Ordering::SeqCst);
+            Some(Reply::json(&json!({ "status": true })))
+        }
+        "api/apps/close" if asked.method == Method::POST => {
+            PLAYING.store(false, Ordering::SeqCst);
+            Some(Reply::json(&json!({ "status": true })))
+        }
+        _ => None,
+    }
+}
+
 // --- The Studio ------------------------------------------------------------
 
 const IMMICH_ME: &str = "11111111-1111-4111-8111-111111111111";
@@ -1445,6 +1477,8 @@ fn service_name(id: &str) -> &'static str {
         "house" => "Home Assistant",
         "inbox" => "Chat",
         "games" => "Games",
+        "tower" => "Tower",
+        "attic" => "Attic",
         "photos" => "Photos",
         "images" => "Image generator",
         "llm" => "Local models",
@@ -1753,6 +1787,16 @@ slots = {{ prompt = "/6/inputs/text", model = "/4/inputs/ckpt_name" }}
         dns_filter = dns.filter,
         hook_secret = toml_path(&secrets.join("hook")),
     );
+    for computer in ["tower", "attic"] {
+        let web = at(&format!("sunshine/{computer}"));
+        text.push_str(&format!(
+            "[[services]]\nid = \"{computer}\"\nname = \"{name}\"\nadapter = \"sunshine\"\n\
+             url = {web}\nhealth_path = \"/serverinfo\"\ntoken_file = {token_file}\n\
+             [services.options]\napps = [\"Desktop\", \"Night Rally\"]\n\
+             username = \"admin\"\nadmin_url = {web}\n\n",
+            name = service_name(computer),
+        ));
+    }
     for (id, adapter, prefix, with_token, more) in services {
         text.push_str(&format!(
             "[[services]]\nid = \"{id}\"\nname = \"{name}\"\nadapter = \"{adapter}\"\nurl = {url}\n",

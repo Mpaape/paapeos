@@ -6,6 +6,7 @@
 mod live;
 
 use paapeos_core::games::{GamePage, GameQuery};
+use paapeos_core::gaming::ComputerStatus;
 use paapeos_core::ports::ProviderError;
 use paapeos_core::studio::images::{ImageJob, JobState, JobTag};
 use paapeos_core::studio::photos::{MediaKind, Photo};
@@ -24,7 +25,8 @@ async fn romm() {
         return;
     };
     let providers = live::providers(&format!(
-        "[[services]]\nid = \"games\"\nadapter = \"romm\"\nurl = '{}'\ntoken_file = '{}'\n",
+        "[[services]]\nid = \"games\"\nadapter = \"romm\"\nurl = '{}'\ntoken_file = '{}'\n\
+         [services.options]\npublic_url = 'https://games.example.org'\n",
         product.url,
         product.token_file()
     ));
@@ -59,7 +61,8 @@ async fn romm() {
     assert_eq!((found.total, names(&found)), (1, vec!["Paper Boat"]));
     let boat = &found.games[0];
     assert_eq!(boat.platform_slug.as_deref(), Some("win"));
-    let page = format!("{}/rom/{}", product.url, boat.id);
+    // The address people open, never the one the server asks.
+    let page = format!("https://games.example.org/rom/{}", boat.id);
     assert_eq!(boat.url.as_deref(), Some(page.as_str()));
     assert!(!boat.has_cover);
     let nothing = browse(GameQuery {
@@ -269,4 +272,43 @@ async fn comfyui() {
     println!("a refused workflow says: {why}");
     let unknown = studio.job("aaaaaaaa-1111-4111-8111-111111111111").await;
     assert!(matches!(unknown, Err(ProviderError::NotFound(_))));
+}
+
+/// What there is of a gaming computer without a graphics card: its state, and
+/// ending what it streams, which it takes also when that is nothing. No
+/// application is started, since only a paired client starts one.
+#[tokio::test]
+async fn sunshine() {
+    let Some(product) = live::product("sunshine") else {
+        return;
+    };
+    let computer = |username: &str, certificate: &str| {
+        let providers = live::providers(&format!(
+            "[[services]]\nid = \"tower\"\nadapter = \"sunshine\"\nurl = '{}'\ntoken_file = '{}'\n\
+             [services.options]\napps = [\"Desktop\"]\nusername = \"{username}\"\n{certificate}",
+            product.url,
+            product.token_file()
+        ));
+        providers.gaming[0].provider.clone()
+    };
+    let pinned = format!("certificate_file = '{}'\n", product.var("CERTIFICATE_FILE"));
+    let tower = computer("admin", &pinned);
+    let state = tower.state().await.expect("what it is doing");
+    assert_eq!(state.status, ComputerStatus::Free);
+    assert!(state.client_id.is_some(), "{state:?}");
+    tower.release().await.expect("it takes the call");
+    let state = tower.state().await.expect("what it is doing");
+    assert_eq!(state.status, ComputerStatus::Free);
+
+    // Its certificate is its own: without the copy nothing is sent to it.
+    let unknown = computer("admin", "").release().await;
+    assert!(
+        matches!(unknown, Err(ProviderError::Unreachable(_))),
+        "{unknown:?}"
+    );
+    let stranger = computer("somebody", &pinned).release().await;
+    assert!(
+        matches!(stranger, Err(ProviderError::Unauthorized(_))),
+        "{stranger:?}"
+    );
 }
