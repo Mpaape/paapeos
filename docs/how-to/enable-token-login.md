@@ -1,6 +1,10 @@
 # How to turn on token sign-in
 
-By default (`[auth] mode = "open"`) anyone who reaches paapeOS reads every
+A new installation asks people to sign in, and needs no token for it
+([sign in for the first time](sign-in-for-the-first-time.md)). This page is for
+a server that is still open, and for the tokens of programs.
+
+When the configuration does not set it (`[auth] mode = "open"`) anyone who reaches paapeOS reads every
 page, the JSON API, the inventory, the context for agents and every MCP read
 tool. Token mode puts all of that behind an API token or a browser session.
 
@@ -58,11 +62,11 @@ tool. Token mode puts all of that behind an API token or a browser session.
    { "mode": "token", "signed_in": true, "name": "phone", "role": "operator", "via": "token" }
    ```
 
-5. In a browser, open any page: it redirects to `/login`. Under **I have a
-   token**, the token is exchanged for a session cookie (`HttpOnly`, `Secure`,
+5. In a browser, open any page: it redirects to `/login`. Under **Sign in
+   with a token**, the token is exchanged for a session cookie (`HttpOnly`, `Secure`,
    `SameSite=Strict`, with the `__Host-` prefix, so no other host of the same
-   domain can set it). Whoever has no token signs in from another device or
-   with an invitation, which the page offers first.
+   domain can set it). Whoever has no token signs in with another device,
+   which the page offers first.
    Because the cookie is `Secure`, signing in from a browser needs HTTPS
    (or `localhost`): put paapeOS behind a reverse proxy that terminates TLS.
 

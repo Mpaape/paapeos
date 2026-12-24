@@ -58,21 +58,22 @@ paapeos people invite ana            # prints the link and its QR code
 
 ### With the code their device shows
 
-1. On their phone or computer, open paapeOS and choose **Sign in from
-   another device**. It shows a short code (`BCDF-GHJK`).
-2. On your device, open the person in **Settings → People**, follow **Type
-   the code their device shows** (`/device?for=<name>`), type the code and
-   enter your token again or sign in freshly with the provider. Or, from the
-   command line using your personal API token:
+1. On their phone or computer, open paapeOS, type their name and choose
+   **Sign in with another device**. It shows a verification code.
+2. On your device, open `/device`: it shows the request, for that person and
+   with their role. Type the code their device shows. A name nobody has yet
+   creates the person, as a member. Or, for a program that shows a code such as
+   `BCDF-GHJK`, from the command line using your personal API token:
 
    ```sh
    paapeos people invite ana BCDF-GHJK
    ```
 
-3. Their device signs in as them, with their role. In a browser, it stays
-   signed in across restarts when you ticked **remember**.
+3. Their device signs in as them, with their role. A browser stays signed in
+   across restarts unless you chose **Today only**.
 
-Every admission requires your own proof, whichever role the person holds.
+A person who exists is let in only by an administrator who types the code; an
+invitation (QR code) still asks for your own token or a fresh sign-in.
 
 The person receives a notice in their notification centre naming the device
 and who admitted it. Their devices are listed on their page, each with **End**; ending one signs
