@@ -1397,3 +1397,38 @@ async fn the_text_of_a_rule_is_told_to_an_operator_person_alone() {
         }
     }
 }
+
+#[tokio::test]
+async fn the_first_administrator_is_added_where_there_was_none() {
+    let server = Principal {
+        name: "server".into(),
+        role: Role::Operator,
+    };
+    let (settings, store, _) = setup_with("[auth]\nmode = \"token\"\n", Policy::default());
+    // Without a way in for an operator nobody is added from Settings.
+    let from_settings = settings
+        .admit_person(&server, "Ana Lúcia", Role::Operator, false)
+        .await;
+    assert!(matches!(from_settings, Err(SettingsError::Refused(_))));
+    let name = settings
+        .admit_person(&server, "Ana Lúcia", Role::Operator, true)
+        .await
+        .unwrap();
+    assert_eq!(name, "ana-lucia");
+    let roster = Roster::from_table(&settings.merged()).unwrap();
+    let ana = roster.get(&name).unwrap();
+    assert_eq!((ana.shown(), ana.role), ("Ana Lúcia", Role::Operator));
+    assert_eq!(ana.generation, 1, "nobody before them held what is theirs");
+    let events = store.recent(10).await.unwrap();
+    assert!(events
+        .iter()
+        .any(|e| e.actor == "server" && e.target.contains("people.ana-lucia")));
+    // Another of the name, and one whose letters no name may hold.
+    for (shown, expected) in [("ana lucia", "ana-lucia-2"), ("\u{5c71}", "user")] {
+        let name = settings
+            .admit_person(&server, shown, Role::Member, true)
+            .await
+            .unwrap();
+        assert_eq!(name, expected);
+    }
+}
