@@ -1727,6 +1727,7 @@
 "cli.app.installed" = "{id} instalado. O segredo dele, mostrado só agora; entregue-o ao aplicativo: {secret}"
 "cli.app.updated" = "{id} está na {version}."
 "cli.app.for_members" = "para todos os usuários"
+"cli.app.asks" = "{id} pede:"
 "cli.app.asks_for" = "{id} pede isto. Até você responder ele fica instalado mas desativado, e nada é concedido:"
 "cli.app.asks_nothing" = "{id} não pede nada."
 "cli.app.left_disabled" = "{id} continua instalado, desativado e sem nada concedido: remova com paapeos app remove {id}."
