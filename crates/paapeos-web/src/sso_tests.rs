@@ -46,6 +46,8 @@ const SUBJECT: &str = "0b5e7a1c-0000-4000-8000-00000000000a";
 struct Fake {
     key: ed25519_dalek::SigningKey,
     tokens: Mutex<HashMap<String, String>>,
+    /// The claims its metadata lists, when it does.
+    claims: Option<Vec<String>>,
 }
 
 impl Fake {
@@ -53,6 +55,7 @@ impl Fake {
         Fake {
             key: ed25519_dalek::SigningKey::from_bytes(&[3; 32]),
             tokens: Mutex::new(HashMap::new()),
+            claims: None,
         }
     }
 
@@ -706,7 +709,7 @@ async fn no_group_no_entry_and_a_token_name_cannot_be_taken() {
     let token = fake.id_token(&param(&url, "nonce"), json!(["guests"]), "alex");
     let back = come_back(&server, &fake, &url, &state, token).await;
     assert_eq!(back.status, StatusCode::FORBIDDEN);
-    assert!(back.body.contains("no group allowed here"));
+    assert!(back.body.contains("not registered on this server"));
     assert!(back.set_cookie(auth::SESSION_COOKIE).is_none());
 
     let (url, state) = start(&server, "/").await;
@@ -773,6 +776,9 @@ async fn nobody_fills_the_audit_log_by_posting_logout_tokens() {
         AuditOutcome::Refused(why) if why.chars().count() <= paapeos_app::sso::REASON_LIMIT
     )));
 }
+
+#[path = "sso_accounts_tests.rs"]
+mod accounts;
 
 /// Asks for a device code as `paapeos login` does; returns the user code
 /// and the device code.
@@ -1087,6 +1093,7 @@ async fn the_provider_signs_people_out_with_a_signed_logout_token_only() {
     let fake_signer = Fake {
         key: forged,
         tokens: Mutex::new(HashMap::new()),
+        claims: None,
     };
     let bad = fake_signer.sign(
         &json!({"alg": "EdDSA", "kid": "k1", "typ": "logout+jwt"}),
