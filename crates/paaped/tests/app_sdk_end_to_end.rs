@@ -4,8 +4,12 @@
 //! validate` and `paapeos app check`, installed into the real `paaped`, and
 //! used through it: its screen, a granted action, its search, the button of a
 //! row, its form. `paapeos app new` writes a repository whose program passes
-//! the checks its own workflow runs: format, lints and tests.
+//! the checks its own workflow runs, and whose release and index take the app
+//! from that directory to a server and to its next version, by the commands
+//! of the guides (`support/app_repository.rs`, on Linux).
 
+#[path = "support/app_repository.rs"]
+mod app_repository;
 #[path = "support/example_app.rs"]
 mod example_app;
 mod support;
@@ -56,15 +60,15 @@ async fn cli(lab: &Lab, home: &Path, args: &[&str]) -> Result<String, CliError> 
     Ok(String::from_utf8(out).unwrap())
 }
 
-/// The program `paapeos app new` wrote, `hello`, installed with everything
+/// The program `paapeos app new` wrote, `notes`, installed with everything
 /// it asks for: nothing without a yes, and with it exactly what was shown.
 /// Its button is the person's own, and gives way to the one that takes it
 /// back.
-async fn grant_all_asks_and_the_new_app_knows_who_asks(hello: &Path, work: &Path) {
+async fn grant_all_asks_and_the_new_app_knows_who_asks(notes: &Path, work: &Path) {
     let authority = format!("127.0.0.1:{}", free_port());
     let url = format!("http://{authority}");
-    let secret_file = work.join("hello-secret");
-    let _app = example_app::run(hello, &authority, &secret_file);
+    let secret_file = work.join("notes-secret");
+    let _app = example_app::run(notes, &authority, &secret_file);
     let lab = Lab::start_with(
         "sdk-hello",
         LabOptions {
@@ -97,7 +101,7 @@ async fn grant_all_asks_and_the_new_app_knows_who_asks(hello: &Path, work: &Path
     }
     let secret = said.trim().rsplit(' ').next().unwrap();
     std::fs::write(&secret_file, secret).unwrap();
-    let app = lab.operator.installed_app("hello-lab").await.unwrap().app;
+    let app = lab.operator.installed_app("notes").await.unwrap().app;
     assert!(app.enabled());
     assert_eq!(app.grants, Grants::all(&app.manifest));
     assert_eq!(app.grants.actions.len(), 2);
@@ -121,7 +125,7 @@ async fn grant_all_asks_and_the_new_app_knows_who_asks(hello: &Path, work: &Path
 
     // Through paapeOS: one person waves, and another's screen is their own.
     let shown = async |client: &paapeos_client::Client| {
-        let screen = client.app_screen("hello-lab", "hello").await.unwrap();
+        let screen = client.app_screen("notes", "hello").await.unwrap();
         let Block::Notice { text, .. } = &screen.blocks[0] else {
             panic!("a notice: {screen:?}")
         };
@@ -134,7 +138,7 @@ async fn grant_all_asks_and_the_new_app_knows_who_asks(hello: &Path, work: &Path
         (text.clone(), label.clone(), command.clone())
     };
     let (text, label, wave) = shown(&lab.operator).await;
-    assert!(text.starts_with("Hello from Hello Lab, person "), "{text}");
+    assert!(text.starts_with("Hello from Notes, person "), "{text}");
     assert_eq!(label, "Wave");
     let none = std::collections::BTreeMap::new();
     let pressed = lab.operator.run_command(&wave, &none).await.unwrap();
@@ -151,37 +155,41 @@ async fn an_app_on_the_sdk_alone_is_built_checked_installed_and_used() {
 
     // `paapeos app new` writes an app that validates, builds and passes the
     // checks of its own workflow.
-    let fresh = work.path().join("hello-lab");
-    let sdk = root()
-        .join("crates/paapeos-app-sdk")
-        .canonicalize()
-        .unwrap();
-    let repository = app_dev::Files::Repository { license: true };
-    let (_, files) = app_dev::new(&fresh, None, Some(&sdk), repository).unwrap();
-    for file in &files {
-        assert!(fresh.join(file).is_file(), "{file}");
+    if app_repository::can_run_workflows() {
+        let repository = app_repository::from_an_empty_directory(work.path()).await;
+        grant_all_asks_and_the_new_app_knows_who_asks(&repository.program, work.path()).await;
+        app_repository::released_installed_and_updated(repository).await;
+    } else {
+        // No runner's shell here: its checks are run one by one.
+        let fresh = work.path().join("notes");
+        let sdk = root()
+            .join("crates/paapeos-app-sdk")
+            .canonicalize()
+            .unwrap();
+        let repository = app_dev::Files::Repository { license: true };
+        let (_, files) = app_dev::new(&fresh, None, Some(&sdk), repository).unwrap();
+        for file in &files {
+            assert!(fresh.join(file).is_file(), "{file}");
+        }
+        assert_eq!(app_dev::validate(&fresh).unwrap().app.id.as_str(), "notes");
+        let built = work.path().join("notes-build");
+        let notes = build(&fresh, &built, "notes");
+        cargo(&built, &["fmt", "--all", "--", "--check"]);
+        cargo(
+            &built,
+            &[
+                "clippy",
+                "--offline",
+                "--quiet",
+                "--all-targets",
+                "--",
+                "-D",
+                "warnings",
+            ],
+        );
+        cargo(&built, &["test", "--offline", "--quiet"]);
+        grant_all_asks_and_the_new_app_knows_who_asks(&notes, work.path()).await;
     }
-    assert_eq!(
-        app_dev::validate(&fresh).unwrap().app.id.as_str(),
-        "hello-lab"
-    );
-    let built = work.path().join("hello-build");
-    let hello = build(&fresh, &built, "hello-lab");
-    cargo(&built, &["fmt", "--all", "--", "--check"]);
-    cargo(
-        &built,
-        &[
-            "clippy",
-            "--offline",
-            "--quiet",
-            "--all-targets",
-            "--",
-            "-D",
-            "warnings",
-        ],
-    );
-    cargo(&built, &["test", "--offline", "--quiet"]);
-    grant_all_asks_and_the_new_app_knows_who_asks(&hello, work.path()).await;
 
     // The example, from its own workspace.
     let example = root().join("examples/apps/bookmarks");
