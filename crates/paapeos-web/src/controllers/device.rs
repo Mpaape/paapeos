@@ -1148,6 +1148,10 @@ pub(crate) struct WaitingQuery {
     /// Present to show the lines of every kind of installation.
     #[serde(default)]
     every: Option<String>,
+    /// Present right after the browser asked: without the cookie it was
+    /// given then, it keeps none.
+    #[serde(default)]
+    sent: Option<String>,
 }
 
 /// `GET /login/device`: the page of a browser that waits to be let in. It
@@ -1162,6 +1166,9 @@ pub(crate) async fn waiting_page(
     let headers = request.headers();
     let cx = state.ctx(headers, &caller, None);
     let Some(waiting) = WaitingCookie::of(headers) else {
+        if query.sent.is_some() {
+            return page(gate_view::ended(&cx, Ended::NotKept, "", "/", false));
+        }
         let inside = inside_of(&state, headers, peer_in(&request));
         let page_of = Entrance {
             next: "/",
@@ -1361,7 +1368,8 @@ pub(crate) async fn start(
             }
             let value = WaitingCookie::write(&code, &next);
             let cookie = SessionCookie::device_login(&value, code.expires_in);
-            with_cookie(waiting_page(), &cookie)
+            let to = format!("{}?sent=1", crate::auth::DEVICE_LOGIN_PATH);
+            with_cookie(Redirect::to(&to).into_response(), &cookie)
         }
         Err(error) => {
             let (status, how) = match error {
