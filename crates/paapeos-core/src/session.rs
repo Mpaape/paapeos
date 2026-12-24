@@ -398,6 +398,11 @@ pub struct DeviceAuthorization {
     pub device_code: String,
     /// The code a person compares and approves, such as `BCDF-GHJK`.
     pub user_code: String,
+    /// The code whoever approves compares with what they are shown (ADR 86):
+    /// two digits on the local networks, six from elsewhere. Show it large.
+    /// Absent from a server older than it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub verification_code: Option<String>,
     /// Where a signed-in person approves the request.
     pub verification_uri: String,
     /// The same address with the code in it, for a link or a QR code.

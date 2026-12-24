@@ -4,7 +4,7 @@
 //! so instead of losing its cookie in silence.
 
 use crate::auth::{Caller, DEVICE_LOGIN_COOKIE, DEVICE_LOGIN_PATH};
-use crate::controllers::device::{base_url, ENROL_PATH};
+use crate::controllers::device::{base_url, ADMINISTRATOR_PATH, ENROL_PATH};
 use crate::{cookie_value, reach_view, safe_local_path, session_cookie, Shared};
 use axum::extract::{ConnectInfo, Request};
 use axum::http::{header, HeaderMap, HeaderValue, Method, StatusCode};
@@ -134,7 +134,12 @@ pub(crate) async fn before(state: &Shared, request: &mut Request) -> Option<Resp
 fn needs_the_cookie(path: &str) -> bool {
     matches!(
         path,
-        "/login" | DEVICE_LOGIN_PATH | "/login/sso" | "/login/sso/callback" | ENROL_PATH
+        "/login"
+            | DEVICE_LOGIN_PATH
+            | ADMINISTRATOR_PATH
+            | "/login/sso"
+            | "/login/sso/callback"
+            | ENROL_PATH
     )
 }
 

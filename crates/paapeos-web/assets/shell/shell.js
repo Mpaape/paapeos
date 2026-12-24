@@ -426,7 +426,7 @@
       case 'app_event': return `${e.app}: ${e.text || e.event}`;
       case 'request_changed': return ((T.requests || {})[e.state] || '{title} · ' + e.state).replace('{title}', e.title);
       case 'message': return e.subject || e.text || '';
-      case 'device_admitted': return e.text || e.subject || '';
+      case 'device_admitted': case 'device_asking': return e.text || e.subject || '';
       default: return e.kind || '';
     }
   }
@@ -447,6 +447,7 @@
     if (!place) return null;
     if (e.place && e.place.kind !== 'unknown') return from => place(e.place, from);
     const section = app => { const el = app && tile('section:' + app); return el ? from => SHELL.open('section:' + app, el, from) : null; };
+    if (e.kind === 'device_asking') return () => location.assign('/device');
     if (e.kind === 'request_changed') return from => place({ kind: 'media_requests' }, from);
     if (e.kind === 'task_finished') return from => place({ kind: 'task', task: e.task }, from);
     if (e.kind === 'health_changed') {
@@ -458,7 +459,7 @@
     return String(e.kind).startsWith('app_') ? section(e.app) : null;
   }
   /* what needs somebody is marked with more than a dot */
-  const needs = e => (e.kind === 'attention_changed' && !e.over) || (e.kind === 'health_changed' && (e.to === 'down' || e.to === 'degraded')) || (e.kind === 'task_finished' && e.state !== 'succeeded' && e.state !== 'cancelled') || (e.kind === 'request_changed' && ['stuck', 'declined', 'failed'].includes(e.state));
+  const needs = e => (e.kind === 'attention_changed' && !e.over) || (e.kind === 'health_changed' && (e.to === 'down' || e.to === 'degraded')) || (e.kind === 'task_finished' && e.state !== 'succeeded' && e.state !== 'cancelled') || (e.kind === 'request_changed' && ['stuck', 'declined', 'failed'].includes(e.state)) || e.kind === 'device_asking';
   function notice(n, opener) {
     const e = n.event || {};
     const go = leads(e);
