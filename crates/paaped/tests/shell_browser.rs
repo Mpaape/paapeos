@@ -2443,6 +2443,69 @@ fn walk_kept_height(browser: &mut Browser, base: &str) {
     }
 }
 
+/// A row that goes away when it is pressed leaves the scroll where it was,
+/// also when another one has its first cell; and a form sent back about a
+/// yes or no has the focus on the answer that was given.
+fn walk_gone_and_yes_or_no(browser: &mut Browser, base: &str) {
+    browser.open(&format!("{base}/shell"));
+    home(browser);
+    browser.eval(
+        "(() => { const real = window.fetch; let gone = false; \
+         const answer = (body, status = 200) => Promise.resolve(new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } })); \
+         const call = (id, args) => ({ action: 'call', id: 'app.todo.' + id, arguments: args }); \
+         const row = n => [{ type: 'text', text: n === 2 || n === 20 ? 'Rent' : 'Row ' + n }, { type: 'command', label: 'Pay ' + n, command: call('pay', { n }) }]; \
+         const form = error => ({ type: 'form', title: 'Weekly', command: call('plan', {}), submit: 'Send', \
+           fields: [{ name: 'p.weekly', label: 'Weekly', kind: { type: 'choice', options: [{ value: 'yes', label: 'Yes' }, { value: 'no', label: 'No' }] }, value: 'no', required: true, error }] }); \
+         window.fetch = (path, options) => { \
+           if (String(path).endsWith('/sections/home/screen')) return answer({ title: 'Rows', blocks: [ \
+             { type: 'table', title: '', columns: [{ label: 'What' }, { label: '' }], rows: Array.from({ length: 30 }, (_, n) => n + 1).filter(n => !gone || n !== 20).map(row) }, form() ] }); \
+           if (!String(path).endsWith('/api/v1/commands')) return real(path, options); \
+           if (JSON.parse(options.body).command.id.endsWith('plan')) return answer({ outcome: 'screen', screen: { title: 'Todo', blocks: [form('Not weekly')] } }, 422); \
+           gone = true; \
+           return answer({ outcome: 'screen', screen: { title: 'Done', blocks: [{ type: 'notice', tone: 'good', title: '', text: 'Done' }] } }); }; })()",
+    );
+    open_window(browser, "section:home");
+    let pay = "[...document.querySelectorAll('#wins .wb td button')].find(b => b.textContent === 'Pay 20')";
+    browser.wait_for("the rows", pay);
+    browser.wait_for(
+        "the window at rest",
+        "document.getAnimations().every(a => a.playState !== 'running' || a.effect.getComputedTiming().iterations === Infinity)",
+    );
+    browser.eval(&format!("{pay}.scrollIntoView({{ block: 'center' }})"));
+    std::thread::sleep(Duration::from_millis(1100));
+    let scroll = "document.querySelector('#wins .wb').scrollTop";
+    let before = browser.eval(scroll).as_f64().expect("an offset");
+    assert!(before > 100.0, "the list is longer than the screen");
+    tap_on(browser, pay);
+    browser.wait_for(
+        "the row gone",
+        "document.querySelectorAll('#wins .wb tbody tr').length === 29",
+    );
+    let after = browser.eval(scroll).as_f64().expect("an offset");
+    assert!(
+        (after - before).abs() < 4.0,
+        "the list went from {before} to {after}"
+    );
+    browser.nothing_went_wrong("a row that goes away");
+
+    let send = "document.querySelector('#wins .wb .frm button[type=submit]')";
+    browser.eval(&format!("{send}.scrollIntoView({{ block: 'center' }})"));
+    std::thread::sleep(Duration::from_millis(1100));
+    tap_on(browser, send);
+    browser.wait_for(
+        "what was said of it",
+        "document.querySelector('#wins .wb .frm .err')?.textContent === 'Not weekly'",
+    );
+    assert_eq!(
+        browser.eval(
+            "(a => a.name === 'p.weekly' && a.value === 'no' && a.checked)(document.activeElement)"
+        ),
+        true,
+        "the focus is on the answer given"
+    );
+    browser.nothing_went_wrong("a yes or no that is refused");
+}
+
 #[test]
 fn the_shell_walks_without_an_error_at_a_desktops_and_a_phones_size() {
     let Ok(chromium) = std::env::var("PAAPEOS_SHELL_CHROMIUM") else {
@@ -2496,6 +2559,7 @@ fn the_shell_walks_without_an_error_at_a_desktops_and_a_phones_size() {
     browser.emulate(360, 740, true, false);
     walk_double_tap(&mut browser, &lab.url);
     walk_kept_height(&mut browser, &lab.url);
+    walk_gone_and_yes_or_no(&mut browser, &lab.url);
     walk_form_answers(&mut browser, &lab.url);
 }
 

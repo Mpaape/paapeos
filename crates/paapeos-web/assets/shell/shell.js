@@ -1020,13 +1020,14 @@
   const redrawn = win => { if (win) (win.pressed = win.pressed || {}).drawn = performance.now(); };
   /* The row of the button `b` of the view `old`, or `b` itself outside a
      table, and where they are in `node`, the view drawn anew: by the command
-     it held, else by the row's first cell. */
+     it held, else by the row's first cell. When fewer are alike than before,
+     nobody knows which of them is gone. */
   const rowOf = b => b.closest('tr') || b;
   function foundAgain(b, old, node) {
-    const nth = (of, same, one) => { const list = root => [...root.querySelectorAll(of)].filter(same); const now = list(node); return now[list(old).indexOf(one)] || now[0]; };
+    const nth = (of, same, one) => { const list = root => [...root.querySelectorAll(of)].filter(same); const was = list(old), now = list(node); return now.length < was.length ? null : now[was.indexOf(one)]; };
     const button = nth('button', x => x.what === b.what, b);
     if (button) return { row: rowOf(button), button };
-    const was = b.closest('tr'), named = tr => tr.cells[0].textContent;
+    const was = b.closest('tr'), named = tr => tr.cells[0] ? tr.cells[0].textContent : '';
     const row = was && named(was) && nth('tbody tr', tr => named(tr) === named(was), was);
     return row ? { row, button: row.querySelectorAll('button')[[...was.querySelectorAll('button')].indexOf(b)] } : null;
   }
@@ -1075,7 +1076,8 @@
     // Nothing is read over it.
     f.dataset.touched = '1';
     old.closest('.blk').replaceWith(next);
-    (f.querySelector('[aria-invalid]') || f.querySelector('[type=submit]')).focus();
+    // A yes or no is a group: what takes the focus is the one chosen.
+    (f.querySelector('[aria-invalid]:not(.seg),.seg[aria-invalid] :checked') || f.querySelector('[type=submit]')).focus();
     redrawn(ctx);
     return true;
   }
