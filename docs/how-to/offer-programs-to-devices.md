@@ -10,16 +10,18 @@ decisions of its own among the server's [updates](../reference/updates.md).
 
 A server with `[state] path` keeps the project's Android client of its own
 version, and checks it against the signed sums of that release. It needs
-nothing else turned on. Until the file is there, or on a server with no route
-to the internet, `/get` leads to the project's release. To keep none:
+nothing else turned on. Until the file is there, `/get` leads to the project's
+release; when the server has no route to it, the page says that the application
+is not available. To keep none:
 
 ```toml
 [updates]
 keep_clients = false
 ```
 
-The rest of this page is for the other programs, and for choosing when the
-Android client is updated.
+Set it before you forget the Android client, or the server keeps it again. The
+rest of this page is for the other programs, and for a client that is newer than
+the server.
 
 ## 1. Read the project's index
 

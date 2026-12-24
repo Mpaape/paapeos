@@ -164,7 +164,7 @@ paapeos pool label 3 trust=builds
 - **A server with an internal certificate authority**: download it from
   `https://<your server>/trust/house.crt`, compare its SHA-256 fingerprint with
   the one a device already in the house shows (Settings, Certificates), and
-  `join --ca house.crt`.
+  `join --ca paapeos-ca.crt`.
 - **Machines that share their scratch storage** (an NFS export, say):
   give them the same `--storage-group`, so its free space counts once.
 - **Fewer attempts at once**: `join --max-tasks 2`.

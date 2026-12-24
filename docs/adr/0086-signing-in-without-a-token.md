@@ -1,6 +1,6 @@
 # 86. Signing in without a token: the verification code, the server's own approval, and what a device may be given
 
-Date: 2026-12-24. Status: accepted. Amends [ADR 4](0004-actions-with-tokens-and-audit.md) (the first administrator needs no token), [ADR 12](0012-remembered-devices.md) (what is compared, what is proved, how long), [ADR 40](0040-device-enrolment.md) (an invitation is no longer the only way to the first device) , [ADR 44](0044-people-in-settings.md) (an approval may create the user), [ADR 33](0033-certificates-and-reach.md) (the certificate before the browser's warning) and [ADR 59](0059-updates-of-apps-and-programs.md) (the project's own clients are public).
+Date: 2026-12-24. Status: accepted. Amends [ADR 4](0004-actions-with-tokens-and-audit.md) (the first administrator needs no token), [ADR 12](0012-remembered-devices.md) (what is compared, what is proved, how long), [ADR 40](0040-device-enrolment.md) (an invitation is no longer the only way to the first device), [ADR 44](0044-people-in-settings.md) (an approval may create the user), [ADR 33](0033-certificates-and-reach.md) (the certificate before the browser's warning) and [ADR 59](0059-updates-of-apps-and-programs.md) (the project's own clients are public).
 
 ## Context
 
