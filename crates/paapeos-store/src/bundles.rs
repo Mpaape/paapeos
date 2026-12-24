@@ -504,9 +504,8 @@ mod tests {
     /// The last piece sent again while its first copy is still checked.
     #[test]
     fn a_bundle_finished_twice_at_once_is_complete_for_both() {
-        let root =
-            std::env::temp_dir().join(format!("paapeos-bundles-twice-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&root);
+        let root = tempfile::TempDir::with_prefix("paapeos-bundles-twice-").unwrap();
+        let root = root.path().join("d");
         let store = DirBundles::new(root.clone());
         let content = vec![7u8; 4 << 20];
         let name = digest(&content);
@@ -516,13 +515,12 @@ mod tests {
                 scope.spawn(|| assert!(store.finish_now(&name).unwrap().complete));
             }
         });
-        let _ = std::fs::remove_dir_all(&root);
     }
 
     #[tokio::test]
     async fn a_directory_of_bundles_keeps_the_contract_and_survives_a_reopen() {
-        let root = std::env::temp_dir().join(format!("paapeos-bundles-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&root);
+        let root = tempfile::TempDir::with_prefix("paapeos-bundles-").unwrap();
+        let root = root.path().join("d");
         contract(&DirBundles::new(root.clone())).await;
         let again = DirBundles::new(root.clone());
         let kept = again.list().await.unwrap();
@@ -532,6 +530,5 @@ mod tests {
             again.read(&kept[0].digest, 0, 100).await.unwrap(),
             b"hello, world"
         );
-        let _ = std::fs::remove_dir_all(&root);
     }
 }

@@ -20,6 +20,7 @@
 #![allow(dead_code)]
 
 pub mod house;
+pub mod test_dir;
 
 use paapeos_agent::facts::Load;
 use paapeos_agent::setup::{self, JoinOptions, RunOptions};
@@ -118,34 +119,17 @@ pub struct LabOptions {
 
 /// A directory removed when dropped.
 #[derive(Debug)]
-pub struct TempDir(PathBuf);
+pub struct TempDir(test_dir::TestDir);
 
 impl TempDir {
     /// A new, empty directory under the system's temporary directory.
     pub fn new(tag: &str) -> TempDir {
-        static NEXT: AtomicU64 = AtomicU64::new(0);
-        let unique = format!(
-            "paapeos-e2e-{tag}-{}-{}-{}",
-            std::process::id(),
-            NEXT.fetch_add(1, Ordering::Relaxed),
-            std::time::SystemTime::now()
-                .duration_since(std::time::UNIX_EPOCH)
-                .map_or(0, |since| since.subsec_nanos())
-        );
-        let path = std::env::temp_dir().join(unique);
-        std::fs::create_dir_all(&path).unwrap();
-        TempDir(path)
+        TempDir(test_dir::TestDir::new(&format!("paapeos-e2e-{tag}-")))
     }
 
     /// Its path.
     pub fn path(&self) -> &Path {
-        &self.0
-    }
-}
-
-impl Drop for TempDir {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.0);
+        self.0.path()
     }
 }
 
@@ -160,7 +144,7 @@ pub fn toml_string(text: &str) -> String {
 /// given to another test in between, and one lab would then talk to
 /// another's server, which takes the same tokens. These are counted up
 /// instead, below the ranges systems pick ports from.
-fn free_port() -> u16 {
+pub fn free_port() -> u16 {
     const FIRST: u32 = 20_000;
     const COUNT: u32 = 10_000;
     static NEXT: AtomicU64 = AtomicU64::new(0);

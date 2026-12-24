@@ -32,6 +32,18 @@
 //! study deck, and an app is installed that answers with the manifest and the
 //! screen of `examples/apps/bookmarks`. Its folder source is `<dir>/files`.
 //!
+//! `--door <state>` opens the pages of signing in (ADR 86) instead, on a
+//! server with nothing else on it, and prints `LOGIN_URL=...`,
+//! `COMMAND=...` (its `paaped approve`) and, but for a new server,
+//! `TOKEN=...`, the operator's:
+//!
+//! - `new`: nobody ever signed in and there is no token. Open the address,
+//!   run the command and type the code. Its state is made anew at each start;
+//! - `asking`: a phone on the local network asks to be let in as Bo. Sign in
+//!   with the token and open `/device`: three codes to choose among;
+//! - `outside`: the same from another network: six digits to type;
+//! - `no-approver`: the operator signed in once and is signed in nowhere.
+//!
 //! With `PAAPEOS_LAB_APP` naming the `host:port` of a running app, an app
 //! may be installed from that address (the browser test installs the bookmarks
 //! example to draw its chart).
@@ -2157,15 +2169,167 @@ async fn signalled() {
     let _ = tokio::signal::ctrl_c().await;
 }
 
+/// Starts `program` with `config` and waits until it answers.
+async fn serve(
+    dir: &Path,
+    program: &Path,
+    config: &Path,
+    client: &Client,
+) -> anyhow::Result<Server> {
+    let log = std::fs::File::create(dir.join("paaped.log"))?;
+    let mut server = Server(
+        Command::new(program)
+            .arg("--config")
+            .arg(config)
+            .env(
+                "RUST_LOG",
+                std::env::var("RUST_LOG").unwrap_or_else(|_| "info".into()),
+            )
+            .stdin(Stdio::null())
+            .stdout(log.try_clone()?)
+            .stderr(log)
+            .spawn()?,
+    );
+    let deadline = Instant::now() + Duration::from_secs(60);
+    while client.health().await.is_err() {
+        if let Some(status) = server.0.try_wait()? {
+            anyhow::bail!(
+                "paaped exited with {status}; see {}",
+                dir.join("paaped.log").display()
+            );
+        }
+        if Instant::now() > deadline {
+            anyhow::bail!(
+                "paaped did not answer in 60 s; see {}",
+                dir.join("paaped.log").display()
+            );
+        }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    Ok(server)
+}
+
+/// A server with nothing on it but its door, in the state `door` names.
+async fn open_door(dir: &Path, door: &str, until_stdin_closes: bool) -> anyhow::Result<()> {
+    anyhow::ensure!(
+        ["new", "asking", "outside", "no-approver"].contains(&door),
+        "--door is new, asking, outside or no-approver"
+    );
+    let new = door == "new";
+    let state = dir.join("door.redb");
+    // Each state starts from nothing: who signed in before is part of it.
+    match std::fs::remove_file(&state) {
+        Err(error) if error.kind() != std::io::ErrorKind::NotFound => return Err(error.into()),
+        _ => {}
+    }
+    let token = kept_token(dir, "token")?;
+    let port = lab_port(dir)?;
+    let mut text = format!(
+        "[server]\nlisten = \"127.0.0.1:{port}\"\npublic_url = \"http://127.0.0.1:{port}\"\nshell = true\n\
+         trusted_proxies = [\"127.0.0.1/32\"]\n\n[state]\npath = {}\n\n[auth]\nmode = \"token\"\n",
+        toml_path(&state)
+    );
+    if new {
+        text = text.replace("trusted_proxies = [\"127.0.0.1/32\"]\n", "");
+    } else {
+        text.push_str(&format!(
+            "\n[[auth.tokens]]\nname = \"{OPERATOR}\"\nrole = \"operator\"\nsha256 = \"{}\"\n",
+            paapeos_web::auth::hash_token(&token)
+        ));
+    }
+    let config = dir.join("door.toml");
+    std::fs::write(&config, text)?;
+    let program = paaped()?;
+    let url = format!("http://127.0.0.1:{port}");
+    let client = Client::new(ClientConfig::new(&url)?.with_timeout(Duration::from_secs(30)))?;
+    let _server = serve(dir, &program, &config, &client).await?;
+
+    let http = reqwest::Client::builder()
+        .no_proxy()
+        .redirect(reqwest::redirect::Policy::none())
+        .build()?;
+    let form = |path: &str, from: &str| {
+        http.post(format!("{url}{path}"))
+            .header("content-type", "application/x-www-form-urlencoded")
+            .header(
+                "user-agent",
+                "Mozilla/5.0 (Linux; Android 15) Chrome/143.0 Mobile",
+            )
+            .header("x-forwarded-for", from)
+    };
+    match door {
+        "asking" => {
+            form("/login/device", "192.168.0.41")
+                .body("name=Bo")
+                .send()
+                .await?;
+        }
+        "outside" => {
+            form("/login/device", "203.0.113.9")
+                .body("name=Bo")
+                .send()
+                .await?;
+        }
+        "no-approver" => {
+            let entered = form("/login", "192.168.0.41")
+                .body(format!("token={token}"))
+                .send()
+                .await?;
+            let cookie = entered
+                .headers()
+                .get_all("set-cookie")
+                .iter()
+                .filter_map(|value| value.to_str().ok()?.split(';').next())
+                .collect::<Vec<_>>()
+                .join("; ");
+            let page = http
+                .get(format!("{url}/sessions"))
+                .header("cookie", &cookie)
+                .send()
+                .await?
+                .text()
+                .await?;
+            let csrf = page
+                .split("name=\"csrf\" value=\"")
+                .nth(1)
+                .and_then(|rest| rest.split('"').next())
+                .ok_or_else(|| anyhow::anyhow!("the operator did not sign in"))?;
+            form("/logout", "192.168.0.41")
+                .header("cookie", &cookie)
+                .body(format!("csrf={csrf}"))
+                .send()
+                .await?;
+        }
+        _ => {}
+    }
+    println!(
+        "COMMAND={} --config {} approve",
+        program.display(),
+        config.display()
+    );
+    println!("LOGIN_URL={url}/login");
+    if !new {
+        println!("TOKEN={token}");
+    }
+    stopped(until_stdin_closes).await;
+    Ok(())
+}
+
 #[tokio::main]
 async fn main() -> anyhow::Result<()> {
     let dir = std::env::args_os()
         .nth(1)
         .map(PathBuf::from)
-        .ok_or_else(|| anyhow::anyhow!("usage: shell_lab <directory> [--until-stdin-closes]"))?;
+        .ok_or_else(|| {
+            anyhow::anyhow!("usage: shell_lab <directory> [--door <state>] [--until-stdin-closes]")
+        })?;
     let until_stdin_closes = std::env::args().any(|arg| arg == "--until-stdin-closes");
+    let door = std::env::args().skip_while(|arg| arg != "--door").nth(1);
     std::fs::create_dir_all(&dir)?;
     let dir = dir.canonicalize()?;
+    if let Some(door) = door {
+        return open_door(&dir, &door, until_stdin_closes).await;
+    }
 
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await?;
     let upstream = format!("http://{}", listener.local_addr()?);
@@ -2187,42 +2351,13 @@ async fn main() -> anyhow::Result<()> {
     text.push_str(&converter(&device));
     std::fs::write(&config, text)?;
 
-    let log = std::fs::File::create(dir.join("paaped.log"))?;
-    let mut server = Server(
-        Command::new(&program)
-            .arg("--config")
-            .arg(&config)
-            .env(
-                "RUST_LOG",
-                std::env::var("RUST_LOG").unwrap_or_else(|_| "info".into()),
-            )
-            .stdin(Stdio::null())
-            .stdout(log.try_clone()?)
-            .stderr(log)
-            .spawn()?,
-    );
     let url = format!("http://127.0.0.1:{port}");
     let client = Client::new(
         ClientConfig::new(&url)?
             .with_token(&token)
             .with_timeout(Duration::from_secs(30)),
     )?;
-    let deadline = Instant::now() + Duration::from_secs(60);
-    while client.health().await.is_err() {
-        if let Some(status) = server.0.try_wait()? {
-            anyhow::bail!(
-                "paaped exited with {status}; see {}",
-                dir.join("paaped.log").display()
-            );
-        }
-        if Instant::now() > deadline {
-            anyhow::bail!(
-                "paaped did not answer in 60 s; see {}",
-                dir.join("paaped.log").display()
-            );
-        }
-        tokio::time::sleep(Duration::from_millis(100)).await;
-    }
+    let mut server = serve(&dir, &program, &config, &client).await?;
     if let Err(error) = seed_study(&client).await {
         eprintln!("the study deck was not made: {error}");
     }

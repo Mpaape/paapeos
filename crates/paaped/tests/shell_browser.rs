@@ -27,13 +27,14 @@
 
 #[path = "support/example_app.rs"]
 mod example_app;
+#[path = "support/test_dir.rs"]
+mod test_dir;
 
 use base64::Engine as _;
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::TcpStream;
 use std::path::{Path, PathBuf};
 use std::process::{Child, ChildStdin, Command, Stdio};
-use std::sync::atomic::{AtomicU32, Ordering};
 use std::time::{Duration, Instant};
 
 /// How long a step may take before the test gives up.
@@ -48,7 +49,8 @@ struct Lab {
     process: Child,
     /// Held open: the lab stops when it closes.
     input: Option<ChildStdin>,
-    dir: PathBuf,
+    /// Where the server keeps its state: removed once the lab has ended.
+    _dir: test_dir::TestDir,
     url: String,
     token: String,
     /// The tokens of the members ana and bo.
@@ -62,14 +64,12 @@ impl Drop for Lab {
         let started = Instant::now();
         while started.elapsed() < Duration::from_secs(20) {
             if matches!(self.process.try_wait(), Ok(Some(_))) {
-                let _ = std::fs::remove_dir_all(&self.dir);
                 return;
             }
             std::thread::sleep(Duration::from_millis(100));
         }
         let _ = self.process.kill();
         let _ = self.process.wait();
-        let _ = std::fs::remove_dir_all(&self.dir);
     }
 }
 
@@ -84,14 +84,13 @@ impl Lab {
             "{} is missing: build it with cargo build -p paaped --examples",
             program.display()
         );
-        let dir = own_directory("paapeos-shell-browser");
-        let _ = std::fs::remove_dir_all(&dir);
+        let dir = test_dir::TestDir::new("paapeos-shell-browser-");
         let mut command = Command::new(program);
         if let Some(app) = app {
             command.env("PAAPEOS_LAB_APP", app);
         }
         let mut process = command
-            .arg(&dir)
+            .arg(dir.path())
             .arg("--until-stdin-closes")
             .env("PAAPED", &server)
             .stdin(Stdio::piped())
@@ -106,7 +105,9 @@ impl Lab {
             let line = lines
                 .next()
                 .unwrap_or_else(|| {
-                    panic!("the lab stopped; see {}", dir.join("paaped.log").display())
+                    // Its directory goes with this test: say what it holds.
+                    let log = std::fs::read(dir.path().join("paaped.log")).unwrap_or_default();
+                    panic!("the lab stopped:\n{}", String::from_utf8_lossy(&log))
                 })
                 .expect("a line");
             if let Some(shell) = line.strip_prefix("SHELL_URL=") {
@@ -128,7 +129,7 @@ impl Lab {
         Lab {
             process,
             input,
-            dir,
+            _dir: dir,
             url: url.unwrap(),
             token: token.unwrap(),
             members: [ana.expect("ana's token"), bo.expect("bo's token")],
@@ -140,7 +141,7 @@ impl Lab {
 /// what went wrong on the page since it was last asked.
 struct Browser {
     process: Child,
-    profile: PathBuf,
+    profile: test_dir::TestDir,
     socket: Option<TcpStream>,
     sent: u64,
     problems: Vec<String>,
@@ -154,17 +155,13 @@ struct Browser {
 
 impl Drop for Browser {
     fn drop(&mut self) {
-        let _ = self.process.kill();
-        let _ = self.process.wait();
-        let _ = std::fs::remove_dir_all(&self.profile);
+        test_dir::close_browser(&mut self.process, self.socket.as_ref());
     }
 }
 
 impl Browser {
     fn start(chromium: &str) -> Browser {
-        let profile = own_directory("paapeos-shell-chromium");
-        let _ = std::fs::remove_dir_all(&profile);
-        std::fs::create_dir_all(&profile).expect("a profile directory");
+        let profile = test_dir::TestDir::new("paapeos-shell-chromium-");
         let process = Command::new(chromium)
             .args([
                 "--headless",
@@ -176,7 +173,7 @@ impl Browser {
                 "--hide-scrollbars",
                 "--remote-debugging-port=0",
             ])
-            .arg(format!("--user-data-dir={}", profile.display()))
+            .arg(format!("--user-data-dir={}", profile.path().display()))
             .arg("about:blank")
             .stdout(Stdio::null())
             .stderr(Stdio::null())
@@ -193,7 +190,7 @@ impl Browser {
             held: (502, ""),
         };
         let port: u16 = eventually("the DevTools port", || {
-            std::fs::read_to_string(browser.profile.join("DevToolsActivePort"))
+            std::fs::read_to_string(browser.profile.path().join("DevToolsActivePort"))
                 .ok()?
                 .lines()
                 .next()?
@@ -563,14 +560,6 @@ impl Browser {
         let problems = std::mem::take(&mut self.problems);
         assert!(problems.is_empty(), "{step}:\n  {}", problems.join("\n  "));
     }
-}
-
-/// A temporary directory's path no other lab or browser has, also of the
-/// other test of this program.
-fn own_directory(name: &str) -> PathBuf {
-    static NAMED: AtomicU32 = AtomicU32::new(0);
-    let number = NAMED.fetch_add(1, Ordering::Relaxed);
-    std::env::temp_dir().join(format!("{name}-{}-{number}", std::process::id()))
 }
 
 /// Tries until it gives something, for as long as [`PATIENCE`].
@@ -1389,11 +1378,11 @@ fn walk_phone_enrolment(browser: &mut Browser, base: &str) {
 /// goes to the shell: the overview at `/` is not for members.
 fn sign_in(browser: &mut Browser, base: &str, token: &str) {
     browser.call("Network.clearBrowserCookies", serde_json::json!({}));
-    browser.open(&format!("{base}/login?next=/shell"));
+    browser.open(&format!("{base}/login?with=token&next=/shell"));
     browser.wait_for("the sign-in form", "document.querySelector('#token')");
     let token = serde_json::to_string(token).expect("a string");
     browser.eval(&format!(
-        "document.querySelector('#token').value = {token}; document.querySelector('form[action=\"/login\"] button').click()"
+        "document.querySelector('#token').value = {token}; document.querySelector('#token').form.requestSubmit()"
     ));
     browser.wait_for("signing in", "location.pathname === '/shell'");
 }
@@ -2177,21 +2166,14 @@ fn walk_as_a_program(browser: &mut Browser, base: &str, token: &str) {
 /// days before.
 struct Bookmarks {
     _app: example_app::Running,
-    dir: PathBuf,
+    dir: test_dir::TestDir,
     authority: String,
 }
 
-impl Drop for Bookmarks {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.dir);
-    }
-}
-
 fn bookmarks() -> Bookmarks {
-    let dir = own_directory("paapeos-shell-bookmarks");
-    let _ = std::fs::remove_dir_all(&dir);
+    let dir = test_dir::TestDir::new("paapeos-shell-bookmarks-");
     let source = example_app::root().join("examples/apps/bookmarks");
-    let binary = example_app::build(&source, &dir.join("build"), "bookmarks");
+    let binary = example_app::build(&source, &dir.path().join("build"), "bookmarks");
     let today = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .expect("after 1970")
@@ -2207,10 +2189,10 @@ fn bookmarks() -> Bookmarks {
             })
         })
         .collect();
-    let file = dir.join("bookmarks.json");
+    let file = dir.path().join("bookmarks.json");
     std::fs::write(&file, serde_json::Value::from(items).to_string()).expect("written");
     let authority = format!("127.0.0.1:{}", example_app::free_port());
-    let app = example_app::run_bookmarks(&binary, &authority, &dir.join("secret"), &file);
+    let app = example_app::run_bookmarks(&binary, &authority, &dir.path().join("secret"), &file);
     eventually("the app", || TcpStream::connect(&authority).ok());
     Bookmarks {
         _app: app,
@@ -2245,7 +2227,7 @@ fn walk_chart(browser: &mut Browser, base: &str, token: &str, app: &Bookmarks) {
     let secret = installed["secret"]
         .as_str()
         .unwrap_or_else(|| panic!("the app was not installed: {installed}"));
-    std::fs::write(app.dir.join("secret"), secret).expect("the app's secret");
+    std::fs::write(app.dir.path().join("secret"), secret).expect("the app's secret");
     for (size, width, height, phone) in [("desktop", 1440, 900, false), ("phone", 390, 844, true)] {
         browser.emulate(width, height, phone, false);
         browser.open(&format!("{base}/shell"));
@@ -2638,8 +2620,151 @@ fn sticking_out(browser: &mut Browser) -> String {
     out.as_str().unwrap_or_default().to_owned()
 }
 
+/// The panel of a page of signing in or approving: its title and what is
+/// pressed next are on the screen, not under its edge, at this height and on
+/// the shortest phone.
+fn in_sight(browser: &mut Browser, what: &str, pressed: &str, (width, height): (u32, u32)) {
+    for tall in [height, 640] {
+        browser.emulate(width, tall, true, false);
+        let seen = browser.eval(&format!(
+            "[document.querySelector('h1'), ...document.querySelectorAll('{pressed}')].map(e => {{ \
+             const r = e.getBoundingClientRect(); return [Math.round(r.top), Math.round(r.bottom)]; }})"
+        ));
+        let seen: Vec<(i64, i64)> = serde_json::from_value(seen).expect("places");
+        assert!(seen.len() > 1, "{what}: no {pressed}");
+        assert!(
+            seen.iter()
+                .all(|(top, bottom)| *top >= 0 && *bottom <= i64::from(tall)),
+            "{what} at {width} by {tall}: {seen:?}"
+        );
+    }
+    browser.emulate(width, height, true, false);
+}
+
+/// The pages of signing in and approving (ADR 86), in Portuguese, with a
+/// finger: a browser asks, and the operator lets it in as a new user by
+/// choosing its code, or would type it for more than a member.
+fn walk_letting_in(
+    browser: &mut Browser,
+    base: &str,
+    token: &str,
+    size: (u32, u32),
+    look: &mut impl FnMut(&mut Browser, String),
+) {
+    const READY: &str = "document.readyState === 'complete'";
+    let (width, _) = size;
+    let name = format!("Bo {width}");
+    let language = |browser: &mut Browser, headers: serde_json::Value| {
+        browser.call(
+            "Network.setExtraHTTPHeaders",
+            serde_json::json!({ "headers": headers }),
+        );
+    };
+    language(browser, serde_json::json!({ "Accept-Language": "pt" }));
+    browser.call("Network.clearBrowserCookies", serde_json::json!({}));
+    browser.open(&format!("{base}/login"));
+    if width == 360 {
+        // Nobody signed in to this server yet: it asks by itself.
+        browser.wait_for("the initial setup", "document.querySelector('.line code')");
+        browser.wait_for("its page", READY);
+        let shown = browser.eval("document.querySelector('main').innerText");
+        let shown = shown.as_str().unwrap_or_default().to_owned();
+        assert!(shown.contains("Configuração inicial"), "{shown}");
+        assert!(shown.contains("approve"), "{shown}");
+        look(browser, format!("the initial setup at {width}"));
+        in_sight(
+            browser,
+            "the initial setup",
+            ".button.primary:not([hidden])",
+            size,
+        );
+        browser.shot("360-setup");
+    }
+    sign_in(browser, base, token);
+    browser.call("Network.clearBrowserCookies", serde_json::json!({}));
+    browser.open(&format!("{base}/login"));
+    browser.wait_for(
+        "the sign-in page",
+        "document.querySelector('input[name=name]')",
+    );
+    browser.wait_for("its button", READY);
+    look(browser, format!("/login at {width}"));
+    in_sight(browser, "/login", ".button.primary", size);
+    browser.shot(&format!("{width}-login"));
+    let typed = serde_json::to_string(&name).expect("a string");
+    browser.eval(&format!(
+        "document.querySelector('input[name=name]').value = {typed}; \
+         document.querySelector('.button.primary').click()"
+    ));
+    browser.wait_for("a code", "document.querySelector('.moon.code')");
+    browser.wait_for("its page", READY);
+    let code = browser.eval("document.querySelector('.moon.code').textContent.trim()");
+    let code = code.as_str().expect("a code").to_owned();
+    assert_eq!(code.len(), 2, "{code}");
+    let label = browser.eval("document.querySelector('.moon.code').getAttribute('aria-label')");
+    assert_eq!(label, format!("Código de verificação {code}"));
+    look(browser, format!("a waiting browser at {width}"));
+    in_sight(browser, "a waiting browser", ".acts .button.on-phone", size);
+    browser.shot(&format!("{width}-waiting"));
+
+    sign_in(browser, base, token);
+    browser.open(&format!("{base}/device"));
+    browser.wait_for("the request", "document.querySelector('.codes button')");
+    browser.wait_for("its page", READY);
+    look(browser, format!("/device at {width}"));
+    in_sight(browser, "/device", ".codes button", size);
+    let buttons = browser.eval(
+        "[...document.querySelectorAll('.codes button')].map(b => [b.textContent, b.getAttribute('aria-label')])",
+    );
+    let buttons: Vec<(String, String)> = serde_json::from_value(buttons).expect("three codes");
+    assert_eq!(buttons.len(), 3, "{buttons:?}");
+    assert!(
+        buttons.iter().all(|(text, label)| text == label),
+        "{buttons:?}"
+    );
+    assert!(buttons.iter().any(|(text, _)| *text == code), "{buttons:?}");
+    browser.shot(&format!("{width}-device"));
+    // For more than a member it is typed.
+    let typed = "location.pathname + '?code=' + document.querySelector('input[name=code]').value \
+                 + '&who=new&role=operator'";
+    let typed = browser.eval(typed);
+    browser.open(&format!("{base}{}", typed.as_str().expect("an address")));
+    browser.wait_for("the field", "document.querySelector('#typed')");
+    browser.wait_for("its page", READY);
+    assert_eq!(
+        browser.eval("document.querySelectorAll('.codes').length"),
+        0
+    );
+    look(browser, format!("/device, typed, at {width}"));
+    in_sight(browser, "/device, typed", "#typed, .button.primary", size);
+    browser.shot(&format!("{width}-device-typed"));
+    browser.eval("document.querySelector('.row a').click()");
+    browser.wait_for("the choices", "document.querySelector('input[name=term]')");
+    browser.wait_for("its page", READY);
+    look(browser, format!("/device, changed, at {width}"));
+    browser.shot(&format!("{width}-device-change"));
+
+    // Tapped: nothing answers in the first second.
+    browser.open(&format!("{base}/device"));
+    let right = format!(".codes button[value=\"{code}\"]");
+    browser.wait_for(
+        "the code to wake",
+        &format!("document.querySelector('{right}:not([disabled])') && {READY}"),
+    );
+    std::thread::sleep(Duration::from_millis(1100));
+    tap_on(browser, &format!("document.querySelector('{right}')"));
+    browser.wait_for(
+        "the approval",
+        "document.querySelector('h1').textContent === 'Acesso aprovado'",
+    );
+    let who = browser.eval("document.querySelector('.zone').textContent");
+    assert!(who.as_str().is_some_and(|who| who.contains(&name)), "{who}");
+    look(browser, format!("an approval at {width}"));
+    language(browser, serde_json::json!({}));
+}
+
 /// No page is wider than a phone: those a device sees before it is let in
-/// (signing in, trusting the house's authority), every page of the
+/// (signing in, waiting, approving, trusting the server's authority), every page of the
 /// navigation, and the project's site.
 #[test]
 fn no_page_is_wider_than_a_phone() {
@@ -2662,7 +2787,7 @@ fn no_page_is_wider_than_a_phone() {
         browser.emulate(width, height, true, false);
         browser.call("Network.clearBrowserCookies", serde_json::json!({}));
         for (path, shown) in [
-            ("/login", "#token"),
+            ("/login?with=token", "#token"),
             ("/device", "form"),
             ("/trust", ".code-box code"),
         ] {
@@ -2674,44 +2799,15 @@ fn no_page_is_wider_than_a_phone() {
             // What is folded counts too.
             browser.eval("document.querySelectorAll('details').forEach(d => { d.open = true; })");
             look(&mut browser, format!("{path} at {width}"));
-            browser.shot(&format!("{width}{}", path.replace('/', "-")));
+            browser.shot(&format!("{width}{}", path.replace(['/', '?', '='], "-")));
         }
-        // A browser that waits, in a house with a longer address than a
-        // phone is wide.
-        browser.open(&format!("{base}/login"));
-        browser.wait_for("the sign-in page", "document.querySelector('#token')");
-        browser.eval("document.querySelector('form[action=\"/login/device\"] button').click()");
-        browser.wait_for("a code", "document.querySelector('.user-code')");
-        let code = browser.eval("document.querySelector('.user-code').textContent");
-        let code = code.as_str().expect("a code").to_owned();
-        browser.eval(
-            "document.querySelector('.lead').append(' https://paapeos.a-name-longer-than-a-phone.homelab.example/device')",
+        walk_letting_in(&mut browser, base, &lab.token, (width, height), &mut look);
+        browser.open(&format!("{base}/device/invite?for=ana"));
+        browser.wait_for(
+            "the invitation",
+            &format!("document.querySelector('form.approve') && {ready}"),
         );
-        look(&mut browser, format!("a waiting browser at {width}"));
-        sign_in(&mut browser, base, &lab.token);
-        // An operator decides, with the house's own certificate to compare.
-        for path in [
-            format!("/device?code={code}"),
-            format!("/device?code={code}&for=ana"),
-            "/device/invite?for=ana".to_owned(),
-        ] {
-            browser.open(&format!("{base}{path}"));
-            browser.wait_for(
-                &path,
-                &format!("document.querySelector('form.approve') && {ready}"),
-            );
-            browser.eval(
-                "document.querySelectorAll('.fold').forEach(d => { d.open = true; }); \
-                 const role = document.querySelector('#role'); if (role) role.value = 'operator';",
-            );
-            look(&mut browser, format!("{path} at {width}"));
-            // The code and who asks are read, not cut off or broken in two.
-            let read = browser.eval(
-                "[...document.querySelectorAll('.approve-facts dd')].every(d => { \
-                 const r = d.getBoundingClientRect(); return r.width > 100 && r.right <= innerWidth; })",
-            );
-            assert_eq!(read, true, "{path} at {width}: the facts are not all seen");
-        }
+        look(&mut browser, format!("an invitation at {width}"));
         browser.open(&format!("{base}/sessions"));
         browser.wait_for("the navigation", "document.querySelector('a.nav-link')");
         let pages = browser.eval(

@@ -434,8 +434,8 @@ mod tests {
 
     #[test]
     fn a_report_of_a_command_holds_its_name_and_none_of_what_it_was_given() {
-        let directory =
-            std::env::temp_dir().join(format!("paapeos-cli-keep-{}", std::process::id()));
+        let directory = tempfile::TempDir::with_prefix("paapeos-cli-keep-").unwrap();
+        let directory = directory.path().join("d");
         let shelf = Shelf::new(directory.clone());
         let texts = Texts::new(Lang::En);
         let kept = |error| keep(&CliError::Client(error), "messages", Some(&shelf), &texts);
@@ -456,6 +456,5 @@ mod tests {
         for private in ["example", "Great", "hunter2"] {
             assert!(!json.contains(private), "{json}");
         }
-        std::fs::remove_dir_all(directory).unwrap();
     }
 }

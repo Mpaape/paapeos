@@ -166,8 +166,10 @@ async fn the_code_is_short_only_for_who_is_certainly_near() {
 #[test]
 fn a_proxy_that_is_ours_says_who_is_near() {
     let inside = |peer: &str, headers: &[(&str, &str)]| {
-        let mut server = ServerSettings::default();
-        server.trusted_proxies = vec![paapeos_core::exposure::Network::parse("10.0.0.1").unwrap()];
+        let server = ServerSettings {
+            trusted_proxies: vec![paapeos_core::exposure::Network::parse("10.0.0.1").unwrap()],
+            ..ServerSettings::default()
+        };
         let state = Arc::new(AppState {
             service: Arc::new(Service::new(
                 Providers::default(),

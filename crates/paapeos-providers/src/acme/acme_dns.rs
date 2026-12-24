@@ -117,7 +117,8 @@ mod tests {
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let url = format!("http://{}/", listener.local_addr().unwrap());
         tokio::spawn(async move { axum::serve(listener, app).await });
-        let file = std::env::temp_dir().join(format!("paapeos-acmedns-{}", std::process::id()));
+        let file = tempfile::TempDir::with_prefix("paapeos-acmedns-").unwrap();
+        let file = file.path().join("d");
         std::fs::write(&file, "s3cret\n").unwrap();
         let http = client(&HttpSettings::default(), None).unwrap();
         let dns = AcmeDns::new(http, &url, "user-1", "sub-1", file.clone());
@@ -131,6 +132,5 @@ mod tests {
         let error = dns.present(NAME, FIRST).await.unwrap_err();
         assert!(matches!(error, ProviderError::Unauthorized(_)), "{error}");
         assert!(!error.message().contains("another"), "{error}");
-        std::fs::remove_file(file).unwrap();
     }
 }

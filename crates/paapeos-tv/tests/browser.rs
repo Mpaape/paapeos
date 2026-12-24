@@ -17,6 +17,8 @@
 //! browser.
 
 mod house;
+#[path = "../../paaped/tests/support/test_dir.rs"]
+mod test_dir;
 
 use base64::Engine as _;
 use std::io::{BufRead, BufReader, Read, Write};
@@ -526,25 +528,20 @@ const PATIENCE: Duration = Duration::from_secs(60);
 /// A headless Chromium and the debugging connection to its one page.
 struct Browser {
     process: Child,
-    profile: PathBuf,
+    profile: test_dir::TestDir,
     socket: Option<TcpStream>,
     sent: u64,
 }
 
 impl Drop for Browser {
     fn drop(&mut self) {
-        let _ = self.process.kill();
-        let _ = self.process.wait();
-        let _ = std::fs::remove_dir_all(&self.profile);
+        test_dir::close_browser(&mut self.process, self.socket.as_ref());
     }
 }
 
 impl Browser {
     fn start(chromium: &str, name: &str) -> Browser {
-        let profile =
-            std::env::temp_dir().join(format!("paapeos-tv-{name}-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&profile);
-        std::fs::create_dir_all(&profile).expect("a profile directory");
+        let profile = test_dir::TestDir::new(&format!("paapeos-tv-{name}-"));
         let process = Command::new(chromium)
             .args([
                 "--headless",
@@ -557,7 +554,7 @@ impl Browser {
                 "--window-size=1920,1080",
                 "--remote-debugging-port=0",
             ])
-            .arg(format!("--user-data-dir={}", profile.display()))
+            .arg(format!("--user-data-dir={}", profile.path().display()))
             .arg("about:blank")
             .stdout(Stdio::null())
             .stderr(Stdio::null())
@@ -572,7 +569,7 @@ impl Browser {
         };
         // Chromium writes the port it chose into its profile.
         let port: u16 = eventually("the DevTools port", || {
-            std::fs::read_to_string(browser.profile.join("DevToolsActivePort"))
+            std::fs::read_to_string(browser.profile.path().join("DevToolsActivePort"))
                 .ok()?
                 .lines()
                 .next()?
