@@ -15,7 +15,9 @@
 //! is kept there (CI keeps them as an artefact).
 //!
 //! Last, the bookmarks example of `examples/apps` is built, run and
-//! installed, and the chart it sends is looked for in its window.
+//! installed, and the chart it sends is looked for in its window; its form is
+//! filled in wrong and corrected, in the shell and on the page without a
+//! script.
 //!
 //! The lab is the `shell_lab` example of this crate (`cargo test` builds
 //! it): one fake upstream answers as the products behind the adapters do,
@@ -2235,7 +2237,10 @@ fn walk_chart(browser: &mut Browser, base: &str, token: &str, app: &Bookmarks) {
         browser,
         "POST",
         "/api/v1/apps/installed",
-        &format!("{{endpoint: 'http://{}'}}", app.authority),
+        &format!(
+            "{{endpoint: 'http://{}', grants: {{ actions: ['add', 'remove'] }}}}",
+            app.authority
+        ),
     );
     let secret = installed["secret"]
         .as_str()
@@ -2261,6 +2266,301 @@ fn walk_chart(browser: &mut Browser, base: &str, token: &str, app: &Bookmarks) {
         browser.shot(&format!("{size}-chart"));
         browser.nothing_went_wrong(&format!("{size}: a chart"));
     }
+}
+
+/// Taps the middle of the element that `of`, a script, finds.
+fn tap_on(browser: &mut Browser, of: &str) {
+    let at = browser.eval(&format!(
+        "(r => [r.left + r.width / 2, r.top + r.height / 2])({of}.getBoundingClientRect())"
+    ));
+    let (x, y) = (at[0].as_f64().expect("x"), at[1].as_f64().expect("y"));
+    browser.tap(x, y);
+}
+
+/// What the app refuses is read under the field it names, in the window it
+/// was sent from, with what was typed; corrected, it is saved. Then the same
+/// on the page, without a script. In Portuguese, on a phone.
+fn walk_form_answers(browser: &mut Browser, base: &str) {
+    let refused = "O endereço deve começar com https:// ou http://.";
+    let title = "Favoritos: Adicionar um favorito";
+    browser.open(&format!("{base}/lang/pt"));
+    browser.wait_for(
+        "the pages in Portuguese",
+        "document.readyState === 'complete' && document.documentElement.lang.startsWith('pt')",
+    );
+    browser.open(&format!("{base}/shell"));
+    home(browser);
+    open_window(browser, "module:apps");
+    let form = "document.querySelector('#wins .wb .frm')";
+    let field = |name: &str| format!("{form}.querySelector('[name=\"p.{name}\"]')");
+    browser.wait_for(
+        "the app's form",
+        &format!("{form} && {form}.closest('.blk').textContent.includes('{title}')"),
+    );
+    let write = |browser: &mut Browser, name: &str, value: &str| {
+        browser.eval(&format!("{0}.focus(); {0}.select()", field(name)));
+        browser.type_text(value);
+    };
+    let send = |browser: &mut Browser| {
+        let press = format!("{form}.querySelector('button[type=submit]')");
+        browser.eval(&format!("{press}.scrollIntoView({{ block: 'center' }})"));
+        // The rest after what was drawn anew is over.
+        std::thread::sleep(Duration::from_millis(1100));
+        tap_on(browser, &press);
+        let yes = "document.querySelector('#wins .wb .confirm .btn.acc')";
+        browser.wait_for("the question", yes);
+        browser.eval(&format!("{yes}.scrollIntoView({{ block: 'center' }})"));
+        tap_on(browser, yes);
+    };
+    write(browser, "title", "Mapas");
+    write(browser, "url", "maps.example.org");
+    send(browser);
+    let url = field("url");
+    browser.wait_for(
+        "what the app said, under the field",
+        &format!(
+            "{url} && {url}.closest('.fl').querySelector('.err')?.textContent === '{refused}'"
+        ),
+    );
+    browser.shot("360-form-refused");
+    for (what, holds) in [
+        (
+            "the focus is there",
+            format!("document.activeElement === {url}"),
+        ),
+        (
+            "it is said to be invalid",
+            format!("{url}.getAttribute('aria-invalid') === 'true'"),
+        ),
+        (
+            "the address typed",
+            format!("{url}.value === 'maps.example.org'"),
+        ),
+        (
+            "the title typed",
+            format!("{}.value === 'Mapas'", field("title")),
+        ),
+        (
+            "the form's own title",
+            format!("{form}.closest('.blk').textContent.includes('{title}')"),
+        ),
+        (
+            "it is said once",
+            format!("{form}.querySelectorAll('.err').length === 1"),
+        ),
+        (
+            "the list above it",
+            "!!document.querySelector('#wins .wb table')".to_string(),
+        ),
+        (
+            "no operation's id",
+            "!document.querySelector('#wins .wb').textContent.includes('op-')".to_string(),
+        ),
+        (
+            "in sight",
+            format!("(r => r.top >= 0 && r.bottom <= innerHeight)({url}.getBoundingClientRect())"),
+        ),
+    ] {
+        assert_eq!(browser.eval(&holds), true, "{what}: {holds}");
+    }
+    write(browser, "url", "https://maps.example.org/");
+    send(browser);
+    let height = format!("{form}.querySelector('button[type=submit]').getBoundingClientRect().top");
+    let before = browser.eval(&height).as_f64().expect("a height");
+    browser.wait_for(
+        "what the app said of it",
+        "document.querySelector('#toast.on')?.textContent === 'Mapas foi adicionado'",
+    );
+    browser.wait_for(
+        "the new row",
+        "[...document.querySelectorAll('#wins .wb tr')].some(r => r.textContent.includes('maps.example.org'))",
+    );
+    // A row more above it, and its button is where it was pressed.
+    let after = browser.eval(&height).as_f64().expect("a height");
+    assert!(
+        (after - before).abs() < 4.0,
+        "the form's button went from {before} to {after}"
+    );
+    browser.only_this_went_wrong("a form that the app refused", "422");
+
+    // The page, as a browser that runs no script shows it.
+    browser.call(
+        "Emulation.setScriptExecutionDisabled",
+        serde_json::json!({ "value": true }),
+    );
+    browser.open(&format!("{base}/apps"));
+    let form = "document.querySelector('form.form:has([name=\"p.url\"])')";
+    let fill = |browser: &mut Browser, title: &str, url: &str| {
+        browser.wait_for(
+            "the page's form",
+            &format!("document.readyState === 'complete' && {form}"),
+        );
+        browser.eval(&format!(
+            "(f => {{ f.querySelector('[name=\"p.title\"]').value = '{title}'; \
+             f.querySelector('[name=\"p.url\"]').value = '{url}'; \
+             f.querySelector('details.confirm').open = true; \
+             f.querySelector('.confirm-pop button').click(); }})({form})"
+        ));
+    };
+    fill(browser, "Receitas", "recipes.example.org");
+    let url = format!("{form}.querySelector('[name=\"p.url\"]')");
+    browser.wait_for(
+        "what the app said, under the field of the page",
+        &format!("{form} && {url}.closest('.field').querySelector('.field-error')?.textContent.trim() === '{refused}'"),
+    );
+    browser.shot("360-page-refused");
+    for (what, holds) in [
+        (
+            "the focus is there",
+            format!("document.activeElement === {url}"),
+        ),
+        (
+            "the address typed",
+            format!("{url}.value === 'recipes.example.org'"),
+        ),
+        (
+            "the form's own title",
+            format!("{form}.closest('section').textContent.includes('{title}')"),
+        ),
+        (
+            "no operation's id",
+            "!document.querySelector('main').textContent.includes('op-')".to_string(),
+        ),
+    ] {
+        assert_eq!(browser.eval(&holds), true, "{what}: {holds}");
+    }
+    fill(browser, "Receitas", "https://recipes.example.org/");
+    browser.wait_for(
+        "the new row on the page it was sent from",
+        "location.pathname === '/apps' && [...document.querySelectorAll('tr')].some(r => r.textContent.includes('recipes.example.org'))",
+    );
+    browser.only_this_went_wrong("a page's form that the app refused", "422");
+    browser.call(
+        "Emulation.setScriptExecutionDisabled",
+        serde_json::json!({ "value": false }),
+    );
+}
+
+/// A row that opens under itself, while another above it closes, stays at
+/// its height under the finger: found by its command, or by its first cell
+/// when the command is another one now.
+fn walk_kept_height(browser: &mut Browser, base: &str) {
+    for toggles in [true, false] {
+        browser.open(&format!("{base}/shell?toggles={toggles}"));
+        home(browser);
+        browser.eval(&format!(
+            "(() => {{ const real = window.fetch; window.ran = []; window.opened = 'Row 3'; \
+             const answer = body => Promise.resolve(new Response(JSON.stringify(body), {{ headers: {{ 'content-type': 'application/json' }} }})); \
+             const text = t => ({{ type: 'text', text: t }}); \
+             const row = id => {{ const shut = window.opened !== id; \
+               const press = {{ type: 'command', label: shut ? 'Open' : 'Close', command: {{ action: 'call', id: 'app.todo.' + ({toggles} || shut ? 'open' : 'close'), arguments: {{ id }} }} }}; \
+               return [[text(id), press], ...(shut ? [] : [1, 2, 3, 4, 5, 6].map(n => [text('Part ' + n), text('')]))]; }}; \
+             const list = () => ({{ title: 'Rows', blocks: [{{ type: 'table', title: '', columns: [{{ label: 'What' }}, {{ label: '' }}], \
+               rows: Array.from({{ length: 30 }}, (_, n) => row('Row ' + (n + 1))).flat() }}] }}); \
+             window.fetch = (path, options) => {{ \
+               if (String(path).endsWith('/sections/home/screen')) return answer(list()); \
+               if (!String(path).endsWith('/api/v1/commands')) return real(path, options); \
+               const id = JSON.parse(options.body).command.arguments.id; \
+               window.ran.push(id); window.opened = id; \
+               return answer({{ outcome: 'screen', screen: {{ title: 'Done', blocks: [{{ type: 'notice', tone: 'good', title: '', text: 'Done' }}] }} }}); }}; }})()"
+        ));
+        open_window(browser, "section:home");
+        let row = "[...document.querySelectorAll('#wins .wb tbody tr')].find(r => r.cells[0].textContent === 'Row 12')";
+        browser.wait_for("the rows", row);
+        browser.wait_for(
+            "the window at rest",
+            "document.getAnimations().every(a => a.playState !== 'running' || a.effect.getComputedTiming().iterations === Infinity)",
+        );
+        browser.eval(&format!("{row}.scrollIntoView({{ block: 'center' }})"));
+        std::thread::sleep(Duration::from_millis(1100));
+        let top = format!("{row}.getBoundingClientRect().top");
+        let before = browser.eval(&top).as_f64().expect("a height");
+        let button = format!("{row}.querySelector('button')");
+        tap_on(browser, &button);
+        browser.wait_for(
+            "the row opened, and the other one closed",
+            &format!("window.opened === 'Row 12' && {row}.nextElementSibling.cells[0].textContent === 'Part 1' && document.querySelectorAll('#wins .wb tbody tr').length === 36"),
+        );
+        let after = browser.eval(&top).as_f64().expect("a height");
+        assert!(
+            (after - before).abs() < 4.0,
+            "toggles {toggles}: the row went from {before} to {after}"
+        );
+        assert_eq!(
+            browser.eval(&format!("document.activeElement === {button}")),
+            true,
+            "toggles {toggles}: the focus left the row"
+        );
+        if !toggles {
+            // Another command under the finger: the second tap sends none.
+            tap_on(browser, &button);
+            assert_eq!(browser.eval("window.ran.join()"), "Row 12");
+        }
+        browser.nothing_went_wrong("a row that opens under itself");
+    }
+}
+
+/// A row that goes away when it is pressed leaves the scroll where it was,
+/// also when another one has its first cell; and a form sent back about a
+/// yes or no has the focus on the answer that was given.
+fn walk_gone_and_yes_or_no(browser: &mut Browser, base: &str) {
+    browser.open(&format!("{base}/shell"));
+    home(browser);
+    browser.eval(
+        "(() => { const real = window.fetch; let gone = false; \
+         const answer = (body, status = 200) => Promise.resolve(new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } })); \
+         const call = (id, args) => ({ action: 'call', id: 'app.todo.' + id, arguments: args }); \
+         const row = n => [{ type: 'text', text: n === 2 || n === 20 ? 'Rent' : 'Row ' + n }, { type: 'command', label: 'Pay ' + n, command: call('pay', { n }) }]; \
+         const form = error => ({ type: 'form', title: 'Weekly', command: call('plan', {}), submit: 'Send', \
+           fields: [{ name: 'p.weekly', label: 'Weekly', kind: { type: 'choice', options: [{ value: 'yes', label: 'Yes' }, { value: 'no', label: 'No' }] }, value: 'no', required: true, error }] }); \
+         window.fetch = (path, options) => { \
+           if (String(path).endsWith('/sections/home/screen')) return answer({ title: 'Rows', blocks: [ \
+             { type: 'table', title: '', columns: [{ label: 'What' }, { label: '' }], rows: Array.from({ length: 30 }, (_, n) => n + 1).filter(n => !gone || n !== 20).map(row) }, form() ] }); \
+           if (!String(path).endsWith('/api/v1/commands')) return real(path, options); \
+           if (JSON.parse(options.body).command.id.endsWith('plan')) return answer({ outcome: 'screen', screen: { title: 'Todo', blocks: [form('Not weekly')] } }, 422); \
+           gone = true; \
+           return answer({ outcome: 'screen', screen: { title: 'Done', blocks: [{ type: 'notice', tone: 'good', title: '', text: 'Done' }] } }); }; })()",
+    );
+    open_window(browser, "section:home");
+    let pay = "[...document.querySelectorAll('#wins .wb td button')].find(b => b.textContent === 'Pay 20')";
+    browser.wait_for("the rows", pay);
+    browser.wait_for(
+        "the window at rest",
+        "document.getAnimations().every(a => a.playState !== 'running' || a.effect.getComputedTiming().iterations === Infinity)",
+    );
+    browser.eval(&format!("{pay}.scrollIntoView({{ block: 'center' }})"));
+    std::thread::sleep(Duration::from_millis(1100));
+    let scroll = "document.querySelector('#wins .wb').scrollTop";
+    let before = browser.eval(scroll).as_f64().expect("an offset");
+    assert!(before > 100.0, "the list is longer than the screen");
+    tap_on(browser, pay);
+    browser.wait_for(
+        "the row gone",
+        "document.querySelectorAll('#wins .wb tbody tr').length === 29",
+    );
+    let after = browser.eval(scroll).as_f64().expect("an offset");
+    assert!(
+        (after - before).abs() < 4.0,
+        "the list went from {before} to {after}"
+    );
+    browser.nothing_went_wrong("a row that goes away");
+
+    let send = "document.querySelector('#wins .wb .frm button[type=submit]')";
+    browser.eval(&format!("{send}.scrollIntoView({{ block: 'center' }})"));
+    std::thread::sleep(Duration::from_millis(1100));
+    tap_on(browser, send);
+    browser.wait_for(
+        "what was said of it",
+        "document.querySelector('#wins .wb .frm .err')?.textContent === 'Not weekly'",
+    );
+    assert_eq!(
+        browser.eval(
+            "(a => a.name === 'p.weekly' && a.value === 'no' && a.checked)(document.activeElement)"
+        ),
+        true,
+        "the focus is on the answer given"
+    );
+    browser.nothing_went_wrong("a yes or no that is refused");
 }
 
 #[test]
@@ -2316,6 +2616,9 @@ fn the_shell_walks_without_an_error_at_a_desktops_and_a_phones_size() {
     walk_phone_enrolment(&mut browser, &lab.url);
     browser.emulate(360, 740, true, false);
     walk_double_tap(&mut browser, &lab.url);
+    walk_kept_height(&mut browser, &lab.url);
+    walk_gone_and_yes_or_no(&mut browser, &lab.url);
+    walk_form_answers(&mut browser, &lab.url);
 }
 
 /// What sticks out of the screen on the page that is open, if anything: the

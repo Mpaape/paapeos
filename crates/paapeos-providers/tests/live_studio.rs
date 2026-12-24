@@ -25,7 +25,8 @@ async fn romm() {
         return;
     };
     let providers = live::providers(&format!(
-        "[[services]]\nid = \"games\"\nadapter = \"romm\"\nurl = '{}'\ntoken_file = '{}'\n",
+        "[[services]]\nid = \"games\"\nadapter = \"romm\"\nurl = '{}'\ntoken_file = '{}'\n\
+         [services.options]\npublic_url = 'https://games.example.org'\n",
         product.url,
         product.token_file()
     ));
@@ -60,7 +61,8 @@ async fn romm() {
     assert_eq!((found.total, names(&found)), (1, vec!["Paper Boat"]));
     let boat = &found.games[0];
     assert_eq!(boat.platform_slug.as_deref(), Some("win"));
-    let page = format!("{}/rom/{}", product.url, boat.id);
+    // The address people open, never the one the server asks.
+    let page = format!("https://games.example.org/rom/{}", boat.id);
     assert_eq!(boat.url.as_deref(), Some(page.as_str()));
     assert!(!boat.has_cover);
     let nothing = browse(GameQuery {

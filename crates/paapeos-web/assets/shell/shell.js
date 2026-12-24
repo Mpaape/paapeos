@@ -814,7 +814,11 @@
   }
   function form(b, ctx) {
     const f = h('form', { class: 'frm', novalidate: true });
-    if (b.error) f.append(h('p', { class: 'err', role: 'alert' }, b.error));
+    /* what is said of the whole form is read where it is sent; that some
+       fields are wrong, before them */
+    const why = b.error ? h('p', { class: 'err', role: 'alert' }, b.error) : null;
+    const marked = (b.fields || []).some(field => field.error);
+    if (why && marked) f.append(why);
     /* consecutive fields of one group, under its heading */
     let set = null, grouped = null;
     for (const field of b.fields || []) {
@@ -852,6 +856,8 @@
         field.hint ? h('small', {}, field.hint) : null, field.error ? h('small', { class: 'err', id: id + '-e' }, field.error) : null));
     }
     const submit = h('button', { class: 'btn acc', type: 'submit' }, b.submit);
+    submit.what = JSON.stringify(b.command);
+    if (why && !marked) f.append(why);
     f.append(h('div', { class: 'acts' }, submit));
     /* a form somebody is filling in is never replaced by a new reading */
     const touch = () => { f.dataset.touched = '1'; };
@@ -866,6 +872,7 @@
       };
       /* Enter in a field sends too: the focus leaves what was typed in */
       submit.focus({ preventScroll: true });
+      if (ctx) ctx.held = submit;
       // A search opens a place: what is filled in joins its target.
       if (b.command.action === 'open') {
         const filled = Object.entries(read()).filter(([, v]) => v.trim() !== '');
@@ -878,7 +885,7 @@
       if (b.command.action === 'call' && b.command.confirm) question(ask(b.command, b.submit), f, submit, send, ctx);
       else send();
     });
-    if (b.command.action !== 'open') submit.addEventListener('click', e => { if (strayed(ctx, submit, JSON.stringify(b.command), e)) e.preventDefault(); });
+    if (b.command.action !== 'open') submit.addEventListener('click', e => { if (strayed(ctx, submit, submit.what, e)) e.preventDefault(); });
     return h('section', { class: 'blk' }, heading(b.title), b.note ? h('p', { class: 'note' }, b.note) : null, f);
   }
   /* ---------- a secret: shown once, read by a camera or copied, never read again ---------- */
@@ -1011,12 +1018,26 @@
   }
   /* a press drew the window anew: a command's, or one that led to a view */
   const redrawn = win => { if (win) (win.pressed = win.pressed || {}).drawn = performance.now(); };
+  /* The row of the button `b` of the view `old`, or `b` itself outside a
+     table, and where they are in `node`, the view drawn anew: by the command
+     it held, else by the row's first cell. When fewer are alike than before,
+     nobody knows which of them is gone. */
+  const rowOf = b => b.closest('tr') || b;
+  function foundAgain(b, old, node) {
+    const nth = (of, same, one) => { const list = root => [...root.querySelectorAll(of)].filter(same); const was = list(old), now = list(node); return now.length < was.length ? null : now[was.indexOf(one)]; };
+    const button = nth('button', x => x.what === b.what, b);
+    if (button) return { row: rowOf(button), button };
+    const was = b.closest('tr'), named = tr => tr.cells[0] ? tr.cells[0].textContent : '';
+    const row = was && named(was) && nth('tbody tr', tr => named(tr) === named(was), was);
+    return row ? { row, button: row.querySelectorAll('button')[[...was.querySelectorAll('button')].indexOf(b)] } : null;
+  }
   function command(cmd, label, ctx, subject) {
     if (!cmd || cmd.action === 'unknown') return document.createTextNode(label);
     const b = h('button', { class: 'btn sm', type: 'button', 'aria-label': subject ? `${label} ${subject}` : label }, label);
-    const what = JSON.stringify(cmd);
+    const what = b.what = JSON.stringify(cmd);
     b.addEventListener('click', e => {
       if (strayed(ctx, b, what, e)) return;
+      if (ctx) ctx.held = b;
       // A call of the catalog without a question is sent at once (ADR 32).
       if (cmd.action === 'call' && !cmd.confirm) { run(cmd, {}, ctx, b); return; }
       question(ask(cmd, label, subject), b.closest('td,th,.cw,.blk') || b.parentElement, b, () => run(cmd, {}, ctx, b), ctx);
@@ -1045,6 +1066,21 @@
     if (!n || n.type !== 'notice' || n.tone !== 'good' || n.code) return null;
     return String(n.detail || '').split(' · ').slice(1).join(' · ') || n.text;
   }
+  /* a form to fill in again stands where it was sent from, and the rest of
+     the view stays: false when it is not there any more */
+  function formAgain(sc, from, ctx) {
+    const b = (sc.blocks || []).length === 1 && sc.blocks[0];
+    const old = from && from.isConnected && from.closest('form');
+    if (!old || !b || b.type !== 'form') return false;
+    const next = form(b, ctx), f = next.querySelector('form');
+    // Nothing is read over it.
+    f.dataset.touched = '1';
+    old.closest('.blk').replaceWith(next);
+    // A yes or no is a group: what takes the focus is the one chosen.
+    (f.querySelector('[aria-invalid]:not(.seg),.seg[aria-invalid] :checked') || f.querySelector('[type=submit]')).focus();
+    redrawn(ctx);
+    return true;
+  }
   async function run(cmd, fields, ctx, from) {
     if (!S.csrf && !S.bearer) { S.toast(T.no_session); return; }
     const r = await api('POST', '/api/v1/commands', { command: cmd, fields }).catch(() => null);
@@ -1057,16 +1093,10 @@
     const said = r.body.outcome === 'screen' && r.body.screen && stayed(cmd, fields, r);
     if (said) { sent(); S.toast(said); if (ctx) reread(ctx); return; }
     if (r.body.outcome === 'screen' && r.body.screen) {
-      const from = r.status === 422 && cmd.action === 'call' && ctx && topView(ctx);
-      show(ctx, r.body.screen.title, screen(r.body.screen, ctx), r.status === 422);
+      const again = r.status === 422, call = cmd.action === 'call';
+      if (again && call && formAgain(r.body.screen, from, ctx)) return;
+      show(ctx, r.body.screen.title, screen(r.body.screen, ctx), again && !call);
       redrawn(ctx);
-      /* a call's form to fill in again: nothing is read over it, and once it
-         is sent, the screen it was on is */
-      if (from && from.ask) {
-        const v = topView(ctx);
-        Object.assign(v, { ask: from.ask, at: Date.now(), tried: 0 });
-        for (const f of v.node.querySelectorAll('form')) f.dataset.touched = '1';
-      }
       return;
     }
     S.toast(S.wrong(r, ctx && ctx.name));
@@ -1167,8 +1197,9 @@
     }
     foot(win);
   }
-  /* the same view drawn anew: the scroll and the focus (by its place among
-     what takes it) stay, and nobody is taken out of another window */
+  /* the same view drawn anew: what was pressed last, when it is in sight,
+     stays at its height, else the scroll does; the focus stays on it, or in
+     its place among what takes it; nobody is taken out of another window */
   const FOCUSABLE = 'a[href],button,input,select,textarea,summary,[tabindex]';
   function redraw(win, v, sc) {
     const old = v.node, at = document.activeElement;
@@ -1177,14 +1208,19 @@
     const scroll = win.body.scrollTop;
     // And what scrolls inside it: a wide table on a phone, a log.
     const inner = [...old.querySelectorAll('.tw,.log')].map(el => [el.scrollLeft, el.scrollTop]);
+    const held = win.held && old.contains(win.held) ? win.held : null;
+    const spot = held && rowOf(held).getBoundingClientRect(), box = win.body.getBoundingClientRect();
     v.node = screen(sc, win);
     v.title = sc.title || v.title;
     win.body.replaceChildren(v.node);
     const head = dress(win, v);
     win.body.scrollTop = scroll;
     v.node.querySelectorAll('.tw,.log').forEach((el, i) => { if (inner[i]) [el.scrollLeft, el.scrollTop] = inner[i]; });
+    const found = held && foundAgain(held, old, v.node);
+    if (found && spot.bottom > box.top && spot.top < box.bottom) win.body.scrollTop += found.row.getBoundingClientRect().top - spot.top;
+    win.held = (found && found.button) || null;
     if (!inside) return;
-    const next = [...v.node.querySelectorAll(FOCUSABLE)][place] || head;
+    const next = (at === held && win.held) || [...v.node.querySelectorAll(FOCUSABLE)][place] || head;
     if (next) next.focus({ preventScroll: true });
   }
   const front = () => [...W.values()].find(w => w.el.classList.contains('on') && !w.el.hidden);
