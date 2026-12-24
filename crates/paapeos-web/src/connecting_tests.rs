@@ -276,7 +276,7 @@ async fn a_session_that_ended_is_said_and_what_was_sent_is_not_lost_in_silence()
         "POST",
         "/logout",
         &headers,
-        &format!("csrf={csrf}"),
+        &format!("csrf={csrf}&forget=on"),
     )
     .await;
     assert_eq!(out.location(), "/login?why=out");
@@ -427,7 +427,7 @@ async fn cookies_of_another_host_of_the_domain_are_not_taken() {
         "POST",
         "/logout",
         &headers,
-        &format!("csrf={csrf}"),
+        &format!("csrf={csrf}&forget=on"),
     )
     .await;
     assert_eq!(max_age(&out.cookie(auth::OLD_SESSION_COOKIE).unwrap().1), 0);
