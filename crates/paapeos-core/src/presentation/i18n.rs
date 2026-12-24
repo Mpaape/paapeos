@@ -350,6 +350,80 @@ mod tests {
         }
     }
 
+    /// The words that would call the installation a house: it is the server,
+    /// the system, the network or the library. A token is letters, digits and
+    /// `_`, so a configuration key such as `house_networks` is not one.
+    const HOUSE_WORDS: [&str; 8] = [
+        "house",
+        "houses",
+        "household",
+        "households",
+        "casa",
+        "casas",
+        "hogar",
+        "hogares",
+    ];
+
+    /// The keys that may say one of [`HOUSE_WORDS`].
+    const MAY_SAY_HOUSE: [&str; 30] = [
+        // The smart home's own name, in Spanish and Portuguese.
+        "capability.home",
+        "home.title",
+        // Locks, doors and alarms: what they open is the home itself.
+        "home.read_only_sensitive",
+        "home.confirm",
+        "cli.confirm.home",
+        // `house` is the word the command takes as a reach.
+        "cli.security.bad_reach",
+        // The pages before the sign-in, which are being drawn again: a key
+        // leaves this list with its new sentence.
+        "auth.first_time",
+        "connect.certificate",
+        "connect.expired",
+        "connect.invitation_over",
+        "connect.may_not_let_in",
+        "connect.no_such_name",
+        "connect.wrong_name",
+        "device.enrol_get_refused",
+        "device.enrol_over",
+        "device.enrol_signed_in",
+        "device.house_fingerprint",
+        "device.invite_no_person",
+        "device.role_hint.member",
+        "trust.android.2",
+        "trust.compare",
+        "trust.compare_alone",
+        "trust.compare_detail",
+        "trust.go_on",
+        "trust.lead",
+        "trust.open",
+        "trust.public",
+        "trust.title",
+        "trust.warned_invite",
+        "trust.why",
+    ];
+
+    #[test]
+    fn the_texts_speak_as_a_system_does() {
+        let i18n = I18n::load().unwrap();
+        let mut wrong = Vec::new();
+        for lang in Lang::ALL {
+            for key in i18n.keys(lang) {
+                let text = i18n.t(lang, key);
+                if text.trim_end().ends_with('!') {
+                    wrong.push(format!("{} {key} exclaims: {text}", lang.code()));
+                }
+                let says_house = text
+                    .split(|c: char| !c.is_alphanumeric() && c != '_')
+                    .any(|word| HOUSE_WORDS.contains(&word.to_lowercase().as_str()));
+                if says_house && !MAY_SAY_HOUSE.contains(&key) {
+                    wrong.push(format!("{} {key} says house: {text}", lang.code()));
+                }
+            }
+        }
+        assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+    }
+
     #[test]
     fn every_module_and_every_state_of_the_pool_has_a_name_in_every_language() {
         use crate::pool::{AttemptState as A, Connectivity as C, TaskState as T};
