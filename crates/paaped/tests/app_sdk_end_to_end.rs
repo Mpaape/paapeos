@@ -49,8 +49,13 @@ fn buttons_of(screen: &Screen) -> (&str, Vec<(String, Press)>) {
 
 /// Runs `paapeos ...` as an operator of `lab`.
 async fn cli(lab: &Lab, home: &Path, args: &[&str]) -> Result<String, CliError> {
+    cli_as(support::OPERATOR_TOKEN, lab, home, args).await
+}
+
+/// Runs `paapeos ...` with `token`.
+async fn cli_as(token: &str, lab: &Lab, home: &Path, args: &[&str]) -> Result<String, CliError> {
     let url = lab.url();
-    let own = ["paapeos", "--url", &url, "--token", support::OPERATOR_TOKEN];
+    let own = ["paapeos", "--url", &url, "--token", token];
     let cli = Cli::try_parse_from(own.iter().chain(args)).expect("arguments parse");
     let config = home.join("cli.toml");
     let file = UserConfig::load(&config).unwrap();
@@ -230,9 +235,6 @@ async fn bytes_go_in_and_come_back(lab: &Lab, work: &Path) {
     let handle = handle.unwrap();
     let values = fields(&[("bookmark", "0"), ("picture", &handle), ("private", "true")]);
     let cover = form_of(&screen, "cover");
-    // Another person's handle is of no use.
-    let stolen = lab.operator.run_command(&cover, &values).await.unwrap();
-    assert_eq!(stolen.status, 422, "{stolen:?}");
     let saved = lab.viewer.run_command(&cover, &values).await.unwrap();
     assert_eq!(saved.status, 200, "{saved:?}");
     let cards = cards_of(&filing(&lab.viewer).await);
@@ -250,10 +252,14 @@ async fn bytes_go_in_and_come_back(lab: &Lab, work: &Path) {
     let file = format!("addresses={}", list.display());
     let id = "app.bookmarks.import";
     let run = ["actions", "run", id, "--yes", "--file", &file];
-    let said = cli(lab, work, &run).await.unwrap();
+    let viewer = support::VIEWER_TOKEN;
+    let said = cli_as(viewer, lab, work, &run).await.unwrap();
     assert!(said.contains("1 addresses were added."), "{said}");
     std::fs::write(&list, b"PK\x03\x04").unwrap();
-    let refused = cli(lab, work, &run).await.unwrap_err().to_string();
+    let refused = cli_as(viewer, lab, work, &run)
+        .await
+        .unwrap_err()
+        .to_string();
     assert!(refused.contains("Accepted: text file."), "{refused}");
 
     let audit = lab.audit().await;

@@ -1603,9 +1603,8 @@ fn walk_converter(browser: &mut Browser, base: &str, size: &str) {
     browser.nothing_went_wrong(&format!("{size}: a filter changed"));
 
     // What is sent is what the form holds when the answer is yes.
-    let form = "[...document.querySelectorAll('#wins .wb form')].find(f => f.querySelector('.pick [name=value]'))";
-    let choose =
-        |value: &str| format!("({form}).querySelector('.pick [value=\"{value}\"]').click()");
+    let form = "[...document.querySelectorAll('#wins .wb form')].find(f => f.querySelector('select[name=value]'))";
+    let choose = |value: &str| format!("({form}).querySelector('select').value = '{value}'");
     browser.eval(&choose("720p"));
     browser.eval(&format!(
         "({form}).querySelector('button[type=submit]').click()"

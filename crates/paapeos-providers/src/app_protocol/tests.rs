@@ -437,8 +437,10 @@ async fn a_file_arrives_as_it_was_sent_with_who_sent_it() {
     let whole = pieces.concat();
     for length in [None, Some(whole.len() as u64)] {
         let mut sent = Sent(pieces.iter().cloned().map(Ok).collect());
-        let answer = client().send_file(call, going("picture", length), &mut sent);
-        assert_eq!(answer.await.unwrap(), b"{\"file\": \"kept-1\"}");
+        let answer = client()
+            .send_file(call, going("picture", length), &mut sent)
+            .await;
+        assert_eq!(answer.unwrap(), b"{\"file\": \"kept-1\"}");
         let (path, headers, bytes, ended) = got.lock().unwrap().pop().unwrap();
         assert_eq!(path, "/paapeos/v1/files/cover/picture");
         assert!(ended && bytes == whole);

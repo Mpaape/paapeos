@@ -109,8 +109,11 @@ async fn send(
     to: FileFor<'_>,
     mut file: Sent,
 ) -> Result<String, AppRefusal> {
-    let sent = w.apps.send_file(to, None, &mut file, &w.tx_for(asker));
-    sent.await.map_err(refusal)
+    let sent = w
+        .apps
+        .send_file(to, None, &mut file, &w.tx_for(asker))
+        .await;
+    sent.map_err(refusal)
 }
 
 fn kid() -> Asker {
@@ -359,8 +362,9 @@ async fn nothing_of_a_file_stays() {
         &kid(),
         to("report", "paper"),
         Sent::whole(b"PK\x03\x04"),
-    );
-    assert_eq!(refused.await.unwrap_err().kind, AppRefusalKind::NotAccepted);
+    )
+    .await;
+    assert_eq!(refused.unwrap_err().kind, AppRefusalKind::NotAccepted);
 
     let audit = serde_json::to_string(&w.store.recent(1000).await.unwrap()).unwrap();
     let events = w.store.read(0, 1000).await.unwrap();
