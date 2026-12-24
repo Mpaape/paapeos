@@ -477,12 +477,16 @@ mod tests {
         }
     }
 
-    async fn adapter(fake: Arc<Fake>, class: Option<&str>) -> VolumeSnapshots {
+    async fn adapter(
+        files: &tempfile::TempDir,
+        fake: Arc<Fake>,
+        class: Option<&str>,
+    ) -> VolumeSnapshots {
         let app = Router::new().fallback(answer).with_state(fake);
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let port = listener.local_addr().unwrap().port();
         tokio::spawn(async move { axum::serve(listener, app).await });
-        let token = std::env::temp_dir().join(format!("paapeos-snapshots-{port}"));
+        let token = files.path().join(format!("paapeos-snapshots-{port}"));
         std::fs::write(&token, "a-token\n").unwrap();
         let config = Config::from_toml(&format!(
             "[[services]]\nid = \"cluster\"\nadapter = \"kubernetes\"\nurl = \"http://127.0.0.1:{port}\"\n"
@@ -532,6 +536,7 @@ mod tests {
 
     #[tokio::test]
     async fn every_claim_gets_a_ready_snapshot_and_old_sets_go() {
+        let files = tempfile::TempDir::with_prefix("paapeos-snapshots-").unwrap();
         let fake = Arc::new(Fake {
             volumes: vec![
                 claim("data", "site-data"),
@@ -549,7 +554,7 @@ mod tests {
             ]),
             ..Fake::default()
         });
-        let snapshots = adapter(fake.clone(), Some("csi-class")).await;
+        let snapshots = adapter(&files, fake.clone(), Some("csi-class")).await;
         let item: ItemRef = ITEM_REF.parse().unwrap();
         assert!(snapshots.can(&item));
         let name = snapshots.snapshot(&item, "run-0000000007").await.unwrap();
@@ -582,12 +587,13 @@ mod tests {
 
     #[tokio::test]
     async fn one_never_ready_says_why_and_leaves_no_half_set() {
+        let files = tempfile::TempDir::with_prefix("paapeos-snapshots-").unwrap();
         let fake = Arc::new(Fake {
             volumes: vec![claim("data", "site-data")],
             stuck: Some("the driver takes no snapshots"),
             ..Fake::default()
         });
-        let snapshots = adapter(fake.clone(), None).await;
+        let snapshots = adapter(&files, fake.clone(), None).await;
         let error = snapshots
             .snapshot(&ITEM_REF.parse().unwrap(), "run-1")
             .await
@@ -602,6 +608,7 @@ mod tests {
 
     #[tokio::test]
     async fn what_cannot_be_snapshotted_is_named_before_anything_is_made() {
+        let files = tempfile::TempDir::with_prefix("paapeos-snapshots-").unwrap();
         let cases = [
             (
                 vec![
@@ -630,7 +637,7 @@ mod tests {
                 absent,
                 ..Fake::default()
             });
-            let snapshots = adapter(fake.clone(), None).await;
+            let snapshots = adapter(&files, fake.clone(), None).await;
             let error = snapshots
                 .snapshot(&ITEM_REF.parse().unwrap(), "run-1")
                 .await
@@ -642,8 +649,9 @@ mod tests {
 
     #[tokio::test]
     async fn a_namespace_that_is_not_listed_is_refused_before_any_call() {
+        let files = tempfile::TempDir::with_prefix("paapeos-snapshots-").unwrap();
         let fake = Arc::new(Fake::default());
-        let snapshots = adapter(fake.clone(), None).await;
+        let snapshots = adapter(&files, fake.clone(), None).await;
         for other in ["image:cluster/db/site/app", "image:other/web/site/app"] {
             let item: ItemRef = other.parse().unwrap();
             assert!(!snapshots.can(&item));

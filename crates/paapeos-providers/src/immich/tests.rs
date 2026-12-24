@@ -143,9 +143,9 @@ async fn fake(smart_off: bool) -> (String, Arc<Seen>) {
     (url, seen)
 }
 
-fn library(url: &str) -> Immich {
+fn library(files: &tempfile::TempDir, url: &str) -> Immich {
     static FILES: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
-    let path = std::env::temp_dir().join(format!(
+    let path = files.path().join(format!(
         "paapeos-immich-{}-{}",
         std::process::id(),
         FILES.fetch_add(1, std::sync::atomic::Ordering::SeqCst)
@@ -156,8 +156,9 @@ fn library(url: &str) -> Immich {
 
 #[tokio::test]
 async fn counts_recent_and_albums_are_the_persons_own() {
+    let files = tempfile::TempDir::with_prefix("paapeos-immich-").unwrap();
     let (url, seen) = fake(false).await;
-    let immich = library(&url);
+    let immich = library(&files, &url);
     let counts = immich.counts().await.unwrap();
     assert_eq!((counts.photos, counts.videos), (120, 7));
     let recent = immich.recent(10).await.unwrap();
@@ -190,20 +191,29 @@ async fn counts_recent_and_albums_are_the_persons_own() {
 
 #[tokio::test]
 async fn search_falls_back_to_file_names_without_smart_search() {
+    let files = tempfile::TempDir::with_prefix("paapeos-immich-").unwrap();
     let (url, seen) = fake(true).await;
-    let found = library(&url).search("beach", 5).await.unwrap();
+    let found = library(&files, &url).search("beach", 5).await.unwrap();
     assert_eq!(found.len(), 2);
     let bodies = seen.bodies.lock().unwrap().clone();
     assert_eq!(bodies[0]["query"], json!("beach"));
     assert_eq!(bodies[1]["originalFileName"], json!("beach"));
     let (url, _) = fake(false).await;
-    assert_eq!(library(&url).search("beach", 1).await.unwrap().len(), 1);
+    assert_eq!(
+        library(&files, &url)
+            .search("beach", 1)
+            .await
+            .unwrap()
+            .len(),
+        1
+    );
 }
 
 #[tokio::test]
 async fn a_thumbnail_is_served_only_of_the_persons_own_image() {
+    let files = tempfile::TempDir::with_prefix("paapeos-immich-").unwrap();
     let (url, _) = fake(false).await;
-    let immich = library(&url);
+    let immich = library(&files, &url);
     let mine = immich.thumbnail(MINE).await.unwrap();
     assert_eq!(mine.content_type, "image/webp");
     assert_eq!(mine.bytes, vec![1, 2, 3]);
@@ -219,6 +229,7 @@ async fn a_thumbnail_is_served_only_of_the_persons_own_image() {
 
 #[tokio::test]
 async fn errors_name_the_product_never_a_value() {
+    let files = tempfile::TempDir::with_prefix("paapeos-immich-").unwrap();
     let immich = Immich::new(
         Client::new(),
         "http://127.0.0.1:9",
@@ -227,7 +238,7 @@ async fn errors_name_the_product_never_a_value() {
     let error = immich.counts().await.unwrap_err().to_string();
     assert!(error.contains("immich API key"), "{error}");
     let (url, _) = fake(false).await;
-    let error = library(&format!("{url}/missing"))
+    let error = library(&files, &format!("{url}/missing"))
         .counts()
         .await
         .unwrap_err();
@@ -246,6 +257,7 @@ const REAL: &str = include_str!("../../tests/fixtures/immich/search.json");
 
 #[tokio::test]
 async fn a_partners_newer_photos_do_not_hide_the_persons_own() {
+    let files = tempfile::TempDir::with_prefix("paapeos-immich-").unwrap();
     let one_a_page = |Json(body): Json<Value>| async move {
         let page = body["page"].as_u64().unwrap_or(1);
         let mut answer: Value = serde_json::from_str(REAL).unwrap();
@@ -266,7 +278,7 @@ async fn a_partners_newer_photos_do_not_hide_the_persons_own() {
     tokio::spawn(async move {
         let _ = axum::serve(listener, app).await;
     });
-    let immich = library(&url);
+    let immich = library(&files, &url);
     let names = |photos: Vec<Photo>| -> Vec<String> {
         photos.into_iter().map(|photo| photo.name).collect()
     };

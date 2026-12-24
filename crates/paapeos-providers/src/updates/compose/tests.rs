@@ -247,15 +247,11 @@ impl Command for Fake {
 }
 
 struct Lab {
+    /// Where its files are, removed with it.
+    _files: tempfile::TempDir,
     world: Arc<World>,
     updater: ComposeUpdater,
     file: PathBuf,
-}
-
-impl Drop for Lab {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(self.file.parent().unwrap());
-    }
 }
 
 impl Lab {
@@ -271,8 +267,8 @@ impl Lab {
 
 /// The project `shop` with `text` as its file, and `web` running `image`.
 async fn lab(name: &str, text: &str, image: &str) -> Lab {
-    let directory =
-        std::env::temp_dir().join(format!("paapeos-compose-{name}-{}", std::process::id()));
+    let guard = tempfile::TempDir::with_prefix(format!("paapeos-compose-{name}-")).unwrap();
+    let directory = guard.path().join("d");
     std::fs::create_dir_all(&directory).unwrap();
     let file = directory.join("compose.yaml");
     std::fs::write(&file, text).unwrap();
@@ -312,6 +308,7 @@ async fn lab(name: &str, text: &str, image: &str) -> Lab {
         container: None,
     };
     Lab {
+        _files: guard,
         world,
         updater,
         file,
@@ -461,8 +458,8 @@ async fn files_that_do_not_say_what_runs_and_this_servers_own_container_are_refu
 
 #[test]
 fn a_file_somebody_changed_meanwhile_is_left() {
-    let path =
-        std::env::temp_dir().join(format!("paapeos-compose-meanwhile-{}", std::process::id()));
+    let guard = tempfile::TempDir::with_prefix("paapeos-compose-meanwhile-").unwrap();
+    let path = guard.path().join("d");
     std::fs::write(&path, "somebody's").unwrap();
     let edit = Edit {
         path: &path,
@@ -477,5 +474,4 @@ fn a_file_somebody_changed_meanwhile_is_left() {
         "{error}"
     );
     assert_eq!(std::fs::read_to_string(&path).unwrap(), "somebody's");
-    std::fs::remove_file(&path).unwrap();
 }

@@ -34,6 +34,7 @@ p384 = { version = "0.14", default-features = false, features = ["ecdsa", "std"]
 rsa = { version = "0.10", default-features = false, features = ["std", "pkcs1v15"] }
 
 [dev-dependencies]
+tempfile.workspace = true
 # Signing keys for the fake identity provider in the tests.
 p256 = { version = "0.14", default-features = false, features = ["getrandom"] }
 rsa = { version = "0.10", default-features = false, features = ["getrandom"] }

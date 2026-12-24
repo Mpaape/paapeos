@@ -119,8 +119,8 @@ mod tests {
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let address = listener.local_addr().unwrap();
         let server = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
-        let token_file =
-            std::env::temp_dir().join(format!("paapeos-plex-find-{}", std::process::id()));
+        let token_file = tempfile::TempDir::with_prefix("paapeos-plex-find-").unwrap();
+        let token_file = token_file.path().join("d");
         std::fs::write(&token_file, "fixture-plex-token").unwrap();
         let plex = Plex::new(
             Client::new(),
@@ -150,6 +150,5 @@ mod tests {
         let nothing = plex.catalog_find(" , ", Some(603), None).await.unwrap();
         assert_eq!(nothing, None);
         server.abort();
-        std::fs::remove_file(token_file).unwrap();
     }
 }

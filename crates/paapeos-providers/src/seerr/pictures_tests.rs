@@ -26,16 +26,16 @@ enum Proxy {
 }
 
 struct StandIn {
+    /// Where its files are, removed with it.
+    _files: tempfile::TempDir,
     seerr: Seerr,
     asked: Arc<SyncMutex<Vec<String>>>,
     server: tokio::task::JoinHandle<()>,
-    key_file: PathBuf,
 }
 
 impl Drop for StandIn {
     fn drop(&mut self) {
         self.server.abort();
-        let _ = std::fs::remove_file(&self.key_file);
     }
 }
 
@@ -103,19 +103,16 @@ async fn stand_in(proxy: Proxy) -> StandIn {
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let address = listener.local_addr().unwrap();
     let server = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
-    let key_file = std::env::temp_dir().join(format!(
-        "paapeos-seerr-pictures-{}-{}",
-        std::process::id(),
-        address.port()
-    ));
+    let guard = tempfile::TempDir::with_prefix("paapeos-seerr-pictures-").unwrap();
+    let key_file = guard.path().join("d");
     std::fs::write(&key_file, "fixture-key").unwrap();
     let http = client(&HttpSettings::default(), None).unwrap();
     let seerr = Seerr::new(http, &format!("http://{address}/"), None, key_file.clone());
     StandIn {
+        _files: guard,
         seerr,
         asked,
         server,
-        key_file,
     }
 }
 

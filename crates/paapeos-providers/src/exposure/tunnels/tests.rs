@@ -258,7 +258,8 @@ async fn both_daemons_are_asked_where_they_answer() {
     let published = tunnel.published().await.unwrap();
     assert_eq!(published.routes[0].backends, ["192.0.2.10:3000"]);
 
-    let password = std::env::temp_dir().join(format!("paapeos-frp-{}", std::process::id()));
+    let password = tempfile::TempDir::with_prefix("paapeos-frp-").unwrap();
+    let password = password.path().join("d");
     std::fs::write(&password, "secret\n").unwrap();
     let login = Login {
         username: Some("ana".into()),
@@ -266,7 +267,6 @@ async fn both_daemons_are_asked_where_they_answer() {
     };
     let client = Frp::new(http.clone(), &url, login, None);
     let published = client.published().await;
-    std::fs::remove_file(&password).unwrap();
     assert_eq!(published.unwrap().routes.len(), 4);
 
     let anonymous = Frp::new(http.clone(), &url, Login::default(), None);

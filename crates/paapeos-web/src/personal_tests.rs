@@ -47,7 +47,7 @@ async fn firefly() -> String {
 
 /// A server in `mode` whose section `money` shows finance with `audience`
 /// (a TOML table, or nothing for the default).
-async fn lab(mode: &str, audience: &str) -> Router {
+async fn lab(files: &tempfile::TempDir, mode: &str, audience: &str) -> Router {
     let raw = format!(
         "mode = \"{mode}\"\n\
          [[tokens]]\nname = \"phone\"\nrole = \"operator\"\nsha256 = \"{}\"\n\
@@ -63,11 +63,7 @@ async fn lab(mode: &str, audience: &str) -> Router {
     ))
     .unwrap();
     let sections = SectionCatalog::new(vec![money]).unwrap();
-    let dir = std::env::temp_dir().join(format!(
-        "paapeos-personal-{}-{}",
-        std::process::id(),
-        rand_suffix()
-    ));
+    let dir = files.path().join("personal");
     std::fs::create_dir_all(&dir).unwrap();
     std::fs::write(dir.join("token"), "pat").unwrap();
     let provider: Arc<dyn FinanceProvider> = Arc::new(Firefly::new(
@@ -96,12 +92,6 @@ async fn lab(mode: &str, audience: &str) -> Router {
         sections,
         version: "test",
     })
-}
-
-fn rand_suffix() -> u64 {
-    use std::sync::atomic::{AtomicU64, Ordering};
-    static NEXT: AtomicU64 = AtomicU64::new(0);
-    NEXT.fetch_add(1, Ordering::SeqCst)
 }
 
 async fn get_text(router: &Router, path: &str, token: Option<&str>) -> (StatusCode, String) {
@@ -172,7 +162,8 @@ async fn nothing_leaks(router: &Router, token: Option<&str>) {
 
 #[tokio::test]
 async fn by_default_a_sensitive_section_admits_nobody() {
-    let router = lab("token", "").await;
+    let files = tempfile::TempDir::with_prefix("paapeos-web-").unwrap();
+    let router = lab(&files, "token", "").await;
     for token in [OPERATOR, VIEWER] {
         let (status, body) = get_text(&router, "/api/v1/sections/money/data", Some(token)).await;
         // No section to them (ADR 22): not even that it exists.
@@ -190,7 +181,8 @@ async fn by_default_a_sensitive_section_admits_nobody() {
 
 #[tokio::test]
 async fn the_people_it_names_see_it_and_nobody_else() {
-    let router = lab("token", "[readers]\npeople = [\"tv\"]\n").await;
+    let files = tempfile::TempDir::with_prefix("paapeos-web-").unwrap();
+    let router = lab(&files, "token", "[readers]\npeople = [\"tv\"]\n").await;
     let (status, body) = get_text(&router, "/api/v1/sections/money/data", Some(VIEWER)).await;
     assert_eq!(status, StatusCode::OK, "{body}");
     let data: Value = serde_json::from_str(&body).unwrap();
@@ -233,7 +225,13 @@ async fn the_people_it_names_see_it_and_nobody_else() {
 
 #[tokio::test]
 async fn agents_read_it_only_when_the_owner_said_so_and_for_someone_admitted() {
-    let router = lab("token", "[readers]\npeople = [\"tv\"]\nagents = true\n").await;
+    let files = tempfile::TempDir::with_prefix("paapeos-web-").unwrap();
+    let router = lab(
+        &files,
+        "token",
+        "[readers]\npeople = [\"tv\"]\nagents = true\n",
+    )
+    .await;
     let answer = mcp_tool(
         &router,
         Some(VIEWER),
@@ -257,7 +255,13 @@ async fn agents_read_it_only_when_the_owner_said_so_and_for_someone_admitted() {
 
 #[tokio::test]
 async fn an_open_server_never_shows_a_sensitive_section() {
-    let router = lab("open", "[readers]\nroles = [\"viewer\"]\nagents = true\n").await;
+    let files = tempfile::TempDir::with_prefix("paapeos-web-").unwrap();
+    let router = lab(
+        &files,
+        "open",
+        "[readers]\nroles = [\"viewer\"]\nagents = true\n",
+    )
+    .await;
     let (status, body) = get_text(&router, "/api/v1/sections/money/data", None).await;
     assert_eq!(status, StatusCode::NOT_FOUND, "{body}");
     let (status, _) = get_text(&router, "/sections/money", None).await;
@@ -267,7 +271,8 @@ async fn an_open_server_never_shows_a_sensitive_section() {
 
 #[tokio::test]
 async fn a_section_or_data_that_does_not_exist_is_not_found() {
-    let router = lab("token", "").await;
+    let files = tempfile::TempDir::with_prefix("paapeos-web-").unwrap();
+    let router = lab(&files, "token", "").await;
     let (status, _) = get_text(&router, "/api/v1/sections/nope/data", Some(VIEWER)).await;
     assert_eq!(status, StatusCode::NOT_FOUND);
     let (status, _) = get_text(&router, "/api/v1/sections/media/data", Some(VIEWER)).await;
@@ -277,7 +282,7 @@ async fn a_section_or_data_that_does_not_exist_is_not_found() {
 }
 
 /// A server whose section `body` shows fitness from a fake wger server.
-async fn health_lab(audience: &str) -> Router {
+async fn health_lab(files: &tempfile::TempDir, audience: &str) -> Router {
     let wger = axum::Router::new()
         .route(
             "/api/v2/userprofile/",
@@ -311,11 +316,7 @@ async fn health_lab(audience: &str) -> Router {
         "id = \"body\"\nicon = \"heart\"\norder = 36\nnames = {{ en = \"Health\", es = \"Salud\", pt = \"Saúde\" }}\nshows = \"fitness\"\n{audience}"
     ))
     .unwrap();
-    let dir = std::env::temp_dir().join(format!(
-        "paapeos-health-{}-{}",
-        std::process::id(),
-        rand_suffix()
-    ));
+    let dir = files.path().join("health");
     std::fs::create_dir_all(&dir).unwrap();
     std::fs::write(dir.join("key"), "key").unwrap();
     let provider: Arc<dyn paapeos_core::ports::FitnessProvider> =
@@ -347,7 +348,8 @@ async fn health_lab(audience: &str) -> Router {
 
 #[tokio::test]
 async fn a_health_section_is_private_by_default_and_shows_the_newest_weight_to_whom_it_names() {
-    let closed = health_lab("").await;
+    let files = tempfile::TempDir::with_prefix("paapeos-web-").unwrap();
+    let closed = health_lab(&files, "").await;
     for token in [OPERATOR, VIEWER] {
         let (status, _) = get_text(&closed, "/api/v1/sections/body/data", Some(token)).await;
         assert_eq!(status, StatusCode::NOT_FOUND);
@@ -360,7 +362,7 @@ async fn a_health_section_is_private_by_default_and_shows_the_newest_weight_to_w
             assert!(!text.contains("77"), "{path}: {text}");
         }
     }
-    let open = health_lab("[readers]\npeople = [\"tv\"]\n").await;
+    let open = health_lab(&files, "[readers]\npeople = [\"tv\"]\n").await;
     let (status, body) = get_text(&open, "/api/v1/sections/body/data", Some(VIEWER)).await;
     assert_eq!(status, StatusCode::OK, "{body}");
     let data: Value = serde_json::from_str(&body).unwrap();
@@ -379,7 +381,7 @@ async fn a_health_section_is_private_by_default_and_shows_the_newest_weight_to_w
 
 /// A server in `mode` whose section `books` shows reading from a fake
 /// Kavita server.
-async fn reading_lab(mode: &str, audience: &str) -> Router {
+async fn reading_lab(files: &tempfile::TempDir, mode: &str, audience: &str) -> Router {
     let kavita = axum::Router::new()
         .route(
             "/api/Library/libraries",
@@ -408,11 +410,7 @@ async fn reading_lab(mode: &str, audience: &str) -> Router {
         "id = \"books\"\nicon = \"book\"\norder = 37\nnames = {{ en = \"Library\", es = \"Biblioteca\", pt = \"Biblioteca\" }}\nshows = \"reading\"\n{audience}"
     ))
     .unwrap();
-    let dir = std::env::temp_dir().join(format!(
-        "paapeos-reading-{}-{}",
-        std::process::id(),
-        rand_suffix()
-    ));
+    let dir = files.path().join("reading");
     std::fs::create_dir_all(&dir).unwrap();
     std::fs::write(dir.join("key"), "key").unwrap();
     let provider: Arc<dyn paapeos_core::ports::ReadingProvider> =
@@ -444,7 +442,8 @@ async fn reading_lab(mode: &str, audience: &str) -> Router {
 
 #[tokio::test]
 async fn a_reading_section_is_seen_as_every_module_unless_its_owner_narrows_it() {
-    let everyone = reading_lab("token", "").await;
+    let files = tempfile::TempDir::with_prefix("paapeos-web-").unwrap();
+    let everyone = reading_lab(&files, "token", "").await;
     for token in [OPERATOR, VIEWER] {
         let (status, page) = get_text(&everyone, "/sections/books", Some(token)).await;
         assert_eq!(status, StatusCode::OK);
@@ -463,12 +462,12 @@ async fn a_reading_section_is_seen_as_every_module_unless_its_owner_narrows_it()
         assert!(answer.to_string().contains("Title-Marker"));
     }
     // Not sensitive: an open server shows it, as it shows every module.
-    let open = reading_lab("open", "").await;
+    let open = reading_lab(&files, "open", "").await;
     let (status, body) = get_text(&open, "/api/v1/sections/books/data", None).await;
     assert_eq!(status, StatusCode::OK, "{body}");
     assert!(body.contains("\"reading\""));
     // The owner may still narrow it.
-    let narrowed = reading_lab("token", "[readers]\npeople = [\"tv\"]\n").await;
+    let narrowed = reading_lab(&files, "token", "[readers]\npeople = [\"tv\"]\n").await;
     let (status, _) = get_text(&narrowed, "/api/v1/sections/books/data", Some(OPERATOR)).await;
     assert_eq!(status, StatusCode::NOT_FOUND);
     let (status, _) = get_text(&narrowed, "/api/v1/sections/books/data", Some(VIEWER)).await;
@@ -522,11 +521,8 @@ async fn a_news_section_shows_unread_entries_and_never_the_feeds_credentials() {
         "id = \"news\"\nicon = \"news\"\norder = 38\nnames = { en = \"News\", es = \"Noticias\", pt = \"Notícias\" }\nshows = \"news\"\n",
     )
     .unwrap();
-    let dir = std::env::temp_dir().join(format!(
-        "paapeos-news-{}-{}",
-        std::process::id(),
-        rand_suffix()
-    ));
+    let dir = tempfile::TempDir::with_prefix("paapeos-news-").unwrap();
+    let dir = dir.path().join("d");
     std::fs::create_dir_all(&dir).unwrap();
     std::fs::write(dir.join("key"), "key").unwrap();
     let provider: Arc<dyn paapeos_core::ports::NewsProvider> =
@@ -588,17 +584,19 @@ async fn a_news_section_shows_unread_entries_and_never_the_feeds_credentials() {
 
 #[tokio::test]
 async fn a_member_reads_a_household_section_only_when_both_its_audience_and_readers_say_so() {
+    let files = tempfile::TempDir::with_prefix("paapeos-web-").unwrap();
     // The audience lets members in, but the readers name nobody: closed.
-    let closed = lab("token", "audience = \"member\"\n").await;
+    let closed = lab(&files, "token", "audience = \"member\"\n").await;
     let (status, _) = get_text(&closed, "/api/v1/sections/money/data", Some(MEMBER)).await;
     assert_eq!(status, StatusCode::NOT_FOUND);
     nothing_leaks(&closed, Some(MEMBER)).await;
     // The readers name the member, but the audience is for viewers: closed.
-    let viewers = lab("token", "[readers]\npeople = [\"partner\"]\n").await;
+    let viewers = lab(&files, "token", "[readers]\npeople = [\"partner\"]\n").await;
     let (status, _) = get_text(&viewers, "/api/v1/sections/money/data", Some(MEMBER)).await;
     assert_eq!(status, StatusCode::NOT_FOUND);
     // Both: the member reads it, and the viewer it does not name does not.
     let both = lab(
+        &files,
         "token",
         "audience = \"member\"\n[readers]\npeople = [\"partner\"]\n",
     )
