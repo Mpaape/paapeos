@@ -2654,13 +2654,16 @@ fn walk_letting_in(
     const READY: &str = "document.readyState === 'complete'";
     let (width, _) = size;
     let name = format!("Bo {width}");
-    let language = |browser: &mut Browser, headers: serde_json::Value| {
+    // The browser's own language: a header added to the requests is lost
+    // where a form that was sent leads on to another page.
+    let language = |browser: &mut Browser, language: &str| {
+        let agent = browser.eval("navigator.userAgent");
         browser.call(
-            "Network.setExtraHTTPHeaders",
-            serde_json::json!({ "headers": headers }),
+            "Emulation.setUserAgentOverride",
+            serde_json::json!({ "userAgent": agent, "acceptLanguage": language }),
         );
     };
-    language(browser, serde_json::json!({ "Accept-Language": "pt" }));
+    language(browser, "pt");
     browser.call("Network.clearBrowserCookies", serde_json::json!({}));
     browser.open(&format!("{base}/login"));
     if width == 360 {
@@ -2760,7 +2763,7 @@ fn walk_letting_in(
     let who = browser.eval("document.querySelector('.zone').textContent");
     assert!(who.as_str().is_some_and(|who| who.contains(&name)), "{who}");
     look(browser, format!("an approval at {width}"));
-    language(browser, serde_json::json!({}));
+    language(browser, "en");
 }
 
 /// No page is wider than a phone: those a device sees before it is let in
