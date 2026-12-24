@@ -49,6 +49,11 @@
   --focus: #c6ff3d;
   --glass: rgb(18 16 33/0.909);
   --glass-blur: 26px;
+  --bg-rgb: 8 7 15;
+  --ink-rgb: 240 244 255;
+  --soft-rgb: 180 191 230;
+  --link-rgb: 39 227 255;
+  --accent-strong: #ff54a6;
   --hero-ok: rgb(255 47 146/0.200);
   --hero-warn: rgb(255 209 102/0.200);
   --hero-bad: rgb(255 143 117/0.200);
@@ -57,6 +62,7 @@
   --scrim: rgb(0 0 0/.55);
   --r: 0.40;
   --wordmark: -.02em .01em #27e3ff,.02em -.01em #ff2f92;
+  --split: 1;
   --wordmark-style: italic;
   --on-wall: #ffffff;
   --veil: rgb(0 0 0/0.00);

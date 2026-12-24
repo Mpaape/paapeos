@@ -74,13 +74,13 @@ fn gate(cx: &Ctx, moon: &Moon, refresh: Option<u64>, panel: &Panel) -> Html {
             head {
                 meta charset="utf-8";
                 meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover";
-                meta name="color-scheme" content="dark";
-                meta name="theme-color" content="#08070f";
+                (cx.look.marks())
                 @if let Some(seconds) = refresh {
                     noscript { meta http-equiv="refresh" content=(seconds); }
                 }
                 title { (panel.title) " · paapeOS" }
                 link rel="stylesheet" href=(format!("/assets/gate.css?v={version}"));
+                link rel="stylesheet" href="/theme.css";
                 link rel="icon" href=(format!("/assets/icon.svg?v={version}")) type="image/svg+xml";
                 link rel="apple-touch-icon" href="/assets/apple-touch-icon.png";
                 link rel="manifest" href="/manifest.webmanifest";
@@ -1118,4 +1118,93 @@ pub(crate) fn answered(cx: &Ctx, answer: &Answered) -> Html {
         },
     };
     gate(cx, &Moon::Hour, None, &panel)
+}
+
+// ---- the pages that only say one thing --------------------------------
+
+/// A page with nothing to fill in: what happened, and where to go on.
+fn notice(cx: &Ctx, title: &str, zone: Html, acts: Html) -> Html {
+    let panel = Panel {
+        title,
+        frame: Frame::Base,
+        zone,
+        acts,
+        last: None,
+    };
+    gate(cx, &Moon::Hour, None, &panel)
+}
+
+/// What a member reads in place of a page that is not open to members:
+/// the way to their home and to their devices.
+pub(crate) fn not_yours(cx: &Ctx, home: &str) -> Html {
+    let acts = html! {
+        (link(home, cx.t("page.go_home"), true))
+        (link("/sessions", cx.t("sessions.title"), false))
+    };
+    notice(cx, cx.t("page.not_yours"), html! {}, acts)
+}
+
+/// A form sent with a token that is no longer good: `back` is the page that
+/// holds it, which draws a fresh one.
+pub(crate) fn expired(cx: &Ctx, back: &str) -> Html {
+    let acts = link(back, cx.t("form.go_back"), true);
+    notice(cx, cx.t("form.expired"), html! {}, acts)
+}
+
+/// The page a browser sees once the identity provider signed it in: it
+/// moves on to `next` by itself (a new navigation from this site, which
+/// carries the `SameSite=Strict` session cookie), with a link for a
+/// browser that does not.
+pub(crate) fn sso_continue(cx: &Ctx, next: &str) -> Html {
+    let acts = link(next, cx.t("auth.sso_continue"), true);
+    notice(cx, cx.t("auth.sso_signed_in"), html! {}, acts)
+}
+
+/// On the way to the provider: the page moves on by itself, and this link
+/// does the same.
+pub(crate) fn sso_leaving(cx: &Ctx, provider: &str, url: &str) -> Html {
+    let title = cx.t("auth.sso_going").replace("{provider}", provider);
+    let acts = html! {
+        a class="button primary" href=(url) rel="noreferrer" { (cx.t("auth.sso_continue")) }
+    };
+    notice(cx, &title, html! {}, acts)
+}
+
+/// Signed out of a session opened with the provider: a link to sign out at
+/// the provider too (a link, not a redirect, so it is the person's choice).
+pub(crate) fn signed_out_sso(cx: &Ctx, provider: &str, url: &str) -> Html {
+    let hint = cx
+        .t("auth.sso_sign_out_hint")
+        .replace("{provider}", provider);
+    let there = cx
+        .t("auth.sso_sign_out_too")
+        .replace("{provider}", provider);
+    let acts = html! {
+        (link("/login", cx.t("auth.sign_in"), true))
+        a class="button" href=(url) rel="noreferrer" { (there) }
+    };
+    notice(cx, cx.t("auth.signed_out"), sentence(&hint), acts)
+}
+
+/// An address that leads nowhere, opened by who may read nothing here: it
+/// names no section of the server.
+pub(crate) fn not_found(cx: &Ctx) -> Html {
+    let acts = link("/login", cx.t("auth.sign_in"), true);
+    notice(
+        cx,
+        cx.t("notfound.title"),
+        sentence(cx.t("notfound.text")),
+        acts,
+    )
+}
+
+/// What the service worker shows when the server cannot be reached.
+pub(crate) fn offline(cx: &Ctx) -> Html {
+    let acts = link("/", cx.t("offline.retry"), true);
+    notice(
+        cx,
+        cx.t("offline.title"),
+        sentence(cx.t("offline.text")),
+        acts,
+    )
 }

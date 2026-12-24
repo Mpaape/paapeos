@@ -4,7 +4,7 @@ use crate::auth::{AuthMode, Caller};
 use crate::controllers::actions::server_url;
 use crate::controllers::device;
 use crate::prefs::{self, Theme, REFRESH_COOKIE, THEME_COOKIE};
-use crate::{page, render, views, Shared, LANG_COOKIE};
+use crate::{gate_view, page, render, views, Shared, LANG_COOKIE};
 use axum::extract::{Path, State};
 use axum::http::{header, HeaderMap, StatusCode, Uri};
 use axum::response::{IntoResponse, Json, Redirect, Response};
@@ -1165,7 +1165,11 @@ pub(crate) async fn pool_task_form(
 pub(crate) fn not_yours(state: &Shared, caller: &Caller, headers: &HeaderMap) -> Response {
     let cx = state.ctx(headers, caller, None);
     let home = crate::home_of(state, caller);
-    (StatusCode::FORBIDDEN, page(views::not_yours(&cx, &home))).into_response()
+    (
+        StatusCode::FORBIDDEN,
+        page(gate_view::not_yours(&cx, &home)),
+    )
+        .into_response()
 }
 
 /// The answer to a form whose token is no longer good (403), with the way
@@ -1177,7 +1181,7 @@ pub(crate) fn expired(
     back: &str,
 ) -> Response {
     let cx = state.ctx(headers, caller, None);
-    (StatusCode::FORBIDDEN, page(views::expired(&cx, back))).into_response()
+    (StatusCode::FORBIDDEN, page(gate_view::expired(&cx, back))).into_response()
 }
 
 /// Sets a preference cookie and returns to the page the person was on.
@@ -1219,7 +1223,7 @@ pub(crate) async fn set_refresh(Path(state): Path<String>, headers: HeaderMap) -
 pub(crate) async fn offline(State(state): State<Shared>, headers: HeaderMap) -> Response {
     let nobody = Caller::nobody(AuthMode::Token);
     let cx = state.ctx(&headers, &nobody, None);
-    page(views::offline(&cx))
+    page(gate_view::offline(&cx))
 }
 
 /// Any address no route answers: a page for people, JSON for clients.

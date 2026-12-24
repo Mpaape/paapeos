@@ -566,66 +566,6 @@ fn session_terms(cx: &Ctx, auth: &Auth, key: &str) -> String {
         .replace("{max}", &duration(cx, policy.max))
 }
 
-/// What a member reads in place of a page that is not open to members:
-/// the way to their home and to their devices.
-pub(crate) fn not_yours(cx: &Ctx, home: &str) -> Html {
-    let title = cx.t("page.not_yours");
-    let body = html! {
-        h1 { (title) }
-        p { a class="button primary wide" href=(home) { (cx.t("page.go_home")) } }
-        p { a class="button wide" href="/sessions" { (cx.t("sessions.title")) } }
-    };
-    bare(cx, title, body)
-}
-
-/// A form sent with a token that is no longer good: `back` is the page that
-/// holds it, which draws a fresh one.
-pub(crate) fn expired(cx: &Ctx, back: &str) -> Html {
-    let title = cx.t("form.expired");
-    let body = html! {
-        h1 { (title) }
-        p { a class="button primary wide" href=(back) { (cx.t("form.go_back")) } }
-    };
-    bare(cx, title, body)
-}
-
-/// The page a browser sees once the identity provider signed it in: it
-/// moves on to `next` by itself (a new navigation from this site, which
-/// carries the `SameSite=Strict` session cookie), with a link for a
-/// browser that does not.
-pub(crate) fn sso_continue(cx: &Ctx, next: &str) -> Html {
-    let title = cx.t("auth.sso_signed_in");
-    let body = html! {
-        h1 { (title) }
-        p { a class="button primary wide" href=(next) { (cx.t("auth.sso_continue")) } }
-    };
-    bare(cx, title, body)
-}
-
-/// On the way to the provider: the page moves on by itself, and this link
-/// does the same.
-pub(crate) fn sso_leaving(cx: &Ctx, provider: &str, url: &str) -> Html {
-    let title = cx.t("auth.sso_going").replace("{provider}", provider);
-    let body = html! {
-        h1 { (title) }
-        p { a class="button primary wide" href=(url) rel="noreferrer" { (cx.t("auth.sso_continue")) } }
-    };
-    bare(cx, &title, body)
-}
-
-/// Signed out of a session opened with the provider: a link to sign out at
-/// the provider too (a link, not a redirect, so it is the person's choice).
-pub(crate) fn signed_out_sso(cx: &Ctx, provider: &str, url: &str) -> Html {
-    let title = cx.t("auth.signed_out");
-    let body = html! {
-        h1 { (title) }
-        p class="lead" { (cx.t("auth.sso_sign_out_hint").replace("{provider}", provider)) }
-        p { a class="button wide" href=(url) rel="noreferrer" { (icon("key")) span { (cx.t("auth.sso_sign_out_too").replace("{provider}", provider)) } } }
-        p { a class="button primary wide" href="/login" { (cx.t("auth.sign_in")) } }
-    };
-    bare(cx, title, body)
-}
-
 /// "Reads ana's Messages, Photos": what a program approved from a device
 /// was granted (ADR 52).
 fn reads_of(cx: &Ctx, name: &str, reads: &[Own]) -> String {
@@ -1484,8 +1424,12 @@ pub(crate) fn loading(cx: &Ctx, heading: &str) -> Html {
     layout_with(cx, heading, LOADING_RETRY_SECONDS, body)
 }
 
-/// The page for an address that leads nowhere.
+/// The page for an address that leads nowhere. Whoever may not read the
+/// server gets it without the navigation, which names its sections.
 pub(crate) fn not_found(cx: &Ctx) -> Html {
+    if !cx.caller.may_read() && !cx.caller.is_member() {
+        return crate::gate_view::not_found(cx);
+    }
     let title = cx.t("notfound.title");
     let body = html! {
         section class="shelf" {
@@ -1501,18 +1445,6 @@ pub(crate) fn not_found(cx: &Ctx) -> Html {
         }
     };
     layout_with(cx, title, 0, body)
-}
-
-/// What the service worker shows when the server cannot be reached.
-pub(crate) fn offline(cx: &Ctx) -> Html {
-    let title = cx.t("offline.title");
-    let body = html! {
-        div class="state-icon big" { (icon("offline")) }
-        h1 { (title) }
-        p class="lead" { (cx.t("offline.text")) }
-        a class="button primary wide" href="/" { (icon("refresh")) span { (cx.t("offline.retry")) } }
-    };
-    bare(cx, title, body)
 }
 
 /// How full something is, in three bands.

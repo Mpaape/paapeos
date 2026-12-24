@@ -89,10 +89,16 @@ impl AppState {
             refresh_seconds: self.server.refresh_seconds,
             shell: self.server.shell,
             prefs: prefs::Prefs::from_headers(headers),
-            look: views::LOOK.try_with(|look| *look).unwrap_or_else(|_| {
-                let nobody = paapeos_core::shell::prefs::Prefs::default();
-                shell::Look::of(&nobody, shell::server_theme(self))
-            }),
+            // A page drawn for nobody never tells the theme of a person,
+            // whoever asked for it (ADR 86).
+            look: caller
+                .principal
+                .as_ref()
+                .and_then(|_| views::LOOK.try_with(|look| *look).ok())
+                .unwrap_or_else(|| {
+                    let nobody = paapeos_core::shell::prefs::Prefs::default();
+                    shell::Look::of(&nobody, shell::server_theme(self))
+                }),
             active,
             caller,
             sections: &self.sections,
@@ -610,11 +616,14 @@ fn audit_context(request: &Request, caller: &Caller) -> paapeos_app::audit::Audi
 }
 
 /// Whether the installed app's service worker keeps a copy of what `path`
-/// answers (the offline page, the worker and the interface's files): such
-/// an answer never carries a session's new secret, whatever it says about
-/// caching.
+/// answers (the offline page, the worker, its picture and the interface's
+/// files): such an answer never carries a session's new secret, whatever it
+/// says about caching.
 fn kept_by_the_app(path: &str) -> bool {
-    matches!(path, "/offline" | "/sw.js" | "/manifest.webmanifest") || path.starts_with("/assets/")
+    matches!(
+        path,
+        "/offline" | "/sw.js" | "/manifest.webmanifest" | "/shell/wallpapers/night-city.webp"
+    ) || path.starts_with("/assets/")
 }
 
 /// Whether a session's new secret may ride on `response`: no cache may

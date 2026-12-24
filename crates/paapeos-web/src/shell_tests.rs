@@ -142,7 +142,6 @@ async fn the_shell_is_off_by_default() {
         ("GET", "/api/v1/shell/prefs"),
         ("GET", "/api/v1/shell/themes"),
         ("GET", "/shell/theme.css"),
-        ("GET", "/shell/wallpapers/city-dark.svg"),
     ] {
         let answer = call(&lab, method, path, &[("authorization", &auth)], "").await;
         assert_eq!(answer.status, StatusCode::NOT_FOUND, "{path}");
@@ -534,6 +533,44 @@ async fn light_or_dark_asked_on_a_classic_page_wins_there() {
     // Any other word is nobody's theme.
     let css = call(&lab, "GET", "/theme.css?base=pink", &[], "").await;
     assert!(css.body.contains("--bg:#08070f;"));
+}
+
+#[tokio::test]
+async fn a_page_drawn_for_nobody_never_tells_the_theme_of_who_asked() {
+    let lab = shell_lab(true, false);
+    let auth = bearer(VIEWER);
+    let signed_in: [(&str, &str); 2] = [
+        ("authorization", &auth),
+        ("content-type", "application/json"),
+    ];
+    let kept = call(
+        &lab,
+        "PUT",
+        "/api/v1/shell/prefs",
+        &signed_in,
+        r#"{"theme":"light"}"#,
+    )
+    .await;
+    assert_eq!(kept.status, StatusCode::OK, "{}", kept.body);
+    let mine = call(&lab, "GET", "/sessions", &signed_in, "").await;
+    assert!(mine.body.contains("content=\"#f3f5f5\""), "{}", mine.body);
+    // The device keeps this one, and shows it to whoever holds it.
+    let kept = call(&lab, "GET", "/offline", &signed_in, "").await;
+    assert!(kept.body.contains("content=\"#08070f\""), "{}", kept.body);
+}
+
+#[tokio::test]
+async fn an_address_that_leads_nowhere_names_no_section_to_a_stranger() {
+    let lab = shell_lab(true, false);
+    let auth = bearer(VIEWER);
+    let known = call(&lab, "GET", "/nowhere", &[("authorization", &auth)], "").await;
+    assert_eq!(known.status, StatusCode::NOT_FOUND);
+    assert!(known.body.contains("href=\"/infra\""), "{}", known.body);
+    let stranger = call(&lab, "GET", "/nowhere", &[], "").await;
+    assert_eq!(stranger.status, StatusCode::NOT_FOUND);
+    assert!(!stranger.body.contains("href=\"/infra\""));
+    assert!(stranger.body.contains("href=\"/login\""));
+    assert!(stranger.body.contains("href=\"/theme.css\""));
 }
 
 /// The colours written in the stylesheet, for a page drawn without the

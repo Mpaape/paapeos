@@ -1101,6 +1101,19 @@ fn page_variables(original: &Theme) -> Vec<(&'static str, String)> {
         .collect();
     out.push(("--glass", css_rgba(surface, g.active)));
     out.push(("--glass-blur", format!("{}px", g.blur)));
+    // The same colours as three numbers, for what is drawn with less of one.
+    for (name, colour) in [
+        ("--bg-rgb", ground),
+        ("--ink-rgb", ink),
+        ("--soft-rgb", soft),
+        ("--link-rgb", link),
+    ] {
+        out.push((name, format!("{} {} {}", colour.0, colour.1, colour.2)));
+    }
+    // The main button under a pointer: further from its text, never nearer.
+    let away = far_end(c(Role::OnAccent));
+    let strong = to_rgb(mix(mixed(away), mixed(accent), 0.18));
+    out.push(("--accent-strong", strong.to_string()));
     for (name, colour, strength) in [
         ("--hero-ok", accent, 0.2),
         ("--hero-warn", warn, 0.2),
@@ -1135,6 +1148,7 @@ fn page_variables(original: &Theme) -> Vec<(&'static str, String)> {
             "none".to_string()
         },
     ));
+    out.push(("--split", if split { "1" } else { "0" }.to_string()));
     out.push((
         "--wordmark-style",
         if split { "italic" } else { "normal" }.to_string(),
@@ -2022,6 +2036,7 @@ mod tests {
         }
         pairs.extend([
             ("--accent-ink", "--accent"),
+            ("--accent-ink", "--accent-strong"),
             ("--link", "--accent-soft"),
             ("--ok", "--ok-soft"),
             ("--warn", "--warn-soft"),
@@ -2054,6 +2069,31 @@ mod tests {
             let theme = Theme::parse(&doc(&format!(r#","colors":{{{colours}}}"#))).unwrap();
             let failing = unreadable_on_pages(&theme);
             assert!(failing.is_empty(), "{colours}: {failing:?}");
+        }
+    }
+
+    #[test]
+    fn the_panel_before_the_sign_in_is_read_over_every_wallpaper() {
+        for id in BUILT_IN_IDS {
+            let theme = builtin(id).unwrap();
+            let variables: std::collections::BTreeMap<_, _> =
+                theme.page_variables().into_iter().collect();
+            let colour = |name: &str| mixed(Rgb::parse(&variables[name]).expect(name));
+            let opaque = glass(theme.transparency).active;
+            for wall in samples(&theme.wallpaper, theme.base).all {
+                let panel = mix(colour("--surface"), mixed(wall), opaque);
+                // A second button is a fifth of the quieter text over it.
+                let button = mix(colour("--soft"), panel, 0.2);
+                for (text, on) in [
+                    ("--ink", panel),
+                    ("--soft", panel),
+                    ("--link", panel),
+                    ("--ink", button),
+                ] {
+                    let ratio = to_rgb(colour(text)).contrast(to_rgb(on));
+                    assert!(ratio >= AA, "{id}: {text} over {wall}: {ratio:.2}");
+                }
+            }
         }
     }
 

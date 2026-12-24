@@ -482,11 +482,9 @@ fn plain_base(text: &str) -> Option<Base> {
         .find(|base| base.slug() == text)
 }
 
-/// A built-in wallpaper, served only by its exact name.
-pub(crate) async fn wallpaper(State(state): State<Shared>, Path(file): Path<String>) -> Response {
-    if !enabled(&state) {
-        return StatusCode::NOT_FOUND.into_response();
-    }
+/// A built-in wallpaper, served only by its exact name, whether or not the
+/// shell is on: the pages before the sign-in stand on one too.
+pub(crate) async fn wallpaper(Path(file): Path<String>) -> Response {
     if file == "night-city.png" {
         return (
             [

@@ -272,13 +272,23 @@ mod tests {
         assert!(!files.is_empty());
         for file in &files {
             assert!(
-                *file == "/offline" || file.starts_with("/assets/"),
+                // The picture behind the offline page is the same for all.
+                ["/offline", "/shell/wallpapers/night-city.webp"].contains(file)
+                    || file.starts_with("/assets/"),
                 "the worker keeps {file}"
             );
         }
         // Only `addAll(FILES)` at install writes to the cache.
         assert_eq!(SERVICE_WORKER.matches(".addAll(").count(), 1);
-        for writer in [".put(", ".add(", "/api/", "/login", "/device", "/sessions"] {
+        for writer in [
+            ".put(",
+            ".add(",
+            "theme.css",
+            "/api/",
+            "/login",
+            "/device",
+            "/sessions",
+        ] {
             assert!(!SERVICE_WORKER.contains(writer), "{writer}");
         }
     }

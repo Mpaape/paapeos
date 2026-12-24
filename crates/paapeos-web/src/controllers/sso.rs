@@ -5,8 +5,8 @@
 
 use crate::auth::{fresh_secret, Caller, OpenError, SessionCookie, Via};
 use crate::controllers::device::place_of;
-use crate::views::{self, LoginProblem};
-use crate::{cookie_value, page, safe_local_path, same_origin, Shared};
+use crate::views::LoginProblem;
+use crate::{cookie_value, gate_view, page, safe_local_path, same_origin, Shared};
 use axum::extract::{ConnectInfo, Query, State};
 use axum::http::{header, HeaderMap, HeaderValue, StatusCode};
 use axum::response::{AppendHeaders, IntoResponse, Response};
@@ -156,7 +156,7 @@ pub(crate) async fn start(
             moving_on(
                 (
                     [(header::SET_COOKIE, state_cookie(&secrets.state))],
-                    page(views::sso_leaving(&cx, provider, url)),
+                    page(gate_view::sso_leaving(&cx, provider, url)),
                 )
                     .into_response(),
                 url,
@@ -304,7 +304,7 @@ pub(crate) async fn callback(
                 (header::SET_COOKIE, cookie.header()),
                 (header::SET_COOKIE, clear_state_cookie()),
             ]),
-            page(views::sso_continue(&cx, &next)),
+            page(gate_view::sso_continue(&cx, &next)),
         )
             .into_response(),
         &next,
@@ -366,7 +366,7 @@ pub(crate) async fn signed_out_page(
     Some(
         (
             [(header::SET_COOKIE, SessionCookie::clear())],
-            page(views::signed_out_sso(&cx, name, &url)),
+            page(gate_view::signed_out_sso(&cx, name, &url)),
         )
             .into_response(),
     )
