@@ -1,0 +1,18 @@
+name: no test leftovers
+description: >-
+  Fail when a test left a paapeos-* entry in the temporary directory, and list
+  what was left. Run it after the tests, on Linux.
+
+runs:
+  using: composite
+  steps:
+    - name: Nothing of the tests stays in the temporary directory
+      shell: bash
+      run: |
+        # paapeos-smb is the Samba job's own share, not a test's.
+        left=$(find "${TMPDIR:-/tmp}" -maxdepth 1 -name 'paapeos-*' ! -name paapeos-smb)
+        if [ -n "$left" ]; then
+          echo "::error::the tests left files in the temporary directory"
+          echo "$left"
+          exit 1
+        fi

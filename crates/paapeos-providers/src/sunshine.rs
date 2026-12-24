@@ -551,8 +551,8 @@ mod tests {
 
     #[tokio::test]
     async fn what_it_streams_is_ended_with_the_password_and_only_at_its_own_certificate() {
-        let dir = std::env::temp_dir().join(format!("paapeos-sunshine-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
+        let files = tempfile::TempDir::with_prefix("paapeos-sunshine-").unwrap();
+        let dir = files.path();
         let (own, other) = (dir.join("own.pem"), dir.join("other.pem"));
         let (port, mut asked) = web_interface(&own).await;
         let _ = web_interface(&other).await;
@@ -597,7 +597,6 @@ mod tests {
         // Without the password nothing is offered.
         let plain = sunshine(SunshineOptions::default()).unwrap();
         assert!(!plain.can_release() && plain.release().await.is_err());
-        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[tokio::test]

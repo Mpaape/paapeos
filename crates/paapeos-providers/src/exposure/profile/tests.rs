@@ -4,27 +4,25 @@
 use super::*;
 use crate::exposure::tests::authority_params;
 use rcgen::{date_time_ymd, CertificateParams, CertifiedIssuer, DnType, KeyPair};
-use std::sync::atomic::{AtomicU32, Ordering};
 
 /// 2026-02-01, inside the life of what [`leaf`] makes.
 const NOW: u64 = 1_769_904_000;
 const PROFILE: &[u8] = b"<plist>the house</plist>";
 
 /// The two files of a signer, removed at the end.
-struct Files(PathBuf);
+struct Files(
+    PathBuf,
+    #[expect(dead_code, reason = "removed when dropped")] tempfile::TempDir,
+);
 
 impl Files {
     fn new(certificate: &str, key: &str) -> Files {
-        static NEXT: AtomicU32 = AtomicU32::new(0);
-        let dir = std::env::temp_dir().join(format!(
-            "paapeos-profile-{}-{}",
-            std::process::id(),
-            NEXT.fetch_add(1, Ordering::Relaxed)
-        ));
+        let guard = tempfile::TempDir::with_prefix("paapeos-profile-").unwrap();
+        let dir = guard.path().join("d");
         std::fs::create_dir_all(&dir).unwrap();
         std::fs::write(dir.join("chain.pem"), certificate).unwrap();
         std::fs::write(dir.join("key.pem"), key).unwrap();
-        Files(dir)
+        Files(dir, guard)
     }
 
     fn signer(&self) -> PemSigner {
@@ -37,12 +35,6 @@ impl Files {
             .await
             .unwrap_err()
             .to_string()
-    }
-}
-
-impl Drop for Files {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.0);
     }
 }
 

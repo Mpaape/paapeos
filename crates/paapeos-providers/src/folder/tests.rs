@@ -2,25 +2,27 @@ use super::*;
 use crate::files_contract;
 
 /// A fresh, empty directory for one test.
-fn scratch(name: &str) -> PathBuf {
-    let dir = std::env::temp_dir().join(format!("paapeos-folder-{name}-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&dir);
+fn scratch(files: &tempfile::TempDir, name: &str) -> PathBuf {
+    let dir = files
+        .path()
+        .join(format!("paapeos-folder-{name}-{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
     dir
 }
 
 #[tokio::test]
 async fn a_folder_passes_the_contract() {
-    let dir = scratch("contract");
+    let files = tempfile::TempDir::with_prefix("paapeos-folder-").unwrap();
+    let dir = scratch(&files, "contract");
     files_contract::write_tree(&dir.join("root"), &dir.join("outside")).unwrap();
     let folder = Folder::new(dir.join("root"));
     files_contract::check(&folder, cfg!(unix)).await;
-    std::fs::remove_dir_all(&dir).unwrap();
 }
 
 #[tokio::test]
 async fn a_missing_root_did_not_answer_it_is_not_empty() {
-    let folder = Folder::new(std::env::temp_dir().join("paapeos-folder-nowhere-at-all"));
+    let files = tempfile::TempDir::with_prefix("paapeos-folder-").unwrap();
+    let folder = Folder::new(files.path().join("nowhere-at-all"));
     let listed = folder.list(&RelPath::root(), 0, 10).await;
     assert!(
         matches!(listed, Err(ProviderError::Unreachable(_))),
@@ -36,7 +38,8 @@ async fn a_missing_root_did_not_answer_it_is_not_empty() {
 #[cfg(unix)]
 #[tokio::test]
 async fn a_link_swapped_during_a_read_fails_the_next_piece() {
-    let dir = scratch("swap");
+    let files = tempfile::TempDir::with_prefix("paapeos-folder-").unwrap();
+    let dir = scratch(&files, "swap");
     let root = dir.join("root");
     std::fs::create_dir_all(&root).unwrap();
     std::fs::create_dir_all(dir.join("outside")).unwrap();
@@ -62,14 +65,14 @@ async fn a_link_swapped_during_a_read_fails_the_next_piece() {
     // A link to a parent by `..` inside the root's tree is refused as well.
     std::os::unix::fs::symlink("../outside", root.join("up")).unwrap();
     assert!(folder.item(&RelPath::parse("up").unwrap()).await.is_err());
-    std::fs::remove_dir_all(&dir).unwrap();
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_folder_that_hangs_holds_at_most_a_few_threads() {
     use std::sync::atomic::{AtomicUsize, Ordering};
     static STARTED: AtomicUsize = AtomicUsize::new(0);
-    let mut folder = Folder::new(std::env::temp_dir());
+    let files = tempfile::TempDir::with_prefix("paapeos-folder-").unwrap();
+    let mut folder = Folder::new(files.path().to_path_buf());
     folder.stall = Some(|| {
         STARTED.fetch_add(1, Ordering::SeqCst);
         // The system does not answer for a while.

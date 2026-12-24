@@ -1182,7 +1182,7 @@ async fn a_cookie_alone_gives_nobody_an_account_to_sign_in_with() {
     // The rest of what an operator does asks for nothing more.
     let renamed = [("display", "Ana Souza")];
     let (status, body) = submit(&lab, &bo, ana, &form, &renamed).await;
-    assert!(status == 200 || status == 303, "{status}");
+    assert!(status == 200 || status == 303, "{status}: {body}");
 
     // The provider cannot confirm it, so a token is typed; the cookie of
     // before is worth nothing from then on.
@@ -1198,7 +1198,7 @@ async fn a_cookie_alone_gives_nobody_an_account_to_sign_in_with() {
     assert_eq!(page(&lab, "api/v1/settings", &bo).await.0, 401);
     let listed = [("accounts", "ana@example.com")];
     let (status, body) = submit(&lab, &proved, ana, &form, &listed).await;
-    assert!(status == 200 || status == 303, "{status}");
+    assert!(status == 200 || status == 303, "{status}: {body}");
     provider.is("2002", "ana@example.com", true);
     assert_eq!(through_the_provider(&lab).await.0, 200);
 }

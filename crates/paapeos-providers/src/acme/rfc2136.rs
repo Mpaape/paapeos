@@ -273,8 +273,10 @@ mod tests {
     }
 
     /// A key file of its own for one test.
-    fn key_file(name: &str, secret: &[u8]) -> PathBuf {
-        let path = std::env::temp_dir().join(format!("paapeos-tsig-{}-{name}", std::process::id()));
+    fn key_file(files: &tempfile::TempDir, name: &str, secret: &[u8]) -> PathBuf {
+        let path = files
+            .path()
+            .join(format!("paapeos-tsig-{}-{name}", std::process::id()));
         std::fs::write(&path, format!("{}\n", STANDARD.encode(secret))).unwrap();
         path
     }
@@ -296,13 +298,14 @@ mod tests {
 
     #[tokio::test]
     async fn signed_updates_add_two_values_and_remove_one_at_a_time() {
+        let files = tempfile::TempDir::with_prefix("paapeos-tsig-").unwrap();
         for (name, algorithm) in [
             ("hmac-sha256", TsigAlgorithm::HmacSha256),
             ("hmac-sha384", TsigAlgorithm::HmacSha384),
             ("hmac-sha512", TsigAlgorithm::HmacSha512),
         ] {
             let (address, records) = server(algorithm, Signs::WithItsKey).await;
-            let key = key_file(name, SECRET);
+            let key = key_file(&files, name, SECRET);
             let dns = client(address, name, key.clone());
             dns.present(NAME, FIRST).await.unwrap();
             dns.present(NAME, SECOND).await.unwrap();
@@ -317,48 +320,48 @@ mod tests {
             assert_eq!(held(&records), [SECOND]);
             dns.clean(NAME, SECOND).await.unwrap();
             assert_eq!(held(&records), Vec::<String>::new());
-            std::fs::remove_file(key).unwrap();
         }
     }
 
     #[tokio::test]
     async fn a_wrong_key_is_refused_and_the_key_is_read_on_every_call() {
+        let files = tempfile::TempDir::with_prefix("paapeos-tsig-").unwrap();
         let (address, records) = server(TsigAlgorithm::HmacSha256, Signs::WithItsKey).await;
-        let key = key_file("wrong", b"not the server's secret");
+        let key = key_file(&files, "wrong", b"not the server's secret");
         let dns = client(address, "hmac-sha256", key.clone());
         let error = dns.present(NAME, FIRST).await.unwrap_err();
         assert!(matches!(error, ProviderError::Unauthorized(_)), "{error}");
         assert_eq!(held(&records), Vec::<String>::new());
 
         // The right secret written to the same file: no restart needed.
-        key_file("wrong", SECRET);
+        key_file(&files, "wrong", SECRET);
         dns.present(NAME, FIRST).await.unwrap();
         assert_eq!(held(&records), [FIRST]);
-        std::fs::remove_file(key).unwrap();
     }
 
     #[tokio::test]
     async fn an_answer_that_is_not_signed_with_the_key_is_not_believed() {
+        let files = tempfile::TempDir::with_prefix("paapeos-tsig-").unwrap();
         for (name, signs) in [
             ("unsigned", Signs::Nothing),
             ("forged", Signs::WithAnotherKey),
         ] {
             let (address, _) = server(TsigAlgorithm::HmacSha256, signs).await;
-            let key = key_file(name, SECRET);
+            let key = key_file(&files, name, SECRET);
             let dns = client(address, "hmac-sha256", key.clone());
             let error = dns.present(NAME, FIRST).await.unwrap_err();
             assert!(error.message().contains("not signed"), "{error}");
-            std::fs::remove_file(key).unwrap();
         }
     }
 
     #[tokio::test]
     async fn a_failed_clean_is_reported_and_fails_nothing() {
+        let files = tempfile::TempDir::with_prefix("paapeos-tsig-").unwrap();
         let (address, records) = server(TsigAlgorithm::HmacSha256, Signs::WithItsKey).await;
-        let key = key_file("clean", SECRET);
+        let key = key_file(&files, "clean", SECRET);
         let dns = client(address, "hmac-sha256", key.clone());
         dns.present(NAME, FIRST).await.unwrap();
-        key_file("clean", b"the key was changed meanwhile");
+        key_file(&files, "clean", b"the key was changed meanwhile");
 
         let left = clean_up(&dns, &[(NAME, FIRST), (NAME, SECOND)]).await;
 
@@ -368,7 +371,6 @@ mod tests {
             "{left:?}"
         );
         assert_eq!(held(&records), [FIRST]);
-        std::fs::remove_file(key).unwrap();
     }
 
     #[tokio::test]
@@ -407,12 +409,12 @@ mod tests {
         let outside = dns.present("_acme-challenge.example.net", FIRST).await;
         assert!(outside.unwrap_err().message().contains("not in the zone"));
 
-        let path = std::env::temp_dir().join(format!("paapeos-tsig-{}-text", std::process::id()));
+        let path = tempfile::TempDir::with_prefix("paapeos-tsig-").unwrap();
+        let path = path.path().join("d");
         std::fs::write(&path, "hidden words, not base64").unwrap();
         let dns = client("127.0.0.1:9".parse().unwrap(), "hmac-sha256", path.clone());
         let error = dns.present(NAME, FIRST).await.unwrap_err();
         assert!(error.message().contains("not base64"), "{error}");
         assert!(!error.message().contains("hidden"), "{error}");
-        std::fs::remove_file(path).unwrap();
     }
 }

@@ -416,7 +416,8 @@ mod reading {
 
     #[tokio::test]
     async fn the_files_adapter_reads_certificates_and_skips_keys() {
-        let dir = std::env::temp_dir().join(format!("paapeos-files-{}", std::process::id()));
+        let dir = tempfile::TempDir::with_prefix("paapeos-files-").unwrap();
+        let dir = dir.path().join("d");
         std::fs::create_dir_all(dir.join("issued")).unwrap();
         let key = rcgen::KeyPair::generate().unwrap();
         let ca = rcgen::CertifiedIssuer::self_signed(super::authority_params(None), key).unwrap();
@@ -446,7 +447,6 @@ mod reading {
             .unwrap()
             .contains("private key"));
         assert!(read_certificate_file(&dir.join("issued/nas-key.pem")).is_err());
-        let _ = std::fs::remove_dir_all(dir);
     }
 
     #[test]

@@ -6,7 +6,6 @@ use axum::http::{HeaderMap, StatusCode, Uri};
 use axum::response::{IntoResponse, Response};
 use paapeos_core::ports::MediaProvider;
 use serde_json::json;
-use std::path::PathBuf;
 use std::sync::Arc;
 
 const TOKEN: &str = "fixture-plex-token";
@@ -67,15 +66,10 @@ async fn serve(State(stand): State<Arc<Stand>>, uri: Uri, headers: HeaderMap) ->
 }
 
 struct House {
+    /// Where its files are, removed with it.
+    _files: tempfile::TempDir,
     stand: Arc<Stand>,
     plex: Plex,
-    token_file: PathBuf,
-}
-
-impl Drop for House {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_file(&self.token_file);
-    }
 }
 
 async fn house(name: &str) -> House {
@@ -115,8 +109,8 @@ async fn house(name: &str) -> House {
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let address = listener.local_addr().unwrap();
     tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
-    let token_file =
-        std::env::temp_dir().join(format!("paapeos-plex-titles-{name}-{}", std::process::id()));
+    let guard = tempfile::TempDir::with_prefix(format!("paapeos-plex-titles-{name}-")).unwrap();
+    let token_file = guard.path().join("d");
     std::fs::write(&token_file, TOKEN).unwrap();
     let plex = Plex::new(
         reqwest::Client::new(),
@@ -126,9 +120,9 @@ async fn house(name: &str) -> House {
     )
     .with_catalog_id("films");
     House {
+        _files: guard,
         stand,
         plex,
-        token_file,
     }
 }
 

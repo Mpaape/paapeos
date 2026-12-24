@@ -666,16 +666,17 @@ mod tests {
         assert!(!clear("http://127.0.0.1:8080") && !clear("http://[::1]:8080"));
     }
 
-    fn scratch(name: &str) -> PathBuf {
-        let dir =
-            std::env::temp_dir().join(format!("paapeos-cli-test-{}-{name}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
+    fn scratch(files: &tempfile::TempDir, name: &str) -> PathBuf {
+        let dir = files
+            .path()
+            .join(format!("paapeos-cli-test-{}-{name}", std::process::id()));
         dir
     }
 
     #[test]
     fn the_file_is_written_privately_and_keeps_other_keys() {
-        let dir = scratch("write");
+        let files = tempfile::TempDir::with_prefix("paapeos-cli-").unwrap();
+        let dir = scratch(&files, "write");
         let path = dir.join("paapeos").join("config.toml");
         update_file(&path, |table| {
             table.insert("lang".into(), "pt".into());
@@ -694,12 +695,12 @@ mod tests {
             let mode = std::fs::metadata(&path).unwrap().permissions().mode();
             assert_eq!(mode & 0o777, 0o600);
         }
-        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]
     fn a_missing_file_is_empty_and_a_bad_one_is_named() {
-        let dir = scratch("bad");
+        let files = tempfile::TempDir::with_prefix("paapeos-cli-").unwrap();
+        let dir = scratch(&files, "bad");
         assert_eq!(
             UserConfig::load(&dir.join("none.toml")).unwrap(),
             UserConfig::default()
@@ -709,12 +710,12 @@ mod tests {
         std::fs::write(&bad, "colour = true\n").unwrap();
         let error = UserConfig::load(&bad).unwrap_err().to_string();
         assert!(error.contains("bad.toml"), "{error}");
-        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]
     fn a_token_is_read_from_a_file_or_a_command() {
-        let dir = scratch("token");
+        let files = tempfile::TempDir::with_prefix("paapeos-cli-").unwrap();
+        let dir = scratch(&files, "token");
         std::fs::create_dir_all(&dir).unwrap();
         let file = dir.join("token");
         std::fs::write(&file, "  from-file \nsecond line\n").unwrap();
@@ -727,6 +728,5 @@ mod tests {
         );
         assert!(TokenSource::Command("exit 3".into()).read().is_err());
         assert!(TokenSource::Literal("  ".into()).read().is_err());
-        std::fs::remove_dir_all(&dir).unwrap();
     }
 }

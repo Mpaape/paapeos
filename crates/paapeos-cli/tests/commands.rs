@@ -231,9 +231,10 @@ async fn serve_settings() -> String {
 
 #[tokio::test]
 async fn device_invite_and_approval_reach_the_server_from_the_terminal() {
+    let files = tempfile::TempDir::with_prefix("paapeos-cli-it-").unwrap();
     use paapeos_client::{Client, ClientConfig};
     let url = serve_with_sessions(true).await;
-    let config = scratch("enrolment").join("config.toml");
+    let config = scratch(&files, "enrolment").join("config.toml");
     let client = Client::new(ClientConfig::new(&url).unwrap()).unwrap();
     let code = client.device_code("Terminal").await.unwrap();
     let approve = |yes: bool| {
@@ -331,9 +332,10 @@ async fn device_invite_and_approval_reach_the_server_from_the_terminal() {
 
 #[tokio::test]
 async fn adding_a_service_never_sends_the_operators_credential_to_it() {
+    let files = tempfile::TempDir::with_prefix("paapeos-cli-it-").unwrap();
     let url = serve_settings().await;
     // The server is in the configuration, as after `paapeos login`.
-    let config = scratch("service-url").join("config.toml");
+    let config = scratch(&files, "service-url").join("config.toml");
     std::fs::create_dir_all(config.parent().unwrap()).unwrap();
     std::fs::write(&config, format!("url = \"{url}\"\n")).unwrap();
     let service = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
@@ -367,8 +369,9 @@ async fn adding_a_service_never_sends_the_operators_credential_to_it() {
 
 #[tokio::test]
 async fn comms_routes_are_changed_from_the_terminal() {
+    let files = tempfile::TempDir::with_prefix("paapeos-cli-it-").unwrap();
     let url = serve_settings().await;
-    let config = scratch("comms-routes").join("config.toml");
+    let config = scratch(&files, "comms-routes").join("config.toml");
     let ask = |rest: &[&str]| {
         let mut args = vec!["--url", url.as_str(), "--token", OPERATOR];
         args.extend_from_slice(rest);
@@ -418,8 +421,9 @@ async fn comms_routes_are_changed_from_the_terminal() {
 
 #[tokio::test]
 async fn explicit_versions_refuse_stale_settings_and_people_changes() {
+    let files = tempfile::TempDir::with_prefix("paapeos-cli-it-").unwrap();
     let url = serve_settings().await;
-    let config = scratch("versions").join("config.toml");
+    let config = scratch(&files, "versions").join("config.toml");
     run(
         &[
             "--url",
@@ -526,7 +530,8 @@ async fn explicit_versions_refuse_stale_settings_and_people_changes() {
 #[tokio::test]
 async fn the_accounts_of_a_person_are_given_replaced_and_taken_away() {
     let url = serve_settings().await;
-    let config = scratch("accounts").join("config.toml");
+    let files = tempfile::TempDir::with_prefix("paapeos-cli-it-").unwrap();
+    let config = scratch(&files, "accounts").join("config.toml");
     let paapeos = |args: &'static [&'static str]| {
         let (url, config) = (url.clone(), config.clone());
         async move {
@@ -568,9 +573,10 @@ async fn the_accounts_of_a_person_are_given_replaced_and_taken_away() {
     assert!(Cli::read(both).is_err());
 }
 
-fn scratch(name: &str) -> PathBuf {
-    let dir = std::env::temp_dir().join(format!("paapeos-cli-it-{}-{name}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&dir);
+fn scratch(files: &tempfile::TempDir, name: &str) -> PathBuf {
+    let dir = files
+        .path()
+        .join(format!("paapeos-cli-it-{}-{name}", std::process::id()));
     dir
 }
 
@@ -748,8 +754,9 @@ async fn login_by_device_with(
 
 #[tokio::test]
 async fn module_commands_draw_screens_and_json_is_the_api_answer() {
+    let files = tempfile::TempDir::with_prefix("paapeos-cli-it-").unwrap();
     let url = serve().await;
-    let config = scratch("modules").join("config.toml");
+    let config = scratch(&files, "modules").join("config.toml");
     let base = ["--url", url.as_str(), "--token", VIEWER];
 
     let status = run(&[&base[..], &["status"]].concat(), &config)
@@ -820,10 +827,11 @@ async fn module_commands_draw_screens_and_json_is_the_api_answer() {
 
 #[tokio::test]
 async fn a_report_that_waits_is_sent_to_the_server_once_the_person_says_so() {
+    let files = tempfile::TempDir::with_prefix("paapeos-cli-it-").unwrap();
     use paapeos_client::reports::{Shelf, Trail};
     use paapeos_client::{Client, ClientConfig};
     let url = serve().await;
-    let home = scratch("report");
+    let home = scratch(&files, "report");
     let config = home.join("config.toml");
     let shelf = Shelf::new(home.join("state"));
     let trail = Trail::default();
@@ -868,13 +876,13 @@ async fn a_report_that_waits_is_sent_to_the_server_once_the_person_says_so() {
         groups["groups"][0]["ended"][0],
         "paapeos-cli/src/tui/app.rs:7"
     );
-    std::fs::remove_dir_all(home).unwrap();
 }
 
 #[tokio::test]
 async fn errors_carry_their_exit_codes() {
+    let files = tempfile::TempDir::with_prefix("paapeos-cli-it-").unwrap();
     let url = serve().await;
-    let config = scratch("errors").join("config.toml");
+    let config = scratch(&files, "errors").join("config.toml");
     let anonymous = run(&["--url", &url, "infra"], &config).await.unwrap_err();
     assert_eq!(anonymous.exit_code(), 3);
     let missing = run(
@@ -905,8 +913,9 @@ async fn errors_carry_their_exit_codes() {
 
 #[tokio::test]
 async fn an_operator_restarts_and_the_audit_log_shows_it() {
+    let files = tempfile::TempDir::with_prefix("paapeos-cli-it-").unwrap();
     let url = serve().await;
-    let config = scratch("restart").join("config.toml");
+    let config = scratch(&files, "restart").join("config.toml");
     let base = ["--url", url.as_str(), "--token", OPERATOR];
     let done = run(
         &[
@@ -930,8 +939,9 @@ async fn an_operator_restarts_and_the_audit_log_shows_it() {
 
 #[tokio::test]
 async fn call_lists_tools_and_bridges_to_them() {
+    let files = tempfile::TempDir::with_prefix("paapeos-cli-it-").unwrap();
     let url = serve().await;
-    let config = scratch("call").join("config.toml");
+    let config = scratch(&files, "call").join("config.toml");
     let base = ["--url", url.as_str(), "--token", OPERATOR];
     let list = run(&[&base[..], &["call"]].concat(), &config)
         .await
@@ -952,8 +962,9 @@ async fn call_lists_tools_and_bridges_to_them() {
 
 #[tokio::test]
 async fn login_checks_the_token_and_saves_it_privately() {
+    let files = tempfile::TempDir::with_prefix("paapeos-cli-it-").unwrap();
     let url = serve().await;
-    let dir = scratch("login");
+    let dir = scratch(&files, "login");
     let config = dir.join("paapeos").join("config.toml");
     let wrong = run(
         &[
@@ -1008,7 +1019,6 @@ async fn login_checks_the_token_and_saves_it_privately() {
         UserConfig::load(&config).unwrap().ca_cert,
         Some(authority.clone())
     );
-    std::fs::remove_dir_all(&dir).unwrap();
 }
 
 /// A certificate authority of one's own, in a PEM file of `dir`.
@@ -1023,8 +1033,9 @@ fn authority_file(dir: &Path) -> PathBuf {
 
 #[tokio::test]
 async fn login_with_a_token_command_saves_the_command() {
+    let files = tempfile::TempDir::with_prefix("paapeos-cli-it-").unwrap();
     let url = serve().await;
-    let dir = scratch("login-cmd");
+    let dir = scratch(&files, "login-cmd");
     let config = dir.join("config.toml");
     let command = format!("echo {VIEWER}");
     run(&["--url", &url, "--token-cmd", &command, "login"], &config)
@@ -1033,7 +1044,6 @@ async fn login_with_a_token_command_saves_the_command() {
     let file = UserConfig::load(&config).unwrap();
     assert_eq!(file.token_cmd.as_deref(), Some(command.as_str()));
     assert!(file.token.is_none());
-    std::fs::remove_dir_all(&dir).unwrap();
 }
 
 #[tokio::test]
@@ -1049,7 +1059,8 @@ async fn completions_are_generated_for_every_shell() {
 
 #[tokio::test]
 async fn every_command_has_a_manual_page() {
-    let dir = scratch("man").join("pages");
+    let files = tempfile::TempDir::with_prefix("paapeos-cli-it-").unwrap();
+    let dir = scratch(&files, "man").join("pages");
     let path = dir.to_str().unwrap();
     let cli = Cli::try_parse_from(["paapeos", "man", path]).unwrap();
     paapeos_cli::commands::run(&cli, &mut Vec::new())
@@ -1064,8 +1075,9 @@ async fn every_command_has_a_manual_page() {
 
 #[tokio::test]
 async fn login_by_device_saves_the_credential_another_device_approved() {
+    let files = tempfile::TempDir::with_prefix("paapeos-cli-it-").unwrap();
     let url = serve().await;
-    let dir = scratch("login-device");
+    let dir = scratch(&files, "login-device");
     let config = dir.join("config.toml");
     std::fs::create_dir_all(&dir).unwrap();
     // The authority given by the flag, as for a house with one of its own.
@@ -1151,13 +1163,13 @@ async fn login_by_device_saves_the_credential_another_device_approved() {
     .await
     .unwrap_err();
     assert_eq!(again.exit_code(), 4);
-    std::fs::remove_dir_all(&dir).unwrap();
 }
 
 #[tokio::test]
 async fn logout_revokes_the_device_credential_on_the_server() {
+    let files = tempfile::TempDir::with_prefix("paapeos-cli-it-").unwrap();
     let url = serve().await;
-    let dir = scratch("logout-device");
+    let dir = scratch(&files, "logout-device");
     let config = dir.join("config.toml");
     let (result, _, _) = login_by_device(&url, &config, "approve").await;
     result.unwrap();
@@ -1201,13 +1213,13 @@ async fn logout_revokes_the_device_credential_on_the_server() {
     let said = run(&["logout"], &offline).await.unwrap();
     assert!(said.contains("open Devices and revoke"), "{said}");
     assert!(UserConfig::load(&offline).unwrap().token.is_none());
-    std::fs::remove_dir_all(&dir).unwrap();
 }
 
 #[tokio::test]
 async fn login_by_device_stops_when_the_other_device_denies_it() {
+    let files = tempfile::TempDir::with_prefix("paapeos-cli-it-").unwrap();
     let url = serve().await;
-    let dir = scratch("login-denied");
+    let dir = scratch(&files, "login-denied");
     let config = dir.join("config.toml");
     let (result, printed, decided) = login_by_device(&url, &config, "deny").await;
     assert_eq!(decided, 200);
@@ -1216,13 +1228,13 @@ async fn login_by_device_stops_when_the_other_device_denies_it() {
     assert!(error.to_string().contains("denied"), "{error}");
     assert!(printed.contains("Waiting for approval"), "{printed}");
     assert!(!config.exists(), "nothing is written");
-    let _ = std::fs::remove_dir_all(&dir);
 }
 
 #[tokio::test]
 async fn a_screens_command_runs_as_any_front_end_runs_it() {
+    let files = tempfile::TempDir::with_prefix("paapeos-cli-it-").unwrap();
     let url = serve().await;
-    let config = scratch("screen-command").join("config.toml");
+    let config = scratch(&files, "screen-command").join("config.toml");
     let base = ["--url", url.as_str(), "--token", OPERATOR];
     let restart = r#"{"action": "restart_workload", "kind": "Deployment", "namespace": "web", "name": "site"}"#;
     let drawn = run(&[&base[..], &["command", restart]].concat(), &config)
@@ -1280,8 +1292,9 @@ async fn a_screens_command_runs_as_any_front_end_runs_it() {
 
 #[tokio::test]
 async fn a_place_opens_as_any_front_end_opens_it() {
+    let files = tempfile::TempDir::with_prefix("paapeos-cli-it-").unwrap();
     let url = serve().await;
-    let config = scratch("open-place").join("config.toml");
+    let config = scratch(&files, "open-place").join("config.toml");
     let base = ["--url", url.as_str(), "--token", VIEWER];
     let infra = run(
         &[
@@ -1319,8 +1332,9 @@ async fn a_place_opens_as_any_front_end_opens_it() {
 
 #[tokio::test]
 async fn a_workload_is_diagnosed_and_its_words_cannot_drive_the_terminal() {
+    let files = tempfile::TempDir::with_prefix("paapeos-cli-it-").unwrap();
     let url = serve().await;
-    let config = scratch("workload").join("config.toml");
+    let config = scratch(&files, "workload").join("config.toml");
     let viewer = ["--url", url.as_str(), "--token", VIEWER];
     let text = run(
         &[&viewer[..], &["workload", "cluster/web/site"]].concat(),
@@ -1369,8 +1383,9 @@ async fn a_workload_is_diagnosed_and_its_words_cannot_drive_the_terminal() {
 
 #[tokio::test]
 async fn agents_new_issues_a_credential_that_works_until_it_is_revoked() {
+    let files = tempfile::TempDir::with_prefix("paapeos-cli-it-").unwrap();
     let url = serve().await;
-    let dir = scratch("agents");
+    let dir = scratch(&files, "agents");
     let config = dir.join("x.toml");
     let as_operator = |args: &[&str]| -> Vec<String> {
         ["--url", &url, "--token", OPERATOR]
@@ -1474,8 +1489,9 @@ async fn docs_reads_the_reference_compiled_in_without_a_server() {
 
 #[tokio::test]
 async fn access_is_listed_tried_given_and_taken_away() {
+    let files = tempfile::TempDir::with_prefix("paapeos-cli-it-").unwrap();
     let url = serve_settings().await;
-    let config = scratch("access").join("config.toml");
+    let config = scratch(&files, "access").join("config.toml");
     let paapeos = |args: &'static [&'static str]| {
         let mut all = vec!["--url", url.as_str(), "--token", OPERATOR];
         all.extend(args);
