@@ -30,7 +30,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Changed
 
 - The Android application's own pages have the look of the server's page of signing in, and say in one sentence that a request was refused, expired or answered with another code. A device whose access was removed is told so.
-- **Breaking (Rust API):** `DeviceAuthorization` has `verification_code` and `DeviceRefusalBody` has `mismatch`. In `paapeos_desktop`, `Pending` and `Screen::SignIn` have `verification`. `SignInError` has the variant `Mismatch`.
+- **Breaking (Rust API):** `DeviceRefusalBody` has the field `mismatch`. In `paapeos_desktop`, `Pending` and `Screen::SignIn` have `verification`. `SignInError` has the variant `Mismatch`.
 - **Signing in, waiting and approving are new pages** ([how to](docs/how-to/sign-in-on-a-new-device.md)). The new device gives a name and shows a verification code; whoever approves sees what asks, from where, for whom and as what, and chooses the code among three or types it. A name nobody has creates a user, a member. A wrong code ends the request. An administrator sees every request on `/device` and is notified of it; "Approve" no longer asks for the token again.
 - **A browser let in is remembered** unless **Today only** is chosen, and a request lasts 5 minutes instead of 10. After a refusal or a wrong code its address waits a minute, after three an hour.
 - **A new installation asks people to sign in**: `paaped install` and the Kubernetes example write `[auth] mode = "token"`, and the example keeps the state on a volume of 1 GiB. Existing configurations stay as they are. `mode = "token"` without a token is accepted when `[state] path` is set.
