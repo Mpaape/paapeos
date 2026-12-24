@@ -2210,27 +2210,10 @@ fn bookmarks() -> Bookmarks {
 /// What a person gives an app without typing a format, at 360 by 640: a choice
 /// as buttons, a day, a measure on a ruler moved by the keys, and a picture,
 /// which comes back covered. In Portuguese, as the walk before left it.
-fn walk_fields(browser: &mut Browser, base: &str, app: &Bookmarks) {
-    let all = "['add', 'remove', 'plan', 'cover', 'import']";
-    browser.open(&format!("{base}/shell"));
-    home(browser);
-    ask(
-        browser,
-        "DELETE",
-        "/api/v1/apps/installed/bookmarks",
-        "null",
-    );
-    let installed = ask(
-        browser,
-        "POST",
-        "/api/v1/apps/installed",
-        &format!(
-            "{{endpoint: 'http://{}', grants: {{ actions: {all} }}}}",
-            app.authority
-        ),
-    );
-    let secret = installed["secret"].as_str().expect("the app's secret");
-    std::fs::write(app.dir.path().join("secret"), secret).expect("the app's secret");
+fn walk_fields(browser: &mut Browser, base: &str, app: &Bookmarks, since: Instant) {
+    // One person's actions are counted by the minute, and the walks before
+    // this one took of theirs.
+    std::thread::sleep(Duration::from_secs(61).saturating_sub(since.elapsed()));
     browser.emulate(360, 640, true, false);
     browser.open(&format!("{base}/shell"));
     home(browser);
@@ -2414,7 +2397,7 @@ fn walk_chart(browser: &mut Browser, base: &str, token: &str, app: &Bookmarks) {
         "POST",
         "/api/v1/apps/installed",
         &format!(
-            "{{endpoint: 'http://{}', grants: {{ actions: ['add', 'remove'] }}}}",
+            "{{endpoint: 'http://{}', grants: {{ actions: ['add', 'remove', 'plan', 'cover', 'import'] }}}}",
             app.authority
         ),
     );
@@ -2794,8 +2777,9 @@ fn the_shell_walks_without_an_error_at_a_desktops_and_a_phones_size() {
     walk_double_tap(&mut browser, &lab.url);
     walk_kept_height(&mut browser, &lab.url);
     walk_gone_and_yes_or_no(&mut browser, &lab.url);
+    let since = Instant::now();
     walk_form_answers(&mut browser, &lab.url);
-    walk_fields(&mut browser, &lab.url, &app);
+    walk_fields(&mut browser, &lab.url, &app, since);
 }
 
 /// What sticks out of the screen on the page that is open, if anything: the

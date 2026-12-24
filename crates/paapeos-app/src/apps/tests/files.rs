@@ -296,7 +296,7 @@ async fn only_a_person_the_action_admits_sends_a_file() {
     // For who is outside the audience the app is not there.
     let mut hidden = app().await;
     let finance: SectionDeclaration = toml::from_str(
-        "id = \"finance\"\nicon = \"wallet\"\norder = 35\naudience = \"operator\"\nnames = { en = \"Finance\" }\n",
+        "id = \"finance\"\nicon = \"wallet\"\norder = 35\naudience = \"operator\"\nnames = { en = \"Finance\", es = \"Finanzas\", pt = \"Finanças\" }\n",
     )
     .unwrap();
     hidden.apps.settings.sections = SectionCatalog::new(vec![finance]).unwrap();
@@ -383,9 +383,10 @@ async fn nothing_of_a_file_stays() {
             assert!(!text.contains(secret), "{place} holds {secret:?}: {text}");
         }
     }
-    let personal: Vec<&str> = audit
-        .split("\"id\"")
-        .filter(|e| e.contains(".personal"))
+    let all = w.store.recent(1000).await.unwrap();
+    let personal = all.iter().filter(|event| crate::apps::is_personal(event));
+    let personal: Vec<String> = personal
+        .map(|event| serde_json::to_string(event).unwrap())
         .collect();
     assert!(!personal.is_empty());
     for entry in personal {
