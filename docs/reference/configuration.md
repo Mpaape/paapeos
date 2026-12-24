@@ -932,7 +932,7 @@ person's own language and theme still win for them.
 
 | Key | Type | Default | Meaning |
 |---|---|---|---|
-| `theme` | string | `"auto"` | The default theme: `auto` (light or dark, as the reader's system says), or a built-in theme of the shell (`light`, `dark`, `cyberpunk`, ...). |
+| `theme` | string | `"cyberpunk"` | The default theme of every page, signed in or not: a built-in theme of the shell (`cyberpunk`, `light`, `dark`, ...), or `auto` (light or dark, as the reader's device says). Before the sign-in it is the only one used (ADR 86). |
 | `sections.<id>.order` | integer | the section's | Its place in the navigation, instead of its declared `order` (0 to 100000). |
 | `sections.<id>.hidden` | boolean | `false` | Left out of the navigation and the shell's home; its address still answers, to whom it is shown. `overview` cannot be hidden. |
 

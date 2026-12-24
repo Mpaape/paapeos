@@ -105,14 +105,10 @@ impl Service {
                     .and_then(|s| s.get("shell"))
                     .and_then(toml::Value::as_bool)
                     .unwrap_or(false);
-                let theme = self
-                    .interface
-                    .theme
-                    .clone()
-                    .unwrap_or_else(|| "auto".into());
+                let theme = self.interface.default_theme();
                 (
                     200,
-                    screens::interface(tx, &basis, lang, &theme, shell, &self.section_rows(tx)),
+                    screens::interface(tx, &basis, lang, theme, shell, &self.section_rows(tx)),
                 )
             }
             SettingsPart::History => match settings.history().await {

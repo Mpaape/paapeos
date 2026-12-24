@@ -112,9 +112,13 @@ impl SettingsPart {
 /// How many earlier versions the history keeps.
 pub const HISTORY_KEPT: usize = 100;
 
-/// The theme every interface starts from when `[interface] theme` is not
-/// set: the reader's system decides between light and dark.
+/// The value of `[interface] theme` that lets the reader's device decide
+/// between light and dark.
 pub const AUTO_THEME: &str = "auto";
+
+/// The theme every interface starts from when `[interface] theme` is not
+/// set (ADR 86).
+pub const DEFAULT_THEME: &str = "cyberpunk";
 
 /// Section ids that cannot be hidden: the overview is where everyone lands.
 const ALWAYS_SHOWN: [&str; 1] = ["overview"];
@@ -125,7 +129,8 @@ const ALWAYS_SHOWN: [&str; 1] = ["overview"];
 #[serde(deny_unknown_fields)]
 pub struct Interface {
     /// The default theme: `auto` or the id of a built-in theme of the shell
-    /// (`light`, `dark`, `cyberpunk`...).
+    /// (`light`, `dark`, `cyberpunk`...). [`Interface::default_theme`]
+    /// answers the one in force.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub theme: Option<String>,
     /// The order and visibility of sections, by section id.
@@ -153,6 +158,13 @@ pub fn valid_theme(theme: &str) -> bool {
 }
 
 impl Interface {
+    /// The id of the theme every page starts from: the one set, else
+    /// [`DEFAULT_THEME`].
+    #[must_use]
+    pub fn default_theme(&self) -> &str {
+        self.theme.as_deref().unwrap_or(DEFAULT_THEME)
+    }
+
     /// Checks the theme and that every section named is a built-in or a
     /// declared one.
     ///
