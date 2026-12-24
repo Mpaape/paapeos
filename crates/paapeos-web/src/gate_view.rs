@@ -1084,28 +1084,38 @@ pub(crate) fn answered(cx: &Ctx, answer: &Answered) -> Html {
             role,
             code,
             application,
-        } => Panel {
-            title: cx.t("approve.done"),
-            frame: Frame::Base,
-            zone: html! {
-                p role="status" { (cx.t("approve.as").replace("{name}", whom).replace("{role}", &capital(role_name(cx, *role)))) }
-            },
-            acts: html! {
-                @match application {
-                    Some(application) => { (link(application, cx.t("client.back_to_app"), true)) },
-                    None => { (close(true)) },
-                }
-                @if let Some(csrf) = cx.csrf() {
-                    form method="post" action=(APPROVE_PATH) {
-                        input type="hidden" name="csrf" value=(csrf);
-                        input type="hidden" name="code" value=(code);
-                        input type="hidden" name="undo" value="on";
-                        button type="submit" name="decision" value="deny" class="button" { (cx.t("device.take_back")) }
+        } => {
+            let undo = |class: Option<&str>| {
+                html! {
+                    @if let Some(csrf) = cx.csrf() {
+                        form method="post" action=(APPROVE_PATH) {
+                            input type="hidden" name="csrf" value=(csrf);
+                            input type="hidden" name="code" value=(code);
+                            input type="hidden" name="undo" value="on";
+                            button type="submit" name="decision" value="deny" class=[class] { (cx.t("device.take_back")) }
+                        }
                     }
                 }
-            },
-            last: Some(html! { a href="/sessions" { (cx.t("sessions.title")) } }),
-        },
+            };
+            let devices = html! { a href="/sessions" { (cx.t("sessions.title")) } };
+            // With an application to go back to, that is the one thing to do.
+            let (acts, last) = match application {
+                Some(application) => (
+                    link(application, cx.t("client.back_to_app"), true),
+                    html! { (undo(None)) (devices) },
+                ),
+                None => (html! { (close(true)) (undo(Some("button"))) }, devices),
+            };
+            Panel {
+                title: cx.t("approve.done"),
+                frame: Frame::Base,
+                zone: html! {
+                    p role="status" { (cx.t("approve.as").replace("{name}", whom).replace("{role}", &capital(role_name(cx, *role)))) }
+                },
+                acts,
+                last: Some(last),
+            }
+        }
         Answered::Refused => Panel {
             title: cx.t("end.refused.title"),
             frame: Frame::Base,
