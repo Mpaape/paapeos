@@ -752,7 +752,14 @@ impl Settings {
         let base = paapeos_core::roster::name_for(shown).unwrap_or_else(|| "user".to_string());
         let whole = Service::new(Default::default(), Vec::new(), std::time::Duration::ZERO);
         let mut refused = SettingsError::Invalid("no name is free for this person".to_string());
-        for number in 1..=ADMITTED_NAMES {
+        // The audit log calls the server and who is not signed in by these.
+        let theirs = [crate::device_login::SERVER, crate::device_login::ANONYMOUS];
+        let from = if theirs.contains(&base.as_str()) {
+            2
+        } else {
+            1
+        };
+        for number in from..=ADMITTED_NAMES {
             let name = match number {
                 1 => base.clone(),
                 _ => format!("{base}-{number}"),

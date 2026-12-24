@@ -2748,6 +2748,19 @@ fn walk_letting_in(
     look(browser, format!("/device, typed, at {width}"));
     in_sight(browser, "/device, typed", "#typed, .button.primary", size);
     browser.shot(&format!("{width}-device-typed"));
+    // Pressed twice, it is sent once: the second press would be another answer.
+    browser.wait_for(
+        "the button to wake",
+        "document.querySelector('.button.primary:not([disabled])')",
+    );
+    let stopped = browser.eval(
+        "(() => { const stopped = []; \
+         document.addEventListener('submit', e => { stopped.push(e.defaultPrevented); e.preventDefault(); }); \
+         document.querySelector('#typed').value = '10'; \
+         const button = document.querySelector('.button.primary'); button.click(); button.click(); \
+         return stopped; })()",
+    );
+    assert_eq!(stopped, serde_json::json!([false, true]), "one answer");
     browser.eval("document.querySelector('.row a').click()");
     browser.wait_for("the choices", "document.querySelector('input[name=term]')");
     browser.wait_for("its page", READY);

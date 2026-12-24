@@ -1006,6 +1006,8 @@
 "sessions.title" = "Dispositivos"
 "sessions.lead" = "Navegadores e programas conectados a este servidor. Revogar um desconecta aquele dispositivo no próximo pedido; os outros continuam conectados."
 "sessions.persistent_terms" = "As sessões ficam no arquivo de estado do servidor e sobrevivem a um reinício. Um dispositivo lembrado continua conectado por até {max}, e {idle} sem uso o desconectam; qualquer outra sessão dura {hours}."
+"sessions.memory_terms" = "Os acessos ficam em memória: cada um dura {hours}, ou até o servidor reiniciar. Para mantê-los, defina [state] path."
+"sessions.no_store" = "Este servidor não mantém acessos de navegadores."
 "sessions.none" = "Nenhum navegador está conectado com este token."
 "sessions.device" = "Dispositivo"
 "sessions.who" = "Conectado como"

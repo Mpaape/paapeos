@@ -26,7 +26,7 @@ You need:
    | Container | `docker exec -it paapeos paaped approve` |
    | System service | `sudo paaped approve` (on Windows, in an elevated PowerShell, with the whole path of `paaped`) |
 
-   The server's log has the same line at each start until somebody signed in.
+   The server's log has the same line at each start until an administrator signed in.
 3. The command shows which device asks, from where and since when. If that is
    your device, type the code it shows.
 4. The page goes on to **Create the administrator**. Type your name.

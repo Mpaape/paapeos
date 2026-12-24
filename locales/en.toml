@@ -1006,6 +1006,8 @@
 "sessions.title" = "Devices"
 "sessions.lead" = "Browsers and programs signed in to this server. Revoking one signs that device out at its next request; the others stay signed in."
 "sessions.persistent_terms" = "Sessions are kept in the server's state file and survive a restart. A remembered device stays signed in for up to {max}, and {idle} without use signs it out; any other session lasts {hours}."
+"sessions.memory_terms" = "Sign-ins are kept in memory: each lasts {hours}, or until the server restarts. To keep them, set [state] path."
+"sessions.no_store" = "This server keeps no sign-ins of browsers."
 "sessions.none" = "No browser is signed in with this token."
 "sessions.device" = "Device"
 "sessions.who" = "Signed in as"

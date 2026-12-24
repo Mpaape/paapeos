@@ -609,11 +609,11 @@ pub(crate) fn sessions(cx: &Ctx, auth: &Auth, list: &SessionList) -> Html {
         @if auth.remembers() {
             p class="note" { (session_terms(cx, auth, "sessions.persistent_terms")) }
         } @else if auth.has_sessions() {
-            p class="note" { (session_terms(cx, auth, "auth.memory_terms")) }
+            p class="note" { (session_terms(cx, auth, "sessions.memory_terms")) }
         }
         @match &list.sessions {
             Section::NotConfigured => {
-                (state_note("state unset", "plug", cx.t("auth.no_sessions"), None))
+                (state_note("state unset", "plug", cx.t("sessions.no_store"), None))
             },
             Section::Failed(failure) => {
                 (state_note("state failed", "alert", cx.t("state.failed"), Some(&failure.message)))
