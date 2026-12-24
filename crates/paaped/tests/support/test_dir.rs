@@ -56,7 +56,12 @@ impl Drop for TestDir {
                     Err(error) if error.kind() != ErrorKind::NotFound => error.to_string(),
                     _ => "it was made again".to_string(),
                 };
-                eprintln!("could not remove {}: {why}", path.display());
+                // Not `eprintln!`: a test that passes would keep it to itself.
+                let _ = writeln!(
+                    std::io::stderr(),
+                    "could not remove {}: {why}",
+                    path.display()
+                );
                 return;
             }
         }
