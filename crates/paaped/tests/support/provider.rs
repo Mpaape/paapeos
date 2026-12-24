@@ -5,6 +5,8 @@
 //! opens its sign-in page is at once the account chosen last, as in a
 //! browser with one session open there.
 
+#![allow(dead_code)]
+
 use axum::extract::{Form, Query, State};
 use axum::http::StatusCode;
 use axum::response::{IntoResponse, Redirect, Response};

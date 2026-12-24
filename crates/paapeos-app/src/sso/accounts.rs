@@ -39,6 +39,23 @@ fn event(actor: &str, action: &str, target: String, outcome: AuditOutcome, at: u
     }
 }
 
+/// Cuts the addresses of people out of what an event of single sign-on
+/// says, for who may not read who the people are.
+pub(crate) fn cut_event(event: &mut AuditEvent) {
+    if ![super::SIGN_IN_ACTION, BOUND_ACTION, UNLINK_ACTION].contains(&event.action.as_str()) {
+        return;
+    }
+    for text in [&mut event.actor, &mut event.target] {
+        if text.contains('@') {
+            let words = text.split(' ').map(|word| match word.contains('@') {
+                true => "somebody's address",
+                false => word,
+            });
+            *text = words.collect::<Vec<_>>().join(" ");
+        }
+    }
+}
+
 /// Whose account a subject is.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub(super) struct Bound {

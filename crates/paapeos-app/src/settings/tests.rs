@@ -1404,7 +1404,26 @@ async fn the_text_of_a_rule_is_told_to_an_operator_person_alone() {
         assert!(!told.to_string().contains("ana"), "{told}");
     }
 
-    // The same entries of the audit log.
+    // The same entries of the audit log, and those with the address somebody
+    // signed in with (ADR 84).
+    for (action, actor, target) in [
+        ("sso_account_bound", "ana", "ana@example.com from 192.0.2.7"),
+        ("sso_account_unlinked", "ops", "ana@example.com of ana"),
+        ("sso.sign_in", "eve@example.net", "https://id.example.com"),
+    ] {
+        let event = AuditEvent {
+            id: String::new(),
+            at: time::rfc3339(1),
+            actor: actor.into(),
+            action: action.into(),
+            target: target.into(),
+            outcome: AuditOutcome::Succeeded,
+            operation: None,
+            via: None,
+            reason: None,
+        };
+        store.record(event).await.unwrap();
+    }
     let whole = Arc::into_inner(serving(&settings)).unwrap();
     let whole = Arc::new(whole.with_audit(store.clone()));
     let read = |name: &str, role, kind, target: Option<&str>| {
@@ -1434,6 +1453,8 @@ async fn the_text_of_a_rule_is_told_to_an_operator_person_alone() {
     assert!(all.iter().any(|event| event.actor == "helper"
         && event.target.starts_with("access.services.wiki: ")
         && event.target.contains("ana")));
+    let addresses = format!("{all:?}").matches("@example.").count();
+    assert_eq!(addresses, 3, "{all:?}");
     for (name, role, kind) in [
         ("helper", Role::Operator, ActorKind::Agent),
         ("ops/phone", Role::Operator, ActorKind::Client),
@@ -1443,6 +1464,7 @@ async fn the_text_of_a_rule_is_told_to_an_operator_person_alone() {
         let text = format!("{events:?}");
         assert!(!text.contains("access."), "{name}: {text}");
         assert!(!text.contains("operate"), "{name}: {text}");
+        assert!(!text.contains('@'), "{name}: {text}");
         // Nor does asking for the key find it.
         let found = read(name, role, kind, Some("access.services")).await;
         assert!(found.is_empty(), "{name}: {found:?}");

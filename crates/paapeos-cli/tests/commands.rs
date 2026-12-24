@@ -523,6 +523,51 @@ async fn explicit_versions_refuse_stale_settings_and_people_changes() {
     .unwrap();
 }
 
+#[tokio::test]
+async fn the_accounts_of_a_person_are_given_replaced_and_taken_away() {
+    let url = serve_settings().await;
+    let config = scratch("accounts").join("config.toml");
+    let paapeos = |args: &'static [&'static str]| {
+        let (url, config) = (url.clone(), config.clone());
+        async move {
+            let all = [&["--url", &url, "--token", OPERATOR, "--json"][..], args].concat();
+            run(&all, &config).await
+        }
+    };
+    let added = paapeos(&[
+        "people",
+        "add",
+        "ana",
+        "--role",
+        "member",
+        "--account",
+        "Ana@Example.com",
+        "--account",
+        "ana@example.org",
+    ])
+    .await
+    .unwrap();
+    assert!(added.contains("ana@example.com"), "{added}");
+    assert!(added.contains("ana@example.org"), "{added}");
+    let one = paapeos(&["people", "accounts", "ana", "ana@example.net"])
+        .await
+        .unwrap();
+    let new = |text: &str| {
+        let value: serde_json::Value = serde_json::from_str(text).unwrap();
+        value["result"]["changes"][0]["new"].to_string()
+    };
+    assert!(new(&one).contains("ana@example.net"), "{one}");
+    assert!(!new(&one).contains("ana@example.org"), "{one}");
+    let none = paapeos(&["people", "accounts", "ana"]).await.unwrap();
+    assert!(new(&none).contains("member"), "{none}");
+    assert!(!new(&none).contains('@'), "{none}");
+    // An address is not both set and unlinked.
+    let both = [
+        "paapeos", "people", "accounts", "ana", "a@b", "--unlink", "a@b",
+    ];
+    assert!(Cli::read(both).is_err());
+}
+
 fn scratch(name: &str) -> PathBuf {
     let dir = std::env::temp_dir().join(format!("paapeos-cli-it-{}-{name}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);

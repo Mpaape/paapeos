@@ -107,6 +107,10 @@ pub(crate) struct StartForm {
 /// answer to the browser stays on the host that set it, so a sign-in
 /// started at another name of the server could not end. Ports are not
 /// compared: cookies do not tell them apart.
+///
+/// Whoever opens the page on the server itself, or through a tunnel to it,
+/// stays: with a token that is the way in while that other address is what
+/// does not work.
 pub(super) fn at_the_provider_s_host(
     state: &Shared,
     headers: &HeaderMap,
@@ -116,7 +120,9 @@ pub(super) fn at_the_provider_s_host(
     let base = base.strip_suffix("/login").unwrap_or(base);
     let here = headers.get(header::HOST)?.to_str().ok()?;
     let there = base.split_once("://")?.1.split('/').next()?;
-    (!host_of(here).eq_ignore_ascii_case(host_of(there))).then(|| format!("{base}{path}"))
+    let here = host_of(here);
+    let itself = ["localhost", "127.0.0.1", "[::1]"].contains(&here);
+    (!itself && !here.eq_ignore_ascii_case(host_of(there))).then(|| format!("{base}{path}"))
 }
 
 /// The host of `host[:port]`.

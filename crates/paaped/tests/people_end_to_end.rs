@@ -1036,7 +1036,12 @@ async fn a_person_added_with_an_account_signs_in_through_the_provider() {
     let ana = device_of(&lab, "ana").await;
     let prefs = "api/v1/shell/prefs";
     for (token, sub, address, theme) in [
-        (support::VIEWER_TOKEN, "1001", "viewer@example.com", "nord"),
+        (
+            support::VIEWER_TOKEN,
+            "1001",
+            "viewer@example.com",
+            "synthwave",
+        ),
         (ana.as_str(), "1002", "ana@example.com", "cyberpunk"),
     ] {
         let theme = json!({ "theme": theme });

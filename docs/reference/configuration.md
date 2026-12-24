@@ -129,8 +129,9 @@ signed in is that person, with the role given there, whatever their groups
 say. Such a session has the limits of every session, and ends, with the devices
 it approved, when the address is taken out, the account is unlinked, the person
 leaves or changes role, the issuer or the client id changes, or the provider
-sends a back-channel logout. `GET /login` at another host name goes to the host
-of `redirect_url`, where the provider comes back to.
+sends a back-channel logout. `GET /login` at another host name, but for
+`localhost`, goes to the host of `redirect_url`, where the provider comes back
+to.
 
 Those of somebody known by their groups end `reauthenticate_after_hours` after the sign-in at the provider (and
 so do the devices they approved), when single sign-on is turned off or

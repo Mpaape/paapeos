@@ -2405,9 +2405,6 @@ impl Auth {
     }
 }
 
-/// An error of the sessions use case met while serving a request is not the
-/// caller's business: the request goes on as if it carried no session. It
-/// goes to the standard error, which the service manager's log collects.
 /// Who the session `record`, of the person `name` of the roster, is now:
 /// `person`, while they are there with the role they had when it was opened.
 fn as_person(
@@ -2431,6 +2428,9 @@ fn as_person(
     }
 }
 
+/// An error of the sessions use case met while serving a request is not the
+/// caller's business: the request goes on as if it carried no session. It
+/// goes to the standard error, which the service manager's log collects.
 fn report(error: &SessionError) {
     eprintln!("paapeos-web: sessions: {error}");
 }

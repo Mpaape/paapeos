@@ -585,9 +585,10 @@ fn session_terms(cx: &Ctx, auth: &Auth, key: &str) -> String {
 }
 
 /// The sign-in page: the identity provider's button first, where there is
-/// one, then the ways in that need nothing at hand (another device, an invitation), then the API token,
-/// folded unless it is the only way or was just refused. `own_authority`
-/// says whether the house has a certificate authority of its own.
+/// one, then the ways in that need nothing at hand (another device, an
+/// invitation), then the API token, folded unless it is the only way or was
+/// just refused. `own_authority` says whether the house has a certificate
+/// authority of its own.
 pub(crate) fn login(
     cx: &Ctx,
     auth: &Auth,
@@ -1899,7 +1900,7 @@ pub(crate) fn device_invite(cx: &Ctx, view: &InviteView) -> Html {
                 @if !*may_invite {
                     p class="note" { (cx.t("device.no_session")) }
                 } @else if let Some(csrf) = cx.csrf() {
-                    @if provider.as_ref().is_none_or(|(_, session)| session.fresh || session.token) {
+                    @if provider.as_ref().is_none_or(|(_, session)| session.fresh || (session.proof.is_none() && session.token)) {
                         form method="post" action=(crate::controllers::device::INVITE_PATH) class="login approve" {
                             input type="hidden" name="csrf" value=(csrf);
                             input type="hidden" name="person" value=(person.name);

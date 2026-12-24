@@ -293,7 +293,16 @@ async fn the_sign_in_page_goes_to_the_host_the_provider_comes_back_to() {
         elsewhere.header("location"),
         "https://paapeos.example.com/login?next=/"
     );
-    for host in ["paapeos.example.com", "PAAPEOS.example.com:443"] {
+    // On the server itself, or through a tunnel, a token still gets in when
+    // that address does not answer.
+    for host in [
+        "paapeos.example.com",
+        "PAAPEOS.example.com:443",
+        "localhost:8080",
+        "127.0.0.1:8080",
+        "[::1]:8080",
+        "[::1]",
+    ] {
         assert_eq!(at(host, "/login").await.status, StatusCode::OK, "{host}");
     }
     // Only that page: programs answer at every name.
@@ -351,6 +360,12 @@ async fn a_provider_that_cannot_confirm_is_not_said_to() {
     assert_eq!(pressed.status, StatusCode::FORBIDDEN);
     assert!(pressed.header("refresh").is_empty());
     assert!(pressed.body.contains(sentence));
+    // Nor does the page that invites somebody's device offer what cannot
+    // be sent.
+    let headers = [("cookie", browser.as_str()), ("host", "localhost")];
+    let invite = call(&lab.server, "GET", "/device/invite?for=owner", &headers, "").await;
+    assert!(invite.body.contains(sentence), "{}", invite.body);
+    assert!(!invite.body.contains("name=\"person\""), "{}", invite.body);
 }
 
 #[tokio::test]

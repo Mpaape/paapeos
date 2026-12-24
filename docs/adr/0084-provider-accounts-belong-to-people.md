@@ -112,7 +112,9 @@ revocable as any other.
 host name `GET /login` answers `302` to the same page at the host of
 `redirect_url`, with `next` kept. Only that page: the API, the MCP server and
 paired clients answer at every name, as before. Ports are not compared, since
-cookies do not tell them apart.
+cookies do not tell them apart. `localhost`, `127.0.0.1` and `[::1]`
+stay: through a tunnel, a token there is the way in when the public
+address is what does not work.
 
 **Somebody with one of the lists or one account can sign in, or the server
 does not start.** Groups are no longer required. `paaped --check` only warns,
@@ -137,9 +139,10 @@ changed in Settings never keeps the server from starting.
 - **The last operator locks everybody out.** An operator whose account was
   signed in with, and stays listed, counts as a way in; the session of one
   whose address the same change takes out does not.
-- **Addresses are personal.** They are shown in Settings, to operators signed
-  in as people, and kept in the audit log; never written to the server's log
-  nor to an error page.
+- **Addresses are personal.** They are shown in Settings and in the audit log to
+  operators signed in as people; anybody else who reads the log, a program or a
+  viewer, reads that somebody signed in or was refused, not with which address.
+  They are never written to the server's log nor to an error page.
 - **Any account of a public provider completes the sign-in there.** paapeOS is
   what refuses it, within the limits of ADR 17 on what is recorded.
 

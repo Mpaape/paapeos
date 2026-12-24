@@ -2797,7 +2797,7 @@ fn signing_in_with_an_account_fits_a_phone() {
             "document.querySelector('form[action=\"/login/sso\"] button').textContent.trim()",
         );
         assert_eq!(last, "Confirmar com o Example ID");
-        browser.eval("document.querySelector('form[action=\"/login/sso\"]').scrollIntoView(false)");
+        browser.eval("document.querySelector('form[action=\"/login/sso\"]').scrollIntoView({ block: 'center' })");
         look(&mut browser, "confirm");
         // The same account confirms, another is refused and changes nothing.
         provider.is("2003", "eve@example.net", true);

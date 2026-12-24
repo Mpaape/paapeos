@@ -42,6 +42,7 @@ mod jws;
 #[cfg(test)]
 mod tests;
 
+pub(crate) use accounts::cut_event;
 use accounts::Bound;
 pub use accounts::{Link, BOUND_ACTION, UNLINK_ACTION};
 use jws::{JwsError, Verified};
