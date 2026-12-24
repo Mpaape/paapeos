@@ -978,7 +978,7 @@
       x.send(file);
     }
     state(field.value ? T.file_received : '', !!field.value);
-    const box = h('div', { id, class: 'fbox', role: 'group', 'aria-labelledby': id + '-l', 'aria-describedby': id + '-w' }, ways.map(w => [w.b, w.file]), remove, bar, said, why, held);
+    const box = h('div', { id, class: 'fbox', role: 'group', 'aria-labelledby': id + '-l', 'aria-describedby': id + '-w' }, ways.flatMap(w => [w.b, w.file]), remove, bar, said, why, held);
     return { box, held, input: ways[ways.length - 1].b, pick: () => ways[ways.length - 1].file.click(), only: () => { for (const w of ways) w.b.remove(); } };
   }
   function form(b, ctx, foot) {
