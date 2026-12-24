@@ -1646,8 +1646,9 @@ request manager is given it:
 
 **Notifications** belong to the caller (a token or a session): nobody is
 subscribed to anything until they `PUT` their topics: `health`, `actions`,
-`apps`, `tasks`, `attention`, `media` or `app:<id>`. A topic whose events the
-caller could not read is refused by name (`403`), and nothing changes. Whoever
+`apps`, `tasks`, `attention`, `media`, `app:<id>` or `mine:<id>`, which is
+[what that app tells the caller alone](app-manifest.md#a-notice-for-one-user) and
+is in no event log. A topic whose events the caller could not read is refused by name (`403`), and nothing changes. Whoever
 asked for a title is told how it ends without subscribing, by a notification of
 kind `message`
 ([ADR 63](../adr/0063-what-is-told-without-being-looked-at.md#what-a-person-is-told-of-their-own-doing)).
