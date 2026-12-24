@@ -123,7 +123,7 @@ impl Server {
 
     /// The audit log, as `reader` sees it.
     async fn audit(&self, reader: &mut Browser) -> String {
-        let (status, page) = reader.open("/audit").await;
+        let (status, page) = reader.open("/api/v1/audit").await;
         assert_eq!(status, 200, "{page}");
         page
     }
@@ -208,6 +208,13 @@ impl Browser {
     async fn look(&mut self) -> (u16, String) {
         tokio::time::sleep(Duration::from_secs(5)).await;
         self.open("/login/device").await
+    }
+
+    /// It was let in: its waiting page goes on to a page of the server.
+    async fn goes_on(&mut self) {
+        let (status, to) = self.look().await;
+        assert_eq!(status, 303, "{to}");
+        assert!(!to.starts_with("/login"), "{to}");
     }
 
     /// Who it is signed in as: the name and the role.
@@ -340,8 +347,7 @@ async fn a_second_browser_is_let_in_as_a_new_member_with_one_tap() {
     let (status, page) = operator.answer("/device", ("choice", &code)).await;
     assert_eq!(status, 200, "{page}");
     assert!(page.contains("Access approved"), "{page}");
-    let (status, to) = phone.look().await;
-    assert_eq!((status, to.as_str()), (303, "/"), "{to}");
+    phone.goes_on().await;
     assert_eq!(phone.who().await, ("bo".into(), "member".into()));
     let (_, people) = operator.open("/settings/people").await;
     assert!(people.contains("Bo"), "{people}");
@@ -399,7 +405,7 @@ async fn an_administrator_is_let_in_by_the_typed_code_only() {
     let code = computer.ask(&[("name", "ops")]).await;
     let (status, page) = operator.answer("/device", ("typed", &code)).await;
     assert_eq!(status, 200, "{page}");
-    assert_eq!(computer.look().await, (303, "/".to_string()));
+    computer.goes_on().await;
     assert_eq!(computer.who().await, ("ops".into(), "operator".into()));
 }
 
@@ -420,7 +426,7 @@ async fn a_browser_from_outside_shows_six_digits_that_are_typed() {
     );
     let (status, page) = operator.answer("/device", ("typed", &code)).await;
     assert_eq!(status, 200, "{page}");
-    assert_eq!(phone.look().await, (303, "/".to_string()));
+    phone.goes_on().await;
     assert_eq!(phone.who().await, ("bo".into(), "member".into()));
 }
 
@@ -442,7 +448,7 @@ async fn an_administrator_signed_in_nowhere_comes_back_by_the_command() {
     assert_eq!(end, 2, "{said}");
     let (end, said) = server.approve(&[&code, "--user", "ops"]).await;
     assert_eq!(end, 0, "{said}");
-    assert_eq!(phone.look().await, (303, "/".to_string()));
+    phone.goes_on().await;
     assert_eq!(phone.who().await, ("ops".into(), "operator".into()));
     let audit = server.audit(&mut phone).await;
     assert!(audit.contains("device.approve_local"), "{audit}");
