@@ -27,6 +27,7 @@ use paapeos_app::device_login::Redeemer;
 use paapeos_app::device_login::{AdmissionNotice, Decision, DeviceError};
 use paapeos_app::screens::programs::{Reader, ANDROID_KEY, ANDROID_PLATFORMS};
 use paapeos_app::sessions::SessionError;
+use paapeos_app::sso::Confirm;
 use paapeos_core::model::{time, Principal, Role};
 use paapeos_core::people::Own;
 use paapeos_core::session::{
@@ -1548,10 +1549,15 @@ pub(crate) async fn decide(
                     return (StatusCode::FORBIDDEN, page(markup)).into_response();
                 }
             };
-            let from_provider = provider_of(&state, &caller).await.is_some();
+            let provider = provider_of(&state, &caller).await;
+            let proof = provider.map(|(_, session)| session.proof);
             let why = match (&person, sent.0) {
                 (Some(_), _) => "device.person_proof",
-                (None, Role::Operator) if from_provider => "device.not_allowed_sso",
+                (None, Role::Operator) if proof == Some(None) => "device.sso_no_proof",
+                (None, Role::Operator) if proof == Some(Some(Confirm::Session)) => {
+                    "device.sso_confirm_first"
+                }
+                (None, Role::Operator) if proof.is_some() => "device.not_allowed_sso",
                 (None, Role::Operator) if principal.role.may_act() => "device.proof_operator",
                 _ => "device.not_allowed",
             };
