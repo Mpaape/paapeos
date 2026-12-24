@@ -755,7 +755,7 @@ mod tests {
         );
         assert_eq!(
             outcome(&several, &film, "Player", EN).line,
-            "Player shows 2 TVs of the house. Choose the one in front of you: paapeOS will try \
+            "Player shows 2 TVs. Choose the one in front of you: paapeOS will try \
              to open the title on it."
         );
     }
@@ -816,7 +816,7 @@ mod tests {
         for (why, sentence) in [
             (
                 Why::NotOffered,
-                "This house cannot hand a film to another application yet: playing here.",
+                "This server cannot hand a film to another application yet: playing here.",
             ),
             (
                 Why::NoApplication,
@@ -865,7 +865,7 @@ mod tests {
         }
         assert!(words(Some(&Why::NotInstalled)).starts_with("House is not installed"));
         assert!(words(Some(&Why::Refused)).starts_with("House did not open"));
-        assert!(words(Some(&Why::NotOffered)).starts_with("This house cannot open films"));
+        assert!(words(Some(&Why::NotOffered)).starts_with("This server cannot open films"));
     }
 
     #[test]

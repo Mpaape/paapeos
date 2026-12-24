@@ -762,7 +762,7 @@ fn core_catalog() -> Vec<Route> {
             "GET",
             "/media/ask",
             Page,
-            "One search over what the house has and what can be asked for, with the button that asks (q=)",
+            "One search over what the library has and what can be asked for, with the button that asks (q=)",
             || get(pages::media_ask),
         )
         .with(Access::Act)
@@ -780,7 +780,7 @@ fn core_catalog() -> Vec<Route> {
             "GET",
             "/security",
             Page,
-            "Who may reach each service, what publishes it, and the house's certificates: one sentence, then what to look at (ADR 33)",
+            "Who may reach each service, what publishes it, and the server's certificates: one sentence, then what to look at (ADR 33)",
             || get(pages::security),
         ),
         route(
@@ -794,7 +794,7 @@ fn core_catalog() -> Vec<Route> {
             "GET",
             "/trust",
             Page,
-            "Trust this house: the house's authority, its fingerprint, and the one right step for the reader's system",
+            "Trust this server: its authority, its fingerprint, and the one right step for the reader's system",
             || get(security::trust_page),
         )
         .with(Access::Public),
@@ -802,7 +802,7 @@ fn core_catalog() -> Vec<Route> {
             "GET",
             "/trust/house.crt",
             Page,
-            "The house's authority certificate (PEM), public data only",
+            "The server's authority certificate (PEM), public data only",
             || get(security::certificate),
         )
         .with(Access::Public),
@@ -810,7 +810,7 @@ fn core_catalog() -> Vec<Route> {
             "GET",
             "/trust/house.mobileconfig",
             Page,
-            "A configuration profile with the house's authority, for iPhone, iPad and Mac",
+            "A configuration profile with the server's authority, for iPhone, iPad and Mac",
             || get(security::profile),
         )
         .with(Access::Public),
@@ -1495,7 +1495,7 @@ fn core_catalog() -> Vec<Route> {
         ),
         route("GET", "/api/v1/media/requests/search", Api, "Find films and series that may be requested", || get(media_requests::search)).with(Access::Act).for_members(),
         route("GET", "/api/v1/media/requests", Api, "The newest media requests, each followed to where it is now", || get(media_requests::followed)).with(Access::Act).for_members(),
-        route("GET", "/api/v1/media/search", Api, "Find films and series in the house's catalogues and among those that may be requested", || get(media_requests::everywhere)).with(Access::Act).for_members(),
+        route("GET", "/api/v1/media/search", Api, "Find films and series in the library's catalogues and among those that may be requested", || get(media_requests::everywhere)).with(Access::Act).for_members(),
         route("POST", "/api/v1/media/requests/{source}", Api, "Submit one confirmed media request", || post(media_requests::submit)).with(Access::Act).for_members(),
         route("GET", "/api/v1/media/requests/{source}/title/{item}", Api, "One title that may be requested, with its seasons and the languages of a subtitle", || get(media_requests::title)).with(Access::Act).for_members(),
         route("DELETE", "/api/v1/media/requests/{source}/{request}", Api, "Take a media request back, before anything of it arrived", || delete(media_requests::cancel)).with(Access::Act).for_members(),
@@ -1560,7 +1560,7 @@ fn core_catalog() -> Vec<Route> {
             "GET",
             "/api/v1/security",
             Api,
-            "Every service's declared and seen reach, the house's certificates, and what to look at (ADR 33)",
+            "Every service's declared and seen reach, the server's certificates, and what to look at (ADR 33)",
             || get(security::api),
         ),
         route(
@@ -1574,7 +1574,7 @@ fn core_catalog() -> Vec<Route> {
             "GET",
             "/api/v1/trust",
             Api,
-            "The house's authority, public data only: subject, SHA-256 fingerprint, end, PEM",
+            "The server's authority, public data only: subject, SHA-256 fingerprint, end, PEM",
             || get(security::api_trust),
         )
         .with(Access::Public),
@@ -1940,7 +1940,7 @@ fn core_catalog() -> Vec<Route> {
             "POST",
             "/api/v1/home/actions",
             Api,
-            "Act on one device ({device, action, value?, confirm?}): an operator, or a person [home] people names or a rule lets operate the home on what does not open the house; only what [home] allow names, confirmed for what opens the house, audited",
+            "Act on one device ({device, action, value?, confirm?}): an operator, or a person [home] people names or a rule lets operate the home on what does not open it; only what [home] allow names, confirmed for what opens the home, audited",
             || post(home::act),
         )
         .with(Access::Act)
@@ -2005,7 +2005,7 @@ fn core_catalog() -> Vec<Route> {
             "GET",
             "/api/v1/games/televisions",
             Api,
-            "The televisions of the house the caller may send a game to with games_send, the one used last first (ADR 50)",
+            "The televisions the caller may send a game to with games_send, the one used last first (ADR 50)",
             || get(games::televisions),
         )
         .for_members(),
@@ -2077,7 +2077,7 @@ fn core_catalog() -> Vec<Route> {
             "GET",
             "/games/send",
             Page,
-            "One thing to play (?source=, and &game= of a library or &app= of a computer): here, or on a television of the house, and what became of the last time it was sent (ADR 50)",
+            "One thing to play (?source=, and &game= of a library or &app= of a computer): here, or on a television, and what became of the last time it was sent (ADR 50)",
             || get(pages::games_send),
         )
         .for_members(),
@@ -2225,7 +2225,7 @@ fn core_catalog() -> Vec<Route> {
             "GET",
             "/api/v1/updates/programs",
             Api,
-            "The programs this server keeps for the house's devices (ADR 59): each one's version, page and files",
+            "The programs this server keeps for the network's devices (ADR 59): each one's version, page and files",
             || get(updates::programs),
         )
         .for_members(),

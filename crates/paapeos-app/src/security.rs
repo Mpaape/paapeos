@@ -705,13 +705,13 @@ impl Service {
         }
         if !request.confirm {
             return Err(refused(
-                "not confirmed: opening a service beyond the house needs \"confirm\": true once the person agreed",
+                "not confirmed: opening a service beyond the local network needs \"confirm\": true once the person agreed",
                 "confirm",
             ));
         }
         if request.reason.trim().is_empty() {
             return Err(refused(
-                "say why the service is opened beyond the house",
+                "say why the service is opened beyond the local network",
                 "reason",
             ));
         }

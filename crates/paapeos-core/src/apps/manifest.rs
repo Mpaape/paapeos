@@ -1326,9 +1326,7 @@ impl Manifest {
             if action.for_members() && action.audience != Audience::Member {
                 return Err(ManifestError::new(
                     at("audience"),
-                    ManifestRule::OneOf(
-                        "\"member\": the role of the action is for the whole household",
-                    ),
+                    ManifestRule::OneOf("\"member\": the role of the action is for all users"),
                 ));
             }
             if action.personal && !action.for_members() {

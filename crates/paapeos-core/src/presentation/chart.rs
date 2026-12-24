@@ -258,7 +258,7 @@ mod tests {
         none.step = 0;
         assert!(matches!(
             none.block(tx),
-            Block::Chart { step: 1, summary, .. } if summary == "Nothing is known yet."
+            Block::Chart { step: 1, summary, .. } if summary == "No data yet."
         ));
     }
 
@@ -290,7 +290,7 @@ mod tests {
                 "",
                 tx
             ),
-            "Down: Last known 4, average 4, peak 4. Up: Nothing is known yet."
+            "Down: Last known 4, average 4, peak 4. Up: No data yet."
         );
         // A series that ends before the others is not known now.
         assert_eq!(

@@ -1072,7 +1072,7 @@ pub const ROUTES: &[Entry] = &[
         "GET",
         "/api/v1/media/requests/search",
         "call media_find",
-        Tui::Gap("the television and the shell have their own screens; a command finds what the house has and what can be asked for"),
+        Tui::Gap("the television and the shell have their own screens; a command finds what the library has and what can be asked for"),
     ),
     entry(
         "GET",
@@ -1084,7 +1084,7 @@ pub const ROUTES: &[Entry] = &[
         "GET",
         "/api/v1/media/search",
         "call media_find",
-        Tui::Gap("the television and the shell have their own screens; a command finds what the house has and what can be asked for"),
+        Tui::Gap("the television and the shell have their own screens; a command finds what the library has and what can be asked for"),
     ),
     entry(
         "POST",

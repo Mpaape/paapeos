@@ -38,7 +38,7 @@ Notifications are yours alone. Whoever asked for a film or a series is told
 when it arrives or gets stuck, without choosing anything: it is the answer to
 what they asked. Of everything else you are told nothing until you choose it.
 
-On a screen, open the bell and press **Choose what to be told** (on the classic
+On a screen, open the bell and press **Choose notifications** (on the classic
 pages, **Notifications** at the foot). The page lists what you were told, each
 line leading to its place, and under it one question for each subject you may
 follow. Members have it too, with only the subjects whose news they could read:

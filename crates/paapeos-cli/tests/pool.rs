@@ -470,7 +470,7 @@ async fn an_operator_enrolls_a_machine_and_a_task_runs_on_it() {
         .unwrap();
     assert!(shown.contains("Runs make release"), "{shown}");
     assert!(shown.contains("API_TOKEN=[redacted]"), "{shown}");
-    assert!(shown.contains("What the scheduler saw"), "{shown}");
+    assert!(shown.contains("Scheduler's evaluation"), "{shown}");
     assert!(
         shown.contains("builder"),
         "the attempt names its machine: {shown}"

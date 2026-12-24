@@ -493,7 +493,7 @@ category = "media"
 # Each one is up when its workload is ready and, when given, its URL answers.
 [[agents]]
 name = "Assistant"
-role = "Household assistant"
+role = "General assistant"
 workload = "ai/assistant"                    # namespace/name; needs a kubernetes service
 url = "http://assistant.example.internal"
 

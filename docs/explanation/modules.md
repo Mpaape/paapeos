@@ -1,6 +1,6 @@
-# The modules of the house
+# The modules
 
-A module is a capability of the house in neutral words: a question a person
+A module is a capability of the system in neutral words: a question a person
 asks, the data that answers it, and what can be done about it. Front ends,
 agents and other modules speak to the module. Behind it stands finished
 open-source software, which can change without anything above it changing.
