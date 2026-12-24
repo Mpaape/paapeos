@@ -111,6 +111,8 @@ pub struct LabOptions {
     pub extra: String,
     /// Give `[server] public_url` the lab's own address.
     pub public_url: bool,
+    /// More keys of `[server]`.
+    pub server: String,
     /// Keep a day of history, with the health of every service sampled as
     /// often as the server allows: every ten seconds.
     pub history: bool,
@@ -231,6 +233,7 @@ impl Lab {
             r#"[server]
 listen = "127.0.0.1:{port}"
 {public_url}
+{server}
 
 [auth]
 mode = "token"
@@ -276,6 +279,7 @@ max_disk_bytes = 1099511627776
             } else {
                 String::new()
             },
+            server = options.server,
             history = if options.history {
                 "history_days = 1\nsample_seconds = 10"
             } else {

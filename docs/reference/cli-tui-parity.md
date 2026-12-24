@@ -102,6 +102,7 @@ Pages (`/`, `/apps`...) and their JSON (`/api/v1/overview`, `/api/v1/apps`...) m
 | `POST` | `/login/sso` | `paapeos login` | Gap | a browser signs in at the identity provider; paapeos login is approved from such a session |
 | `GET` | `/login/sso/callback` | `paapeos login` | Gap | a browser signs in at the identity provider; paapeos login is approved from such a session |
 | `POST` | `/login/sso/logout` | none | Gap | the identity provider calls it, never a person |
+| `GET` | `/login/continue` | — | Gap | a browser on its way to an application behind the reverse proxy |
 | `GET` | `/login/device` | `paapeos login` | Gap | paapeos login shows the code and waits |
 | `POST` | `/login/device` | `paapeos login` | Gap | paapeos login shows the code and waits |
 | `GET` | `/device/enrol` | — | Gap | open the invitation on the new device |
@@ -293,6 +294,7 @@ Pages (`/`, `/apps`...) and their JSON (`/api/v1/overview`, `/api/v1/apps`...) m
 | `POST` | `/api/v1/pool/attempts/report` | — (`paapeos-agent run`) | Gap | called by `paapeos-agent`, with the machine's own credential |
 | `POST` | `/mcp` | `paapeos call` | Gap | a bridge for agents |
 | `GET` | `/healthz` | `paapeos ping` | TUI | header |
+| `GET` | `/forward-auth` | — | Gap | asked by the reverse proxy, never by a person |
 | `GET` | `/assets/{file}` | — | Gap | the web interface's files |
 | `GET` | `/api/v1/media/requests/search` | `paapeos call media_find` | Gap | the television and the shell have their own screens; a command finds what the house has and what can be asked for |
 | `GET` | `/api/v1/media/requests` | `paapeos call media_requests` | Gap | the television and the shell have their own screens; a command follows the requests |

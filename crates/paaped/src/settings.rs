@@ -9,7 +9,9 @@
 //! Rules that span sections are checked here too: the machine pool
 //! (`[pool] enabled = true`) runs commands on machines, so it refuses to
 //! start without sign-in (`[auth] mode = "token"`), and its cluster runner
-//! (`[pool.kubernetes]`, read by the adapter) needs the pool on.
+//! (`[pool.kubernetes]`, read by the adapter) needs the pool on. And the
+//! applications behind the reverse proxy (`[forward_auth]`) need sign-in, an
+//! `https` address of this server and a trusted proxy.
 
 use paapeos_core::config::{Config, ConfigError};
 use paapeos_providers::http::HttpSettings;
@@ -87,6 +89,18 @@ impl Settings {
             return Err(ConfigError::Invalid(
                 "[pool.kubernetes] enabled = true needs [pool] enabled = true".to_string(),
             ));
+        }
+        if let Some(forward_auth) = &config.forward_auth {
+            forward_auth
+                .check(
+                    &config,
+                    &paapeos_core::forward_auth::Server {
+                        open: auth.mode == AuthMode::Open,
+                        public_url: server.public_url.as_deref(),
+                        trusts_a_proxy: !server.trusted_proxies.is_empty(),
+                    },
+                )
+                .map_err(ConfigError::Invalid)?;
         }
         Ok(Settings {
             config,
@@ -322,6 +336,45 @@ mod tests {
         assert!(settings.config.app_platform.enabled);
         assert_eq!(settings.config.sections.len(), 1);
         assert_eq!(settings.config.events.retention, 10_000);
+    }
+
+    #[test]
+    fn forward_auth_is_refused_at_start_without_what_it_rests_on() {
+        assert!(Settings::from_toml("")
+            .unwrap()
+            .config
+            .forward_auth
+            .is_none());
+        let good = "[server]\npublic_url = \"https://paapeos.home.example.org\"\ntrusted_proxies = [\"192.0.2.1\"]\n\
+                    [auth]\nmode = \"token\"\n[[auth.tokens]]\nname = \"phone\"\nrole = \"operator\"\nsha256 = \"9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08\"\n\
+                    [[services]]\nid = \"notes\"\nadapter = \"web\"\n\
+                    [forward_auth.apps.notes]\nhost = \"notes.home.example.org\"\nservice = \"notes\"\n";
+        let read = Settings::from_toml(good).unwrap().config.forward_auth;
+        assert_eq!(read.unwrap().pass_hours, 12);
+        for (from, to, named) in [
+            ("mode = \"token\"", "mode = \"open\"", "auth.mode"),
+            ("https://paapeos", "http://paapeos", "server.public_url"),
+            ("\"192.0.2.1\"", "", "server.trusted_proxies"),
+            (
+                "host = \"notes",
+                "host = \"paapeos",
+                "forward_auth.apps.notes.host",
+            ),
+            (
+                "service = \"notes\"",
+                "service = \"other\"",
+                "forward_auth.apps.notes.service",
+            ),
+            (
+                "service = \"notes\"",
+                "service = \"notes\"\nskip = [\"/\"]",
+                "forward_auth.apps.notes.skip",
+            ),
+        ] {
+            assert!(good.contains(from), "{from}");
+            let error = Settings::from_toml(&good.replace(from, to)).expect_err(to);
+            assert!(error.to_string().contains(named), "{to}: {error}");
+        }
     }
 
     #[test]
