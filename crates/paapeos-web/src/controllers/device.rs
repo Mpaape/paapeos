@@ -942,6 +942,7 @@ pub(crate) async fn api_code(State(state): State<Shared>, request: Request) -> R
         expires_in: code.expires_in,
         interval: code.interval,
         qr_svg,
+        verification_code: None,
     })
     .into_response()
 }

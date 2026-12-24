@@ -67,6 +67,9 @@ pub struct Pending {
     /// The QR code of `verification_uri_complete`, an SVG image drawn by
     /// the server, when it drew one.
     pub qr_svg: Option<String>,
+    /// The digits whoever approves compares with this device's, as a person
+    /// reads them (`47`, `482 913`); none from a server older than they are.
+    pub verification: Option<String>,
     /// Seconds until the request expires.
     pub expires_in: u64,
     pub(crate) interval: u64,
@@ -250,6 +253,7 @@ pub async fn sign_out(config: &ClientConfig, keeper: &Keeper) -> Option<SignedOu
 pub async fn ask(client: &Client, device_name: &str) -> Result<Pending, ClientError> {
     let asked = approval::ask(client, device_name).await?;
     Ok(Pending {
+        verification: asked.verification(),
         user_code: asked.user_code,
         verification_uri: asked.verification_uri,
         verification_uri_complete: asked.verification_uri_complete,

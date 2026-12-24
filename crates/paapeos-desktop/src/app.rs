@@ -689,6 +689,7 @@ impl App {
                             .map_err(|error| failed("sign_in", error))?;
                         let page = UserEvent::Show(Screen::SignIn {
                             user_code: pending.user_code.clone(),
+                            verification: pending.verification.clone(),
                             verification_uri: pending.verification_uri.clone(),
                             qr_svg: pending.qr_svg.clone(),
                             expires_in: pending.expires_in,

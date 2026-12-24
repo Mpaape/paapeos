@@ -1314,6 +1314,40 @@ fn device_name() -> String {
     }
 }
 
+/// What `paapeos login` shows while a person approves this device: the code
+/// and where to give it, the link that holds both, and the digits whoever
+/// approves compares, which a server older than they are does not send.
+fn device_lines(asked: &paapeos_core::session::DeviceAuthorization, texts: &Texts) -> Vec<Line> {
+    let say =
+        |key: &str, values: &[(&str, &str)], role| Line::of(clean(&texts.fill(key, values)), role);
+    let minutes = asked.expires_in.div_ceil(60).to_string();
+    let mut lines = vec![
+        say(
+            "cli.login.device_open",
+            &[("uri", &asked.verification_uri), ("code", &asked.user_code)],
+            Role::Strong,
+        ),
+        say(
+            "cli.login.device_link",
+            &[("link", &asked.verification_uri_complete)],
+            Role::Muted,
+        ),
+    ];
+    if let Some(code) = asked.verification() {
+        lines.push(say(
+            "cli.login.device_verify",
+            &[("code", &code)],
+            Role::Strong,
+        ));
+    }
+    lines.push(say(
+        "cli.login.device_waiting",
+        &[("minutes", &minutes)],
+        Role::Muted,
+    ));
+    lines
+}
+
 /// `paapeos login` without a token: asks the server for a code, shows it
 /// with the link to approve it, waits for a person to approve it on a
 /// device where they are signed in, and saves the credential this device
@@ -1331,23 +1365,7 @@ async fn device_login(settings: &Settings, ctx: &mut Ctx<'_>) -> Result<(), CliE
     // The credential comes back the same way.
     warn_in_clear(client.base(), ctx.texts);
     let asked = approval::ask(&client, &device_name()).await?;
-    let minutes = asked.expires_in.div_ceil(60).to_string();
-    let open = ctx.texts.fill(
-        "cli.login.device_open",
-        &[("uri", &asked.verification_uri), ("code", &asked.user_code)],
-    );
-    let link = ctx.texts.fill(
-        "cli.login.device_link",
-        &[("link", &asked.verification_uri_complete)],
-    );
-    let waiting = ctx
-        .texts
-        .fill("cli.login.device_waiting", &[("minutes", &minutes)]);
-    let lines = [
-        Line::of(clean(&open), Role::Strong),
-        Line::of(clean(&link), Role::Muted),
-        Line::of(clean(&waiting), Role::Muted),
-    ];
+    let lines = device_lines(&asked, ctx.texts);
     if ctx.json {
         // The answer on standard output stays one JSON document; people
         // read the code on the standard error.
@@ -1728,6 +1746,36 @@ mod tests {
             !shown.contains('\u{1b}'),
             "no terminal escapes from the server"
         );
+    }
+
+    #[test]
+    fn signing_in_shows_the_verification_code_when_the_server_sends_one() {
+        let mut asked: paapeos_core::session::DeviceAuthorization = serde_json::from_value(json!({
+            "device_code": "secret", "user_code": "BCDF-GHJK",
+            "verification_uri": "https://paapeos.example.org/device",
+            "verification_uri_complete": "https://paapeos.example.org/device?code=BCDF-GHJK",
+            "expires_in": 300, "interval": 5
+        }))
+        .unwrap();
+        let shown =
+            |asked: &_, lang| Paint { color: false }.lines(&device_lines(asked, &Texts::new(lang)));
+        let older = shown(&asked, crate::Lang::En);
+        assert!(
+            older.contains("BCDF-GHJK") && !older.contains("Verification"),
+            "{older}"
+        );
+        asked.verification_code = Some("482913".into());
+        for (lang, line) in [
+            (crate::Lang::En, "Verification code: 482 913"),
+            (crate::Lang::Pt, "Código de verificação: 482 913"),
+            (crate::Lang::Es, "Código de verificación: 482 913"),
+        ] {
+            let text = shown(&asked, lang);
+            assert!(text.contains(line) && text.contains("BCDF-GHJK"), "{text}");
+            assert!(!text.contains("secret"), "{text}");
+        }
+        asked.verification_code = Some("\u{1b}[2J".into());
+        assert!(!shown(&asked, crate::Lang::En).contains('\u{1b}'));
     }
 
     #[test]
