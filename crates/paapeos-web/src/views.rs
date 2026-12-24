@@ -57,6 +57,8 @@ pub struct Ctx<'a> {
     pub titles: bool,
     /// Whether the reader follows requests of films and series.
     pub requests: bool,
+    /// The applications behind the reverse proxy (ADR 85).
+    pub(crate) forward_auth: Option<&'a paapeos_core::forward_auth::ForwardAuth>,
 }
 
 /// What a command left to say on the page it came back to: one of three

@@ -1192,6 +1192,7 @@ mod tests {
             sections: &sections,
             titles: false,
             requests: false,
+            forward_auth: None,
         };
         run(&cx)
     }

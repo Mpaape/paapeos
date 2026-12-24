@@ -346,7 +346,18 @@ pub(crate) async fn app(
                 &["cli.app.revision", "cli.app.version", "cli.app.at"],
                 versions,
             ));
-            draw(ctx, blocks)
+            draw(ctx, blocks)?;
+            // What may be granted, whether it was or not.
+            let asked = asked_for(ctx, &detail.app.manifest);
+            let head = if asked.is_empty() {
+                "cli.app.asks_nothing"
+            } else {
+                "cli.app.asks"
+            };
+            let head = ctx.texts.fill(head, &[("id", id)]);
+            let mut lines = vec![Line::of(head, Role::Heading)];
+            lines.extend(asked);
+            ctx.lines(&lines)
         }
         AppCommand::Install {
             endpoint,

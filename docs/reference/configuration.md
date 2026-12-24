@@ -1065,7 +1065,57 @@ A grant is one of these words, each including the ones before it, or
   written in this file only.
 - paapeOS decides what paapeOS shows. The product's own address is not behind
   it: whoever knows it reaches the product, which decides by itself who gets
-  in.
+  in. The exception is an application of [`[forward_auth]`](#forward_auth),
+  where the reverse proxy asks paapeOS first.
+
+## `[forward_auth]`
+
+One sign-in for the applications behind your reverse proxy
+([how](../how-to/put-apps-behind-the-same-provider.md#way-2-forward-authentication-at-the-reverse-proxy),
+[ADR 85](../adr/0085-forward-authentication.md)): the proxy asks
+`GET /forward-auth` about each request, and paapeOS answers whether the person
+is signed in and granted the application
+([every answer](api.md#applications-behind-the-reverse-proxy)). Without the
+section nothing is asked and nothing changes.
+
+```toml
+[forward_auth]
+pass_hours = 12
+
+[forward_auth.apps.wiki]
+host = "wiki.home.example.org"
+name = "Wiki"
+link = "wiki"
+skip = ["/api/", "/hooks/"]
+identity_headers = true
+```
+
+| Key | Type | Default | Meaning |
+|---|---|---|---|
+| `pass_hours` | integer | `12` | How long a browser's pass to one application lasts, 1 to 720. It never outlives the session, and is renewed when a page is opened in its second half. |
+
+One table `[forward_auth.apps.<name>]` for each application. A host that no
+table names is refused:
+
+| Key | Type | Default | Meaning |
+|---|---|---|---|
+| `host` | string | required | Its host, exact and in lowercase: no port, no wildcard. The proxy serves it by `https` on port 443. |
+| `name` | string | the host | Its name on the sign-in page, 1 to 60 characters. People who have not signed in read it. |
+| `link`, `service`, `app` | string | exactly one | Whose rule of [`[access]`](#access) decides: the slug of an `[[apps]]` entry, the id of a service, or the id of an installed app. Whoever is granted `open` or more gets in. An `app` must have its rule, `[access.apps.<id>]`, written. |
+| `skip` | list of strings | `[]` | Paths the application checks by itself, such as `["/api/"]`: each starts and ends with `/`. **They are let through for anybody.** `"/"` alone is refused. |
+| `identity_headers` | boolean | `false` | Tell the application who asks: `Remote-User` (the name), `Remote-Name` (the name people read) and `Remote-Groups` (`operator`, `viewer` or `member`). What is not ASCII is percent-encoded. |
+
+The server refuses to start, and `--check` fails, when:
+
+- `auth.mode` is `"open"`;
+- `server.public_url` is not an `https://` address;
+- `server.trusted_proxies` is empty: only the proxies named there are answered;
+- a host is this server's own, or is named twice;
+- a link, a service or the rule of an app does not exist in this file. For the
+  same reason a service named here cannot be removed in Settings.
+
+The key that signs the passes is made once and kept in `[state]`. Without a
+`path` there, a restart ends every pass, as it ends every session.
 
 ## Settings changed here
 
@@ -1084,7 +1134,7 @@ the `[state]` store, never in this file, and wins over it:
 | `access.services.<id>`, `access.apps.<id>`, `access.links.<slug>` | The whole rule. Shown only to an operator person, as `people.*` is. |
 
 Everything else stays in this file only: `[auth]` (but the people of
-`people.<name>`), `[state]`, `[http]`,
+`people.<name>`), `[forward_auth]`, `[state]`, `[http]`,
 `[server] listen`, `public_url`, `trusted_proxies`, `local_networks` and `title`, `[pool]`,
 `[app_platform]`, `[comms]` (but its `routes`), `[actions]`, `[home]`, `[studio]`, `[context]`,
 `[network] remote_access` and `query_log`, `[[inventory]]`, `[[topology.links]]`, `[[apps]]`,

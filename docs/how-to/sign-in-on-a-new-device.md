@@ -63,10 +63,10 @@ Waiting for approval; the code expires in 5 min…
 ```
 
 If the server or the network goes away for a moment, the command keeps waiting
-while the code is good. At a house whose certificate this computer does not
+while the code is good. At a server whose certificate this computer does not
 know, it first shows the authority's fingerprint and asks you to compare it with
-the one a device already in the house shows
-([trust the house](trust-the-house.md#compare-the-fingerprint)).
+the one a signed-in device shows
+([trust the server's certificate](trust-the-house.md#compare-the-fingerprint)).
 
 Approve it on your phone as above, and give the program a name (`laptop`,
 `backup`): it then acts as `<you>/<name>`, an actor of its own in the audit
@@ -88,7 +88,7 @@ app know the device is you, so it shows what it keeps for you there. A device
 approved without it, or before it existed, says so where an app is: "This
 device was not allowed to open your own apps. To allow it, approve it again
 and tick 'Open my screens of installed apps and use their buttons', or ask
-whoever looks after the house to let it in as you."
+the administrator to let it in as you."
 
 A
 program that cannot show a code gets [a credential of its own](give-a-program-its-own-credential.md)

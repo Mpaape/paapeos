@@ -666,7 +666,7 @@ mod tests {
                 titles(&blocks),
                 [
                     // One project did not answer: what waits is a floor.
-                    "hero: At least 1 thing is waiting for you; not everything was read",
+                    "hero: At least 1 item is waiting for you; not everything was read",
                     "Waiting for you",
                     "Projects"
                 ]
@@ -813,7 +813,7 @@ mod tests {
             };
             assert_eq!(
                 titles(&projects_blocks(tx, &view))[0],
-                "hero: At least 1 thing is waiting for you; not everything was read"
+                "hero: At least 1 item is waiting for you; not everything was read"
             );
         });
     }

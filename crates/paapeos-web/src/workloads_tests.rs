@@ -314,7 +314,7 @@ async fn the_page_escapes_what_the_source_wrote_and_shows_logs_only_on_request()
     // The overview points at the workload's page and the suggested action.
     let (_, overview) = call(&lab, "GET", "/", None, "").await;
     assert!(overview.contains("/workloads/cluster/web/site"));
-    assert!(overview.contains("Read its logs below"));
+    assert!(overview.contains("Check its logs below"));
 }
 
 #[tokio::test]

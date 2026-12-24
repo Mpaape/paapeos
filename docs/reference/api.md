@@ -432,17 +432,17 @@ only the `app` route, and the use case decides what the app may read (see
 | `GET` | `/storage` | page | read | Filesystems and replicated volumes |
 | `GET` | `/network` | page | read | Every name, as each DNS server resolves it |
 | `GET` | `/networking` | page | read | Ports, bandwidth, speed tests and network health checks |
-| `GET` | `/security` | page | read | Who may reach each service, what publishes it, and the house's certificates (ADR 33) |
+| `GET` | `/security` | page | read | Who may reach each service, what publishes it, and the server's certificates (ADR 33) |
 | `GET` | `/security/services/{id}` | page | read | One service's reach: declared, seen, each finding with its correction; forms for operators |
-| `GET` | `/trust` | page | public | Trust this house: the house's authority, its fingerprint, the one right step for the reader's system |
-| `GET` | `/trust/house.crt` | page | public | The house's authority certificate (PEM); 404 when none is known |
-| `GET` | `/trust/house.mobileconfig` | page | public | A configuration profile with the house's authority, for iPhone, iPad and Mac; signed (CMS) when `[exposure] profile_certificate` is set |
+| `GET` | `/trust` | page | public | Trust this server: its authority, its fingerprint, the one right step for the reader's system |
+| `GET` | `/trust/house.crt` | page | public | The server's authority certificate (PEM); 404 when none is known |
+| `GET` | `/trust/house.mobileconfig` | page | public | A configuration profile with the server's authority, for iPhone, iPad and Mac; signed (CMS) when `[exposure] profile_certificate` is set |
 | `GET` | `/network/filters/{id}` | page | read | One DNS filter: what it blocks most, its local records, its lists and its leases; forms for operators |
 | `GET` | `/media/titles` | page | act | Films and series: what the caller was watching, then a row for each library (ADR 64) |
 | `GET` | `/media/titles/{source}/{library}` | page | act | The films or series of one library, a page at a time (offset=) |
 | `GET` | `/media/title/{source}/{item}` | page | act | One film, series, season or episode |
 | `GET` | `/media/requests` | page | act | What was asked of the request managers, each followed to where it is now, under the search (ADR 64) |
-| `GET` | `/media/ask` | page | act | One search over what the house has and what can be asked for, with the button that asks (q=) |
+| `GET` | `/media/ask` | page | act | One search over what the library has and what can be asked for, with the button that asks (q=) |
 | `GET` | `/media/ask/{source}/{item}` | page | act | One title that may be asked for: its seasons and the language of a subtitle to choose, and the button that asks |
 | `GET` | `/projects` | page | read | Projects: one sentence, what waits for the owner, one line per project (ADR 37) |
 | `GET` | `/projects/{service}/{owner}/{name}` | page | read | One project: what waits, its roadmap, what is in progress and to do, pull requests with their checks, releases |
@@ -486,6 +486,7 @@ only the `app` route, and the use case decides what the app may read (see
 | `POST` | `/login/sso` | page | public | Sign in with the identity provider (next, remember, fresh: ask the provider for the password again): a page that moves on there by itself (a `Refresh` header and a link, not a redirect), with PKCE, state and nonce; same site only |
 | `GET` | `/login/sso/callback` | page | public | Where the identity provider sends the browser back (state, code, iss, error): checks the ID token and opens a session |
 | `POST` | `/login/sso/logout` | api | public | Back-channel logout from the identity provider (form: logout_token): ends the sessions it names |
+| `GET` | `/login/continue` | page | public | Go on to an [application behind the reverse proxy](#applications-behind-the-reverse-proxy) (`to`, `try`): a page that moves on there with a ticket for whoever is signed in and granted it, else to sign in first |
 | `GET` | `/login/device` | page | public | The page of a browser that waits to be let in: its verification code, looked at again until answered (`every`: the command for each kind of installation) |
 | `GET` | `/login/device/state` | page | public | How the request of this browser stands, for the waiting page's script: `{"state": "waiting"}`, `quiet` (nobody answered for a minute), `answered` or `none` |
 | `POST` | `/login/administrator` | page | public | Create the first administrator (name), for the browser that `paaped approve` let in; same site only, audited |
@@ -542,7 +543,7 @@ only the `app` route, and the use case decides what the app may read (see
 | `GET` | `/api/v1/media` | api | read | Media servers: libraries and current playback |
 | `GET` | `/api/v1/media/requests/search` | api | act | Find films and series that may be requested |
 | `GET` | `/api/v1/media/requests` | api | act | The newest media requests, each followed to where it is now |
-| `GET` | `/api/v1/media/search` | api | act | Find films and series in the house's catalogues and among those that may be requested |
+| `GET` | `/api/v1/media/search` | api | act | Find films and series in the library's catalogues and among those that may be requested |
 | `POST` | `/api/v1/media/requests/{source}` | api | act | Submit one confirmed media request |
 | `GET` | `/api/v1/media/requests/{source}/title/{item}` | api | act | One title that may be requested, with its seasons and the languages of a subtitle |
 | `DELETE` | `/api/v1/media/requests/{source}/{request}` | api | act | Take a media request back, before anything of it arrived |
@@ -569,9 +570,9 @@ only the `app` route, and the use case decides what the app may read (see
 | `GET` | `/api/v1/storage` | api | read | Filesystems and replicated volumes |
 | `GET` | `/api/v1/network` | api | read | DNS servers and how each resolves every name |
 | `GET` | `/api/v1/networking` | api | read | Probed ports and health checks, interface throughput and speed test results |
-| `GET` | `/api/v1/security` | api | read | Every service's declared and seen reach, the house's certificates, what to look at |
+| `GET` | `/api/v1/security` | api | read | Every service's declared and seen reach, the server's certificates, what to look at |
 | `GET` | `/api/v1/security/services/{id}` | api | read | One service's reach: declared, seen, routes, findings, what is not known |
-| `GET` | `/api/v1/trust` | api | public | The house's authority, public data only: subject, SHA-256 fingerprint, end, PEM |
+| `GET` | `/api/v1/trust` | api | public | The server's authority, public data only: subject, SHA-256 fingerprint, end, PEM |
 | `GET` | `/api/v1/monitoring` | api | read | Firing alerts and health checks |
 | `GET` | `/api/v1/ml` | api | read | Model sources and their models |
 | `GET` | `/api/v1/vault` | api | read | Vault status; never secrets |
@@ -705,7 +706,7 @@ refusal `403`; a server that failed `502`; too many attempts `429` with
 |---|---|---|---|---|
 | `GET` | `/api/v1/home` | api | read | The smart home: areas, devices, state, battery, and the actions the caller may ask for on each (ADR 26) |
 | `GET` | `/api/v1/home/ui` | api | read | The smart home as a screen of generic blocks, translated |
-| `POST` | `/api/v1/home/actions` | api | act | Act on one device ({device, action, value?, confirm?}): an operator, or a person [home] people names or a rule lets operate the home on what does not open the house; only what [home] allow names, confirmed for what opens the house, audited |
+| `POST` | `/api/v1/home/actions` | api | act | Act on one device ({device, action, value?, confirm?}): an operator, or a person [home] people names or a rule lets operate the home on what does not open it; only what [home] allow names, confirmed for what opens the home, audited |
 
 ### Games
 
@@ -720,7 +721,7 @@ The game libraries, read only ([ADR 26](../adr/0026-smart-home-actions-and-priva
 | `GET` | `/api/v1/games/{service}/{id}/cover` | api | read | The cover the library holds of a game, through the server |
 | `GET` | `/api/v1/games/{service}/covers` | api | read | Up to 24 covers in one answer, as base64 (`?ids=1,2`), for a client that cannot point an image at the server |
 | `GET` | `/api/v1/games/consoles` | api | read | The consoles behind each video converter: the one chosen, the television's input of each, how the converter draws and whether the caller may change it ([ADR 61](../adr/0061-consoles-through-a-converter.md)) |
-| `GET` | `/api/v1/games/televisions` | api | read | The televisions of the house the caller may send a game to with `games_send`, the one used last first ([ADR 50](../adr/0050-playing-games.md)) |
+| `GET` | `/api/v1/games/televisions` | api | read | The televisions the caller may send a game to with `games_send`, the one used last first ([ADR 50](../adr/0050-playing-games.md)) |
 | `GET` | `/api/v1/games/sent` | api | read | For the application of a television, with its own credential: the game sent to it that waits for an answer, if any (ADR 50) |
 | `POST` | `/api/v1/games/sent/{id}` | api | read | For the same television: what somebody there answered, then whether it opened (ADR 50) |
 | `GET` | `/api/v1/games/play` | api | read | The games of the gaming computers, each once: the computers that have it, the one it would be played on now, and why, in the caller's language ([ADR 50](../adr/0050-playing-games.md)) |
@@ -729,7 +730,7 @@ The game libraries, read only ([ADR 26](../adr/0026-smart-home-actions-and-priva
 | `GET` | `/games/library` | page | read | What the game libraries hold that matches (`?search=`, `&platform=`, `&favourites=true`, `&playable=true`, `&offset=`): the search, posters and the way on (ADR 50) |
 | `GET` | `/games/computers/{id}/play` | page | read | What to open on this device to play `?app=N` of a gaming computer: it names the program, and no address or command (ADR 50) |
 | `GET` | `/games/play` | page | read | One game of the gaming computers (`?game=`, and `&computer=` to change it): the computer it is played on and why, playing it, and giving the computer back (ADR 50) |
-| `GET` | `/games/send` | page | read | One thing to play (`?source=`, and `&game=` of a library or `&app=` of a computer): here, or on a television of the house, and what became of the last time it was sent (ADR 50) |
+| `GET` | `/games/send` | page | read | One thing to play (`?source=`, and `&game=` of a library or `&app=` of a computer): here, or on a television, and what became of the last time it was sent (ADR 50) |
 | `GET` | `/games/converters/{id}` | page | read | One video converter: what it says of itself, its consoles and, for whoever may change it, its settings ([ADR 61](../adr/0061-consoles-through-a-converter.md)) |
 
 The parameters of `/api/v1/games/library` all hold together. `search` is text the library searches its names for; `platform` is a platform's short name, such as `snes`; `favourites=true` keeps the favourites of the account that owns the library's token, and `playable=true` what the library can play in a browser. A page holds 30 games unless `limit` says otherwise, and never more than 60; `next_offset` is the `offset` of the following one. A text with control characters or longer than 100 characters answers `422`, an unknown parameter `400`. Each game carries `url`, its page in the library, where it is played; `favourite` and `playable` are `null` when the library was not asked about them. When `has_cover` is true, `/api/v1/games/{service}/{id}/cover` serves the small cover the library itself holds, with `service` the library's `id` and `id` the game's: a JPEG, WebP, PNG, AVIF, JPEG XL or GIF of at most 2 MiB, `Cache-Control: private`. No game, cover or library answers `404`, and so does a reader without the games section; a file of another type or too large, `502`. paapeOS never fetches a cover from the address of a third party.
@@ -742,7 +743,7 @@ A computer ([adapter `sunshine`](adapters.md#sunshine)) answers `id`, `name`, `a
 {"games": [{"id": "rally", "name": "Rally", "cover": "/api/v1/games/games/7/cover",
   "computers": [
     {"id": "tower", "name": "Tower", "app": 1, "reason": "busy",
-     "text": "Tower is being used by somebody else", "may_release": false},
+     "text": "Tower is in use by another user", "may_release": false},
     {"id": "attic", "name": "Attic", "app": 0, "reason": "off",
      "text": "Attic is off: it will be woken", "may_release": false}],
   "computer": "attic", "reason": "off", "text": "Attic is off: it will be woken"}]}
@@ -819,7 +820,7 @@ A person's own decks and cards, reviewed with SM-2 ([ADR 26](../adr/0026-smart-h
 
 | Method | Path | Kind | Access | Summary |
 |---|---|---|---|---|
-| `GET` | `/api/v1/updates/programs` | api | read | The programs this server keeps for the house's devices (ADR 59): each one's version, page and files. Members too |
+| `GET` | `/api/v1/updates/programs` | api | read | The programs this server keeps for the network's devices (ADR 59): each one's version, page and files. Members too |
 | `GET` | `/api/v1/updates/programs/{key}` | api | read | One program the server keeps; 404 when it keeps no such one. Members too |
 | `GET` | `/api/v1/updates/programs/{key}/files/{platform}` | api | read | The file of a kept program for one platform, as a download; 404 when there is none. Members too |
 | `GET` | `/api/v1/updates` | api | read | Updates (ADR 34): whether they are on, the next window and night, and the last scan: every item, what it could become, its advisories and the decision |
@@ -869,6 +870,7 @@ Where a person creates things with the lab's machines ([ADR 29](../adr/0029-stud
 
 | Method | Path | Kind | Access | Summary |
 |---|---|---|---|---|
+| `GET` | `/forward-auth` | system | public | Asked by a reverse proxy: whether a request may go on to its application ([below](#applications-behind-the-reverse-proxy)); `404` without `[forward_auth]` |
 | `GET` | `/healthz` | system | public | Liveness probe |
 | `GET` | `/assets/{file}` | system | public | Files of the web interface: app.css, pwa.js, icon.svg and the app icons |
 | `GET` | `/tv/` | system | public | The television client when `PAAPEOS_TV_ASSETS` is set |
@@ -941,6 +943,31 @@ A program that signed in from another device (`paapeos login`) sends its own cre
 
 
 How to switch it on, step by step: [Turn on token sign-in](../how-to/enable-token-login.md).
+
+## Applications behind the reverse proxy
+
+With [`[forward_auth]`](configuration.md#forward_auth) a reverse proxy asks paapeOS about each request to an application before passing it on ([how](../how-to/put-apps-behind-the-same-provider.md#way-2-forward-authentication-at-the-reverse-proxy), [ADR 85](../adr/0085-forward-authentication.md)).
+
+`GET /forward-auth` reads `X-Forwarded-Method`, `X-Forwarded-Proto`, `X-Forwarded-Host` and `X-Forwarded-Uri`, and of the browser's own headers `Cookie`, `Accept`, `Sec-Fetch-Mode`, `Sec-Fetch-Dest` and `Sec-WebSocket-Key`. It never reads `Authorization`. The first row that applies answers, always with `Cache-Control: no-store`:
+
+| When | Answer |
+|---|---|
+| The peer is not in `server.trusted_proxies` | `403 {"error":"not_a_proxy"}` |
+| No entry names the host, or it is missing or sent twice | `403 {"error":"unknown_host"}` |
+| The request came by `http` | `GET` and `HEAD`: `302` to the same address by `https`. Anything else, and a scheme that is not said: `401` as below |
+| `GET /.paapeos/enter?ticket=…` | `302` to the page asked for, with the pass; or `302` to `/login/continue?…&problem=cookie` |
+| Any other path under `/.paapeos/` | `404 {"error":"not_found"}` |
+| A path under one of the entry's `skip` | `200`, with no name |
+| A valid pass, whose session lives and whose person is granted `open` | `200`; with `identity_headers`, also `Remote-User`, `Remote-Name` and `Remote-Groups` |
+| A page being opened | `302` to `/login/continue?to=…&try=…`, with the cookie `__Host-paapeos_try` |
+| Anything else: a script, a program, a frame, a web socket | `401 {"error":"sign_in_required","sign_in":"<address>"}` |
+| The state store cannot be read or written | `503 {"error":"unavailable"}` |
+
+A page being opened is a `GET` that opens no web socket, with `Sec-Fetch-Mode: navigate` and `Sec-Fetch-Dest: document`, or without `Sec-Fetch-Mode` and with an `Accept` that has `text/html`.
+
+`/.paapeos/` is reserved on the host of every application: the proxy answers it from `/forward-auth`, and the application never sees it.
+
+`GET /login/continue?to=<address>&try=<challenge>` is a page for people. `to` is an `https` address whose host an entry names; any other answers `404`. Who is signed in and granted `open` is sent on with a ticket, good for 60 seconds, once, and only in the browser that asked. Who is signed in and not granted gets `403`. A bearer token gets `403 {"error":"browser_session_required"}`: only a person's browser session opens an application.
 
 ## Machine pool
 

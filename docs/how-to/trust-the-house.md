@@ -1,21 +1,21 @@
-# Trust the house: certificates without warnings
+# Trust the server's certificate
 
-Goal: every device in the house opens the house's pages over `https`
-without a warning, and the authority they trust cannot speak for any
+Goal: every device of the local network opens its pages over `https`
+without a warning, and the authority they trust is not valid for any
 other site. The decision is [ADR 33](../adr/0033-certificates-and-reach.md).
 
 ## 1. Choose who issues
 
 | You have | Use | Devices |
 |---|---|---|
-| A public domain (say `example.org`), even if the services are only in the house | **Public certificates through ACME with a DNS challenge**: the certificate controller proves it controls `home.example.org` with a DNS record, so nothing in the house is reachable from outside | Nothing to install. The names appear in public certificate transparency logs. |
-| No public domain, or names that exist only in the house | **An internal authority**, limited to the house's names with name constraints | Trust it once on each device (step 4). |
+| A public domain (say `example.org`), even if the services are only on the local network | **Public certificates through ACME with a DNS challenge**: the certificate controller proves it controls `home.example.org` with a DNS record, so nothing on the local network is reachable from outside | Nothing to install. The names appear in public certificate transparency logs. |
+| No public domain, or names that exist only on the local network | **An internal authority**, limited to the local names with name constraints | Trust it once on each device (step 4). |
 
 paapeOS reads either through an adapter, and without a cluster it can
 obtain the public certificate itself. It never holds the private key of the
-house's authority.
+local authority.
 
-## 2. Tell paapeOS the house's names and who issues
+## 2. Tell paapeOS the local names and who issues
 
 ```toml
 [exposure]
@@ -91,7 +91,7 @@ It puts the key and the chain in files; a reverse proxy serves them.
 
 3. Look at Settings, Certificates. Within a minute or two it shows the
    certificate, or why there is none. Correct what it says and choose
-   **Renew now**: by itself it waits an hour or more after a failure.
+   **Renew now**: otherwise it waits an hour or more after a failure.
 
 4. This first certificate is a test: it comes from Let's Encrypt's staging
    directory and no device trusts it. When it works, add
@@ -120,12 +120,12 @@ not reloaded.
 **paapeOS itself serves plain HTTP.** This certificate does not change
 that: put paapeOS behind the same proxy, as any other service.
 
-## 3. Limit the authority to the house
+## 3. Limit the authority to the local names
 
 A device that trusts an authority accepts any certificate it issues, for
 `bank.example.net` too, unless the authority's own certificate carries
-**name constraints**. paapeOS reads them and says *limited to the house*,
-*none*, *wider than the house* or *not critical*.
+**name constraints**. paapeOS reads them and says *limited to the local
+names*, *none*, *wider than the local names* or *not critical*.
 
 To add them without breaking anything, reissue the authority **with the
 same key and the same subject**: everything it already issued still
@@ -146,10 +146,10 @@ openssl x509 -in house-ca.pem -signkey house-ca.key -days 3650 \
 
 Put the new certificate where paapeOS and the issuer read it (the trust
 bundle, or `authority_file`). The Certificates page should then say
-*Limited to the house*. The tests in
+*Limited to the local names*. The tests in
 `crates/paapeos-providers/src/exposure/tests.rs` check with `rustls` that
 a leaf the old authority issued is accepted by a client that trusts the
-new one, and that the new one is refused for a name outside the house.
+new one, and that the new one is refused for any other name.
 
 ## 4. Trust it on each device
 
@@ -190,7 +190,7 @@ What a device shows depends on who issued that certificate:
   show the profile as verified. The files of the
   [`acme` adapter](#without-a-cluster-let-paapeos-obtain-it) work, but not
   while they come from the staging directory, which no device trusts.
-- **The house's own authority**: the device cannot show it as verified
+- **The local authority**: the device cannot show it as verified
   before it trusts that authority, which is what this profile is for. If you
   do it, use a certificate the authority issued: its own is refused.
 
@@ -227,9 +227,9 @@ that only you can.
 the system's store.** They trust the public authorities and the one in their
 own configuration:
 
-- `paapeos login` at a house it does not know shows the fingerprint, asks the
+- `paapeos login` at a server it does not know shows the fingerprint, asks the
   same question and remembers the authority. So does `paapeos trust install`
-  when the configuration file already names the house.
+  when the configuration file already names the server.
 - The desktop client asks the same on its first page.
 - `paapeos-agent join` takes the downloaded file with `--ca house.crt`.
 

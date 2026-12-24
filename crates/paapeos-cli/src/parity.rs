@@ -305,6 +305,12 @@ pub const ROUTES: &[Entry] = &[
     ),
     entry(
         "GET",
+        "/login/continue",
+        "--",
+        Tui::Gap("a browser on its way to an application behind the reverse proxy"),
+    ),
+    entry(
+        "GET",
         "/login/device",
         "login",
         Tui::Gap("paapeos login shows the code and waits"),
@@ -1064,6 +1070,12 @@ pub const ROUTES: &[Entry] = &[
     entry("GET", "/healthz", "ping", Tui::Header),
     entry(
         "GET",
+        "/forward-auth",
+        "--",
+        Tui::Gap("asked by the reverse proxy, never by a person"),
+    ),
+    entry(
+        "GET",
         "/assets/{file}",
         "--",
         Tui::Gap("the web interface's files"),
@@ -1072,7 +1084,7 @@ pub const ROUTES: &[Entry] = &[
         "GET",
         "/api/v1/media/requests/search",
         "call media_find",
-        Tui::Gap("the television and the shell have their own screens; a command finds what the house has and what can be asked for"),
+        Tui::Gap("the television and the shell have their own screens; a command finds what the library has and what can be asked for"),
     ),
     entry(
         "GET",
@@ -1084,7 +1096,7 @@ pub const ROUTES: &[Entry] = &[
         "GET",
         "/api/v1/media/search",
         "call media_find",
-        Tui::Gap("the television and the shell have their own screens; a command finds what the house has and what can be asked for"),
+        Tui::Gap("the television and the shell have their own screens; a command finds what the library has and what can be asked for"),
     ),
     entry(
         "POST",

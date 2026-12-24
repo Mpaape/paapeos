@@ -340,16 +340,28 @@ pub(crate) fn sign_in(cx: &Ctx, page: &SignIn) -> Html {
 }
 
 fn ordinary(cx: &Ctx, page: &SignIn, said: &dyn Fn(Html) -> Html) -> Html {
-    let title = cx.t("auth.title");
+    // Signing in for an application behind the reverse proxy says which, and
+    // where it is (ADR 85).
+    let application = crate::controllers::forward_auth::application_of(cx.forward_auth, page.next);
+    let title = match application {
+        Some(app) => cx.t("auth.continue_to").replace("{app}", app.shown()),
+        None => cx.t("auth.title").to_string(),
+    };
+    let title = title.as_str();
+    let at = application.map(|app| {
+        html! { p class="fact" { span { (cx.t("auth.address")) } b { (app.host) } } }
+    });
     if let (Some(provider), With::Any) = (page.provider, page.with) {
         let panel = Panel {
             title,
             close: None,
             frame: Frame::Base,
-            zone: said(sentence(
-                &cx.t("auth.with_provider_lead")
-                    .replace("{provider}", provider),
-            )),
+            zone: said(at.unwrap_or_else(|| {
+                sentence(
+                    &cx.t("auth.with_provider_lead")
+                        .replace("{provider}", provider),
+                )
+            })),
             acts: html! {
                 (provider_button(cx, provider, page.next, page.remembers))
                 (link(&onward("/login?with=device", page.next), cx.t("auth.with_device"), false))
@@ -365,6 +377,8 @@ fn ordinary(cx: &Ctx, page: &SignIn, said: &dyn Fn(Html) -> Html) -> Html {
         close: None,
         frame: Frame::Base,
         zone: html! {
+            // Read before anything is pressed.
+            @if let Some(at) = at { (at) }
             form id=(form) method="post" action=(DEVICE_LOGIN_PATH) {
                 input type="hidden" name="next" value=(page.next);
                 (name_field(cx, page.name, page.problem.is_some()))
@@ -1067,7 +1081,15 @@ pub(crate) fn change(cx: &Ctx, request: &Request) -> Html {
                         @for own in Own::ALL {
                             label class="row choice box" {
                                 input type="checkbox" name=(format!("reads_{}", own.slug())) value="on" checked[access.reads.contains(&own)];
-                                span { (cx.t(&match own { Own::Apps => "own.apps_ask".to_string(), own => format!("own.{}", own.slug()) })) }
+                                span {
+                                    (cx.t(&match own { Own::Apps => "own.apps_ask".to_string(), own => format!("own.{}", own.slug()) }))
+                                    // More than reading: said where it is ticked.
+                                    @match own {
+                                        Own::Messages => { small { (cx.t("approve.replies")) } },
+                                        Own::Study => { small { (cx.t("approve.edits")) } },
+                                        _ => {},
+                                    }
+                                }
                             }
                         }
                     }
@@ -1233,6 +1255,59 @@ pub(crate) fn sso_leaving(cx: &Ctx, provider: &str, url: &str) -> Html {
         a class="button primary" href=(url) rel="noreferrer" { (cx.t("auth.sso_continue")) }
     };
     notice(cx, &title, html! {}, acts)
+}
+
+/// On the way to an application behind the reverse proxy (ADR 85): the page
+/// moves on by itself, and this link does the same.
+pub(crate) fn forward_continuing(cx: &Ctx, app: &str, url: &str) -> Html {
+    let title = cx.t("forward.continuing").replace("{app}", app);
+    let acts = html! {
+        a class="button" href=(url) rel="noreferrer" { (cx.t("auth.sso_continue")) }
+    };
+    notice(cx, &title, html! {}, acts)
+}
+
+/// Signed in as `user`, who is not granted the application `app`.
+pub(crate) fn forward_denied(cx: &Ctx, app: &str, user: &str, sign_in: &str) -> Html {
+    let who = cx.t("forward.denied_who");
+    let who = who.replace("{app}", app).replace("{user}", user);
+    let zone = html! {
+        (sentence(&who))
+        (sentence(cx.t("forward.denied_how")))
+    };
+    let acts = html! {
+        (link(sign_in, cx.t("forward.other_user"), true))
+        (link("/", cx.t("forward.open_paapeos"), false))
+    };
+    notice(cx, cx.t("forward.denied"), zone, acts)
+}
+
+/// Asked to go on to an address that `[forward_auth]` does not name.
+pub(crate) fn forward_unknown(cx: &Ctx) -> Html {
+    let acts = link("/", cx.t("forward.open_paapeos"), true);
+    notice(
+        cx,
+        cx.t("forward.unknown"),
+        sentence(cx.t("forward.unknown_why")),
+        acts,
+    )
+}
+
+/// The browser came back from paapeOS without the cookie of the
+/// application's host.
+pub(crate) fn forward_cookie(cx: &Ctx, host: &str, again: &str) -> Html {
+    let (before, after) = cx
+        .t("forward.cookie_how")
+        .split_once("{host}")
+        .unwrap_or_default();
+    let zone = html! {
+        (sentence(cx.t("forward.cookie_why")))
+        p { (before) b { (host) } (after) }
+    };
+    let acts = html! {
+        a class="button primary" href=(again) rel="noreferrer" { (cx.t("forward.try_again")) }
+    };
+    notice(cx, cx.t("forward.cookie"), zone, acts)
 }
 
 /// Signed out of a session opened with the provider: a link to sign out at

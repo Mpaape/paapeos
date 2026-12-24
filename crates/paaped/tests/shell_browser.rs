@@ -76,6 +76,15 @@ impl Drop for Lab {
 impl Lab {
     /// The lab, which lets apps be installed from `app` when there is one.
     fn start(app: Option<&str>) -> Lab {
+        Lab::started_with(app.map(|app| ("PAAPEOS_LAB_APP", app)))
+    }
+
+    /// The lab behind a reverse proxy that asks it about a wiki.
+    fn behind_a_proxy() -> Lab {
+        Lab::started_with(Some(("PAAPEOS_LAB_BEHIND_A_PROXY", PUBLIC)))
+    }
+
+    fn started_with(variable: Option<(&str, &str)>) -> Lab {
         let server = PathBuf::from(env!("CARGO_BIN_EXE_paaped"));
         let name = format!("shell_lab{}", std::env::consts::EXE_SUFFIX);
         let program = server.parent().unwrap().join("examples").join(name);
@@ -86,9 +95,7 @@ impl Lab {
         );
         let dir = test_dir::TestDir::new("paapeos-shell-browser-");
         let mut command = Command::new(program);
-        if let Some(app) = app {
-            command.env("PAAPEOS_LAB_APP", app);
-        }
+        command.envs(variable);
         let mut process = command
             .arg(dir.path())
             .arg("--until-stdin-closes")
@@ -1685,10 +1692,7 @@ fn walk_sending(browser: &mut Browser, base: &str, size: &str, token: &str) {
     browser.wait_for("the television's button", &button);
     browser.shot(&format!("{size}-send"));
     for (answers, said) in [
-        (
-            &["not_now"][..],
-            format!("Not now, was the answer on {name}."),
-        ),
+        (&["not_now"][..], format!("Declined on {name}.")),
         (
             &["play", "opened"][..],
             format!("Advance Wars was opened on {name}."),
@@ -1744,7 +1748,7 @@ fn walk_playing(browser: &mut Browser, base: &str, size: &str) {
     browser.wait_for("where it is played", &says("On Attic, which is free"));
     browser.wait_for(
         "why not on the other",
-        &says("Tower is being used by somebody else"),
+        &says("Tower is in use by another user"),
     );
     browser.shot(&format!("{size}-play"));
     browser.eval(&format!("{}.click()", button("Play on Attic")));
@@ -3062,6 +3066,113 @@ fn every_page_wears_the_theme_of_the_server_or_of_the_person() {
         "location.pathname === '/login' && document.readyState === 'complete'",
     );
     other.seen(&mut browser, "/login after ana");
+}
+
+/// Somebody on a telephone opens an application behind the reverse proxy
+/// (ADR 85): the sign-in page says which and where it is, and each page they
+/// may meet on the way is read whole.
+#[test]
+fn signing_in_for_an_application_names_it_on_a_phone() {
+    const WIKI: &str = "wiki.homelab.example";
+    let Ok(chromium) = std::env::var("PAAPEOS_SHELL_CHROMIUM") else {
+        eprintln!("skipped: PAAPEOS_SHELL_CHROMIUM is not set");
+        return;
+    };
+    let lab = Lab::behind_a_proxy();
+    let mut browser = Browser::start(&chromium);
+    let base = &lab.url;
+    let portuguese = serde_json::json!({"headers": {"Accept-Language": "pt-BR"}});
+    browser.call("Network.setExtraHTTPHeaders", portuguese);
+    // The proxy in front of the wiki is not here: only that the browser
+    // gets there is looked at.
+    browser.held = (200, "arrived");
+    browser.hold(&["https://wiki.homelab.example/*"]);
+    let to = |host: &str| format!("{base}/login/continue?to=https%3A//{host}/page%3Fx%3D1");
+    let page = format!("{}&try={}", to(WIKI), "A".repeat(43));
+    let text = |browser: &mut Browser, selector: &str| {
+        let text = browser.eval(&format!("document.querySelector('{selector}').textContent"));
+        text.as_str().expect("a text").to_owned()
+    };
+    let sign_in_as = |browser: &mut Browser, token: &str| {
+        browser.eval(&format!(
+            "document.querySelector('#token').value = '{token}'; \
+             document.querySelector('form[action=\"/login\"] button').click()"
+        ));
+    };
+    for (width, height) in [(360, 740), (390, 844)] {
+        browser.emulate(width, height, true, true);
+        browser.call("Network.clearBrowserCookies", serde_json::json!({}));
+        let look = |browser: &mut Browser, name: &str| {
+            assert_eq!(sticking_out(browser), "", "{name} at {width}");
+            browser.shot(&format!("{width}-forward-{name}"));
+        };
+
+        browser.open(&page);
+        browser.wait_for("the sign-in form", "document.querySelector('#token')");
+        assert_eq!(text(&mut browser, "h1"), "Continuar para Wiki");
+        assert_eq!(text(&mut browser, ".lead"), WIKI);
+        let in_order = browser.eval(
+            "[...document.querySelectorAll('h1, .lead, .bare-card button')].slice(0, 3) \
+             .map(e => e.getBoundingClientRect()).every((r, i, all) => \
+               r.height > 0 && (i === 0 || r.top >= all[i - 1].bottom))",
+        );
+        assert_eq!(in_order, true, "the title, the host, the first button");
+        look(&mut browser, "sign-in");
+
+        // A member whom no rule grants it.
+        sign_in_as(&mut browser, &lab.members[0]);
+        browser.wait_for("the answer", "location.pathname === '/login/continue'");
+        browser.wait_for("its title", "document.querySelector('h1')");
+        assert_eq!(text(&mut browser, "h1"), "Acesso negado");
+        let said = text(&mut browser, ".lead");
+        assert_eq!(said, "Wiki não está liberado para ana.");
+        look(&mut browser, "denied");
+        browser.click("another user", "a[href^=\"/login?next=\"]");
+        browser.wait_for("the sign-in form", "document.querySelector('#token')");
+        assert_eq!(text(&mut browser, "h1"), "Continuar para Wiki");
+
+        // What is seen for a moment, kept still: read by a script, the page
+        // does not move on.
+        browser.eval(&format!(
+            "fetch('{page}', {{credentials: 'omit'}}).then(r => r.text()).then(t => {{ document.documentElement.innerHTML = t; }})"
+        ));
+        assert_eq!(text(&mut browser, "h1"), "Continuando para Wiki");
+        look(&mut browser, "continuing");
+
+        for (address, title, name) in [
+            (
+                to("other.homelab.example"),
+                "Aplicativo desconhecido",
+                "unknown",
+            ),
+            (
+                format!("{}&problem=cookie", to(WIKI)),
+                "Cookies bloqueados",
+                "cookies",
+            ),
+        ] {
+            browser.open(&address);
+            browser.wait_for(
+                name,
+                &format!("document.querySelector('h1')?.textContent === '{title}'"),
+            );
+            look(&mut browser, name);
+        }
+
+        // Granted: there, with a ticket.
+        browser.open(&page);
+        browser.wait_for(
+            "the answer",
+            "document.querySelector('a[href^=\"/login?next=\"]')",
+        );
+        browser.click("another user", "a[href^=\"/login?next=\"]");
+        browser.wait_for("the sign-in form", "document.querySelector('#token')");
+        sign_in_as(&mut browser, &lab.token);
+        browser.wait_for(
+            "the wiki",
+            &format!("location.host === '{WIKI}' && location.pathname === '/.paapeos/enter' && /^\\?ticket=[\\w-]{{43}}$/.test(location.search)"),
+        );
+    }
 }
 
 /// A home that stays open after its session ended, as a screen on a wall

@@ -24,7 +24,7 @@ fn error(status: StatusCode, message: &str) -> Response {
 fn not_shown() -> Response {
     error(
         StatusCode::NOT_FOUND,
-        "there is no home here for you: ask whoever runs paapeOS to open the home section to you",
+        "there is no home here for you: ask the administrator to open the home section to you",
     )
 }
 

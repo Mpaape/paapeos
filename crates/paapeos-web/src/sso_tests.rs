@@ -431,6 +431,58 @@ async fn the_sign_in_page_offers_the_provider_with_the_strict_policy() {
         .contains("id.example.com"));
 }
 
+/// Somebody opens an application behind the reverse proxy (ADR 85) and
+/// signs in with the provider: they arrive at the application.
+#[tokio::test]
+async fn signing_in_for_an_application_goes_on_to_it() {
+    let store = Arc::new(MemoryStore::default());
+    let fake = Arc::new(Fake::new());
+    let service = Service::new(Providers::default(), Vec::new(), Duration::from_millis(200));
+    let mut state = state(&store, &fake, true, service);
+    state.config = Config::from_toml(
+        "[[apps]]\nname = \"Wiki\"\nurl = \"https://wiki.example.com\"\n\
+         [forward_auth.apps.wiki]\nhost = \"wiki.example.com\"\nname = \"Wiki\"\nlink = \"wiki\"\n",
+    )
+    .unwrap();
+    state.server.public_url = Some("https://paapeos.example.com".into());
+    state.auth = state.auth.with_passes(store.clone(), store.clone());
+    let server = router(state);
+    // The server is set up: an administrator has signed in (ADR 86).
+    let (url, cookie) = start(&server, "/").await;
+    let token = fake.id_token(&param(&url, "nonce"), json!(["lab-admins"]), "ops");
+    come_back(&server, &fake, &url, &cookie, token).await;
+    let own = format!(
+        "/login/continue?to=https%3A//wiki.example.com/page%3Fx%3D1&try={}",
+        "A".repeat(43)
+    );
+    let page = call(
+        &server,
+        "GET",
+        &format!("/login?next={}", encode(&own)),
+        &[],
+        "",
+    )
+    .await;
+    assert!(
+        page.body.contains("<h1>Continue to Wiki</h1>"),
+        "{}",
+        page.body
+    );
+    let (url, cookie) = start(&server, &own).await;
+    let token = fake.id_token(&param(&url, "nonce"), json!(["family"]), "alex");
+    let back = come_back(&server, &fake, &url, &cookie, token).await;
+    assert_eq!(back.header("refresh"), format!("0;url={own}"));
+    let session = pair(&back.set_cookie(auth::SESSION_COOKIE).unwrap());
+    let ready = call(&server, "GET", &own, &[("cookie", &session)], "").await;
+    assert!(
+        ready
+            .header("refresh")
+            .starts_with("0;url=https://wiki.example.com/.paapeos/enter?ticket="),
+        "{}",
+        ready.body
+    );
+}
+
 #[tokio::test]
 async fn a_member_signs_in_and_gets_the_same_session_a_token_gives() {
     let store = Arc::new(MemoryStore::default());

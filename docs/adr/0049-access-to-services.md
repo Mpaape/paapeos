@@ -6,7 +6,8 @@ resource), [ADR 25](0025-personal-modules.md) and
 [ADR 31](0031-household-people.md) (a section's readers and an account's person
 decide together with the rule of the service behind them) and
 [ADR 44](0044-people-in-settings.md) (removing a person also takes them out of
-the rules).
+the rules). Amended by [ADR 85](0085-forward-authentication.md): a rule also
+closes the address of an application whose reverse proxy asks paapeOS.
 
 ## Context
 

@@ -305,7 +305,7 @@ async fn not_now_nobody_and_a_newer_one_each_end_with_their_own_sentence() {
     assert!(no.await);
     let (state, said) = now(&service, &ana, &second);
     assert_eq!(state, OperationState::Failed);
-    assert_eq!(said, "Not now, was the answer on Living room.");
+    assert_eq!(said, "Declined on Living room.");
 
     let third = send(&service, &ana, steam("tv-1")).await.unwrap();
     tokio::time::sleep(Duration::from_secs(59)).await;
@@ -314,10 +314,7 @@ async fn not_now_nobody_and_a_newer_one_each_end_with_their_own_sentence() {
     assert_eq!(waits(&service, "tv-1").await, None);
     let (state, said) = now(&service, &ana, &third);
     assert_eq!(state, OperationState::Failed);
-    assert!(
-        said.contains("Is paapeOS open on the television?"),
-        "{said}"
-    );
+    assert!(said.contains("check that paapeOS is open on it."), "{said}");
 
     // Said yes, and never heard of again: not known, and never "opened".
     let fourth = send(&service, &ana, steam("tv-1")).await.unwrap();
@@ -334,7 +331,7 @@ async fn not_now_nobody_and_a_newer_one_each_end_with_their_own_sentence() {
     let sixth = send(&service, &ana, steam("tv-1")).await.unwrap();
     let (state, said) = now(&service, &ana, &fifth);
     assert_eq!(state, OperationState::Uncertain, "{said}");
-    assert!(said.starts_with("Somebody said yes"), "{said}");
+    assert!(said.starts_with("Accepted on Living room"), "{said}");
     assert_eq!(waits(&service, "tv-1").await.unwrap().id, sixth.id.0);
 }
 

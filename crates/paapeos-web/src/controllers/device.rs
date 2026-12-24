@@ -1087,8 +1087,10 @@ struct WaitingCookie {
     next: String,
 }
 
-/// The longest address kept in the cookie; a longer one is the home.
-const NEXT_LIMIT: usize = 1024;
+/// The longest address kept in the cookie, which browsers keep up to 4096
+/// bytes; a longer one is the home. The address of a page of an application
+/// (ADR 85) is encoded twice.
+const NEXT_LIMIT: usize = 3072;
 
 impl WaitingCookie {
     fn write(code: &DeviceCode, next: &str) -> String {

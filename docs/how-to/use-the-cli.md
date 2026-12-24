@@ -96,7 +96,7 @@ code to quote; `--verbose` adds what the connection or the server said.
 | This device does not know who signs the certificate | `paapeos login`: it shows the fingerprint to compare |
 | The certificate is for another name | Use the name the house uses, not another name or the bare address |
 | Does not speak https | The port is of a plain `http` server, or of something else |
-| You are signed in as … (member), which may not do this | Ask whoever looks after paapeOS |
+| You are signed in as … (member), which may not do this | Ask the administrator |
 | This program does not fit this server | Update the one that is behind: `paapeos updates` |
 
 ## The terminal interface
