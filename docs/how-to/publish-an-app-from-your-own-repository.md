@@ -55,8 +55,8 @@ version or has no section in the changelog. Otherwise it:
 - builds the program, static, for x86_64 and aarch64 Linux;
 - writes the index with
   [`paapeos app index`](../reference/update-index.md#making-the-index-of-your-own-app),
-  keeping the one of the release before, and refusing a version that is not
-  newer;
+  from the one of the release before: any other app listed there is kept, and
+  a version that is not newer is refused;
 - pushes the container image to `ghcr.io/OWNER/notes`, by the app's id
   whatever the repository is called;
 - publishes the release with the programs, `index.json`,
@@ -123,5 +123,5 @@ downloaded with a credential, and **paapeOS sends none** when it reads an
 index: `index add` fails. Until it can, publish the index somewhere a server
 can read it (any static host over HTTPS, with `--base` changed to that
 address in the workflow), or keep the repository public. The workflow itself
-reads the previous `index.json` with its own token, so each release keeps the
-versions before it in a private repository too.
+reads the previous `index.json` with its own token, so its check that the
+version is newer holds in a private repository too.
