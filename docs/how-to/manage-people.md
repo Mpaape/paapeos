@@ -86,7 +86,8 @@ paapeos people accounts ana ana@example.org        # exactly these
 **Whoever opens it first signs in as that user.** Every administrator is told
 when it is used, with **Undo** for a day. While it waits it is listed in the
 notifications, with **Cancel invitation**. A restart of the server, or a change
-of their role, voids it. It needs `[state] path`, and `[server] public_url` with
+of their role, voids it; so does, for a viewer or an administrator, the end of
+the session that made it. It needs `[state] path`, and `[server] public_url` with
 HTTPS unless you open it on the server itself.
 
 ```sh

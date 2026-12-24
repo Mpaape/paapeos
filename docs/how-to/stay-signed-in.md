@@ -43,8 +43,10 @@ paaped --config config.toml --check
 A browser that signs in is remembered: let in from another device
 ([how](sign-in-on-a-new-device.md)), with the identity provider, or with a
 token (**Sign in with a token** on the sign-in page). On a shared computer, let
-it in from your own device and choose **Today only**, or sign out when you are
-done: the session then ends after `session_hours`.
+it in from your own device and choose **Today only**: the session then ends
+after `session_hours`. Or choose **Sign out and forget this device** when you
+are done: after **Sign out** alone, whoever sits there comes back as you with
+one button.
 
 A remembered session renews itself as it is used, so opening paapeOS from
 the home screen at least once every `remember_idle_days` keeps it signed

@@ -65,7 +65,7 @@ The command shows what asks, from where and since when, and takes the code once:
 
 **Signing out** on a remembered browser locks its session and keeps it: it identifies nobody, and one button on the sign-in page opens it again, with a new secret, within the limit it had. "Sign out and forget this device" is beside it. A session that is not remembered is deleted, and so is any that is revoked or that the identity provider ended.
 
-**On its first day** a device that another device let in may not: approve, invite or issue a credential as an administrator or a viewer; end a session older than itself; make, change or take out anybody but a new member; or renew a certificate. A device let in by `paaped approve`, with a token or by the identity provider has no first day.
+**On its first day** a device that another device let in may not: approve, invite or issue a credential as an administrator or a viewer; end a session older than itself; make, change or take out anybody but a new member; or renew a certificate. A device let in by `paaped approve`, one that signed in with a token or the identity provider, and one that the holder of a token let in for themselves have no first day.
 
 ## What changes in earlier decisions, the attack each change opens, and what answers it
 
@@ -117,7 +117,7 @@ The command shows what asks, from where and since when, and takes the code once:
 - *Opens:* a stolen link shows a name.
 - *Answers:* the same holder could take the whole grant. The role and the inviter stay hidden. The question is asked with the ticket in the body, from this site only, and is limited. A preview of the link still learns nothing, because the ticket is in the fragment. A ticket that is spent, expired or unknown gets one answer.
 
-**ADR 44: the inviter proves who they are again.** No longer asked, as for an approval: the first day of a device, the notice to every administrator, and that an administrator's or a viewer's device ends with the session that invited it, stand in its place. Giving a person an account at the identity provider keeps its proof (ADR 84): that way in would outlive the session.
+**ADR 44: the inviter proves who they are again.** No longer asked, as for an approval: the first day of a device, the notice to every administrator, and that an administrator's or a viewer's device ends with the session that invited it, and is not let in once that session is gone, stand in its place. Giving a person an account at the identity provider keeps its proof (ADR 84): that way in would outlive the session.
 
 **ADR 44: the operator names the user, in Settings.** The asking device types a name, and approving may create the user.
 

@@ -950,7 +950,7 @@ Each route has an access rule, listed as **Access** in the [route table](#routes
 
 People sign in on `/login`, which exchanges a token for a session cookie (`__Host-paapeos_session`: `HttpOnly`, `Secure`, `SameSite=Strict`), on `/login/device` by approving the browser from a device that is already signed in, or, in `oidc` mode, with the identity provider (`/login/sso`, [ADR 17](../adr/0017-single-sign-on.md)): as a person of the roster by one of their accounts ([ADR 84](../adr/0084-provider-accounts-belong-to-people.md)), or with the role of their groups. A page asked for without a session in token mode redirects to `/login?next=…`, with `why=ended` when the browser brought a session that is over and `why=unsaved` for a form, which was not carried out.
 
-A session ends after `[auth] session_hours`, and its cookie has no `Max-Age`, so it also goes when the browser closes. Remembered, as a browser is where `[state] path` is set and it was not let in for today only, it renews itself as it is used, ends after `remember_idle_days` without use and after `remember_max_days` in any case, survives a restart when `[state] path` is set, and its cookie lasts as long. Signing in again in a browser that has a session ends that session. One token keeps at most 32 sessions: beyond it, its own least recently used one ends (audited as `session.evict`). With 1024 sessions open, a new sign-in is refused (`429`). Its secret is replaced as it is used: the answer that carries a new one also carries `Cache-Control: no-store`. See [stay signed in on your devices](../how-to/stay-signed-in.md) and [ADR 12](../adr/0012-remembered-devices.md).
+A session ends after `[auth] session_hours`, and its cookie has no `Max-Age`, so it also goes when the browser closes. Remembered, as a browser is where `[state] path` is set and it was not let in for today only, it renews itself as it is used, is signed out after `remember_idle_days` without use, as with "Sign out", and opens again there with one button; it ends after `remember_max_days` in any case, survives a restart when `[state] path` is set, and its cookie lasts until that limit. Signing in again in a browser that has a session ends that session. One token keeps at most 32 sessions: beyond it, its own least recently used one ends (audited as `session.evict`). With 1024 sessions open, a new sign-in is refused (`429`). Its secret is replaced as it is used: the answer that carries a new one also carries `Cache-Control: no-store`. See [stay signed in on your devices](../how-to/stay-signed-in.md) and [ADR 12](../adr/0012-remembered-devices.md).
 
 A program that signed in from another device (`paapeos login`) sends its own credential, `paapeos_device_<id>_<secret>`, as a bearer token, exactly like an API token. It acts with the role it was granted and ends when it is revoked, when it goes unused for `remember_idle_days`, after `remember_max_days`, when the token of the person who approved it leaves the configuration or changes role, or when the session that approved it is found copied or is revoked.
 
@@ -1506,7 +1506,8 @@ words come in the language of `Accept-Language`.
 - `approvals`: those of the last day that the caller may undo. `mine` are those
   they gave.
 - `offer`: the address this session shows, or `null`; `contested` when a second
-  device opened it.
+  device opened it. A device that answers no request shows none (`never`,
+  `403`).
 - `first_day`: until when this device may not approve, invite or offer as an
   operator or a viewer, or `null`.
 
