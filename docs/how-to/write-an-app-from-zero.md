@@ -130,7 +130,7 @@ impl App for Bookmarks {
 | Method | When paapeOS calls it | Answer |
 |---|---|---|
 | `screen` | a person opens a widget | `ScreenAnswer::new(blocks)`: only the block kinds the widget declares are kept |
-| `action` | a person who may runs a granted action | `ActionAnswer::succeeded(..)` or `::failed(..)`; a retry with the same `request_id` gets the first answer, without calling you again |
+| `action` | a person who may runs a granted action | `ActionAnswer::succeeded(..)`, `::failed(..)` or `::failed_at(param, ..)`; a retry with the same `request_id` gets the first answer, without calling you again |
 | `events` | at most once a minute | `EventLog::page(after)`: an `EventLog` keeps the cursor for you |
 | `search` | a person searches | `SearchAnswer`, of the kinds `[search]` declares |
 | `healthy` | the `[health]` path | `true` by default |
@@ -141,7 +141,11 @@ links that are not `http` or `https`, and every command but a button or a form
 of one of your actions. `button(&self.manifest, "remove", [("title", title)])?`
 makes that cell; its label and its question come from the manifest
 ([the rules](../reference/app-manifest.md#buttons)). `form(..)` asks for the
-parameters of an action ([its rules](../reference/app-manifest.md#forms)).
+parameters of an action ([its rules](../reference/app-manifest.md#forms)). When what
+was written in one field is why the action fails, answer
+`ActionAnswer::failed_at("url", "The address must start with https://.")`: the
+sentence is read under that field, with what was written still there. Write it in
+`caller.lang`, for the person who reads it.
 
 ## 4. Run it
 

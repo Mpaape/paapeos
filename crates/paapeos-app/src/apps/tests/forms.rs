@@ -301,6 +301,8 @@ async fn a_refused_form_comes_back_with_each_problem_beside_its_field() {
         command: &command,
         values: &written,
         arguments: &arguments,
+        before: None,
+        answer: None,
     };
     let screen = w.apps.form_again(sent, &tx).await.expect("the form");
     let fields = fields_of(&screen.blocks[0]);
@@ -330,8 +332,181 @@ async fn a_refused_form_comes_back_with_each_problem_beside_its_field() {
         command: &command,
         values: &written,
         arguments: &arguments,
+        before: None,
+        answer: None,
     };
     assert!(w.apps.form_again(sound, &tx).await.is_none());
     let nobody = Asker::nobody();
     assert!(w.apps.form_again(sent, &w.tx_for(&nobody)).await.is_none());
+}
+
+/// The form of [`PLAN`] with words of the app's own.
+fn worded() -> Value {
+    let rooms = json!({ "type": "choice", "options": [
+        { "value": "kitchen", "label": "Where we cook" },
+        { "value": "garden", "label": "Outside" } ] });
+    let text = json!({ "type": "text" });
+    sent(
+        "plan",
+        json!({ "weekly": true }),
+        json!([
+            field("what", text.clone(), "", json!("One thing only")),
+            field("room", rooms, "", Value::Null),
+        ]),
+    )
+}
+
+#[tokio::test]
+async fn a_form_that_comes_back_keeps_the_apps_words() {
+    let w = installed(&["plan"]).await;
+    let kid = Asker::person(member());
+    let tx = w.tx_for(&kid);
+    let blocks = shown(&w, &tx, vec![worded()]).await;
+    let Block::Form { command, .. } = &blocks[0] else {
+        panic!("a form: {blocks:?}")
+    };
+    let written = Values::from([("what".to_string(), "sweep".to_string())]);
+    let arguments = params(json!({ "weekly": true, "what": "sweep" }));
+    let before = w.apps.form_kept(command, &tx).expect("it was just shown");
+    let nobody = Asker::nobody();
+    assert_eq!(w.apps.form_kept(command, &w.tx_for(&nobody)), None);
+    let refused = Filled {
+        command,
+        values: &written,
+        arguments: &arguments,
+        before: Some(&before),
+        answer: None,
+    };
+    let words = |screen: &Screen| -> Vec<String> {
+        let Block::Form { title, note, .. } = &screen.blocks[0] else {
+            panic!("a form: {screen:?}")
+        };
+        let fields = fields_of(&screen.blocks[0]);
+        let room = fields.iter().find(|field| field.name == "p.room").unwrap();
+        let FieldKind::Choice { options } = &room.kind else {
+            panic!("a choice: {room:?}")
+        };
+        assert_eq!(fields[0].value, "sweep");
+        assert_eq!(room.error.as_deref(), Some("Fill this in."));
+        [Some(title), note.as_ref(), fields[0].hint.as_ref()]
+            .into_iter()
+            .flatten()
+            .chain(options.iter().map(|option| &option.label))
+            .cloned()
+            .collect()
+    };
+    let own = [
+        "Personal finance: New",
+        "Once ",
+        "One thing only",
+        "Where we cook",
+        "Outside",
+    ];
+    let asked = w.app.seen(BILLS).len();
+    let screen = w.apps.form_again(refused, &tx).await.expect("the form");
+    assert_eq!(words(&screen), own);
+    assert_eq!(w.app.seen(BILLS).len(), asked, "nothing to ask the app");
+    // Forgotten since: the app is asked for it again.
+    lock(&w.apps.screens).clear();
+    assert_eq!(w.apps.form_kept(command, &tx), None);
+    let forgotten = Filled {
+        before: None,
+        ..refused
+    };
+    let screen = w.apps.form_again(forgotten, &tx).await.expect("the form");
+    assert_eq!(words(&screen), own);
+    // On none of its screens any more: the declaration's words.
+    shown(&w, &tx, vec![]).await;
+    let screen = w.apps.form_again(forgotten, &tx).await.expect("the form");
+    assert_eq!(
+        words(&screen),
+        ["Personal finance: Plan a chore", "kitchen", "garden"]
+    );
+}
+
+#[tokio::test]
+async fn what_the_app_says_stands_beside_the_field_it_names_or_above_the_button() {
+    let w = installed(&["plan"]).await;
+    let kid = Asker::person(member());
+    let tx = w.tx_for(&kid);
+    let blocks = shown(&w, &tx, vec![worded()]).await;
+    let Block::Form { command, .. } = &blocks[0] else {
+        panic!("a form: {blocks:?}")
+    };
+    let typed = [("what", "sweep"), ("times", "2"), ("room", "garden")];
+    let written: Values = typed.map(|(n, v)| (n.into(), v.into())).into();
+    let given = json!({ "weekly": true, "what": "sweep", "times": 2, "room": "garden" });
+    let said = "Not \u{1b}today";
+    for (answer, beside, whole) in [
+        (
+            json!({ "message": said, "param": "times" }),
+            "p.times",
+            None,
+        ),
+        (json!({ "message": said }), "", Some("Not  today")),
+        // Not declared, not a name, or fixed by the command: no error.
+        (
+            json!({ "message": said, "param": "csrf" }),
+            "",
+            Some("Not  today"),
+        ),
+        (
+            json!({ "message": said, "param": 7 }),
+            "",
+            Some("Not  today"),
+        ),
+        (
+            json!({ "message": said, "param": "weekly" }),
+            "",
+            Some("Not  today"),
+        ),
+        (json!({ "message": " " }), "", Some("The action failed.")),
+    ] {
+        let mut answer = answer;
+        answer["outcome"] = json!("failed");
+        w.app.json("/paapeos/v1/actions/plan", answer.clone());
+        let done = w
+            .apps
+            .run_action(&kid, &member(), GOALS, "plan", params(given.clone()), "en")
+            .await
+            .unwrap();
+        assert!(done.answered, "{answer}");
+        let sent = Filled {
+            command,
+            values: &written,
+            arguments: &params(given.clone()),
+            before: None,
+            answer: Some(&done),
+        };
+        let screen = w.apps.form_again(sent, &tx).await.expect("the form");
+        let Block::Form { error, fields, .. } = &screen.blocks[0] else {
+            panic!("a form: {screen:?}")
+        };
+        assert_eq!(error.as_deref(), whole, "{answer}");
+        let wrong: Vec<_> = fields
+            .iter()
+            .filter_map(|field| Some((field.name.as_str(), field.error.as_deref()?)))
+            .collect();
+        let expected: Vec<_> = Some((beside, "Not  today"))
+            .filter(|(name, _)| !name.is_empty())
+            .into_iter()
+            .collect();
+        assert_eq!(wrong, expected, "{answer}");
+        let value = |name: &str| &fields.iter().find(|f| f.name == name).unwrap().value;
+        assert_eq!(
+            [value("p.what"), value("p.times"), value("p.room")],
+            ["sweep", "2", "garden"]
+        );
+    }
+    // One that could not be asked said nothing: nobody knows what it did.
+    w.app.answer(
+        "/paapeos/v1/actions/plan",
+        Err(ProviderError::Timeout("slow".into())),
+    );
+    let done = w
+        .apps
+        .run_action(&kid, &member(), GOALS, "plan", params(given), "en")
+        .await
+        .unwrap();
+    assert!(!done.answered);
 }

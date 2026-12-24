@@ -187,7 +187,7 @@ pub struct ActionRequest {
 }
 
 /// The answer to an app's action: the audit record written last, and the
-/// app's own sentence, when it answered.
+/// app's own words, when it answered.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ActionDone {
     /// The audit record of the outcome.
@@ -195,6 +195,13 @@ pub struct ActionDone {
     /// What the app said, cut and cleaned.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub message: Option<String>,
+    /// The declared parameter that the app says a failure is about.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub param: Option<LocalId>,
+    /// Whether the app said how it went: `false` when it could not be asked
+    /// or understood, so nobody knows whether it was carried out.
+    #[serde(default)]
+    pub answered: bool,
 }
 
 /// One result of `GET /api/v1/apps/search`.
