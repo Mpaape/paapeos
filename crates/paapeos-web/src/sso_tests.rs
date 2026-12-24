@@ -108,6 +108,7 @@ impl IdentityProvider for Fake {
             id_token_signing_alg_values_supported: None,
             authorization_response_iss_parameter_supported: Some(true),
             backchannel_logout_supported: Some(true),
+            claims_supported: self.claims.clone(),
         })
     }
 

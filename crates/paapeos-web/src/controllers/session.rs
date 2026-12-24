@@ -60,6 +60,13 @@ pub(crate) async fn login_page(
     Query(query): Query<NextQuery>,
 ) -> Response {
     let next = safe_local_path(query.next.as_deref().unwrap_or("/"));
+    let mut path = format!("/login?next={}", crate::percent_encode(&next));
+    if matches!(query.why.as_str(), "ended" | "unsaved" | "out") {
+        path.push_str(&format!("&why={}", query.why));
+    }
+    if let Some(there) = sso::at_the_provider_s_host(&state, &headers, &path) {
+        return (StatusCode::FOUND, [(header::LOCATION, there)]).into_response();
+    }
     let why = match query.why.as_str() {
         "ended" => LoginProblem::Ended,
         "unsaved" => LoginProblem::NotSaved,

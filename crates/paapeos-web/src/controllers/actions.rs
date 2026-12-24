@@ -10,7 +10,9 @@ use axum::extract::State;
 use axum::http::{header, HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Redirect, Response};
 use axum::{Extension, Form, Json};
-use paapeos_app::actions::catalog::{EXPOSURE_APPLY, MEDIA_WATCH, RESTART, STUDY_NEW_DECK};
+use paapeos_app::actions::catalog::{
+    EXPOSURE_APPLY, MEDIA_WATCH, PEOPLE_SET, RESTART, STUDY_NEW_DECK,
+};
 use paapeos_app::actions::{confirmed, CallError, Called};
 use paapeos_app::apps::{clean_to, sent_values, Filled};
 use paapeos_app::pool::PoolError;
@@ -616,7 +618,9 @@ async fn call_from_screen(state: &Shared, tx: &Texts<'_>, command: Command, valu
             .and_then(|spec| spec.params.iter().find(|p| p.name == name))
             .map(|param| param.kind);
         let value = match kind {
-            _ if text.is_empty() => continue,
+            // The accounts of a person are all in the field: left empty, it
+            // takes the last one out.
+            _ if text.is_empty() && !(action == PEOPLE_SET && name == "accounts") => continue,
             Some(ParamKind::Integer) => text
                 .trim()
                 .parse::<i64>()

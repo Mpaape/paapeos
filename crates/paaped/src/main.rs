@@ -225,7 +225,7 @@ async fn serve(
         pool_kubernetes,
         uses_legacy_providers,
         policy,
-        people: _,
+        people,
     } = file_settings.clone();
     if uses_legacy_providers {
         tracing::warn!("{}: {}", cli.config.display(), legacy::DEPRECATION);
@@ -279,7 +279,17 @@ async fn serve(
         &http,
     )
     .map_err(|error| anyhow::anyhow!("[updates]: {error}"))?;
-    let warnings = config_warnings(&config, &services, state_settings.path.is_some());
+    let mut warnings = config_warnings(&config, &services, state_settings.path.is_some());
+    if cli.check {
+        // Only a warning: people may have accounts given in Settings, which
+        // this does not read. The server itself refuses to start.
+        warnings.extend(
+            auth_settings
+                .oidc
+                .as_ref()
+                .and_then(|oidc| oidc.lets_somebody_in(&people).err()),
+        );
+    }
     for warning in &warnings {
         tracing::warn!("{}: {warning}", cli.config.display());
     }
@@ -333,6 +343,16 @@ async fn serve(
     if ignored.is_some() && !people_only.is_empty() {
         effective = merged_settings(&file, &people_only, &http).map_err(anyhow::Error::msg)?;
     }
+    if let Some(oidc) = &auth_settings.oidc {
+        let empty = oidc.lets_somebody_in(&effective.people);
+        // Accounts may have been given, and taken out again, in Settings:
+        // what was changed there never keeps the server from starting.
+        match (empty, loaded.overlay.people.is_empty()) {
+            (Err(error), true) => anyhow::bail!("{error}"),
+            (Err(error), false) => tracing::warn!("{error}"),
+            (Ok(()), _) => {}
+        }
+    }
     let mut auth = auth
         .with_sessions(
             stores.sessions.clone(),
@@ -348,12 +368,16 @@ async fn serve(
     auth.reconcile_roster_access("settings").await;
     if let Some((config, provider)) = sso {
         tracing::info!(issuer = %config.issuer, "[auth.oidc] single sign-on is on");
-        auth = auth.with_sso(Sso::new(
+        let sso = Sso::new(
             config,
             Arc::new(provider),
             stores.audit.clone(),
             stores.state.clone(),
-        ));
+        );
+        sso.recall_accounts().await.map_err(|error| {
+            anyhow::anyhow!("[auth.oidc]: the accounts people signed in with: {error}")
+        })?;
+        auth = auth.with_sso(sso);
     }
     match auth.mode() {
         AuthMode::Open => tracing::warn!(
