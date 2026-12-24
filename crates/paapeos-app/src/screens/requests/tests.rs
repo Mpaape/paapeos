@@ -298,12 +298,12 @@ async fn each_request_is_in_its_group_and_says_where_it_is() {
         Some("The download stopped.")
     );
     assert!(
-        stopped.lines[0].starts_with("It may start again"),
+        stopped.lines[0].starts_with("It may resume automatically"),
         "{stopped:?}"
     );
     assert_eq!(
         titled(attention, "Refused").lines,
-        ["Ask whoever looks after the house why."]
+        ["Ask the administrator why."]
     );
 
     let arrived = group(&screen, "Arrived");
@@ -328,7 +328,7 @@ async fn each_request_is_in_its_group_and_says_where_it_is() {
     );
     assert_eq!(
         label("Elsewhere"),
-        (Some("Already in the house".into()), None)
+        (Some("Already in the library".into()), None)
     );
 }
 
@@ -355,7 +355,7 @@ async fn a_manager_that_did_not_answer_is_named_and_nothing_is_claimed() {
     assert_eq!(said(&screen), ["Asks did not answer."]);
     let (_, screen) = view.media_ask_screen(&tx, Some("film")).await;
     assert_eq!(said(&screen), ["The request search did not answer."]);
-    assert_eq!(group(&screen, "In the house").len(), 1);
+    assert_eq!(group(&screen, "In the library").len(), 1);
 }
 
 #[tokio::test]
@@ -431,7 +431,7 @@ async fn who_may_ask_gets_a_button_behind_a_question_and_a_series_asks_every_sea
     let (_, screen) = view
         .media_ask_screen(&texts(&i18n, &asker), Some("film"))
         .await;
-    let house_first = group(&screen, "In the house");
+    let house_first = group(&screen, "In the library");
     assert_eq!(house_first[0].subtitle.as_deref(), Some("Film, 2021"));
     assert_eq!(
         house_first[0].target,
@@ -460,7 +460,7 @@ async fn who_may_ask_gets_a_button_behind_a_question_and_a_series_asks_every_sea
             target: Target::MediaRequests,
         }
     );
-    assert_eq!(states[3].1, &Cell::text("Already in the house"));
+    assert_eq!(states[3].1, &Cell::text("Already in the library"));
 }
 
 #[tokio::test]
@@ -496,7 +496,7 @@ async fn a_search_says_when_there_is_nothing_and_waits_for_a_text() {
     let (_, screen) = view.media_ask_screen(&tx, None).await;
     assert_eq!(screen.blocks.len(), 1, "{screen:?}");
     let (_, screen) = view.media_ask_screen(&tx, Some("nothing")).await;
-    assert_eq!(said(&screen), ["We found nothing with that name."]);
+    assert_eq!(said(&screen), ["Nothing was found with that name."]);
     let long = "x".repeat(121);
     let (_, screen) = view.media_ask_screen(&tx, Some(&long)).await;
     assert_eq!(said(&screen), ["Search by a name of up to 120 characters."]);
@@ -564,7 +564,7 @@ fn a_title_offers_its_missing_seasons_and_the_language_of_a_subtitle() {
         [
             "A road.",
             "Next episode: 14 January 2099",
-            "In the house: Season 1",
+            "In the library: Season 1",
             "Already asked for: Season 2",
         ]
     );

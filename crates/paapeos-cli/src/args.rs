@@ -434,7 +434,7 @@ pub enum Command {
         #[command(subcommand)]
         command: Option<UpdatesCommand>,
     },
-    /// The smart home: how the house is, what needs you, every device; or
+    /// The smart home: its state, what needs attention, every device; or
     /// an action on one device (operators; audited).
     Home {
         /// What to do; nothing to show the home.
@@ -469,7 +469,7 @@ pub enum Command {
         #[command(subcommand)]
         command: NetCommand,
     },
-    /// Who may reach each service, and the house's certificates (ADR 33):
+    /// Who may reach each service, and the server's certificates (ADR 33):
     /// one service in detail, declare its reach, apply it (operators).
     /// Alone, what to look at.
     Security {
@@ -477,7 +477,7 @@ pub enum Command {
         #[command(subcommand)]
         command: Option<SecurityCommand>,
     },
-    /// Trust the house's certificate authority on this machine (Linux,
+    /// Trust the server's certificate authority on this machine (Linux,
     /// macOS, Windows): status, install, remove. Installing and removing
     /// need an administrator.
     Trust {
@@ -498,7 +498,7 @@ pub enum Command {
         #[arg(long, global = true, value_name = "N")]
         version: Option<u64>,
     },
-    /// The people of the house (ADR 44, 49): add, rename, set the role,
+    /// The users of the server (ADR 44, 49): add, rename, set the role,
     /// choose what they see, let their devices in, link their accounts,
     /// remove; and the programs. Alone, the list.
     People {
@@ -1369,9 +1369,9 @@ pub enum UpdatesCommand {
         #[arg(long)]
         item: Option<String>,
     },
-    /// The programs the server keeps for the house's devices.
+    /// The programs the server keeps for the network's devices.
     Programs,
-    /// Keep a program of an index for the house's devices: the server
+    /// Keep a program of an index for the network's devices: the server
     /// downloads it, checks it and offers it to them.
     Keep {
         /// The index's id, such as `paapeos` for the project's.
@@ -1568,7 +1568,7 @@ pub enum StudyCommand {
 #[derive(Debug, Clone, Subcommand)]
 pub enum HomeCommand {
     /// Act on one device: on, off, dim (a value from 1 to 100),
-    /// `set_temperature` (a value) or `run_scene`. What opens the house asks for
+    /// `set_temperature` (a value) or `run_scene`. What opens the home asks for
     /// a confirmation first.
     Act {
         /// The device's id, such as `light.kitchen`.
@@ -1577,7 +1577,7 @@ pub enum HomeCommand {
         action: String,
         /// The brightness or the temperature.
         value: Option<f64>,
-        /// Confirm without asking, for what opens the house.
+        /// Confirm without asking, for what opens the home.
         #[arg(long, short = 'y')]
         yes: bool,
     },
@@ -1915,7 +1915,7 @@ pub enum PeopleCommand {
     /// link, change it (ADR 49). paapeOS shows or hides the entry; the
     /// service itself decides who gets in at its own address.
     Access {
-        /// Their name; or give --household.
+        /// Their name; or give --household for all users.
         #[arg(required_unless_present = "household", conflicts_with = "household")]
         name: Option<String>,
         /// Everyone who signs in as a person, instead of one person.
@@ -1962,13 +1962,13 @@ pub enum SecurityCommand {
         id: String,
     },
     /// Declare how far a service may be reached: house, vpn or internet.
-    /// Opening beyond the house needs a reason and sign-in in front of it.
+    /// Opening beyond the local network needs a reason and sign-in in front of it.
     Declare {
         /// The service's id.
         id: String,
         /// house, vpn or internet.
         reach: String,
-        /// Why; required to open beyond the house.
+        /// Why; required to open beyond the local network.
         #[arg(long, default_value = "")]
         reason: String,
         /// The opening ends after this many days.
@@ -1996,10 +1996,10 @@ pub enum SecurityCommand {
 /// What `paapeos trust` does.
 #[derive(Debug, Clone, Subcommand)]
 pub enum TrustCommand {
-    /// The house's authority, its fingerprint, and whether this machine
+    /// The server's authority, its fingerprint, and whether this machine
     /// trusts it.
     Status,
-    /// Install the house's authority into this machine's store.
+    /// Install the server's authority into this machine's store.
     Install {
         /// Print every step, and do nothing.
         #[arg(long)]
@@ -2012,7 +2012,7 @@ pub enum TrustCommand {
         #[arg(long, short = 'y')]
         yes: bool,
     },
-    /// Remove the house's authority from this machine's store.
+    /// Remove the server's authority from this machine's store.
     Remove {
         /// Print every step, and do nothing.
         #[arg(long)]

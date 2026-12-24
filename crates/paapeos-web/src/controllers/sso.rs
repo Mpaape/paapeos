@@ -55,8 +55,9 @@ fn clear_state_cookie() -> String {
 /// `SameSite=Strict` cookie would not come along), and before the provider
 /// (browsers check every redirect after a form against `form-action`, so a
 /// provider that sends the browser through another origin, a separate login
-/// host or an upstream provider, would be blocked by this site's policy).
-fn moving_on(mut response: Response, url: &str) -> Response {
+/// host or an upstream provider, would be blocked by this site's policy; the
+/// same holds for an application behind the reverse proxy, ADR 85).
+pub(super) fn moving_on(mut response: Response, url: &str) -> Response {
     if let Ok(refresh) = HeaderValue::from_str(&format!("0;url={url}")) {
         response
             .headers_mut()

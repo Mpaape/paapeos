@@ -79,6 +79,8 @@ h1 { min-height: 32px; font-size: 24px; line-height: 32px; font-weight: 760; fon
 .close:hover { color: #fff; }
 .close svg { width: 20px; height: 20px; }
 b { color: var(--text); font-weight: 650; }
+.labelled { display: flex; gap: var(--g3); }
+.labelled b { min-width: 0; overflow-wrap: anywhere; }
 .label { display: block; margin-top: var(--g4); color: var(--muted); font-size: 14px; line-height: 20px; font-weight: 600; }
 .zone .label { margin-top: var(--g4); }
 .asks .zone .label { color: var(--text); font-size: 16px; line-height: 24px; font-weight: 650; }

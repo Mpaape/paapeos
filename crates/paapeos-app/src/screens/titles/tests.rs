@@ -258,7 +258,7 @@ async fn the_home_opens_with_what_was_being_watched_then_each_shelf_in_order() {
         [
             ("", CardStyle::Feature),
             ("Continue watching", CardStyle::Still),
-            ("Just arrived", CardStyle::Shelf),
+            ("Recently added", CardStyle::Shelf),
             ("Series at home", CardStyle::Shelf),
             ("Films", CardStyle::Shelf),
             // The way to the search, under the shelves.
@@ -327,7 +327,7 @@ async fn before_anyone_starts_the_newest_is_large_and_the_rest_also_arrived() {
     let (_, screen) = house(vec![fresh]).media_home_screen(&tx).await;
     let sets = sets(&screen);
     let hero = &sets[0].2[0];
-    assert_eq!(hero.eyebrow.as_deref(), Some("Chegou há pouco"));
+    assert_eq!(hero.eyebrow.as_deref(), Some("Adicionados recentemente"));
     assert_eq!(hero.subtitle.as_deref(), Some("Série, 2 temporadas"));
     assert_eq!(hero.footer.as_deref(), Some("Ver"));
     assert!(hero.meters.is_empty());

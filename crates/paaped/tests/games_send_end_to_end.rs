@@ -149,7 +149,7 @@ people = { viewer = "operate" }
     assert_eq!(answer(&lab, &living, &third, "not_now").await, 204);
     let (state, said) = became(&lab, &third).await;
     assert_eq!(state, "failed");
-    assert_eq!(said, "Not now, was the answer on Living room.");
+    assert_eq!(said, "Declined on Living room.");
 
     let audit = lab.audit().await;
     let has = |actor: &str, action: &str, ok: fn(&AuditOutcome) -> bool| {

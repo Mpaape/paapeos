@@ -31,7 +31,7 @@ crate documentation.
 - [Put the apps paapeOS lists behind the same provider](how-to/put-apps-behind-the-same-provider.md): their own OpenID Connect, or forward authentication
 - [Allow the restart action](how-to/allow-restart.md)
 - [See and run the lab's network services](how-to/see-and-run-network-services.md): DNS filters, ways in from outside, firewalls
-- [Trust the house](how-to/trust-the-house.md): certificates without warnings, an authority limited to the house, trusting it on each device
+- [Trust the server's certificate](how-to/trust-the-house.md): certificates without warnings, an authority limited to the local names, trusting it on each device
 - [Keep services in the house](how-to/keep-services-in-the-house.md): what reaches each service, opening one on purpose, applying a reach
 - [Enrol a machine in the pool](how-to/enroll-a-machine.md) on Linux, macOS and Windows
 - [Use a phone as a machine](how-to/use-a-phone-as-a-machine.md): an Android phone, enrolled from a QR code, and how to look after it
@@ -50,7 +50,7 @@ crate documentation.
 - [Run paapeOS as a desktop application](how-to/run-the-desktop-client.md) on Linux, Windows and macOS: the shell in its own window, signed in by approval, services in windows of their own
 - [Put paapeOS on a television](how-to/try-the-tv-prototype.md): Android TV or Samsung, from a release, or built and packed by you
 - [Set up personal sections](how-to/set-up-personal-sections.md): finance, health, library and news, with who may see them
-- [Open the household to its people](how-to/open-the-household-to-its-people.md): each member's own messages, photos and decks, the house and the games, with buttons
+- [Give users access](how-to/open-the-household-to-its-people.md): each member's own messages, photos and decks, the smart home and the games, with buttons
 - [Read the failures people report](how-to/read-reports.md): what a report holds, where operators read it, solving one and opening an issue
 - [Play games](how-to/play-games.md): a RomM library with each person's saves, gaming computers woken and streamed with Sunshine and Moonlight, and what is still to be proved
 - [Set up e-mail, push and webhooks](how-to/set-up-communications.md): routes, quiet hours, digests, dead and uncertain deliveries
@@ -96,7 +96,7 @@ crate documentation.
 - [Architecture](explanation/architecture.md): the hexagon, a request end to end, where a change belongs
 - [Widgets and apps](explanation/widgets-and-apps.md): layers and integration levels
 - [Services and adapters](explanation/services-and-adapters.md): how paapeOS grows without changing the kernel
-- [The modules of the house](explanation/modules.md): the question each answers, its API today and the open programs that can stand behind it
+- [The modules](explanation/modules.md): the question each answers, its API today and the open programs that can stand behind it
 - [UI in blocks](explanation/ui-blocks.md): one screen contract for every front end
 - [Security model](explanation/security.md): threat model, tokens, single sign-on, actions and audit
 - [How paapeOS keeps the lab patched](explanation/updates.md): three ports, one pure decision, runs that can always be finished

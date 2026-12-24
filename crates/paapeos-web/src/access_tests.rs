@@ -1005,7 +1005,7 @@ async fn a_command_with_a_place_goes_there_while_it_still_runs() {
     )
     .await;
     assert!(
-        shown.body.contains("It is still under way."),
+        shown.body.contains("Requested; still in progress."),
         "{}",
         shown.body
     );

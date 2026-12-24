@@ -227,6 +227,11 @@ fn ways(cx: &Ctx, page: &SignIn) -> Html {
     }
 }
 
+/// One fact with its name before it: "Address  grafana.example.org".
+pub(crate) fn labelled(label: &str, value: &str) -> Html {
+    html! { p class="labelled" { span { (label) } b { (value) } } }
+}
+
 fn back(cx: &Ctx, href: &str) -> Html {
     html! { a href=(href) { (cx.t("auth.back")) } }
 }
@@ -352,16 +357,25 @@ pub(crate) fn sign_in(cx: &Ctx, page: &SignIn) -> Html {
 }
 
 fn ordinary(cx: &Ctx, page: &SignIn, said: &dyn Fn(Html) -> Html) -> Html {
-    let title = cx.t("auth.title");
+    // Signing in for an application says which, and where it is (ADR 85).
+    let application = crate::controllers::forward_auth::application_of(cx.forward_auth, page.next);
+    let title = match application {
+        Some(app) => cx.t("auth.continue_to").replace("{app}", app.shown()),
+        None => cx.t("auth.title").to_string(),
+    };
+    let title = title.as_str();
     if let (Some(provider), With::Any) = (page.provider, page.with) {
         let panel = Panel {
             title,
             close: None,
             frame: Frame::Base,
-            zone: said(sentence(
-                &cx.t("auth.with_provider_lead")
-                    .replace("{provider}", provider),
-            )),
+            zone: said(match application {
+                Some(app) => labelled(cx.t("auth.address"), &app.host),
+                None => sentence(
+                    &cx.t("auth.with_provider_lead")
+                        .replace("{provider}", provider),
+                ),
+            }),
             acts: html! {
                 (provider_button(cx, provider, page.next, page.remembers))
                 (link(&onward("/login?with=device", page.next), cx.t("auth.with_device"), false))
@@ -377,6 +391,7 @@ fn ordinary(cx: &Ctx, page: &SignIn, said: &dyn Fn(Html) -> Html) -> Html {
         close: None,
         frame: Frame::Base,
         zone: html! {
+            @if let Some(app) = application { (labelled(cx.t("auth.address"), &app.host)) }
             form id=(form) method="post" action=(DEVICE_LOGIN_PATH) {
                 input type="hidden" name="next" value=(page.next);
                 (name_field(cx, page.name, page.problem.is_some()))

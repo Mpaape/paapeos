@@ -841,7 +841,7 @@ async fn the_catalogue_action_follows_the_watch_to_its_end() {
             "en",
             "Looking for that device…",
             OperationState::Failed,
-            "That device is no longer there.",
+            "That device is no longer available.",
         ),
     ] {
         let Called::Ran(answer) = call(operator.clone(), player, lang).await.unwrap() else {
@@ -935,7 +935,7 @@ fn a_person_reads_where_a_title_stands() {
         (
             status(WatchState::Open, Some(WatchReason::NoPlayer), None),
             Ko,
-            "That device is no longer there.",
+            "That device is no longer available.",
         ),
         (
             status(WatchState::Failed, Some(WatchReason::Refused), one),

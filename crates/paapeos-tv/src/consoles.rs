@@ -271,10 +271,7 @@ mod tests {
             status(found.remove(0)),
             (Health::Unknown, "On HDMI 2".into())
         );
-        assert_eq!(
-            status(saturn(true, false)).1,
-            "Ask who looks after the house"
-        );
+        assert_eq!(status(saturn(true, false)).1, "Ask the administrator");
         assert_eq!(
             status(saturn(false, true)),
             (Health::Down, "Its converter is not answering".into())
