@@ -381,7 +381,8 @@ pub(crate) async fn wallpaper(State(state): State<Shared>, Path(file): Path<Stri
 const SCRIPT: &str = include_str!("../../assets/shell/shell.js");
 const STYLESHEET: &str = include_str!("../../assets/shell/shell.css");
 
-/// `GET /shell/assets/{file}`: the shell's script and stylesheet.
+/// `GET /shell/assets/{file}`: the shell's script, its stylesheet and the
+/// icons a row may name.
 pub(crate) async fn asset(State(state): State<Shared>, Path(file): Path<String>) -> Response {
     if !enabled(&state) {
         return StatusCode::NOT_FOUND.into_response();
@@ -389,6 +390,7 @@ pub(crate) async fn asset(State(state): State<Shared>, Path(file): Path<String>)
     let (kind, body) = match file.as_str() {
         "shell.js" => ("text/javascript; charset=utf-8", SCRIPT),
         "shell.css" => ("text/css; charset=utf-8", STYLESHEET),
+        "icons.svg" => ("image/svg+xml", icons::sheet()),
         _ => return StatusCode::NOT_FOUND.into_response(),
     };
     (

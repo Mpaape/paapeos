@@ -11,12 +11,16 @@
 //! provider cannot move the cursor or recolour the terminal.
 
 use crate::text::{clean, pad, truncate, width};
+use crate::Texts;
 use paapeos_core::apps::{is_app_action, FIELD_PREFIX};
 use paapeos_core::model::{Health, Module, WorkloadKind, WorkloadRef};
 use paapeos_core::pool::{MachineId, TaskId};
 use paapeos_core::presentation::chart::{height, scale};
+use paapeos_core::presentation::days::{state_key, weeks};
+use paapeos_core::presentation::icons::mark_key;
 use paapeos_core::presentation::ui::{
-    Block, Card, CardStyle, Cell, ChartStyle, Command, Field, Screen, Series, Target, Tone,
+    Axis, Block, Card, CardStyle, Cell, ChartStyle, Command, DaySeries, DayState, Field, Mark,
+    Screen, Series, Target, Tone,
 };
 use serde_json::{Map, Value};
 
@@ -423,6 +427,141 @@ fn table(
     }
 }
 
+/// The shape of a row's mark; `None` for one this build does not know.
+fn mark_sign(mark: Mark) -> Option<(&'static str, Role)> {
+    Some(match mark {
+        Mark::Todo => ("○", Role::Muted),
+        Mark::Done => ("●", Role::Plain),
+        Mark::Active => ("◉", Role::Accent),
+        Mark::Waiting => ("◌", Role::Muted),
+        _ => return None,
+    })
+}
+
+/// Whether a card says at a glance what a row says (ADR 87).
+fn is_row(card: &Card, style: CardStyle) -> bool {
+    style == CardStyle::Row && (card.icon.is_some() || card.mark.is_some() || card.value.is_some())
+}
+
+/// The first line of a row: its mark and the mark's word, its title and what
+/// is said of it, without its value.
+fn row_title(card: &Card, texts: Option<&Texts>) -> Line {
+    let mut line = Line::default();
+    let (sign, role) = card.mark.and_then(mark_sign).unwrap_or(("•", Role::Muted));
+    line.spans.push(Span::new(format!("{sign} "), role));
+    if let (Some(texts), Some(key)) = (texts, card.mark.and_then(mark_key)) {
+        line.spans
+            .push(Span::new(format!("{}  ", texts.t(key)), Role::Muted));
+    }
+    line.spans.push(Span::new(clean(&card.title), Role::Strong));
+    if let Some(eyebrow) = &card.eyebrow {
+        line.spans
+            .push(Span::new(format!("  {}", clean(eyebrow)), Role::Muted));
+    }
+    if let Some(status) = &card.status {
+        let (symbol, role) = health_mark(status.health);
+        line.spans.push(Span::new(
+            format!("  {symbol} {}", clean(&status.label)),
+            role,
+        ));
+    }
+    line
+}
+
+/// The rows of a list, one under another, their values in one column at the
+/// end of the longest title that leaves them room.
+fn rows(cards: &[Card], columns: usize, texts: Option<&Texts>, out: &mut Vec<Line>) {
+    let titles: Vec<Line> = cards.iter().map(|card| row_title(card, texts)).collect();
+    let value = |card: &Card| card.value.as_deref().map(clean).unwrap_or_default();
+    let widest = cards.iter().map(|card| width(&value(card))).max();
+    let room = columns
+        .min(CHART_COLUMNS)
+        .saturating_sub(widest.unwrap_or(0) + 2);
+    let ends = titles.iter().map(|line| width(&line.plain()));
+    let end = ends.filter(|end| *end <= room).max().unwrap_or(0);
+    for (card, mut title) in cards.iter().zip(titles) {
+        let said = value(card);
+        if !said.is_empty() {
+            let gap = end.saturating_sub(width(&title.plain())) + 2;
+            title
+                .spans
+                .push(Span::new(format!("{}{said}", " ".repeat(gap)), Role::Plain));
+        }
+        title.action = card_action(card);
+        out.push(title);
+        card_details(card, out);
+    }
+}
+
+/// The shape of a day of a board.
+fn day_sign(state: DayState) -> (&'static str, Role) {
+    match state {
+        DayState::Done => ("■", Role::Accent),
+        DayState::Rest => ("▬", Role::Plain),
+        _ => ("□", Role::Muted),
+    }
+}
+
+/// A board of days: seven to a line, a line for each series when there are
+/// several, what each shape is, and the same in words.
+fn days(
+    first: &str,
+    series: &[DaySeries],
+    summary: &str,
+    texts: Option<&Texts>,
+    out: &mut Vec<Line>,
+) {
+    let cells = |line: &mut Line, week: &[Option<DayState>]| {
+        for state in week {
+            let (sign, role) = state.map_or((" ", Role::Muted), day_sign);
+            line.spans.push(Span::new(format!(" {sign} "), role));
+        }
+    };
+    if let [one] = series {
+        for week in weeks(first, &one.days) {
+            let mut line = Line::of(" ", Role::Plain);
+            cells(&mut line, &week);
+            out.push(line);
+        }
+    } else {
+        let labels: Vec<String> = series.iter().map(|one| clean(&one.label)).collect();
+        let label_width = labels.iter().map(|label| width(label)).max().unwrap_or(0);
+        for (label, one) in labels.iter().zip(series) {
+            let mut line = Line::of(
+                format!("  {} ", pad(label, label_width, false)),
+                Role::Plain,
+            );
+            let week: Vec<Option<DayState>> = one.days.iter().copied().map(Some).collect();
+            cells(&mut line, &week);
+            out.push(line);
+        }
+    }
+    if let (Some(texts), true) = (texts, series.iter().any(|one| !one.days.is_empty())) {
+        let mut key = Line::of(" ", Role::Plain);
+        for state in [DayState::Done, DayState::Rest, DayState::Unsaid] {
+            let (sign, role) = day_sign(state);
+            key.spans.push(Span::new(format!(" {sign} "), role));
+            key.spans.push(Span::new(
+                format!("{} ", texts.t(state_key(state))),
+                Role::Muted,
+            ));
+        }
+        out.push(key);
+    }
+    out.push(Line::of(clean(summary), Role::Plain));
+}
+
+/// What a card opens, when it leads inside paapeOS.
+fn card_action(card: &Card) -> Option<LineAction> {
+    if card.url.is_some() {
+        return None;
+    }
+    match &card.target {
+        Some(target) if opens(target) => Some(LineAction::Place(target.clone())),
+        _ => card.module.map(LineAction::Open),
+    }
+}
+
 fn card(card: &Card, style: CardStyle, out: &mut Vec<Line>) {
     let mut title = Line::default();
     let (symbol, role) = match (&card.status, style) {
@@ -444,13 +583,13 @@ fn card(card: &Card, style: CardStyle, out: &mut Vec<Line>) {
             .spans
             .push(Span::new(format!("  {}", clean(&status.label)), role));
     }
-    if card.url.is_none() {
-        title.action = match &card.target {
-            Some(target) if opens(target) => Some(LineAction::Place(target.clone())),
-            _ => card.module.map(LineAction::Open),
-        };
-    }
+    title.action = card_action(card);
     out.push(title);
+    card_details(card, out);
+}
+
+/// The lines of a card under its first.
+fn card_details(card: &Card, out: &mut Vec<Line>) {
     if let Some(subtitle) = &card.subtitle {
         out.push(Line::of(format!("  {}", clean(subtitle)), Role::Plain));
     }
@@ -525,7 +664,7 @@ fn chart(
     style: ChartStyle,
     series: &[Series],
     summary: &str,
-    columns: usize,
+    (axis, columns): (Option<&Axis>, usize),
     out: &mut Vec<Line>,
 ) {
     heading(title, out);
@@ -560,6 +699,19 @@ fn chart(
             ],
             action: None,
         });
+    }
+    // The first and the last of its calendar periods, at the ends.
+    if let Some([first, .., last]) = axis.map(|axis| axis.labels.as_slice()) {
+        let (first, last) = (clean(first), clean(last));
+        let gap = times.min(room).saturating_sub(width(&first) + width(&last));
+        out.push(Line::of(
+            format!(
+                "{}{first}{}{last}",
+                " ".repeat(label_width + 4),
+                " ".repeat(gap.max(2))
+            ),
+            Role::Muted,
+        ));
     }
 }
 
@@ -706,6 +858,17 @@ pub fn blocks(blocks: &[Block]) -> Vec<Line> {
 /// scaled to.
 #[must_use]
 pub fn blocks_in(blocks: &[Block], columns: usize) -> Vec<Line> {
+    drawn(blocks, columns, None)
+}
+
+/// As [`blocks`], for what may hold blocks of an app: the marks of its rows
+/// and the days of its boards are also said, in the words of `texts`.
+#[must_use]
+pub fn blocks_said(blocks: &[Block], texts: &Texts) -> Vec<Line> {
+    drawn(blocks, terminal_columns(), Some(texts))
+}
+
+fn drawn(blocks: &[Block], columns: usize, texts: Option<&Texts>) -> Vec<Line> {
     let mut out: Vec<Line> = Vec::new();
     for block in blocks {
         let separated = !out.is_empty();
@@ -756,6 +919,10 @@ pub fn blocks_in(blocks: &[Block], columns: usize) -> Vec<Line> {
                 cards,
             } => {
                 heading(title, &mut out);
+                if cards.iter().any(|one| is_row(one, *style)) {
+                    rows(cards, columns, texts, &mut out);
+                    continue;
+                }
                 for (index, item) in cards.iter().enumerate() {
                     if index > 0 && !matches!(style, CardStyle::Poster | CardStyle::Shelf) {
                         out.push(Line::blank());
@@ -794,6 +961,7 @@ pub fn blocks_in(blocks: &[Block], columns: usize) -> Vec<Line> {
                 style,
                 series,
                 summary,
+                axis,
                 ..
             } => chart(
                 title,
@@ -801,9 +969,22 @@ pub fn blocks_in(blocks: &[Block], columns: usize) -> Vec<Line> {
                 *style,
                 series,
                 summary,
-                columns,
+                (axis.as_ref(), columns),
                 &mut out,
             ),
+            Block::Days {
+                title,
+                note,
+                first,
+                series,
+                summary,
+            } => {
+                heading(title, &mut out);
+                if let Some(note) = note {
+                    out.push(Line::of(clean(note), Role::Muted));
+                }
+                days(first, series, summary, texts, &mut out);
+            }
             // A search: the terminal does not fill it in, so it says which
             // command does.
             Block::Form {
@@ -868,6 +1049,15 @@ pub fn blocks_in(blocks: &[Block], columns: usize) -> Vec<Line> {
 pub fn screen(screen: &Screen) -> Vec<Line> {
     let mut out = vec![Line::of(clean(&screen.title), Role::Heading), Line::blank()];
     out.extend(blocks(&screen.blocks));
+    out
+}
+
+/// As [`screen`], for one that may hold blocks of an app
+/// ([`blocks_said`]).
+#[must_use]
+pub fn screen_said(screen: &Screen, texts: &Texts) -> Vec<Line> {
+    let mut out = vec![Line::of(clean(&screen.title), Role::Heading), Line::blank()];
+    out.extend(blocks_said(&screen.blocks, texts));
     out
 }
 
@@ -955,6 +1145,64 @@ mod tests {
              '{\"kind\":\"it\\u0027s \\u0024(due)\",\"month\":3}' bill=… sum=…\n"
         );
         assert!(blocks(&[form("study_add")]).is_empty());
+    }
+
+    #[test]
+    fn a_row_says_its_mark_and_ends_with_its_value() {
+        let texts = Texts::new(paapeos_core::presentation::i18n::Lang::Pt);
+        let row = |title: &str, mark, value: Option<&str>| Card {
+            title: title.into(),
+            mark,
+            value: value.map(Into::into),
+            ..Card::default()
+        };
+        let list = Block::Cards {
+            title: "Hoje".into(),
+            style: CardStyle::Row,
+            cards: vec![
+                row("Caminhar", Some(Mark::Todo), Some("3 de 5")),
+                row("Ler", Some(Mark::Done), Some("20 min")),
+                row("Dormir", Some(Mark::Active), None),
+                row("Consulta", Some(Mark::Waiting), Some("sexta")),
+            ],
+        };
+        let said = drawn(std::slice::from_ref(&list), 80, Some(&texts));
+        assert_eq!(
+            Paint { color: false }.lines(&said),
+            "Hoje\n\
+             ○ A fazer  Caminhar     3 de 5\n\
+             ● Feito  Ler            20 min\n\
+             ◉ Ativo  Dormir\n\
+             ◌ Aguardando  Consulta  sexta\n"
+        );
+    }
+
+    #[test]
+    fn a_board_of_days_is_three_shapes_and_its_words() {
+        use DayState::{Done, Rest, Unsaid};
+        let texts = Texts::new(paapeos_core::presentation::i18n::Lang::En);
+        let board = |series| Block::Days {
+            title: "Walks".into(),
+            note: None,
+            first: "2027-04-17".into(),
+            series,
+            summary: "Said in words.".into(),
+        };
+        let one = |label: &str, days: &[DayState]| DaySeries {
+            label: label.into(),
+            days: days.to_vec(),
+        };
+        let shown =
+            |series| Paint { color: false }.lines(&drawn(&[board(series)], 80, Some(&texts)));
+        // A Saturday, a Sunday, and the Monday under them.
+        assert_eq!(
+            shown(vec![one("", &[Done, Rest, Unsaid])]),
+            "Walks\n                 ■  ▬\n  □\n  ■ Done  ▬ Rest  □ No record\nSaid in words.\n"
+        );
+        assert_eq!(
+            shown(vec![one("Walk", &[Done, Done]), one("Read", &[Rest])]),
+            "Walks\n  Walk  ■  ■\n  Read  ▬\n  ■ Done  ▬ Rest  □ No record\nSaid in words.\n"
+        );
     }
 
     #[test]

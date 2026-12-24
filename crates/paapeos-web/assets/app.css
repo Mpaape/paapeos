@@ -258,6 +258,25 @@ td.wide { min-width: 180px; }
 .chart-key li.ser1::before { border-top-style: dashed; } .chart-key li.ser2::before { border-top-style: dotted; } .chart-key li.ser3::before { border-top-style: double; }
 .chart-key span { color: var(--ink); }
 .chart-times { display: flex; justify-content: space-between; gap: var(--sp-3); }
+/* The calendar periods of a chart (ADR 87), each under its point. */
+.chart-times.each { gap: 0; }
+.chart-times.each span { flex: 0 0 0; display: flex; justify-content: center; white-space: nowrap; }
+.chart-times.each span:first-child { justify-content: flex-start; } .chart-times.each span:last-child { justify-content: flex-end; }
+.bars ~ .chart-times.each span { flex: 1 1 0; justify-content: center; min-width: 0; }
+@media (min-width: 541px) and (max-width: 900px) { .chart-times.many span:nth-child(even) { visibility: hidden; } }
+@media (max-width: 540px) { .chart-times.many span:not(:nth-child(3n+1)) { visibility: hidden; } }
+/* What a row of an app says at a glance, and a board of days (ADR 87). */
+.row-mark { margin-right: 6px; color: var(--soft); font-size: var(--fs-sm); font-weight: 600; }
+.row-value { margin-left: auto; color: var(--soft); font-variant-numeric: tabular-nums; text-align: right; }
+table.days { width: auto; }
+.days th, .days td { padding: 5px 7px; border: 0; text-align: center; background: none; }
+.days tbody th { text-align: left; }
+.days tbody tr:hover { background: none; }
+.day { display: inline-block; vertical-align: middle; width: 22px; height: 22px; border-radius: 50%; border: 1.5px dashed var(--soft); }
+.day.done { border: 0; background: var(--accent); }
+.day.rest { border: 0; background: linear-gradient(var(--soft), var(--soft)) 50% / 100% 2.5px no-repeat, var(--surface-2); }
+.days-key { display: flex; flex-wrap: wrap; gap: var(--sp-2) var(--sp-4); margin: var(--sp-3) 0; padding: 0; list-style: none; color: var(--soft); font-size: var(--fs-sm); }
+.days-key .day { width: 16px; height: 16px; margin-right: var(--sp-2); }
 
 /* ---- States: empty, not configured, failed, loading, lost ------------- */
 .state { display: flex; gap: var(--sp-4); align-items: flex-start; padding: var(--sp-5); border: 1px solid var(--line); border-radius: var(--r-lg); background: var(--surface); color: var(--soft); }

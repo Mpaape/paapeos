@@ -18,7 +18,10 @@
 //! that implements [`App`], and [`run`] to serve it.
 //!
 //! A table's row may hold a [`button()`] of one of the app's own actions, and
-//! a [`form()`] asks a person for the values of one.
+//! a [`form()`] asks a person for the values of one. A [`row()`] says at a
+//! glance what it is, how it stands and how far it is; [`days()`] is a board
+//! of a person's days, and [`chart_by()`] a chart of them. An [`AppEvent`] may
+//! be for one person.
 //!
 //! An app built on it depends on this crate alone: the screen blocks, the
 //! manifest, `serde` and `serde_json` are re-exported.
@@ -56,6 +59,7 @@
 mod button;
 mod events;
 mod form;
+mod marks;
 mod protocol;
 #[cfg(feature = "router")]
 mod router;
@@ -64,6 +68,7 @@ mod secret;
 pub use button::{button, UndeclaredAction};
 pub use events::{EventLog, EVENTS_PER_PAGE};
 pub use form::form;
+pub use marks::{chart_by, days, row, utc_day, RowExt};
 pub use protocol::{
     paths, ActionAnswer, ActionRequest, AppError, AppEvent, Caller, EventsAnswer, Outcome,
     ScreenAnswer, SearchAnswer, SearchResult, HEADER_ACTOR, HEADER_PERSON, HEADER_REQUEST,

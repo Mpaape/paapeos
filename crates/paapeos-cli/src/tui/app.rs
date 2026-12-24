@@ -877,7 +877,7 @@ impl App {
         let mut wrapped = None;
         let result = result.map(|screen| {
             let blocks = render::one_button_a_line(screen.blocks);
-            let (rows, how) = Wrapped::new(render::blocks(&blocks), columns);
+            let (rows, how) = Wrapped::new(render::blocks_said(&blocks, &self.texts), columns);
             wrapped = Some(how);
             (clean(&screen.title), rows)
         });

@@ -596,7 +596,7 @@ async fn module_view(
         return ctx.json_value(&value);
     }
     let screen = client.screen(module).await?;
-    ctx.lines(&render::screen(&screen))
+    ctx.lines(&render::screen_said(&screen, ctx.texts))
 }
 
 /// A table block with translated headings.
