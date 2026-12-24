@@ -11,9 +11,8 @@
 use crate::auth::DeviceLoginError;
 use crate::controllers::device::tell_of_admission;
 use crate::Shared;
-use axum::extract::{ConnectInfo, Request, State};
+use axum::extract::{ConnectInfo, Request};
 use axum::http::{header, Method, StatusCode};
-use axum::middleware::Next;
 use axum::response::{IntoResponse, Response};
 use axum::Json;
 use paapeos_app::device_login::{DeviceError, Waiting};
@@ -115,17 +114,9 @@ pub struct ApproveBody {
     pub user: Option<String>,
 }
 
-/// Answers the server's own command, and lets every other request pass.
-pub(crate) async fn answer(State(state): State<Shared>, request: Request, next: Next) -> Response {
-    let Some(route) = request
-        .uri()
-        .path()
-        .strip_prefix(PREFIX)
-        .filter(|_| is_the_command(&state, &request))
-        .map(str::to_string)
-    else {
-        return next.run(request).await;
-    };
+/// Answers a request of the server's own command ([`is_the_command`]).
+pub(crate) async fn answer(state: Shared, request: Request) -> Response {
+    let route = request.uri().path().trim_start_matches(PREFIX).to_string();
     let mut response = match (request.method().clone(), route.as_str()) {
         (Method::GET, "requests") => standing(&state).await,
         (Method::POST, "answer") => match body(request).await {
@@ -136,7 +127,7 @@ pub(crate) async fn answer(State(state): State<Shared>, request: Request, next: 
             Some(body) => approved(&state, body).await,
             None => StatusCode::BAD_REQUEST.into_response(),
         },
-        _ => return next.run(request).await,
+        _ => StatusCode::NOT_FOUND.into_response(),
     };
     response.headers_mut().insert(
         header::CACHE_CONTROL,
@@ -145,9 +136,12 @@ pub(crate) async fn answer(State(state): State<Shared>, request: Request, next: 
     response
 }
 
-/// Whether `request` is the command's: from this machine, forwarded by
-/// nobody, with the key.
-fn is_the_command(state: &Shared, request: &Request) -> bool {
+/// Whether `request` is the command's: for one of its routes, from this
+/// machine, forwarded by nobody, with the key.
+pub(crate) fn is_the_command(state: &Shared, request: &Request) -> bool {
+    if !request.uri().path().starts_with(PREFIX) {
+        return false;
+    }
     let near = request
         .extensions()
         .get::<ConnectInfo<SocketAddr>>()
