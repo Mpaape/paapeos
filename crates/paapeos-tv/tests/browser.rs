@@ -386,7 +386,10 @@ fn answer(
         && name
             .bytes()
             .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'-' | b'_'));
-    let account = account(path, media, signed_in, told).map(str::to_owned);
+    let account = match path {
+        "/api/v1/device/code" => Some(asked(media)),
+        _ => account(path, media, signed_in, told).map(str::to_owned),
+    };
     let locked = media == Media::Codes;
     let media = match path {
         _ if media == Media::Following => {
@@ -527,6 +530,19 @@ fn answer(
     let _ = stream.write_all(&body);
 }
 
+/// What the server answers a television that asks to be let in, its QR code
+/// included, as `paapeos_web` draws it.
+fn asked(media: Media) -> String {
+    let interval = if media == Media::Nothing { 1 } else { 60 };
+    serde_json::json!({
+        "device_code": "secret", "user_code": "WDJB-MJHT",
+        "verification_uri": "https://paapeos.example.org/device",
+        "verification_uri_complete": "https://paapeos.example.org/device?code=WDJB-MJHT",
+        "expires_in": 300, "interval": interval, "verification_code": "47",
+        "qr_svg": include_str!("house/approval-link.svg").trim_end()})
+    .to_string()
+}
+
 /// Who is signed in and with what, whatever the server's age. The server of
 /// the house without media does not answer about its sessions.
 fn account(path: &str, media: Media, signed_in: bool, told: &Told) -> Option<&'static str> {
@@ -549,9 +565,6 @@ fn account(path: &str, media: Media, signed_in: bool, told: &Told) -> Option<&'s
             told.approved.store(true, Ordering::SeqCst);
             "{}"
         }
-        "/api/v1/device/code" if media == Media::Nothing => {
-            r##"{"device_code":"secret","user_code":"WDJB-MJHT","verification_uri":"https://paapeos.example.org/device","verification_uri_complete":"https://paapeos.example.org/device?code=WDJB-MJHT","expires_in":300,"interval":1,"verification_code":"47","qr_svg":"<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 41 41\" shape-rendering=\"crispEdges\"><rect width=\"41\" height=\"41\" fill=\"#ffffff\"/><path d=\"M4 4h7v7h-7zM30 4h7v7h-7zM4 30h7v7h-7z\" fill=\"#000000\"/></svg>"}"##
-        }
         "/api/v1/device/token" if told.approved.load(Ordering::SeqCst) => {
             r#"{"access_token":"another","token_type":"Bearer","expires_in":2592000,"session":"s2","name":"Bruno/Television","role":"member"}"#
         }
@@ -564,9 +577,6 @@ fn account(path: &str, media: Media, signed_in: bool, told: &Told) -> Option<&'s
                 {"id":"this-one","name":"Ana","role":"operator","kind":"device","device":"Television","approved_from":"Phone","reads":[],"remember":true,"created_at":"2026-12-14T18:00:00Z","last_used_at":"2026-12-15T08:10:00Z","expires_at":"2027-01-14T08:10:00Z","current":true}]}}"#
         }
         "/api/v1/sessions/this-one" => r#"{"id":1}"#,
-        "/api/v1/device/code" => {
-            r##"{"device_code":"secret","user_code":"WDJB-MJHT","verification_uri":"https://paapeos.example.org/device","verification_uri_complete":"https://paapeos.example.org/device?code=WDJB-MJHT","expires_in":300,"interval":60,"verification_code":"47","qr_svg":"<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 41 41\" shape-rendering=\"crispEdges\"><rect width=\"41\" height=\"41\" fill=\"#ffffff\"/><path d=\"M4 4h7v7h-7zM30 4h7v7h-7zM4 30h7v7h-7z\" fill=\"#000000\"/></svg>"}"##
-        }
         _ => return None,
     })
 }
