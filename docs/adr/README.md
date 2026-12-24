@@ -29,7 +29,7 @@ a new status.
 | [19](0019-screens-are-the-front-end-contract.md) | Front ends open places and run commands as the screen carried them | 2026-12-17 | Proposed, amended by 65 |
 | [20](0020-binaries-install-themselves-as-services.md) | The binaries install themselves as services | 2026-12-17 | Proposed |
 | [21](0021-public-contract-and-extension.md) | A public contract that does not break silently, and extension by a separate process | 2026-12-17 | Proposed, amended by 67 |
-| [22](0022-credentials-and-audience.md) | Credentials of programs, and who sees what | 2026-12-17 | Proposed, amended by 49, 52 and 84 |
+| [22](0022-credentials-and-audience.md) | Credentials of programs, and who sees what | 2026-12-17 | Proposed, amended by 49 and 52 |
 | [23](0023-action-catalog.md) | One action catalog, one execution path, operations that can be asked | 2026-12-17 | Proposed |
 | [24](0024-neutral-workloads.md) | Workloads in neutral words, from several sources, with their diagnosis | 2026-12-17 | Proposed |
 | [25](0025-personal-modules.md) | A module is a personal capability shown by a declared section; sensitive ones are private by default | 2026-12-17 | Proposed, amended by 49 |
@@ -38,7 +38,7 @@ a new status.
 | [28](0028-network-services.md) | Network services: product-neutral ports, confirmed actions, nothing exposed by itself | 2026-12-17 | Proposed |
 | [29](0029-studio.md) | The Studio: photos, images, videos and game builds on the lab's machines | 2026-12-17 | Proposed |
 | [30](0030-settings.md) | Settings: a checked overlay over the file, applied live | 2026-12-17 | Proposed |
-| [31](0031-household-people.md) | The household reaches its own things: whose data a section shows | 2026-12-17 | Proposed, amended by 49 and 52 |
+| [31](0031-household-people.md) | The household reaches its own things: whose data a section shows | 2026-12-17 | Proposed, amended by 49, 52 and 84 |
 | [32](0032-outbox-and-section-buttons.md) | The outbox as a screen, its retention, and buttons where a section asked for a command | 2026-12-17 | Proposed |
 | [33](0033-certificates-and-reach.md) | Certificates the house trusts, and services that stay in the house | 2026-12-17 | Proposed, amended by 55 |
 | [34](0034-updates.md) | Updates: what is installed, what is newer, what is vulnerable, fixed by policy | 2026-12-17 | Proposed |
