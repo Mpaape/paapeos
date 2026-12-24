@@ -2533,7 +2533,6 @@
 "install.blocked_allow" = "Permitir desta fonte"
 "programs.trust" = "Este servidor assina os próprios certificados: confie neles neste dispositivo"
 "programs.trust_if_warned" = "Se este dispositivo avisar sobre o certificado do servidor"
-"programs.qr_note" = "Leia com a câmera do celular. O celular entra primeiro, como em qualquer página deste servidor."
 "updates.title" = "Atualizações"
 "updates.item" = "Atualização"
 "updates.off" = "As atualizações estão desligadas"

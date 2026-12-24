@@ -813,3 +813,74 @@ profile_key = {}
         assert!(!page.contains(line) && !said.contains(line));
     }
 }
+
+/// What a browser on another device sees when it opens `path` of `lab` over
+/// http, through a proxy that says so.
+async fn opened_over_http(lab: &Lab, path: &str) -> reqwest::Response {
+    reqwest::Client::builder()
+        .redirect(reqwest::redirect::Policy::none())
+        .build()
+        .unwrap()
+        .get(format!("{}{path}", lab.url()))
+        .header("x-forwarded-proto", "http")
+        .header("accept", "text/html")
+        .header("user-agent", "Mozilla/5.0 (Linux; Android 15) Chrome/143.0")
+        .send()
+        .await
+        .unwrap()
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_page_opened_over_http_goes_to_https_or_to_the_certificate_first() {
+    const AT: &str = "https://paapeos.home.example.org";
+    let at = format!("public_url = \"{AT}\"");
+    let server = |extra: String| LabOptions {
+        extra,
+        server: at.clone(),
+        ..LabOptions::default()
+    };
+    let public = Lab::start_with("http-to-https", server(String::new())).await;
+    let sent = opened_over_http(&public, "/login?next=/apps").await;
+    assert_eq!(sent.status(), 308);
+    assert_eq!(sent.headers()["location"], format!("{AT}/login?next=/apps"));
+    // What a program sends is refused, and never sent on.
+    let refused = reqwest::Client::new()
+        .get(format!("{}/api/v1/whoami", public.url()))
+        .header("x-forwarded-proto", "http")
+        .bearer_auth(support::OPERATOR_TOKEN)
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(refused.status(), 400);
+    let refused: Value = refused.json().await.unwrap();
+    assert_eq!(refused["kind"], "https_required");
+    drop(public);
+
+    let (pem, der) = authority();
+    let files = TempDir::new("http-certificate");
+    let file = files.path().join("authority.pem");
+    std::fs::write(&file, &pem).unwrap();
+    let own = Lab::start_with(
+        "http-certificate",
+        server(format!(
+            "[[services]]\nid = \"authority\"\nadapter = \"certificate-files\"\n\
+             [services.options]\nauthority_file = {}\n",
+            toml_string(&file.display().to_string())
+        )),
+    )
+    .await;
+    let page = opened_over_http(&own, "/login?next=/apps").await;
+    assert_eq!(page.status(), 200);
+    assert!(!page.headers().contains_key("set-cookie"));
+    let page = page.text().await.unwrap();
+    assert!(page.contains("Certificate not recognised"), "{page}");
+    assert!(!page.contains("<form") && !page.contains(&fingerprint(&der)));
+    // The certificate itself, and the profile, are taken from there.
+    let certificate = opened_over_http(&own, "/trust/house.crt").await;
+    assert_eq!(certificate.text().await.unwrap().trim(), pem.trim());
+    let profile = opened_over_http(&own, "/trust/house.mobileconfig").await;
+    assert_eq!(
+        profile.headers()["content-type"],
+        "application/x-apple-aspen-config"
+    );
+}

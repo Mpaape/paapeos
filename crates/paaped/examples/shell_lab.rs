@@ -42,7 +42,13 @@
 //! - `asking`: a phone on the local network asks to be let in as Bo. Sign in
 //!   with the token and open `/device`: three codes to choose among;
 //! - `outside`: the same from another network: six digits to type;
-//! - `no-approver`: the operator signed in once and is signed in nowhere.
+//! - `no-approver`: the operator signed in once and is signed in nowhere;
+//! - `plain`: a server with no https;
+//! - `certificate`: one at `https://paapeos.homelab.example`, where nothing
+//!   answers, with a certificate of its own authority.
+//!
+//! For the last two, ask as another device would over http, with the header
+//! `X-Forwarded-Proto: http`: this computer itself counts as secure.
 //!
 //! With `PAAPEOS_LAB_APP` naming the `host:port` of a running app, an app
 //! may be installed from that address (the browser test installs the bookmarks
@@ -1728,6 +1734,7 @@ vpn_networks = ["100.64.0.0/10"]
 
 [updates]
 enabled = true
+keep_clients = false
 
 [comms]
 enabled = true
@@ -2223,11 +2230,29 @@ async fn serve(
     Ok(server)
 }
 
+/// The certificate of an authority made for this lab.
+fn authority() -> anyhow::Result<String> {
+    let mut params = rcgen::CertificateParams::new(Vec::<String>::new())?;
+    params
+        .distinguished_name
+        .push(rcgen::DnType::CommonName, "paapeOS lab");
+    params.is_ca = rcgen::IsCa::Ca(rcgen::BasicConstraints::Unconstrained);
+    Ok(params.self_signed(&rcgen::KeyPair::generate()?)?.pem())
+}
+
 /// A server with nothing on it but its door, in the state `door` names.
 async fn open_door(dir: &Path, door: &str, until_stdin_closes: bool) -> anyhow::Result<()> {
     anyhow::ensure!(
-        ["new", "asking", "outside", "no-approver"].contains(&door),
-        "--door is new, asking, outside or no-approver"
+        [
+            "new",
+            "asking",
+            "outside",
+            "no-approver",
+            "plain",
+            "certificate"
+        ]
+        .contains(&door),
+        "--door is new, asking, outside, no-approver, plain or certificate"
     );
     let new = door == "new";
     let state = dir.join("door.redb");
@@ -2240,9 +2265,28 @@ async fn open_door(dir: &Path, door: &str, until_stdin_closes: bool) -> anyhow::
     let port = lab_port(dir)?;
     let mut text = format!(
         "[server]\nlisten = \"127.0.0.1:{port}\"\npublic_url = \"http://127.0.0.1:{port}\"\nshell = true\n\
-         trusted_proxies = [\"127.0.0.1/32\"]\n\n[state]\npath = {}\n\n[auth]\nmode = \"token\"\n",
+         trusted_proxies = [\"127.0.0.1/32\"]\n\n[state]\npath = {}\n\n\
+         [updates]\nkeep_clients = false\n\n[auth]\nmode = \"token\"\n",
         toml_path(&state)
     );
+    let address = format!("public_url = \"http://127.0.0.1:{port}\"\n");
+    match door {
+        "plain" => text = text.replace(&address, ""),
+        "certificate" => {
+            text = text.replace(
+                &address,
+                "public_url = \"https://paapeos.homelab.example\"\n",
+            );
+            let file = dir.join("authority.pem");
+            std::fs::write(&file, authority()?)?;
+            text.push_str(&format!(
+                "\n[[services]]\nid = \"authority\"\nadapter = \"certificate-files\"\n\
+                 [services.options]\nauthority_file = {}\n",
+                toml_path(&file)
+            ));
+        }
+        _ => {}
+    }
     if new {
         text = text.replace("trusted_proxies = [\"127.0.0.1/32\"]\n", "");
     } else {

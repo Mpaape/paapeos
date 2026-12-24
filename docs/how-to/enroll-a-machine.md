@@ -46,7 +46,10 @@ PAAPEOS_ENROLMENT_TOKEN=paapeos_enrol_... paapeos-agent join --url https://paape
 
 `--ttl 15m` makes it shorter (at least one minute, at most seven days);
 `--server http://192.0.2.10:8080` uses another address when the machine
-reaches the server at one different from yours. The web interface does the
+reaches the server at one different from yours. A server whose `[server]
+public_url` is `https` refuses plain `http` from other machines
+([`https_required`](../reference/errors.md#https_required)): give the agent an
+`https` address then. The web interface does the
 same on `/pool/enrol`, with the one-line installers below the token. The
 token is shown once; treat it like a password until it is used.
 
@@ -159,7 +162,7 @@ paapeos pool label 3 trust=builds
   `--identity <any unique text>` on `join`, or the second is refused as
   a machine already in the pool.
 - **A server with an internal certificate authority**: download it from
-  `https://<your house>/trust/house.crt`, compare its SHA-256 fingerprint with
+  `https://<your server>/trust/house.crt`, compare its SHA-256 fingerprint with
   the one a device already in the house shows (Settings, Certificates), and
   `join --ca house.crt`.
 - **Machines that share their scratch storage** (an NFS export, say):

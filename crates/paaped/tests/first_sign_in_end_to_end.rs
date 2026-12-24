@@ -48,7 +48,7 @@ impl Server {
         let url = format!("http://127.0.0.1:{port}");
         let text = format!(
             "[server]\nlisten = \"127.0.0.1:{port}\"\npublic_url = \"{url}\"\ntrusted_proxies = [\"127.0.0.1/32\"]\n\n\
-             [state]\npath = {state}\n\n[auth]\nmode = \"token\"\n{more}\n"
+             [state]\npath = {state}\n\n[updates]\nkeep_clients = false\n\n[auth]\nmode = \"token\"\n{more}\n"
         );
         std::fs::write(&config, text).unwrap();
         let log = std::fs::File::create(dir.path().join("server.log")).unwrap();

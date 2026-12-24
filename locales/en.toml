@@ -2533,7 +2533,6 @@
 "install.blocked_allow" = "Allow from this source"
 "programs.trust" = "This server signs its own certificates: trust them on this device"
 "programs.trust_if_warned" = "If this device warns about the server's certificate"
-"programs.qr_note" = "Scan it with the phone's camera. The phone signs in first, as on any page of this server."
 "updates.title" = "Updates"
 "updates.item" = "Update"
 "updates.off" = "Updates are off"

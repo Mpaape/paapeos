@@ -76,15 +76,21 @@ impl Drop for Lab {
 impl Lab {
     /// The lab, which lets apps be installed from `app` when there is one.
     fn start(app: Option<&str>) -> Lab {
-        Lab::started_with(app.map(|app| ("PAAPEOS_LAB_APP", app)))
+        Lab::started_with(app.map(|app| ("PAAPEOS_LAB_APP", app)), None)
     }
 
     /// The lab behind a reverse proxy that asks it about a wiki.
     fn behind_a_proxy() -> Lab {
-        Lab::started_with(Some(("PAAPEOS_LAB_BEHIND_A_PROXY", PUBLIC)))
+        Lab::started_with(Some(("PAAPEOS_LAB_BEHIND_A_PROXY", PUBLIC)), None)
     }
 
-    fn started_with(variable: Option<(&str, &str)>) -> Lab {
+    /// A server with nothing on it but the pages of signing in, in one of
+    /// the lab's states.
+    fn at_the_door(state: &str) -> Lab {
+        Lab::started_with(None, Some(state))
+    }
+
+    fn started_with(variable: Option<(&str, &str)>, door: Option<&str>) -> Lab {
         let server = PathBuf::from(env!("CARGO_BIN_EXE_paaped"));
         let name = format!("shell_lab{}", std::env::consts::EXE_SUFFIX);
         let program = server.parent().unwrap().join("examples").join(name);
@@ -96,9 +102,15 @@ impl Lab {
         let dir = test_dir::TestDir::new("paapeos-shell-browser-");
         let mut command = Command::new(program);
         command.envs(variable);
+        // Each way of starting tells its address on a line of its own.
+        let address = match door {
+            Some(_) => "LOGIN_URL=",
+            None => "SHELL_URL=",
+        };
         let mut process = command
             .arg(dir.path())
             .arg("--until-stdin-closes")
+            .args(door.into_iter().flat_map(|state| ["--door", state]))
             .env("PAAPED", &server)
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
@@ -117,8 +129,9 @@ impl Lab {
                     panic!("the lab stopped:\n{}", String::from_utf8_lossy(&log))
                 })
                 .expect("a line");
-            if let Some(shell) = line.strip_prefix("SHELL_URL=") {
-                url = Some(shell.trim_end_matches("/shell").to_owned());
+            if let Some(at) = line.strip_prefix(address) {
+                let at = at.trim_end_matches("/shell").trim_end_matches("/login");
+                url = Some(at.to_owned());
             }
             for (key, kept) in [
                 ("TOKEN=", &mut token),
@@ -139,7 +152,11 @@ impl Lab {
             _dir: dir,
             url: url.unwrap(),
             token: token.unwrap(),
-            members: [ana.expect("ana's token"), bo.expect("bo's token")],
+            // The pages of signing in alone have no members.
+            members: [ana, bo].map(|token| match door {
+                None => token.expect("a member's token"),
+                Some(_) => String::new(),
+            }),
         }
     }
 }
@@ -168,7 +185,18 @@ impl Drop for Browser {
 
 impl Browser {
     fn start(chromium: &str) -> Browser {
+        Browser::start_with(chromium, None)
+    }
+
+    /// The same with `preferences` of its own, as somebody who changed the
+    /// settings has. The server's public name is this computer's.
+    fn start_with(chromium: &str, preferences: Option<&str>) -> Browser {
         let profile = test_dir::TestDir::new("paapeos-shell-chromium-");
+        if let Some(preferences) = preferences {
+            let first = profile.path().join("Default");
+            std::fs::create_dir_all(&first).expect("the profile");
+            std::fs::write(first.join("Preferences"), preferences).expect("its settings");
+        }
         let process = Command::new(chromium)
             .args([
                 "--headless",
@@ -179,7 +207,13 @@ impl Browser {
                 "--no-first-run",
                 "--hide-scrollbars",
                 "--remote-debugging-port=0",
+                // What is asked for over http is asked for over http.
+                "--disable-features=HttpsUpgrades",
             ])
+            .arg(format!(
+                "--host-resolver-rules=MAP {} 127.0.0.1",
+                PUBLIC.trim_start_matches("https://")
+            ))
             .arg(format!("--user-data-dir={}", profile.path().display()))
             .arg("about:blank")
             .stdout(Stdio::null())
@@ -2793,7 +2827,12 @@ fn no_page_is_wider_than_a_phone() {
         for (path, shown) in [
             ("/login?with=token", "#token"),
             ("/device", ".panel"),
-            ("/trust", ".code-box code"),
+            ("/trust", "h1"),
+            ("/get", ".rows .row"),
+            ("/get/android", ".system"),
+            ("/get/iphone", ".steps"),
+            ("/get/tv", ".steps"),
+            ("/get/computer", ".rows .row"),
         ] {
             browser.open(&format!("{base}{path}"));
             browser.wait_for(
@@ -2957,6 +2996,166 @@ fn signing_in_for_an_application_names_it_on_a_phone() {
             &format!("location.host === '{WIKI}' && location.pathname === '/.paapeos/enter' && /^\\?ticket=[\\w-]{{43}}$/.test(location.search)"),
         );
     }
+}
+
+/// The browser of a phone with Android, in Portuguese, whose requests reach
+/// the server with `more` headers.
+fn as_an_android_phone(browser: &mut Browser, more: &[(&str, &str)]) {
+    const ANDROID: &str = "Mozilla/5.0 (Linux; Android 10; K) AppleWebKit/537.36 \
+                           (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36";
+    browser.emulate(360, 740, true, false);
+    let mut headers = serde_json::json!({"Accept-Language": "pt"});
+    for (name, value) in more {
+        headers[*name] = (*value).into();
+    }
+    browser.call(
+        "Network.setExtraHTTPHeaders",
+        serde_json::json!({ "headers": headers }),
+    );
+    browser.call(
+        "Emulation.setUserAgentOverride",
+        serde_json::json!({"userAgent": ANDROID, "acceptLanguage": "pt"}),
+    );
+}
+
+/// Waits for the page called `title`, which is no wider than the phone and
+/// has what is pressed on it in sight.
+fn arrives(browser: &mut Browser, title: &str, pressed: &str) {
+    browser.wait_for(
+        title,
+        &format!(
+            "document.querySelector('h1')?.textContent === '{title}' \
+             && document.readyState === 'complete'"
+        ),
+    );
+    assert_eq!(sticking_out(browser), "", "{title}");
+    in_sight(browser, title, pressed, (360, 740));
+}
+
+/// Over plain http (ADR 86): a server with no https says so in the place of
+/// a form; one whose certificate is of its own authority leads through
+/// installing and comparing it, and goes on when https answers.
+#[test]
+fn a_page_opened_over_http_says_what_to_do_and_goes_on_by_itself() {
+    let Ok(chromium) = std::env::var("PAAPEOS_SHELL_CHROMIUM") else {
+        eprintln!("skipped: PAAPEOS_SHELL_CHROMIUM is not set");
+        return;
+    };
+    // This computer itself is secure to a browser: another name is not.
+    let over_http = |lab: &Lab| {
+        let port: u16 = lab.url.rsplit(':').next().unwrap().parse().unwrap();
+        (
+            port,
+            format!("{}:{port}", PUBLIC.replace("https:", "http:")),
+        )
+    };
+    let mut browser = Browser::start(&chromium);
+    as_an_android_phone(&mut browser, &[("X-Forwarded-Proto", "http")]);
+
+    let plain = Lab::at_the_door("plain");
+    let (_, base) = over_http(&plain);
+    browser.open(&format!("{base}/login"));
+    arrives(&mut browser, "Conexão sem HTTPS", ".acts .button");
+    assert_eq!(browser.eval("document.forms.length"), 0);
+    browser.shot("360-no-https");
+    drop(plain);
+
+    let lab = Lab::at_the_door("certificate");
+    let (port, base) = over_http(&lab);
+    browser.behind = port;
+    let unknown = "Certificado não reconhecido";
+    browser.open(&format!("{base}/get"));
+    arrives(&mut browser, unknown, ".acts .button");
+    assert_eq!(browser.eval("document.forms.length"), 0);
+    browser.shot("360-certificate");
+    browser.click("the download", ".button.primary");
+    arrives(
+        &mut browser,
+        "Instalar o certificado",
+        ".acts .button.primary",
+    );
+    let drawn = browser.eval("document.querySelector('.system').getAttribute('aria-label')");
+    let drawn = drawn.as_str().unwrap_or_default().to_owned();
+    assert!(drawn.starts_with("Tela do Android"), "{drawn}");
+    browser.wait_for(
+        "the download told once",
+        "location.search.includes('start=0')",
+    );
+    browser.shot("360-certificate-install");
+    // Installed: https answers now, and the page goes on to compare it.
+    let answers = serde_json::json!({"patterns": [{"urlPattern": format!("{PUBLIC}/*")}]});
+    browser.call("Fetch.enable", answers.clone());
+    arrives(&mut browser, "Conferir o certificado", ".acts .button");
+    browser.shot("360-certificate-check");
+    browser.click("they differ", ".acts .button:not(.primary)");
+    arrives(&mut browser, "Certificado diferente", ".acts .button");
+    browser.shot("360-certificate-differs");
+    // Known already: straight on, to the page that was asked for.
+    browser.call("Fetch.disable", serde_json::json!({}));
+    browser.open(&format!("{base}/get"));
+    arrives(&mut browser, unknown, ".acts .button");
+    browser.call("Fetch.enable", answers);
+    browser.wait_for("https", &format!("location.href === '{PUBLIC}/get'"));
+}
+
+/// A browser that keeps no cookie is told which, and is not asked for ever.
+#[test]
+fn a_browser_that_keeps_no_cookies_says_so() {
+    let Ok(chromium) = std::env::var("PAAPEOS_SHELL_CHROMIUM") else {
+        eprintln!("skipped: PAAPEOS_SHELL_CHROMIUM is not set");
+        return;
+    };
+    let lab = Lab::at_the_door("no-approver");
+    let mut browser = Browser::start_with(
+        &chromium,
+        Some(r#"{"profile": {"default_content_setting_values": {"cookies": 2}}}"#),
+    );
+    as_an_android_phone(&mut browser, &[]);
+    browser.open(&format!("{}/login?with=device", lab.url));
+    browser.wait_for("the name", "document.querySelector('input[name=name]')");
+    browser.eval("document.querySelector('input[name=name]').value = 'Bo'");
+    browser.click("another device", ".button.primary");
+    arrives(&mut browser, "Cookies bloqueados", ".acts .button");
+    let said = browser.eval("document.querySelector('.zone').innerText");
+    let said = said.as_str().unwrap_or_default().to_owned();
+    assert!(said.contains("Permita cookies para 127.0.0.1."), "{said}");
+    browser.shot("360-cookies");
+}
+
+/// The way to the application on a phone with Android, before anybody
+/// signed in: the link, the steps, and what is said when it did not open.
+#[test]
+fn an_android_phone_installs_the_application_before_signing_in() {
+    const MAIN: &str = "document.querySelector('.acts .primary').textContent.trim()";
+    let Ok(chromium) = std::env::var("PAAPEOS_SHELL_CHROMIUM") else {
+        eprintln!("skipped: PAAPEOS_SHELL_CHROMIUM is not set");
+        return;
+    };
+    let lab = Lab::at_the_door("no-approver");
+    let mut browser = Browser::start(&chromium);
+    as_an_android_phone(&mut browser, &[]);
+    // The file is of the project's release: nothing is downloaded here.
+    browser.held = (204, "");
+    browser.hold(&["https://github.com/*"]);
+    browser.open(&format!("{}/login?with=device", lab.url));
+    browser.click("the application", ".last a.on-phone[href^='/get']");
+    let title = "Instalar o aplicativo";
+    arrives(&mut browser, title, ".acts .button.primary");
+    browser.wait_for(
+        "the download told once",
+        "location.search.includes('start=0')",
+    );
+    assert_eq!(browser.eval(MAIN), "Abrir o aplicativo");
+    browser.shot("360-install");
+    // Nothing takes the link here: after a second and a half it is said.
+    browser.eval("document.querySelector('[data-opens]').click()");
+    browser.wait_for(
+        "that it is not there",
+        "document.querySelector('.steps .problem')",
+    );
+    arrives(&mut browser, title, ".acts .button.primary");
+    assert_eq!(browser.eval(MAIN), "Baixar novamente");
+    browser.shot("360-install-missing");
 }
 
 /// A home that stays open after its session ended, as a screen on a wall

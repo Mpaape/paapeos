@@ -289,8 +289,12 @@ const MAC: &str = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/6
 
 /// `/get` as the holder of `token` reads it with the browser `agent`.
 async fn get_page(lab: &Lab, token: &str, agent: &str) -> String {
+    page_at(lab, "/get", token, agent).await
+}
+
+async fn page_at(lab: &Lab, path: &str, token: &str, agent: &str) -> String {
     let response = reqwest::Client::new()
-        .get(format!("{}/get", lab.url()))
+        .get(format!("{}{path}", lab.url()))
         .bearer_auth(token)
         .header("user-agent", agent)
         .send()
@@ -335,16 +339,16 @@ async fn everybody_of_the_house_gets_the_applications_and_an_invited_phone_too()
     let live = [("ticket", ticket), ("platform", "android-arm64")];
 
     // Nothing is kept yet: a live invitation is told no more than a wrong
-    // one, and the place says what an operator does.
+    // one, and the page leads to the project's release.
     let nothing = send_form(&lab, APP, &live).await;
     assert_eq!(nothing.status().as_u16(), 410);
     let nothing = nothing.text().await.unwrap();
-    assert!(get_page(&lab, support::OPERATOR_TOKEN, ANDROID)
-        .await
-        .contains("href=\"/updates\""));
-    assert!(get_page(&lab, MEMBER_TOKEN, ANDROID)
-        .await
-        .contains("ask the administrator"));
+    let release = format!(
+        "paapeos-android-{}-arm64-v8a.apk",
+        env!("CARGO_PKG_VERSION")
+    );
+    let page = get_page(&lab, MEMBER_TOKEN, ANDROID).await;
+    assert!(page.contains(&release), "{page}");
 
     act(&lab, "updates_scan", json!({})).await.unwrap();
     for key in ["android", "player"] {
@@ -384,12 +388,14 @@ async fn everybody_of_the_house_gets_the_applications_and_an_invited_phone_too()
     assert!(!page.contains("shell = true"));
 
     // An iPhone has no package; a Mac may be an iPad.
-    let iphone = get_page(&lab, MEMBER_TOKEN, IPHONE).await;
+    for agent in [IPHONE, MAC] {
+        let page = get_page(&lab, MEMBER_TOKEN, agent).await;
+        assert!(page.contains("href=\"/get/iphone\""), "{page}");
+        assert!(!page.contains(&release), "{page}");
+    }
+    let iphone = page_at(&lab, "/get/iphone", MEMBER_TOKEN, IPHONE).await;
     assert!(iphone.contains("Add to Home Screen"));
-    assert!(!iphone.contains("/files/"), "{iphone}");
-    assert!(get_page(&lab, MEMBER_TOKEN, MAC)
-        .await
-        .contains("may say it is a Mac"));
+    assert!(!iphone.contains("/files/") && !iphone.contains(".apk"));
 
     // Who was invited, and is not signed in, downloads the Android file
     // and nothing else, and the invitation still signs the phone in.
@@ -438,4 +444,83 @@ async fn everybody_of_the_house_gets_the_applications_and_an_invited_phone_too()
     assert!(!lab.server_log().contains(ticket));
     let audit = serde_json::to_string(&lab.audit().await).unwrap();
     assert!(!audit.contains(ticket));
+}
+
+/// The project's releases as somebody else could serve them: an index of
+/// this version with an Android client, and nothing that is signed. What
+/// was asked for is written down.
+async fn unsigned_releases() -> (u16, Arc<Mutex<Vec<String>>>) {
+    let asked: Arc<Mutex<Vec<String>>> = Arc::default();
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let seen = asked.clone();
+    let host = Router::new().fallback(move |uri: axum::http::Uri| {
+        seen.lock().unwrap().push(uri.path().to_string());
+        async move {
+            let version = env!("CARGO_PKG_VERSION");
+            if uri.path() != format!("/v{version}/index.json") {
+                return StatusCode::NOT_FOUND.into_response();
+            }
+            let bytes = content("android", version, "android-arm64");
+            Json(json!({
+                "format": 1, "id": "paapeos", "name": "paapeOS", "release": format!("v{version}"),
+                "entries": [{
+                    "key": "android", "kind": "program", "name": "Android", "version": version,
+                    "server": {"min": version},
+                    "files": [{"platform": "android-arm64", "url": "paapeos.apk",
+                               "size": bytes.len(), "sha256": sum(&bytes)}],
+                }],
+            }))
+            .into_response()
+        }
+    });
+    tokio::spawn(async move { axum::serve(listener, host).await.unwrap() });
+    (port, asked)
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_server_asks_for_its_own_client_by_default_and_keeps_only_a_signed_one() {
+    let start = async |tag: &str, port: u16, updates: &str| {
+        let extra = format!("{updates}\n[pool.install]\nreleases = \"http://127.0.0.1:{port}\"\n");
+        let options = LabOptions {
+            extra,
+            ..LabOptions::default()
+        };
+        Lab::start_with(tag, options).await
+    };
+    let index = format!("/v{}/index.json", env!("CARGO_PKG_VERSION"));
+    let (port, asked) = unsigned_releases().await;
+    // Updates are off, and nobody asked: its own version, at once.
+    let on = start("keeps-its-client", port, "[updates]\nkeep_clients = true\n").await;
+    eventually("why it is not kept", Duration::from_secs(30), || async {
+        on.server_log().contains("keep_clients:").then_some(())
+    })
+    .await;
+    assert!(asked.lock().unwrap().contains(&index), "{asked:?}");
+    // Not signed: not kept, not offered, and none of its files was asked for.
+    assert!(!asked
+        .lock()
+        .unwrap()
+        .iter()
+        .any(|path| path.ends_with(".apk")));
+    let signed_out = async |lab: &Lab, path: &str| {
+        let url = format!("{}{path}", lab.url());
+        let asked = reqwest::Client::new()
+            .get(url)
+            .header("user-agent", ANDROID);
+        let answer = asked.send().await.unwrap();
+        (answer.status().as_u16(), answer.text().await.unwrap())
+    };
+    let (status, page) = signed_out(&on, "/get").await;
+    assert_eq!(status, 200);
+    assert!(page.contains("File from the project"), "{page}");
+    assert_eq!(signed_out(&on, "/get/android/android-arm64").await.0, 404);
+    drop(on);
+
+    asked.lock().unwrap().clear();
+    let off = start("keeps-no-client", port, "[updates]\nkeep_clients = false\n").await;
+    assert_eq!(signed_out(&off, "/get").await.0, 200);
+    tokio::time::sleep(Duration::from_secs(1)).await;
+    assert_eq!(*asked.lock().unwrap(), Vec::<String>::new());
+    assert!(!off.server_log().contains("keep_clients:"));
 }

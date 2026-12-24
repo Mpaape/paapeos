@@ -6,6 +6,21 @@ downloads them once and checks them; a phone then takes them from your
 server and needs no route to the internet. Each program has a version and
 decisions of its own among the server's [updates](../reference/updates.md).
 
+## The Android client is there by default
+
+A server with `[state] path` keeps the project's Android client of its own
+version, and checks it against the signed sums of that release. It needs
+nothing else turned on. Until the file is there, or on a server with no route
+to the internet, `/get` leads to the project's release. To keep none:
+
+```toml
+[updates]
+keep_clients = false
+```
+
+The rest of this page is for the other programs, and for choosing when the
+Android client is updated.
+
 ## 1. Read the project's index
 
 ```toml
@@ -36,7 +51,7 @@ An index somebody else publishes goes in
 [`[[updates.indexes]]`](../reference/configuration.md#updatesindexes). It is
 not signed: add it only if you trust whoever serves it.
 
-## 2. Keep the Android client
+## 2. Keep a program
 
 On the **Updates** screen, under **Programs that could be kept**, press
 **Keep** beside it, or:
@@ -51,16 +66,19 @@ the download has ended, which may take minutes.
 
 ## 3. Install it on a phone
 
-Every user finds what is kept on one page, **Get the
-applications**: `https://<your server>/get`, the chip of that name at the
-foot of the classic pages, or the shell's menu and search. The file for the
-device you open it with comes first; `android-x86_64` is only for a phone
-with an Intel or AMD processor. On a computer the page also shows its address
-as a QR code, to go on with the phone. Then follow
-[Install the Android client](install-android-client.md#install-from-a-release)
-from its second step.
+The project's applications are at `https://<your server>/get`, and nobody has
+to sign in for them: the sign-in page leads there with **Download the
+application**. The one for the device you open it with comes first. On a phone
+with Android the download starts and the page shows the steps, with the
+permission that Android asks for the first time; **Open the application** then
+opens it with the server's address. On a computer the page shows its address as
+a QR code, to go on with the phone. One address may download 6 times a minute
+and 30 an hour.
 
-A phone that is not signed in yet gets the application from an
+Who is signed in also finds there every other program the server keeps;
+`android-x86_64` is only for a phone with an Intel or AMD processor.
+
+An invited phone gets the application from its
 [invitation](sign-in-on-a-new-device.md): the page the invitation opens
 offers **Get the application**, which does not use the invitation up. Install
 it, go back to that page and press **Open in the application**, all
