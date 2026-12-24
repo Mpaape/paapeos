@@ -12,8 +12,12 @@
   var day = document.querySelector("[data-day]");
   function tick() {
     var now = new Date();
-    if (hour) { hour.textContent = now.toLocaleTimeString(root.lang, { hour: "2-digit", minute: "2-digit" }); }
-    if (day) { day.textContent = now.toLocaleDateString(root.lang, { weekday: "long", day: "numeric", month: "long" }); }
+    // The digits alone, as large as the moon lets them be.
+    var twelve = new Intl.DateTimeFormat(root.lang, { hour: "numeric" }).resolvedOptions().hour12;
+    hour.textContent = new Intl.DateTimeFormat(root.lang, { hour: twelve ? "numeric" : "2-digit", minute: "2-digit" }).formatToParts(now)
+      .map(function (part) { return part.type === "dayPeriod" ? "" : part.value; }).join("").trim();
+    // In Portuguese the days of the week are long: "quarta" says "quarta-feira".
+    if (day) { day.textContent = now.toLocaleDateString(root.lang, { weekday: "long", day: "numeric", month: "long" }).replace("-feira", ""); }
   }
   if (hour) { tick(); window.setInterval(tick, 5000); }
 
@@ -98,27 +102,65 @@
     canvas.height = sky.clientHeight;
     drops = [];
     for (var n = Math.round(canvas.width * canvas.height / 9000); n > 0; n--) {
-      drops.push([Math.random() * canvas.width, Math.random() * canvas.height, 8 + Math.random() * 14, 5 + Math.random() * 6]);
+      drops.push({ x: Math.random() * canvas.width * 1.2, y: Math.random() * canvas.height, length: 12 + Math.random() * 30, speed: 9 + Math.random() * 8, light: .1 + Math.random() * .22 });
     }
   }
   var last = 0;
   function fall(now) {
     window.requestAnimationFrame(fall);
-    if (now - last < 33 || document.hidden) { return; }
+    if (now - last < 15 || document.hidden) { return; }
     last = now;
     pen.clearRect(0, 0, canvas.width, canvas.height);
-    pen.strokeStyle = "rgba(180, 214, 255, .5)";
-    pen.beginPath();
     drops.forEach(function (drop) {
-      pen.moveTo(drop[0], drop[1]);
-      pen.lineTo(drop[0] - drop[2] * .16, drop[1] + drop[2]);
-      drop[1] += drop[3];
-      drop[0] -= drop[3] * .16;
-      if (drop[1] > canvas.height) { drop[1] = -drop[2]; drop[0] = Math.random() * canvas.width * 1.1; }
+      pen.strokeStyle = "rgba(200, 220, 255, " + drop.light + ")";
+      pen.beginPath();
+      pen.moveTo(drop.x, drop.y);
+      pen.lineTo(drop.x - drop.length * .22, drop.y + drop.length);
+      pen.stroke();
+      drop.y += drop.speed;
+      drop.x -= drop.speed * .22;
+      if (drop.y > canvas.height) { drop.y = -drop.length; drop.x = Math.random() * canvas.width * 1.2; }
     });
-    pen.stroke();
   }
   size();
   window.addEventListener("resize", size);
   window.requestAnimationFrame(fall);
+})();
+
+// On the way to https and to the application (ADR 86): goes on by itself once
+// the browser trusts the server's certificate, and says when the application
+// did not open.
+(function () {
+  // A page that started a download does not start it again when it is loaded
+  // again, as a phone does with a tab it had put away.
+  var started = window.location.href.replace(/([?&]start=)1(?=&|#|$)/, "$10");
+  if (started !== window.location.href) { window.history.replaceState(null, "", started); }
+
+  var probe = document.querySelector("[data-probe]");
+  function ask() {
+    if (document.hidden) { window.setTimeout(ask, 1000); return; }
+    var stop = new AbortController();
+    var late = window.setTimeout(function () { stop.abort(); }, 4000);
+    // No more than whether anything trusted answers there.
+    fetch(probe.dataset.probe, { mode: "no-cors", credentials: "omit", cache: "no-store", signal: stop.signal })
+      .then(function () { window.location.replace(probe.dataset.then); }, function () {
+        window.clearTimeout(late);
+        window.setTimeout(ask, 3000);
+      });
+  }
+  if (probe) { ask(); }
+
+  var opens = document.querySelector("[data-opens]");
+  if (opens) {
+    opens.addEventListener("click", function () {
+      // The page is left for the application, or nothing took the link.
+      var left = false;
+      var leaves = function () { left = left || document.hidden; };
+      document.addEventListener("visibilitychange", leaves);
+      window.setTimeout(function () {
+        document.removeEventListener("visibilitychange", leaves);
+        if (!left && !document.hidden) { window.location.replace(opens.dataset.opens); }
+      }, 1500);
+    });
+  }
 })();

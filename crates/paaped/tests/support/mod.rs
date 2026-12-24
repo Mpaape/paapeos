@@ -160,7 +160,7 @@ pub fn toml_string(text: &str) -> String {
 /// given to another test in between, and one lab would then talk to
 /// another's server, which takes the same tokens. These are counted up
 /// instead, below the ranges systems pick ports from.
-fn free_port() -> u16 {
+pub fn free_port() -> u16 {
     const FIRST: u32 = 20_000;
     const COUNT: u32 = 10_000;
     static NEXT: AtomicU64 = AtomicU64::new(0);

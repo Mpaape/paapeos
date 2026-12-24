@@ -71,6 +71,9 @@ pub const ANONYMOUS: &str = "anonymous";
 
 /// Who the audit log names for what `paaped approve` did.
 pub const SERVER: &str = "server";
+/// Who answered a request with that command, among the names of people: no
+/// person may have a name with a parenthesis.
+const BY_COMMAND: &str = "(server)";
 
 /// Seconds a request waits for approval.
 pub const REQUEST_TTL: u64 = 300;
@@ -1468,7 +1471,7 @@ impl DeviceLogins {
             .copied()
             .find(|index| requests[*index].answers(answer))
         {
-            requests[index].answered_by = Some(SERVER.to_string());
+            requests[index].answered_by = Some(BY_COMMAND.to_string());
             return Ok(requests[index].shown());
         }
         for index in asked {
@@ -1496,7 +1499,7 @@ impl DeviceLogins {
         let mut requests = self.requests.lock().await;
         self.expire(&mut requests, now).await;
         let index = find(&requests, id, now)
-            .filter(|index| requests[*index].answered_by.as_deref() == Some(SERVER))
+            .filter(|index| requests[*index].answered_by.as_deref() == Some(BY_COMMAND))
             .ok_or(DeviceError::NotFound)?;
         let pending = &mut requests[index];
         if person.is_none() && pending.kind != SessionKind::Browser {
@@ -4022,6 +4025,19 @@ mod tests {
             .answer_locally(None, &code("unlisted").await, 1)
             .await
             .unwrap();
+        // The command decides what it answered, and no person called as the
+        // audit log calls it.
+        let mut namesake = approver(Role::Operator);
+        namesake.principal.name = SERVER.to_string();
+        let approve = Decision::Approve {
+            role: Role::Member,
+            remember: false,
+            reads: Vec::new(),
+        };
+        assert_eq!(
+            logins.decide(&namesake, "unlisted", approve, 1).await,
+            Err(DeviceError::NotFound)
+        );
         logins.admit_locally(&answered.id, None, 1).await.unwrap();
         // It gives a name before it collects anything.
         assert_eq!(

@@ -3,7 +3,8 @@
 //! two actions go through the catalog (`POST /api/v1/actions/{id}`).
 
 use crate::auth::Caller;
-use crate::{page, views, Shared};
+use crate::reach_view::{self, After};
+use crate::{page, Shared};
 use axum::extract::{Path, State};
 use axum::http::{header, HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
@@ -55,7 +56,7 @@ pub(crate) async fn certificate(State(state): State<Shared>) -> Response {
                 (header::CONTENT_TYPE, "application/x-x509-ca-cert"),
                 (
                     header::CONTENT_DISPOSITION,
-                    "attachment; filename=\"house.crt\"",
+                    "attachment; filename=\"paapeos-ca.crt\"",
                 ),
             ],
             authority.pem,
@@ -79,7 +80,7 @@ pub(crate) async fn profile(State(state): State<Shared>) -> Response {
             (header::CONTENT_TYPE, "application/x-apple-aspen-config"),
             (
                 header::CONTENT_DISPOSITION,
-                "attachment; filename=\"house.mobileconfig\"",
+                "attachment; filename=\"paapeos.mobileconfig\"",
             ),
         ],
         state
@@ -98,9 +99,10 @@ fn system(headers: &HeaderMap) -> Option<System> {
         .and_then(System::from_user_agent)
 }
 
-/// `GET /trust`: Trust this house. One button and the steps for the
+/// `GET /trust`: the server's certificate. One button and the steps for the
 /// reader's system; the fingerprint to compare, as text and as a QR code to
 /// read with a device already signed in (ADR 33); then the other systems.
+/// Asked for in clear, the page of [`crate::reach`] answers instead.
 pub(crate) async fn trust_page(
     State(state): State<Shared>,
     Extension(caller): Extension<Caller>,
@@ -113,8 +115,8 @@ pub(crate) async fn trust_page(
     let guide = state.service.trust_guide(&tx, system, Some(&house)).await;
     let home = crate::home_of(&state, &caller);
     let then = match caller.principal {
-        Some(_) => views::After::GoOn(&home),
-        None => views::After::SignIn,
+        Some(_) => After::GoOn(&home),
+        None => After::SignIn,
     };
-    page(views::trust(&cx, &guide, system.is_some(), &then))
+    page(reach_view::trust(&cx, &guide, system.is_some(), &then))
 }

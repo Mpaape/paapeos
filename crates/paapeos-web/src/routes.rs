@@ -3,10 +3,10 @@
 //! for agents lists it, so the three cannot drift apart.
 
 use crate::controllers::{
-    actions, api, apps, catalog, comms, contract, credentials, device, files, games, gaming, home,
-    install, mcp, media_catalog, media_requests, media_subtitles, media_titles, media_watch,
-    messages, network, pages, personal, pool, projects, reports, security, session, settings_pages,
-    sso, study, system, topology, updates, workloads,
+    actions, api, applications, apps, catalog, comms, contract, credentials, device, files, games,
+    gaming, home, install, mcp, media_catalog, media_requests, media_subtitles, media_titles,
+    media_watch, messages, network, pages, personal, pool, projects, reports, security, session,
+    settings_pages, sso, study, system, topology, updates, workloads,
 };
 use crate::shell;
 use crate::Shared;
@@ -1037,10 +1037,26 @@ fn core_catalog() -> Vec<Route> {
             "GET",
             "/get",
             Page,
-            "Get the applications: the program for the reader's own device first, then every one this server keeps (ADR 59). Members too",
-            || get(pages::programs),
+            "Applications: the project's own for the reader's device first, then the others (ADR 59, ADR 86); signed in, what else this server keeps",
+            || get(applications::applications),
         )
-        .for_members(),
+        .with(Access::Public),
+        route(
+            "GET",
+            "/get/{device}",
+            Page,
+            "The steps that install the application on one kind of device: android, iphone, tv or computer; `start=1` starts the download",
+            || get(applications::device),
+        )
+        .with(Access::Public),
+        route(
+            "GET",
+            "/get/{key}/{platform}",
+            Page,
+            "The kept file of one of the project's own clients, over https; 6 a minute and 30 an hour from one address, then 429",
+            || get(applications::file),
+        )
+        .with(Access::Public),
         route(
             "POST",
             "/sessions/revoke",

@@ -34,17 +34,15 @@ pub fn release_file(key: &str, platform: &str, version: &str) -> Option<String> 
         Some(format!("{stem}-{version}-{target}"))
     };
     match (key, platform) {
-        (ANDROID_KEY, "android-arm64") => {
-            Some(format!("paapeos-android-{version}-arm64-v8a.apk"))
-        }
+        (ANDROID_KEY, "android-arm64") => Some(format!("paapeos-android-{version}-arm64-v8a.apk")),
         (ANDROID_KEY, "android-x86_64") => Some(format!("paapeos-android-{version}-x86_64.apk")),
         ("android-tv", ANDROID_TV) => Some(format!("paapeos-android-tv-{version}.apk")),
         ("tv-module", "television") => Some(format!("paapeos-tv-module-{version}.zip")),
         ("desktop", "windows-x86_64") => Some(format!("paapeos-desktop-{version}-x86_64.msi")),
         ("desktop", _) => archive("paapeos-desktop", "x86_64-unknown-linux-gnu.tar.gz"),
-        ("command", "linux-aarch64") => {
-            Some(format!("paapeos-{version}-aarch64-unknown-linux-musl.tar.gz"))
-        }
+        ("command", "linux-aarch64") => Some(format!(
+            "paapeos-{version}-aarch64-unknown-linux-musl.tar.gz"
+        )),
         ("command", _) => archive("paapeos", "x86_64-unknown-linux-musl.tar.gz"),
         _ => None,
     }

@@ -289,7 +289,7 @@ impl Programs {
         self.may_download_at(place, Instant::now())
     }
 
-    fn may_download_at(&self, place: &str, now: Instant) -> bool {
+    pub(super) fn may_download_at(&self, place: &str, now: Instant) -> bool {
         self.asked
             .iter()
             .zip(DOWNLOADS)
@@ -849,9 +849,9 @@ impl crate::Service {
     /// When the state store cannot be read.
     pub async fn own_clients(&self) -> Result<Offers, Refusal> {
         let mut offers = self.program_offers(None).await?;
-        offers.programs.retain(|offer| {
-            offer.index == PROJECT && CLIENTS.contains(&offer.key.as_str())
-        });
+        offers
+            .programs
+            .retain(|offer| offer.index == PROJECT && CLIENTS.contains(&offer.key.as_str()));
         Ok(offers)
     }
 

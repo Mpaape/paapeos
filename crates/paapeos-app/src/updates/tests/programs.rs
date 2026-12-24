@@ -6,11 +6,12 @@ use super::*;
 use crate::screens::{updates::updates as blocks_of, Texts};
 use paapeos_core::presentation::i18n::{I18n, Lang};
 use paapeos_core::presentation::ui::{Block, Cell};
-use paapeos_core::updates::index::Index;
+use paapeos_core::updates::index::{Index, Offers};
 use paapeos_core::updates::settings::IndexEntry;
 use paapeos_core::updates::{FileAt, IndexFailure, IndexPlace, ReadIndex, Trust};
 use sha2::{Digest, Sha256};
 use std::path::{Path, PathBuf};
+use std::time::Instant;
 
 const PHONE: &str = "program:programs/home/android";
 const PLATFORMS: [&str; 2] = ["android-arm64", "android-x86_64"];
@@ -787,7 +788,10 @@ async fn who_is_not_signed_in_is_offered_the_projects_clients_alone_and_not_for_
     let shelter = Shelter::new(&["films program 1.0.0 0.14.0"]);
     shelter.host.serve_project(
         "paapeos",
-        &["android program 0.14.0 0.14.0", "agent program 0.14.0 0.14.0"],
+        &[
+            "android program 0.14.0 0.14.0",
+            "agent program 0.14.0 0.14.0",
+        ],
     );
     let updates = shelter.started().await;
     let ana = operator();

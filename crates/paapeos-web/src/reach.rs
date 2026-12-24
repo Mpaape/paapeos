@@ -5,11 +5,15 @@
 
 use crate::auth::{Caller, DEVICE_LOGIN_COOKIE, DEVICE_LOGIN_PATH};
 use crate::controllers::device::{base_url, ADMINISTRATOR_PATH, ENROL_PATH};
-use crate::{cookie_value, reach_view, safe_local_path, session_cookie, Shared};
-use axum::extract::{ConnectInfo, Request};
-use axum::http::{header, HeaderMap, HeaderValue, Method, StatusCode};
+use crate::reach_view::{self, Trusting};
+use crate::{cookie_value, safe_local_path, session_cookie, Shared};
+use axum::extract::{ConnectInfo, Query, Request};
+use axum::http::{header, HeaderMap, HeaderValue, Method, StatusCode, Uri};
 use axum::response::{IntoResponse, Redirect, Response};
 use axum::Json;
+use paapeos_app::screens::security::{CERTIFICATE_PATH, PROFILE_PATH};
+use paapeos_core::exposure::certs::System;
+use serde::Deserialize;
 use serde_json::json;
 use std::net::{IpAddr, SocketAddr};
 
@@ -86,6 +90,17 @@ fn opens_a_page(method: &Method, headers: &HeaderMap) -> bool {
         }
 }
 
+/// Whether nobody on the way can have read or changed a request that came
+/// in as `arrived`, as far as the proxy or the browser says: only then is a
+/// file of an application the server's own copy.
+pub(crate) fn is_secure(arrived: Arrival, headers: &HeaderMap) -> bool {
+    match arrived {
+        Arrival::Https | Arrival::Local => true,
+        Arrival::Http => false,
+        Arrival::Unknown => from_a_secure_page(headers),
+    }
+}
+
 /// Says once in the log which proxy does not say how its clients came.
 fn silent_proxy(peer: Option<IpAddr>) {
     static SAID: std::sync::Once = std::sync::Once::new();
@@ -115,11 +130,24 @@ pub(crate) async fn before(state: &Shared, request: &mut Request) -> Option<Resp
     match (arrived, public.filter(|base| base.starts_with("https://"))) {
         (Arrival::Unknown, Some(_)) => silent_proxy(peer),
         (Arrival::Http, Some(base)) if path != "/healthz" => {
-            return Some(if opens_a_page(request.method(), request.headers()) {
-                to_https(&base, request)
+            let opened = opens_a_page(request.method(), request.headers());
+            // Behind a certificate the device may not know yet, https is the
+            // browser's warning: the page before it says what to do.
+            let held = held_in_clear(request);
+            let authority = if opened || held {
+                state.service.house_authority().await
             } else {
-                refused(state, &base, request.headers())
-            });
+                None
+            };
+            return match authority {
+                Some(_) if held => None,
+                Some(authority) => {
+                    let (uri, headers) = (request.uri().clone(), request.headers().clone());
+                    Some(certificate(state, &uri, &headers, &base, &authority.subject).await)
+                }
+                None if opened => Some(to_https(&base, request)),
+                None => Some(refused(state, &base, request.headers())),
+            };
         }
         (Arrival::Http, None) if needs_the_cookie(path) => {
             let opened = matches!(*request.method(), Method::GET | Method::HEAD);
@@ -128,6 +156,130 @@ pub(crate) async fn before(state: &Shared, request: &mut Request) -> Option<Resp
         _ => {}
     }
     cookie_kept(state, request)
+}
+
+/// Whether `request` is for a file the certificate's page is made of, or for
+/// the certificate itself: public, the same for everybody, and asked for
+/// with nothing of the caller's.
+fn held_in_clear(request: &Request) -> bool {
+    let path = request.uri().path();
+    matches!(*request.method(), Method::GET | Method::HEAD)
+        && !request.headers().contains_key(header::AUTHORIZATION)
+        && (path.starts_with("/assets/")
+            || matches!(
+                path,
+                CERTIFICATE_PATH | PROFILE_PATH | "/shell/wallpapers/night-city.webp"
+            ))
+}
+
+/// What the page of the certificate is asked for.
+#[derive(Default, Deserialize)]
+#[serde(default)]
+struct Asked {
+    step: String,
+    system: String,
+    /// `1` starts the download, `0` says that it started.
+    start: Option<String>,
+    to: Option<String>,
+}
+
+/// The page of a server whose certificate the device may not know, before
+/// the browser's own warning (ADR 86). In clear, so it sets no cookie, has
+/// no form and says nothing of a user, of the certificate's fingerprint or
+/// of where an application's file is.
+async fn certificate(
+    state: &Shared,
+    uri: &Uri,
+    headers: &HeaderMap,
+    base: &str,
+    subject: &str,
+) -> Response {
+    let own = uri.path() == "/trust";
+    let asked = Query::<Asked>::try_from_uri(uri)
+        .ok()
+        .filter(|_| own)
+        .map(|Query(asked)| asked)
+        .unwrap_or_default();
+    let next = match (own, &asked.to) {
+        (true, to) => safe_local_path(to.as_deref().unwrap_or("/")),
+        (false, _) => uri
+            .path_and_query()
+            .map_or("/", |at| at.as_str())
+            .to_string(),
+    };
+    let agent = headers
+        .get(header::USER_AGENT)
+        .and_then(|value| value.to_str().ok())
+        .unwrap_or_default();
+    let system = System::from_slug(&asked.system)
+        .or_else(|| System::from_user_agent(agent))
+        // What has no name of its own opens files as a computer does.
+        .unwrap_or(System::Windows);
+    let started = asked.start.as_deref();
+    let at = match asked.step.as_str() {
+        "install" => Trusting::Install(started.is_some()),
+        "check" => Trusting::Check,
+        "differs" => Trusting::Differs,
+        _ => Trusting::Unknown,
+    };
+    let nobody = Caller::nobody(state.auth.mode());
+    let cx = state.ctx(headers, &nobody, None);
+    let tx = state.texts(cx.lang, None);
+    let guide = state
+        .service
+        .trust_guide(&tx, Some(system), Some(base))
+        .await;
+    let page = reach_view::Certificate {
+        at,
+        system,
+        mac: system == System::Apple && !agent.contains("iPhone"),
+        guides: &guide.guides,
+        name: common_name(subject),
+        to: &format!("{base}{next}"),
+        probe: &format!("{base}/healthz"),
+        here: &crate::percent_encode(&next),
+    };
+    let mut response = crate::page(reach_view::certificate(&cx, &page));
+    let answer = response.headers_mut();
+    // Its script asks whether https answers yet.
+    let policy = format!(
+        "{}; connect-src 'self' {}",
+        crate::CONTENT_SECURITY_POLICY,
+        origin(base)
+    );
+    if let Ok(policy) = HeaderValue::from_str(&policy) {
+        answer.insert(header::CONTENT_SECURITY_POLICY, policy);
+    }
+    if at == Trusting::Install(true) && started == Some("1") {
+        let file = match system {
+            System::Apple => PROFILE_PATH,
+            _ => CERTIFICATE_PATH,
+        };
+        download(answer, file);
+    }
+    response
+}
+
+/// Has the browser download `file` while the page that says so stays.
+pub(crate) fn download(headers: &mut HeaderMap, file: &str) {
+    if let Ok(value) = HeaderValue::from_str(&format!("0;url={file}")) {
+        headers.insert("refresh", value);
+    }
+}
+
+/// The common name in `subject`, else all of it.
+fn common_name(subject: &str) -> &str {
+    subject
+        .split(',')
+        .find_map(|part| part.trim().strip_prefix("CN="))
+        .unwrap_or(subject)
+}
+
+/// The scheme, the host and the port of `base`.
+fn origin(base: &str) -> &str {
+    let host = base.find("://").map_or(0, |at| at + 3);
+    let end = base[host..].find('/').map_or(base.len(), |at| host + at);
+    &base[..end]
 }
 
 /// Whether `path` sets the cookie of a session, or of a browser that waits.
@@ -338,6 +490,32 @@ mod tests {
         assert_eq!(unmarked("/apps?sent=1&b=2&sent=1").unwrap(), "/apps?b=2");
         for plain in ["/apps", "/apps?sent=10", "/apps?a=sent=1", "/apps?"] {
             assert_eq!(unmarked(plain), None, "{plain}");
+        }
+    }
+
+    #[test]
+    fn the_parts_of_a_certificates_page_are_read_from_what_is_known() {
+        assert_eq!(common_name("CN=Lab CA, O=Lab"), "Lab CA");
+        assert_eq!(common_name("O=Lab, CN=Lab CA"), "Lab CA");
+        assert_eq!(common_name("Lab"), "Lab");
+        for base in ["https://lab.example.org:8443", "https://lab.example.org"] {
+            assert_eq!(origin(base), base);
+            assert_eq!(origin(&format!("{base}/under/it")), base);
+        }
+    }
+
+    #[test]
+    fn a_file_is_handed_over_only_where_nobody_can_change_it() {
+        let none = headers(&[]);
+        let browser = headers(&[("sec-fetch-mode", "navigate")]);
+        for (arrived, of, secure) in [
+            (Arrival::Https, &none, true),
+            (Arrival::Local, &none, true),
+            (Arrival::Http, &none, false),
+            (Arrival::Unknown, &none, false),
+            (Arrival::Unknown, &browser, true),
+        ] {
+            assert_eq!(is_secure(arrived, of), secure, "{arrived:?}");
         }
     }
 
