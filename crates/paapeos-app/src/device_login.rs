@@ -2459,6 +2459,7 @@ mod tests {
             setup: false,
             by_server: false,
             random: [secret; 32],
+            marker: None,
         }
     }
 
@@ -2505,6 +2506,7 @@ mod tests {
             device: "Pocket".to_string(),
             role: Role::Viewer,
             person: None,
+            made: false,
         }
     }
 
@@ -3517,7 +3519,8 @@ mod tests {
                         generation: 0,
                         identity_generation: 0,
                         remember: false,
-                        notice: &notice
+                        notice: &notice,
+                        made: false,
                     },
                     1
                 )
@@ -3540,7 +3543,8 @@ mod tests {
                         generation: 0,
                         identity_generation: 0,
                         remember: false,
-                        notice: &notice
+                        notice: &notice,
+                        made: false,
                     },
                     1
                 )
@@ -3558,7 +3562,8 @@ mod tests {
                         generation: 0,
                         identity_generation: 0,
                         remember: true,
-                        notice: &notice
+                        notice: &notice,
+                        made: false,
                     },
                     1
                 )
@@ -3577,6 +3582,7 @@ mod tests {
                     identity_generation: 3,
                     remember: true,
                     notice: &notice,
+                    made: false,
                 },
                 2,
             )

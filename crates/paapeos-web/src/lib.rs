@@ -217,10 +217,10 @@ pub fn router(state: AppState) -> Router {
         }))
         .layer(middleware::from_fn_with_state(shared.clone(), identify))
         .layer(middleware::from_fn(secure_headers))
-        .layer(middleware::from_fn(answer_own_probes))
-        // Before anything identifies a caller: the server's own command
-        // (ADR 86). To everybody else these addresses do not exist.
-        .layer(middleware::from_fn_with_state(shared, local::answer))
+        .layer(middleware::from_fn_with_state(
+            shared,
+            answer_what_is_its_own,
+        ))
 }
 
 /// Every route of the catalog, each with its guard, over `shared`: for
@@ -890,10 +890,23 @@ pub(crate) fn is_open(caller: &Caller) -> bool {
     caller.mode == AuthMode::Open
 }
 
-/// paapeOS may be listed among the apps it probes. Its own probe (recognised by
-/// the user agent every provider request carries) gets a bare answer, so a
-/// probe never renders a page that would probe again.
-async fn answer_own_probes(request: Request, next: Next) -> Response {
+/// Answers, before anything identifies a caller, what comes from paapeOS
+/// itself.
+///
+/// The server's own command, on this machine, has routes that do not exist
+/// for anybody else (ADR 86). And paapeOS may be listed among the apps it
+/// probes: its own probe (recognised by the user agent every provider request
+/// carries) gets a bare answer, so a probe never renders a page that would
+/// probe again.
+async fn answer_what_is_its_own(
+    State(state): State<Shared>,
+    request: Request,
+    next: Next,
+) -> Response {
+    if local::is_the_command(&state, &request) {
+        // Apart, so that no other request carries its size.
+        return Box::pin(local::answer(state, request)).await;
+    }
     let own = request
         .headers()
         .get(header::USER_AGENT)
@@ -1070,6 +1083,8 @@ mod tests {
                 || matches!(route.access, Access::Act | Access::App)
                 || route.path.starts_with("/api/v1/events")
                 || route.path == "/api/v1/apps/search"
+                // A picture, served whether or not the shell is on.
+                || route.path == "/shell/wallpapers/night-city.webp"
             {
                 continue;
             }

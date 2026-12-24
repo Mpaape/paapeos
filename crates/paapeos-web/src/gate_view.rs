@@ -247,6 +247,8 @@ pub(crate) struct SignIn<'a> {
     pub(crate) own_authority: bool,
     /// The name typed before.
     pub(crate) name: &'a str,
+    /// The marker of a live "Add device": the page asks by itself with it.
+    pub(crate) add: &'a str,
     /// This server's address, to send to the administrator.
     pub(crate) address: &'a str,
 }
@@ -274,6 +276,20 @@ pub(crate) fn sign_in(cx: &Ctx, page: &SignIn) -> Html {
     };
     if page.with == With::Token || !page.by_device {
         return token(cx, page);
+    }
+    if !page.add.is_empty() && !matches!(page.door, Door::Setup { .. }) {
+        let ask = html! {
+            input type="hidden" name="add" value=(page.add);
+            button type="submit" class="button primary" { (cx.t("wait.ask")) }
+        };
+        let panel = Panel {
+            title: cx.t("shell.add_device"),
+            frame: Frame::Base,
+            zone: said(sentence(cx.t("auth.device_lead"))),
+            acts: ask_form(page.next, false, page.problem.is_none(), &ask),
+            last: Some(ways(cx, page)),
+        };
+        return gate(cx, &Moon::Hour, None, &panel);
     }
     if page.with == With::Server && !matches!(page.door, Door::Setup { .. }) {
         let ask = html! { button type="submit" class="button primary" { (cx.t("wait.ask")) } };
@@ -661,6 +677,10 @@ pub(crate) enum Ended {
     /// The browser did not keep the cookie of its request, as over plain
     /// HTTP: it would wait for nothing.
     NotKept,
+    /// The approval was undone.
+    Removed,
+    /// Another device opened the same "Add device" first.
+    Taken,
 }
 
 /// One sentence, and the button that asks again with the name kept.
@@ -679,17 +699,25 @@ pub(crate) fn ended(cx: &Ctx, how: Ended, name: &str, next: &str, by_server: boo
         ),
         Ended::Unavailable => ("end.refused.title", cx.t("end.unavailable").to_string()),
         Ended::NotKept => ("end.refused.title", cx.t("end.not_kept").to_string()),
+        Ended::Removed => ("undo.removed", cx.t("end.removed").to_string()),
+        Ended::Taken => ("end.refused.title", cx.t("add.taken").to_string()),
     };
     let again = html! {
         @if !name.is_empty() { input type="hidden" name="name" value=(name); }
         button type="submit" class="button primary" { (cx.t("end.again")) }
+    };
+    // Without a name there is one to give first.
+    let again = if name.is_empty() && !by_server && how != Ended::NotKept {
+        link(&onward("/login?with=device", next), cx.t("end.again"), true)
+    } else {
+        ask_form(next, by_server, false, &again)
     };
     let panel = Panel {
         title: cx.t(title),
         frame: Frame::Base,
         zone: html! { div role="alert" { (sentence(&text)) } },
         acts: html! {
-            (ask_form(next, by_server, false, &again))
+            (again)
             (link(&onward("/login", next), cx.t("auth.back"), false))
         },
         last: Some(html! { (applications(cx)) (with_token(cx, next)) }),
@@ -1069,6 +1097,8 @@ pub(crate) enum Answered<'a> {
         code: &'a str,
     },
     Refused,
+    /// An approval was taken back.
+    Undone,
     /// The code was another: nothing was granted.
     Wrong,
     /// What went wrong, in the reader's language, and where to go on.
@@ -1091,7 +1121,7 @@ pub(crate) fn answered(cx: &Ctx, answer: &Answered) -> Html {
                         input type="hidden" name="csrf" value=(csrf);
                         input type="hidden" name="code" value=(code);
                         input type="hidden" name="undo" value="on";
-                        button type="submit" name="decision" value="deny" class="button" { (cx.t("device.take_back")) }
+                        button type="submit" class="button" { (cx.t("undo.button")) }
                     }
                 }
             },
@@ -1101,6 +1131,13 @@ pub(crate) fn answered(cx: &Ctx, answer: &Answered) -> Html {
             title: cx.t("end.refused.title"),
             frame: Frame::Base,
             zone: html! { p role="status" { (cx.t("approve.refused")) } },
+            acts: close(true),
+            last: None,
+        },
+        Answered::Undone => Panel {
+            title: cx.t("undo.removed"),
+            frame: Frame::Base,
+            zone: html! { p role="status" { (cx.t("undo.done")) } },
             acts: close(true),
             last: None,
         },

@@ -566,6 +566,19 @@ fn first_user(
     }
 }
 
+/// Whether `edit` changes who may do what: a person made anything but a new
+/// member, changed or taken out, or an earlier version put back. A device let
+/// in today does none of it (ADR 86): it could make the administrator it may
+/// not admit, or take out the one who would remove it.
+fn gives_or_takes_authority(edit: &Edit) -> bool {
+    match edit {
+        Edit::Person { role, new, .. } => !new || role.is_some_and(Role::may_read),
+        Edit::RemovePerson { .. } | Edit::Restore { .. } => true,
+        Edit::Reset { key } => key.starts_with("people."),
+        _ => false,
+    }
+}
+
 /// How many names [`Settings::admit_person`] tries.
 const ADMITTED_NAMES: usize = 20;
 
@@ -711,6 +724,10 @@ impl Settings {
         role: Role,
         first: bool,
     ) -> Result<String, SettingsError> {
+        if role.may_read() && !first {
+            crate::sessions::FirstDay::over()
+                .map_err(|day| SettingsError::Forbidden(day.to_string()))?;
+        }
         let base = paapeos_core::roster::name_for(shown).unwrap_or_else(|| "user".to_string());
         let whole = Service::new(Default::default(), Vec::new(), std::time::Duration::ZERO);
         let mut refused = SettingsError::Invalid("no name is free for this person".to_string());
@@ -783,8 +800,13 @@ impl Settings {
         dry_run: bool,
         seen: &Service,
     ) -> Result<Saved, SettingsError> {
-        self.save_as(actor, expected, edit, dry_run, seen, false)
-            .await
+        self.may_change(actor)?;
+        if gives_or_takes_authority(&edit) {
+            crate::sessions::FirstDay::over()
+                .map_err(|day| SettingsError::Forbidden(day.to_string()))?;
+        }
+        // Apart: whoever saves is deep in a request already.
+        Box::pin(self.save_as(actor, expected, edit, dry_run, seen, false)).await
     }
 
     async fn save_as(

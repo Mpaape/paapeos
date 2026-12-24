@@ -7,7 +7,7 @@ use crate::controllers::actions::CSRF_HEADER;
 use crate::controllers::device::{base_url, from_this_site, inside_of, own_authority, waits_with};
 use crate::controllers::pages::expired;
 use crate::controllers::sso;
-use crate::gate_view::{self, SignIn, With};
+use crate::gate_view::{self, Ended, SignIn, With};
 use crate::views::{self, LoginProblem};
 use crate::{home_of, landing, page, safe_local_path, same_origin, Shared};
 use axum::extract::{Path, Query, State};
@@ -35,6 +35,9 @@ pub(crate) struct NextQuery {
     /// The way in that was chosen: `device`, `server` or `token`.
     #[serde(default)]
     with: String,
+    /// The marker of the "Add device" whose address was opened (ADR 86).
+    #[serde(default)]
+    add: String,
 }
 
 /// The sign-in page drawn for one request: what it goes on to, and what to
@@ -48,6 +51,8 @@ pub(crate) struct Entrance<'a> {
     pub(crate) wrong: Option<&'a str>,
     /// The name typed before.
     pub(crate) name: &'a str,
+    /// The marker of a live "Add device": the page asks by itself with it.
+    pub(crate) add: &'a str,
 }
 
 /// The sign-in page, in the state this server is in (ADR 86).
@@ -79,6 +84,7 @@ pub(crate) async fn entrance(
             notice: said.filter(|_| notice),
             own_authority: own_authority(state).await,
             name: page_of.name,
+            add: page_of.add,
             address: &base_url(state, headers),
         },
     )
@@ -132,8 +138,23 @@ pub(crate) async fn login_page(
     Query(query): Query<NextQuery>,
 ) -> Response {
     let next = safe_local_path(query.next.as_deref().unwrap_or("/"));
+    let add = match state.auth.offer_of(query.add.trim()) {
+        Some(_) => query.add.trim(),
+        None => "",
+    };
+    if !add.is_empty() && caller.principal.is_some() {
+        // It is in already: there is nothing to add.
+        return Redirect::to("/").into_response();
+    }
     let known = known(&state, &caller, &headers).await;
-    if let (Known::Locked(known), false) = (&known, query.who == "other") {
+    if let Known::Undone { name } = &known {
+        let cx = state.ctx(&headers, &caller, None);
+        let name = state.auth.shown_name(name);
+        let markup = gate_view::ended(&cx, Ended::Removed, &name, &next, false);
+        return ([(header::SET_COOKIE, SessionCookie::clear())], page(markup)).into_response();
+    }
+    let other = query.who == "other" || !add.is_empty();
+    if let (Known::Locked(known), false) = (&known, other) {
         let cx = state.ctx(&headers, &caller, None);
         return page(gate_view::known::signed_out(&cx, &state.auth, known, &next));
     }
@@ -154,7 +175,9 @@ pub(crate) async fn login_page(
         _ => With::Any,
     };
     // What this browser asked already is shown again: nothing asks twice.
-    let asks_itself = with == With::Server || (with == With::Any && state.auth.in_setup());
+    let asks_itself = with == With::Server
+        || !add.is_empty()
+        || (with == With::Any && state.auth.in_setup());
     if asks_itself && waits_with(&state, &headers, with == With::Server).await {
         return Redirect::to(crate::auth::DEVICE_LOGIN_PATH).into_response();
     }
@@ -164,6 +187,7 @@ pub(crate) async fn login_page(
         with,
         problem,
         name: &over,
+        add,
         ..Entrance::default()
     };
     page(entrance(&state, &caller, &headers, inside, entrance_).await)
@@ -371,6 +395,39 @@ pub(crate) async fn sessions_page(
     page(views::sessions(&cx, &state.auth, &list))
 }
 
+#[derive(Deserialize)]
+pub(crate) struct ApprovesForm {
+    #[serde(default)]
+    csrf: String,
+    /// Present when this device answers no request.
+    #[serde(default)]
+    never: Option<String>,
+}
+
+/// `POST /sessions/approves`: whether this device answers the requests of
+/// others, from its own Devices page and for itself alone (ADR 86).
+pub(crate) async fn form_approves(
+    State(state): State<Shared>,
+    Extension(caller): Extension<Caller>,
+    headers: HeaderMap,
+    Form(form): Form<ApprovesForm>,
+) -> Response {
+    let session_ok =
+        caller.via == Via::Session && same_origin(&headers) && caller.csrf_matches(&form.csrf);
+    let Some(session) = caller.session.clone().filter(|_| session_ok) else {
+        return expired(&state, &caller, &headers, "/sessions");
+    };
+    let set = state.auth.set_never_approves(&session, form.never.is_some());
+    match set.await {
+        Ok(()) => Redirect::to(&views::Said::Done.on("/sessions")).into_response(),
+        Err(problem) => {
+            let cx = state.ctx(&headers, &caller, None);
+            let markup = views::sessions_problem(&cx, &problem.to_string());
+            (StatusCode::SERVICE_UNAVAILABLE, page(markup)).into_response()
+        }
+    }
+}
+
 /// `POST /sessions/revoke`: the revoke button of the Devices page.
 pub(crate) async fn form_revoke(
     State(state): State<Shared>,
@@ -388,11 +445,14 @@ pub(crate) async fn form_revoke(
         Ok(_) => Redirect::to(&views::Said::Done.on("/sessions")).into_response(),
         Err(problem) => {
             let cx = state.ctx(&headers, &caller, None);
-            (
-                StatusCode::SERVICE_UNAVAILABLE,
-                page(views::sessions_problem(&cx, &problem.to_string())),
-            )
-                .into_response()
+            let (status, why) = match &problem {
+                SessionError::FirstDay(day) => (
+                    StatusCode::FORBIDDEN,
+                    crate::controllers::device::first_day_words(&cx, *day),
+                ),
+                _ => (StatusCode::SERVICE_UNAVAILABLE, problem.to_string()),
+            };
+            (status, page(views::sessions_problem(&cx, &why))).into_response()
         }
     }
 }
@@ -443,6 +503,7 @@ pub(crate) async fn api_revoke(
             response
         }
         Ok(None) => error(StatusCode::NOT_FOUND, "no such session"),
+        Err(SessionError::FirstDay(day)) => error(StatusCode::FORBIDDEN, &day.to_string()),
         Err(problem) => error(StatusCode::SERVICE_UNAVAILABLE, &problem.to_string()),
     }
 }

@@ -948,8 +948,8 @@ impl Sessions {
         Ok(Some(record))
     }
 
-    /// Whether the approval of the session `id` was undone, for the browser
-    /// that presents its secret. Told once: it is forgotten then.
+    /// The session `id` whose approval was undone, for the browser that
+    /// presents its secret. `told` forgets it: it is said once.
     ///
     /// # Errors
     ///
@@ -959,19 +959,22 @@ impl Sessions {
         id: &str,
         presented: &SecretDigest,
         now: u64,
-    ) -> Result<bool, SessionError> {
+        told: bool,
+    ) -> Result<Option<SessionRecord>, SessionError> {
         let Some(record) = self.session(id).await? else {
-            return Ok(false);
+            return Ok(None);
         };
         let its = matches!(
             record.secrets.classify(presented, now),
             SecretMatch::Current | SecretMatch::Pending | SecretMatch::Previous
         );
         if !record.undone || !its {
-            return Ok(false);
+            return Ok(None);
         }
-        self.store.remove(id).await.map_err(store_error)?;
-        Ok(true)
+        if told {
+            self.store.remove(id).await.map_err(store_error)?;
+        }
+        Ok(Some(record))
     }
 
     /// Whether the device that holds the session `id` answers requests, as
@@ -1154,7 +1157,8 @@ impl Sessions {
             .await
             .map_err(store_error)?
             .into_iter()
-            .filter(|record| matches(record))
+            // One undone is over already, and waits only to say so.
+            .filter(|record| !record.undone && matches(record))
             .collect();
         let mut ended = 0;
         let mut unrecorded = None;

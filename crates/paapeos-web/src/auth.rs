@@ -674,8 +674,11 @@ pub(crate) enum Known {
     Nobody,
     /// It waits to be opened again.
     Locked(Box<Locked>),
-    /// Its approval was undone: said once.
-    Undone,
+    /// Its approval was undone: said once, with the name it had.
+    Undone {
+        /// Who it was signed in as.
+        name: String,
+    },
     /// A remembered one that is ended now (its limit passed, or the person
     /// was removed or has another role): the name it had fills the form.
     Over {
@@ -1474,16 +1477,15 @@ impl Auth {
         self.invite_person(&by, name, false).await
     }
 
-    /// The same for the browser session `session` of `principal`, which
-    /// needs the operator's own proof, as letting a device in does: the
-    /// token the session was opened with, `confirm`, typed again, or a fresh
-    /// sign-in at the provider.
+    /// The same for the browser session `session` of `principal`; `made` says
+    /// whether the person was created for it. No proof of the operator's own
+    /// is asked (ADR 86).
     pub(crate) async fn invite_person_with_session(
         &self,
         principal: &Principal,
         session: &str,
-        confirm: &str,
         name: &str,
+        made: bool,
     ) -> Result<(String, String, u64), DeviceLoginError> {
         let sessions = self
             .sessions
@@ -1494,12 +1496,6 @@ impl Auth {
             .await
             .map_err(DeviceLoginError::Sessions)?
             .ok_or(DeviceLoginError::Unavailable)?;
-        let proved = self.proof_holds(principal, &record, confirm).await;
-        if !proved.map_err(DeviceLoginError::Refused)? {
-            return Err(DeviceLoginError::Refused(DeviceError::NotAllowed(
-                "to invite a device for someone, prove it is you".to_string(),
-            )));
-        }
         let by = Approver {
             session: Some(record.id),
             principal: principal.clone(),
@@ -1509,7 +1505,7 @@ impl Auth {
             by_person: record.kind == SessionKind::Browser,
             owner_generation: self.roster().access_generation(&principal.name),
         };
-        self.invite_person(&by, name).await
+        self.invite_person(&by, name, made).await
     }
 
     async fn invite_person(
@@ -1621,15 +1617,16 @@ impl Auth {
     /// Spends the invitation `ticket` for `by` and opens its session.
     /// [`Collected::Invalid`] for a ticket that is not an invitation's
     /// shape; unknown, spent and expired ones are refused alike
-    /// ([`DeviceError::NotFound`]).
+    /// ([`DeviceError::NotFound`]). Also returns what was let in, for whoever
+    /// may undo it.
     pub(crate) async fn enrol_device(
         &self,
         ticket: &str,
         by: &Redeemer,
         notice: Option<&AdmissionNotice<'_>>,
-    ) -> Result<Collected, DeviceLoginError> {
+    ) -> Result<(Collected, Option<LetIn>), DeviceLoginError> {
         if !Self::ticket_shape(ticket) {
-            return Ok(Collected::Invalid);
+            return Ok((Collected::Invalid, None));
         }
         let now = time::now_unix();
         let devices = self.devices.as_ref().ok_or(DeviceLoginError::Unavailable)?;
@@ -1655,7 +1652,8 @@ impl Auth {
                 OpenError::NoRandomness => DeviceLoginError::NoRandomness,
                 OpenError::Sessions(error) => DeviceLoginError::Sessions(error),
             })?;
-        Ok(Self::collected(record, secret, now))
+        let let_in = LetIn::of(record.clone());
+        Ok((Self::collected(record, secret, now), let_in))
     }
 
     /// Whether `ticket` is of a live invitation, asked from `place`. It
@@ -2204,8 +2202,10 @@ impl Auth {
         };
         let now = time::now_unix();
         let presented = SecretDigest(digest(secret));
-        if sessions.undone(id, &presented, now).await.unwrap_or(false) {
-            return Known::Undone;
+        if let Ok(Some(record)) = sessions.undone(id, &presented, now, true).await {
+            return Known::Undone {
+                name: record.principal.name,
+            };
         }
         // What is over is removed by the look itself: its name is read first.
         let over = match sessions.session(id).await {
@@ -2322,6 +2322,37 @@ impl Auth {
     #[must_use]
     pub fn has_device_login(&self) -> bool {
         self.devices.is_some() && self.sessions.is_some()
+    }
+
+    /// Whether the browser that sends `headers` was let in by an approval
+    /// undone since. It is told by its sign-in page, later.
+    pub(crate) async fn was_undone(&self, headers: &axum::http::HeaderMap) -> bool {
+        let (Some(sessions), Some((id, secret))) = (
+            &self.sessions,
+            crate::session_cookie(headers).and_then(split_cookie),
+        ) else {
+            return false;
+        };
+        let presented = SecretDigest(digest(secret));
+        let undone = sessions.undone(id, &presented, time::now_unix(), false).await;
+        matches!(undone, Ok(Some(_)))
+    }
+
+    /// Whether the session `id` of a browser is remembered on its device, and
+    /// so kept when its holder signs out; and whether an approval let it in
+    /// within the last hour.
+    pub(crate) async fn standing_of(&self, id: &str) -> (bool, bool) {
+        let Some(sessions) = &self.sessions else {
+            return (false, false);
+        };
+        match sessions.session(id).await {
+            Ok(Some(record)) => (
+                record.remember && sessions.persistent(),
+                record.approval.is_some()
+                    && time::now_unix().saturating_sub(record.created_at) < 3600,
+            ),
+            _ => (false, false),
+        }
     }
 
     /// Shows an address for another device of `principal`, on their session:
@@ -2442,7 +2473,7 @@ impl Auth {
         };
         let credential = match &self.credentials {
             None => false,
-            Some(_) => match self.credentials(&everyone).await {
+            Some(_) => match self.credentials(&everyone, false).await {
                 Ok(records) => records.iter().any(|one| theirs(&one.owner)),
                 Err(_) => true,
             },
