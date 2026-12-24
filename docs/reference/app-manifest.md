@@ -321,7 +321,7 @@ devices of one person share it, and nobody else does.
 | `GET /.well-known/paapeos/manifest` | always | The manifest as JSON: the same keys as the TOML file. |
 | `GET <health.path>` | `health` | A status in `expect_status`; the body is not read. |
 | `GET /paapeos/v1/screens/{screen}` | `overview`, `screen` | `{"blocks": [...]}`: [screen blocks](blocks.md). Anything else in the object (`module`, `title`) is ignored. |
-| `POST /paapeos/v1/actions/{id}` | `actions` | Body `{"request_id", "params"}`; answer `{"outcome": "succeeded" \| "failed", "message"}`. Carry out one `request_id` at most once; [two presses have two](#buttons). |
+| `POST /paapeos/v1/actions/{id}` | `actions` | Body `{"request_id", "params"}`; answer `{"outcome": "succeeded" \| "failed", "message", "param"?}`; `param` is [the parameter a failure is about](#forms). Carry out one `request_id` at most once; [two presses have two](#buttons). |
 | `GET /paapeos/v1/events?after={cursor}` | `notifications` | `{"events": [{"id", "key", "text", "url"?, "resolved"?}], "next": "<cursor>"}`. Honour `after`: what was sent before it is not sent again. `next` is printable text of at most 512 bytes and, with events, differs from `after`: a page of events without such a cursor is not published. |
 | `GET /paapeos/v1/search?q={query}&limit={n}` | `search` | `{"results": [{"kind", "title", "subtitle"?, "url"?, "screen"?}]}`. |
 
@@ -436,9 +436,22 @@ from the label.
 
 The fields are sent as `p.<parameter>`, which is only for who sends a
 [command](blocks.md#command) without a front end; the app receives `params` by
-their own names. A value that is refused comes back in the form, with the reason beside
-the field, and the app is not called. When the app itself answers `failed`, the
-person reads its `message`.
+their own names. A form that is refused is drawn again where it was sent from, with
+its title, its hints, its words for the choices and what was written:
+
+- **a value that its declaration does not take** has the reason beside its field,
+  and the app is not called;
+- **when the app answers `failed`**, its `message` stands above the button, or
+  under the field of the parameter that the answer names in `param`, which gets
+  the focus. `param` is optional: one that is not a string, that the action does
+  not declare or that the form does not ask for is ignored, and the message
+  stands above the button;
+- **when the app could not be asked or understood**, nobody knows whether the
+  action was carried out: a notice says so, and no form is drawn.
+
+`ActionAnswer::failed_at("url", "...")` of the kit writes `param`. paapeOS 0.15.0 and
+older ignore it and show the message in a notice.
+`paapeos app check` does not run an action, so it cannot see a wrong `param`.
 
 A `choice` cannot yet be one of a person's own things (an account, a list): show
 those as rows of a table, with a button in each.
