@@ -522,6 +522,16 @@ impl Browser {
         );
     }
 
+    /// The language the browser asks pages in. A header added to its
+    /// requests is lost where one page leads on to another.
+    fn speak(&mut self, language: &str) {
+        let agent = self.eval("navigator.userAgent");
+        self.call(
+            "Emulation.setUserAgentOverride",
+            serde_json::json!({"userAgent": agent, "acceptLanguage": language}),
+        );
+    }
+
     /// Keeps a picture of the page, when `PAAPEOS_SHELL_SHOTS` names
     /// where.
     fn shot(&mut self, name: &str) {
@@ -2658,16 +2668,7 @@ fn walk_letting_in(
     const READY: &str = "document.readyState === 'complete'";
     let (width, _) = size;
     let name = format!("Bo {width}");
-    // The browser's own language: a header added to the requests is lost
-    // where a form that was sent leads on to another page.
-    let language = |browser: &mut Browser, language: &str| {
-        let agent = browser.eval("navigator.userAgent");
-        browser.call(
-            "Emulation.setUserAgentOverride",
-            serde_json::json!({ "userAgent": agent, "acceptLanguage": language }),
-        );
-    };
-    language(browser, "pt");
+    browser.speak("pt");
     browser.call("Network.clearBrowserCookies", serde_json::json!({}));
     browser.open(&format!("{base}/login"));
     if width == 360 {
@@ -2767,7 +2768,7 @@ fn walk_letting_in(
     let who = browser.eval("document.querySelector('.zone').textContent");
     assert!(who.as_str().is_some_and(|who| who.contains(&name)), "{who}");
     look(browser, format!("an approval at {width}"));
-    language(browser, "en");
+    browser.speak("en");
 }
 
 /// No page is wider than a phone: those a device sees before it is let in
@@ -3081,8 +3082,7 @@ fn signing_in_for_an_application_names_it_on_a_phone() {
     let lab = Lab::behind_a_proxy();
     let mut browser = Browser::start(&chromium);
     let base = &lab.url;
-    let portuguese = serde_json::json!({"headers": {"Accept-Language": "pt-BR"}});
-    browser.call("Network.setExtraHTTPHeaders", portuguese);
+    browser.speak("pt-BR");
     // The server is set up: an administrator is signed in (ADR 86).
     sign_in(&mut browser, base, &lab.token);
     // The proxy in front of the wiki is not here: only that the browser

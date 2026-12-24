@@ -78,6 +78,7 @@ h1 { min-height: 32px; font-size: 24px; line-height: 32px; font-weight: 760; fon
 .asks .zone { padding-bottom: var(--g2); }
 .form .zone { padding-bottom: var(--g5); }
 .zone p { margin-top: var(--g2); color: var(--soft); text-wrap: pretty; }
+.zone p + p { margin-top: 0; }
 .heading { display: flex; justify-content: space-between; }
 /* The drawing of the X ends on the edge, not its box. */
 .close { display: grid; flex: none; place-items: center; width: 44px; height: 44px; margin: -6px -16px -6px 0; color: var(--soft); }
