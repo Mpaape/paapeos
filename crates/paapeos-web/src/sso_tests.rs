@@ -447,8 +447,10 @@ async fn signing_in_for_an_application_goes_on_to_it() {
     state.server.public_url = Some("https://paapeos.example.com".into());
     state.auth = state.auth.with_passes(store.clone(), store.clone());
     let server = router(state);
-    // The server is set up: an administrator came before.
-    sign_in(&server, &fake, json!(["lab-admins"])).await;
+    // The server is set up: an administrator has signed in (ADR 86).
+    let (url, cookie) = start(&server, "/").await;
+    let token = fake.id_token(&param(&url, "nonce"), json!(["lab-admins"]), "ops");
+    come_back(&server, &fake, &url, &cookie, token).await;
     let own = format!(
         "/login/continue?to=https%3A//wiki.example.com/page%3Fx%3D1&try={}",
         "A".repeat(43)

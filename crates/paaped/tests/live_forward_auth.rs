@@ -13,7 +13,7 @@ use std::collections::BTreeMap;
 use std::net::SocketAddr;
 use std::sync::Mutex;
 use std::time::Duration;
-use support::house::{browser_of, hidden};
+use support::house::{browser, browser_of, hidden};
 use support::{Lab, LabOptions};
 use tokio_tungstenite::tungstenite::protocol::Role;
 use tokio_tungstenite::tungstenite::Message;
@@ -296,6 +296,9 @@ async fn traefik() {
     assert!(!api.body.contains("mallory"), "{}", api.body);
     assert!(api.told("remote-").is_empty(), "{}", api.body);
 
+    // The server is set up: an administrator is signed in (ADR 86).
+    browser(&lab, support::OPERATOR_TOKEN).await;
+
     // ---- Signed in at the server, through the proxy.
     let eva = Browser::new();
     let (form, at, _) = eva.arrive(&page).await;
@@ -305,7 +308,6 @@ async fn traefik() {
         "{}",
         form.body
     );
-    let (form, ..) = eva.arrive(&format!("{at}&with=token")).await;
     let next = hidden(&form.body, "next").unwrap();
     let login = format!("{BASE}/login");
     let request = eva

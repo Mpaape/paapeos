@@ -79,6 +79,9 @@ h1 { min-height: 32px; font-size: 24px; line-height: 32px; font-weight: 760; fon
 .close:hover { color: #fff; }
 .close svg { width: 20px; height: 20px; }
 b { color: var(--text); font-weight: 650; }
+/* A name and what it is, on one line where it fits. */
+.fact { display: flex; flex-wrap: wrap; column-gap: var(--g3); }
+.fact b { min-width: 0; overflow-wrap: anywhere; }
 .label { display: block; margin-top: var(--g4); color: var(--muted); font-size: 14px; line-height: 20px; font-weight: 600; }
 .zone .label { margin-top: var(--g4); }
 .asks .zone .label { color: var(--text); font-size: 16px; line-height: 24px; font-weight: 650; }
@@ -157,8 +160,6 @@ summary { display: flex; align-items: center; min-height: 44px; font-weight: 600
 details code { overflow-wrap: anywhere; font-size: 13px; }
 
 .lines > * { display: block; }
-.labelled { display: flex; flex-wrap: wrap; column-gap: var(--g3); }
-.labelled b { min-width: 0; overflow-wrap: anywhere; }
 .lines a { color: #6beaff; font-weight: 650; text-decoration: none; }
 @media (max-width: 379px) {
   body, .zone p { font-size: 15px; }

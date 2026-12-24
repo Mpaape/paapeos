@@ -683,7 +683,7 @@ async fn without_the_section_there_is_nothing() {
 async fn somebody_signs_in_once_and_opens_two_applications() {
     let lab = Lab::new();
     let router = lab.router();
-    // The server is set up: an administrator came before.
+    // The server is set up: an administrator has signed in (ADR 86).
     signed_in(&router, "ops").await;
     let browser = Browser::default();
     let sent = browser.visit(&router, WIKI, "/page?x=1").await;
@@ -700,7 +700,7 @@ async fn somebody_signs_in_once_and_opens_two_applications() {
     );
     let (title, host) = (form.body.find("<h1>"), form.body.find(WIKI));
     assert!(
-        title < host && host < form.body.find("class=\"button"),
+        title < host && host < form.body.find("<button"),
         "{}",
         form.body
     );

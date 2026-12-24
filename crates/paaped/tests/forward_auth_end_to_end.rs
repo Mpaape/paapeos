@@ -209,8 +209,8 @@ async fn revoke(browser: &Browser<'_>) {
 async fn one_sign_in_opens_every_application_and_its_end_closes_them() {
     let mut lab = Lab::start_with("forward-auth", options()).await;
 
-    // The server is set up: an administrator came before.
-    browser(&lab, support::OPERATOR_TOKEN).await;
+    // The server is set up: an administrator is signed in (ADR 86).
+    let ops = Browser::new(&lab).holding(&browser(&lab, support::OPERATOR_TOKEN).await);
 
     // ---- With a token, from the application's own address.
     let eva = Browser::new(&lab);
@@ -223,7 +223,6 @@ async fn one_sign_in_opens_every_application_and_its_end_closes_them() {
         "{}",
         form.body
     );
-    let form = eva.open(&format!("{at}&with=token")).await;
     let next = hidden(&form.body, "next").unwrap();
     let url = format!("{}/login", lab.url());
     let fields = [("token", support::VIEWER_TOKEN), ("next", next.as_str())];
@@ -240,7 +239,6 @@ async fn one_sign_in_opens_every_application_and_its_end_closes_them() {
     opens_both(&ana, "ana", false).await;
 
     // ---- Signed in already.
-    let ops = Browser::new(&lab).holding(&browser(&lab, support::OPERATOR_TOKEN).await);
     opens_both(&ops, "operator", true).await;
 
     // ---- What the application answers for by itself, and who is not there.

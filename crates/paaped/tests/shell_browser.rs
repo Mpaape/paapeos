@@ -2911,11 +2911,11 @@ fn signing_in_for_an_application_names_it_on_a_phone() {
         };
 
         browser.open(&page);
-        browser.wait_for("the sign-in page", "document.querySelector('.labelled')");
+        browser.wait_for("the sign-in page", "document.querySelector('.fact')");
         assert_eq!(text(&mut browser, "h1"), "Continuar para Wiki");
-        assert_eq!(text(&mut browser, ".labelled b"), WIKI);
+        assert_eq!(text(&mut browser, ".fact b"), WIKI);
         let in_order = browser.eval(
-            "[...document.querySelectorAll('h1, .labelled, .acts .button')].slice(0, 3) \
+            "[...document.querySelectorAll('h1, .fact, .acts .button')].slice(0, 3) \
              .map(e => e.getBoundingClientRect()).every((r, i, all) => \
                r.height > 0 && (i === 0 || r.top >= all[i - 1].bottom))",
         );
@@ -2931,7 +2931,7 @@ fn signing_in_for_an_application_names_it_on_a_phone() {
         assert_eq!(said, "Wiki não está liberado para ana.");
         look(&mut browser, "denied");
         browser.click("another user", "a[href^=\"/login?next=\"]");
-        browser.wait_for("the sign-in page", "document.querySelector('.labelled')");
+        browser.wait_for("the sign-in page", "document.querySelector('.fact')");
         assert_eq!(text(&mut browser, "h1"), "Continuar para Wiki");
 
         // What is seen for a moment, kept still: read by a script, the page
@@ -2969,7 +2969,7 @@ fn signing_in_for_an_application_names_it_on_a_phone() {
             "document.querySelector('a[href^=\"/login?next=\"]')",
         );
         browser.click("another user", "a[href^=\"/login?next=\"]");
-        browser.wait_for("the sign-in page", "document.querySelector('.labelled')");
+        browser.wait_for("the sign-in page", "document.querySelector('.fact')");
         sign_in_as(&mut browser, &lab.token);
         browser.wait_for(
             "the wiki",

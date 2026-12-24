@@ -3727,6 +3727,8 @@
 "approve.new" = "{name} · novo"
 "approve.member" = "Aplicativos e mídia"
 "approve.viewer" = "Leitura de todo o sistema"
+"approve.replies" = "Também responde em seu nome"
+"approve.edits" = "Também adiciona, responde e remove"
 "approve.close" = "Fechar"
 "approve.refused" = "A solicitação foi recusada."
 "approve.not_added" = "O usuário não foi criado. Solicite o acesso novamente."

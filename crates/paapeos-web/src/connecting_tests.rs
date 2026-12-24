@@ -118,6 +118,13 @@ async fn what_was_changed_is_what_the_answer_sends() {
     .await;
     let id = page.body.split("name=\"code\" value=\"").nth(1).unwrap();
     let id = id.split('"').next().unwrap();
+    // A box that gives more than reading says so.
+    for more in [
+        "Also replies in your name",
+        "Also adds, answers and removes",
+    ] {
+        assert!(page.body.contains(more), "{more}: {}", page.body);
+    }
     // The form of the choices goes back to the request with what was chosen.
     let set = "who=me&role=operator&name=laptop&reads_photos=on";
     let page = open(&server, &phone, &format!("/device?code={id}&{set}")).await;
