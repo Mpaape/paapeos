@@ -3043,6 +3043,9 @@ fn survives_a_reload_and_not_a_day(browser: &mut Browser, ticket: &str) {
     seen(browser, 86_340);
     browser.wait_for("the page again", FRESH);
     assert_eq!(browser.eval(offers), good, "a minute before");
+    // The server's own name for it is kept, before anything else is.
+    let kept = "JSON.parse(sessionStorage.getItem('paapeos.invitation')).name !== 'Ana'";
+    browser.wait_for("whom the server says it is for", kept);
     seen(browser, 86_401);
     let over = "document.querySelector('h1').textContent === 'Invitation expired' \
                 && document.querySelector('input[name=name]').value === 'Ana'";
@@ -3312,15 +3315,9 @@ fn walk_a_request(
     // tap that began before the codes woke and ends after.
     home.wait_for("the early taps", "window.early === 3");
     assert_eq!(
-        home.eval(&format!(
-            "!!{right} && document.querySelector('#notice').hidden"
-        )),
+        home.eval(&format!("!!{right} && !{right}.disabled")),
         true,
         "a tap of the first second"
-    );
-    home.wait_for(
-        "the codes to wake",
-        &format!("{right} && !{right}.disabled"),
     );
     panel_in_sight(home, "request", size);
     if phone {
@@ -3328,9 +3325,11 @@ fn walk_a_request(
     } else {
         home.eval(&format!("{right}.click()"));
     }
+    // Another line may stand there: an approval of a moment ago.
     home.wait_for(
         "the line that says so",
-        "document.querySelector('#notice[data-kind=approved]:not([hidden])')",
+        "document.querySelector('#notice[data-kind=approved]:not([hidden])') \
+         && document.querySelector('#notice').innerText.includes('Beto')",
     );
     let line = home.eval("document.querySelector('#notice').innerText");
     let line = line.as_str().unwrap_or_default();

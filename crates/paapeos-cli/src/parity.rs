@@ -88,6 +88,9 @@ const FILES: &str = "the files tab shows your roots; paapeos files ls opens a fo
 
 /// Why writing decks and cards is a command only.
 const STUDY: &str = "the interface opens, reviews and deletes a deck, but has no text box; paapeos study new, add and delete-card";
+/// Why the home's answers about other devices have no place in the terminal.
+const HOME: &str = "a person answers on the home of a browser they signed in with, never a program";
+
 /// Why the programs kept for devices are a command only.
 const PROGRAMS: &str =
     "the Updates tab lists the programs kept; paapeos updates programs gives each file's address, for a device to download";
@@ -334,6 +337,18 @@ pub const ROUTES: &[Entry] = &[
         Tui::Gap("the first administrator gives a name in the browser that paaped approve let in"),
     ),
     entry(
+        "POST",
+        "/login/known",
+        "--",
+        Tui::Gap("a browser that signed out comes back; a program's credential is revoked"),
+    ),
+    entry(
+        "POST",
+        "/sessions/approves",
+        "--",
+        Tui::Gap("a choice of one browser, on its Devices page"),
+    ),
+    entry(
         "GET",
         "/device/enrol",
         "--",
@@ -342,6 +357,12 @@ pub const ROUTES: &[Entry] = &[
     entry(
         "POST",
         "/device/enrol",
+        "--",
+        Tui::Gap("open the invitation on the new device"),
+    ),
+    entry(
+        "POST",
+        "/device/enrol/name",
         "--",
         Tui::Gap("open the invitation on the new device"),
     ),
@@ -456,6 +477,44 @@ pub const ROUTES: &[Entry] = &[
         "/api/v1/device/approve",
         "devices approve",
         Tui::Gap("approve a waiting device once with paapeos devices approve"),
+    ),
+    entry(
+        "GET",
+        "/api/v1/device/requests",
+        "--",
+        Tui::Gap(HOME),
+    ),
+    entry(
+        "GET",
+        "/api/v1/device/requests/{id}",
+        "--",
+        Tui::Gap(HOME),
+    ),
+    entry(
+        "POST",
+        "/api/v1/device/requests/{id}",
+        "devices approve",
+        Tui::Gap(HOME),
+    ),
+    entry(
+        "POST",
+        "/api/v1/device/approvals/{id}/undo",
+        "devices revoke",
+        Tui::Gap(HOME),
+    ),
+    entry("POST", "/api/v1/device/offer", "--", Tui::Gap(HOME)),
+    entry("DELETE", "/api/v1/device/offer", "--", Tui::Gap(HOME)),
+    entry(
+        "POST",
+        "/api/v1/device/invitations",
+        "people invite",
+        Tui::Gap(HOME),
+    ),
+    entry(
+        "DELETE",
+        "/api/v1/device/invitations/{id}",
+        "--",
+        Tui::Gap(HOME),
     ),
     entry(
         "POST",

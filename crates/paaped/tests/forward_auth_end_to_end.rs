@@ -209,6 +209,9 @@ async fn revoke(browser: &Browser<'_>) {
 async fn one_sign_in_opens_every_application_and_its_end_closes_them() {
     let mut lab = Lab::start_with("forward-auth", options()).await;
 
+    // The server is set up: an administrator came before.
+    browser(&lab, support::OPERATOR_TOKEN).await;
+
     // ---- With a token, from the application's own address.
     let eva = Browser::new(&lab);
     let page = format!("https://{WIKI}/page?x=1");
