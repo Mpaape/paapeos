@@ -6,9 +6,12 @@ builds it, writes its index and publishes both, and a paapeOS server that
 has the index offers the app and tells when a newer version is out. No
 paapeOS server takes part in the release.
 
-This guide takes a repository made by `paapeos app new`
+This guide takes a repository made by `paapeos app new notes`
 ([write an app from zero](write-an-app-from-zero.md)) and hosted on GitHub,
-which is what its workflows are written for.
+which is what its workflows are written for. The test
+`crates/paaped/tests/app_sdk_end_to_end.rs` follows it, from an empty
+directory to the second version on a real server, with the workflows' steps
+run from their files and a local directory in the place of GitHub.
 
 ## 1. Push the repository
 
@@ -88,9 +91,26 @@ paapeos updates install notes notes --endpoint http://192.0.2.40:8080
 ```
 
 Write the secret it prints into the file the app reads. Nothing is granted
-until you grant it (`paapeos app show notes`). A newer release is then told
-to you, and `paapeos updates apply app:apps/notes/notes` takes its
-manifest; updating the program that runs is yours to do.
+until you grant it. See what the app asks for, then grant what you choose;
+the app that `paapeos app new` writes asks for two actions:
+
+```sh
+paapeos app show notes
+paapeos app update notes --grant-action wave --grant-action unwave
+```
+
+## 6. Take a newer version
+
+Release it as in step 2, with the version raised. The server is told of it,
+and with `[updates] apply = true` one command takes its manifest:
+
+```sh
+paapeos updates scan        # look now; else within twelve hours
+paapeos updates show app:apps/notes/notes
+paapeos updates apply app:apps/notes/notes
+```
+
+What was granted stays. Updating the program that runs is yours to do.
 
 ## A private repository
 

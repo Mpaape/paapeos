@@ -27,6 +27,11 @@ use std::time::Duration;
 pub const APP: &str = "notes";
 /// Who owns its repository.
 const OWNER: &str = "example-owner";
+/// The guides the run is compared with.
+const GUIDES: [&str; 2] = [
+    "docs/how-to/write-an-app-from-zero.md",
+    "docs/how-to/publish-an-app-from-your-own-repository.md",
+];
 /// The steps of the workflows that only download something.
 const NEEDS_THE_NETWORK: [&str; 2] = [
     "Install the pinned toolchain",
@@ -211,6 +216,19 @@ impl Machine {
         }
         said
     }
+
+    /// Every `paapeos` command run so far, its arguments each.
+    fn ran(&self) -> Vec<Vec<String>> {
+        std::fs::read_to_string(self.work.join("ran"))
+            .unwrap()
+            .lines()
+            .map(|line| {
+                line.split_terminator('\t')
+                    .map(ToString::to_string)
+                    .collect()
+            })
+            .collect()
+    }
 }
 
 /// The `run:` steps of job `job`, each with its name: what the runner gives
@@ -255,6 +273,73 @@ fn steps(workflow: &str, job: &str) -> Vec<(String, String)> {
         }
     }
     steps
+}
+
+/// The `paapeos` commands of the shell blocks of a guide.
+fn commands_of(guide: &str) -> Vec<String> {
+    let text = std::fs::read_to_string(root().join(guide))
+        .unwrap()
+        .replace("\r\n", "\n")
+        .replace("\\\n", " ");
+    let mut inside = false;
+    let mut commands = Vec::new();
+    for line in text.lines() {
+        let line = line.trim();
+        if line.starts_with("```") {
+            inside = line == "```sh";
+        } else if inside {
+            // What comes before it sets variables; after `#`, a comment.
+            let line = line.split(" #").next().unwrap().trim();
+            let words: Vec<&str> = line.split_whitespace().collect();
+            if let Some(at) = words.iter().position(|word| *word == "paapeos") {
+                commands.push(words[at..].join(" "));
+            }
+        }
+    }
+    commands
+}
+
+/// A command without what differs between a guide's example and this run:
+/// the addresses, the path of the SDK and the yes nobody is there to type.
+fn shape<'a>(args: impl IntoIterator<Item = &'a str>) -> Vec<String> {
+    let mut words = args.into_iter();
+    let mut shape = Vec::new();
+    while let Some(word) = words.next() {
+        match word {
+            "--yes" | "-y" => {}
+            "--sdk-path" => {
+                words.next();
+            }
+            _ if word.starts_with("http://") || word.starts_with("https://") => {
+                shape.push("URL".to_string());
+            }
+            _ => shape.push(word.to_string()),
+        }
+    }
+    shape
+}
+
+/// Every command of the guides was run, options included.
+fn the_guides_name_only_what_was_run(ran: &[Vec<String>]) {
+    let ran: Vec<Vec<String>> = ran
+        .iter()
+        .map(|args| shape(args.iter().map(String::as_str)))
+        .collect();
+    let mut unknown = Vec::new();
+    for guide in GUIDES {
+        let commands = commands_of(guide);
+        assert!(!commands.is_empty(), "no command read from {guide}");
+        for command in commands {
+            if !ran.contains(&shape(command.split_whitespace().skip(1))) {
+                unknown.push(format!("{guide}: {command}"));
+            }
+        }
+    }
+    assert!(
+        unknown.is_empty(),
+        "commands of the guides that this test did not run:\n{}",
+        unknown.join("\n")
+    );
 }
 
 /// The repository of the app, and the computer it was written on.
@@ -416,7 +501,7 @@ async fn start(program: &Path, address: &str, secret: &Path) -> Running {
 /// The publishing guide, followed to the end on a real server: the app installed by
 /// its address; released, offered by its own index, installed from it and
 /// used; released again, offered as an update and taken.
-pub async fn released_installed_and_updated(mut repository: Repository) {
+pub async fn released_installed_and_updated(mut repository: Repository) -> Machine {
     let work = repository.machine.work.clone();
     let dir = repository.dir.clone();
     let authority = format!("127.0.0.1:{}", free_port());
@@ -582,4 +667,59 @@ pub async fn released_installed_and_updated(mut repository: Repository) {
         .run(&dir, &format!("paapeos app screen {APP} hello"))
         .await;
     assert!(screen.contains("Wave"), "{screen}");
+
+    repository.machine
+}
+
+/// The commands of the guide that writes an app from zero, on the example it
+/// is about, which runs at `endpoint` and reads its secret from `secret`;
+/// installed again into `lab` as the guide installs it. Then every command of
+/// both guides must be among those that were run.
+pub async fn follow_the_first_guide(
+    mut machine: Machine,
+    lab: &Lab,
+    endpoint: &str,
+    secret: &Path,
+) {
+    machine.set("PAAPEOS_URL", &lab.url());
+    machine.set("PAAPEOS_TOKEN", OPERATOR_TOKEN);
+    let empty = machine.work.join("first-guide");
+    std::fs::create_dir_all(&empty).unwrap();
+    machine.run(&empty, "paapeos app new bookmarks").await;
+    let example = root().join("examples/apps/bookmarks");
+    machine.run(&example, "paapeos app validate .").await;
+
+    machine
+        .run(&example, "paapeos app remove bookmarks --yes")
+        .await;
+    let installed = machine
+        .run(
+            &example,
+            &format!("paapeos app install --endpoint {endpoint} --grant-action add --grant-notify"),
+        )
+        .await;
+    give_the_secret(&installed, secret);
+    let secret = std::fs::read_to_string(secret).unwrap();
+    let checked = machine
+        .run(
+            &example,
+            &format!("PAAPEOS_APP_SECRET={secret} paapeos app check {endpoint}"),
+        )
+        .await;
+    assert!(checked.contains("screen bookmarks"), "{checked}");
+    let screen = machine
+        .run(&example, "paapeos app screen bookmarks bookmarks")
+        .await;
+    assert!(screen.contains("Bookmarks"), "{screen}");
+    machine
+        .run(
+            &example,
+            "paapeos app run bookmarks add --param title=Docs \
+             --param url=https://docs.example.org/ --yes",
+        )
+        .await;
+    let found = machine.run(&example, "paapeos app search doc").await;
+    assert!(found.contains("Docs"), "{found}");
+
+    the_guides_name_only_what_was_run(&machine.ran());
 }

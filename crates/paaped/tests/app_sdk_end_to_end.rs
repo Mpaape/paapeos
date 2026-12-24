@@ -155,10 +155,11 @@ async fn an_app_on_the_sdk_alone_is_built_checked_installed_and_used() {
 
     // `paapeos app new` writes an app that validates, builds and passes the
     // checks of its own workflow.
+    let mut author = None;
     if app_repository::can_run_workflows() {
         let repository = app_repository::from_an_empty_directory(work.path()).await;
         grant_all_asks_and_the_new_app_knows_who_asks(&repository.program, work.path()).await;
-        app_repository::released_installed_and_updated(repository).await;
+        author = Some(app_repository::released_installed_and_updated(repository).await);
     } else {
         // No runner's shell here: its checks are run one by one.
         let fresh = work.path().join("notes");
@@ -514,5 +515,8 @@ async fn an_app_on_the_sdk_alone_is_built_checked_installed_and_used() {
     };
     assert_eq!(rows[0][0], Cell::text("Maps"));
 
+    if let Some(author) = author {
+        app_repository::follow_the_first_guide(author, &lab, &url, &secret_file).await;
+    }
     lab.kill().await;
 }

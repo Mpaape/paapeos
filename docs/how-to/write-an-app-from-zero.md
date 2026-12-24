@@ -13,8 +13,8 @@ The complete example of this guide is
 [`examples/apps/bookmarks`](../../examples/apps/bookmarks): a Cargo
 workspace of its own that depends on the SDK alone. The test
 `crates/paaped/tests/app_sdk_end_to_end.rs` builds it, checks it, installs
-it into a real server and uses it, so this guide cannot fall behind the
-code.
+it into a real server and uses it, and runs the `paapeos` commands of this
+guide, so this guide cannot fall behind the code.
 
 ## Before you start
 
