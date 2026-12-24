@@ -3128,7 +3128,7 @@ fn signing_in_for_an_application_names_it_on_a_phone() {
         browser.wait_for("the answer", "location.pathname === '/login/continue'");
         browser.wait_for("its title", "document.querySelector('h1')");
         assert_eq!(text(&mut browser, "h1"), "Acesso negado");
-        let said = text(&mut browser, ".lead");
+        let said = text(&mut browser, ".zone p");
         assert_eq!(said, "Wiki não está liberado para ana.");
         look(&mut browser, "denied");
         browser.click("another user", "a[href^=\"/login?next=\"]");
