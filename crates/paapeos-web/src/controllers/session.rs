@@ -4,7 +4,7 @@
 
 use crate::auth::{AuthMode, Caller, OpenError, SessionCookie, Via};
 use crate::controllers::actions::CSRF_HEADER;
-use crate::controllers::device::own_authority;
+use crate::controllers::device::{own_authority, provider_of};
 use crate::controllers::pages::expired;
 use crate::controllers::sso;
 use crate::views::{self, LoginProblem};
@@ -23,9 +23,13 @@ use serde_json::json;
 #[derive(Deserialize)]
 pub(crate) struct NextQuery {
     next: Option<String>,
-    /// Why the browser was sent here: `ended`, `unsaved` or `out`.
+    /// Why the browser was sent here: `ended`, `unsaved`, `out` or `prove`.
     #[serde(default)]
     why: String,
+    /// Present once the browser was sent to the provider's host: it is not
+    /// sent again, whatever name a proxy gives this server.
+    #[serde(default)]
+    moved: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -61,11 +65,19 @@ pub(crate) async fn login_page(
 ) -> Response {
     let next = safe_local_path(query.next.as_deref().unwrap_or("/"));
     let mut path = format!("/login?next={}", crate::percent_encode(&next));
-    if matches!(query.why.as_str(), "ended" | "unsaved" | "out") {
+    if matches!(query.why.as_str(), "ended" | "unsaved" | "out" | "prove") {
         path.push_str(&format!("&why={}", query.why));
     }
-    if let Some(there) = sso::at_the_provider_s_host(&state, &headers, &path) {
+    path.push_str("&moved=1");
+    if let Some(there) =
+        sso::at_the_provider_s_host(&state, &headers, &path).filter(|_| query.moved.is_none())
+    {
         return (StatusCode::FOUND, [(header::LOCATION, there)]).into_response();
+    }
+    if query.why == "prove" && caller.via == Via::Session {
+        let cx = state.ctx(&headers, &caller, None);
+        let provider = provider_of(&state, &caller).await;
+        return page(views::prove(&cx, &state.auth, provider.as_ref(), &next)).into_response();
     }
     let why = match query.why.as_str() {
         "ended" => LoginProblem::Ended,

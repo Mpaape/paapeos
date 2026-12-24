@@ -96,12 +96,14 @@ paapeOS holds the person to the account, not to the address.
 
 ## Grant the administrator role
 
-Letting a device in as an operator asks for a new proof that it is you. Google
+Letting a device in as an operator, or giving somebody an account in Settings,
+asks for a new proof that it is you. Google
 does not say when somebody typed their password, so it cannot give that proof.
 There are two ways:
 
 - **Type a token.** The default. The approval page shows the field when the
-  person holds a token in the configuration file.
+  person holds a token in the configuration file. With no token, give accounts
+  in the configuration file, or with `paapeos people accounts`.
 - **Confirm with Google.** With `confirm = "session"` in `[auth.oidc]`, the page
   offers **Confirm with Google**: you choose your account again and come back,
   and for five minutes no other proof is asked for. It proves that this browser

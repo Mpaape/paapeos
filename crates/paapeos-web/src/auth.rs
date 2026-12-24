@@ -41,7 +41,7 @@ use paapeos_app::device_login::{
     DeviceLogins, DeviceRequest, InvitedPerson, NewInvitation, Poll, Redeemer, Redeeming, Waiting,
 };
 use paapeos_app::sessions::{Checked, NewSession, Policy, Renewal, SessionError, Sessions};
-use paapeos_app::sso::{Confirm, LogoutTarget, SignedIn, Sso};
+use paapeos_app::sso::{Confirm, LogoutTarget, SignedIn, Sso, FRESH_FOR};
 use paapeos_core::access::Subject;
 use paapeos_core::credentials::{
     split_token, ActorKind, CredentialRecord, IssuedCredential, NewCredential, CREDENTIAL_PREFIX,
@@ -61,6 +61,8 @@ use subtle::ConstantTimeEq;
 
 /// What the origin of a session opened through single sign-on starts with.
 const SSO_ORIGIN: &str = "oidc:";
+/// What the origin of a session opened with an API token starts with.
+const TOKEN_ORIGIN: &str = "token:";
 /// The cookie that holds a sign-in session. The `__Host-` prefix makes
 /// browsers refuse it unless this very host set it (`Secure`, `Path=/`, no
 /// `Domain`): another application under the same parent domain, the usual
@@ -306,6 +308,9 @@ pub struct Caller {
     /// The roster identity generation of the person, or of a program grant's
     /// target person, whose state this caller reads (ADR 44).
     pub generation: u64,
+    /// Whether all that is known of the caller is the cookie of a session
+    /// whose holder did not prove who they are in the last five minutes.
+    pub cookie_alone: bool,
 }
 
 impl Caller {
@@ -323,6 +328,7 @@ impl Caller {
             owner: None,
             grant: None,
             generation: 0,
+            cookie_alone: false,
         }
     }
 
@@ -430,6 +436,9 @@ pub(crate) struct Resumed {
     /// Whether it was let in for a person (ADR 44): a program holding it
     /// is that person's own device, not a program acting for them.
     pub(crate) for_person: bool,
+    /// Whether its cookie is all that says who it is
+    /// ([`Caller::cookie_alone`]).
+    pub(crate) cookie_alone: bool,
     /// What a program approved from another device reads of its
     /// approver's own things (ADR 52).
     pub(crate) grant: Option<OwnGrant>,
@@ -1362,12 +1371,29 @@ impl Auth {
                     && self.holder_of(token).is_some_and(|holder| {
                         self.account_holder(&record.origin).as_deref() == Some(&holder.name)
                     }))
-        }) || (record.kind == SessionKind::Browser
+        }) || self.proved_there(record, now)
+    }
+
+    /// Whether the holder of the browser session `record` proved who they
+    /// are at the identity provider just now, in this browser itself.
+    fn proved_there(&self, record: &SessionRecord, now: u64) -> bool {
+        record.kind == SessionKind::Browser
             && record.approved_from.is_none()
             && self
                 .sso
                 .as_ref()
-                .is_some_and(|sso| sso.fresh(&record.origin, now)))
+                .is_some_and(|sso| sso.fresh(&record.origin, now))
+    }
+
+    /// Whether the browser session `record` was opened less than five
+    /// minutes ago by a token typed in it, or a proof at the provider. A
+    /// copy of an older cookie is neither, and signing in again replaces it.
+    fn just_proved(&self, record: &SessionRecord, now: u64) -> bool {
+        self.proved_there(record, now)
+            || (record.kind == SessionKind::Browser
+                && record.approved_from.is_none()
+                && record.origin.starts_with(TOKEN_ORIGIN)
+                && now < record.created_at.saturating_add(FRESH_FOR))
     }
 
     /// Spends the invitation `ticket` for `by` and opens its session.
@@ -1587,6 +1613,7 @@ impl Auth {
             }
         };
         let csrf = self.csrf_for(&record.id)?;
+        let cookie_alone = kind == SessionKind::Browser && !self.just_proved(&record, now);
         // A program such a device approved (`ana/laptop`) has a person's
         // origin too, but is a program all the same.
         let for_person =
@@ -1605,6 +1632,7 @@ impl Auth {
             kind,
             remember: record.remember,
             for_person,
+            cookie_alone,
             grant,
             presented,
         })
@@ -2461,7 +2489,7 @@ fn split_credential(token: &str) -> Option<(&str, &str)> {
 /// configuration file does not.
 fn origin_of(hash: &[u8; 32]) -> String {
     let fingerprint = Sha256::digest(hash);
-    format!("token:{}", &hex(&fingerprint)[..16])
+    format!("{TOKEN_ORIGIN}{}", &hex(&fingerprint)[..16])
 }
 
 /// A device's own name for itself, as a program sends it when it asks to
@@ -3016,6 +3044,7 @@ mod tests {
             owner: None,
             grant: None,
             generation: 0,
+            cookie_alone: false,
         };
         assert!(caller.csrf_matches(&session.csrf));
         assert!(!caller.csrf_matches(""));

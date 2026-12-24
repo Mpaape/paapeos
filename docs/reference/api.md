@@ -474,7 +474,7 @@ only the `app` route, and the use case decides what the app may read (see
 | `GET` | `/lang/{code}` | page | public | Choose the interface language (en, es, pt) and go back |
 | `GET` | `/theme/{mode}` | page | public | Choose the theme (auto, light, dark) and go back |
 | `GET` | `/refresh/{state}` | page | public | Turn the automatic refresh of pages on or off for this browser, and go back |
-| `GET` | `/login` | page | public | Sign in: with the identity provider, another device or an API token. In `oidc` mode it answers `302` at a host other than the one the provider comes back to, to the same page there |
+| `GET` | `/login` | page | public | Sign in: with the identity provider, another device or an API token. In `oidc` mode it answers `302` at a host other than the one the provider comes back to, to the same page there. `why=prove` asks who is signed in to prove who they are, before an account is added |
 | `POST` | `/login` | page | public | Sign in form (token, next, remember): sets an HttpOnly session cookie |
 | `POST` | `/logout` | page | act | Sign out form (csrf): closes the session |
 | `GET` | `/sessions` | page | act | Devices: the signed-in sessions the caller may see, to sign out or revoke |

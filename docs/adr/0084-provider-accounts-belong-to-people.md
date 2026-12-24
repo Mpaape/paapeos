@@ -108,13 +108,30 @@ administrator can let a device in as one. What answers that is that the
 owner has to choose it, and that the grant is listed on Devices, audited and
 revocable as any other.
 
+**An account is given only by somebody who proved who they are.** ADR 30 kept
+what lets people in out of Settings, so that a stolen operator session could
+not give itself a lasting way in, and ADR 12 and 44 ask for the approver's
+proof before a device is let in. An address is such a way in. A change of
+settings after which an account signs somebody in that could not before
+(added, moved to another person, or brought back by an earlier version) is
+refused when all that says who asks is a browser's cookie. It is taken from a
+session opened less than five minutes before by a token typed in that browser
+or by a proof at the provider, and from what is no cookie: a token, or a
+program's credential within its own rules. The refusal leads to
+`/login?why=prove`, which asks for one or the other. Both open a new session in
+the place of the one there was, so a copy of the cookie of before does not
+gain by it. Taking an address out, unlinking, and every other change ask for
+nothing more, as before.
+
 **`/login` is served at the host the provider comes back to.** At another
 host name `GET /login` answers `302` to the same page at the host of
 `redirect_url`, with `next` kept. Only that page: the API, the MCP server and
 paired clients answer at every name, as before. Ports are not compared, since
 cookies do not tell them apart. `localhost`, `127.0.0.1` and `[::1]`
 stay: through a tunnel, a token there is the way in when the public
-address is what does not work.
+address is what does not work. A browser is sent there once and marked
+(`moved`): behind a proxy that gives the server another name it would go in
+circles.
 
 **Somebody with one of the lists or one account can sign in, or the server
 does not start.** Groups are no longer required. `paaped --check` only warns,
@@ -139,6 +156,10 @@ changed in Settings never keeps the server from starting.
 - **The last operator locks everybody out.** An operator whose account was
   signed in with, and stays listed, counts as a way in; the session of one
   whose address the same change takes out does not.
+- **A copied cookie of an operator.** It could give the thief's own address to
+  an operator and sign in as them after the cookie is dead. It is asked for a
+  proof it does not have. What it can still do is what ADR 30 says of every
+  setting: change it, audited and undone from History.
 - **Addresses are personal.** They are shown in Settings and in the audit log to
   operators signed in as people; anybody else who reads the log, a program or a
   viewer, reads that somebody signed in or was refused, not with which address.
@@ -157,7 +178,8 @@ changed in Settings never keeps the server from starting.
 - When somebody is removed at the provider, their open sessions here go on
   until a back-channel logout, or until an operator takes them out here.
 - A provider that cannot confirm an authentication leaves a choice between a
-  token and the weaker proof. The default is the token.
+  token and the weaker proof. The default is the token. An operator who has
+  neither gives accounts in the file or with `paapeos people accounts`.
 - The first sign-in with a real account of Google was not part of the tests:
   the fixtures follow what Google published in December 2026.
 

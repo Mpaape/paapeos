@@ -281,17 +281,20 @@ async fn the_sign_in_page_goes_to_the_host_the_provider_comes_back_to() {
     assert_eq!(moved.status, StatusCode::FOUND);
     assert_eq!(
         moved.header("location"),
-        "https://paapeos.example.com/login?next=/device%3Fcode%3DBCDF"
+        "https://paapeos.example.com/login?next=/device%3Fcode%3DBCDF&moved=1"
     );
     let ended = at("192.0.2.10", "/login?why=ended").await;
     assert_eq!(
         ended.header("location"),
-        "https://paapeos.example.com/login?next=/&why=ended"
+        "https://paapeos.example.com/login?next=/&why=ended&moved=1"
     );
+    // Behind a proxy that gives it another name, it is not sent in circles.
+    let again = at("192.0.2.10", "/login?next=/&moved=1").await;
+    assert_eq!(again.status, StatusCode::OK);
     let elsewhere = at("192.0.2.10", "/login?next=//evil.example.net").await;
     assert_eq!(
         elsewhere.header("location"),
-        "https://paapeos.example.com/login?next=/"
+        "https://paapeos.example.com/login?next=/&moved=1"
     );
     // On the server itself, or through a tunnel, a token still gets in when
     // that address does not answer.
@@ -475,4 +478,62 @@ async fn an_operator_who_signed_in_by_an_account_has_a_way_in() {
     let table = toml::from_str("[people.ana]\nrole = \"operator\"\n").unwrap();
     let without = Roster::from_table(&table).unwrap();
     assert!(lab.auth.operators_linked(&without).is_empty());
+}
+
+#[tokio::test]
+async fn only_a_proof_just_given_makes_a_cookie_more_than_a_copy() {
+    let lab = lab(PEOPLE, CONFIRM);
+    let alone = |browser: String, later: u64| {
+        let auth = lab.auth.clone();
+        async move {
+            let cookie = browser.split_once('=').unwrap().1;
+            let session = auth.resume(cookie, time::now_unix() + later).await;
+            session.expect("a session").cookie_alone
+        }
+    };
+    // A token typed in this browser, for five minutes.
+    let typed = call(
+        &lab.server,
+        "POST",
+        "/login",
+        &[FORM],
+        &format!("token={OPERATOR}&next=/"),
+    )
+    .await;
+    let typed = pair(&typed.set_cookie(auth::SESSION_COOKIE).unwrap());
+    assert!(!alone(typed.clone(), 0).await);
+    assert!(!alone(typed.clone(), 290).await);
+    assert!(alone(typed.clone(), 301).await);
+
+    // A sign-in at the provider is none, since a session may be open there;
+    // choosing the account again is, where the owner takes it as one.
+    let ana = lab.ana().await;
+    assert!(alone(ana.clone(), 0).await);
+    let next = "/settings/people";
+    let headers = [("cookie", ana.as_str())];
+    let asked = format!("/login?why=prove&next={next}");
+    let page = call(&lab.server, "GET", &asked, &headers, "").await;
+    assert_eq!(page.status, StatusCode::OK);
+    assert!(
+        page.body.contains("Confirm that it is you"),
+        "{}",
+        page.body
+    );
+    assert!(page.body.contains("name=\"fresh\" value=\"on\""));
+    assert!(page
+        .body
+        .contains(&format!("name=\"next\" value=\"{next}\"")));
+    let pressed = lab.prove(&ana, next).await;
+    let url = pressed.header("refresh").replace("0;url=", "");
+    let state = pair(&pressed.set_cookie(controllers::sso::SSO_COOKIE).unwrap());
+    let token = lab
+        .fake
+        .account(&param(&url, "nonce"), ANA, "ana@example.com", true);
+    let back = come_back(&lab.server, &lab.fake, &url, &state, token).await;
+    let proved = pair(&back.set_cookie(auth::SESSION_COOKIE).unwrap());
+    assert!(!alone(proved.clone(), 0).await);
+    assert!(alone(proved, 301).await);
+    // Nobody signed in reads the usual page.
+    let nobody = call(&lab.server, "GET", &asked, &[], "").await;
+    assert!(!nobody.body.contains("Confirm that it is you"));
 }

@@ -3030,7 +3030,7 @@ fn signing_in_with_an_account_fits_a_phone() {
             browser.shot(&format!("{width}-account-{what}"));
         };
         browser.open(&format!("{base}/lang/pt"));
-        browser.wait_for("Portuguese", "document.documentElement.lang === 'pt'");
+        browser.wait_for("Portuguese", "document.documentElement?.lang === 'pt'");
 
         browser.open(&format!("{base}/login"));
         browser.wait_for(
@@ -3074,7 +3074,7 @@ fn signing_in_with_an_account_fits_a_phone() {
         browser.open(&format!("{base}/settings/people/ana"));
         browser.wait_for(
             "her accounts",
-            &format!("document.querySelector('main').textContent.includes('Contas do Example ID') && {ready}"),
+            &format!("document.querySelector('main')?.textContent.includes('Contas do Example ID') && {ready}"),
         );
         let text = browser.eval("document.querySelector('main').textContent");
         let text = text.as_str().expect("a text");
@@ -3086,6 +3086,22 @@ fn signing_in_with_an_account_fits_a_phone() {
         );
         look(&mut browser, "settings");
 
+        // One more account is given only after a proof.
+        let give = format!(
+            "(() => {{ const field = document.querySelector('[name=\"accounts\"]'); field.value += '\\nana{width}@example.com'; field.form.elements.dry_run.value = 'false'; field.form.requestSubmit(); }})()"
+        );
+        browser.eval(&give);
+        browser.wait_for(
+            "the refusal of a cookie alone",
+            "document.querySelector('main')?.textContent.includes('Nada foi alterado')",
+        );
+        look(&mut browser, "needs-proof");
+        browser.eval("document.querySelector('main a[href^=\"/login?why=prove\"]').click()");
+        browser.wait_for(
+            "the proof",
+            &format!("location.pathname === '/login' && document.querySelector('[name=\"fresh\"]') && {ready}"),
+        );
+        look(&mut browser, "prove");
         let code = browser.eval(
             "fetch('/api/v1/device/code', { method: 'POST', body: new URLSearchParams({ device_name: 'laptop' }) }) \
              .then(r => r.json()).then(a => a.user_code)",
@@ -3107,7 +3123,7 @@ fn signing_in_with_an_account_fits_a_phone() {
         browser.eval("document.querySelector('form[action=\"/login/sso\"] button').click()");
         browser.wait_for(
             "the other account",
-            "document.querySelector('main').textContent.includes('Essa é outra conta')",
+            "document.querySelector('main')?.textContent.includes('Essa é outra conta')",
         );
         look(&mut browser, "other-account");
         browser.eval("document.querySelector('main a.primary').click()");
@@ -3117,6 +3133,17 @@ fn signing_in_with_an_account_fits_a_phone() {
         browser.wait_for(
             "the proof",
             "location.pathname === '/device' && document.querySelector('form.approve') && !document.querySelector('[name=\"fresh\"]')",
+        );
+
+        browser.open(&format!("{base}/settings/people/ana"));
+        browser.wait_for(
+            "her page again",
+            &format!("document.querySelector('[name=\"accounts\"]') && {ready}"),
+        );
+        browser.eval(&give);
+        browser.wait_for(
+            "the account given",
+            "location.pathname === '/actions/command' && document.querySelector('main .state.good')",
         );
     }
 }

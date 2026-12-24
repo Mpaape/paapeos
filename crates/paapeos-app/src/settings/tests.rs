@@ -519,6 +519,53 @@ async fn the_accounts_of_a_person_are_theirs_alone_also_when_history_goes_back()
 }
 
 #[tokio::test]
+async fn a_cookie_alone_lets_no_account_in_however_it_asks() {
+    let (settings, _store) = house();
+    let ops = operator();
+    save_as(&settings, 0, add("ana", Role::Member)).await;
+    save_as(&settings, 1, accounts("ana", &["ana@example.com"])).await;
+    save_as(&settings, 2, accounts("ana", &[])).await;
+    let alone = || AuditContext::new(AuditVia::Web, None).with_cookie_alone(true);
+    let mut new = add("bo", Role::Member);
+    if let Edit::Person { accounts, .. } = &mut new {
+        *accounts = Some(vec!["bo@example.com".into()]);
+    }
+    for edit in [
+        accounts("ana", &["other@example.com"]),
+        new,
+        Edit::Restore { version: 2 },
+    ] {
+        for dry_run in [true, false] {
+            let asked = settings.save(&ops, 3, edit.clone(), dry_run);
+            // Also from inside another context, as MCP makes one.
+            let inner = async { within(AuditContext::new(AuditVia::Mcp, None), asked).await };
+            let refused = within(alone(), inner).await;
+            assert_eq!(refused.unwrap_err(), SettingsError::Unproven, "{edit:?}");
+        }
+    }
+    assert_eq!(settings.current().version, 3);
+    // What lets nobody in asks for nothing: a person with no account, and
+    // an account taken out or kept.
+    let ana = accounts("ana", &["ana@example.com"]);
+    save_as(&settings, 3, ana).await;
+    let mut renamed = accounts("ana", &["ana@example.com"]);
+    if let Edit::Person { display, .. } = &mut renamed {
+        *display = Some("Ana".into());
+    }
+    let allowed = [renamed, add("bo", Role::Member), accounts("ana", &[])];
+    for (version, edit) in (4..).zip(allowed) {
+        let asked = settings.save(&ops, version, edit.clone(), false);
+        let saved = within(alone(), asked).await;
+        assert!(saved.is_ok(), "{edit:?}: {saved:?}");
+    }
+}
+
+async fn save_as(settings: &Settings, version: u64, edit: Edit) {
+    let saved = settings.save(&operator(), version, edit, false).await;
+    saved.unwrap();
+}
+
+#[tokio::test]
 async fn a_person_is_added_renamed_given_a_role_and_removed_and_each_step_is_audited() {
     let (settings, store) = house();
     let ops = operator();

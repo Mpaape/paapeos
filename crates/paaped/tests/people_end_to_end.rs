@@ -1113,3 +1113,92 @@ async fn a_person_added_with_an_account_signs_in_through_the_provider() {
     let log = lab.server_log();
     assert!(!log.contains("@example.com"), "{log}");
 }
+
+/// A copy of an operator's cookie never becomes a way in that outlives it
+/// (ADR 12, 84): it gives nobody an account, whichever way it asks, until
+/// the operator proves who they are, which replaces that cookie.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_cookie_alone_gives_nobody_an_account_to_sign_in_with() {
+    let provider = provider::Provider::start();
+    let lab = Lab::start_with(
+        "people-copied",
+        LabOptions {
+            extra: "[people.bo]\nrole = \"operator\"\naccounts = [\"bo@example.com\"]\n\
+                    [people.ana]\nrole = \"operator\"\n"
+                .to_string(),
+            oidc: Some(provider.section()),
+            ..LabOptions::default()
+        },
+    )
+    .await;
+    // One version of the settings has the address, and it was taken out.
+    for listed in [json!(["thief@example.net"]), json!([])] {
+        let v = version(&lab).await;
+        let edit = json!({ "name": "ana", "accounts": listed, "version": v });
+        let (status, answer) = act(&lab, "people_set", edit).await;
+        assert_eq!(status, 200, "{answer}");
+    }
+    let v = version(&lab).await;
+
+    provider.is("2001", "bo@example.com", true);
+    let (_, _, bo) = through_the_provider(&lab).await;
+    let bo = bo.expect("a session");
+    let ana = "settings/people/ana";
+    let typed = [("accounts", "thief@example.net")];
+    let form = ["people_set", "name=\"accounts\""];
+    let (status, refused) = submit(&lab, &bo, ana, &form, &typed).await;
+    assert_eq!(status, 403, "{refused}");
+    let prove = "/login?why=prove&amp;next=/settings/people/ana";
+    assert!(refused.contains(prove), "{refused}");
+    let add = json!({
+        "name": "eve", "role": "member", "accounts": ["thief@example.net"], "version": v,
+    });
+    let back = json!({ "to": v - 1, "version": v });
+    let (_, shown) = page(&lab, ana, &bo).await;
+    let csrf = hidden(&shown, "csrf").expect("a form");
+    let mine = json!({ "name": "ana", "accounts": ["thief@example.net"], "version": v });
+    for (id, arguments) in [
+        ("people_set", &mine),
+        ("people_add", &add),
+        ("settings_restore", &back),
+    ] {
+        for dry_run in [true, false] {
+            let response = reqwest::Client::new()
+                .post(format!("{}/api/v1/actions/{id}", lab.url()))
+                .header(reqwest::header::COOKIE, &bo)
+                .header(reqwest::header::ORIGIN, lab.url())
+                .header("x-csrf-token", &csrf)
+                .json(&json!({ "arguments": arguments, "dry_run": dry_run }))
+                .send()
+                .await
+                .unwrap();
+            let status = response.status().as_u16();
+            let body = response.text().await.unwrap();
+            assert_eq!(status, 403, "{id} (dry run {dry_run}): {body}");
+            assert!(body.contains("\"proof\""), "{id}: {body}");
+        }
+    }
+    assert_eq!(version(&lab).await, v, "nothing was saved");
+    // The rest of what an operator does asks for nothing more.
+    let renamed = [("display", "Ana Souza")];
+    let (status, body) = submit(&lab, &bo, ana, &form, &renamed).await;
+    assert!(status == 200 || status == 303, "{status}");
+
+    // The provider cannot confirm it, so a token is typed; the cookie of
+    // before is worth nothing from then on.
+    let page_of = "login?why=prove&next=/settings/people/ana";
+    let (_, asked) = page(&lab, page_of, &bo).await;
+    assert!(asked.contains("does not confirm"), "{asked}");
+    let token = [
+        ("token", support::OPERATOR_TOKEN),
+        ("next", "/settings/people/ana"),
+    ];
+    let (status, proved) = submit(&lab, &bo, page_of, &["action=\"/login\""], &token).await;
+    assert_eq!(status, 303, "{proved}");
+    assert_eq!(page(&lab, "api/v1/settings", &bo).await.0, 401);
+    let listed = [("accounts", "ana@example.com")];
+    let (status, body) = submit(&lab, &proved, ana, &form, &listed).await;
+    assert!(status == 200 || status == 303, "{status}");
+    provider.is("2002", "ana@example.com", true);
+    assert_eq!(through_the_provider(&lab).await.0, 200);
+}

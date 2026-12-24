@@ -23,11 +23,15 @@ use super::catalog::{
     SETTINGS_RESET, SETTINGS_RESTORE, SETTINGS_ROUTE, SETTINGS_ROUTE_REMOVE, SETTINGS_SERVICE,
 };
 
+/// What a refusal needs when who asks must prove who they are first.
+pub const PROOF: &str = "proof";
+
 /// The envelope of a refusal of the settings use cases.
 pub(crate) fn settings_error(error: SettingsError) -> ErrorBody {
     let message = error.to_string();
     match error {
         SettingsError::Forbidden(_) => ErrorBody::new(ErrorKind::Forbidden, message),
+        SettingsError::Unproven => ErrorBody::new(ErrorKind::Forbidden, message).needs(PROOF),
         SettingsError::Off => {
             ErrorBody::new(ErrorKind::Disabled, message).needs("[settings] enabled")
         }

@@ -32,6 +32,7 @@ pub mod operations;
 pub(crate) mod resource;
 mod security_calls;
 mod settings_calls;
+pub use settings_calls::PROOF;
 mod tagging;
 #[cfg(test)]
 mod tests;

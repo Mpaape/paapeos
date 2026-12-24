@@ -424,6 +424,19 @@ impl Roster {
         !self.accounts.is_empty()
     }
 
+    /// Whether an account signs somebody in here that was not theirs in
+    /// `before`: an address that is new, or that is now another person's.
+    #[must_use]
+    pub fn lets_in_more_than(&self, before: &Roster) -> bool {
+        let whose = |roster: &Roster, address: &str| {
+            let person = roster.get(roster.accounts.get(address)?)?;
+            Some((person.name.clone(), person.generation))
+        };
+        self.accounts
+            .keys()
+            .any(|address| whose(self, address) != whose(before, address))
+    }
+
     /// The role of the person `name`, when they are in the roster.
     #[must_use]
     pub fn role(&self, name: &str) -> Option<Role> {
@@ -570,6 +583,24 @@ mod tests {
         assert!(roster.account("bo@example.com").is_none());
         assert!(roster.has_accounts());
         assert!(!Roster::from_table(&table(TOKENS)).unwrap().has_accounts());
+    }
+
+    #[test]
+    fn an_account_lets_more_in_when_it_is_new_or_changes_hands() {
+        let with = |name: &str, generation: u64, address: &str| {
+            let raw = format!(
+                "{TOKENS}[people.{name}]\nrole = \"member\"\ngeneration = {generation}\naccounts = [\"{address}\"]\n"
+            );
+            Roster::from_table(&table(&raw)).unwrap()
+        };
+        let none = Roster::from_table(&table(TOKENS)).unwrap();
+        let ana = with("ana", 1, "ana@example.com");
+        assert!(ana.lets_in_more_than(&none));
+        assert!(!none.lets_in_more_than(&ana));
+        assert!(!ana.lets_in_more_than(&with("ana", 1, "ANA@example.com")));
+        assert!(ana.lets_in_more_than(&with("ana", 1, "other@example.com")));
+        assert!(ana.lets_in_more_than(&with("bo", 1, "ana@example.com")));
+        assert!(ana.lets_in_more_than(&with("ana", 2, "ana@example.com")));
     }
 
     #[test]

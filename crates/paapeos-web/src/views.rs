@@ -701,6 +701,30 @@ fn token_form(cx: &Ctx, auth: &Auth, next: &str, failed: bool, filled: bool) -> 
     }
 }
 
+/// `/login?why=prove`: whoever is signed in confirms who they are, at the
+/// provider or by typing a token, and goes on to `next`. Both open a new
+/// session, so a copy of the cookie of before is worth nothing more.
+pub(crate) fn prove(
+    cx: &Ctx,
+    auth: &Auth,
+    provider: Option<&(String, ProviderSession)>,
+    next: &str,
+) -> Html {
+    let title = cx.t("auth.prove");
+    let there = provider.is_some_and(|(_, session)| session.proof.is_some());
+    let body = html! {
+        h1 { (title) }
+        p class="lead" { (cx.t("auth.prove_lead")) }
+        (sso_again(cx, provider, next))
+        @if let Some((name, _)) = provider.filter(|_| !there) {
+            p class="hint" { (cx.t("auth.prove_no_provider").replace("{provider}", name)) }
+        }
+        (token_form(cx, auth, next, false, !there))
+        p { a class="button wide" href=(next) { (cx.t("form.go_back")) } }
+    };
+    bare(cx, title, body)
+}
+
 /// What a member reads in place of a page that is not open to members:
 /// the way to their home and to their devices.
 pub(crate) fn not_yours(cx: &Ctx, home: &str) -> Html {

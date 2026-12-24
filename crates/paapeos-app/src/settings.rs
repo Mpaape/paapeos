@@ -98,6 +98,9 @@ pub struct Probe {
 pub enum SettingsError {
     /// The caller may not change settings.
     Forbidden(String),
+    /// The change lets an account sign in that could not before, and all
+    /// that says who asks is a cookie, which may be a copy (ADR 84).
+    Unproven,
     /// `[settings] enabled = false`.
     Off,
     /// A field of the request is refused.
@@ -121,6 +124,9 @@ impl std::fmt::Display for SettingsError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             SettingsError::Forbidden(why) => f.write_str(why),
+            SettingsError::Unproven => f.write_str(
+                "nothing was changed: an account that may sign in is added only within five minutes of proving who you are (/login?why=prove), or with a token",
+            ),
             SettingsError::Off => {
                 f.write_str("settings are read only here: [settings] enabled = false")
             }
@@ -776,6 +782,15 @@ impl Settings {
             .any(|change| change.key.starts_with("people."))
         {
             let roster = Roster::from_table(&after).map_err(SettingsError::Invalid)?;
+            // However it comes, a version of before included: a copied cookie
+            // must not become a way in that outlives it.
+            if crate::audit::current().is_some_and(|context| context.cookie_alone)
+                && roster.lets_in_more_than(
+                    &Roster::from_table(&before).map_err(SettingsError::Invalid)?,
+                )
+            {
+                return Err(SettingsError::Unproven);
+            }
             let devices = self.apply.operator_devices(&roster).await;
             if let Err(error) = keeps_an_operator(actor, &before, &after, &devices) {
                 let _ = self
