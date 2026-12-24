@@ -256,6 +256,9 @@ impl Apply for Applier {
         use paapeos_core::model::{Principal, Role};
         let auth = &self.0.auth;
         let current = auth.roster();
+        // Who signs in with an account at the identity provider gets in
+        // again by it, not by a session: that one may end with this change.
+        let linked = auth.operators_linked(roster);
         auth.sessions(&Principal {
             name: String::new(),
             role: Role::Operator,
@@ -265,11 +268,13 @@ impl Apply for Applier {
         .into_iter()
         .filter_map(|session| {
             let name = session.principal.name;
-            (session.principal.role == Role::Operator
+            (!session.origin.starts_with("oidc:")
+                && session.principal.role == Role::Operator
                 && roster.role(&name) == Some(Role::Operator)
                 && current.access_generation(&name) == roster.access_generation(&name))
             .then_some(name)
         })
+        .chain(linked)
         .collect()
     }
 

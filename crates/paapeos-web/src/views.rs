@@ -10,6 +10,7 @@ use crate::icons::{icon, logo, module as module_icon};
 use crate::prefs::{Prefs, Theme};
 use maud::{html, Html, DOCTYPE};
 use paapeos_app::device_login::Waiting as WaitingDevice;
+use paapeos_app::sso::Confirm;
 use paapeos_core::model::Module;
 use paapeos_core::model::{time, Principal, Role};
 use paapeos_core::people::Own;
@@ -519,6 +520,11 @@ pub(crate) enum LoginProblem {
     SsoFailed,
     /// The person's name at the provider is an API token's name here.
     SsoNameTaken,
+    /// The address is a person's account, and the provider did not verify it.
+    SsoNotVerified,
+    /// The address is a person's account, linked to another one at the
+    /// provider.
+    SsoAccountTaken,
     /// The session this browser had is over.
     Ended,
     /// So was the one a form was sent with: nothing of it was saved.
@@ -539,10 +545,24 @@ impl LoginProblem {
             LoginProblem::SsoNotAllowed => Some("auth.sso_not_allowed"),
             LoginProblem::SsoFailed => Some("auth.sso_failed"),
             LoginProblem::SsoNameTaken => Some("auth.sso_name_taken"),
+            LoginProblem::SsoNotVerified => Some("auth.sso_not_verified"),
+            LoginProblem::SsoAccountTaken => Some("auth.sso_account_taken"),
             LoginProblem::Ended => Some("auth.session_ended"),
             LoginProblem::NotSaved => Some("auth.not_saved"),
             LoginProblem::SignedOut => Some("auth.signed_out_here"),
         }
+    }
+
+    /// Whether the account at the provider was refused: it would answer
+    /// with the same one again, so another is offered.
+    fn of_the_account(self) -> bool {
+        matches!(
+            self,
+            LoginProblem::SsoNotAllowed
+                | LoginProblem::SsoNameTaken
+                | LoginProblem::SsoNotVerified
+                | LoginProblem::SsoAccountTaken
+        )
     }
 
     /// Whether it is about the token that was typed: its form stays open.
@@ -586,10 +606,11 @@ fn session_terms(cx: &Ctx, auth: &Auth, key: &str) -> String {
         .replace("{max}", &duration(cx, policy.max))
 }
 
-/// The sign-in page: the ways in that need nothing at hand first (the
-/// identity provider, another device, an invitation), then the API token,
-/// folded unless it is the only way or was just refused. `own_authority`
-/// says whether the house has a certificate authority of its own.
+/// The sign-in page: the identity provider's button first, where there is
+/// one, then the ways in that need nothing at hand (another device, an
+/// invitation), then the API token, folded unless it is the only way or was
+/// just refused. `own_authority` says whether the house has a certificate
+/// authority of its own.
 pub(crate) fn login(
     cx: &Ctx,
     auth: &Auth,
@@ -619,20 +640,27 @@ pub(crate) fn login(
         @if problem == LoginProblem::SignedOut {
             p class="notice-inline" role="status" { (icon("check")) span { (cx.t("auth.signed_out_here")) } }
         } @else if let Some(key) = problem.text_key() {
-            p class="notice-inline failed" role="alert" { (icon("alert")) span { (cx.t(key)) } }
+            p class="notice-inline failed" role="alert" { (icon("alert")) span { (cx.t(key).replace("{provider}", provider.unwrap_or_default())) } }
         }
         @if let Some(provider) = provider {
             form method="post" action="/login/sso" class="login" {
                 input type="hidden" name="next" value=(next);
+                @if problem.of_the_account() {
+                    input type="hidden" name="choose" value="on";
+                    button type="submit" class="button primary wide" {
+                        (icon("key")) span { (cx.t("auth.sso_other_account")) }
+                    }
+                } @else {
+                    button type="submit" class="button primary wide" {
+                        (icon("key")) span { (cx.t("auth.sso_sign_in").replace("{provider}", provider)) }
+                    }
+                }
                 @if auth.remembers() {
                     div class="remember" {
                         input id="sso-remember" name="remember" type="checkbox" value="on" aria-describedby="sso-remember-hint";
                         label for="sso-remember" { (cx.t("auth.remember")) }
                     }
                     p id="sso-remember-hint" class="hint" { (session_terms(cx, auth, "auth.remember_hint")) }
-                }
-                button type="submit" class="button primary wide" {
-                    (icon("key")) span { (cx.t("auth.sso_sign_in").replace("{provider}", provider)) }
                 }
                 p class="hint" { (cx.t("auth.sso_hint").replace("{provider}", provider)) }
             }
@@ -703,6 +731,30 @@ fn token_form(cx: &Ctx, auth: &Auth, next: &str, failed: bool, filled: bool) -> 
     }
 }
 
+/// `/login?why=prove`: whoever is signed in confirms who they are, at the
+/// provider or by typing a token, and goes on to `next`. Both open a new
+/// session, so a copy of the cookie of before is worth nothing more.
+pub(crate) fn prove(
+    cx: &Ctx,
+    auth: &Auth,
+    provider: Option<&(String, ProviderSession)>,
+    next: &str,
+) -> Html {
+    let title = cx.t("auth.prove");
+    let there = provider.is_some_and(|(_, session)| session.proof.is_some());
+    let body = html! {
+        h1 { (title) }
+        p class="lead" { (cx.t("auth.prove_lead")) }
+        (sso_again(cx, provider, next))
+        @if let Some((name, _)) = provider.filter(|_| !there) {
+            p class="hint" { (cx.t("auth.prove_no_provider").replace("{provider}", name)) }
+        }
+        (token_form(cx, auth, next, false, !there))
+        p { a class="button wide" href=(next) { (cx.t("form.go_back")) } }
+    };
+    bare(cx, title, body)
+}
+
 /// What a member reads in place of a page that is not open to members:
 /// the way to their home and to their devices.
 pub(crate) fn not_yours(cx: &Ctx, home: &str) -> Html {
@@ -758,6 +810,18 @@ pub(crate) fn forward_continuing(cx: &Ctx, app: &str, url: &str) -> Html {
         h1 { (title) }
         span class="spinner" aria-hidden="true" {}
         p { a class="button wide" href=(url) rel="noreferrer" { (cx.t("auth.sso_continue")) } }
+    };
+    bare(cx, &title, body)
+}
+
+/// A confirmation at the provider that was not taken: `why`, and the way
+/// back to `next`, the page that asked for it.
+pub(crate) fn sso_not_confirmed(cx: &Ctx, provider: &str, why: &str, next: &str) -> Html {
+    let title = cx.t("device.sso_confirm").replace("{provider}", provider);
+    let body = html! {
+        h1 { (title) }
+        p class="notice-inline failed" role="alert" { (icon("alert")) span { (cx.t(why).replace("{provider}", provider)) } }
+        p { a class="button primary wide" href=(next) { (cx.t("form.go_back")) } }
     };
     bare(cx, &title, body)
 }
@@ -1719,7 +1783,9 @@ pub(crate) fn device_approve(cx: &Ctx, view: &ApproveView) -> Html {
                     (state_note(
                         "state failed",
                         "alert",
-                        &cx.t(sent.why).replace("{person}", person.as_ref().map_or("", |p| p.name.as_str())),
+                        &cx.t(sent.why)
+                            .replace("{person}", person.as_ref().map_or("", |p| p.name.as_str()))
+                            .replace("{provider}", provider.as_ref().map_or("", |(name, _)| name.as_str())),
                         None,
                     ))
                 }
@@ -1829,7 +1895,8 @@ pub(crate) fn device_approve(cx: &Ctx, view: &ApproveView) -> Html {
 }
 
 /// The approver's own proof: nothing to type after a fresh sign-in at the
-/// provider, their token otherwise.
+/// provider, their token otherwise. Where the provider cannot confirm one,
+/// that is said, and only a token of theirs is taken.
 fn proof_field(
     cx: &Ctx,
     provider: Option<&(String, ProviderSession)>,
@@ -1840,6 +1907,13 @@ fn proof_field(
         @match provider {
             Some((name, session)) if session.fresh => {
                 p class="hint" { (cx.t("device.sso_fresh").replace("{provider}", name)) }
+            },
+            Some((name, session)) if session.proof.is_none() => {
+                p id="token-hint" class="hint" { (cx.t("device.sso_no_proof").replace("{provider}", name)) }
+                @if session.token {
+                    label for="token" { (cx.t(label)) }
+                    input id="token" name="token" type="password" autocomplete="current-password" aria-describedby="token-hint";
+                }
             },
             Some(_) => {},
             None => {
@@ -1853,10 +1927,16 @@ fn proof_field(
 
 /// For a session of the provider that is not fresh: the button that signs
 /// in there again and comes back to `next`. A form of its own (forms do
-/// not nest): the provider asks for the password again.
+/// not nest): the provider asks for the password again, or for the account
+/// where the owner takes that as the proof. No button where the provider
+/// cannot confirm anything.
 fn sso_again(cx: &Ctx, provider: Option<&(String, ProviderSession)>, next: &str) -> Html {
     html! {
-        @if let Some((name, session)) = provider {
+        @if let Some((name, session, proof)) = provider.and_then(|(name, session)| Some((name, session, session.proof?))) {
+            @let (hint, label) = match proof {
+                Confirm::Authentication => ("device.sso_again_hint", "device.sso_again"),
+                Confirm::Session => ("device.sso_confirm_hint", "device.sso_confirm"),
+            };
             @if !session.fresh {
                 form method="post" action="/login/sso" class="login" {
                     input type="hidden" name="next" value=(next);
@@ -1864,8 +1944,8 @@ fn sso_again(cx: &Ctx, provider: Option<&(String, ProviderSession)>, next: &str)
                     @if session.remember {
                         input type="hidden" name="remember" value="on";
                     }
-                    p class="hint" { (cx.t("device.sso_again_hint").replace("{provider}", name)) }
-                    button type="submit" class="button" { (icon("key")) span { (cx.t("device.sso_again").replace("{provider}", name)) } }
+                    p class="hint" { (cx.t(hint).replace("{provider}", name)) }
+                    button type="submit" class="button" { (icon("key")) span { (cx.t(label).replace("{provider}", name)) } }
                 }
             }
         }
@@ -1928,13 +2008,15 @@ pub(crate) fn device_invite(cx: &Ctx, view: &InviteView) -> Html {
                 @if !*may_invite {
                     p class="note" { (cx.t("device.no_session")) }
                 } @else if let Some(csrf) = cx.csrf() {
-                    @if provider.as_ref().is_none_or(|(_, session)| session.fresh) {
+                    @if provider.as_ref().is_none_or(|(_, session)| session.fresh || (session.proof.is_none() && session.token)) {
                         form method="post" action=(crate::controllers::device::INVITE_PATH) class="login approve" {
                             input type="hidden" name="csrf" value=(csrf);
                             input type="hidden" name="person" value=(person.name);
                             (proof_field(cx, provider.as_ref(), "device.invite_token", "device.invite_token_hint"))
                             button type="submit" class="button primary" { (icon("devices")) span { (cx.t("device.invite_make")) } }
                         }
+                    } @else {
+                        (proof_field(cx, provider.as_ref(), "device.invite_token", "device.invite_token_hint"))
                     }
                     (sso_again(cx, provider.as_ref(), &format!(
                         "{}?for={}",
