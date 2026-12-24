@@ -525,7 +525,9 @@ paapeos games --search zelda --platform snes
 paapeos games --playable --offset 30
 ```
 
-`paapeos games computers` lists the gaming computers instead: off (nothing answers), free or busy, and the apps declared on each; `--json` prints `GET /api/v1/games/computers`. To wake one, or to stop waiting for it, run the action: `paapeos actions run gaming_wake computer=tower --wait` and `paapeos actions run gaming_wake_cancel computer=tower`. Stopping the wait does not withdraw a wake-up packet already sent.
+`paapeos games play` lists the games of the gaming computers, each once, with the computer it would be played on now or why it cannot be; `--json` prints `GET /api/v1/games/play`. To play one, run the action: `paapeos actions run gaming_play game=NAME --wait` chooses the best computer and wakes it when it sleeps, and `computer=ID` names one. It opens no player: do that on the device.
+
+`paapeos games computers` lists the gaming computers instead: off (nothing answers), free or busy, and the apps declared on each; `--json` prints `GET /api/v1/games/computers`. To wake one, or to stop waiting for it, run the action: `paapeos actions run gaming_wake computer=tower --wait` and `paapeos actions run gaming_wake_cancel computer=tower`. Stopping the wait does not withdraw a wake-up packet already sent. `paapeos actions run gaming_release computer=tower` ends what one streams, where [its password is configured](adapters.md#sunshine); add `confirm=true` when somebody else may be playing.
 
 `paapeos games televisions` lists the televisions you may send a game to, with the id of each. Send one with `paapeos actions run games_send source=ID television=ID` and `game=N` of a library or `app=N` of a computer: the television asks on its screen first, and `--wait` prints what became of it.
 

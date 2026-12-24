@@ -1076,7 +1076,7 @@ mod tests {
                 // Asked by a television, with its own credential.
                 _ if route.path == "/api/v1/games/sent" => StatusCode::FORBIDDEN,
                 // It names what to play in its query.
-                _ if route.path == "/games/send" => StatusCode::NOT_FOUND,
+                _ if matches!(route.path, "/games/send" | "/games/play") => StatusCode::NOT_FOUND,
                 // No pool here: no install script.
                 _ if route.path.starts_with("/install") => StatusCode::NOT_FOUND,
                 // TV assets are served only when their directory is explicitly set.

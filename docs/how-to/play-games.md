@@ -127,14 +127,19 @@ health_path = "/serverinfo"
 [services.options]
 mac = "02:00:5e:10:00:01"          # without it, the computer cannot be woken
 broadcast = "192.0.2.255"          # 255.255.255.255:9 without it
-apps = ["Desktop", "Steam"]        # named as in Sunshine
+apps = ["Desktop", "Rally"]        # named as in Sunshine
 wake_seconds = 180                 # how long a wake-up is waited for
 ```
+
+Declare each game you added to Sunshine in `apps`: that list is what makes
+[a game of all your computers](#play-a-game-on-whichever-computer-is-free).
 
 The computer then shows in the Games section, in
 `paapeos games computers` and to agents over MCP (`gaming_computers`):
 **off** (nothing answers: also asleep or out of reach), **free** or
-**busy**. paapeOS reads no app list from Sunshine, which would need the
+**busy**. **off** is also a name that does not resolve, since in many houses
+the name of a sleeping computer stops resolving: if waking never helps, check
+`url`. paapeOS reads no app list from Sunshine, which would need the
 computer's administrator password: `apps` is what it offers.
 
 Waking takes the role operator, or a [rule of access](../reference/configuration.md#access)
@@ -148,12 +153,14 @@ people = { ana = "operate" }
 A rule also replaces what the role decides for that service, so name
 everyone who should still reach it.
 
-### Pair Moonlight with the computer
+### Pair each device once
 
 Pairing is your step, in the streaming program, once per device: add the
 computer in Moonlight by the address of `url`, and type the PIN it shows
 into Sunshine's web page on the computer. paapeOS neither pairs nor can tell
 whether a device is paired.
+
+When you chose a game and Moonlight asks for a PIN, this is what is missing.
 
 ### The network rule for wake-up
 
@@ -181,6 +188,77 @@ paapeos actions run gaming_wake computer=tower --wait
 paapeos actions run gaming_wake_cancel computer=tower
 ```
 
+## Play a game on whichever computer is free
+
+**Games** shows the games of your computers first, each once, with where it
+would be played now: "On Tower, which is free". Choose one and press **Play**:
+
+1. paapeOS takes a computer that has it and is free; else it wakes one that is
+   off, where you may wake it, and says so until it answers. One in use is
+   never taken, and it is not said who uses it.
+2. **Open Moonlight** opens the game on that computer. On a television the
+   application opens by itself.
+3. **Change computer** lists the others that have it, with why each could be
+   used or not.
+
+Among computers that would do as well, it is the one you played that game on
+last, then the first in the configuration. When none can be used the page says
+why.
+
+Two computers have one game when the name in `apps` is the same; upper case and
+accents do not matter. When Sunshine names it differently on one of them, say
+which game it is:
+
+```toml
+apps = ["Desktop", { name = "rally.exe", game = "Rally" }, { name = "Launcher", game = false }]
+```
+
+`game = false` keeps an application out of the games. `Desktop` and
+`Steam Big Picture` are out already; everything stays under its computer, as
+before.
+
+```sh
+paapeos games play
+paapeos actions run gaming_play game=Rally --wait
+paapeos actions run gaming_play game=Rally computer=tower --wait
+```
+
+### Give the computer back
+
+A game goes on running on the computer after you close Moonlight, and nobody
+else can play there meanwhile. **Give it back** ends it: save first, because
+what was not saved is lost. The computer is then free, and sleeps when its own
+settings say so.
+
+You may give back what you started from paapeOS. An operator may give back any
+computer, and is asked first, as you are when somebody else started a game
+there too.
+
+The button needs Sunshine's own user and password, which paapeOS uses for
+nothing else:
+
+1. Put the password of Sunshine's web page in a file only the paapeOS server
+   reads.
+2. Copy `cacert.pem` from the `credentials` folder of Sunshine's configuration
+   on the computer. Sunshine signs its own certificate; with this copy paapeOS
+   sends the password to that computer and to no other.
+3. Name both beside the computer:
+
+   ```toml
+   [[services]]
+   id = "tower"
+   adapter = "sunshine"
+   url = "http://192.0.2.40:47989"
+   token_file = "/etc/paapeos/secrets/tower"
+   [services.options]
+   username = "admin"
+   certificate_file = "/etc/paapeos/tower.pem"
+   ```
+
+Without them there is no button: on the computer, open Sunshine's web page
+(`https://localhost:47990`) and close the application there, or quit the
+session in Moonlight.
+
 ## Send a game to the television
 
 From a telephone, a computer or the web, a game of the library or an
@@ -200,8 +278,9 @@ For a television to be offered:
 2. Leave it open. It is asked only while nothing plays in it.
 
 Whoever is signed in on the television may send to it, and so may an operator.
-To let others, name the television in a rule, which also replaces what an
-operator may:
+A program signed in as the same person, such as their telephone's application or
+the terminal, is that person, whatever their role. To let others, name the
+television in a rule, which also replaces what an operator may:
 
 ```toml
 [access.televisions.living-room]      # signed in as "Living room"
@@ -211,7 +290,11 @@ people = { ana = "operate", bo = "operate" }
 ```sh
 paapeos games televisions
 paapeos actions run games_send source=tower app=1 television=ID --wait
+paapeos actions run games_send play=Rally television=ID --wait
 ```
+
+With `play` no computer is named: the best one is chosen, for whoever is
+signed in on the television.
 
 A game of a library opens on Android TV, in its page. A Samsung television has
 nothing to open it with, and the sender reads that it did not open.
@@ -253,7 +336,7 @@ paapeos actions run consoles_restore converter=converter
 
 ## What each client does
 
-Choosing an app beside a computer:
+Opening Moonlight, from the page of a game or from an app beside a computer:
 
 | Client | What happens |
 |---|---|
@@ -263,8 +346,9 @@ Choosing an app beside a computer:
 | The television client | Wakes the computer where it may, then opens the streaming application named when it was packed ([how to](try-the-tv-prototype.md#games)) |
 | The command line | Lists and wakes; it starts no program |
 
-Only the television client wakes a computer by itself: elsewhere, press **Wake**
-first.
+**Play** on the page of a game wakes the computer on every client. Beside a
+computer, only the television client wakes it by itself: elsewhere, press
+**Wake** first.
 
 ## What was tried
 
@@ -302,6 +386,22 @@ socket of the test; a second wake-up of the same computer refused; the wait
 succeeding when the computer answers, failing at its limit, and ending when
 stopped; the play page naming the program and no address; each attempt
 audited.
+
+**A game on any computer, against stand-ins.** The same file plays a computer
+in use and one asleep with one game under two names: the one asleep is chosen,
+woken and answers; a member who may not wake reads why; with both in use
+nothing is taken; the computer is changed; giving back is refused to another
+member, asks an operator first, and is done for who started it. The shell's browser test does the same at
+a telephone's size, and the television's chooses, changes and gives back with
+keys alone.
+
+**Sunshine's own web page, against a real Sunshine 2026.914** without a graphics
+card, in the workflow `live`: the script
+[`studio/sunshine`](https://github.com/Mpaape/paapeos/blob/main/.github/live/studio/sunshine.sh)
+starts it, and the test `sunshine` of `live_studio.rs` reads that it is free,
+ends what it streams, which was nothing, and is refused with another name and
+without the copy of its certificate. Only a paired device starts a game there,
+so that a running one closes was tried on a stand-in alone.
 
 **The hand-over, by tests only.**
 
@@ -358,6 +458,14 @@ result: write it too.
    takes, answer Play, and read what the telephone says. Send another while a
    film plays: nothing may appear.
 
+7. **A game on two computers.** With one game on two real computers, one
+   asleep, choose it from a telephone and from a television's remote. Note
+   which computer is chosen, how long it takes to wake, and whether Moonlight
+   opens on that game.
+8. **A computer given back.** Leave a game running, press **Give it back** and
+   check on the computer that the game closed, that Moonlight says the session
+   ended, and that the computer sleeps afterwards by its own settings.
+
 | Check | Date | Devices and versions | Result |
 |---|---|---|---|
 | Retro game saved and restored | | | |
@@ -367,3 +475,5 @@ result: write it too.
 | Controller on a television | | | |
 | Console through a converter | | | |
 | Game sent from a telephone | | | |
+| Game on two computers | | | |
+| Computer given back | | | |

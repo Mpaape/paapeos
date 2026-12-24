@@ -41,6 +41,32 @@ pub(crate) async fn computers(client: &Client, ctx: &mut Ctx<'_>) -> Result<(), 
     ctx.lines(&render::screen(&screen))
 }
 
+/// Runs `paapeos games play`.
+pub(crate) async fn to_play(client: &Client, ctx: &mut Ctx<'_>) -> Result<(), CliError> {
+    let view = client.games_to_play().await?;
+    if ctx.json {
+        return ctx.json_value(&serde_json::to_value(view).unwrap_or_default());
+    }
+    if view.games.is_empty() {
+        let words = ctx.t("games.choice.none");
+        return ctx.lines(&[render::Line::of(words, render::Role::Muted)]);
+    }
+    let table = Block::Table {
+        title: String::new(),
+        note: None,
+        columns: vec![
+            Column::text(ctx.t("games.col.games")),
+            Column::text(String::new()),
+        ],
+        rows: view
+            .games
+            .into_iter()
+            .map(|game| vec![Cell::text(game.name), Cell::text(game.text)])
+            .collect(),
+    };
+    ctx.blocks(&[table])
+}
+
 /// Runs `paapeos games televisions`.
 pub(crate) async fn televisions(client: &Client, ctx: &mut Ctx<'_>) -> Result<(), CliError> {
     let view = client.games_televisions().await?;

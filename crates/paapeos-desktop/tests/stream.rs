@@ -89,6 +89,8 @@ fn it_starts_only_when_the_server_shows_the_computer_ready() {
         }),
         may_wake: true,
         waking,
+        may_release: false,
+        yours: false,
     };
     let next = |entry, app| {
         let view = ComputersView {

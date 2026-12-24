@@ -9,6 +9,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **Choose a game, not a computer** ([#120](https://github.com/Mpaape/paapeos/issues/120), [how to](docs/how-to/play-games.md#play-a-game-on-whichever-computer-is-free), [ADR 50](docs/adr/0050-playing-games.md)): Games shows each game of your gaming computers once, before the computers, on the television, in the shell, on the pages and in the terminal. paapeOS picks a computer that is free, else wakes one that sleeps, and says which and why; then **Open Moonlight** opens on that game, which a television does by itself. You can change the computer. One in use is never taken. Two computers have one game when it has the same name in `apps`, or the same `game`. Also `paapeos games play`, `GET /api/v1/games/play`, the action `gaming_play` and the tool `gaming_games`; `games_send` takes a game without a computer, with `play`. Not yet tried with a real gaming computer.
+- **Give a gaming computer back** ([#120](https://github.com/Mpaape/paapeos/issues/120), [how to](docs/how-to/play-games.md#give-the-computer-back)): **Give it back** ends what the computer streams, so that it is free for the next. It is for who started it from paapeOS, and for an operator, who is asked first. It needs Sunshine's user and password on the service (`username`, `token_file`, `certificate_file`); without them nothing changes. Also the action `gaming_release`.
 - **Choose the seasons, ask for the subtitle with the title, and take a request back** ([#121](https://github.com/Mpaape/paapeos/issues/121), [ADR 64](docs/adr/0064-films-and-series-in-the-browser.md#asking-and-following)): on the television, in the shell and on the pages, a series shows the seasons that are missing, and only those chosen are asked for; other seasons of a series the house has in part can be asked for too. A subtitle in a language of the house can be asked for in the same request: it is searched for once, when the title arrives, unless it came with it. Whoever asked can cancel until something arrived, and so can an operator; nothing downloaded is deleted. A request says its seasons, its subtitle, and the day of the release or of the next episode when the request manager gives one. For programs: `seasons` and `subtitle` in `media_request`, the action `media_request_cancel`, the tool `media_wanted` and [two routes](docs/reference/api.md#media-requests). For front ends: the place `media_wanted`, a field of kind `many`, and a command on a card. Not yet tried with a real request manager.
 - **Correct the television a film started on** ([#121](https://github.com/Mpaape/paapeos/issues/121), [how to](docs/how-to/try-the-tv-prototype.md#watch-a-title)): the screen of a film that plays names the television it plays on, and **It is not this television** forgets it and asks again. Among the televisions to choose from there is **None of these**, and a film that did not start has a button that opens the media server's application again.
 - `paapeos app install --grant-all` works for an app served over HTTP: what it asks for is listed, each action with its label, and after a yes exactly that is granted. Until then the app is installed disabled and granted nothing, and a no removes it. `--yes` skips the question.
@@ -17,8 +19,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Changed
 
 - **A version with a `-`, such as `1.0.0-rc.1`, is a pre-release** ([how to](docs/how-to/publish-a-release.md#each-release)): it is published as one, and is the latest of nothing. Servers go on reading the index of the latest release, the image tag `latest` stays where it was, and the package repositories keep the newest full release. The Android client released alone has no pre-releases.
-- **Breaking (Rust API):** `CredentialError` has the variant `TooMany`, and `Service::cut_version` takes who asks.
+- **Breaking (Rust API):** `CredentialError` has the variant `TooMany`, `Service::cut_version` and `Service::program_offers` take who asks, and `Programs::offers` and `Programs::offer` whether they may act.
 - **Red means that something ends**: asking for a film or a subtitle, or any other action that only asks first, is confirmed with a button that says the action's own name; red and the line about the audit log are kept for what is not easily put back, and for an app's action with `danger = true` ([reference](docs/reference/blocks.md#command)).
+- **Breaking (Rust API):** `GamingComputer::apps` gives `ComputerApp`s, each with the game it is; `ComputerEntry` has `may_release` and `yours`, and `SendRequest` has `play`.
 - **Breaking (Rust API):** `Command::Call` has the field `danger`. In `paapeos_desktop`, `Screen::SignIn` has `now`, `Answer` has `refused` in the place of `revoked`, and `signin::confirm_revoked` takes the credential asked about and gives a `Standing`.
 
 ### Fixed
@@ -50,6 +53,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - The page a phone opens to join the pool keeps its code for 15 minutes in its tab, through a reload and another language, and changing its language or theme no longer leads elsewhere.
 - In the shell, the second tap of a double tap no longer presses the button that came under the finger after the first.
 - On Android, several links opened at once read the server's list of services once, and a gaming computer that answers without what Moonlight needs is no longer said to be off.
+- **A person's own telephone sends a game to their own television** ([how to](docs/how-to/play-games.md#send-a-game-to-the-television)): a viewer could do it from a browser and not from a program signed in as them, such as the telephone's application or the terminal. Another person's television takes what it took before.
+- **`paapeos-agent install` no longer takes an option it does not use** ([reference](docs/reference/agent.md#install)): on a machine that had joined, `--phone`, `--label`, `--virtual-machines` and the others that are read only when joining changed nothing without a word. They are now refused, with where to change them; so is `--url` with another address than the one joined.
+- **A tunnel that sends every name to a service no longer hides it**: a `cloudflared` started with `--url`, or whose last rule sends the rest to a service, showed no route on the Security page. It is now one route named `any host name`, published to the internet.
+- **An alarm panel that asks for a code says so**: paapeOS sends none, so **Arm** and **Disarm** could do nothing without a word. The home now says it under the devices, and a refusal says to set a default code for the panel in Home Assistant.
+- A cluster (`kubernetes`), cert-manager and Headscale are no longer said to have accounts you can give people there.
+- A machine of `node-list` shown as down says why in the server's log, with its name and not its address.
+- A Proxmox guest's diagnosis includes the tasks that run now, not only the finished ones.
+- On Plex, a title with a comma in its name is found, and a series the server matched after paapeOS read it gets its ids without a restart.
+- The desktop client installed from a network share gets a Start menu shortcut with the ordinary `\\server\share` path.
+- The lists of devices show **Installed apps** where they showed the whole sentence of its box.
+- A gaming computer that another program answers for, when its wake-up ends, says what answered instead of `no answer`.
+- The line of configuration for games without a link is shown only to whoever may act, no longer to members.
 
 ### Security
 
@@ -60,6 +75,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **The keys that sign a release are out of a branch's reach** ([how to](docs/how-to/publish-a-release.md#once-where-the-keys-that-sign-are-kept)): the release workflow reads them from GitHub environments that only the tags of a release reach. Whoever publishes from a copy of this repository makes the two environments and moves the secrets there; until then a release signs as before.
 - **A reach is applied only when every way in was read** ([ADR 55](docs/adr/0055-certificates-and-proxies-outside-a-cluster.md)): with two proxies of which one did not answer, or one that a rule hides from whoever asks, paapeOS wrote the narrower reach in the other and said it was applied, while the service could stay open. It now refuses, and does not name what the person may not see.
 - The house's profile for iPhone, iPad and Mac is signed once an hour instead of at every request of its public address, and a failure is tried, and logged, once a minute at most.
+- **The audit log no longer tells a viewer where a private index is**: who is not an operator reads that an index was added and that a run of updates failed, without the address.
+- **Nor does the page of a kept program**: `GET /api/v1/updates/programs` and the screen of updates tell a page on the host of a private index only to who may act, as `GET /api/v1/updates` does.
 
 ## [0.15.0] - 2026-12-23
 

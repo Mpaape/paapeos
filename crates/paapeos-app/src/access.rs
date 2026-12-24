@@ -551,6 +551,7 @@ impl Service {
             wakes: root.wakes.clone(),
             converters: root.converters.clone(),
             sends: root.sends.clone(),
+            played: root.played.clone(),
             subtitle_asks: root.subtitle_asks.clone(),
             apps: root.apps.as_ref().map(|apps| {
                 if visible.rules_apps() {
@@ -662,6 +663,21 @@ impl Service {
             (false, _) => Decision::ByRole,
             (true, Some(_)) => Decision::Hidden,
             (true, None) => Decision::Allowed,
+        }
+    }
+
+    /// Whether `who`, a person this need not be the view of, may carry out
+    /// the actions of `capability` on the service `id`.
+    pub(crate) fn person_operates(
+        &self,
+        who: &Principal,
+        id: &str,
+        capability: Capability,
+    ) -> bool {
+        let theirs = Visible::new(&self.whole().access, &Subject::person(who));
+        match theirs.services.get(id) {
+            Some(grant) => grant.allows(Level::Operate, Some(capability)),
+            None => who.role.may_act(),
         }
     }
 
@@ -878,10 +894,15 @@ impl Service {
         out
     }
 
-    /// `event` as `asker` reads it. A change of settings they are not told
-    /// says who made it, when, and the family of its key: not its text, nor
-    /// the reason given for it.
+    /// `event` as `asker` reads it. Who may not act reads what updates did
+    /// without the address of a private index. A change of settings they are
+    /// not told says who made it, when, and the family of its key: not its
+    /// text, nor the reason given for it.
     fn told_event(&self, asker: &Asker, mut event: AuditEvent) -> AuditEvent {
+        let acts = asker.principal().is_some_and(|who| who.role.may_act());
+        if !acts && event.action.starts_with("updates.") {
+            crate::updates::cut_event(&mut event);
+        }
         if event.action != CHANGE_ACTION {
             return event;
         }

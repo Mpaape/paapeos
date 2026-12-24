@@ -260,10 +260,15 @@ fn machine(node: &Node) -> Machine {
     }
 }
 
-/// A task of the node's log that has ended with something else than
-/// success: the API says `OK`, `WARNINGS: n` or the error itself.
+/// How a task of the node's log ended: the API says `OK`, `WARNINGS: n` or
+/// the error itself. `None` while it runs, which it says as `RUNNING`.
+fn outcome(task: &Value) -> Option<String> {
+    text(task, "/status").filter(|status| status != "RUNNING")
+}
+
+/// A task that has ended with something else than success.
 fn failed(task: &Value) -> bool {
-    text(task, "/status").is_some_and(|status| status != "OK" && !status.starts_with("WARNINGS"))
+    outcome(task).is_some_and(|status| status != "OK" && !status.starts_with("WARNINGS"))
 }
 
 /// The tasks of one guest, newest first.
@@ -279,7 +284,7 @@ fn events(tasks: &[Value], object: &str) -> Vec<WorkloadEvent> {
         .into_iter()
         .filter_map(|task| {
             let kind = text(task, "/type")?;
-            let status = text(task, "/status");
+            let status = outcome(task);
             let warning = status.as_deref().is_some_and(|status| status != "OK");
             Some(WorkloadEvent {
                 at: count(task, "endtime")
@@ -438,6 +443,9 @@ impl WorkloadDiagnostics for Proxmox {
             let query = [
                 ("vmid", guest.vmid.to_string()),
                 ("limit", MAX_EVENTS.to_string()),
+                // The finished ones alone by default: what runs now is part
+                // of a diagnosis.
+                ("source", "all".to_string()),
             ];
             let (current, tasks) =
                 futures::try_join!(self.get(&status, &[]), self.get(&log, &query))?;

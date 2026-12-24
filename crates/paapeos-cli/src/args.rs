@@ -1326,8 +1326,13 @@ pub enum MessagesCommand {
 /// What `paapeos games` does besides the libraries.
 #[derive(Debug, Clone, Copy, Subcommand)]
 pub enum GamesCommand {
+    /// The games of the gaming computers, and where each would be played
+    /// now. Play one with `paapeos actions run gaming_play game=NAME`, and
+    /// `computer=ID` to choose the computer.
+    Play,
     /// The computers that stream games: off, free or busy, and the apps on
-    /// each. Wake one with `paapeos actions run gaming_wake computer=ID`.
+    /// each. Wake one with `paapeos actions run gaming_wake computer=ID`, and
+    /// give one back with `paapeos actions run gaming_release computer=ID`.
     Computers,
     /// The televisions you may send a game to. Send one with
     /// `paapeos actions run games_send source=ID television=ID`, and

@@ -62,7 +62,7 @@ impl Plex {
 /// What the `title` filter is given: the longest part of the query without a
 /// comma, which would ask for either side of it, and without a leading `=`,
 /// which would ask for the whole name.
-fn filter(query: &str) -> Option<&str> {
+pub(super) fn filter(query: &str) -> Option<&str> {
     query
         .split(',')
         .map(|part| part.trim().trim_start_matches('=').trim_start())

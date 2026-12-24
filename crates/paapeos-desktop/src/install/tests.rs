@@ -110,8 +110,12 @@ fn a_shortcut_names_the_program_by_its_plain_path() {
         target(r"\\?\C:\Tools\paapeos-desktop.exe"),
         PathBuf::from(r"C:\Tools\paapeos-desktop.exe")
     );
-    let share = r"\\?\UNC\server\share\paapeos-desktop.exe";
-    assert_eq!(target(share), PathBuf::from(share));
+    assert_eq!(
+        target(r"\\?\UNC\server\share\paapeos-desktop.exe"),
+        PathBuf::from(r"\\server\share\paapeos-desktop.exe")
+    );
+    let other = r"\\?\Volume{0}\paapeos-desktop.exe";
+    assert_eq!(target(other), PathBuf::from(other));
 }
 
 #[test]

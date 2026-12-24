@@ -188,7 +188,41 @@ async fn a_shelf_given_up_on_keeps_the_series_it_had_read() {
     let shelf = house.plex.catalog_shelf(ShelfKind::Continue, 20);
     let given_up = tokio::time::timeout(std::time::Duration::from_millis(500), shelf).await;
     assert!(given_up.is_err());
-    assert_eq!(house.plex.series.known()["800"].tvdb, Some(12345));
+    assert_eq!(house.plex.series.known()["800"].ids.tvdb, Some(12345));
+}
+
+#[tokio::test]
+async fn a_series_matched_later_gets_its_ids() {
+    let house = house("later").await;
+    house.stand.json(
+        "/library/metadata/800",
+        json!({"MediaContainer": {"Metadata": [
+            {"ratingKey": "800", "type": "show", "title": "A Series"}
+        ]}})
+        .to_string(),
+    );
+    let episode = json!({"ratingKey": "1", "type": "episode", "title": "x", "index": 1,
+                         "parentIndex": 1, "grandparentRatingKey": "800"});
+    let mut titles = vec![title(&episode, None).unwrap()];
+    let reads = || house.stand.asked("/library/metadata/800").len();
+    house.plex.series_ids_after(&mut titles, ASK_AGAIN).await;
+    assert_eq!((titles[0].ids.tvdb, reads()), (None, 1));
+
+    // Matched now. It is not asked again at once, and is after the wait.
+    house.stand.json("/library/metadata/800", SERIES);
+    house.plex.series_ids_after(&mut titles, ASK_AGAIN).await;
+    assert_eq!((titles[0].ids.tvdb, reads()), (None, 1));
+    house
+        .plex
+        .series_ids_after(&mut titles, Duration::ZERO)
+        .await;
+    assert_eq!((titles[0].ids.tvdb, reads()), (Some(12345), 2));
+    // One with ids stays.
+    house
+        .plex
+        .series_ids_after(&mut titles, Duration::ZERO)
+        .await;
+    assert_eq!((titles[0].ids.tvdb, reads()), (Some(12345), 2));
 }
 
 #[tokio::test]

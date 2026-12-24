@@ -90,20 +90,25 @@ pub(crate) async fn runs(
 
 /// `GET /api/v1/updates/programs`: what the server keeps for the house's
 /// devices; nothing while updates are off.
-pub(crate) async fn programs(State(state): State<Shared>) -> Response {
-    match state.service.program_offers().await {
+pub(crate) async fn programs(
+    State(state): State<Shared>,
+    Extension(caller): Extension<Caller>,
+) -> Response {
+    let caller = caller.principal.as_ref();
+    match state.service.program_offers(caller).await {
         Ok(offers) => Json(offers).into_response(),
         Err(refused) => refusal(refused),
     }
 }
 
 /// `GET /api/v1/updates/programs/{key}`: one of them.
-pub(crate) async fn program(State(state): State<Shared>, Path(key): Path<String>) -> Response {
-    let offer = match state.service.programs_with(&key) {
-        Ok(programs) => programs.offer(&key).await,
-        Err(refused) => Err(refused),
-    };
-    match offer {
+pub(crate) async fn program(
+    State(state): State<Shared>,
+    Extension(caller): Extension<Caller>,
+    Path(key): Path<String>,
+) -> Response {
+    let caller = caller.principal.as_ref();
+    match state.service.program_offer(caller, &key).await {
         Ok(offer) => Json(offer).into_response(),
         Err(refused) => refusal(refused),
     }

@@ -9,7 +9,7 @@ use crate::apps::Apps;
 use paapeos_core::access::Level;
 use paapeos_core::apps::InstalledApp;
 use paapeos_core::exposure::reach::host_of;
-use paapeos_core::model::{AuditOutcome, Principal};
+use paapeos_core::model::{AuditEvent, AuditOutcome, Principal};
 use paapeos_core::ports::{ProviderResult, Providers};
 use paapeos_core::service::Capability;
 use paapeos_core::updates::index::{BY_HAND, PROJECT};
@@ -135,6 +135,14 @@ pub fn told_app(mut app: InstalledApp, acts: bool) -> InstalledApp {
     app
 }
 
+/// Whether the page `page` of something in the index `index`, read from
+/// `address`, is kept from who may not act (`acts` false): it is on the host
+/// of an index that is not the project's, a place inside the network as a
+/// rule.
+pub(crate) fn keeps_page(index: &str, address: &str, page: &str, acts: bool) -> bool {
+    !acts && index != PROJECT && host_of(page) == host_of(address)
+}
+
 /// Cuts every address of an index in `overview` to what is told of it.
 fn cut_addresses(overview: &mut Overview, acts: bool) {
     let items = overview.scan.iter_mut().flat_map(|scan| &mut scan.items);
@@ -152,16 +160,14 @@ fn cut_addresses(overview: &mut Overview, acts: bool) {
         }
     }
     for index in &mut overview.indexes {
-        let host = host_of(&index.address);
         for view in &mut index.entries {
             for file in &mut view.entry.files {
                 file.url = told_address(&index.id, &file.url, acts);
             }
             // A page about a version may be on the same host.
-            let same = |page: &mut String| host_of(page) == host;
-            if !acts && index.id != PROJECT {
-                view.entry.page.take_if(same);
-            }
+            view.entry
+                .page
+                .take_if(|page| keeps_page(&index.id, &index.address, page, acts));
         }
         index.address = told_address(&index.id, &index.address, acts);
     }
@@ -176,6 +182,39 @@ fn cut_why(why: &mut String) {
         _ => word,
     });
     *why = words.collect::<Vec<_>>().join(" ");
+}
+
+/// Cuts the addresses out of what an event of updates holds, for who may not
+/// act: its target, why it ended as it did and the reason whoever asked gave.
+/// What the log names as the project's own index's is told as it is, but for
+/// that reason, which is a person's own words.
+pub(crate) fn cut_event(event: &mut AuditEvent) {
+    event.reason.iter_mut().for_each(cut_why);
+    if of_project(event) {
+        return;
+    }
+    if let AuditOutcome::Failed(why) | AuditOutcome::Refused(why) = &mut event.outcome {
+        cut_why(why);
+    }
+    cut_why(&mut event.target);
+}
+
+/// Whether `event` is a run of one of the project's programs, or says that
+/// files of the project's index could not be taken.
+fn of_project(event: &AuditEvent) -> bool {
+    let program = format!(
+        "{}:{}/{PROJECT}/",
+        ItemKind::Program.as_str(),
+        super::programs::SOURCE
+    );
+    let run = event.action.starts_with(super::actions::RUN);
+    // A refusal may name the other index a program is kept from.
+    let taken = matches!(event.outcome, AuditOutcome::Failed(_));
+    (run && event.target.starts_with(&program))
+        || (taken
+            && event
+                .target
+                .ends_with(&format!(" from the index {PROJECT}")))
 }
 
 /// Takes the items `shown` refuses off the entries they came from.

@@ -5,13 +5,19 @@
 //! `PairStatus` means nothing without a client certificate, so it is not
 //! read; its app list needs the host's admin password, so the apps are
 //! declared. Waking is a magic packet, sent with `wakey`.
+//!
+//! What it streams is ended with `POST /api/apps/close` of its web interface
+//! (HTTPS, one port after the one above), which asks for the administrator's
+//! name and password. They are optional: without them it is not offered. Its
+//! certificate is its own and names no host, so it is pinned.
 
-use crate::http::{base, capped_body, describe, status_error};
+use crate::http::{base, capped_body, describe, secret, status_error};
 use async_trait::async_trait;
-use paapeos_core::gaming::{ComputerState, ComputerStatus, GamingComputer};
+use paapeos_core::gaming::{game_key, ComputerApp, ComputerState, ComputerStatus, GamingComputer};
 use paapeos_core::ports::{ProviderError, ProviderResult};
 use reqwest::Client;
 use std::net::{Ipv4Addr, SocketAddr, SocketAddrV4};
+use std::path::PathBuf;
 use std::time::Duration;
 use wakey::WolPacket;
 
@@ -28,6 +34,25 @@ pub const WAKE_SECONDS: u64 = 180;
 /// The longest wait that may be configured.
 pub const WAKE_SECONDS_MAX: u64 = 900;
 
+/// How long ending what it streams may take: it asks the game to close, and
+/// waits for it and for the commands that undo what its start did.
+const CLOSE: Duration = Duration::from_secs(20);
+/// The apps it is installed with, which are no game.
+const NOT_GAMES: [&str; 3] = ["Desktop", "Low Res Desktop", "Steam Big Picture"];
+
+/// What ends what it streams.
+#[derive(Debug, Clone)]
+pub struct Admin {
+    /// Its web interface; the port after the one of its address when `None`.
+    pub url: Option<String>,
+    /// The administrator's name there.
+    pub username: String,
+    /// The file with the password, read at each use.
+    pub password_file: PathBuf,
+    /// The client that takes its certificate.
+    pub client: Client,
+}
+
 /// What the adapter is built from, besides its address.
 #[derive(Debug, Clone, Default)]
 pub struct SunshineOptions {
@@ -38,9 +63,49 @@ pub struct SunshineOptions {
     /// local broadcast address, port 9, when not given.
     pub broadcast: Option<String>,
     /// The apps it streams, as they are named there.
-    pub apps: Vec<String>,
+    pub apps: Vec<ComputerApp>,
     /// How long a wake-up waits, in seconds.
     pub wake_seconds: Option<u64>,
+    /// What ends what it streams; without it, that is not offered.
+    pub admin: Option<Admin>,
+}
+
+/// One declared app: its name, or `{ name, game }` where `game` is the name
+/// of the game it is, or `false` for none.
+///
+/// # Errors
+///
+/// What is wrong with it.
+pub fn declared_app(value: &toml::Value) -> Result<ComputerApp, String> {
+    let wrong = || "options.apps must be names, or { name, game } with a name or false".to_string();
+    let (name, game) = match value {
+        toml::Value::String(name) => (name.as_str(), None),
+        toml::Value::Table(table) => {
+            if table.keys().any(|key| key != "name" && key != "game") {
+                return Err(wrong());
+            }
+            let name = table.get("name").and_then(toml::Value::as_str);
+            (name.ok_or_else(wrong)?, table.get("game"))
+        }
+        _ => return Err(wrong()),
+    };
+    let text = |text: &str| !text.trim().is_empty() && !text.chars().any(char::is_control);
+    let game = match game {
+        None => {
+            let own = NOT_GAMES.iter().all(|one| game_key(one) != game_key(name));
+            own.then(|| name.to_string())
+        }
+        Some(toml::Value::Boolean(false)) => None,
+        Some(toml::Value::String(game)) if text(game) => Some(game.clone()),
+        Some(_) => return Err(wrong()),
+    };
+    if !text(name) {
+        return Err("options.apps must be names, none empty".to_string());
+    }
+    Ok(ComputerApp {
+        name: name.to_string(),
+        game,
+    })
 }
 
 /// A [`GamingComputer`] that streams with Sunshine.
@@ -51,8 +116,9 @@ pub struct Sunshine {
     name: String,
     packet: Option<WolPacket>,
     broadcast: SocketAddr,
-    apps: Vec<String>,
+    apps: Vec<ComputerApp>,
     wake_wait: Duration,
+    admin: Option<Admin>,
 }
 
 impl Sunshine {
@@ -87,12 +153,23 @@ impl Sunshine {
                 ))
             }
         };
-        if options
-            .apps
-            .iter()
-            .any(|app| app.trim().is_empty() || app.chars().any(char::is_control))
-        {
-            return Err("options.apps must be names, none empty".to_string());
+        let mut admin = options.admin;
+        if let Some(admin) = &mut admin {
+            let its_own = || {
+                let mut own = parsed.clone();
+                let port = parsed.port_or_known_default()?.checked_add(1)?;
+                own.set_scheme("https").ok()?;
+                own.set_port(Some(port)).ok()?;
+                Some(own.origin().ascii_serialization())
+            };
+            let web = match &admin.url {
+                Some(url) => Some(base(url)).filter(|url| {
+                    url::Url::parse(url)
+                        .is_ok_and(|url| matches!(url.scheme(), "http" | "https") && url.has_host())
+                }),
+                None => its_own(),
+            };
+            admin.url = Some(web.ok_or("options.admin_url is not an address")?);
         }
         Ok(Sunshine {
             client,
@@ -103,6 +180,7 @@ impl Sunshine {
             broadcast,
             apps: options.apps,
             wake_wait: Duration::from_secs(wake_wait),
+            admin,
         })
     }
 }
@@ -145,7 +223,7 @@ impl GamingComputer for Sunshine {
         self.address.clone()
     }
 
-    fn apps(&self) -> Vec<String> {
+    fn apps(&self) -> Vec<ComputerApp> {
         self.apps.clone()
     }
 
@@ -203,6 +281,50 @@ impl GamingComputer for Sunshine {
                     "sunshine: the magic packet could not be sent: {error}"
                 ))
             })
+    }
+
+    fn can_release(&self) -> bool {
+        self.admin.is_some()
+    }
+
+    async fn release(&self) -> ProviderResult<()> {
+        let Some((admin, url)) = self
+            .admin
+            .as_ref()
+            .and_then(|admin| Some((admin, admin.url.as_ref()?)))
+        else {
+            return Err(ProviderError::Invalid(
+                "sunshine: options.username is not set, so nothing can be ended there".to_string(),
+            ));
+        };
+        let password = secret(&admin.password_file, "password").await?;
+        // Without `Origin` or `Referer` it asks no token against forgery; the
+        // versions before 2026 take the call only as JSON.
+        let response = admin
+            .client
+            .post(format!("{url}/api/apps/close"))
+            .basic_auth(&admin.username, Some(password))
+            .json(&serde_json::json!({}))
+            .timeout(CLOSE)
+            .send()
+            .await
+            .map_err(|error| {
+                ProviderError::Unreachable(format!("sunshine: {}", describe(&error)))
+            })?;
+        let status = response.status();
+        if !status.is_success() {
+            return Err(status_error("sunshine", status.as_u16()));
+        }
+        let body = capped_body(response, "sunshine", ANSWER_MAX).await?;
+        let done = serde_json::from_slice::<serde_json::Value>(&body)
+            .is_ok_and(|answer| answer["status"] == true);
+        if done {
+            Ok(())
+        } else {
+            Err(ProviderError::Invalid(
+                "sunshine: it did not say that it ended what it streams".to_string(),
+            ))
+        }
     }
 }
 
@@ -319,13 +441,163 @@ mod tests {
                 wake_seconds: Some(0),
                 ..SunshineOptions::default()
             },
-            SunshineOptions {
-                apps: vec![" ".into()],
-                ..SunshineOptions::default()
-            },
         ] {
             assert!(sunshine(options).is_err());
         }
+    }
+
+    #[test]
+    fn an_app_is_a_game_unless_it_is_said_not_to_be() {
+        let apps: toml::Table = toml::from_str(
+            r#"apps = ["Desktop", "steam big picture", "Rally",
+                { name = "rally.exe", game = "Rally" }, { name = "Launcher", game = false },
+                { name = "Desktop", game = "Desk Race" }, { name = "Chess" }]"#,
+        )
+        .unwrap();
+        let read: Vec<_> = apps["apps"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|app| declared_app(app).unwrap().game)
+            .collect();
+        let game = |name: &str| Some(name.to_string());
+        assert_eq!(
+            read,
+            [
+                None,
+                None,
+                game("Rally"),
+                game("Rally"),
+                None,
+                game("Desk Race"),
+                game("Chess")
+            ]
+        );
+        for wrong in [
+            r#"" ""#,
+            "7",
+            r#"{ game = "Rally" }"#,
+            r#"{ name = "Rally", game = true }"#,
+            r#"{ name = "Rally", game = "" }"#,
+            r#"{ name = "Rally", cover = "x" }"#,
+        ] {
+            let table: toml::Table = toml::from_str(&format!("app = {wrong}")).unwrap();
+            assert!(declared_app(&table["app"]).is_err(), "{wrong}");
+        }
+    }
+
+    /// Its web interface, as `confighttp.cpp` answers: over TLS with a
+    /// certificate of its own that names no host, `401` without the right
+    /// name and password, `400` for what is not JSON.
+    async fn web_interface(pem: &std::path::Path) -> (u16, tokio::sync::mpsc::Receiver<String>) {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        let key = rcgen::KeyPair::generate().unwrap();
+        let mut its_own = rcgen::CertificateParams::default();
+        its_own
+            .distinguished_name
+            .push(rcgen::DnType::CommonName, "Sunshine Gamestream Host");
+        let certificate = its_own.self_signed(&key).unwrap();
+        std::fs::write(pem, certificate.pem()).unwrap();
+        let key = rustls_pki_types::PrivateKeyDer::Pkcs8(key.serialize_der().into());
+        #[allow(deprecated)]
+        let provider = std::sync::Arc::new(rustls::crypto::ring::default_provider());
+        let config = rustls::ServerConfig::builder_with_provider(provider)
+            .with_safe_default_protocol_versions()
+            .unwrap()
+            .with_no_client_auth()
+            .with_single_cert(vec![certificate.der().clone()], key)
+            .unwrap();
+        let acceptor = tokio_rustls::TlsAcceptor::from(std::sync::Arc::new(config));
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let (seen, asked) = tokio::sync::mpsc::channel(8);
+        tokio::spawn(async move {
+            while let Ok((stream, _)) = listener.accept().await {
+                let Ok(mut stream) = acceptor.accept(stream).await else {
+                    continue;
+                };
+                let mut request = String::new();
+                while !request.ends_with("{}") {
+                    let mut part = [0u8; 1024];
+                    match stream.read(&mut part).await {
+                        Ok(read) if read > 0 => {
+                            request.push_str(&String::from_utf8_lossy(&part[..read]));
+                        }
+                        _ => break,
+                    }
+                }
+                let head = request.to_ascii_lowercase();
+                // "admin:secret"
+                let answer = if !request.contains("Basic YWRtaW46c2VjcmV0") {
+                    ("401 Unauthorized", r#"{"status":false}"#)
+                } else if !head.contains("content-type: application/json\r\n") {
+                    ("400 Bad Request", r#"{"status":false}"#)
+                } else {
+                    ("200 OK", r#"{"status":true}"#)
+                };
+                let answer = format!(
+                    "HTTP/1.1 {}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+                    answer.0,
+                    answer.1.len(),
+                    answer.1
+                );
+                let _ = stream.write_all(answer.as_bytes()).await;
+                let _ = stream.shutdown().await;
+                let _ = seen.send(request).await;
+            }
+        });
+        (port, asked)
+    }
+
+    #[tokio::test]
+    async fn what_it_streams_is_ended_with_the_password_and_only_at_its_own_certificate() {
+        let dir = std::env::temp_dir().join(format!("paapeos-sunshine-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let (own, other) = (dir.join("own.pem"), dir.join("other.pem"));
+        let (port, mut asked) = web_interface(&own).await;
+        let _ = web_interface(&other).await;
+        let password_file = dir.join("password");
+        std::fs::write(&password_file, "secret\n").unwrap();
+        let computer = |certificate: &std::path::Path| {
+            let admin = Admin {
+                url: None,
+                username: "admin".into(),
+                password_file: password_file.clone(),
+                client: crate::pinned::client(&crate::http::HttpSettings::default(), certificate)
+                    .unwrap(),
+            };
+            let options = SunshineOptions {
+                admin: Some(admin),
+                ..SunshineOptions::default()
+            };
+            // The web interface is one port after the one that needs no
+            // sign-in.
+            let url = format!("http://127.0.0.1:{}", port - 1);
+            Sunshine::new(Client::new(), &url, "Tower", options).unwrap()
+        };
+        // Another certificate is refused before the password is sent.
+        let refused = computer(&other).release().await;
+        assert!(
+            matches!(refused, Err(ProviderError::Unreachable(_))),
+            "{refused:?}"
+        );
+        assert!(asked.try_recv().is_err());
+        let right = computer(&own);
+        assert!(right.can_release());
+        right.release().await.unwrap();
+        let request = asked.recv().await.unwrap();
+        assert!(
+            request.starts_with("POST /api/apps/close HTTP/1.1"),
+            "{request}"
+        );
+        let head = request.to_ascii_lowercase();
+        assert!(!head.contains("origin:") && !head.contains("referer:"));
+        std::fs::write(&password_file, "wrong").unwrap();
+        assert!(right.release().await.is_err());
+        // Without the password nothing is offered.
+        let plain = sunshine(SunshineOptions::default()).unwrap();
+        assert!(!plain.can_release() && plain.release().await.is_err());
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[tokio::test]

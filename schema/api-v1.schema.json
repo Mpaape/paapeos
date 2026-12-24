@@ -3399,6 +3399,31 @@
           "type": "object"
         },
         {
+          "description": "One game of the gaming computers (ADR 50): the computer it is played\non and why, the others that have it, and the way to the player.",
+          "properties": {
+            "computer": {
+              "description": "The computer the reader chose; the best one when absent.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "game": {
+              "description": "The game, by the id of its tile.",
+              "type": "string"
+            },
+            "kind": {
+              "const": "game_play",
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind",
+            "game"
+          ],
+          "type": "object"
+        },
+        {
           "description": "The files of the reader's sources whose name holds a text\n(ADR 36).",
           "properties": {
             "kind": {

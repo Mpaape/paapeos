@@ -122,9 +122,9 @@ upgrades the agent and restarts it.
 
 | Option | Variable | Meaning |
 |---|---|---|
-| `--url` | | The server's address. Needed to join; an agent that joined needs neither it nor a token to upgrade. |
+| `--url` | | The server's address. Needed to join; an agent that joined needs neither it nor a token to upgrade. It may say the address it joined again; another one, without a token, is refused. |
 | `--token` | `PAAPEOS_ENROLMENT_TOKEN` | The enrolment token. Prefer the variable. It is handed to the join through its environment only: never an argument, a unit or a file, and never printed. Given again on an agent that joined, it joins again. |
-| `--name`, `--label`, `--max-tasks`, `--storage-group`, `--ca`, `--identity`, `--gpu`, `--phone`, `--virtual-machines` | | As for `join`. `--ca` must be readable by the agent's account. |
+| `--name`, `--label`, `--max-tasks`, `--storage-group`, `--ca`, `--identity`, `--gpu`, `--phone`, `--virtual-machines` | | As for `join`, and read only when joining: on an agent that joined, without a token, `install` refuses them. Change them in `state.toml` and run `install` again without them, or join again; another identity takes joining again, as the server refuses a credential that comes with one it does not know. `--ca` must be readable by the agent's account. |
 | `--upgrades` | | How far the agent may upgrade itself when the server asks for it: `off`, `patch` (newer patches of the minor version it runs), `minor` (anything newer of its major version) or `any`. `off` on a first install; when not given, the choice stays as it was. Linux with systemd only ([Upgrades](#upgrades)). |
 | `--upgrades-from` | | With `--upgrades`: where upgrades are downloaded from, one directory per version (`URL/v1.2.3/`), such as a mirror for machines without internet access. It must serve the project's own signed files. The project's releases when not given. |
 | `--security-updates` | | Let the server ask for this system's security updates, which a helper of root installs: `on` (also with no value) or `off`. Off on a first install; when not given, the choice stays as it was. Linux with systemd only ([Security updates](#security-updates)). |
@@ -153,7 +153,9 @@ binary is written beside its place and renamed over it. The units are those of
 It refuses, before changing anything (exit code 4), when it does not run as
 root or administrator; on Linux with neither systemd nor OpenRC (it says
 what to start at boot by hand); when a package of the system already
-installs `paapeos-agent.service`; when a directory it would write in can be
+installs `paapeos-agent.service`; when the machine has joined and an option
+that only a join reads is given without a token (it names the option and the
+state file); when a directory it would write in can be
 written by a user other than root (or the one who ran `sudo`); on a fresh
 Windows install when the data directory already exists (remove it
 deliberately rather than adopting its unknown owner and files); and when the

@@ -719,16 +719,34 @@ The game libraries, read only ([ADR 26](../adr/0026-smart-home-actions-and-priva
 | `GET` | `/api/v1/games/televisions` | api | read | The televisions of the house the caller may send a game to with `games_send`, the one used last first ([ADR 50](../adr/0050-playing-games.md)) |
 | `GET` | `/api/v1/games/sent` | api | read | For the application of a television, with its own credential: the game sent to it that waits for an answer, if any (ADR 50) |
 | `POST` | `/api/v1/games/sent/{id}` | api | read | For the same television: what somebody there answered, then whether it opened (ADR 50) |
-| `GET` | `/api/v1/games/computers` | api | read | The gaming computers: off, free or busy, the apps declared, whether one is being woken and whether the caller may wake it (ADR 50) |
+| `GET` | `/api/v1/games/play` | api | read | The games of the gaming computers, each once: the computers that have it, the one it would be played on now, and why, in the caller's language ([ADR 50](../adr/0050-playing-games.md)) |
+| `GET` | `/api/v1/games/computers` | api | read | The gaming computers: off, free or busy, the apps declared, whether one is being woken and whether the caller may wake it or give it back (ADR 50) |
 | `GET` | `/api/v1/games/computers/ui` | api | read | The gaming computers as a screen of generic blocks, with Wake and Play |
 | `GET` | `/games/library` | page | read | What the game libraries hold that matches (`?search=`, `&platform=`, `&favourites=true`, `&playable=true`, `&offset=`): the search, posters and the way on (ADR 50) |
 | `GET` | `/games/computers/{id}/play` | page | read | What to open on this device to play `?app=N` of a gaming computer: it names the program, and no address or command (ADR 50) |
+| `GET` | `/games/play` | page | read | One game of the gaming computers (`?game=`, and `&computer=` to change it): the computer it is played on and why, playing it, and giving the computer back (ADR 50) |
 | `GET` | `/games/send` | page | read | One thing to play (`?source=`, and `&game=` of a library or `&app=` of a computer): here, or on a television of the house, and what became of the last time it was sent (ADR 50) |
 | `GET` | `/games/converters/{id}` | page | read | One video converter: what it says of itself, its consoles and, for whoever may change it, its settings ([ADR 61](../adr/0061-consoles-through-a-converter.md)) |
 
 The parameters of `/api/v1/games/library` all hold together. `search` is text the library searches its names for; `platform` is a platform's short name, such as `snes`; `favourites=true` keeps the favourites of the account that owns the library's token, and `playable=true` what the library can play in a browser. A page holds 30 games unless `limit` says otherwise, and never more than 60; `next_offset` is the `offset` of the following one. A text with control characters or longer than 100 characters answers `422`, an unknown parameter `400`. Each game carries `url`, its page in the library, where it is played; `favourite` and `playable` are `null` when the library was not asked about them. When `has_cover` is true, `/api/v1/games/{service}/{id}/cover` serves the small cover the library itself holds, with `service` the library's `id` and `id` the game's: a JPEG, WebP, PNG, AVIF, JPEG XL or GIF of at most 2 MiB, `Cache-Control: private`. No game, cover or library answers `404`, and so does a reader without the games section; a file of another type or too large, `502`. paapeOS never fetches a cover from the address of a third party.
 
-A computer ([adapter `sunshine`](adapters.md#sunshine)) answers `id`, `name`, `address` (`host:port` of its streaming service), `program` (what to open on the device), `apps` (declared, in order), `state` (a section: `status` `off`, `free` or `busy`, and `hostname` and `client_id` when it answered), `may_wake` and `waking`. Waking is the action `gaming_wake` (`computer`): its operation is `running` until the streaming service answers, and `failed` when the computer's wait ends. `gaming_wake_cancel` ends the wait, and the operation fails as `cancelled`; a magic packet already sent cannot be withdrawn. Both need the role operator, or a person a rule of `[access]` lets act on the computer, and are audited (`gaming.wake`, `gaming.wake_ready`, `gaming.wake_cancel`). The number in `?app=N` is the app's place in `apps`, from 0. A magic packet does not leave a container or pod network.
+A computer ([adapter `sunshine`](adapters.md#sunshine)) answers `id`, `name`, `address` (`host:port` of its streaming service), `program` (what to open on the device), `apps` (declared, in order), `state` (a section: `status` `off`, `free` or `busy`, and `hostname` and `client_id` when it answered), `may_wake`, `waking`, `may_release` and `yours` (only the caller started, through paapeOS, what it streams). Waking is the action `gaming_wake` (`computer`): its operation is `running` until the streaming service answers, and `failed` when the computer's wait ends. `gaming_wake_cancel` ends the wait, and the operation fails as `cancelled`; a magic packet already sent cannot be withdrawn. Both need the role operator, or a person a rule of `[access]` lets act on the computer, and are audited (`gaming.wake`, `gaming.wake_ready`, `gaming.wake_cancel`). The number in `?app=N` is the app's place in `apps`, from 0. A magic packet does not leave a container or pod network.
+
+**A game of the computers.** `/api/v1/games/play` joins the applications of every computer the caller is shown that are one game:
+
+```json
+{"games": [{"id": "rally", "name": "Rally", "cover": "/api/v1/games/games/7/cover",
+  "computers": [
+    {"id": "tower", "name": "Tower", "app": 1, "reason": "busy",
+     "text": "Tower is being used by somebody else", "may_release": false},
+    {"id": "attic", "name": "Attic", "app": 0, "reason": "off",
+     "text": "Attic is off: it will be woken", "may_release": false}],
+  "computer": "attic", "reason": "off", "text": "Attic is off: it will be woken"}]}
+```
+
+`id` is the name without its case, its accents and the spaces around it. `cover` is that of a game of the same name in a library, or `null`. `computer` is the one it would be played on, `null` when it cannot be played now. `reason` is, the best first: `yours` (it runs there for the caller), `free`, `waking`, `off` (it will be woken), and, where it cannot be played, `busy`, `other_game` (it runs another game of the caller), `may_not_wake`, `cannot_wake` or `unread`. Among equals it is the computer the caller played that game on last, then the order of the configuration. Reading wakes nothing.
+
+The action `gaming_play` takes `game` (an `id` or a name) and, to choose, `computer`. It chooses as above, wakes a computer that is off, and its operation is `running` until the computer answers; `result` carries `game`, `name`, `computer`, `computer_name`, `app`, `reason` and `text`. It opens no player. A game that cannot be played now is refused with that sentence: `conflict`, `forbidden` or `not_configured`. It is for whoever is shown the games, but not a program that only reads. `gaming_release` takes `computer` and ends what it streams, for who started it through paapeOS and for an operator the rules let act on the computer; unless nobody but the caller started it, it is refused as `invalid` without `confirm: true`. It is offered where the computer has [a name and a password](adapters.md#sunshine). Both are audited (`gaming.play`, `gaming.release`) by the computer, without the game's name.
 
 The consoles ([adapter `gbs-control`](adapters.md#gbs-control)) answer as:
 
@@ -745,7 +763,7 @@ A converter that does not answer has `reachable` `false`, `error` in words, and 
 
 Each library of `/api/v1/games` also carries `played`, a section: the ten games the account that owns its token played last, the last one first, each with `last_played`. It is `not_configured` when the library does not say (RomM before 4.6 may not).
 
-**A game sent to a television.** The action `games_send` takes `source` (the library's or the computer's id), `television` (an `id` of `/api/v1/games/televisions`) and `game` of a library or `app` of a computer. Its operation is `running` until somebody at the television answers, and its `detail` is a sentence in the caller's language: `succeeded` when the game was opened there; `failed` when it was not now, did not open, was replaced by a newer one, or nobody answered in 60 seconds; `uncertain` when somebody said yes and the television was not heard of again. For whoever is signed in on that television, a person `[access.televisions]` lets operate it, or, without a rule, an operator; audited (`games.send`, `games.sent`) without the game's name.
+**A game sent to a television.** The action `games_send` takes `source` (the library's or the computer's id), `television` (an `id` of `/api/v1/games/televisions`) and `game` of a library or `app` of a computer; or `play`, a game of `/api/v1/games/play`, in place of the three: whoever is signed in on the television decides which computer can be woken for it. Its operation is `running` until somebody at the television answers, and its `detail` is a sentence in the caller's language: `succeeded` when the game was opened there; `failed` when it was not now, did not open, was replaced by a newer one, or nobody answered in 60 seconds; `uncertain` when somebody said yes and the television was not heard of again. For whoever is signed in on that television (a program signed in as the same person, such as the telephone's application or the terminal, is that person), a person `[access.televisions]` lets operate it, or, without a rule, an operator; audited (`games.send`, `games.sent`) without the game's name.
 
 A television is a session that asked `/api/v1/games/sent` at least once with the credential it collected when it signed in; any other caller gets `403`. The answer is `{"sent": null}` or:
 
@@ -1085,14 +1103,14 @@ a new build.
 | `confirm` | The question a person answers first, with `{param}` placeholders; absent when it runs without one |
 | `destructive` | Whether it changes or removes something not easily put back |
 | `dry_run` | Whether it can be tried without changing anything |
-| `follows` | Whether its operation goes on after the call (a restart, until every replica is ready; `media_watch`, until the title was seen playing or the time is over; `media_subtitle`, until the search ends; `games_send`, until somebody at the television answered and it opened, or the time is over) |
+| `follows` | Whether its operation goes on after the call (a restart, until every replica is ready; `media_watch`, until the title was seen playing or the time is over; `media_subtitle`, until the search ends; `games_send`, until somebody at the television answered and it opened, or the time is over; `gaming_wake` and `gaming_play`, until the computer answers or its wait ends) |
 | `source` | `{"kind": "native"}` or `{"kind": "app", "app": "<id>"}` |
 
 The native actions: `restart_workload`, `pool_enrol`, `pool_submit`,
 `pool_cancel`, `pool_retry`, `pool_drain`, `app_install`, `app_update`,
 `app_remove`, `app_enable`, `app_disable`, `comms_send`, `comms_test`,
 `certificates_renew`,
-`comms_retry`, `network_act`, `networking_speedtest`, `home_act`, `media_watch`, `media_request`, `media_request_cancel`, `media_subtitle`, `gaming_wake`, `gaming_wake_cancel`, `games_send`, `consoles_select`, `consoles_set`, `consoles_restore`, `messages_read`, `messages_reply`,
+`comms_retry`, `network_act`, `networking_speedtest`, `home_act`, `media_watch`, `media_request`, `media_request_cancel`, `media_subtitle`, `gaming_wake`, `gaming_wake_cancel`, `gaming_play`, `gaming_release`, `games_send`, `consoles_select`, `consoles_set`, `consoles_restore`, `messages_read`, `messages_reply`,
 `study_new_deck`, `study_add`, `study_review`, `study_delete_deck`,
 `study_delete_card`, `studio_image_generate`, `studio_video_submit`,
 `studio_build`, `reports_solve`, `notifications_read`, `notifications_choose` and the fourteen `updates_*` actions
@@ -1235,7 +1253,11 @@ The audit log, newest first, as a section of events (at most 1000). Each attempt
 actions, unless they are an operator. An entry `app.<id>.personal` says that
 somebody used an app for themselves
 ([what is kept](app-manifest.md#actions-of-the-household)): only an operator
-and that person read it.
+and that person read it. Who is not an operator reads what updates did
+(`updates.*`) without the address of an index that is not the project's, which
+may name a place inside the network: that an index was added and that a run
+failed are said, and the address reads `an address told to operators`, in the
+`reason` too.
 
 Filters, each optional, all of them applied: `actor` (exactly, such as
 `phone/hermes`), `action` (exactly, such as `credential.create`), `target`

@@ -211,6 +211,10 @@ pub struct Device {
     /// the server says the device is; [`DeviceKind::always_sensitive`]
     /// kinds always are.
     pub sensitive: bool,
+    /// Whether it is an alarm panel that asks for a code. paapeOS sends
+    /// none, so its actions work only when the server has a default one.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub needs_code: bool,
     /// The actions the caller may ask for on it now. Filled by the use
     /// case from `[home]`; the adapter leaves it empty.
     #[serde(default)]

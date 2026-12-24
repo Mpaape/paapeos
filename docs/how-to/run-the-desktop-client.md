@@ -94,7 +94,10 @@ present on Windows 10 and 11; macOS needs nothing.
 
 ## Add it to the menu
 
-The Windows installer has done this already. Otherwise:
+The Windows installer has done this already. Whoever ran
+`paapeos-desktop install` on Windows before using the installer runs
+`paapeos-desktop uninstall` with that program first, or the Start menu shows
+two. Otherwise:
 
 ```sh
 paapeos-desktop install
@@ -167,8 +170,9 @@ downloads it itself, with its own credential.
 
 ## Play on a gaming computer
 
-In the Games section, choosing an app of a
-[gaming computer](../adr/0050-playing-games.md) starts
+In the Games section, **Open Moonlight** on the page of
+[a game](play-games.md#play-a-game-on-whichever-computer-is-free), or choosing
+an app of a [gaming computer](../adr/0050-playing-games.md), starts
 [Moonlight](https://moonlight-stream.org) on this computer, streaming that
 app. Install Moonlight first, and **pair this computer with the gaming
 computer inside Moonlight**: paapeOS neither pairs nor streams, and
@@ -249,13 +253,15 @@ consequences in [ADR 42](../adr/0042-desktop-client.md).
 
 ## Where it was tried
 
-On 2026-12-22, on GitHub's hosted runners, by the scripts of
-`.github/live/desktop` ([live tests](../../CONTRIBUTING.md#live-tests)):
+On 2026-12-22, and on a Mac with Apple silicon on 2026-12-23, on GitHub's
+hosted runners, by the scripts of `.github/live/desktop`
+([live tests](../../CONTRIBUTING.md#live-tests)):
 
 | System | Started from | Webview | Vault |
 |---|---|---|---|
 | Windows Server 2025 | the Start menu's shortcut | WebView2 | Credential Manager |
 | macOS 15.8, on Intel | `~/Applications/paapeOS.app` | WKWebView | Keychain |
+| macOS 15.8, on Apple silicon | `~/Applications/paapeOS.app` | WKWebView | Keychain |
 
 On each, `install` wrote the entry and the program started from it, showed
 the code, and drew the shell once the code was approved through the
@@ -267,14 +273,19 @@ nothing of the entry. Each run keeps its pictures of the windows.
 
 The screen was the hosted runner's, not a physical monitor. The program was
 built unoptimised, the server was on the same machine over `http`, and its
-address was already in the configuration file: typing it on the first run,
-Windows 10 and 11 and a Mac with Apple silicon were not part of these runs.
+address was already in the configuration file: typing it on the first run and
+Windows 10 and 11 were not part of these runs.
+
+On the Mac with Apple silicon, the program the 0.14.0 release published was
+also downloaded, checked against the release's `SHA256SUMS`, unpacked and
+asked for its `--version`. The walk above was with the program built there
+from the source.
 
 The same day, on the same kind of runner, the Windows installer was
 installed, the program opened its window from the Start menu's shortcut, and
 removing the package left nothing of it (`.github/live/desktop/msi.sh`). The
 Linux program was started only as far as `--version`, on Debian 12 and 13,
 Ubuntu 24.04 and Fedora 43 with the webview package named above, and so was
-the macOS one for Intel; the one for Apple silicon was built and not started.
+the macOS one for Intel.
 SmartScreen's and Gatekeeper's warnings were not seen: a runner does not show
 them.
