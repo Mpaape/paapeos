@@ -333,7 +333,7 @@ impl Apps {
         }
         let beside = fields.iter().any(|field| field.error.is_some());
         *error = match said {
-            Some(said) => Some(said).filter(|_| !beside),
+            Some(said) => (!beside).then_some(said),
             None if beside => Some(tx.t("pool.form_errors")),
             None => return None,
         };
