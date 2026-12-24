@@ -8,8 +8,8 @@ id = "bookmarks"
 version = "0.3.0"
 name = "Bookmarks"
 names = { es = "Marcadores", pt = "Favoritos" }
-summary = "Addresses worth keeping, shared by the household."
-summaries = { es = "Direcciones que vale la pena guardar, compartidas en casa.", pt = "Endereços que vale a pena guardar, compartilhados em casa." }
+summary = "Web addresses shared by all users."
+summaries = { es = "Direcciones web compartidas entre todos los usuarios.", pt = "Endereços web compartilhados entre todos os usuários." }
 section = "apps"
 icon = "apps"
 levels = ["shortcut", "health", "screen", "actions", "notifications", "search"]
