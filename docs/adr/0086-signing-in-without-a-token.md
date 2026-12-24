@@ -23,6 +23,14 @@ The eight-letter user code, the device code, the approval link and its QR code o
 
 A request lasts five minutes and gets **one answer**. Sixteen wait at once, three from one place; before the first administrator, three in all and one from a place. A place that was refused, or whose code was given wrong, waits a minute; after three times in ten minutes, an hour.
 
+### The applications, the television and the terminal
+
+`POST /api/v1/device/code` answers with `verification_code` too, and each client shows it: the Android application and the television large, the desktop application and `paapeos login` beside the eight letters. A server older than this sends none, and there the eight letters are used as before. A client may send `name`, what the person typed as their own: a proposal, like the one of a browser. A refusal says `mismatch` when the code given was another one.
+
+- **The Android application** asks the name once and keeps it. While it waits, **Continue in the browser** opens its own request in the phone's browser, where the person signs in as the server offers and answers it. The page after the approval has **Back to the application** when what asked says that it is that application and the approver reads on Android.
+- **A link of the server's page** may open the application with an address, `paapeos://<server>/`, and with nothing else.
+- **The television** asks when it opens, and again when nobody answered, twelve times: an hour. Then it waits for its remote. A refusal or a wrong code is never asked again by itself. It neither lists nor answers requests.
+
 ### Who answers, and how
 
 `/device` shows an administrator every request, and anybody else those for themselves at no more than their own role. It says what asks, from where, since when, for whom and as what. The name typed is a proposal: the approver's own name means the approver, another user's means that user (to an administrator), and any other a **new user**, a member. An administrator may change the user, the role and how long ("Today only").
@@ -36,7 +44,7 @@ The server, not the page, decides how the code is given:
 | two digits | viewer, administrator | anybody | typing it |
 | six digits | any | anybody | typing it |
 
-A choice where typing is asked for counts as a wrong answer. A wrong answer ends the request, is audited, and both devices say so. A program is always answered by typing its code: the verification code, or the user code that older clients show.
+A choice where typing is asked for counts as a wrong answer. A wrong answer ends the request, is audited, and both devices say so. A program that sends the name of whoever asks shows its verification code, and is answered as a browser is. Any other may be older than that code, and three codes to choose among would be a guess: it is answered by typing the verification code, or the user code that older clients show.
 
 Approving a new user creates them, through the use case that Settings uses, and each step is audited. A browser let in is remembered where the server can remember it, unless "Today only".
 
@@ -94,6 +102,17 @@ The command shows what asks, from where and since when, and takes the code once:
 
 - *Opens:* a stranger learns that nobody would answer.
 - *Answer:* it is said to the local networks only.
+
+**ADR 40: a link opens the application only with an invitation.** One with the address of a server alone does too.
+
+- *Opens:* any page can hold such a link and lead the application to a server of its author, who would learn the person's name and could show a page that imitates this one.
+- *Answers:* the address is treated as one a stranger typed: HTTPS only, with no user, query or fragment in it. The application shows it and sends nothing but the question every client asks, whether a sign-in is needed. The name kept from another server is not sent, not even when a failed attempt is tried again, until the person answers the page that shows the address. An application that is signed in, or waits, is not moved by a link. **Back to the application** names the package and carries nothing.
+- *Not answered:* a person who reads another address and goes on.
+
+**ADR 12: a television asks when somebody chooses to sign in.** It asks by itself.
+
+- *Opens:* a television left on tells the administrators again and again, and keeps one of the sixteen places.
+- *Answers:* twelve requests, and then the remote. The limits of a place count it like any other.
 
 ## Consequences
 

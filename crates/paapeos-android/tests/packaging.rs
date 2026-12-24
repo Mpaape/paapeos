@@ -36,6 +36,23 @@ fn the_web_views_trust_the_system_and_what_the_person_installed() {
     );
 }
 
+/// What the page of an approval opens (`back_to_application` of paapeos-web):
+/// it brings the client to the front and hands nothing over.
+#[test]
+fn the_browser_brings_the_client_back_without_handing_anything_over() {
+    let manifest = plain(MANIFEST);
+    let filter = manifest
+        .split("<intent-filter>")
+        .find(|filter| filter.contains("\"org.paapeos.android.OPEN\""))
+        .expect("the filter")
+        .split("</intent-filter>")
+        .next()
+        .unwrap();
+    assert!(filter.contains("android.intent.category.BROWSABLE"));
+    assert!(filter.contains("android.intent.category.DEFAULT"));
+    assert!(!filter.contains("<data"));
+}
+
 fn sources(directory: &Path, found: &mut Vec<PathBuf>) {
     for entry in std::fs::read_dir(directory).unwrap() {
         let path = entry.unwrap().path();

@@ -1495,7 +1495,7 @@ approving, unless given `--yes`.
 
 ### `POST /api/v1/device/code`
 
-A device asks to sign in without a token ([RFC 8628](https://www.rfc-editor.org/rfc/rfc8628) §3.1). Form fields: `device_name`, the program's own short name for the device (optional; at most 40 plain characters are kept), and `client_id`, accepted and ignored.
+A device asks to sign in without a token ([RFC 8628](https://www.rfc-editor.org/rfc/rfc8628) §3.1). Form fields: `device_name`, the program's own short name for the device (optional; at most 40 plain characters are kept), `name`, what the person who asks typed as their own (optional; at most 40 characters, and one that cannot be a name is ignored: it is shown to whoever approves and proves nothing), and `client_id`, accepted and ignored.
 
 ```sh
 curl -s -X POST -d device_name=laptop https://paapeos.homelab.example/api/v1/device/code
@@ -1509,7 +1509,7 @@ curl -s -X POST -d device_name=laptop https://paapeos.homelab.example/api/v1/dev
   "expires_in": 300, "interval": 5, "qr_svg": "<svg …>" }
 ```
 
-`device_code` is a secret for the asking device only; a person approves `user_code` (eight consonants, no vowel or digit to mistake) on `/device`, typed or through `verification_uri_complete` and its QR code. `verification_code` is what they then compare: show it large. It has two digits from `[server] local_networks` and six from elsewhere; whoever approves types it, or the user code ([ADR 86](../adr/0086-signing-in-without-a-token.md)). The links start with `[server] public_url` when it is set, else with the request's `Host`. A code lasts 5 minutes and works once, for one answer; at most 16 wait at once, at most 3 from one address (one more takes the place of the oldest of the address that holds most), and each address, or /64 network of an IPv6 one, may ask 5 times a minute, and waits a minute after a refusal or a wrong code, an hour after three in ten minutes (`429 too_many_requests`, with `Retry-After`). The address is the peer's: `X-Forwarded-For` counts only from a peer listed in `[server] trusted_proxies`.
+`device_code` is a secret for the asking device only; a person approves `user_code` (eight consonants, no vowel or digit to mistake) on `/device`, typed or through `verification_uri_complete` and its QR code. `verification_code` is what they then compare: show it large. It has two digits from `[server] local_networks` and six from elsewhere; whoever approves types it, or the user code; when the request carries a `name`, so that the program is known to show the code, a member on the local network may be approved by choosing it among three ([ADR 86](../adr/0086-signing-in-without-a-token.md)). The links start with `[server] public_url` when it is set, else with the request's `Host`. A code lasts 5 minutes and works once, for one answer; at most 16 wait at once, at most 3 from one address (one more takes the place of the oldest of the address that holds most), and each address, or /64 network of an IPv6 one, may ask 5 times a minute, and waits a minute after a refusal or a wrong code, an hour after three in ten minutes (`429 too_many_requests`, with `Retry-After`). The address is the peer's: `X-Forwarded-For` counts only from a peer listed in `[server] trusted_proxies`.
 
 ### `POST /api/v1/device/token`
 
@@ -1526,7 +1526,7 @@ Until then the answer is `400` with `{"error": …, "error_description": …}` a
 |---|---|
 | `authorization_pending` | nobody decided yet: ask again after `interval` |
 | `slow_down` | polled too soon: wait 5 seconds more from now on |
-| `access_denied` | a person denied it, or answered with another code |
+| `access_denied` | a person denied it; with `"mismatch": true`, nobody did: the verification code given was another one, which ends the request |
 | `expired_token` | it expired before it was approved |
 | `invalid_grant` | not a device code this server handed out (a restart forgets them), already collected, or replaced by a newer request: ask for another |
 | `unsupported_grant_type`, `invalid_request` | the form is wrong |

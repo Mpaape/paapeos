@@ -10,7 +10,7 @@ use paapeos_core::model::{
 };
 use paapeos_core::ports::{ClusterProvider, ProviderResult, Sourced, WorkloadControl};
 use paapeos_core::presentation::i18n::{I18n, Lang};
-use paapeos_core::session::{DeviceRefusal, SessionKind};
+use paapeos_core::session::{DeviceAuthorization, DeviceRefusal, SessionKind};
 use paapeos_core::Section;
 use paapeos_store::MemoryStore;
 use paapeos_web::auth::{hash_token, Auth, AuthSettings};
@@ -271,9 +271,17 @@ async fn a_screen_comes_in_the_asked_language() {
     assert_ne!(screen.title, english.title);
 }
 
-/// Approves `user_code` from a browser signed in with `token`, as the
-/// approval page's form does; returns the HTTP status of the decision.
-async fn approve_in_a_browser(url: &str, token: &str, user_code: &str, role: &str) -> u16 {
+/// Approves `asked` from a browser signed in with `token`, as the approval
+/// page's form does, with the verification code the device shows; returns the
+/// HTTP status of the decision.
+async fn approve_in_a_browser(
+    url: &str,
+    token: &str,
+    asked: &DeviceAuthorization,
+    role: &str,
+) -> u16 {
+    let user_code = asked.user_code.as_str();
+    let shown = asked.verification().expect("the code to compare");
     let http = reqwest::Client::builder()
         .redirect(reqwest::redirect::Policy::none())
         .no_proxy()
@@ -313,7 +321,8 @@ async fn approve_in_a_browser(url: &str, token: &str, user_code: &str, role: &st
         .form(&[
             ("code", user_code),
             ("role", role),
-            ("typed", user_code),
+            ("typed", &shown),
+            ("decision", "approve"),
             ("csrf", csrf),
         ])
         .send()
@@ -342,7 +351,7 @@ async fn a_device_signs_in_when_another_approves_it_and_is_revoked() {
     assert_eq!(forged.refusal(), Some(DeviceRefusal::InvalidGrant));
 
     assert_eq!(
-        approve_in_a_browser(&url, VIEWER, &asked.user_code, "viewer").await,
+        approve_in_a_browser(&url, VIEWER, &asked, "viewer").await,
         200
     );
     let DevicePoll::Approved(credential) =

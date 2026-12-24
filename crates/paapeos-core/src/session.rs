@@ -417,6 +417,28 @@ pub struct DeviceAuthorization {
     pub qr_svg: Option<String>,
 }
 
+impl DeviceAuthorization {
+    /// The verification code as a person reads it, six digits in two groups:
+    /// `47`, `482 913`. `None` when the server sent none, or something that is
+    /// no such code and must not be shown as one.
+    #[must_use]
+    pub fn verification(&self) -> Option<String> {
+        verification(self.verification_code.as_deref()?)
+    }
+}
+
+/// `code` as a person reads it, when it is a verification code.
+fn verification(code: &str) -> Option<String> {
+    if !code.bytes().all(|byte| byte.is_ascii_digit()) {
+        return None;
+    }
+    match code.len() {
+        2 => Some(code.to_owned()),
+        6 => Some(format!("{} {}", &code[..3], &code[3..])),
+        _ => None,
+    }
+}
+
 /// A single-use sign-in URL. Display privately and never log it.
 #[derive(Serialize, Deserialize)]
 pub struct DeviceInvitation {
@@ -566,7 +588,15 @@ pub struct DeviceRefusalBody {
     /// What happened, in English.
     #[serde(default)]
     pub error_description: String,
+    /// With [`DeviceRefusal::AccessDenied`]: nobody refused the device, the
+    /// verification code given was another one (ADR 86).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub mismatch: bool,
 }
+
+/// How the client for phones names itself when it asks to be let in: whoever
+/// approves is offered the way back to it.
+pub const PHONE_CLIENT: &str = "paapeOS Android";
 
 #[cfg(test)]
 mod tests {
@@ -708,6 +738,8 @@ mod tests {
         }
         let body: DeviceRefusalBody = serde_json::from_str(r#"{"error":"expired_token"}"#).unwrap();
         assert_eq!(body.error, DeviceRefusal::ExpiredToken);
+        assert!(!body.mismatch);
+        assert!(!serde_json::to_string(&body).unwrap().contains("mismatch"));
         assert!(!body.error.keep_polling());
         let authorization: DeviceAuthorization = serde_json::from_value(serde_json::json!({
             "device_code": "d", "user_code": "BCDF-GHJK",
@@ -717,5 +749,36 @@ mod tests {
         }))
         .unwrap();
         assert_eq!(authorization.qr_svg, None);
+        // A server older than the verification code sends none.
+        assert_eq!(authorization.verification(), None);
+    }
+
+    #[test]
+    fn a_verification_code_is_two_or_six_digits_and_nothing_else() {
+        let shown = |code: &str| {
+            serde_json::from_value::<DeviceAuthorization>(serde_json::json!({
+                "device_code": "d", "user_code": "BCDF-GHJK",
+                "verification_uri": "https://paapeos.example.org/device",
+                "verification_uri_complete": "https://paapeos.example.org/device?code=BCDF-GHJK",
+                "expires_in": 300, "interval": 5, "verification_code": code
+            }))
+            .unwrap()
+            .verification()
+        };
+        assert_eq!(shown("47").as_deref(), Some("47"));
+        assert_eq!(shown("482913").as_deref(), Some("482 913"));
+        for other in [
+            "",
+            "4",
+            "471",
+            "BCDF-GHJK",
+            "4 7",
+            "<b>",
+            "\u{1b}[2J",
+            "٤٧",
+            "4829130",
+        ] {
+            assert_eq!(shown(other), None, "{other}");
+        }
     }
 }

@@ -980,8 +980,26 @@ impl Client {
     /// when it refuses (429: too many requests, 503: not available); any
     /// other [`ClientError`].
     pub async fn device_code(&self, device_name: &str) -> Result<DeviceAuthorization, ClientError> {
+        self.device_code_for(device_name, "").await
+    }
+
+    /// [`Client::device_code`] for the person who calls themselves `person`,
+    /// as typed on the device. A name proves nothing: whoever approves decides
+    /// who the device is let in for. A server older than it ignores it.
+    ///
+    /// # Errors
+    ///
+    /// As [`Client::device_code`].
+    pub async fn device_code_for(
+        &self,
+        device_name: &str,
+        person: &str,
+    ) -> Result<DeviceAuthorization, ClientError> {
         let path = "api/v1/device/code";
-        let fields = [("client_id", "paapeos-cli"), ("device_name", device_name)];
+        let mut fields = vec![("client_id", "paapeos-cli"), ("device_name", device_name)];
+        if !person.is_empty() {
+            fields.push(("name", person));
+        }
         let (status, text) = self.send_form(path, &fields).await?;
         if status.is_success() {
             return decode(path, &text);

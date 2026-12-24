@@ -192,7 +192,7 @@ pub fn request_name(text: &str) -> Option<String> {
 struct Verification {
     code: String,
     /// The code and two others, in the order every approver sees; only for
-    /// a code of two digits.
+    /// a code of two digits, and a device that shows it ([`offers`]).
     choices: Option<[String; 3]>,
 }
 
@@ -286,8 +286,8 @@ pub struct DeviceRequest {
     /// client holds. Empty when it cannot be told, which counts as one
     /// place.
     pub place: String,
-    /// The name the person typed ([`request_name`]); empty for a program,
-    /// which acts for whoever approves it.
+    /// The name the person typed ([`request_name`]); empty for a program
+    /// that asks for nobody and acts for whoever approves it.
     pub name: String,
     /// Whether it came from the local networks, as far as the front end can
     /// tell: the verification code then has two digits, and six otherwise.
@@ -379,13 +379,21 @@ pub enum Whom {
     Another,
 }
 
-/// Whether a request may be answered by choosing its code among three: a
-/// browser on the local networks, as a member, for a new person or the
-/// approver. Everything else is typed: a tap in the wrong place then lets in
-/// one time out of three, as a member and nothing more.
+/// Whether a request may be answered by choosing its code among three: one
+/// that has them (`offered`, [`Waiting::choices`]), as a member, for a new
+/// person or the approver. Everything else is typed: a tap in the wrong place
+/// then lets in one time out of three, as a member and nothing more.
 #[must_use]
-pub fn may_choose(inside: bool, kind: SessionKind, role: Role, whom: Whom) -> bool {
-    inside && kind == SessionKind::Browser && role == Role::Member && whom != Whom::Another
+pub fn may_choose(offered: bool, role: Role, whom: Whom) -> bool {
+    offered && role == Role::Member && whom != Whom::Another
+}
+
+/// Whether three codes are offered for `new`: it comes from the local
+/// networks, and shows its code. A browser does. So does a program that says
+/// who asks, which no program older than the code can; of any other it is not
+/// known, and whoever approves would be left to guess.
+fn offers(new: &DeviceRequest) -> bool {
+    new.inside && (new.kind == SessionKind::Browser || !new.name.is_empty())
 }
 
 /// An invitation an operator makes, before it is kept.
@@ -1268,7 +1276,10 @@ impl DeviceLogins {
             .filter(|pending| pending.waiting(now))
             .map(|pending| &pending.verification)
             .collect();
-        let verification = Verification::new(&new.random, new.inside, &taken);
+        let mut verification = Verification::new(&new.random, new.inside, &taken);
+        if !offers(&new) {
+            verification.choices = None;
+        }
         let pending = Pending {
             id: new.id,
             secret: new.secret,
@@ -1416,7 +1427,8 @@ impl DeviceLogins {
         }
         let right = match answer {
             Answer::Chosen(code) => {
-                may_choose(pending.inside, pending.kind, role, whom) && pending.answers(code)
+                may_choose(pending.verification.choices.is_some(), role, whom)
+                    && pending.answers(code)
             }
             Answer::Typed(code) => pending.answers(code),
         };
@@ -3930,6 +3942,41 @@ mod tests {
             }
         );
         logins.request(again("after"), 61).await.unwrap();
+    }
+
+    /// A program older than the verification code shows none: three codes to
+    /// choose among would be a guess. One that says who asks shows it.
+    #[tokio::test]
+    async fn a_program_offers_three_codes_only_when_it_says_who_asks() {
+        for (name, inside, offered) in [
+            ("Bo", true, true),
+            ("", true, false),
+            ("Bo", false, false),
+            ("", false, false),
+        ] {
+            let Lab { logins, .. } = lab();
+            let request = DeviceRequest {
+                name: name.to_string(),
+                inside,
+                ..ask("r", 1, "BCDFGHJK", SessionKind::Device)
+            };
+            logins.request(request, 0).await.unwrap();
+            let case = format!("{name:?} {inside}");
+            let shown = logins.waiting_now(0).await.remove(0);
+            assert_eq!(shown.choices.is_some(), offered, "{case}");
+            let code = logins.asking("r", &digest(1), 0).await.unwrap();
+            let chosen = Answer::Chosen(code.verification);
+            let by = approver(Role::Operator);
+            let told = logins
+                .answer(&by, "r", &chosen, Role::Member, Whom::Approver, 1)
+                .await;
+            let expected = if offered {
+                Ok(())
+            } else {
+                Err(DeviceError::Mismatch)
+            };
+            assert_eq!(told, expected, "{case}");
+        }
     }
 
     #[tokio::test]

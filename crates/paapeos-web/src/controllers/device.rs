@@ -35,7 +35,7 @@ use paapeos_core::events::EventKind;
 use paapeos_core::model::{time, Principal, Role};
 use paapeos_core::people::Own;
 use paapeos_core::session::{
-    DeviceAsking, DeviceAuthorization, DeviceRefusal, DeviceRefusalBody, SessionKind,
+    DeviceAsking, DeviceAuthorization, DeviceRefusal, DeviceRefusalBody, SessionKind, PHONE_CLIENT,
 };
 use serde::Deserialize;
 use std::net::{IpAddr, SocketAddr};
@@ -285,6 +285,10 @@ pub(crate) struct CodeForm {
     /// `paapeos 0.10 · linux`; kept to 40 plain characters.
     #[serde(default)]
     device_name: String,
+    /// The name a person typed on the device, for whom it asks; nothing for
+    /// a program that acts for whoever approves it. It proves nothing.
+    #[serde(default)]
+    name: String,
 }
 
 #[derive(Deserialize)]
@@ -297,14 +301,12 @@ pub(crate) struct TokenForm {
 
 /// A refusal as RFC 8628 and RFC 6749 §5.2 write it.
 fn refusal(status: StatusCode, error: DeviceRefusal, description: &str) -> Response {
-    (
-        status,
-        Json(DeviceRefusalBody {
-            error,
-            error_description: description.to_string(),
-        }),
-    )
-        .into_response()
+    let body = DeviceRefusalBody {
+        error,
+        error_description: description.to_string(),
+        mismatch: false,
+    };
+    (status, Json(body)).into_response()
 }
 
 fn refusal_of(error: &DeviceLoginError) -> Response {
@@ -983,6 +985,7 @@ pub(crate) async fn api_code(State(state): State<Shared>, request: Request) -> R
             )
         }
     };
+    let name = request_name(&form.name).unwrap_or_default();
     let mut device = device_hint(&form.device_name);
     if device.is_empty() {
         device = device_label(user_agent(&headers));
@@ -997,7 +1000,7 @@ pub(crate) async fn api_code(State(state): State<Shared>, request: Request) -> R
                 from: from.clone(),
                 place,
                 inside,
-                name: String::new(),
+                name: name.clone(),
                 by_server: false,
             },
             now,
@@ -1007,7 +1010,7 @@ pub(crate) async fn api_code(State(state): State<Shared>, request: Request) -> R
         Ok(code) => code,
         Err(error) => return refusal_of(&error),
     };
-    tell_of_request(&state, &device, &from, "").await;
+    tell_of_request(&state, &device, &from, &name).await;
     let (verification_uri, complete) = approval_links(&base_url(&state, &headers), &code.user_code);
     let qr_svg = qr::svg(&complete, "QR code of the approval link");
     Json(DeviceAuthorization {
@@ -1058,10 +1061,15 @@ pub(crate) async fn api_token(
             "polled too soon: wait five seconds more between polls",
         ),
         Ok(Collected::Denied) => (DeviceRefusal::AccessDenied, "a person denied the request"),
-        Ok(Collected::Mismatch) => (
-            DeviceRefusal::AccessDenied,
-            "the verification code given does not match: the request is ended",
-        ),
+        Ok(Collected::Mismatch) => {
+            let body = DeviceRefusalBody {
+                error: DeviceRefusal::AccessDenied,
+                error_description:
+                    "the verification code given does not match: the request is ended".to_string(),
+                mismatch: true,
+            };
+            return (StatusCode::BAD_REQUEST, Json(body)).into_response();
+        }
         Ok(Collected::Expired) => (
             DeviceRefusal::ExpiredToken,
             "the request expired: ask for a new code",
@@ -1697,6 +1705,30 @@ fn access_of(
     })
 }
 
+/// Whether what asks may be the application of the very phone that approves:
+/// it says it is the client for phones, and the approver reads on Android.
+/// Both are only said, and nothing but a button depends on it.
+fn application_here(headers: &HeaderMap, waiting: &Waiting) -> bool {
+    waiting.kind == SessionKind::Device
+        && waiting.device == PHONE_CLIENT
+        && reader(headers) == Some(Reader::Android)
+}
+
+/// The package of the client for phones (`packaging/android`).
+const PHONE_PACKAGE: &str = "org.paapeos.android";
+
+/// The address with which the phone's browser brings the application back to
+/// the front. It names the package and carries nothing. A phone without it, or
+/// with one older than this address, goes to the server's home at `base`
+/// instead of looking for the package elsewhere.
+fn back_to_application(base: &str) -> String {
+    let home = crate::percent_encode(base).replace('/', "%2F");
+    format!(
+        "intent:#Intent;action={PHONE_PACKAGE}.OPEN;package={PHONE_PACKAGE};\
+         S.browser_fallback_url={home};end"
+    )
+}
+
 /// How the use case names whom a request is approved for.
 fn whom_of(access: &Access) -> Whom {
     match access.whom {
@@ -1797,7 +1829,7 @@ pub(crate) async fn approve_page(
         .collect();
     let authority = state.service.house_authority().await;
     let request = gate_view::Request {
-        choose: may_choose(waiting.inside, waiting.kind, access.role, whom_of(&access)),
+        choose: may_choose(waiting.choices.is_some(), access.role, whom_of(&access)),
         waiting: &waiting,
         access: &access,
         approver: &approver,
@@ -1959,6 +1991,8 @@ pub(crate) async fn decide(
                 whom: shown,
                 role: access.role,
                 code: &waiting.id,
+                application: application_here(&headers, &waiting)
+                    .then(|| back_to_application(&base_url(&state, &headers))),
             };
             answered(StatusCode::OK, &view)
         }

@@ -3,10 +3,11 @@
 use paapeos_client::Url;
 use std::fmt;
 
-/// The scheme of an invitation handed over by its page in the phone's
-/// browser: `paapeos://<server>/device/enrol/<ticket>`. The address that
-/// carries it to Android keeps its fragment for itself, so the ticket is the
-/// end of the path. It always means a server reached over HTTPS.
+/// The scheme of what a page of a server hands over in the phone's browser:
+/// an invitation, `paapeos://<server>/device/enrol/<ticket>`, or the server's
+/// address alone, `paapeos://<server>/`, from its page of applications. The
+/// address that carries it to Android keeps its fragment for itself, so the
+/// ticket is the end of the path. It always means a server reached over HTTPS.
 const HANDED_OVER: &str = "paapeos";
 /// The path of the page an invitation's link opens.
 const ENROL: &str = "/device/enrol";
@@ -17,6 +18,7 @@ pub struct Entry {
     /// Canonical base address of the server.
     pub server: Url,
     ticket: Option<String>,
+    linked: bool,
 }
 
 impl Entry {
@@ -24,6 +26,24 @@ impl Entry {
     #[must_use]
     pub fn ticket(&self) -> Option<&str> {
         self.ticket.as_deref()
+    }
+
+    /// Whether a link brought it, and not the person's own hand. Any page may
+    /// hold such a link: nothing is sent to that server before the person
+    /// sees its address and answers.
+    #[must_use]
+    pub fn linked(&self) -> bool {
+        self.linked
+    }
+
+    /// The same, once the person saw the address and went on: from then on it
+    /// is as one they typed.
+    #[must_use]
+    pub fn confirmed(self) -> Entry {
+        Entry {
+            linked: false,
+            ..self
+        }
     }
 
     /// The address as a person was given it, for the form: an invitation's
@@ -127,6 +147,13 @@ pub fn parse(text: &str) -> Result<Entry, Refusal> {
             return Err(Refusal::Invitation);
         }
         let path = server.path().to_owned();
+        if path.ends_with('/') && !path.trim_end_matches('/').ends_with(ENROL) {
+            return Ok(Entry {
+                server,
+                ticket: None,
+                linked: true,
+            });
+        }
         let (page, ticket) = path.rsplit_once('/').ok_or(Refusal::Invitation)?;
         let base = page.strip_suffix(ENROL).ok_or(Refusal::Invitation)?;
         let ticket = usable(ticket)?;
@@ -134,6 +161,7 @@ pub fn parse(text: &str) -> Result<Entry, Refusal> {
         return Ok(Entry {
             server,
             ticket: Some(ticket),
+            linked: true,
         });
     }
     let ticket = if let Some(base) = server.path().strip_suffix(ENROL) {
@@ -152,7 +180,11 @@ pub fn parse(text: &str) -> Result<Entry, Refusal> {
         }
         None
     };
-    Ok(Entry { server, ticket })
+    Ok(Entry {
+        server,
+        ticket,
+        linked: false,
+    })
 }
 
 /// What another application handed over: the address of a link, or shared
@@ -161,6 +193,9 @@ pub fn parse(text: &str) -> Result<Entry, Refusal> {
 pub enum Handed {
     /// An invitation: the form is shown with it, for the person to confirm.
     Invitation(Entry),
+    /// The address of a server, by the link of its own page: where one is
+    /// being asked for, the client goes on to it.
+    Server(Entry),
     /// An address that could be a server's, or of anything else. It is
     /// offered only where a server's address is being asked for.
     Address(Entry),
@@ -188,7 +223,11 @@ pub fn handed<'a>(texts: impl IntoIterator<Item = &'a str>) -> Handed {
             return Handed::Invitation(entry);
         }
         if matches!(found, Handed::Other) {
-            found = Handed::Address(entry);
+            found = if entry.linked {
+                Handed::Server(entry)
+            } else {
+                Handed::Address(entry)
+            };
         }
     }
     found
@@ -232,6 +271,34 @@ mod tests {
             assert!(matches!(handed([other]), Handed::Other), "{other}");
         }
         assert!(matches!(handed([]), Handed::Other));
+    }
+
+    #[test]
+    fn a_link_to_a_server_carries_its_address_and_nothing_else() {
+        for (link, server) in [
+            ("paapeos://example.org/", "https://example.org/"),
+            ("paapeos://example.org", "https://example.org/"),
+            (
+                "paapeos://Example.org:8443/paapeos/",
+                "https://example.org:8443/paapeos/",
+            ),
+        ] {
+            let Handed::Server(entry) = handed([link]) else {
+                panic!("{link}")
+            };
+            assert_eq!(entry.server.as_str(), server);
+            assert_eq!(entry.ticket(), None);
+            assert!(entry.linked(), "{link}");
+        }
+        // The same address typed is the person's own.
+        assert!(!parse("https://example.org/").unwrap().linked());
+        assert!(!parse("example.org").unwrap().linked());
+        // An invitation beside it is what the person came for.
+        let both = [
+            "paapeos://example.org/",
+            "paapeos://example.org/device/enrol/x",
+        ];
+        assert!(matches!(handed(both), Handed::Invitation(_)));
     }
 
     #[test]
@@ -298,13 +365,16 @@ mod tests {
                 "paapeos://example.org/device/enrol/x#y",
                 Refusal::Invitation,
             ),
-            ("paapeos://example.org/", Refusal::Invitation),
             ("paapeos://example.org/settings/x", Refusal::Invitation),
             (
                 "paapeos://user@example.org/device/enrol/x",
                 Refusal::Address,
             ),
             ("paapeos://example.org/device/enrol/x?y=z", Refusal::Address),
+            ("paapeos://example.org/settings", Refusal::Invitation),
+            ("paapeos://user@example.org/", Refusal::Address),
+            ("paapeos://example.org/?next=/x", Refusal::Address),
+            ("paapeos://example.org/#x", Refusal::Invitation),
             ("paapeos:///device/enrol", Refusal::Invitation),
             ("paapeos://", Refusal::Address),
             // Plain HTTP has no such form, and its link stays refused.

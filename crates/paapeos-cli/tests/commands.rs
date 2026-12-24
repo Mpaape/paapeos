@@ -623,6 +623,14 @@ impl Printed {
             .collect();
         (code.len() == 9).then_some(code)
     }
+
+    /// The verification code the command printed, once it did.
+    fn verification(&self) -> Option<String> {
+        let text = self.text();
+        let (_, after) = text.split_once("Verification code: ")?;
+        let (code, _) = after.split_once('\n')?;
+        Some(code.trim().replace(' ', ""))
+    }
 }
 
 impl Write for Printed {
@@ -677,8 +685,15 @@ async fn browser(
 }
 
 /// A person signs in with `token` in a browser and decides on the device
-/// showing `user_code`; the status of the decision.
-async fn decide_in_a_browser(url: &str, token: &str, user_code: &str, decision: &str) -> u16 {
+/// showing `user_code`, with the verification code it `shows`; the status of
+/// the decision.
+async fn decide_in_a_browser(
+    url: &str,
+    token: &str,
+    user_code: &str,
+    shows: &str,
+    decision: &str,
+) -> u16 {
     let (signed_in, cookie, _) = browser(
         url,
         "POST",
@@ -705,7 +720,7 @@ async fn decide_in_a_browser(url: &str, token: &str, user_code: &str, decision: 
         "POST",
         "/device",
         Some(&cookie),
-        &format!("code={user_code}&typed={user_code}&role=viewer&decision={decision}&csrf={csrf}"),
+        &format!("code={user_code}&role=viewer&typed={shows}&decision={decision}&csrf={csrf}"),
     )
     .await;
     status
@@ -733,13 +748,13 @@ async fn login_by_device_with(
         let printed = printed.clone();
         let url = url.to_string();
         tokio::spawn(async move {
-            let code = loop {
-                if let Some(code) = printed.user_code() {
-                    break code;
+            let (code, shows) = loop {
+                if let Some(both) = printed.user_code().zip(printed.verification()) {
+                    break both;
                 }
                 tokio::time::sleep(Duration::from_millis(50)).await;
             };
-            decide_in_a_browser(&url, OPERATOR, &code, decision).await
+            decide_in_a_browser(&url, OPERATOR, &code, &shows, decision).await
         })
     };
     let mut out = printed.clone();

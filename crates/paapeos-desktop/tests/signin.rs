@@ -56,9 +56,15 @@ fn config(url: &str) -> ClientConfig {
         .with_timeout(Duration::from_secs(5))
 }
 
-/// Approves `user_code` from a browser signed in with the owner's token, as
-/// the approval page's form does, naming the program `name`.
-async fn approve(url: &str, user_code: &str, name: &str) {
+/// Approves `pending` from a browser signed in with the owner's token, as the
+/// approval page's form does: with the verification code the program shows,
+/// naming it `name`.
+async fn approve(url: &str, pending: &signin::Pending, name: &str) {
+    let user_code = pending.user_code.as_str();
+    let shown = pending
+        .verification
+        .as_deref()
+        .expect("the code to compare");
     let http = reqwest::Client::builder()
         .redirect(reqwest::redirect::Policy::none())
         .no_proxy()
@@ -96,7 +102,8 @@ async fn approve(url: &str, user_code: &str, name: &str) {
             ("code", user_code),
             ("role", "viewer"),
             ("name", name),
-            ("typed", user_code),
+            ("typed", shown),
+            ("decision", "approve"),
             ("csrf", csrf),
         ])
         .send()
@@ -132,7 +139,7 @@ async fn a_new_desktop_signs_in_by_approval_and_stays_signed_in() {
         .as_deref()
         .is_some_and(|svg| svg.contains("<svg")));
 
-    approve(&url, &pending.user_code, "desktop").await;
+    approve(&url, &pending, "desktop").await;
     let credential = signin::wait(&client, &pending).await.unwrap();
     assert!(credential.expose().starts_with("paapeos_device_"));
     assert_eq!(
@@ -230,7 +237,7 @@ async fn a_refusal_forgets_the_credential_only_once_the_server_confirms_it() {
     let keeper = Keeper::new(Box::new(SharedVault(vault.clone())));
     let client = Client::new(config.clone()).unwrap();
     let pending = signin::ask(&client, &signin::device_name()).await.unwrap();
-    approve(&url, &pending.user_code, "desktop").await;
+    approve(&url, &pending, "desktop").await;
     let credential = signin::wait(&client, &pending).await.unwrap();
     let _ = signin::finish(&config, &keeper, &credential);
     let server = config.base().as_str().to_string();

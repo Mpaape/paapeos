@@ -358,6 +358,37 @@ async fn a_second_browser_is_let_in_as_a_new_member_with_one_tap() {
     assert!(people.contains("Bo"), "{people}");
 }
 
+/// The application of a phone sends the name its page asked for: somebody
+/// nobody has is added and it is let in as them, not as whoever approved.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn the_application_of_a_new_member_is_let_in_as_them() {
+    let (server, mut operator) = Server::with_operator("application").await;
+    let mut phone = Browser::at(&server, NEARER);
+    let ask = [("device_name", "paapeOS Android"), ("name", "Bo")];
+    let (status, asked) = phone.send("/api/v1/device/code", &ask).await;
+    assert_eq!(status, 200, "{asked}");
+    let asked: Value = serde_json::from_str(&asked).unwrap();
+    let code = asked["verification_code"].as_str().unwrap();
+    let (status, page) = operator.answer("/device", ("choice", code)).await;
+    assert_eq!(status, 200, "{page}");
+    assert!(page.contains("paapeOS application · Bo · Member"), "{page}");
+    let collect = [
+        ("grant_type", "urn:ietf:params:oauth:grant-type:device_code"),
+        ("device_code", asked["device_code"].as_str().unwrap()),
+    ];
+    let (status, given) = phone.send("/api/v1/device/token", &collect).await;
+    assert_eq!(status, 200, "{given}");
+    let given: Value = serde_json::from_str(&given).unwrap();
+    let request = phone
+        .client
+        .get(format!("{}/api/v1/whoami", server.url))
+        .bearer_auth(given["access_token"].as_str().unwrap());
+    let (status, me) = phone.go(request).await;
+    assert_eq!(status, 200, "{me}");
+    let me: Value = serde_json::from_str(&me).unwrap();
+    assert_eq!((&me["name"], &me["role"]), (&"bo".into(), &"member".into()));
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn the_wrong_one_of_three_admits_nobody_and_makes_no_user() {
     let (server, mut operator) = Server::with_operator("tap").await;

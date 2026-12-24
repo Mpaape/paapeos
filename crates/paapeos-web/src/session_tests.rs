@@ -3165,6 +3165,8 @@ async fn a_member_let_in_grants_their_own_program_their_messages() {
     assert_eq!(inboxes_of(&router, &reader).await, 1);
 }
 
+#[path = "clients_tests.rs"]
+mod clients_tests;
 #[path = "connecting_tests.rs"]
 mod connecting_tests;
 
