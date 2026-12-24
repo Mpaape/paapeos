@@ -474,7 +474,7 @@ fn address(
                     &t("client.address"),
                     "type=\"text\" inputmode=\"url\" autocomplete=\"url\" \
                      autocapitalize=\"none\" spellcheck=\"false\"",
-                    value,
+                    shown(value),
                 )
             ),
             acts: &format!(

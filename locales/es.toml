@@ -3470,7 +3470,7 @@
 "android.play.unknown" = "{computer} ha respondido, pero no lo necesario para empezar el juego. Abre {program} y elígela allí."
 "android.play.missing" = "{program} no está instalado en este dispositivo, o esta versión no se puede abrir desde aquí."
 "android.play.failed" = "Android no ha dejado abrir {program}."
-"android.update.look" = "Buscar una versión más nueva"
+"android.update.look" = "Buscar actualización"
 "android.update.title" = "Una versión más nueva de paapeOS"
 "android.update.lead" = "Tu servidor ofrece la versión {version} para este dispositivo ({size}). Este dispositivo tiene la versión {current}."
 "android.update.permission" = "Android te pregunta antes de instalar. La primera vez, también te pide permitir que paapeOS instale aplicaciones. Tu sesión se mantiene."

@@ -29,6 +29,10 @@ const TYPE_AT: &str = "/assets/archivo.woff2";
 const MORE: &str = "\
 .gate .last button{text-align:left}\
 .last p{padding-bottom:8px}\
+.moon.code.letters{font-size:min(calc(.076 * var(--h)),11vw)}\
+.zone p b{white-space:nowrap}\
+.zone:has(.time){padding-bottom:24px}\
+.acts .problem{margin-top:0}.acts>.labelled{margin-top:0;font-size:14px;line-height:20px}\
 .labelled{display:flex;gap:12px;margin-top:8px;line-height:24px}\
 .note .labelled{margin:0;font-size:14px;line-height:20px}\
 .zone p+.labelled{margin-top:0}\
@@ -150,10 +154,12 @@ fn page(lang: Lang, moon: Moon<'_>, column: &str) -> String {
                        <p class=\"moon hour\" data-hour aria-hidden=\"true\"></p>"
             .to_owned(),
         Moon::Code(code, name) => {
-            let long = if code.chars().count() > 2 {
-                " long"
-            } else {
-                ""
+            // Two digits, six in two groups, or the letters of a server
+            // older than the digits.
+            let long = match code.chars().count() {
+                0..=2 => "",
+                3..=7 => " long",
+                _ => " long letters",
             };
             format!(
                 "<p class=\"moon code{long}\" role=\"img\" aria-label=\"{}\">{}</p>",
