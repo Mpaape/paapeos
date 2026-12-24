@@ -136,6 +136,20 @@ async fn an_administrator_who_came_before_is_remembered_by_the_store() {
     let third = build();
     third.remember_setup().await;
     assert!(!third.in_setup());
+    // A store that cannot be read is no sign of a new server, nor of one
+    // that nobody could let a device in to.
+    let broken = Arc::new(Flaky::default());
+    broken
+        .unreadable
+        .store(true, std::sync::atomic::Ordering::SeqCst);
+    let settings: auth::AuthSettings = toml::from_str(&both_tokens()).unwrap();
+    let blind =
+        Auth::from_settings(&settings)
+            .unwrap()
+            .with_sessions(broken.clone(), broken.clone(), true);
+    blind.remember_setup().await;
+    assert!(!blind.in_setup());
+    assert_eq!(blind.door(true).await, auth::Door::Ordinary);
     // In open mode there is nothing to set up.
     let open = Auth::default().with_sessions(store.clone(), store.clone(), true);
     assert!(!open.in_setup());
@@ -159,6 +173,9 @@ async fn the_code_is_short_only_for_who_is_certainly_near() {
         6
     );
     assert_eq!(digits(LOCAL, vec![("forwarded", "for=10.0.0.9")]).await, 6);
+    // Nor does it say for whom.
+    assert_eq!(digits(LOCAL, vec![("x-forwarded-proto", "https")]).await, 6);
+    assert_eq!(digits(LOCAL, vec![("via", "1.1 proxy")]).await, 6);
     // A header says that the client is elsewhere.
     assert_eq!(digits(LOCAL, vec![("x-real-ip", "203.0.113.9")]).await, 6);
 }
@@ -465,6 +482,42 @@ async fn the_command_lets_a_user_in_with_their_own_role_and_only_once() {
         .any(|event| event.action == "device.approve_local"
             && event.actor == "server"
             && event.target.contains("for ana as member")));
+}
+
+#[tokio::test]
+async fn whoever_comes_second_is_not_made_the_first_administrator() {
+    let store = Arc::new(MemoryStore::default());
+    let server = gate(&store, &both_tokens(), "").await;
+    let cookie = waiting(&asks(&server, LOCAL, "", &[]).await);
+    let shown = page(&server, LOCAL, "/login/device", &cookie).await.body;
+    let key = format!("Local {KEY}");
+    let headers = [("authorization", key.as_str())];
+    let near = "127.0.0.1:5000";
+    let code = serde_json::json!({ "code": verification_in(&shown) }).to_string();
+    let answered = call_from(&server, near, "POST", "/local/v1/answer", &headers, &code).await;
+    let id = serde_json::json!({ "id": answered.json()["id"] }).to_string();
+    let let_in = call_from(&server, near, "POST", "/local/v1/approve", &headers, &id).await;
+    assert_eq!(let_in.status, StatusCode::NO_CONTENT, "{}", let_in.body);
+    let names = page(&server, LOCAL, "/login/device", &cookie).await.body;
+    assert!(names.contains("Create the administrator"), "{names}");
+    // Another one came in with a token meanwhile.
+    sign_in(&server, OPERATOR, PHONE, true).await;
+    let headers = [("cookie", cookie.as_str()), FORM];
+    let late = call_from(
+        &server,
+        LOCAL,
+        "POST",
+        "/login/administrator",
+        &headers,
+        "name=Eve",
+    )
+    .await;
+    assert_eq!(late.location(), "/login/device");
+    let over = page(&server, LOCAL, "/login/device", &cookie).await.body;
+    assert!(
+        over.contains("Request expired") && !over.contains("Create the administrator"),
+        "{over}"
+    );
 }
 
 /// The sentences of these pages: who they are for has no use for the words
