@@ -140,7 +140,8 @@ pub struct ComputersView {
 }
 
 /// What joins two applications that are one game: the name without the
-/// spaces around it, its case or its accents.
+/// spaces around it, its case or its accents. The key of a key is itself, so
+/// a game is found by its name and by its id alike.
 ///
 /// # Examples
 ///
@@ -149,14 +150,17 @@ pub struct ComputersView {
 ///
 /// assert_eq!(game_key(" Pokémon Café "), game_key("POKEMON CAFE"));
 /// assert_ne!(game_key("Portal"), game_key("Portal 2"));
+/// assert_eq!(game_key(&game_key("Rally™")), game_key("Rally™"));
 /// ```
 #[must_use]
 pub fn game_key(name: &str) -> String {
-    icu_normalizer::DecomposingNormalizerBorrowed::new_nfkd()
-        .normalize(&name.trim().to_lowercase())
+    // Taken apart first: that may bring capitals (`™` is `TM`) and spaces.
+    let plain: String = icu_normalizer::DecomposingNormalizerBorrowed::new_nfkd()
+        .normalize(name)
         .chars()
         .filter(|letter| !('\u{300}'..='\u{36f}').contains(letter))
-        .collect()
+        .collect();
+    plain.to_lowercase().trim().to_string()
 }
 
 /// A computer as the choice of one for a game sees it.
@@ -456,6 +460,22 @@ mod tests {
             assert_eq!(expected.1.takes(), takes, "{expected:?}");
         }
         assert_eq!(choose(&[]), None);
+    }
+
+    #[test]
+    fn a_game_is_found_by_its_id_whatever_its_name_is_written_with() {
+        for name in [
+            "Rally™",
+            "Ａｃｅ ²",
+            "İzmir",
+            "\u{a0}¨Ünder ﬁre\u{a0}",
+            "ΟΔΟΣ",
+            "Ação",
+        ] {
+            let key = game_key(name);
+            assert_eq!(game_key(&key), key, "{name}");
+        }
+        assert_eq!(game_key("Rally™"), game_key("RALLY™ "));
     }
 
     #[test]
