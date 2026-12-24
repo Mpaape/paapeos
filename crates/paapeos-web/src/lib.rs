@@ -94,6 +94,7 @@ impl AppState {
             sections: &self.sections,
             titles: self.service.has_titles(&caller.asker()),
             requests: self.service.has_requests(&caller.asker()),
+            forward_auth: self.config.forward_auth.as_ref(),
         }
     }
 
@@ -210,7 +211,8 @@ pub fn router(state: AppState) -> Router {
     let views = Arc::new(access_view::Views::new(shared.clone()));
     // The caller is known before any route is chosen: what they may reach
     // decides over which service the routes answer (ADR 49).
-    Router::new()
+    let asked_by_a_proxy = controllers::forward_auth::routes(shared.clone());
+    let everything_else = Router::new()
         .fallback_service(tower::service_fn(move |request: Request| {
             let views = views.clone();
             async move { Ok::<_, std::convert::Infallible>(views.answer(request).await) }
@@ -220,7 +222,11 @@ pub fn router(state: AppState) -> Router {
         .layer(middleware::from_fn_with_state(
             shared,
             answer_what_is_its_own,
-        ))
+        ));
+    // Outside those layers (ADR 85): a proxy lets a request through at any
+    // `2xx`, and one of them answers `204` to whoever says it is paapeOS;
+    // another refuses a bearer token that is an application's own.
+    asked_by_a_proxy.fallback_service(everything_else)
 }
 
 /// Every route of the catalog, each with its guard, over `shared`: for
@@ -994,6 +1000,8 @@ mod comms_tests;
 #[cfg(test)]
 mod files_tests;
 #[cfg(test)]
+mod forward_auth_tests;
+#[cfg(test)]
 mod media_tools_tests;
 #[cfg(test)]
 mod network_tests;
@@ -1095,6 +1103,10 @@ mod tests {
                 }
                 // Asked by a television, with its own credential.
                 _ if route.path == "/api/v1/games/sent" => StatusCode::FORBIDDEN,
+                // Neither is there without `[forward_auth]`.
+                _ if route.path == "/forward-auth" || route.path == "/login/continue" => {
+                    StatusCode::NOT_FOUND
+                }
                 // It names what to play in its query.
                 _ if matches!(route.path, "/games/send" | "/games/play") => StatusCode::NOT_FOUND,
                 // No pool here: no install script.

@@ -24,7 +24,7 @@ a new status.
 | [14](0014-app-protocol.md) | The app protocol over HTTP, and its threat model | 2026-12-15 | Proposed, amended by 65 |
 | [15](0015-event-bus.md) | A typed event bus over a durable log | 2026-12-15 | Proposed |
 | [16](0016-sections-as-data.md) | Sections are declared values | 2026-12-15 | Proposed |
-| [17](0017-single-sign-on.md) | Single sign-on: paapeOS as an OpenID Connect relying party | 2026-12-16 | Proposed |
+| [17](0017-single-sign-on.md) | Single sign-on: paapeOS as an OpenID Connect relying party | 2026-12-16 | Proposed, amended by 85 |
 | [18](0018-communications.md) | One outbound port for messages, a durable outbox, channels as adapters | 2026-12-16 | Proposed |
 | [19](0019-screens-are-the-front-end-contract.md) | Front ends open places and run commands as the screen carried them | 2026-12-17 | Proposed, amended by 65 |
 | [20](0020-binaries-install-themselves-as-services.md) | The binaries install themselves as services | 2026-12-17 | Proposed |
@@ -55,7 +55,7 @@ a new status.
 | [46](0046-television-client-on-android-tv.md) | The television client on Android TV: the same module, in an installed application | 2026-12-19 | Accepted |
 | [47](0047-tizen-https.md) | HTTPS trust for installed television clients | 2026-12-20 | Proposed |
 | [48](0048-media-direct-play.md) | Direct playback of media through a stream-specific credential | 2026-12-20 | Proposed |
-| [49](0049-access-to-services.md) | Who reaches each service, app and link | 2026-12-22 | Proposed |
+| [49](0049-access-to-services.md) | Who reaches each service, app and link | 2026-12-22 | Proposed, amended by 85 |
 | [50](0050-playing-games.md) | Playing games: hand over to the products that play them | 2026-12-22 | Proposed |
 | [51](0051-phones-as-machines.md) | Phones as machines: the agent built for Android, under a terminal app | 2026-12-22 | Proposed |
 | [52](0052-what-a-program-of-ones-own-reads.md) | What a program of one's own reads | 2026-12-22 | Proposed |
@@ -74,6 +74,7 @@ a new status.
 | [65](0065-what-an-apps-screen-may-hold.md) | What an app's screen may hold: its own declared actions as buttons and forms | 2026-12-23 | Proposed |
 | [66](0066-modules-are-neutral-apis.md) | Modules are neutral APIs, and the open program behind one is data | 2026-12-23 | Proposed |
 | [67](0067-apps-live-in-repositories-of-their-own.md) | Apps live in repositories of their own | 2026-12-23 | Proposed |
+| [85](0085-forward-authentication.md) | One sign-in for the applications behind the reverse proxy | 2026-12-23 | Proposed |
 | [86](0086-signing-in-without-a-token.md) | Signing in without a token: the verification code, the server's own approval, and what a device may be given | 2026-12-24 | Accepted |
 
 ## Writing a new record

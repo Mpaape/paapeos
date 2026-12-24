@@ -340,16 +340,28 @@ pub(crate) fn sign_in(cx: &Ctx, page: &SignIn) -> Html {
 }
 
 fn ordinary(cx: &Ctx, page: &SignIn, said: &dyn Fn(Html) -> Html) -> Html {
-    let title = cx.t("auth.title");
+    // Signing in for an application behind the reverse proxy says which, and
+    // where it is (ADR 85).
+    let application = crate::controllers::forward_auth::application_of(cx.forward_auth, page.next);
+    let title = match application {
+        Some(app) => cx.t("auth.continue_to").replace("{app}", app.shown()),
+        None => cx.t("auth.title").to_string(),
+    };
+    let title = title.as_str();
+    let at = application.map(|app| {
+        html! { p class="fact" { span { (cx.t("auth.address")) } b { (app.host) } } }
+    });
     if let (Some(provider), With::Any) = (page.provider, page.with) {
         let panel = Panel {
             title,
             close: None,
             frame: Frame::Base,
-            zone: said(sentence(
-                &cx.t("auth.with_provider_lead")
-                    .replace("{provider}", provider),
-            )),
+            zone: said(at.unwrap_or_else(|| {
+                sentence(
+                    &cx.t("auth.with_provider_lead")
+                        .replace("{provider}", provider),
+                )
+            })),
             acts: html! {
                 (provider_button(cx, provider, page.next, page.remembers))
                 (link(&onward("/login?with=device", page.next), cx.t("auth.with_device"), false))
@@ -365,6 +377,8 @@ fn ordinary(cx: &Ctx, page: &SignIn, said: &dyn Fn(Html) -> Html) -> Html {
         close: None,
         frame: Frame::Base,
         zone: html! {
+            // Read before anything is pressed.
+            @if let Some(at) = at { (at) }
             form id=(form) method="post" action=(DEVICE_LOGIN_PATH) {
                 input type="hidden" name="next" value=(page.next);
                 (name_field(cx, page.name, page.problem.is_some()))
@@ -1067,7 +1081,15 @@ pub(crate) fn change(cx: &Ctx, request: &Request) -> Html {
                         @for own in Own::ALL {
                             label class="row choice box" {
                                 input type="checkbox" name=(format!("reads_{}", own.slug())) value="on" checked[access.reads.contains(&own)];
-                                span { (cx.t(&match own { Own::Apps => "own.apps_ask".to_string(), own => format!("own.{}", own.slug()) })) }
+                                span {
+                                    (cx.t(&match own { Own::Apps => "own.apps_ask".to_string(), own => format!("own.{}", own.slug()) }))
+                                    // More than reading: said where it is ticked.
+                                    @match own {
+                                        Own::Messages => { small { (cx.t("approve.replies")) } },
+                                        Own::Study => { small { (cx.t("approve.edits")) } },
+                                        _ => {},
+                                    }
+                                }
                             }
                         }
                     }
