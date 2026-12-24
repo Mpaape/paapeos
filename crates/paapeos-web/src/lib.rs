@@ -13,6 +13,7 @@ mod media_playback;
 mod prefs;
 mod qr;
 mod reach;
+mod reach_view;
 mod render;
 pub mod routes;
 pub mod settings;
@@ -382,7 +383,7 @@ fn identity_generation(
 async fn identify(State(state): State<Shared>, mut request: Request, next: Next) -> Response {
     // Before anybody is asked who they are: what came in clear goes no
     // further. No layer of its own, which every request would go through.
-    if let Some(answer) = reach::before(&state, &mut request) {
+    if let Some(answer) = Box::pin(reach::before(&state, &mut request)).await {
         return answer;
     }
     let mode = state.auth.mode();

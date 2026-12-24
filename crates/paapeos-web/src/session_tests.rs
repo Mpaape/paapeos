@@ -18,6 +18,8 @@ const VIEWER: &str = "paapeos_viewer-token-0123456789abcdef";
 const PHONE: &str = "Mozilla/5.0 (Android 14; Mobile; rv:133.0) Gecko/133.0 Firefox/133.0";
 const TV: &str = "Mozilla/5.0 (X11; Linux x86_64; rv:133.0) Gecko/20100101 Firefox/133.0";
 const FORM: (&str, &str) = ("content-type", "application/x-www-form-urlencoded");
+/// What the proxy in front says of a request that came over https.
+const HTTPS: (&str, &str) = ("x-forwarded-proto", "https");
 const DAY: u64 = 86_400;
 
 fn auth_toml(tokens: &[(&str, &str, &str)]) -> String {
@@ -734,7 +736,7 @@ async fn a_member_who_redeems_an_invitation_lands_on_their_home() {
     let pressed = press(&router, url.split_once('#').unwrap().1).await;
     assert_eq!(pressed.status, StatusCode::SEE_OTHER, "{}", pressed.body);
     // No section is shown to members here: their devices.
-    assert_eq!(pressed.location(), "/sessions");
+    assert_eq!(pressed.location(), "/sessions?sent=1");
 }
 
 /// User agents of the programs that fetch a link pasted in a chat or a
@@ -790,7 +792,7 @@ async fn opening_an_invitation_spends_and_reveals_nothing() {
     // The invitation is still there for the person, whose button spends it.
     let pressed = press(&router, &ticket).await;
     assert_eq!(pressed.status, StatusCode::SEE_OTHER, "{}", pressed.body);
-    assert_eq!(pressed.location(), "/");
+    assert_eq!(pressed.location(), "/?sent=1");
     assert!(pressed.cookie(auth::SESSION_COOKIE).is_some());
 }
 
@@ -832,7 +834,12 @@ async fn the_page_reads_the_ticket_from_the_fragment_and_posts_it() {
         DEVICE_AT,
         "POST",
         &format!("{ENROL_PAGE}?ticket={ticket}"),
-        &[FORM, ("host", "localhost"), ("origin", "http://localhost")],
+        &[
+            FORM,
+            HTTPS,
+            ("host", "localhost"),
+            ("origin", "https://localhost"),
+        ],
         "",
     )
     .await;
@@ -944,7 +951,7 @@ async fn device_invite_is_private_used_once_and_remembered_after_restart() {
         );
         let first = press(&router, &ticket).await;
         assert_eq!(first.status, StatusCode::SEE_OTHER);
-        assert_eq!(first.location(), "/");
+        assert_eq!(first.location(), "/?sent=1");
         assert_eq!(first.headers["cache-control"], "no-store");
         assert_eq!(first.headers["referrer-policy"], "same-origin");
         let (cookie, set) = first.cookie(auth::SESSION_COOKIE).unwrap();
@@ -1814,7 +1821,7 @@ async fn a_browser_signs_in_from_another_device_and_is_remembered() {
 
     let asked = call(&server, "POST", "/login/device", &[("user-agent", TV)], "").await;
     assert_eq!(asked.status, StatusCode::SEE_OTHER);
-    assert_eq!(asked.location(), "/login/device");
+    assert_eq!(asked.location(), "/login/device?sent=1");
     let (waiting, header) = asked
         .cookie(auth::DEVICE_LOGIN_COOKIE)
         .expect("the device code's cookie");
@@ -1869,7 +1876,7 @@ async fn a_browser_signs_in_from_another_device_and_is_remembered() {
 
     let done = call(&server, "GET", "/login/device", &[("cookie", &waiting)], "").await;
     assert_eq!(done.status, StatusCode::SEE_OTHER, "{}", done.body);
-    assert_eq!(done.location(), "/");
+    assert_eq!(done.location(), "/?sent=1");
     let (session, header) = done.cookie(auth::SESSION_COOKIE).expect("signed in");
     assert_eq!(max_age(&header), 30 * DAY, "remembered");
     assert!(done

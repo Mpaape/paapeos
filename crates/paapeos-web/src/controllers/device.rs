@@ -698,7 +698,7 @@ pub(crate) async fn enrol_redeem(
         .await
     {
         Ok(Collected::Cookie(cookie)) => {
-            let to = landing_of(&state, &cookie, "/").await;
+            let to = crate::reach::sent(&landing_of(&state, &cookie, "/").await);
             with_cookie(Redirect::to(&to).into_response(), &cookie.header())
         }
         Err(DeviceLoginError::Refused(DeviceError::NotFound)) | Ok(_) => {
@@ -1093,7 +1093,7 @@ pub(crate) async fn waiting_page(
             if let (Via::Session, Some(old)) = (caller.via, &caller.session) {
                 state.auth.end_session(old).await;
             }
-            let to = landing_of(&state, &session, &next).await;
+            let to = crate::reach::sent(&landing_of(&state, &session, &next).await);
             let response = with_cookie(Redirect::to(&to).into_response(), &session.header());
             with_cookie(response, &SessionCookie::clear_device_login())
         }
@@ -1209,7 +1209,7 @@ pub(crate) async fn start(
             let value = WaitingCookie::write(&code, &next);
             let cookie = SessionCookie::device_login(&value, code.expires_in);
             with_cookie(
-                Redirect::to(crate::auth::DEVICE_LOGIN_PATH).into_response(),
+                Redirect::to(&crate::reach::sent(crate::auth::DEVICE_LOGIN_PATH)).into_response(),
                 &cookie,
             )
         }

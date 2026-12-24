@@ -3,10 +3,12 @@
 //! https, everything else is refused, and a server that has no https says
 //! so instead of losing its cookie in silence.
 
-use crate::Shared;
+use crate::auth::{Caller, DEVICE_LOGIN_COOKIE, DEVICE_LOGIN_PATH};
+use crate::controllers::device::{base_url, ENROL_PATH};
+use crate::{cookie_value, reach_view, safe_local_path, session_cookie, Shared};
 use axum::extract::{ConnectInfo, Request};
 use axum::http::{header, HeaderMap, HeaderValue, Method, StatusCode};
-use axum::response::{IntoResponse, Response};
+use axum::response::{IntoResponse, Redirect, Response};
 use axum::Json;
 use serde_json::json;
 use std::net::{IpAddr, SocketAddr};
@@ -97,9 +99,11 @@ fn silent_proxy(peer: Option<IpAddr>) {
 
 /// What is answered to `request` before anybody asks who is calling: over
 /// plain http to a server whose address is https, a page is redirected there
-/// and everything else is refused, its body unread. `None` lets it through.
-/// How it arrived goes on with it.
-pub(crate) fn before(state: &Shared, request: &mut Request) -> Option<Response> {
+/// and everything else is refused, its body unread; on a server with no
+/// https, a page that would lose its cookie says so; and so does the page a
+/// browser was sent to with a cookie it did not keep. `None` lets it
+/// through. How it arrived goes on with it.
+pub(crate) async fn before(state: &Shared, request: &mut Request) -> Option<Response> {
     let peer = request
         .extensions()
         .get::<ConnectInfo<SocketAddr>>()
@@ -107,19 +111,124 @@ pub(crate) fn before(state: &Shared, request: &mut Request) -> Option<Response> 
     let arrived = arrival(request.headers(), peer);
     request.extensions_mut().insert(arrived);
     let public = state.server.public_base().ok().flatten();
-    let base = public.filter(|base| base.starts_with("https://"))?;
-    match arrived {
-        Arrival::Unknown => silent_proxy(peer),
-        Arrival::Http if request.uri().path() != "/healthz" => {
+    let path = request.uri().path();
+    match (arrived, public.filter(|base| base.starts_with("https://"))) {
+        (Arrival::Unknown, Some(_)) => silent_proxy(peer),
+        (Arrival::Http, Some(base)) if path != "/healthz" => {
             return Some(if opens_a_page(request.method(), request.headers()) {
                 to_https(&base, request)
             } else {
                 refused(state, &base, request.headers())
             });
         }
+        (Arrival::Http, None) if needs_the_cookie(path) => {
+            let opened = matches!(*request.method(), Method::GET | Method::HEAD);
+            return Some(no_https(state, request.headers(), opened).await);
+        }
         _ => {}
     }
-    None
+    cookie_kept(state, request)
+}
+
+/// Whether `path` sets the cookie of a session, or of a browser that waits.
+fn needs_the_cookie(path: &str) -> bool {
+    matches!(
+        path,
+        "/login" | DEVICE_LOGIN_PATH | "/login/sso" | "/login/sso/callback" | ENROL_PATH
+    )
+}
+
+/// Drawn for nobody: no page here says who is calling.
+fn drawn(
+    state: &Shared,
+    headers: &HeaderMap,
+    markup: impl FnOnce(&crate::views::Ctx) -> maud::Html,
+) -> Response {
+    let nobody = Caller::nobody(state.auth.mode());
+    crate::page(markup(&state.ctx(headers, &nobody, None)))
+}
+
+/// The page of a server that has no https yet, in place of a form whose
+/// cookie the browser would drop.
+async fn no_https(state: &Shared, headers: &HeaderMap, opened: bool) -> Response {
+    let authority = crate::controllers::device::own_authority(state).await;
+    let base = base_url(state, headers);
+    let host = host_of(&base);
+    // An address is no name a certificate is given for.
+    let name = if host.trim_matches(['[', ']']).parse::<IpAddr>().is_ok() {
+        "paapeos.example.org"
+    } else {
+        host
+    };
+    let mut response = drawn(state, headers, |cx| {
+        reach_view::no_https(cx, name, authority)
+    });
+    if !opened {
+        *response.status_mut() = StatusCode::BAD_REQUEST;
+    }
+    response
+}
+
+/// The name or address in `base`, without its port.
+fn host_of(base: &str) -> &str {
+    let host = base.split_once("://").map_or(base, |(_, rest)| rest);
+    let host = host.split('/').next().unwrap_or_default();
+    match host.rsplit_once(':') {
+        Some((name, port)) if port.bytes().all(|b| b.is_ascii_digit()) => name,
+        _ => host,
+    }
+}
+
+/// What an address says when the answer that led to it set a cookie.
+const SENT: &str = "sent=1";
+
+/// `to`, a page of this site, asked to find out whether the browser kept
+/// the cookie that goes with the redirect.
+pub(crate) fn sent(to: &str) -> String {
+    let (page, fragment) = match to.split_once('#') {
+        Some((page, fragment)) => (page, format!("#{fragment}")),
+        None => (to, String::new()),
+    };
+    let join = if page.contains('?') { '&' } else { '?' };
+    format!("{page}{join}{SENT}{fragment}")
+}
+
+/// `path_and_query` without that mark; `None` when it has none.
+fn unmarked(path_and_query: &str) -> Option<String> {
+    let (path, query) = path_and_query.split_once('?')?;
+    let kept: Vec<&str> = query.split('&').filter(|pair| *pair != SENT).collect();
+    if kept.len() == query.split('&').count() {
+        return None;
+    }
+    Some(if kept.is_empty() {
+        path.to_string()
+    } else {
+        format!("{path}?{}", kept.join("&"))
+    })
+}
+
+/// A page a browser was sent to with a cookie: with it, the same page
+/// without the mark; without it, the page that says it was refused, and
+/// never the start again.
+fn cookie_kept(state: &Shared, request: &Request) -> Option<Response> {
+    let (uri, headers) = (request.uri(), request.headers());
+    if !matches!(*request.method(), Method::GET | Method::HEAD) || uri.path().starts_with("/api/") {
+        return None;
+    }
+    let plain = unmarked(uri.path_and_query()?.as_str())?;
+    let kept = if uri.path() == DEVICE_LOGIN_PATH {
+        cookie_value(headers, DEVICE_LOGIN_COOKIE).is_some()
+    } else {
+        session_cookie(headers).is_some()
+    };
+    if kept {
+        // The address is whoever wrote the link's: it stays on this site.
+        return Some(Redirect::to(&safe_local_path(&plain)).into_response());
+    }
+    let base = base_url(state, headers);
+    Some(drawn(state, headers, |cx| {
+        reach_view::cookies_blocked(cx, host_of(&base))
+    }))
 }
 
 /// The same page over https. No `Strict-Transport-Security`: a browser
@@ -207,6 +316,35 @@ mod tests {
             (&[("cookie", "a=b")], away, Arrival::Http),
         ] {
             assert_eq!(arrival(&headers(sent), peer), arrived, "{sent:?} {peer:?}");
+        }
+    }
+
+    #[test]
+    fn the_mark_of_a_cookie_goes_into_an_address_and_out_of_it() {
+        for (to, marked) in [
+            ("/", "/?sent=1"),
+            ("/apps?a=1", "/apps?a=1&sent=1"),
+            ("/apps#top", "/apps?sent=1#top"),
+        ] {
+            assert_eq!(sent(to), marked);
+            let asked = marked.split('#').next().unwrap();
+            assert_eq!(unmarked(asked).as_deref(), to.split('#').next());
+        }
+        assert_eq!(unmarked("/apps?sent=1&b=2&sent=1").unwrap(), "/apps?b=2");
+        for plain in ["/apps", "/apps?sent=10", "/apps?a=sent=1", "/apps?"] {
+            assert_eq!(unmarked(plain), None, "{plain}");
+        }
+    }
+
+    #[test]
+    fn a_host_is_told_without_its_port() {
+        for (base, host) in [
+            ("https://lab.example.org/x", "lab.example.org"),
+            ("http://192.0.2.10:8080", "192.0.2.10"),
+            ("http://[2001:db8::1]:8080", "[2001:db8::1]"),
+            ("http://[2001:db8::1]", "[2001:db8::1]"),
+        ] {
+            assert_eq!(host_of(base), host);
         }
     }
 

@@ -334,7 +334,7 @@ async fn a_waiting_browser_keeps_its_code_goes_where_it_was_going_and_can_give_u
     let done = decide(&server, &phone, &code, "approve", "viewer").await;
     assert_eq!(done.status, StatusCode::OK, "{}", done.body);
     let entered = open(&server, &waiting, "/login/device").await;
-    assert_eq!(entered.location(), "/apps?a=1");
+    assert_eq!(entered.location(), "/apps?a=1&sent=1");
     // Given up: the code is nobody's any more.
     let asked = ask(&server, "", "").await;
     let waiting = asked.cookie(auth::DEVICE_LOGIN_COOKIE).unwrap().0;
@@ -496,7 +496,7 @@ async fn revoking_asks_first_and_names_the_device() {
 async fn a_member_let_in_by_a_code_lands_on_a_page_they_may_open() {
     let (server, _, _) = house("[people.ana]\nrole = \"member\"\n").await;
     let (cookie, entered) = member_let_in(&server).await;
-    let to = entered.location();
+    let to = entered.location().strip_suffix("?sent=1").unwrap();
     assert_ne!(to, "/", "a member's home is not the overview");
     assert_eq!(open(&server, &cookie, to).await.status, StatusCode::OK);
 }
@@ -778,4 +778,92 @@ async fn what_is_sent_over_http_is_refused_before_it_is_read() {
         .unwrap();
     let answer = server.oneshot(request).await.unwrap();
     assert_eq!(answer.status(), StatusCode::BAD_REQUEST);
+}
+
+#[tokio::test]
+async fn a_server_with_no_https_says_so_where_a_cookie_would_be_lost() {
+    for url in [None, Some("http://192.0.2.10:8080")] {
+        let server = server_at(url, Providers::default()).await;
+        let host = ("host", "192.0.2.10:8080");
+        for path in [
+            "/login",
+            "/login/device",
+            "/login/sso/callback",
+            "/device/enrol",
+        ] {
+            let page = call_from(&server, DEVICE_AT, "GET", path, &[OPENS, host], "").await;
+            assert_eq!(page.status, StatusCode::OK, "{path}");
+            assert!(page.body.contains("Connection without HTTPS"), "{path}");
+            assert!(page
+                .body
+                .contains("public_url = &quot;https://paapeos.example.org&quot;"));
+            assert!(page.body.contains("/docs/how-to/"));
+            assert!(!page.body.contains("<form"), "{path}: {}", page.body);
+            assert!(!page.headers.contains_key(header::SET_COOKIE));
+        }
+        for path in ["/login", "/login/device", "/device/enrol"] {
+            let headers = [OPENS, FORM, host];
+            let sent = format!("token={OPERATOR}&next=%2F");
+            let form = call_from(&server, DEVICE_AT, "POST", path, &headers, &sent).await;
+            assert_eq!(form.status, StatusCode::BAD_REQUEST, "{path}");
+            assert!(!form.headers.contains_key(header::SET_COOKIE), "{path}");
+            assert!(form.body.contains("Connection without HTTPS"), "{path}");
+        }
+        // Reading needs no cookie, and this computer counts as secure.
+        let trust = call_from(&server, DEVICE_AT, "GET", "/trust", &[OPENS], "").await;
+        assert!(!trust.body.contains("Connection without HTTPS"));
+        for headers in [&[OPENS][..], &[OPENS, ("x-forwarded-proto", "https")]] {
+            let page = call_from(&server, "127.0.0.1:4000", "GET", "/login", headers, "").await;
+            assert!(page.body.contains("<form"), "{}", page.body);
+        }
+    }
+    // The name it was asked for by goes into the line to write.
+    let server = server_at(None, Providers::default()).await;
+    let headers = [OPENS, ("host", "lab.example.org:8080")];
+    let page = call_from(&server, DEVICE_AT, "GET", "/login", &headers, "").await;
+    assert!(page.body.contains("&quot;https://lab.example.org&quot;"));
+}
+
+#[tokio::test]
+async fn a_browser_that_keeps_no_cookie_is_told_and_never_goes_round() {
+    let (server, phone, _) = house("").await;
+    // Signed in with the token, and with a code.
+    let form = format!("token={OPERATOR}&next=%2Fapps%3Fa%3D1");
+    let entered = call(&server, "POST", "/login", &[FORM], &form).await;
+    assert_eq!(entered.location(), "/apps?a=1&sent=1");
+    let asked = ask(&server, "", "").await;
+    assert_eq!(asked.location(), "/login/device?sent=1");
+    let host = ("host", "lab.example.org:8443");
+    for to in [entered.location(), asked.location(), "/shell?sent=1"] {
+        let lost = call(&server, "GET", to, &[host], "").await;
+        assert_eq!(lost.status, StatusCode::OK, "{to}");
+        assert!(lost.body.contains("Cookies blocked"), "{to}");
+        assert!(lost.body.contains("Allow cookies for lab.example.org."));
+        assert!(lost.body.contains("href=\"/login\""));
+        assert!(lost.location().is_empty());
+        assert!(!lost.body.contains("<form method=\"post\" action=\"/login"));
+    }
+    // One cookie is not the other.
+    let waiting = asked.cookie(auth::DEVICE_LOGIN_COOKIE).unwrap().0;
+    let lost = open(&server, &waiting, "/apps?sent=1").await;
+    assert!(lost.body.contains("Cookies blocked"));
+    let lost = open(&server, &phone, "/login/device?sent=1").await;
+    assert!(lost.body.contains("Cookies blocked"));
+    // Kept: the same page, and the mark leaves the address.
+    let session = entered.cookie(auth::SESSION_COOKIE).unwrap().0;
+    let there = open(&server, &session, entered.location()).await;
+    assert_eq!(there.location(), "/apps?a=1");
+    let there = open(&server, &waiting, asked.location()).await;
+    assert_eq!(there.location(), "/login/device");
+    // A session that ended meanwhile is that, and not a lost cookie.
+    let ended = format!("{}=0.0", auth::SESSION_COOKIE);
+    let there = open(&server, &ended, "/apps?sent=1").await;
+    assert_eq!(there.location(), "/apps");
+    // The mark is no way out of this site.
+    let away = open(&server, &session, "//elsewhere.example.org/x?sent=1").await;
+    assert_eq!(away.location(), "/");
+    // The API has no such thing.
+    let api = open(&server, "", "/api/v1/version?sent=1").await;
+    assert_eq!(api.status, StatusCode::OK);
+    assert!(!api.body.contains("Cookies blocked"));
 }
