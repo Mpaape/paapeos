@@ -705,7 +705,7 @@ async fn decide_in_a_browser(url: &str, token: &str, user_code: &str, decision: 
         "POST",
         "/device",
         Some(&cookie),
-        &format!("code={user_code}&role=viewer&decision={decision}&csrf={csrf}"),
+        &format!("code={user_code}&typed={user_code}&role=viewer&decision={decision}&csrf={csrf}"),
     )
     .await;
     status

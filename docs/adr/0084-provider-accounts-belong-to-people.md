@@ -115,10 +115,11 @@ proof before a device is let in. An address is such a way in. A change of
 settings after which an account signs somebody in that could not before
 (added, moved to another person, or brought back by an earlier version) is
 refused when all that says who asks is a browser's cookie. It is taken from a
-session opened less than five minutes before by a token typed in that browser
-or by a proof at the provider, and from what is no cookie: a token, or a
+session opened less than five minutes before by a token typed in that browser,
+by a proof at the provider or by the server's own command
+([ADR 86](0086-signing-in-without-a-token.md)), and from what is no cookie: a token, or a
 program's credential within its own rules. The refusal leads to
-`/login?why=prove`, which asks for one or the other. Both open a new session in
+`/login?why=prove`, which asks for one of them. Each opens a new session in
 the place of the one there was, so a copy of the cookie of before does not
 gain by it. Taking an address out, unlinking, and every other change ask for
 nothing more, as before.

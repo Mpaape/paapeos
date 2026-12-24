@@ -1,0 +1,138 @@
+// The pages of signing in and of letting a device in (ADR 86). Each works
+// without this script: it writes the hour on the moon, asks by itself where
+// the page says so, looks whether a waiting request was answered, copies and
+// shares, and draws the rain unless the reader asked for less motion.
+"use strict";
+(function () {
+  var root = document.documentElement;
+  var all = function (selector) { return Array.prototype.slice.call(document.querySelectorAll(selector)); };
+
+  // The hour, as this device has it.
+  var hour = document.querySelector("[data-hour]");
+  var day = document.querySelector("[data-day]");
+  function tick() {
+    var now = new Date();
+    // The digits alone, as large as the moon lets them be.
+    var twelve = new Intl.DateTimeFormat(root.lang, { hour: "numeric" }).resolvedOptions().hour12;
+    hour.textContent = new Intl.DateTimeFormat(root.lang, { hour: twelve ? "numeric" : "2-digit", minute: "2-digit" }).formatToParts(now)
+      .map(function (part) { return part.type === "dayPeriod" ? "" : part.value; }).join("").trim();
+    // In Portuguese the days of the week are long: "quarta" says "quarta-feira".
+    if (day) { day.textContent = now.toLocaleDateString(root.lang, { weekday: "long", day: "numeric", month: "long" }).replace("-feira", ""); }
+  }
+  if (hour) { tick(); window.setInterval(tick, 5000); }
+
+  // A page that asks by itself: the same button, pressed once.
+  var asks = document.querySelector("form[data-ask]");
+  if (asks) { asks.submit(); return; }
+
+  // A form is sent once: a second tap would be another answer, or another
+  // administrator. A page shown again from the browser's memory starts anew.
+  var sent = false;
+  document.addEventListener("submit", function (event) {
+    if (sent) { event.preventDefault(); return; }
+    sent = true;
+  });
+  window.addEventListener("pageshow", function () { sent = false; });
+
+  // The codes wake a second after the page is drawn.
+  all("[data-wakes]").forEach(function (button) {
+    button.disabled = true;
+    window.setTimeout(function () { button.disabled = false; }, 1000);
+  });
+
+  // What the page holds to send or to copy.
+  var modern = !!(navigator.clipboard && window.isSecureContext);
+  function copy(text) {
+    if (modern) { return navigator.clipboard.writeText(text); }
+    return new Promise(function (resolve, reject) {
+      var box = document.createElement("textarea");
+      box.value = text;
+      box.setAttribute("readonly", "");
+      document.body.appendChild(box);
+      box.select();
+      var done = false;
+      try { done = document.execCommand("copy"); } catch (error) { done = false; }
+      box.remove();
+      if (done) { resolve(); } else { reject(new Error("copy refused")); }
+    });
+  }
+  function copied(button) {
+    var label = button.querySelector("span");
+    var before = label.textContent;
+    if (before === button.dataset.done) { return; }
+    label.textContent = button.dataset.done;
+    window.setTimeout(function () { label.textContent = before; }, 2000);
+  }
+  all("[data-send]").forEach(function (button) {
+    var shares = button.dataset.how === "share" && typeof navigator.share === "function";
+    button.hidden = false;
+    button.addEventListener("click", function () {
+      var text = button.dataset.send;
+      if (!shares) { copy(text).then(function () { copied(button); }, function () {}); return; }
+      navigator.share(/^https?:/.test(text) ? { url: text } : { text: text }).catch(function (error) {
+        // Closing the sheet is an answer; anything else is no sheet at all.
+        if (error && error.name !== "AbortError") { copy(text).then(function () { copied(button); }, function () {}); }
+      });
+    });
+  });
+  all("[data-unscripted]").forEach(function (part) { part.hidden = true; });
+
+  // The time left, and whether somebody answered.
+  var bar = document.querySelector("progress[data-left]");
+  if (bar) {
+    var ends = Date.now() + bar.value * 1000;
+    window.setInterval(function () { bar.value = Math.max(0, (ends - Date.now()) / 1000); }, 1000);
+  }
+  var waits = document.querySelector("[data-waits]");
+  if (waits) {
+    var look = function () {
+      window.setTimeout(function () {
+        if (document.hidden) { look(); return; }
+        fetch("/login/device/state", { credentials: "same-origin", cache: "no-store" })
+          .then(function (answer) { return answer.ok ? answer.json() : null; })
+          .then(function (now) {
+            // Answered and not let in yet: the page looks again until it is.
+            if (now && (now.state === "answered" || now.state !== waits.dataset.waits)) { window.location.reload(); } else { look(); }
+          }, look);
+      }, 2000);
+    };
+    look();
+  }
+
+  // The rain.
+  var sky = document.querySelector(".sky");
+  if (!sky || !window.matchMedia || window.matchMedia("(prefers-reduced-motion: reduce)").matches) { return; }
+  var canvas = document.createElement("canvas");
+  var pen = canvas.getContext("2d");
+  if (!pen) { return; }
+  sky.appendChild(canvas);
+  var drops = [];
+  function size() {
+    canvas.width = sky.clientWidth;
+    canvas.height = sky.clientHeight;
+    drops = [];
+    for (var n = Math.round(canvas.width * canvas.height / 9000); n > 0; n--) {
+      drops.push({ x: Math.random() * canvas.width * 1.2, y: Math.random() * canvas.height, length: 12 + Math.random() * 30, speed: 9 + Math.random() * 8, light: .1 + Math.random() * .22 });
+    }
+  }
+  var last = 0;
+  function fall(now) {
+    window.requestAnimationFrame(fall);
+    if (now - last < 15 || document.hidden) { return; }
+    last = now;
+    pen.clearRect(0, 0, canvas.width, canvas.height);
+    drops.forEach(function (drop) {
+      pen.strokeStyle = "rgba(200, 220, 255, " + drop.light + ")";
+      pen.beginPath();
+      pen.moveTo(drop.x, drop.y);
+      pen.lineTo(drop.x - drop.length * .22, drop.y + drop.length);
+      pen.stroke();
+      drop.y += drop.speed;
+      drop.x -= drop.speed * .22;
+      if (drop.y > canvas.height) { drop.y = -drop.length; drop.x = Math.random() * canvas.width * 1.2; }
+    });
+  }
+  size();
+  window.addEventListener("resize", size);
+  window.requestAnimationFrame(fall);
+})();

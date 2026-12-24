@@ -313,7 +313,7 @@ async fn approve_in_a_browser(url: &str, token: &str, user_code: &str, role: &st
         .form(&[
             ("code", user_code),
             ("role", role),
-            ("decision", "approve"),
+            ("typed", user_code),
             ("csrf", csrf),
         ])
         .send()

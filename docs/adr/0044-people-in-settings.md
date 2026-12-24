@@ -1,9 +1,10 @@
 # 44. People, their sign-in and their devices, set from Settings
 
 Date: 2026-12-18. Status: accepted, amended by
-[ADR 49](0049-access-to-services.md) and
+[ADR 49](0049-access-to-services.md),
 [ADR 84](0084-provider-accounts-belong-to-people.md) (a person has accounts at
-the identity provider). Amends [ADR 30](0030-settings.md) (the
+the identity provider) and [ADR 86](0086-signing-in-without-a-token.md) (approving
+a device may create the person, and asks for no proof again). Amends [ADR 30](0030-settings.md) (the
 overlay gains the people) and [ADR 12](0012-remembered-devices.md) (a device
 may be let in for another person). Amends [ADR 40](0040-device-enrolment.md) (an
 invitation may name a person).
