@@ -86,8 +86,14 @@ pub(crate) fn about(id: &str) -> Option<About> {
         | SETTINGS_INTERFACE
         | SETTINGS_RESET
         | SETTINGS_RESTORE => About::Nothing,
-        PEOPLE_END_SESSION | PEOPLE_REVOKE | PEOPLE_ADD | PEOPLE_SET | PEOPLE_REMOVE
-        | PEOPLE_LINK | ACCESS_SET => About::Nothing,
+        PEOPLE_END_SESSION
+        | PEOPLE_REVOKE
+        | PEOPLE_ADD
+        | PEOPLE_SET
+        | PEOPLE_REMOVE
+        | PEOPLE_LINK
+        | PEOPLE_UNLINK_ACCOUNT
+        | ACCESS_SET => About::Nothing,
         _ => return None,
     })
 }

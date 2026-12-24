@@ -102,6 +102,14 @@ impl Directory for House {
     ) -> Result<Option<AuditEvent>, String> {
         Ok(None)
     }
+    async fn unlink_account(
+        &self,
+        _by: &Principal,
+        _name: &str,
+        _address: &str,
+    ) -> Result<Option<AuditEvent>, String> {
+        Ok(None)
+    }
 }
 
 fn television(id: &str, name: &str, who: &str) -> SessionRecord {

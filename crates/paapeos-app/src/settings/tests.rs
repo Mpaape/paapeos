@@ -400,6 +400,7 @@ fn add(name: &str, role: Role) -> Edit {
         display: None,
         role: Some(role),
         sees: None,
+        accounts: None,
         new: true,
     }
 }
@@ -410,6 +411,7 @@ fn set_role(name: &str, role: Role) -> Edit {
         display: None,
         role: Some(role),
         sees: None,
+        accounts: None,
         new: false,
     }
 }
@@ -463,6 +465,59 @@ async fn a_name_given_again_or_brought_back_is_never_a_generation_of_before() {
     assert!(![0, first, second].contains(&third), "{third}");
 }
 
+fn accounts(name: &str, listed: &[&str]) -> Edit {
+    Edit::Person {
+        name: name.into(),
+        display: None,
+        role: None,
+        sees: None,
+        accounts: Some(listed.iter().map(|one| (*one).to_string()).collect()),
+        new: false,
+    }
+}
+
+#[tokio::test]
+async fn the_accounts_of_a_person_are_theirs_alone_also_when_history_goes_back() {
+    let (settings, _store) = house();
+    let ops = operator();
+    let of = |settings: &Settings| roster(settings).get("ana").unwrap().accounts.clone();
+    let save = |version: u64, edit: Edit| settings.save(&ops, version, edit, false);
+    save(0, add("ana", Role::Member)).await.unwrap();
+    let saved = save(1, accounts("ana", &[" Ana@Example.com "]))
+        .await
+        .unwrap();
+    assert_eq!(saved.changes[0].key, "people.ana");
+    assert_eq!(of(&settings), ["ana@example.com"]);
+    for wrong in ["ana", "ana@example.com bo@example.com"] {
+        match save(2, accounts("ana", &[wrong])).await {
+            Err(SettingsError::Refused(refusal)) => assert_eq!(refusal.field, "accounts"),
+            other => panic!("{wrong}: {other:?}"),
+        }
+    }
+    // One of another person's is refused, whoever asks.
+    match save(2, accounts("ops", &["ANA@example.com"])).await {
+        Err(SettingsError::Invalid(why)) => {
+            assert!(why.contains("people.ana.accounts"), "{why}");
+        }
+        other => panic!("{other:?}"),
+    }
+    // Removed, and somebody else is given the name.
+    save(2, Edit::RemovePerson { name: "ana".into() })
+        .await
+        .unwrap();
+    save(3, add("ana", Role::Viewer)).await.unwrap();
+    assert!(of(&settings).is_empty());
+    save(4, accounts("ana", &["other.ana@example.com"]))
+        .await
+        .unwrap();
+    // Going back to when the first ana had her account does not open the
+    // name to her.
+    save(5, Edit::Restore { version: 2 }).await.unwrap();
+    assert_eq!(of(&settings), ["other.ana@example.com"]);
+    save(6, accounts("ana", &[])).await.unwrap();
+    assert!(of(&settings).is_empty());
+}
+
 #[tokio::test]
 async fn a_person_is_added_renamed_given_a_role_and_removed_and_each_step_is_audited() {
     let (settings, store) = house();
@@ -495,6 +550,7 @@ async fn a_person_is_added_renamed_given_a_role_and_removed_and_each_step_is_aud
                 display: Some("Ana Souza".into()),
                 role: None,
                 sees: Some(vec!["money".into()]),
+                accounts: None,
                 new: false,
             },
             false,

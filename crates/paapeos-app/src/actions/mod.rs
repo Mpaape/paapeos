@@ -1029,7 +1029,7 @@ impl Service {
                 Ok(done(json!({ "topics": topics })))
             }
             id if is_settings(id) => self.run_settings_call(asker, actor, id, &arguments).await,
-            PEOPLE_END_SESSION | PEOPLE_REVOKE => {
+            PEOPLE_END_SESSION | PEOPLE_REVOKE | PEOPLE_UNLINK_ACCOUNT => {
                 self.run_people(actor, &spec.id, &arguments).await
             }
             other => Err(ErrorBody::new(

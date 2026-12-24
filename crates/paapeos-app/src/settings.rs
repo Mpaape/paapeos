@@ -29,7 +29,7 @@ use paapeos_core::credentials::{holder, ActorKind};
 use paapeos_core::model::{time, Audience, AuditEvent, AuditOutcome, Health, Principal, Role};
 use paapeos_core::ports::{AuditLog, StateStore};
 use paapeos_core::presentation::i18n::Lang;
-use paapeos_core::roster::Roster;
+use paapeos_core::roster::{account_address, Roster, ACCOUNTS_MAX};
 use paapeos_core::service::Capability;
 use paapeos_core::settings::{
     self, access_key, changes, check_files, merge, rule_in, service_key, Change, Overlay, Policy,
@@ -208,6 +208,8 @@ pub enum Edit {
         /// Exactly the sections, among those that name their readers, they
         /// read.
         sees: Option<Vec<String>>,
+        /// Exactly their accounts at the identity provider (ADR 84).
+        accounts: Option<Vec<String>>,
         /// A new person: refused when the name is taken.
         new: bool,
     },
@@ -523,6 +525,29 @@ fn person_refusal(field: &str, message: impl Into<String>) -> SettingsError {
     })
 }
 
+/// The addresses `listed` for a person, as the roster keeps them.
+fn account_addresses(listed: &[String]) -> Result<Vec<String>, SettingsError> {
+    let mut addresses: Vec<String> = Vec::new();
+    for text in listed {
+        let address = account_address(text.trim()).ok_or_else(|| {
+            person_refusal(
+                "accounts",
+                "one e-mail address per line, each with one @ and no space",
+            )
+        })?;
+        if !addresses.contains(&address) {
+            addresses.push(address);
+        }
+    }
+    if addresses.len() > ACCOUNTS_MAX {
+        return Err(person_refusal(
+            "accounts",
+            format!("at most {ACCOUNTS_MAX} addresses"),
+        ));
+    }
+    Ok(addresses)
+}
+
 /// Whether the request running now is of a program that is not a person's
 /// client: it changes settings only when `[settings] agents` names it, and
 /// does not administer what is hidden from it.
@@ -667,13 +692,20 @@ impl Settings {
                 "only an operator changes settings".to_string(),
             ));
         }
+        self.trusts(actor)?;
+        if !self.policy.enabled {
+            return Err(SettingsError::Off);
+        }
+        Ok(())
+    }
+
+    /// Whether `actor` is a person, a client of theirs, or a program
+    /// `[settings] agents` names: who may change anything about people.
+    pub(crate) fn trusts(&self, actor: &Principal) -> Result<(), SettingsError> {
         if asked_by_a_program() && !self.policy.agents.contains(&actor.name) {
             return Err(SettingsError::Forbidden(
                 "an agent's or an app's credential reads settings but changes them only when [settings] agents names it".to_string(),
             ));
-        }
-        if !self.policy.enabled {
-            return Err(SettingsError::Off);
         }
         Ok(())
     }
@@ -1041,6 +1073,7 @@ impl Settings {
                 display,
                 role,
                 sees,
+                accounts,
                 new,
             } => {
                 let roster = Roster::from_table(merged).map_err(SettingsError::Invalid)?;
@@ -1089,6 +1122,14 @@ impl Settings {
                 if new {
                     next.forget_grants(&name);
                 }
+                let accounts = accounts
+                    .map(|listed| account_addresses(&listed))
+                    .transpose()?
+                    // Those they have already, wherever they are listed, are
+                    // not a change.
+                    .filter(|listed| {
+                        roster.get(&name).map(|person| &person.accounts) != Some(listed)
+                    });
                 let previous_role = roster.role(&name);
                 let change = next.people.entry(name).or_default();
                 if new {
@@ -1124,6 +1165,9 @@ impl Settings {
                     sees.sort();
                     sees.dedup();
                     change.sees = Some(sees);
+                }
+                if accounts.is_some() {
+                    change.accounts = accounts;
                 }
             }
             Edit::RemovePerson { name } => {
@@ -1261,8 +1305,15 @@ impl Settings {
                 let then = Roster::from_table(&then).map_err(SettingsError::Invalid)?;
                 let now = Roster::from_table(merged).map_err(SettingsError::Invalid)?;
                 for person in now.people() {
-                    if then.generation(&person.name) != Some(person.generation) {
+                    let was = then.generation(&person.name);
+                    if was != Some(person.generation) {
                         next.forget_grants(&person.name);
+                    }
+                    // Nor are the accounts of then: whoever has the name now
+                    // keeps their own.
+                    if was.is_some_and(|was| was != person.generation) {
+                        next.people.entry(person.name.clone()).or_default().accounts =
+                            Some(person.accounts.clone());
                     }
                 }
                 self.keep_generations(&mut next, merged, version)?;
