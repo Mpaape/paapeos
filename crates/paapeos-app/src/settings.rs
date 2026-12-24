@@ -760,8 +760,8 @@ impl Settings {
         dry_run: bool,
         seen: &Service,
     ) -> Result<Saved, SettingsError> {
-        self.save_as(actor, expected, edit, dry_run, seen, false)
-            .await
+        // Apart: whoever saves is deep in a request already.
+        Box::pin(self.save_as(actor, expected, edit, dry_run, seen, false)).await
     }
 
     async fn save_as(
