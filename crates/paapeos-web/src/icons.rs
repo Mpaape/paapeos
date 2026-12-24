@@ -62,6 +62,13 @@ fn shape(name: &str) -> &'static str {
         "copy" => {
             r#"<rect x="8.5" y="8.5" width="12" height="12" rx="2"/><path d="M15.5 8.5V5.5a2 2 0 0 0-2-2h-8a2 2 0 0 0-2 2v8a2 2 0 0 0 2 2h3"/>"#
         }
+        "share" => {
+            r#"<path d="M12 15V4m-4 4 4-4 4 4M5 13v6a1.5 1.5 0 0 0 1.5 1.5h11A1.5 1.5 0 0 0 19 19v-6"/>"#
+        }
+        "phone" => r#"<rect x="7" y="2.5" width="10" height="19" rx="2.2"/><path d="M11 18.3h2"/>"#,
+        "screen" => {
+            r#"<rect x="3" y="4" width="18" height="12" rx="1.6"/><path d="M8.5 20.5h7M12 16v4.5"/>"#
+        }
         "play" => r#"<path d="M7.5 4.5v15l12-7.5z"/>"#,
         "stop" => r#"<rect x="6" y="6" width="12" height="12" rx="2"/>"#,
         "plus" => r#"<path d="M12 5v14M5 12h14"/>"#,

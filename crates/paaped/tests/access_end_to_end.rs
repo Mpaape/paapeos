@@ -386,7 +386,10 @@ async fn each_sees_their_own(tag: &str, role: &str) {
     let theme = json!({ "theme": "tokyo-night" });
     let (status, saved) = call(lab, Method::PUT, prefs, &house.ana, Some(theme)).await;
     assert_eq!(status, 200, "{saved}");
-    assert!(get_as(lab, prefs, &house.ana).await.1.contains("tokyo-night"));
+    assert!(get_as(lab, prefs, &house.ana)
+        .await
+        .1
+        .contains("tokyo-night"));
     let (status, theirs) = get_as(lab, prefs, &house.bo).await;
     assert_eq!(status, 200, "{theirs}");
     assert!(!theirs.contains("tokyo-night"), "{theirs}");

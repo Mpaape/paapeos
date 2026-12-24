@@ -32,13 +32,41 @@ pub struct ServerSettings {
     /// client is; any other request is taken to come from the address that
     /// opened the connection. Empty by default: nothing is trusted.
     pub trusted_proxies: Vec<paapeos_core::exposure::Network>,
+    /// The networks whose devices are taken to be near the administrator: a
+    /// request to sign in from one of them has a verification code of two
+    /// digits, any other one of six (ADR 86). By default this machine and
+    /// the private and link-local ranges. Leave a network out, such as one
+    /// for guests, by listing the others.
+    pub local_networks: Vec<paapeos_core::exposure::Network>,
     /// The visual shell (a desktop and a phone drawn from the API) at
     /// `/shell`, and its routes. Off by default: the current interface stays
     /// as it is, and every shell route answers 404.
     pub shell: bool,
 }
 
+/// `[server] local_networks` when it is not set: loopback, the private ranges
+/// of RFC 1918 and RFC 4193, and link-local.
+const LOCAL_NETWORKS: [&str; 8] = [
+    "127.0.0.0/8",
+    "10.0.0.0/8",
+    "172.16.0.0/12",
+    "192.168.0.0/16",
+    "169.254.0.0/16",
+    "::1/128",
+    "fc00::/7",
+    "fe80::/10",
+];
+
 impl ServerSettings {
+    /// Whether `address` is of `[server] local_networks`.
+    #[must_use]
+    pub fn is_local(&self, address: std::net::IpAddr) -> bool {
+        let address = address.to_canonical();
+        self.local_networks
+            .iter()
+            .any(|network| network.contains(address))
+    }
+
     /// `public_url` without the slash it may end with, when it is an
     /// `http` or `https` address.
     ///
@@ -79,6 +107,10 @@ impl Default for ServerSettings {
             deadline_seconds: 3,
             public_url: None,
             trusted_proxies: Vec::new(),
+            local_networks: LOCAL_NETWORKS
+                .iter()
+                .filter_map(|network| paapeos_core::exposure::Network::parse(network))
+                .collect(),
             shell: false,
         }
     }
@@ -124,6 +156,29 @@ mod tests {
         assert!(trusts("192.0.2.1") && trusts("2001:db8::1") && trusts("198.51.100.77"));
         assert!(!trusts("192.0.2.2"));
         assert!(parse("trusted_proxies = [\"proxy.example.org\"]\n").is_err());
+    }
+
+    #[test]
+    fn local_networks_are_the_private_ranges_unless_listed() {
+        let local =
+            |raw: &str, address: &str| parse(raw).unwrap().is_local(address.parse().unwrap());
+        for address in [
+            "127.0.0.1",
+            "10.42.0.9",
+            "172.31.1.1",
+            "192.168.1.9",
+            "::1",
+            "fd00::1",
+            "fe80::1",
+            "::ffff:10.0.0.1",
+        ] {
+            assert!(local("", address), "{address}");
+        }
+        for address in ["192.0.2.1", "172.32.0.1", "203.0.113.9", "2001:db8::1"] {
+            assert!(!local("", address), "{address}");
+        }
+        let one = "local_networks = [\"192.0.2.0/25\"]\n";
+        assert!(local(one, "192.0.2.1") && !local(one, "192.0.2.200") && !local(one, "10.0.0.1"));
     }
 
     #[test]

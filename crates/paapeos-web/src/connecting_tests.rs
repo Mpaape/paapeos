@@ -10,7 +10,7 @@ fn attribute(tag: &str, attribute: &str) -> Option<String> {
 }
 
 /// What a browser sends of the form of `page` that posts to `action`: the
-/// fields drawn, with `typed` in its password field when it has one, and
+/// fields drawn, in it or elsewhere for it, with `typed` in what is typed, and
 /// `more` for what is chosen or pressed.
 fn drawn(page: &str, action: &str, typed: &str, more: &str) -> String {
     let form = page
@@ -18,14 +18,20 @@ fn drawn(page: &str, action: &str, typed: &str, more: &str) -> String {
         .skip(1)
         .find(|form| form.contains(&format!("action=\"{action}\"")))
         .unwrap_or_else(|| panic!("no form for {action}: {page}"));
+    let id = attribute(&format!(" {}", form.split('>').next().unwrap()), "id");
     let form = form.split("</form>").next().unwrap();
+    let elsewhere = page.split("<input").skip(1).filter(|tag| {
+        let its = attribute(tag.split('>').next().unwrap(), "form");
+        its.is_some() && its == id
+    });
     let mut sent = String::new();
-    for tag in form.split("<input").skip(1) {
+    for tag in form.split("<input").skip(1).chain(elsewhere) {
         let tag = tag.split('>').next().unwrap();
         let name = attribute(tag, "name").unwrap();
         match attribute(tag, "type").as_deref() {
             Some("checkbox") => {}
             Some("password") => sent.push_str(&format!("&{name}={typed}")),
+            _ if name == "typed" => sent.push_str(&format!("&{name}={typed}")),
             _ => sent.push_str(&format!(
                 "&{name}={}",
                 percent_encode(&attribute(tag, "value").unwrap_or_default())
@@ -53,14 +59,13 @@ async fn what_the_page_draws_is_enough_to_let_a_persons_device_in() {
     let user_code = code["user_code"].as_str().unwrap();
     let path = format!("/device?code={user_code}&for=ana");
     let page = open(&server, &phone, &path).await;
-    // Without the token typed: the same form again, for the same person.
-    let sent = drawn(&page.body, "/device", "", "&decision=approve");
     let headers = [("cookie", phone.as_str()), FORM];
-    let refused = call(&server, "POST", "/device", &headers, &sent).await;
-    assert_eq!(refused.status, StatusCode::FORBIDDEN);
-    assert!(refused.body.contains("to let a device in for ana"));
-    assert!(!refused.body.contains("to grant operator"));
-    let sent = drawn(&refused.body, "/device", OPERATOR, "&decision=approve");
+    // With nothing typed nothing is answered: the request still waits.
+    let sent = drawn(&page.body, "/device", "", "&decision=approve");
+    let empty = call(&server, "POST", "/device", &headers, &sent).await;
+    assert_eq!(empty.status, StatusCode::BAD_REQUEST);
+    let shown = code["verification_code"].as_str().unwrap();
+    let sent = drawn(&page.body, "/device", shown, "&decision=approve");
     let approved = call(&server, "POST", "/device", &headers, &sent).await;
     assert_eq!(approved.status, StatusCode::OK, "{}", approved.body);
     let device_code = code["device_code"].as_str().unwrap();
@@ -85,7 +90,7 @@ async fn the_approval_page_never_forgets_whom_the_device_is_for() {
     )
     .await;
     assert_eq!(nobody.status, StatusCode::NOT_FOUND);
-    assert!(nobody.body.contains("no person of this house by that name"));
+    assert!(nobody.body.contains("No user with this name."));
     assert!(!nobody.body.contains("value=\"approve\""));
     let (tv, _) = sign_in(&server, VIEWER, TV, true).await;
     let viewer = open(&server, &tv, &format!("/device?code={user_code}&for=ana")).await;
@@ -97,37 +102,73 @@ async fn the_approval_page_never_forgets_whom_the_device_is_for() {
         last = open(&server, &phone, "/device?code=BCDF-GHJK&for=ana").await;
     }
     assert_eq!(last.status, StatusCode::TOO_MANY_REQUESTS);
-    assert!(last
-        .body
-        .contains("href=\"/device?code=BCDF-GHJK&amp;for=ana\""));
+    assert!(last.body.contains("Too many attempts. Wait "));
 }
 
 #[tokio::test]
-async fn a_refused_approval_keeps_the_code_and_what_was_chosen() {
+async fn what_was_changed_is_what_the_answer_sends() {
     let (server, phone, _) = house("").await;
     let code = ask_for_a_code(&server, "laptop").await;
     let user_code = code["user_code"].as_str().unwrap();
-    let more = "&name=laptop&reads_photos=on";
-    let refused = decide_with(&server, &phone, user_code, "approve", "operator", more).await;
-    assert_eq!(refused.status, StatusCode::FORBIDDEN);
-    let page = &refused.body;
-    assert!(page.contains(&format!("name=\"code\" value=\"{user_code}\"")));
-    assert!(page.contains("value=\"operator\" selected"), "{page}");
-    assert!(page.contains("aria-describedby=\"program-hint\" value=\"laptop\""));
-    assert!(page.contains("name=\"reads_photos\" type=\"checkbox\" value=\"on\" checked"));
-    assert!(page.contains("type the token you signed in with"));
+    let page = open(
+        &server,
+        &phone,
+        &format!("/device?code={user_code}&change=on"),
+    )
+    .await;
+    let id = page.body.split("name=\"code\" value=\"").nth(1).unwrap();
+    let id = id.split('"').next().unwrap();
+    // The form of the choices goes back to the request with what was chosen.
+    let set = "who=me&role=operator&name=laptop&reads_photos=on";
+    let page = open(&server, &phone, &format!("/device?code={id}&{set}")).await;
+    let sent = drawn(&page.body, "/device", user_code, "&decision=approve");
+    for field in set.split('&') {
+        assert!(sent.contains(field), "{field}: {sent}");
+    }
+    // And the way to change them again starts from them.
+    let link = page.body.split("&amp;change=on").nth(1).unwrap();
+    assert!(link.starts_with("&amp;who=me&amp;role=operator&amp;name=laptop&amp;reads_photos=on"));
+    let headers = [("cookie", phone.as_str()), FORM];
+    let approved = call(&server, "POST", "/device", &headers, &sent).await;
+    assert_eq!(approved.status, StatusCode::OK, "{}", approved.body);
+    let credential = poll(&server, code["device_code"].as_str().unwrap())
+        .await
+        .json();
+    assert_eq!(credential["name"], "phone/laptop");
+    assert_eq!(credential["role"], "operator");
 }
 
 #[tokio::test]
-async fn an_approver_with_one_role_to_give_chooses_none() {
+async fn whoever_is_no_administrator_only_lets_in_a_device_of_their_own() {
     let (server, _, store) = house("[people.ana]\nrole = \"member\"\n").await;
-    let code = ask_for_a_code(&server, "ana-phone").await;
     let cookie = member_cookie(&server, &store).await;
-    let user_code = code["user_code"].as_str().unwrap();
-    let page = open(&server, &cookie, &format!("/device?code={user_code}")).await;
-    assert_eq!(page.status, StatusCode::OK);
-    assert!(!page.body.contains("<select"), "{}", page.body);
+    // A request that names somebody else is not theirs to see.
+    let bo = bo_asks(&server, "").await;
+    let none = open(&server, &cookie, "/device").await;
+    assert!(none.body.contains("No access request."), "{}", none.body);
+    let asked = ask(&server, "", "name=ANA").await;
+    let waiting = asked.cookie(auth::DEVICE_LOGIN_COOKIE).unwrap().0;
+    let page = open(&server, &cookie, "/device").await;
+    assert!(page.body.contains("ana \u{b7} you"), "{}", page.body);
     assert!(page.body.contains("name=\"role\" value=\"member\""));
+    assert!(!page.body.contains("requests</a>"), "Bo's is not counted");
+    // Nor is there anybody, or any other role, to choose.
+    let link = page.body.split("href=\"/device?code=").nth(1).unwrap();
+    let link = link.split('"').next().unwrap().replace("&amp;", "&");
+    let change = open(&server, &cookie, &format!("/device?code={link}")).await;
+    assert!(change.body.contains("name=\"who\" value=\"me\""));
+    assert!(!change.body.contains("value=\"person:") && !change.body.contains("value=\"new\""));
+    assert!(
+        !change.body.contains("value=\"viewer\"") && !change.body.contains("value=\"operator\"")
+    );
+    let codes = codes_of(&server, &waiting).await;
+    for who in ["&who=new", "&who=person:phone"] {
+        let refused = decide_with(&server, &cookie, &codes, "approve", "member", who).await;
+        assert_eq!(refused.status, StatusCode::FORBIDDEN, "{who}");
+    }
+    let done = decide(&server, &cookie, &codes, "approve", "member").await;
+    assert_eq!(done.status, StatusCode::OK, "{}", done.body);
+    drop(bo);
 }
 
 /// Ana's browser, let in by its code.
@@ -138,12 +179,10 @@ async fn member_cookie(server: &Router, _store: &Arc<MemoryStore>) -> String {
 /// The same, with the answer that let it in.
 async fn member_let_in(server: &Router) -> (String, Answer) {
     let (phone, _) = sign_in(server, OPERATOR, PHONE, true).await;
-    let asked = call(server, "POST", "/login/device", &[("user-agent", TV)], "").await;
-    let waiting = asked.cookie(auth::DEVICE_LOGIN_COOKIE).unwrap().0;
-    let page = open(server, &waiting, "/login/device").await;
-    let user_code = user_code_in(&page.body);
-    let more = format!("&person=ana&token={OPERATOR}");
-    let done = decide_with(server, &phone, &user_code, "approve", "member", &more).await;
+    let waiting = bo_asks(server, "").await;
+    let codes = codes_of(server, &waiting).await;
+    let more = "&who=person:ana";
+    let done = decide_with(server, &phone, &codes, "approve", "member", more).await;
     assert_eq!(done.status, StatusCode::OK, "{}", done.body);
     let entered = open(server, &waiting, "/login/device").await;
     let cookie = entered.cookie(auth::SESSION_COOKIE).expect("a session").0;
@@ -251,14 +290,14 @@ async fn the_ways_in_that_need_nothing_come_before_the_token() {
     let (server, ..) = house("").await;
     let page = open(&server, "", "/login?next=/apps").await.body;
     let at = |text: &str| page.find(text).unwrap_or_else(|| panic!("{text}: {page}"));
-    assert!(at("Sign in from another device") < at("for an invitation"));
-    assert!(at("for an invitation") < at("I have a token"));
-    assert!(!page.contains("paaped token new"));
-    assert!(page.contains("<details class=\"fold\"><summary>"));
+    assert!(at("Sign in with another device") < at("Download the application"));
+    assert!(at("Download the application") < at("Sign in with a token"));
+    assert!(page.contains("href=\"/login?with=token&amp;next=/apps\""));
+    assert!(!page.contains("type=\"password\""), "a page of its own");
     // A refused token is seen where it was typed.
     let wrong = call(&server, "POST", "/login", &[FORM], "token=nope&next=/apps").await;
     assert_eq!(wrong.status, StatusCode::UNAUTHORIZED);
-    assert!(wrong.body.contains("<details class=\"fold\" open>"));
+    assert!(wrong.body.contains("type=\"password\"") && wrong.body.contains("Invalid token."));
 }
 
 #[tokio::test]
@@ -281,16 +320,16 @@ async fn a_session_that_ended_is_said_and_what_was_sent_is_not_lost_in_silence()
     .await;
     assert_eq!(out.location(), "/login?why=out");
     let said = open(&server, "", out.location()).await.body;
-    assert!(said.contains("You signed out of this device"));
+    assert!(said.contains("Signed out on this device."));
     let asked = open(&server, &phone, "/apps").await;
     assert_eq!(asked.location(), "/login?next=/apps&why=ended");
     let said = open(&server, "", asked.location()).await.body;
-    assert!(said.contains("Your session ended. Sign in again"));
+    assert!(said.contains("The access ended. Sign in again."));
     let sent = call(&server, "POST", "/credentials", &headers, "name=bea").await;
     let to = "/login?next=/credentials%3Fx%3D1&why=unsaved";
     assert_eq!(sent.location(), to);
     let said = open(&server, "", to).await.body;
-    assert!(said.contains("was not saved"), "{said}");
+    assert!(said.contains("Nothing was saved."), "{said}");
     // Another site's page is never where one goes back to.
     let elsewhere = [
         FORM,
@@ -315,31 +354,31 @@ async fn ask(server: &Router, cookie: &str, body: &str) -> Answer {
 #[tokio::test]
 async fn a_waiting_browser_keeps_its_code_goes_where_it_was_going_and_can_give_up() {
     let (server, phone, _) = house("").await;
-    let asked = ask(&server, "", "next=%2Fapps%3Fa%3D1").await;
+    let asked = ask(&server, "", "name=Bo&next=%2Fapps%3Fa%3D1").await;
     let (waiting, set) = asked.cookie(auth::DEVICE_LOGIN_COOKIE).unwrap();
     assert!(set.contains("Path=/;") && !set.contains("Domain"), "{set}");
     // It outlives its code, so that the page can say that it expired.
-    assert!(max_age(&set) > 600, "{set}");
+    assert!(max_age(&set) > 300, "{set}");
     let page = open(&server, &waiting, "/login/device").await.body;
-    let code = user_code_in(&page);
-    assert!(page.contains("for 10 more minutes"), "{page}");
+    let code = codes_of(&server, &waiting).await;
+    assert!(page.contains("Expires in 5 minutes."), "{page}");
     // The QR code is for the other device: here it leads nowhere.
     assert!(!page.contains("/device?code="), "{page}");
     // Asking again, more often than a place may hold, shows the same code.
     for _ in 0..4 {
-        let again = ask(&server, &waiting, "next=%2F").await;
+        let again = ask(&server, &waiting, "name=Bo&next=%2F").await;
         assert_eq!(again.location(), "/login/device");
+        assert_eq!(codes_of(&server, &waiting).await, code);
         assert!(again.cookie(auth::DEVICE_LOGIN_COOKIE).is_none());
     }
-    let done = decide(&server, &phone, &code, "approve", "viewer").await;
+    let done = decide_with(&server, &phone, &code, "approve", "viewer", "&who=me").await;
     assert_eq!(done.status, StatusCode::OK, "{}", done.body);
     let entered = open(&server, &waiting, "/login/device").await;
     assert_eq!(entered.location(), "/apps?a=1");
     // Given up: the code is nobody's any more.
-    let asked = ask(&server, "", "").await;
-    let waiting = asked.cookie(auth::DEVICE_LOGIN_COOKIE).unwrap().0;
-    let page = open(&server, &waiting, "/login/device").await.body;
-    let code = user_code_in(&page);
+    let waiting = bo_asks(&server, "").await;
+    let code = codes_of(&server, &waiting).await;
+    let code = code.split(' ').next().unwrap();
     let given_up = ask(&server, &waiting, "cancel=on").await;
     assert_eq!(given_up.location(), "/login?next=/");
     let cleared = given_up.cookie(auth::DEVICE_LOGIN_COOKIE).unwrap().1;
@@ -348,7 +387,7 @@ async fn a_waiting_browser_keeps_its_code_goes_where_it_was_going_and_can_give_u
     assert_eq!(gone.status, StatusCode::NOT_FOUND);
     // With a code that is over, the page says so instead of starting anew.
     let over = open(&server, &waiting, "/login/device").await.body;
-    assert!(over.contains("The code expired"), "{over}");
+    assert!(over.contains("Request expired"), "{over}");
 }
 
 #[tokio::test]
@@ -489,7 +528,7 @@ async fn revoking_asks_first_and_names_the_device() {
     let user_code = code["user_code"].as_str().unwrap();
     let path = format!("/device?code={user_code}&for=ana");
     let page = open(&server, &phone, &path).await.body;
-    assert!(page.contains("will act as ana"), "{page}");
+    assert!(page.contains("<span>ana<small>Member: "), "{page}");
 }
 
 #[tokio::test]
@@ -524,32 +563,28 @@ async fn house_of_two(store: &Arc<MemoryStore>) -> Router {
     server_of(store, &raw, with, roster, Providers::default()).await
 }
 
-/// An operator's browser, and the code of a device that waits.
+/// An operator's browser.
 struct Prover<'a> {
     server: &'a Router,
     cookie: String,
     csrf: String,
-    code: String,
 }
 
 impl Prover<'_> {
     async fn new<'a>(server: &'a Router, token: &str) -> Prover<'a> {
         let (cookie, _) = sign_in(server, token, PHONE, true).await;
         let csrf = csrf_in(&open(server, &cookie, "/credentials").await.body);
-        let code = ask_for_a_code(server, "ana-phone").await;
         Prover {
             server,
             cookie,
             csrf,
-            code: code["user_code"].as_str().unwrap().to_string(),
         }
     }
 
-    /// Asks one of the three things that take a proof, with `token` as it.
+    /// Asks one of the things that take a proof, with `token` as it.
     async fn ask(&self, path: &str, token: &str) -> Answer {
         let asked = match path {
             "/device/invite" => "person=ana".to_string(),
-            "/device" => format!("code={}&person=ana&role=member&decision=approve", self.code),
             _ => "name=helper&kind=agent&role=operator".to_string(),
         };
         let body = format!("{asked}&csrf={}&token={token}", self.csrf);
@@ -559,10 +594,9 @@ impl Prover<'_> {
 }
 
 /// What takes a proof, and what it answers when the proof holds.
-const PROVED: [(&str, StatusCode); 3] = [
+const PROVED: [(&str, StatusCode); 2] = [
     ("/credentials", StatusCode::CREATED),
     ("/device/invite", StatusCode::OK),
-    ("/device", StatusCode::OK),
 ];
 
 #[tokio::test]
@@ -581,7 +615,7 @@ async fn past_the_limit_the_right_token_is_refused_until_the_window_ends() {
     for (path, _) in PROVED {
         let right = phone.ask(path, OPERATOR).await;
         assert_eq!(right.status, StatusCode::TOO_MANY_REQUESTS, "{path}");
-        let says = "Too many attempts in a short time. Wait ";
+        let says = "Too many attempts. Wait ";
         assert!(right.body.contains(says), "{path}: {}", right.body);
     }
     // The API says when to come back.

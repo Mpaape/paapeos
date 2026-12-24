@@ -1,6 +1,6 @@
 # paapeOS as `paaped install` first writes it: it answers only on this
 # machine and shows nothing until you declare your services. The Debian and
-# RPM packages instead start in token mode with a generated operator token.
+# RPM packages also list a generated operator token.
 # Every key, with examples: config.example.toml (in the release).
 # After a change, check it with `paaped --check --config <this file>`, then
 # restart the service.
@@ -8,13 +8,14 @@
 [server]
 listen = "127.0.0.1:8080"
 
-# Before listening on the network ("0.0.0.0:8080"), turn on sign-in: set
-# mode = "token" and paste here the entry that this command prints:
-#   paaped token new --name me --role operator
+# Nobody has a way in yet: open the address and run on this computer the
+# line it shows (`paaped approve`). It makes you the administrator, and every
+# other device is let in from yours. Browsers keep a sign-in only over HTTPS,
+# or on this computer. To listen on the network: listen = "0.0.0.0:8080".
 [auth]
-mode = "open"
+mode = "token"
 
-# The audit log, the health history and the signed-in browsers, kept over
+# The users, the audit log, the health history and the signed-in browsers, kept over
 # restarts. The service makes this directory, readable only by itself.
 [state]
 path = "/var/lib/paapeos/state.redb"

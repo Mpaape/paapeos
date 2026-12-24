@@ -38,11 +38,13 @@ most), `remember_idle_days` from 1 to `remember_max_days`, and
 paaped --config config.toml --check
 ```
 
-## 3. Sign in and tick "Remember this device"
+## 3. Sign in
 
-Open paapeOS, open **I have a token** on the sign-in page, paste it and tick
-**Remember this device**. The hint under the box says the lengths this server uses. Leave
-it off on a shared device: the session then ends after `session_hours`.
+A browser that signs in is remembered: let in from another device
+([how](sign-in-on-a-new-device.md)), with the identity provider, or with a
+token (**Sign in with a token** on the sign-in page). On a shared computer, let
+it in from your own device and choose **Today only**, or sign out when you are
+done: the session then ends after `session_hours`.
 
 A remembered session renews itself as it is used, so opening paapeOS from
 the home screen at least once every `remember_idle_days` keeps it signed
@@ -50,10 +52,6 @@ in, up to `remember_max_days`. Its secret is replaced every 15 minutes of
 use; several tabs and a slow network are fine, but a copy of an old cookie
 used elsewhere ends the session (the audit log records it as
 `session.use`).
-
-To sign in without typing the token at all, approve the device from one
-that is already signed in: see [sign in on a new
-device](sign-in-on-a-new-device.md).
 
 ## 4. See and revoke devices
 

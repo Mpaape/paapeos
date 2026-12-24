@@ -566,6 +566,9 @@ fn first_user(
     }
 }
 
+/// How many names [`Settings::admit_person`] tries.
+const ADMITTED_NAMES: usize = 20;
+
 /// Resolves a path as the system does; `None` when it does not exist.
 fn resolve(path: &Path) -> Option<PathBuf> {
     std::fs::canonicalize(path).ok()
@@ -692,6 +695,52 @@ impl Settings {
             .await
     }
 
+    /// Adds the person a device was approved for (ADR 86), shown as `shown`
+    /// and with `role`, for `by`, and returns the name they are recorded with
+    /// ([`paapeos_core::roster::name_for`]), numbered when it is taken. `first`
+    /// is the first administrator of the server, whom its own command let in:
+    /// until then there is no operator to keep.
+    ///
+    /// # Errors
+    ///
+    /// As a person added from Settings.
+    pub async fn admit_person(
+        &self,
+        by: &Principal,
+        shown: &str,
+        role: Role,
+        first: bool,
+    ) -> Result<String, SettingsError> {
+        let base = paapeos_core::roster::name_for(shown).unwrap_or_else(|| "user".to_string());
+        let whole = Service::new(Default::default(), Vec::new(), std::time::Duration::ZERO);
+        let mut refused = SettingsError::Invalid("no name is free for this person".to_string());
+        for number in 1..=ADMITTED_NAMES {
+            let name = match number {
+                1 => base.clone(),
+                _ => format!("{base}-{number}"),
+            };
+            let edit = Edit::Person {
+                name: name.clone(),
+                display: Some(shown.to_string()),
+                role: Some(role),
+                sees: None,
+                new: true,
+            };
+            let expected = self.current().version;
+            match self.save_as(by, expected, edit, false, &whole, first).await {
+                Ok(_) => return Ok(name),
+                // Taken by a person, a program or an account of the provider;
+                // or somebody saved something meanwhile.
+                Err(
+                    error @ (SettingsError::Refused(Refusal { .. })
+                    | SettingsError::Conflict { .. }),
+                ) => refused = error,
+                Err(error) => return Err(error),
+            }
+        }
+        Err(refused)
+    }
+
     /// Makes the change `edit` for `actor`, on top of `expected`, the
     /// version the caller read. A dry run checks and builds everything,
     /// tries the service when the change is one, and writes nothing.
@@ -710,6 +759,19 @@ impl Settings {
         edit: Edit,
         dry_run: bool,
         seen: &Service,
+    ) -> Result<Saved, SettingsError> {
+        // Apart: whoever saves is deep in a request already.
+        Box::pin(self.save_as(actor, expected, edit, dry_run, seen, false)).await
+    }
+
+    async fn save_as(
+        &self,
+        actor: &Principal,
+        expected: u64,
+        edit: Edit,
+        dry_run: bool,
+        seen: &Service,
+        first: bool,
     ) -> Result<Saved, SettingsError> {
         self.may_change(actor)?;
         let _saving = self.saving.lock().await;
@@ -739,9 +801,10 @@ impl Settings {
         if changed.is_empty() && !dry_run {
             return Err(SettingsError::Invalid("this changes nothing".to_string()));
         }
-        if changed
-            .iter()
-            .any(|change| change.key.starts_with("people."))
+        if !first
+            && changed
+                .iter()
+                .any(|change| change.key.starts_with("people."))
         {
             let roster = Roster::from_table(&after).map_err(SettingsError::Invalid)?;
             let devices = self.apply.operator_devices(&roster).await;
