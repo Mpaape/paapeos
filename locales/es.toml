@@ -2209,7 +2209,7 @@
 "cli.study.next" = "Vuelve en {days} días"
 "cli.study.needs_tty" = "Repasar necesita una terminal; usa paapeos study answer <card> <grade> en scripts."
 "cli.study.show" = "Enter para ver la respuesta "
-"cli.study.ask" = "¿Qué tal? 1 again, 2 hard, 3 good, 4 easy, q salir: "
+"cli.study.ask" = "¿Cómo fue? 1 again, 2 hard, 3 good, 4 easy, q salir: "
 "cli.study.done" = "Listo por ahora"
 "cli.study.deleted" = "Eliminado"
 "cli.confirm.delete_deck" = "¿Eliminar este mazo y todas sus tarjetas? [y/N] "
