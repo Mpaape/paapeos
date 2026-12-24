@@ -1,7 +1,7 @@
 # Trust the server's certificate
 
 Goal: every device of the local network opens its pages over `https`
-without a warning, and the authority they trust cannot speak for any
+without a warning, and the authority they trust is not valid for any
 other site. The decision is [ADR 33](../adr/0033-certificates-and-reach.md).
 
 ## 1. Choose who issues

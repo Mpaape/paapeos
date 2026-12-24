@@ -563,7 +563,7 @@ impl Suggestion {
     #[must_use]
     pub fn english(self) -> &'static str {
         match self {
-            Suggestion::ReadLogs => "read its logs: why it stops is usually written there",
+            Suggestion::ReadLogs => "check its logs for the cause",
             Suggestion::RaiseMemory => "give it more memory, or find why it uses so much",
             Suggestion::CheckImage => "check the image name and tag, and the registry credentials",
             Suggestion::CheckVolume => "check its storage: the claim, the volume, the machine",

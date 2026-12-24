@@ -250,7 +250,7 @@ async fn a_member_opens_the_films_they_were_given_and_no_others() {
     let order = [
         "Season 2, episode 2: Part 2",
         "Continue watching",
-        "Just arrived",
+        "Recently added",
         "Films</h2>",
         "in Films",
         "Series at home",
