@@ -322,6 +322,12 @@ pub const ROUTES: &[Entry] = &[
         Tui::Gap("paapeos login shows the code and waits"),
     ),
     entry(
+        "POST",
+        "/login/administrator",
+        "--",
+        Tui::Gap("the page of the browser that paaped approve let in"),
+    ),
+    entry(
         "GET",
         "/device/enrol",
         "--",
@@ -1152,6 +1158,12 @@ pub const ROUTES: &[Entry] = &[
     entry("GET", "/tv/{file}", "--", Tui::Gap("the optional television client assets")),
     entry("GET", "/shell", "--", Tui::Gap(SHELL)),
     entry("GET", "/shell/theme.css", "--", Tui::Gap(SHELL)),
+    entry(
+        "GET",
+        "/shell/wallpapers/night-city.webp",
+        "--",
+        Tui::Gap("the picture behind the pages of signing in"),
+    ),
     entry("GET", "/shell/wallpapers/{file}", "--", Tui::Gap(SHELL)),
     entry("GET", "/shell/assets/{file}", "--", Tui::Gap(SHELL)),
     entry("GET", "/shell/logos/{file}", "--", Tui::Gap(SHELL)),
