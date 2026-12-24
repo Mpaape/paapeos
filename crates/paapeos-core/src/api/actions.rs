@@ -46,7 +46,7 @@ pub enum ActionSource {
 pub struct ActionParam {
     /// Its name, unique in the action.
     pub name: String,
-    /// Its type: the same four an app's manifest uses, and
+    /// Its type: the ones an app's manifest uses, and
     /// [`ParamKind::Object`] for the native actions that take a structured
     /// value ([`ActionParam::schema`]).
     #[serde(rename = "type")]
@@ -142,7 +142,23 @@ impl ActionParam {
             ParamKind::Choice => {
                 let mut schema = Map::new();
                 schema.insert("type".into(), "string".into());
-                schema.insert("enum".into(), self.choices.clone().into());
+                // Of the values an app offers in its form, only the app knows.
+                if !self.choices.is_empty() {
+                    schema.insert("enum".into(), self.choices.clone().into());
+                }
+                schema
+            }
+            ParamKind::Date => {
+                let mut schema = Map::new();
+                schema.insert("type".into(), "string".into());
+                schema.insert("format".into(), "date".into());
+                schema
+            }
+            // Text and never a number, which would not be exact; or the name
+            // an app gave a file.
+            ParamKind::Decimal | ParamKind::Amount | ParamKind::Photo | ParamKind::File => {
+                let mut schema = Map::new();
+                schema.insert("type".into(), "string".into());
                 schema
             }
             ParamKind::Object => match &self.schema {

@@ -182,6 +182,11 @@ fn asked_for(ctx: &Ctx<'_>, manifest: &Manifest) -> Vec<Line> {
         if action.for_members() {
             line.push_str(&format!(" · {}", ctx.t("cli.app.for_members")));
         }
+        if let Some(file) = action.params.iter().find(|param| param.kind.is_file()) {
+            let most = file.max_megabytes().to_string();
+            let receives = ctx.texts.fill("apps.receives_file", &[("max", &most)]);
+            line.push_str(&format!(" · {receives}"));
+        }
         let role = if action.danger {
             Role::Warn
         } else {
@@ -443,12 +448,25 @@ pub(crate) async fn app(
             params,
             yes,
         } => {
+            // An exact number is sent as text: as JSON it would not be one.
+            let detail = client.installed_app(id).await.ok();
+            let exact = |name: &str| {
+                let declared = detail.as_ref()?.app.manifest.action(action)?;
+                let mut params = declared.params.iter();
+                params
+                    .find(|param| param.name.as_str() == name)
+                    .filter(|param| param.kind.is_exact())
+            };
             let mut values = Map::new();
             for param in params {
                 let Some((name, value)) = param.split_once('=') else {
                     return Err(CliError::Usage(format!("{param:?} is not NAME=VALUE")));
                 };
-                let value = serde_json::from_str(value).unwrap_or_else(|_| json!(value));
+                let value = if exact(name).is_some() {
+                    crate::actions::exact(name, value).map_err(CliError::Usage)?
+                } else {
+                    serde_json::from_str(value).unwrap_or_else(|_| json!(value))
+                };
                 values.insert(name.to_string(), value);
             }
             ask(

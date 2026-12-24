@@ -15,9 +15,13 @@ use paapeos_core::presentation::chart::{height, scale, with_unit};
 use paapeos_core::presentation::format::timestamp;
 use paapeos_core::presentation::i18n::Lang;
 use paapeos_core::presentation::ui::{
-    Block, Card, CardStyle, Cell, ChartStyle, Command, Field, FieldKind, LogLine, Screen, Series,
-    Stream, Target, Tone,
+    Block, Card, CardStyle, Cell, ChartStyle, Choice, Command, Field, FieldKind, FileKind, LogLine,
+    Picture, Screen, Series, Stream, Target, Tone,
 };
+
+/// The currencies that have a sign in the reader's language; any other shows
+/// its code (ADR 87).
+pub(crate) const CURRENCIES: [&str; 3] = ["BRL", "EUR", "USD"];
 
 /// Where every command and form of a screen is posted, but a restart.
 pub(crate) const COMMAND_PATH: &str = "/actions/command";
@@ -244,7 +248,8 @@ fn command(cx: &Ctx, label: &str, subject: Option<&str>, command: &Command) -> H
 /// Where a call that names no place comes back to: the page its form is
 /// on.
 fn back(command: &Command) -> Html {
-    let path = asked().path;
+    // With every private picture covered again.
+    let path = page_showing(None);
     html! {
         @if matches!(command, Command::Call { then: None, .. }) && !path.is_empty() {
             input type="hidden" name="_back" value=(path);
@@ -314,10 +319,81 @@ fn href(card: &Card) -> Option<String> {
         })
 }
 
+/// The picture of a card, with its words when it is one of an app's. A private
+/// one is no image of the card: [`covered`] draws it.
+fn art(card: &Card, class: &str) -> Html {
+    let alt = card.picture.as_ref().map_or("", |picture| picture.alt.as_str());
+    html! {
+        @if let Some(image) = card.own_image() {
+            img class=(class) src=(image) alt=(alt) loading="lazy" decoding="async";
+        }
+    }
+}
+
+/// The page being drawn with the private picture `id` uncovered, or with none.
+fn page_showing(id: Option<&str>) -> String {
+    let asked = asked().path;
+    let (path, query) = asked.split_once('?').unwrap_or((&asked, ""));
+    let mut query: Vec<String> = query
+        .split('&')
+        .filter(|pair| !pair.is_empty() && !pair.starts_with("shown="))
+        .map(str::to_string)
+        .collect();
+    // An id of a picture has only characters an address takes as they are.
+    query.extend(id.map(|id| format!("shown={id}")));
+    let query = query.join("&");
+    if query.is_empty() {
+        path.to_string()
+    } else {
+        format!("{path}?{query}")
+    }
+}
+
+/// Whether the address of the page being drawn uncovers the picture `id`.
+fn is_shown(id: &str) -> bool {
+    let asked = asked().path;
+    asked
+        .split_once('?')
+        .is_some_and(|(_, query)| query.split('&').any(|pair| pair.strip_prefix("shown=") == Some(id)))
+}
+
+/// The private picture of a card: a cover that says what it is, and a link to
+/// this page with that one drawn (ADR 87). Until then nothing of it is asked.
+fn covered(cx: &Ctx, card: &Card) -> Html {
+    let private = |picture: &&Picture| picture.private;
+    let Some(picture) = card.picture.as_ref().filter(private) else {
+        return html! {};
+    };
+    let drawn = Card {
+        image: picture.path.clone(),
+        ..Card::default()
+    };
+    let Some((path, id)) = drawn
+        .own_image()
+        .and_then(|path| Some((path, path.rsplit('/').next()?)))
+    else {
+        return html! {};
+    };
+    html! {
+        @if is_shown(id) {
+            div class="covered" {
+                img class="card-art" src=(path) alt=(picture.alt) decoding="async";
+                a class="button" href=(page_showing(None)) { (cx.t("picture.cover")) }
+            }
+        } @else {
+            a class="cover" href=(page_showing(Some(id)))
+                aria-label=(cx.t("picture.covered").replace("{alt}", &picture.alt)) {
+                (icon("covered"))
+                span { (cx.t("picture.show")) }
+            }
+        }
+    }
+}
+
 fn poster(card: &Card) -> Html {
     let inner = html! {
         span class="poster-mono" aria-hidden="true" { (monogram(&card.title)) }
-        @if let Some(image) = card.own_image() { img class="poster-art" src=(image) alt="" loading="lazy" decoding="async"; }
+        (art(card, "poster-art"))
         @if let Some(eyebrow) = &card.eyebrow { span class="poster-kind" { (eyebrow) } }
         span class="poster-name" { (card.title) }
         @if let Some(subtitle) = &card.subtitle { span class="poster-host" { (subtitle) } }
@@ -356,7 +432,8 @@ fn panel_with(
 ) -> Html {
     html! {
         article class="card" {
-            @if let Some(image) = card.own_image() { img class="card-art" src=(image) alt="" loading="lazy" decoding="async"; }
+            (art(card, "card-art"))
+            (covered(cx, card))
             header class="card-head" {
                 h3 {
                     @match &href(card) {
@@ -529,7 +606,7 @@ pub(crate) fn block(cx: &Ctx, block: &Block) -> Html {
                 }) {
                     @for item in cards {
                         @match style {
-                            CardStyle::Poster | CardStyle::Shelf => { (poster(item)) },
+                            CardStyle::Poster | CardStyle::Shelf => { (poster(item)) (covered(cx, item)) },
                             CardStyle::Panel => { (panel(cx, item)) },
                             CardStyle::Alert => { (alert(item)) },
                             CardStyle::Feature | CardStyle::Still | CardStyle::Row | CardStyle::News => {
@@ -710,10 +787,54 @@ fn plot(
     }
 }
 
+/// Whether a choice is few and short enough to be drawn as buttons.
+fn is_short(options: &[Choice]) -> bool {
+    !options.is_empty()
+        && options.len() <= 8
+        && options.iter().all(|option| option.label.chars().count() <= 24)
+}
+
+/// A choice as buttons, one of them pressed at a time: real radio inputs, so
+/// that the keyboard and a page without a script have them too.
+fn picks(item: &Field, options: &[Choice], focused: bool, described: Option<&str>) -> Html {
+    let none = Choice::new("", "–");
+    let skips = !item.required && !options.iter().any(|option| option.value.is_empty());
+    let options: Vec<&Choice> = skips.then_some(&none).into_iter().chain(options).collect();
+    let on = options.iter().position(|option| option.value == item.value);
+    html! {
+        div class="picks" {
+            @for (at, option) in options.iter().enumerate() {
+                label {
+                    input type="radio" name=(item.name) value=(option.value)
+                        checked[on == Some(at)] required[item.required]
+                        autofocus[focused && at == on.unwrap_or(0)]
+                        aria-invalid=[item.error.is_some().then_some("true")]
+                        aria-describedby=[described];
+                    span { (option.label) }
+                }
+            }
+        }
+    }
+}
+
+/// What a device is told that a file may be: a help to choose, and no check.
+fn accepted(kinds: &[FileKind]) -> String {
+    let kinds: Vec<&str> = kinds
+        .iter()
+        .filter_map(|kind| match kind {
+            FileKind::Image => Some("image/jpeg,image/png,image/webp"),
+            FileKind::Pdf => Some("application/pdf"),
+            FileKind::Text => Some("text/*,.txt,.csv,.tsv,.ofx,.md,.json"),
+            _ => None,
+        })
+        .collect();
+    kinds.join(",")
+}
+
 /// One field of a form: its label, its control, its hint and its error,
 /// tied together for screen readers. The page opens with the focus on it
 /// when `focused`, without a script.
-fn field(item: &Field, focused: bool) -> Html {
+fn field(cx: &Ctx, item: &Field, focused: bool) -> Html {
     let id = format!("field-{}", item.name);
     let hint_id = format!("{id}-hint");
     let error_id = format!("{id}-error");
@@ -726,7 +847,63 @@ fn field(item: &Field, focused: bool) -> Html {
     .collect();
     let described = (!described.is_empty()).then(|| described.join(" "));
     let invalid = item.error.is_some().then_some("true");
+    if let FieldKind::Choice { options } = &item.kind {
+        if is_short(options) {
+            return html! {
+                fieldset class=(if item.error.is_some() { "field pick invalid" } else { "field pick" }) {
+                    legend { (item.label) }
+                    (picks(item, options, focused, described.as_deref()))
+                    @if let Some(hint) = &item.hint { p id=(hint_id) class="hint" { (hint) } }
+                    @if let Some(error) = &item.error {
+                        p id=(error_id) class="field-error" { (icon("alert")) span { (error) } }
+                    }
+                }
+            };
+        }
+    }
+    // An exact number, with what it is counted in beside it and in its name.
+    // It is written with the reader's mark and read back with either.
+    let exact = |sign: Option<&str>, before: bool, min: Option<&str>| {
+        let unit_id = format!("{id}-unit");
+        let named = sign.map(|_| format!("{id}-label {unit_id}"));
+        let value = item.value.replace('.', cx.t("number.mark"));
+        let negative = min.is_some_and(|min| min.starts_with('-'));
+        let input = html! {
+            input id=(id) name=(item.name) type="text" value=(value) autocomplete="off"
+                inputmode=(if negative { "text" } else { "decimal" }) required[item.required]
+                autofocus[focused] aria-invalid=[invalid] aria-labelledby=[named]
+                aria-describedby=[described.as_deref()];
+        };
+        let unit = html! { @if let Some(sign) = sign { span id=(unit_id) class="unit" { (sign) } } };
+        html! {
+            div class="exact" {
+                @if before { (unit) (input) } @else { (input) (unit) }
+            }
+        }
+    };
     let control = match &item.kind {
+        FieldKind::Date { min, max } => html! {
+            input id=(id) name=(item.name) type="date" min=[min.as_deref()] max=[max.as_deref()]
+                value=(item.value) required[item.required]
+                autofocus[focused] aria-invalid=[invalid] aria-describedby=[described.as_deref()];
+        },
+        FieldKind::Decimal { min, unit, .. } => exact(unit.as_deref(), false, min.as_deref()),
+        FieldKind::Amount { currency, min, .. } => {
+            let key = format!("currency.{currency}");
+            let known = CURRENCIES.contains(&currency.as_str());
+            exact(Some(if known { cx.t(&key) } else { currency }), true, min.as_deref())
+        }
+        // The file goes with the form; one that is there already, whose name
+        // is the app's own, stays unless another is chosen.
+        FieldKind::File { kinds, .. } => html! {
+            @if !item.value.is_empty() {
+                input type="hidden" name=(item.name) value=(item.value);
+                p class="hint" { (cx.t("form.file_received")) }
+            }
+            input id=(id) name=(item.name) type="file" accept=(accepted(kinds))
+                required[item.required && item.value.is_empty()]
+                autofocus[focused] aria-invalid=[invalid] aria-describedby=[described.as_deref()];
+        },
         FieldKind::Number { min, max } => html! {
             input id=(id) name=(item.name) type="number" inputmode="numeric" step="1"
                 min=[min] max=[max] value=(item.value) required[item.required]
@@ -773,9 +950,12 @@ fn field(item: &Field, focused: bool) -> Html {
                 autofocus[focused] aria-invalid=[invalid] aria-describedby=[described.as_deref()];
         },
     };
+    // Only a number with its unit is named by more than its label.
+    let label_id = matches!(item.kind, FieldKind::Decimal { .. } | FieldKind::Amount { .. })
+        .then(|| format!("{id}-label"));
     html! {
         div class=(if item.error.is_some() { "field invalid" } else { "field" }) {
-            label for=(id) { (item.label) }
+            label id=[label_id] for=(id) { (item.label) }
             (control)
             @if let Some(hint) = &item.hint { p id=(hint_id) class="hint" { (hint) } }
             @if let Some(error) = &item.error {
@@ -811,7 +991,7 @@ fn form(
     error: Option<&str>,
 ) -> Html {
     if let Command::Open { target } = command {
-        return search_form(title, note, target, fields, submit, error);
+        return search_form(cx, title, note, target, fields, submit, error);
     }
     let (Some(csrf), Ok(json)) = (cx.csrf(), serde_json::to_string(command)) else {
         return html! {
@@ -824,6 +1004,10 @@ fn form(
     // What is said of the whole form is read where it is sent; that some
     // fields are wrong, before them.
     let marked = fields.iter().any(|field| field.error.is_some());
+    let enctype = fields
+        .iter()
+        .any(|field| matches!(field.kind, FieldKind::File { .. }))
+        .then_some("multipart/form-data");
     let why = html! {
         @if let Some(error) = error {
             p class="notice-inline failed" role="alert" { (icon("alert")) span { (error) } }
@@ -833,12 +1017,12 @@ fn form(
         section class="shelf" {
             (heading(title))
             @if let Some(note) = note { p class="note" { (note) } }
-            form class="form" method="post" action=(COMMAND_PATH) {
+            form class="form" method="post" action=(COMMAND_PATH) enctype=[enctype] {
                 @if marked { (why) }
                 input type="hidden" name="csrf" value=(csrf);
                 input type="hidden" name="command" value=(json);
                 (back(command))
-                (field_groups(fields))
+                (field_groups(cx, fields))
                 @if !marked { (why) }
                 div class="form-actions" {
                     @if let Some(confirm) = confirmation(cx, submit, None, command) {
@@ -865,7 +1049,7 @@ fn form(
 
 /// The fields of a form, those of one group together, with the focus on the
 /// first that is wrong.
-fn field_groups(fields: &[Field]) -> Html {
+fn field_groups(cx: &Ctx, fields: &[Field]) -> Html {
     let wrong = fields.iter().find(|field| field.error.is_some());
     let wrong = wrong.map(|field| field.name.as_str());
     html! {
@@ -876,10 +1060,10 @@ fn field_groups(fields: &[Field]) -> Html {
             } @else if let Some(legend) = group {
                 fieldset {
                     legend { (legend) }
-                    @for item in items { (field_or_hidden(item, wrong == Some(item.name.as_str()))) }
+                    @for item in items { (field_or_hidden(cx, item, wrong == Some(item.name.as_str()))) }
                 }
             } @else {
-                @for item in items { (field_or_hidden(item, wrong == Some(item.name.as_str()))) }
+                @for item in items { (field_or_hidden(cx, item, wrong == Some(item.name.as_str()))) }
             }
         }
     }
@@ -890,6 +1074,7 @@ fn field_groups(fields: &[Field]) -> Html {
 /// place already says goes as hidden fields, except what a field says.
 /// Nothing changes on the server, so there is no token.
 fn search_form(
+    cx: &Ctx,
     title: &str,
     note: Option<&str>,
     target: &Target,
@@ -919,7 +1104,7 @@ fn search_form(
                 @for (name, value) in &fixed {
                     input type="hidden" name=(name) value=(value);
                 }
-                (field_groups(fields))
+                (field_groups(cx, fields))
                 div class="form-actions" {
                     button type="submit" class="button primary" { (submit) }
                 }
@@ -928,11 +1113,11 @@ fn search_form(
     }
 }
 
-fn field_or_hidden(item: &Field, focused: bool) -> Html {
+fn field_or_hidden(cx: &Ctx, item: &Field, focused: bool) -> Html {
     if item.kind == FieldKind::Hidden {
         html! { input type="hidden" name=(item.name) value=(item.value); }
     } else {
-        field(item, focused)
+        field(cx, item, focused)
     }
 }
 

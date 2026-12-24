@@ -3,8 +3,9 @@
 //! reads an app's screen with this, and `paapeos app check` tells an author
 //! what the core would drop with the same answer (ADR 65).
 
+use super::exact::{self, Decimal};
 use super::{ActionDeclaration, LocalId, Manifest, Param, ParamKind};
-use crate::presentation::ui::{Choice, Command, Field, FieldKind};
+use crate::presentation::ui::{Choice, Command, Field, FieldKind, Picture};
 use crate::sections::is_hidden_format;
 use serde_json::{Map, Value};
 use std::fmt;
@@ -23,6 +24,13 @@ pub const FORMS_MAX: usize = 4;
 /// form of an app, so that no field has a name a front end uses for itself
 /// (`command`, `csrf`, `dry_run`).
 pub const FIELD_PREFIX: &str = "p.";
+/// The most bytes of the value of a choice an app offers, and of any name it
+/// gives a thing it shows.
+pub const OPTION_MAX: usize = 64;
+/// The most bytes of the handle an app gives a file it was sent.
+pub const HANDLE_MAX: usize = 128;
+/// The most choices an app offers for one parameter.
+pub const OPTIONS_MAX: usize = 32;
 
 /// The catalog id of the action `action` of the app `app`.
 #[must_use]
@@ -114,11 +122,86 @@ impl fmt::Display for NotOwnCall {
     }
 }
 
+/// Why a day or an exact number is refused.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ExactProblem {
+    /// It is not a day that exists, or not a number with as many places.
+    Form,
+    /// It is before the first value or past the last.
+    Outside,
+    /// It is between two steps.
+    Step,
+}
+
+/// Whether `text` has the form of a name an app gives a thing of its own:
+/// one to `max` letters, digits, `_`, `.` and `-`.
+///
+/// # Examples
+///
+/// ```
+/// use paapeos_core::apps::is_own_id;
+///
+/// assert!(is_own_id("cover-7", 64));
+/// assert!(!is_own_id("../etc", 64));
+/// assert!(!is_own_id("", 64));
+/// ```
+#[must_use]
+pub fn is_own_id(text: &str, max: usize) -> bool {
+    (1..=max).contains(&text.len())
+        && text
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'.' | b'-'))
+}
+
 impl Param {
-    /// Whether `value` is of its type and within its bounds.
+    /// What is wrong with `text` as a value of a `date`, a `decimal` or an
+    /// `amount`; `None` for one it takes, and for any other type.
+    #[must_use]
+    pub fn exact_problem(&self, text: &str) -> Option<ExactProblem> {
+        fn within<T: PartialOrd>(value: &T, from: Option<T>, to: Option<T>) -> bool {
+            from.is_none_or(|from| *value >= from) && to.is_none_or(|to| *value <= to)
+        }
+        let (from, to) = (self.from.as_deref(), self.to.as_deref());
+        if self.kind == ParamKind::Date {
+            return match exact::date(text) {
+                None => Some(ExactProblem::Form),
+                Some(day) if !within(&day, from.and_then(exact::date), to.and_then(exact::date)) => {
+                    Some(ExactProblem::Outside)
+                }
+                Some(_) => None,
+            };
+        }
+        if !self.kind.is_exact() {
+            return None;
+        }
+        let read = |text: &str| Decimal::read(text, self.places());
+        let Some(value) = read(text) else {
+            return Some(ExactProblem::Form);
+        };
+        let start = from.and_then(read);
+        if !within(&value, start.clone(), to.and_then(read)) {
+            return Some(ExactProblem::Outside);
+        }
+        let step = self.step.as_deref().and_then(read);
+        step.is_some_and(|step| !value.on_step(start.as_ref(), &step))
+            .then_some(ExactProblem::Step)
+    }
+
+    /// Whether `value` is of its type and within its bounds. What an app
+    /// names itself, a file it was sent or a choice it offered, is checked
+    /// for its form only: the app knows whose it is.
     #[must_use]
     pub fn accepts(&self, value: &Value) -> bool {
         match self.kind {
+            ParamKind::Date | ParamKind::Decimal | ParamKind::Amount => value
+                .as_str()
+                .is_some_and(|text| self.exact_problem(text).is_none()),
+            ParamKind::Photo | ParamKind::File => value
+                .as_str()
+                .is_some_and(|handle| is_own_id(handle, HANDLE_MAX)),
+            ParamKind::Choice if self.offers_options() => value
+                .as_str()
+                .is_some_and(|value| is_own_id(value, OPTION_MAX)),
             ParamKind::String => value.as_str().is_some_and(|text| {
                 text.chars().count() <= self.max_length() as usize
                     && !text.chars().any(char::is_control)
@@ -159,6 +242,28 @@ impl Param {
                     .map(|choice| Choice::new(choice.as_str(), choice.as_str()))
                     .collect(),
             },
+            ParamKind::Date => FieldKind::Date {
+                min: self.from.clone(),
+                max: self.to.clone(),
+            },
+            ParamKind::Decimal => FieldKind::Decimal {
+                min: self.from.clone(),
+                max: self.to.clone(),
+                places: self.places(),
+                step: self.step.clone(),
+                unit: self.unit.clone(),
+            },
+            ParamKind::Amount => FieldKind::Amount {
+                currency: self.currency.clone().unwrap_or_default(),
+                min: self.from.clone(),
+                max: self.to.clone(),
+                places: self.places(),
+            },
+            ParamKind::Photo | ParamKind::File => FieldKind::File {
+                kinds: self.takes().to_vec(),
+                max_bytes: self.max_bytes(),
+                camera: self.kind == ParamKind::Photo,
+            },
             ParamKind::Object | ParamKind::Unknown => return None,
         };
         let name = self.name.as_str();
@@ -168,6 +273,28 @@ impl Param {
         let mut field = Field::new(name, label, kind);
         field.required = self.required;
         Some(field)
+    }
+}
+
+impl Picture {
+    /// The picture an app calls `id`, with `alt` saying what it shows.
+    #[must_use]
+    pub fn of_app(id: impl Into<String>, alt: impl Into<String>) -> Picture {
+        Picture {
+            id: Some(id.into()),
+            path: None,
+            alt: alt.into(),
+            private: false,
+        }
+    }
+
+    /// The same, drawn covered until the person asks for it.
+    #[must_use]
+    pub fn private(self) -> Picture {
+        Picture {
+            private: true,
+            ..self
+        }
     }
 }
 
@@ -358,5 +485,74 @@ mod tests {
         let some = call("app.personal-finance.archive", json!({ "note": "n" }));
         assert!(manifest.own_call(&some, Given::All).is_err());
         assert!(manifest.own_call(&some, Given::Fixed).is_ok());
+    }
+
+    fn param(keys: &str) -> Param {
+        toml::from_str(&format!("name = \"it\"\n{keys}")).unwrap()
+    }
+
+    #[test]
+    fn a_day_and_a_number_are_text_within_their_bounds_and_on_their_step() {
+        let day = param("type = \"date\"\nfrom = \"2027-01-01\"\nto = \"2027-12-31\"");
+        assert!(day.accepts(&json!("2027-01-01")) && day.accepts(&json!("2027-12-31")));
+        assert_eq!(day.exact_problem("2027-02-30"), Some(ExactProblem::Form));
+        assert_eq!(day.exact_problem("2028-01-01"), Some(ExactProblem::Outside));
+        assert!(!day.accepts(&json!(20270101)));
+
+        let weight = param(
+            "type = \"decimal\"\nfrom = \"30.5\"\nto = \"250\"\nplaces = 1\nstep = \"0.5\"",
+        );
+        for good in ["30.5", "70", "70.0", "250.0"] {
+            assert!(weight.accepts(&json!(good)), "{good}");
+        }
+        assert_eq!(weight.exact_problem("70.25"), Some(ExactProblem::Form));
+        assert_eq!(weight.exact_problem("70,5"), Some(ExactProblem::Form));
+        assert_eq!(weight.exact_problem("30"), Some(ExactProblem::Outside));
+        assert_eq!(weight.exact_problem("70.2"), Some(ExactProblem::Step));
+        assert!(!weight.accepts(&json!(70.5)) && !weight.accepts(&json!(70)));
+
+        let price = param("type = \"amount\"\ncurrency = \"EUR\"");
+        assert!(price.accepts(&json!("12")) && price.accepts(&json!("-12.34")));
+        assert!(!price.accepts(&json!("12.345")) && !price.accepts(&json!(12)));
+    }
+
+    #[test]
+    fn what_an_app_names_itself_is_checked_for_its_form() {
+        for (keys, max) in [
+            ("type = \"choice\"\noptions = \"app\"", OPTION_MAX),
+            ("type = \"photo\"", HANDLE_MAX),
+            ("type = \"file\"\nkinds = [\"pdf\"]", HANDLE_MAX),
+        ] {
+            let param = param(keys);
+            assert!(param.accepts(&json!("Cover_7.a-b")), "{keys}");
+            assert!(param.accepts(&json!("x".repeat(max))), "{keys}");
+            for bad in ["", "a/b", "a b", "\u{e9}", "a\u{202e}b", &"x".repeat(max + 1)] {
+                assert!(!param.accepts(&json!(bad)), "{keys}: {bad}");
+            }
+            assert!(!param.accepts(&json!(7)), "{keys}");
+        }
+    }
+
+    #[test]
+    fn a_field_says_what_its_parameter_takes() {
+        let field = |keys: &str| param(keys).field("en", ["Yes", "No"]).unwrap().kind;
+        assert_eq!(
+            field("type = \"decimal\"\nto = \"600\"\nstep = \"5\"\nunit = \"min\""),
+            FieldKind::Decimal {
+                min: None,
+                max: Some("600".into()),
+                places: 2,
+                step: Some("5".into()),
+                unit: Some("min".into()),
+            }
+        );
+        assert_eq!(
+            field("type = \"photo\"\nmax_megabytes = 2"),
+            FieldKind::File {
+                kinds: vec![crate::presentation::ui::FileKind::Image],
+                max_bytes: 2 * 1024 * 1024,
+                camera: true,
+            }
+        );
     }
 }

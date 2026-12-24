@@ -10,8 +10,6 @@ use std::fmt;
 pub const WHOLE_DIGITS_MAX: usize = 12;
 /// The most digits of a number after its decimal mark.
 pub const PLACES_MAX: u8 = 6;
-/// One, in the unit numbers are compared in: [`PLACES_MAX`] places.
-const ONE: i64 = 1_000_000;
 
 /// A calendar day that exists.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
@@ -67,7 +65,7 @@ pub fn date(text: &str) -> Option<Date> {
     there.then_some(Date { year, month, day })
 }
 
-/// A number as its text, with what it is worth in whole units.
+/// A number as its text, with what it is worth in millionths.
 #[derive(Debug, Clone)]
 pub struct Decimal {
     text: String,
@@ -146,18 +144,6 @@ impl Decimal {
         step.scaled > 0 && (self.scaled - start) % step.scaled == 0
     }
 
-    /// The whole number of thousandths of thousandths it is worth, for whom
-    /// must count with it.
-    #[must_use]
-    pub fn millionths(&self) -> i64 {
-        self.scaled
-    }
-
-    /// The whole part, when nothing is after the mark but zeros.
-    #[must_use]
-    pub fn whole(&self) -> Option<i64> {
-        (self.scaled % ONE == 0).then_some(self.scaled / ONE)
-    }
 }
 
 impl PartialEq for Decimal {
@@ -332,9 +318,6 @@ mod tests {
             &number("2")
         ));
         assert!(number("0.000001").is_positive() && !number("-0.0").is_positive());
-        assert_eq!(number("600.000").whole(), Some(600));
-        assert_eq!(number("0.5").whole(), None);
-        assert_eq!(number("0.5").millionths(), 500_000);
     }
 
     #[test]

@@ -497,7 +497,7 @@ only the `app` route, and the use case decides what the app may read (see
 | `GET` | `/device` | page | act | Approve a device (code; `for`, an operator letting it in for a person of the roster, ADR 44): shows what asks to sign in; changes nothing |
 | `POST` | `/device` | page | act | Approve or deny a device (code, role, decision, csrf; token to grant operator, remember for a browser, name for a program and reads_messages, reads_photos, reads_study, reads_files, reads_apps for what it reads of one's own; person to let it in for someone else, with their role); audited |
 | `POST` | `/actions/restart` | page | act | Restart button of the Infra page (source, scope, kind, name, csrf); audited |
-| `POST` | `/actions/command` | page | act | Any command or form of a screen (csrf, command as JSON, the form's fields); the use case checks the role and audits |
+| `POST` | `/actions/command` | page | act | Any command or form of a screen (csrf, command as JSON, the form's fields; one with a file as multipart/form-data); the use case checks the role and audits |
 
 ### JSON API (clients, scripts and agents)
 
@@ -626,6 +626,7 @@ only the `app` route, and the use case decides what the app may read (see
 | `POST` | `/api/v1/apps/installed/{id}/enable` | api | act | Enable an app; operators; audited |
 | `POST` | `/api/v1/apps/installed/{id}/disable` | api | act | Disable an app: kept, but never contacted nor shown; operators; audited |
 | `GET` | `/api/v1/apps/installed/{id}/screens/{widget}` | api | read | One widget of an app as blocks, read from the app as untrusted data |
+| `GET` | `/api/v1/apps/installed/{id}/pictures/{picture}` | api | read | A picture an app shows in a card, asked of the app for the person who looks and kept nowhere: JPEG, PNG or WebP of at most 2 MiB, by its bytes; 404 otherwise |
 | `POST` | `/api/v1/apps/installed/{id}/actions/{action}` | api | act | Run an app's action it was granted (params): an operator, whom a rule lets operate the app, or a viewer when the app declares it for members (a member runs it with `/api/v1/actions/{id}`); audited |
 | `GET` | `/api/v1/apps/search` | api | read | Ask every app that offers search (q) |
 | `GET` | `/api/v1/apps/self/capabilities/{capability}` | api | app | An app reads back a capability it was granted, with its own secret |
@@ -784,6 +785,7 @@ A person's own folders and the folders shared with them ([ADR 36](../adr/0036-fi
 | `GET` | `/api/v1/files` | api | act | The caller's roots of files: their own folders, then the ones shared with them, each with whether it answered (ADR 36) |
 | `GET` | `/api/v1/files/ui` | api | act | The caller's roots of files as a screen of generic blocks, translated |
 | `GET` | `/api/v1/files/search` | api | act | Search the caller's folders by name (q=...; source= for one of them; view=ui for a screen), within depth, entries, results and time |
+| `PUT` | `/api/v1/files/sent` | api | act | A photograph or a file for a field of an app's form (action=, field=; the raw body), passed to the app as it comes and kept nowhere here; answers the app's handle for it; audited |
 | `GET` | `/api/v1/files/{source}` | api | act | One page of a folder of the caller's source (path=, offset=, limit=; view=ui for a screen); someone else's is 404 |
 | `GET` | `/api/v1/files/{source}/item` | api | act | One entry of the caller's source (path=), and for a file how it is served, read from its bytes (view=ui for a screen) |
 | `GET` | `/api/v1/files/{source}/content` | api | act | A file of the caller's source (path=), streamed with one Range; shown only for a short list of types, else downloaded (download=1 always) |

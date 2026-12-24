@@ -84,5 +84,104 @@ kinds = ["bookmark"]
 # ADR 87, places
 
 # ADR 87, fields
+# What a person gives: a choice the app offers, a day, a measure, an amount, a
+# photograph and a file. These need paapeOS 0.16.0.
+
+[[widgets]]
+id = "filing"
+placement = "section"
+title = "Reading"
+titles = { es = "Lectura", pt = "Leitura" }
+screen = "filing"
+blocks = ["cards", "form"]
+
+[[actions]]
+id = "plan"
+label = "Save the plan"
+labels = { es = "Guardar el plan", pt = "Salvar o plano" }
+role = "member"
+confirm = "Save the plan for {read_by}?"
+confirms = { es = "¿Guardar el plan para {read_by}?", pt = "Salvar o plano para {read_by}?" }
+audit = { verb = "reading.plan" }
+
+[[actions.params]]
+name = "folder"
+type = "choice"
+options = "app"
+label = "Folder"
+labels = { es = "Carpeta", pt = "Pasta" }
+
+[[actions.params]]
+name = "read_by"
+type = "date"
+label = "Read by"
+labels = { es = "Leer hasta", pt = "Ler até" }
+from = "2026-01-01"
+
+[[actions.params]]
+name = "minutes"
+type = "decimal"
+label = "Time to read"
+labels = { es = "Tiempo de lectura", pt = "Tempo de leitura" }
+from = "0"
+to = "600"
+places = 1
+step = "5"
+unit = "min"
+
+[[actions.params]]
+name = "price"
+type = "amount"
+label = "Price"
+labels = { es = "Precio", pt = "Preço" }
+required = false
+currency = "EUR"
+from = "0"
+
+[[actions]]
+id = "cover"
+label = "Save the cover"
+labels = { es = "Guardar la portada", pt = "Salvar a capa" }
+role = "member"
+confirm = "Save this cover?"
+confirms = { es = "¿Guardar esta portada?", pt = "Salvar esta capa?" }
+audit = { verb = "bookmark.cover" }
+
+[[actions.params]]
+name = "bookmark"
+type = "choice"
+options = "app"
+label = "Bookmark"
+labels = { es = "Marcador", pt = "Favorito" }
+
+[[actions.params]]
+name = "picture"
+type = "photo"
+label = "Picture"
+labels = { es = "Imagen", pt = "Imagem" }
+max_megabytes = 2
+
+[[actions.params]]
+name = "private"
+type = "boolean"
+label = "Keep it covered"
+labels = { es = "Mantenerla cubierta", pt = "Manter coberta" }
+
+[[actions]]
+id = "import"
+label = "Add the addresses"
+labels = { es = "Añadir las direcciones", pt = "Adicionar os endereços" }
+role = "member"
+confirm = "Add every address of this file?"
+confirms = { es = "¿Añadir todas las direcciones de este archivo?", pt = "Adicionar todos os endereços deste arquivo?" }
+audit = { verb = "bookmark.import" }
+
+[[actions.params]]
+name = "addresses"
+type = "file"
+label = "File, one address a line"
+labels = { es = "Archivo, una dirección por línea", pt = "Arquivo, um endereço por linha" }
+kinds = ["text"]
+max_megabytes = 1
 
 # ADR 87, marks

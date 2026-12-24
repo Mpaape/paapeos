@@ -11,11 +11,12 @@ use paapeos_app_sdk::{
     HEADER_ROLE,
 };
 use paapeos_core::apps::{
-    ActionDeclaration, BlockKind, Entry, Given, Level, Placement, BLOCKS_MAX, BUTTONS_MAX,
-    COLUMNS_MAX, FORMS_MAX, ROWS_MAX,
+    is_own_id, ActionDeclaration, BlockKind, Entry, Given, Level, Placement, BLOCKS_MAX,
+    BUTTONS_MAX, COLUMNS_MAX, FORMS_MAX, OPTION_MAX, ROWS_MAX,
 };
+use paapeos_core::files::sent_kind;
 use paapeos_core::model::{Principal, Role};
-use paapeos_core::presentation::ui::{Block, Cell, Command};
+use paapeos_core::presentation::ui::{Block, Card, Cell, Command, Field, FieldKind, FileKind};
 use paapeos_core::updates::index::Index;
 use serde_json::{json, Value};
 use std::collections::BTreeSet;
@@ -541,6 +542,18 @@ async fn ask_as(
     method: reqwest::Method,
     seen: &Seen,
 ) -> Result<Answer, String> {
+    ask_most(http, url, secret, method, seen, ANSWER_MAX).await
+}
+
+/// As [`ask_as`], for an answer of at most `most` bytes.
+async fn ask_most(
+    http: &reqwest::Client,
+    url: &str,
+    secret: Option<&str>,
+    method: reqwest::Method,
+    seen: &Seen,
+    most: usize,
+) -> Result<Answer, String> {
     let mut request = http
         .request(method, url)
         .header("accept-language", "en")
@@ -570,11 +583,8 @@ async fn ask_as(
     let mut body = Vec::new();
     while let Some(chunk) = response.chunk().await.map_err(|error| error.to_string())? {
         body.extend_from_slice(&chunk);
-        if body.len() > ANSWER_MAX {
-            return Err(format!(
-                "the answer is larger than {} KiB",
-                ANSWER_MAX / 1024
-            ));
+        if body.len() > most {
+            return Err(format!("the answer is larger than {} KiB", most / 1024));
         }
     }
     Ok(Answer { status, json, body })
@@ -726,6 +736,7 @@ pub async fn check(url: &str, secret: Option<&str>, timeout: Duration, seen: &Se
                     seen,
                     &mut buttons,
                 ));
+                checks.extend(pictures_check(&http, base, secret, &name, &answer.body, seen).await);
             }
             Ok(answer) => checks.push(Check::fail(
                 name,
@@ -789,6 +800,70 @@ pub async fn check(url: &str, secret: Option<&str>, timeout: Duration, seen: &Se
             format!("action {}", action.id.as_str()),
             detail,
         ));
+    }
+    checks
+}
+
+/// The most bytes of a picture an app shows.
+const PICTURE_MAX: usize = 2 * 1024 * 1024;
+/// The most pictures a screen keeps.
+const PICTURES_MAX: usize = 12;
+
+/// Asks for each picture the cards of a screen name, as the core does when
+/// somebody looks.
+async fn pictures_check(
+    http: &reqwest::Client,
+    base: &str,
+    secret: &str,
+    screen: &str,
+    body: &[u8],
+    seen: &Seen,
+) -> Vec<Check> {
+    let blocks = serde_json::from_slice::<ScreenAnswer>(body).map_or(Vec::new(), |s| s.blocks);
+    let cards = blocks.iter().filter_map(|block| match block {
+        Block::Cards { cards, .. } => Some(cards),
+        _ => None,
+    });
+    let mut checks = Vec::new();
+    let pictures = cards
+        .flatten()
+        .filter_map(|card: &Card| card.picture.as_ref());
+    for (nth, picture) in pictures.enumerate() {
+        let id = picture.id.as_deref().unwrap_or_default();
+        let name = format!("picture \"{id}\" of {screen}");
+        if nth >= PICTURES_MAX {
+            checks.push(Check::note(
+                name,
+                format!("dropped: a screen keeps {PICTURES_MAX} pictures"),
+            ));
+            continue;
+        }
+        if !is_own_id(id, OPTION_MAX) {
+            let form = format!("its id has 1 to {OPTION_MAX} letters, digits, _, . and -");
+            checks.push(Check::fail(name, format!("dropped: {form}")));
+            continue;
+        }
+        if picture.alt.trim().is_empty() {
+            checks.push(Check::fail(
+                name.clone(),
+                "has no alt: say what it shows, for whoever does not see it",
+            ));
+        }
+        let url = format!("{base}/paapeos/v1/pictures/{id}");
+        let method = reqwest::Method::GET;
+        let answer = ask_most(http, &url, Some(secret), method, seen, PICTURE_MAX).await;
+        checks.push(match answer {
+            Ok(answer) if answer.status != 200 => {
+                Check::fail(name, format!("answered HTTP {}", answer.status))
+            }
+            Ok(answer) => match sent_kind(&answer.body) {
+                Some((FileKind::Image, kind)) => {
+                    Check::pass(name, format!("{kind}, {} bytes", answer.body.len()))
+                }
+                _ => Check::fail(name, "not a JPEG, PNG or WebP picture by its bytes"),
+            },
+            Err(error) => Check::fail(name, error),
+        });
     }
     checks
 }
@@ -919,13 +994,19 @@ fn read_forms(
     let mut kept = 0;
     let mut dropped = Vec::new();
     for (nth, block) in blocks.iter().enumerate() {
-        let Block::Form { title, command, .. } = block else {
+        let Block::Form {
+            title,
+            command,
+            fields,
+            ..
+        } = block
+        else {
             continue;
         };
         let answer = if nth >= BLOCKS_MAX {
             Err((format!("a screen keeps {BLOCKS_MAX} blocks"), false))
         } else if widget.blocks.contains(&BlockKind::Form) {
-            form(manifest, command, seen, buttons)
+            form(manifest, command, fields, seen, buttons)
         } else {
             Err(("\"form\" is not among the widget's blocks".into(), true))
         };
@@ -948,6 +1029,7 @@ fn read_forms(
 fn form(
     manifest: &Manifest,
     command: &Command,
+    fields: &[Field],
     seen: &Seen,
     buttons: &mut Buttons,
 ) -> Result<(), (String, bool)> {
@@ -970,12 +1052,63 @@ fn form(
         let why = format!("no field asks for \"{}\", which is an object", param.name);
         return Err((why, true));
     }
+    // The core does not know what these may be: the form says it.
+    let unoffered = declared.params.iter().find(|param| {
+        param.required
+            && param.offers_options()
+            && !fixed.contains_key(param.name.as_str())
+            && !fields.iter().any(|field| {
+                matches!(&field.kind, FieldKind::Choice { options }
+                    if field.name == param.name.as_str()
+                        && options.iter().any(|option| is_own_id(&option.value, OPTION_MAX)))
+            })
+    });
+    if let Some(param) = unoffered {
+        let why = format!(
+            "\"{}\" has options = \"app\" and the form offers none of the right form",
+            param.name
+        );
+        return Err((why, true));
+    }
     buttons.offered.insert(declared.id.to_string());
     buttons.forms.insert(declared.id.to_string());
     match seen.refused(manifest, declared) {
         Some(why) => Err((why, false)),
         None => Ok(()),
     }
+}
+
+/// What the core does not take of the fields of the forms it keeps: it writes
+/// each from its declaration, and reads the app's value, hint and options.
+fn fields_check(name: &str, manifest: &Manifest, blocks: &[Block]) -> Vec<Check> {
+    let mut checks = Vec::new();
+    for block in blocks {
+        let Block::Form {
+            command, fields, ..
+        } = block
+        else {
+            continue;
+        };
+        let Ok((declared, _)) = manifest.own_call(command, Given::Fixed) else {
+            continue;
+        };
+        for field in fields {
+            let of = format!("field \"{}\" of {name}", field.name);
+            let mut params = declared.params.iter();
+            let Some(param) = params.find(|param| param.name.as_str() == field.name) else {
+                let why = format!("ignored: \"{}\" declares no such parameter", declared.id);
+                checks.push(Check::fail(of, why));
+                continue;
+            };
+            // What a person may still have to choose starts empty.
+            let exact = param.exact_problem(&field.value).is_some();
+            if !field.value.is_empty() && (exact || param.kind.is_file()) {
+                let why = format!("drawn empty: {:?} is not a value it takes", field.value);
+                checks.push(Check::fail(of, why));
+            }
+        }
+    }
+    checks
 }
 
 fn drop_button(dropped: &mut Vec<Dropped>, label: &str, why: String, mistake: bool) {
@@ -1015,6 +1148,7 @@ fn screen_check(
         detail.push_str(&format!(", {forms} form(s)"));
     }
     let mut checks = vec![Check::pass(name, detail)];
+    checks.extend(fields_check(name, manifest, &screen.blocks));
     for (what, dropped) in [("button", dropped), ("form", dropped_forms)] {
         checks.extend(dropped.into_iter().map(|one| {
             let times = if one.times > 1 {

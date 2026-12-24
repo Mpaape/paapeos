@@ -7,11 +7,15 @@
 //!   connecting;
 //! - an answer of at most [`ANSWER_MAX_BYTES`], read in pieces and dropped
 //!   the moment it grows past the limit, whatever `Content-Length` says;
-//! - `application/json` only;
+//! - `application/json` only, but for a picture, whose type is not believed;
 //! - a redirect is followed only to the same scheme, host and port, at
 //!   most three times; any other comes back as an error;
 //! - no cookies are kept, and the app's secret goes only to the address the
 //!   operator installed it at.
+//!
+//! A file is sent as it comes, a piece at a time, within
+//! [`FILE_TIME`]; one that ends before its end breaks the call, so an app
+//! never takes a part for the whole.
 //!
 //! The answer's bytes are returned unread: the use cases parse them as
 //! untrusted data.
@@ -19,15 +23,20 @@
 use crate::http::HttpSettings;
 use paapeos_core::apps::HealthCheck;
 use paapeos_core::async_trait;
-use paapeos_core::ports::{AppCall, AppClient, AppRequest, ProviderError, ProviderResult};
+use paapeos_core::ports::{
+    AppCall, AppClient, AppRequest, FileGoing, Pieces, ProviderError, ProviderResult,
+};
+use futures::{SinkExt as _, StreamExt as _};
 use reqwest::header::{
-    HeaderMap, HeaderValue, ACCEPT, ACCEPT_LANGUAGE, AUTHORIZATION, CONTENT_TYPE,
+    HeaderMap, HeaderValue, ACCEPT, ACCEPT_LANGUAGE, AUTHORIZATION, CONTENT_LENGTH, CONTENT_TYPE,
 };
 use reqwest::{redirect, Client, Response, StatusCode, Url};
 use std::time::Duration;
 
 /// The most bytes read of any answer of an app.
 pub const ANSWER_MAX_BYTES: usize = 256 * 1024;
+/// The longest a file may take to reach an app.
+pub const FILE_TIME: Duration = Duration::from_secs(120);
 /// Most redirects followed, all on the same origin.
 const REDIRECTS_MAX: usize = 3;
 
@@ -187,8 +196,7 @@ impl HttpAppClient {
     }
 
     async fn send(&self, request: reqwest::RequestBuilder) -> ProviderResult<Vec<u8>> {
-        let response = request.send().await.map_err(transport)?;
-        read(response).await
+        read(request.send().await.map_err(transport)?).await
     }
 }
 
@@ -202,8 +210,55 @@ fn transport(error: reqwest::Error) -> ProviderError {
     }
 }
 
+/// `pieces` as the body of a request, and what fills it. The body fails when
+/// the filling stops before the last piece, whatever stopped it.
+fn body_of(
+    pieces: &mut dyn Pieces,
+) -> (
+    reqwest::Body,
+    impl std::future::Future<Output = ProviderResult<()>> + Send + '_,
+) {
+    let (mut sender, receiver) = futures::channel::mpsc::channel::<Option<Vec<u8>>>(0);
+    let body = futures::stream::unfold(Some(receiver), |receiver| async move {
+        let mut receiver = receiver?;
+        match receiver.next().await {
+            Some(Some(piece)) => Some((Ok(piece), Some(receiver))),
+            Some(None) => None,
+            None => Some((Err(std::io::Error::other("the file was cut")), None)),
+        }
+    });
+    let filling = async move {
+        loop {
+            let piece = pieces.next().await?;
+            let last = piece.is_none();
+            // An app that reads no more has answered already.
+            if sender.send(piece).await.is_err() || last {
+                return Ok(());
+            }
+        }
+    };
+    (reqwest::Body::wrap_stream(body), filling)
+}
+
 /// The body of a `2xx` JSON answer, at most [`ANSWER_MAX_BYTES`].
-async fn read(mut response: Response) -> ProviderResult<Vec<u8>> {
+async fn read(response: Response) -> ProviderResult<Vec<u8>> {
+    let response = good(response)?;
+    let json = response
+        .headers()
+        .get(CONTENT_TYPE)
+        .and_then(|value| value.to_str().ok())
+        .and_then(|value| value.split(';').next())
+        .is_some_and(|kind| kind.trim().eq_ignore_ascii_case("application/json"));
+    if !json {
+        return Err(ProviderError::Invalid(
+            "app: the answer is not application/json".into(),
+        ));
+    }
+    bytes_of(response, ANSWER_MAX_BYTES).await
+}
+
+/// The answer, when its status is `2xx`.
+fn good(response: Response) -> ProviderResult<Response> {
     let status = response.status();
     if status.is_redirection() {
         return Err(ProviderError::Invalid(format!(
@@ -227,37 +282,28 @@ async fn read(mut response: Response) -> ProviderResult<Vec<u8>> {
         }
         _ => {}
     }
-    let json = response
-        .headers()
-        .get(CONTENT_TYPE)
-        .and_then(|value| value.to_str().ok())
-        .and_then(|value| value.split(';').next())
-        .is_some_and(|kind| kind.trim().eq_ignore_ascii_case("application/json"));
-    if !json {
-        return Err(ProviderError::Invalid(
-            "app: the answer is not application/json".into(),
-        ));
-    }
+    Ok(response)
+}
+
+/// The body of an answer, at most `most` bytes, whatever its length says.
+async fn bytes_of(mut response: Response, most: usize) -> ProviderResult<Vec<u8>> {
+    let too_large = || {
+        ProviderError::Invalid(format!("app: the answer is larger than {most} bytes"))
+    };
     if response
         .content_length()
-        .is_some_and(|length| length > ANSWER_MAX_BYTES as u64)
+        .is_some_and(|length| length > most as u64)
     {
         return Err(too_large());
     }
     let mut body = Vec::new();
     while let Some(chunk) = response.chunk().await.map_err(transport)? {
-        if body.len() + chunk.len() > ANSWER_MAX_BYTES {
+        if body.len() + chunk.len() > most {
             return Err(too_large());
         }
         body.extend_from_slice(&chunk);
     }
     Ok(body)
-}
-
-fn too_large() -> ProviderError {
-    ProviderError::Invalid(format!(
-        "app: the answer is larger than {ANSWER_MAX_BYTES} bytes"
-    ))
 }
 
 /// Percent-encodes everything but unreserved characters.
@@ -308,6 +354,56 @@ impl AppClient for HttpAppClient {
                 .body(body.to_vec()),
         };
         self.send(request).await
+    }
+
+    async fn send_file(
+        &self,
+        call: AppCall<'_>,
+        file: FileGoing<'_>,
+        pieces: &mut dyn Pieces,
+    ) -> ProviderResult<Vec<u8>> {
+        let path = format!(
+            "/paapeos/v1/files/{}/{}",
+            encode(file.action),
+            encode(file.param)
+        );
+        let (body, filling) = body_of(pieces);
+        let mut request = self
+            .client
+            .post(HttpAppClient::url(call.endpoint, &path)?)
+            .timeout(FILE_TIME)
+            .headers(self.headers(call)?)
+            .header(CONTENT_TYPE, file.content_type)
+            .body(body);
+        if let Some(length) = file.length {
+            request = request.header(CONTENT_LENGTH, length);
+        }
+        let sending = self.send(request);
+        tokio::pin!(sending, filling);
+        tokio::select! {
+            biased;
+            filled = &mut filling => {
+                filled?;
+                sending.await
+            }
+            // It answered before the last piece: that is the answer.
+            answer = &mut sending => answer,
+        }
+    }
+
+    async fn picture(&self, call: AppCall<'_>, id: &str, most: usize) -> ProviderResult<Vec<u8>> {
+        let path = format!("/paapeos/v1/pictures/{}", encode(id));
+        let mut headers = self.headers(call)?;
+        headers.insert(
+            ACCEPT,
+            HeaderValue::from_static("image/jpeg, image/png, image/webp"),
+        );
+        let request = self
+            .client
+            .get(HttpAppClient::url(call.endpoint, &path)?)
+            .headers(headers);
+        let response = request.send().await.map_err(transport)?;
+        bytes_of(good(response)?, most).await
     }
 
     async fn is_up(&self, address: &str, check: &HealthCheck) -> ProviderResult<bool> {

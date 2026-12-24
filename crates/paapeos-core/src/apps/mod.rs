@@ -17,14 +17,15 @@ mod manifest;
 mod version;
 
 pub use call::{
-    app_action_id, is_app_action, Given, NotOwnCall, ParamProblem, BLOCKS_MAX, BUTTONS_MAX,
-    COLUMNS_MAX, FIELD_PREFIX, FORMS_MAX, ROWS_MAX,
+    app_action_id, is_app_action, is_own_id, ExactProblem, Given, NotOwnCall, ParamProblem,
+    BLOCKS_MAX, BUTTONS_MAX, COLUMNS_MAX, FIELD_PREFIX, FORMS_MAX, HANDLE_MAX, OPTIONS_MAX,
+    OPTION_MAX, ROWS_MAX,
 };
 pub use manifest::{
     is_web_url, ActionDeclaration, AppInfo, AuditName, BlockKind, Entry, EventDeclaration,
-    HealthCheck, Installation, Level, Manifest, ManifestError, ManifestRule, NotifyMode, Param,
-    ParamKind, Permissions, Placement, SearchDeclaration, Severity, Translations, Widget,
-    ACTIONS_MAX, AUTHORS_MAX, CAPABILITIES_MAX, CHOICES_MAX, EVENTS_MAX, MANIFEST_MAX_BYTES,
+    HealthCheck, Installation, Level, Manifest, ManifestError, ManifestRule, NotifyMode,
+    OptionsFrom, Param, ParamKind, Permissions, Placement, SearchDeclaration, Severity, Translations, Widget,
+    ACTIONS_MAX, AUTHORS_MAX, CAPABILITIES_MAX, CHOICES_MAX, EVENTS_MAX, FILE_MEGABYTES_MAX, MANIFEST_MAX_BYTES,
     MANIFEST_VERSIONS, PARAMS_MAX, PROTOCOL, WIDGETS_MAX,
 };
 pub use version::{Identifier, Requirement, Version, VersionError};

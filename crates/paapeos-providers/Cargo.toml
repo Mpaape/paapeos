@@ -65,7 +65,8 @@ roxmltree = "0.21"
 wakey = "0.4.1"
 # The check of a release's signature (ADR 43), shared with the agent.
 paapeos-provenance.workspace = true
-reqwest.workspace = true
+# `stream`: a file goes to an app as it comes (ADR 87).
+reqwest = { workspace = true, features = ["stream"] }
 serde.workspace = true
 serde_json.workspace = true
 sha2.workspace = true

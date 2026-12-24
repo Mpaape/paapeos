@@ -4,6 +4,7 @@
 //! list of types is ever shown in a browser. Everything else, and always
 //! HTML, SVG and XML, is a download.
 
+use crate::presentation::ui::FileKind;
 use serde::{Deserialize, Serialize};
 
 /// How many first bytes [`sniff`] reads.
@@ -228,14 +229,60 @@ fn is_text(head: &[u8], whole: bool) -> bool {
         // Cut in the middle of a character at the end of what was read.
         Err(error) => !whole && error.error_len().is_none(),
     };
-    if !valid {
-        return false;
+    valid && !is_markup(head)
+}
+
+/// What a file sent to an app is, by its first bytes alone, and the media
+/// type of that: a JPEG, PNG or WebP picture, a PDF, or text. `None` for
+/// anything else, an archive, a program and a page of markup among them, and
+/// for nothing at all (ADR 87). Text may be in any encoding that has no NUL
+/// byte, so its media type names none; the caller looks for a NUL in the rest.
+///
+/// # Examples
+///
+/// ```
+/// use paapeos_core::files::sent_kind;
+/// use paapeos_core::presentation::ui::FileKind;
+///
+/// let png = b"\x89PNG\r\n\x1a\n....";
+/// assert_eq!(sent_kind(png), Some((FileKind::Image, "image/png")));
+/// assert_eq!(sent_kind(b"date;amount\n"), Some((FileKind::Text, "text/plain")));
+/// assert_eq!(sent_kind(b"<!doctype html>"), None);
+/// assert_eq!(sent_kind(b"PK\x03\x04"), None);
+/// ```
+#[must_use]
+pub fn sent_kind(head: &[u8]) -> Option<(FileKind, &'static str)> {
+    /// The first bytes of an archive or a program.
+    const REFUSED: [&[u8]; 5] = [
+        b"PK",
+        b"MZ",
+        b"\x7fELF",
+        b"\x1f\x8b",
+        b"7z\xBC\xAF\x27\x1C",
+    ];
+    let head = &head[..head.len().min(SNIFF_LEN)];
+    match signature(head) {
+        Some("application/pdf") => return Some((FileKind::Pdf, "application/pdf")),
+        Some(kind @ ("image/jpeg" | "image/png" | "image/webp")) => {
+            return Some((FileKind::Image, kind));
+        }
+        Some(_) => return None,
+        None => {}
     }
-    let start = head
-        .iter()
-        .position(|b| !b.is_ascii_whitespace())
-        .map_or(&head[..0], |at| &head[at..]);
-    !start.starts_with(b"<")
+    let text = head.strip_prefix(b"\xEF\xBB\xBF").unwrap_or(head);
+    let refused = text.is_empty()
+        || head.contains(&0)
+        || REFUSED.iter().any(|mark| head.starts_with(mark))
+        || is_markup(text);
+    (!refused).then_some((FileKind::Text, "text/plain"))
+}
+
+/// Whether a browser would take `head` for markup: its first character that
+/// is no space opens a tag.
+fn is_markup(head: &[u8]) -> bool {
+    head.iter()
+        .find(|byte| !byte.is_ascii_whitespace())
+        .is_some_and(|byte| *byte == b'<')
 }
 
 /// How a file named `name` whose first bytes are `head` is served.
@@ -425,5 +472,33 @@ mod tests {
         assert_eq!(MediaKind::guess(".pdf"), MediaKind::Other);
         assert_eq!(MediaKind::guess("noext"), MediaKind::Other);
         assert_eq!(MediaKind::Folder.slug(), "folder");
+    }
+
+    #[test]
+    fn what_is_sent_to_an_app_is_told_by_its_bytes() {
+        for (head, kind) in [
+            (&b"\xFF\xD8\xFF\xE0..JFIF"[..], Some(FileKind::Image)),
+            (b"\x89PNG\r\n\x1a\n", Some(FileKind::Image)),
+            (b"RIFF\x00\x00\x00\x00WEBPVP8 ", Some(FileKind::Image)),
+            (b"%PDF-1.7\n", Some(FileKind::Pdf)),
+            (b"https://example.org/\n", Some(FileKind::Text)),
+            // Text of another age, not UTF-8.
+            (b"descri\xE7\xE3o;valor\r\n", Some(FileKind::Text)),
+            (b"\xEF\xBB\xBFa;b", Some(FileKind::Text)),
+            (b"", None),
+            (b"\xEF\xBB\xBF", None),
+            (b"GIF89a", None),
+            (b"\x00\x00\x00\x18ftypheic", None),
+            (b"  \n<html>", None),
+            (b"\xEF\xBB\xBF<svg xmlns=''/>", None),
+            (b"PK\x03\x04", None),
+            (b"MZ\x90", None),
+            (b"\x7fELF\x02", None),
+            (b"\x1f\x8b\x08", None),
+            (b"7z\xBC\xAF\x27\x1C", None),
+            (b"a\x00b", None),
+        ] {
+            assert_eq!(sent_kind(head).map(|(kind, _)| kind), kind, "{head:?}");
+        }
     }
 }

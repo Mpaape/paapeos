@@ -11,8 +11,9 @@
 //! What depends on the installation (the core's version, the sections, the
 //! adapters of this build) is checked by [`Manifest::check_against`].
 
-use super::{AppId, LocalId, Requirement, Version};
+use super::{exact, AppId, LocalId, Requirement, Version};
 use crate::model::Audience;
+use crate::presentation::ui::FileKind;
 use crate::sections::{check_text, IconName, SectionCatalog, SectionId, SectionRule};
 use crate::service::{AdapterInfo, Capability};
 use serde::{Deserialize, Serialize};
@@ -328,13 +329,51 @@ pub enum ParamKind {
     Integer,
     /// `true` or `false`.
     Boolean,
-    /// One of `choices`.
+    /// One of `choices`, or of the values the app offers when it fills the
+    /// form (`options = "app"`).
     Choice,
+    /// A calendar day, `YYYY-MM-DD`, from `from` to `to`.
+    Date,
+    /// An exact number, written as text with a dot, from `from` to `to`.
+    Decimal,
+    /// An exact number of the currency `currency`, written as text.
+    Amount,
+    /// A photograph: the app's own handle for a picture it was sent.
+    Photo,
+    /// A file: the app's own handle for one it was sent, of one of `kinds`.
+    File,
     /// A JSON object, described by its schema. Only the native actions of
     /// the catalog take one (ADR 23); refused in a manifest.
     Object,
     /// One this build does not know, read from a newer server; refused in
     /// a manifest.
+    #[serde(other)]
+    Unknown,
+}
+
+impl ParamKind {
+    /// Whether it is an exact number: a `decimal` or an `amount`.
+    #[must_use]
+    pub fn is_exact(self) -> bool {
+        matches!(self, ParamKind::Decimal | ParamKind::Amount)
+    }
+
+    /// Whether its value stands for bytes the app was sent: a `photo` or a
+    /// `file`.
+    #[must_use]
+    pub fn is_file(self) -> bool {
+        matches!(self, ParamKind::Photo | ParamKind::File)
+    }
+}
+
+/// Who says what a `choice` may be, when the manifest does not.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum OptionsFrom {
+    /// The app, in the form it sends.
+    App,
+    /// One this build does not know, read from a newer server; refused in a
+    /// manifest.
     #[serde(other)]
     Unknown,
 }
@@ -368,6 +407,34 @@ pub struct Param {
     /// For `choice`: the allowed values.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub choices: Vec<LocalId>,
+    /// For `choice`, in place of `choices`: the app offers the values.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub options: Option<OptionsFrom>,
+    /// For `date`, `decimal` and `amount`: the smallest value.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub from: Option<String>,
+    /// For `date`, `decimal` and `amount`: the largest value.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub to: Option<String>,
+    /// For `decimal` and `amount`: the most digits after the decimal mark, 0
+    /// to 6; 2 when absent.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub places: Option<u8>,
+    /// For `decimal`: the distance between two values, counted from `from`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub step: Option<String>,
+    /// For `decimal`: what it is measured in, 1 to 16 characters.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub unit: Option<String>,
+    /// For `amount`: its currency, three capital letters.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub currency: Option<String>,
+    /// For `file`: what it may be.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub kinds: Vec<FileKind>,
+    /// For `photo` and `file`: the most megabytes, 1 to 16; 8 when absent.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub max_megabytes: Option<u32>,
     /// Whether the value goes into the audit log; `true` when absent.
     #[serde(default = "yes")]
     pub audited: bool,
@@ -383,7 +450,59 @@ impl Param {
     pub fn max_length(&self) -> u32 {
         self.max_length.unwrap_or(256)
     }
+
+    /// The most digits after the decimal mark of a `decimal` or an `amount`.
+    #[must_use]
+    pub fn places(&self) -> u8 {
+        self.places.unwrap_or(2)
+    }
+
+    /// The most megabytes of a `photo` or a `file`.
+    #[must_use]
+    pub fn max_megabytes(&self) -> u32 {
+        self.max_megabytes.unwrap_or(8)
+    }
+
+    /// The most bytes of a `photo` or a `file`.
+    #[must_use]
+    pub fn max_bytes(&self) -> u64 {
+        u64::from(self.max_megabytes()) * 1024 * 1024
+    }
+
+    /// What a `photo` or a `file` may be, by its bytes; empty for another
+    /// type.
+    #[must_use]
+    pub fn takes(&self) -> &[FileKind] {
+        match self.kind {
+            ParamKind::Photo => &[FileKind::Image],
+            ParamKind::File => &self.kinds,
+            _ => &[],
+        }
+    }
+
+    /// Whether the app offers its values when it fills the form.
+    #[must_use]
+    pub fn offers_options(&self) -> bool {
+        self.kind == ParamKind::Choice && self.options == Some(OptionsFrom::App)
+    }
+
+    /// Whether its value is a name of the app's own, which says nothing to a
+    /// person: never part of a question or of an audited target.
+    #[must_use]
+    pub fn is_handle(&self) -> bool {
+        self.kind.is_file() || self.offers_options()
+    }
+
+    /// Whether its value goes into the audit log: as it declares, and never
+    /// for the handle of a file.
+    #[must_use]
+    pub fn is_audited(&self) -> bool {
+        self.audited && !self.kind.is_file()
+    }
 }
+
+/// Most megabytes of a file an app may be sent.
+pub const FILE_MEGABYTES_MAX: u32 = 16;
 
 /// How an action is recorded in the audit log.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -680,6 +799,8 @@ pub enum ManifestRule {
     Path,
     /// A value outside the allowed set; the text says which are allowed.
     OneOf(&'static str),
+    /// It comes before the value it must follow, which the text is.
+    Before(String),
     /// A key that may be left out is missing where it may not; the text says
     /// why.
     Missing(&'static str),
@@ -694,6 +815,8 @@ pub enum ManifestRule {
     NotForEntry(&'static str),
     /// The field only applies to another parameter type.
     NotForType,
+    /// It is not possible here; the text says why.
+    NotHere(&'static str),
     /// A `{placeholder}` names no parameter, or braces do not match.
     Placeholder,
     /// The section is not in this installation's catalog.
@@ -741,6 +864,7 @@ impl fmt::Display for ManifestRule {
                 "must be a path that starts with / and has no .., //, ?, # or backslash",
             ),
             ManifestRule::OneOf(allowed) => write!(f, "must be one of {allowed}"),
+            ManifestRule::Before(first) => write!(f, "must not be before {first}"),
             ManifestRule::Missing(why) => write!(f, "is missing: {why}"),
             ManifestRule::FormName => {
                 f.write_str("is a name the forms of paapeOS use for themselves: choose another")
@@ -753,6 +877,7 @@ impl fmt::Display for ManifestRule {
                 write!(f, "is not allowed for an entry of kind \"{kind}\"")
             }
             ManifestRule::NotForType => f.write_str("does not apply to this parameter type"),
+            ManifestRule::NotHere(why) => write!(f, "is not possible here: {why}"),
             ManifestRule::Placeholder => {
                 f.write_str("has a {placeholder} that names no parameter, or unmatched braces")
             }
@@ -888,8 +1013,8 @@ fn is_plain_path(path: &str) -> bool {
             .any(|c| matches!(c, '?' | '#' | '\\') || c.is_control() || c.is_whitespace())
 }
 
-/// Checks that every `{name}` in `text` names one of `params`, and braces
-/// match.
+/// Checks that every `{name}` in `text` names one of `params` whose value is
+/// words to a person, and braces match.
 fn placeholders(field: &str, text: &str, params: &[Param]) -> Result<(), ManifestError> {
     let mut rest = text;
     loop {
@@ -899,8 +1024,17 @@ fn placeholders(field: &str, text: &str, params: &[Param]) -> Result<(), Manifes
             (None, None) => return Ok(()),
             (Some(start), Some(end)) if start < end => {
                 let name = &rest[start + 1..end];
-                if name.contains('{') || !params.iter().any(|p| p.name.as_str() == name) {
+                let named = params.iter().find(|p| p.name.as_str() == name);
+                let Some(named) = named.filter(|_| !name.contains('{')) else {
                     return Err(ManifestError::new(field, ManifestRule::Placeholder));
+                };
+                if named.is_handle() {
+                    return Err(ManifestError::new(
+                        field,
+                        ManifestRule::NotHere(
+                            "a {placeholder} names a parameter whose value is an id of the app's and not words",
+                        ),
+                    ));
                 }
                 rest = &rest[end + 1..];
             }
@@ -1047,12 +1181,17 @@ impl Manifest {
             }
         }
         for (index, action) in self.actions.iter().enumerate() {
-            if let Some(param) = action
-                .params
-                .iter()
-                .position(|p| matches!(p.kind, ParamKind::Unknown | ParamKind::Object))
-            {
-                return unknown(format!("actions[{index}].params[{param}].type"));
+            for (at, param) in action.params.iter().enumerate() {
+                let field = |name: &str| format!("actions[{index}].params[{at}].{name}");
+                if matches!(param.kind, ParamKind::Unknown | ParamKind::Object) {
+                    return unknown(field("type"));
+                }
+                if param.options == Some(OptionsFrom::Unknown) {
+                    return unknown(field("options"));
+                }
+                if let Some(kind) = param.kinds.iter().position(|k| *k == FileKind::Unknown) {
+                    return unknown(field(&format!("kinds[{kind}]")));
+                }
             }
         }
         for (index, event) in self.events.iter().enumerate() {
@@ -1358,6 +1497,20 @@ impl Manifest {
                 }
                 validate_param(&at(&format!("params[{param_index}]")), param)?;
             }
+            let mut files = (0..action.params.len()).filter(|i| action.params[*i].kind.is_file());
+            let refused = match (files.next(), files.next()) {
+                (Some(_), Some(second)) => Some((second, "an action receives one file at most")),
+                (Some(first), None) if action.danger => {
+                    Some((first, "an action with danger = true receives no file"))
+                }
+                _ => None,
+            };
+            if let Some((param, why)) = refused {
+                return Err(ManifestError::new(
+                    at(&format!("params[{param}].type")),
+                    ManifestRule::NotHere(why),
+                ));
+            }
             placeholders(&at("confirm"), &action.confirm, &action.params)?;
             for (code, text) in [("es", &action.confirms.es), ("pt", &action.confirms.pt)] {
                 if let Some(text) = text {
@@ -1591,12 +1744,135 @@ fn validate_param(at: &str, param: &Param) -> Result<(), ManifestError> {
             ));
         }
     }
-    if choice {
+    let (exact, date) = (param.kind.is_exact(), param.kind == ParamKind::Date);
+    let decimal = param.kind == ParamKind::Decimal;
+    for (name, given, applies) in [
+        ("options", param.options.is_some(), choice),
+        ("from", param.from.is_some(), exact || date),
+        ("to", param.to.is_some(), exact || date),
+        ("places", param.places.is_some(), exact),
+        ("step", param.step.is_some(), decimal),
+        ("unit", param.unit.is_some(), decimal),
+        (
+            "currency",
+            param.currency.is_some(),
+            param.kind == ParamKind::Amount,
+        ),
+        (
+            "kinds",
+            !param.kinds.is_empty(),
+            param.kind == ParamKind::File,
+        ),
+        (
+            "max_megabytes",
+            param.max_megabytes.is_some(),
+            param.kind.is_file(),
+        ),
+    ] {
+        if given && !applies {
+            return Err(ManifestError::new(field(name), ManifestRule::NotForType));
+        }
+    }
+    if exact || date {
+        validate_exact(&field, param)?;
+    }
+    if param.kind == ParamKind::File {
+        if param.kinds.is_empty() {
+            return Err(ManifestError::new(field("kinds"), ManifestRule::Empty));
+        }
+        unique(&field("kinds"), &param.kinds)?;
+    }
+    if let Some(max) = param.max_megabytes {
+        let most = i64::from(FILE_MEGABYTES_MAX);
+        range_rule(&field("max_megabytes"), i64::from(max), 1, most)?;
+    }
+    if param.options.is_some() {
+        if !param.choices.is_empty() {
+            return Err(ManifestError::new(
+                field("choices"),
+                ManifestRule::NotHere("options says that the app offers the values"),
+            ));
+        }
+    } else if choice {
         if param.choices.is_empty() {
             return Err(ManifestError::new(field("choices"), ManifestRule::Empty));
         }
         count_rule(&field("choices"), &param.choices, CHOICES_MAX)?;
         unique(&field("choices"), &param.choices)?;
+    }
+    Ok(())
+}
+
+/// The keys of a `date`, a `decimal` and an `amount`.
+fn validate_exact(
+    field: &impl Fn(&str) -> String,
+    param: &Param,
+) -> Result<(), ManifestError> {
+    let refused = |name: &str, rule| Err(ManifestError::new(field(name), rule));
+    if let Some(places) = param.places {
+        let most = i64::from(exact::PLACES_MAX);
+        range_rule(&field("places"), i64::from(places), 0, most)?;
+    }
+    let after = |from: &str| {
+        // Said by the field that comes second, as for `maximum`.
+        ManifestError::new(field("to"), ManifestRule::Before(from.to_string()))
+    };
+    if param.kind == ParamKind::Date {
+        let mut bounds = [None, None];
+        for (at, (name, text)) in [("from", &param.from), ("to", &param.to)]
+            .into_iter()
+            .enumerate()
+        {
+            let Some(text) = text else { continue };
+            bounds[at] = exact::date(text);
+            if bounds[at].is_none() {
+                return refused(name, ManifestRule::OneOf("the days that exist, as 2027-01-31"));
+            }
+        }
+        if let [Some(from), Some(to)] = bounds {
+            if from > to {
+                return Err(after(&from.to_string()));
+            }
+        }
+        return Ok(());
+    }
+    let mut read = [None, None, None];
+    for (at, (name, text)) in [("from", &param.from), ("to", &param.to), ("step", &param.step)]
+        .into_iter()
+        .enumerate()
+    {
+        let Some(text) = text else { continue };
+        read[at] = exact::Decimal::read(text, param.places());
+        if read[at].is_none() {
+            return refused(
+                name,
+                ManifestRule::OneOf(
+                    "the numbers written as text with a dot, such as \"0.5\", with at most 12 digits before it and as many after it as places says",
+                ),
+            );
+        }
+    }
+    let [from, to, step] = read;
+    if let (Some(from), Some(to)) = (&from, &to) {
+        if from > to {
+            return Err(after(from.as_str()));
+        }
+    }
+    if step.is_some_and(|step| !step.is_positive()) {
+        return refused("step", ManifestRule::OneOf("the numbers above zero"));
+    }
+    if let Some(unit) = &param.unit {
+        text_rule(&field("unit"), unit, 1, 16)?;
+    }
+    if param.kind == ParamKind::Amount {
+        const CODES: &str = "the codes of a currency, three capital letters, such as \"EUR\"";
+        match &param.currency {
+            None => return refused("currency", ManifestRule::Missing("an amount has one")),
+            Some(code) if code.len() != 3 || !code.bytes().all(|b| b.is_ascii_uppercase()) => {
+                return refused("currency", ManifestRule::OneOf(CODES));
+            }
+            Some(_) => {}
+        }
     }
     Ok(())
 }

@@ -2,7 +2,7 @@
 
 use paapeos_core::access::Level;
 use paapeos_core::api::actions::{ActionParam, ActionSource, ActionSpec};
-use paapeos_core::apps::{app_action_id, ActionDeclaration, InstalledApp, ParamKind};
+use paapeos_core::apps::{app_action_id, ActionDeclaration, InstalledApp, Param, ParamKind};
 use paapeos_core::model::Role;
 use serde_json::json;
 
@@ -1323,6 +1323,45 @@ pub fn native() -> Vec<ActionSpec> {
     .collect()
 }
 
+/// What a parameter of an app's action is: its label, and for a value whose
+/// form is not plain from its type, that form.
+fn described(param: &Param) -> String {
+    let label = param.label.clone().unwrap_or_default();
+    let mut form = match param.kind {
+        ParamKind::Choice if param.offers_options() => {
+            "one of the values the app offers in its form".to_string()
+        }
+        ParamKind::Date => "a day as text, YYYY-MM-DD".to_string(),
+        ParamKind::Decimal | ParamKind::Amount => {
+            format!("a number as text with a dot, at most {} digits after it", param.places())
+        }
+        ParamKind::Photo | ParamKind::File => {
+            return format!(
+                "{label}{}the app's handle for a file of up to {} MB that was sent before",
+                if label.is_empty() { "" } else { ": " },
+                param.max_megabytes()
+            );
+        }
+        _ => return label,
+    };
+    for (word, value) in [
+        ("of", &param.currency),
+        ("in", &param.unit),
+        ("from", &param.from),
+        ("to", &param.to),
+        ("in steps of", &param.step),
+    ] {
+        if let Some(value) = value {
+            form.push_str(&format!(", {word} {value}"));
+        }
+    }
+    if label.is_empty() {
+        form
+    } else {
+        format!("{label}: {form}")
+    }
+}
+
 /// The action `action` of `app`. Its texts are the app's own: untrusted.
 /// Without a `confirm`, it is one that runs without a question
 /// ([`asks`](crate::apps::asks)).
@@ -1344,7 +1383,7 @@ pub fn app_action(app: &InstalledApp, action: &ActionDeclaration) -> ActionSpec 
             .map(|param| ActionParam {
                 name: param.name.as_str().to_string(),
                 kind: param.kind,
-                description: param.label.clone().unwrap_or_default(),
+                description: described(param),
                 required: param.required,
                 max_length: (param.kind == ParamKind::String).then(|| param.max_length()),
                 minimum: param.minimum,

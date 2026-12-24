@@ -37,6 +37,10 @@ pub enum AppRefusalKind {
     NotOffered,
     /// Too many actions in a short time.
     TooMany,
+    /// A file is larger than the action takes.
+    TooLarge,
+    /// A file is of a kind the action does not take.
+    NotAccepted,
     /// A kind this build does not know, sent by a newer server.
     #[serde(other)]
     Unknown,
@@ -58,6 +62,8 @@ impl AppRefusalKind {
             AppRefusalKind::NotGranted => "not_granted",
             AppRefusalKind::NotOffered => "not_offered",
             AppRefusalKind::TooMany => "too_many",
+            AppRefusalKind::TooLarge => "too_large",
+            AppRefusalKind::NotAccepted => "not_accepted",
             AppRefusalKind::Unknown => "unknown",
         }
     }

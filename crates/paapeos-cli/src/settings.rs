@@ -26,6 +26,7 @@ pub(crate) async fn run(
 ) -> Result<(), CliError> {
     let command = command.unwrap_or(&SettingsCommand::Show);
     let plain = RunOptions {
+        files: &[],
         dry_run: false,
         key: None,
         yes: false,
