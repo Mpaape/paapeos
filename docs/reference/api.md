@@ -658,7 +658,7 @@ A `secret` block holds text shown once. `POST /api/v1/qr` with `{"text": "..."}`
 
 ### Visual shell
 
-Only while `[server] shell = true` (off by default); otherwise every route here answers `404`. The shell draws everything else from the routes above; these are what it keeps of its own: each person's preferences, read strictly by the core. See [the visual shell](../explanation/visual-shell.md) and [ADR 27](../adr/0027-visual-shell.md).
+Only while `[server] shell = true` (off by default); otherwise every route here answers `404`, but for `/theme.css` and the wallpapers, which every page uses. The shell draws everything else from the routes above; these are what it keeps of its own: each person's preferences, read strictly by the core. See [the visual shell](../explanation/visual-shell.md) and [ADR 27](../adr/0027-visual-shell.md).
 
 | Method | Path | Kind | Access | Summary |
 |---|---|---|---|---|
