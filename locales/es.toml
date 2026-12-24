@@ -3263,7 +3263,7 @@
 "files.title" = "Archivos"
 "files.sign_in" = "Inicia sesión para ver tus archivos. Cada carpeta se muestra solo a su persona y a quienes se comparte."
 "files.none_yours" = "Todavía no hay ninguna carpeta para ti."
-"files.none_yours_hint" = "El administrador asigna las carpetas a las personas; cada carpeta se muestra solo a su persona y a quienes se comparte."
+"files.none_yours_hint" = "El administrador asigna las carpetas a las personas; cada carpeta se muestra solo a su persona y a aquellas con quienes se comparte."
 "files.no_answer" = "No respondió"
 "files.shared" = "Compartida"
 "files.yours" = "Tuya"

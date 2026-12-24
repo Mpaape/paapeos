@@ -1924,7 +1924,7 @@ fn core_catalog() -> Vec<Route> {
             "POST",
             "/api/v1/home/actions",
             Api,
-            "Act on one device ({device, action, value?, confirm?}): an operator, or a person [home] people names or a rule lets operate the home on what does not open it; only what [home] allow names, confirmed for what opens the house, audited",
+            "Act on one device ({device, action, value?, confirm?}): an operator, or a person [home] people names or a rule lets operate the home on what does not open it; only what [home] allow names, confirmed for what opens the home, audited",
             || post(home::act),
         )
         .with(Access::Act)

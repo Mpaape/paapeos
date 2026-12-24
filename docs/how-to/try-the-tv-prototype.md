@@ -262,10 +262,10 @@ can change it.
 ## This television
 
 The gear shows who is signed in and their role, under which name the
-television was approved, the address of the house (elsewhere only the page to
+television was approved, the address of the server (elsewhere only the page to
 approve the television on is named, beside its code), the language in use and
 the version. Where that address was written on the television,
-**Change the address of the house** is beside it; one that came in the package
+**Change the server address** is beside it; one that came in the package
 stays as it is.
 **Sign out of this television** asks first, and starts at **Stay**. Signing
 out forgets the credential on the television at once and ends its session on
@@ -348,8 +348,8 @@ the original files.
 
 With a request service configured, choose Search in the bar. Focus starts on
 the first letter; the answers come at the right as you write, the best one
-large and the others under it, each saying whether it is in the house, on its
-way or can be asked for. One that is in the house opens on its own page.
+large and the others under it, each saying whether it is in the library, on its
+way or can be asked for. One that is in the library opens on its own page.
 Right from the letters reaches them, left goes back.
 To write with the television's own keyboard, choose the field over the
 letters. Choosing **Request** shows the title once more with Cancel first:

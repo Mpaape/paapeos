@@ -738,7 +738,7 @@ A computer ([adapter `sunshine`](adapters.md#sunshine)) answers `id`, `name`, `a
 {"games": [{"id": "rally", "name": "Rally", "cover": "/api/v1/games/games/7/cover",
   "computers": [
     {"id": "tower", "name": "Tower", "app": 1, "reason": "busy",
-     "text": "Tower is being used by somebody else", "may_release": false},
+     "text": "Tower is in use by another user", "may_release": false},
     {"id": "attic", "name": "Attic", "app": 0, "reason": "off",
      "text": "Attic is off: it will be woken", "may_release": false}],
   "computer": "attic", "reason": "off", "text": "Attic is off: it will be woken"}]}
