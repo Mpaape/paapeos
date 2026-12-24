@@ -58,7 +58,7 @@ use paapeos_core::ports::{
 };
 use paapeos_core::presentation::i18n::TextKey;
 use paapeos_core::presentation::ui::{
-    Block, Card, CardStyle, Cell, Column, PlaceLink, Screen, Status, Target, Tone,
+    Block, Card, CardStyle, Cell, Column, PlaceLink, Screen, Status, Tone,
 };
 use paapeos_core::sections::{SectionCatalog, SectionDeclaration};
 use paapeos_core::service::{AdapterInfo, Capability};

@@ -1940,12 +1940,12 @@ audit = { verb = "plant.water" }
             },
             Block::Main,
             form(Command::Open {
-                target: to("plants", None),
+                target: Box::new(to("plants", None)),
             }),
             Block::Main,
             form(water()),
             form(Command::Open {
-                target: to("plants", None),
+                target: Box::new(to("plants", None)),
             }),
         ];
         let body = serde_json::to_vec(&json!({ "blocks": blocks })).unwrap();

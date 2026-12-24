@@ -238,7 +238,7 @@ async fn the_main_button_is_the_first_form_after_the_mark_and_only_one() {
                 title: String::new(),
                 note: None,
                 command: Command::Open {
-                    target: own("one", None),
+                    target: Box::new(own("one", None)),
                 },
                 fields: Vec::new(),
                 submit: "One bill".into(),

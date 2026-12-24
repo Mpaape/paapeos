@@ -218,7 +218,9 @@ pub fn main_opens(manifest: &Manifest, screen: &str) -> Result<[Block; 2], Undec
     Ok(main_button(Block::Form {
         title: String::new(),
         note: None,
-        command: Command::Open { target },
+        command: Command::Open {
+            target: Box::new(target),
+        },
         fields: Vec::new(),
         submit: title,
         error: None,

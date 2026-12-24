@@ -1,4 +1,5 @@
 use super::*;
+use crate::apps::Grants;
 use crate::sections::SectionDeclaration;
 
 const HTTP: &str = include_str!("fixtures/http.toml");

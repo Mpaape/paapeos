@@ -747,7 +747,7 @@ fn main_button(form: &Block) -> Option<Line> {
     };
     match command {
         Command::Open { target } => {
-            opens(target).then(|| pressed(LineAction::Place(target.clone())))
+            opens(target).then(|| pressed(LineAction::Place((**target).clone())))
         }
         Command::Call { confirm, .. } if !asks => Some(pressed(LineAction::Call {
             label: label.clone(),

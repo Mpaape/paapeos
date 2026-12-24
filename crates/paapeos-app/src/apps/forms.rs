@@ -70,7 +70,9 @@ pub(super) fn opens(target: &Target, reader: &Reader<'_>) -> Option<Block> {
     Some(Block::Form {
         title: String::new(),
         note: None,
-        command: Command::Open { target },
+        command: Command::Open {
+            target: Box::new(target),
+        },
         fields: Vec::new(),
         submit: widget.titles.pick(&widget.title, lang).to_string(),
         error: None,
