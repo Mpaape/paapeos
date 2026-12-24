@@ -856,6 +856,7 @@
         field.hint ? h('small', {}, field.hint) : null, field.error ? h('small', { class: 'err', id: id + '-e' }, field.error) : null));
     }
     const submit = h('button', { class: 'btn acc', type: 'submit' }, b.submit);
+    submit.what = JSON.stringify(b.command);
     if (why && !marked) f.append(why);
     f.append(h('div', { class: 'acts' }, submit));
     /* a form somebody is filling in is never replaced by a new reading */
@@ -871,6 +872,7 @@
       };
       /* Enter in a field sends too: the focus leaves what was typed in */
       submit.focus({ preventScroll: true });
+      if (ctx) ctx.held = submit;
       // A search opens a place: what is filled in joins its target.
       if (b.command.action === 'open') {
         const filled = Object.entries(read()).filter(([, v]) => v.trim() !== '');
@@ -883,7 +885,7 @@
       if (b.command.action === 'call' && b.command.confirm) question(ask(b.command, b.submit), f, submit, send, ctx);
       else send();
     });
-    if (b.command.action !== 'open') submit.addEventListener('click', e => { if (strayed(ctx, submit, JSON.stringify(b.command), e)) e.preventDefault(); });
+    if (b.command.action !== 'open') submit.addEventListener('click', e => { if (strayed(ctx, submit, submit.what, e)) e.preventDefault(); });
     return h('section', { class: 'blk' }, heading(b.title), b.note ? h('p', { class: 'note' }, b.note) : null, f);
   }
   /* ---------- a secret: shown once, read by a camera or copied, never read again ---------- */

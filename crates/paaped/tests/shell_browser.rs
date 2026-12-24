@@ -2308,6 +2308,8 @@ fn walk_form_answers(browser: &mut Browser, base: &str) {
     }
     write(browser, "url", "https://maps.example.org/");
     send(browser);
+    let height = format!("{form}.querySelector('button[type=submit]').getBoundingClientRect().top");
+    let before = browser.eval(&height).as_f64().expect("a height");
     browser.wait_for(
         "what the app said of it",
         "document.querySelector('#toast.on')?.textContent === 'Mapas foi adicionado'",
@@ -2315,6 +2317,12 @@ fn walk_form_answers(browser: &mut Browser, base: &str) {
     browser.wait_for(
         "the new row",
         "[...document.querySelectorAll('#wins .wb tr')].some(r => r.textContent.includes('maps.example.org'))",
+    );
+    // A row more above it, and its button is where it was pressed.
+    let after = browser.eval(&height).as_f64().expect("a height");
+    assert!(
+        (after - before).abs() < 4.0,
+        "the form's button went from {before} to {after}"
     );
     browser.only_this_went_wrong("a form that the app refused", "422");
 
