@@ -4,9 +4,10 @@ mod downloads;
 mod reports;
 mod updates;
 
-use crate::auth::Next;
+use crate::auth::{Given, Next};
 use crate::bridge::Bridge;
 use crate::entry::{Entry, Handed};
+use crate::gate;
 use crate::installer::Hand;
 use crate::intent::{self, Intent, NotStarted, Target};
 use crate::links::{self, Listing, Reading, Step, View};
@@ -61,6 +62,8 @@ enum ShellEvent {
     Checked(u64, Standing),
     /// What one of the client's own pages asks.
     Message(Message),
+    /// What a page of signing in asks.
+    Gate(gate::Message),
     /// An address the screen was asked to show and does not show itself.
     Link(String),
     /// What an attempt's server declares, read for the links that wait for it.
@@ -245,15 +248,31 @@ fn system_language() -> Option<String> {
     tag.ok()
 }
 
-/// Signs in to the server of `entry`, saying what to show meanwhile.
-/// `asked` is whether a person just gave the address, and `now` whether the
-/// server let everybody in until a moment ago.
-async fn sign_in(
-    entry: &Entry,
-    asked: bool,
+/// How an attempt to sign in is made.
+#[derive(Clone)]
+struct Attempt {
+    entry: Entry,
+    /// Where the address came from.
+    given: Given,
+    /// The name the person just typed.
+    typed: Option<String>,
+    /// The name kept from the last time.
+    kept: Option<String>,
+    /// The server let everybody in until a moment ago.
     now: bool,
-    show: impl Fn(Screen),
-) -> Result<Option<String>, Problem> {
+}
+
+/// What an attempt came to.
+enum Came {
+    /// To the shell, with the credential when the server wants one.
+    In(Option<String>),
+    /// To a question for the person.
+    To(Screen),
+}
+
+/// Signs in to the server of `attempt`, saying what to show meanwhile.
+async fn sign_in(attempt: &Attempt, show: impl Fn(Screen)) -> Result<Came, Problem> {
+    let Attempt { entry, given, .. } = attempt;
     let server = entry.server.as_str();
     let vault = AndroidVault::from_android_context().map_err(|error| Problem::Vault {
         reason: error.to_string(),
@@ -261,29 +280,48 @@ async fn sign_in(
     if let Some(ticket) = entry.ticket() {
         let credential = crate::auth::redeem_invitation(server, ticket, &vault)
             .await
-            .map_err(|error| Problem::finish(server, &error))?;
+            .map_err(|error| Problem::finish(server, &error, 0))?;
         // Not remembering it only means seeing the form once more.
         let _ = crate::place::used(vault.directory(), ticket);
-        return Ok(Some(credential));
+        return Ok(Came::In(Some(credential)));
     }
-    match crate::auth::next(Some(server), asked, &vault).await {
-        Next::Shell(credential) => Ok(credential),
-        Next::Revoked => Err(Problem::revoked(server)),
+    match crate::auth::next(Some(server), *given, &vault).await {
+        Next::Shell(credential) => Ok(Came::In(credential)),
+        Next::Confirm => Ok(Came::To(Screen::Address {
+            value: entry.link(),
+            problem: None,
+        })),
+        Next::Revoked => Err(Problem::Revoked),
         Next::Failed(error) => Err(Problem::client(server, &error)),
         Next::Ask | Next::Approve => {
-            let approval = crate::auth::request_approval(server)
+            let (typed, kept) = (attempt.typed.clone(), attempt.kept.clone());
+            let Some(name) = crate::auth::who(typed, kept, *given) else {
+                return Ok(Came::To(Screen::Name {
+                    url: server.to_owned(),
+                    name: attempt.kept.clone().unwrap_or_default(),
+                    wrong: false,
+                }));
+            };
+            if attempt.typed.is_some() {
+                // Not remembering it only means typing it again.
+                let _ = crate::place::save_name(vault.directory(), &name);
+            }
+            let approval = crate::auth::request_approval(server, &name)
                 .await
                 .map_err(|error| Problem::client(server, &error))?;
             show(Screen::Approval {
+                url: server.to_owned(),
+                verification: approval.verification.clone(),
                 user_code: approval.user_code.clone(),
-                verification_uri: approval.verification_uri_complete.clone(),
+                verification_uri: approval.verification_uri.clone(),
+                link: approval.verification_uri_complete.clone(),
                 expires_in: approval.expires_in,
-                now,
+                now: attempt.now,
             });
             crate::auth::finish_approval(server, &approval, &vault)
                 .await
-                .map(Some)
-                .map_err(|error| Problem::finish(server, &error))
+                .map(|credential| Came::In(Some(credential)))
+                .map_err(|error| Problem::finish(server, &error, approval.expires_in))
         }
     }
 }
@@ -296,21 +334,21 @@ fn remember(server: &Url) {
     }
 }
 
-/// Runs `sign_in` on a thread of its own, as `attempt`, which ends even when
-/// the thread panics.
-fn connect(attempt: u64, entry: Entry, asked: bool, now: bool, proxy: EventLoopProxy<ShellEvent>) {
+/// Runs `sign_in` on a thread of its own, as the attempt `number`, which ends
+/// even when the thread panics.
+fn connect(number: u64, attempt: Attempt, proxy: EventLoopProxy<ShellEvent>) {
+    let server = attempt.entry.server.clone();
     let ended = Screen::Address {
-        value: entry.server.to_string(),
-        problem: Some(Problem::inside(entry.server.as_str())),
+        value: server.to_string(),
+        problem: Some(Problem::inside(server.as_str())),
     };
     let tell = proxy.clone();
-    let owed = Owed::new(ShellEvent::Show(attempt, ended), move |event| {
+    let owed = Owed::new(ShellEvent::Show(number, ended), move |event| {
         let _ = tell.send_event(event);
     });
     std::thread::spawn(move || {
-        let value = entry.server.to_string();
         let show = |screen| {
-            let _ = proxy.send_event(ShellEvent::Show(attempt, screen));
+            let _ = proxy.send_event(ShellEvent::Show(number, screen));
         };
         // Read here: the window's loop must not wait for the disk.
         let authorities = crate::authorities::installed();
@@ -318,27 +356,31 @@ fn connect(attempt: u64, entry: Entry, asked: bool, now: bool, proxy: EventLoopP
             .enable_all()
             .build()
             .map_err(|error| Problem::Server {
-                url: value.clone(),
+                url: server.to_string(),
                 reason: error.to_string(),
             })
             .and_then(|runtime| {
                 runtime.block_on(async {
-                    let credential = sign_in(&entry, asked, now, &show).await?;
-                    let (server, known) = (&entry.server, authorities.clone());
-                    if !crate::auth::shell_is_off(server, credential.as_deref(), known).await {
-                        return Ok(credential);
+                    let came = sign_in(&attempt, &show).await?;
+                    let Came::In(credential) = &came else {
+                        return Ok(came);
+                    };
+                    let known = authorities.clone();
+                    if !crate::auth::shell_is_off(&server, credential.as_deref(), known).await {
+                        return Ok(came);
                     }
                     // Signed in: the next start asks this server again.
-                    remember(server);
+                    remember(&server);
                     Err(Problem::ShellOff)
                 })
             });
         owed.answer(match result {
-            Ok(credential) => ShellEvent::Open(attempt, entry.server, credential, authorities),
+            Ok(Came::In(credential)) => ShellEvent::Open(number, server, credential, authorities),
+            Ok(Came::To(screen)) => ShellEvent::Show(number, screen),
             Err(problem) => ShellEvent::Show(
-                attempt,
+                number,
                 Screen::Address {
-                    value,
+                    value: server.to_string(),
                     problem: Some(problem),
                 },
             ),
@@ -383,11 +425,16 @@ struct State {
     address: String,
     /// What the last attempt was made with, to try it again.
     entry: Option<Entry>,
+    /// The name the person asks to be let in with.
+    name: Option<String>,
     session: SessionSlot,
     bridge: Option<Bridge>,
     own_page: Arc<AtomicBool>,
     /// Whether the client's page asks for a server's address.
     asking: Cell<bool>,
+    /// Whether what is shown gives way to the link of a server
+    /// ([`Screen::gives_way`]).
+    idle: Cell<bool>,
     proxy: EventLoopProxy<ShellEvent>,
     runtime: tokio::runtime::Handle,
     /// What the server declares, and when it was read.
@@ -447,10 +494,33 @@ impl State {
         drop(desk);
         self.own_page.store(true, Ordering::SeqCst);
         self.asking.set(matches!(screen, Screen::Address { .. }));
+        self.idle.set(screen.gives_way());
         let _ = webview.load_html(&self.page(screen));
     }
 
-    fn connect(&mut self, webview: &wry::WebView, entry: Entry, asked: bool) {
+    fn connect(&mut self, webview: &wry::WebView, entry: Entry, given: Given) {
+        self.connect_as(webview, entry, given, None);
+    }
+
+    /// How the server of `entry` is asked again.
+    fn attempt(&self, entry: Entry, given: Given, typed: Option<String>) -> Attempt {
+        Attempt {
+            entry,
+            given,
+            typed,
+            kept: self.name.clone(),
+            now: self.asks_now,
+        }
+    }
+
+    /// The same, with the name the person just typed.
+    fn connect_as(
+        &mut self,
+        webview: &wry::WebView,
+        entry: Entry,
+        given: Given,
+        typed: Option<String>,
+    ) {
         self.leave();
         self.address = entry.server.to_string();
         self.entry = Some(entry.clone());
@@ -460,8 +530,49 @@ impl State {
                 url: self.address.clone(),
             },
         );
-        let now = self.asks_now;
-        connect(self.attempt, entry, asked, now, self.proxy.clone());
+        let attempt = self.attempt(entry, given, typed);
+        connect(self.attempt, attempt, self.proxy.clone());
+    }
+
+    /// Answers a page of signing in.
+    fn gate(&mut self, webview: &wry::WebView, message: gate::Message) {
+        match message {
+            gate::Message::Name(typed) => {
+                let Some(entry) = self.entry.clone() else {
+                    return self.ask(webview, self.address.clone(), None);
+                };
+                let Some(name) = crate::place::usable_name(&typed) else {
+                    return self.ask_name(webview, typed, true);
+                };
+                self.name = Some(name.clone());
+                self.connect_as(webview, entry.confirmed(), Given::Asked, Some(name));
+            }
+            gate::Message::NameAgain => {
+                self.leave();
+                self.ask_name(webview, self.name.clone().unwrap_or_default(), false);
+            }
+            // Its page says how to install it, in the browser that keeps it.
+            gate::Message::Certificate(typed) => match crate::entry::parse(&typed) {
+                Ok(entry) => {
+                    if let Ok(page) = entry.server.join("trust") {
+                        open_in_system(webview, page, self.text("android.link.open"));
+                    }
+                }
+                Err(refusal) => self.ask(webview, typed, Some(Problem::Refused(refusal))),
+            },
+        }
+    }
+
+    /// Asks for the person's name, for the server of the last attempt.
+    fn ask_name(&self, webview: &wry::WebView, name: String, wrong: bool) {
+        self.show(
+            webview,
+            &Screen::Name {
+                url: self.address.clone(),
+                name,
+                wrong,
+            },
+        );
     }
 
     fn message(&mut self, webview: &wry::WebView, message: Message) {
@@ -469,7 +580,7 @@ impl State {
             Message::Address(typed) => match crate::entry::parse(&typed) {
                 Ok(entry) => {
                     self.asks_now = false;
-                    self.connect(webview, entry, true);
+                    self.connect(webview, entry, Given::Asked);
                 }
                 Err(refusal) => self.show(
                     webview,
@@ -482,7 +593,8 @@ impl State {
             Message::ChangeAddress => self.change_server(webview),
             Message::Retry => {
                 if let Some(entry) = self.entry.clone() {
-                    self.connect(webview, entry, true);
+                    let given = Given::again(&entry);
+                    self.connect(webview, entry, given);
                 }
             }
             Message::KeepTrying => self.keep_trying(),
@@ -559,6 +671,7 @@ impl State {
         let entry = match crate::entry::handed(urls.iter().map(Url::as_str)) {
             Handed::Invitation(entry) if already_used(&entry) => return,
             Handed::Invitation(entry) => entry,
+            Handed::Server(entry) => return self.linked(webview, entry),
             Handed::Address(entry) if self.asking.get() => entry,
             Handed::Address(_) | Handed::Other => {
                 return say(webview, self.text("android.shared.nothing"));
@@ -568,6 +681,25 @@ impl State {
         // connection form and let the person confirm redemption.
         self.leave();
         self.ask(webview, entry.link(), None);
+    }
+
+    /// Goes to the server a link of its own page brought, unless this device
+    /// is in already, asks its own server, or waits to be let in. Any page may
+    /// hold such a link, so none of those is left for it.
+    fn linked(&mut self, webview: &wry::WebView, entry: Entry) {
+        let here = self
+            .entry
+            .as_ref()
+            .is_some_and(|own| own.server == entry.server);
+        let busy = current(&self.session).is_some() || self.trying || !self.idle.get();
+        match (busy, here && !self.asking.get()) {
+            (_, true) => {}
+            (true, false) => say(webview, self.text("android.shared.nothing")),
+            (false, false) => {
+                self.asks_now = false;
+                self.connect(webview, entry, Given::Linked);
+            }
+        }
     }
 
     fn text(&self, key: &str) -> String {
@@ -608,12 +740,11 @@ impl State {
             }
             (Standing::AsksNow, Some(entry)) => {
                 self.asks_now = true;
-                self.connect(webview, entry, true);
+                self.connect(webview, entry, Given::Asked);
             }
             (Standing::Revoked | Standing::AsksNow, _) => {
                 self.leave();
-                let problem = Problem::revoked(&self.address);
-                self.ask(webview, self.address.clone(), Some(problem));
+                self.ask(webview, self.address.clone(), Some(Problem::Revoked));
             }
         }
     }
@@ -742,6 +873,7 @@ impl State {
         let url = local.join("shell").unwrap_or_else(|_| local.clone());
         self.own_page.store(false, Ordering::SeqCst);
         self.asking.set(false);
+        self.idle.set(false);
         let _ = webview.load_url(url.as_str());
     }
 
@@ -829,8 +961,11 @@ fn run_shell() {
         .enable_all()
         .build()
         .expect("create Android shell runtime");
-    let remembered = AndroidVault::from_android_context()
-        .ok()
+    let vault = AndroidVault::from_android_context().ok();
+    let name = vault
+        .as_ref()
+        .and_then(|vault| crate::place::load_name(vault.directory()));
+    let remembered = vault
         .and_then(|vault| crate::place::load(vault.directory()))
         .and_then(|server| crate::entry::parse(server.as_str()).ok());
     updates::clean();
@@ -844,10 +979,12 @@ fn run_shell() {
         attempt: 0,
         address: String::new(),
         entry: None,
+        name,
         session: session.clone(),
         bridge: None,
         own_page: own_page.clone(),
         asking: Cell::new(remembered.is_none()),
+        idle: Cell::new(remembered.is_none()),
         proxy: proxy.clone(),
         runtime: runtime.handle().clone(),
         listing: None,
@@ -929,6 +1066,8 @@ fn run_shell() {
                 }
                 if let Some(message) = update::read_message(request.body()) {
                     let _ = proxy.send_event(ShellEvent::Update(message));
+                } else if let Some(message) = gate::read_message(request.body()) {
+                    let _ = proxy.send_event(ShellEvent::Gate(message));
                 } else if let Some(message) = read_message(request.body()) {
                     let _ = proxy.send_event(ShellEvent::Message(message));
                 }
@@ -940,7 +1079,8 @@ fn run_shell() {
         state.address = entry.server.to_string();
         state.entry = Some(entry.clone());
         if !offering {
-            connect(state.attempt, entry, false, false, proxy);
+            let attempt = state.attempt(entry, Given::Remembered, None);
+            connect(state.attempt, attempt, proxy);
         }
     }
     let shell_id = window.id();
@@ -951,6 +1091,7 @@ fn run_shell() {
         match event {
             Event::Opened { urls } => state.opened(&webview, &urls),
             Event::UserEvent(ShellEvent::Message(message)) => state.message(&webview, message),
+            Event::UserEvent(ShellEvent::Gate(message)) => state.gate(&webview, message),
             Event::UserEvent(ShellEvent::Update(message)) => state.update(&webview, message),
             Event::UserEvent(ShellEvent::Looked(attempt, source, answer))
                 if attempt == state.attempt =>

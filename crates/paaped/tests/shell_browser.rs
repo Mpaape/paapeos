@@ -1387,11 +1387,11 @@ fn walk_phone_enrolment(browser: &mut Browser, base: &str) {
 /// goes to the shell: the overview at `/` is not for members.
 fn sign_in(browser: &mut Browser, base: &str, token: &str) {
     browser.call("Network.clearBrowserCookies", serde_json::json!({}));
-    browser.open(&format!("{base}/login?next=/shell"));
+    browser.open(&format!("{base}/login?with=token&next=/shell"));
     browser.wait_for("the sign-in form", "document.querySelector('#token')");
     let token = serde_json::to_string(token).expect("a string");
     browser.eval(&format!(
-        "document.querySelector('#token').value = {token}; document.querySelector('form[action=\"/login\"] button').click()"
+        "document.querySelector('#token').value = {token}; document.querySelector('#token').form.requestSubmit()"
     ));
     browser.wait_for("signing in", "location.pathname === '/shell'");
 }
@@ -2799,8 +2799,164 @@ fn sticking_out(browser: &mut Browser) -> String {
     out.as_str().unwrap_or_default().to_owned()
 }
 
+/// The panel of a page of signing in or approving: its title and what is
+/// pressed next are on the screen, not under its edge, at this height and on
+/// the shortest phone.
+fn in_sight(browser: &mut Browser, what: &str, pressed: &str, (width, height): (u32, u32)) {
+    for tall in [height, 640] {
+        browser.emulate(width, tall, true, false);
+        let seen = browser.eval(&format!(
+            "[document.querySelector('h1'), ...document.querySelectorAll('{pressed}')].map(e => {{ \
+             const r = e.getBoundingClientRect(); return [Math.round(r.top), Math.round(r.bottom)]; }})"
+        ));
+        let seen: Vec<(i64, i64)> = serde_json::from_value(seen).expect("places");
+        assert!(seen.len() > 1, "{what}: no {pressed}");
+        assert!(
+            seen.iter()
+                .all(|(top, bottom)| *top >= 0 && *bottom <= i64::from(tall)),
+            "{what} at {width} by {tall}: {seen:?}"
+        );
+    }
+    browser.emulate(width, height, true, false);
+}
+
+/// The pages of signing in and approving (ADR 86), in Portuguese, with a
+/// finger: a browser asks, and the operator lets it in as a new user by
+/// choosing its code, or would type it for more than a member.
+fn walk_letting_in(
+    browser: &mut Browser,
+    base: &str,
+    token: &str,
+    size: (u32, u32),
+    look: &mut impl FnMut(&mut Browser, String),
+) {
+    const READY: &str = "document.readyState === 'complete'";
+    let (width, _) = size;
+    let name = format!("Bo {width}");
+    let language = |browser: &mut Browser, headers: serde_json::Value| {
+        browser.call(
+            "Network.setExtraHTTPHeaders",
+            serde_json::json!({ "headers": headers }),
+        );
+    };
+    language(browser, serde_json::json!({ "Accept-Language": "pt" }));
+    browser.call("Network.clearBrowserCookies", serde_json::json!({}));
+    browser.open(&format!("{base}/login"));
+    if width == 360 {
+        // Nobody signed in to this server yet: it asks by itself.
+        browser.wait_for("the initial setup", "document.querySelector('.line code')");
+        browser.wait_for("its page", READY);
+        let shown = browser.eval("document.querySelector('main').innerText");
+        let shown = shown.as_str().unwrap_or_default().to_owned();
+        assert!(shown.contains("Configuração inicial"), "{shown}");
+        assert!(shown.contains("approve"), "{shown}");
+        look(browser, format!("the initial setup at {width}"));
+        in_sight(
+            browser,
+            "the initial setup",
+            ".button.primary:not([hidden])",
+            size,
+        );
+        browser.shot("360-setup");
+    }
+    sign_in(browser, base, token);
+    browser.call("Network.clearBrowserCookies", serde_json::json!({}));
+    browser.open(&format!("{base}/login"));
+    browser.wait_for(
+        "the sign-in page",
+        "document.querySelector('input[name=name]')",
+    );
+    browser.wait_for("its button", READY);
+    look(browser, format!("/login at {width}"));
+    in_sight(browser, "/login", ".button.primary", size);
+    browser.shot(&format!("{width}-login"));
+    let typed = serde_json::to_string(&name).expect("a string");
+    browser.eval(&format!(
+        "document.querySelector('input[name=name]').value = {typed}; \
+         document.querySelector('.button.primary').click()"
+    ));
+    browser.wait_for("a code", "document.querySelector('.moon.code')");
+    browser.wait_for("its page", READY);
+    let code = browser.eval("document.querySelector('.moon.code').textContent.trim()");
+    let code = code.as_str().expect("a code").to_owned();
+    assert_eq!(code.len(), 2, "{code}");
+    let label = browser.eval("document.querySelector('.moon.code').getAttribute('aria-label')");
+    assert_eq!(label, format!("Código de verificação {code}"));
+    look(browser, format!("a waiting browser at {width}"));
+    in_sight(browser, "a waiting browser", ".acts .button.on-phone", size);
+    browser.shot(&format!("{width}-waiting"));
+
+    sign_in(browser, base, token);
+    browser.open(&format!("{base}/device"));
+    browser.wait_for("the request", "document.querySelector('.codes button')");
+    browser.wait_for("its page", READY);
+    look(browser, format!("/device at {width}"));
+    in_sight(browser, "/device", ".codes button", size);
+    let buttons = browser.eval(
+        "[...document.querySelectorAll('.codes button')].map(b => [b.textContent, b.getAttribute('aria-label')])",
+    );
+    let buttons: Vec<(String, String)> = serde_json::from_value(buttons).expect("three codes");
+    assert_eq!(buttons.len(), 3, "{buttons:?}");
+    assert!(
+        buttons.iter().all(|(text, label)| text == label),
+        "{buttons:?}"
+    );
+    assert!(buttons.iter().any(|(text, _)| *text == code), "{buttons:?}");
+    browser.shot(&format!("{width}-device"));
+    // For more than a member it is typed.
+    let typed = "location.pathname + '?code=' + document.querySelector('input[name=code]').value \
+                 + '&who=new&role=operator'";
+    let typed = browser.eval(typed);
+    browser.open(&format!("{base}{}", typed.as_str().expect("an address")));
+    browser.wait_for("the field", "document.querySelector('#typed')");
+    browser.wait_for("its page", READY);
+    assert_eq!(
+        browser.eval("document.querySelectorAll('.codes').length"),
+        0
+    );
+    look(browser, format!("/device, typed, at {width}"));
+    in_sight(browser, "/device, typed", "#typed, .button.primary", size);
+    browser.shot(&format!("{width}-device-typed"));
+    // Pressed twice, it is sent once: the second press would be another answer.
+    browser.wait_for(
+        "the button to wake",
+        "document.querySelector('.button.primary:not([disabled])')",
+    );
+    let stopped = browser.eval(
+        "(() => { const stopped = []; \
+         document.addEventListener('submit', e => { stopped.push(e.defaultPrevented); e.preventDefault(); }); \
+         document.querySelector('#typed').value = '10'; \
+         const button = document.querySelector('.button.primary'); button.click(); button.click(); \
+         return stopped; })()",
+    );
+    assert_eq!(stopped, serde_json::json!([false, true]), "one answer");
+    browser.eval("document.querySelector('.row a').click()");
+    browser.wait_for("the choices", "document.querySelector('input[name=term]')");
+    browser.wait_for("its page", READY);
+    look(browser, format!("/device, changed, at {width}"));
+    browser.shot(&format!("{width}-device-change"));
+
+    // Tapped: nothing answers in the first second.
+    browser.open(&format!("{base}/device"));
+    let right = format!(".codes button[value=\"{code}\"]");
+    browser.wait_for(
+        "the code to wake",
+        &format!("document.querySelector('{right}:not([disabled])') && {READY}"),
+    );
+    std::thread::sleep(Duration::from_millis(1100));
+    tap_on(browser, &format!("document.querySelector('{right}')"));
+    browser.wait_for(
+        "the approval",
+        "document.querySelector('h1').textContent === 'Acesso aprovado'",
+    );
+    let who = browser.eval("document.querySelector('.zone').textContent");
+    assert!(who.as_str().is_some_and(|who| who.contains(&name)), "{who}");
+    look(browser, format!("an approval at {width}"));
+    language(browser, serde_json::json!({}));
+}
+
 /// No page is wider than a phone: those a device sees before it is let in
-/// (signing in, trusting the house's authority), every page of the
+/// (signing in, waiting, approving, trusting the server's authority), every page of the
 /// navigation, and the project's site.
 #[test]
 fn no_page_is_wider_than_a_phone() {
@@ -2823,8 +2979,8 @@ fn no_page_is_wider_than_a_phone() {
         browser.emulate(width, height, true, false);
         browser.call("Network.clearBrowserCookies", serde_json::json!({}));
         for (path, shown) in [
-            ("/login", "#token"),
-            ("/device", "form"),
+            ("/login?with=token", "#token"),
+            ("/device", ".panel"),
             ("/trust", ".code-box code"),
         ] {
             browser.open(&format!("{base}{path}"));
@@ -2835,44 +2991,15 @@ fn no_page_is_wider_than_a_phone() {
             // What is folded counts too.
             browser.eval("document.querySelectorAll('details').forEach(d => { d.open = true; })");
             look(&mut browser, format!("{path} at {width}"));
-            browser.shot(&format!("{width}{}", path.replace('/', "-")));
+            browser.shot(&format!("{width}{}", path.replace(['/', '?', '='], "-")));
         }
-        // A browser that waits, in a house with a longer address than a
-        // phone is wide.
-        browser.open(&format!("{base}/login"));
-        browser.wait_for("the sign-in page", "document.querySelector('#token')");
-        browser.eval("document.querySelector('form[action=\"/login/device\"] button').click()");
-        browser.wait_for("a code", "document.querySelector('.user-code')");
-        let code = browser.eval("document.querySelector('.user-code').textContent");
-        let code = code.as_str().expect("a code").to_owned();
-        browser.eval(
-            "document.querySelector('.lead').append(' https://paapeos.a-name-longer-than-a-phone.homelab.example/device')",
+        walk_letting_in(&mut browser, base, &lab.token, (width, height), &mut look);
+        browser.open(&format!("{base}/device/invite?for=ana"));
+        browser.wait_for(
+            "the invitation",
+            &format!("document.querySelector('form.approve') && {ready}"),
         );
-        look(&mut browser, format!("a waiting browser at {width}"));
-        sign_in(&mut browser, base, &lab.token);
-        // An operator decides, with the house's own certificate to compare.
-        for path in [
-            format!("/device?code={code}"),
-            format!("/device?code={code}&for=ana"),
-            "/device/invite?for=ana".to_owned(),
-        ] {
-            browser.open(&format!("{base}{path}"));
-            browser.wait_for(
-                &path,
-                &format!("document.querySelector('form.approve') && {ready}"),
-            );
-            browser.eval(
-                "document.querySelectorAll('.fold').forEach(d => { d.open = true; }); \
-                 const role = document.querySelector('#role'); if (role) role.value = 'operator';",
-            );
-            look(&mut browser, format!("{path} at {width}"));
-            // The code and who asks are read, not cut off or broken in two.
-            let read = browser.eval(
-                "[...document.querySelectorAll('.approve-facts dd')].every(d => { \
-                 const r = d.getBoundingClientRect(); return r.width > 100 && r.right <= innerWidth; })",
-            );
-            assert_eq!(read, true, "{path} at {width}: the facts are not all seen");
-        }
+        look(&mut browser, format!("an invitation at {width}"));
         browser.open(&format!("{base}/sessions"));
         browser.wait_for("the navigation", "document.querySelector('a.nav-link')");
         let pages = browser.eval(
@@ -2928,6 +3055,8 @@ fn signing_in_for_an_application_names_it_on_a_phone() {
     let base = &lab.url;
     let portuguese = serde_json::json!({"headers": {"Accept-Language": "pt-BR"}});
     browser.call("Network.setExtraHTTPHeaders", portuguese);
+    // The server is set up: an administrator is signed in (ADR 86).
+    sign_in(&mut browser, base, &lab.token);
     // The proxy in front of the wiki is not here: only that the browser
     // gets there is looked at.
     browser.held = (200, "arrived");
@@ -2939,9 +3068,11 @@ fn signing_in_for_an_application_names_it_on_a_phone() {
         text.as_str().expect("a text").to_owned()
     };
     let sign_in_as = |browser: &mut Browser, token: &str| {
+        browser.click("the way with a token", "a[href^=\"/login?with=token\"]");
+        browser.wait_for("the token's page", "document.querySelector('#token')");
         browser.eval(&format!(
             "document.querySelector('#token').value = '{token}'; \
-             document.querySelector('form[action=\"/login\"] button').click()"
+             document.querySelector('#token').form.requestSubmit()"
         ));
     };
     for (width, height) in [(360, 740), (390, 844)] {
@@ -2953,11 +3084,11 @@ fn signing_in_for_an_application_names_it_on_a_phone() {
         };
 
         browser.open(&page);
-        browser.wait_for("the sign-in form", "document.querySelector('#token')");
+        browser.wait_for("the sign-in page", "document.querySelector('.fact b')");
         assert_eq!(text(&mut browser, "h1"), "Continuar para Wiki");
-        assert_eq!(text(&mut browser, ".lead"), WIKI);
+        assert_eq!(text(&mut browser, ".fact b"), WIKI);
         let in_order = browser.eval(
-            "[...document.querySelectorAll('h1, .lead, .bare-card button')].slice(0, 3) \
+            "[...document.querySelectorAll('h1, .fact, .panel button')].slice(0, 3) \
              .map(e => e.getBoundingClientRect()).every((r, i, all) => \
                r.height > 0 && (i === 0 || r.top >= all[i - 1].bottom))",
         );
@@ -2973,7 +3104,7 @@ fn signing_in_for_an_application_names_it_on_a_phone() {
         assert_eq!(said, "Wiki não está liberado para ana.");
         look(&mut browser, "denied");
         browser.click("another user", "a[href^=\"/login?next=\"]");
-        browser.wait_for("the sign-in form", "document.querySelector('#token')");
+        browser.wait_for("the sign-in page", "document.querySelector('.fact b')");
         assert_eq!(text(&mut browser, "h1"), "Continuar para Wiki");
 
         // What is seen for a moment, kept still: read by a script, the page
@@ -3011,7 +3142,7 @@ fn signing_in_for_an_application_names_it_on_a_phone() {
             "document.querySelector('a[href^=\"/login?next=\"]')",
         );
         browser.click("another user", "a[href^=\"/login?next=\"]");
-        browser.wait_for("the sign-in form", "document.querySelector('#token')");
+        browser.wait_for("the sign-in page", "document.querySelector('.fact b')");
         sign_in_as(&mut browser, &lab.token);
         browser.wait_for(
             "the wiki",
@@ -3269,7 +3400,7 @@ impl WithAccounts {
 
 /// Signing in with an account of the identity provider (ADR 84), on a phone
 /// and in Portuguese: its button first, the refusal that offers another
-/// account, the proof asked for by the approval page, and Settings, where
+/// account, the proof asked for before one is given, and Settings, where
 /// one account was signed in with and one was not.
 #[test]
 fn signing_in_with_an_account_fits_a_phone() {
@@ -3299,7 +3430,7 @@ fn signing_in_with_an_account_fits_a_phone() {
         browser.open(&format!("{base}/login"));
         browser.wait_for(
             "the sign-in page",
-            &format!("document.querySelector('#token') && {ready}"),
+            &format!("document.querySelector('form[action=\"/login/sso\"]') && {ready}"),
         );
         let first = browser.eval("document.querySelector('main button').textContent.trim()");
         assert_eq!(first, "Entrar com o Example ID");
@@ -3366,37 +3497,28 @@ fn signing_in_with_an_account_fits_a_phone() {
             &format!("location.pathname === '/login' && document.querySelector('[name=\"fresh\"]') && {ready}"),
         );
         look(&mut browser, "prove");
-        let code = browser.eval(
-            "fetch('/api/v1/device/code', { method: 'POST', body: new URLSearchParams({ device_name: 'laptop' }) }) \
-             .then(r => r.json()).then(a => a.user_code)",
-        );
-        let code = code.as_str().expect("a code").to_owned();
-        browser.open(&format!("{base}/device?code={code}"));
-        browser.wait_for(
-            "the approval page",
-            &format!("document.querySelector('[name=\"fresh\"]') && {ready}"),
-        );
-        let last = browser.eval(
+        let first = browser.eval(
             "document.querySelector('form[action=\"/login/sso\"] button').textContent.trim()",
         );
-        assert_eq!(last, "Confirmar com o Example ID");
-        browser.eval("document.querySelector('form[action=\"/login/sso\"]').scrollIntoView({ block: 'center' })");
-        look(&mut browser, "confirm");
+        assert_eq!(first, "Confirmar com o Example ID");
         // The same account confirms, another is refused and changes nothing.
         provider.is("2003", "eve@example.net", true);
-        browser.eval("document.querySelector('form[action=\"/login/sso\"] button').click()");
+        browser.eval(press);
         browser.wait_for(
             "the other account",
             "document.querySelector('main')?.textContent.includes('Essa é outra conta')",
         );
         look(&mut browser, "other-account");
-        browser.eval("document.querySelector('main a.primary').click()");
-        browser.wait_for("the way back", "document.querySelector('[name=\"fresh\"]')");
-        provider.is("2002", "ana@example.com", true);
-        browser.eval("document.querySelector('form[action=\"/login/sso\"] button').click()");
+        browser.open(&format!("{base}/login?why=prove&next=/settings/people/ana"));
         browser.wait_for(
-            "the proof",
-            "location.pathname === '/device' && document.querySelector('form.approve') && !document.querySelector('[name=\"fresh\"]')",
+            "the proof again",
+            &format!("document.querySelector('[name=\"fresh\"]') && {ready}"),
+        );
+        provider.is("2002", "ana@example.com", true);
+        browser.eval(press);
+        browser.wait_for(
+            "the way back",
+            "location.pathname === '/settings/people/ana'",
         );
 
         browser.open(&format!("{base}/settings/people/ana"));

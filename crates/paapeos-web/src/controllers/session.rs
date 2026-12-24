@@ -4,9 +4,10 @@
 
 use crate::auth::{AuthMode, Caller, OpenError, SessionCookie, Via};
 use crate::controllers::actions::CSRF_HEADER;
-use crate::controllers::device::{own_authority, provider_of};
+use crate::controllers::device::{base_url, inside_of, own_authority, provider_of, waits_with};
 use crate::controllers::pages::expired;
 use crate::controllers::sso;
+use crate::gate_view::{self, SignIn, With};
 use crate::views::{self, LoginProblem};
 use crate::{home_of, landing, page, safe_local_path, same_origin, Shared};
 use axum::extract::{Path, Query, State};
@@ -26,10 +27,61 @@ pub(crate) struct NextQuery {
     /// Why the browser was sent here: `ended`, `unsaved`, `out` or `prove`.
     #[serde(default)]
     why: String,
+    /// The way in that was chosen: `device`, `server` or `token`.
+    #[serde(default)]
+    with: String,
     /// Present once the browser was sent to the provider's host: it is not
     /// sent again, whatever name a proxy gives this server.
     #[serde(default)]
     moved: Option<String>,
+}
+
+/// The sign-in page drawn for one request: what it goes on to, and what to
+/// say of it.
+#[derive(Default)]
+pub(crate) struct Entrance<'a> {
+    pub(crate) next: &'a str,
+    pub(crate) with: With,
+    pub(crate) problem: Option<LoginProblem>,
+    /// Another problem, by its text key.
+    pub(crate) wrong: Option<&'a str>,
+    /// The name typed before.
+    pub(crate) name: &'a str,
+}
+
+/// The sign-in page, in the state this server is in (ADR 86).
+pub(crate) async fn entrance(
+    state: &Shared,
+    caller: &Caller,
+    headers: &HeaderMap,
+    inside: bool,
+    page_of: Entrance<'_>,
+) -> maud::Html {
+    let cx = state.ctx(headers, caller, None);
+    let said = page_of.problem.and_then(LoginProblem::text_key);
+    let notice = page_of.problem.is_some_and(LoginProblem::is_notice);
+    let with = if page_of.problem.is_some_and(LoginProblem::of_the_token) {
+        With::Token
+    } else {
+        page_of.with
+    };
+    gate_view::sign_in(
+        &cx,
+        &SignIn {
+            door: state.auth.door(inside).await,
+            next: page_of.next,
+            provider: state.auth.sso_name(),
+            remembers: state.auth.remembers(),
+            by_device: state.auth.has_device_login(),
+            with,
+            problem: page_of.wrong.or(said.filter(|_| !notice)),
+            notice: said.filter(|_| notice),
+            own_authority: own_authority(state).await,
+            name: page_of.name,
+            address: &base_url(state, headers),
+            other_account: page_of.problem.is_some_and(LoginProblem::of_the_account),
+        },
+    )
 }
 
 #[derive(Deserialize)]
@@ -56,10 +108,11 @@ pub(crate) struct RevokeForm {
     csrf: String,
 }
 
-/// The sign-in form.
+/// `GET /login`: the ways in, or how a new server is set up.
 pub(crate) async fn login_page(
     State(state): State<Shared>,
     Extension(caller): Extension<Caller>,
+    peer: sso::Peer,
     headers: HeaderMap,
     Query(query): Query<NextQuery>,
 ) -> Response {
@@ -67,6 +120,9 @@ pub(crate) async fn login_page(
     let mut path = format!("/login?next={}", crate::percent_encode(&next));
     if matches!(query.why.as_str(), "ended" | "unsaved" | "out" | "prove") {
         path.push_str(&format!("&why={}", query.why));
+    }
+    if matches!(query.with.as_str(), "device" | "server" | "token") {
+        path.push_str(&format!("&with={}", query.with));
     }
     path.push_str("&moved=1");
     if let Some(there) =
@@ -77,18 +133,38 @@ pub(crate) async fn login_page(
     if query.why == "prove" && caller.via == Via::Session {
         let cx = state.ctx(&headers, &caller, None);
         let provider = provider_of(&state, &caller).await;
-        return page(views::prove(&cx, &state.auth, provider.as_ref(), &next)).into_response();
+        return page(gate_view::prove(
+            &cx,
+            provider.as_ref(),
+            &next,
+            state.auth.remembers(),
+        ));
     }
-    let why = match query.why.as_str() {
-        "ended" => LoginProblem::Ended,
-        "unsaved" => LoginProblem::NotSaved,
-        "out" => LoginProblem::SignedOut,
-        _ => LoginProblem::None,
+    let problem = match query.why.as_str() {
+        "ended" => Some(LoginProblem::Ended),
+        "unsaved" => Some(LoginProblem::NotSaved),
+        "out" => Some(LoginProblem::SignedOut),
+        _ => None,
     };
-    let cx = state.ctx(&headers, &caller, None);
-    let own = own_authority(&state).await;
-    let markup = views::login(&cx, &state.auth, &next, why, own);
-    (StatusCode::OK, page(markup)).into_response()
+    let with = match query.with.as_str() {
+        "device" => With::Device,
+        "server" => With::Server,
+        "token" => With::Token,
+        _ => With::Any,
+    };
+    // What this browser asked already is shown again: nothing asks twice.
+    let asks_itself = with == With::Server || (with == With::Any && state.auth.in_setup());
+    if asks_itself && waits_with(&state, &headers, with == With::Server).await {
+        return Redirect::to(crate::auth::DEVICE_LOGIN_PATH).into_response();
+    }
+    let inside = inside_of(&state, &headers, sso::peer_of(peer));
+    let entrance_ = Entrance {
+        next: &next,
+        with,
+        problem,
+        ..Entrance::default()
+    };
+    page(entrance(&state, &caller, &headers, inside, entrance_).await)
 }
 
 /// Checks the token and opens a session, remembered when asked and when
@@ -135,9 +211,12 @@ pub(crate) async fn login(
             (StatusCode::SERVICE_UNAVAILABLE, LoginProblem::Unavailable)
         }
     };
-    let cx = state.ctx(&headers, &caller, None);
-    let own = own_authority(&state).await;
-    let markup = views::login(&cx, &state.auth, &next, problem.1, own);
+    let entrance_ = Entrance {
+        next: &next,
+        problem: Some(problem.1),
+        ..Entrance::default()
+    };
+    let markup = entrance(&state, &caller, &headers, false, entrance_).await;
     (problem.0, page(markup)).into_response()
 }
 

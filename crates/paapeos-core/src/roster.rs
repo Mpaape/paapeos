@@ -150,6 +150,36 @@ pub fn account_address(text: &str) -> Option<String> {
     good.then(|| text.to_ascii_lowercase())
 }
 
+/// The name, as everything records it, of a person who typed `shown`: its
+/// letters without accents and its digits in lower case, `-` for what stands
+/// between words. `None` when nothing of it is left, or it may be no name
+/// ([`crate::credentials::valid_name`]).
+///
+/// ```
+/// use paapeos_core::roster::name_for;
+///
+/// assert_eq!(name_for("Ana Lúcia").as_deref(), Some("ana-lucia"));
+/// assert_eq!(name_for(" Bo ").as_deref(), Some("bo"));
+/// assert_eq!(name_for("\u{1F600}"), None);
+/// assert_eq!(name_for("SSO 1"), None);
+/// ```
+#[must_use]
+pub fn name_for(shown: &str) -> Option<String> {
+    let plain: String = icu_normalizer::DecomposingNormalizerBorrowed::new_nfkd()
+        .normalize(shown)
+        .chars()
+        .filter(|letter| !('\u{300}'..='\u{36f}').contains(letter))
+        .map(|letter| match letter {
+            letter if letter.is_ascii_alphanumeric() => letter.to_ascii_lowercase(),
+            letter if letter.is_alphanumeric() => '\u{0}',
+            _ => ' ',
+        })
+        .filter(|letter| *letter != '\u{0}')
+        .collect();
+    let name = plain.split_whitespace().collect::<Vec<_>>().join("-");
+    crate::credentials::valid_name(&name).then_some(name)
+}
+
 /// `[people.<name>]`: a person the file or Settings declares.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -413,6 +443,19 @@ impl Roster {
         self.people.get(name)
     }
 
+    /// The person a typed name means: by the name people read, or by their
+    /// own, whatever the case of its letters.
+    #[must_use]
+    pub fn called(&self, typed: &str) -> Option<&Person> {
+        let typed = typed.trim().to_lowercase();
+        let is = |text: &str| text.trim().to_lowercase() == typed;
+        let mut people = self.people.values();
+        people
+            .clone()
+            .find(|person| is(&person.name))
+            .or_else(|| people.find(|person| is(person.shown())))
+    }
+
     /// Whose the account `address` at the identity provider is, whatever
     /// the case of its letters.
     #[must_use]
@@ -565,6 +608,18 @@ mod tests {
         assert_eq!(roster.role("tv"), Some(Role::Member));
         assert_eq!(roster.get("tv").unwrap().shown(), "Living room");
         assert!(!roster.get("ana").unwrap().token);
+    }
+
+    #[test]
+    fn a_typed_name_means_who_is_shown_with_it() {
+        let raw = format!("{TOKENS}[people.ana]\nrole = \"member\"\ndisplay = \"Ana Lúcia\"\n");
+        let roster = Roster::from_table(&table(&raw)).unwrap();
+        for typed in ["ANA LÚCIA", " ana ", "Ana"] {
+            assert_eq!(roster.called(typed).unwrap().name, "ana", "{typed}");
+        }
+        assert_eq!(roster.called("OPS").unwrap().name, "ops");
+        assert!(roster.called("Ana L").is_none());
+        assert!(roster.called("").is_none());
     }
 
     #[test]

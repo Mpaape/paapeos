@@ -1,6 +1,6 @@
 # 4. Actions behind tokens, roles and an audit log
 
-Date: 2026-12-14. Status: accepted, amended by [ADR 17](0017-single-sign-on.md) (single sign-on) and [ADR 12](0012-remembered-devices.md) (sessions kept in the state store, remembered devices, signing in from another device). Supersedes [ADR 1](0001-read-only-first.md).
+Date: 2026-12-14. Status: accepted, amended by [ADR 17](0017-single-sign-on.md) (single sign-on), [ADR 86](0086-signing-in-without-a-token.md) (the first administrator needs no token) and [ADR 12](0012-remembered-devices.md) (sessions kept in the state store, remembered devices, signing in from another device). Supersedes [ADR 1](0001-read-only-first.md).
 
 ## Context
 

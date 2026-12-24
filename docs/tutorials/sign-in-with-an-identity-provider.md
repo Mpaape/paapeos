@@ -111,9 +111,8 @@ Restart paapeOS.
 
 ## 4. Sign in
 
-Open `https://paapeos.example.com/login`. The first button is now **Sign in
-with Example ID**. Tick "Remember this device" below it if this is your own
-device, and press it.
+Open `https://paapeos.example.com/login`. The first button is now
+**Sign in with Example ID**. Press it.
 
 Your browser goes to the provider; sign in there as you always do. It comes
 back to paapeOS, which shows "Signed in" for a moment and opens the page
@@ -144,10 +143,13 @@ paapeos --url https://paapeos.example.com login
 ```
 
 It shows a code. In the browser, open **Devices**, then **Approve a device**,
-type the code, and approve it as viewer. To give it operator, use **Sign in
-again with Example ID** on the same page: Example ID asks for your password
-again, even though you are signed in there, and brings you back. For five
-minutes after that, you may grant operator. Signing out and back in is not
+type the code to see what asks, and type it again to approve it, as viewer
+unless you choose **Change**.
+
+Some things ask for more than your being signed in: inviting somebody's device,
+or giving somebody an account in Settings. There, **Sign in again with Example
+ID** has Example ID ask for your password again, even though you are signed in
+there, and counts for five minutes. Signing out and back in is not
 enough: while your session at the provider is open, it lets you straight
 through, and that does not prove that you are the one at the keyboard.
 

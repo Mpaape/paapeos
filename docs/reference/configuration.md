@@ -56,6 +56,7 @@ comments, and a test parses it, so it always matches this page.
 | `deadline_seconds` | integer | `3` | Seconds a page waits for its data (at least 1). When they take longer, the page says it is still loading and asks again; the load goes on meanwhile. |
 | `public_url` | string | none | The address people use to reach paapeOS, such as `https://paapeos.example.org`: an `http://` or `https://` address, which may end with a path. Starts the links to approve a device that signs in from another one, their QR code, and the enrolment page's installer lines. Without it they start with the request's `Host`, and `X-Forwarded-Proto` when a reverse proxy sets it. |
 | `trusted_proxies` | list of IP addresses or networks | `[]` | The reverse proxies in front of paapeOS, such as `["192.0.2.1"]`, or the networks they get their addresses from, such as `["198.51.100.0/24"]`: list only a network where nothing but the proxy can reach paapeOS. Only a request from one of them may say in `X-Forwarded-For` where its client is (read from the right, up to the first entry that is not one of these); any other request is taken to come from the address that opened the connection. Used by device sign-in to show where a request came from and to count its limits. |
+| `local_networks` | list of IP addresses or networks | loopback, `10.0.0.0/8`, `172.16.0.0/12`, `192.168.0.0/16`, `169.254.0.0/16`, `fc00::/7`, `fe80::/10` | The networks whose devices count as local: a request to sign in from one of them has a verification code of two digits, from anywhere else one of six, and only they are told that no signed-in device can approve ([ADR 86](../adr/0086-signing-in-without-a-token.md)). Listing some replaces the default; leave out a network for guests. It gives nobody access. |
 | `shell` | boolean | `false` | The visual shell, a desktop and a phone drawn from the API, at `/shell` ([ADR 27](../adr/0027-visual-shell.md)). Off: every shell route answers 404 and the current interface is unchanged. |
 
 ## `[http]`
@@ -73,10 +74,10 @@ comments, and a test parses it, so it always matches this page.
 | `session_hours` | integer | `12` | How long a browser stays signed in when the device is not remembered, from 1 to 9600. |
 | `remember_idle_days` | integer | `30` | How long a remembered device stays signed in without being used, from 1 to `remember_max_days`. Each use starts it again. |
 | `remember_max_days` | integer | `90` | The longest a remembered device stays signed in, used or not, from 1 to 400 (browsers keep a cookie 400 days at most). Also how long a program signed in with `paapeos login` keeps its credential at most. |
-| `tokens` | list of tables | `[]` | The API tokens, as `[[auth.tokens]]` below. Token mode needs at least one. |
+| `tokens` | list of tables | `[]` | The API tokens, as `[[auth.tokens]]` below. Token mode needs at least one, or `[state] path`: people are then let in without a token, the first by `paaped approve` ([how](../how-to/sign-in-for-the-first-time.md)). |
 
 Sessions are kept in the `[state]` file when `path` is set: they survive a
-restart, and "Remember this device" on the sign-in page lets a browser stay
+restart, and a browser let in for more than today can stay
 signed in up to `remember_max_days`, renewed as it is used. Without `path`
 they are kept in memory: every session lasts `session_hours` or until the
 server restarts, and the sign-in page offers nothing longer. A session ends
@@ -117,7 +118,7 @@ itself is first reached when someone signs in.
 | `member_groups` | list of strings | `[]` | Values of the role claim that make someone a member ([ADR 22](../adr/0022-credentials-and-audience.md)). Anyone in none of the three lists is refused, unless their address is an account of a person ([`[people]`](#people)). At least one list must name a group, or one person have an account: otherwise the server does not start, and `--check` warns. Someone in several gets the highest role. Setting it ends the sessions opened with the provider before, as changing the other lists does. |
 | `name_claim` | string | `"preferred_username"` | The claim that names the person in paapeOS and its audit log. When it is missing, the subject is used; when it is not a plain name (letters, digits, `- _ . @`, at most 64, not starting with `sso-`), `sso-` and a fingerprint of the subject. A name belongs to the first subject that signs in with it (kept in `[state]`); another subject with the same name gets `sso-` and a fingerprint of its own subject. A name that is also an API token's is refused, and a token given a signed-in name later ends that name's sessions. |
 | `userinfo` | boolean | `false` | Also read the userinfo endpoint, for providers that leave groups out of the ID token. |
-| `confirm` | `"authentication"`, `"session"` | `"authentication"` | What proves that a person is at the provider now, before a device or a program gets a role that may act ([ADR 84](../adr/0084-provider-accounts-belong-to-people.md)). `authentication`: they signed in there again, and the token's `auth_time` says so; a provider whose metadata lists its claims without `auth_time` cannot confirm it, so the pages say that and take a token of the file instead. `session`: they chose the same account there again within five minutes. That proves that this browser holds their session at the provider, not that they typed a password: whoever sits at an operator's unlocked browser can do it too. |
+| `confirm` | `"authentication"`, `"session"` | `"authentication"` | What proves that a person is at the provider now, before a program gets a role that may act, a device is invited or an account is added ([ADR 84](../adr/0084-provider-accounts-belong-to-people.md)). `authentication`: they signed in there again, and the token's `auth_time` says so; a provider whose metadata lists its claims without `auth_time` cannot confirm it, so the pages say that and take a token of the file, or an approval from the server, instead. `session`: they chose the same account there again within five minutes. That proves that this browser holds their session at the provider, not that they typed a password: whoever sits at an administrator's unlocked browser can do it too. |
 | `reauthenticate_after_hours` | integer, 1–9600 | `168` | How long one sign-in with the provider is trusted, for somebody known by their groups; not for a person signed in by one of their `accounts`. A session it opened, remembered or not, and every device that session approved, ends this long after the sign-in, whatever `remember_max_days` says; the person then signs in with the provider again, which reads their groups again. A change of group at the provider reaches paapeOS within this time. |
 | `logout` | boolean | `true` | After signing out of paapeOS, offer a link to sign out at the provider too, when it supports RP-initiated logout. Register `<base>/login` as a post-logout redirect URL at the provider. |
 
@@ -1146,7 +1147,7 @@ the `[state]` store, never in this file, and wins over it:
 
 Everything else stays in this file only: `[auth]` (but the people of
 `people.<name>`), `[forward_auth]`, `[state]`, `[http]`,
-`[server] listen`, `public_url`, `trusted_proxies` and `title`, `[pool]`,
+`[server] listen`, `public_url`, `trusted_proxies`, `local_networks` and `title`, `[pool]`,
 `[app_platform]`, `[comms]` (but its `routes`), `[actions]`, `[home]`, `[studio]`, `[context]`,
 `[network] remote_access` and `query_log`, `[[inventory]]`, `[[topology.links]]`, `[[apps]]`,
 `[[agents]]`, `[[sections]]`, `[events]` and `[settings]`.
