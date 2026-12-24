@@ -25,6 +25,15 @@
   var asks = document.querySelector("form[data-ask]");
   if (asks) { asks.submit(); return; }
 
+  // A form is sent once: a second tap would be another answer, or another
+  // administrator. A page shown again from the browser's memory starts anew.
+  var sent = false;
+  document.addEventListener("submit", function (event) {
+    if (sent) { event.preventDefault(); return; }
+    sent = true;
+  });
+  window.addEventListener("pageshow", function () { sent = false; });
+
   // The codes wake a second after the page is drawn.
   all("[data-wakes]").forEach(function (button) {
     button.disabled = true;
@@ -82,7 +91,8 @@
         fetch("/login/device/state", { credentials: "same-origin", cache: "no-store" })
           .then(function (answer) { return answer.ok ? answer.json() : null; })
           .then(function (now) {
-            if (now && now.state !== waits.dataset.waits) { window.location.reload(); } else { look(); }
+            // Answered and not let in yet: the page looks again until it is.
+            if (now && (now.state === "answered" || now.state !== waits.dataset.waits)) { window.location.reload(); } else { look(); }
           }, look);
       }, 2000);
     };
