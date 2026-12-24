@@ -80,7 +80,7 @@ fn a_command_whose_server_is_away_says_what_to_do_and_leaves_a_report() {
     assert_eq!(waiting["waiting"][0]["place"], "infra");
 
     let discarded = paapeos(&home, &["report", "--discard"]);
-    assert_eq!(text(&discarded.stdout), "Thrown away: C-NET-000\n");
+    assert_eq!(text(&discarded.stdout), "Discarded: C-NET-000\n");
     let none = paapeos(&home, &["report"]);
     assert_eq!(none.status.code(), Some(0));
     assert_eq!(text(&none.stdout), "○ No report is waiting to be sent.\n");

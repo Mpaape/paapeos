@@ -1694,10 +1694,7 @@ fn walk_sending(browser: &mut Browser, base: &str, size: &str, token: &str) {
     browser.wait_for("the television's button", &button);
     browser.shot(&format!("{size}-send"));
     for (answers, said) in [
-        (
-            &["not_now"][..],
-            format!("Not now, was the answer on {name}."),
-        ),
+        (&["not_now"][..], format!("Declined on {name}.")),
         (
             &["play", "opened"][..],
             format!("Advance Wars was opened on {name}."),

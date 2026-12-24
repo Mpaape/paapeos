@@ -226,7 +226,7 @@ fn no_player_and_no_leave_are_a_sentence_each_and_no_form() {
         ),
         (
             Players::NotAllowed,
-            "Whoever looks after the house can allow watching from here.",
+            "The administrator can allow watching from here.",
         ),
     ] {
         let drawn = blocks(&watching(players, Some(60), None));
@@ -250,7 +250,7 @@ fn what_came_of_a_watch_is_said_and_never_more_than_that() {
         [say(
             Tone::Empty,
             "Looking for Living room…",
-            "Wait a moment: this page changes by itself."
+            "This page updates automatically."
         )]
     );
     assert_eq!(waiting.len(), 1);
@@ -270,7 +270,7 @@ fn what_came_of_a_watch_is_said_and_never_more_than_that() {
             WatchState::Open,
             WatchReason::Unconfirmed,
             Some(living()),
-            "The film did not start by itself.",
+            "The film did not start automatically.",
             "Films app is open on Living room: choose the title there.",
         ),
         (
@@ -303,7 +303,7 @@ fn what_came_of_a_watch_is_said_and_never_more_than_that() {
         sentences(&gone)[0],
         say(
             Tone::Failed,
-            "That device is no longer there.",
+            "That device is no longer available.",
             "Choose another device."
         )
     );
@@ -318,7 +318,7 @@ fn what_came_of_a_watch_is_said_and_never_more_than_that() {
         say(
             Tone::Failed,
             "The media server did not answer.",
-            "Try again in a while."
+            "Try again later."
         )
     );
 }
@@ -440,7 +440,7 @@ fn the_subtitles_say_what_is_there_and_ask_for_what_is_not() {
     );
     assert_eq!(
         subtitle_line(manager(&[("es", Asked::Found)], true)),
-        [has, "Spanish arrived."]
+        [has, "Subtitle in Spanish available."]
     );
     assert_eq!(
         subtitle_line(manager(&[("es", Asked::NotFound)], true)),

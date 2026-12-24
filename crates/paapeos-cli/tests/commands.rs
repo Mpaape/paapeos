@@ -807,7 +807,7 @@ async fn a_report_that_waits_is_sent_to_the_server_once_the_person_says_so() {
     for line in [
         "Ended at: paapeos-cli/src/tui/app.rs:7",
         "Note: it closed, see [removed]",
-        "● Sent to your server. Thank you. C-APP-000@media",
+        "● Sent to your server. C-APP-000@media",
     ] {
         assert!(said.contains(line), "{line} in {said}");
     }
