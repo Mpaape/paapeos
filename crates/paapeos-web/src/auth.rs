@@ -40,7 +40,9 @@ use paapeos_app::device_login::{
     self, AdmissionNotice, Admitted, Approver, Decision, DeviceAdmission, DeviceError,
     DeviceLogins, DeviceRequest, InvitedPerson, NewInvitation, Poll, Redeemer, Redeeming, Waiting,
 };
-use paapeos_app::sessions::{Checked, NewSession, Policy, Renewal, SessionError, Sessions};
+use paapeos_app::sessions::{
+    Checked, FirstDay, NewSession, Policy, Renewal, SessionError, Sessions, SignedOut, Unlocked,
+};
 use paapeos_app::sso::{LogoutTarget, SignedIn, Sso};
 use paapeos_core::access::Subject;
 use paapeos_core::credentials::{
@@ -51,7 +53,9 @@ use paapeos_core::people::{Asker, Own, OwnGrant};
 use paapeos_core::pool::MachineId;
 use paapeos_core::ports::{AuditLog, SessionStore, StateStore};
 use paapeos_core::roster::{Roster, PERSON_ORIGIN};
-use paapeos_core::session::{DeviceCredential, SecretDigest, SessionKind, SessionRecord};
+use paapeos_core::session::{
+    DeviceCredential, SecretDigest, SecretMatch, SessionKind, SessionRecord,
+};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::path::PathBuf;
@@ -302,6 +306,9 @@ pub struct Caller {
     /// The roster identity generation of the person, or of a program grant's
     /// target person, whose state this caller reads (ADR 44).
     pub generation: u64,
+    /// The first day of the caller's device, while it lasts: what it may not
+    /// do yet (ADR 86).
+    pub first_day: Option<FirstDay>,
 }
 
 impl Caller {
@@ -319,6 +326,7 @@ impl Caller {
             owner: None,
             grant: None,
             generation: 0,
+            first_day: None,
         }
     }
 
@@ -429,6 +437,8 @@ pub(crate) struct Resumed {
     /// What a program approved from another device reads of its
     /// approver's own things (ADR 52).
     pub(crate) grant: Option<OwnGrant>,
+    /// The first day of the device that holds it, while it lasts (ADR 86).
+    pub(crate) first_day: Option<FirstDay>,
     /// The digest of the secret the request presented.
     presented: SecretDigest,
 }
@@ -549,6 +559,36 @@ impl std::fmt::Display for DeviceLoginError {
             DeviceLoginError::Sessions(error) => write!(f, "{error}"),
         }
     }
+}
+
+/// What a browser's cookie says of a session its holder signed out of.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum Known {
+    /// Nothing: no such session, or an open one.
+    Nobody,
+    /// It waits to be opened again.
+    Locked(Box<Locked>),
+    /// A remembered one that is ended now (its limit passed, or the person
+    /// was removed or has another role): the name it had fills the form.
+    Over {
+        /// Who, as the roster or the token named them.
+        name: String,
+    },
+}
+
+/// A signed-out session, as its own browser sees it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct Locked {
+    /// Who, as the roster or the token names them.
+    pub(crate) name: String,
+    /// What they may do once in.
+    pub(crate) role: Role,
+    /// The rough name of the device.
+    pub(crate) device: String,
+    /// What names the session.
+    pub(crate) id: String,
+    /// The CSRF token of its forms.
+    pub(crate) csrf: String,
 }
 
 /// Why a session could not be opened.
@@ -1493,7 +1533,7 @@ impl Auth {
             holder,
             SessionCookie {
                 value: format!("{}.{secret}", record.id),
-                max_age: record.expires_at.saturating_sub(now),
+                max_age: self.policy.kept_until(&record).saturating_sub(now),
                 persistent: record.remember,
             },
         )))
@@ -1568,6 +1608,7 @@ impl Auth {
         // origin too, but is a program all the same.
         let for_person =
             record.origin.starts_with(PERSON_ORIGIN) && !record.principal.name.contains('/');
+        let first_day = FirstDay::of(&record, now);
         let grant =
             (kind == SessionKind::Device && !for_person && !record.reads.is_empty()).then(|| {
                 OwnGrant {
@@ -1583,6 +1624,7 @@ impl Auth {
             remember: record.remember,
             for_person,
             grant,
+            first_day,
             presented,
         })
     }
@@ -1860,7 +1902,7 @@ impl Auth {
         }
         Ok(SessionCookie {
             value: format!("{}.{secret}", record.id),
-            max_age: record.expires_at.saturating_sub(now),
+            max_age: self.policy.kept_until(&record).saturating_sub(now),
             persistent: record.remember,
         })
     }
@@ -1884,6 +1926,126 @@ impl Auth {
             Err(error) => {
                 report(&error);
                 0
+            }
+        }
+    }
+
+    /// Signs the holder of the session `id` out of this browser. A remembered
+    /// one is locked, and the cookie to send holds the only secret that opens
+    /// it again; any other ends, and there is none.
+    pub(crate) async fn sign_out(&self, id: &str) -> Option<SessionCookie> {
+        let sessions = self.sessions.as_ref()?;
+        if let Some(devices) = &self.devices {
+            devices.signed_out(id).await;
+        }
+        let now = time::now_unix();
+        let Ok(fresh) = random_hex::<32>() else {
+            // Nothing to lock it with: it ends.
+            self.end_session(id).await;
+            return None;
+        };
+        match sessions
+            .sign_out(id, &SecretDigest(digest(&fresh)), now)
+            .await
+        {
+            Ok(SignedOut::Locked { expires_at }) => Some(SessionCookie {
+                value: format!("{id}.{fresh}"),
+                max_age: expires_at.saturating_sub(now),
+                persistent: true,
+            }),
+            Ok(SignedOut::Ended) => None,
+            Err(error) => {
+                report(&error);
+                None
+            }
+        }
+    }
+
+    /// The signed-out session this browser's `cookie` names: who and which
+    /// device, for the page that opens it again. It identifies nobody.
+    pub(crate) async fn known(&self, cookie: &str) -> Known {
+        let (Some(sessions), Some((id, secret))) = (&self.sessions, split_cookie(cookie)) else {
+            return Known::Nobody;
+        };
+        let now = time::now_unix();
+        let presented = SecretDigest(digest(secret));
+        // What is over is removed by the look itself: its name is read first.
+        let over = match sessions.session(id).await {
+            Ok(Some(record))
+                if record.remember
+                    && record.secrets.classify(&presented, now) == SecretMatch::Current =>
+            {
+                Known::Over {
+                    name: paapeos_core::credentials::holder(&record.principal.name).to_string(),
+                }
+            }
+            _ => Known::Nobody,
+        };
+        let record = match sessions.locked(id, &presented, now).await {
+            Ok(Some(record)) => record,
+            Ok(None) => return over,
+            Err(error) => {
+                report(&error);
+                return Known::Nobody;
+            }
+        };
+        let name = paapeos_core::credentials::holder(&record.principal.name).to_string();
+        match (self.still_valid(&record, now), self.csrf_for(&record.id)) {
+            (Ok(principal), Some(csrf)) => Known::Locked(Box::new(Locked {
+                name,
+                role: principal.role,
+                device: record.device,
+                id: record.id,
+                csrf,
+            })),
+            (Err(reason), _) => {
+                if let Err(error) = sessions.refuse(&record, &reason, now).await {
+                    report(&error);
+                }
+                over
+            }
+            (Ok(_), None) => Known::Nobody,
+        }
+    }
+
+    /// Opens the signed-out session of `cookie` again, for the browser that
+    /// holds it: the cookie to send, with a new secret. `Ok(None)` when it
+    /// is open already.
+    pub(crate) async fn unlock(&self, cookie: &str) -> Result<Option<SessionCookie>, OpenError> {
+        let sessions = self.sessions.as_ref().ok_or(OpenError::Unavailable)?;
+        let (id, secret) = split_cookie(cookie).ok_or(OpenError::Unavailable)?;
+        let fresh = random_hex::<32>().map_err(|_| OpenError::NoRandomness)?;
+        let now = time::now_unix();
+        let unlocked = sessions
+            .unlock(
+                id,
+                &SecretDigest(digest(secret)),
+                &SecretDigest(digest(&fresh)),
+                now,
+            )
+            .await
+            .map_err(OpenError::Sessions)?;
+        match unlocked {
+            Unlocked::Open(record) => Ok(Some(SessionCookie {
+                value: format!("{id}.{fresh}"),
+                max_age: self.policy.kept_until(&record).saturating_sub(now),
+                persistent: true,
+            })),
+            Unlocked::Already => Ok(None),
+            Unlocked::Gone => Err(OpenError::Unavailable),
+        }
+    }
+
+    /// Ends the session this browser had before another one was opened in it:
+    /// left behind, a copy of its cookie would work on, and its owner would
+    /// never present it again for the copy to be found out. Signed out and
+    /// kept, or open.
+    pub(crate) async fn replace_session(&self, caller: &Caller, cookie: Option<&str>) {
+        if let (Via::Session, Some(old)) = (caller.via, &caller.session) {
+            self.end_session(old).await;
+        } else if let Some(cookie) = cookie {
+            if let Known::Locked(known) = self.known(cookie).await {
+                self.end_session(&known.id).await;
             }
         }
     }
@@ -2881,7 +3043,11 @@ mod tests {
             .unwrap()
             .expect("a configured token");
         assert_eq!(principal.name, "phone");
-        assert_eq!(cookie.max_age, 30 * 86_400, "remembered: the idle limit");
+        assert_eq!(
+            cookie.max_age,
+            90 * 86_400,
+            "remembered: the total limit, since a session left unused waits there"
+        );
         assert!(auth
             .open_session("wrong", "", false)
             .await
@@ -2917,6 +3083,7 @@ mod tests {
             owner: None,
             grant: None,
             generation: 0,
+            first_day: None,
         };
         assert!(caller.csrf_matches(&session.csrf));
         assert!(!caller.csrf_matches(""));

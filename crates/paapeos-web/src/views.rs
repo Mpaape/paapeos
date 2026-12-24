@@ -790,6 +790,7 @@ pub(crate) fn sessions(cx: &Ctx, auth: &Auth, list: &SessionList) -> Html {
                                             span class="tags" {
                                                 @if session.current { span class="tag" { (cx.t("sessions.this_device")) } }
                                                 @if session.remember { span class="tag" { (cx.t("sessions.remembered")) } }
+                                                @if session.signed_out { span class="tag" { (cx.t("out.title")) } }
                                                 @if session.kind == SessionKind::Device { span class="tag" { (cx.t("sessions.program")) } }
                                             }
                                             // Two of the same name are told apart by when each came in.

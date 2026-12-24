@@ -6,6 +6,7 @@ mod context;
 mod controllers;
 mod diagram;
 mod icons;
+mod known_view;
 mod mcp;
 mod mcp_personal;
 mod mcp_studio;
@@ -462,6 +463,7 @@ async fn identify(State(state): State<Shared>, mut request: Request, next: Next)
                 owner,
                 grant,
                 generation,
+                first_day: session.as_ref().and_then(|device| device.first_day),
             }
         } else {
             // A device credential or an issued one is never a machine's.
@@ -497,6 +499,7 @@ async fn identify(State(state): State<Shared>, mut request: Request, next: Next)
                 owner: None,
                 grant: None,
                 generation: 0,
+                first_day: None,
             }
         }
     } else {
@@ -519,6 +522,7 @@ async fn identify(State(state): State<Shared>, mut request: Request, next: Next)
                     .roster()
                     .generation(&session.principal.name)
                     .unwrap_or(0),
+                first_day: session.first_day,
             },
             None => Caller::nobody(mode),
         }
@@ -594,7 +598,9 @@ fn audit_context(request: &Request, caller: &Caller) -> paapeos_app::audit::Audi
     let reason = headers
         .get(REASON_HEADER)
         .map(|value| String::from_utf8_lossy(value.as_bytes()).into_owned());
-    paapeos_app::audit::AuditContext::new(via, reason.as_deref()).with_kind(caller.kind)
+    paapeos_app::audit::AuditContext::new(via, reason.as_deref())
+        .with_kind(caller.kind)
+        .with_first_day(caller.first_day)
 }
 
 /// Whether the installed app's service worker keeps a copy of what `path`

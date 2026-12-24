@@ -1017,9 +1017,17 @@ fn core_catalog() -> Vec<Route> {
         .with(Access::Public),
         route(
             "POST",
+            "/login/known",
+            Page,
+            "The browser of a signed-out, remembered session opens it again or forgets it (form: csrf, next, forget); same site only",
+            || post(session::come_back),
+        )
+        .with(Access::Public),
+        route(
+            "POST",
             "/logout",
             Page,
-            "Sign out form (csrf): closes the session",
+            "Sign out form (csrf, forget): a remembered browser is signed out and kept, to come back with one button; `forget`, or any other session, ends it",
             || post(session::logout),
         )
         .with(Access::Act)

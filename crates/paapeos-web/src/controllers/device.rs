@@ -662,7 +662,7 @@ fn enrol_page_of(
 /// Whether a browser's request comes from a page of this site: its
 /// `Origin`, when it sends one, names this host, and its
 /// `Sec-Fetch-Site`, when it sends one, says `same-origin`.
-fn from_this_site(headers: &HeaderMap) -> bool {
+pub(crate) fn from_this_site(headers: &HeaderMap) -> bool {
     same_origin(headers)
         && headers
             .get("sec-fetch-site")
@@ -698,6 +698,8 @@ pub(crate) async fn enrol_redeem(
         .await
     {
         Ok(Collected::Cookie(cookie)) => {
+            let old = crate::session_cookie(&headers);
+            state.auth.replace_session(&caller, old).await;
             let to = landing_of(&state, &cookie, "/").await;
             with_cookie(Redirect::to(&to).into_response(), &cookie.header())
         }
@@ -1088,11 +1090,8 @@ pub(crate) async fn waiting_page(
     };
     match collected {
         Ok(Collected::Cookie(session)) => {
-            // The session this browser had before, if any, ends: it would
-            // stay valid, out of the owner's sight, for whoever copied it.
-            if let (Via::Session, Some(old)) = (caller.via, &caller.session) {
-                state.auth.end_session(old).await;
-            }
+            let old = crate::session_cookie(&headers);
+            state.auth.replace_session(&caller, old).await;
             let to = landing_of(&state, &session, &next).await;
             let response = with_cookie(Redirect::to(&to).into_response(), &session.header());
             with_cookie(response, &SessionCookie::clear_device_login())

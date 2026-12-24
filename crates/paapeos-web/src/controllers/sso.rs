@@ -3,7 +3,7 @@
 //! callback, which opens the same kind of session a token opens, and the
 //! provider may end sessions with a back-channel logout.
 
-use crate::auth::{fresh_secret, Caller, OpenError, SessionCookie, Via};
+use crate::auth::{fresh_secret, Caller, Known, OpenError, SessionCookie, Via};
 use crate::controllers::device::place_of;
 use crate::views::{self, LoginProblem};
 use crate::{cookie_value, page, safe_local_path, same_origin, Shared};
@@ -144,6 +144,11 @@ pub(crate) async fn start(
         Ok(started) => {
             if let (Via::Session, Some(old)) = (caller.via, &caller.session) {
                 sso.replacing(&secrets.state, old);
+            } else if let Some(cookie) = crate::session_cookie(&headers) {
+                // Signed out and kept: somebody signs in anew in its place.
+                if let Known::Locked(known) = state.auth.known(cookie).await {
+                    sso.replacing(&secrets.state, &known.id);
+                }
             }
             // A page and not a redirect: the form's submission ends here, on
             // this site, and the way to the provider is a new navigation,

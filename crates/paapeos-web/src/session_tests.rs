@@ -1275,7 +1275,8 @@ async fn a_remembered_device_stays_signed_in_when_the_server_restarts() {
         );
         assert!(login.body.contains("90 days") && login.body.contains("30 days"));
         let (cookie, header) = sign_in(&server, OPERATOR, PHONE, true).await;
-        assert_eq!(max_age(&header), 30 * DAY, "remembered: the idle limit");
+        // Left unused it is signed out and kept there, until its limit.
+        assert_eq!(max_age(&header), 90 * DAY, "remembered: the total limit");
         for attribute in ["HttpOnly", "Secure", "SameSite=Strict", "Path=/"] {
             assert!(header.contains(attribute), "{header}");
         }
@@ -3149,3 +3150,5 @@ async fn a_member_let_in_grants_their_own_program_their_messages() {
 
 #[path = "connecting_tests.rs"]
 mod connecting_tests;
+#[path = "known_tests.rs"]
+mod known_tests;

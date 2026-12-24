@@ -12,7 +12,7 @@ fn attribute(tag: &str, attribute: &str) -> Option<String> {
 /// What a browser sends of the form of `page` that posts to `action`: the
 /// fields drawn, with `typed` in its password field when it has one, and
 /// `more` for what is chosen or pressed.
-fn drawn(page: &str, action: &str, typed: &str, more: &str) -> String {
+pub(super) fn drawn(page: &str, action: &str, typed: &str, more: &str) -> String {
     let form = page
         .split("<form ")
         .skip(1)
@@ -35,11 +35,11 @@ fn drawn(page: &str, action: &str, typed: &str, more: &str) -> String {
     format!("{}{more}", sent.trim_start_matches('&'))
 }
 
-async fn open(server: &Router, cookie: &str, path: &str) -> Answer {
+pub(super) async fn open(server: &Router, cookie: &str, path: &str) -> Answer {
     call(server, "GET", path, &[("cookie", cookie)], "").await
 }
 
-async fn house(roster: &str) -> (Router, String, Arc<MemoryStore>) {
+pub(super) async fn house(roster: &str) -> (Router, String, Arc<MemoryStore>) {
     let store = Arc::new(MemoryStore::default());
     let server = server_with_people(&store, roster).await;
     let (phone, _) = sign_in(&server, OPERATOR, PHONE, true).await;
