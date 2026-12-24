@@ -287,6 +287,12 @@ impl Browser {
                 let mut request = params["request"].clone();
                 // Told apart by DevTools because it is never sent.
                 request["urlFragment"].take();
+                // The one body that may hold an invitation's ticket (ADR 86).
+                let url = request["url"].as_str().unwrap_or_default();
+                if url.ends_with("/device/enrol/name") {
+                    request["postData"].take();
+                    request["postDataEntries"].take();
+                }
                 self.requests.push(request.to_string());
             }
             Some("Fetch.requestPaused") => {
@@ -302,7 +308,8 @@ impl Browser {
                     return;
                 };
                 let path = path.split('#').next().unwrap_or_default();
-                let (headers, body) = fetch(self.behind, path).expect("the lab answers");
+                let form = params["request"]["postData"].as_str();
+                let (headers, body) = asked_of(self.behind, path, form).expect("the lab answers");
                 let headers: Vec<_> = headers
                     .iter()
                     .map(|(name, value)| serde_json::json!({"name": name, "value": value}))
@@ -583,11 +590,19 @@ type Headers = Vec<(String, String)>;
 
 /// The headers and the body that answer a plain `GET` to `port`.
 fn fetch(port: u16, path: &str) -> Option<(Headers, Vec<u8>)> {
+    asked_of(port, path, None)
+}
+
+/// The same, or what answers a `POST` of `form`.
+fn asked_of(port: u16, path: &str, form: Option<&str>) -> Option<(Headers, Vec<u8>)> {
     let mut stream = TcpStream::connect(("127.0.0.1", port)).ok()?;
     stream.set_read_timeout(Some(PATIENCE)).ok()?;
+    let (method, form) = form.map_or(("GET", ""), |form| ("POST", form));
     write!(
         stream,
-        "GET {path} HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\n\r\n"
+        "{method} {path} HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\n\
+         Content-Type: application/x-www-form-urlencoded\r\nContent-Length: {}\r\n\r\n{form}",
+        form.len()
     )
     .ok()?;
     let mut reader = BufReader::new(stream);
@@ -2879,8 +2894,8 @@ fn a_home_whose_session_ended_says_so() {
 const HELD: &str = "JSON.parse(sessionStorage.getItem('paapeos.invitation'))";
 
 /// On the page of an invitation, on Android: a reloaded tab still offers to
-/// open and to get the application, until its ten minutes are over.
-fn survives_a_reload_and_not_ten_minutes(browser: &mut Browser, ticket: &str) {
+/// open and to get the application, until no invitation can be good any more.
+fn survives_a_reload_and_not_a_day(browser: &mut Browser, ticket: &str) {
     const FRESH: &str = "!window.old && document.readyState === 'complete'";
     let reload = |browser: &mut Browser| {
         browser.eval("window.old = true");
@@ -2889,35 +2904,37 @@ fn survives_a_reload_and_not_ten_minutes(browser: &mut Browser, ticket: &str) {
     };
     let offers = "[document.querySelector('[data-enrol-app]').hidden, \
                   document.querySelector('[data-enrol-get]').hidden, \
-                  document.querySelector('[data-enrol-over]').hidden, \
+                  document.querySelector('[data-enrol-missing]').hidden, \
                   [...document.querySelectorAll('input[name=ticket]')].map(i => i.value)]";
-    let link = "document.querySelector('[data-enrol-app] a').href";
+    let link = "document.querySelector('[data-enrol-app]').href";
     let before = browser.eval(link);
+    let whom = "document.querySelector('h1').textContent.startsWith('Invitation for ')";
+    browser.wait_for("whom it is for", whom);
     reload(browser);
-    assert_eq!(
-        browser.eval(offers),
-        serde_json::json!([false, false, true, [ticket, ticket, ticket]])
-    );
+    let good = serde_json::json!([false, false, true, [ticket, ticket]]);
+    assert_eq!(browser.eval(offers), good);
     assert_eq!(browser.eval(link), before);
-    let left = browser.eval("document.querySelector('[data-enrol-left]').textContent");
-    assert!(left.as_str().is_some_and(|left| left.contains("10")));
+    browser.wait_for("whom it is for", whom);
     // Near the end it still does; past it, it does not, and says what to
     // do, however often it is reloaded.
-    for (seconds, over) in [(540, false), (601, true)] {
+    let seen = |browser: &mut Browser, seconds: u32| {
         browser.eval(&format!(
             "sessionStorage.setItem('paapeos.invitation', \
-             JSON.stringify({{ticket: '{ticket}', seen: Date.now() - {seconds} * 1000}}))"
+             JSON.stringify({{ticket: '{ticket}', name: 'Ana', seen: Date.now() - {seconds} * 1000}}))"
         ));
-        reload(browser);
-        let filled = if over { "" } else { ticket };
-        let shown = serde_json::json!([over, over, !over, [filled, filled, filled]]);
-        assert_eq!(browser.eval(offers), shown, "{seconds} seconds");
-    }
+        browser.eval("window.old = true");
+        browser.call("Page.reload", serde_json::json!({}));
+    };
+    seen(browser, 86_340);
+    browser.wait_for("the page again", FRESH);
+    assert_eq!(browser.eval(offers), good, "a minute before");
+    seen(browser, 86_401);
+    let over = "document.querySelector('h1').textContent === 'Invitation expired' \
+                && document.querySelector('input[name=name]').value === 'Ana'";
+    browser.wait_for("that it is over", over);
+    browser.wait_for("the page again", FRESH);
     reload(browser);
-    assert_eq!(
-        browser.eval(offers),
-        serde_json::json!([true, true, false, ["", "", ""]])
-    );
+    browser.wait_for("that it is over, again", over);
     let kept = browser.eval("sessionStorage.getItem('paapeos.invitation')");
     assert!(!kept.as_str().unwrap_or_default().contains(ticket));
     browser.shot("invitation-over");
@@ -2994,7 +3011,7 @@ fn an_invitation_offers_the_application_on_android_and_no_request_holds_its_secr
         assert_eq!(browser.eval("location.href"), page.as_str());
         if offered {
             assert_eq!(
-                browser.eval("document.querySelector('[data-enrol-app] a').href"),
+                browser.eval("document.querySelector('[data-enrol-app]').href"),
                 format!(
                     "intent://paapeos.homelab.example/device/enrol/{ticket}\
                      #Intent;scheme=paapeos;package=org.paapeos.android;end"
@@ -3002,14 +3019,14 @@ fn an_invitation_offers_the_application_on_android_and_no_request_holds_its_secr
                 .as_str()
             );
             browser.shot("invitation-android");
-            survives_a_reload_and_not_ten_minutes(&mut browser, &ticket);
+            survives_a_reload_and_not_a_day(&mut browser, &ticket);
         }
-        // An iPhone installs it from its browser: its steps, and no file.
-        let steps = "[document.querySelector('[data-enrol-apple]').hidden, \
-                     document.querySelector('[data-enrol-get]').hidden]";
+        // Another device gets the applications' page, and no file.
+        let page_of_them = "[document.querySelector('[data-enrol-apps]').hidden, \
+                             document.querySelector('[data-enrol-get]').hidden]";
         if !offered {
-            let shown = serde_json::json!([agent != IPHONE, true]);
-            assert_eq!(browser.eval(steps), shown, "{agent}");
+            let shown = serde_json::json!([false, true]);
+            assert_eq!(browser.eval(page_of_them), shown, "{agent}");
         }
         if agent == IPHONE {
             browser.shot("invitation-iphone");
@@ -3045,4 +3062,297 @@ fn an_invitation_offers_the_application_on_android_and_no_request_holds_its_secr
         "document.readyState === 'complete' && sessionStorage.length === 0",
     );
     browser.nothing_went_wrong("the usual button");
+}
+
+/// A home that answers a request, takes it back, adds a device, invites a
+/// user, signs out and comes back (ADR 86), in Portuguese: one gesture each,
+/// with another browser as the other device.
+#[test]
+fn a_home_lets_devices_and_users_in_and_comes_back_with_one_gesture() {
+    let Ok(chromium) = std::env::var("PAAPEOS_SHELL_CHROMIUM") else {
+        eprintln!("skipped: PAAPEOS_SHELL_CHROMIUM is not set");
+        return;
+    };
+    let lab = Lab::start(None);
+    let mut home = Browser::start(&chromium);
+    let mut other = Browser::start(&chromium);
+    for browser in [&mut home, &mut other] {
+        browser.call(
+            "Network.setExtraHTTPHeaders",
+            serde_json::json!({ "headers": { "Accept-Language": "pt" } }),
+        );
+    }
+    other.emulate(390, 844, true, false);
+    // The computer comes first: it is then the only device.
+    for (width, height, phone) in [(1280, 800, false), (360, 740, true)] {
+        home.emulate(width, height, phone, false);
+        sign_in(&mut home, &lab.url, &lab.token);
+        home.wait_for(
+            "its script",
+            "window.paapeosShell && paapeosShell.addDevice",
+        );
+        if !phone {
+            home.wait_for(
+                "the address on a computer with a single device",
+                "document.querySelector('.dv-add .dv-qr')",
+            );
+            home.click("its X", ".dv-add .x");
+        }
+        walk_a_request(&mut home, &mut other, &lab.url, (width, height), phone);
+        walk_another_device(&mut home, &mut other, (width, height));
+        walk_an_invitation(&mut home, &mut other, (width, height));
+        walk_out_and_back(&mut home, (width, height));
+    }
+}
+
+/// The panel over the home: nothing of it is outside the screen, at this
+/// height and, on a phone, on the shortest one.
+fn panel_in_sight(browser: &mut Browser, what: &str, (width, height): (u32, u32)) {
+    let phone = width < 721;
+    for tall in if phone {
+        vec![640, height]
+    } else {
+        vec![height]
+    } {
+        browser.emulate(width, tall, phone, false);
+        // It rises into its place.
+        std::thread::sleep(Duration::from_millis(600));
+        let out = browser.eval(
+            "[...document.querySelectorAll('.dv-card, .dv-head h2, .dv-acts button, .dv-acts input, .dv-last button')] \
+             .filter(e => { const r = e.getBoundingClientRect(); \
+               return r.left < -1 || r.top < -1 || r.right > innerWidth + 1 || r.bottom > innerHeight + 1; }) \
+             .map(e => e.tagName + ' ' + e.className + ' ' + e.textContent.slice(0, 30)).join(' | ')",
+        );
+        assert_eq!(out, "", "{what} at {width} by {tall}");
+        assert_eq!(sticking_out(browser), "", "{what} at {width} by {tall}");
+        browser.shot(&format!("{width}x{tall}-{}", what.replace(' ', "-")));
+    }
+}
+
+/// Keeps what the server gives this page for `path`, which a person reads
+/// with a camera or sends to somebody.
+fn keep_given(browser: &mut Browser, path: &str) {
+    browser.eval(&format!(
+        "(real => {{ window.given = null; window.fetch = async (...asked) => {{ const answer = await real(...asked); \
+         if (String(asked[0]).endsWith('{path}') && answer.ok) answer.clone().json().then(given => {{ window.given = given.url; }}); \
+         return answer; }}; }})(window.fetch.bind(window))"
+    ));
+}
+
+fn given(browser: &mut Browser) -> String {
+    browser.wait_for("the address", "window.given");
+    browser.eval("window.given").as_str().unwrap().to_owned()
+}
+
+/// The code the other device shows, once it asked.
+fn code_shown(browser: &mut Browser) -> String {
+    browser.wait_for(
+        "a code",
+        "document.readyState === 'complete' && document.querySelector('.moon.code')",
+    );
+    let code = browser.eval("document.querySelector('.moon.code').textContent.trim()");
+    code.as_str().expect("a code").to_owned()
+}
+
+fn walk_a_request(
+    home: &mut Browser,
+    other: &mut Browser,
+    base: &str,
+    size: (u32, u32),
+    phone: bool,
+) {
+    other.call("Network.clearBrowserCookies", serde_json::json!({}));
+    other.open(&format!("{base}/login?with=device"));
+    other.wait_for(
+        "the sign-in page",
+        "document.readyState === 'complete' && document.querySelector('input[name=name]')",
+    );
+    other.eval(
+        "document.querySelector('input[name=name]').value = 'Beto'; \
+         document.querySelector('.button.primary').click()",
+    );
+    let code = code_shown(other);
+    let asked = Instant::now();
+    let codes = "document.querySelector('.dv-codes button')";
+    home.wait_for("the request over the home", codes);
+    let after = asked.elapsed();
+    assert!(after < Duration::from_secs(4), "{after:?}");
+    assert_eq!(
+        home.eval("document.activeElement === document.body"),
+        true,
+        "it takes no focus"
+    );
+    let right = format!("document.querySelector('.dv-codes button[aria-label=\"{code}\"]')");
+    // A finger that was coming down for the home answers nothing.
+    if phone {
+        tap_on(home, &right);
+    } else {
+        home.eval(&format!("{right}.click()"));
+    }
+    std::thread::sleep(Duration::from_millis(300));
+    assert_eq!(
+        home.eval(&format!(
+            "!!{right} && document.querySelector('#notice').hidden"
+        )),
+        true,
+        "a tap in the first second"
+    );
+    home.wait_for(
+        "the codes to wake",
+        &format!("{right} && !{right}.disabled"),
+    );
+    panel_in_sight(home, "request", size);
+    if phone {
+        tap_on(home, &right);
+    } else {
+        home.eval(&format!("{right}.click()"));
+    }
+    home.wait_for(
+        "the line that says so",
+        "document.querySelector('#notice[data-kind=approved]:not([hidden])')",
+    );
+    let line = home.eval("document.querySelector('#notice').innerText");
+    let line = line.as_str().unwrap_or_default();
+    for said in ["Acesso aprovado", "Beto · Membro", "Desfazer"] {
+        assert!(line.contains(said), "{said}: {line}");
+    }
+    home.shot(&format!("{}-approved", size.0));
+    other.wait_for(
+        "the home of the other device",
+        "location.pathname === '/shell' && window.paapeosShell && paapeosShell.look",
+    );
+    home.click("Undo", "#notice button");
+    home.wait_for(
+        "that it was undone",
+        "document.querySelector('#notice[data-kind=removed]:not([hidden])')",
+    );
+    let line = home.eval("document.querySelector('#notice').innerText");
+    assert!(
+        line.as_str()
+            .is_some_and(|line| line.contains("Acesso removido")),
+        "{line}"
+    );
+    other.wait_for(
+        "that it is out",
+        "location.pathname === '/login' && document.querySelector('h1') \
+         && document.querySelector('h1').textContent === 'Acesso removido'",
+    );
+    other.shot(&format!("{}-removed", size.0));
+}
+
+fn walk_another_device(home: &mut Browser, other: &mut Browser, size: (u32, u32)) {
+    keep_given(home, "/device/offer");
+    home.click("Add device", "#b-add");
+    home.wait_for("its panel", "document.querySelector('.dv-add .dv-qr')");
+    let title = home.eval("document.querySelector('.dv h2').textContent");
+    assert_eq!(title, "Adicionar dispositivo");
+    panel_in_sight(home, "add", size);
+    let address = given(home);
+    other.call("Network.clearBrowserCookies", serde_json::json!({}));
+    other.open(&address);
+    // Nothing is typed there: it asks at once.
+    let code = code_shown(other);
+    home.wait_for(
+        "the same panel, asking",
+        "document.querySelector('.dv-code')",
+    );
+    assert_eq!(
+        home.eval("document.querySelectorAll('.dv-codes').length"),
+        0,
+        "its code is typed like any other"
+    );
+    home.wait_for(
+        "the field to wake",
+        "!document.querySelector('.dv-code').disabled",
+    );
+    panel_in_sight(home, "typed", size);
+    home.eval("document.querySelector('.dv-code').focus()");
+    home.type_text(&code);
+    home.enter();
+    home.wait_for(
+        "the line that says so",
+        "document.querySelector('#notice[data-kind=approved]:not([hidden])')",
+    );
+    other.wait_for(
+        "the home of the new device",
+        "location.pathname === '/shell'",
+    );
+}
+
+fn walk_an_invitation(home: &mut Browser, other: &mut Browser, size: (u32, u32)) {
+    let name = format!("Caio {}", size.0);
+    keep_given(home, "/device/invitations");
+    home.click("Add device", "#b-add");
+    home.click("Invite user", ".dv-add .dv-last button");
+    home.wait_for("the name", "document.querySelector('.dv-field input')");
+    let title = home.eval("document.querySelector('.dv h2').textContent");
+    assert_eq!(title, "Convidar usuário");
+    panel_in_sight(home, "invite", size);
+    home.eval("document.querySelector('.dv-field input').focus()");
+    home.type_text(&name);
+    home.enter();
+    home.wait_for(
+        "the invitation",
+        "document.querySelector('.dv-made .dv-qr')",
+    );
+    panel_in_sight(home, "invited", size);
+    let link = given(home);
+    home.click("its X", ".dv-made .x");
+    other.call("Network.clearBrowserCookies", serde_json::json!({}));
+    other.open("about:blank");
+    other.wait_for("a blank page", "location.href === 'about:blank'");
+    other.open(&link);
+    other.wait_for(
+        "their own name",
+        &format!("document.querySelector('h1') && document.querySelector('h1').textContent === 'Convite para {name}'"),
+    );
+    assert_eq!(
+        other.eval("location.hash"),
+        "",
+        "the ticket left the address"
+    );
+    other.shot(&format!("{}-invitation", size.0));
+    other.click("Sign in", "form[data-enrol] button");
+    other.wait_for(
+        "the home of who was invited",
+        "location.pathname === '/shell'",
+    );
+}
+
+fn walk_out_and_back(home: &mut Browser, size: (u32, u32)) {
+    if size.0 < 721 {
+        // A phone's bar has no menu: it is in Settings.
+        home.eval("paapeosShell.open('settings')");
+        home.click("the account", "#wins .sb[data-cat='account']");
+        home.wait_for(
+            "the account",
+            "document.querySelector('#wins [data-pane=\"account\"]:not([hidden])')",
+        );
+        home.click("Sign out", "#wins [data-pane='account'] form button");
+    } else {
+        home.click("the menu", "#b-brand");
+        home.click("Sign out", ".menu form[action='/logout'] button");
+    }
+    home.wait_for(
+        "who signed out here",
+        "document.readyState === 'complete' && document.querySelector('h1') \
+         && document.querySelector('h1').textContent === 'Sessão encerrada'",
+    );
+    let shown = home.eval("document.querySelector('main').innerText");
+    let shown = shown.as_str().unwrap_or_default();
+    for said in [
+        "Administrador",
+        "Entrar",
+        "Outro usuário",
+        "Esquecer este dispositivo",
+    ] {
+        assert!(shown.contains(said), "{said}: {shown}");
+    }
+    assert_eq!(sticking_out(home), "");
+    home.shot(&format!("{}-signed-out", size.0));
+    home.click("Sign in", ".acts .button.primary");
+    home.wait_for(
+        "the home again",
+        "location.pathname === '/shell' && window.paapeosShell && paapeosShell.addDevice",
+    );
 }

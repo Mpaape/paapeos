@@ -6,7 +6,7 @@
 mod support;
 
 use reqwest::header::{COOKIE, LOCATION, ORIGIN, SET_COOKIE};
-use serde_json::Value;
+use serde_json::{json, Value};
 use std::fmt::Write as _;
 use std::path::PathBuf;
 use std::process::{Child, Command, Stdio};
@@ -515,4 +515,217 @@ async fn a_program_is_still_approved_by_its_link() {
         .await
         .unwrap();
     assert!(credential["access_token"].is_string(), "{credential}");
+}
+
+/// The script of a signed-in browser's home: it asks with the CSRF token of
+/// its session.
+struct Home<'a> {
+    browser: &'a mut Browser,
+    csrf: String,
+}
+
+impl Home<'_> {
+    async fn of(browser: &mut Browser) -> Home<'_> {
+        let (status, page) = browser.open("/sessions").await;
+        assert_eq!(status, 200, "{page}");
+        let csrf = hidden(&page, "csrf").unwrap();
+        Home { browser, csrf }
+    }
+
+    /// The answer's status, and its body or null.
+    async fn ask(&mut self, method: &str, path: &str, body: &Value) -> (u16, Value) {
+        let url = format!("{}/api/v1/device/{path}", self.browser.base);
+        let request = self
+            .browser
+            .client
+            .request(method.parse().unwrap(), url)
+            .header("x-csrf-token", &self.csrf)
+            .header(ORIGIN, &self.browser.base);
+        let request = match method {
+            "POST" => request.json(body),
+            _ => request,
+        };
+        let (status, text) = self.browser.go(request).await;
+        (status, serde_json::from_str(&text).unwrap_or(Value::Null))
+    }
+
+    async fn look(&mut self) -> Value {
+        let (status, now) = self.ask("GET", "requests", &Value::Null).await;
+        assert_eq!(status, 200, "{now}");
+        now
+    }
+
+    /// Answers the request that waits with `code`: what is said of it.
+    async fn let_in(&mut self, code: &str) -> Value {
+        let now = self.look().await;
+        let id = now["requests"][0]["id"].as_str().expect("a request");
+        let (status, given) = self
+            .ask(
+                "POST",
+                &format!("requests/{id}"),
+                &json!({ "answer": code }),
+            )
+            .await;
+        assert_eq!(status, 200, "{given}");
+        given["approved"].clone()
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_request_is_answered_on_the_home_and_undone() {
+    let (server, mut operator) = Server::with_operator("home").await;
+    let mut phone = Browser::at(&server, NEARER);
+    let code = phone.ask(&[("name", "Bo")]).await;
+    let mut home = Home::of(&mut operator).await;
+    let now = home.look().await;
+    let one = &now["requests"][0];
+    assert_eq!(
+        (&one["answer"], &one["local"], &one["role"]),
+        (&json!("choose"), &json!(true), &json!("member")),
+        "{one}"
+    );
+    assert!(
+        one["choices"].as_array().unwrap().contains(&json!(code)),
+        "{one}"
+    );
+    let approved = home.let_in(&code).await;
+    assert_eq!(approved["line"], "Bo · Member");
+    phone.goes_on().await;
+    assert_eq!(phone.who().await, ("bo".into(), "member".into()));
+
+    let id = approved["id"].as_str().unwrap();
+    let undo = format!("approvals/{id}/undo");
+    let (status, gone) = home.ask("POST", &undo, &json!({})).await;
+    assert_eq!(status, 200, "{gone}");
+    assert_eq!(phone.open("/api/v1/whoami").await.0, 401);
+    let (_, state) = phone.open("/login/device/state").await;
+    assert!(state.contains("\"removed\""), "{state}");
+    let (_, page) = phone.open("/login").await;
+    assert!(page.contains("Access removed"), "{page}");
+    // The user this approval made goes with it; the audit keeps both.
+    let (_, people) = operator.open("/settings/people").await;
+    assert!(!people.contains("people/bo"), "{people}");
+    let audit = server.audit(&mut operator).await;
+    for action in ["device.request", "device.approve", "session.revoke"] {
+        assert!(audit.contains(action), "{action}: {audit}");
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_device_of_ones_own_is_added_by_an_address_and_a_typed_code() {
+    let (server, mut operator) = Server::with_operator("add").await;
+    let mut home = Home::of(&mut operator).await;
+    let (status, offer) = home.ask("POST", "offer", &json!({})).await;
+    assert_eq!(status, 200, "{offer}");
+    let marker = offer["url"].as_str().unwrap().split("add=").nth(1).unwrap();
+
+    let mut computer = Browser::at(&server, NEARER);
+    let (_, page) = computer.open(&format!("/login?add={marker}")).await;
+    assert!(page.contains("data-ask") && !page.contains("ops"), "{page}");
+    let code = computer.ask(&[("add", marker)]).await;
+    let mut late = Browser::at(&server, "192.168.0.43");
+    let (status, page) = late.send("/login/device", &[("add", marker)]).await;
+    assert_eq!(status, 409, "{page}");
+
+    let now = home.look().await;
+    let one = &now["requests"][0];
+    assert_eq!(
+        (&one["added"], &one["answer"], &one["choices"]),
+        (&json!(true), &json!("type"), &Value::Null),
+        "the address has no power: {one}"
+    );
+    assert_eq!(now["offer"]["contested"], true, "{now}");
+    home.let_in(&code).await;
+    computer.goes_on().await;
+    assert_eq!(computer.who().await, ("ops".into(), "operator".into()));
+
+    // Let in today, it makes no administrator and invites nobody as one.
+    let mut young = Home::of(&mut computer).await;
+    let more = json!({ "name": "Eve", "role": "operator" });
+    let (status, refused) = young.ask("POST", "invitations", &more).await;
+    assert_eq!(
+        (status, &refused["code"]),
+        (403, &json!("first_day")),
+        "{refused}"
+    );
+    let (_, people) = operator.open("/settings/people").await;
+    assert!(!people.contains("people/eve"), "{people}");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_user_is_invited_by_a_link_that_is_used_once() {
+    let (server, mut operator) = Server::with_operator("invite").await;
+    let mut home = Home::of(&mut operator).await;
+    let asked = json!({ "name": "Ana Lima", "role": "member" });
+    let (status, made) = home.ask("POST", "invitations", &asked).await;
+    assert_eq!(status, 200, "{made}");
+    let ticket = made["url"].as_str().unwrap().split('#').nth(1).unwrap();
+    let mut phone = Browser::at(&server, FAR);
+    let (status, name) = phone
+        .send("/device/enrol/name", &[("ticket", ticket)])
+        .await;
+    assert_eq!((status, name.as_str()), (200, "{\"name\":\"Ana Lima\"}"));
+    let (status, page) = phone.send("/device/enrol", &[("ticket", ticket)]).await;
+    assert_eq!(status, 200, "{page}");
+    assert_eq!(phone.who().await, ("ana-lima".into(), "member".into()));
+    let mut second = Browser::at(&server, FAR);
+    let (status, _) = second
+        .send("/device/enrol/name", &[("ticket", ticket)])
+        .await;
+    assert_eq!(status, 410, "used");
+    let (status, _) = second.send("/device/enrol", &[("ticket", ticket)]).await;
+    assert_eq!(status, 410);
+    assert_eq!(second.open("/api/v1/whoami").await.0, 401);
+
+    // Taken back before it is used, with the user it made.
+    let asked = json!({ "name": "Caio", "role": "member" });
+    let (_, made) = home.ask("POST", "invitations", &asked).await;
+    let path = format!("invitations/{}", made["id"].as_str().unwrap());
+    let (status, _) = home.ask("DELETE", &path, &Value::Null).await;
+    assert_eq!(status, 204);
+    let ticket = made["url"].as_str().unwrap().split('#').nth(1).unwrap();
+    let (status, _) = second.send("/device/enrol", &[("ticket", ticket)]).await;
+    assert_eq!(status, 410);
+    let (_, people) = operator.open("/settings/people").await;
+    assert!(
+        people.contains("people/ana-lima") && !people.contains("people/caio"),
+        "{people}"
+    );
+    let audit = server.audit(&mut operator).await;
+    for action in ["device.invite", "device.enrol", "device.invite_cancel"] {
+        assert!(audit.contains(action), "{action}: {audit}");
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_browser_that_signed_out_is_nobody_until_it_comes_back() {
+    let (server, _operator) = Server::with_operator("locked").await;
+    let mut phone = Browser::at(&server, NEARER);
+    let fields = [("token", TOKEN), ("remember", "on")];
+    assert_eq!(phone.send("/login", &fields).await.0, 303);
+    let before = phone.cookies.clone();
+    let (_, page) = phone.open("/sessions").await;
+    let csrf = hidden(&page, "csrf").unwrap();
+    phone.send("/logout", &[("csrf", &csrf)]).await;
+    assert_eq!(phone.open("/api/v1/whoami").await.0, 401);
+    let (_, page) = phone.open("/login").await;
+    assert!(
+        page.contains("Signed out") && page.contains("Forget this device"),
+        "{page}"
+    );
+    let csrf = hidden(&page, "csrf").unwrap();
+    // Not without what its page drew.
+    phone.send("/login/known", &[("csrf", "0")]).await;
+    assert_eq!(phone.open("/api/v1/whoami").await.0, 401);
+    let (status, to) = phone.send("/login/known", &[("csrf", &csrf)]).await;
+    assert_eq!(status, 303, "{to}");
+    assert_eq!(phone.who().await, ("ops".into(), "operator".into()));
+    let audit = server.audit(&mut phone).await;
+    for action in ["session.lock", "session.unlock"] {
+        assert!(audit.contains(action), "{action}: {audit}");
+    }
+    // The cookie from before it signed out opens nothing, and ends it all.
+    let mut copy = Browser::at(&server, FAR);
+    copy.cookies = before;
+    assert_eq!(copy.open("/api/v1/whoami").await.0, 401);
 }
