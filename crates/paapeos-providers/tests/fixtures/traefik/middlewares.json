@@ -44,6 +44,82 @@
     "type": "chain"
   },
   {
+    "forwardAuth": {
+      "address": "http://192.0.2.24:80/verify",
+      "maxResponseBodySize": -1,
+      "maxBodySize": -1
+    },
+    "status": "enabled",
+    "usedBy": [
+      "tasks@file"
+    ],
+    "name": "other-sign-in@file",
+    "provider": "file",
+    "type": "forwardauth"
+  },
+  {
+    "forwardAuth": {
+      "address": "http://paapeos.internal:18090/forward-auth",
+      "trustForwardHeader": false,
+      "authResponseHeaders": [
+        "Remote-User",
+        "Remote-Name",
+        "Remote-Groups",
+        "Remote-Email"
+      ],
+      "authRequestHeaders": [
+        "Cookie",
+        "Accept",
+        "Sec-Fetch-Mode",
+        "Sec-Fetch-Dest",
+        "Sec-WebSocket-Key"
+      ],
+      "maxResponseBodySize": -1,
+      "maxBodySize": -1
+    },
+    "status": "enabled",
+    "name": "paapeos-asks@file",
+    "provider": "file",
+    "type": "forwardauth"
+  },
+  {
+    "headers": {
+      "customRequestHeaders": {
+        "Remote-Email": "",
+        "Remote-Groups": "",
+        "Remote-Name": "",
+        "Remote-User": "",
+        "Remote.Email": "",
+        "Remote.Groups": "",
+        "Remote.Name": "",
+        "Remote.User": "",
+        "Remote_Email": "",
+        "Remote_Groups": "",
+        "Remote_Name": "",
+        "Remote_User": ""
+      }
+    },
+    "status": "enabled",
+    "name": "paapeos-no-names@file",
+    "provider": "file",
+    "type": "headers"
+  },
+  {
+    "chain": {
+      "middlewares": [
+        "paapeos-no-names@file",
+        "paapeos-asks@file"
+      ]
+    },
+    "status": "enabled",
+    "usedBy": [
+      "diary@file"
+    ],
+    "name": "paapeos-sign-in@file",
+    "provider": "file",
+    "type": "chain"
+  },
+  {
     "headers": {
       "customResponseHeaders": {
         "X-House": "yes"
