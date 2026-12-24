@@ -346,12 +346,8 @@ impl Apps {
             Err(AppError::Refused(refusal)) => Err(refusal),
             Err(error) => return Err(error),
         };
-        let personal = record
-            .as_ref()
-            .ok()
-            .and_then(|record| record.app.manifest.action(to.action))
-            .is_some_and(|declared| declared.personal);
-        let sending = self.send_known(record, personal, actor, to, length, pieces, tx);
+        let personal = is_personal(record.as_ref().ok(), to);
+        let sending = self.send_known(record, actor, to, length, pieces, tx);
         match crate::audit::current().filter(|_| personal) {
             Some(context) => {
                 let context = crate::audit::AuditContext {
@@ -364,18 +360,21 @@ impl Apps {
         }
     }
 
-    #[allow(clippy::too_many_arguments)]
     async fn send_known(
         &self,
         record: Result<AppRecord, AppRefusal>,
-        personal: bool,
         actor: &Principal,
         to: FileFor<'_>,
         length: Option<u64>,
         pieces: &mut dyn Pieces,
         tx: &Texts<'_>,
     ) -> Result<String, AppError> {
-        let id = clean_to(to.app, 32);
+        let personal = is_personal(record.as_ref().ok(), to);
+        // Of an app that is there, its id; of any other, what was asked for.
+        let id = record.as_ref().map_or_else(
+            |_| clean_to(to.app, 32),
+            |record| record.app.id().to_string(),
+        );
         let verb = if personal {
             acts::personal_verb(&id)
         } else {
@@ -447,7 +446,9 @@ impl Apps {
             return Err(about(Problem::TooLarge).await);
         }
         let mut counted = Counted::new(pieces, param.max_bytes());
-        let kind = match counted.head().await {
+        // A device that sends nothing holds a place no longer than a file may.
+        let head = tokio::time::timeout(FILE_TIME, counted.head());
+        let kind = match head.await.unwrap_or(Err(Problem::NotSent)) {
             Ok(head) => sent_kind(head).filter(|(kind, _)| param.takes().contains(kind)),
             Err(problem) => return Err(about(problem).await),
         };
@@ -614,6 +615,13 @@ impl Apps {
             _ => Err(no_picture()),
         }
     }
+}
+
+/// Whether the file is for an action about the caller's own data.
+fn is_personal(record: Option<&AppRecord>, to: FileFor<'_>) -> bool {
+    record
+        .and_then(|record| record.app.manifest.action(to.action))
+        .is_some_and(|declared| declared.personal)
 }
 
 /// The handle the app gave, when its answer has one of the right form.

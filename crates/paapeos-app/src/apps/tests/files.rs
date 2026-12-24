@@ -252,6 +252,28 @@ async fn one_file_at_a_time_for_a_person_and_a_few_for_the_server() {
     send(&w, &people[0], sheet, Sent::whole(PNG)).await.unwrap();
 }
 
+/// A device that connects and says nothing.
+struct Silent;
+
+#[async_trait]
+impl Pieces for Silent {
+    async fn next(&mut self) -> ProviderResult<Option<Vec<u8>>> {
+        std::future::pending().await
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_device_that_sends_nothing_gives_its_place_back() {
+    let w = app().await;
+    let person = kid();
+    let sent = w
+        .apps
+        .send_file(to("scan", "sheet"), None, &mut Silent, &w.tx_for(&person))
+        .await;
+    assert_eq!(refusal(sent.unwrap_err()).kind, AppRefusalKind::Unreachable);
+    assert_eq!(w.apps.passing.on_their_way(), 0);
+}
+
 #[tokio::test]
 async fn the_thirty_first_file_in_an_hour_is_refused() {
     let w = app().await;
