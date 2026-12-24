@@ -483,7 +483,11 @@ fn answer(
 fn account(path: &str, media: Media, signed_in: bool, told: &Told) -> Option<&'static str> {
     Some(match path {
         path if path.starts_with("/api/v1/sessions") && media == Media::Nothing => return None,
-        "/api/v1/whoami" if media == Media::Nothing && !signed_in => {
+        // Once the games were let go, the television of `LateGames` is signed out:
+        // who asks without a credential is nobody there too.
+        "/api/v1/whoami"
+            if !signed_in && (media == Media::Nothing || told.released.load(Ordering::SeqCst)) =>
+        {
             r#"{"mode":"open","signed_in":false,"name":null,"role":null,"kind":null,"via":null}"#
         }
         // The flat catalogue's server answers 404: it is not paapeOS.
