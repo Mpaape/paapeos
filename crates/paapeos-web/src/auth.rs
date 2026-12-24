@@ -40,6 +40,7 @@ use paapeos_app::device_login::{
     self, AdmissionNotice, Admitted, Approver, Decision, DeviceAdmission, DeviceError,
     DeviceLogins, DeviceRequest, InvitedPerson, NewInvitation, Poll, Redeemer, Redeeming, Waiting,
 };
+use paapeos_app::forward_auth::Passes;
 use paapeos_app::sessions::{Checked, NewSession, Policy, Renewal, SessionError, Sessions};
 use paapeos_app::sso::{LogoutTarget, SignedIn, Sso};
 use paapeos_core::access::Subject;
@@ -588,6 +589,9 @@ pub struct Auth {
     /// (ADR 44): shared by every clone, replaced whenever settings apply.
     roster: Arc<RwLock<Roster>>,
     pub(crate) media_playback: Arc<crate::media_playback::Tickets>,
+    /// The tickets and passes to the applications behind the reverse proxy
+    /// (ADR 85), once the composition root adds them.
+    pub(crate) passes: Option<Arc<Passes>>,
 }
 
 impl Default for Auth {
@@ -606,6 +610,7 @@ impl Default for Auth {
             credentials: None,
             roster: Arc::new(RwLock::new(Roster::default())),
             media_playback: Arc::default(),
+            passes: None,
         }
     }
 }
@@ -730,6 +735,7 @@ impl Auth {
         Ok(Auth {
             roster: Arc::new(RwLock::new(roster)),
             media_playback: Arc::default(),
+            passes: None,
             mode: settings.mode,
             policy,
             tokens,
@@ -785,6 +791,15 @@ impl Auth {
         audit: Arc<dyn AuditLog>,
     ) -> Auth {
         self.credentials = Some(Arc::new(Credentials::new(store, audit)));
+        self
+    }
+
+    /// Lets browsers that signed in through to the applications of
+    /// `[forward_auth]` (ADR 85): the key of their passes is kept in
+    /// `store`, and who enters is recorded in `audit`.
+    #[must_use]
+    pub fn with_passes(mut self, store: Arc<dyn StateStore>, audit: Arc<dyn AuditLog>) -> Auth {
+        self.passes = Some(Arc::new(Passes::new(store, audit)));
         self
     }
 
@@ -1550,19 +1565,7 @@ impl Auth {
                 return None;
             }
         };
-        if record.kind != kind {
-            // A browser's secret sent as a credential, or the reverse.
-            return None;
-        }
-        let principal = match self.still_valid(&record, now) {
-            Ok(principal) => principal,
-            Err(reason) => {
-                if let Err(error) = sessions.refuse(&record, &reason, now).await {
-                    report(&error);
-                }
-                return None;
-            }
-        };
+        let principal = self.standing(&record, kind, now).await?;
         let csrf = self.csrf_for(&record.id)?;
         // A program such a device approved (`ana/laptop`) has a person's
         // origin too, but is a program all the same.
@@ -1585,6 +1588,50 @@ impl Auth {
             grant,
             presented,
         })
+    }
+
+    /// Who the live session `record` is of at `now`, when what holds it is
+    /// a `kind`. One whose token is gone, was replaced or changed role, or
+    /// whose person left, is ended here, and recorded.
+    async fn standing(
+        &self,
+        record: &SessionRecord,
+        kind: SessionKind,
+        now: u64,
+    ) -> Option<Principal> {
+        if record.kind != kind {
+            // A browser's secret sent as a credential, or the reverse.
+            return None;
+        }
+        match self.still_valid(record, now) {
+            Ok(principal) => Some(principal),
+            Err(reason) => {
+                if let Err(error) = self.sessions.as_ref()?.refuse(record, &reason, now).await {
+                    report(&error);
+                }
+                None
+            }
+        }
+    }
+
+    /// Who the browser session `id` is of, when it lives at `now`, for a
+    /// pass to an application (ADR 85): the checks of [`resume`](Self::resume)
+    /// without the secret, which is neither presented nor replaced. It
+    /// counts as a use of the session.
+    pub(crate) async fn behind_a_pass(&self, id: &str, now: u64) -> Option<Principal> {
+        let sessions = self.sessions.as_ref()?;
+        let record = match sessions.live(id, now).await {
+            Ok(record) => record?,
+            Err(error) => {
+                report(&error);
+                return None;
+            }
+        };
+        let principal = self.standing(&record, SessionKind::Browser, now).await?;
+        if let Err(error) = sessions.touch(&record, now).await {
+            report(&error);
+        }
+        Some(principal)
     }
 
     /// Whether the session `id`, which a request already proved it holds,

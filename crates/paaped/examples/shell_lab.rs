@@ -1647,6 +1647,13 @@ fn config_toml(
     // it runs one.
     let own = upstream.trim_start_matches("http://").to_string();
     let apps = Value::from_iter([own].into_iter().chain(std::env::var("PAAPEOS_LAB_APP")));
+    // With an address people reach it at, a reverse proxy may ask it about an
+    // application beside it (ADR 85).
+    let behind = std::env::var("PAAPEOS_LAB_BEHIND_A_PROXY").ok();
+    let public_url = behind
+        .clone()
+        .unwrap_or_else(|| format!("http://127.0.0.1:{listen}"));
+    let proxies = Value::from_iter(behind.iter().map(|_| "127.0.0.1"));
     let mut text = format!(
         r#"# The shell lab: every service is the fake upstream at {upstream}.
 # Written by `cargo run -p paaped --example shell_lab`; written again at
@@ -1656,7 +1663,8 @@ fn config_toml(
 listen = "127.0.0.1:{listen}"
 title = "paapeOS lab"
 shell = true
-public_url = "http://127.0.0.1:{listen}"
+public_url = "{public_url}"
+trusted_proxies = {proxies}
 
 [auth]
 mode = "token"
@@ -1939,6 +1947,12 @@ person = "{OPERATOR}"
             "[[apps]]\nname = \"{name}\"\nurl = {url}\ncategory = \"{category}\"\n\n",
             url = at(prefix)
         ));
+    }
+    if behind.is_some() {
+        text.push_str(
+            "[[apps]]\nname = \"Wiki\"\nurl = \"https://wiki.homelab.example\"\n\n\
+             [forward_auth.apps.wiki]\nhost = \"wiki.homelab.example\"\nname = \"Wiki\"\nlink = \"wiki\"\n\n",
+        );
     }
     text.push_str(&format!(
         r#"[[agents]]

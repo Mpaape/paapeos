@@ -305,6 +305,12 @@ pub const ROUTES: &[Entry] = &[
     ),
     entry(
         "GET",
+        "/login/continue",
+        "--",
+        Tui::Gap("a browser on its way to an application behind the reverse proxy"),
+    ),
+    entry(
+        "GET",
         "/login/device",
         "login",
         Tui::Gap("paapeos login shows the code and waits"),
@@ -1050,6 +1056,12 @@ pub const ROUTES: &[Entry] = &[
     ),
     entry("POST", "/mcp", "call", Tui::Gap("a bridge for agents")),
     entry("GET", "/healthz", "ping", Tui::Header),
+    entry(
+        "GET",
+        "/forward-auth",
+        "--",
+        Tui::Gap("asked by the reverse proxy, never by a person"),
+    ),
     entry(
         "GET",
         "/assets/{file}",

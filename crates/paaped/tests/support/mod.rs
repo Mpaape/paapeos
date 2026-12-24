@@ -112,6 +112,11 @@ pub struct LabOptions {
     pub extra: String,
     /// Give `[server] public_url` the lab's own address.
     pub public_url: bool,
+    /// More keys of `[server]`.
+    pub server: String,
+    /// Where it listens, when not on a free port of the loopback interface:
+    /// for a program in a container.
+    pub listen: Option<std::net::SocketAddr>,
     /// Keep a day of history, with the health of every service sampled as
     /// often as the server allows: every ten seconds.
     pub history: bool,
@@ -208,13 +213,17 @@ impl Lab {
     /// Starts a server configured by `options`.
     pub async fn start_with(tag: &str, options: LabOptions) -> Lab {
         let dir = TempDir::new(tag);
-        let port = free_port();
+        let listen = options
+            .listen
+            .unwrap_or_else(|| ([127, 0, 0, 1], free_port()).into());
+        let port = listen.port();
         let config = dir.path().join("config.toml");
         let c = options.clocks;
         let text = format!(
             r#"[server]
-listen = "127.0.0.1:{port}"
+listen = "{listen}"
 {public_url}
+{server}
 
 [auth]
 mode = "token"
@@ -260,6 +269,7 @@ max_disk_bytes = 1099511627776
             } else {
                 String::new()
             },
+            server = options.server,
             history = if options.history {
                 "history_days = 1\nsample_seconds = 10"
             } else {
