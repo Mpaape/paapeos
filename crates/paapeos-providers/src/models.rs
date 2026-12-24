@@ -795,9 +795,9 @@ mod tests {
     }
 
     /// A Hangar at `url` that reads its token from a file of its own.
-    fn hangar_at(url: &str) -> Hangar {
+    fn hangar_at(files: &tempfile::TempDir, url: &str) -> Hangar {
         static FILES: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
-        let path = std::env::temp_dir().join(format!(
+        let path = files.path().join(format!(
             "paapeos-hangar-token-{}-{}",
             std::process::id(),
             FILES.fetch_add(1, std::sync::atomic::Ordering::SeqCst)
@@ -839,8 +839,9 @@ mod tests {
 
     #[tokio::test]
     async fn the_queue_is_read_from_the_job_list_with_the_read_token() {
+        let files = tempfile::TempDir::with_prefix("paapeos-hangar-").unwrap();
         let (url, asked) = fake(Arc::new(hangar_route)).await;
-        let hangar = hangar_at(&url);
+        let hangar = hangar_at(&files, &url);
         assert_eq!(hangar.url().as_deref(), Some(url.as_str()));
         let queue = hangar.transfers().await.unwrap();
         // The clock is long past the fixtures: nothing finished recently.
@@ -875,6 +876,7 @@ mod tests {
 
     #[tokio::test]
     async fn a_hangar_without_a_job_list_still_lists_its_models() {
+        let files = tempfile::TempDir::with_prefix("paapeos-hangar-").unwrap();
         let route: Route = Arc::new(|target: &str| {
             if target.starts_with("/api/hangar/v1/repos") {
                 (200, REPOS.to_string())
@@ -883,7 +885,7 @@ mod tests {
             }
         });
         let (url, _) = fake(route).await;
-        let hangar = hangar_at(&url);
+        let hangar = hangar_at(&files, &url);
         let models = hangar.models().await.unwrap();
         assert_eq!(models[0].id, "example/tiny-model");
         let error = hangar.transfers().await.unwrap_err();
@@ -893,6 +895,7 @@ mod tests {
 
     #[tokio::test]
     async fn a_failing_job_list_is_an_error_not_an_empty_queue() {
+        let files = tempfile::TempDir::with_prefix("paapeos-hangar-").unwrap();
         let broken: Route = Arc::new(|target: &str| {
             if target.contains("status=failed") {
                 (500, "{}".to_string())
@@ -901,20 +904,21 @@ mod tests {
             }
         });
         let (url, _) = fake(broken).await;
-        let error = hangar_at(&url).transfers().await.unwrap_err();
+        let error = hangar_at(&files, &url).transfers().await.unwrap_err();
         assert!(matches!(error, ProviderError::Unreachable(_)), "{error}");
         let refused: Route = Arc::new(|_: &str| (401, "{}".to_string()));
         let (url, _) = fake(refused).await;
-        let error = hangar_at(&url).transfers().await.unwrap_err();
+        let error = hangar_at(&files, &url).transfers().await.unwrap_err();
         assert!(matches!(error, ProviderError::Unauthorized(_)), "{error}");
         let garbled: Route = Arc::new(|_: &str| (200, r#"{"detail": "x"}"#.to_string()));
         let (url, _) = fake(garbled).await;
-        let error = hangar_at(&url).transfers().await.unwrap_err();
+        let error = hangar_at(&files, &url).transfers().await.unwrap_err();
         assert!(matches!(error, ProviderError::Invalid(_)), "{error}");
     }
 
     #[tokio::test]
     async fn a_server_that_ignores_the_cursor_is_read_once_and_counted_once() {
+        let files = tempfile::TempDir::with_prefix("paapeos-hangar-").unwrap();
         let stuck: Route = Arc::new(|target: &str| {
             if target.contains("status=pending") {
                 (200, fixture("jobs-pending-1").to_string())
@@ -923,7 +927,7 @@ mod tests {
             }
         });
         let (url, asked) = fake(stuck).await;
-        let queue = hangar_at(&url).transfers().await.unwrap();
+        let queue = hangar_at(&files, &url).transfers().await.unwrap();
         assert!(!queue.complete);
         assert_eq!((queue.queued, queue.deferred), (1, 2));
         let pending = asked

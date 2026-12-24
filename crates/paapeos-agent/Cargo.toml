@@ -56,6 +56,7 @@ process-wrap = { version = "11.1.0", default-features = false, features = [
 ] }
 
 [dev-dependencies]
+tempfile.workspace = true
 # A fake server that speaks the pool's contract, for the agent's loop.
 axum.workspace = true
 paapeos-provenance = { workspace = true, features = ["download", "testing"] }

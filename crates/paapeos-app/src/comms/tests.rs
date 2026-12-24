@@ -578,29 +578,21 @@ async fn digests_collect_then_send_once() {
 // ------------------------------------------------------------ crash points
 
 /// A redb file in a fresh directory, removed when dropped.
-struct File(std::path::PathBuf);
+struct File(
+    std::path::PathBuf,
+    #[expect(dead_code, reason = "removed when dropped")] tempfile::TempDir,
+);
 
 impl File {
     fn new(name: &str) -> File {
-        let dir = std::env::temp_dir().join(format!(
-            "paapeos-comms-{}-{name}-{}",
-            std::process::id(),
-            time::now_unix()
-        ));
+        let guard = tempfile::TempDir::with_prefix(format!("paapeos-comms-{name}-")).unwrap();
+        let dir = guard.path().join("d");
         std::fs::create_dir_all(&dir).unwrap();
-        File(dir.join("state.redb"))
+        File(dir.join("state.redb"), guard)
     }
 
     fn open(&self) -> Arc<RedbStore> {
         Arc::new(RedbStore::open(&self.0).unwrap())
-    }
-}
-
-impl Drop for File {
-    fn drop(&mut self) {
-        if let Some(dir) = self.0.parent() {
-            let _ = std::fs::remove_dir_all(dir);
-        }
     }
 }
 
