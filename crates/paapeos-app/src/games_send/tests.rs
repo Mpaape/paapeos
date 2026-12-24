@@ -356,8 +356,8 @@ async fn who_may_send_is_whose_television_it_is_an_operator_or_a_rule() {
     assert_eq!(may(person("ops", Role::Operator), "tv-1").await, Ok(()));
     assert_eq!(may(person("ops", Role::Operator), "tv-2").await, forbidden);
     assert_eq!(may(person("ana", Role::Viewer), "tv-2").await, Ok(()));
-    // A program of ana's let in to read sends nothing.
-    assert_eq!(may(living(), "tv-2").await, forbidden);
+    // Her television is a device of hers too.
+    assert_eq!(may(living(), "tv-2").await, Ok(()));
     let refused = store.recent(20).await.unwrap();
     assert!(refused
         .iter()
@@ -373,5 +373,78 @@ async fn who_may_send_is_whose_television_it_is_an_operator_or_a_rule() {
     ] {
         let refused = send(&service, &ana, wrong).await.unwrap_err();
         assert_eq!(refused.0, ErrorKind::NotFound, "{refused:?}");
+    }
+}
+
+/// A program `name` approved from another device, such as their telephone.
+fn device(name: &str, role: Role) -> Asker {
+    let principal = Principal {
+        name: format!("{name}/phone"),
+        role,
+    };
+    Asker::program(principal, ActorKind::Client, None)
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_persons_own_device_sends_to_their_own_television_whatever_their_role() {
+    let members = toml::from_str(
+        "id = \"games\"\nicon = \"games\"\norder = 30\naudience = \"member\"\nnames = { en = \"Games\", es = \"Juegos\", pt = \"Jogos\" }\n",
+    )
+    .unwrap();
+    let providers = Providers {
+        gaming: vec![Sourced::new("tower", Arc::new(Tower))],
+        ..Providers::default()
+    };
+    let people = House(Mutex::new(vec![
+        television("tv-vi", "Attic", "vi"),
+        television("tv-mo", "Kitchen", "mo"),
+        television("tv-ops", "Office", "ops"),
+        television("tv-ana", "Living room", "ana"),
+        television("tv-den", "Den", "ana"),
+    ]));
+    let service = Service::new(providers, Vec::new(), Duration::from_secs(2))
+        .with_audit(Arc::new(MemoryStore::default()))
+        .with_people(Arc::new(people))
+        .with_sections(paapeos_core::sections::SectionCatalog::new(vec![members]).unwrap())
+        .with_access(toml::from_str("[televisions.den]\npeople = { vi = \"operate\" }\n").unwrap());
+    let service = Arc::new(service);
+    for session in ["tv-vi", "tv-mo", "tv-ops", "tv-ana", "tv-den"] {
+        assert_eq!(waits(&service, session).await, None);
+    }
+    let may = |who: Asker, television: &'static str| {
+        let service = service.clone();
+        async move {
+            let sent = send(&service, &who, steam(television)).await;
+            let listed = service.televisions_for(&who, None).await.televisions;
+            let shown = listed.iter().any(|one| one.id == television);
+            assert_eq!(sent.is_ok(), shown, "{who:?} {television}");
+            sent.map(|_| ()).map_err(|(kind, _)| kind)
+        }
+    };
+    let forbidden = Err(ErrorKind::Forbidden);
+    for (name, role, own) in [
+        ("vi", Role::Viewer, "tv-vi"),
+        ("mo", Role::Member, "tv-mo"),
+        ("ops", Role::Operator, "tv-ops"),
+    ] {
+        // Another's is for an operator alone, when no rule names it.
+        let another = if role.may_act() { Ok(()) } else { forbidden };
+        for who in [person(name, role), device(name, role)] {
+            assert_eq!(may(who.clone(), own).await, Ok(()), "{who:?}");
+            assert_eq!(may(who.clone(), "tv-ana").await, another, "{who:?}");
+        }
+    }
+    // What a rule grants vi, vi does in person and not through a program.
+    assert_eq!(may(person("vi", Role::Viewer), "tv-den").await, Ok(()));
+    assert_eq!(may(device("vi", Role::Viewer), "tv-den").await, forbidden);
+    // Nor is a viewer's program vi for being called so: a credential that was
+    // issued is no device of theirs, and neither is an agent.
+    for (name, kind) in [("vi", ActorKind::Client), ("vi/bot", ActorKind::Agent)] {
+        let principal = Principal {
+            name: name.into(),
+            role: Role::Viewer,
+        };
+        let program = Asker::program(principal, kind, None);
+        assert_eq!(may(program, "tv-vi").await, forbidden, "{name}");
     }
 }

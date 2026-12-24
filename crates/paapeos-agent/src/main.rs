@@ -242,14 +242,33 @@ struct Describe {
     /// allows phones run on it. On Android it is one without saying so.
     #[arg(long)]
     phone: bool,
-    /// Whether to offer virtual machines: when QEMU is found and answers,
-    /// or never. A server of 0.14.0 or older refuses a machine that offers
-    /// them: `none` is the way in. It is kept for every `run`.
-    #[arg(long, value_enum, default_value_t = VmChoice::Auto)]
-    virtual_machines: VmChoice,
+    /// Whether to offer virtual machines: when QEMU is found and answers
+    /// (`auto`, when not given), or never. A server of 0.14.0 or older
+    /// refuses a machine that offers them: `none` is the way in. It is kept
+    /// for every `run`.
+    #[arg(long, value_enum)]
+    virtual_machines: Option<VmChoice>,
 }
 
 impl Describe {
+    /// The names of the options that were given.
+    fn given(&self) -> Vec<&'static str> {
+        [
+            ("--name", self.name.is_some()),
+            ("--label", !self.labels.is_empty()),
+            ("--max-tasks", self.max_tasks.is_some()),
+            ("--storage-group", self.storage_group.is_some()),
+            ("--ca", self.ca.is_some()),
+            ("--identity", self.identity.is_some()),
+            ("--gpu", !self.gpus.is_empty()),
+            ("--phone", self.phone),
+            ("--virtual-machines", self.virtual_machines.is_some()),
+        ]
+        .into_iter()
+        .filter_map(|(option, given)| given.then_some(option))
+        .collect()
+    }
+
     /// The same options as arguments of `join`, for the join an install
     /// runs.
     fn to_args(&self) -> anyhow::Result<Vec<String>> {
@@ -285,7 +304,7 @@ impl Describe {
         if self.phone {
             args.push("--phone".to_string());
         }
-        if self.virtual_machines == VmChoice::None {
+        if self.virtual_machines == Some(VmChoice::None) {
             args.push("--virtual-machines".to_string());
             args.push("none".to_string());
         }
@@ -700,10 +719,88 @@ fn upgrade(args: &UpgradeArgs) -> i32 {
     }
 }
 
+/// Why `install` without a token refuses on an agent that joined, whose
+/// state is in `state_file`: what only a join reads would change nothing.
+fn changes_nothing(args: &InstallArgs, state_file: &std::path::Path) -> Option<String> {
+    let mut options = args.describe.given();
+    if let Some(url) = &args.url {
+        // The address it joined may be said again, as the installers do.
+        let base = |url: &str| {
+            client(url, None, None)
+                .ok()
+                .map(|client| client.base().clone())
+        };
+        let same = |state: &State| base(url).is_some_and(|to| Some(to) == base(&state.server));
+        // A state that cannot be read (a dry run without root) says nothing.
+        if let Ok(Some(state)) = State::load(state_file) {
+            if !same(&state) {
+                options.insert(0, "--url");
+            }
+        }
+    }
+    let (are, them) = match options.len() {
+        0 => return None,
+        1 => ("is", "it"),
+        _ => ("are", "them"),
+    };
+    // The server turns away a credential that comes with another identity.
+    let edit = format!("change {them} in {}", state_file.display());
+    let edit = match (options.contains(&"--identity"), options.len()) {
+        (true, 1) => String::new(),
+        (true, _) => format!("{edit} (not --identity), or "),
+        (false, _) => format!("{edit}, or "),
+    };
+    Some(format!(
+        "{} {are} read only when joining, and this machine has joined already: {edit}join again \
+         with --url and a new enrolment token (to only upgrade, leave {them} out)",
+        options.join(", ")
+    ))
+}
+
+/// The join that `install` runs, if any: `extra` are the options that
+/// describe the machine, `data` the agent's directory and `joined` whether
+/// it holds a state already.
+fn joining(
+    args: &InstallArgs,
+    extra: &[String],
+    data: &std::path::Path,
+    joined: bool,
+) -> Result<Option<paapeos_service::Setup>, paapeos_service::Refusal> {
+    use paapeos_service::{Refusal, Setup};
+    match (&args.url, &args.token, joined) {
+        (Some(url), Some(_), _) => {
+            let mut join = vec![
+                "--dir".to_string(),
+                data.to_string_lossy().into_owned(),
+                "join".into(),
+                "--url".into(),
+                url.clone(),
+            ];
+            join.extend(extra.iter().cloned());
+            Ok(Some(Setup {
+                args: join,
+                secret_env: ENROLMENT_ENV,
+            }))
+        }
+        (None, Some(_), _) => Err(Refusal::Other(
+            "give --url with the enrolment token; nothing was changed".into(),
+        )),
+        (_, None, true) => changes_nothing(args, &AgentPaths::new(data).state_file())
+            .map_or(Ok(None), |why| {
+                Err(Refusal::Other(format!("{why}; nothing was changed")))
+            }),
+        (_, None, false) => Err(Refusal::Other(format!(
+            "this machine has not joined a pool ({} has no state.toml): give --url and the \
+             enrolment token in {ENROLMENT_ENV}; nothing was changed",
+            data.display()
+        ))),
+    }
+}
+
 /// `paapeos-agent install`.
 fn install(args: &InstallArgs) -> i32 {
     use paapeos_service::cli::{self, Action, Request};
-    use paapeos_service::{Refusal, Secret, Setup};
+    use paapeos_service::Secret;
     let told = args
         .describe
         .to_args()
@@ -716,34 +813,8 @@ fn install(args: &InstallArgs) -> i32 {
         }
     };
     let description = service_description();
-    let setup = |layout: &paapeos_service::Layout,
-                 facts: &paapeos_service::Facts|
-     -> Result<Option<Setup>, Refusal> {
-        match (&args.url, &args.token, facts.marker_exists) {
-            (Some(url), Some(_), _) => {
-                let mut join = vec![
-                    "--dir".to_string(),
-                    layout.data.to_string_lossy().into_owned(),
-                    "join".into(),
-                    "--url".into(),
-                    url.clone(),
-                ];
-                join.extend(extra.iter().cloned());
-                Ok(Some(Setup {
-                    args: join,
-                    secret_env: ENROLMENT_ENV,
-                }))
-            }
-            (None, Some(_), _) => Err(Refusal::Other(
-                "give --url with the enrolment token; nothing was changed".into(),
-            )),
-            (_, None, true) => Ok(None),
-            (_, None, false) => Err(Refusal::Other(format!(
-                "this machine has not joined a pool ({} has no state.toml): give --url and the \
-                 enrolment token in {ENROLMENT_ENV}; nothing was changed",
-                layout.data.display()
-            ))),
-        }
+    let setup = |layout: &paapeos_service::Layout, facts: &paapeos_service::Facts| {
+        joining(args, &extra, &layout.data, facts.marker_exists)
     };
     let secrets: Vec<Secret<'_>> = args
         .token
@@ -823,7 +894,17 @@ async fn install_in_termux(
             describe: args.describe,
         }),
         (None, Some(_)) => bail!(Refused("give --url with the enrolment token".into())),
-        (_, None) if State::load(&paths.state_file())?.is_some() => None,
+        (url, None) if State::load(&paths.state_file())?.is_some() => {
+            let told = InstallArgs {
+                url,
+                token: None,
+                ..args
+            };
+            if let Some(why) = changes_nothing(&told, &paths.state_file()) {
+                bail!(Refused(why));
+            }
+            None
+        }
         (_, None) => bail!(Refused(format!(
             "this machine has not joined a pool ({} does not exist): give --url and the \
              enrolment token in {ENROLMENT_ENV}",
@@ -1038,7 +1119,7 @@ async fn join_pool(paths: &AgentPaths, args: JoinArgs) -> anyhow::Result<State> 
             identity: describe.identity,
             gpus: describe.gpus,
             phone: describe.phone,
-            virtual_machines: describe.virtual_machines == VmChoice::Auto,
+            virtual_machines: describe.virtual_machines != Some(VmChoice::None),
         },
     )
     .await
@@ -1456,6 +1537,41 @@ mod tests {
             .await
             .unwrap();
         assert!(!termux.boot_file().exists());
+        // What only a join reads is not taken in silence.
+        for (option, told) in [
+            ("--virtual-machines", &["--virtual-machines", "none"][..]),
+            ("--virtual-machines", &["--virtual-machines", "auto"]),
+            ("--phone", &["--phone"]),
+            ("--label", &["--label", "zone=attic"]),
+            ("--name", &["--name", "desk"]),
+            ("--max-tasks", &["--max-tasks", "2"]),
+            ("--storage-group", &["--storage-group", "shelf"]),
+            ("--ca", &["--ca", "Cargo.toml"]),
+            ("--identity", &["--identity", "one"]),
+            ("--gpu", &["--gpu", "id=0"]),
+            ("--url", &["--url", "https://other.example.org"]),
+        ] {
+            let args = install_args(told);
+            let why = refused(install_in_termux(&termux, agent, &paths, args).await);
+            assert!(why.starts_with(&format!("{option} is read only")), "{why}");
+            assert!(why.contains("has joined already"), "{why}");
+            let file = paths.state_file().display().to_string();
+            assert!(why.contains("join again"), "{why}");
+            // Another identity in the state file locks the machine out.
+            assert_eq!(why.contains(&file), option != "--identity", "{why}");
+        }
+        let args = install_args(&["--identity", "one", "--phone"]);
+        let why = refused(install_in_termux(&termux, agent, &paths, args).await);
+        assert!(why.contains("(not --identity), or join again"), "{why}");
+        let args = install_args(&["--phone", "--label", "a=b", "--dry-run"]);
+        let why = refused(install_in_termux(&termux, agent, &paths, args).await);
+        assert!(why.starts_with("--label, --phone are read only"), "{why}");
+        assert!(!termux.boot_file().exists(), "nothing was changed");
+        // The address it joined may be said again, as the installers do.
+        let args = install_args(&["--url", "https://paapeos.example.org/", "--dry-run"]);
+        install_in_termux(&termux, agent, &paths, args)
+            .await
+            .unwrap();
         install_in_termux(&termux, agent, &paths, install_args(&[]))
             .await
             .unwrap();
@@ -1480,6 +1596,31 @@ mod tests {
             uninstall_in_termux(&termux, &paths, true, false).unwrap();
             assert!(!paths.root().exists());
         }
+    }
+
+    #[test]
+    fn the_service_of_a_joined_agent_takes_no_option_of_a_join_without_a_token() {
+        let data = std::path::Path::new("/var/lib/paapeos-agent");
+        let plan = |told: &[&str], joined: bool| {
+            let args = install_args(told);
+            let extra = args.describe.to_args().unwrap();
+            joining(&args, &extra, data, joined)
+                .map(|setup| setup.map(|setup| setup.args))
+                .map_err(|refusal| refusal.to_string())
+        };
+        assert_eq!(plan(&[], true), Ok(None));
+        let why = plan(&["--virtual-machines", "none"], true).unwrap_err();
+        assert!(why.starts_with("--virtual-machines is read only"), "{why}");
+        // With a token it joins again, and takes them.
+        let told = [
+            "--url",
+            "https://paapeos.example.org",
+            "--token",
+            "x",
+            "--phone",
+        ];
+        let join = plan(&told, true).unwrap().unwrap();
+        assert_eq!(join.last().map(String::as_str), Some("--phone"));
     }
 
     #[test]

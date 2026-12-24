@@ -31,7 +31,7 @@ const KEPT_PREFIX: &str = "updates.kept/";
 /// How the directory of a version still being downloaded begins.
 const INCOMING: &str = ".incoming-";
 /// Who reports programs, in an [`ItemRef`].
-const SOURCE: &str = "programs";
+pub(super) const SOURCE: &str = "programs";
 /// Why nothing can be kept without a directory.
 const NO_DIRECTORY: &str =
     "this server has nowhere to keep programs: set [state] path, and they are kept beside it";
@@ -87,13 +87,19 @@ impl Kept {
         ItemRef::new(ItemKind::Program, SOURCE, &self.index, &self.key, None)
     }
 
-    fn offer(&self) -> Offer {
+    /// What is offered of it to who may act (`acts`), or may not.
+    fn offer(&self, acts: bool) -> Offer {
+        let page = self
+            .now
+            .page
+            .clone()
+            .filter(|page| !super::keeps_page(&self.index, &self.address, page, acts));
         Offer {
             key: self.key.clone(),
             name: self.name.clone(),
             index: self.index.clone(),
             version: self.now.version.clone(),
-            page: self.now.page.clone(),
+            page,
             files: self
                 .now
                 .files
@@ -306,26 +312,28 @@ impl Programs {
 
     // ---- what devices read ------------------------------------------------
 
-    /// What the house's devices are offered.
+    /// What the house's devices are offered. A page on the host of an index
+    /// that is not the project's is for who may act (`acts`) alone.
     ///
     /// # Errors
     ///
     /// When the state store cannot be read.
-    pub async fn offers(&self) -> Result<Offers, Refusal> {
+    pub async fn offers(&self, acts: bool) -> Result<Offers, Refusal> {
+        let kept = self.every().await?;
         Ok(Offers {
-            programs: self.every().await?.iter().map(Kept::offer).collect(),
+            programs: kept.iter().map(|kept| kept.offer(acts)).collect(),
         })
     }
 
-    /// The offer of the program `key`.
+    /// The offer of the program `key`, as [`offers`](Self::offers) gives it.
     ///
     /// # Errors
     ///
     /// `not_found` when it is not kept; `unavailable` when the state store
     /// cannot be read.
-    pub async fn offer(&self, key: &str) -> Result<Offer, Refusal> {
+    pub async fn offer(&self, key: &str, acts: bool) -> Result<Offer, Refusal> {
         let kept = self.kept(key).await?.ok_or_else(|| not_kept(key))?;
-        Ok(kept.offer())
+        Ok(kept.offer(acts))
     }
 
     /// Where the file of `key` for `platform` is, and what it is. Both are
@@ -576,6 +584,10 @@ impl Programs {
     }
 }
 
+fn may_act(caller: Option<&Principal>) -> bool {
+    caller.is_some_and(|caller| caller.role.may_act())
+}
+
 fn failed(refusal: Refusal) -> ProviderError {
     match refusal.kind {
         RefusalKind::Unavailable => ProviderError::Unreachable(refusal.message),
@@ -682,7 +694,8 @@ impl Updates {
                 })
                 .await?;
             this.show_the_change().await;
-            Ok(kept.offer())
+            // Only who may act gets this far.
+            Ok(kept.offer(true))
         });
         work.await
             .unwrap_or_else(|error| Err(unavailable("keeping it stopped", error)))
@@ -704,16 +717,31 @@ impl Updates {
 }
 
 impl crate::Service {
-    /// What the house's devices are offered; nothing while updates are off.
+    /// What the house's devices are offered, as `caller` reads it; nothing
+    /// while updates are off.
     ///
     /// # Errors
     ///
     /// When the state store cannot be read.
-    pub async fn program_offers(&self) -> Result<Offers, Refusal> {
+    pub async fn program_offers(&self, caller: Option<&Principal>) -> Result<Offers, Refusal> {
         match self.updates().and_then(|updates| updates.programs()) {
-            Some(programs) => programs.offers().await,
+            Some(programs) => programs.offers(may_act(caller)).await,
             None => Ok(Offers::default()),
         }
+    }
+
+    /// The offer of the program `key`, as `caller` reads it.
+    ///
+    /// # Errors
+    ///
+    /// `not_found` when it is not kept or updates are off; `unavailable` when
+    /// the state store cannot be read.
+    pub async fn program_offer(
+        &self,
+        caller: Option<&Principal>,
+        key: &str,
+    ) -> Result<Offer, Refusal> {
+        self.programs_with(key)?.offer(key, may_act(caller)).await
     }
 
     /// The updates screen's blocks for `tx.caller`, the programs kept
@@ -727,7 +755,7 @@ impl crate::Service {
         let mut blocks = screen::updates_blocks_by(tx, &overview, &acts);
         if let (Ok(overview), Some(updates)) = (&overview, self.updates()) {
             let can_keep = updates.programs().is_some_and(|kept| kept.can_keep());
-            let programs = match self.program_offers().await {
+            let programs = match self.program_offers(tx.caller).await {
                 Ok(offers) => screen::programs(tx, overview, &offers, can_keep),
                 Err(refusal) => vec![screen::failed_programs(tx, &refusal)],
             };
@@ -750,7 +778,7 @@ impl crate::Service {
         shell: bool,
     ) -> Screen {
         let programs = self.updates().and_then(|updates| updates.programs());
-        let offers = self.program_offers().await;
+        let offers = self.program_offers(tx.caller).await;
         let place = Place {
             offers: offers.as_ref(),
             reader,

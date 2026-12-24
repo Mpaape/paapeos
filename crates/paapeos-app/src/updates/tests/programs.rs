@@ -212,7 +212,8 @@ impl Shelter {
 
 async fn offered(updates: &Updates, key: &str) -> String {
     let programs = updates.programs().unwrap();
-    programs.offer(key).await.unwrap().version.to_string()
+    let offer = programs.offer(key, true).await.unwrap();
+    offer.version.to_string()
 }
 
 fn files(key: &str, versions: &[&str]) -> Vec<String> {
@@ -247,7 +248,7 @@ async fn a_kept_program_is_offered_with_its_files_and_is_an_item() {
         "/api/v1/updates/programs/android/files/android-arm64"
     );
     let programs = updates.programs().unwrap();
-    assert_eq!(programs.offers().await.unwrap().programs, [offer]);
+    assert_eq!(programs.offers(true).await.unwrap().programs, [offer]);
     for platform in PLATFORMS {
         let (path, file) = programs.file("android", platform).await.unwrap();
         let bytes = std::fs::read(path).unwrap();
@@ -267,7 +268,7 @@ async fn a_kept_program_is_offered_with_its_files_and_is_an_item() {
     assert_eq!(shelter.tree(), files("android", &["1.0.0"]));
 
     updates.forget(&operator(), "android").await.unwrap();
-    assert!(programs.offers().await.unwrap().programs.is_empty());
+    assert!(programs.offers(true).await.unwrap().programs.is_empty());
     assert!(shelter.tree().is_empty());
     assert!(updates.last_scan().await.unwrap().unwrap().items.is_empty());
     let again = updates.forget(&operator(), "android").await.unwrap_err();
@@ -423,7 +424,7 @@ async fn a_key_or_a_platform_that_is_not_recorded_reaches_no_file() {
         let refusal = programs.file(key, platform).await.unwrap_err();
         assert_eq!(refusal.kind, RefusalKind::NotFound, "{key:?} {platform:?}");
     }
-    assert!(programs.offer("../android").await.is_err());
+    assert!(programs.offer("../android", true).await.is_err());
 }
 
 #[tokio::test]
@@ -618,4 +619,60 @@ async fn the_screen_links_each_file_and_offers_to_keep_the_others() {
         .iter()
         .any(|block| matches!(block, Block::Notice { text, .. } if text.contains("[state] path"))));
     assert!(calls(&cells(&blocks), "updates_keep").is_empty());
+}
+
+#[tokio::test]
+async fn the_page_of_a_kept_program_is_told_as_in_the_updates() {
+    // The index is read from example.org, and one of the pages is there too.
+    let near = "https://example.org/notes/android";
+    let far = "https://player.example.com/notes";
+    let shelter = Shelter::new(&[]);
+    let entries = [("android", near), ("player", far)].map(|(key, page)| {
+        let mut listed = entry(&format!("{key} program 1.0.0 0.14.0"));
+        listed["page"] = page.into();
+        listed
+    });
+    shelter.host.serve_raw("home", entries.into());
+    let updates = shelter.started().await;
+    for key in ["android", "player"] {
+        updates.keep(&operator(), "home", key).await.unwrap();
+    }
+    let service = crate::Service::new(
+        crate::Providers::default(),
+        Vec::new(),
+        Duration::from_secs(1),
+    )
+    .with_updates(updates);
+    let i18n = I18n::load().unwrap();
+    let viewer = Principal {
+        name: "bia".into(),
+        role: Role::Viewer,
+    };
+    for (caller, told) in [
+        (None, false),
+        (Some(viewer), false),
+        (Some(operator()), true),
+    ] {
+        let caller = caller.as_ref();
+        let offers = service.program_offers(caller).await.unwrap().programs;
+        let pages: Vec<_> = offers.iter().map(|offer| offer.page.as_deref()).collect();
+        assert_eq!(pages, [told.then_some(near), Some(far)], "{caller:?}");
+        for offer in &offers {
+            let one = service.program_offer(caller, &offer.key).await.unwrap();
+            assert_eq!(&one, offer, "{caller:?}");
+        }
+        let tx = Texts {
+            i18n: &i18n,
+            lang: Lang::En,
+            site: "Home lab",
+            adapters: &[],
+            caller,
+            asker: &paapeos_core::people::NOBODY,
+        };
+        let shown = serde_json::to_string(&service.updates_screen(&tx).await).unwrap();
+        assert_eq!(shown.contains(near), told, "{caller:?}: {shown}");
+        assert!(shown.contains(far), "{caller:?}: {shown}");
+    }
+    // What the project's own index gives is told to everybody.
+    assert!(!crate::updates::keeps_page("paapeos", near, near, false));
 }

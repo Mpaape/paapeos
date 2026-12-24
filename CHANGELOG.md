@@ -17,7 +17,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Changed
 
 - **A version with a `-`, such as `1.0.0-rc.1`, is a pre-release** ([how to](docs/how-to/publish-a-release.md#each-release)): it is published as one, and is the latest of nothing. Servers go on reading the index of the latest release, the image tag `latest` stays where it was, and the package repositories keep the newest full release. The Android client released alone has no pre-releases.
-- **Breaking (Rust API):** `CredentialError` has the variant `TooMany`, and `Service::cut_version` takes who asks.
+- **Breaking (Rust API):** `CredentialError` has the variant `TooMany`, `Service::cut_version` and `Service::program_offers` take who asks, and `Programs::offers` and `Programs::offer` whether they may act.
 - **Red means that something ends**: asking for a film or a subtitle, or any other action that only asks first, is confirmed with a button that says the action's own name; red and the line about the audit log are kept for what is not easily put back, and for an app's action with `danger = true` ([reference](docs/reference/blocks.md#command)).
 - **Breaking (Rust API):** `Command::Call` has the field `danger`. In `paapeos_desktop`, `Screen::SignIn` has `now`, `Answer` has `refused` in the place of `revoked`, and `signin::confirm_revoked` takes the credential asked about and gives a `Standing`.
 
@@ -50,6 +50,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - The page a phone opens to join the pool keeps its code for 15 minutes in its tab, through a reload and another language, and changing its language or theme no longer leads elsewhere.
 - In the shell, the second tap of a double tap no longer presses the button that came under the finger after the first.
 - On Android, several links opened at once read the server's list of services once, and a gaming computer that answers without what Moonlight needs is no longer said to be off.
+- **A person's own telephone sends a game to their own television** ([how to](docs/how-to/play-games.md#send-a-game-to-the-television)): a viewer could do it from a browser and not from a program signed in as them, such as the telephone's application or the terminal. Another person's television takes what it took before.
+- **`paapeos-agent install` no longer takes an option it does not use** ([reference](docs/reference/agent.md#install)): on a machine that had joined, `--phone`, `--label`, `--virtual-machines` and the others that are read only when joining changed nothing without a word. They are now refused, with where to change them; so is `--url` with another address than the one joined.
 - **A tunnel that sends every name to a service no longer hides it**: a `cloudflared` started with `--url`, or whose last rule sends the rest to a service, showed no route on the Security page. It is now one route named `any host name`, published to the internet.
 - **An alarm panel that asks for a code says so**: paapeOS sends none, so **Arm** and **Disarm** could do nothing without a word. The home now says it under the devices, and a refusal says to set a default code for the panel in Home Assistant.
 - A cluster (`kubernetes`), cert-manager and Headscale are no longer said to have accounts you can give people there.
@@ -70,6 +72,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **The keys that sign a release are out of a branch's reach** ([how to](docs/how-to/publish-a-release.md#once-where-the-keys-that-sign-are-kept)): the release workflow reads them from GitHub environments that only the tags of a release reach. Whoever publishes from a copy of this repository makes the two environments and moves the secrets there; until then a release signs as before.
 - **A reach is applied only when every way in was read** ([ADR 55](docs/adr/0055-certificates-and-proxies-outside-a-cluster.md)): with two proxies of which one did not answer, or one that a rule hides from whoever asks, paapeOS wrote the narrower reach in the other and said it was applied, while the service could stay open. It now refuses, and does not name what the person may not see.
 - The house's profile for iPhone, iPad and Mac is signed once an hour instead of at every request of its public address, and a failure is tried, and logged, once a minute at most.
+- **The audit log no longer tells a viewer where a private index is**: who is not an operator reads that an index was added and that a run of updates failed, without the address.
+- **Nor does the page of a kept program**: `GET /api/v1/updates/programs` and the screen of updates tell a page on the host of a private index only to who may act, as `GET /api/v1/updates` does.
 
 ## [0.15.0] - 2026-12-23
 
