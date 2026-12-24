@@ -3164,6 +3164,16 @@ fn walk_a_request(
         "the sign-in page",
         "document.readyState === 'complete' && document.querySelector('input[name=name]')",
     );
+    // It taps as soon as the codes are drawn, before anybody could read them.
+    home.eval(
+        "window.early = 0; new MutationObserver((_, seen) => { \
+           const codes = [...document.querySelectorAll('.dv-codes button')]; if (!codes.length) return; seen.disconnect(); \
+           const all = tap => { codes.forEach(tap); window.early += 1; }; \
+           all(b => b.click()); \
+           setTimeout(() => all(b => b.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true }))), 500); \
+           setTimeout(() => all(b => b.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, detail: 1 }))), 1400); \
+         }).observe(document.body, { childList: true, subtree: true })",
+    );
     other.eval(
         "document.querySelector('input[name=name]').value = 'Beto'; \
          document.querySelector('.button.primary').click()",
@@ -3180,19 +3190,15 @@ fn walk_a_request(
         "it takes no focus"
     );
     let right = format!("document.querySelector('.dv-codes button[aria-label=\"{code}\"]')");
-    // A finger that was coming down for the home answers nothing.
-    if phone {
-        tap_on(home, &right);
-    } else {
-        home.eval(&format!("{right}.click()"));
-    }
-    std::thread::sleep(Duration::from_millis(300));
+    // A finger that was coming down for the home answers nothing, nor does a
+    // tap that began before the codes woke and ends after.
+    home.wait_for("the early taps", "window.early === 3");
     assert_eq!(
         home.eval(&format!(
             "!!{right} && document.querySelector('#notice').hidden"
         )),
         true,
-        "a tap in the first second"
+        "a tap of the first second"
     );
     home.wait_for(
         "the codes to wake",

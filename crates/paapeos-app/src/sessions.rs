@@ -673,11 +673,9 @@ impl Sessions {
         let Some(record) = self.store.session(id).await.map_err(store_error)? else {
             return Ok(Checked::Invalid);
         };
-        if now >= self.policy.ends_at(&record) {
-            if !self.lock_if_unused(&record, now).await? {
-                self.store.remove(id).await.map_err(store_error)?;
-                return Ok(Checked::Invalid);
-            }
+        if now >= self.policy.ends_at(&record) && !self.lock_if_unused(&record, now).await? {
+            self.store.remove(id).await.map_err(store_error)?;
+            return Ok(Checked::Invalid);
         }
         match record.secrets.classify(presented, now) {
             SecretMatch::Current | SecretMatch::Pending | SecretMatch::Previous

@@ -1064,6 +1064,7 @@ mod tests {
                         by: "operator".into(),
                         device: "phone".into(),
                         from: "browser".into(),
+                        approval: None,
                     },
                     11,
                     10,
