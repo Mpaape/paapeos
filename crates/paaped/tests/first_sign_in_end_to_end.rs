@@ -612,6 +612,29 @@ async fn a_request_is_answered_on_the_home_and_undone() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn undoing_an_approval_keeps_a_user_who_has_another_device() {
+    let (server, mut operator) = Server::with_operator("kept").await;
+    let mut phone = Browser::at(&server, NEARER);
+    let mut tablet = Browser::at(&server, "192.168.0.43");
+    let code = phone.ask(&[("name", "Cora")]).await;
+    let mut home = Home::of(&mut operator).await;
+    let made = home.let_in(&code).await;
+    phone.goes_on().await;
+    let code = tablet.ask(&[("name", "Cora")]).await;
+    home.let_in(&code).await;
+    tablet.goes_on().await;
+    assert_eq!(tablet.who().await, ("cora".into(), "member".into()));
+
+    let undo = format!("approvals/{}/undo", made["id"].as_str().unwrap());
+    let (status, gone) = home.ask("POST", &undo, &json!({})).await;
+    assert_eq!(status, 200, "{gone}");
+    assert_eq!(phone.open("/api/v1/whoami").await.0, 401);
+    assert_eq!(tablet.who().await, ("cora".into(), "member".into()));
+    let (_, people) = operator.open("/settings/people").await;
+    assert!(people.contains("people/cora"), "{people}");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_device_of_ones_own_is_added_by_an_address_and_a_typed_code() {
     let (server, mut operator) = Server::with_operator("add").await;
     let mut home = Home::of(&mut operator).await;
