@@ -208,6 +208,9 @@ from another machine: it must not answer.
 - A pass to an application lasts `pass_hours` (12) and is renewed when a page is
   opened in its second half. A form sent after it ended is refused, and what was
   written in it is lost.
+- Closing the browser does not end a pass, even where the sign-in to paapeOS goes
+  with it (no "Remember this device"): the pass lasts until `pass_hours` or the
+  session is over. On a computer others use, sign out of paapeOS first.
 - While paapeOS restarts, every application behind it answers an error.
 - The browser needs cookies, for the application's host and for paapeOS. The
   application sees its own, `__Host-paapeos_pass`, which opens nothing else.
