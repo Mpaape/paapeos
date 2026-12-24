@@ -1614,7 +1614,17 @@ impl Ticked {
 /// What a request is approved as unless its approver says otherwise, with
 /// what they said (`set`): the person whose name was typed when they exist,
 /// a new one otherwise, and the approver for a program, which types none.
-fn access_of(state: &Shared, approver: &Principal, waiting: &Waiting, set: &Set) -> Access {
+///
+/// # Errors
+///
+/// The text that says why what was set cannot be granted: never as if
+/// nothing had been set, which could let the device in as the approver.
+fn access_of(
+    state: &Shared,
+    approver: &Principal,
+    waiting: &Waiting,
+    set: &Set,
+) -> Result<Access, (StatusCode, &'static str)> {
     let roster = state.auth.roster();
     let program = waiting.kind == SessionKind::Device;
     let by_name = || {
@@ -1626,17 +1636,22 @@ fn access_of(state: &Shared, approver: &Principal, waiting: &Waiting, set: &Set)
             None => For::New,
         }
     };
-    let whom = if approver.role.may_act() {
-        match For::read(&set.who) {
-            Some(For::Person(name)) if name == approver.name => For::Me,
-            Some(For::Person(name)) if roster.get(&name).is_none() => by_name(),
-            Some(For::New) if waiting.name.is_empty() => For::Me,
-            Some(whom) => whom,
-            None => by_name(),
+    let operator = approver.role.may_act();
+    let whom = match For::read(&set.who) {
+        Some(For::Person(name)) if name == approver.name => For::Me,
+        Some(For::Person(_) | For::New) if !operator => {
+            return Err((StatusCode::FORBIDDEN, "device.person_operator_only"))
         }
-    } else {
+        Some(For::Person(name)) if roster.get(&name).is_none() => {
+            return Err((StatusCode::NOT_FOUND, "device.invite_no_person"))
+        }
+        Some(For::New) if waiting.name.is_empty() => {
+            return Err((StatusCode::NOT_FOUND, "device.invite_no_person"))
+        }
+        Some(whom) => whom,
+        None if operator => by_name(),
         // Anybody else only lets in a device of their own.
-        For::Me
+        None => For::Me,
     };
     let own = match &whom {
         For::Me if program => approver.role.min(Role::Viewer),
@@ -1654,8 +1669,11 @@ fn access_of(state: &Shared, approver: &Principal, waiting: &Waiting, set: &Set)
         "operator" => Role::Operator,
         _ => own,
     };
+    if role > approver.role {
+        return Err((StatusCode::FORBIDDEN, "device.not_allowed"));
+    }
     let mine = whom == For::Me;
-    Access {
+    Ok(Access {
         whom,
         role: role.min(most),
         today: set.term == "today",
@@ -1669,7 +1687,7 @@ fn access_of(state: &Shared, approver: &Principal, waiting: &Waiting, set: &Set)
         } else {
             Vec::new()
         },
-    }
+    })
 }
 
 /// How the use case names whom a request is approved for.
@@ -1716,19 +1734,16 @@ pub(crate) async fn approve_page(
         return Redirect::to("/login?next=/device").into_response();
     };
     let person = query.person.as_deref().map(str::trim);
+    let cannot = |(status, key): (StatusCode, &'static str)| {
+        let view = Answered::Problem(cx.t(key).to_string(), APPROVE_PATH.to_string());
+        (status, page(gate_view::answered(&cx, &view))).into_response()
+    };
     if let Some(name) = person.filter(|name| !name.is_empty()) {
-        // Never as if nobody had been named: the device would be let in as
-        // the approver.
-        let wrong = if !approver.role.may_act() {
-            Some((StatusCode::FORBIDDEN, "device.person_operator_only"))
-        } else if roster_person(&state, name).is_none() {
-            Some((StatusCode::NOT_FOUND, "device.invite_no_person"))
-        } else {
-            None
-        };
-        if let Some((status, key)) = wrong {
-            let view = Answered::Problem(cx.t(key).to_string(), APPROVE_PATH.to_string());
-            return (status, page(gate_view::answered(&cx, &view))).into_response();
+        if !approver.role.may_act() {
+            return cannot((StatusCode::FORBIDDEN, "device.person_operator_only"));
+        }
+        if roster_person(&state, name).is_none() {
+            return cannot((StatusCode::NOT_FOUND, "device.invite_no_person"));
         }
         if query.set.who.is_empty() {
             query.set.who = For::Person(name.to_string()).slug();
@@ -1752,7 +1767,10 @@ pub(crate) async fn approve_page(
             Err(error) => return approval_problem(&cx, &error, APPROVE_PATH),
         },
     };
-    let access = access_of(&state, &approver, &waiting, &query.set);
+    let access = match access_of(&state, &approver, &waiting, &query.set) {
+        Ok(access) => access,
+        Err(wrong) => return cannot(wrong),
+    };
     let next = listed
         .iter()
         .position(|request| request.id == waiting.id)
@@ -1847,7 +1865,13 @@ pub(crate) async fn decide(
         Ok(None) => return missing(),
         Err(error) => return approval_problem(&cx, &error, &back),
     };
-    let access = access_of(&state, &approver, &waiting, &form.set);
+    let access = match access_of(&state, &approver, &waiting, &form.set) {
+        Ok(access) => access,
+        Err((status, key)) => {
+            let view = Answered::Problem(cx.t(key).to_string(), back);
+            return answered(status, &view);
+        }
+    };
     let whom = whom_of(&access);
     let given = state
         .auth
