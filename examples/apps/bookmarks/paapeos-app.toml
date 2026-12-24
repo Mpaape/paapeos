@@ -80,3 +80,9 @@ notify = "opt_in"
 
 [search]
 kinds = ["bookmark"]
+
+# ADR 87, places
+
+# ADR 87, fields
+
+# ADR 87, marks

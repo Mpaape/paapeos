@@ -999,6 +999,7 @@ mod tests {
                 },
             ],
             summary: "Down: Now 5 Mbit/s. Up: Now 5 Mbit/s.".into(),
+            axis: None,
         };
         let at = |columns| {
             let lines = blocks_in(std::slice::from_ref(&chart), columns);
@@ -1032,6 +1033,7 @@ mod tests {
                 points: vec![Some(5.0); 96],
             }],
             summary: "Now 5.".into(),
+            axis: None,
         };
         let panel = crate::tui::view::WIDE_WIDTH - crate::tui::view::SIDEBAR_WIDTH - 4;
         for columns in [96, 100, 200] {
@@ -1053,6 +1055,7 @@ mod tests {
                 points: day.to_vec(),
             }],
             summary: "Now 5.".into(),
+            axis: None,
         };
         assert_eq!(
             Paint { color: false }.lines(&blocks_in(&[few], 80)),

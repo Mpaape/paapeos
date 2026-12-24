@@ -1788,6 +1788,12 @@
 "apps.ask_label" = 'Executar "{label}"?'
 "apps.widget_failed" = "Não foi possível carregar o widget deste aplicativo."
 "apps.block_broken" = "O aplicativo enviou um bloco que não pôde ser lido."
+
+# ADR 87, places
+
+# ADR 87, fields
+
+# ADR 87, marks
 "cli.app.title" = "Aplicativos instalados"
 "cli.app.id" = "Id"
 "cli.app.name" = "Nome"
