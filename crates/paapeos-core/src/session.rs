@@ -310,6 +310,11 @@ pub struct SessionRecord {
     pub last_used_at: u64,
     /// When it ends unless it is used again, in unix seconds.
     pub expires_at: u64,
+    /// When its holder signed out of a remembered browser, or left it unused
+    /// too long, in unix seconds: the session then identifies nobody until
+    /// it is opened again on that same device (ADR 86).
+    #[serde(default)]
+    pub locked_at: Option<u64>,
     /// The digests of its secrets.
     pub secrets: SessionSecrets,
     /// Set by the store on every write; a write based on an older version
@@ -335,6 +340,7 @@ impl SessionRecord {
             created_at: time::rfc3339(self.created_at),
             last_used_at: time::rfc3339(self.last_used_at),
             expires_at: time::rfc3339(self.expires_at),
+            signed_out: self.locked_at.is_some(),
             current,
         }
     }
@@ -369,6 +375,10 @@ pub struct SessionInfo {
     pub last_used_at: String,
     /// When it ends unless it is used again, as an RFC 3339 timestamp in UTC.
     pub expires_at: String,
+    /// Whether that device is signed out and kept: it opens again there with
+    /// one button, and nowhere else (ADR 86).
+    #[serde(default)]
+    pub signed_out: bool,
     /// Whether it is the session of the caller who asked.
     pub current: bool,
 }
@@ -641,6 +651,7 @@ mod tests {
             created_at: 0,
             last_used_at: 60,
             expires_at: 86_400,
+            locked_at: None,
             secrets: SessionSecrets::new(digest(9), 0),
             version: 3,
         };

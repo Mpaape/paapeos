@@ -2698,6 +2698,7 @@ mod tests {
             created_at: 0,
             last_used_at: 0,
             expires_at: u64::MAX,
+            locked_at: None,
             secrets: paapeos_core::session::SessionSecrets::new(SecretDigest([1; 32]), 0),
             version: 1,
         };
