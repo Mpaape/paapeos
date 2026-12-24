@@ -1047,7 +1047,7 @@ pub(crate) async fn api_token(
         .await;
     let (error, description) = match collected {
         Ok(Collected::Credential(credential)) => return Json(credential).into_response(),
-        Ok(Collected::Waiting { .. } | Collected::Founding) => (
+        Ok(Collected::Waiting | Collected::Founding) => (
             DeviceRefusal::AuthorizationPending,
             "nobody approved or denied the request yet",
         ),
@@ -1194,7 +1194,7 @@ pub(crate) async fn waiting_page(
     match collected {
         Ok(Collected::Cookie(session)) => let_in(&state, &caller, &session, &next).await,
         Ok(Collected::Founding) => page(gate_view::administrator(&cx, "", None)),
-        Ok(Collected::Waiting { .. } | Collected::SlowDown { .. }) => {
+        Ok(Collected::Waiting | Collected::SlowDown { .. }) => {
             // Asked again too soon only waits longer for the next look.
             let refresh = match collected {
                 Ok(Collected::SlowDown { interval, .. }) => interval,
@@ -1834,7 +1834,7 @@ pub(crate) async fn decide(
     };
     // What it is approved as is worked out again here: the form only says
     // what the approver set.
-    let waiting = match state.auth.lookup_device(&approver, &form.code).await {
+    let waiting = match state.auth.answered_device(&approver, &form.code).await {
         Ok(Some(waiting)) => waiting,
         Ok(None) => return missing(),
         Err(error) => return approval_problem(&cx, &error, &back),

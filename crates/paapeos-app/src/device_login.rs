@@ -1499,6 +1499,14 @@ impl DeviceLogins {
             .filter(|index| requests[*index].answered_by.as_deref() == Some(SERVER))
             .ok_or(DeviceError::NotFound)?;
         let pending = &mut requests[index];
+        if person.is_none() && pending.kind != SessionKind::Browser {
+            // It has no page to give a name on.
+            pending.answered_by = None;
+            return Err(DeviceError::NotAllowed(
+                "a program does not become the first administrator: open the server in a browser"
+                    .to_string(),
+            ));
+        }
         let device = pending.describe();
         let (target, state, name) = match person {
             Some((person, generation)) => (

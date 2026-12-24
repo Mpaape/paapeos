@@ -516,6 +516,9 @@ pub struct CommandLine {
 pub struct ServerCommand {
     /// What the command shows to be answered; without one it is refused.
     pub key: Option<String>,
+    /// The one address this server listens on, when it does not listen on
+    /// loopback: the command then calls from it to it.
+    pub own_address: Option<std::net::IpAddr>,
     /// The lines the sign-in pages show, this installation's first.
     pub lines: Vec<CommandLine>,
 }
@@ -572,17 +575,12 @@ pub(crate) struct DeviceCode {
 /// What a device that polls collects.
 #[derive(Debug)]
 pub(crate) enum Collected {
-    /// Nobody decided yet; the request expires at `expires_at`.
-    Waiting {
-        /// Unix seconds.
-        expires_at: u64,
-    },
+    /// Nobody decided yet.
+    Waiting,
     /// Polled too soon: wait `interval` seconds from now on.
     SlowDown {
         /// Seconds.
         interval: u64,
-        /// Unix seconds.
-        expires_at: u64,
     },
     /// Let in as the first administrator, who gives a name now.
     Founding,
@@ -835,6 +833,12 @@ impl Auth {
     /// The lines that run the server's own command.
     pub(crate) fn command_lines(&self) -> &[CommandLine] {
         &self.command.lines
+    }
+
+    /// Whether `peer` is this machine's own address, where the server
+    /// listens and nowhere else.
+    pub(crate) fn is_own_address(&self, peer: std::net::IpAddr) -> bool {
+        self.command.own_address == Some(peer)
     }
 
     /// Whether `sent` is the key of the server's own command.
@@ -2199,15 +2203,17 @@ impl Auth {
         }
     }
 
-    /// Whether the browser that holds `device_code` still waits with it.
-    pub(crate) async fn device_waits(&self, device_code: &str) -> bool {
-        match (&self.devices, split_cookie(device_code)) {
-            (Some(devices), Some((id, secret))) => {
-                devices
-                    .still_waiting(id, &SecretDigest(digest(secret)), time::now_unix())
-                    .await
-            }
-            _ => false,
+    /// The request `reference` names, for who answers it now: the answer is
+    /// counted, so this is only when it names none.
+    pub(crate) async fn answered_device(
+        &self,
+        viewer: &Principal,
+        reference: &str,
+    ) -> Result<Option<Waiting>, DeviceLoginError> {
+        let devices = self.devices.as_ref().ok_or(DeviceLoginError::Unavailable)?;
+        match devices.found_again(reference, time::now_unix()).await {
+            Some(waiting) => Ok(Some(waiting)),
+            None => self.lookup_device(viewer, reference).await,
         }
     }
 
@@ -2231,8 +2237,9 @@ impl Auth {
         code: &str,
     ) -> Result<Option<Waiting>, DeviceLoginError> {
         let devices = self.devices.as_ref().ok_or(DeviceLoginError::Unavailable)?;
+        let now = time::now_unix();
         devices
-            .lookup(viewer, code, time::now_unix())
+            .lookup(viewer, code, now)
             .await
             .map_err(DeviceLoginError::Refused)
     }
@@ -2560,16 +2567,8 @@ impl Auth {
             .map_err(DeviceLoginError::Refused)?;
         let collecting = id.to_string();
         let grant = match polled {
-            Poll::Pending { expires_at } => return Ok(Collected::Waiting { expires_at }),
-            Poll::SlowDown {
-                interval,
-                expires_at,
-            } => {
-                return Ok(Collected::SlowDown {
-                    interval,
-                    expires_at,
-                })
-            }
+            Poll::Pending { .. } => return Ok(Collected::Waiting),
+            Poll::SlowDown { interval, .. } => return Ok(Collected::SlowDown { interval }),
             Poll::Founding { .. } => return Ok(Collected::Founding),
             Poll::Denied => return Ok(Collected::Denied),
             Poll::Mismatch => return Ok(Collected::Mismatch),
@@ -2623,13 +2622,7 @@ impl Auth {
                     report(error);
                 }
                 return Ok(match devices.give_back(&collecting, now).await {
-                    Poll::SlowDown {
-                        interval,
-                        expires_at,
-                    } => Collected::SlowDown {
-                        interval,
-                        expires_at,
-                    },
+                    Poll::SlowDown { interval, .. } => Collected::SlowDown { interval },
                     Poll::Expired => Collected::Expired,
                     _ => Collected::Invalid,
                 });
@@ -2807,6 +2800,13 @@ fn digest(text: &str) -> [u8; 32] {
 /// system has no randomness to give.
 pub(crate) fn fresh_secret() -> Option<String> {
     random_hex::<32>().ok()
+}
+
+/// A new key for the server's own command (ADR 86), of 256 bits; `None` when
+/// the system has no randomness to give.
+#[must_use]
+pub fn local_key() -> Option<String> {
+    fresh_secret()
 }
 
 /// `N` random bytes as `2 * N` hexadecimal digits.
