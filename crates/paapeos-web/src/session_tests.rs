@@ -3167,3 +3167,5 @@ mod connecting_tests;
 mod known_tests;
 #[path = "gate_tests.rs"]
 mod gate_tests;
+#[path = "home_tests.rs"]
+mod home_tests;

@@ -125,6 +125,15 @@ pub(crate) async fn program_file(
         .unwrap_or_else(refusal)
 }
 
+/// Whether this server keeps the Android application.
+pub(crate) async fn has_android(state: &Shared) -> bool {
+    let key = paapeos_app::screens::programs::ANDROID_KEY;
+    match state.service.programs_with(key) {
+        Ok(programs) => programs.file(key, "android-arm64").await.is_ok(),
+        Err(_) => false,
+    }
+}
+
 /// The kept file of `key` for `platform`, as a download, for whoever the
 /// caller of this function has let have it.
 pub(crate) async fn send_program(

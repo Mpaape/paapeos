@@ -296,7 +296,14 @@ pub(crate) fn enrol(cx: &Ctx, view: &EnrolView, own_authority: bool) -> Html {
                 EnrolView::Busy => "invite.busy",
                 _ => "end.unavailable",
             }),
-            acts: enter(cx),
+            acts: html! {
+                (enter(cx))
+                @if matches!(view, EnrolView::NoApplication) {
+                    a class="button" href=(concat!(env!("CARGO_PKG_REPOSITORY"), "/releases/latest")) target="_blank" rel="noopener noreferrer" {
+                        (cx.t("invite.releases"))
+                    }
+                }
+            },
             last: Some(html! { (other_device) (in_application) }),
         },
     };

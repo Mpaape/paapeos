@@ -102,6 +102,12 @@ fn told(cx: &views::Ctx<'_>, error: &DeviceLoginError) -> Response {
     }
 }
 
+/// The QR code of `text` for the script to draw: `side` modules, and the path
+/// of the dark ones.
+fn code_of(text: &str) -> Option<Value> {
+    qr::squares(text).map(|(side, path)| json!({ "side": side, "path": path }))
+}
+
 fn gone(cx: &views::Ctx<'_>) -> Response {
     refused(StatusCode::NOT_FOUND, "gone", cx.t("approve.none"))
 }
@@ -430,7 +436,7 @@ pub(crate) async fn offer(
     let url = format!("{base}/login?add={marker}");
     Json(json!({
         "address": base.split_once("://").map_or(base.as_str(), |(_, rest)| rest),
-        "qr_svg": qr::svg(&url, cx.t("add.qr_label")),
+        "qr": code_of(&url),
         "url": url,
         "expires_in": paapeos_app::device_login::OFFER_TTL,
     }))
@@ -528,7 +534,7 @@ pub(crate) async fn invite(
                 "id": id,
                 "title": cx.t("invite.for").replace("{name}", &state.auth.shown_name(&name)),
                 "terms": known::terms(&cx, role),
-                "qr_svg": qr::svg(&url, cx.t("invite.qr_label")),
+                "qr": code_of(&url),
                 // An administrator's or a reader's stays on this screen.
                 "url": (role == Role::Member).then_some(url),
                 "expires_in": lifetime,

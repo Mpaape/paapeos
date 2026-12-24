@@ -536,16 +536,6 @@ impl LoginProblem {
     }
 }
 
-/// For whoever got past the browser's warning, in a house with an authority
-/// of its own (`own`): where to solve it once and for all (ADR 33).
-fn warned(cx: &Ctx, own: bool) -> Html {
-    html! {
-        @if own {
-            p class="hint" { (cx.t("trust.warned")) " " a href="/trust" { (cx.t("trust.warned_link")) } }
-        }
-    }
-}
-
 /// A duration as whole days when it is a number of days, else hours.
 fn duration(cx: &Ctx, length: Duration) -> String {
     let seconds = length.as_secs();
@@ -1092,11 +1082,6 @@ pub(crate) fn pool_phone(cx: &Ctx, view: &PhoneView<'_>) -> Html {
         p class="hint" { (cx.t("pool.phone_after")) }
     };
     bare(cx, title, body)
-}
-
-/// The whole minutes until `then`, the one under way included.
-fn minutes_left(then: u64) -> u64 {
-    then.saturating_sub(time::now_unix()).div_ceil(60)
 }
 
 /// How long ago `then` was, for a person to judge whether it is just now.
