@@ -1680,6 +1680,30 @@ fn access_of(state: &Shared, approver: &Principal, waiting: &Waiting, set: &Set)
     }
 }
 
+/// Whether what asks may be the application of the very phone that approves:
+/// it says it is the client for phones, and the approver reads on Android.
+/// Both are only said, and nothing but a button depends on it.
+fn application_here(headers: &HeaderMap, waiting: &Waiting) -> bool {
+    waiting.kind == SessionKind::Device
+        && waiting.device == paapeos_core::session::PHONE_CLIENT
+        && reader(headers) == Some(Reader::Android)
+}
+
+/// The package of the client for phones (`packaging/android`).
+const PHONE_PACKAGE: &str = "org.paapeos.android";
+
+/// The address with which the phone's browser brings the application back to
+/// the front. It names the package and carries nothing. A phone without it, or
+/// with one older than this address, goes to the server's home at `base`
+/// instead of looking for the package elsewhere.
+fn back_to_application(base: &str) -> String {
+    let home = crate::percent_encode(base).replace('/', "%2F");
+    format!(
+        "intent:#Intent;action={PHONE_PACKAGE}.OPEN;package={PHONE_PACKAGE};\
+         S.browser_fallback_url={home};end"
+    )
+}
+
 /// How the use case names whom a request is approved for.
 fn whom_of(access: &Access) -> Whom {
     match access.whom {
@@ -1936,6 +1960,8 @@ pub(crate) async fn decide(
                 whom: shown,
                 role: access.role,
                 code: &waiting.id,
+                application: application_here(&headers, &waiting)
+                    .then(|| back_to_application(&base_url(&state, &headers))),
             };
             answered(StatusCode::OK, &view)
         }

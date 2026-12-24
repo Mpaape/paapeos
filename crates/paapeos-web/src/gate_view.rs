@@ -1065,6 +1065,9 @@ pub(crate) enum Answered<'a> {
         whom: String,
         role: Role,
         code: &'a str,
+        /// The address that brings back the application which waits on this
+        /// very phone.
+        application: Option<String>,
     },
     Refused,
     /// The code was another: nothing was granted.
@@ -1076,14 +1079,22 @@ pub(crate) enum Answered<'a> {
 pub(crate) fn answered(cx: &Ctx, answer: &Answered) -> Html {
     let close = |primary| link("/", cx.t("approve.close"), primary);
     let panel = match answer {
-        Answered::Approved { whom, role, code } => Panel {
+        Answered::Approved {
+            whom,
+            role,
+            code,
+            application,
+        } => Panel {
             title: cx.t("approve.done"),
             frame: Frame::Base,
             zone: html! {
                 p role="status" { (cx.t("approve.as").replace("{name}", whom).replace("{role}", &capital(role_name(cx, *role)))) }
             },
             acts: html! {
-                (close(true))
+                @match application {
+                    Some(application) => { (link(application, cx.t("client.back_to_app"), true)) },
+                    None => { (close(true)) },
+                }
                 @if let Some(csrf) = cx.csrf() {
                     form method="post" action=(APPROVE_PATH) {
                         input type="hidden" name="csrf" value=(csrf);
