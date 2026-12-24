@@ -17,6 +17,12 @@ These references contain no private service addresses or personal library data.
 | Desktop group | [PNG](portal-desktop-group.png) |
 | Mobile home | [PNG](portal-mobile.png) |
 | Mobile group | [PNG](portal-mobile-group.png) |
+| Signing in, desktop | [PNG](sign-in-desktop.png) |
+| Signing in, mobile | [PNG](sign-in-mobile.png) |
+| A page of tables, desktop | [PNG](settings-desktop.png) |
+| A page of tables, mobile | [PNG](settings-mobile.png) |
+| The applications, desktop | [PNG](applications-desktop.png) |
+| The applications, mobile | [PNG](applications-mobile.png) |
 | TV home | [PNG](tv-home.png) |
 | TV title details | [PNG](tv-details.png) |
 | This television | [PNG](tv-this-tv.png) |
@@ -32,6 +38,19 @@ Preserve the original night-city artwork, the cyan and magenta accents, the
 italic wordmark, the dark translucent surfaces, readable labels, search,
 named groups and the dock. The group layout accommodates new applications
 and services. Every shortcut must lead to a working destination.
+
+The pages outside the home are the same product
+([ADR 86](../../adr/0086-signing-in-without-a-token.md)): before the sign-in
+the city, the wordmark and one panel; the pages of tables and forms on the
+theme's ground, with no picture behind them. All take their colours from the
+theme, and `crates/paaped/tests/shell_browser.rs` walks them and compares
+(`PAAPEOS_SHELL_SHOTS` keeps the pictures).
+
+![Signing in, desktop](sign-in-desktop.png)
+
+![Signing in, mobile](sign-in-mobile.png)
+
+![A page of tables, mobile](settings-mobile.png)
 
 ## Television
 
