@@ -41,7 +41,7 @@ use paapeos_core::credentials::holder;
 use paapeos_core::model::{time, AuditEvent, AuditOutcome, Principal, Role};
 use paapeos_core::people::Own;
 use paapeos_core::ports::AuditLog;
-use paapeos_core::session::{SecretDigest, SessionKind};
+use paapeos_core::session::{SecretDigest, SessionKind, SessionRecord};
 use std::collections::HashMap;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -2247,6 +2247,14 @@ impl DeviceLogins {
 
 /// What a device let in by the server's command, or as its first
 /// administrator, collects: a session of `person` that rests on the roster.
+/// Whether `record` is of a device let in with the server's own command. What
+/// a person approved names their device and their session, and what they
+/// invited says who did.
+#[must_use]
+pub fn let_in_by_the_server(record: &SessionRecord) -> bool {
+    record.approved_by.is_none() && record.approved_from.as_deref() == Some(SERVER)
+}
+
 fn local_grant(pending: &Pending, person: &Principal, generation: u64) -> Grant {
     Grant {
         principal: person.clone(),

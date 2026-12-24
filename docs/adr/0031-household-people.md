@@ -1,8 +1,9 @@
 # 31. The household reaches its own things: whose data a section shows
 
 Date: 2026-12-17. Status: proposed, amended by
-[ADR 49](0049-access-to-services.md) and
-[ADR 52](0052-what-a-program-of-ones-own-reads.md).
+[ADR 49](0049-access-to-services.md),
+[ADR 52](0052-what-a-program-of-ones-own-reads.md) and
+[ADR 84](0084-provider-accounts-belong-to-people.md).
 
 ## Context
 
