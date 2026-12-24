@@ -63,8 +63,10 @@ pub struct Pairing {
     pub actions: Vec<Item>,
 }
 
-/// The side of the place the picture has, in pixels, its white edge left out.
-const LARGEST: u32 = 208;
+/// The largest side of the picture, in pixels. Its place has 240 and is white
+/// too: what goes past it is the picture's own white edge, of which more than
+/// three squares stay, and the squares are larger from the sofa.
+const LARGEST: u32 = 246;
 
 /// How many times a request that nobody answered is asked again without
 /// anybody at the television: five minutes each, so for an hour. Each of
@@ -253,7 +255,7 @@ mod tests {
 
     #[test]
     fn every_square_of_the_picture_is_a_whole_number_of_pixels() {
-        for (squares, side) in [(41, 205), (45, 180), (49, 196), (53, 159), (185, 185)] {
+        for (squares, side) in [(41, 246), (45, 225), (49, 245), (53, 212), (185, 185)] {
             let picture = picture(&svg(squares)).expect("a picture");
             assert_eq!(picture.side, side, "{squares}");
             assert!(picture.src.starts_with("data:image/svg+xml,%3Csvg%20xmlns"));
@@ -263,7 +265,7 @@ mod tests {
                 picture.src
             );
         }
-        for wrong in ["", "<svg/>", &svg(0), &svg(209)] {
+        for wrong in ["", "<svg/>", &svg(0), &svg(247)] {
             assert_eq!(picture(wrong), None, "{wrong}");
         }
     }

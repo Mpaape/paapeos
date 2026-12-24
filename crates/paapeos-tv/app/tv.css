@@ -381,8 +381,8 @@ html:not(.failing)[data-place="search"] .heading { height: 2rem; padding: 0; vis
 /* Two short lines each, on an engine that does not balance them too. */
 .pairing .qr + .lines p { max-width: 19.5rem; }
 .pairing .lines b { font-weight: 800; color: #f0f4ff; white-space: nowrap; }
-.pairing .qr { flex: none; display: flex; align-items: center; justify-content: center; width: 12rem; height: 12rem; margin-right: 2.4rem; border-radius: 0.7rem; background: #fff; }
-.pairing .qr img { display: block; image-rendering: pixelated; }
+.pairing .qr { flex: none; display: flex; align-items: center; justify-content: center; width: 12rem; height: 12rem; margin-right: 2.4rem; overflow: hidden; border-radius: 0.7rem; background: #fff; }
+.pairing .qr img { flex: none; display: block; image-rendering: pixelated; }
 .pairing .address { display: flex; align-items: center; min-height: 4rem; margin-top: 1.6rem; padding: 0 1.6rem;
   border-radius: 0.7rem; background: #b4bfe61f; font-size: 1.5rem; line-height: 2.1rem; }
 .pairing .address span { flex: none; margin-right: 1.2rem; color: #b4bfe6; }
