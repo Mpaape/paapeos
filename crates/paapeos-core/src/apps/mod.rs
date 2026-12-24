@@ -12,6 +12,7 @@
 //! The use cases (`paapeos-app`) enforce every grant; the clients never do.
 
 mod call;
+pub mod exact;
 mod manifest;
 mod version;
 
