@@ -1,6 +1,6 @@
 # 86. Signing in without a token: the verification code, the server's own approval, and what a device may be given
 
-Date: 2026-12-24. Status: accepted. Amends [ADR 4](0004-actions-with-tokens-and-audit.md) (the first administrator needs no token), [ADR 12](0012-remembered-devices.md) (what is compared, what is proved, how long), [ADR 40](0040-device-enrolment.md) (an invitation is no longer the only way to the first device) and [ADR 44](0044-people-in-settings.md) (an approval may create the user).
+Date: 2026-12-24. Status: accepted. Amends [ADR 4](0004-actions-with-tokens-and-audit.md) (the first administrator needs no token), [ADR 12](0012-remembered-devices.md) (what is compared, what is proved, how long), [ADR 40](0040-device-enrolment.md) (an invitation is no longer the only way to the first device), [ADR 44](0044-people-in-settings.md) (an approval may create the user), and [ADR 27](0027-visual-shell.md) and [ADR 30](0030-settings.md) (the default theme, and where it applies).
 
 ## Context
 
@@ -55,6 +55,12 @@ The command shows what asks, from where and since when, and takes the code once:
 
 `[auth] mode = "token"` with no token is accepted when `[state] path` is set, and is what a new installation starts with.
 
+### One look, before the sign-in and after it
+
+The default theme is the approved one (`cyberpunk`), on every page a person meets. `[interface] theme` still says another, and now says it for all of them: the home, the pages of tables and forms, and those of this decision. Their colours come from the same document, as the style variables of `/theme.css`: opaque surfaces between the theme's background and its text, and every text at 4.5 to 1 on each of them, whatever the theme.
+
+Before the sign-in only the server's theme is drawn. A person's own never is, on the page, in its stylesheet or in the copy that an installed home keeps for when the server cannot be reached.
+
 ## What changes in earlier decisions, the attack each change opens, and what answers it
 
 **ADR 4: identity is a token the owner creates.** The first administrator, and any device later, may be admitted by the server's command.
@@ -84,6 +90,8 @@ The command shows what asks, from where and since when, and takes the code once:
 
 - *Opens:* a stranger types the name of somebody.
 - *Answers:* a name is no proof, and the asking device learns nothing from it: the same page, whatever was typed. A name that exists is admitted only by an administrator who types the code. A user created this way is a member unless an administrator chooses otherwise and types the code.
+
+**ADR 27 and 30: the default theme is `auto`, and the pages outside the shell have a look of their own.** The default is the approved theme, and those pages take the shell's. It opens nothing. It makes public what was not: the stylesheet of the server's theme, and the wallpapers also while the shell is off. Neither names anybody, and a page before the sign-in tells nobody who uses the device or what they chose. A page that does not exist, opened by a stranger, no longer lists the sections of the server either.
 
 **The page says "No signed-in device to approve".**
 
