@@ -92,7 +92,7 @@ async fn grant_all_asks_and_the_new_app_knows_who_asks(hello: &Path, work: &Path
     let said = cli(&lab, work, &[&install[..], &["--yes"]].concat())
         .await
         .unwrap();
-    for shown in ["wave · Wave", "unwave · Take it back", "everybody"] {
+    for shown in ["wave · Wave", "unwave · Take it back", "for all users"] {
         assert!(said.contains(shown), "{shown}: {said}");
     }
     let secret = said.trim().rsplit(' ').next().unwrap();
