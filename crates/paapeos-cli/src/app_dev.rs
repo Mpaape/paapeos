@@ -1867,7 +1867,7 @@ audit = { verb = "quest.reset" }
         let mut buttons = Buttons::default();
         let widget = &manifest.widgets[1];
         let (left, dropped) = read_forms(&manifest, widget, &blocks, &seen, &mut buttons);
-        assert_eq!((left, dropped.len()), (1, 1));
+        assert_eq!((left.len(), dropped.len()), (1, 1));
         assert_eq!(dropped[0].why, "a screen keeps 32 blocks");
         assert!(!dropped[0].mistake);
     }

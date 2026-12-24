@@ -2705,6 +2705,7 @@ fn walk_places(browser: &mut Browser, base: &str) {
 
     // The main button: it shows what is still to fill in, then asks and sends.
     let press = "document.querySelector('.appw .mainb')";
+    std::thread::sleep(Duration::from_millis(1100));
     tap_on(browser, press);
     let title = "document.querySelector('.appw [name=\"p.title\"]')";
     browser.wait_for(
@@ -2720,7 +2721,6 @@ fn walk_places(browser: &mut Browser, base: &str) {
         "document.querySelector('.appw .pact .confirm .btn.acc')",
     );
     browser.shot("360-app-main-button");
-    std::thread::sleep(Duration::from_millis(300));
     tap_on(
         browser,
         "document.querySelector('.appw .pact .confirm .btn.acc')",

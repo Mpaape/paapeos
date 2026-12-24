@@ -1014,7 +1014,7 @@
       if (b.type !== 'hero' && !el.classList.contains('bare')) drawn++;
       flow.append(el);
     }
-    if (drawn > 1) flow.classList.add('two');
+    if (drawn > 1) flow.classList.add('cols');
     if (!blocks.length && S.failures()) flow.append(h('p', { class: 'note' }, S.failures().empty));
     if (act.childNodes.length) foot.append(act);
     if (bar && S.phone()) foot.append(bar);

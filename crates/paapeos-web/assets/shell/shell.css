@@ -743,8 +743,8 @@ button.card:hover,a.card:hover{background:var(--sel)}
 .mainb{width:100%;min-height:56px;border-radius:calc(8px*var(--r,1));font-size:17px;font-weight:700}
 .pact:has(.confirm){display:flex;flex-direction:column-reverse;gap:12px}
 .pact .confirm{margin:0;max-width:none}
-.mapp.appw>.foot{order:-1;padding:0 24px 2px;text-align:left}
-.mapp.appw>.tb{order:-2;padding:0 16px 0 12px}
+.mapp.appw>.foot{position:absolute;top:48px;right:24px;padding:0;line-height:48px}
+.mapp.appw>.tb{padding:0 120px 0 12px}
 .mapp.appw .wb{padding:0 24px}
 .mapp .ph .h1{font-size:24px;line-height:32px;font-weight:760}
 .mapp .pf{margin-inline:-24px;background:var(--bg)}
@@ -760,6 +760,13 @@ button.card:hover,a.card:hover{background:var(--sel)}
 .place .c-row .card:not(:has(.ci))>*{grid-column:1}
 .place .c-row .card:has(.ci){grid-template-columns:60px minmax(0,1fr) auto}
 .place .c-row button.card:not(:has(.ci))::after{grid-column:2}
+.place .c-row .card:not(:has(.ci)) .cmt>span:first-child{grid-column:2;grid-row:1;font-size:15px}
+.place .c-row .card:not(:has(.ci)) .cmt .bar{grid-column:1/-1;margin-top:6px}
+.place .c-row div.card{min-height:44px}
+/* a question takes its row: what it is about is in its words */
+.place tr:has(>:is(td,th)>.confirm)>:not(:has(>.confirm)),.place :is(td,th):has(>.confirm)>.btn{display:none}
+.place .tw .confirm{margin:0;padding:0;background:none;box-shadow:none}
+#os.mobile .psheet .tw{background:none}
 .place .c-row .card .cs{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .place .c-row button.card:hover{background:var(--hover)}
 .place [data-kind=app_screen][aria-current]{background:var(--sel);box-shadow:inset 3px 0 var(--acc-hi)}
@@ -782,9 +789,9 @@ button.card:hover,a.card:hover{background:var(--sel)}
 .panel-in .ph{padding-right:36px}
 .panel-in .pf{background:none}
 @container appw (min-width:900px){
-  .wb:not(.duo)>.place>.flow.two{columns:2;column-gap:24px}
-  .flow.two>*{break-inside:avoid}
-  .flow.two>.hero{column-span:all}
+  .wb:not(.duo)>.place>.flow.cols{columns:2;column-gap:24px}
+  .flow.cols>*{break-inside:avoid}
+  .flow.cols>.hero{column-span:all}
   .wb:not(.duo)>.place>.pf{max-width:calc(50% - 12px)}
 }
 

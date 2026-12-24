@@ -226,6 +226,32 @@
         }
       ]
     },
+    "Axis": {
+      "description": "The axis of a [`Block::Chart`] whose points are calendar periods, one\nafter another: no instant and no zone is in it.",
+      "properties": {
+        "every": {
+          "$ref": "#/$defs/Every",
+          "description": "How long each period is."
+        },
+        "first": {
+          "description": "The first day of the first period, `YYYY-MM-DD`.",
+          "type": "string"
+        },
+        "labels": {
+          "default": [],
+          "description": "The names of the points, already translated: one for each when there\nis room for all, else the first's and the last's.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "every",
+        "first"
+      ],
+      "type": "object"
+    },
     "Block": {
       "description": "One piece of a screen. A block with an empty `title` has no heading.",
       "oneOf": [
@@ -501,6 +527,17 @@
         {
           "description": "Values over time, drawn as lines or bars, with the same content in\nwords. Built by [`super::chart::Chart::block`], which cleans it; a\nfront end draws all series on one scale\n([`super::chart::scale`]) and always shows the summary.",
           "properties": {
+            "axis": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/Axis"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "The calendar periods its points are, when they are not instants\n(ADR 87). `start` and `step` still say when, for a front end that\ndoes not know it."
+            },
             "note": {
               "description": "A sentence that explains how to read it.",
               "type": [
@@ -555,6 +592,103 @@
             "style",
             "start",
             "step",
+            "series",
+            "summary"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "Whose screen this is, and its places (ADR 87): the first block of a\nscreen of an app. Only the kernel builds one. A front end takes it\nout of the flow and draws it as the frame of the screen: the app's\nname with the way back to its section, and a bar of its places when\nthere are two or more.",
+          "properties": {
+            "app": {
+              "description": "The app's id.",
+              "type": "string"
+            },
+            "icon": {
+              "description": "The name of its icon, of the front end's own set.",
+              "type": "string"
+            },
+            "name": {
+              "description": "The app's name, in the reader's language.",
+              "type": "string"
+            },
+            "places": {
+              "description": "The places of its bar, in order; none for an app without one.",
+              "items": {
+                "$ref": "#/$defs/PlaceLink"
+              },
+              "type": "array"
+            },
+            "section": {
+              "description": "The section it is listed in, which the way back leads to.",
+              "type": "string"
+            },
+            "type": {
+              "const": "places",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type",
+            "app",
+            "name",
+            "icon",
+            "section",
+            "places"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "The [`Block::Form`] directly after this one is the screen's main\nbutton (ADR 87), at most one a screen: a front end keeps it in reach.\nOne that does not know the mark draws the form where it stands.",
+          "properties": {
+            "type": {
+              "const": "main",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "Days one after another, each done, of rest or without a record\n(ADR 87): one series as weeks, Monday first, or up to eight as a line\neach. They are the person's calendar days, not instants. A front end\ntells the three apart by shape and always shows the summary.",
+          "properties": {
+            "first": {
+              "description": "The first day, `YYYY-MM-DD`.",
+              "type": "string"
+            },
+            "note": {
+              "description": "A sentence that explains how to read it.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "series": {
+              "description": "The series, all from the same first day.",
+              "items": {
+                "$ref": "#/$defs/DaySeries"
+              },
+              "type": "array"
+            },
+            "summary": {
+              "description": "The same content in words.",
+              "type": "string"
+            },
+            "title": {
+              "description": "The heading.",
+              "type": "string"
+            },
+            "type": {
+              "const": "days",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type",
+            "title",
+            "first",
             "series",
             "summary"
           ],
@@ -799,6 +933,13 @@
             "null"
           ]
         },
+        "icon": {
+          "description": "The name of an icon of the front end's own set, drawn before the\ntitle; a name it does not know is its neutral shape (ADR 87).",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "image": {
           "default": null,
           "description": "A picture of what the card is about: a path on this server, such as a\ncover paapeOS serves, never another site's address. A front end draws\n[`Card::own_image`], and a card without one as it always did.",
@@ -813,6 +954,17 @@
             "type": "string"
           },
           "type": "array"
+        },
+        "mark": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Mark"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The state of something a person does, drawn before the title in place\nof the icon (ADR 87)."
         },
         "meters": {
           "description": "Bars, in order.",
@@ -831,6 +983,17 @@
             }
           ],
           "description": "The module the whole card leads to, when it leads inside paapeOS. Each\nfront end turns it into its own kind of link; `url` wins when both are set."
+        },
+        "picture": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Picture"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "A picture an app shows (ADR 87)."
         },
         "status": {
           "anyOf": [
@@ -868,6 +1031,13 @@
         },
         "url": {
           "description": "Where the whole card leads.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "value": {
+          "description": "The number or the word of a row, drawn at its end (ADR 87).",
           "type": [
             "string",
             "null"
@@ -1502,6 +1672,52 @@
         }
       ]
     },
+    "DaySeries": {
+      "description": "One series of a [`Block::Days`].",
+      "properties": {
+        "days": {
+          "description": "The state of each day, from the block's first day on.",
+          "items": {
+            "$ref": "#/$defs/DayState"
+          },
+          "type": "array"
+        },
+        "label": {
+          "description": "What it is about.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "label",
+        "days"
+      ],
+      "type": "object"
+    },
+    "DayState": {
+      "description": "The state of one day of a [`DaySeries`]. There is none for a day missed:\nwhat was not said was not said.",
+      "oneOf": [
+        {
+          "const": "done",
+          "description": "It was done.",
+          "type": "string"
+        },
+        {
+          "const": "rest",
+          "description": "A day of rest.",
+          "type": "string"
+        },
+        {
+          "const": "none",
+          "description": "Nothing was said of it.",
+          "type": "string"
+        },
+        {
+          "const": "unknown",
+          "description": "A state this build does not know, sent by a newer server; drawn as\n[`DayState::Unsaid`]. The kernel never uses it.",
+          "type": "string"
+        }
+      ]
+    },
     "ErrorEnvelope": {
       "description": "The body of a refusal, on every route of `/api/v1/`.\n\n`error` is always there, a sentence for people. The routes of apps,\nthe pool and the communications layer add `kind`, a word a program acts\non, with `message` (the same sentence) and, for apps, `field`.",
       "properties": {
@@ -2036,6 +2252,31 @@
       ],
       "type": "object"
     },
+    "Every": {
+      "description": "How long each period of an [`Axis`] is.",
+      "oneOf": [
+        {
+          "const": "day",
+          "description": "A day.",
+          "type": "string"
+        },
+        {
+          "const": "week",
+          "description": "Seven days.",
+          "type": "string"
+        },
+        {
+          "const": "month",
+          "description": "A calendar month.",
+          "type": "string"
+        },
+        {
+          "const": "unknown",
+          "description": "A period this build does not know, sent by a newer server: the chart\nis drawn by its `start` and `step`. The kernel never uses it.",
+          "type": "string"
+        }
+      ]
+    },
     "Fact": {
       "description": "A number and what it counts, as in \"3 machines\".",
       "properties": {
@@ -2224,6 +2465,155 @@
           "type": "object"
         },
         {
+          "description": "A calendar day, `YYYY-MM-DD`: no hour and no zone (ADR 87).",
+          "properties": {
+            "max": {
+              "description": "The last day it takes.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "min": {
+              "description": "The first day it takes.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "type": {
+              "const": "date",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "An exact number, held and sent as text with a dot (ADR 87).",
+          "properties": {
+            "max": {
+              "description": "The largest value it takes.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "min": {
+              "description": "The smallest value it takes.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "places": {
+              "description": "The most digits after the decimal mark.",
+              "format": "uint8",
+              "maximum": 255,
+              "minimum": 0,
+              "type": "integer"
+            },
+            "step": {
+              "description": "The distance between two values it takes. With `min`, `max` and a\nvalue it may be set by sliding a ruler.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "type": {
+              "const": "decimal",
+              "type": "string"
+            },
+            "unit": {
+              "description": "What it is counted in, shown beside it.",
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          "required": [
+            "type",
+            "places"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "An exact amount of money, held and sent as text with a dot (ADR 87).",
+          "properties": {
+            "currency": {
+              "description": "The currency, three capital letters.",
+              "type": "string"
+            },
+            "max": {
+              "description": "The largest value it takes.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "min": {
+              "description": "The smallest value it takes.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "places": {
+              "description": "The most digits after the decimal mark.",
+              "format": "uint8",
+              "maximum": 255,
+              "minimum": 0,
+              "type": "integer"
+            },
+            "type": {
+              "const": "amount",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type",
+            "currency",
+            "places"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "A file sent to an app before the form is (ADR 87): what the field\nholds is the app's own name for it.",
+          "properties": {
+            "camera": {
+              "description": "Whether it asks for a photograph.",
+              "type": "boolean"
+            },
+            "kinds": {
+              "description": "The kinds it takes.",
+              "items": {
+                "$ref": "#/$defs/FileKind"
+              },
+              "type": "array"
+            },
+            "max_bytes": {
+              "description": "The most bytes it takes.",
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "type": {
+              "const": "file",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type",
+            "kinds",
+            "max_bytes",
+            "camera"
+          ],
+          "type": "object"
+        },
+        {
           "description": "A kind this build does not know, sent by a newer server; drawn as\n[`FieldKind::Text`].",
           "properties": {
             "type": {
@@ -2235,6 +2625,31 @@
             "type"
           ],
           "type": "object"
+        }
+      ]
+    },
+    "FileKind": {
+      "description": "A kind of file a [`FieldKind::File`] takes, told by its first bytes.",
+      "oneOf": [
+        {
+          "const": "image",
+          "description": "JPEG, PNG or WebP.",
+          "type": "string"
+        },
+        {
+          "const": "pdf",
+          "description": "PDF.",
+          "type": "string"
+        },
+        {
+          "const": "text",
+          "description": "Plain text.",
+          "type": "string"
+        },
+        {
+          "const": "unknown",
+          "description": "A kind this build does not know, sent by a newer server. The kernel\nnever uses it.",
+          "type": "string"
         }
       ]
     },
@@ -2314,6 +2729,36 @@
       "format": "uint64",
       "minimum": 0,
       "type": "integer"
+    },
+    "Mark": {
+      "description": "The state of something a person does, on a [`Card`]. Its name is the\nfront end's to write, and it is told apart by shape as well as by tone.",
+      "oneOf": [
+        {
+          "const": "todo",
+          "description": "Still to do.",
+          "type": "string"
+        },
+        {
+          "const": "done",
+          "description": "Done.",
+          "type": "string"
+        },
+        {
+          "const": "active",
+          "description": "Being done now.",
+          "type": "string"
+        },
+        {
+          "const": "waiting",
+          "description": "Waiting for something or somebody.",
+          "type": "string"
+        },
+        {
+          "const": "unknown",
+          "description": "A state this build does not know, sent by a newer server; drawn as\nnothing. The kernel never uses it.",
+          "type": "string"
+        }
+      ]
     },
     "MessageKind": {
       "description": "What a message is for. The policy routes each kind to channels.\n\n# Examples\n\n```\nuse paapeos_core::comms::MessageKind;\n\nassert_eq!(\"alert\".parse::<MessageKind>(), Ok(MessageKind::Alert));\nassert_eq!(MessageKind::Digest.slug(), \"digest\");\nassert!(\"gossip\".parse::<MessageKind>().is_err());\n```",
@@ -2728,6 +3173,59 @@
       ],
       "type": "object"
     },
+    "Picture": {
+      "description": "A picture an app shows on a [`Card`] (ADR 87). The app names it by `id`;\nthe kernel writes `path`, which is the only address a front end reads.",
+      "properties": {
+        "alt": {
+          "default": "",
+          "description": "What it shows, in words.",
+          "type": "string"
+        },
+        "id": {
+          "description": "The app's own name for it.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "path": {
+          "description": "Where this server serves it: a path, written by the kernel.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "private": {
+          "default": false,
+          "description": "Whether others in the room should not see it: it is drawn covered\nuntil the person asks.",
+          "type": "boolean"
+        }
+      },
+      "type": "object"
+    },
+    "PlaceLink": {
+      "description": "One place in the bar of a [`Block::Places`].",
+      "properties": {
+        "current": {
+          "description": "Whether it is the screen being read.",
+          "type": "boolean"
+        },
+        "target": {
+          "$ref": "#/$defs/Target",
+          "description": "Where it leads."
+        },
+        "title": {
+          "description": "Its name, already translated and cut to fit a bar.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "title",
+        "target",
+        "current"
+      ],
+      "type": "object"
+    },
     "Priority": {
       "description": "How urgent a message is, from [`Priority::Low`] to [`Priority::Urgent`].\n\n# Examples\n\n```\nuse paapeos_core::comms::Priority;\n\nassert!(Priority::Urgent > Priority::High && Priority::Normal > Priority::Low);\nassert_eq!(\"high\".parse::<Priority>(), Ok(Priority::High));\nassert_eq!(Priority::default(), Priority::Normal);\n```",
       "oneOf": [
@@ -3098,6 +3596,37 @@
           "required": [
             "kind",
             "part"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "A screen of an installed app (ADR 87): a place of its bar, or the\ndetail a row of it opens.",
+          "properties": {
+            "app": {
+              "description": "The app's id.",
+              "type": "string"
+            },
+            "item": {
+              "default": null,
+              "description": "Which thing of a list is meant, in the app's own words for it.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "kind": {
+              "const": "app_screen",
+              "type": "string"
+            },
+            "screen": {
+              "description": "The id of its widget, one with `placement = \"screen\"`.",
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind",
+            "app",
+            "screen"
           ],
           "type": "object"
         },
