@@ -236,9 +236,9 @@ approved again the next time it talks to the server.
 | The window says | Why, and what to do |
 |---|---|
 | This server does not serve the visual shell yet | Set `shell = true` in `[server]` and restart the server. |
-| Is this your house? | Nobody this computer trusts signed the server's certificate. Compare the fingerprint shown with the one a device already in the house shows (Settings, Certificates) and say that it is the same: the program keeps the authority. `--ca-cert` gives it beforehand, and is remembered too. |
+| Is this your server? | Nobody this computer trusts signed the server's certificate. Compare the fingerprint shown with the one a signed-in device shows (Settings, Certificates) and say that it is the same: the program keeps the authority. `--ca-cert` gives it beforehand, and is remembered too. |
 | The server is not answering (`D-NET-…`) | The address is wrong or the server is down. The window asks again by itself, after 5 seconds, 10, then every 30, and opens the shell when the server comes back. **Change the server** asks for the address again; **Details** says what the connection said. |
-| paapeOS ended by itself last time | The program crashed. The page shows a [report](read-reports.md#from-the-other-applications) you can send to your server or throw away. |
+| paapeOS ended unexpectedly last time | The program crashed. The page shows a [report](read-reports.md#from-the-other-applications) you can send to your server or throw away. |
 | This server now asks you to sign in | It let everybody in until now. Approve the code from a device where you are signed in. |
 | The sign-in was denied, or the code expired | **Try again** asks for a new code. |
 | Moonlight was not found on this computer | Install it, or put it on `PATH` ([where it is looked for](#play-on-a-gaming-computer)). |

@@ -90,7 +90,7 @@ Start with [add a machine to the pool](docs/tutorials/add-a-machine-to-the-pool.
 The [documentation index](docs/README.md) is organized as tutorials, how-to guides, reference and explanation. A few starting points:
 
 - [Architecture](docs/explanation/architecture.md): the layers and where a change belongs
-- [The modules of the house](docs/explanation/modules.md): the question each answers, its API and the open programs behind it
+- [The modules](docs/explanation/modules.md): the question each answers, its API and the open programs behind it
 - [Configuration reference](docs/reference/configuration.md): every key and its default
 - [HTTP API](docs/reference/api.md) and [MCP](docs/reference/mcp.md) references
 - [Adapters](docs/reference/adapters.md): every kind of service, what it reads and its options

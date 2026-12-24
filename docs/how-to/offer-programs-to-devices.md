@@ -1,7 +1,7 @@
 # Offer programs to your devices
 
 The server can keep programs, such as the Android client, for the devices of
-the house ([ADR 59](../adr/0059-updates-of-apps-and-programs.md)). It
+the network ([ADR 59](../adr/0059-updates-of-apps-and-programs.md)). It
 downloads them once and checks them; a phone then takes them from your
 server and needs no route to the internet. Each program has a version and
 decisions of its own among the server's [updates](../reference/updates.md).
@@ -51,7 +51,7 @@ the download has ended, which may take minutes.
 
 ## 3. Install it on a phone
 
-Everybody of the house finds what is kept on one page, **Get the
+Every user finds what is kept on one page, **Get the
 applications**: `https://<your server>/get`, the chip of that name at the
 foot of the classic pages, or the shell's menu and search. The file for the
 device you open it with comes first; `android-x86_64` is only for a phone
@@ -71,7 +71,7 @@ with it off, the page says so. An iPhone or an iPad has no package: there the
 page gives the steps that [install paapeOS from the
 browser](install-as-app.md#iphone-and-ipad-safari).
 
-Once installed, the client asks the server by itself for a newer version, for
+Once installed, the client asks the server automatically for a newer version, for
 members too: any signed-in device may read what is kept and download it.
 
 ## 4. Update it
@@ -84,7 +84,7 @@ item's page or with:
 paapeos updates apply program:programs/paapeos/android
 ```
 
-It never updates by itself unless a rule or your choice for the item says
+It never updates automatically unless a rule or your choice for the item says
 `auto`. A download that fails, or a file that is not the one listed, leaves
 the old version on offer.
 

@@ -92,7 +92,7 @@ names = { en = "Projects", es = "Proyectos", pt = "Projetos" }
 
 Viewers and operators see it. For someone of the household who is a member,
 add `audience = "member"`, and `[sections.readers]` to name who, as for the
-home and the games ([open the household to its people](open-the-household-to-its-people.md)).
+home and the games ([give users access](open-the-household-to-its-people.md)).
 
 The same screen is at `/projects`, `paapeos projects`, the Projects tab of
 `paapeos tui`, `GET /api/v1/projects` and, for an agent, the MCP tool

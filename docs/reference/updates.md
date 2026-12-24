@@ -20,7 +20,7 @@ An item is one thing that can be updated, written
 | `packages` | `packages:pool/machines/nas` | the system packages of one machine of the pool | the machine's agent, read from `os-release` and the dpkg or apk database when the agent starts, and again with the pending updates when the database changes and once a day |
 | `paapeos` | `paapeos:paapeos/server/paaped` | this server | the server's own version; newer ones from `[updates] self_image`, or, without it, from the entry `server` of the project's index. Nothing here applies them |
 | `app` | `app:apps/paapeos/bookmarks` | one installed app; the middle part is the id of the index it came from, or `hand` | the apps an operator installed, while `[app_platform]` is on |
-| `program` | `program:programs/paapeos/android` | one program the server keeps for the house's devices, and the index it came from | the programs an operator asked the server to keep |
+| `program` | `program:programs/paapeos/android` | one program the server keeps for the network's devices, and the index it came from | the programs an operator asked the server to keep |
 
 Traits an adapter tells: `stateful` (a StatefulSet, or a workload with any
 volume but `configMap`, `secret`, `projected`, `downwardAPI` and
@@ -63,7 +63,7 @@ never part of the machine's record or of `GET /api/v1/pool/machines`.
 ## Programs kept for devices
 
 An operator chooses a program of an index (`updates_keep`), and the server
-keeps it for the house's devices
+keeps it for the network's devices
 ([how to](../how-to/offer-programs-to-devices.md)). There is one per key,
 from one index; to take it from another, forget it first. An entry of kind
 `app`, the server itself, and one whose range leaves this server out are

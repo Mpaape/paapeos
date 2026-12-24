@@ -67,7 +67,7 @@ order = 15
 names = { en = "Games", es = "Juegos", pt = "Jogos" }
 ```
 
-[Open the household to its people](open-the-household-to-its-people.md)
+[Give users access](open-the-household-to-its-people.md)
 says how members see the section. The library's health shows with the other
 services'. The keys are in the [adapter reference](../reference/adapters.md#romm).
 

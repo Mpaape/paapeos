@@ -58,7 +58,7 @@ its authority ([HTTPS on a Tizen television](#https-on-a-tizen-television)).
 
 ## The first start
 
-A package with no server in it asks **Where is your house?**. Write the address
+A package with no server in it asks for the **Server address**. Write the address
 you open paapeOS at with the letters on the screen, or choose the field to use
 the television's own keyboard; `https://` is already there. **Connect** asks
 the server whether it is there and is paapeOS, and goes on to

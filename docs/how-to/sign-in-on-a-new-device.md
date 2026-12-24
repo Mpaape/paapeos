@@ -17,8 +17,8 @@ restart. Opening the link alone spends nothing and shows nothing about
 the invitation, so a chat's link preview or a mail scanner that fetches
 it neither takes the invitation nor learns what it grants. The page
 needs JavaScript to read the link: without it, the button stays off.
-In a house with a certificate authority of its own, a new device first warns
-that the page is not safe: it is solved once, on that device, at
+Where the server has a certificate authority of its own, a new device first
+warns that the page is not safe: it is solved once, on that device, at
 [`/trust`](trust-the-house.md#4-trust-it-on-each-device).
 On an Android phone the page also offers **Open in the
 application**, which hands the invitation to the
@@ -26,7 +26,7 @@ application**, which hands the invitation to the
 application**, which downloads that client from the server
 [when it keeps it](offer-programs-to-devices.md).
 Check the label under **Devices** or with `paapeos devices list`.
-Use `--role member` for household access. Use `--role operator` only
+Use `--role member` for a member's access. Use `--role operator` only
 when you intend to give the device control.
 
 The link and QR code contain the same secret, after the `#`. Anyone who
@@ -92,7 +92,7 @@ something that is no address, the page says *unknown, through* the proxy.
    from another device**.
 2. It shows a code such as `BCDF-GHJK`, the address to approve it and a QR
    code of that address with the code in it. The page checks every few
-   seconds by itself, and then goes on to the page you had asked for.
+   seconds automatically, and then goes on to the page you had asked for.
    **Cancel** gives the code up; asking again shows the same one.
 3. On your phone, scan the QR code, or open **Approve a device** (in **All
    apps**, under your name in **Settings**, or from the search), and type the
@@ -130,10 +130,10 @@ Waiting for approval; the code expires in 10 min…
 ```
 
 If the server or the network goes away for a moment, the command keeps waiting
-while the code is good. At a house whose certificate this computer does not
+while the code is good. At a server whose certificate this computer does not
 know, it first shows the authority's fingerprint and asks you to compare it with
-the one a device already in the house shows
-([trust the house](trust-the-house.md#compare-the-fingerprint)).
+the one a signed-in device shows
+([trust the server's certificate](trust-the-house.md#compare-the-fingerprint)).
 
 Approve it on your phone as above, and give the program a name (`laptop`,
 `backup`): it then acts as `<you>/<name>`, an actor of its own in the audit
@@ -155,7 +155,7 @@ app know the device is you, so it shows what it keeps for you there. A device
 approved without it, or before it existed, says so where an app is: "This
 device was not allowed to open your own apps. To allow it, approve it again
 and tick 'Open my screens of installed apps and use their buttons', or ask
-whoever looks after the house to let it in as you."
+the administrator to let it in as you."
 
 A
 program that cannot show a code gets [a credential of its own](give-a-program-its-own-credential.md)
