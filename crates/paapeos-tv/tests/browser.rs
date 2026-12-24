@@ -50,6 +50,10 @@ enum Media {
     /// has it refuse whoever sends no credential. `/approve` approves a
     /// television.
     Nothing,
+    /// A house that lets nobody in without a credential, whose codes last a
+    /// second and count from 47. From `/stay` on they last, and `/refuse`
+    /// refuses the one that waits.
+    Codes,
     /// All of a [`house`], with its shelves and its pictures.
     House,
     /// The same, whose pictures take their time.
@@ -95,6 +99,10 @@ struct Told {
     converter: Mutex<house::Converter>,
     choice: Mutex<house::Choice>,
     closed: AtomicBool,
+    /// How many codes were asked for, of [`Media::Codes`].
+    codes: AtomicUsize,
+    lasting: AtomicBool,
+    refused: AtomicBool,
     /// The game that waits for an answer here.
     sent: Mutex<Option<&'static str>>,
     /// This television asked for what was sent to it.
@@ -230,6 +238,37 @@ fn asking(path: &str, verb: &str, told: &Told) -> Option<String> {
     })
 }
 
+/// The answers of a house about signing in, whose codes are counted.
+fn codes(path: &str, told: &Told) -> Option<String> {
+    match path {
+        "/api/v1/device/code" => {
+            let count = told.codes.fetch_add(1, Ordering::SeqCst);
+            let lasts = if told.lasting.load(Ordering::SeqCst) {
+                300
+            } else {
+                1
+            };
+            let code = serde_json::json!({
+                "device_code": "secret", "user_code": "WDJB-MJHT",
+                "verification_uri": "https://paapeos.example.org/device",
+                "verification_uri_complete": "https://paapeos.example.org/device?code=WDJB-MJHT",
+                "expires_in": lasts, "interval": 1,
+                "verification_code": (47 + count).to_string()});
+            Some(code.to_string())
+        }
+        "/codes" => Some(told.codes.load(Ordering::SeqCst).to_string()),
+        "/stay" => {
+            told.lasting.store(true, Ordering::SeqCst);
+            Some("{}".to_owned())
+        }
+        "/refuse" => {
+            told.refused.store(true, Ordering::SeqCst);
+            Some("{}".to_owned())
+        }
+        _ => None,
+    }
+}
+
 /// Serves the files of `dist` and the answers about media. Any other path
 /// is `404`, which is what a server that is not paapeOS answers.
 fn serve(dist: PathBuf, media: Media) -> (u16, Posted) {
@@ -346,6 +385,7 @@ fn answer(
             .bytes()
             .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'-' | b'_'));
     let account = account(path, media, signed_in, told).map(str::to_owned);
+    let locked = media == Media::Codes;
     let media = match path {
         _ if media == Media::Following => {
             following(path, line.starts_with("POST "), told).or_else(|| house::answer(path))
@@ -358,6 +398,7 @@ fn answer(
             asking(path, verb, told).or_else(|| house::answer(path))
         }
         _ if media == Media::Consoles => consoles(path, &sent, told),
+        _ if media == Media::Codes => codes(path, told),
         _ if media == Media::Choice => {
             let mut choice = told.choice.lock().expect("the choice");
             choice
@@ -445,14 +486,22 @@ fn answer(
     let (status, kind, body) = if line.starts_with("POST /api/v1/reports ") {
         let taken = br#"{"id":"r_1","key":"T-NET-000@home"}"#.to_vec();
         ("201 Created", "application/json", taken)
-    } else if path == "/api/v1/whoami" && !signed_in && told.closed.load(Ordering::SeqCst) {
+    } else if !signed_in
+        && (path == "/api/v1/whoami" && told.closed.load(Ordering::SeqCst)
+            || locked && path.starts_with("/api/v1/") && !path.starts_with("/api/v1/device/"))
+    {
         let refused = br#"{"error":"sign in: send an API token as Authorization: Bearer"}"#;
         ("401 Unauthorized", "application/json", refused.to_vec())
     } else if let Some(body) = media.or(account) {
         ("200 OK", "application/json", body.into_bytes())
     } else if path == "/api/v1/device/token" {
-        let pending = br#"{"error":"authorization_pending"}"#.to_vec();
-        ("400 Bad Request", "application/json", pending)
+        let why = if told.refused.load(Ordering::SeqCst) {
+            "access_denied"
+        } else {
+            "authorization_pending"
+        };
+        let body = format!(r#"{{"error":"{why}"}}"#).into_bytes();
+        ("400 Bad Request", "application/json", body)
     } else {
         match std::fs::read(dist.join(name)) {
             Ok(body) if plain => {
@@ -495,7 +544,7 @@ fn account(path: &str, media: Media, signed_in: bool, told: &Told) -> Option<&'s
             "{}"
         }
         "/api/v1/device/code" if media == Media::Nothing => {
-            r##"{"device_code":"secret","user_code":"WDJB-MJHT","verification_uri":"https://paapeos.example.org/device","verification_uri_complete":"https://paapeos.example.org/device?code=WDJB-MJHT","expires_in":600,"interval":1,"qr_svg":"<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 41 41\" shape-rendering=\"crispEdges\"><rect width=\"41\" height=\"41\" fill=\"#ffffff\"/><path d=\"M4 4h7v7h-7zM30 4h7v7h-7zM4 30h7v7h-7z\" fill=\"#000000\"/></svg>"}"##
+            r##"{"device_code":"secret","user_code":"WDJB-MJHT","verification_uri":"https://paapeos.example.org/device","verification_uri_complete":"https://paapeos.example.org/device?code=WDJB-MJHT","expires_in":300,"interval":1,"verification_code":"47","qr_svg":"<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 41 41\" shape-rendering=\"crispEdges\"><rect width=\"41\" height=\"41\" fill=\"#ffffff\"/><path d=\"M4 4h7v7h-7zM30 4h7v7h-7zM4 30h7v7h-7z\" fill=\"#000000\"/></svg>"}"##
         }
         "/api/v1/device/token" if told.approved.load(Ordering::SeqCst) => {
             r#"{"access_token":"another","token_type":"Bearer","expires_in":2592000,"session":"s2","name":"Bruno/Television","role":"member"}"#
@@ -510,11 +559,14 @@ fn account(path: &str, media: Media, signed_in: bool, told: &Told) -> Option<&'s
         }
         "/api/v1/sessions/this-one" => r#"{"id":1}"#,
         "/api/v1/device/code" => {
-            r##"{"device_code":"secret","user_code":"WDJB-MJHT","verification_uri":"https://paapeos.example.org/device","verification_uri_complete":"https://paapeos.example.org/device?code=WDJB-MJHT","expires_in":600,"interval":60,"qr_svg":"<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 41 41\" shape-rendering=\"crispEdges\"><rect width=\"41\" height=\"41\" fill=\"#ffffff\"/><path d=\"M4 4h7v7h-7zM30 4h7v7h-7zM4 30h7v7h-7z\" fill=\"#000000\"/></svg>"}"##
+            r##"{"device_code":"secret","user_code":"WDJB-MJHT","verification_uri":"https://paapeos.example.org/device","verification_uri_complete":"https://paapeos.example.org/device?code=WDJB-MJHT","expires_in":300,"interval":60,"verification_code":"47","qr_svg":"<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 41 41\" shape-rendering=\"crispEdges\"><rect width=\"41\" height=\"41\" fill=\"#ffffff\"/><path d=\"M4 4h7v7h-7zM30 4h7v7h-7zM4 30h7v7h-7z\" fill=\"#000000\"/></svg>"}"##
         }
         _ => return None,
     })
 }
+
+/// The digits whoever approves compares, on the page of the sign-in.
+const CODE: &str = r#"aria-label="Verification code 47">47</p>"#;
 
 /// How long a step may take before the test gives up.
 const PATIENCE: Duration = Duration::from_secs(60);
@@ -1141,7 +1193,7 @@ fn a_package_without_a_house_asks_for_its_address_with_the_remote_alone() {
     write_address(&mut browser, &port.to_string());
     choose_key(&mut browser, "Connect");
     browser.wait_for("the sign-in place", |document| {
-        document.contains(r#"data-place="sign-in""#) && document.contains("WDJB-MJHT")
+        document.contains(r#"data-place="sign-in""#) && document.contains(CODE)
     });
     assert_eq!(browser.evaluate(kept), server);
     browser.homely();
@@ -1179,7 +1231,7 @@ fn a_package_without_a_house_asks_for_its_address_with_the_remote_alone() {
     });
     choose_key(&mut browser, "Connect");
     browser.wait_for("the sign-in place of the closed house", |document| {
-        document.contains(r#"data-place="sign-in""#) && document.contains("WDJB-MJHT")
+        document.contains(r#"data-place="sign-in""#) && document.contains(CODE)
     });
     assert_eq!(browser.evaluate(kept), server);
 }
@@ -1205,14 +1257,15 @@ fn signing_out_of_a_house_that_does_not_answer(
     browser.homely();
     browser.shot("tv-nobody.png");
     let code = |document: &str| {
-        document.contains("WDJB-MJHT")
-            && document.contains(r#"<img class="qr""#)
-            && document.contains("Or open on the phone")
-            && document.contains("https://paapeos.example.org/device")
+        document.contains(CODE)
+            && document.contains(r#"<div class="qr"><img"#)
+            && document.contains("Or open the address and give the code <b>47</b>.")
+            && document.contains("<span>Server</span><b>paapeos.example.org</b>")
     };
     browser.press(ENTER);
     let opened = browser.wait_for("the code", code);
-    assert!(!opened.contains("press Return twice"), "{opened}");
+    assert!(!opened.contains("WDJB-MJHT"), "{opened}");
+    browser.on("item-1-0");
     browser.homely();
     browser.shot("tv-sign-in.png");
     browser.press(RETURN);
@@ -1225,9 +1278,7 @@ fn signing_out_of_a_house_that_does_not_answer(
     browser.go(UP, "item-0-2");
     browser.go(LEFT, "item-0-1");
     browser.press(ENTER);
-    browser.wait_for("the code before the search", |document| {
-        code(document) && document.contains("To leave, press Return twice.")
-    });
+    browser.wait_for("the code before the search", code);
     browser.press(RETURN);
     browser.wait_for("the way out", |document| {
         code(document) && document.contains("Press return again to leave paapeOS.")
@@ -1278,7 +1329,9 @@ fn signing_out_of_a_house_that_does_not_answer(
     assert_eq!(browser.evaluate(&kept), "null");
 
     // Who signs in next, on the way to the search, finds nothing written.
-    browser.go(RIGHT, "item-0-1");
+    browser.on("item-1-0");
+    browser.go(UP, "item-0-2");
+    browser.go(LEFT, "item-0-1");
     browser.press(ENTER);
     eventually("the code before the search", || {
         let here = browser.evaluate("document.querySelector('.place.here').textContent");
@@ -1292,6 +1345,67 @@ fn signing_out_of_a_house_that_does_not_answer(
     assert_eq!(browser.evaluate(written), "");
     let search = browser.document();
     assert!(!search.contains("Titles cannot be asked for"), "{search}");
+}
+
+/// A code nobody answers is asked for again for an hour and no longer: the
+/// administrators are told of each. The remote asks for another at any time,
+/// keeping the focus, and a refusal is not asked again by itself.
+#[test]
+fn a_code_is_renewed_a_number_of_times_and_a_refusal_is_not() {
+    let Some((dist, chromium)) = tools() else {
+        return;
+    };
+    let (port, _) = serve(PathBuf::from(dist), Media::Codes);
+    let server = format!("http://127.0.0.1:{port}");
+    let mut browser = Browser::start(&chromium, "codes");
+    let asked = || get(port, "/codes").expect("the codes are counted");
+    let digits = |count: u32| format!(r#"aria-label="Verification code {count}">{count}</p>"#);
+
+    // Nothing is pressed: the first code is asked for when it opens.
+    browser.open(&format!("{server}/index.html?server={server}"));
+    browser.wait_for("the first code", |document| {
+        document.contains("Waiting for approval") && document.contains(&digits(47))
+    });
+    browser.wait_for("that nobody answered", |document| {
+        document.contains("Request expired") && document.contains("Request again")
+    });
+    browser.on("item-1-0");
+    browser.homely();
+    browser.shot("tv-sign-in-expired.png");
+    assert_eq!(asked(), "13", "one, and twelve renewals");
+    std::thread::sleep(Duration::from_secs(3));
+    assert_eq!(asked(), "13", "then it waits for the remote");
+
+    get(port, "/stay").expect("the codes last");
+    browser.press(ENTER);
+    browser.wait_for("another code", |document| document.contains(&digits(60)));
+    browser.on("item-1-0");
+    browser.press(ENTER);
+    browser.wait_for("the one after it", |document| {
+        document.contains(&digits(61)) && !document.contains(&digits(60))
+    });
+    browser.on("item-1-0");
+    // The bar of places is there for who goes up to it.
+    let bar = "getComputedStyle(document.getElementById('places')).opacity";
+    assert_eq!(browser.evaluate(bar), "0");
+    browser.press(UP);
+    eventually("the bar of places", || {
+        (browser.evaluate(bar) == "1").then_some(())
+    });
+    // Opened again while it waits, the television keeps its code.
+    browser.open(&format!("{server}/index.html?server={server}"));
+    browser.wait_for("the same code", |document| document.contains(&digits(61)));
+    assert_eq!(asked(), "15");
+
+    get(port, "/refuse").expect("the request is refused");
+    browser.wait_for("the refusal", |document| {
+        document.contains("Access refused")
+            && document.contains("The administrator refused the request.")
+    });
+    browser.on("item-1-0");
+    browser.shot("tv-sign-in-refused.png");
+    std::thread::sleep(Duration::from_secs(3));
+    assert_eq!(asked(), "15", "nobody is asked again after a refusal");
 }
 
 /// The bar on the screen means what it says, also while the home is asked
@@ -1975,7 +2089,7 @@ fn this_television_says_whose_it_is_and_signs_out_after_a_question() {
     browser.go(RIGHT, "item-3-1");
     browser.press(ENTER);
     browser.wait_for("the sign-in place, and that it is out", |document| {
-        document.contains("WDJB-MJHT") && document.contains("This television is signed out.")
+        document.contains(CODE) && document.contains("This television is signed out.")
     });
     assert_eq!(browser.evaluate(&kept), "null");
     let ended = "DELETE /api/v1/sessions/this-one".to_owned();
@@ -3550,9 +3664,7 @@ fn games_that_answer_after_the_sign_out_are_not_offered() {
     browser.on("item-3-0");
     browser.go(RIGHT, "item-3-1");
     browser.press(ENTER);
-    browser.wait_for("the sign-in place", |document| {
-        document.contains("WDJB-MJHT")
-    });
+    browser.wait_for("the sign-in place", |document| document.contains(CODE));
     let answered = "String(performance.getEntriesByType('resource')\
         .filter(e => e.name.endsWith('/api/v1/games/ui') && e.responseEnd > 0).length)";
     assert_eq!(browser.evaluate(answered), "0", "the games still wait");

@@ -237,7 +237,8 @@ enum Act {
     /// An address outside paapeOS.
     Link(String),
     Run(Probe),
-    Retry,
+    /// Another code to sign in with, in the place of the one that waits.
+    NewCode,
     /// The field of the search, to be written in.
     Search,
     /// Search for what is written.
@@ -611,6 +612,12 @@ impl App {
         self.render();
     }
 
+    /// Draws the sheet of the sign-in place, the focus on what it offers.
+    fn sheet(&mut self, sheet: signin::Pairing) {
+        self.title = tr().sign_in.to_owned();
+        self.put(vec![Band::Pairing(Box::new(sheet))], true, true);
+    }
+
     /// Makes focus enter a row that just came at what is in use in it.
     fn enter(&mut self, row: usize) {
         let Some(column) = self.bands.get(row).map(Band::start) else {
@@ -716,6 +723,7 @@ impl App {
         };
         let _ = item.class_list().add_1("focus");
         self.focused = Some(id);
+        self.mark("on-bar", self.focus.in_bar());
         if matches!(
             self.history.current(),
             Place::Media(MediaTarget::Here { .. })
@@ -809,7 +817,7 @@ impl App {
             write @ (Leads::Type(_) | Leads::Erase | Leads::Clear) => Act::Write(write.clone()),
             Leads::Subtitle { source, language } => Act::Subtitle(source.clone(), language.clone()),
             Leads::Back => Act::Back,
-            Leads::SignIn if *self.history.current() == Place::SignIn => Act::Retry,
+            Leads::SignIn if *self.history.current() == Place::SignIn => Act::NewCode,
             Leads::SignIn => Act::Go(Place::SignIn),
             Leads::SignOut if *self.history.current() == Place::SigningOut => Act::SignOut,
             Leads::SignOut => Act::Go(Place::SigningOut),
@@ -935,14 +943,13 @@ fn show() {
                     app.put(vec![no_house()], true, true);
                     return None;
                 };
-                if !app.quiet {
-                    let bands = vec![message(
-                        tr().sign_in_to_paapeos,
-                        tr().getting_a_code,
-                        None,
-                        false,
-                    )];
-                    app.put(bands, true, false);
+                // A sheet that is there stays until the next one is ready, and
+                // the focus on it.
+                let there = |band: &Band| matches!(band, Band::Pairing(_));
+                if app.failure.is_none() && app.bands.iter().any(there) {
+                    app.drawn = app.shown;
+                } else if !app.quiet {
+                    app.sheet(signin::asking(&[tr().getting_a_code], tr()));
                 }
                 return Some(Ask::SignIn(app.shown, server));
             }
@@ -1193,38 +1200,11 @@ fn still_signing_in(shown: u32) -> bool {
     with(|app| app.shown == shown && *app.history.current() == Place::SignIn).unwrap_or(false)
 }
 
-/// Draws why signing in ended without a credential.
-fn signin_failed(shown: u32, title: &str, text: &str, detail: Option<String>) {
+/// Draws `sheet`, when the sign-in place is still the one of `shown`.
+fn signin_sheet(shown: u32, sheet: signin::Pairing) {
     with(|app| {
         if app.shown == shown && *app.history.current() == Place::SignIn {
-            app.title = tr().sign_in.to_owned();
-            let again = requests::action(tr().get_a_new_code, Leads::SignIn);
-            app.put(
-                vec![
-                    message(title, text, detail, true),
-                    requests::buttons(vec![again]),
-                ],
-                true,
-                true,
-            );
-        }
-    });
-}
-
-/// The code is over: the line that says so takes the focus, and the code is
-/// gone.
-fn signin_over(shown: u32, line: &str) {
-    with(|app| {
-        if app.shown == shown && *app.history.current() == Place::SignIn {
-            app.title = tr().sign_in.to_owned();
-            app.put(
-                vec![
-                    message(tr().sign_in_on_this_tv, "", None, false),
-                    requests::buttons(vec![requests::action(line, Leads::SignIn)]),
-                ],
-                true,
-                true,
-            );
+            app.sheet(sheet);
         }
     });
 }
@@ -1283,21 +1263,50 @@ fn model() -> Option<String> {
         .or_else(|| ask(js::android_bridge()?, "model"))
 }
 
+/// How the wait for one code ended.
+enum Waited {
+    /// Nobody answered it in this many seconds.
+    Expired(u64),
+    /// There is nothing more to do here: the television is signed in, or the
+    /// screen says why it is not, or shows another place.
+    Over,
+}
+
 /// Asks for a sign-in code, shows it, and polls until a person approves it
 /// (ADR 12): then the credential is kept and the place that asked for
-/// sign-in is shown again with it.
+/// sign-in is shown again with it. A code that nobody answered is asked for
+/// again, a number of times; then the television waits for its remote.
 async fn signin(shown: u32, server: String) {
+    let (mut renewed, mut waited) = (0, 0);
+    while let Some(authorization) = signin_code(shown, &server).await {
+        let Waited::Expired(seconds) = signin_wait(shown, &server, authorization).await else {
+            return;
+        };
+        waited += seconds;
+        if renewed == signin::RENEWALS {
+            let ended = signin::Ended::Expired(waited);
+            signin_sheet(shown, signin::ended(ended, tr()));
+            return;
+        }
+        renewed += 1;
+    }
+}
+
+/// The code that waits for approval: the one this television already asked
+/// for, else a new one. `None` once the screen says why there is none, or
+/// shows another place.
+async fn signin_code(shown: u32, server: &str) -> Option<DeviceAuthorization> {
     let room = with(|app| app.settings.name.clone()).flatten();
     let name = signin::device_name(model().as_deref(), room.as_deref(), tr());
     let asked = format!("client_id=paapeos-tv&device_name={}", form_escape(&name));
-    let authorization: DeviceAuthorization = loop {
+    loop {
         if !still_signing_in(shown) {
-            return;
+            return None;
         }
-        if let Some(grant) = pending(&server) {
-            break grant;
+        if let Some(grant) = pending(server) {
+            return Some(grant);
         }
-        match net::text(
+        let failure = match net::text(
             "POST",
             &format!("{server}/api/v1/device/code"),
             Some(&asked),
@@ -1309,162 +1318,124 @@ async fn signin(shown: u32, server: String) {
             Ok((status, body)) if (200..300).contains(&status) => match serde_json::from_str(&body)
             {
                 Ok(authorization) => {
-                    save_pending(&server, Some(&authorization));
-                    break authorization;
+                    save_pending(server, Some(&authorization));
+                    return Some(authorization);
                 }
-                Err(problem) => {
-                    signin_unanswered(shown, &net::Failure::Unreadable(problem.to_string()));
-                    return;
-                }
+                Err(problem) => net::Failure::Unreadable(problem.to_string()),
             },
             Ok((429, _)) => {
-                with(|app| {
-                    if app.shown == shown {
-                        app.put(
-                            vec![message(
-                                tr().waiting_for_a_code,
-                                tr().other_devices_are_signing_in_now,
-                                Some(tr().this_television_tries_again_in_one.into()),
-                                false,
-                            )],
-                            true,
-                            true,
-                        );
-                    }
-                });
+                let lines = [
+                    tr().other_devices_are_signing_in_now,
+                    tr().this_television_tries_again_in_one,
+                ];
+                signin_sheet(shown, signin::asking(&lines, tr()));
                 js::sleep(60_000).await;
+                continue;
             }
-            Ok((status, body)) => {
-                signin_unanswered(shown, &net::Failure::Status(status, body));
-                return;
-            }
-            Err(failure) => {
-                signin_unanswered(shown, &failure);
-                return;
-            }
-        }
-    };
-    let showing = with(|app| {
-        if app.shown != shown || *app.history.current() != Place::SignIn {
-            return false;
-        }
-        app.title = tr().sign_in.to_owned();
-        let leaves = app.history.trail().nth(1) != Some(&Place::ThisTv);
-        let pairing = signin::pairing(&authorization, leaves, tr());
-        app.put(vec![Band::Pairing(Box::new(pairing))], true, true);
-        true
-    });
-    if showing != Some(true) {
-        return;
+            Ok((status, body)) => net::Failure::Status(status, body),
+            Err(failure) => failure,
+        };
+        signin_unanswered(shown, &failure);
+        return None;
     }
+}
 
+/// Shows the code of `authorization` and polls until it is answered or over.
+async fn signin_wait(shown: u32, server: &str, authorization: DeviceAuthorization) -> Waited {
+    if !still_signing_in(shown) {
+        return Waited::Over;
+    }
+    signin_sheet(shown, signin::pairing(&authorization, tr()));
     let mut interval = authorization.interval.max(1);
     let mut waited = 0_u64;
-    loop {
+    let failure = loop {
         if waited >= authorization.expires_in {
-            save_pending(&server, None);
-            signin_over(shown, tr().the_code_expired_press_ok);
-            return;
+            save_pending(server, None);
+            return Waited::Expired(authorization.expires_in);
         }
         let wait_ms = i32::try_from(interval.saturating_mul(1000)).unwrap_or(i32::MAX);
         js::sleep(wait_ms).await;
         waited = waited.saturating_add(interval);
         if !still_signing_in(shown) {
-            return;
+            return Waited::Over;
         }
-        let left = authorization.expires_in.saturating_sub(waited);
-        with(|app| {
-            if let Some(line) = app.element("lasts") {
-                line.set_text_content(Some(&signin::lasts(left, tr())));
-            }
-        });
         let body = format!(
             "grant_type={}&device_code={}",
             form_escape(DEVICE_GRANT),
             form_escape(&authorization.device_code)
         );
-        match net::text(
+        let answer = net::text(
             "POST",
             &format!("{server}/api/v1/device/token"),
             Some(&body),
             None,
             Some("application/x-www-form-urlencoded"),
         )
-        .await
-        {
-            _ if !still_signing_in(shown) => return,
+        .await;
+        if !still_signing_in(shown) {
+            return Waited::Over;
+        }
+        match answer {
             Ok((status, body)) if (200..300).contains(&status) => {
                 match serde_json::from_str::<DeviceCredential>(&body) {
                     Ok(credential) => {
-                        let returned = with(|app| {
-                            if app.shown != shown || *app.history.current() != Place::SignIn {
-                                return false;
-                            }
-                            save_pending(&server, None);
-                            keep_credential(&server, &credential.access_token);
-                            app.settings.credential = Some(credential.access_token);
-                            app.account = Account::default();
-                            match app.history.back() {
-                                Back::Returned(position) => {
-                                    app.restore = Some(position);
-                                    true
-                                }
-                                // The sign-in screen is only ever opened
-                                // from a place, so there is one behind it.
-                                Back::Leave => false,
-                            }
-                        });
-                        if returned == Some(true) {
-                            show();
-                        }
-                        return;
+                        signed_in(server, credential.access_token);
+                        return Waited::Over;
                     }
-                    Err(problem) => {
-                        signin_unanswered(shown, &net::Failure::Unreadable(problem.to_string()));
-                        return;
-                    }
+                    Err(problem) => break net::Failure::Unreadable(problem.to_string()),
                 }
             }
-            Ok((status, body)) => match serde_json::from_str::<DeviceRefusalBody>(&body) {
-                Ok(refusal) => match refusal.error {
-                    DeviceRefusal::AuthorizationPending => {}
+            Ok((status, body)) => {
+                let Ok(refusal) = serde_json::from_str::<DeviceRefusalBody>(&body) else {
+                    break net::Failure::Status(status, body);
+                };
+                let ended = match refusal.error {
+                    DeviceRefusal::AuthorizationPending => continue,
                     DeviceRefusal::SlowDown => {
                         interval = interval.saturating_add(SLOW_DOWN_SECS);
-                    }
-                    DeviceRefusal::AccessDenied => {
-                        save_pending(&server, None);
-                        signin_over(shown, tr().refused_on_the_phone_press_ok);
-                        return;
+                        continue;
                     }
                     DeviceRefusal::ExpiredToken => {
-                        save_pending(&server, None);
-                        signin_over(shown, tr().the_code_expired_press_ok);
-                        return;
+                        save_pending(server, None);
+                        return Waited::Expired(waited);
                     }
-                    _ => {
-                        save_pending(&server, None);
-                        signin_failed(
-                            shown,
-                            tr().not_signed_in_yet,
-                            tr().the_house_did_not_accept_this,
-                            None,
-                        );
-                        return;
-                    }
-                },
-                Err(_) => {
-                    signin_unanswered(shown, &net::Failure::Status(status, body));
-                    return;
-                }
-            },
+                    DeviceRefusal::AccessDenied => signin::Ended::Refused,
+                    _ => signin::Ended::NotTaken,
+                };
+                save_pending(server, None);
+                signin_sheet(shown, signin::ended(ended, tr()));
+                return Waited::Over;
+            }
             // The server or the network is away for a moment: the code is
             // still good until it expires.
             Err(net::Failure::NoAnswer(_)) => {}
-            Err(failure) => {
-                signin_unanswered(shown, &failure);
-                return;
-            }
+            Err(failure) => break failure,
         }
+    };
+    signin_unanswered(shown, &failure);
+    Waited::Over
+}
+
+/// Keeps the credential collected for `server`, and shows the place that
+/// asked for the sign-in again.
+fn signed_in(server: &str, credential: String) {
+    let returned = with(|app| {
+        save_pending(server, None);
+        keep_credential(server, &credential);
+        app.settings.credential = Some(credential);
+        app.account = Account::default();
+        match app.history.back() {
+            Back::Returned(position) => {
+                app.restore = Some(position);
+                true
+            }
+            // The sign-in screen is only ever opened from a place, so there
+            // is one behind it.
+            Back::Leave => false,
+        }
+    });
+    if returned == Some(true) {
+        show();
     }
 }
 
@@ -1708,7 +1679,12 @@ fn activate(at: Position) {
         Some(Act::Request(request)) => requests::submit(request),
         Some(Act::Pick(pick)) => requests::pick(&pick),
         Some(Act::Withdraw(request)) => requests::withdraw(&request),
-        Some(Act::Retry) => show(),
+        Some(Act::NewCode) => {
+            if let Some(server) = with(|app| app.settings.server.clone()).flatten() {
+                save_pending(&server, None);
+            }
+            show();
+        }
         Some(Act::SignOut) => this_tv::sign_out(),
         Some(Act::Sent) => sent::chosen(),
         Some(Act::GiveBack(computer)) => games::give_back(computer),
