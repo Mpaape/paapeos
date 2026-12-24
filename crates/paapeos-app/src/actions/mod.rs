@@ -53,6 +53,7 @@ use paapeos_core::api::actions::{
     OperationId, OperationState,
 };
 use paapeos_core::apps::ParamKind;
+use paapeos_core::events::Topic;
 use paapeos_core::model::{time, AuditEvent, AuditOutcome, Principal, WorkloadKind, WorkloadRef};
 use paapeos_core::people::Asker;
 use paapeos_core::ports::{AuditLog, ClusterProvider};
@@ -192,6 +193,15 @@ fn comms_error(error: crate::comms::CommsError) -> ErrorBody {
     }
 }
 
+fn not_chosen(error: SubscriptionError) -> ErrorBody {
+    let kind = match &error {
+        SubscriptionError::Invalid(_) => ErrorKind::Invalid,
+        SubscriptionError::NotTheirs(_) => ErrorKind::Forbidden,
+        SubscriptionError::Unavailable(_) => ErrorKind::Unavailable,
+    };
+    ErrorBody::new(kind, error.to_string())
+}
+
 fn studio_error(error: crate::studio::StudioError) -> ErrorBody {
     use crate::studio::StudioErrorKind;
     let body = |kind| ErrorBody::new(kind, error.message.clone());
@@ -267,6 +277,23 @@ fn older_restart(id: &str, mut arguments: Map<String, Value>) -> Map<String, Val
     arguments
 }
 
+/// Takes the topics of installed apps out of what a person chooses to be told
+/// of: which apps there are is not known to the catalog. Whether each is
+/// theirs to choose is asked where it is kept.
+fn topics_of_apps(spec: &ActionSpec, arguments: &mut Map<String, Value>) -> Map<String, Value> {
+    if spec.id != NOTIFICATIONS_CHOOSE {
+        return Map::new();
+    }
+    let (of_apps, rest) = std::mem::take(arguments)
+        .into_iter()
+        .partition(|(name, on)| {
+            matches!(name.parse(), Ok(Topic::App(_) | Topic::Mine(_)))
+                && (on == "yes" || on == "no")
+        });
+    *arguments = rest;
+    of_apps
+}
+
 /// Checks `arguments` against the parameters of `spec`: no unknown name,
 /// every required one, each of its type and within its limits. `null` is
 /// taken as absent, and dropped.
@@ -277,6 +304,7 @@ fn check(
     let bad = |name: &str, message: String| ErrorBody::new(ErrorKind::Invalid, message).needs(name);
     let mut arguments = arguments;
     arguments.retain(|_, value| !value.is_null());
+    let of_apps = topics_of_apps(spec, &mut arguments);
     if let Some(unknown) = arguments
         .keys()
         .find(|name| !spec.params.iter().any(|param| param.name == **name))
@@ -287,7 +315,7 @@ fn check(
             format!("{} has no parameter \"{unknown}\"", spec.id),
         ));
     }
-    let mut checked = Map::new();
+    let mut checked = of_apps;
     for param in &spec.params {
         let name = param.name.as_str();
         let Some(value) = arguments.remove(name).filter(|value| !value.is_null()) else {
@@ -638,7 +666,7 @@ impl Service {
             self.studio.videos.configured() && self.pool().is_some()
         } else if id == STUDIO_BUILD {
             self.studio.games.configured() && self.pool().is_some()
-        } else if id == NOTIFICATIONS_READ || id == NOTIFICATIONS_CHOOSE {
+        } else if id.starts_with("notifications_") {
             self.notifier().is_some()
         } else if id == REPORTS_SOLVE {
             self.state_store.is_some()
@@ -1030,6 +1058,30 @@ impl Service {
                 };
                 Ok(done(result))
             }
+            NOTIFICATIONS_READ | NOTIFICATIONS_CHOOSE | NOTIFICATIONS_CHOOSE_APP => {
+                Box::pin(self.run_notifications(asker, actor, &spec.id, arguments)).await
+            }
+            id if is_settings(id) => self.run_settings_call(asker, actor, id, &arguments).await,
+            PEOPLE_END_SESSION | PEOPLE_REVOKE => {
+                self.run_people(actor, &spec.id, &arguments).await
+            }
+            other => Err(ErrorBody::new(
+                ErrorKind::UnknownAction,
+                format!("this server offers no action \"{other}\""),
+            )
+            .into()),
+        }
+    }
+
+    /// What a person does with their own notifications.
+    async fn run_notifications(
+        &self,
+        asker: &Asker,
+        actor: &Principal,
+        id: &str,
+        arguments: Map<String, Value>,
+    ) -> Result<Ran, Refused> {
+        match id {
             NOTIFICATIONS_READ => {
                 let Some(notifier) = self.notifier() else {
                     return Err(off("[events]", "the notification centre").into());
@@ -1055,25 +1107,22 @@ impl Service {
                     .iter()
                     .map(|(topic, on)| (topic.clone(), on == "yes"))
                     .collect();
-                let topics = self.choose_notices(asker, &chosen).await.map_err(|error| {
-                    let kind = match &error {
-                        SubscriptionError::Invalid(_) => ErrorKind::Invalid,
-                        SubscriptionError::NotTheirs(_) => ErrorKind::Forbidden,
-                        SubscriptionError::Unavailable(_) => ErrorKind::Unavailable,
-                    };
-                    ErrorBody::new(kind, error.to_string())
-                })?;
+                let topics = self
+                    .choose_notices(asker, &chosen)
+                    .await
+                    .map_err(not_chosen)?;
                 Ok(done(json!({ "topics": topics })))
             }
-            id if is_settings(id) => self.run_settings_call(asker, actor, id, &arguments).await,
-            PEOPLE_END_SESSION | PEOPLE_REVOKE => {
-                self.run_people(actor, &spec.id, &arguments).await
+            _ => {
+                let on = |name: &str| arguments.get(name).map(|on| on == "yes");
+                let app = arguments.get("app").and_then(Value::as_str);
+                let app = app.unwrap_or_default();
+                let topics = self
+                    .choose_app_notices(asker, app, on("news"), on("mine"))
+                    .await
+                    .map_err(not_chosen)?;
+                Ok(done(json!({ "topics": topics })))
             }
-            other => Err(ErrorBody::new(
-                ErrorKind::UnknownAction,
-                format!("this server offers no action \"{other}\""),
-            )
-            .into()),
         }
     }
 

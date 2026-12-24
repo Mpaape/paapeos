@@ -15,6 +15,9 @@ use paapeos_core::apps::{
     COLUMNS_MAX, FORMS_MAX, ROWS_MAX,
 };
 use paapeos_core::model::{Principal, Role};
+use paapeos_core::presentation::chart::instants;
+use paapeos_core::presentation::days::{is_day, most_days, DAY_SERIES_MAX};
+use paapeos_core::presentation::icons::{ROW_ICONS, ROW_VALUE_MAX};
 use paapeos_core::presentation::ui::{Block, Cell, Command};
 use paapeos_core::updates::index::Index;
 use serde_json::{json, Value};
@@ -1015,6 +1018,7 @@ fn screen_check(
         detail.push_str(&format!(", {forms} form(s)"));
     }
     let mut checks = vec![Check::pass(name, detail)];
+    checks.extend(marks_checks(name, &screen.blocks));
     for (what, dropped) in [("button", dropped), ("form", dropped_forms)] {
         checks.extend(dropped.into_iter().map(|one| {
             let times = if one.times > 1 {
@@ -1030,6 +1034,75 @@ fn screen_check(
         }));
     }
     checks
+}
+
+/// What the core would change of the marks, the boards of days and the
+/// charts of a screen (ADR 87): each is said once, and none is a failure.
+fn marks_checks(name: &str, blocks: &[Block]) -> Vec<Check> {
+    let mut said = std::collections::BTreeSet::new();
+    for block in blocks.iter().take(BLOCKS_MAX) {
+        match block {
+            Block::Cards { cards, .. } => {
+                for card in cards {
+                    if let Some(icon) = card.icon.as_deref() {
+                        if !ROW_ICONS.contains(&icon) {
+                            said.insert(format!(
+                                "icon {icon:?} is not one paapeOS draws: a neutral shape stands in its place"
+                            ));
+                        }
+                    }
+                    if card
+                        .value
+                        .as_ref()
+                        .is_some_and(|value| value.len() > ROW_VALUE_MAX)
+                    {
+                        said.insert(format!(
+                            "the value of {:?} is cut: a row keeps {ROW_VALUE_MAX} bytes",
+                            card.title
+                        ));
+                    }
+                }
+            }
+            Block::Days {
+                title,
+                first,
+                series,
+                ..
+            } => {
+                if !is_day(first) {
+                    said.insert(format!(
+                        "the board {title:?} is not shown: {first:?} is no day, such as 2027-01-31"
+                    ));
+                }
+                if series.len() > DAY_SERIES_MAX {
+                    said.insert(format!(
+                        "the board {title:?} is cut: it keeps {DAY_SERIES_MAX} series"
+                    ));
+                }
+                let kept = most_days(series.len());
+                if series.iter().any(|one| one.days.len() > kept) {
+                    said.insert(format!(
+                        "the board {title:?} is cut: with {} series it keeps the newest {kept} days",
+                        series.len()
+                    ));
+                }
+            }
+            Block::Chart {
+                title,
+                axis: Some(axis),
+                ..
+            } if instants(axis).is_none() => {
+                said.insert(format!(
+                    "the axis of {title:?} is dropped: it needs \"every\" as day, week or month, and \"first\" as a day that exists"
+                ));
+            }
+            _ => {}
+        }
+    }
+    let name = format!("marks of {name}");
+    said.into_iter()
+        .map(|why| Check::note(name.clone(), why))
+        .collect()
 }
 
 fn read_screen(
@@ -1124,6 +1197,21 @@ async fn events_check(
         return Check::fail(
             "events",
             format!("event id {:?} is not declared in [[events]]", event.id),
+        );
+    }
+    let no_place = |screen: &str| {
+        manifest
+            .widget(screen)
+            .is_none_or(|widget| widget.placement != Placement::Screen)
+    };
+    if let Some(screen) = page
+        .events
+        .iter()
+        .find_map(|event| event.screen.as_deref().filter(|screen| no_place(screen)))
+    {
+        return Check::fail(
+            "events",
+            format!("screen {screen:?} of an event is not a widget with placement = \"screen\""),
         );
     }
     if page.next.len() > 512 || page.next.chars().any(char::is_control) {
@@ -1585,6 +1673,61 @@ audit = { verb = "quest.reset" }
         let ran = run(&command, false, &mut out).await;
         server.abort();
         (ran.is_ok(), String::from_utf8(out).unwrap())
+    }
+
+    #[test]
+    fn check_says_what_the_core_changes_of_marks_boards_and_axes() {
+        use paapeos_app_sdk::ui::{CardStyle, ChartStyle, DayState, Every};
+        use paapeos_app_sdk::{chart_by, days, row, RowExt};
+        let rows = |cards| Block::Cards {
+            title: "Today".into(),
+            style: CardStyle::Row,
+            cards,
+        };
+        let by = |first: &str| {
+            let points = [("", vec![Some(1.0)])];
+            chart_by(
+                Every::Month,
+                first,
+                "Weight",
+                "kg",
+                ChartStyle::Line,
+                points,
+            )
+        };
+        let sound = [
+            rows(vec![row("Walk").icon("training").value("x".repeat(48))]),
+            days("Walks", "2027-01-31", [("", vec![DayState::Done; 92])]),
+            by("2027-01-31"),
+        ];
+        assert_eq!(marks_checks("screen today", &sound), []);
+        let two = || vec![DayState::Done; 8];
+        let changed = [
+            rows(vec![
+                row("Walk").icon("shoe"),
+                row("Run").icon("shoe").value("x".repeat(49)),
+            ]),
+            days("Walks", "2027-02-30", [("", vec![DayState::Done; 93])]),
+            days("Both", "2027-01-31", [("a", two()), ("b", two())]),
+            by("January"),
+        ];
+        let checks = marks_checks("screen today", &changed);
+        assert!(checks.iter().all(|check| check.ok.is_none()));
+        let said: Vec<&str> = checks.iter().map(|check| check.detail.as_str()).collect();
+        assert_eq!(said.len(), 6, "{said:#?}");
+        for part in [
+            "icon \"shoe\"",
+            "the value of \"Run\"",
+            "\"2027-02-30\" is no day",
+            "newest 92 days",
+            "newest 7 days",
+            "the axis of \"Weight\"",
+        ] {
+            assert!(
+                said.iter().any(|one| one.contains(part)),
+                "{part}: {said:#?}"
+            );
+        }
     }
 
     #[tokio::test]

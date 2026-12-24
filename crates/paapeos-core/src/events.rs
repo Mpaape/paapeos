@@ -275,6 +275,9 @@ pub enum Topic {
     Media,
     /// The events of one app, when it was granted `notify`.
     App(AppId),
+    /// What one app says to this person alone (ADR 87). No event has it: it
+    /// is the person's own yes, without which nothing of it reaches them.
+    Mine(AppId),
     /// A topic this build does not know, read from a newer server (at most
     /// 64 characters of it). A person cannot subscribe to it here.
     Unknown(String),
@@ -292,7 +295,7 @@ pub const TOPICS: [Topic; 6] = [
 
 /// A text that is not a topic.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
-#[error("\"{0}\" is not a topic: health, actions, apps, tasks, attention, media or app:<app id>")]
+#[error("\"{0}\" is not a topic: health, actions, apps, tasks, attention, media, app:<app id> or mine:<app id>")]
 pub struct TopicError(pub String);
 
 impl std::str::FromStr for Topic {
@@ -306,11 +309,13 @@ impl std::str::FromStr for Topic {
             "tasks" => Ok(Topic::Tasks),
             "attention" => Ok(Topic::Attention),
             "media" => Ok(Topic::Media),
-            _ => text
-                .strip_prefix("app:")
-                .and_then(|id| AppId::new(id).ok())
-                .map(Topic::App)
-                .ok_or_else(|| TopicError(text.chars().take(64).collect())),
+            _ => {
+                let of = |start: &str| AppId::new(text.strip_prefix(start)?).ok();
+                of("app:")
+                    .map(Topic::App)
+                    .or_else(|| of("mine:").map(Topic::Mine))
+                    .ok_or_else(|| TopicError(text.chars().take(64).collect()))
+            }
         }
     }
 }
@@ -325,6 +330,7 @@ impl fmt::Display for Topic {
             Topic::Attention => f.write_str("attention"),
             Topic::Media => f.write_str("media"),
             Topic::App(id) => write!(f, "app:{id}"),
+            Topic::Mine(id) => write!(f, "mine:{id}"),
             Topic::Unknown(text) => f.write_str(text),
         }
     }

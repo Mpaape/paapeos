@@ -3,6 +3,7 @@
 
 use super::{duration, Texts};
 use crate::comms::describe;
+use paapeos_core::apps::AppId;
 use paapeos_core::events::{Event, EventKind, Notification, Topic};
 use paapeos_core::model::{time, Health, Module};
 use paapeos_core::presentation::ui::{
@@ -13,12 +14,26 @@ use paapeos_core::presentation::ui::{
 /// is not known here.
 const RECENT: u64 = 86_400;
 
+/// An installed app the reader may be told of.
+pub struct AppNews {
+    /// Its id.
+    pub app: AppId,
+    /// Its name, in the reader's language.
+    pub name: String,
+    /// Whether they are told what it tells everybody.
+    pub news: bool,
+    /// Whether they are told what it tells them alone; `None` when it may not.
+    pub mine: Option<bool>,
+}
+
 /// What the place shows of one person's notifications.
 pub struct Notices {
     /// The newest ones; `None` when they could not be read.
     pub listed: Option<Vec<Notification>>,
     /// Each topic the reader may choose, and whether they are told of it.
     pub choices: Vec<(Topic, bool)>,
+    /// The installed apps they may be told of.
+    pub apps: Vec<AppNews>,
     /// Whether the reader is a device approved with a code, which has
     /// notifications of its own.
     pub its_own: bool,
@@ -86,6 +101,19 @@ fn line(tx: &Texts, event: &Event) -> Option<String> {
     }
 }
 
+/// What an app wrote to this reader: its subject is the event's title, and
+/// the words are here and nowhere else.
+fn told_by_app(event: &EventKind) -> Vec<String> {
+    match event {
+        EventKind::Message { source, text, .. }
+            if source.starts_with("app:") && !text.is_empty() =>
+        {
+            vec![text.clone()]
+        }
+        _ => Vec::new(),
+    }
+}
+
 fn card(tx: &Texts, now: u64, one: &Notification) -> Option<Card> {
     let status = (!one.read).then(|| {
         let (health, key) = if needs(&one.event.kind) {
@@ -104,11 +132,47 @@ fn card(tx: &Texts, now: u64, one: &Notification) -> Option<Card> {
     });
     Some(Card {
         title: line(tx, &one.event)?,
+        lines: told_by_app(&one.event.kind),
         subtitle: ago,
         status,
         target: place(tx, &one.event.kind),
         ..Card::default()
     })
+}
+
+/// Yes or no, as it is now.
+fn yes_or_no(tx: &Texts, name: &str, label: String, on: bool) -> Field {
+    Field {
+        value: if on { "yes" } else { "no" }.to_owned(),
+        required: true,
+        ..Field::new(
+            name,
+            label,
+            FieldKind::Choice {
+                options: vec![
+                    Choice::new("yes", tx.t("notices.yes")),
+                    Choice::new("no", tx.t("notices.no")),
+                ],
+            },
+        )
+    }
+}
+
+/// What the reader is told of one installed app, under its name.
+fn app_choices(tx: &Texts, one: &AppNews) -> Vec<Field> {
+    let news = Topic::App(one.app.clone()).to_string();
+    let mut fields = vec![yes_or_no(tx, &news, tx.t("notices.app.news"), one.news)];
+    if let Some(on) = one.mine {
+        let mine = Topic::Mine(one.app.clone()).to_string();
+        fields.push(Field {
+            hint: Some(tx.t("notices.app.mine_hint")),
+            ..yes_or_no(tx, &mine, tx.t("notices.app.mine"), on)
+        });
+    }
+    for field in &mut fields {
+        field.group = Some(one.name.clone());
+    }
+    fields
 }
 
 /// The choices: yes or no for each topic, sent together.
@@ -118,18 +182,12 @@ fn choices(tx: &Texts, notices: &Notices) -> Block {
         .iter()
         .any(|(topic, _)| *topic == Topic::Media);
     let fields = notices.choices.iter().map(|(topic, on)| Field {
-        value: if *on { "yes" } else { "no" }.to_owned(),
         hint: Some(tx.t(&format!("notices.topic.{topic}.brings"))),
-        required: true,
-        ..Field::new(
-            topic.to_string(),
+        ..yes_or_no(
+            tx,
+            &topic.to_string(),
             tx.t(&format!("notices.topic.{topic}")),
-            FieldKind::Choice {
-                options: vec![
-                    Choice::new("yes", tx.t("notices.yes")),
-                    Choice::new("no", tx.t("notices.no")),
-                ],
-            },
+            *on,
         )
     });
     Block::Form {
@@ -138,7 +196,9 @@ fn choices(tx: &Texts, notices: &Notices) -> Block {
         note: (films && !notices.its_own).then(|| tx.t("notices.your_requests")),
         command: Command::call("notifications_choose", serde_json::json!({}))
             .then(Target::Notifications),
-        fields: fields.collect(),
+        fields: fields
+            .chain(notices.apps.iter().flat_map(|one| app_choices(tx, one)))
+            .collect(),
         submit: tx.t("notices.save"),
         error: None,
     }
@@ -186,7 +246,7 @@ pub fn screen(tx: &Texts, notices: &Notices) -> Screen {
             }
         }
     }
-    if !notices.choices.is_empty() {
+    if !notices.choices.is_empty() || !notices.apps.is_empty() {
         blocks.push(choices(tx, notices));
     }
     Screen {

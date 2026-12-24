@@ -16,7 +16,9 @@ use serde_json::json;
 
 mod buttons;
 mod forms;
+mod marks;
 mod members;
+mod notices;
 
 const LINK: &str = include_str!("../../../paapeos-core/src/apps/manifest/fixtures/link.toml");
 const HTTP: &str = include_str!("../../../paapeos-core/src/apps/manifest/fixtures/http.toml");

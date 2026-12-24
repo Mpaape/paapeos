@@ -7,7 +7,7 @@ mod settings;
 use anyhow::Context;
 use clap::{CommandFactory, Parser, Subcommand};
 use compose::{Applier, Runtime};
-use paapeos_app::apps::{Apps, AppsSettings};
+use paapeos_app::apps::{Apps, AppsSettings, PersonalNotices};
 use paapeos_app::comms::{CentreChannel, Comms, EventRelay};
 use paapeos_app::events::{publishing_pool, Bus, Notifier, NOTIFICATIONS_KEPT};
 use paapeos_app::kept_sessions::KeptSessions;
@@ -405,31 +405,29 @@ async fn serve(
     tokio::spawn(notifier.clone().run(Duration::from_secs(5)));
     let app_client = HttpAppClient::new(&http, env!("CARGO_PKG_VERSION"))
         .map_err(|error| anyhow::anyhow!("[http]: {error}"))?;
-    let apps = Arc::new(
-        Apps::new(
-            stores.apps.clone(),
-            tagged_audit.clone(),
-            Arc::new(SystemClock),
-            AppsSettings {
-                platform: config.app_platform.clone(),
-                sections: sections.clone(),
-                adapters: registry::adapters(),
-                services: effective
-                    .config
-                    .services
-                    .iter()
-                    .map(|s| s.id.clone())
-                    .collect(),
-                core: env!("CARGO_PKG_VERSION")
-                    .parse()
-                    .map_err(|error| anyhow::anyhow!("the build's version: {error}"))?,
-                limit,
-                action_limit: ActionLimit::default(),
-            },
-        )
-        .with_client(Arc::new(app_client))
-        .with_events(bus.clone()),
-    );
+    let apps = Apps::new(
+        stores.apps.clone(),
+        tagged_audit.clone(),
+        Arc::new(SystemClock),
+        AppsSettings {
+            platform: config.app_platform.clone(),
+            sections: sections.clone(),
+            adapters: registry::adapters(),
+            services: effective
+                .config
+                .services
+                .iter()
+                .map(|s| s.id.clone())
+                .collect(),
+            core: env!("CARGO_PKG_VERSION")
+                .parse()
+                .map_err(|error| anyhow::anyhow!("the build's version: {error}"))?,
+            limit,
+            action_limit: ActionLimit::default(),
+        },
+    )
+    .with_client(Arc::new(app_client))
+    .with_events(bus.clone());
     if config.app_platform.enabled {
         if !stores.persistent {
             tracing::warn!(
@@ -440,7 +438,6 @@ async fn serve(
             hosts = ?config.app_platform.allowed_hosts,
             "operators may install apps"
         );
-        tokio::spawn(apps_tick(apps.clone()));
     }
     let mut comms_built = None;
     if let Some(mut channels) = comms_channels {
@@ -498,6 +495,17 @@ async fn serve(
         );
         tokio::spawn(relay.run(Duration::from_secs(5)));
         comms_built = Some(comms);
+    }
+    let private = PersonalNotices::new(
+        notifier.clone(),
+        stores.state.clone(),
+        effective.server.default_lang,
+    )
+    .map_err(anyhow::Error::msg)?
+    .with_comms(comms_built.clone());
+    let apps = Arc::new(apps.with_personal_notices(private));
+    if config.app_platform.enabled {
+        tokio::spawn(apps_tick(apps.clone()));
     }
     let mut pool_built = None;
     if config.pool.enabled {
