@@ -1046,7 +1046,7 @@ fn page_variables(original: &Theme) -> Vec<(&'static str, String)> {
     // The glass over the ground, lifted from it: towards the text on a dark
     // theme, towards white on a light one.
     let pane = to_rgb(mix(mixed(c(Role::Surface)), mixed(ground), g.panel));
-    let (lift, much) = if dark { (text, 0.05) } else { (WHITE, 0.7) };
+    let (lift, much) = if dark { (text, 0.03) } else { (WHITE, 0.7) };
     let surface = tinted(pane, lift, much, &[text]);
     let second = tinted(surface, text, 0.06, &[text]);
     let third = tinted(surface, text, 0.12, &[text]);

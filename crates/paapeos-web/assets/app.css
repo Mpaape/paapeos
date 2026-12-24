@@ -28,26 +28,26 @@
 
   /* The default theme, as the server computes it (a test compares them). */
   --bg: #08070f;
-  --surface: #161525;
-  --surface-2: #232232;
-  --surface-3: #30303f;
-  --line: #393948;
+  --surface: #121021;
+  --surface-2: #1f1e2e;
+  --surface-3: #2d2b3c;
+  --line: #363445;
   --ink: #f0f4ff;
   --soft: #b4bfe6;
   --faint: #929abb;
   --accent: #ff2f92;
   --accent-ink: #08070f;
-  --accent-soft: #451a3b;
+  --accent-soft: #411638;
   --link: #27e3ff;
   --ok: #6ee7a8;
-  --ok-soft: #263b3d;
+  --ok-soft: #233739;
   --warn: #ffd166;
-  --warn-soft: #403731;
+  --warn-soft: #3d332d;
   --bad: #ff8f75;
-  --bad-soft: #402b33;
+  --bad-soft: #3d2730;
   --bad-ink: #0b0d10;
   --focus: #c6ff3d;
-  --glass: rgb(22 21 37/0.909);
+  --glass: rgb(18 16 33/0.909);
   --glass-blur: 26px;
   --hero-ok: rgb(255 47 146/0.200);
   --hero-warn: rgb(255 209 102/0.200);
@@ -82,7 +82,7 @@ main:focus { outline: none; }
 .skip:focus { left: var(--sp-2); }
 
 /* ---- Brand: the wordmark of the home --------------------------------- */
-.brand { display: inline-flex; align-items: center; min-height: var(--touch); max-width: 100%; color: var(--ink); text-decoration: none; font: var(--mark-style) 900 var(--fs-2xl)/1.12 var(--display); letter-spacing: -.07em; text-shadow: var(--mark); }
+.brand { display: inline-flex; align-items: center; min-height: var(--touch); max-width: 100%; color: var(--ink); text-decoration: none; font: var(--mark-style) 900 var(--fs-2xl)/1.12 var(--display); letter-spacing: -.07em; word-spacing: .16em; text-shadow: var(--mark); }
 .brand span { overflow-wrap: anywhere; padding-right: .1em; }
 .brand:hover { text-decoration: none; }
 
@@ -103,7 +103,7 @@ main:focus { outline: none; }
 .pref { display: flex; align-items: center; justify-content: space-between; gap: var(--sp-2); }
 .pref-label { font-size: var(--fs-sm); color: var(--soft); }
 .seg { display: inline-flex; padding: 3px; gap: 2px; border-radius: var(--r-md); background: var(--surface-2); }
-.seg a { display: inline-flex; align-items: center; justify-content: center; min-width: var(--touch); min-height: 38px; padding: 0 var(--sp-2); border-radius: 9px; color: var(--soft); text-decoration: none; font-size: var(--fs-sm); font-weight: 700; }
+.seg a { display: inline-flex; align-items: center; justify-content: center; min-width: var(--touch); min-height: 38px; padding: 0 var(--sp-2); border-radius: var(--r-sm); color: var(--soft); text-decoration: none; font-size: var(--fs-sm); font-weight: 700; }
 .seg a:hover { color: var(--ink); text-decoration: none; }
 .seg a[aria-current] { background: var(--accent); color: var(--accent-ink); }
 .seg .icon { width: 18px; height: 18px; }
@@ -121,7 +121,7 @@ form.inline { display: inline; margin: 0; }
 /* ---- Main column ------------------------------------------------------- */
 main { min-width: 0; padding-bottom: var(--sp-7); }
 .page-head { display: flex; align-items: center; gap: var(--sp-3); padding: var(--sp-6) var(--gutter) var(--sp-2); }
-.page-head h1 { font-family: var(--display); font-size: var(--fs-2xl); font-weight: 800; letter-spacing: -.025em; line-height: var(--lh-tight); }
+.page-head h1 { font-family: var(--display); font-size: var(--fs-2xl); font-weight: 800; letter-spacing: -.015em; line-height: var(--lh-tight); }
 .page-icon { display: inline-flex; align-items: center; justify-content: center; width: 44px; height: 44px; border-radius: var(--r-md); background: var(--accent-soft); color: var(--link); }
 .page-icon .icon { width: 24px; height: 24px; }
 .page-foot { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-2) var(--sp-4); padding: var(--sp-6) var(--gutter) 0; color: var(--faint); font-size: var(--fs-sm); }
@@ -139,7 +139,7 @@ main { min-width: 0; padding-bottom: var(--sp-7); }
 .eyebrow { font-size: var(--fs-sm); font-weight: 800; letter-spacing: .12em; text-transform: uppercase; color: var(--link); }
 .hero.degraded .eyebrow { color: var(--warn); }
 .hero.down .eyebrow { color: var(--bad); }
-.hero h1 { font-family: var(--display); font-size: var(--fs-display); font-weight: 800; letter-spacing: -.04em; line-height: 1.02; max-width: 16ch; }
+.hero h1 { font-family: var(--display); font-size: var(--fs-display); font-weight: 800; letter-spacing: -.02em; line-height: 1.02; max-width: 16ch; }
 .facts { display: flex; flex-wrap: wrap; gap: var(--sp-3); }
 .facts li { display: inline-flex; align-items: baseline; gap: 6px; padding: var(--sp-2) var(--sp-4); border-radius: var(--r-pill); background: var(--surface); box-shadow: var(--shadow-1); color: var(--soft); }
 .facts strong { color: var(--ink); font-size: var(--fs-lg); font-variant-numeric: tabular-nums; }
