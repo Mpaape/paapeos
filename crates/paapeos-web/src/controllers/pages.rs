@@ -303,6 +303,9 @@ pub(crate) async fn place_screen(
     if let Some(answer) = household_place(state, tx, target).await {
         return Some(answer);
     }
+    if let Target::AppScreen { app, screen, item } = target {
+        return app_place(state, tx, (app, screen, item.as_deref())).await;
+    }
     let Some(pool) = state.pool() else {
         // Like a module's page: what is missing, not an error.
         let status = match target {
@@ -343,6 +346,61 @@ pub(crate) async fn place_screen(
         }
         _ => return None,
     })
+}
+
+/// A screen of an app's own (ADR 87). `None`, as a place this build does not
+/// know, for an app the reader does not see, one that is not there and a
+/// widget that is no screen: which of them is not said (ADR 22).
+async fn app_place(
+    state: &Shared,
+    tx: &paapeos_app::screens::Texts<'_>,
+    place: (&str, &str, Option<&str>),
+) -> Option<(StatusCode, Screen)> {
+    use paapeos_app::apps::AppError;
+    use paapeos_core::api::apps::AppRefusalKind;
+    let (status, why) = match state
+        .service
+        .installed_apps()?
+        .place_screen(place, tx)
+        .await
+    {
+        Ok(screen) => return Some((StatusCode::OK, screen)),
+        Err(AppError::Refused(refused)) => match refused.kind {
+            AppRefusalKind::NotFound | AppRefusalKind::Off => return None,
+            kind => (crate::controllers::apps::status_of(kind), refused.message),
+        },
+        Err(AppError::Unavailable(why)) => (StatusCode::SERVICE_UNAVAILABLE, why),
+    };
+    let mut screen = refused_screen(tx.t("nav.apps"), tx.t("apps.place_failed"));
+    for block in &mut screen.blocks {
+        if let paapeos_core::presentation::ui::Block::Notice { title, detail, .. } = block {
+            title.clear();
+            *detail = Some(why.clone());
+        }
+    }
+    Some((status, screen))
+}
+
+/// `GET /apps/{id}/screens/{widget}?item=`: a screen of an app's own.
+pub(crate) async fn app_screen(
+    State(state): State<Shared>,
+    Extension(caller): Extension<Caller>,
+    headers: HeaderMap,
+    Path((app, screen)): Path<(String, String)>,
+    axum::extract::Query(query): axum::extract::Query<crate::controllers::apps::ItemQuery>,
+) -> Response {
+    let cx = state.ctx(&headers, &caller, None);
+    let asker = caller.asker();
+    let tx = state.texts_as(cx.lang, &asker);
+    let target = Target::AppScreen {
+        app,
+        screen,
+        item: query.item,
+    };
+    match place_screen(&state, &caller, &tx, &target).await {
+        Some((status, screen)) => (status, page(render::screen(&cx, &screen))).into_response(),
+        None => (StatusCode::NOT_FOUND, page(views::not_found(&cx))).into_response(),
+    }
 }
 
 /// `GET /studio/{part}`: one part of the Studio (ADR 29), with its details.

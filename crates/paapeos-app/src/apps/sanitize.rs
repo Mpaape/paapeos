@@ -4,8 +4,9 @@
 //! its own (one broken block becomes a notice, not a broken screen), only
 //! the block types the widget declares are kept, every list and text is
 //! cut to its limit, control characters are removed, any address that is
-//! not `http` or `https` becomes plain text, and every internal target or
-//! module link an app sends is dropped.
+//! not `http` or `https` becomes plain text, and every module link and
+//! internal target an app sends is dropped, but the ones of its own screens
+//! (ADR 87).
 //!
 //! A button is kept only when it asks for one of the app's own declared
 //! actions, for a reader who may run it (ADR 65). What it says and what it
@@ -13,6 +14,10 @@
 //! and the table that holds it carries the app's name: an app never puts a
 //! button of the core on a screen, nor one that passes for it. The fields of
 //! a form are the core's too, from the parameters the action declares.
+//!
+//! Whose screen it is, the app never says: the frame of a place is the
+//! core's, and one an app sends is dropped. Under that frame its tables and
+//! forms keep the titles it gave them.
 
 use super::{asks, forms, Question};
 use crate::screens::Texts;
@@ -21,7 +26,7 @@ pub use paapeos_core::apps::{BLOCKS_MAX, BUTTONS_MAX, COLUMNS_MAX, FORMS_MAX, RO
 use paapeos_core::presentation::chart::{Chart, Words};
 use paapeos_core::presentation::ui::{
     Action, Block, Card, CardStyle, Cell, ChartStyle, Column, Command, Fact, Meter, Series, Status,
-    Tone,
+    Target, Tone,
 };
 use serde_json::{Map, Value};
 
@@ -47,6 +52,9 @@ pub struct Reader<'a> {
     /// Whether the reader may run an action of the app: the check it runs
     /// with ([`Apps::may_run`](super::Apps::may_run)).
     pub may_run: &'a dyn Fn(&ActionDeclaration) -> bool,
+    /// Whether it is a screen of the app's own, under its name (ADR 87), and
+    /// not one among the core's.
+    pub own_screen: bool,
 }
 
 impl Reader<'_> {
@@ -119,12 +127,19 @@ fn kind_of(block: &Block) -> Option<BlockKind> {
     }
 }
 
+/// `target` when it is a screen of the app itself, the one place an app may
+/// name (ADR 87).
+fn own_place(target: &Target, reader: &Reader<'_>) -> Option<Target> {
+    let (_, place) = reader.app.manifest.own_place(target).ok()?;
+    Some(place)
+}
+
 /// `command` as the core sends it, when the app may name it on this screen:
 /// a call of one of its own declared actions, that this reader may run, with
 /// arguments that match their declaration. With it, that declaration, for the
 /// words around it. The question is the core's, and whether it is a
-/// danger the declaration's; where the app wanted to go
-/// afterwards is dropped. A question that names what a form still asks for is
+/// danger the declaration's; where to go afterwards is kept when it is a
+/// screen of the app. A question that names what a form still asks for is
 /// the one made of the label: the values are in the form, above it.
 pub(super) fn own_call<'a>(
     command: &Command,
@@ -143,7 +158,7 @@ pub(super) fn own_call<'a>(
         let question = filled(&text, declared, &arguments);
         format!("{}: {question}", reader.name())
     });
-    let Command::Call { action, .. } = command else {
+    let Command::Call { action, then, .. } = command else {
         return None;
     };
     let call = Command::Call {
@@ -151,7 +166,10 @@ pub(super) fn own_call<'a>(
         arguments,
         confirm,
         danger: declared.danger,
-        then: None,
+        then: then
+            .as_deref()
+            .and_then(|target| own_place(target, reader))
+            .map(Box::new),
     };
     Some((declared, call))
 }
@@ -198,8 +216,12 @@ fn filled(question: &str, declared: &ActionDeclaration, given: &Map<String, Valu
 
 /// `title`, a block's own, after the name of the app that sent the block; the
 /// name alone when it says nothing else. For a block that asks for an action.
+/// On a screen of the app's own, which says whose it is, the title alone.
 pub(super) fn marked(title: &str, reader: &Reader<'_>) -> String {
     let (name, title) = (reader.name(), title.trim());
+    if reader.own_screen {
+        return title.to_string();
+    }
     if title.is_empty() || title == name {
         name.to_string()
     } else {
@@ -257,9 +279,15 @@ fn cell(cell: Cell, reader: &Reader<'_>, buttons: &mut usize) -> Cell {
                 .collect(),
         },
         Cell::Warning { text } => Cell::Warning { text: clean(&text) },
-        // An app never leads to a page of the core: what it showed as such
-        // is read as its text.
-        Cell::Open { text, .. } => Cell::Text { text: clean(&text) },
+        // An app leads to its own screens and never to a page of the core:
+        // what it showed as such is read as its text.
+        Cell::Open { text, target } => match own_place(&target, reader) {
+            Some(target) => Cell::Open {
+                text: clean(&text),
+                target,
+            },
+            None => Cell::Text { text: clean(&text) },
+        },
         Cell::Trend { points, label } => Cell::Trend {
             points: points
                 .into_iter()
@@ -272,7 +300,7 @@ fn cell(cell: Cell, reader: &Reader<'_>, buttons: &mut usize) -> Cell {
     }
 }
 
-fn card(card: Card) -> Card {
+fn card(card: Card, reader: &Reader<'_>) -> Card {
     Card {
         title: clean(&card.title),
         eyebrow: card.eyebrow.as_deref().map(clean),
@@ -299,7 +327,10 @@ fn card(card: Card) -> Card {
         footer: card.footer.as_deref().map(clean),
         url: card.url.as_deref().and_then(web),
         module: None,
-        target: None,
+        target: card
+            .target
+            .as_ref()
+            .and_then(|target| own_place(target, reader)),
         // An app's buttons are cells of a table.
         command: None,
         action: card.action.and_then(|action| {
@@ -326,12 +357,16 @@ fn card(card: Card) -> Card {
 struct Kept {
     buttons: usize,
     forms: usize,
+    /// Whether it has its main button (ADR 87).
+    main: bool,
 }
 
 /// One block, cleaned; `None` when its type is not allowed, or when it is a
-/// form the core drops. A table that keeps a button says whose it is.
+/// form the core drops. A table that keeps a button says whose it is. A form
+/// that is `main` may also lead to a screen of the app.
 fn block(
     block: Block,
+    main: bool,
     allowed: &[BlockKind],
     reader: &Reader<'_>,
     kept: &mut Kept,
@@ -411,7 +446,11 @@ fn block(
                 CardStyle::Unknown => CardStyle::Panel,
                 known => known,
             },
-            cards: cards.into_iter().take(CARDS_MAX).map(card).collect(),
+            cards: cards
+                .into_iter()
+                .take(CARDS_MAX)
+                .map(|sent| card(sent, reader))
+                .collect(),
         },
         Block::Notice {
             title,
@@ -442,7 +481,10 @@ fn block(
                 command: &command,
                 fields: &fields,
             };
-            let form = forms::form(&sent, reader)?;
+            let form = match &command {
+                Command::Open { target } if main => forms::opens(target, reader)?,
+                _ => forms::form(&sent, reader)?,
+            };
             kept.forms += 1;
             form
         }
@@ -491,7 +533,8 @@ pub struct Unreadable(pub String);
 /// The blocks of an app's screen answer, cleaned and limited, keeping only
 /// the `allowed` types, and only the buttons and the forms `reader` may send.
 /// A block that cannot be read is replaced by a notice saying so. A
-/// chart without a summary has one written in the reader's language.
+/// chart without a summary has one written in the reader's language. The mark
+/// of the main button (ADR 87) is kept once, with the form directly after it.
 ///
 /// # Errors
 ///
@@ -520,9 +563,21 @@ pub fn screen_blocks(
     };
     let mut blocks = Vec::new();
     let mut kept = Kept::default();
+    let mut marked = false;
     for value in incoming.into_iter().take(BLOCKS_MAX) {
+        let main = std::mem::take(&mut marked);
         match serde_json::from_value::<Block>(value) {
-            Ok(parsed) => blocks.extend(block(parsed, allowed, reader, &mut kept)),
+            Ok(Block::Main) => marked = !kept.main && allowed.contains(&BlockKind::Form),
+            Ok(parsed) => {
+                let main = main && matches!(parsed, Block::Form { .. });
+                if let Some(cleaned) = block(parsed, main, allowed, reader, &mut kept) {
+                    if main {
+                        kept.main = true;
+                        blocks.push(Block::Main);
+                    }
+                    blocks.push(cleaned);
+                }
+            }
             Err(_) => blocks.push(Block::Notice {
                 title: String::new(),
                 tone: Tone::Failed,
@@ -581,6 +636,7 @@ mod tests {
             app: &app,
             tx: &tx,
             may_run: &|_| false,
+            own_screen: false,
         };
         screen_blocks(bytes, allowed, &reader)
     }

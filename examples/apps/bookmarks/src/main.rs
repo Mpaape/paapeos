@@ -5,7 +5,7 @@
 //! button to remove each, a form to add one and how many were added on each
 //! of the last 30 days, adds and removes them when paapeOS asks (after it
 //! checked and audited the request), reports each addition as an event, and
-//! answers search.
+//! answers search. It has screens of its own too ([`places`]).
 //!
 //! Configuration, from the environment:
 //!
@@ -203,6 +203,20 @@ impl App for Bookmarks {
         let mut blocks = vec![table, add];
         blocks.extend(added_per_day(&items, now(), caller));
         Ok(ScreenAnswer::new(blocks))
+    }
+
+    /// Its places and the detail a row opens; `screen` answers the rest.
+    async fn screen_item(
+        &self,
+        caller: &Caller,
+        screen: &str,
+        item: Option<&str>,
+    ) -> Result<ScreenAnswer, AppError> {
+        let items = self.items().clone();
+        match places::blocks(&self.manifest, &items, caller, screen, item)? {
+            Some(blocks) => Ok(ScreenAnswer::new(blocks)),
+            None => self.screen(caller, screen).await,
+        }
     }
 
     async fn action(

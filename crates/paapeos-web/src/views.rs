@@ -310,7 +310,11 @@ fn brand(cx: &Ctx) -> Html {
 }
 
 /// `<head>` and `<body>` around any content.
+/// The class of a page drawn in the reader's theme of the shell (ADR 87).
+const THEMED: &str = "app themed";
+
 fn document(cx: &Ctx, heading: &str, refresh: u64, body_class: &str, content: &Html) -> Html {
+    let themed = body_class == THEMED;
     let scheme = match cx.prefs.theme {
         Theme::Auto => "light dark",
         Theme::Light => "light",
@@ -318,7 +322,9 @@ fn document(cx: &Ctx, heading: &str, refresh: u64, body_class: &str, content: &H
     };
     html! {
         (DOCTYPE)
-        html lang=(cx.lang.code()) data-theme=[(cx.prefs.theme != Theme::Auto).then_some(cx.prefs.theme.slug())] {
+        // The reader's theme stands on the light colours, whatever the device
+        // says: its own sheet holds the ones for the night.
+        html lang=(cx.lang.code()) data-theme=[if themed { Some("light") } else { (cx.prefs.theme != Theme::Auto).then_some(cx.prefs.theme.slug()) }] {
             head {
                 meta charset="utf-8";
                 meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover";
@@ -343,6 +349,7 @@ fn document(cx: &Ctx, heading: &str, refresh: u64, body_class: &str, content: &H
                 }
                 title { (heading) " · " (cx.title) }
                 link rel="stylesheet" href=(format!("/assets/app.css?v={}", cx.version));
+                @if themed { link rel="stylesheet" href="/shell/theme.css"; }
                 link rel="icon" href=(format!("/assets/icon.svg?v={}", cx.version)) type="image/svg+xml";
                 link rel="apple-touch-icon" href="/assets/apple-touch-icon.png";
                 link rel="manifest" href="/manifest.webmanifest";
@@ -367,7 +374,20 @@ pub(crate) fn still(cx: &Ctx, heading: &str, body: Html) -> Html {
     layout_with(cx, heading, 0, body)
 }
 
+/// The page of a screen of an app (ADR 87): in the reader's own theme when the
+/// shell, which keeps it, is on and somebody is signed in. It never reloads by
+/// itself.
+pub(crate) fn place(cx: &Ctx, heading: &str, body: Html) -> Html {
+    let themed = cx.shell && cx.caller.principal.is_some();
+    let class = if themed { THEMED } else { "app" };
+    layout_as(cx, heading, 0, class, body)
+}
+
 fn layout_with(cx: &Ctx, heading: &str, refresh: u64, body: Html) -> Html {
+    layout_as(cx, heading, refresh, "app", body)
+}
+
+fn layout_as(cx: &Ctx, heading: &str, refresh: u64, class: &str, body: Html) -> Html {
     let more_active = cx.active.is_some_and(|active| !PRIMARY.contains(&active));
     let content = html! {
         a class="skip" href="#main" { (cx.t("a11y.skip")) }
@@ -441,7 +461,7 @@ fn layout_with(cx: &Ctx, heading: &str, refresh: u64, body: Html) -> Html {
             }
         }
     };
-    document(cx, heading, refresh, "app", &content)
+    document(cx, heading, refresh, class, &content)
 }
 
 /// A page with no navigation: a single card in the middle, for signing in

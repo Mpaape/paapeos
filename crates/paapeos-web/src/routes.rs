@@ -343,6 +343,16 @@ pub fn target_path(target: &Target) -> Option<String> {
             }
             Some(with_query("/games/library", &pairs))
         }
+        Target::AppScreen { app, screen, item } => {
+            let app = paapeos_core::apps::AppId::new(app).ok()?;
+            let screen = paapeos_core::apps::LocalId::new(screen).ok()?;
+            let item = item.as_deref().and_then(paapeos_core::apps::item);
+            let pairs: Vec<String> = item
+                .map(|item| format!("item={item}"))
+                .into_iter()
+                .collect();
+            Some(with_query(&format!("/apps/{app}/screens/{screen}"), &pairs))
+        }
         Target::Converter { converter } => {
             service_id(converter).then(|| format!("/games/converters/{converter}"))
         }
@@ -973,6 +983,14 @@ fn core_catalog() -> Vec<Route> {
             Page,
             "A section: the apps installed in it and the widgets they place there",
             || get(apps::section_page),
+        )
+        .for_members(),
+        route(
+            "GET",
+            "/apps/{id}/screens/{widget}",
+            Page,
+            "A screen of an app's own (?item= names one thing of a list); 404 for an app the caller does not see (ADR 87)",
+            || get(pages::app_screen),
         )
         .for_members(),
         route(
@@ -1725,7 +1743,7 @@ fn core_catalog() -> Vec<Route> {
             "GET",
             "/api/v1/apps/installed/{id}/screens/{widget}",
             Api,
-            "One widget of an app as blocks, read from the app as untrusted data",
+            "One widget of an app as blocks (?item= names one thing of a list), read from the app as untrusted data",
             || get(apps::screen),
         )
         .for_members(),

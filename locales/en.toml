@@ -1498,6 +1498,7 @@
 "cli.tasks.none_active" = "No task is running or waiting."
 "tui.pool" = "Pool"
 "tui.key.back" = "back"
+"tui.key.places" = "screens of the application"
 "tui.call.done" = "Done"
 
 # The machine pool: its page, its task pages and its forms.
@@ -1790,6 +1791,8 @@
 "apps.block_broken" = "The app sent a block that could not be read."
 
 # ADR 87, places
+"apps.places" = "Screens of {app}"
+"apps.place_failed" = "This application did not answer."
 
 # ADR 87, fields
 

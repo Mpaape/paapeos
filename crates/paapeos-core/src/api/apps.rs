@@ -5,6 +5,7 @@
 use crate::apps::{AppId, Grants, InstalledApp, LocalId, ManifestRevision};
 use crate::events::{Notification, Topic};
 use crate::model::AuditEvent;
+use crate::presentation::ui::Target;
 use crate::sections::SectionDeclaration;
 use serde::{Deserialize, Serialize};
 
@@ -222,6 +223,9 @@ pub struct SearchHit {
     /// The app's screen it is on.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub screen: Option<LocalId>,
+    /// The place it opens, when that is a screen of the app's own (ADR 87).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub target: Option<Target>,
 }
 
 /// The answer of `GET /api/v1/apps/search`.
