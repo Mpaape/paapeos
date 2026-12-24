@@ -182,6 +182,8 @@ pub fn pairing(grant: &DeviceAuthorization, tr: Tr) -> Pairing {
 pub enum Ended {
     /// An administrator refused it.
     Refused,
+    /// Whoever approves gave another verification code.
+    Mismatch,
     /// Nobody answered it in this many seconds.
     Expired(u64),
     /// The server does not take this television.
@@ -193,6 +195,7 @@ pub enum Ended {
 pub fn ended(how: Ended, tr: Tr) -> Pairing {
     let (title, line) = match how {
         Ended::Refused => (tr.access_refused, tr.the_administrator_refused.to_owned()),
+        Ended::Mismatch => (tr.access_refused, tr.the_code_does_not_match.to_owned()),
         Ended::Expired(seconds) => (
             tr.request_expired,
             tr.no_approval_in
@@ -324,6 +327,11 @@ mod tests {
                 Ended::Refused,
                 "Acesso recusado",
                 "O administrador recusou a solicitação.",
+            ),
+            (
+                Ended::Mismatch,
+                "Acesso recusado",
+                "O código informado não confere.",
             ),
             (
                 Ended::Expired(300),

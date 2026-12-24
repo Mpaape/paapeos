@@ -5,6 +5,7 @@
 
 use super::updates::Source;
 use super::{connect, ShellEvent, State};
+use crate::auth::Given;
 use crate::page::{Problem, Screen};
 use crate::vault::AndroidVault;
 use paapeos_client::reports::App;
@@ -55,7 +56,8 @@ impl State {
         }
         if let Some(entry) = self.entry.clone() {
             self.trying = true;
-            connect(self.attempt, entry, true, self.asks_now, self.proxy.clone());
+            let attempt = self.attempt(entry, Given::Asked, None);
+            connect(self.attempt, attempt, self.proxy.clone());
         }
     }
 
@@ -98,7 +100,7 @@ impl State {
         let next = self.desk.borrow_mut().offer();
         match (next, self.entry.clone()) {
             (Some(sheet), _) => self.show(webview, &Screen::Report(sheet)),
-            (None, Some(entry)) => self.connect(webview, entry, false),
+            (None, Some(entry)) => self.connect(webview, entry, Given::Remembered),
             (None, None) => self.ask(webview, self.address.clone(), None),
         }
     }

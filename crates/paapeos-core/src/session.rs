@@ -415,11 +415,6 @@ pub struct DeviceAuthorization {
     /// the server did not draw one.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub qr_svg: Option<String>,
-    /// The digits a person compares: the asking device shows them, and whoever
-    /// approves chooses or types them (ADR 86). Absent on a server that is
-    /// older than they are. Only the asking device is told.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub verification_code: Option<String>,
 }
 
 impl DeviceAuthorization {
@@ -593,7 +588,15 @@ pub struct DeviceRefusalBody {
     /// What happened, in English.
     #[serde(default)]
     pub error_description: String,
+    /// With [`DeviceRefusal::AccessDenied`]: nobody refused the device, the
+    /// verification code given was another one (ADR 86).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub mismatch: bool,
 }
+
+/// How the client for phones names itself when it asks to be let in: whoever
+/// approves is offered the way back to it.
+pub const PHONE_CLIENT: &str = "paapeOS Android";
 
 #[cfg(test)]
 mod tests {
@@ -735,6 +738,8 @@ mod tests {
         }
         let body: DeviceRefusalBody = serde_json::from_str(r#"{"error":"expired_token"}"#).unwrap();
         assert_eq!(body.error, DeviceRefusal::ExpiredToken);
+        assert!(!body.mismatch);
+        assert!(!serde_json::to_string(&body).unwrap().contains("mismatch"));
         assert!(!body.error.keep_polling());
         let authorization: DeviceAuthorization = serde_json::from_value(serde_json::json!({
             "device_code": "d", "user_code": "BCDF-GHJK",

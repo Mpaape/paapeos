@@ -640,6 +640,7 @@ impl App {
             })
         };
         let denied = self.text("desktop.denied");
+        let mismatch = self.text("end.mismatch");
         let expired = self.text("desktop.expired");
         let shell_off = self.text("desktop.shell_off");
         self.runtime.spawn(async move {
@@ -701,6 +702,7 @@ impl App {
                                 .await
                                 .map_err(|error| match error {
                                     SignInError::Denied => problem(&denied),
+                                    SignInError::Mismatch => problem(&mismatch),
                                     SignInError::Expired => problem(&expired),
                                     SignInError::Client(error) => failed("sign_in", error),
                                     other => problem(&other.to_string()),

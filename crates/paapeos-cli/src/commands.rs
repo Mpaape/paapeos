@@ -1382,6 +1382,7 @@ async fn device_login(settings: &Settings, ctx: &mut Ctx<'_>) -> Result<(), CliE
     );
     let credential = waited.await.map_err(|error| match error {
         SignInError::Denied => CliError::NotDone(ctx.t("cli.login.device_denied")),
+        SignInError::Mismatch => CliError::NotDone(ctx.t("end.mismatch")),
         SignInError::Expired => CliError::NotDone(ctx.t("cli.login.device_expired")),
         SignInError::Client(error) => CliError::Client(error),
         other => CliError::NotDone(other.to_string()),

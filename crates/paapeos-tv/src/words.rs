@@ -213,7 +213,7 @@ table! {
     sign_in: "Sign in", "Iniciar sesión", "Entrar";
     getting_a_code: "Getting a code…", "Pidiendo un código…", "Buscando um código…";
     opening_the_library: "Opening the library…", "Abriendo la biblioteca…", "Abrindo a biblioteca…";
-    other_devices_are_signing_in_now: "Other devices are signing in now.", "Otros dispositivos están entrando ahora.", "Outros aparelhos estão entrando agora.";
+    too_many_requests: "Too many access requests.", "Demasiadas solicitudes de acceso.", "Muitas solicitações de acesso.";
     this_television_tries_again_in_one: "This television tries again in one minute.", "Esta TV lo intenta de nuevo en un minuto.", "Esta TV tenta de novo em um minuto.";
     not_signed_in_yet: "Not signed in yet", "Todavía no entró", "Ainda não entrou";
     the_house_did_not_accept_this: "The house did not accept this television.", "La casa no aceptó esta TV.", "A casa não aceitou esta TV.";
@@ -384,6 +384,7 @@ table! {
     new_code: "New code", "Generar otro código", "Gerar outro código";
     access_refused: "Access refused", "Acceso rechazado", "Acesso recusado";
     the_administrator_refused: "The administrator refused the request.", "El administrador rechazó la solicitud.", "O administrador recusou a solicitação.";
+    the_code_does_not_match: "The code given does not match.", "El código indicado no coincide.", "O código informado não confere.";
     request_expired: "Request expired", "Solicitud caducada", "Solicitação expirada";
     no_approval_in: "No approval in {minutes} minutes.", "Sin aprobación en {minutes} minutos.", "Nenhuma aprovação em {minutes} minutos.";
     request_again: "Request again", "Solicitar de nuevo", "Solicitar novamente";

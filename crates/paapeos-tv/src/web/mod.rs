@@ -1325,7 +1325,7 @@ async fn signin_code(shown: u32, server: &str) -> Option<DeviceAuthorization> {
             },
             Ok((429, _)) => {
                 let lines = [
-                    tr().other_devices_are_signing_in_now,
+                    tr().too_many_requests,
                     tr().this_television_tries_again_in_one,
                 ];
                 signin_sheet(shown, signin::asking(&lines, tr()));
@@ -1399,6 +1399,7 @@ async fn signin_wait(shown: u32, server: &str, authorization: DeviceAuthorizatio
                         save_pending(server, None);
                         return Waited::Expired(waited);
                     }
+                    DeviceRefusal::AccessDenied if refusal.mismatch => signin::Ended::Mismatch,
                     DeviceRefusal::AccessDenied => signin::Ended::Refused,
                     _ => signin::Ended::NotTaken,
                 };

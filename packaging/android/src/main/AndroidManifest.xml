@@ -48,6 +48,13 @@
                 <category android:name="android.intent.category.BROWSABLE" />
                 <data android:scheme="paapeos" />
             </intent-filter>
+            <!-- The page of an approval, in the browser, brings the client back
+                 to the front with this: it carries nothing. -->
+            <intent-filter>
+                <action android:name="org.paapeos.android.OPEN" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+            </intent-filter>
             <intent-filter>
                 <action android:name="android.intent.action.SEND" />
                 <category android:name="android.intent.category.DEFAULT" />

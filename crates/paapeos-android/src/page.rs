@@ -1,13 +1,15 @@
-//! The client's own pages, before the shell opens: the server's address,
-//! the code to approve and what went wrong, in the person's language. They
-//! follow the desktop client's pages, whose style and script they use, and
-//! talk back only through [`paapeos_desktop::page::Message`].
+//! The client's own pages, before the shell opens: the server's address, the
+//! person's name, the code to approve and what went wrong, in the person's
+//! language. They look like the server's own page of signing in ([`gate`]),
+//! share what they can with the desktop client's, and talk back only through
+//! [`paapeos_desktop::page::Message`] and [`gate::Message`].
 //!
 //! Everything typed or sent by the server is written as text, never as
 //! markup.
 
 use crate::auth::FinishError;
 use crate::entry::Refusal;
+use crate::gate::{self, Moon, Panel};
 use crate::update::Failure;
 use paapeos_client::ClientError;
 use paapeos_core::apps::Version;
@@ -15,7 +17,7 @@ use paapeos_core::failure::Client;
 use paapeos_core::presentation::format::bytes;
 use paapeos_core::presentation::i18n::{I18n, Lang};
 use paapeos_desktop::failure::{self, Failure as Failed, Sheet};
-use paapeos_desktop::page::{download, escape, sign_out, Download, PROGRESS, SCRIPT, STYLE};
+use paapeos_desktop::page::{download, escape, sign_out, Download, PROGRESS};
 use paapeos_desktop::signin::{SignInError, SignedOut};
 
 /// Why the address page is shown again.
@@ -40,10 +42,19 @@ pub enum Problem {
     },
     /// The server accepts this device and leaves its visual shell off.
     ShellOff,
-    /// A person denied the sign-in.
+    /// The server no longer accepts this device.
+    Revoked,
+    /// Whoever approves refused the request.
     Denied,
-    /// The code expired before it was approved.
-    Expired,
+    /// Whoever approves gave another verification code.
+    Mismatch,
+    /// Nobody answered in the time the request had.
+    Expired {
+        /// That time.
+        minutes: u64,
+    },
+    /// The server takes no request from here for a while.
+    TooMany,
     /// This device signed out, and a person may still have something to do.
     SignedOut(SignedOut),
     /// The credential could not be forgotten.
@@ -65,6 +76,9 @@ impl Problem {
         if error.untrusted_authority() {
             return Problem::Untrusted { url: url.into() };
         }
+        if matches!(error, ClientError::Status { status: 429, .. }) {
+            return Problem::TooMany;
+        }
         match Failed::met(Client::Phone, "connecting", url, error) {
             Some(failure) => Problem::Failed(failure),
             None => Problem::Server {
@@ -74,27 +88,25 @@ impl Problem {
         }
     }
 
-    /// The server at `url` no longer accepts this device.
-    #[must_use]
-    pub fn revoked(url: &str) -> Problem {
-        Problem::Failed(Failed::signed_out(Client::Phone, "sign_in", url))
-    }
-
     /// The client itself failed before it was done with the server at `url`.
     #[must_use]
     pub fn inside(url: &str) -> Problem {
         Problem::Failed(Failed::inside(Client::Phone, "connecting", url))
     }
 
-    /// What to say about a sign-in at `url` that did not finish.
+    /// What to say about a sign-in at `url` that did not finish, whose request
+    /// had `lasts` seconds.
     #[must_use]
-    pub fn finish(url: &str, error: &FinishError) -> Problem {
+    pub fn finish(url: &str, error: &FinishError, lasts: u64) -> Problem {
         match error {
             FinishError::Client(error) | FinishError::Approval(SignInError::Client(error)) => {
                 Problem::client(url, error)
             }
             FinishError::Approval(SignInError::Denied) => Problem::Denied,
-            FinishError::Approval(SignInError::Expired) => Problem::Expired,
+            FinishError::Approval(SignInError::Mismatch) => Problem::Mismatch,
+            FinishError::Approval(SignInError::Expired) => Problem::Expired {
+                minutes: lasts.div_ceil(60),
+            },
             FinishError::Approval(error) => Problem::Server {
                 url: url.to_owned(),
                 reason: error.to_string(),
@@ -102,6 +114,17 @@ impl Problem {
             FinishError::Vault(error) => Problem::Vault {
                 reason: error.to_string(),
             },
+        }
+    }
+
+    /// The title of the page of a request that is over; `None` for what the
+    /// address may repair.
+    fn over(&self) -> Option<&'static str> {
+        match self {
+            Problem::Revoked => Some("client.removed.title"),
+            Problem::Denied | Problem::Mismatch | Problem::TooMany => Some("end.refused.title"),
+            Problem::Expired { .. } => Some("end.expired.title"),
+            _ => None,
         }
     }
 
@@ -119,8 +142,13 @@ impl Problem {
             Problem::Untrusted { url } => t("android.untrusted.lead").replace("{url}", url),
             Problem::Server { url, reason } => at("android.problem.server", url, reason),
             Problem::ShellOff => t("android.shell_off"),
-            Problem::Denied => t("desktop.denied"),
-            Problem::Expired => t("desktop.expired"),
+            Problem::Revoked => t("client.removed"),
+            Problem::Denied => t("end.refused"),
+            Problem::Mismatch => t("end.mismatch"),
+            Problem::Expired { minutes } => {
+                t("end.expired").replace("{minutes}", &minutes.to_string())
+            }
+            Problem::TooMany => t("client.too_many"),
             Problem::SignedOut(told) => told.text(i18n, lang).unwrap_or_default(),
             Problem::Forget { reason } => t("android.problem.forget").replace("{reason}", reason),
             Problem::Vault { reason } => t("android.problem.vault").replace("{reason}", reason),
@@ -143,12 +171,29 @@ pub enum Screen {
         /// The server's address.
         url: String,
     },
-    /// Waiting for a person to approve the code.
+    /// Who asks to be let in. The page says to which server: an address may
+    /// have come from a link, and nothing is sent before the person answers.
+    Name {
+        /// The server's address.
+        url: String,
+        /// The name in the field.
+        name: String,
+        /// The name given cannot be used.
+        wrong: bool,
+    },
+    /// Waiting for a person to approve this device.
     Approval {
-        /// The code.
+        /// The server's address.
+        url: String,
+        /// The digits whoever approves compares, as a person reads them; none
+        /// from a server older than they are.
+        verification: Option<String>,
+        /// The code of the request, for such a server.
         user_code: String,
-        /// Where to approve it.
+        /// Where a person gives it.
         verification_uri: String,
+        /// The address that opens this very request.
+        link: String,
         /// Seconds until the code expires.
         expires_in: u64,
         /// The server let everybody in until now: the page says that it no
@@ -205,13 +250,6 @@ pub enum UpdatePage {
     },
 }
 
-/// What this client's pages need beyond the desktop client's style. A
-/// paragraph `go` makes its link look like a button.
-const MORE_STYLE: &str = "a,li{overflow-wrap:anywhere}progress{width:100%}\
-ol{text-align:left;padding-left:1.5rem}li{margin:.5rem 0}\
-.go a{display:inline-block;padding:.6rem 1.25rem;border-radius:.5rem;\
-background:var(--accent);color:#fff;text-decoration:none}";
-
 impl Screen {
     /// The name of the page in a report: never what is on it.
     #[must_use]
@@ -219,7 +257,7 @@ impl Screen {
         match self {
             Screen::Address { .. } => "address",
             Screen::Connecting { .. } => "connecting",
-            Screen::Approval { .. } => "sign_in",
+            Screen::Name { .. } | Screen::Approval { .. } => "sign_in",
             Screen::Report(_) => "report",
             Screen::Update(_) => "update",
             Screen::SignOut { .. } => "sign_out",
@@ -245,7 +283,7 @@ pub fn language(tag: Option<&str>) -> Lang {
 ///
 /// let screen = Screen::Connecting { url: "https://paapeos.example.org/".into() };
 /// let html = render(&screen, &I18n::load()?, Lang::En);
-/// assert!(html.contains("Connecting to https://paapeos.example.org/"));
+/// assert!(html.contains("paapeos.example.org"));
 /// # Ok::<(), Box<dyn std::error::Error>>(())
 /// ```
 #[must_use]
@@ -363,9 +401,228 @@ fn untrusted(problem: &Problem, url: &str, i18n: &I18n, lang: Lang) -> String {
     )
 }
 
+/// `url` as a person reads it: without what goes without saying.
+fn shown(url: &str) -> &str {
+    let address = url.strip_prefix("https://").unwrap_or(url);
+    address.trim_end_matches('/')
+}
+
+/// The address of the server, with its name.
+fn server(url: &str, i18n: &I18n, lang: Lang) -> String {
+    format!(
+        "<p class=\"labelled\"><span>{}</span><b>{}</b></p>",
+        escape(i18n.t(lang, "client.server")),
+        escape(shown(url))
+    )
+}
+
+/// A control of a panel, which sends `kind`; `primary` for the first thing
+/// to do.
+fn control(kind: &str, primary: bool, text: &str) -> String {
+    let look = if primary { " primary" } else { "" };
+    format!("<button class=\"button{look}\" data-send=\"{kind}\">{text}</button>")
+}
+
+/// A field of a form, its name in it. `kind` is its other attributes.
+fn field(id: &str, name: &str, kind: &str, value: &str) -> String {
+    format!(
+        "<label class=\"field\"><span>{name}</span>\
+         <input id=\"{id}\" name=\"{id}\" {kind} required value=\"{}\"></label>",
+        escape(value)
+    )
+}
+
+/// What went wrong, in the place of the note under the first button.
+fn problem_or(problem: Option<&str>, note: &str) -> String {
+    match problem {
+        Some(problem) => format!(
+            "<p class=\"problem\" role=\"alert\">{}</p>",
+            escape(problem)
+        ),
+        None => note.to_owned(),
+    }
+}
+
+fn address(
+    value: &str,
+    problem: Option<&Problem>,
+    i18n: &I18n,
+    lang: Lang,
+    remembering: bool,
+) -> String {
+    let t = |key: &str| escape(i18n.t(lang, key));
+    let problem = problem
+        .map(|problem| problem.text(i18n, lang))
+        .filter(|text| !text.is_empty());
+    let look = if remembering {
+        format!(
+            "<button data-send=\"update_look\">{}</button>",
+            t("android.update.look")
+        )
+    } else {
+        String::new()
+    };
+    gate::panel(
+        lang,
+        Moon::Hour,
+        &Panel {
+            title: &t("client.server"),
+            zone: &format!(
+                "<form id=\"address\">{}</form>",
+                field(
+                    "url",
+                    &t("client.address"),
+                    "type=\"text\" inputmode=\"url\" autocomplete=\"url\" \
+                     autocapitalize=\"none\" spellcheck=\"false\"",
+                    value,
+                )
+            ),
+            acts: &format!(
+                "<button type=\"submit\" form=\"address\" class=\"button primary\">{}</button>{}",
+                t("client.continue"),
+                problem_or(
+                    problem.as_deref(),
+                    &format!("<p class=\"note\">{}</p>", t("client.address_lead"))
+                ),
+            ),
+            last: &format!(
+                "<button type=\"button\" data-certificate>{}</button>{look}",
+                t("programs.certificate")
+            ),
+        },
+    )
+}
+
+fn name(url: &str, value: &str, wrong: bool, i18n: &I18n, lang: Lang) -> String {
+    let t = |key: &str| escape(i18n.t(lang, key));
+    let note = format!(
+        "<div class=\"note\"><p>{}</p>{}</div>",
+        t("auth.device_lead"),
+        server(url, i18n, lang)
+    );
+    gate::panel(
+        lang,
+        Moon::Hour,
+        &Panel {
+            title: &t("auth.title"),
+            zone: &format!(
+                "<form id=\"who\">{}</form>",
+                field(
+                    "name",
+                    &t("auth.name"),
+                    "type=\"text\" autocomplete=\"given-name\" maxlength=\"40\"",
+                    value,
+                )
+            ),
+            acts: &format!(
+                "<button type=\"submit\" form=\"who\" class=\"button primary\">{}</button>{}{}",
+                t("auth.with_device"),
+                problem_or(wrong.then(|| i18n.t(lang, "end.name")), &note),
+                if wrong {
+                    server(url, i18n, lang)
+                } else {
+                    String::new()
+                },
+            ),
+            last: &format!(
+                "<button data-send=\"change_address\">{}</button>",
+                t("client.other_server")
+            ),
+        },
+    )
+}
+
+/// What the page of a request that waits shows.
+struct Request<'a> {
+    url: &'a str,
+    verification: Option<&'a str>,
+    user_code: &'a str,
+    verification_uri: &'a str,
+    link: &'a str,
+    expires_in: u64,
+    now: bool,
+}
+
+fn approval(request: &Request<'_>, i18n: &I18n, lang: Lang) -> String {
+    let t = |key: &str| escape(i18n.t(lang, key));
+    // Without a verification code the request is opened by its own code, on
+    // the page that asks for it.
+    let (code, place) = match request.verification {
+        Some(code) => (code, request.url),
+        None => (request.user_code, request.verification_uri),
+    };
+    let code_name = i18n.t(lang, "wait.code").replace("{code}", code);
+    let tell = t("wait.tell").replace("{code}", &format!("<b>{}</b>", escape(code)));
+    let expires = i18n
+        .t(lang, "client.app_continues")
+        .replace("{minutes}", &request.expires_in.div_ceil(60).to_string());
+    // The way in on this very phone: its browser signs in as the server
+    // offers, and answers this request.
+    let browser = if ["https://", "http://"]
+        .iter()
+        .any(|scheme| request.link.starts_with(scheme))
+    {
+        format!(
+            "<a class=\"button primary\" href=\"{}\">{}</a>",
+            escape(request.link),
+            t("client.in_browser")
+        )
+    } else {
+        String::new()
+    };
+    gate::panel(
+        lang,
+        Moon::Code(code, &code_name),
+        &Panel {
+            title: &t("wait.title"),
+            zone: &format!(
+                "{}<p>{tell}</p>{}<progress class=\"time\" data-left max=\"{left}\" \
+                 value=\"{left}\" aria-label=\"{}\"></progress>",
+                if request.now {
+                    format!("<p role=\"status\">{}</p>", t("desktop.signin.now"))
+                } else {
+                    String::new()
+                },
+                server(place, i18n, lang),
+                escape(&expires),
+                left = request.expires_in,
+            ),
+            acts: &format!(
+                "{browser}{}",
+                control("name_again", false, &t("wait.cancel"))
+            ),
+            last: &format!("<p>{}</p>", escape(&expires)),
+        },
+    )
+}
+
+/// The page of a request that is over, or of a device let in no longer.
+fn over(problem: &Problem, title: &str, i18n: &I18n, lang: Lang) -> String {
+    let t = |key: &str| escape(i18n.t(lang, key));
+    gate::panel(
+        lang,
+        Moon::Hour,
+        &Panel {
+            title: &t(title),
+            zone: &format!(
+                "<div role=\"alert\"><p>{}</p></div>",
+                escape(&problem.text(i18n, lang))
+            ),
+            acts: &format!(
+                "{}{}",
+                control("retry", true, &t("end.again")),
+                control("name_again", false, &t("auth.back"))
+            ),
+            last: &format!(
+                "<button data-send=\"change_address\">{}</button>",
+                t("client.other_server")
+            ),
+        },
+    )
+}
+
 fn draw(screen: &Screen, i18n: &I18n, lang: Lang, remembering: bool) -> String {
     let t = |key: &str| escape(i18n.t(lang, key));
-    let change = || button("change_address", true, &t("desktop.problem.address"));
     let body = match screen {
         Screen::Address {
             problem: Some(problem @ Problem::Untrusted { url }),
@@ -386,80 +643,74 @@ fn draw(screen: &Screen, i18n: &I18n, lang: Lang, remembering: bool) -> String {
             button("retry", false, &t("desktop.problem.retry")),
             button("change_address", true, &t("shell.client.server")),
         ),
-        Screen::Address { value, problem } => format!(
-            "<h1>{}</h1><p>{}</p>\
-             <form id=\"address\"><label for=\"url\">{}</label>\
-             <input id=\"url\" name=\"url\" type=\"text\" inputmode=\"url\" autocomplete=\"url\" \
-             autocapitalize=\"none\" spellcheck=\"false\" required value=\"{}\">{}\
-             <button type=\"submit\">{}</button></form>{}",
-            t("desktop.address.title"),
-            t("android.address.lead"),
-            t("desktop.address.label"),
-            escape(value),
-            problem
-                .as_ref()
-                .map(|problem| format!(
-                    "<p class=\"problem\" role=\"alert\">{}</p>",
-                    escape(&problem.text(i18n, lang))
-                ))
-                .unwrap_or_default(),
-            t("desktop.address.open"),
-            if remembering {
-                button("update_look", true, &t("android.update.look"))
-            } else {
-                String::new()
-            },
-        ),
-        Screen::Connecting { url } => format!(
-            "<p class=\"quiet\">{}</p>{}",
-            escape(&i18n.t(lang, "desktop.connecting").replace("{url}", url)),
-            change(),
-        ),
+        Screen::Address { value, problem } => {
+            let title = problem.as_ref().and_then(Problem::over);
+            return match (problem, title) {
+                (Some(problem), Some(title)) => over(problem, title, i18n, lang),
+                _ => address(value, problem.as_ref(), i18n, lang, remembering),
+            };
+        }
+        Screen::Connecting { url } => {
+            return gate::panel(
+                lang,
+                Moon::Hour,
+                &Panel {
+                    title: &t("client.connecting"),
+                    zone: &server(url, i18n, lang),
+                    acts: &control("change_address", false, &t("client.other_server")),
+                    last: "",
+                },
+            )
+        }
+        Screen::Name {
+            url,
+            name: value,
+            wrong,
+        } => return name(url, value, *wrong, i18n, lang),
         Screen::Approval {
+            url,
+            verification,
             user_code,
             verification_uri,
+            link,
             expires_in,
             now,
         } => {
-            let place = link(verification_uri, verification_uri, &["https://", "http://"])
-                .unwrap_or_else(|| escape(verification_uri));
-            format!(
-                "<h1>{}</h1>{}<p>{}<br>{place}</p><p class=\"code\">{}</p><p>{}</p>\
-                 <p class=\"quiet\">{}</p>{}",
-                t("desktop.signin.title"),
-                if *now {
-                    format!("<p role=\"status\">{}</p>", t("desktop.signin.now"))
-                } else {
-                    String::new()
-                },
-                t("android.approve.lead"),
-                escape(user_code),
-                t("android.approve.check"),
-                escape(
-                    &i18n
-                        .t(lang, "desktop.signin.waiting")
-                        .replace("{minutes}", &expires_in.div_ceil(60).to_string())
-                ),
-                change(),
-            )
+            let request = Request {
+                url,
+                verification: verification.as_deref(),
+                user_code,
+                verification_uri,
+                link,
+                expires_in: *expires_in,
+                now: *now,
+            };
+            return approval(&request, i18n, lang);
         }
         Screen::Update(page) => update(page, i18n, lang),
         Screen::SignOut { doing } => sign_out(*doing, i18n, lang),
         Screen::Download { name, state } => download(name, state, i18n, lang),
     };
-    format!(
-        "<!doctype html><html lang=\"{}\"><head><meta charset=\"utf-8\">\
-         <meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">\
-         <title>paapeOS</title><style>{STYLE}{MORE_STYLE}</style></head>\
-         <body><main>{body}</main><script>{SCRIPT}</script></body></html>",
-        lang.code()
-    )
+    gate::shared(lang, &body)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::update;
+
+    /// The page of a request that waits, with this verification code.
+    fn waiting(verification: Option<&str>, now: bool) -> Screen {
+        Screen::Approval {
+            url: "https://paapeos.example.org/".into(),
+            verification: verification.map(Into::into),
+            user_code: "BCDF-GHJK".into(),
+            verification_uri: "https://paapeos.example.org/device".into(),
+            link: "https://paapeos.example.org/device?code=BCDF-GHJK".into(),
+            expires_in: 300,
+            now,
+        }
+    }
 
     fn every_screen() -> Vec<Screen> {
         let url = || "https://paapeos.example.org/".to_owned();
@@ -475,10 +726,12 @@ mod tests {
                 reason: reason(),
             },
             Problem::ShellOff,
-            Problem::revoked(&url()),
             Problem::inside(&url()),
+            Problem::Revoked,
             Problem::Denied,
-            Problem::Expired,
+            Problem::Mismatch,
+            Problem::Expired { minutes: 5 },
+            Problem::TooMany,
             Problem::SignedOut(SignedOut::Unlisted),
             Problem::SignedOut(SignedOut::Untold(reason())),
             Problem::Forget { reason: reason() },
@@ -504,12 +757,13 @@ mod tests {
                 state,
             }),
         );
-        screens.extend([false, true].map(|now| Screen::Approval {
-            user_code: "ABCD-EFGH".into(),
-            verification_uri: url(),
-            expires_in: 600,
-            now,
+        screens.extend([false, true].map(|wrong| Screen::Name {
+            url: url(),
+            name: "Bo".into(),
+            wrong,
         }));
+        screens.extend([false, true].map(|now| waiting(Some("47"), now)));
+        screens.push(waiting(None, false));
         let newer = || "1.3.0".parse().unwrap();
         let current = || "1.2.0".parse().unwrap();
         screens.push(Screen::Update(UpdatePage::Offer {
@@ -544,6 +798,21 @@ mod tests {
             }),
         );
         screens
+    }
+
+    /// Writes every page to the directory `PAAPEOS_ANDROID_PAGES`, when it is
+    /// set, to be looked at in a browser beside `docs/design/reference`.
+    #[test]
+    fn the_pages_can_be_looked_at() {
+        let Ok(directory) = std::env::var("PAAPEOS_ANDROID_PAGES") else {
+            return;
+        };
+        let i18n = I18n::load().unwrap();
+        for (number, screen) in every_screen().iter().enumerate() {
+            let page = render_remembering(screen, &i18n, Lang::Pt);
+            let name = format!("{number:02}-{}.html", screen.place());
+            std::fs::write(std::path::Path::new(&directory).join(name), page).unwrap();
+        }
     }
 
     #[test]
@@ -587,9 +856,17 @@ mod tests {
             Screen::Connecting {
                 url: hostile.clone(),
             },
+            Screen::Name {
+                url: hostile.clone(),
+                name: hostile.clone(),
+                wrong: false,
+            },
             Screen::Approval {
+                url: hostile.clone(),
+                verification: None,
                 user_code: hostile.clone(),
                 verification_uri: format!("https://example.org/{hostile}"),
+                link: format!("https://example.org/{hostile}"),
                 expires_in: 60,
                 now: false,
             },
@@ -602,23 +879,123 @@ mod tests {
             assert!(!page.contains("<script>alert"), "{page}");
             assert!(page.contains("&quot;&gt;&lt;script&gt;"));
         }
-        let script = render(
-            &Screen::Approval {
-                user_code: "ABCD".into(),
-                verification_uri: "javascript:alert(1)".into(),
-                expires_in: 60,
-                now: true,
-            },
-            &i18n,
-            Lang::En,
-        );
-        assert!(!script.contains("href="));
+        let mut script = waiting(Some("47"), true);
+        if let Screen::Approval { link, .. } = &mut script {
+            *link = "javascript:alert(1)".into();
+        }
+        assert!(!render(&script, &i18n, Lang::En).contains("href="));
         for page in ["javascript:alert(1)", "http://example.org/"] {
             let refused = Screen::Update(UpdatePage::Refused {
                 reason: Failure::Sum,
                 page: Some(page.into()),
             });
             assert!(!render(&refused, &i18n, Lang::En).contains("href="));
+        }
+    }
+
+    #[test]
+    fn the_code_is_shown_large_and_the_browser_of_the_phone_opens_the_request() {
+        let i18n = I18n::load().unwrap();
+        let page = render(&waiting(Some("47"), false), &i18n, Lang::Pt);
+        for part in [
+            "aria-label=\"Código de verificação 47\">47</p>",
+            "<h1>Aguardando aprovação</h1>",
+            "Informe o código <b>47</b> ao administrador.",
+            "<span>Servidor</span><b>paapeos.example.org</b>",
+            "href=\"https://paapeos.example.org/device?code=BCDF-GHJK\">Continuar no navegador</a>",
+            "data-send=\"name_again\">Cancelar</button>",
+            "Expira em 5 minutos. O aplicativo continua após a aprovação.",
+        ] {
+            assert!(page.contains(part), "{part}");
+        }
+        assert!(
+            render(&waiting(Some("482 913"), false), &i18n, Lang::En).contains("moon code long")
+        );
+        // The link leaves for the browser, and nothing else does.
+        assert!(matches!(
+            crate::links::decide(
+                "https://paapeos.example.org/device?code=BCDF-GHJK",
+                crate::links::View::Own,
+                None
+            ),
+            crate::links::Step::System(_)
+        ));
+        // A server older than the verification code opens the request by its
+        // own code, on the page that asks for it.
+        let older = render(&waiting(None, false), &i18n, Lang::En);
+        assert!(older.contains("Give the code <b>BCDF-GHJK</b> to the administrator."));
+        assert!(older.contains("<span>Server</span><b>paapeos.example.org/device</b>"));
+    }
+
+    #[test]
+    fn the_name_is_asked_beside_the_address_of_the_server() {
+        let i18n = I18n::load().unwrap();
+        let screen = |wrong| Screen::Name {
+            url: "https://paapeos.example.org/".into(),
+            name: "Bo".into(),
+            wrong,
+        };
+        for wrong in [false, true] {
+            let page = render(&screen(wrong), &i18n, Lang::Pt);
+            assert!(page.contains("<h1>Entrar</h1>"));
+            assert!(page.contains("value=\"Bo\""));
+            assert!(page.contains("<b>paapeos.example.org</b>"));
+            assert_eq!(page.contains("role=\"alert\""), wrong);
+        }
+        // Whatever is not the ordinary address is said whole.
+        assert_eq!(
+            shown("https://example.org:8443/paapeos/"),
+            "example.org:8443/paapeos"
+        );
+        assert_eq!(shown("http://127.0.0.1:8480/"), "http://127.0.0.1:8480");
+    }
+
+    #[test]
+    fn a_request_that_is_over_says_how_and_asks_again() {
+        let i18n = I18n::load().unwrap();
+        for (problem, title, text) in [
+            (
+                Problem::Denied,
+                "Acesso recusado",
+                "O administrador recusou a solicitação.",
+            ),
+            (
+                Problem::Mismatch,
+                "Acesso recusado",
+                "O código informado não confere.",
+            ),
+            (
+                Problem::Expired { minutes: 5 },
+                "Solicitação expirada",
+                "Nenhuma aprovação em 5 minutos.",
+            ),
+            (
+                Problem::Revoked,
+                "Acesso removido",
+                "O servidor não aceita mais este dispositivo.",
+            ),
+            (
+                Problem::client(
+                    "https://paapeos.example.org/",
+                    &ClientError::Status {
+                        status: 429,
+                        message: "wait".into(),
+                    },
+                ),
+                "Acesso recusado",
+                "Muitas solicitações. Aguarde alguns minutos.",
+            ),
+        ] {
+            let screen = Screen::Address {
+                value: "https://paapeos.example.org/".into(),
+                problem: Some(problem),
+            };
+            let page = render(&screen, &i18n, Lang::Pt);
+            assert!(page.contains(&format!("<h1>{title}</h1>")), "{title}");
+            assert!(page.contains(text), "{text}");
+            for kind in ["retry", "name_again", "change_address"] {
+                assert!(page.contains(&format!("data-send=\"{kind}\"")), "{kind}");
+            }
         }
     }
 
