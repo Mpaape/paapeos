@@ -409,7 +409,7 @@ impl Service {
             Some(play) => {
                 let named = Some(request.source.as_str()).filter(|source| !source.is_empty());
                 let who = &television.principal;
-                let chosen = self.chosen_for(who, play, named, lang).await;
+                let chosen = self.chosen_for(asker, who, play, named, lang).await;
                 let chosen = chosen.map_err(|(kind, needs, why)| match kind {
                     ErrorKind::Forbidden => {
                         let why = text_of(lang, "games.send.may_not_wake")

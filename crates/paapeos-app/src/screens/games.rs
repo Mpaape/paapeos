@@ -455,7 +455,12 @@ pub fn game_play(tx: &Texts, page: &crate::play::PlayPage) -> Screen {
         });
     }
     if tile.computers.len() > 1 {
-        blocks.push(change_block(tx, &tile.computers, name, &place));
+        blocks.push(change_block(
+            tx,
+            &tile.computers,
+            tile.computer.as_deref(),
+            &place,
+        ));
     }
     Screen {
         module: Module::Apps,
@@ -468,14 +473,14 @@ pub fn game_play(tx: &Texts, page: &crate::play::PlayPage) -> Screen {
 fn change_block(
     tx: &Texts,
     computers: &[GameComputer],
-    current: &str,
+    current: Option<&str>,
     place: &dyn Fn(Option<String>) -> Target,
 ) -> Block {
     let rows = computers.iter().map(|one| {
         vec![
             Cell::text(one.name.clone()),
             Cell::text(one.text.clone()),
-            if one.name == current {
+            if Some(one.id.as_str()) == current {
                 Cell::text(tx.t("games.choice.this_one"))
             } else if !one.reason.takes() {
                 // What is in use is not offered, but to who may end it.
@@ -1627,6 +1632,14 @@ mod tests {
         };
         let told = text(asleep);
         assert!(told.contains("attic did not wake up"), "{told}");
+        // Two of one name are still two.
+        let mut twins = page(vec![
+            on("den", Reason::Free, false),
+            on("attic", Reason::Free, false),
+        ]);
+        twins.tile.computers[1].name = "den".into();
+        let told = text(twins);
+        assert_eq!(told.matches("This one").count(), 1, "{told}");
         // In use, and nothing else has it: the sentence alone.
         let none = page(vec![on("tower", Reason::Busy, false)]);
         assert_eq!(game_play(&tx, &none).blocks.len(), 1);

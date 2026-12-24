@@ -1466,7 +1466,11 @@ impl Service {
             .release_computer(asker, &which.computer, which.confirm, lang)
             .await
             .map_err(|error| self.not_carried_out(error))?;
-        gaming_ended(answer, Some(said))
+        let mut ran = gaming_ended(answer, Some(said.clone()))?;
+        if ran.state == OperationState::Failed {
+            ran.detail = Some(said);
+        }
+        Ok(ran)
     }
 
     /// Sends a game to a television (ADR 50): the use case decides who may,

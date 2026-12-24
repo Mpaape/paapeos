@@ -20,6 +20,8 @@ struct Machine {
     status: Mutex<ComputerStatus>,
     woken: AtomicUsize,
     released: AtomicUsize,
+    /// It goes on streaming when it is told to end it.
+    stuck: std::sync::atomic::AtomicBool,
 }
 
 impl Machine {
@@ -38,6 +40,7 @@ impl Machine {
             status: Mutex::new(status),
             woken: AtomicUsize::new(0),
             released: AtomicUsize::new(0),
+            stuck: false.into(),
         })
     }
 
@@ -87,7 +90,9 @@ impl GamingComputer for Machine {
     }
     async fn release(&self) -> ProviderResult<()> {
         self.released.fetch_add(1, Ordering::SeqCst);
-        self.is(ComputerStatus::Free);
+        if !self.stuck.load(Ordering::SeqCst) {
+            self.is(ComputerStatus::Free);
+        }
         Ok(())
     }
 }
@@ -397,6 +402,96 @@ async fn a_computer_is_given_back_by_who_started_it_and_asks_when_it_was_another
     let ended = events(&all, RELEASE_AUDIT);
     let succeeded = |event: &&&AuditEvent| event.outcome == AuditOutcome::Succeeded;
     assert_eq!(ended.iter().filter(succeeded).count(), 2, "{ended:?}");
+}
+
+#[tokio::test]
+async fn who_pressed_play_and_left_does_not_own_what_is_played_there_later() {
+    let tower = Machine::new("Tower", &["Rally"], ComputerStatus::Free);
+    let (service, store) = house(&[&tower]);
+    let ana = person("ana", Role::Viewer);
+    rally(&service, &ana, None).await.unwrap();
+    let mine = || async {
+        let view = service.gaming_computers_for(&ana).await.unwrap();
+        (view.computers[0].yours, view.computers[0].may_release)
+    };
+    // Free, she may still be opening the player.
+    assert_eq!(mine().await, (false, false));
+    let key = &store.keys(STARTED).await.unwrap()[0];
+    let mut session: Session = read(store.as_ref(), key).await;
+    session.starts[0].at -= UNUSED_SECS;
+    write(store.as_ref(), key, &session).await;
+    // Free long after: she never played.
+    assert_eq!(mine().await, (false, false));
+    tower.is(ComputerStatus::Busy);
+    assert_eq!(mine().await, (false, false));
+    let ended = release(&service, &ana, json!({ "computer": "tower" })).await;
+    assert_eq!(ended.unwrap_err(), ErrorKind::Forbidden);
+    assert_eq!(tower.told().1, 0);
+}
+
+#[tokio::test]
+async fn who_sends_a_game_is_not_told_what_the_other_left_running() {
+    let tower = Machine::new("Tower", &["Rally", "Chess"], ComputerStatus::Free);
+    let (service, _) = house(&[&tower]);
+    let (ana, owner) = (person("ana", Role::Viewer), person("owner", Role::Operator));
+    rally(&service, &ana, None).await.unwrap();
+    tower.is(ComputerStatus::Busy);
+    let who = Principal {
+        name: "ana/Bedroom".into(),
+        role: Role::Viewer,
+    };
+    let chess = |asker| service.chosen_for(asker, &who, "chess", None, Lang::En);
+    let (_, _, why) = chess(&owner).await.unwrap_err();
+    assert_eq!(why, "Tower is being used by somebody else");
+    let (_, _, why) = chess(&ana).await.unwrap_err();
+    assert!(why.contains("another game of yours"), "{why}");
+}
+
+#[tokio::test(start_paused = true)]
+async fn why_a_computer_is_not_given_back_is_said_in_the_readers_language() {
+    let tower = Machine::new("Tower", &["Rally"], ComputerStatus::Free);
+    let (service, _) = house(&[&tower]);
+    let (ana, bo) = (person("ana", Role::Viewer), person("bo", Role::Viewer));
+    let give = |asker, confirm| service.release_computer(asker, "tower", confirm, Lang::Pt);
+    let refused = |answer: GamingAnswer| match answer.event.outcome {
+        AuditOutcome::Refused(why) => why,
+        other => panic!("{other:?}"),
+    };
+    rally(&service, &ana, None).await.unwrap();
+    tower.is(ComputerStatus::Busy);
+    let why = refused(give(&bo, true).await.unwrap().0);
+    assert!(why.starts_with("Só quem iniciou o jogo"), "{why}");
+    tower.is(ComputerStatus::Free);
+    // Both pressed Play on it: whoever is there is asked first.
+    rally(&service, &ana, None).await.unwrap();
+    rally(&service, &bo, None).await.unwrap();
+    tower.is(ComputerStatus::Busy);
+    let why = refused(give(&ana, false).await.unwrap().0);
+    assert!(why.starts_with("Outra pessoa pode estar jogando"), "{why}");
+    assert_eq!(tower.told().1, 0);
+    // It was told, and streams on: that is no success.
+    tower.stuck.store(true, Ordering::SeqCst);
+    let arguments = json!({ "computer": "tower", "confirm": true });
+    let done = release(&service, &ana, arguments).await.unwrap();
+    assert_eq!(done.state, OperationState::Failed);
+    let said = done.detail.unwrap();
+    assert!(
+        said.starts_with("Tower could not be given back: "),
+        "{said}"
+    );
+}
+
+#[tokio::test]
+async fn a_game_is_played_by_the_id_its_tile_has() {
+    let tower = Machine::new("Tower", &["Night Rally™"], ComputerStatus::Free);
+    let (service, _) = house(&[&tower]);
+    let ana = person("ana", Role::Viewer);
+    let view = service.games_to_play_for(&ana, Lang::En).await.unwrap();
+    let id = view.games[0].id.as_str();
+    let page = service.play_page(&ana, id, None, Lang::En).await;
+    assert_eq!(page.unwrap().tile.name, "Night Rally™");
+    let played = call(&service, &ana, catalog::GAMING_PLAY, json!({ "game": id })).await;
+    assert_eq!(played.unwrap().state, OperationState::Succeeded);
 }
 
 #[tokio::test]

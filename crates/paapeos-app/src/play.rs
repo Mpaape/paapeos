@@ -43,6 +43,10 @@ const LAST: &str = "gaming/last/";
 const LAST_KEPT: usize = 200;
 /// How long who started something is remembered.
 const STARTED_SECS: u64 = 12 * 60 * 60;
+/// How long a start on a computer that stays free is remembered: longer than
+/// any wake-up and the opening of the player after it. Whoever plays there
+/// later is not taken for who pressed Play and left.
+const UNUSED_SECS: u64 = 30 * 60;
 /// For how long the page of a game goes on from the reader's last press.
 const TOLD_SECS: u64 = 600;
 /// How long a computer that was ready stays free before the page speaks of
@@ -264,7 +268,8 @@ fn tile(
 
 impl Service {
     /// What was started on the computer `id`, given what it is doing now:
-    /// forgotten once it is free after streaming, or off and not waking.
+    /// forgotten once it is free after streaming, free and never used, or off
+    /// and not waking.
     async fn session(&self, id: &str, state: &Section<ComputerState>, waking: bool) -> Vec<Start> {
         let Some(store) = self.state_store.as_deref() else {
             return Vec::new();
@@ -275,8 +280,10 @@ impl Service {
             return Vec::new();
         }
         let status = state.ready().map(|state| state.status);
+        let now = time::now_unix();
+        let unused = |start: &Start| now.saturating_sub(start.at) >= UNUSED_SECS;
         let over = |session: &Session| match status {
-            Some(ComputerStatus::Free) => session.busy,
+            Some(ComputerStatus::Free) => session.busy || session.starts.iter().all(unused),
             Some(ComputerStatus::Off) => !waking,
             _ => false,
         };
@@ -295,7 +302,6 @@ impl Service {
                 write(store, &key, &session).await;
             }
         }
-        let now = time::now_unix();
         let recent = |start: &Start| now.saturating_sub(start.at) < STARTED_SECS;
         known.starts.into_iter().filter(recent).collect()
     }
@@ -577,16 +583,26 @@ impl Service {
         }
     }
 
-    /// Where the television signed in as `who` would play `game` now.
+    /// Where the television signed in as `who` would play `game` now, told to
+    /// `asker`, who may be somebody else.
     pub(crate) async fn chosen_for(
         &self,
+        asker: &Asker,
         who: &Principal,
         game: &str,
         computer: Option<&str>,
         lang: Lang,
     ) -> Result<Chosen, Refusal> {
         let mut seen = self.see_computers(None).await;
+        let person = self.person_of(who).0;
+        let themselves = asker
+            .principal()
+            .is_some_and(|asker| self.person_of(asker).0 == person);
+        let key = game_key(game);
         for one in &mut seen {
+            // That another game there is theirs is told to nobody else.
+            one.starts
+                .retain(|start| themselves || start.person != person || start.game == key);
             one.entry.may_wake = one.can_wake
                 && self.audit_log.is_some()
                 && self.person_operates(who, &one.entry.id, Capability::GamingComputers);
@@ -642,7 +658,11 @@ impl Service {
             if !taken && woken.event.outcome != AuditOutcome::Succeeded {
                 return Ok((woken, None));
             }
-            state = OperationState::Running;
+            // Its wait may be over by now, and then nothing would end this
+            // operation.
+            if !taken {
+                state = OperationState::Running;
+            }
         }
         if matches!(chosen.reason, Reason::Off | Reason::Waking) {
             state = match self.wakes.join(&chosen.computer) {
@@ -673,7 +693,7 @@ impl Service {
     /// paapeOS, and for an operator. Unless nobody but the caller started
     /// it, `confirm` says that they know what is lost.
     ///
-    /// The second value is what to say when it was done, in `lang`.
+    /// The second value says how it ended, in `lang`.
     ///
     /// # Errors
     ///
@@ -712,11 +732,11 @@ impl Service {
             let why = text_of(lang, "games.release.not_busy").replace("{computer}", &name);
             Some((ErrorKind::State, "computer", why))
         } else if !entry.may_release {
-            let why = "only an operator, or who started it through paapeOS, may end what a computer streams";
-            Some(refused(ErrorKind::Forbidden, "role operator", why))
+            let why = text_of(lang, "games.release.not_yours").replace("{computer}", &name);
+            Some((ErrorKind::Forbidden, "role operator", why))
         } else if !entry.yours && !confirm {
-            let why = "somebody else may be playing, and what is not saved is lost: ask the person, then send confirm";
-            Some(refused(ErrorKind::Invalid, "confirm", why))
+            let why = text_of(lang, "games.release.ask_first").replace("{computer}", &name);
+            Some((ErrorKind::Invalid, "confirm", why))
         } else {
             None
         };
@@ -746,7 +766,13 @@ impl Service {
             )
             .await?;
         self.ran(&done).await;
-        let said = text_of(lang, "games.release.done").replace("{computer}", &name);
+        let said = match &done.outcome {
+            AuditOutcome::Failed(reason) => {
+                text_of(lang, "games.release.failed").replace("{reason}", reason)
+            }
+            _ => text_of(lang, "games.release.done").to_string(),
+        };
+        let said = said.replace("{computer}", &name);
         let answer = GamingAnswer {
             event: done,
             refusal: None,

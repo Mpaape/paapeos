@@ -106,12 +106,13 @@ is free for the next and may sleep by its own settings; paapeOS puts nothing to
 sleep. Progress that was not saved is lost, so it is for who started it through
 paapeOS, and for an operator, who is asked first, as is anybody when somebody
 else started it there too. paapeOS remembers who pressed Play on a computer
-until it is seen free again, off, or twelve hours passed; what is started in
-the streaming program itself is known to nobody, and is an operator's to end.
-It needs the streaming service's own password, which is optional: without it
-nothing offers it. That service signs its own certificate, naming no host, so
-the owner gives paapeOS the certificate and no other is accepted: a password
-is never sent to whoever answers.
+until it is seen free after streaming, free half an hour after the press, off,
+or twelve hours passed; what is started in the streaming program itself is
+known to nobody, and is an operator's to end. It needs the streaming service's
+own password, which is optional: without it nothing offers it. That service
+signs its own certificate, naming no host, so the owner gives paapeOS the
+certificate and no other is accepted: a password is never sent to whoever
+answers.
 
 **What was played last** is asked of the library, which keeps it for the
 account that owns the token, as the favourites. A library that keeps no such
@@ -133,7 +134,8 @@ server on that network. A wait that was stopped leaves the packet sent.
 
 Two people who press Play within the same moment may be told the same
 computer; the streaming service then lets one in. A game somebody opened in
-the streaming program itself looks, to paapeOS, like somebody else's.
+the streaming program itself looks, to paapeOS, like somebody else's. One
+opened soon after somebody else pressed Play and left is taken for theirs.
 
 ## Alternatives
 
