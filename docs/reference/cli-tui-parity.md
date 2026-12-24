@@ -105,6 +105,8 @@ Pages (`/`, `/apps`...) and their JSON (`/api/v1/overview`, `/api/v1/apps`...) m
 | `POST` | `/login/sso/logout` | none | Gap | the identity provider calls it, never a person |
 | `GET` | `/login/device` | `paapeos login` | Gap | paapeos login shows the code and waits |
 | `POST` | `/login/device` | `paapeos login` | Gap | paapeos login shows the code and waits |
+| `GET` | `/login/device/state` | `paapeos login` | Gap | paapeos login shows the code and waits |
+| `POST` | `/login/administrator` | — | Gap | the first administrator gives a name in the browser that paaped approve let in |
 | `GET` | `/device/enrol` | — | Gap | open the invitation on the new device |
 | `POST` | `/device/enrol` | — | Gap | open the invitation on the new device |
 | `POST` | `/device/enrol/app` | — | Gap | open the invitation on the new device |
@@ -322,6 +324,7 @@ Pages (`/`, `/apps`...) and their JSON (`/api/v1/overview`, `/api/v1/apps`...) m
 | `GET` | `/shell` | — | Gap | the visual shell's own: its files, and the preferences of the person signed in to it |
 | `GET` | `/shell/theme.css` | — | Gap | the visual shell's own: its files, and the preferences of the person signed in to it |
 | `GET` | `/theme.css` | — | Gap | the colours of the web pages; the terminal has themes of its own |
+| `GET` | `/shell/wallpapers/night-city.webp` | — | Gap | the visual shell's own: its files, and the preferences of the person signed in to it |
 | `GET` | `/shell/wallpapers/{file}` | — | Gap | the visual shell's own: its files, and the preferences of the person signed in to it |
 | `GET` | `/shell/assets/{file}` | — | Gap | the visual shell's own: its files, and the preferences of the person signed in to it |
 | `GET` | `/shell/logos/{file}` | — | Gap | the visual shell's own: its files, and the preferences of the person signed in to it |

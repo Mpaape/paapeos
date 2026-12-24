@@ -587,8 +587,10 @@ async fn told(lab: &Lab, token: &str) -> Vec<(String, String, Value)> {
     let list: Value = serde_json::from_str(&list).unwrap();
     let list = list["notifications"].as_array().unwrap().clone();
     list.into_iter()
-        // That a device was let in for them is told there too.
-        .filter(|one| one["event"]["kind"] != "device_admitted")
+        // That a device asks, or was let in, is told there too.
+        .filter(|one| {
+            !["device_admitted", "device_asking"].contains(&one["event"]["kind"].as_str().unwrap())
+        })
         .map(|one| {
             let event = &one["event"];
             let said = ["subject", "state"]
