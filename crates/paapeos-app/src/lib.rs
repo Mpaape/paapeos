@@ -13,8 +13,7 @@ use paapeos_core::model::{
     ProbeOutcome, Workload, WorkloadKind, WorkloadRef,
 };
 use paapeos_core::ports::{
-    AuditLog, EventSink, HealthHistory, MeasureHistory, ProviderError, ProviderResult, Sourced,
-    StateStore,
+    AuditLog, EventSink, HealthHistory, ProviderError, ProviderResult, Sourced, StateStore,
 };
 use paapeos_core::presentation::i18n::Lang;
 use paapeos_core::presentation::ui::Screen;
@@ -426,7 +425,9 @@ pub struct Service {
     /// What the catalogues said opens a title, for a while.
     opens: Arc<media_follow::Opens>,
     health_history: Option<Arc<dyn HealthHistory>>,
-    measures: Option<Arc<dyn MeasureHistory>>,
+    // Named by its path: its `record` and `recent` would clash with those of
+    // the other stores where they are in scope together.
+    measures: Option<Arc<dyn paapeos_core::ports::MeasureHistory>>,
     retention: Option<Duration>,
     declared_apps: Vec<AppEntry>,
     declared_agents: Vec<AgentEntry>,
@@ -1003,8 +1004,11 @@ impl Service {
 
     /// Where a day and a month of a few numbers are kept (ADR 88): what each
     /// sample read of them, while a history is kept at all
-    /// ([`Service::with_history`]). [`Service::kept`] reads them.
-    pub fn with_measures(mut self, measures: Arc<dyn MeasureHistory>) -> Service {
+    /// ([`Service::with_history`]). [`Service::measures_at`] reads them.
+    pub fn with_measures(
+        mut self,
+        measures: Arc<dyn paapeos_core::ports::MeasureHistory>,
+    ) -> Service {
         self.measures = Some(measures);
         self
     }
@@ -1334,8 +1338,8 @@ impl Service {
             .map(|status| (status.service.id, status.health))
             .collect();
         self.publish_changes(at, &samples).await;
-        if let Some(looked) = looked {
-            self.publish_attention(&looked, &samples).await;
+        if let Some(looked) = &looked {
+            self.publish_attention(looked, &samples).await;
         }
         let Some((history, retention)) = history else {
             return Ok(0);
@@ -3272,13 +3276,13 @@ mod tests {
         let service = with_bus(build(Some(Duration::from_secs(86_400))), &store).await;
         let alfa = Thing::Machine("alfa");
         assert_eq!(
-            service.kept(NOW).day(alfa, Measure::Memory).await,
+            service.measures_at(NOW).day(alfa, Measure::Memory).await,
             None,
             "a new server has nothing"
         );
         service.sample_health(NOW).await.unwrap();
 
-        let kept = service.kept(NOW);
+        let kept = service.measures_at(NOW);
         let tank = Thing::Pool {
             machine: "alfa",
             name: "tank",
@@ -3307,7 +3311,7 @@ mod tests {
             assert_eq!(kept.before(thing, measure).await, None);
         }
         // A day on, what was read is the day before.
-        let tomorrow = service.kept(NOW + 95 * 900);
+        let tomorrow = service.measures_at(NOW + 95 * 900);
         assert_eq!(tomorrow.before(alfa, Measure::Memory).await, Some(94.0));
         // A machine that is down said nothing, and a failed check had no
         // answer to time.
@@ -3322,9 +3326,15 @@ mod tests {
         let nobody = Service::new(Providers::default(), Vec::new(), Duration::from_secs(1))
             .with_history(store.clone(), Some(Duration::from_secs(1)))
             .with_measures(store.clone());
-        assert_eq!(nobody.kept(NOW).day(alfa, Measure::Memory).await, None);
+        assert_eq!(
+            nobody.measures_at(NOW).day(alfa, Measure::Memory).await,
+            None
+        );
         let off = build(None);
-        assert_eq!(off.kept(NOW).month(alfa, Measure::Memory).await, None);
+        assert_eq!(
+            off.measures_at(NOW).month(alfa, Measure::Memory).await,
+            None
+        );
     }
 
     #[tokio::test]

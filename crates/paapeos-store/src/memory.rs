@@ -19,8 +19,8 @@ use paapeos_core::pool::{
 use paapeos_core::ports::OutboxStore;
 use paapeos_core::ports::{AppStore, EventLog, NotificationStore};
 use paapeos_core::ports::{
-    AuditLog, HealthHistory, MachineRegistry, MeasureHistory, MeasureKey, ProviderResult,
-    Resolution, SessionStore, StateStore, TaskStore, MEASURE_KEYS,
+    AuditLog, HealthHistory, MachineRegistry, MeasureKey, ProviderResult, Resolution, SessionStore,
+    StateStore, TaskStore, MEASURE_KEYS,
 };
 use paapeos_core::session::SessionRecord;
 use std::collections::{BTreeMap, VecDeque};
@@ -344,7 +344,8 @@ impl HealthHistory for MemoryStore {
 }
 
 #[async_trait]
-impl MeasureHistory for MemoryStore {
+// By its path: in scope, its `record` and `recent` clash with the others'.
+impl paapeos_core::ports::MeasureHistory for MemoryStore {
     async fn record(&self, samples: &[(MeasureKey, f32)], at: u64) -> ProviderResult<()> {
         let mut inner = self.lock();
         for (key, value) in samples {

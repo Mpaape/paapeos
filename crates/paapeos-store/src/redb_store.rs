@@ -37,8 +37,8 @@ use paapeos_core::pool::{
 use paapeos_core::ports::OutboxStore;
 use paapeos_core::ports::{AppStore, EventLog, NotificationStore};
 use paapeos_core::ports::{
-    AuditLog, HealthHistory, MachineRegistry, MeasureHistory, MeasureKey, ProviderError,
-    ProviderResult, Resolution, SessionStore, StateStore, TaskStore, MEASURE_KEYS,
+    AuditLog, HealthHistory, MachineRegistry, MeasureKey, ProviderError, ProviderResult,
+    Resolution, SessionStore, StateStore, TaskStore, MEASURE_KEYS,
 };
 use paapeos_core::session::SessionRecord;
 use redb::{
@@ -537,7 +537,8 @@ impl HealthHistory for RedbStore {
 }
 
 #[async_trait]
-impl MeasureHistory for RedbStore {
+// By its path: in scope, its `record` and `recent` clash with the others'.
+impl paapeos_core::ports::MeasureHistory for RedbStore {
     async fn record(&self, samples: &[(MeasureKey, f32)], at: u64) -> ProviderResult<()> {
         if samples.is_empty() {
             return Ok(());

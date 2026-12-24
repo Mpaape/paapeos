@@ -62,7 +62,7 @@ pub struct History<'a> {
 impl Service {
     /// What is kept of the numbers over time, up to `now` unix seconds.
     #[must_use]
-    pub fn kept(&self, now: u64) -> History<'_> {
+    pub fn measures_at(&self, now: u64) -> History<'_> {
         History { service: self, now }
     }
 }
