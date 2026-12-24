@@ -6,7 +6,7 @@ use async_trait::async_trait;
 use paapeos_core::api::actions::{CallRequest, Operation};
 use paapeos_core::credentials::{ActorKind, CredentialRecord};
 use paapeos_core::games::{Game, GameLibrary, Library};
-use paapeos_core::gaming::{ComputerState, GamingComputer};
+use paapeos_core::gaming::{ComputerApp, ComputerState, GamingComputer};
 use paapeos_core::model::{AuditEvent, Principal};
 use paapeos_core::ports::{ProviderResult, Sourced};
 use paapeos_core::session::{SecretDigest, SessionKind, SessionSecrets};
@@ -23,8 +23,12 @@ impl GamingComputer for Tower {
     fn address(&self) -> String {
         "192.0.2.40:47989".into()
     }
-    fn apps(&self) -> Vec<String> {
-        vec!["Desktop".into(), "Steam".into()]
+    fn apps(&self) -> Vec<ComputerApp> {
+        let app = |name: &str, game: Option<&str>| ComputerApp {
+            name: name.into(),
+            game: game.map(str::to_string),
+        };
+        vec![app("Desktop", None), app("Steam", Some("Steam"))]
     }
     fn program(&self) -> String {
         "Client".into()

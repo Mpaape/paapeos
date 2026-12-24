@@ -241,6 +241,7 @@ impl ActionSpec {
 const DESTRUCTIVE: &[&str] = &[
     "app_remove",
     "exposure_apply",
+    "gaming_release",
     "home_act",
     "media_request_cancel",
     "network_act",

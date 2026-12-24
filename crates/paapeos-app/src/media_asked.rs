@@ -206,7 +206,7 @@ impl Service {
 
     /// The person who holds `who`, by the key that is theirs alone, and
     /// whether the roster knows them.
-    fn person_of(&self, who: &Principal) -> (String, bool) {
+    pub(crate) fn person_of(&self, who: &Principal) -> (String, bool) {
         let name = holder(&who.name);
         match self.in_roster(name) {
             Some((generation, _)) => (state_key(name, generation), true),

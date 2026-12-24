@@ -610,6 +610,8 @@ mod tests {
                         state: Section::Ready(ComputerState::off()),
                         may_wake: false,
                         waking: false,
+                        may_release: false,
+                        yours: false,
                     }],
                 }))
             }),

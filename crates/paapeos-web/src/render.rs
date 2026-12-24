@@ -710,8 +710,9 @@ fn plot(
 }
 
 /// One field of a form: its label, its control, its hint and its error,
-/// tied together for screen readers.
-fn field(item: &Field) -> Html {
+/// tied together for screen readers. The page opens with the focus on it
+/// when `focused`, without a script.
+fn field(item: &Field, focused: bool) -> Html {
     let id = format!("field-{}", item.name);
     let hint_id = format!("{id}-hint");
     let error_id = format!("{id}-error");
@@ -728,15 +729,15 @@ fn field(item: &Field) -> Html {
         FieldKind::Number { min, max } => html! {
             input id=(id) name=(item.name) type="number" inputmode="numeric" step="1"
                 min=[min] max=[max] value=(item.value) required[item.required]
-                aria-invalid=[invalid] aria-describedby=[described.as_deref()];
+                autofocus[focused] aria-invalid=[invalid] aria-describedby=[described.as_deref()];
         },
         FieldKind::Lines => html! {
             textarea id=(id) name=(item.name) rows="3" spellcheck="false" required[item.required]
-                aria-invalid=[invalid] aria-describedby=[described.as_deref()] { (item.value) }
+                autofocus[focused] aria-invalid=[invalid] aria-describedby=[described.as_deref()] { (item.value) }
         },
         FieldKind::Choice { options } => html! {
             select id=(id) name=(item.name) required[item.required]
-                aria-invalid=[invalid] aria-describedby=[described.as_deref()] {
+                autofocus[focused] aria-invalid=[invalid] aria-describedby=[described.as_deref()] {
                 @if !options.iter().any(|option| option.value == item.value) {
                     option value="" selected { "–" }
                 }
@@ -768,7 +769,7 @@ fn field(item: &Field) -> Html {
         _ => html! {
             input id=(id) name=(item.name) type="text" value=(item.value) autocomplete="off"
                 spellcheck="false" required[item.required]
-                aria-invalid=[invalid] aria-describedby=[described.as_deref()];
+                autofocus[focused] aria-invalid=[invalid] aria-describedby=[described.as_deref()];
         },
     };
     html! {
@@ -819,18 +820,25 @@ fn form(
             }
         };
     };
+    // What is said of the whole form is read where it is sent; that some
+    // fields are wrong, before them.
+    let marked = fields.iter().any(|field| field.error.is_some());
+    let why = html! {
+        @if let Some(error) = error {
+            p class="notice-inline failed" role="alert" { (icon("alert")) span { (error) } }
+        }
+    };
     html! {
         section class="shelf" {
             (heading(title))
             @if let Some(note) = note { p class="note" { (note) } }
             form class="form" method="post" action=(COMMAND_PATH) {
-                @if let Some(error) = error {
-                    p class="notice-inline failed" role="alert" { (icon("alert")) span { (error) } }
-                }
+                @if marked { (why) }
                 input type="hidden" name="csrf" value=(csrf);
                 input type="hidden" name="command" value=(json);
                 (back(command))
                 (field_groups(fields))
+                @if !marked { (why) }
                 div class="form-actions" {
                     @if let Some(confirm) = confirmation(cx, submit, None, command) {
                         // Asked first: the button that sends is behind it. Enter
@@ -854,8 +862,11 @@ fn form(
     }
 }
 
-/// The fields of a form, those of one group together.
+/// The fields of a form, those of one group together, with the focus on the
+/// first that is wrong.
 fn field_groups(fields: &[Field]) -> Html {
+    let wrong = fields.iter().find(|field| field.error.is_some());
+    let wrong = wrong.map(|field| field.name.as_str());
     html! {
         @for (group, items) in groups(fields) {
             @let hidden = items.iter().all(|item| item.kind == FieldKind::Hidden);
@@ -864,10 +875,10 @@ fn field_groups(fields: &[Field]) -> Html {
             } @else if let Some(legend) = group {
                 fieldset {
                     legend { (legend) }
-                    @for item in items { (field_or_hidden(item)) }
+                    @for item in items { (field_or_hidden(item, wrong == Some(item.name.as_str()))) }
                 }
             } @else {
-                @for item in items { (field_or_hidden(item)) }
+                @for item in items { (field_or_hidden(item, wrong == Some(item.name.as_str()))) }
             }
         }
     }
@@ -916,11 +927,11 @@ fn search_form(
     }
 }
 
-fn field_or_hidden(item: &Field) -> Html {
+fn field_or_hidden(item: &Field, focused: bool) -> Html {
     if item.kind == FieldKind::Hidden {
         html! { input type="hidden" name=(item.name) value=(item.value); }
     } else {
-        field(item)
+        field(item, focused)
     }
 }
 
@@ -1474,7 +1485,23 @@ mod tests {
         assert!(html.contains("aria-describedby=\"field-name-hint field-name-error\""));
         assert!(html.contains("id=\"field-name-error\" class=\"field-error\""));
         assert!(html.contains("Too long"));
-        assert!(html.contains("class=\"notice-inline failed\" role=\"alert\""));
+        let refused = "class=\"notice-inline failed\" role=\"alert\"";
+        assert!(html.contains(refused));
+        // The page opens on the first field that is wrong, below that some
+        // are.
+        assert_eq!(html.matches(" autofocus").count(), 1, "{html}");
+        let at = |html: &str, what: &str| html.find(what).expect("there");
+        assert!(at(&html, refused) < at(&html, "id=\"field-name\""));
+
+        // What is said of the whole form is read above its button.
+        let mut form = sample_form(None);
+        if let Block::Form { error, .. } = &mut form {
+            *error = Some("Not today".to_string());
+        }
+        let html = with_cx(Some("token"), |cx| block(cx, &form)).into_string();
+        assert!(!html.contains("autofocus"));
+        let (last, said) = (at(&html, "id=\"field-retry\""), at(&html, "Not today"));
+        assert!(last < said && said < at(&html, "form-actions"), "{html}");
     }
 
     #[test]

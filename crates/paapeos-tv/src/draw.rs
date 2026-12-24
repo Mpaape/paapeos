@@ -684,7 +684,9 @@ fn pairing_html(out: &mut String, id: &str, pairing: &crate::signin::Pairing) {
 fn sign(leads: &crate::page::Leads) -> &'static str {
     use crate::media::Control;
     match leads {
-        crate::page::Leads::Play(crate::games::Play::Computer(_)) => " machine",
+        crate::page::Leads::Play(
+            crate::games::Play::Computer(_) | crate::games::Play::GiveBack(_),
+        ) => " machine",
         crate::page::Leads::Play(crate::games::Play::Console(_)) => " console",
         crate::page::Leads::Playback(control) => match control {
             Control::Toggle | Control::Pause | Control::Resume => " toggle",

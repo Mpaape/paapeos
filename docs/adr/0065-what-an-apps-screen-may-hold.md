@@ -106,9 +106,20 @@ required parameter aside: the fields bring those.
 5. **At most 4 a screen.** The rest are dropped.
 
 Sending one is a call like a button's, and every parameter is checked again.
-When one is refused, the core draws the form again from the declaration, with
-what was written and what is wrong beside each field. The app's `error` is
-never shown: an app does not say what paapeOS refused.
+When one is refused, the core draws the form again as it was, the app's title,
+hints and words for the choices included, with what was written and what is wrong
+beside each field. When it is on no screen of the app any more, it is drawn from
+the declaration. The `error` of an app's block is never shown: an app does not say
+what paapeOS refused.
+
+What the app itself refuses is read in the same place. When it answers `failed` to
+a form, the form comes back with the app's sentence above its button. The answer may
+name the parameter it is about, in `param`: the sentence then stands under that
+field. This is an addition within `paapeos-app/1`: an app that does not send it, and
+a server that does not know it, work as before. The sentence is outside text,
+cleaned and cut like any other, and a `param` that the action does not declare or
+the form does not ask for is ignored. An app that did not answer said nothing, so
+there is no form to send again: the action may have been carried out.
 
 This asks something of every form, the core's own too: a page takes one
 `command` and one `csrf` and refuses a request with a second one, and a form

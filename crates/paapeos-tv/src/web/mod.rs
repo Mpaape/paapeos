@@ -76,6 +76,8 @@ enum Place {
     Games,
     /// A chosen gaming computer, on its way to being played on.
     Play(crate::games::Computer),
+    /// A chosen game of the gaming computers: where it is played.
+    Game(crate::games::Game),
     /// A chosen console, on its way to being the one in the converter.
     Console(crate::consoles::Console),
     /// A game sent here, asked about over what was on the screen.
@@ -257,6 +259,8 @@ enum Act {
     SignOut,
     /// Play the game that was sent here.
     Sent,
+    /// End what a gaming computer streams for this account.
+    GiveBack(crate::games::Computer),
     /// What the hand-over screen offers.
     Watch(Position),
     /// A tile of the screen of a failure.
@@ -538,7 +542,7 @@ impl App {
             Place::Search => "search",
             Place::Requests => "requests",
             Place::Games => "games",
-            Place::Play(_) | Place::Console(_) => "play",
+            Place::Play(_) | Place::Game(_) | Place::Console(_) => "play",
             Place::Sent(_) => "sent",
             Place::Title { .. } => "title",
             Place::Details(_) => "details",
@@ -828,6 +832,8 @@ impl App {
             Leads::Play(crate::games::Play::Computer(computer)) => {
                 Act::Go(Place::Play(computer.clone()))
             }
+            Leads::Play(crate::games::Play::Game(game)) => Act::Go(Place::Game(game.clone())),
+            Leads::Play(crate::games::Play::GiveBack(computer)) => Act::GiveBack(computer.clone()),
             Leads::Play(crate::games::Play::Console(console)) => {
                 Act::Go(Place::Console(console.clone()))
             }
@@ -905,6 +911,7 @@ fn show() {
             Place::Requests => return follow::show(app),
             Place::Games => return games::show(app),
             Place::Play(computer) => return games::computer(app, computer),
+            Place::Game(game) => return games::game(app, &game),
             Place::Console(console) => return consoles::show(app, console),
             Place::Sent(game) => {
                 sent::show(app, &game);
@@ -1704,6 +1711,7 @@ fn activate(at: Position) {
         Some(Act::Retry) => show(),
         Some(Act::SignOut) => this_tv::sign_out(),
         Some(Act::Sent) => sent::chosen(),
+        Some(Act::GiveBack(computer)) => games::give_back(computer),
         Some(Act::Watch(at)) => watch::choose(at),
         Some(Act::Failure(action)) => failure::choose(action, at),
         Some(Act::Nothing) | None => {}

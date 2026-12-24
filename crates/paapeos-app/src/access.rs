@@ -560,6 +560,7 @@ impl Service {
             wakes: root.wakes.clone(),
             converters: root.converters.clone(),
             sends: root.sends.clone(),
+            played: root.played.clone(),
             subtitle_asks: root.subtitle_asks.clone(),
             apps: root.apps.as_ref().map(|apps| {
                 if visible.rules_apps() {
@@ -671,6 +672,21 @@ impl Service {
             (false, _) => Decision::ByRole,
             (true, Some(_)) => Decision::Hidden,
             (true, None) => Decision::Allowed,
+        }
+    }
+
+    /// Whether `who`, a person this need not be the view of, may carry out
+    /// the actions of `capability` on the service `id`.
+    pub(crate) fn person_operates(
+        &self,
+        who: &Principal,
+        id: &str,
+        capability: Capability,
+    ) -> bool {
+        let theirs = Visible::new(&self.whole().access, &Subject::person(who));
+        match theirs.services.get(id) {
+            Some(grant) => grant.allows(Level::Operate, Some(capability)),
+            None => who.role.may_act(),
         }
     }
 
