@@ -432,6 +432,9 @@ struct State {
     own_page: Arc<AtomicBool>,
     /// Whether the client's page asks for a server's address.
     asking: Cell<bool>,
+    /// Whether what is shown gives way to the link of a server
+    /// ([`Screen::gives_way`]).
+    idle: Cell<bool>,
     proxy: EventLoopProxy<ShellEvent>,
     runtime: tokio::runtime::Handle,
     /// What the server declares, and when it was read.
@@ -491,6 +494,7 @@ impl State {
         drop(desk);
         self.own_page.store(true, Ordering::SeqCst);
         self.asking.set(matches!(screen, Screen::Address { .. }));
+        self.idle.set(screen.gives_way());
         let _ = webview.load_html(&self.page(screen));
     }
 
@@ -680,18 +684,21 @@ impl State {
     }
 
     /// Goes to the server a link of its own page brought, unless this device
-    /// is in already, or waits to be. Any page may hold such a link, so what
-    /// is open or waits is never left for it.
+    /// is in already, asks its own server, or waits to be let in. Any page may
+    /// hold such a link, so none of those is left for it.
     fn linked(&mut self, webview: &wry::WebView, entry: Entry) {
         let here = self
             .entry
             .as_ref()
             .is_some_and(|own| own.server == entry.server);
-        let busy = current(&self.session).is_some() || self.trying;
+        let busy = current(&self.session).is_some() || self.trying || !self.idle.get();
         match (busy, here && !self.asking.get()) {
             (_, true) => {}
             (true, false) => say(webview, self.text("android.shared.nothing")),
-            (false, false) => self.connect(webview, entry, Given::Linked),
+            (false, false) => {
+                self.asks_now = false;
+                self.connect(webview, entry, Given::Linked);
+            }
         }
     }
 
@@ -866,6 +873,7 @@ impl State {
         let url = local.join("shell").unwrap_or_else(|_| local.clone());
         self.own_page.store(false, Ordering::SeqCst);
         self.asking.set(false);
+        self.idle.set(false);
         let _ = webview.load_url(url.as_str());
     }
 
@@ -976,6 +984,7 @@ fn run_shell() {
         bridge: None,
         own_page: own_page.clone(),
         asking: Cell::new(remembered.is_none()),
+        idle: Cell::new(remembered.is_none()),
         proxy: proxy.clone(),
         runtime: runtime.handle().clone(),
         listing: None,

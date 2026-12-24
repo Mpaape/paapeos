@@ -251,6 +251,14 @@ pub enum UpdatePage {
 }
 
 impl Screen {
+    /// Whether the link of a server may take the place of this page: it only
+    /// asks for an address or a name. Behind any other something is open, is
+    /// being asked or waits for an answer, and any page may hold such a link.
+    #[must_use]
+    pub fn gives_way(&self) -> bool {
+        matches!(self, Screen::Address { .. } | Screen::Name { .. })
+    }
+
     /// The name of the page in a report: never what is on it.
     #[must_use]
     pub fn place(&self) -> &'static str {
@@ -946,6 +954,19 @@ mod tests {
         let older = render(&waiting(None, false), &i18n, Lang::En);
         assert!(older.contains("Give the code <b>BCDF-GHJK</b> to the administrator."));
         assert!(older.contains("<span>Server</span><b>paapeos.example.org/device</b>"));
+    }
+
+    #[test]
+    fn a_link_takes_the_place_only_of_a_page_that_asks_for_an_address_or_a_name() {
+        for screen in every_screen() {
+            let asks = matches!(screen.place(), "address") || matches!(screen, Screen::Name { .. });
+            assert_eq!(screen.gives_way(), asks, "{}", screen.place());
+        }
+        // The first start signs in by itself: until it is answered, a link
+        // must not lead this device away from its server.
+        let url = "https://paapeos.example.org/".to_owned();
+        assert!(!Screen::Connecting { url }.gives_way());
+        assert!(!waiting(Some("47"), false).gives_way());
     }
 
     #[test]
