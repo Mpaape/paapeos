@@ -3905,6 +3905,18 @@ mod tests {
             Err(DeviceError::NotFound),
             "one answer, and it was wrong"
         );
+        // Nor is it guessed by asking again and again.
+        let again = |id: &str| DeviceRequest {
+            name: "Bo".to_string(),
+            ..ask(id, 1, "BCDFGHJK", SessionKind::Browser)
+        };
+        assert_eq!(
+            logins.request(again("no"), 60).await.unwrap_err(),
+            DeviceError::TooMany {
+                retry_after: Duration::from_secs(1)
+            }
+        );
+        logins.request(again("after"), 61).await.unwrap();
     }
 
     #[tokio::test]
