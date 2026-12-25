@@ -67,8 +67,8 @@ Little information per screen, more one layer at a time:
   grouped by kind, at most eight rows, the best already chosen. Empty, it
   shows what you opened last and a few suggestions.
 - **Health** is one indicator: a neutral ring with a check when all is well,
-  an amber `!` when something needs attention, a red `×` when something
-  stopped, an empty grey ring when nothing is known. A click shows at most
+  an amber triangle with `!` when something needs attention, `×` on a dark
+  disc when something stopped, a dashed grey ring when nothing is known. A click shows at most
   three sentences, each leading to where to look. When the server stops
   answering, the shell says "No data since HH:MM" instead of showing old
   data as current.
@@ -82,7 +82,8 @@ Little information per screen, more one layer at a time:
 ## On a phone
 
 The same page, drawn for a narrow screen: the bar keeps the time, the health
-indicator and the bell (the system menu is not there: Settings holds what it
+indicator (on the home only when something needs attention, over an app always)
+and the bell (the system menu is not there: Settings holds what it
 offers, Sign out included, in About); the groups sit on pages of at most six, with dots to
 turn them; the dock holds search, the apps you pinned and All apps. A swipe
 up opens the drawer of All apps, a pull of the bar shows notifications, a
@@ -97,15 +98,16 @@ with the consequence written, and runs through the same route as every
 other front end; the use case checks the role and audits. A window moves by
 its title bar (or with Alt and the arrows), comes forward when clicked,
 minimizes to the dock and goes back one view at a time. On a phone the same
-app opens full screen with a back button, which goes up one view or, at the
-first, closes the app; the back gesture does the same. A table wider than
+app fills the screen: its name alone at the top, in 52 pixels, and at the foot,
+under the thumb, a back button of 56, which goes up one view or, at the first,
+closes the app; the back gesture does the same. A table wider than
 the phone scrolls sideways, with a shade on the edge that hides columns.
 On a phone, the parts of Settings and the filters of Services are a row of
 chips above what they show.
 
 An installed app that has [places](../reference/app-manifest.md#places) opens from
 its own icon at the first one, in a window with its name (ADR 87). On a phone the bar
-of its places is at the foot with the screen's main button above it, and a row opens
+of its places is at the foot, beside the back button, with the screen's main button above it, and a row opens
 its detail as a sheet: back, its close button, Esc or a pull down by its top edge
 closes it, and the focus returns to the row. In a window of 900 pixels or more the bar
 is on the heading's line, and the detail stands beside the list, the first one already
@@ -180,7 +182,8 @@ an operator who signed in.
 ## One figure a screen
 
 Decided in [ADR 88](../adr/0088-one-figure-a-screen.md) and being built: the data,
-the marks and the server's drawing are in place, and no screen has its figure yet.
+the marks, the server's drawing and the frame are in place, and no screen has its
+figure yet.
 
 1. One figure answers the screen's question before a word is read. It is drawn
    from readings and moves only when a reading moves.
@@ -206,6 +209,48 @@ draws the figure (`crates/paapeos-web/src/shell/figures/`): one painter a kind,
 the marks in `mark.rs`, the paths and the text in `svg.rs`. The same data gives
 the same text, byte for byte, and a drawing has no script, no `style` attribute
 and no address outside the server.
+
+### The frame
+
+A screen that holds a figure is not a column of blocks. Its `hero` is the
+answer, its `main` form the action, and every other block the list, one step
+behind. The measures are in pixels; a margin is 24, a control 56 high and 12 from
+the next.
+
+| On a phone, from the top | Height | Holds |
+|---|---|---|
+| Bar | 48 | the time, the health indicator, the bell |
+| Title | 52; 44 on a screen under 760 high | the title alone; for an app with two places or more, their names on that line, the current one as the title |
+| Figure | what is left | the drawing, in a box of 390 by 476 units, scaled to fit |
+| Answer | its content | the value (92, 78 or 60 by its length), the sentence, the note |
+| Foot | 56, then 24 and the device's own margin | back, the list and the action |
+
+- **The list** is called by what it counts ("5 machines"). Beside an action its
+  button is a square with the sign of a list. It opens as a sheet, with eight rows
+  of each block and a button for all of them. Its close button, Esc, the back gesture,
+  a touch outside it or 70 pixels down by its handle close it, and the focus goes back to its button.
+- **The action** is sent by its button. One that has something to fill in opens a sheet
+  with its fields. Under 380 wide the button says its short form: the text of
+  `<key>.short` in `locales/`, or else its first word.
+- **On a computer** there is no window round it. From 1280 wide: margins of 96, the
+  title and the answer in 400 with the action under them, the figure in the middle, the
+  list open in 320 at the right. Under 1280: margins of 48, a column of 360, and
+  the list is a button that opens a panel of 420 at the right. A kind with a wide form
+  (`figures::WIDE`) takes the middle and the right, and its list is always a button.
+- **The parts of a figure that lead somewhere** are controls that the server
+  writes over the drawing, in the group `alvos`: a role, a name, and in
+  `data-open` where it leads, as an icon of the home says it (`module:infra`).
+  The figure is one stop of Tab, the arrows go from part to part, and Enter or
+  Space follows one.
+- **The wallpaper** is the theme's, dark enough to read on. A figure is the
+  night's: under a light theme its screen is dark, with the theme's colour on
+  the action.
+- **A screen without a figure** is drawn as before, on a phone with the back
+  button at the foot.
+
+The classic pages draw the title, the figure with its words under it, the
+answer and then the blocks, in one column of at most 480 pixels for the figure
+and its answer, with no script.
 
 ## Looking at it, and its test
 

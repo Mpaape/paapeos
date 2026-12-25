@@ -208,12 +208,15 @@ pub(super) fn dark(ids: &mut Ids, (cx, cy, r): (f64, f64, f64), opacity: f64) ->
     area(&circle(cx, cy, r), NIGHT, r#"opacity=".72""#) + &lit(ids, (cx, cy, r), None, opacity)
 }
 
+/// Where the controls of a figure's parts begin, last in its document.
+pub(super) const CONTROLS: &str = r#"<g class="alvos">"#;
+
 /// The document of a figure: the drawing, hidden from who hears the screen,
 /// and over it the controls of its parts, each with its name.
 pub(super) fn document(frame: Frame, drawing: &str, controls: &str) -> String {
     let (width, height) = frame.size();
     format!(
-        r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {width} {height}">{}<g class="desenho" aria-hidden="true">{drawing}</g><g class="alvos">{controls}</g></svg>"#,
+        r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {width} {height}">{}<g class="desenho" aria-hidden="true">{drawing}</g>{CONTROLS}{controls}</g></svg>"#,
         super::mark::defs()
     )
 }
