@@ -7,6 +7,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- **An app's list is read at a glance** ([#130](https://github.com/Mpaape/paapeos/issues/130), [reference](docs/reference/blocks.md#cards), [ADR 87](docs/adr/0087-the-screen-language-of-an-app.md)): a row has an icon or a mark (to do, done, active, waiting), a value at its end and how far it is, in the shell, on the pages and in the terminal. The kit builds one with `row`.
+- **A board of days, and charts by days, weeks and months** ([#130](https://github.com/Mpaape/paapeos/issues/130), [reference](docs/reference/blocks.md#days)): an app shows which days were done, of rest or without a record, and a chart whose points have the names of the person's days in their language, with no UTC. An app that lists `days` in its manifest needs this version.
+- **An app may tell one user something that nobody else can read** ([#130](https://github.com/Mpaape/paapeos/issues/130), [how to](docs/how-to/follow-events-and-notifications.md#what-an-app-tells-you)): each user turns **Notices for me** on for the app on their notifications screen, or with `paapeos notifications subscribe mine:<app>`. No operator reads the text, and a message outside paapeOS says only the app's name and the kind of notice.
+- `paapeos app check` says which icon, value, board of days or axis paapeOS would cut or drop.
+
+### Changed
+
+- **Breaking (Rust API):** `AppEvent` of the app kit has three new members, `person`, `screen` and `item`: build it with `AppEvent::new`. `Topic` has the variant `Mine`, and `AppsTick` the fields `told` and `dropped`.
+
 ## [0.16.0] - 2026-12-25
 
 Signing in, made again from end to end. A user signs in with their name and a
@@ -66,14 +77,9 @@ on the first page it opens.
 - **Add device**: an icon in the top bar of the home shows the server's address as a QR code. The new device asks by itself, and its code is typed in the same panel.
 - **Invite user**: a name, a role and one button. A member's invitation is a link to send, good for 24 hours; an administrator's or a viewer's is a QR code on your screen, good for 10 minutes. Whoever opens it reads their own name and presses **Sign in**.
 
-- **An app's list is read at a glance** ([#130](https://github.com/Mpaape/paapeos/issues/130), [reference](docs/reference/blocks.md#cards), [ADR 87](docs/adr/0087-the-screen-language-of-an-app.md)): a row has an icon or a mark (to do, done, active, waiting), a value at its end and how far it is, in the shell, on the pages and in the terminal. The kit builds one with `row`.
-- **A board of days, and charts by days, weeks and months** ([#130](https://github.com/Mpaape/paapeos/issues/130), [reference](docs/reference/blocks.md#days)): an app shows which days were done, of rest or without a record, and a chart whose points have the names of the person's days in their language, with no UTC. An app that lists `days` in its manifest needs this version.
-- **An app may tell one user something that nobody else can read** ([#130](https://github.com/Mpaape/paapeos/issues/130), [how to](docs/how-to/follow-events-and-notifications.md#what-an-app-tells-you)): each user turns **Notices for me** on for the app on their notifications screen, or with `paapeos notifications subscribe mine:<app>`. No operator reads the text, and a message outside paapeOS says only the app's name and the kind of notice.
-- `paapeos app check` says which icon, value, board of days or axis paapeOS would cut or drop.
 
 ### Changed
 
-- **Breaking (Rust API):** `AppEvent` of the app kit has three new members, `person`, `screen` and `item`: build it with `AppEvent::new`. `Topic` has the variant `Mine`, and `AppsTick` the fields `told` and `dropped`.
 - **A screen of an app's own is a page**, `/apps/{id}/screens/{widget}`: a widget with `placement = "screen"` is listed under the app's section, where only the API reached it, and its tables and forms no longer have the app's name before their titles.
 - **Breaking (Rust API):** `Card` has the fields `icon`, `mark`, `value` and `picture`, and the block `Chart` the field `axis`: build a card from `Card::default()`, and write `axis: None` in a chart. `AppInfo` has `places`, `SearchHit` has `target`, `AppRequest::Screen` has `item`, and `Apps::screen` takes it.
 - **Breaking (Rust API):** in `paapeos_desktop`, `Start::SignIn` and `Screen::SignIn` have the field `password`, and `signin::wait` takes a `Wake`. In `paapeos_client`, `approval::wait_with` takes the time that passed.
