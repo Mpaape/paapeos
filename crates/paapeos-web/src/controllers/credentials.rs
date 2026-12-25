@@ -216,8 +216,20 @@ async fn render_page(
     };
     let cx = state.ctx(headers, caller, None);
     let provider = provider_of(state, caller).await;
+    let name = caller
+        .principal
+        .as_ref()
+        .map_or("", |who| who.name.as_str());
+    let proofs = views::Proofs {
+        given: match &caller.session {
+            Some(id) => state.auth.proved_now(id).await,
+            None => false,
+        },
+        password: state.auth.password_confirms(name) == Some(true),
+        provider: provider.as_ref(),
+    };
     let single_sign_on = state.auth.sso().is_some();
-    let markup = views::credentials(&cx, &list, &outcome, single_sign_on, provider.as_ref());
+    let markup = views::credentials(&cx, &list, &outcome, single_sign_on, &proofs);
     (status, page(markup)).into_response()
 }
 

@@ -494,6 +494,9 @@ pub struct Approver {
     /// Their access generation in the roster, when they are one of its
     /// people (ADR 44).
     pub owner_generation: Option<u64>,
+    /// Whether they proved just now who they are. A session alone may be a
+    /// copy of its cookie: it lets in no program that may act (ADR 89).
+    pub proved: bool,
 }
 
 /// What a person decides.
@@ -589,6 +592,9 @@ pub struct Grant {
     pub remember: bool,
     /// What the approval is undone by.
     pub approval: Approval,
+    /// Whether whoever let it in had not proved who they are (see
+    /// [`SessionRecord::unproven`]).
+    pub unproven: bool,
 }
 
 /// What a poll finds.
@@ -647,6 +653,9 @@ pub enum DeviceError {
     Mismatch,
     /// The approver's own device was let in today.
     FirstDay(FirstDay),
+    /// A program that may act is let in only by who proved just now that it
+    /// is them; nothing was done.
+    NeedsProof,
     /// Another device already asks with this marker.
     Taken,
     /// The approver may not grant that role.
@@ -672,6 +681,9 @@ impl std::fmt::Display for DeviceError {
                 f.write_str("no device is waiting with this code: it may have expired")
             }
             DeviceError::FirstDay(day) => day.fmt(f),
+            DeviceError::NeedsProof => f.write_str(
+                "a program is let in as an operator only within five minutes of proving who you are (/login?why=prove), or with a token",
+            ),
             DeviceError::Taken => f.write_str("another device read this code first"),
             DeviceError::Mismatch => f.write_str(
                 "the verification code does not match: the request is ended and nothing was granted",
@@ -850,6 +862,7 @@ impl Pending {
 ///     device: "Firefox · Android".into(),
 ///     by_person: true,
 ///     owner_generation: None,
+///     proved: true,
 /// };
 /// let viewer = Decision::Approve { role: Role::Viewer, remember: false, reads: vec![] };
 /// logins.decide(&phone, "bcdf-ghjk", viewer, 1_010).await.unwrap();
@@ -895,6 +908,10 @@ struct Invitation {
     /// Set when it is for a person: they are checked again, and told.
     person: Option<Invited>,
 }
+
+/// An invitation that was just redeemed, to give back when no session could
+/// be opened for it.
+pub struct Spent(Invitation);
 
 struct Invited {
     person: InvitedPerson,
@@ -1027,6 +1044,7 @@ impl DeviceLogins {
                 owner_generation: None,
                 remember: true,
                 approval,
+                unproven: !by.proved,
             },
             Some(person) => Grant {
                 principal: Principal {
@@ -1044,6 +1062,7 @@ impl DeviceLogins {
                 owner_generation: None,
                 remember: true,
                 approval,
+                unproven: !by.proved,
             },
         };
         let invitation = Invitation {
@@ -1069,7 +1088,7 @@ impl DeviceLogins {
     /// Consume once under the same lock for browser and native callers,
     /// for `by`, who is recorded with the invitation's id: what holds the
     /// session, its rough name and its address. If opening a session
-    /// subsequently fails a new invitation is needed.
+    /// subsequently fails it is given back ([`unspend`](Self::unspend)).
     ///
     /// An invitation for a person is checked against `check`: it is spent,
     /// and refused, when they are gone or their role changed since; and
@@ -1087,7 +1106,7 @@ impl DeviceLogins {
         by: &Redeemer,
         check: &Redeeming<'_>,
         now: u64,
-    ) -> Result<Grant, DeviceError> {
+    ) -> Result<(Grant, Spent), DeviceError> {
         let mut invitations = self.invitations.lock().await;
         self.expire_invitations(&mut invitations, now).await?;
         let index = invitations
@@ -1130,13 +1149,19 @@ impl DeviceLogins {
         )
         .await?;
         let invitation = invitations.swap_remove(index);
-        let mut grant = invitation.grant;
+        let mut grant = invitation.grant.clone();
         grant.kind = by.kind;
         // Their own list names the device that redeemed it.
         if invitation.person.is_some() && !by.device.is_empty() {
             grant.device = by.device.chars().take(60).collect();
         }
-        Ok(grant)
+        Ok((grant, Spent(invitation)))
+    }
+
+    /// Gives back an invitation that opened no session: whoever holds its
+    /// ticket may try again while it lasts.
+    pub async fn unspend(&self, spent: Spent) {
+        self.invitations.lock().await.push(spent.0);
     }
 
     /// Whether `secret` is of an invitation [`DeviceLogins::redeem`] would
@@ -1520,6 +1545,8 @@ impl DeviceLogins {
         if pending.answered_by.is_some() {
             return Err(DeviceError::NotFound);
         }
+        // Before the answer is looked at: it is still good after the proof.
+        proved_enough(by, pending.kind, role)?;
         let right = match answer {
             Answer::Chosen(code) => {
                 pending.offered.is_none()
@@ -1907,6 +1934,9 @@ impl DeviceLogins {
                     .to_string(),
             ));
         }
+        if let Decision::Approve { role, .. } = &decision {
+            proved_enough(by, pending.kind, *role)?;
+        }
         let (action, target, state) = match decision {
             Decision::Approve { role, remember, .. } => (
                 APPROVE_ACTION,
@@ -1941,6 +1971,7 @@ impl DeviceLogins {
                         made: false,
                         came_of: by.came_of.clone(),
                     },
+                    unproven: !by.proved,
                 })),
             ),
             Decision::Deny => (DENY_ACTION, pending.describe(), State::Denied),
@@ -2033,6 +2064,7 @@ impl DeviceLogins {
             .filter(|index| requests[*index].free_for(&by.principal.name))
             .ok_or(DeviceError::NotFound)?;
         let pending = &mut requests[index];
+        proved_enough(by, pending.kind, person.role)?;
         let remember = remember && pending.kind == SessionKind::Browser;
         let device = pending.describe();
         let target = format!(
@@ -2061,6 +2093,7 @@ impl DeviceLogins {
                 made,
                 came_of: by.came_of.clone(),
             },
+            unproven: !by.proved,
         }));
         let admitted = Admitted {
             person: person.name.clone(),
@@ -2436,7 +2469,23 @@ fn local_grant(pending: &Pending, person: &Principal, generation: u64) -> Grant 
             made: false,
             came_of: None,
         },
+        unproven: false,
     }
+}
+
+/// Whether `by` may let in what asks as a `kind` with `role`: for a program
+/// that may act, only when they proved just now who they are. After its first
+/// day such a program makes administrators and gives accounts, and nobody asks
+/// it for a proof; a copy of a cookie must not come to that.
+///
+/// # Errors
+///
+/// [`DeviceError::NeedsProof`].
+fn proved_enough(by: &Approver, kind: SessionKind, role: Role) -> Result<(), DeviceError> {
+    if kind == SessionKind::Device && role.may_act() && !by.proved {
+        return Err(DeviceError::NeedsProof);
+    }
+    Ok(())
 }
 
 /// The session a device let in for another person ends with, when that one is
@@ -2569,6 +2618,7 @@ mod tests {
             device: "Firefox · Android".to_string(),
             by_person: true,
             owner_generation: None,
+            proved: true,
         }
     }
 
@@ -2661,15 +2711,21 @@ mod tests {
             .redeem(&digest(11), &browser(), &alone(), 4 + INVITATION_TTL)
             .await
             .is_err());
-        let granted = logins
+        let (granted, spent) = logins
             .redeem(&digest(10), &browser(), &alone(), 4 + INVITATION_TTL)
             .await
             .unwrap();
         assert_eq!(granted.principal.role, Role::Viewer);
-        assert!(logins
-            .redeem(&digest(10), &browser(), &alone(), 4 + INVITATION_TTL)
-            .await
-            .is_err());
+        let again = || async {
+            logins
+                .redeem(&digest(10), &browser(), &alone(), 4 + INVITATION_TTL)
+                .await
+                .is_ok()
+        };
+        assert!(!again().await);
+        // No session could be opened: it is good for one more.
+        logins.unspend(spent).await;
+        assert!(again().await && !again().await);
     }
 
     #[tokio::test]
@@ -2732,7 +2788,7 @@ mod tests {
             device: "paapeos 0.13 · linux".to_string(),
             from: "192.0.2.30 (via 192.0.2.1)".to_string(),
         };
-        let grant = logins
+        let (grant, _) = logins
             .redeem(&digest(1), &program, &alone(), 20)
             .await
             .unwrap();
@@ -2766,7 +2822,7 @@ mod tests {
             .invite(&issuer, invitation("i1", 1), 10)
             .await
             .unwrap();
-        let grant = logins
+        let (grant, _) = logins
             .redeem(&digest(1), &browser(), &alone(), 11)
             .await
             .unwrap();
@@ -3781,7 +3837,7 @@ mod tests {
             standing: &unchanged,
             notice: Some(&notice),
         };
-        let grant = lab
+        let (grant, _) = lab
             .logins
             .redeem(&digest(1), &browser(), &told, 3)
             .await
@@ -3842,6 +3898,67 @@ mod tests {
             role: Role::Viewer,
             remember: false,
             reads,
+        }
+    }
+
+    /// A session may be a copy of its cookie: a program that may act takes
+    /// more. A browser does not, nor a program that may not.
+    #[tokio::test]
+    async fn a_program_that_may_act_waits_for_the_proof_of_who_approves_it() {
+        let Lab { logins, audit } = lab();
+        let alone = Approver {
+            proved: false,
+            ..approver(Role::Operator)
+        };
+        let program = ask("program", 1, "BCDFGHJK", SessionKind::Device);
+        let browser = ask("browser", 2, "CDFGHJKL", SessionKind::Browser);
+        let its = Answer::Typed(program.user_code.clone());
+        logins.request(program, 0).await.unwrap();
+        logins.request(browser, 0).await.unwrap();
+        let theirs = logins.asking("browser", &digest(2), 0).await.unwrap();
+        let theirs = Answer::Typed(theirs.verification);
+        let answer = |by: &Approver, id: &'static str, with: &Answer, role| {
+            let (by, with) = (by.clone(), with.clone());
+            let logins = &logins;
+            async move { logins.answer(&by, id, &with, role, Whom::Approver, 1).await }
+        };
+        let operator = Role::Operator;
+        assert_eq!(
+            answer(&alone, "program", &its, operator).await,
+            Err(DeviceError::NeedsProof)
+        );
+        let act = Decision::Approve {
+            role: operator,
+            remember: false,
+            reads: Vec::new(),
+        };
+        assert_eq!(
+            logins.decide(&alone, "BCDFGHJK", act.clone(), 1).await,
+            Err(DeviceError::NeedsProof)
+        );
+        assert!(!actions(&audit)
+            .await
+            .iter()
+            .any(|(_, action, _)| action == APPROVE_ACTION));
+        // It was no answer: the right one is good after the proof.
+        assert_eq!(answer(&alone, "browser", &theirs, operator).await, Ok(()));
+        let proved = approver(operator);
+        assert_eq!(answer(&proved, "program", &its, operator).await, Ok(()));
+        logins
+            .decide(&proved, "BCDFGHJK", act.clone(), 1)
+            .await
+            .unwrap();
+        logins.decide(&alone, "CDFGHJKL", act, 1).await.unwrap();
+        // What was let in says whose word it was.
+        for (id, secret, kind, unproven) in [
+            ("program", 1, SessionKind::Device, false),
+            ("browser", 2, SessionKind::Browser, true),
+        ] {
+            let polled = logins.poll(id, &digest(secret), kind, 2).await.unwrap();
+            let Poll::Approved(grant) = polled else {
+                panic!("approved");
+            };
+            assert_eq!(grant.unproven, unproven, "{id}");
         }
     }
 

@@ -948,6 +948,11 @@ async fn approve_device(server: &Router, browser: &str) -> Answer {
     )
     .await;
     assert_eq!(approved.status, StatusCode::OK, "{}", approved.body);
+    collect(server, &device_code).await
+}
+
+/// What the device that holds `device_code` collects.
+async fn collect(server: &Router, device_code: &str) -> Answer {
     call(
         server,
         "POST",
@@ -1042,12 +1047,17 @@ async fn granting_operator_needs_a_password_typed_at_the_provider_again() {
     let back = come_back(&server, &fake, &url, &state, token).await;
     let browser = pair(&back.set_cookie(auth::SESSION_COOKIE).unwrap());
     assert_eq!(whoami(&server, &browser).await["role"], "operator");
-    // Letting a device in takes its code and nothing else (ADR 86)...
+    // A program that acts is let in only after a sign-in of now...
     let (user_code, _) = ask_device(&server).await;
-    let (_, csrf) = approval_page(&server, &browser, &user_code).await;
-    let approved = approve_operator(&server, &browser, &user_code, &csrf).await;
-    assert_eq!(approved.status, StatusCode::OK, "{}", approved.body);
-    // ...and a program's credential that acts still takes a sign-in of now.
+    let (page, csrf) = approval_page(&server, &browser, &user_code).await;
+    assert!(
+        page.body.contains("name=\"typed\""),
+        "as a viewer, its code"
+    );
+    let refused = approve_operator(&server, &browser, &user_code, &csrf).await;
+    assert_eq!(refused.status, StatusCode::FORBIDDEN, "{}", refused.body);
+    assert!(refused.body.contains("why=prove"), "{}", refused.body);
+    // ...and so is the credential of one issued.
     let issue = |browser: String, csrf: String| {
         let server = server.clone();
         async move {

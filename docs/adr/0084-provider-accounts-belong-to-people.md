@@ -124,9 +124,12 @@ refused when all that says who asks is a browser's cookie. So is one that gives
 a higher role to somebody who signs in by themselves, by an account or by a
 token of the file: the next sign-in has it. It is taken from a session
 opened less than five minutes before by a token typed in that browser,
-by a proof at the provider or by the server's own command
-([ADR 86](0086-signing-in-without-a-token.md)), and from what is no cookie: a token, or a
-program's credential within its own rules. The refusal leads to
+by a proof at the provider, by the server's own command
+([ADR 86](0086-signing-in-without-a-token.md)) or with a password that confirms who its
+user is ([ADR 89](0089-a-name-and-a-password.md)), and from what is no cookie: a token, or a
+program's credential within its own rules. A program is let in as an administrator
+from a browser only after one of these proofs, and one that a cookie alone let in
+is refused as that cookie is. The refusal leads to
 `/login?why=prove`, which asks for one of them. Each opens a new session in
 the place of the one there was, so a copy of the cookie of before does not
 gain by it. Taking an address out, unlinking, and every other change ask for
@@ -167,7 +170,8 @@ changed in Settings never keeps the server from starting.
   whose address the same change takes out does not.
 - **A copied cookie of an operator.** It could give the thief's own address to
   an operator and sign in as them after the cookie is dead. It is asked for a
-  proof it does not have. What it can still do is what ADR 30 says of every
+  proof it does not have, also when it lets a program in to ask in its place, or
+  chooses a password. What it can still do is what ADR 30 says of every
   setting: change it, audited and undone from History.
 - **Addresses are personal.** They are shown in Settings and in the audit log to
   operators signed in as people; anybody else who reads the log, a program or a
