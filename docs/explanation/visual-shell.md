@@ -177,6 +177,36 @@ asks for neither the lab's health nor its events, only whether the server
 answers. The server's settings are listed in Settings only to a viewer or
 an operator who signed in.
 
+## One figure a screen
+
+Decided in [ADR 88](../adr/0088-one-figure-a-screen.md) and being built: the data,
+the marks and the server's drawing are in place, and no screen has its figure yet.
+
+1. One figure answers the screen's question before a word is read. It is drawn
+   from readings and moves only when a reading moves.
+2. What exists is lit; what is missing, free or still to do is dark.
+3. In order is silence: no colour, no mark, no "ok".
+4. Cyan is now, and what the finger holds. Magenta is only the person's action.
+   A dotted line is a plan, a dashed line an estimate.
+5. Words come after: one value, one sentence, one note. The list is one step
+   behind the figure.
+
+A state is a shape first and a colour second, so it is read in grey too:
+
+| State | On a figure | Mark |
+|---|---|---|
+| In order | lit | none |
+| Needs attention | hatched at 45 degrees, amber | a triangle with "!" |
+| Stopped | the part is cut out | "×" on a dark disc with a light rim |
+| No reading | hollow, grey, dashed | a dashed grey ring |
+| Solved, for 24 hours | as in order | a thin grey ring with a tick |
+
+A reading older than two of its periods is no reading, never a zero. The server
+draws the figure (`crates/paapeos-web/src/shell/figures/`): one painter a kind,
+the marks in `mark.rs`, the paths and the text in `svg.rs`. The same data gives
+the same text, byte for byte, and a drawing has no script, no `style` attribute
+and no address outside the server.
+
 ## Looking at it, and its test
 
 `cargo run -p paaped --example shell_lab -- <dir>` starts a server with

@@ -17,6 +17,13 @@ template{display:none}
   --link:color-mix(in srgb,var(--ink) var(--tma,22%),var(--acc-text));
   --sel:color-mix(in srgb,var(--acc-hi) 22%,transparent);
   --spring:cubic-bezier(.2,.9,.24,1.14);--ease:cubic-bezier(.2,.7,.2,1);
+  /* One figure a screen (ADR 88). Night is --bg, notes --ink2s, now --acc-hi, the person's action --acc.
+     Space: 4, 8, 12, 16, 24, 32, 48. */
+  --moon:#ff3d63;--rim:#ffb3c1;--stop:#ff6b78;
+  --card:rgb(var(--surf)/.9);--glass:rgb(var(--surf)/.94);--line:color-mix(in srgb,var(--ink2) 14%,transparent);
+  --edge:24px;--gap:12px;--ctl:56px;--r1:min(8px,calc(10px*var(--r,1) + 4px));--r2:calc(2*var(--r1));
+  --abre:cubic-bezier(.3,.7,.2,1);--folha:cubic-bezier(.2,.8,.2,1);
+  --sans:Archivo,"Segoe UI",system-ui,sans-serif;
   position:relative;width:100%;height:100%;overflow:hidden;isolation:isolate;user-select:none;-webkit-user-select:none;
   color:var(--ink);font-size:15px;line-height:1.35;
 }
@@ -52,6 +59,22 @@ template{display:none}
 .hg .hd{fill:var(--on-warn)}
 .hg .hn{fill:none;stroke:var(--mute);stroke-width:2.8}
 #offline{position:absolute;top:50px;left:50%;transform:translateX(-50%);z-index:59;padding:8px 16px;border-radius:calc(18px*var(--r,1));font-weight:650;font-size:13.5px;background:rgb(var(--surf)/.92);color:var(--ink);box-shadow:var(--sh)}
+
+/* ---------- type of a screen with a figure (ADR 88): the value by its length, a name as the value, title, sentence, note ---------- */
+.v1,.v2,.v3,.vn,.h,.s,.nt{font-family:var(--sans);font-variant-numeric:tabular-nums lining-nums}
+.v1,.v2,.v3{font-size:92px;font-weight:830;font-stretch:125%;line-height:.76;letter-spacing:-.03em;white-space:nowrap}
+.v2{font-size:78px}.v3{font-size:60px}
+:is(.v1,.v2,.v3) small{font-size:20px;font-weight:650;font-stretch:100%;letter-spacing:-.01em}
+.vn{font-size:45px;font-weight:800;line-height:.9;letter-spacing:-.045em}
+.h{font-size:24px;line-height:32px;font-weight:760;font-stretch:102%;letter-spacing:-.022em}
+.s{font-size:20px;line-height:26px;font-weight:700;letter-spacing:-.015em}
+.nt{font-size:16px;line-height:24px;color:var(--ink2s)}
+@media (max-height:759px){.v1{font-size:68px}.v2{font-size:58px}.v3{font-size:46px}}
+#os.desktop .v1{font-size:132px}#os.desktop .v2{font-size:104px}#os.desktop .v3{font-size:80px}#os.desktop .vn{font-size:64px}
+#os.desktop :is(.v1,.v2,.v3) small{font-size:24px}
+#os.desktop .h{font-size:40px;line-height:48px}#os.desktop .s{font-size:24px;line-height:32px}#os.desktop .nt{font-size:17px;line-height:26px}
+/* on a figure: a label, and a name */
+.t{font-family:var(--sans);font-weight:500;font-variant-numeric:tabular-nums lining-nums}.t.b{font-weight:680}
 
 /* ---------- icons ---------- */
 .ic{--s:56px;width:var(--s);height:var(--s);flex:none;border-radius:calc(26%*var(--r,1));background:var(--tile,#fff);display:grid;place-items:center;position:relative;

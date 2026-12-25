@@ -346,6 +346,7 @@ Pages (`/`, `/apps`...) and their JSON (`/api/v1/overview`, `/api/v1/apps`...) m
 | `GET` | `/tv/{file}` | — | Gap | optional television assets, when configured |
 | `GET` | `/shell` | — | Gap | the visual shell's own: its files, and the preferences of the person signed in to it |
 | `GET` | `/shell/theme.css` | — | Gap | the visual shell's own: its files, and the preferences of the person signed in to it |
+| `GET` | `/shell/figure` | — | Gap | the visual shell's own: its files, and the preferences of the person signed in to it |
 | `GET` | `/theme.css` | — | Gap | the colours of the web pages; the terminal has themes of its own |
 | `GET` | `/shell/wallpapers/night-city.webp` | — | Gap | the visual shell's own: its files, and the preferences of the person signed in to it |
 | `GET` | `/shell/wallpapers/{file}` | — | Gap | the visual shell's own: its files, and the preferences of the person signed in to it |

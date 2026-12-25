@@ -96,9 +96,12 @@ fn added_per_day(items: &[Bookmark], now: u64, caller: &Caller) -> Option<Block>
         series: vec![Series {
             label: say(caller, "Bookmarks", "Marcadores", "Favoritos"),
             points,
+            ..Series::default()
         }],
         summary: String::new(),
         axis: None,
+        range: None,
+        named: Vec::new(),
     })
 }
 

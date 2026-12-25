@@ -1,5 +1,10 @@
 # Logos of the visual shell
 
+The type beside the figures is **Archivo**, under the SIL Open Font License
+1.1: the television's copy, with its licence, `crates/paapeos-tv/app/archivo.woff2`
+and `archivo-OFL.txt`, both served under `/assets/`. `../moon.webp` is cut from
+paapeOS's own picture.
+
 The seventeen SVG files in this folder come from the **dashboard-icons**
 collection by homarr-labs (<https://github.com/homarr-labs/dashboard-icons>),
 `svg/<name>.svg`, under the **Apache License 2.0**

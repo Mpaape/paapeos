@@ -1435,14 +1435,18 @@ pub(crate) mod tests {
                 Series {
                     label: "Down".into(),
                     points: day.iter().copied().cycle().take(96).collect(),
+                    ..Series::default()
                 },
                 Series {
                     label: "Up".into(),
                     points: vec![Some(5.0); 96],
+                    ..Series::default()
                 },
             ],
             summary: "Down: Now 5 Mbit/s. Up: Now 5 Mbit/s.".into(),
             axis: None,
+            range: None,
+            named: Vec::new(),
         };
         let at = |columns| {
             let lines = blocks_in(std::slice::from_ref(&chart), columns);
@@ -1474,9 +1478,12 @@ pub(crate) mod tests {
             series: vec![Series {
                 label: "A series with a long label".into(),
                 points: vec![Some(5.0); 96],
+                ..Series::default()
             }],
             summary: "Now 5.".into(),
             axis: None,
+            range: None,
+            named: Vec::new(),
         };
         let panel = crate::tui::view::WIDE_WIDTH - crate::tui::view::SIDEBAR_WIDTH - 4;
         for columns in [96, 100, 200] {
@@ -1496,9 +1503,12 @@ pub(crate) mod tests {
             series: vec![Series {
                 label: String::new(),
                 points: day.to_vec(),
+                ..Series::default()
             }],
             summary: "Now 5.".into(),
             axis: None,
+            range: None,
+            named: Vec::new(),
         };
         assert_eq!(
             Paint { color: false }.lines(&blocks_in(&[few], 80)),
@@ -1574,6 +1584,7 @@ pub(crate) mod tests {
                         meters: vec![Meter {
                             label: "CPU".into(),
                             percent: Some(42.0),
+                            ..Meter::default()
                         }],
                         module: Some(Module::Storage),
                         ..Card::default()

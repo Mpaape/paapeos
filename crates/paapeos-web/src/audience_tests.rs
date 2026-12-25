@@ -201,6 +201,8 @@ const FOR_MEMBERS: &[(&str, &str)] = &[
     ("POST", "/mcp"),
     ("GET", "/shell"),
     ("GET", "/shell/theme.css"),
+    // A screen's figure (ADR 88): refused as the screen itself is.
+    ("GET", "/shell/figure"),
     // A person's own photos (ADR 29, 31): their use case shows each person
     // only theirs.
     ("GET", "/api/v1/studio/photos"),
