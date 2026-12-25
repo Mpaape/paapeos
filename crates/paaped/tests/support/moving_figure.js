@@ -1,0 +1,41 @@
+/* A module whose figure is of one number, `motion.n`, with three parts that each lead to a screen of its own: what
+   `shell_browser.rs` reads twice, opens and goes back from. All else is asked of the server. */
+(() => {
+  const ask = window.fetch, names = ['alfa', 'beta', 'gama'], json = body => Promise.resolve(new Response(JSON.stringify(body)));
+  const to = name => ({ kind: 'network_filter', source: name });
+  const screen = (title, n) => ({ module: 'infra', title, blocks: [
+    { type: 'figure', summary: `${title}: ${n}%`, figure: { kind: 'day', now: 1, spans: [] } },
+    { type: 'hero', eyebrow: '', headline: `${title} em ${n}%`, health: 'up', facts: [{ value: `${n}%`, label: '' }] },
+    { type: 'table', title: 'Máquinas', note: null, columns: [{ label: 'Máquina', numeric: false }], rows: names.map(n => [{ type: 'text', text: n }]) }] });
+  const part = (name, i) => `<circle role="button" tabindex="${i ? -1 : 0}" aria-label="${name}" data-target='${JSON.stringify(to(name))}' data-ox="${25 + 25 * i}" data-oy="50" cx="${97.5 + 97.5 * i}" cy="238" r="40"/>`;
+  const drawing = () => `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 390 476"><defs><clipPath id="k1"><path d="M55 94h280v280h-280z"/></clipPath></defs><g class="desenho" aria-hidden="true"><circle cx="195" cy="238" r="${motion.n}" fill="#ff3d63" clip-path="url(#k1)"/><path class="arco" d="M195 98A140 140 0 ${motion.n > 100 ? 1 : 0} 1 ${motion.n} 378" fill="none" stroke="#27e3ff" stroke-width="3"/><path class="flui" d="M20 440H370" stroke="#27e3ff" stroke-width="3" stroke-dasharray="10 16"/><text x="195" y="60" fill="#f0f4ff">${motion.n}</text>${motion.more ? '<circle cx="195" cy="238" r="9" fill="#08070f"/>' : ''}</g><g class="alvos">${names.map(part).join('')}</g></svg>`;
+  window.motion = { n: 40, asked: 0, more: false, passes: [] };
+  /* how each screen came: the kind of its passage, and what the thing touched became */
+  const start = document.startViewTransition.bind(document);
+  document.startViewTransition = change => {
+    const passage = start(change);
+    passage.ready.then(() => motion.passes.push([document.documentElement.dataset.vt, (document.querySelector('.vt') || { classList: ['none'] }).classList[0]]), () => { });
+    return passage;
+  };
+  window.fetch = (path, how) => {
+    if (path === '/api/v1/ui/infra') return json(screen('Máquinas', motion.n));
+    if (path === '/api/v1/ui/open') { const { source } = JSON.parse(how.body); return names.includes(source) ? json(screen(source, 50)) : ask(path, how); }
+    if (String(path).startsWith('/shell/figure?')) { motion.asked = performance.now(); return Promise.resolve(new Response(drawing())); }
+    return ask(path, how);
+  };
+  /* the screen that is shown is read again, as when somebody comes back to the page */
+  motion.read = n => { motion.n = n; const [win] = paapeosShell.window.W.values(); win.views[win.views.length - 1].at = 0; motion.asked = 0; document.dispatchEvent(new Event('visibilitychange')); };
+  motion.r = () => Number(document.querySelector('.fr .desenho circle').getAttribute('r'));
+  /* what the drawing holds so many milliseconds after the first frame with the words of its reading */
+  motion.after = times => new Promise(done => {
+    const seen = [];
+    let from = 0;
+    const look = now => {
+      const words = document.querySelector('.fr .desenho text').textContent;
+      if (!from && motion.asked && words === String(motion.n)) from = now;
+      if (from && now - from >= times[seen.length]) seen.push([motion.r(), words, document.querySelector('.fr .val').textContent, document.querySelector('.fr .arco').getAttribute('d')]);
+      if (seen.length < times.length) requestAnimationFrame(look); else done(seen);
+    };
+    requestAnimationFrame(look);
+  });
+})()

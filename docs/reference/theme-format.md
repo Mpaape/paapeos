@@ -24,7 +24,7 @@ Dark for `dark`).
 | `corners` | number, 0 to 150 | from the base (100) | % of the normal radius; 0 is square |
 | `glow.strength` | number, 0 to 100 | 0 | A thread of light inside the glass's edge and a halo; 0 is off |
 | `glow.color`, `glow.color2` | `"#rrggbb"` | `colors.accent_glow`, `colors.accent` | The halo and the thread |
-| `motion` | `"spring"`, `"smooth"`, `"glitch"`, `"none"` | from the base (`spring`) | How things open and close. A device that asks for less motion gets `none` |
+| `motion` | `"spring"`, `"smooth"`, `"glitch"`, `"none"` | from the base (`spring`) | How things open and close. With `none` every change is its last state at once, that of a [figure](../explanation/visual-shell.md#what-moves-and-when) too. A device that asks for less motion gets `none` |
 | `wallpaper` | object | from the base (Tide) | See below |
 
 Numbers with decimals are rounded.
