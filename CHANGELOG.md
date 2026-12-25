@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- **A release does not wait for the macOS programs**, nor fail with them: it has those that are ready in time, and its notes say when some or all are missing.
+
 ## [0.18.1] - 2026-12-25
 
 Signing in with a name and a password from a telephone: a password was refused
