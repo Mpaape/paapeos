@@ -38,6 +38,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Changed
 
 - Giving a role above member to somebody who signs in by themselves, with an account at the provider or with a token of the file, asks for the same proof as giving the account: a copied cookie of an administrator cannot do it.
+- The application's icon belongs to the look of the rest: the letter of the wordmark, with its cyan and magenta edges, in front of the red moon, on the dark ground. It is the same in the browser's tab, the installed web application, the desktop program and its installers, the site, and the pictures of the television's packages. The Android client, which had no icon of its own, has it too: cut to the launcher's shape, in one colour where the launcher paints icons so, and on the screen shown while it starts.
 - The Android application's own pages have the look of the server's page of signing in, and say in one sentence that a request was refused, expired or answered with another code. A device whose access was removed is told so.
 - **Breaking (Rust API):** `DeviceRefusalBody` has the field `mismatch`. In `paapeos_desktop`, `Pending` and `Screen::SignIn` have `verification`. `SignInError` has the variant `Mismatch`.
 - **Signing out on a remembered browser keeps the device known** ([how to](docs/how-to/stay-signed-in.md)): its sign-in page shows who and which device, with one button to come back, until the same limit as before. **Sign out and forget this device** is beside it.
