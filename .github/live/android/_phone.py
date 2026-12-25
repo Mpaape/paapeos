@@ -107,33 +107,61 @@ time.sleep(1)
 shot("starting")
 found, nodes = until(60, "Continuar")
 look("first-start")
-fields = [node for node in nodes if "EditText" in node["class"]]
-tap(fields[0])
+
+
+def keyboard():
+    return "mInputShown=true" in adb("shell", "dumpsys", "input_method")
+
+
+def hide():
+    if keyboard():
+        adb("shell", "input", "keyevent", "4")
+        time.sleep(1)
+
+
+def fields(nodes):
+    return [node for node in nodes if "EditText" in node["class"]]
+
+
+print(adb("shell", "dumpsys", "window", "displays")[:6000])
+tap(fields(nodes)[0])
 time.sleep(2)
 look("address-keyboard")
+print(adb("shell", "dumpsys", "window") .split("mInsetsState")[0][-10:])
+print("\n".join(line for line in adb("shell", "dumpsys", "window").splitlines() if "InsetsSource" in line or "ITYPE" in line)[:3000])
 write(SERVER)
 time.sleep(1)
-nodes = look("address-typed")
-tap(find(nodes, "Continuar"))
-found, nodes = until(60, "Senha", "Entrar com outro dispositivo")
+look("address-typed")
+adb("shell", "input", "keyevent", "66")
+found, nodes = until(60, "Entrar com outro dispositivo")
+hide()
 nodes = look("password-page")
-fields = [node for node in nodes if "EditText" in node["class"]]
-tap(fields[0])
-time.sleep(1)
-write("ana")
-tap(fields[1])
+tap(fields(nodes)[0])
 time.sleep(2)
-nodes = look("password-keyboard")
+look("name-keyboard")
+write("ana")
+hide()
+nodes = dump()
+tap(fields(nodes)[1])
+time.sleep(2)
+look("password-keyboard")
 write("not-this-one")
 adb("shell", "input", "keyevent", "66")
 found, nodes = until(30, "Nome ou senha incorretos.")
+hide()
 nodes = look("wrong-password")
-fields = [node for node in nodes if "EditText" in node["class"]]
-tap(fields[1])
+tap(fields(nodes)[1])
 time.sleep(1)
 write(PASSWORD)
-nodes = look("right-password")
 adb("shell", "input", "keyevent", "66")
-for n in range(6):
+for n in range(5):
     time.sleep(3)
     look("after")
+adb("shell", "am", "force-stop", PACKAGE)
+time.sleep(1)
+adb("shell", "am", "start", "-W", "-a", "android.intent.action.MAIN", "-c", "android.intent.category.LAUNCHER", "-n", f"{PACKAGE}/.WryActivity")
+time.sleep(6)
+look("opened-again")
+adb("shell", "input", "swipe", "2", "1200", "600", "1200", "120")
+time.sleep(3)
+look("back-gesture")

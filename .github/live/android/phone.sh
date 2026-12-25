@@ -17,9 +17,7 @@ sdk=${ANDROID_HOME:-/usr/local/lib/android/sdk}
 export ANDROID_HOME=$sdk
 sdkmanager=$(find "$sdk/cmdline-tools" -type f -name sdkmanager -print -quit)
 avdmanager=$(dirname "$sdkmanager")/avdmanager
-said "what the SDK offers"
-"$sdkmanager" --sdk_root="$sdk" --list 2> /dev/null | grep -E 'system-images;android-(3[4-9]|4).*x86_64' | tee "$out/images.txt" || true
-image="system-images;android-36;google_apis;x86_64"
+image="system-images;${PHONE_ANDROID:-android-36};google_apis;x86_64"
 said "installing $image"
 "$sdkmanager" --sdk_root="$sdk" --install emulator platform-tools "$image" < <(yes) > "$LIVE_DIR/sdk.log" 2>&1 || { tail -n 40 "$LIVE_DIR/sdk.log"; live_die "sdk"; }
 said "installed"
