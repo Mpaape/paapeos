@@ -29,6 +29,7 @@
 //! ```
 
 use crate::model::Role;
+use icu_properties::props::{BinaryProperty, DefaultIgnorableCodePoint};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -114,6 +115,21 @@ pub fn valid_display(text: &str) -> bool {
 fn unreadable(c: char) -> bool {
     c.is_control()
         || matches!(c, '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}' | '\u{200b}'..='\u{200f}' | '\u{feff}')
+}
+
+/// Whether every character of `text` shows: none that a screen leaves out,
+/// such as a joiner, a filler or a soft hyphen, which would make another name
+/// of the same letters. Asked of a name that a stranger types.
+///
+/// ```
+/// use paapeos_core::roster::shows_whole;
+///
+/// assert!(shows_whole("Ana Lúcia"));
+/// assert!(!shows_whole("Ana\u{2060} Lúcia"));
+/// ```
+#[must_use]
+pub fn shows_whole(text: &str) -> bool {
+    !text.chars().any(DefaultIgnorableCodePoint::for_char)
 }
 
 /// The most accounts at the identity provider one person has.
@@ -718,9 +734,8 @@ mod tests {
     /// Whoever approves reads a name to tell people apart: none may hold what
     /// shows nothing and makes it another name.
     #[test]
-    #[ignore = "does not hold yet: the list of characters is short"]
     fn a_name_holds_nothing_that_does_not_show() {
-        assert!(valid_display("Ana L\u{fa}cia"));
+        assert!(shows_whole("Ana L\u{fa}cia"));
         for hidden in [
             '\u{ad}',
             '\u{34f}',
@@ -734,7 +749,7 @@ mod tests {
             '\u{ffa0}',
             '\u{e0041}',
         ] {
-            assert!(!valid_display(&format!("Ana{hidden} Lima")), "{hidden:?}");
+            assert!(!shows_whole(&format!("Ana{hidden} Lima")), "{hidden:?}");
         }
     }
 

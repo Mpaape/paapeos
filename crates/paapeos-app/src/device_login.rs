@@ -46,6 +46,7 @@ use paapeos_core::credentials::holder;
 use paapeos_core::model::{time, AuditEvent, AuditOutcome, Principal, Role};
 use paapeos_core::people::Own;
 use paapeos_core::ports::AuditLog;
+use paapeos_core::roster::{shows_whole, valid_display};
 use paapeos_core::session::{Approval, SecretDigest, SessionKind, SessionRecord};
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -193,12 +194,13 @@ pub fn format_user_code(code: &str) -> String {
 /// assert_eq!(request_name(" Bo ").as_deref(), Some("Bo"));
 /// assert_eq!(request_name("  "), None);
 /// assert_eq!(request_name("a\nb"), None);
+/// assert_eq!(request_name("Ana\u{ad} Lima"), None, "it shows as another's");
 /// assert_eq!(request_name(&"a".repeat(41)), None);
 /// ```
 #[must_use]
 pub fn request_name(text: &str) -> Option<String> {
     let name = text.trim();
-    (name.chars().count() <= NAME_MAX && paapeos_core::roster::valid_display(name))
+    (name.chars().count() <= NAME_MAX && valid_display(name) && shows_whole(name))
         .then(|| name.to_string())
 }
 
