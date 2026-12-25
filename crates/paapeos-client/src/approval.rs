@@ -2,11 +2,10 @@
 //! command line, the desktop and Android, so that none of them gives up a
 //! code that is still good.
 
-use crate::trouble::Trouble;
 use crate::{Client, ClientError, DevicePoll};
 use paapeos_core::session::{DeviceAuthorization, DeviceCredential, DeviceRefusal};
 use std::future::Future;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 /// Seconds a device waits more after each `slow_down` (RFC 8628 §3.5).
 const SLOW_DOWN: u64 = 5;
@@ -74,9 +73,25 @@ pub async fn fits(client: &Client) -> Result<(), ClientError> {
     }
 }
 
+/// Whether the code that waits outlives `error`. The server gave it a moment
+/// ago, so whatever keeps a question from the server now ends by itself, or
+/// the code does: a phone that was put away has no network for a while, not
+/// even to look the server's name up, and what stands before a server that
+/// restarts answers for it.
+fn outlives(error: &ClientError) -> bool {
+    match error {
+        ClientError::Unreachable(_) | ClientError::Timeout(_) | ClientError::Decode { .. } => true,
+        error => error
+            .failure()
+            .and_then(|(_, status)| status)
+            .is_some_and(|status| status == 429 || status >= 500),
+    }
+}
+
 /// Waits for a person to approve the request `device_code` stands for,
 /// asking `client`'s server every `interval` seconds for `expires_in`
-/// seconds; `sleep` waits.
+/// seconds. `sleep` waits, and may end sooner to have the server asked at
+/// once: the code lasts as long all the same.
 ///
 /// # Errors
 ///
@@ -94,11 +109,12 @@ where
     SF: Future<Output = ()>,
 {
     let poll = || client.device_token(device_code);
-    wait_with(interval, expires_in, poll, sleep).await
+    let since = Instant::now();
+    wait_with(interval, expires_in, poll, sleep, || since.elapsed()).await
 }
 
-/// [`wait`], with the poll given too, so its rules are tested without a
-/// server or a clock.
+/// [`wait`], with the poll and the time `passed` given too, so its rules are
+/// tested without a server or a clock.
 ///
 /// # Errors
 ///
@@ -108,6 +124,7 @@ pub async fn wait_with<P, PF, S, SF>(
     expires_in: u64,
     mut poll: P,
     mut sleep: S,
+    passed: impl Fn() -> Duration,
 ) -> Result<DeviceCredential, SignInError>
 where
     P: FnMut() -> PF,
@@ -116,13 +133,12 @@ where
     SF: Future<Output = ()>,
 {
     let mut interval = interval.max(1);
-    let mut waited = 0;
+    let lasts = Duration::from_secs(expires_in);
     loop {
-        if waited >= expires_in {
+        if passed() >= lasts {
             return Err(SignInError::Expired);
         }
         sleep(Duration::from_secs(interval)).await;
-        waited += interval;
         match poll().await {
             Ok(DevicePoll::Approved(credential)) => return Ok(credential),
             Ok(DevicePoll::Refused(body)) => match body.error {
@@ -141,9 +157,7 @@ where
                     }))
                 }
             },
-            // The server, its proxy or the network is away for a moment: the
-            // code is still good until it expires.
-            Err(error) if error.trouble().is_some_and(Trouble::passes) => {}
+            Err(error) if outlives(&error) => {}
             Err(error) => return Err(SignInError::Client(error)),
         }
     }
@@ -153,7 +167,7 @@ where
 mod tests {
     use super::*;
     use paapeos_core::session::DeviceRefusalBody;
-    use std::sync::{Arc, Mutex};
+    use std::sync::Mutex;
 
     fn refused(error: DeviceRefusal) -> Result<DevicePoll, ClientError> {
         Ok(DevicePoll::Refused(DeviceRefusalBody {
@@ -177,26 +191,23 @@ mod tests {
         answers: Vec<Result<DevicePoll, ClientError>>,
         (interval, expires_in): (u64, u64),
     ) -> (Result<DeviceCredential, SignInError>, Vec<u64>) {
-        let answers = Arc::new(Mutex::new(answers.into_iter()));
-        let slept = Arc::new(Mutex::new(Vec::new()));
-        let result = {
-            let slept = slept.clone();
-            wait_with(
-                interval,
-                expires_in,
-                move || {
-                    let next = answers.lock().unwrap().next().expect("one poll too many");
-                    async move { next }
-                },
-                move |duration| {
-                    slept.lock().unwrap().push(duration.as_secs());
-                    async {}
-                },
-            )
-            .await
-        };
-        let slept = slept.lock().unwrap().clone();
-        (result, slept)
+        let answers = Mutex::new(answers.into_iter());
+        let slept = Mutex::new(Vec::new());
+        let result = wait_with(
+            interval,
+            expires_in,
+            || {
+                let next = answers.lock().unwrap().next().expect("one poll too many");
+                async move { next }
+            },
+            |duration| {
+                slept.lock().unwrap().push(duration.as_secs());
+                async {}
+            },
+            || Duration::from_secs(slept.lock().unwrap().iter().sum()),
+        )
+        .await;
+        (result, slept.into_inner().unwrap())
     }
 
     #[tokio::test]
@@ -271,6 +282,60 @@ mod tests {
         assert_eq!(slept, vec![5; 5]);
     }
 
+    /// Android takes the network from an application that was left, and then
+    /// looking the server's name up is what fails first. The code was approved
+    /// meanwhile: asking for another one would lose that.
+    #[tokio::test]
+    async fn a_code_outlives_a_network_that_is_away() {
+        let connection = |why: &str| ClientError::Unreachable(format!("connection failed: {why}"));
+        let path = "api/v1/device/token";
+        for error in [
+            connection("failed to lookup address information: No address associated with hostname"),
+            connection("Software caused connection abort (os error 103)"),
+            // A network that wants its own page seen first answers for it.
+            connection("invalid peer certificate: UnknownIssuer"),
+            // An answer cut in the middle.
+            ClientError::Decode {
+                path: path.into(),
+                message: "the answer could not be read".into(),
+            },
+            ClientError::from_status(500, path, ""),
+            ClientError::from_status(504, path, ""),
+            ClientError::from_status(530, path, ""),
+            ClientError::from_status(429, path, ""),
+        ] {
+            let said = error.to_string();
+            let answers = vec![Err(error), approved("paapeos_device_a_b")];
+            let (result, _) = run(answers, (5, 600)).await;
+            assert!(result.is_ok(), "{said}: {result:?}");
+        }
+        // What the server says of whoever asks does not pass by itself.
+        for status in [401, 403, 404] {
+            let error = ClientError::from_status(status, path, "");
+            let (result, _) = run(vec![Err(error)], (5, 600)).await;
+            assert!(matches!(result, Err(SignInError::Client(_))), "{status}");
+        }
+    }
+
+    /// Whoever comes back to the application has it ask at once. However often
+    /// they do, the code lasts as long as the server said.
+    #[tokio::test]
+    async fn a_wait_cut_short_does_not_shorten_the_life_of_the_code() {
+        let asked = Mutex::new(0);
+        let poll = || {
+            let mut asked = asked.lock().unwrap();
+            *asked += 1;
+            let answer = match *asked {
+                ..100 => refused(DeviceRefusal::AuthorizationPending),
+                _ => approved("paapeos_device_a_b"),
+            };
+            async move { answer }
+        };
+        let result = wait_with(5, 60, poll, |_| async {}, || Duration::from_secs(1)).await;
+        assert!(result.is_ok(), "{result:?}");
+        assert_eq!(*asked.lock().unwrap(), 100);
+    }
+
     #[tokio::test]
     async fn a_wrong_verification_code_is_told_from_a_refusal() {
         for (mismatch, said) in [
@@ -286,7 +351,9 @@ mod tests {
                 let body = body.clone();
                 async move { Ok(DevicePoll::Refused(body)) }
             };
-            let ended = wait_with(1, 60, poll, |_| async {}).await.unwrap_err();
+            let ended = wait_with(1, 60, poll, |_| async {}, Duration::default)
+                .await
+                .unwrap_err();
             assert_eq!(ended.to_string(), said);
         }
     }

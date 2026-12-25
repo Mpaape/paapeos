@@ -606,6 +606,10 @@ pub(crate) fn sessions(cx: &Ctx, auth: &Auth, list: &SessionList) -> Html {
         @if auth.has_device_login() {
             p { a class="button" href="/device" { (icon("devices")) span { (cx.t("device.approve_title")) } } }
         }
+        // Theirs alone: a program that acts for them has none to choose.
+        @if let Some(has) = cx.caller.principal.as_ref().filter(|_| cx.caller.is_person()).and_then(|who| auth.has_password(&who.name)) {
+            p { a class="button" href="/password" { (icon("key")) span { (cx.t(if has { "password.change" } else { "password.create" })) } } }
+        }
         @if let (Some(csrf), Some(here)) = (cx.csrf(), this_browser(list)) {
             form method="post" action="/sessions/approves" {
                 input type="hidden" name="csrf" value=(csrf);

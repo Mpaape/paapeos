@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- The ground of the icon: the same as in crates/paapeos-web/assets/icon.svg. -->
+    <color name="icon_ground">#08070F</color>
+    <style name="Theme.Paapeos" parent="Theme.AppCompat.DayNight.NoActionBar" />
+</resources>

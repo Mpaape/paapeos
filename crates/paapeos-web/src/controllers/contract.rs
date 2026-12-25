@@ -14,7 +14,11 @@ use serde_json::{json, Map, Value};
 /// `GET /api/v1/version`: the server, the contract's major version, the
 /// oldest client served in full, and the features.
 pub(crate) async fn version(State(state): State<Shared>) -> Json<ApiVersion> {
-    Json(ApiVersion::current(state.version))
+    let version = ApiVersion::current(state.version);
+    Json(match state.auth.takes_passwords() {
+        true => version.with(contract::feature::PASSWORD),
+        false => version,
+    })
 }
 
 /// `GET /api/v1/schema`: the JSON Schema of the public types.

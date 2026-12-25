@@ -50,3 +50,18 @@ host of Android TV and the licences of this repository, both modules as
 `wasm-bindgen` wrote them, and the pictures, rendered from
 `crates/paapeos-tv/art`. The same files give the same bytes.
 `packaging/tv/build.sh` builds the modules and runs it.
+
+## The application's icon
+
+A fourth program, `paapeos-icons`, writes every file of the application's
+icon from its one drawing, `crates/paapeos-web/assets/icon.svg`: the sizes
+the web interface and the desktop program take, the one a launcher cuts its
+own shape from, the two layers of Android's icon (the letter inside the
+circle every launcher keeps, and the shape alone for a launcher of one
+colour) and the site's. Run it after the drawing changes and commit what it
+wrote; `tests/icon.rs` fails otherwise. The television's packages take the
+same drawing when the module file is written.
+
+```sh
+cargo run -p paapeos-release --bin paapeos-icons
+```

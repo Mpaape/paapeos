@@ -9,6 +9,7 @@ use paapeos_client::reports;
 use paapeos_client::{Client, Url};
 use paapeos_core::failure::{self, Report};
 use paapeos_core::presentation::i18n::{I18n, Lang};
+use paapeos_core::session::PasswordSignIn;
 use paapeos_desktop::attempt::Owed;
 use paapeos_desktop::config::{is_loopback, typed_address, Options, Settings};
 use paapeos_desktop::download::{self, Cancel, Saved};
@@ -25,7 +26,9 @@ use paapeos_desktop::profile;
 use paapeos_desktop::proxy::{
     admit, local_origin, Answer, Incoming, Proxy, Texts, SCHEME, SHELL_WEBVIEW,
 };
-use paapeos_desktop::signin::{self, Credential, SignInError, SignedOut, Standing, Start};
+use paapeos_desktop::signin::{
+    self, Credential, PasswordError, SignInError, SignedOut, Standing, Start, Wake,
+};
 use paapeos_desktop::stream::{self, Next, Places};
 use paapeos_desktop::vault::{Keeper, Kept, SystemVault};
 use std::collections::HashMap;
@@ -168,6 +171,17 @@ struct Session {
     credential: Option<Credential>,
 }
 
+/// How a server that asks for a sign-in is signed in to.
+enum Way {
+    /// As the server offers: a page asks for a name and a password, or a code
+    /// is shown for another device to approve.
+    Offered,
+    /// With what the person typed on that page.
+    Password(PasswordSignIn),
+    /// With another device, which the person chose.
+    Device,
+}
+
 /// The program's state, owned by the window's loop.
 struct App {
     settings: Settings,
@@ -202,6 +216,12 @@ struct App {
     attempt: u64,
     /// That attempt is not over yet.
     connecting: bool,
+    /// The attempt itself, to end it.
+    trying: Option<tokio::task::JoinHandle<()>>,
+    /// Has its wait for an approval ask the server at once.
+    wake: Wake,
+    /// The name last typed, for the page that asks for it again.
+    name: String,
     /// What an attempt came to while the person looks at a report.
     held: Option<UserEvent>,
     desk: Desk,
@@ -342,6 +362,9 @@ pub fn run(options: &Options, settings: Settings) -> Result<(), String> {
         },
         attempt: 0,
         connecting: false,
+        trying: None,
+        wake: Wake::default(),
+        name: String::new(),
         held: None,
         desk: Desk::open(
             reports::App::new(
@@ -374,6 +397,8 @@ pub fn run(options: &Options, settings: Settings) -> Result<(), String> {
                     *control_flow = ControlFlow::Exit;
                 }
                 WindowEvent::Moved(_) | WindowEvent::Resized(_) => app.track_place(),
+                // Whoever comes back may have approved this device meanwhile.
+                WindowEvent::Focused(true) => app.wake.now(),
                 _ => {}
             },
             Event::WindowEvent {
@@ -589,6 +614,12 @@ impl App {
     /// Reaches the server at `url`, and signs in when it must. `quietly`,
     /// the page stays as it is until there is something else to say.
     fn connect(&mut self, url: String, quietly: bool) {
+        self.connect_by(url, quietly, Way::Offered);
+    }
+
+    /// The same, signing in by `way`. While one attempt is under way there is
+    /// no other: a password is not sent twice.
+    fn connect_by(&mut self, url: String, quietly: bool, way: Way) {
         if self.connecting {
             if !quietly {
                 self.show(Screen::Connecting { url });
@@ -631,6 +662,9 @@ impl App {
         self.attempt += 1;
         let attempt = self.attempt;
         let now = self.asks_now;
+        let name = self.name.clone();
+        self.wake = Wake::default();
+        let wake = self.wake.clone();
         // The task may panic: the attempt ends all the same.
         let owed = {
             let shared = shared.clone();
@@ -643,7 +677,7 @@ impl App {
         let mismatch = self.text("end.mismatch");
         let expired = self.text("desktop.expired");
         let shell_off = self.text("desktop.shell_off");
-        self.runtime.spawn(async move {
+        self.trying = Some(self.runtime.spawn(async move {
             let failed = |place: &'static str, error: paapeos_client::ClientError| {
                 let client = failure::Client::Desktop;
                 match Failure::met(client, place, server.as_str(), &error) {
@@ -656,7 +690,29 @@ impl App {
             let problem = |message: &str| Screen::Problem {
                 message: message.to_string(),
             };
+            let asks = |refused| {
+                UserEvent::Show(Screen::Password {
+                    url: server.to_string(),
+                    name: name.clone(),
+                    refused,
+                    now,
+                })
+            };
+            let signed_in = |credential| match signin::finish(&config, &keeper, &credential) {
+                Kept::InTheVault => UserEvent::Shell(Some(credential)),
+                Kept::ForThisRun => UserEvent::SignedInForThisRun(credential),
+            };
             let outcome = async {
+                let chosen = matches!(way, Way::Device);
+                if let Way::Password(ask) = way {
+                    match signin::with_password(&config, ask).await {
+                        Ok(credential) => return Ok(signed_in(credential)),
+                        Err(PasswordError::Refused(refused)) => return Ok(asks(Some(refused))),
+                        Err(PasswordError::Client(error)) => return Err(failed("sign_in", error)),
+                        // Nobody has one any more: what it offers now follows.
+                        Err(PasswordError::NotOffered) => {}
+                    }
+                }
                 let start = match signin::start(&config, &keeper).await {
                     Ok(start) => start,
                     Err(error) => {
@@ -682,7 +738,8 @@ impl App {
                 match start {
                     Start::Open => Ok(UserEvent::Shell(None)),
                     Start::SignedIn { credential, .. } => Ok(UserEvent::Shell(Some(credential))),
-                    Start::SignIn => {
+                    Start::SignIn { password: true } if !chosen => Ok(asks(None)),
+                    Start::SignIn { password } => {
                         let client = Client::new(config.clone())
                             .map_err(|error| failed("sign_in", error))?;
                         let pending = signin::ask(&client, &signin::device_name())
@@ -695,10 +752,11 @@ impl App {
                             qr_svg: pending.qr_svg.clone(),
                             expires_in: pending.expires_in,
                             now,
+                            password,
                         });
                         shared.send(UserEvent::Reached(attempt, Box::new(page)));
                         let credential =
-                            signin::wait(&client, &pending)
+                            signin::wait(&client, &pending, &wake)
                                 .await
                                 .map_err(|error| match error {
                                     SignInError::Denied => problem(&denied),
@@ -707,16 +765,23 @@ impl App {
                                     SignInError::Client(error) => failed("sign_in", error),
                                     other => problem(&other.to_string()),
                                 })?;
-                        Ok(match signin::finish(&config, &keeper, &credential) {
-                            Kept::InTheVault => UserEvent::Shell(Some(credential)),
-                            Kept::ForThisRun => UserEvent::SignedInForThisRun(credential),
-                        })
+                        Ok(signed_in(credential))
                     }
                 }
             }
             .await;
             owed.answer(outcome.unwrap_or_else(UserEvent::Show));
-        });
+        }));
+    }
+
+    /// Ends the attempt under way: it would come back over the page, and what
+    /// a person gave up must not sign in behind it.
+    fn give_up(&mut self) {
+        self.attempt += 1;
+        self.connecting = false;
+        if let Some(trying) = self.trying.take() {
+            trying.abort();
+        }
     }
 
     fn on_event(&mut self, event: UserEvent, target: &EventLoopWindowTarget<UserEvent>) {
@@ -920,6 +985,28 @@ impl App {
             Message::ReportClose => self.close_report(false, target),
             Message::ReportDiscard => self.close_report(true, target),
             Message::ChangeAddress => self.change_server(),
+            Message::Password(ask) => {
+                self.name.clone_from(&ask.name);
+                if let Some(url) = self.url.clone() {
+                    let device = signin::device_name();
+                    let ask = PasswordSignIn { device, ..ask };
+                    self.connect_by(url, true, Way::Password(ask));
+                }
+            }
+            Message::WithDevice => {
+                if let Some(url) = self.url.clone() {
+                    self.connect_by(url, false, Way::Device);
+                }
+            }
+            Message::WithPassword => {
+                self.give_up();
+                self.show(Screen::Password {
+                    url: self.url.clone().unwrap_or_default(),
+                    name: self.name.clone(),
+                    refused: None,
+                    now: self.asks_now,
+                });
+            }
             Message::Trust => {
                 if let (Some(url), Some(authority)) = (self.url.clone(), self.offered.take()) {
                     match self.settings.trust(&url, &authority) {
@@ -951,11 +1038,9 @@ impl App {
     /// Asks for a server's address. The credential of the present one stays
     /// in the vault: typing its address again opens it.
     fn change_server(&mut self) {
-        // One under way would come back over the page.
-        self.attempt += 1;
+        self.give_up();
         self.session = None;
         self.asks_now = false;
-        self.connecting = false;
         if let Some(proxy) = self.shared.proxy() {
             proxy.set_credential(None);
         }
@@ -1441,7 +1526,7 @@ fn place_of(screen: &Screen) -> &'static str {
     match screen {
         Screen::Address { .. } => "address",
         Screen::Connecting { .. } | Screen::Untrusted { .. } => "connecting",
-        Screen::SignIn { .. } | Screen::Kept { .. } => "sign_in",
+        Screen::Password { .. } | Screen::SignIn { .. } | Screen::Kept { .. } => "sign_in",
         Screen::Play { .. } => "play",
         Screen::SignOut { .. } => "sign_out",
         Screen::Download { .. } => "download",
