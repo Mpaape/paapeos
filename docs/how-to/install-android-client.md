@@ -383,8 +383,10 @@ SDK metadata with Android Build Tools.
 During Cargo's build, Wry generates its Kotlin Android binding files in the
 staging directory. The Gradle packaging step makes the generated launcher
 activity concrete and generates a second empty activity for service windows.
-Neither generated source is checked into the repository. All application
-behavior is implemented in Rust. The manifest permits the local HTTP
+Neither generated source is checked into the repository. Application behavior is
+implemented in Rust, but for what Android tells an activity alone, in
+`packaging/android/src/main/kotlin`: where the system's bars and the keyboard
+are, and that somebody went back. The manifest permits the local HTTP
 loopback used by the native shell and web services on HTTP; the app requires
 HTTPS for the remote paapeOS server and its device credential. Backup of the
 app's data is disabled.

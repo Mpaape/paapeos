@@ -11,6 +11,19 @@ plugins {
 def staging = file(findProperty('paapeosAndroidInputs') ?: '../../target/android-inputs')
 def generated = layout.buildDirectory.dir('generated/wry')
 def abis = ['arm64-v8a': 183, 'x86_64': 62]
+// One alone, for a package that is only tried (build.sh).
+if (findProperty('paapeosAbi') != null) {
+    abis = abis.subMap([findProperty('paapeosAbi')])
+}
+// What the activity that Wry generates is made to do, each in a line of its
+// template: be inherited by the window of a service, and leave Back, the bars
+// and the keyboard to src/main/kotlin.
+def activity = [
+    'abstract class WryActivity : AppCompatActivity()': 'open class WryActivity : AppCompatActivity()',
+    'open val handleBackNavigation: Boolean = true': 'open val handleBackNavigation: Boolean = false',
+    'open fun onWebViewCreate(webView: WebView) { }': 'open fun onWebViewCreate(webView: WebView) = fit(webView)',
+    'open fun onWebViewHistoryChanged(webView: WebView) { }': 'open fun onWebViewHistoryChanged(webView: WebView) = refit(webView)',
+]
 // The version of a release (build.sh); without it, the debug build of ci.yml.
 def released = findProperty('paapeosVersion')
 
@@ -112,8 +125,8 @@ dependencies {
 
 tasks.register('validateAndroidInputs') {
     doLast {
-        def activity = new File(staging, 'wry/WryActivity.kt')
-        if (!activity.isFile() || !activity.text.contains('abstract class WryActivity : AppCompatActivity()')) {
+        def template = new File(staging, 'wry/WryActivity.kt')
+        if (!template.isFile() || !activity.keySet().every { template.text.contains(it) }) {
             throw new GradleException('Build the Rust client first: Wry Kotlin files are missing or the activity template has changed.')
         }
         def bindings = new File(staging, 'wry/Rust.kt')
@@ -131,13 +144,13 @@ tasks.register('validateAndroidInputs') {
 
 // Wry supplies the Android WebView/Activity binding. Make that generated
 // Activity concrete and inheritable; a second empty Activity provides a
-// separate service window. All application behavior lives in Rust.
+// separate service window. The application's behavior lives in Rust, but for
+// what Android tells an activity alone (src/main/kotlin).
 tasks.register('prepareWryKotlin', Sync) {
     dependsOn 'validateAndroidInputs'
     from(new File(staging, 'wry')) {
         include '*.kt'
-        filter { String line -> line.replace('abstract class WryActivity : AppCompatActivity()',
-                                               'open class WryActivity : AppCompatActivity()') }
+        filter { String line -> activity.inject(line) { text, from, to -> text.replace(from, to) } }
     }
     into generated
     doLast {
