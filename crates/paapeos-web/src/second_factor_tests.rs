@@ -6,6 +6,7 @@ use super::password_tests::{give, lab, lab_and_its_requests, let_in, program, ty
 use super::password_tests::{page, GOOD, KEY, NEAR};
 use super::*;
 use paapeos_app::second_factor::SIGN_IN_TRIES;
+use paapeos_core::model::AuditEvent;
 use paapeos_core::ports::StateStore;
 use totp_rs::Totp;
 

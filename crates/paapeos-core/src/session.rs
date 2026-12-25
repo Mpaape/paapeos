@@ -609,6 +609,10 @@ pub enum PasswordRefusal {
     Unknown,
 }
 
+/// For how many seconds a sign-in whose password was right waits for its code
+/// (ADR 90).
+pub const CODE_WAITS_FOR: u64 = 5 * 60;
+
 /// `POST /api/v1/session/code`: the second step of a [`PasswordSignIn`] whose
 /// user has a second factor (ADR 90). The answer is as for the first.
 #[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]

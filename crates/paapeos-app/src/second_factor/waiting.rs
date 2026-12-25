@@ -8,7 +8,7 @@ use std::collections::VecDeque;
 use std::sync::PoisonError;
 
 /// Seconds a sign-in waits for its code.
-pub const SIGN_IN_FOR: u64 = 5 * 60;
+pub const SIGN_IN_FOR: u64 = paapeos_core::session::CODE_WAITS_FOR;
 /// The codes that are looked at for one sign-in.
 pub const SIGN_IN_TRIES: u32 = 5;
 /// For how many seconds more it is known that one ended, so that whoever
