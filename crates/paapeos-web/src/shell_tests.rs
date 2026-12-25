@@ -1165,10 +1165,25 @@ async fn a_person_lands_on_their_home() {
     for token in [MEMBER, VIEWER, OPERATOR] {
         assert_eq!(signs_in(&on, token).await.0, "/shell?sent=1");
     }
-    // An operator who asks for the overview gets the overview.
+    // Whoever opens the server's address, or closes a page of the sign-in, is
+    // on the page where a request of another device rises; an operator who
+    // asks for the overview gets the overview.
     let (_, cookie) = signs_in(&on, OPERATOR).await;
     let root = call(&on, "GET", "/", &[("cookie", &cookie)], "").await;
-    assert_eq!(root.status, StatusCode::OK);
+    assert_eq!(root.status, StatusCode::SEE_OTHER);
+    assert_eq!(root.headers["location"], "/shell");
+    let overview = call(&on, "GET", "/overview", &[("cookie", &cookie)], "").await;
+    assert_eq!(overview.status, StatusCode::OK);
+    let home = call(&on, "GET", "/shell", &[("cookie", &cookie)], "").await;
+    assert!(home.body.contains("href=\"/overview\"") && !home.body.contains("href=\"/\""));
+    // "All apps", which a phone has too, signs out; its bar has no menu.
+    let apps = home
+        .body
+        .split("<template id=\"launcher\">")
+        .nth(1)
+        .unwrap();
+    let apps = apps.split("</template>").next().unwrap();
+    assert!(apps.contains("action=\"/logout\"") && apps.contains("Sign out"));
 }
 
 #[tokio::test]

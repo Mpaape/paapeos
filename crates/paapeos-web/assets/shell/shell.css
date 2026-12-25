@@ -74,6 +74,7 @@ template{display:none}
 .g-news{--g1:#ff9e7a;--g2:#c2452f}.g-games{--g1:#c49bff;--g2:#7a46e0}.g-study{--g1:#ffd36b;--g2:#c68a0a}.g-files{--g1:#7cc4ff;--g2:#2b6fb8}
 .g-studio{--g1:#ff9ad5;--g2:#c2378f}.g-people{--g1:#8fb6ff;--g2:#3b5fd0}.g-history{--g1:#f6c177;--g2:#b7791f}.g-interface{--g1:#a3b8cc;--g2:#3f566b}
 .g-projects{--g1:#8ad0b8;--g2:#2f7d6a}.g-updates{--g1:#7fd3a3;--g2:#1f8f5a}.g-photos{--g1:#ffb0c0;--g2:#d2557a}
+.g-sign-out{--g1:#9aa7b3;--g2:#5a6672}
 .ic.g-launcher,.ic.g-search{background:#f4f6f7}
 .pile{--s:56px;width:var(--s);height:var(--s);position:relative;flex:none;display:block}
 .pile>.ic{--s:inherit}
@@ -151,7 +152,7 @@ template{display:none}
 .finder:hover,.finder:focus-visible {color:var(--ink);background:rgb(var(--surf));}
 .page-heading {display:flex;align-items:center;justify-content:space-between;gap:12px;min-height:46px;margin:8px 0 3px}
 .page-heading h2 {
-  font-size:13px;text-transform:uppercase;letter-spacing:.15em;line-height:1.4;
+  font-size:15px;font-weight:750;line-height:28px;
   text-shadow:var(--wall-glow);
 }
 #pages {
@@ -250,43 +251,69 @@ template{display:none}
   max-width:100%;
   color:var(--on-wall);text-shadow:var(--wall-glow);
 }
+/* On a phone the home stands on the measures of the pages before it: 24 on each
+   side, 56 for the search, 64 for a group, 72 for the notice and the dock. */
 #os.mobile #workspace {
-  top:auto;bottom:clamp(110px,17vh,146px);
-  left:16px;right:16px;width:auto;
+  top:auto;bottom:120px;
+  left:24px;right:24px;width:auto;
   transform:none;
   max-height:none;
-  --group-size:clamp(56px,8vh,76px);
+  --group-size:64px;
   --group-gap:8px;
 }
-#os.mobile .wordmark {font-size:clamp(36px,7vh,60px)}
-#os.mobile .finder {padding:0 12px;gap:10px;font-size:15px;min-height:48px}
+/* The picture darkens once, from 96 above the wordmark to its foot. */
+#os.mobile #workspace::before {
+  content:"";position:absolute;z-index:-1;
+  left:-24px;right:-24px;top:-96px;bottom:-204px;
+  background:linear-gradient(180deg,rgb(var(--surf)/0),rgb(var(--surf)/.1) 35px,rgb(var(--surf)/.36) 70px,rgb(var(--surf)/.62) 105px,rgb(var(--surf)/.72) 140px);
+}
+#os.mobile #workspace .wordmark {height:44px;margin:0 0 24px;font-size:44px;line-height:1}
+#os.mobile .finder {padding:0 16px;gap:12px;min-height:56px}
+#os.mobile .finder svg {width:20px;height:20px}
 #os.mobile .finder kbd {display:none}
-#os.mobile .page-heading {margin:2px 0;min-height:44px}
-#os.mobile .hi.mv {flex-direction:column;gap:3px;align-items:flex-start;justify-content:center;padding:4px 0 4px 10px}
-#os.mobile .group-name {width:100%}
-#os.mobile .group-name .nm {font-size:13px}
+#os.mobile .page-heading {margin:12px 0;min-height:28px}
+/* The numbers of the pages are 32 by 28; what answers a finger stays 44. */
+#os.mobile #dots {margin:-8px -6px -8px 0}
+#os.mobile #dots i {min-width:32px}
+#os.mobile .hi.mv {gap:8px;padding:0 12px}
+#os.mobile .group-name {flex:1}
+#os.mobile .group-name .nm {
+  font-size:15px;line-height:18px;letter-spacing:-.01em;font-stretch:96%;
+  white-space:normal;overflow-wrap:anywhere;hyphens:auto;
+  display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;
+}
 #os.mobile .group-name small {display:none}
-#os.mobile .hi .pile {--s:clamp(28px,4vh,37px)}
-#os.mobile .hi .bdg {left:29px;top:4px}
-#os.mobile .open-section {width:44px}
+#os.mobile .hi .pile {--s:36px}
+#os.mobile .hi .bdg {left:36px;top:6px}
+/* The arrow goes to the group's own section, which the group shows as well:
+   it stands where the name leaves room for it. */
+#os.mobile .open-section {display:none}
+#os.mobile .group-entry.short .open-section {display:grid;position:absolute;right:0;top:0;bottom:0;width:44px;justify-items:end;padding-right:12px;color:var(--link)}
+#os.mobile .group-entry.short .open-section svg {width:12px;height:12px}
+#os.mobile.edit .group-entry.short .open-section {display:none}
+/* The health of the lab is on the bar when it asks for somebody. */
+#os.mobile:is([data-health="up"],[data-health="unknown"]) #b-health {display:none}
 #os.mobile #hint {font-size:12px;top:calc(100% + 6px)}
 #os.mobile .pop .grid {grid-template-columns:repeat(3,minmax(0,92px))}
 #os.mobile .pop .gi {min-width:0}
 #os.mobile .pop .nm {max-width:100%}
-#os.mobile #dock {gap:4px;padding:7px 10px}
-#os.mobile .di {width:clamp(44px,13vw,56px)}
-#os.mobile .di .ic,#os.mobile .di .pile {--s:clamp(38px,11vw,50px)}
+#os.mobile #dock {left:24px;right:24px;bottom:24px;min-height:72px;gap:4px;padding:0 12px}
+#os.mobile .di {width:48px}
+#os.mobile .di .ic,#os.mobile .di .pile {--s:48px}
+@media (max-width:379px) {#os.mobile .group-entry.short .open-section {display:none}}
 @media (max-height:700px) {
-  #workspace {--group-size:54px;--group-gap:6px}
-  .wordmark {font-size:42px}
+  #os.desktop #workspace {--group-size:54px;--group-gap:6px}
+  #os.desktop .wordmark {font-size:42px}
   #workspace #hint {display:none}
-  #os.mobile #workspace {bottom:106px}
+  #os.mobile #workspace {--group-size:52px;--group-gap:6px}
+  /* No room for the whole head of the figure and the wordmark. */
+  #os.mobile #workspace .wordmark {display:none}
+  #os.mobile #workspace::before {top:0}
 }
 @media (max-height:550px) {
   #workspace .wordmark {display:none}
   #os.desktop #workspace {top:52px;transform:none}
-  #os.mobile #workspace {--group-size:48px;--group-gap:4px}
-  #os.mobile .hi.mv {padding:0 4px}
+  #os.mobile #workspace {--group-size:44px;--group-gap:4px}
   #os.mobile .hi .pile {display:none}
   #workspace .page-heading {margin:0}
 }
@@ -863,8 +890,7 @@ input[type=color]{width:52px;height:44px;border-radius:calc(10px*var(--r,1));bac
 
 /* Night city */
 #os[data-motion="glitch"] #bar {
-  background: rgb(var(--surf)/.88);
-  font-family: "Cascadia Code", "SFMono-Regular", Consolas, monospace;
+  background: rgb(var(--surf)/.72);
   box-shadow: inset 0 -1px color-mix(in srgb,var(--acc) 35%,transparent);
 }
 #os[data-motion="glitch"] #b-brand { color: var(--acc-hi); }
@@ -896,23 +922,31 @@ input[type=color]{width:52px;height:44px;border-radius:calc(10px*var(--r,1));bac
   background:linear-gradient(90deg, rgb(var(--surf)/.58), transparent 72%),var(--veil);
 }
 #os[data-motion="glitch"] .wordmark {
-  font:italic 900 clamp(52px,min(6vw,10vh),92px)/1.08 "Arial Black", Arial, sans-serif;
+  font:italic 900 clamp(52px,min(6vw,10vh),88px)/1.08 Archivo, "Arial Black", Arial, sans-serif;
+  font-stretch:118%;
   letter-spacing:-.07em;
   text-shadow:-.02em .01em var(--acc-hi),.02em -.01em var(--acc);
 }
-#os[data-motion="glitch"].mobile .wordmark {font-size:clamp(36px,7vh,60px)}
 #os[data-motion="glitch"] .finder {box-shadow:inset 3px 0 var(--acc-hi)}
 #os[data-motion="glitch"] .group-entry,#os[data-motion="glitch"] .finder {background:rgb(var(--surf)/.9);--corner:4px}
 #os[data-motion="glitch"] .open-section {color:var(--acc-hi)}
-#os[data-motion="glitch"] .page-heading h2,#os[data-motion="glitch"] #hint {
+#os[data-motion="glitch"].mobile :is(.group-entry,.finder,#dock) {--corner:8px;border-radius:8px}
+#os[data-motion="glitch"] #hint {
   background:rgb(var(--surf)/.86);
   padding:4px 8px;
   border-radius:3px;
   font-family:"Cascadia Code", Consolas, monospace;
 }
-#os[data-motion="glitch"].mobile #wall {background-position:84% top}
+/* The city, counted in its own units as in assets/gate.css: --s is one of them.
+   Here the moon is whole, in the middle, and the picture ends in the dark. */
+#os[data-motion="glitch"].mobile #wall {
+  --s:max(calc(100vh/941*.847),calc(100vw/900));
+  background-position:calc(50vw - 1222*var(--s)) 0;
+  background-size:calc(1672*var(--s)) auto;
+}
+@supports (height:100svh) {#os[data-motion="glitch"].mobile #wall {--s:max(calc(100svh/941*.847),calc(100vw/900))}}
 #os[data-motion="glitch"].mobile #wall::after {
-  background:linear-gradient(0deg,rgb(var(--surf)/.75),transparent 80%),var(--veil);
+  background:linear-gradient(180deg,transparent calc(640*var(--s)),var(--bg) calc(930*var(--s))),var(--veil);
 }
 /* somebody shown no group: their own applications, or who can give them some */
 .own-apps{justify-content:start}
@@ -922,7 +956,7 @@ input[type=color]{width:52px;height:44px;border-radius:calc(10px*var(--r,1));bac
 /* ---------- other devices and people (ADR 86): one panel over the home, with the measures of the
    pages before the sign-in (assets/gate.css): a title, a zone, two places of 56 and a last line ---------- */
 @font-face{font-family:Archivo;src:url(/assets/archivo.woff2) format("woff2");font-weight:100 900;font-stretch:62% 125%;font-display:swap}
-.dv,#notice{font-family:Archivo,"Segoe UI",system-ui,sans-serif}
+#bar,#workspace,#dock,#layers,#notice{font-family:Archivo,"Segoe UI",system-ui,sans-serif}
 .ly.still{pointer-events:none;animation:none}
 .ly.still .dv-card,#os.mobile .ly.still{pointer-events:auto}
 #os:has(.dv) #workspace,#os:has(.dv) #notice{visibility:hidden}
@@ -1035,9 +1069,9 @@ input[type=color]{width:52px;height:44px;border-radius:calc(10px*var(--r,1));bac
 #notice[data-kind="approved"] small,#notice[data-kind="removed"] small{white-space:normal;overflow-wrap:anywhere}
 #notice .x{width:32px;margin-right:-8px}
 #notice .x svg{width:16px;height:16px}
-#os.mobile #notice{left:16px;right:16px;bottom:96px;width:auto}
-#os.mobile:has(#notice:not([hidden])) #workspace{bottom:180px}
+#os.mobile #notice{left:24px;right:24px;bottom:108px;width:auto}
+#os.mobile:has(#notice:not([hidden])) #workspace{bottom:204px}
 #os:has(#notice:not([hidden])) #hint{display:none}
-@media (max-height:800px){#os.mobile:has(#notice:not([hidden])) .wordmark{display:none}}
+@media (max-height:800px){#os.mobile:has(#notice:not([hidden])) #workspace .wordmark{display:none}#os.mobile:has(#notice:not([hidden])) #workspace::before{top:0}}
 .n .dv-in{flex:none;padding:0 6px}
 @media (forced-colors:active){.dv-card,.dv-row,.dv-b,.dv-codes button,.dv-code,.dv-field input,.dv-chip,#notice{border:1px solid}}

@@ -209,7 +209,8 @@ fn group_entry(tx: &Tx<'_>, home: &Home, group: &super::home::Group) -> Html {
         .collect::<Vec<_>>()
         .join(" \u{b7} ");
     html! {
-        div class="group-entry" {
+        // A short name leaves room for the arrow on a phone.
+        div class={ "group-entry" @if group.name.chars().count() <= 9 { " short" } } {
             button class="hi mv" data-group=(group.id) aria-haspopup="dialog"
                 aria-label=(format!("{}, {}{}", group.name, tx.t("shell.group"), state_label(tx, mark))) {
                 (pile(&group.icon)) (badge(mark)) i class="rm" aria-hidden="true" {}
@@ -660,7 +661,11 @@ pub(crate) fn render(input: &PageInput<'_>) -> Html {
                                 }
                                 section class="fg" {
                                     h2 { (tx.t("shell.system")) }
-                                    div class="grid" { @for item in &system { (app(&tx, item, "gi")) } }
+                                    div class="grid" {
+                                        @for item in &system { (app(&tx, item, "gi")) }
+                                        // The system's menu has no button on a phone.
+                                        (sign_out(&tx, input.csrf))
+                                    }
                                 }
                             }
                             div class="fgs az" data-view="az" hidden {
@@ -690,7 +695,7 @@ pub(crate) fn render(input: &PageInput<'_>) -> Html {
                             button role="menuitem" data-act="edit" { span { (tx.t("shell.edit_home")) } (line("pen")) }
                             button role="menuitem" data-act="settings" { span { (tx.t("shell.settings")) } (line("chev")) }
                             button role="menuitem" data-act="place:programs" data-key="place:programs" data-name=(tx.t("programs.title")) { span { (tx.t("programs.title")) } (line("chev")) }
-                            a role="menuitem" href="/" { span { (tx.t("shell.classic")) } (line("arrow")) }
+                            a role="menuitem" href="/overview" { span { (tx.t("shell.classic")) } (line("arrow")) }
                             a role="menuitem" href="/sessions" { span { (tx.t("sessions.title")) } (line("arrow")) }
                             a role="menuitem" href="/device" { span { (tx.t("device.approve_title")) } (line("arrow")) }
                             @if input.csrf.is_some() {
@@ -713,6 +718,19 @@ pub(crate) fn render(input: &PageInput<'_>) -> Html {
                     }
                     script type="application/json" id="shell-data" { (Html::from_already_escaped(data)) }
                 }
+            }
+        }
+    }
+}
+
+/// Signing out, as one of the system's in "All apps". Nothing where nobody
+/// holds a session.
+fn sign_out(tx: &Tx<'_>, csrf: Option<&str>) -> Html {
+    html! {
+        @if let Some(csrf) = csrf {
+            form method="post" action="/logout" {
+                input type="hidden" name="csrf" value=(csrf);
+                button class="gi" type="submit" { (tile(&icons::Icon::Glyph("sign-out".into()))) span class="nm" { (tx.t("shell.sign_out")) } }
             }
         }
     }
@@ -1059,7 +1077,7 @@ fn settings(tx: &Tx<'_>, input: &PageInput<'_>) -> Html {
                         dl class="facts" { div { dt { (tx.t("shell.version")) } dd { (input.version) } } }
                         p class="note" { (tx.t("shell.logos")) }
                         div class="acts" {
-                            a class="lnk" href="/" { (tx.t("shell.classic")) }
+                            a class="lnk" href="/overview" { (tx.t("shell.classic")) }
                         }
                     }
                     section data-pane="themes" hidden {

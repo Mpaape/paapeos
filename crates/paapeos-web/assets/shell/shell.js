@@ -325,7 +325,7 @@
   function action(id, from) {
     if (id === 'theme-dark' || id === 'theme-light') return setTheme(id === 'theme-dark' ? 'dark' : 'light');
     if (id === 'theme-toggle') return setTheme(getComputedStyle(document.documentElement).getPropertyValue('--base').trim() === 'dark' ? 'light' : 'dark');
-    if (id === 'classic') { location.href = '/'; return; }
+    if (id === 'classic') { location.href = '/overview'; return; }
     if (id === 'sign-out') {
       const form = $('#menu').content.querySelector('form[action="/logout"]');
       if (form) { const sent = form.cloneNode(true); sent.hidden = true; document.body.append(sent); sent.submit(); }
@@ -453,6 +453,7 @@
     if (!place) return null;
     if (e.place && e.place.kind !== 'unknown') return from => place(e.place, from);
     const section = app => { const el = app && tile('section:' + app); return el ? from => SHELL.open('section:' + app, el, from) : null; };
+    if (e.kind === 'device_asking' && e.over) return null;
     if (e.kind === 'device_asking') return () => (SHELL.answer ? SHELL.answer() : location.assign('/device'));
     if (e.kind === 'request_changed') return from => place({ kind: 'media_requests' }, from);
     if (e.kind === 'task_finished') return from => place({ kind: 'task', task: e.task }, from);
@@ -465,7 +466,7 @@
     return String(e.kind).startsWith('app_') ? section(e.app) : null;
   }
   /* what needs somebody is marked with more than a dot */
-  const needs = e => (e.kind === 'attention_changed' && !e.over) || (e.kind === 'health_changed' && (e.to === 'down' || e.to === 'degraded')) || (e.kind === 'task_finished' && e.state !== 'succeeded' && e.state !== 'cancelled') || (e.kind === 'request_changed' && ['stuck', 'declined', 'failed'].includes(e.state)) || e.kind === 'device_asking';
+  const needs = e => (e.kind === 'attention_changed' && !e.over) || (e.kind === 'health_changed' && (e.to === 'down' || e.to === 'degraded')) || (e.kind === 'task_finished' && e.state !== 'succeeded' && e.state !== 'cancelled') || (e.kind === 'request_changed' && ['stuck', 'declined', 'failed'].includes(e.state)) || (e.kind === 'device_asking' && !e.over);
   function notice(n, opener) {
     const e = n.event || {};
     const go = leads(e);
@@ -2331,7 +2332,9 @@
       act.addEventListener('click', () => { if (shares) navigator.share({ url: one.url }).catch(e => { if (e && e.name !== 'AbortError') copy(); }); else copy(); });
     }
     const last = [one.url && shares ? link(T.invite_copy, copy) : null, link(T.invite_cancel, async () => { if (await cancel(one.id)) S.closeLayer(); })];
+    /* used, it has no place here any more: the line of the approval takes it */
     panel('dv-made dv-tall', one.title, { zone: [h('p', {}, one.terms), h('div', { class: 'dv-well' }, one.qr ? qr(one.qr, one.title) : null)], acts: act, last }, { from, close: true, focus: act });
+    open.invitation = one.id;
     look();
   }
   async function cancel(id) {
@@ -2369,6 +2372,11 @@
     const its = on && on.id && waits.find(r => r.id === on.id);
     if (its) taken(its, on.box);
     else if (on && on.id && !busy) S.closeLayer(false);
+    if (on && on.invitation) {
+      /* seen waiting once: an answer from before it was made does not count */
+      if (now.invitations.some(i => i.id === on.invitation)) on.waited = true;
+      else if (on.waited) S.closeLayer(false);
+    }
     const added = waits.find(r => r.added && !later.has(r.id));
     const here = mine();
     if (here && here.kind.indexOf('dv-add') === 0) {
