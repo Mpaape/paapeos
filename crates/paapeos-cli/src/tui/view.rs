@@ -439,7 +439,8 @@ fn beside_line(pen: &mut Pen<'_>, app: &App, y: u16, look: Look<'_>) {
     }
     let (title, _) = beside_title(&name, page);
     let span = u64::from(history.every) * history.points.len() as u64;
-    let title = format!("{title}, {}", span_text(span));
+    let values = [("what", title.as_str()), ("span", &span_text(span))];
+    let title = look.texts.fill("tui.figure.over", &values);
     let end = pen.strong(2, y + 1, &title, 30);
     let over = percent.zip(*limit).is_some_and(|(at, limit)| at >= limit);
     let style = if over {
@@ -469,7 +470,6 @@ fn beside_line(pen: &mut Pen<'_>, app: &App, y: u16, look: Look<'_>) {
         let text = format!("{} {value}{mark}", clean(&part.name));
         pen.text(left + 26, y + 1, &text, sign.style(pen.theme), 40);
     }
-    let _ = look;
 }
 
 /// How long a history is: `24 h`, `30 d`.

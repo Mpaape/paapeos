@@ -1259,6 +1259,7 @@
 "tui.figure.disks.other" = "{count} disks"
 "tui.figure.life" = "{percent} of life left"
 "tui.figure.rest" = "others"
+"tui.figure.over" = "{what} over {span}"
 "tui.figure.week" = "Week"
 "tui.figure.approval" = "waits for approval"
 "tui.figure.ahead" = "Next {count} days"
