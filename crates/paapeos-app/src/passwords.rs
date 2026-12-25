@@ -429,6 +429,32 @@ mod tests {
         assert!(!after.right(Some(ANA), GOOD, "p", 3).await.unwrap());
     }
 
+    /// The same work for all three: a hash that costs as much, in its turn.
+    #[tokio::test]
+    async fn who_has_none_and_nobody_take_the_work_of_a_wrong_password() {
+        let store = Arc::<MemoryStore>::default();
+        let passwords = passwords(&store);
+        passwords.set("ana", ANA, GOOD, 1).await.unwrap();
+        let kept = passwords.kept("ana").await.unwrap().unwrap().hash;
+        let nobody = passwords.nobody().await.unwrap();
+        // `$argon2id$v=19$m=19456,t=2,p=1$` is what it costs.
+        let cost = |hash: &str| hash.splitn(5, '$').take(4).collect::<String>();
+        assert_eq!(cost(&nobody), cost(&kept));
+        let bo = Holder { name: "bo", ..ANA };
+        let turns = u32::try_from(AT_ONCE).unwrap();
+        let _all = passwords.turns.acquire_many(turns).await.unwrap();
+        tokio::time::pause();
+        for who in [Some(ANA), Some(bo), None] {
+            let since = tokio::time::Instant::now();
+            let refused = passwords.right(who, "not this one", "p", 1).await;
+            assert!(
+                matches!(refused, Err(PasswordError::Unavailable(_))),
+                "{who:?} is answered without the work: {refused:?}"
+            );
+            assert_eq!(since.elapsed().as_secs(), TURN.as_secs());
+        }
+    }
+
     #[tokio::test]
     async fn another_user_of_a_freed_name_does_not_inherit_it() {
         let store = Arc::<MemoryStore>::default();

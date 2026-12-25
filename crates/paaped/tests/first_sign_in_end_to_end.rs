@@ -806,6 +806,50 @@ async fn a_browser_that_signed_out_is_nobody_until_it_comes_back() {
     assert_eq!(copy.open("/api/v1/whoami").await.0, 401);
 }
 
+/// A password set on the server itself (ADR 89) opens a session, and what was
+/// typed, right or wrong, is in no log, no audit and no answer.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_password_set_on_the_server_is_written_nowhere() {
+    use std::io::Write as _;
+    const CHOSEN: &str = "a long walk home";
+    const WRONG: &str = "nothing of the kind";
+    let (server, mut operator) = Server::with_operator("password").await;
+    let mut command = Command::new(env!("CARGO_BIN_EXE_paaped"));
+    command
+        .arg("--config")
+        .arg(&server.config)
+        .args(["password", "--user", "ops"])
+        .env("LC_ALL", "en_US.UTF-8")
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
+    let set = tokio::task::spawn_blocking(move || {
+        let mut set = command.spawn().unwrap();
+        let mut typed = set.stdin.take().unwrap();
+        typed.write_all(format!("{CHOSEN}\n").as_bytes()).unwrap();
+        drop(typed);
+        set.wait_with_output().unwrap()
+    });
+    let set = set.await.unwrap();
+    let mut said = format!("{set:?}");
+    assert!(set.status.success(), "{said}");
+    let mut phone = Browser::at(&server, NEARER);
+    for (password, expected) in [(WRONG, 401), (CHOSEN, 303)] {
+        let typed = [("name", "ops"), ("password", password)];
+        let (status, answer) = phone.send("/login", &typed).await;
+        assert_eq!(status, expected, "{answer}");
+        said.push_str(&answer);
+    }
+    assert_eq!(phone.who().await, ("ops".into(), "operator".into()));
+    let audit = server.audit(&mut operator).await;
+    assert!(audit.contains("password.set"), "{audit}");
+    said.push_str(&audit);
+    said.push_str(&server.log());
+    for typed in [CHOSEN, WRONG] {
+        assert!(!said.contains(typed), "{typed}: {said}");
+    }
+}
+
 /// With no token in the file, whoever is let in is kept in the state: without
 /// one nobody could sign in, and the server says so instead of starting.
 #[test]
