@@ -9,7 +9,7 @@ use crate::text::clean;
 use crate::CliError;
 use paapeos_client::Client;
 use paapeos_core::api::apps::{ActionRequest, InstallRequest, Installed, UpdateRequest};
-use paapeos_core::apps::{Grants, InstalledApp, LocalId, Manifest};
+use paapeos_core::apps::{app_action_id, Grants, InstalledApp, LocalId, Manifest, ParamKind};
 use paapeos_core::events::{Event, EventKind, Topic};
 use paapeos_core::model::Health;
 use paapeos_core::presentation::ui::{Block, Cell, Column, Screen};
@@ -448,25 +448,23 @@ pub(crate) async fn app(
             params,
             yes,
         } => {
-            // An exact number is sent as text: as JSON it would not be one.
-            let detail = client.installed_app(id).await.ok();
-            let exact = |name: &str| {
-                let declared = detail.as_ref()?.app.manifest.action(action)?;
-                let mut params = declared.params.iter();
-                params
-                    .find(|param| param.name.as_str() == name)
-                    .filter(|param| param.kind.is_exact())
-            };
+            // The catalog, which whoever may run the action reads, says what
+            // each value is.
+            let catalog = client.actions().await.ok();
+            let called = app_action_id(id, action);
+            let declared = catalog
+                .iter()
+                .flat_map(|catalog| &catalog.actions)
+                .find(|spec| spec.id == called);
             let mut values = Map::new();
             for param in params {
                 let Some((name, value)) = param.split_once('=') else {
                     return Err(CliError::Usage(format!("{param:?} is not NAME=VALUE")));
                 };
-                let value = if exact(name).is_some() {
-                    crate::actions::exact(name, value).map_err(CliError::Usage)?
-                } else {
-                    serde_json::from_str(value).unwrap_or_else(|_| json!(value))
-                };
+                let kind = declared
+                    .and_then(|spec| spec.params.iter().find(|param| param.name == name))
+                    .map(|param| param.kind);
+                let value = typed(kind, name, value).map_err(CliError::Usage)?;
                 values.insert(name.to_string(), value);
             }
             ask(
@@ -832,9 +830,39 @@ fn topics(ctx: &mut Ctx<'_>, topics: &[Topic]) -> Result<(), CliError> {
     ctx.lines(&lines)
 }
 
+/// A value typed for a parameter of an app's action. A day, a choice, a file's
+/// handle and an exact number are text, also when they read as JSON: `7` is a
+/// value an app may offer, and `1.5` as a JSON number is not exact.
+fn typed(kind: Option<ParamKind>, name: &str, text: &str) -> Result<Value, String> {
+    match kind {
+        Some(kind) if kind.is_exact() => crate::actions::exact(name, text),
+        Some(ParamKind::Date | ParamKind::Choice | ParamKind::Photo | ParamKind::File) => {
+            Ok(json!(text.trim()))
+        }
+        _ => Ok(serde_json::from_str(text).unwrap_or_else(|_| json!(text))),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_value_an_app_names_is_text_also_when_it_reads_as_a_number() {
+        for (kind, text, value) in [
+            (Some(ParamKind::Choice), "7", json!("7")),
+            (Some(ParamKind::Photo), "12", json!("12")),
+            (Some(ParamKind::Date), "2027-01-31", json!("2027-01-31")),
+            (Some(ParamKind::Decimal), "1,5", json!("1.5")),
+            (Some(ParamKind::Integer), "7", json!(7)),
+            (Some(ParamKind::Boolean), "true", json!(true)),
+            (None, "7", json!(7)),
+            (None, "words", json!("words")),
+        ] {
+            assert_eq!(typed(kind, "it", text), Ok(value), "{kind:?} {text}");
+        }
+        assert!(typed(Some(ParamKind::Amount), "it", "1.234,5").is_err());
+    }
 
     #[test]
     fn grants_are_read_as_typed() {

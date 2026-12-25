@@ -71,11 +71,15 @@ pub(crate) async fn read_parts(
         .map_err(IntoResponse::into_response)?;
     let mut form = SentForm::default();
     let (mut texts, mut files) = (0, 0);
-    while let Some(mut part) = parts
-        .next_field()
-        .await
-        .map_err(IntoResponse::into_response)?
-    {
+    loop {
+        let mut part = match parts.next_field().await {
+            Ok(Some(part)) => part,
+            // What follows a file that was refused may be past the most a form
+            // has: the refusal is said, with the fields that came before it.
+            Ok(None) => break,
+            Err(_) if form.unsent.is_some() => break,
+            Err(error) => return Err(error.into_response()),
+        };
         let name = part.name().unwrap_or_default().to_string();
         let first = ["csrf", "command"]
             .into_iter()

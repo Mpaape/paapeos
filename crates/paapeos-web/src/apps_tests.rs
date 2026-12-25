@@ -1406,6 +1406,15 @@ async fn a_form_with_a_file_works_without_a_script() {
         "{page}"
     );
 
+    // Also one larger than any form may be.
+    let mut large = PNG.to_vec();
+    large.resize(18 * 1024 * 1024, 0);
+    let large = ("p.picture", Some("cat.png"), &large[..]);
+    let (status, page) = send(&[own[0], own[1], name, large]).await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{page}");
+    assert!(page.contains("The file is larger than 1 MB."), "{page}");
+    assert!(page.contains("value=\"Cat\""), "{page}");
+
     // No file chosen is a field that was not given.
     let empty = ("p.picture", Some(""), &b""[..]);
     let (status, page) = send(&[own[0], own[1], empty, name]).await;

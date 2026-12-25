@@ -556,7 +556,7 @@ A picture of an app on a card ([bytes](app-manifest.md#bytes)).
 `image` of the card is the same path unless the picture is private, so a front end that
 does not know `picture` draws a private one not at all. The shell and the classic pages
 draw a private one as a cover named "Covered picture: {alt}", which asks for the bytes
-only when pressed; on the pages it is a link to the same page with `?shown=<id>`. The
+only when pressed; on the pages it is a link to the same page with `?shown=<app id>.<id>`. The
 terminal prints `alt`. The television draws none.
 
 ### `Status`

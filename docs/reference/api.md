@@ -1274,6 +1274,7 @@ The form is then sent with that as the value of the field. A refusal is
 |---|---|---|
 | `403` | `forbidden`, `not_granted` | The caller may not run the action, or is no person. |
 | `404` | `not_found` | No such app, action or field for the caller. |
+| `409` | `disabled` | The app is disabled. |
 | `413` | `too_large` | Larger than the parameter's `max_megabytes`. |
 | `415` | `not_accepted` | Of a kind the parameter does not take. |
 | `429` | `too_many` | Another file is on its way, or 30 were sent in the last hour. |

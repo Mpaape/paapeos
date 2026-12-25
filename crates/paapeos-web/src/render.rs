@@ -333,7 +333,8 @@ fn art(card: &Card, class: &str) -> Html {
     }
 }
 
-/// The page being drawn with the private picture `id` uncovered, or with none.
+/// The page being drawn with the private picture `id` ([`picture_name`])
+/// uncovered, or with none.
 fn page_showing(id: Option<&str>) -> String {
     let asked = asked().path;
     let (path, query) = asked.split_once('?').unwrap_or((&asked, ""));
@@ -342,7 +343,7 @@ fn page_showing(id: Option<&str>) -> String {
         .filter(|pair| !pair.is_empty() && !pair.starts_with("shown="))
         .map(str::to_string)
         .collect();
-    // An id of a picture has only characters an address takes as they are.
+    // Its name has only characters an address takes as they are.
     query.extend(id.map(|id| format!("shown={id}")));
     let query = query.join("&");
     if query.is_empty() {
@@ -350,6 +351,14 @@ fn page_showing(id: Option<&str>) -> String {
     } else {
         format!("{path}?{query}")
     }
+}
+
+/// What the picture at `path` is called in the address of a page: its app and
+/// its id, `goals.scan-1`, for two apps of one page may each have a `scan-1`.
+fn picture_name(path: &str) -> Option<String> {
+    let mut steps = path.rsplit('/');
+    let (id, _, app) = (steps.next()?, steps.next()?, steps.next()?);
+    Some(format!("{app}.{id}"))
 }
 
 /// Whether the address of the page being drawn uncovers the picture `id`.
@@ -375,18 +384,18 @@ fn covered(cx: &Ctx, card: &Card) -> Html {
     };
     let Some((path, id)) = drawn
         .own_image()
-        .and_then(|path| Some((path, path.rsplit('/').next()?)))
+        .and_then(|path| Some((path, picture_name(path)?)))
     else {
         return html! {};
     };
     html! {
-        @if is_shown(id) {
+        @if is_shown(&id) {
             div class="covered" {
                 img class="card-art" src=(path) alt=(picture.alt) decoding="async";
                 a class="button" href=(page_showing(None)) { (cx.t("picture.cover")) }
             }
         } @else {
-            a class="cover" href=(page_showing(Some(id)))
+            a class="cover" href=(page_showing(Some(&id)))
                 aria-label=(cx.t("picture.covered").replace("{alt}", &picture.alt)) {
                 (icon("covered"))
                 span { (cx.t("picture.show")) }
@@ -1779,14 +1788,17 @@ mod tests {
         assert!(!html.contains(path) && !html.contains("<img"), "{html}");
         assert!(html.contains("aria-label=\"Covered picture: The sheet\""));
         assert!(
-            html.contains("href=\"/apps?a=1&amp;shown=scan-1\""),
+            html.contains("href=\"/apps?a=1&amp;shown=a.scan-1\""),
             "{html}"
         );
-        let html = draw(&card(true), "/apps?a=1&shown=scan-1");
+        let html = draw(&card(true), "/apps?a=1&shown=a.scan-1");
         assert!(html.contains(&format!("src=\"{path}\"")), "{html}");
         assert!(html.contains("href=\"/apps?a=1\">Cover</a>"), "{html}");
-        // Another one's name uncovers nothing.
-        assert!(!draw(&card(true), "/apps?shown=scan-12").contains("<img"));
+        // Another one's name uncovers nothing, nor the same of another app.
+        for other in ["a.scan-12", "scan-1", "b.scan-1"] {
+            let html = draw(&card(true), &format!("/apps?shown={other}"));
+            assert!(!html.contains("<img"), "{other}: {html}");
+        }
     }
 
     #[test]
