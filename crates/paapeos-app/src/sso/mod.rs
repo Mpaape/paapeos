@@ -52,6 +52,7 @@ use paapeos_core::identity::{
 use paapeos_core::model::{time, AuditEvent, AuditOutcome, Principal, Role};
 use paapeos_core::ports::{AuditLog, ProviderError, StateStore};
 use paapeos_core::roster::Roster;
+use paapeos_core::session::same_secret;
 use sha2::{Digest, Sha256};
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex, RwLock};
@@ -1019,10 +1020,8 @@ impl Sso {
                 )
                 .await);
         };
-        let same_browser = browser_state.is_some_and(|kept| {
-            use subtle_eq::ConstantTimeEq;
-            kept.as_bytes().ct_eq(state.as_bytes())
-        });
+        let same_browser =
+            browser_state.is_some_and(|kept| same_secret(kept.as_bytes(), state.as_bytes()));
         if !same_browser {
             return Err(self
                 .refuse(
@@ -1554,27 +1553,6 @@ impl Sso {
                 ),
             ],
         ))
-    }
-}
-
-/// A tiny constant-time comparison, so the app crate needs no other crate
-/// for it.
-mod subtle_eq {
-    pub(super) trait ConstantTimeEq {
-        fn ct_eq(&self, other: &Self) -> bool;
-    }
-
-    impl ConstantTimeEq for [u8] {
-        fn ct_eq(&self, other: &[u8]) -> bool {
-            if self.len() != other.len() {
-                return false;
-            }
-            let mut diff = 0u8;
-            for (a, b) in self.iter().zip(other) {
-                diff |= a ^ b;
-            }
-            std::hint::black_box(diff) == 0
-        }
     }
 }
 

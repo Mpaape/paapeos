@@ -2,7 +2,7 @@
 //! exchanged for a session cookie on the sign-in form; the Devices page and
 //! `/api/v1/sessions` list the sessions and revoke them (ADR 12).
 
-use crate::auth::{equal, AuthMode, Caller, Known, OpenError, SessionCookie, Via};
+use crate::auth::{AuthMode, Caller, Known, OpenError, SessionCookie, Via};
 use crate::controllers::actions::CSRF_HEADER;
 use crate::controllers::device::{
     base_url, from_this_site, inside_of, own_authority, phone_browser, provider_of, waits_with,
@@ -21,7 +21,7 @@ use paapeos_app::people::Directory;
 use paapeos_app::sessions::SessionError;
 use paapeos_core::model::Principal;
 use paapeos_core::section::{Failure, FailureKind};
-use paapeos_core::session::SessionList;
+use paapeos_core::session::{same_secret, SessionList};
 use paapeos_core::Section;
 use serde::Deserialize;
 use serde_json::json;
@@ -272,7 +272,7 @@ pub(crate) async fn come_back(
     ) else {
         return Redirect::to(&sign_in).into_response();
     };
-    if !equal(known.csrf.as_bytes(), form.csrf.as_bytes()) {
+    if !same_secret(known.csrf.as_bytes(), form.csrf.as_bytes()) {
         // A page from before a restart: it is drawn again, with a new one.
         return Redirect::to(&sign_in).into_response();
     }

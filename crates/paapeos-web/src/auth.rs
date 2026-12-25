@@ -58,14 +58,15 @@ use paapeos_core::people::{Asker, Own, OwnGrant};
 use paapeos_core::pool::MachineId;
 use paapeos_core::ports::{AuditLog, SessionStore, StateStore};
 use paapeos_core::roster::{Person, Roster, PERSON_ORIGIN};
-use paapeos_core::session::{Approval, DeviceCredential, SecretDigest, SessionKind, SessionRecord};
+use paapeos_core::session::{
+    same_secret, Approval, DeviceCredential, SecretDigest, SessionKind, SessionRecord,
+};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, OnceLock, RwLock};
 use std::time::Duration;
-use subtle::ConstantTimeEq;
 
 /// What the origin of a session opened through single sign-on starts with.
 const SSO_ORIGIN: &str = "oidc:";
@@ -424,7 +425,7 @@ impl Caller {
     pub fn csrf_matches(&self, sent: &str) -> bool {
         self.csrf
             .as_deref()
-            .is_some_and(|csrf| equal(csrf.as_bytes(), sent.as_bytes()))
+            .is_some_and(|csrf| same_secret(csrf.as_bytes(), sent.as_bytes()))
     }
 }
 
@@ -980,7 +981,7 @@ impl Auth {
         self.command
             .key
             .as_deref()
-            .is_some_and(|key| equal(key.as_bytes(), sent.as_bytes()))
+            .is_some_and(|key| same_secret(key.as_bytes(), sent.as_bytes()))
     }
 
     /// Whether the server still waits for its first administrator: it asks
@@ -2021,7 +2022,7 @@ impl Auth {
         let hash = digest(token.trim());
         let mut found = None;
         for known in &self.tokens {
-            if equal(&known.hash, &hash) {
+            if same_secret(&known.hash, &hash) {
                 found = Some(known);
             }
         }
@@ -3934,12 +3935,6 @@ fn parse_hash(text: &str) -> Option<[u8; 32]> {
         *byte = u8::from_str_radix(&text[index * 2..index * 2 + 2], 16).ok()?;
     }
     Some(hash)
-}
-
-/// Constant-time equality for secrets of the same length; different
-/// lengths are unequal (the length of a CSRF token is not a secret).
-pub(crate) fn equal(a: &[u8], b: &[u8]) -> bool {
-    a.len() == b.len() && bool::from(a.ct_eq(b))
 }
 
 /// The people who sign in, for the settings screens (ADR 30): the same

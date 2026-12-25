@@ -18,10 +18,29 @@ use crate::model::{time, Principal, Role};
 use crate::people::Own;
 use crate::Section;
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
+use subtle::ConstantTimeEq;
 
 /// How many replaced secrets a session remembers, to recognise one that
 /// comes back. Older ones are forgotten and read as unknown.
 pub const RETIRED_KEPT: usize = 16;
+
+/// Whether two secrets are the same. Every byte is compared, whatever
+/// differs, so the time taken says nothing about where they differ. One of
+/// another length is another one: a length is no secret.
+///
+/// # Examples
+///
+/// ```
+/// use paapeos_core::session::same_secret;
+///
+/// assert!(same_secret(b"one", b"one"));
+/// assert!(!same_secret(b"one", b"two"));
+/// assert!(!same_secret(b"one", b"one more"));
+/// ```
+#[must_use]
+pub fn same_secret(a: &[u8], b: &[u8]) -> bool {
+    a.ct_eq(b).into()
+}
 
 /// The SHA-256 digest of a session secret, written as 64 lowercase
 /// hexadecimal digits.
@@ -43,15 +62,10 @@ pub const RETIRED_KEPT: usize = 16;
 pub struct SecretDigest(pub [u8; 32]);
 
 impl SecretDigest {
-    /// Whether `other` is the same digest. Every byte is compared, whatever
-    /// differs, so the time taken says nothing about where they differ.
+    /// Whether `other` is the same digest, compared as [`same_secret`] does.
     #[must_use]
     pub fn matches(&self, other: &SecretDigest) -> bool {
-        self.0
-            .iter()
-            .zip(other.0.iter())
-            .fold(0u8, |difference, (a, b)| difference | (a ^ b))
-            == 0
+        same_secret(&self.0, &other.0)
     }
 
     /// The digest as 64 lowercase hexadecimal digits.
