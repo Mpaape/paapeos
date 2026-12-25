@@ -119,7 +119,7 @@ The headline of a screen: one sentence, a state and a few numbers.
 |---|---|---|
 | `eyebrow` | `String` | A short label above the headline, such as the site's name. |
 | `headline` | `String` | One sentence that says how things are. |
-| `health` | `Health` | The overall state, which colours the hero. |
+| `health` | `Health` | The overall state, which colours the hero. On a screen with a figure the words say it. |
 | `facts` | `Vec<Fact>` | A few numbers worth seeing first. |
 
 `Fact` is `{ "value": String, "label": String }`: a number already formatted
@@ -142,6 +142,7 @@ and what it counts.
 |---|---|
 | Web | `<header class="hero up">`: eyebrow, `<h1>` headline, a list of facts with the value in bold. |
 | Text and TUI | Eyebrow (muted), then the health symbol and the headline (bold), then `value label · value label`. |
+| Web and visual shell, on a screen with a [`figure`](#figure) | The answer under the figure: the first fact is the value and its label the unit (a second fact makes a pair), the headline the sentence, the eyebrow the note. In the shell `8.1 TB` of `free` is written 8.1 large and "TB free" small, and what is after the second fact is in the list. |
 
 ### `table`
 
@@ -511,7 +512,7 @@ that does not know the mark draws the form where it stands.
 | Front end | Drawing |
 |---|---|
 | Web | The fields where the form stands, and its button held at the foot of the window until the page ends. |
-| Visual shell | The same: on a phone the button is above the bar, or above the keyboard while one is open; in a window, at the end of the first column. Pressed with a required field empty, it goes to that field. |
+| Visual shell | The same: on a phone the button is above the bar, or above the keyboard while one is open; in a window, at the end of the first column. Pressed with a required field empty, it goes to that field. On a screen with a [`figure`](#figure) it is at the foot, or under the answer on a computer, and what it asks opens in a sheet. |
 | Text and TUI | The first line under the places, `▶ Add a bookmark`: Enter presses it, or, when it has fields, it says the `paapeos actions run` that asks the same. |
 
 ### `figure`
@@ -556,9 +557,14 @@ bytes, and a picture is a path on this server.
     { "name": "gama", "state": "degraded", "values": [{ "percent": 57, "limit": 90 }, { "percent": 94, "limit": 85 }] } ] } }
 ```
 
-No screen of this version has one yet. A front end that does not show it, or does
-not know the kind, draws the other blocks. The terminal draws every kind in cells
-([design](../explanation/tui-design.md#a-screen)). The server draws it as SVG at
+| Front end | Drawing |
+|---|---|
+| Web | Under the title, with `summary` as its caption; then the `hero` as its answer and the other blocks. |
+| Visual shell | [The frame of the screen](../explanation/visual-shell.md#the-frame): the figure, the answer, and the other blocks one step behind, in the list. |
+| TUI, and `paapeos status` on a terminal | In cells, every kind ([design](../explanation/tui-design.md#a-screen)): the `hero` as its answer over it, the other blocks one key behind, in the list. |
+| Text, television, and a kind a front end does not know | The other blocks. |
+
+No screen of this version has one yet. The server draws it as SVG at
 [`GET /shell/figure`](api.md), today as the empty place of the figure.
 
 ### `days`

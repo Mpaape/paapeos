@@ -27,6 +27,10 @@ use paapeos_core::presentation::figure::Figure;
 use paapeos_core::presentation::ui::{Block, Screen};
 use serde::Deserialize;
 
+/// The kinds with a wide form, by their name in JSON: the shell asks them for
+/// [`Frame::Wide`] on a computer. A painter that draws one adds its kind.
+pub(crate) const WIDE: &[&str] = &[];
+
 /// The box a figure is drawn in.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -71,6 +75,17 @@ pub(crate) fn of(screen: &Screen, frame: Frame) -> Option<String> {
         Block::Figure { figure, .. } => Some(paint(figure, frame)),
         _ => None,
     })
+}
+
+/// The same drawing for a page without a script: without the controls over
+/// it, which would answer nobody.
+pub(crate) fn still(figure: &Figure) -> String {
+    let mut drawn = paint(figure, Frame::Phone);
+    if let Some(at) = drawn.rfind(svg::CONTROLS) {
+        drawn.truncate(at);
+        drawn.push_str("</svg>");
+    }
+    drawn
 }
 
 /// `figure` as an SVG document. The same data gives the same text.
@@ -213,6 +228,26 @@ mod tests {
                     );
                 }
             }
+        }
+    }
+
+    #[test]
+    fn a_wide_kind_is_one_that_is_drawn() {
+        let known: Vec<_> = every_kind()
+            .iter()
+            .map(|figure| serde_json::to_value(figure).unwrap()["kind"].clone())
+            .collect();
+        for wide in WIDE {
+            assert!(known.iter().any(|kind| kind == wide), "{wide}");
+        }
+    }
+
+    #[test]
+    fn a_page_without_a_script_has_no_control_on_the_drawing() {
+        for figure in every_kind() {
+            let (whole, still) = (paint(&figure, Frame::Phone), still(&figure));
+            assert!(whole.contains(svg::CONTROLS) && !still.contains("alvos"));
+            assert!(whole.starts_with(still.trim_end_matches("</svg>")));
         }
     }
 

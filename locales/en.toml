@@ -1995,6 +1995,8 @@
 "figure.state_fine" = "State of the system: all in order"
 
 # ADR 88, frame
+"figure.list" = "List"
+"figure.see_all" = "See all {count}"
 
 # ADR 88, home
 
