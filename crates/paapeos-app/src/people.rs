@@ -136,6 +136,7 @@ mod tests {
             last_used_at: None,
             owner_generation: None,
             sso: None,
+            from: None,
         }
     }
 

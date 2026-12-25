@@ -392,6 +392,25 @@ async fn a_user_an_approval_made_goes_with_it_whatever_password_they_chose() {
     assert_eq!(lab.auth.roster().role("new"), None, "and so are they");
 }
 
+/// Nor does a credential of theirs keep them.
+#[tokio::test]
+#[ignore = "holds once undoing an approval calls Credentials::take_back"]
+async fn a_user_an_approval_made_goes_with_it_whatever_they_issued() {
+    let lab = with_settings(PEOPLE).await;
+    let browser = lab.ana().await;
+    let made = lab.browser(&browser, "new", "member").await;
+    let helper = json!({ "name": "helper", "kind": "agent", "role": "member" }).to_string();
+    let issued = lab.sends(&made, "/api/v1/credentials", &helper).await;
+    assert_eq!(issued.status, StatusCode::CREATED, "{}", issued.body);
+    let sessions = lab.sessions().await;
+    let theirs = sessions.iter().find(|one| one.principal.name == "new");
+    let approval = theirs.unwrap().approval.as_ref().unwrap().id.clone();
+    let path = format!("/api/v1/device/approvals/{approval}/undo");
+    let undone = lab.sends(&browser, &path, "{}").await;
+    assert_eq!(undone.status, StatusCode::OK, "{}", undone.body);
+    assert_eq!(lab.auth.roster().role("new"), None);
+}
+
 /// The person who names themselves presses twice: one administrator is made.
 #[tokio::test]
 #[ignore = "does not hold yet: two requests at once make two, without the script of the page"]

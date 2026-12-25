@@ -8,7 +8,9 @@
 //! program's next request, without a restart. Issuing and revoking are
 //! recorded in the audit log before anything changes.
 
-use paapeos_core::credentials::{valid_name, ActorKind, CredentialRecord, NewCredential, SsoBound};
+use paapeos_core::credentials::{
+    holder, valid_name, ActorKind, CredentialRecord, NewCredential, SsoBound,
+};
 use paapeos_core::model::{time, AuditEvent, AuditOutcome, Principal, Role};
 use paapeos_core::people::{Own, OwnGrant};
 use paapeos_core::ports::{AuditLog, StateStore};
@@ -144,6 +146,8 @@ pub struct Issue {
     /// through single sign-on and are not a person of the roster (ADR 52):
     /// the credential then lasts [`SSO_LASTS`] at most.
     pub sso: Option<String>,
+    /// When the session it is issued from was opened, when there is one.
+    pub from: Option<u64>,
 }
 
 /// The credentials use case.
@@ -422,6 +426,7 @@ impl Credentials {
             last_used_at: None,
             owner_generation: issue.owner_generation,
             sso,
+            from: issue.from,
         };
         let target = describe(&record);
         self.audit
@@ -607,6 +612,41 @@ impl Credentials {
             Some(error) => Err(error),
             None => Ok(revoked),
         }
+    }
+
+    /// Revokes, for `by`, what `owner` issued from a session opened at `since`
+    /// or later, whose device's approval was undone (ADR 86), and whatever
+    /// those credentials issued in turn. Returns how many. Whoever is
+    /// signed in to issue one still is: end their sessions first.
+    ///
+    /// # Errors
+    ///
+    /// The first [`CredentialError`]; the others are still tried.
+    pub async fn take_back(
+        &self,
+        by: &str,
+        owner: &str,
+        since: u64,
+        now: u64,
+    ) -> Result<usize, CredentialError> {
+        let mut left = self.all().await?;
+        let mut gone: Vec<String> = Vec::new();
+        loop {
+            let goes = |record: &CredentialRecord| {
+                let theirs =
+                    holder(&record.owner) == owner && record.from.is_some_and(|from| from >= since);
+                theirs || gone.contains(&record.owner)
+            };
+            let (more, stay): (Vec<_>, Vec<_>) = left.into_iter().partition(goes);
+            if more.is_empty() {
+                break;
+            }
+            gone.extend(more.into_iter().map(|record| record.name));
+            left = stay;
+        }
+        let why = "the approval of the device it was issued from was undone";
+        self.revoke_where(|record| gone.contains(&record.name), by, why, now)
+            .await
     }
 
     /// Extends the live credentials that rest on `person`, who just signed
@@ -889,7 +929,47 @@ mod tests {
             by_person: true,
             owner_generation: None,
             sso: None,
+            from: None,
         }
+    }
+
+    #[tokio::test]
+    async fn what_was_issued_from_a_device_is_taken_back_with_all_that_came_of_it() {
+        let (credentials, _) = use_case();
+        let who = |name: &str| Principal {
+            name: name.into(),
+            role: Role::Operator,
+        };
+        let (phone, ana) = (who("phone"), who("ana"));
+        for (at, (by, name, from)) in [
+            (&ana, "old", Some(99)),
+            (&ana, "with-a-token", None),
+            (&ana, "helper", Some(100)),
+            // Of a program that she let in, and of the credential itself.
+            (&who("ana/laptop"), "of-a-program", Some(150)),
+            (&who("helper"), "in-turn", None),
+            (&phone, "of-another", Some(120)),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let id = u8::try_from(at).unwrap();
+            let mut asked = issue(name, id);
+            asked.from = from;
+            let made = credentials.issue(by, asked, |_| false, 200 + at as u64);
+            assert_eq!(made.await.unwrap().from, from);
+        }
+        let taken = credentials.take_back("phone", "ana", 100, 300).await;
+        assert_eq!(taken, Ok(3));
+        let mut left: Vec<String> = credentials
+            .list(&phone, None)
+            .await
+            .unwrap()
+            .into_iter()
+            .map(|record| record.name)
+            .collect();
+        left.sort();
+        assert_eq!(left, ["of-another", "old", "with-a-token"]);
     }
 
     #[tokio::test]

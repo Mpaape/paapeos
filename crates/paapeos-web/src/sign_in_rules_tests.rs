@@ -618,24 +618,36 @@ async fn a_request_on_its_way_does_not_outlive_the_undoing() {
     assert!(left.is_empty(), "still in: {left:?}");
 }
 
-/// What an undone device gave a program goes with it: a credential is no
-/// device, and is not listed as one.
+/// What an undone device gave a program goes with it, and what was given on one
+/// that it let in: a credential is no device, and is not listed as one.
 #[tokio::test]
-#[ignore = "does not hold yet: a credential says who issued it, not from which session"]
+#[ignore = "holds once undoing an approval calls Credentials::take_back"]
 async fn a_credential_issued_on_a_device_that_is_undone_ends_with_it() {
     let lab = lab().await;
     let (phone, _) = sign_in(&lab.server, OPERATOR, PHONE, true).await;
     let home = Home::of(&lab.server, &phone).await;
     let (first, undo) = lab.lets_ana_in(&home).await;
     let first = Home::of(&lab.server, &first).await;
-    let helper = json!({ "name": "helper", "kind": "agent", "role": "member" });
-    let issued = first.ask("POST", "/api/v1/credentials", helper).await;
-    assert_eq!(issued.status, StatusCode::CREATED, "{}", issued.body);
-    let bearer = format!("Bearer {}", issued.json()["token"].as_str().unwrap());
+    let (second, _) = lab.lets_ana_in(&first).await;
+    let second = Home::of(&lab.server, &second).await;
+    let mut issued = Vec::new();
+    for (by, name) in [(&first, "helper"), (&second, "other"), (&home, "kept")] {
+        let helper = json!({ "name": name, "kind": "agent", "role": "member" });
+        let made = by.ask("POST", "/api/v1/credentials", helper).await;
+        assert_eq!(made.status, StatusCode::CREATED, "{}", made.body);
+        let token = made.json()["token"].as_str().unwrap().to_string();
+        issued.push((name, format!("Bearer {token}")));
+    }
     let undone = home.ask("POST", &undo, json!({})).await;
     assert_eq!(undone.status, StatusCode::OK, "{}", undone.body);
-    let left = whoami(&lab.server, ("authorization", &bearer)).await;
-    assert_eq!(left.status, StatusCode::UNAUTHORIZED, "{}", left.body);
+    let mut left = Vec::new();
+    for (name, bearer) in &issued {
+        let me = whoami(&lab.server, ("authorization", bearer)).await;
+        if me.status == StatusCode::OK {
+            left.push(*name);
+        }
+    }
+    assert_eq!(left, ["kept"], "of the device that stays");
 }
 
 /// Nor does a password shorten the first day of the device that chose it.

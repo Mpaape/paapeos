@@ -1388,6 +1388,14 @@ impl Auth {
             return Err(CredentialError::NeedsProof);
         }
         let sso = self.known_only_through_sso(by, session).await?;
+        let from = match (&self.sessions, session) {
+            (Some(sessions), Some(id)) => sessions
+                .session(id)
+                .await
+                .map_err(|error| CredentialError::Store(error.to_string()))?
+                .map(|record| record.created_at),
+            _ => None,
+        };
         let randomness = || CredentialError::Store("no randomness to make a token".into());
         let id = random_hex::<16>().map_err(|_| randomness())?;
         let secret = random_hex::<32>().map_err(|_| randomness())?;
@@ -1400,10 +1408,21 @@ impl Auth {
                 .roster()
                 .access_generation(paapeos_core::credentials::holder(&by.name)),
             sso,
+            from,
         };
         let record = credentials
             .issue(by, issue, |name| self.is_token_name(name), time::now_unix())
             .await?;
+        // Its device may have been put out while it asked.
+        if let Some(session) = session {
+            let now = time::now_unix();
+            if !self.session_live(session, now).await {
+                let why = "the device it was issued from was signed out meanwhile";
+                let this = |one: &CredentialRecord| one.id == record.id;
+                credentials.revoke_where(this, &by.name, why, now).await?;
+                return Err(CredentialError::NotAllowed(why.into()));
+            }
+        }
         Ok(IssuedCredential {
             token: format!("{CREDENTIAL_PREFIX}{}_{secret}", record.id),
             credential: record.info(),
@@ -4217,6 +4236,7 @@ mod tests {
             last_used_at: None,
             owner_generation: None,
             sso: None,
+            from: None,
         };
         assert!(auth.still_owned(&record));
         auth.set_roster(roster(&format!(

@@ -183,6 +183,11 @@ pub struct CredentialRecord {
     /// past their last sign-in (ADR 52).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub sso: Option<SsoBound>,
+    /// When the session it was issued from was opened, in unix seconds: it
+    /// goes when the approval that let that device in is undone (ADR 86).
+    /// `None` for one issued with a token, or before this was kept.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub from: Option<u64>,
 }
 
 /// What a credential of somebody known only through single sign-on rests on.
@@ -351,6 +356,7 @@ mod tests {
             last_used_at: None,
             owner_generation: None,
             sso: None,
+            from: None,
         };
         let shown = serde_json::to_string(&record.info()).unwrap();
         assert!(!shown.contains(&SecretDigest([7; 32]).to_hex()));
