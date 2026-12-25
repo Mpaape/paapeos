@@ -58,7 +58,7 @@ pub mod feature {
 }
 
 /// Every feature a server of this build announces, sorted.
-pub const FEATURES: [&str; 9] = [
+pub const FEATURES: [&str; 10] = [
     feature::APP_MARKS,
     feature::APP_PLACES,
     feature::APPS,
