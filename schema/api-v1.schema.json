@@ -63,6 +63,43 @@
       "description": "The id of an app, such as `personal-finance`: a\n[slug](crate::sections::is_slug), unique in an installation.",
       "type": "string"
     },
+    "Arriving": {
+      "description": "One title that arrives, in [`Figure::Playing`].",
+      "properties": {
+        "picture": {
+          "description": "Its picture: a path on this server.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "share": {
+          "description": "How much of it is here, from 0 to 1.",
+          "format": "double",
+          "type": "number"
+        },
+        "target": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Target"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Where it leads."
+        },
+        "title": {
+          "description": "Its name.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "title",
+        "share"
+      ],
+      "type": "object"
+    },
     "AttentionKind": {
       "description": "What kind of problem an [`Attention`] item is about.",
       "oneOf": [
@@ -543,10 +580,30 @@
               ],
               "description": "The calendar periods its points are, when they are not instants\n(ADR 87). `start` and `step` still say when, for a front end that\ndoes not know it."
             },
+            "named": {
+              "description": "Up to three points with a word each (ADR 88): what happened there.",
+              "items": {
+                "$ref": "#/$defs/Named"
+              },
+              "type": "array"
+            },
             "note": {
               "description": "A sentence that explains how to read it.",
               "type": [
                 "string",
+                "null"
+              ]
+            },
+            "range": {
+              "description": "Where the values usually are, the lower first (ADR 88).",
+              "items": {
+                "format": "double",
+                "type": "number"
+              },
+              "maxItems": 2,
+              "minItems": 2,
+              "type": [
+                "array",
                 "null"
               ]
             },
@@ -696,6 +753,29 @@
             "first",
             "series",
             "summary"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "The one picture that answers the screen's question, said as data\n(ADR 88): at most one a screen, before the blocks that hold the same\ncontent as a list. Only the kernel builds one, with\n[`Figure::block`]. A front end that does not draw its kind draws the\nother blocks.",
+          "properties": {
+            "figure": {
+              "$ref": "#/$defs/Figure",
+              "description": "What it shows."
+            },
+            "summary": {
+              "description": "The figure in words, for who cannot see it.",
+              "type": "string"
+            },
+            "type": {
+              "const": "figure",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type",
+            "summary",
+            "figure"
           ],
           "type": "object"
         },
@@ -1216,6 +1296,14 @@
               "description": "What the bar measures, for people who cannot see it.",
               "type": "string"
             },
+            "limit": {
+              "description": "The percent from which it asks for attention (ADR 88).",
+              "format": "double",
+              "type": [
+                "number",
+                "null"
+              ]
+            },
             "percent": {
               "description": "From 0 to 100. Always a finite number.",
               "format": "double",
@@ -1224,6 +1312,19 @@
             "type": {
               "const": "meter",
               "type": "string"
+            },
+            "usual": {
+              "description": "Where it usually is: two percents, the lower first (ADR 88).",
+              "items": {
+                "format": "double",
+                "type": "number"
+              },
+              "maxItems": 2,
+              "minItems": 2,
+              "type": [
+                "array",
+                "null"
+              ]
             }
           },
           "required": [
@@ -1722,6 +1823,79 @@
           "type": "string"
         }
       ]
+    },
+    "Deck": {
+      "description": "One set of [`Figure::Decks`].",
+      "properties": {
+        "done": {
+          "description": "How many of them were done.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "due": {
+          "description": "How many are due today, the done ones among them.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "name": {
+          "description": "Its name.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "name",
+        "due",
+        "done"
+      ],
+      "type": "object"
+    },
+    "Device": {
+      "description": "One device of a [`DeviceGroup`].",
+      "properties": {
+        "life": {
+          "description": "The life it has left, from 0 to 1; absent when it does not say.",
+          "format": "double",
+          "type": [
+            "number",
+            "null"
+          ]
+        },
+        "state": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Health"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Its state by its own report; absent when in order."
+        }
+      },
+      "type": "object"
+    },
+    "DeviceGroup": {
+      "description": "The devices of one machine in [`Figure::Store`].",
+      "properties": {
+        "devices": {
+          "description": "Its devices.",
+          "items": {
+            "$ref": "#/$defs/Device"
+          },
+          "type": "array"
+        },
+        "machine": {
+          "description": "The name of the machine.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "machine",
+        "devices"
+      ],
+      "type": "object"
     },
     "ErrorEnvelope": {
       "description": "The body of a refusal, on every route of `/api/v1/`.\n\n`error` is always there, a sentence for people. The routes of apps,\nthe pool and the communications layer add `kind`, a word a program acts\non, with `message` (the same sentence) and, for apps, `field`.",
@@ -2379,6 +2553,31 @@
         }
       ]
     },
+    "Extent": {
+      "description": "From how far a [`Reached`] thing answers.",
+      "oneOf": [
+        {
+          "const": "server",
+          "description": "Its own server only.",
+          "type": "string"
+        },
+        {
+          "const": "network",
+          "description": "The local network.",
+          "type": "string"
+        },
+        {
+          "const": "outside",
+          "description": "Anywhere outside it.",
+          "type": "string"
+        },
+        {
+          "const": "unknown",
+          "description": "A reach this build does not know, sent by a newer server; drawn as not\nmeasured. The kernel never uses it.",
+          "type": "string"
+        }
+      ]
+    },
     "Fact": {
       "description": "A number and what it counts, as in \"3 machines\".",
       "properties": {
@@ -2730,6 +2929,624 @@
         }
       ]
     },
+    "Figure": {
+      "description": "What a [`Block::Figure`] shows, by kind (ADR 88). In JSON the kind is in\nthe field `kind`. Built with every limit applied by [`Figure::block`].",
+      "oneOf": [
+        {
+          "description": "Things, each with the same few measures against a limit.",
+          "properties": {
+            "kind": {
+              "const": "gauges",
+              "type": "string"
+            },
+            "measures": {
+              "description": "The names of the measures, from 1 to 4.",
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            "things": {
+              "description": "The things, in an order that does not change by itself.",
+              "items": {
+                "$ref": "#/$defs/Gauged"
+              },
+              "type": "array"
+            }
+          },
+          "required": [
+            "kind",
+            "measures",
+            "things"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "One measure of one thing, and what fills it or how it went.",
+          "properties": {
+            "before": {
+              "description": "What it was a day before.",
+              "format": "double",
+              "type": [
+                "number",
+                "null"
+              ]
+            },
+            "history": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/History"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "How it went, for a measure that nothing fills."
+            },
+            "kind": {
+              "const": "load",
+              "type": "string"
+            },
+            "limit": {
+              "description": "From where it asks for attention.",
+              "format": "double",
+              "type": [
+                "number",
+                "null"
+              ]
+            },
+            "measure": {
+              "description": "The name of the measure.",
+              "type": "string"
+            },
+            "others": {
+              "description": "The measures a person may choose, this one among them.",
+              "items": {
+                "$ref": "#/$defs/Measure"
+              },
+              "type": "array"
+            },
+            "parts": {
+              "description": "What fills it, when that is known. Past [`PARTS_MAX`] the smallest\nare one part, without a name unless the use case gave it one.",
+              "items": {
+                "$ref": "#/$defs/Part"
+              },
+              "type": "array"
+            },
+            "percent": {
+              "description": "The measure now, on a scale from 0 to 100; absent when it was not\nread.",
+              "format": "double",
+              "type": [
+                "number",
+                "null"
+              ]
+            },
+            "unit": {
+              "description": "What `percent` is written with, such as `%` or `°C`.",
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind",
+            "measure"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "Things joined by paths that carry something.",
+          "properties": {
+            "disagree": {
+              "description": "The ids of the resolvers that answer differently.",
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            "kind": {
+              "const": "links",
+              "type": "string"
+            },
+            "links": {
+              "description": "The paths between them.",
+              "items": {
+                "$ref": "#/$defs/Link"
+              },
+              "type": "array"
+            },
+            "nodes": {
+              "description": "The things.",
+              "items": {
+                "$ref": "#/$defs/Node"
+              },
+              "type": "array"
+            },
+            "received": {
+              "description": "What came in over the last hour, a point a minute, oldest first,\nin bytes per second.",
+              "items": {
+                "format": "double",
+                "type": [
+                  "number",
+                  "null"
+                ]
+              },
+              "type": "array"
+            },
+            "sent": {
+              "description": "What went out, as `received`.",
+              "items": {
+                "format": "double",
+                "type": [
+                  "number",
+                  "null"
+                ]
+              },
+              "type": "array"
+            }
+          },
+          "required": [
+            "kind",
+            "nodes",
+            "links"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "Pools of room, and the devices under them.",
+          "properties": {
+            "devices": {
+              "description": "The devices, grouped by the machine that holds them.",
+              "items": {
+                "$ref": "#/$defs/DeviceGroup"
+              },
+              "type": "array"
+            },
+            "kind": {
+              "const": "store",
+              "type": "string"
+            },
+            "pools": {
+              "description": "The pools, the ones to show first, first.",
+              "items": {
+                "$ref": "#/$defs/Pool"
+              },
+              "type": "array"
+            }
+          },
+          "required": [
+            "kind",
+            "pools"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "The 24 hours up to now, and what failed in them.",
+          "properties": {
+            "kind": {
+              "const": "day",
+              "type": "string"
+            },
+            "now": {
+              "description": "When the day ends, seconds since 1970, UTC.",
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "slots": {
+              "description": "The mean response of each quarter of an hour in milliseconds,\noldest first; empty when none is kept.",
+              "items": {
+                "format": "double",
+                "type": [
+                  "number",
+                  "null"
+                ]
+              },
+              "type": "array"
+            },
+            "spans": {
+              "description": "What failed.",
+              "items": {
+                "$ref": "#/$defs/Span"
+              },
+              "type": "array"
+            }
+          },
+          "required": [
+            "kind",
+            "now",
+            "spans"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "Things by how far they can be reached from.",
+          "properties": {
+            "kind": {
+              "const": "reach",
+              "type": "string"
+            },
+            "refused": {
+              "description": "Refused connections by the direction they came from; empty when\nnobody counts them.",
+              "items": {
+                "format": "uint64",
+                "minimum": 0,
+                "type": "integer"
+              },
+              "type": "array"
+            },
+            "things": {
+              "description": "The things.",
+              "items": {
+                "$ref": "#/$defs/Reached"
+              },
+              "type": "array"
+            }
+          },
+          "required": [
+            "kind",
+            "things"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "A title in play, and what arrives.",
+          "properties": {
+            "arriving": {
+              "description": "What arrives.",
+              "items": {
+                "$ref": "#/$defs/Arriving"
+              },
+              "type": "array"
+            },
+            "kind": {
+              "const": "playing",
+              "type": "string"
+            },
+            "left": {
+              "description": "The minutes left.",
+              "format": "uint32",
+              "minimum": 0,
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "picture": {
+              "description": "Its picture: a path on this server.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "position": {
+              "description": "How much of it has gone by, from 0 to 1.",
+              "format": "double",
+              "type": [
+                "number",
+                "null"
+              ]
+            },
+            "title": {
+              "description": "The title; absent when nothing plays.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "where": {
+              "description": "The device it plays on.",
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "How much of a set is behind.",
+          "properties": {
+            "behind": {
+              "description": "How many of them are behind.",
+              "format": "uint32",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "job": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/Job"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "The job that brings one forward, while it runs or after it failed."
+            },
+            "kind": {
+              "const": "phase",
+              "type": "string"
+            },
+            "total": {
+              "description": "How many things there are.",
+              "format": "uint32",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "urgent": {
+              "description": "How many of those are urgent.",
+              "format": "uint32",
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          "required": [
+            "kind",
+            "total",
+            "behind",
+            "urgent"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "Things a person does today.",
+          "properties": {
+            "kind": {
+              "const": "tasks",
+              "type": "string"
+            },
+            "tasks": {
+              "description": "The things, in the person's order.",
+              "items": {
+                "$ref": "#/$defs/Task"
+              },
+              "type": "array"
+            },
+            "week": {
+              "description": "The week of today, Monday first: the shares of each day, `null`\nfor one that has not come.",
+              "items": {
+                "items": {
+                  "format": "double",
+                  "type": "number"
+                },
+                "type": [
+                  "array",
+                  "null"
+                ]
+              },
+              "type": "array"
+            }
+          },
+          "required": [
+            "kind",
+            "tasks"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "A value over days, against a plan or within a range.",
+          "properties": {
+            "axis": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/Axis"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "The periods, as an [`Axis`] says them."
+            },
+            "days": {
+              "description": "A second value of each period, drawn as bars.",
+              "items": {
+                "format": "double",
+                "type": [
+                  "number",
+                  "null"
+                ]
+              },
+              "type": "array"
+            },
+            "kind": {
+              "const": "trace",
+              "type": "string"
+            },
+            "named": {
+              "description": "Points with a word each.",
+              "items": {
+                "$ref": "#/$defs/Named"
+              },
+              "type": "array"
+            },
+            "over": {
+              "description": "The name of a part that is past its own limit.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "plan": {
+              "description": "What was planned for each of them.",
+              "items": {
+                "format": "double",
+                "type": [
+                  "number",
+                  "null"
+                ]
+              },
+              "type": "array"
+            },
+            "points": {
+              "description": "The value of each period, oldest first.",
+              "items": {
+                "format": "double",
+                "type": [
+                  "number",
+                  "null"
+                ]
+              },
+              "type": "array"
+            },
+            "range": {
+              "description": "Where the value usually is, the lower first.",
+              "items": {
+                "format": "double",
+                "type": "number"
+              },
+              "maxItems": 2,
+              "minItems": 2,
+              "type": [
+                "array",
+                "null"
+              ]
+            },
+            "target": {
+              "description": "The value to reach.",
+              "format": "double",
+              "type": [
+                "number",
+                "null"
+              ]
+            },
+            "whole": {
+              "description": "The value at the start, that `points` is what is left of.",
+              "format": "double",
+              "type": [
+                "number",
+                "null"
+              ]
+            }
+          },
+          "required": [
+            "kind",
+            "points"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "Agents, and the job each has in hand.",
+          "properties": {
+            "kind": {
+              "const": "workers",
+              "type": "string"
+            },
+            "workers": {
+              "description": "The agents.",
+              "items": {
+                "$ref": "#/$defs/Worker"
+              },
+              "type": "array"
+            }
+          },
+          "required": [
+            "kind",
+            "workers"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "What a pool is committed to.",
+          "properties": {
+            "capacity": {
+              "description": "All it offers, in the unit of every amount here.",
+              "format": "double",
+              "type": "number"
+            },
+            "done": {
+              "description": "How many ended well not long ago.",
+              "format": "uint32",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "failed": {
+              "description": "How many failed not long ago.",
+              "format": "uint32",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "kind": {
+              "const": "queue",
+              "type": "string"
+            },
+            "providers": {
+              "description": "Who offers the capacity.",
+              "items": {
+                "$ref": "#/$defs/Provider"
+              },
+              "type": "array"
+            },
+            "running": {
+              "description": "The jobs that run.",
+              "items": {
+                "$ref": "#/$defs/Running"
+              },
+              "type": "array"
+            },
+            "waiting": {
+              "description": "How many wait.",
+              "format": "uint32",
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          "required": [
+            "kind",
+            "capacity",
+            "running",
+            "waiting",
+            "done",
+            "failed"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "Sets of things due today, and how far each was done.",
+          "properties": {
+            "ahead": {
+              "description": "How many fall due on each of the next days, today first.",
+              "items": {
+                "format": "uint32",
+                "minimum": 0,
+                "type": "integer"
+              },
+              "type": "array"
+            },
+            "decks": {
+              "description": "The sets.",
+              "items": {
+                "$ref": "#/$defs/Deck"
+              },
+              "type": "array"
+            },
+            "kind": {
+              "const": "decks",
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind",
+            "decks"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "A kind this build does not know, sent by a newer server: no figure is\ndrawn, and the blocks that follow are the screen. The kernel never\nbuilds one.",
+          "properties": {
+            "kind": {
+              "const": "unknown",
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "type": "object"
+        }
+      ]
+    },
     "FileKind": {
       "description": "A kind of file a [`FieldKind::File`] takes, told by its first bytes.",
       "oneOf": [
@@ -2754,6 +3571,56 @@
           "type": "string"
         }
       ]
+    },
+    "Gauged": {
+      "description": "One thing of [`Figure::Gauges`].",
+      "properties": {
+        "name": {
+          "description": "Its name.",
+          "type": "string"
+        },
+        "state": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Health"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Its state; absent when in order."
+        },
+        "target": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Target"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Where it leads."
+        },
+        "values": {
+          "description": "One value for each measure, in their order; `null` where not read.",
+          "items": {
+            "anyOf": [
+              {
+                "$ref": "#/$defs/Reading"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "name",
+        "values"
+      ],
+      "type": "object"
     },
     "Health": {
       "description": "How something is doing.\n\nExhaustive on purpose: every screen colours these four states, and a new\none must be handled everywhere.\n\n# Examples\n\n```\nuse paapeos_core::model::Health;\n\nassert_eq!(Health::Up.worst(Health::Degraded), Health::Degraded);\nassert_eq!(Health::Down.slug(), \"down\");\n```",
@@ -2780,9 +3647,115 @@
         }
       ]
     },
+    "History": {
+      "description": "How the measure of a [`Figure::Load`] went.",
+      "properties": {
+        "every": {
+          "description": "Seconds between two points, at least 1.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "full_in": {
+          "description": "After how many more periods it is full, for a store that fills at the\npace of these points.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "points": {
+          "description": "The values, oldest first, on the scale of `percent`.",
+          "items": {
+            "format": "double",
+            "type": [
+              "number",
+              "null"
+            ]
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "every",
+        "points"
+      ],
+      "type": "object"
+    },
     "IconName": {
       "description": "The name of an icon from the front end's own set, such as `media`. A\n[slug](is_slug).",
       "type": "string"
+    },
+    "Job": {
+      "description": "The job of a [`Figure::Phase`].",
+      "properties": {
+        "at": {
+          "description": "The step it is at, counted from 0; the count of `steps` when all are\ndone.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "failed": {
+          "default": false,
+          "description": "Whether it stopped at that step.",
+          "type": "boolean"
+        },
+        "name": {
+          "description": "What it works on.",
+          "type": "string"
+        },
+        "steps": {
+          "description": "The names of its steps, in order.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "name",
+        "steps",
+        "at"
+      ],
+      "type": "object"
+    },
+    "Link": {
+      "description": "One path of [`Figure::Links`].",
+      "properties": {
+        "from": {
+          "description": "The id of the node it starts at.",
+          "type": "string"
+        },
+        "rate": {
+          "description": "What it carries now, in bytes per second.",
+          "format": "double",
+          "type": [
+            "number",
+            "null"
+          ]
+        },
+        "state": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Health"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Its state; absent when in order."
+        },
+        "to": {
+          "description": "The id of the node it ends at.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "from",
+        "to"
+      ],
+      "type": "object"
     },
     "ListKind": {
       "description": "Which list a name is on.",
@@ -2862,6 +3835,40 @@
         }
       ]
     },
+    "Measure": {
+      "description": "One measure a person may choose to see as a [`Figure::Load`].",
+      "properties": {
+        "id": {
+          "description": "The name it is asked for by.",
+          "type": "string"
+        },
+        "limit": {
+          "description": "From where it asks for attention.",
+          "format": "double",
+          "type": [
+            "number",
+            "null"
+          ]
+        },
+        "name": {
+          "description": "Its name for a person.",
+          "type": "string"
+        },
+        "percent": {
+          "description": "The measure now; absent when it was not read.",
+          "format": "double",
+          "type": [
+            "number",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "id",
+        "name"
+      ],
+      "type": "object"
+    },
     "MessageKind": {
       "description": "What a message is for. The policy routes each kind to channels.\n\n# Examples\n\n```\nuse paapeos_core::comms::MessageKind;\n\nassert_eq!(\"alert\".parse::<MessageKind>(), Ok(MessageKind::Alert));\nassert_eq!(MessageKind::Digest.slug(), \"digest\");\nassert!(\"gossip\".parse::<MessageKind>().is_err());\n```",
       "oneOf": [
@@ -2899,11 +3906,32 @@
           "description": "What the bar measures.",
           "type": "string"
         },
+        "limit": {
+          "description": "The percent from which it asks for attention (ADR 88).",
+          "format": "double",
+          "type": [
+            "number",
+            "null"
+          ]
+        },
         "percent": {
           "description": "From 0 to 100; `None` when the provider did not say.",
           "format": "double",
           "type": [
             "number",
+            "null"
+          ]
+        },
+        "usual": {
+          "description": "Where it usually is: two percents, the lower first (ADR 88).",
+          "items": {
+            "format": "double",
+            "type": "number"
+          },
+          "maxItems": 2,
+          "minItems": 2,
+          "type": [
+            "array",
             "null"
           ]
         }
@@ -2992,6 +4020,27 @@
           "type": "string"
         }
       ]
+    },
+    "Named": {
+      "description": "One point of a [`Block::Chart`] with a word for what happened there\n(ADR 88).",
+      "properties": {
+        "at": {
+          "description": "Which point, counted from 0.",
+          "format": "uint16",
+          "maximum": 65535,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "text": {
+          "description": "The word: at most 16 characters.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "at",
+        "text"
+      ],
+      "type": "object"
     },
     "Names": {
       "description": "A name in the three languages paapeOS speaks. Every one is required, so\nno reader sees a section named in a language they did not choose.",
@@ -3250,6 +4299,49 @@
         }
       ]
     },
+    "Node": {
+      "description": "One thing of [`Figure::Links`].",
+      "properties": {
+        "count": {
+          "description": "How many equal things it stands for; absent for one.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "id": {
+          "description": "What the paths call it, once in a figure.",
+          "type": "string"
+        },
+        "name": {
+          "description": "Its name.",
+          "type": "string"
+        },
+        "role": {
+          "$ref": "#/$defs/Role",
+          "description": "What it is there for."
+        },
+        "state": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Health"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Its state; absent when in order."
+        }
+      },
+      "required": [
+        "id",
+        "name",
+        "role"
+      ],
+      "type": "object"
+    },
     "Notification": {
       "description": "One notification of one person: an event they subscribed to, and\nwhether they read it.",
       "properties": {
@@ -3272,6 +4364,54 @@
         "id",
         "read",
         "event"
+      ],
+      "type": "object"
+    },
+    "Part": {
+      "description": "One part of what fills a [`Figure::Load`].",
+      "properties": {
+        "name": {
+          "description": "Its name.",
+          "type": "string"
+        },
+        "share": {
+          "description": "How much of the whole it takes, from 0 to 1.",
+          "format": "double",
+          "type": "number"
+        },
+        "state": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Health"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Its state; absent when in order."
+        },
+        "target": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Target"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Where it leads."
+        },
+        "value": {
+          "description": "The same in words, such as `5.9 GB`.",
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "name",
+        "share"
       ],
       "type": "object"
     },
@@ -3353,6 +4493,61 @@
       ],
       "type": "object"
     },
+    "Pool": {
+      "description": "One pool of [`Figure::Store`].",
+      "properties": {
+        "before": {
+          "description": "The percent it was at a month before.",
+          "format": "double",
+          "type": [
+            "number",
+            "null"
+          ]
+        },
+        "capacity": {
+          "description": "All it holds, in bytes.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "limit": {
+          "description": "The percent from which it asks for attention.",
+          "format": "double",
+          "type": [
+            "number",
+            "null"
+          ]
+        },
+        "name": {
+          "description": "Its name.",
+          "type": "string"
+        },
+        "parts": {
+          "description": "What is in it, by kind.",
+          "items": {
+            "$ref": "#/$defs/Stored"
+          },
+          "type": "array"
+        },
+        "state": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Health"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Its state; absent when in order."
+        }
+      },
+      "required": [
+        "name",
+        "capacity",
+        "parts"
+      ],
+      "type": "object"
+    },
     "Priority": {
       "description": "How urgent a message is, from [`Priority::Low`] to [`Priority::Urgent`].\n\n# Examples\n\n```\nuse paapeos_core::comms::Priority;\n\nassert!(Priority::Urgent > Priority::High && Priority::Normal > Priority::Low);\nassert_eq!(\"high\".parse::<Priority>(), Ok(Priority::High));\nassert_eq!(Priority::default(), Priority::Normal);\n```",
       "oneOf": [
@@ -3378,10 +4573,149 @@
         }
       ]
     },
+    "Provider": {
+      "description": "One that offers capacity to a [`Figure::Queue`].",
+      "properties": {
+        "accepting": {
+          "description": "Whether it takes new work.",
+          "type": "boolean"
+        },
+        "amount": {
+          "description": "What it offers.",
+          "format": "double",
+          "type": "number"
+        },
+        "name": {
+          "description": "Its name.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "name",
+        "amount",
+        "accepting"
+      ],
+      "type": "object"
+    },
+    "Reached": {
+      "description": "One thing of [`Figure::Reach`].",
+      "properties": {
+        "declared": {
+          "default": false,
+          "description": "Whether that was declared.",
+          "type": "boolean"
+        },
+        "measured": {
+          "default": false,
+          "description": "Whether it was measured: when not, `reach` is only what was declared.",
+          "type": "boolean"
+        },
+        "name": {
+          "description": "Its name.",
+          "type": "string"
+        },
+        "reach": {
+          "$ref": "#/$defs/Extent",
+          "description": "From how far it answers."
+        },
+        "target": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Target"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Where it leads."
+        }
+      },
+      "required": [
+        "name",
+        "reach"
+      ],
+      "type": "object"
+    },
+    "Reading": {
+      "description": "One value of a [`Gauged`].",
+      "properties": {
+        "limit": {
+          "description": "From where it asks for attention.",
+          "format": "double",
+          "type": [
+            "number",
+            "null"
+          ]
+        },
+        "percent": {
+          "description": "The value, in percent.",
+          "format": "double",
+          "type": "number"
+        }
+      },
+      "required": [
+        "percent"
+      ],
+      "type": "object"
+    },
     "RelPath": {
       "description": "A path relative to a source's root, `/` between names; empty for the root (ADR 36)",
       "maxLength": 4096,
       "type": "string"
+    },
+    "Role": {
+      "description": "What a [`Node`] is there for.",
+      "oneOf": [
+        {
+          "const": "outside",
+          "description": "What is beyond the network: the internet.",
+          "type": "string"
+        },
+        {
+          "const": "router",
+          "description": "What joins the network to the outside.",
+          "type": "string"
+        },
+        {
+          "const": "resolver",
+          "description": "What answers names.",
+          "type": "string"
+        },
+        {
+          "const": "machine",
+          "description": "A machine.",
+          "type": "string"
+        },
+        {
+          "const": "service",
+          "description": "A service of a machine.",
+          "type": "string"
+        },
+        {
+          "const": "unknown",
+          "description": "A role this build does not know, sent by a newer server; drawn as\n[`Role::Machine`]. The kernel never uses it.",
+          "type": "string"
+        }
+      ]
+    },
+    "Running": {
+      "description": "One job that runs, of [`Figure::Queue`].",
+      "properties": {
+        "amount": {
+          "description": "What it holds of the capacity.",
+          "format": "double",
+          "type": "number"
+        },
+        "name": {
+          "description": "Its name.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "name",
+        "amount"
+      ],
+      "type": "object"
     },
     "Screen": {
       "description": "Everything one module shows, in one language.",
@@ -3473,6 +4807,10 @@
     "Series": {
       "description": "One series of a [`Block::Chart`].",
       "properties": {
+        "kind": {
+          "$ref": "#/$defs/SeriesKind",
+          "description": "What the series is (ADR 88); left out of the JSON when measured."
+        },
         "label": {
           "description": "What it measures, already translated.",
           "type": "string"
@@ -3494,6 +4832,31 @@
         "points"
       ],
       "type": "object"
+    },
+    "SeriesKind": {
+      "description": "What a [`Series`] is (ADR 88): it says how sure its values are, never how\nthey look.",
+      "oneOf": [
+        {
+          "const": "measured",
+          "description": "What was measured.",
+          "type": "string"
+        },
+        {
+          "const": "plan",
+          "description": "What was planned.",
+          "type": "string"
+        },
+        {
+          "const": "estimate",
+          "description": "What is expected at the present pace.",
+          "type": "string"
+        },
+        {
+          "const": "unknown",
+          "description": "A kind this build does not know, sent by a newer server; drawn as\n[`SeriesKind::Measured`]. The kernel never uses it.",
+          "type": "string"
+        }
+      ]
     },
     "SettingsPart": {
       "description": "One part of the settings screens.",
@@ -3575,6 +4938,51 @@
         }
       ]
     },
+    "Span": {
+      "description": "One failure of a [`Figure::Day`].",
+      "properties": {
+        "from": {
+          "description": "When it began, seconds since 1970, UTC.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "name": {
+          "description": "What failed.",
+          "type": "string"
+        },
+        "solved": {
+          "default": false,
+          "description": "Whether it is over and in order again.",
+          "type": "boolean"
+        },
+        "target": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Target"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Where it leads."
+        },
+        "to": {
+          "description": "When it ended; absent while it lasts.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "name",
+        "from"
+      ],
+      "type": "object"
+    },
     "Status": {
       "description": "A state with its name.",
       "properties": {
@@ -3590,6 +4998,26 @@
       "required": [
         "health",
         "label"
+      ],
+      "type": "object"
+    },
+    "Stored": {
+      "description": "One kind of thing a [`Pool`] holds.",
+      "properties": {
+        "bytes": {
+          "description": "The room it takes.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "name": {
+          "description": "Its name.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "name",
+        "bytes"
       ],
       "type": "object"
     },
@@ -4394,6 +5822,43 @@
         }
       ]
     },
+    "Task": {
+      "description": "One thing to do, of [`Figure::Tasks`].",
+      "properties": {
+        "mark": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Mark"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Its state."
+        },
+        "name": {
+          "description": "Its name.",
+          "type": "string"
+        },
+        "share": {
+          "description": "How much of it is done, from 0 to 1.",
+          "format": "double",
+          "type": "number"
+        },
+        "value": {
+          "description": "The same in words, such as `1.2 of 2 L`.",
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "name",
+        "share"
+      ],
+      "type": "object"
+    },
     "TaskId": {
       "description": "A task's number, given when it is submitted and never reused.\n\n# Examples\n\n```\nuse paapeos_core::pool::TaskId;\n\nassert_eq!(\"42\".parse::<TaskId>(), Ok(TaskId(42)));\nassert_eq!(TaskId(42).to_string(), \"42\");\n```",
       "format": "uint64",
@@ -4433,6 +5898,53 @@
     "Version": {
       "description": "A semantic version, such as `1.4.0` or `2.0.0-rc.1`.",
       "type": "string"
+    },
+    "Worker": {
+      "description": "One agent of [`Figure::Workers`].",
+      "properties": {
+        "name": {
+          "description": "Its name.",
+          "type": "string"
+        },
+        "state": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Health"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Its state; absent when in order."
+        },
+        "step": {
+          "description": "The step of the job in hand, counted from 0; absent at rest.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "steps": {
+          "description": "How many steps that job has.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "waits": {
+          "default": false,
+          "description": "Whether it waits for a person.",
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "name"
+      ],
+      "type": "object"
     },
     "WorkloadKind": {
       "description": "What kind of thing a workload is, in neutral categories (ADR 24). Written as `service`, `replicated`, `per_machine`, `unit` or `virtual_machine`; the older `Deployment`, `StatefulSet` and `DaemonSet` are still read, and a word this build does not know is `Unknown`.",

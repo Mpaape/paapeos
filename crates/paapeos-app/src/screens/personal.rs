@@ -312,6 +312,8 @@ fn reading_blocks(tx: &Texts<'_>, name: &str, library: &Library) -> Vec<Block> {
                                 .t("reading.pages")
                                 .replace("{read}", &title.pages_read.to_string())
                                 .replace("{pages}", &title.pages.to_string()),
+                            limit: None,
+                            usual: None,
                         },
                         None => Cell::Empty,
                     };

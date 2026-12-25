@@ -704,6 +704,7 @@ pub(crate) fn block(cx: &Ctx, block: &Block) -> Html {
             series,
             summary,
             axis,
+            ..
         } => html! {
             section class="shelf" {
                 (heading(title))
@@ -1593,6 +1594,8 @@ mod tests {
             series,
             summary: "Now 3 Mbit/s, average 2, peak 3.".into(),
             axis: None,
+            range: None,
+            named: Vec::new(),
         }
     }
 
@@ -1607,6 +1610,7 @@ mod tests {
                 meters: vec![paapeos_core::presentation::ui::Meter {
                     label: "How far".into(),
                     percent: Some(60.0),
+                    ..Default::default()
                 }],
                 ..Card::default()
             }];
@@ -1675,6 +1679,7 @@ mod tests {
             let series = Series {
                 label: "a".into(),
                 points: vec![Some(1.0); points],
+                ..Series::default()
             };
             let mut chart = chart(ChartStyle::Line, vec![series]);
             if let Block::Chart { axis, .. } = &mut chart {
@@ -1703,10 +1708,12 @@ mod tests {
             Series {
                 label: "Down".into(),
                 points: vec![Some(1.0), None, Some(2.0), Some(3.0)],
+                ..Series::default()
             },
             Series {
                 label: "Up".into(),
                 points: vec![Some(0.0), Some(1.5)],
+                ..Series::default()
             },
         ];
         let block = chart(ChartStyle::Line, series.clone());
@@ -1904,6 +1911,8 @@ mod tests {
                         Cell::Meter {
                             percent: 91.0,
                             label: "Use".to_string(),
+                            limit: None,
+                            usual: None,
                         },
                     ]],
                 },

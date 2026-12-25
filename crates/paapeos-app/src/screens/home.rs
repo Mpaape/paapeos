@@ -225,6 +225,8 @@ pub fn home_blocks(tx: &Texts, view: &HomeView) -> Vec<Block> {
                     Some(level) => Cell::Meter {
                         percent: f64::from(level),
                         label: format!("{} {level}%", tx.t("home.battery")),
+                        limit: None,
+                        usual: None,
                     },
                     None => Cell::Empty,
                 },

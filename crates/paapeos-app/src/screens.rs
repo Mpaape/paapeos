@@ -362,10 +362,12 @@ fn machine_card(tx: &Texts, machine: &Machine) -> Card {
             Meter {
                 label: tx.t("infra.cpu"),
                 percent: machine.cpu_percent,
+                ..Meter::default()
             },
             Meter {
                 label: tx.t("infra.memory"),
                 percent: machine.memory_percent,
+                ..Meter::default()
             },
         ],
         footer: Some(match (machine.root_avail_bytes, machine.root_size_bytes) {
@@ -641,6 +643,8 @@ fn downloads_block(tx: &Texts, source: &MediaSource<Downloads>) -> Block {
                                 Some(percent) => Cell::Meter {
                                     percent,
                                     label: tx.t("media.progress"),
+                                    limit: None,
+                                    usual: None,
                                 },
                                 None => Cell::Empty,
                             },
@@ -1460,6 +1464,8 @@ pub fn storage(tx: &Texts, data: &Storage) -> Screen {
                                 Some(percent) => Cell::Meter {
                                     percent,
                                     label: tx.t("storage.used"),
+                                    limit: None,
+                                    usual: None,
                                 },
                                 None => Cell::Empty,
                             },
@@ -1838,6 +1844,7 @@ fn transfers_blocks(tx: &Texts, source: &ModelSource) -> Vec<Block> {
             .map(|item| Meter {
                 label: item.file.clone().unwrap_or_else(|| item.model.clone()),
                 percent: item.progress_percent(),
+                ..Meter::default()
             })
             .collect(),
         footer: (!queue.complete).then(|| tx.t("ml.transfers_partial")),
@@ -1905,6 +1912,8 @@ fn transfer_row(tx: &Texts, item: &ModelTransfer) -> Vec<Cell> {
             Some(percent) if !waiting => Cell::Meter {
                 percent,
                 label: tx.t("media.progress"),
+                limit: None,
+                usual: None,
             },
             _ => Cell::Empty,
         },
