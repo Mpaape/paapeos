@@ -360,7 +360,7 @@ paapeos actions                                   # the list: id, role, what it 
 paapeos actions run restart_workload namespace=web kind=Deployment name=site --wait
 paapeos actions run pool_submit --arguments "$(cat task.json)" --dry-run
 paapeos actions run pool_cancel task=7 --idempotency-key cancel-7 --yes
-paapeos actions run app.bookmarks.cover bookmark=0 private=true --file picture=cover.jpg
+paapeos actions run app.bookmarks.cover bookmark=1 private=true --file picture=cover.jpg
 paapeos actions run media_request source=requests kind=movie id=603 confirm=true
 paapeos actions run media_subtitle source=subtitles kind=film tmdb=603 imdb=tt0133093 language=pt confirm=true --wait
 paapeos actions operation op-3f2a9c0d1e4b5a67 --wait
@@ -657,12 +657,12 @@ The certificate comes from the public `GET /api/v1/trust`; a server this machine
 
 ### `paapeos notifications [list|read|subscriptions|subscribe]`
 
-Your own notifications: the events of the topics you subscribed to, and what became of the films and series you asked for. Nobody is subscribed to anything until they choose.
+Your own notifications: the events of the topics you subscribed to, what became of the films and series you asked for, and what an app told you alone, once you said yes to it. Nobody is subscribed to anything until they choose.
 
 - `paapeos notifications` or `paapeos notifications list [--unread]`: newest first, with how many are unread.
 - `paapeos notifications read [<id>]`: marks one read, or every one.
 - `paapeos notifications subscriptions`: your topics.
-- `paapeos notifications subscribe [<topic>...]`: subscribes to exactly these: `health`, `actions`, `apps`, `tasks`, `attention`, `media`, or `app:<id>` for an app's own events (delivered only while the app is enabled, was granted `notify`, and declares the event `opt_in`). None subscribes to nothing. A topic whose events you could not read is refused by name.
+- `paapeos notifications subscribe [<topic>...]`: subscribes to exactly these: `health`, `actions`, `apps`, `tasks`, `attention`, `media`, or `app:<id>` for an app's own events (delivered only while the app is enabled, was granted `notify`, and declares the event `opt_in`), or `mine:<id>` for [what an app tells you alone](app-manifest.md#a-notice-for-one-user). None subscribes to nothing. A topic whose events you could not read is refused by name.
 
 ### `paapeos ui <module>`
 

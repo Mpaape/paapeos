@@ -196,7 +196,12 @@ pub fn screen(app: &Bookmarks, caller: &Caller) -> Result<ScreenAnswer, AppError
 
     // The measure starts at the last one: paapeOS then draws a ruler.
     let minutes = plan.map_or_else(|| "30".to_string(), |plan| plan.minutes.to_string());
-    let title = say(caller, "Plan to read", "Plan de lectura", "Plano de leitura");
+    let title = say(
+        caller,
+        "Plan to read",
+        "Plan de lectura",
+        "Plano de leitura",
+    );
     let mut asked = form(&app.manifest, "plan", title, [("minutes", minutes)])?;
     let folders = FOLDERS.iter();
     let folders = folders.map(|(id, _)| Choice::new(*id, folder_name(caller, id)));
@@ -205,8 +210,9 @@ pub fn screen(app: &Bookmarks, caller: &Caller) -> Result<ScreenAnswer, AppError
     if !items.is_empty() {
         let title = say(caller, "Cover", "Portada", "Capa");
         let mut asked = form(&app.manifest, "cover", title, [("private", "false")])?;
-        let named = items.iter().enumerate().take(32);
-        let named = named.map(|(at, item)| Choice::new(at.to_string(), item.title.clone()));
+        // By its number and not its place, which another user may change.
+        let named = items.iter().take(32);
+        let named = named.map(|item| Choice::new(item.id.to_string(), item.title.clone()));
         offer(&mut asked, "bookmark", named.collect());
         blocks.push(asked);
     }
@@ -294,8 +300,10 @@ fn cover(
     person: String,
     request: &ActionRequest,
 ) -> Result<ActionAnswer, AppError> {
-    let at = request.text("bookmark").and_then(|at| at.parse().ok());
-    let title = at.and_then(|at: usize| app.items().get(at).map(|item| item.title.clone()));
+    let id = request.text("bookmark").and_then(|id| id.parse().ok());
+    let items = app.items().clone();
+    let title = items.into_iter().find(|item| Some(item.id) == id);
+    let title = title.map(|item| item.title);
     let Some(title) = title else {
         let why = say(
             caller,
@@ -353,9 +361,11 @@ fn import(
                 title: url.to_string(),
                 url: url.to_string(),
                 added: Some(crate::now()),
+                ..Bookmark::default()
             });
         }
     }
+    crate::number(&mut next);
     let added = next.len() - items.len();
     if let Err(error) = app.save(&next) {
         return Ok(ActionAnswer::failed(error));

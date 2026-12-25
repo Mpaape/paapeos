@@ -40,7 +40,7 @@ pub(crate) fn draw(ctx: &mut Ctx<'_>, blocks: Vec<Block>) -> Result<(), CliError
         title: String::new(),
         blocks,
     };
-    ctx.lines(&render::screen(&screen))
+    ctx.lines(&render::screen_said(&screen, ctx.texts))
 }
 
 pub(crate) fn json_of<T: serde::Serialize>(value: &T) -> Value {
@@ -440,7 +440,7 @@ pub(crate) async fn app(
             if ctx.json {
                 return ctx.json_value(&json_of(&screen));
             }
-            ctx.lines(&render::screen(&screen))
+            ctx.lines(&render::screen_said(&screen, ctx.texts))
         }
         AppCommand::Run {
             id,
@@ -564,7 +564,7 @@ pub(crate) async fn sections(
         if ctx.json {
             return ctx.json_value(&json_of(&screen));
         }
-        return ctx.lines(&render::screen(&screen));
+        return ctx.lines(&render::screen_said(&screen, ctx.texts));
     }
     let sections = client.sections().await?;
     if ctx.json {

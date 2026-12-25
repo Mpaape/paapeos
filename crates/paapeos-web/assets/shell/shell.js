@@ -761,6 +761,12 @@
     });
     return d;
   }
+  /* the first and the last time under a chart; or the names of its calendar periods, each under its point when all are there */
+  function chartTimes(b, times, instants) {
+    const names = b.axis ? b.axis.labels || [] : instants;
+    const each = b.axis && names.length === times && times > 1;
+    return h('div', { class: 'chart-times' + (each ? ' each' : '') + (each && times > 7 ? ' many' : '') }, names.map(name => h('span', {}, name)));
+  }
   function plot(b) {
     const series = b.series || [], range = scale(series, b.style);
     if (!range) return null;
@@ -779,7 +785,7 @@
     return h('figure', { class: 'chart' },
       series.length > 1 ? h('ul', { class: 'chart-key' }, series.map((s, i) => h('li', { class: 'ser' + i }, h('span', {}, s.label)))) : null,
       h('span', {}, value(range[1])), svg, h('span', {}, value(range[0])),
-      h('div', { class: 'chart-times' }, h('span', {}, time(0)), h('span', {}, time(Math.max(0, times - 1)))));
+      chartTimes(b, times, [time(0), time(Math.max(0, times - 1))]));
   }
   function cell(c, ctx, subject) {
     switch (c && c.type) {
@@ -850,8 +856,72 @@
     cover(false);
     return h('div', { class: 'cw' }, el, box);
   }
-  function card(c, ctx) {
-    const kids = [
+  const svgOf = (cls, view, ...paths) => {
+    const ns = 'http://www.w3.org/2000/svg', svg = document.createElementNS(ns, 'svg');
+    for (const [k, v] of [['class', cls], ['viewBox', view], ['aria-hidden', 'true']]) svg.setAttribute(k, v);
+    for (const d of paths) { const p = document.createElementNS(ns, 'path'); p.setAttribute('d', d); svg.append(p); }
+    return svg;
+  };
+  /* ---------- a row of an app (ADR 87): one sign, its words, its value at the end, and how far it is
+     as a line under them. The four marks differ by shape: a ring that is empty, has a check, a dot, two bars ---------- */
+  const RING = 'M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18z';
+  const MARKS = { todo: [], done: ['m7.8 12.4 2.9 2.9 5.5-5.9'], active: ['M12 12h.01'], waiting: ['M9.5 8.8v6.4M14.5 8.8v6.4'] };
+  /* the drawings of the icons, read once when a row names one; a name is only looked for among them */
+  let drawings = null;
+  const readIcons = () => drawings || (drawings = fetch('/shell/assets/icons.svg', { credentials: 'same-origin' })
+    .then(r => r.ok ? r.text() : Promise.reject()).then(text => new DOMParser().parseFromString(text, 'image/svg+xml')).catch(() => { drawings = null; return null; }));
+  function rowIcon(name) {
+    const el = h('span', { class: 'ic sys sg', 'aria-hidden': 'true' });
+    readIcons().then(all => {
+      const one = all && (all.getElementById(name) || all.getElementById('neutral'));
+      if (!one) return;
+      const own = one.getAttribute('class');
+      const from = one.firstElementChild ? one : all.getElementById(own) || one;
+      const svg = svgOf('', '0 0 24 24');
+      for (const part of from.children) svg.append(document.importNode(part, true));
+      el.classList.add('g-' + own);
+      el.append(svg);
+    });
+    return el;
+  }
+  const isRow = c => !!(c.icon || c.mark || c.value);
+  function row(c) {
+    const mark = Object.hasOwn(MARKS, c.mark || '') ? c.mark : null;
+    const [first, ...more] = c.meters || [];
+    const far = first && typeof first.percent === 'number' && isFinite(first.percent) ? Math.round(first.percent) + '%' : '–';
+    return [
+      mark ? svgOf('sg mk-' + mark, '0 0 24 24', RING, ...MARKS[mark]) : c.icon ? rowIcon(c.icon) : null,
+      mark ? h('span', { class: 'vh' }, T['mark_' + mark]) : null,
+      h('strong', { class: 'ct' }, c.title),
+      c.value ? h('span', { class: 'cv' }, c.value) : null,
+      c.eyebrow ? h('span', { class: 'eb' }, c.eyebrow) : null,
+      c.subtitle ? h('span', { class: 'cs' }, c.subtitle) : null,
+      c.status ? pill(c.status.health, c.status.label) : null,
+      ...(c.lines || []).map(l => h('span', { class: 'cl' }, l)),
+      first ? meter(first.percent, `${first.label}: ${far}`) : null,
+      ...more.map(m => h('span', { class: 'cmt' }, h('span', {}, m.label), meter(m.percent, m.label))),
+      cardPicture(c),
+      c.footer ? h('span', { class: 'cf' }, c.footer) : null,
+    ];
+  }
+  /* A board of days (ADR 87): weeks from Monday, or a line for each series. The picture is named by its summary,
+     which is also written under it; a day differs from another by shape. */
+  function days(b) {
+    const series = b.series || [], several = series.length > 1;
+    const at = Date.parse(b.first + 'T00:00:00Z'), from = isNaN(at) ? 0 : (new Date(at).getUTCDay() + 6) % 7;
+    const day = state => h('i', { class: 'dy d-' + (state === 'done' || state === 'rest' ? state : 'none') });
+    const longest = Math.max(0, ...series.map(s => (s.days || []).length));
+    const grid = h('div', { class: several ? 'dg several' : 'dg', role: 'img', 'aria-label': b.summary });
+    if (several) {
+      grid.append(h('b'), ...T.week.map((_, i) => h('span', {}, i < longest ? T.week[(from + i) % 7] : '')));
+      for (const s of series) grid.append(h('b', {}, s.label), ...T.week.map((_, i) => (s.days || [])[i] ? day(s.days[i]) : h('i')));
+    } else {
+      grid.append(...T.week.map(name => h('span', {}, name)), ...Array.from({ length: from }, () => h('i')), ...((series[0] || {}).days || []).map(day));
+    }
+    return [longest ? grid : null, longest ? h('ul', { class: 'dk' }, ['done', 'rest', 'none'].map(state => h('li', {}, day(state), T['days_' + state]))) : null, h('p', { class: 'note' }, b.summary)];
+  }
+  function card(c, ctx, drawn) {
+    const kids = drawn ? row(c) : [
       cardPicture(c),
       c.eyebrow ? h('span', { class: 'eb' }, c.eyebrow) : null,
       h('strong', { class: 'ct' }, c.title),
@@ -1172,9 +1242,13 @@
         (b.facts || []).length ? h('dl', { class: 'facts' }, b.facts.map(f => h('div', {}, h('dt', {}, f.label), h('dd', {}, f.value)))) : null);
       case 'table': return table(b, ctx);
       /* never a picture without its numbers in words */
-      case 'chart': return h('section', { class: 'blk' }, heading(b.title), b.note ? h('p', { class: 'note' }, b.note) : null,
+      case 'chart': return h('section', { class: 'blk cq' }, heading(b.title), b.note ? h('p', { class: 'note' }, b.note) : null,
         b.summary ? [plot(b), h('p', { class: 'note' }, b.summary)] : null);
-      case 'cards': return h('section', { class: 'blk' }, heading(b.title), h('div', { class: 'cards c-' + (b.style || 'panel') }, (b.cards || []).map(c => card(c, ctx))));
+      case 'cards': {
+        const drawn = b.style === 'row' && (b.cards || []).some(isRow);
+        return h('section', { class: drawn ? 'blk cq' : 'blk' }, heading(b.title), h('div', { class: 'cards c-' + (drawn ? 'line' : b.style || 'panel') }, (b.cards || []).map(c => card(c, ctx, drawn))));
+      }
+      case 'days': return h('section', { class: 'blk cq' }, heading(b.title), b.note ? h('p', { class: 'note' }, b.note) : null, days(b));
       case 'notice': {
         const copier = b.code ? h('button', { class: 'lnk', type: 'button' }, '⧉') : null;
         if (copier) { copier.setAttribute('aria-label', T.copy); copier.setAttribute('title', T.copy); copier.addEventListener('click', () => copy(b.code)); }

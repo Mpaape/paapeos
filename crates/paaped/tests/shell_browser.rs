@@ -2412,7 +2412,7 @@ fn walk_fields(browser: &mut Browser, base: &str, app: &Bookmarks, since: Instan
     let icon = example_app::root().join("crates/paapeos-web/assets/icon-192.png");
     std::fs::copy(icon, &picture).expect("a picture");
     browser.eval(&format!(
-        "(f => {{ f.querySelector('[name=\"p.bookmark\"]').value = '0'; f.querySelector('[name=\"p.private\"][value=true]').click(); \
+        "(f => {{ (s => {{ s.value = [...s.options].find(o => o.textContent === 'Page 0').value; }})(f.querySelector('[name=\"p.bookmark\"]')); f.querySelector('[name=\"p.private\"][value=true]').click(); \
          f.querySelector('[type=file]').setAttribute('data-walk', 'file'); }})({cover})"
     ));
     let choose = |browser: &mut Browser, path: &Path| {
@@ -2538,6 +2538,98 @@ fn tap_on(browser: &mut Browser, of: &str) {
     ));
     let (x, y) = (at[0].as_f64().expect("x"), at[1].as_f64().expect("y"));
     browser.tap(x, y);
+}
+
+/// What an app says at a glance (ADR 87), on a small phone in Portuguese: a
+/// row has its mark and its value, a reader hears the mark by its name, the
+/// board of days is also in words, and the chart has days and no instants.
+fn walk_marks(browser: &mut Browser, base: &str) {
+    browser.open(&format!("{base}/shell"));
+    home(browser);
+    open_window(browser, "module:apps");
+    let row = "document.querySelector('#wins .wb .c-line .card')";
+    browser.wait_for(
+        "a row with its mark and its value",
+        &format!(
+            "{row}?.querySelector('svg.mk-todo') && {row}.querySelector('.vh').textContent === 'A fazer' && {row}.querySelector('.cv').textContent.includes('example.org')"
+        ),
+    );
+    browser.wait_for(
+        "the icon of a site",
+        "document.querySelector('#wins .wb .c-line .ic.g-files svg path')",
+    );
+    let board = "document.querySelector('#wins .wb .dg')";
+    let words = browser.eval(&format!(
+        "{board}.closest('.blk').querySelector('p.note:last-child').textContent"
+    ));
+    let words = words.as_str().expect("the summary").to_owned();
+    assert!(words.contains(" de 28 dias feitos, "), "{words}");
+    let first =
+        browser.eval("document.querySelector('#wins .wb .chart-times.each span').textContent");
+    let first = first.as_str().expect("the first label").to_owned();
+    let month = first.split_once(' ').map(|(_, month)| month);
+    assert!(
+        month
+            .is_some_and(|month| "jan fev mar abr mai jun jul ago set out nov dez".contains(month)),
+        "{first}"
+    );
+    let tree = browser.call("Accessibility.getFullAXTree", serde_json::json!({}));
+    let tree = tree.to_string();
+    for said in ["\"A fazer\"", words.as_str()] {
+        assert!(
+            tree.contains(said),
+            "{said} is not in the tree a reader has"
+        );
+    }
+    for (what, name) in [
+        (row, "rows"),
+        (board, "days"),
+        (
+            "document.querySelector('#wins .wb .chart-times.each')",
+            "axis",
+        ),
+    ] {
+        browser.eval(&format!("{what}.scrollIntoView({{ block: 'center' }})"));
+        browser.shot(&format!("360-marks-{name}"));
+    }
+    assert_eq!(
+        browser.eval("(b => b.scrollWidth <= b.clientWidth)(document.querySelector('#wins .wb'))"),
+        true,
+        "something is wider than the window"
+    );
+    browser.nothing_went_wrong("360: the marks of an app");
+
+    // The screen a notice leads to holds the same rows, in a window and as a page.
+    let opens = "[...document.querySelectorAll('#wins .wb [data-kind=app_screen]')].find(b => b.textContent.includes('Para ler'))";
+    browser.wait_for("the row of the screen", opens);
+    browser.eval(&format!("{opens}.click()"));
+    // The seven it began with, and the two the walk of the form added.
+    let marked = |list: &str| {
+        format!(
+            "[...document.querySelectorAll('{list}')].length === 9 && document.querySelector('{list}').textContent.startsWith('A fazer')"
+        )
+    };
+    browser.wait_for(
+        "the rows of the screen",
+        &marked(".appw .place .c-line .card"),
+    );
+    browser.shot("360-marks-screen");
+    for (width, phone) in [(360, true), (1280, false)] {
+        browser.emulate(width, 800, phone, false);
+        browser.open(&format!("{base}/apps/bookmarks/screens/unread"));
+        browser.wait_for("the rows of the page", &marked(".place-blocks .rows .card"));
+        assert_eq!(sticking_out(browser), "", "at {width}");
+        browser.shot(&format!("{width}-marks-page"));
+        browser.open(&format!("{base}/apps"));
+        browser.wait_for(
+            "the board of the page",
+            "document.querySelector('table.days .day.done')",
+        );
+        assert_eq!(sticking_out(browser), "", "at {width}");
+        browser.eval("document.querySelector('table.days').scrollIntoView({ block: 'center' })");
+        browser.shot(&format!("{width}-marks-section"));
+    }
+    browser.nothing_went_wrong("the pages of the marks of an app");
 }
 
 /// What the app refuses is read under the field it names, in the window it
@@ -2884,6 +2976,8 @@ fn the_shell_walks_without_an_error_at_a_desktops_and_a_phones_size() {
     let since = Instant::now();
     walk_form_answers(&mut browser, &lab.url);
     walk_fields(&mut browser, &lab.url, &app, since);
+    browser.emulate(360, 640, true, false);
+    walk_marks(&mut browser, &lab.url);
     walk_places(&mut browser, &lab.url);
 }
 

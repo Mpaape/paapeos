@@ -58,7 +58,7 @@ type on this page.
 | `None` is `null` | No field is skipped. `Option` fields are written as `null` when empty. |
 | Lists are always written | An empty `Vec` is `[]`. |
 | Reading back | A missing `Option` field reads as `null`. A missing list is an **error**: send `[]`. `Card::target` and `Card::image` were added later: a card without them reads as `null`. |
-| Unknown kinds, in Rust | `Block`, `Cell`, `Command`, `Target`, `FieldKind`, `Stream`, `CardStyle`, `ChartStyle` and `Tone` are `#[non_exhaustive]`. Rust code that matches on them in the same process, such as the web renderer, needs a wildcard arm and draws an unknown kind as nothing or as `–`. |
+| Unknown kinds, in Rust | `Block`, `Cell`, `Command`, `Target`, `FieldKind`, `Stream`, `CardStyle`, `ChartStyle`, `Tone`, `Mark`, `DayState` and `Every` are `#[non_exhaustive]`. Rust code that matches on them in the same process, such as the web renderer, needs a wildcard arm and draws an unknown kind as nothing or as `–`. |
 | Unknown kinds, in JSON | Each of those enums has an `Unknown` variant marked `#[serde(other)]`. A screen with an unknown `type`, `style`, `tone`, `action`, `kind` or `stream` still reads: the unknown piece becomes `Unknown` and its fields are dropped. A front end draws an unknown block as nothing, an unknown cell as `–`, an unknown command as its label without a button, an unknown target as plain text, an unknown field kind as a line of text and an unknown stream as output. |
 
 ## Shared values
@@ -235,6 +235,21 @@ A set of cards in one style.
 | Shell | The same, by the class `c-<style>`. A poster of a film or a series that has its picture is not named in words under it: the title is its accessible name, and shows when the picture does not load. The card of a row that leads to all of it stands at the end of the row's heading. |
 | Text and TUI | Heading, then each card. Cards are separated by a blank line, except the ones of `poster` and `shelf`. |
 
+**A row that says it at a glance** ([ADR 87](../adr/0087-the-screen-language-of-an-app.md)).
+When a card of style `row` has an `icon`, a `mark` or a `value`, the list is
+drawn as rows. No other style draws the three.
+
+| Front end | Drawing of a row |
+|---|---|
+| Shell | No box: one sign (the mark, or else the icon), the title, the `value` at the end of its line, the other words under it, and the first `meter` as a line the width of the row, read as its `label` and its percentage. A row that leads somewhere is one button or link, at least 56 high. |
+| Web | The mark as its word before the title, the `value` at the end, each `meter` as a bar. No icon. |
+| Text and TUI | `○` to do, `●` done, `◉` active, `◌` waiting, each with its word, the title, and the values in one column at the end of the first line. |
+
+The marks differ by shape as well as by tone: an empty ring, a ring with a
+check, with a dot, and with two bars. A mark is not a `status`: a thing in
+order has no status, and one that degraded, stopped or has no data has one,
+drawn as on any card.
+
 ### `notice`
 
 Text in place of data: nothing to show, all good, not configured, failed.
@@ -406,7 +421,7 @@ oldest first, `null` where nothing is known.
 ```
 
 **Cleaning.** The server builds every chart through one constructor
-(`presentation::chart::Chart::block`), which refuses nothing and cleans: a
+(`presentation::chart::Chart::block`, or `block_by` for one with an `axis`), which refuses nothing and cleans: a
 number that is not finite becomes `null`, series after the 4th are dropped,
 only the newest 360 points are kept (and `start` moves to match), a `step`
 of 0 becomes 1, and an empty `summary` is written from the points, in the
@@ -416,6 +431,27 @@ average and the peak of the known values ("Now 12 Mbit/s, average 8, peak
 the series ends before the others, and the series' name before each sentence when there are several. A chart an app
 sends is cleaned the same way, its texts cut as every other (the unit at 32
 bytes).
+
+**Calendar periods.** A chart may carry an `axis`
+([ADR 87](../adr/0087-the-screen-language-of-an-app.md)): its points are then
+days, weeks or months one after another, not instants. It is left out of the
+JSON when there is none.
+
+```json
+"axis": { "every": "day", "first": "2027-01-17", "labels": ["17 Jan", "18 Jan"] }
+```
+
+| Field | Type | Meaning |
+|---|---|---|
+| `every` | `Every` | `"day"`, `"week"` or `"month"`. |
+| `first` | `String` | The first day of the first period, `YYYY-MM-DD`; for a month, any day of it. |
+| `labels` | `Vec<String>` | The names of the points in the reader's language, written by the server: one for each up to 14 points, otherwise the first and the last. Up to seven days have the name of the day of the week; more, and weeks, the day and the month; months their name, with the year on the first and where a year begins. |
+
+The server also writes `start` and `step` again, so that a front end which does
+not know `axis` prints a date in the right day or month. With an `every` it does
+not know, or a `first` that is no day, the chart is kept as it was sent, without
+the axis. A front end prints the labels in the place of the first and the last
+time, each under its point when there is one for each, and no zone.
 
 **Scale.** One scale for the whole block, never one per series. It starts at
 zero, except for lines whose every value is far from zero (all on one side
@@ -476,9 +512,46 @@ that does not know the mark draws the form where it stands.
 
 ### `days`
 
-Days one after another, each `done`, `rest` or `none` (nothing was said). The
-type is part of the contract; this version keeps none that an app sends and
-draws none.
+Days one after another, each done, of rest, or without a record
+([ADR 87](../adr/0087-the-screen-language-of-an-app.md)). They are calendar
+days of a person, with no hour and no zone.
+
+| Field | Type | Meaning |
+|---|---|---|
+| `title` | `String` | The heading. Empty means none. |
+| `note` | `Option<String>` | A sentence that explains how to read it. |
+| `first` | `String` | The first day, `YYYY-MM-DD`. |
+| `series` | `Vec<DaySeries>` | One series, drawn as weeks from Monday, or two to eight, a line each. All begin on `first`. |
+| `summary` | `String` | The same content in words. |
+
+`DaySeries` is `{ "label": String, "days": [DayState] }`, and `DayState` is
+`"done"`, `"rest"` or `"none"`. Any other word reads as `"none"`: there is none
+for a day missed, since what was not said was not said.
+
+```json
+{
+  "type": "days",
+  "title": "Last days",
+  "note": null,
+  "first": "2027-04-12",
+  "series": [{ "label": "Walk", "days": ["done", "rest", "none", "done"] }],
+  "summary": "2 of 4 days done, 1 of rest, 1 without a record."
+}
+```
+
+**Cleaning.** `presentation::days::Days::block` refuses nothing: one series
+keeps its newest 92 days and several their newest seven, with `first` moved to
+match; series after the 8th are dropped; an empty `summary` is written in the
+reader's language, a sentence for each series. A `first` that is no day makes
+the block a `notice` that says the app sent a block that could not be read.
+
+A front end tells the three states apart by shape, and always shows the summary.
+
+| Front end | Drawing |
+|---|---|
+| Web | A `<table class="days">` of seven columns, headed by the short names of the days, each cell with its word for a reader; then what each shape is, and the summary. |
+| Visual shell | A grid of discs, `role="img"` named by the summary and not focusable: full, with a line through it, and an outline; then what each is, and the summary. |
+| Text and TUI | `■` done, `▬` rest, `□` no record, seven to a line; then what each is, and the summary. |
 
 ### `secret`
 
@@ -563,6 +636,9 @@ present (use `[]`); the `Option` fields may be `null` or left out.
 | `action` | `Option<Action>` | A button inside the card. |
 | `command` | `Option<CardCommand>` | A button beside the card that asks for something about it: `{ "label": String, "command": Command }`, drawn and confirmed as a `command` cell. Left out when there is none; the terminal interface draws the card alone, and an app's card loses it. |
 | `image` | `Option<String>` | A picture of what the card is about: a path on this server, such as `/api/v1/games/games/7/cover`, never another site's address. A front end ignores anything else (`Card::own_image`), and draws a card without one as before. |
+| `icon` | `Option<String>` | Of a [row](#cards): one of the [names below](#the-icons-of-a-row), drawn before the title. Left out when there is none, as the three that follow. |
+| `mark` | `Option<Mark>` | Of a row: `"todo"`, `"done"`, `"active"` or `"waiting"`, the state of something a person does, in the place of the icon. The front end writes its name. |
+| `value` | `Option<String>` | Of a row: its number or word, at the end, at most 48 bytes. |
 | `picture` | `Option<Picture>` | A picture an app shows, with its words ([`Picture`](#picture)). Left out when there is none. |
 
 ```json
@@ -624,6 +700,28 @@ the terminal draws `–`.
 `{ "label": String, "url": String }`: a link drawn as a button. It only
 opens an address. It never changes anything; changes go through
 `Cell::Command`.
+
+### The icons of a row
+
+The set is `paapeos_core::presentation::icons::ROW_ICONS`. A name is added, never
+removed; one that is not in it is drawn as a neutral shape.
+
+`agents`, `app`, `apps`, `art`, `book`, `books`, `calendar`, `camera`, `chat`,
+`clock`, `code`, `create`, `creative`, `display`, `documents`, `drive`,
+`education`, `family`, `feed`, `file`, `files`, `finance`, `finances`,
+`fitness`, `folder`, `gallery`, `game`, `gamepad`, `games`, `gaming`,
+`graduation`, `group`, `health`, `heart`, `history`, `home`, `house`,
+`household`, `infra`, `interface`, `language`, `launcher`, `learning`,
+`library`, `lock`, `log`, `machines`, `mail`, `meal`, `media`, `message`,
+`messages`, `milestone`, `milestones`, `ml`, `models`, `money`, `monitoring`,
+`network`, `networking`, `news`, `newspaper`, `overview`, `paint`, `palette`,
+`passwords`, `patch`, `people`, `person`, `photo`, `photos`, `picture`,
+`pictures`, `pool`, `project`, `projects`, `pulse`, `reading`, `requests`,
+`roadmap`, `rss`, `ruler`, `scale`, `school`, `screen`, `search`, `security`,
+`server`, `services`, `settings`, `sleep`, `smart-home`, `smart_home`,
+`smarthome`, `storage`, `studio`, `study`, `target`, `time`, `tool`,
+`training`, `update`, `updates`, `upgrade`, `upgrades`, `users`, `vault`,
+`wallet`, `window`
 
 ## `Cell`
 

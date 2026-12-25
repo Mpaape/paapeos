@@ -114,7 +114,35 @@ max_megabytes = 5
 4. **To show a picture**, name it in a card (`"picture": {"id", "alt", "private"}`) and
    serve it at `GET /paapeos/v1/pictures/{id}`, only to the person whose it is.
 
-An app that uses these says `paapeos = ">=0.16.0"` in its manifest.
+An app that uses these says `paapeos = ">=0.17.0"` in its manifest.
+
+### A list a person reads at a glance
+
+Send `cards` of style `row`, and say of each what it is, not how it looks:
+
+```json
+{ "type": "cards", "title": "Today", "style": "row", "cards": [
+  { "title": "Walk", "mark": "active", "value": "3 of 5 km",
+    "meters": [{ "label": "How far", "percent": 60 }] },
+  { "title": "Read", "mark": "todo" }
+] }
+```
+
+- `mark` is the state of something a person does: `todo`, `done`, `active` or
+  `waiting`. `icon` is what the row is about, one of
+  [the names](../reference/blocks.md#the-icons-of-a-row). One of the two is drawn.
+- `value` is the number or the word at the end, at most 48 bytes.
+- The first of `meters` is how far it is.
+- Send a `status` only when something degraded, stopped or has no data. A thing
+  in order says nothing.
+
+For days, list `days` in the widget's `blocks` and send
+[a board](../reference/blocks.md#days): `done`, `rest` or `none`, never "missed".
+For a chart of a person's days, weeks or months, give it an
+[`axis`](../reference/blocks.md#chart) with the first day: paapeOS writes the
+names under the points. In Rust: `row("Walk").mark(Mark::Active)`, `days(..)` and
+`chart_by(Every::Day, "2027-01-17", ..)`. `paapeos app check` says which icon,
+value, board or axis would be cut or dropped.
 
 ### Places
 
@@ -164,6 +192,25 @@ paapeOS asks at most once a minute and keeps `next`; send only what came
 after `after`. An event notifies people only if your manifest says
 `notify = "opt_in"` and `permissions.notify = true`, the operator granted
 `notify`, and the person subscribed to `app:<your id>`.
+
+### Telling one person
+
+Everybody who follows your app reads an event. For what is one person's, add
+`"person"`, with the key their call carried in `X-Paapeos-Person`, and the
+`screen` it leads to:
+
+```json
+{ "id": "due", "key": "lease", "text": "The lease ends on Friday.",
+  "person": "4f1c...", "screen": "unread" }
+```
+
+They read it when they turned **Notices for me** on for your app, and nobody
+else does; you are not told whether they did. Its text stays inside paapeOS: a
+message to their telephone says only your app's name and the event's `title`, so
+write a title that says what kind of thing it is and nothing of the person. Send
+it only when `X-Paapeos-Version` is 0.17.0 or newer, since an older server
+publishes it to everybody
+([the rules](../reference/app-manifest.md#a-notice-for-one-user)).
 
 ## 6. Read back what you were granted
 

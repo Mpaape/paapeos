@@ -608,11 +608,11 @@ impl CommsSettings {
             if rule.topics.is_empty() || rule.to.is_empty() {
                 return Err(format!("{at}: topics and to may not be empty"));
             }
-            if rule
-                .topics
-                .iter()
-                .any(|topic| matches!(topic, crate::events::Topic::Unknown(_)))
-            {
+            if rule.topics.iter().any(|topic| {
+                // What an app says to one person is for no rule.
+                use crate::events::Topic;
+                matches!(topic, Topic::Unknown(_) | Topic::Mine(_))
+            }) {
                 return Err(format!(
                     "{at}: topics are health, actions, apps, tasks, attention or app:<id>"
                 ));

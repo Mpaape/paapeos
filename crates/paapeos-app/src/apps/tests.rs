@@ -18,7 +18,9 @@ mod buttons;
 mod fields;
 mod files;
 mod forms;
+mod marks;
 mod members;
+mod notices;
 mod places;
 
 const LINK: &str = include_str!("../../../paapeos-core/src/apps/manifest/fixtures/link.toml");

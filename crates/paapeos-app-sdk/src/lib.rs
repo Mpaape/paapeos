@@ -22,8 +22,11 @@
 //! A table's row may hold a [`button()`] of one of the app's own actions, and
 //! a [`form()`] asks a person for the values of one: text, a choice, a day, an
 //! exact number, an amount, a photograph or a file. A card may show a
-//! [`picture()`]. A row, a cell or a button leads to another screen of the app
-//! by a [`place()`], and one form of a screen may be its [`main_button()`].
+//! [`picture()`]. A [`row()`] says at a glance what it is, how it stands and
+//! how far it is; [`days()`] is a board of a person's days, and [`chart_by()`]
+//! a chart of them. An [`AppEvent`] may be for one person.
+//! A row, a cell or a button leads to another screen of the app by a
+//! [`place()`], and one form of a screen may be its [`main_button()`].
 //!
 //! An app built on it depends on this crate alone: the screen blocks, the
 //! manifest, `serde` and `serde_json` are re-exported.
@@ -62,6 +65,7 @@ mod button;
 mod bytes;
 mod events;
 mod form;
+mod marks;
 mod place;
 mod protocol;
 #[cfg(feature = "router")]
@@ -72,6 +76,7 @@ pub use button::{button, UndeclaredAction};
 pub use bytes::{picture, FileAnswer, FileSent};
 pub use events::{EventLog, EVENTS_PER_PAGE};
 pub use form::form;
+pub use marks::{chart_by, days, row, utc_day, RowExt};
 pub use place::{main_button, main_opens, place, place_of, UndeclaredScreen};
 pub use protocol::{
     paths, ActionAnswer, ActionRequest, AppError, AppEvent, Caller, EventsAnswer, Outcome,

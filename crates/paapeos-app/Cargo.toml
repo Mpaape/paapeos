@@ -21,6 +21,7 @@ paapeos-core.workspace = true
 percent-encoding = "2"
 serde.workspace = true
 serde_json.workspace = true
+data-encoding = { version = "2", default-features = false, features = ["alloc"] }
 sha2.workspace = true
 # The settings overlay is merged over the file's TOML (ADR 30).
 toml.workspace = true

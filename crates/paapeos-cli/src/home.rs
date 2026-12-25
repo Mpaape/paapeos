@@ -27,7 +27,7 @@ pub(crate) async fn run(
             return ctx.json_value(&serde_json::to_value(home).unwrap_or_default());
         }
         let screen = client.home_screen().await?;
-        return ctx.lines(&render::screen(&screen));
+        return ctx.lines(&render::screen_said(&screen, ctx.texts));
     };
     let action: ActionKind = serde_json::from_value(serde_json::json!(action))
         .ok()

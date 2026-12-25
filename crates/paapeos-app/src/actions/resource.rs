@@ -73,8 +73,16 @@ pub(crate) fn about(id: &str) -> Option<About> {
         // The failures people reported to the server: its operators read them.
         REPORTS_SOLVE => About::Nothing,
         // A person's own things: the use case decides whose they are.
-        MESSAGES_READ | MESSAGES_REPLY | STUDY_NEW_DECK | STUDY_ADD | STUDY_REVIEW
-        | STUDY_DELETE_DECK | STUDY_DELETE_CARD | NOTIFICATIONS_READ | NOTIFICATIONS_CHOOSE
+        MESSAGES_READ
+        | MESSAGES_REPLY
+        | STUDY_NEW_DECK
+        | STUDY_ADD
+        | STUDY_REVIEW
+        | STUDY_DELETE_DECK
+        | STUDY_DELETE_CARD
+        | NOTIFICATIONS_READ
+        | NOTIFICATIONS_CHOOSE
+        | NOTIFICATIONS_CHOOSE_APP
         | MEDIA_REQUEST_CANCEL => About::Nothing,
         // Updates as a whole: the scan, the calendar, the indexes, the
         // programs kept.

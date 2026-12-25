@@ -1166,7 +1166,7 @@ The native actions: `restart_workload`, `pool_enrol`, `pool_submit`,
 `comms_retry`, `network_act`, `networking_speedtest`, `home_act`, `media_watch`, `media_request`, `media_request_cancel`, `media_subtitle`, `gaming_wake`, `gaming_wake_cancel`, `gaming_play`, `gaming_release`, `games_send`, `consoles_select`, `consoles_set`, `consoles_restore`, `messages_read`, `messages_reply`,
 `study_new_deck`, `study_add`, `study_review`, `study_delete_deck`,
 `study_delete_card`, `studio_image_generate`, `studio_video_submit`,
-`studio_build`, `reports_solve`, `notifications_read`, `notifications_choose` and the fourteen `updates_*` actions
+`studio_build`, `reports_solve`, `notifications_read`, `notifications_choose`, `notifications_choose_app` and the fourteen `updates_*` actions
 (ADR 34, ADR 59), each listed while its module is on.
 An app's texts (title, confirmation, parameter labels) are untrusted. An app's
 action [for members](app-manifest.md#actions-of-the-household) is listed only to
@@ -1786,8 +1786,9 @@ request manager is given it:
 
 **Notifications** belong to the caller (a token or a session): nobody is
 subscribed to anything until they `PUT` their topics: `health`, `actions`,
-`apps`, `tasks`, `attention`, `media` or `app:<id>`. A topic whose events the
-caller could not read is refused by name (`403`), and nothing changes. Whoever
+`apps`, `tasks`, `attention`, `media`, `app:<id>` or `mine:<id>`, which is
+[what that app tells the caller alone](app-manifest.md#a-notice-for-one-user) and
+is in no event log. A topic whose events the caller could not read is refused by name (`403`), and nothing changes. Whoever
 asked for a title is told how it ends without subscribing, by a notification of
 kind `message`
 ([ADR 63](../adr/0063-what-is-told-without-being-looked-at.md#what-a-person-is-told-of-their-own-doing)).

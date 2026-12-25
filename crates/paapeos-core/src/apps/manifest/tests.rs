@@ -958,6 +958,14 @@ fn a_form_is_for_a_section_or_a_screen_and_never_for_the_overview() {
 }
 
 #[test]
+fn a_board_of_days_is_for_a_section_or_a_screen_and_never_for_the_overview() {
+    let section = edit(HTTP, "[\"cards\", \"notice\"]", "[\"days\"]");
+    assert!(Manifest::from_toml(&section).is_ok());
+    let overview = edit(HTTP, "blocks = [\"cards\"]", "blocks = [\"days\"]");
+    assert_eq!(refused(&overview).field, "widgets[2].blocks");
+}
+
+#[test]
 fn an_app_cannot_declare_a_structured_parameter() {
     // `object` is for the native actions of the catalog only (ADR 23): an
     // app's parameter is one of the kinds a form can draw.
