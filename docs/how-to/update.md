@@ -46,7 +46,7 @@ before the update is the way back that always works.
 5. **Confirm** the running version at the bottom of the navigation, with
    `paapeos version` or with `GET /api/v1/version`.
 
-## From 0.15.0 to 0.15.1
+## From 0.15.0 to 0.16.0
 
 Whoever is signed in stays signed in, with the same role, and tokens,
 programs, agents and the clients of 0.15.0 go on working. Look at these
@@ -87,10 +87,10 @@ sudo mv /var/lib/paapeos /var/lib/paapeos.after
 sudo cp -a /var/lib/paapeos.before /var/lib/paapeos
 ```
 
-### Without the copy, from 0.15.1 to 0.15.0
+### Without the copy, from 0.16.0 to 0.15.0
 
-0.15.0 opens the state file of 0.15.1, but does not know all that is in it.
-While 0.15.1 still runs:
+0.15.0 opens the state file of 0.16.0, but does not know all that is in it.
+While 0.16.0 still runs:
 
 1. **Under Devices, revoke every device that is signed out.** 0.15.0 does not
    know that a device signed out and was kept, and takes it for signed in. The
@@ -109,7 +109,7 @@ While 0.15.1 still runs:
    `[[auth.tokens]]` when `mode = "token"`.
 
 Then set the previous tag (or binary). Themes and arrangements of the home
-that were saved in 0.15.1 are read as the default ones.
+that were saved in 0.16.0 are read as the default ones.
 
 ### Before 0.9
 
