@@ -15,7 +15,7 @@ use axum::response::{IntoResponse, Redirect, Response};
 use axum::Extension;
 use paapeos_app::screens::programs::{release_file, Reader, ANDROID_KEY, CLIENTS};
 use paapeos_core::presentation::format;
-use paapeos_core::updates::index::{Offers, PROJECT};
+use paapeos_core::updates::index::{Offer, Offers, PROJECT};
 use serde::Deserialize;
 use std::net::SocketAddr;
 
@@ -82,6 +82,9 @@ impl Shelf<'_> {
             return None;
         }
         let version = self.cx.version;
+        if not_released(offer, version, platform) {
+            return None;
+        }
         let name = release_file(key, platform, version)?;
         Some(File {
             href: format!("{RELEASES}/v{version}/{name}"),
@@ -112,6 +115,16 @@ impl Shelf<'_> {
             file: true,
         })
     }
+}
+
+/// Whether the server knows that the release `version` has no such file: it
+/// keeps that very version of the client, without it. A release does not wait
+/// for the programs of macOS, so it may have none.
+fn not_released(offer: Option<&Offer>, version: &str, platform: &str) -> bool {
+    offer.is_some_and(|offer| {
+        offer.version.to_string() == version
+            && offer.files.iter().all(|file| file.platform != platform)
+    })
 }
 
 /// A line that leads to a page of this one.
@@ -401,4 +414,33 @@ pub(crate) async fn file(
     super::updates::send_program(&state, &key, &platform)
         .await
         .unwrap_or_else(|_| not_here())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use paapeos_core::updates::index::OfferFile;
+
+    #[test]
+    fn a_file_the_release_has_not_is_not_linked() {
+        let offer = Offer {
+            key: "desktop".to_string(),
+            name: "Desktop client".to_string(),
+            index: PROJECT.to_string(),
+            version: "1.2.0".parse().unwrap(),
+            page: None,
+            files: vec![OfferFile {
+                platform: "linux-x86_64".to_string(),
+                name: "a".to_string(),
+                url: "/a".to_string(),
+                size: 1,
+                sha256: "a".repeat(64),
+            }],
+        };
+        assert!(not_released(Some(&offer), "1.2.0", "macos-aarch64"));
+        assert!(!not_released(Some(&offer), "1.2.0", "linux-x86_64"));
+        // Of another version, or not kept: nothing is known of this one.
+        assert!(!not_released(Some(&offer), "1.3.0", "macos-aarch64"));
+        assert!(!not_released(None, "1.2.0", "macos-aarch64"));
+    }
 }

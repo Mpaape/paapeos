@@ -45,7 +45,7 @@ fn main() -> Result<(), String> {
     }
     if cli.winget.is_none() {
         files.extend(homebrew(&release)?);
-        files.push(homebrew_desktop(&release)?);
+        files.extend(homebrew_desktop(&release));
     }
     for file in files {
         let path = cli.out.join(&file.name);
