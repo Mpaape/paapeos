@@ -786,6 +786,20 @@ impl Stops {
         self.reached.notify_one();
         self.go.notified().await;
     }
+
+    /// Does `this` once a step has stopped, and lets that one go when it is
+    /// done, or when it turns out to wait for the step.
+    async fn meanwhile<T>(&self, this: impl std::future::Future<Output = T>) -> T {
+        let reached = tokio::time::timeout(Duration::from_secs(5), self.reached.notified());
+        assert!(reached.await.is_ok(), "nothing stopped");
+        tokio::pin!(this);
+        let done = tokio::time::timeout(Duration::from_millis(300), &mut this).await;
+        self.go.notify_one();
+        match done {
+            Ok(done) => done,
+            Err(_) => this.await,
+        }
+    }
 }
 
 #[paapeos_core::async_trait]
@@ -886,20 +900,7 @@ async fn nobody_is_let_in_while_an_approval_is_undone() {
                 _ => lab.uses(&ticket).await,
             }
         };
-        let undoing = async {
-            let reached = stops.reached.notified();
-            let reached = tokio::time::timeout(Duration::from_secs(5), reached).await;
-            assert!(reached.is_ok(), "{what} never stopped");
-            let undo = home.ask("POST", &undo, json!({}));
-            tokio::pin!(undo);
-            // It waits for what is on its way, or is done before it.
-            let done = tokio::time::timeout(Duration::from_millis(300), &mut undo).await;
-            stops.go.notify_one();
-            match done {
-                Ok(undone) => undone,
-                Err(_) => undo.await,
-            }
-        };
+        let undoing = stops.meanwhile(home.ask("POST", &undo, json!({})));
         let (got, undone) = tokio::join!(on_its_way, undoing);
         assert_eq!(undone.status, StatusCode::OK, "{what}: {}", undone.body);
         let session = match what {
@@ -1107,63 +1108,24 @@ async fn what_a_signed_out_session_approved_ends_when_it_is_revoked() {
     }
 }
 
-/// Sessions of which an approver is revoked at the very moment what it
-/// approved is opened.
-#[derive(Default)]
-struct Meanwhile {
-    inner: MemoryStore,
-    revoked: AtomicBool,
-}
-
-#[paapeos_core::async_trait]
-impl SessionStore for Meanwhile {
-    async fn session(&self, id: &str) -> ProviderResult<Option<SessionRecord>> {
-        self.inner.session(id).await
-    }
-    async fn sessions(&self) -> ProviderResult<Vec<SessionRecord>> {
-        self.inner.sessions().await
-    }
-    async fn save(&self, record: &SessionRecord, expected: Option<u64>) -> ProviderResult<bool> {
-        let approver = record.approved_by.as_deref().filter(|_| expected.is_none());
-        if let Some(approver) = approver.filter(|_| self.revoked.load(Ordering::SeqCst)) {
-            self.inner.remove(approver).await?;
-        }
-        self.inner.save(record, expected).await
-    }
-    async fn remove(&self, id: &str) -> ProviderResult<bool> {
-        self.inner.remove(id).await
-    }
-    async fn prune(&self, now: u64) -> ProviderResult<usize> {
-        SessionStore::prune(&self.inner, now).await
-    }
-}
-
-#[paapeos_core::async_trait]
-impl AuditLog for Meanwhile {
-    async fn record(&self, event: paapeos_core::model::AuditEvent) -> ProviderResult<()> {
-        self.inner.record(event).await
-    }
-    async fn recent(&self, limit: usize) -> ProviderResult<Vec<paapeos_core::model::AuditEvent>> {
-        self.inner.recent(limit).await
-    }
-}
-
+/// Whoever comes in at the very moment the approver is revoked ends with it.
 #[tokio::test]
-#[ignore = "does not hold yet: the approver is looked for before the session is opened, not after"]
 async fn a_device_collected_while_its_approver_is_revoked_is_not_let_in() {
-    let store = Arc::new(Meanwhile::default());
-    let server = server(&store, true, &both_tokens());
-    let (phone, _) = sign_in(&server, OPERATOR, PHONE, true).await;
-    let code = ask_for_a_code(&server, "laptop").await;
-    let user_code = code["user_code"].as_str().unwrap();
-    let approved = decide(&server, &phone, user_code, "approve", "operator").await;
-    assert_eq!(approved.status, StatusCode::OK, "{}", approved.body);
-    store.revoked.store(true, Ordering::SeqCst);
-    let collected = poll(&server, code["device_code"].as_str().unwrap()).await;
-    if collected.status == StatusCode::OK {
-        let token = collected.json()["access_token"].clone();
-        let bearer = format!("Bearer {}", token.as_str().unwrap());
-        let me = whoami(&server, ("authorization", &bearer)).await;
-        assert_eq!(me.status, StatusCode::UNAUTHORIZED, "{}", me.body);
+    let stops = Arc::new(Stops::default());
+    let lab = lab_over(&stops.inner, stops.inner.clone(), stops.clone()).await;
+    let (phone, _) = sign_in(&lab.server, OPERATOR, PHONE, true).await;
+    let session = session_id(&lab.server, &phone).await;
+    let home = Home::of(&lab.server, &phone).await;
+    let (waiting, code) = asks(&lab.server, "name=Eva").await;
+    lab.lets_in(&home, &code, json!({})).await;
+    stops.at_opening.store(true, Ordering::SeqCst);
+    let path = format!("/api/v1/sessions/{session}");
+    let bearer = format!("Bearer {OPERATOR}");
+    let headers = [("authorization", bearer.as_str())];
+    let revoking = stops.meanwhile(call(&lab.server, "DELETE", &path, &headers, ""));
+    let (device, revoked) = tokio::join!(lab.comes(&waiting), revoking);
+    assert_eq!(revoked.status, StatusCode::OK, "{}", revoked.body);
+    if let Some(device) = device {
+        assert!(!is_in(&lab.server, &device).await);
     }
 }

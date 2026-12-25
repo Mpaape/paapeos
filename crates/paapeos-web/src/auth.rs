@@ -784,9 +784,10 @@ pub struct Auth {
     /// The passwords of users (ADR 89), once the composition root adds them.
     passwords: Option<Arc<Passwords>>,
     /// Shared by whoever lets a device in, from the look at the session that
-    /// gives its word to the writing; held alone while an approval is undone.
-    /// Nothing is on its way then: what was done before is found and undone,
-    /// and what comes after finds its session ended.
+    /// gives its word to the writing; held alone while an approval is undone
+    /// or a session is revoked. Nothing is on its way then: what was done
+    /// before is found and ends too, and what comes after finds its session
+    /// ended.
     letting_in: Arc<tokio::sync::RwLock<()>>,
 }
 
@@ -2669,6 +2670,7 @@ impl Auth {
         by: &Principal,
         id: &str,
     ) -> Result<Option<AuditEvent>, SessionError> {
+        let _alone = self.letting_in.write().await;
         match &self.sessions {
             Some(sessions) => sessions.revoke(by, id, time::now_unix()).await,
             None => Ok(None),
