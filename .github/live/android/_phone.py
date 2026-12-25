@@ -380,15 +380,23 @@ class Walk:
 
     # What the hand does.
 
-    def open_asleep(self):
-        """Opened, and locked before its window was there."""
+    def open_slowly(self):
+        """Opened, with its window made only after the server answered.
+
+        A telephone takes some tenths of a second to make a web view, and a server near it less to
+        answer. Here the thread that makes it is kept on a processor that others hold meanwhile.
+        """
         self.put_away()
-        key("KEYCODE_SLEEP")
-        until("the telephone to sleep", lambda: "mWakefulness=Awake" not in shell("dumpsys power"), 20)
-        shell(f"am start -a android.intent.action.MAIN -c android.intent.category.LAUNCHER -n {PACKAGE}/.WryActivity")
-        time.sleep(8)
-        key("KEYCODE_WAKEUP")
-        shell("wm dismiss-keyguard")
+        shell(f"""
+            for n in 1 2 3; do taskset 1 nice -n -20 sh -c 'while :; do :; done' & done
+            am start -a android.intent.action.MAIN -c android.intent.category.LAUNCHER -n {PACKAGE}/.WryActivity > /dev/null
+            until pid=$(pidof {PACKAGE}); do :; done
+            until grep -q tokio /proc/$pid/task/*/comm; do :; done
+            taskset -p 1 $pid > /dev/null
+            sleep 6
+            taskset -p ff $pid > /dev/null
+            kill $(jobs -p)
+        """)
 
     def open_from_the_launcher(self):
         """By its icon, in the list of applications."""
@@ -645,10 +653,10 @@ def opened_again(w):
     w.picture("opened-again")
 
 
-@step("opened, and locked at once")
-def asleep(w):
-    """The server answers before the window is there: what comes to the screen is the home, not the page that waits for it."""
-    w.open_asleep()
+@step("opened, with a server that answers before the window is there")
+def answered_first(w):
+    """What comes to the screen is the home, and not the page that waits for it."""
+    w.open_slowly()
     w.tell(f"the home after {w.home(30):.0f} s")
 
 
