@@ -974,7 +974,7 @@ With [`[forward_auth]`](configuration.md#forward_auth) a reverse proxy asks paap
 | `GET /.paapeos/enter?ticket=…` | `302` to the page asked for, with the pass; or `302` to `/login/continue?…&problem=cookie` |
 | Any other path under `/.paapeos/` | `404 {"error":"not_found"}` |
 | A path under one of the entry's `skip` | `200`, with no name |
-| A valid pass, whose session lives and whose person is granted `open` | `200`; with `identity_headers`, also `Remote-User`, `Remote-Name` and `Remote-Groups` |
+| A valid pass, whose session lives and whose person is granted `open` | `200`; with `identity_headers`, also `Remote-User`, `Remote-Name` and `Remote-Groups`, and `Remote-Email` for who has an account at the identity provider |
 | A page being opened | `302` to `/login/continue?to=…&try=…`, with the cookie `__Host-paapeos_try` |
 | Anything else: a script, a program, a frame, a web socket | `401 {"error":"sign_in_required","sign_in":"<address>"}` |
 | The state store cannot be read or written | `503 {"error":"unavailable"}` |
