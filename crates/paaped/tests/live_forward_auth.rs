@@ -378,14 +378,23 @@ async fn proofs(product: &str) {
     // ---- What is not a page goes through too.
     let echo = format!("{WIKI}/echo");
     assert_eq!(echoed(&eva, &echo).await.as_deref(), Ok("hello"));
-    let megabyte = "paapeos/".repeat(128 * 1024);
+    // The application gives back what it is sent while it still reads it.
+    // nginx stops sending a request once its answer has begun, so there it
+    // is given what fits in one piece.
+    let times = if product == "nginx" { 1024 } else { 128 * 1024 };
+    let text = "paapeos/".repeat(times);
     let form = format!("{WIKI}/form");
-    let request = eva
-        .request(Method::POST, &form, &SCRIPT)
-        .body(megabyte.clone());
+    let request = eva.request(Method::POST, &form, &SCRIPT).body(text.clone());
     let kept = eva.send(&form, request).await;
     assert_eq!(kept.status, 200);
-    assert!(kept.body.contains(&megabyte), "{} bytes", kept.body.len());
+    assert!(kept.body.contains(&text), "{} bytes", kept.body.len());
+    // A megabyte arrives to its last byte through each of them: the
+    // application takes the number at its end for what it answers next.
+    let health = format!("{WIKI}/health");
+    let megabyte = format!("{}207", " ".repeat(1024 * 1024));
+    let request = eva.request(Method::POST, &health, &SCRIPT).body(megabyte);
+    assert_eq!(eva.send(&health, request).await.status, 200);
+    assert_eq!(eva.get(&health, &SCRIPT).await.status, 207);
 
     // ---- A member with no grant.
     let ana = Browser::new().holding(&browser_of(&lab, "ana").await);

@@ -465,6 +465,11 @@ A `proxy_set_header` in a location drops the ones of the server block, so the
 location of an application sets its own `Host` besides the lines of the names.
 A location with its own `auth_request off` is not asked about.
 
+nginx stops sending a request once the application has begun to answer it, with
+this check or without. An application that answers while it still reads a large
+upload gets it cut; one that reads the whole request first does not. Traefik and
+Caddy pass both ways at once.
+
 #### Another proxy
 
 Another proxy works too when it does all of this:
