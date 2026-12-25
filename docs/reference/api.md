@@ -701,7 +701,7 @@ Only while `[server] shell = true` (off by default); otherwise every route here 
 
 `PUT /api/v1/shell/prefs` takes the whole document (see [the theme format](theme-format.md)) with a browser session's `X-CSRF-Token`, and answers it as kept, with `server_theme`, the id of the server's default theme, or `422` with `{"error", "code", "field"}` naming what is wrong. `POST /api/v1/shell/themes/check` takes `{"theme"?, "night"?, "accent"?, "base"?, "fix"?}` (without `theme`, the caller's own theme as drawn, by day or by `night`) and answers `{"theme", "variables", "contrast": [{"pair", "ratio", "passes"}], "passes"}`; nothing is kept.
 
-`GET /shell/figure` answers `image/svg+xml`, never kept (`no-store`): the block [`figure`](blocks.md#figure) of that screen, drawn in a box of 390 by 476 units, 824 by 680 with `frame=wide` and 40 by 40 with `frame=mini`. The drawing has no script, no `style` attribute and no address outside this server. A screen the caller's role does not see is `403`, as the screen itself is; one without a figure, one that is not there and an app the caller does not see are all `404` with the same words.
+`GET /shell/figure` answers `image/svg+xml`, never kept (`no-store`): the block [`figure`](blocks.md#figure) of that screen, drawn in a box of 390 by 476 units, 824 by 680 with `frame=wide` and 40 by 40 with `frame=mini`. The wide one of a machine has the other machines beside it. The drawing has no script, no `style` attribute and no address outside this server. A screen the caller's role does not see is `403`, as the screen itself is; one without a figure, one that is not there and an app the caller does not see are all `404` with the same words.
 
 ### Communications
 

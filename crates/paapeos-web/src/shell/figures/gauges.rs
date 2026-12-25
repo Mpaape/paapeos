@@ -226,7 +226,7 @@ fn name(
 ) -> String {
     const SIZE: f64 = 15.0;
     let cut = cut(&thing.name, turn.name);
-    let wide = cut.chars().count() as f64 * SIZE * 0.56;
+    let wide = cut.chars().count() as f64 * SIZE * 0.62;
     let (sin, cos) = angle.to_radians().sin_cos();
     let anchor = match sin {
         sin if sin > 0.35 => Anchor::Start,

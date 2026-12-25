@@ -273,6 +273,21 @@ pub(crate) mod tests {
     }
 
     #[test]
+    fn a_figure_and_the_page_have_one_amber() {
+        use paapeos_core::shell::theme::{builtin, Role};
+        let approved = builtin("cyberpunk").unwrap();
+        let amber = approved.colors.get(Role::Attention).to_string();
+        assert_eq!(amber.to_lowercase(), svg::WARN);
+        // The hatch of a bar is the one of a drawing: its stripe, its step.
+        let sheet = include_str!("../../../assets/shell/shell.css");
+        assert!(sheet.contains(
+            ".bar.ba .ov{background:repeating-linear-gradient(135deg,rgb(8 7 15/.62) 0 1.8px,transparent 1.8px 5px),var(--warn)}"
+        ));
+        assert!(mark::defs()
+            .contains(r##"<rect width="1.8" height="5" fill="#08070f" fill-opacity=".62"/>"##));
+    }
+
+    #[test]
     fn a_wide_kind_is_one_that_is_drawn() {
         let known: Vec<_> = every_kind()
             .iter()

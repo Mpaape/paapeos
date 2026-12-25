@@ -748,7 +748,7 @@ terminal prints `alt`. The television draws none.
 
 `{ "label": String, "percent": Option<f64> }`: a bar from 0 to 100; `null`
 when the provider did not say. Two members may follow (ADR 88), each left out
-when absent and drawn by no front end yet: `limit`, the percent from 1 to 999
+when absent and drawn by the visual shell: `limit`, the percent from 1 to 999
 from which it asks for attention, and `usual`, the two percents it usually is
 between. The web draws the label with a percentage and
 a band word (such as "high") above a bar, and `–` without a bar for `null`;

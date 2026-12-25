@@ -1711,7 +1711,6 @@ fn config_toml(
         .clone()
         .unwrap_or_else(|| format!("http://127.0.0.1:{listen}"));
     let proxies = Value::from_iter(behind.iter().map(|_| "127.0.0.1"));
-    let restarts = day::asked().map_or("", |_| "[actions.allowed_scopes]\ncluster = [\"apps\"]\n");
     let mut text = format!(
         r#"# The shell lab: every service is the fake upstream at {upstream}.
 # Written by `cargo run -p paaped --example shell_lab`; written again at
@@ -1751,7 +1750,6 @@ allowed_hosts = {apps}
 [events]
 retention = 1000
 
-{restarts}
 [home]
 allow = ["light.*", "switch.*", "lock.front_door"]
 
@@ -1838,7 +1836,7 @@ repository = "https://git.example.org/ana/maze.git"
 exports = [{{ preset = "Web", file = "maze.zip" }}, {{ preset = "Linux", file = "maze.x86_64" }}]
 
 [actions.allowed_scopes]
-cluster = ["web", "media"]
+cluster = ["web", "media", "apps"]
 
 [[studio.images.workflows]]
 id = "poster"

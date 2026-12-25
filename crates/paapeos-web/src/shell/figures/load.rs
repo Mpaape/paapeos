@@ -20,6 +20,8 @@ const FLOOR: &str = "#1b0716";
 const READ: f64 = 10.5;
 /// How much of the width is what was, when it is told when a store is full.
 const PAST: f64 = 0.72;
+/// Where the way from one of many to its own figure leaves their circle.
+const LEAVES: f64 = 125.0;
 /// The radius of the least place a finger finds.
 const TOUCH: f64 = 22.0;
 
@@ -71,12 +73,19 @@ pub(super) fn beside(
     };
     let place = place(Frame::Wide);
     let (cx, cy, r) = place.whole;
-    // From the one that is open to its own figure.
-    let angle = at as f64 * 360.0 / things.len().max(1) as f64;
-    let (x, y) = polar(turn.cx, turn.cy, turn.r + 5.0, angle + 34.0);
+    // From the one that is open to its own figure, round the others.
+    let each = 360.0 / things.len().max(1) as f64;
+    let angle = at as f64 * each;
+    let round = |from, to| arc(turn.cx, turn.cy, turn.r + 8.0, from, to);
+    let (turned, leaves) = match angle {
+        angle if angle > 180.0 => (round(LEAVES, angle - each / 2.0), LEAVES),
+        angle if angle < 60.0 && each < 180.0 => (round(angle + each / 2.0, LEAVES), LEAVES),
+        _ => (String::new(), angle.min(90.0) + 34.0),
+    };
+    let (x, y) = polar(turn.cx, turn.cy, turn.r + 8.0, leaves);
     let (to, level) = polar(cx, cy, r + 34.0, 250.0);
     let way = format!(
-        "M{} {}H{}L{} {}H{}",
+        "{turned}M{} {}H{}L{} {}H{}",
         f2(x),
         f2(y),
         f2(x + (to - x) * 0.5),
@@ -178,7 +187,8 @@ fn look(shares: &[f64], r: f64) -> Vec<(usize, f64, f64, f64)> {
     let mut order: Vec<usize> = (0..shares.len()).collect();
     order.sort_by(|a, b| shares[*b].total_cmp(&shares[*a]));
     #[allow(clippy::cast_possible_truncation)]
-    let side = (r / STEP) as i32;
+    let steps = (2.0 * r / STEP) as u32;
+    let grid = || (0..=steps).map(|at| f64::from(at) * STEP - r);
     let mut part = 0.66;
     for _ in 0..30 {
         let mut found: Vec<(usize, f64, f64, f64)> = Vec::new();
@@ -192,9 +202,8 @@ fn look(shares: &[f64], r: f64) -> Vec<(usize, f64, f64, f64)> {
                 let side = (room * room - y * y).max(0.0).sqrt();
                 best = Some((-side.min(r * 0.3), y, 0.0));
             } else {
-                for y in -side..=side {
-                    for x in -side..=side {
-                        let (x, y) = (f64::from(x) * STEP, f64::from(y) * STEP);
+                for y in grid() {
+                    for x in grid() {
                         let away = (x - r * 0.1).hypot(y);
                         let free = x.hypot(y) <= room
                             && best.is_none_or(|(_, _, least)| away < least)

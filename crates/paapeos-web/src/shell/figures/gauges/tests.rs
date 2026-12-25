@@ -166,7 +166,7 @@ fn a_long_name_is_cut_and_stays_in_the_box() {
         for name in drawing(&svg).split("<text ").skip(1) {
             let value = |key: &str| name.split(key).nth(1).unwrap().split('"').next().unwrap();
             let x: f64 = value("x=\"").parse().unwrap();
-            let wide = 11.0 * 15.0 * 0.56;
+            let wide = 11.0 * 15.0 * 0.62;
             let (from, to) = match value("text-anchor=\"") {
                 "start" => (x, x + wide),
                 "end" => (x - wide, x),

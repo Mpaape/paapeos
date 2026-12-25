@@ -508,6 +508,9 @@ td .sub, th .sub { display: block; color: var(--soft); font-size: var(--fs-sm); 
 .answer-values { display: flex; flex-wrap: wrap; gap: 0 var(--sp-6); }
 .answer-values strong { font-family: var(--display); font-size: 60px; font-weight: 830; font-stretch: 125%; line-height: 1.1; letter-spacing: -.03em; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
 .answer-values span { font-size: 20px; font-weight: 650; }
+.measures { display: flex; flex-wrap: wrap; gap: 0 var(--sp-4); }
+.measures a { display: inline-block; min-height: 44px; line-height: 44px; }
+.measures [aria-current] { color: var(--ink); font-weight: 700; text-decoration: none; box-shadow: inset 0 2px var(--accent); }
 .answer h2 { font-size: 20px; font-weight: 700; line-height: 1.3; }
 
 /* ---- Phones and narrow windows ---------------------------------------- */

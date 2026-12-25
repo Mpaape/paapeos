@@ -54,8 +54,9 @@ const DISK: usize = 2;
 
 /// The seconds of one slot of a day that is kept.
 const QUARTER: u64 = 900;
-/// The least readings of a day that say where a measure usually is.
-const USUAL_MIN: usize = 8;
+/// The least readings of a day that say how it went, and where a measure
+/// usually is: two hours of them.
+const ENOUGH: usize = 8;
 /// The share of the memory's limit past which one service is what fills it.
 const LARGE: f64 = 0.3;
 
@@ -95,10 +96,15 @@ impl Day {
             .collect()
     }
 
+    /// Whether enough of the day was read to show how the measure went.
+    fn enough(&self, kind: usize) -> bool {
+        self.0[kind].iter().flatten().count() >= ENOUGH
+    }
+
     /// Where the measure usually is: the middle eight tenths of the day.
     fn usual(&self, kind: usize) -> Option<[f64; 2]> {
         let mut known: Vec<f64> = self.of(kind).into_iter().flatten().collect();
-        if known.len() < USUAL_MIN {
+        if known.len() < ENOUGH {
             return None;
         }
         known.sort_by(f64::total_cmp);
@@ -107,7 +113,7 @@ impl Day {
     }
 
     /// For how many seconds up to `now` the measure is past `limit`; `None`
-    /// when that began before the day did, or is not known.
+    /// when the reading before that is not known, so neither is its start.
     fn over_for(&self, kind: usize, limit: f64, now: u64) -> Option<u64> {
         let slots = self.of(kind);
         let over = slots
@@ -115,7 +121,8 @@ impl Day {
             .rev()
             .take_while(|slot| slot.is_some_and(|value| value > limit))
             .count();
-        (over > 0 && over < slots.len()).then(|| (over as u64 - 1) * QUARTER + now % QUARTER)
+        let start = slots.len().checked_sub(over + 1)?;
+        (over > 0 && slots[start].is_some()).then(|| (over as u64 - 1) * QUARTER + now % QUARTER)
     }
 
     /// For how many seconds up to `now` nothing was read; `None` when that
@@ -376,9 +383,7 @@ fn over_for(tx: &Texts, day: Option<&Day>, kind: usize, now: u64) -> Option<Stri
 fn rows(tx: &Texts, machines: &[Machine], kept: &Kept) -> Block {
     let nothing = Day::default();
     let day = |machine: &Machine| kept.days.get(&machine.name).unwrap_or(&nothing);
-    let past = machines
-        .iter()
-        .any(|machine| !day(machine).0[MEMORY].is_empty());
+    let past = machines.iter().any(|machine| day(machine).enough(MEMORY));
     let mut columns = vec![
         Column::text(tx.t("infra.name")),
         Column::text(tx.t("infra.state")),
@@ -418,12 +423,12 @@ fn rows(tx: &Texts, machines: &[Machine], kept: &Kept) -> Block {
                 },
             ));
             if past {
-                let points = day.of(MEMORY);
-                row.push(if points.is_empty() {
+                row.push(if !day.enough(MEMORY) {
                     Cell::Empty
                 } else {
                     Cell::Trend {
-                        points: points
+                        points: day
+                            .of(MEMORY)
                             .into_iter()
                             .map(|slot| slot.map(|percent| (percent / 100.0).clamp(0.0, 1.0)))
                             .collect(),
@@ -573,14 +578,16 @@ pub fn machine(
     let day = one.day.of(at);
     let full = (at == DISK).then(|| full_in(one.month)).flatten();
     let history = if at == DISK {
-        let points: Vec<_> = one.month.iter().map(|day| day.map(f64::from)).collect();
+        // From the first day that is known.
+        let days = one.month.iter().skip_while(|day| day.is_none());
+        let points: Vec<_> = days.map(|day| day.map(f64::from)).collect();
         (points.len() > 1).then_some(History {
             every: 86_400,
             points,
             full_in: full,
         })
     } else {
-        (!day.is_empty()).then(|| History {
+        one.day.enough(at).then(|| History {
             every: 900,
             points: day.clone(),
             full_in: None,
@@ -687,7 +694,7 @@ pub fn machine(
             style: CardStyle::Row,
             cards: held
                 .iter()
-                .map(|service| card(tx, machine, service, restartable))
+                .map(|service| card(tx, machine, (service, &held), restartable))
                 .collect(),
         }),
     }
@@ -757,10 +764,12 @@ fn note(
 fn card(
     tx: &Texts,
     machine: &Machine,
-    service: &Held,
+    (service, held): (&Held, &[Held]),
     restartable: &dyn Fn(&Workload) -> bool,
 ) -> Card {
     let value = format::bytes(tx.lang, service.bytes);
+    // Its scope only where two are called the same.
+    let twice = held.iter().filter(|one| one.name == service.name).count() > 1;
     let mut said = match machine.memory_total_bytes {
         Some(total) => tx.with(
             "figure.used_memory",
@@ -781,7 +790,7 @@ fn card(
     }
     Card {
         title: service.name.to_string(),
-        subtitle: Some(service.scope.to_string()).filter(|scope| !scope.is_empty()),
+        subtitle: twice.then(|| service.scope.to_string()),
         lines: Some(said.trim().to_string())
             .filter(|said| !said.is_empty())
             .into_iter()

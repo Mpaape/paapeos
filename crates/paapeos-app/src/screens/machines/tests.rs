@@ -185,7 +185,11 @@ fn what_is_kept_says_since_when_and_where_it_usually_is() {
         note(&machines, day(9)),
         "O limite é 85%. Acima dele há 2 h."
     );
-    // Since before the day began: since when is not known.
+    // On a server that just began, or since before the day: not known.
+    let mut new = day(3);
+    new.0[MEMORY][..93].fill(None);
+    assert_eq!(note(&machines, new.clone()), "O limite é 85%.");
+    assert!(!new.enough(MEMORY), "three readings are no day");
     assert_eq!(note(&machines, day(96)), "O limite é 85%.");
     let mut stopped = machines.clone();
     stopped[2] = silent("gama");

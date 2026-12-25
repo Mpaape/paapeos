@@ -3457,9 +3457,9 @@ fn walk_machines(browser: &mut Browser, base: &str) {
         serde_json::json!([
             ["alfa", "61%", 3, 0, 0],
             ["beta", "71%", 3, 0, 0],
-            ["gama", "94%", 3, 1, 1],
             ["delta", "71%", 3, 0, 0],
-            ["eco", "58%", 3, 0, 0]
+            ["eco", "58%", 3, 0, 0],
+            ["gama", "94%", 3, 1, 1]
         ])
     );
     let hatched = browser.eval(
@@ -3500,14 +3500,13 @@ fn walk_machines(browser: &mut Browser, base: &str) {
         passed,
         [
             "machine:beta",
-            "machine:gama",
             "machine:delta",
             "machine:eco",
+            "machine:gama",
             "machine:alfa"
         ]
     );
-    browser.key("ArrowRight", 39, 0);
-    browser.key("ArrowRight", 39, 0);
+    browser.key("ArrowLeft", 37, 0);
     assert_eq!(
         browser.eval("document.activeElement.getAttribute('aria-label')"),
         "gama: processador 57%, memória 94%, disco 63%, acima do limite"
@@ -3585,16 +3584,41 @@ fn walk_machines(browser: &mut Browser, base: &str) {
 
     // The next one takes its place, and back leads to it among them.
     browser.key("PageDown", 34, 0);
-    one_machine(browser, "delta", 0);
-    browser.shot("390-machine-delta");
+    one_machine(browser, "alfa", 0);
+    browser.shot("390-machine-alfa");
+    browser.key("PageUp", 33, 0);
+    one_machine(browser, "gama", 8);
+    browser.key("PageUp", 33, 0);
+    one_machine(browser, "eco", 0);
     browser.key("Escape", 27, 0);
     browser.wait_for(
-        "the machines, and the focus on delta",
-        "document.querySelectorAll('.fr .alvos [role=button]').length === 5 && document.activeElement.dataset.open === 'machine:delta'",
+        "the machines, and the focus on eco",
+        "document.querySelectorAll('.fr .alvos [role=button]').length === 5 && document.activeElement.dataset.open === 'machine:eco'",
     );
     browser.key("Escape", 27, 0);
     browser.wait_for("the home", "!document.querySelector('#wins>*')");
     browser.nothing_went_wrong("the machines on a telephone");
+
+    // With a day kept, which takes hours to read: where each usually is, and
+    // the line of it under the bars.
+    browser.open(&format!("{base}/shell"));
+    home(browser);
+    browser.eval(
+        "(() => { const ask = window.fetch; window.fetch = async (path, how) => { const got = await ask(path, how); if (path !== '/api/v1/ui/infra') return got; \
+         const screen = await got.json(), table = screen.blocks.find(b => b.type === 'table'); table.columns.splice(5, 0, { label: 'Memória, 24 h', numeric: false }); \
+         table.rows.forEach((row, at) => { row.forEach(c => { if (c.type === 'meter') c.usual = [c.percent * .7, Math.min(c.percent * 1.12, 96)]; }); \
+         row.splice(5, 0, { type: 'trend', label: 'Memória, 24 h', points: Array.from({ length: 96 }, (_, i) => i < 4 ? null : .5 + .2 * Math.sin(i / 9 + at)) }); }); \
+         return new Response(JSON.stringify(screen)); }; })()",
+    );
+    open_window(browser, "module:infra");
+    browser.wait_for("the machines", "document.querySelector('#wins .fr .alvos')");
+    browser.click("the list", ".fr .lst");
+    browser.wait_for("the list at rest", AT_REST);
+    browser.shot("390-machines-day");
+    assert_eq!(
+        browser.eval("[document.querySelectorAll('.fr .rw .us').length, document.querySelectorAll('.fr .rw .trend').length, document.querySelector('.fr .leg').textContent]"),
+        serde_json::json!([15, 5, "Processador · Memória · Disco · Memória, 24 h"])
+    );
 
     // A narrow telephone: the tapes and the answer fit.
     browser.emulate(360, 640, true, true);
@@ -3672,7 +3696,7 @@ fn the_machines_are_drawn_against_their_limits() {
         let said = if day == "calm" {
             serde_json::json!([0, 0, "Dentro do limite"])
         } else {
-            serde_json::json!([2, 1, "delta não responde"])
+            serde_json::json!([3, 1, "delta não responde"])
         };
         assert_eq!(browser.eval(marks), said, "{day}");
         let one = if day == "calm" { "gama" } else { "delta" };
