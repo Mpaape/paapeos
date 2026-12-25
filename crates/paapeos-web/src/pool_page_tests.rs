@@ -662,7 +662,7 @@ async fn an_operator_submits_and_cancels_a_task_and_a_viewer_cannot() {
     assert_eq!(form.status, StatusCode::OK);
     assert!(form.body.contains(&in_page(SUBMIT)));
     assert!(form.body.contains("type=\"hidden\" name=\"key\""));
-    assert!(form.body.contains("<option value=\"build\""));
+    assert!(form.body.contains("value=\"build\""));
 
     // Without a name, the form comes back with the error on that field.
     let mut fields = task_fields("key-of-the-test-0001");

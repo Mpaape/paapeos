@@ -164,7 +164,7 @@ mod tests {
             id,
             title: title.into(),
             url: String::new(),
-            added: None,
+            ..Bookmark::default()
         };
         // Two of a list written before they had a number.
         let mut items = vec![kept("a/b ? é", 0), kept("Docs", 7), kept("Maps", 0)];

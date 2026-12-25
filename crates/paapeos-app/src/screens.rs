@@ -5,15 +5,17 @@
 //! shown when something is not configured come from the adapter registry, so
 //! this file names no product either.
 
+use crate::sign_in::{Of, SignIn};
 use crate::{
     Attention, AttentionKind, Code, Infra, MachineLearning, Media, MediaSource, ModelSource,
     Monitoring, Network, Overview, Storage, Vault,
 };
+use paapeos_core::exposure::reach::SignInState;
 use paapeos_core::media_requests::{Followed, Kind as RequestKind, Progress};
 use paapeos_core::model::{
     Agent, App, AppSource, Check, Disk, DnsOutcome, Downloads, Health, Indexers, IngressRoute,
     Jobs, LoadBalancer, Machine, ModelTransfer, ModelTransferState, Module, Pool, Principal,
-    Requests, Subtitles, VolumeClaim, Wanted, Workload, WorkloadKind, WorkloadVerb,
+    Requests, SignInMark, Subtitles, VolumeClaim, Wanted, Workload, WorkloadKind, WorkloadVerb,
 };
 use paapeos_core::presentation::format;
 use paapeos_core::presentation::i18n::{I18n, Lang, TextKey};
@@ -301,6 +303,25 @@ fn attention_card(tx: &Texts, item: &Attention) -> Card {
     }
 }
 
+/// A mark in a table: what is open beside stands out, and says where.
+fn sign_in_cell(tx: &Texts, mark: &SignInMark) -> Cell {
+    let (state, sentence) = crate::sign_in::words(tx.i18n, tx.lang, mark);
+    let health = match mark.state {
+        SignInState::Required => Health::Up,
+        SignInState::Beside => Health::Down,
+        _ => Health::Unknown,
+    };
+    match sentence {
+        Some(sentence) => Cell::Warning {
+            text: format!("{state}. {sentence}"),
+        },
+        None => Cell::Status {
+            health,
+            label: state,
+        },
+    }
+}
+
 fn apps_block(tx: &Texts, title: String, data: &Section<Vec<App>>) -> Block {
     tx.section(title, data, APPS_HINT.to_string(), |title, apps| {
         if apps.is_empty() {
@@ -317,6 +338,14 @@ fn apps_block(tx: &Texts, title: String, data: &Section<Vec<App>>) -> Block {
                     // Someone may know an app is there and not where (ADR 49).
                     subtitle: (!app.url.is_empty()).then(|| host_of(&app.url).to_string()),
                     status: Some(tx.status(app.health)),
+                    lines: app
+                        .sign_in
+                        .as_ref()
+                        .map(|mark| {
+                            let (state, sentence) = crate::sign_in::words(tx.i18n, tx.lang, mark);
+                            [Some(state), sentence].into_iter().flatten().collect()
+                        })
+                        .unwrap_or_default(),
                     url: (!app.url.is_empty()).then(|| app.url.clone()),
                     ..Card::default()
                 })
@@ -1973,7 +2002,17 @@ pub fn services(
     tx: &Texts,
     services: &[ServiceStatus],
     trends: &HashMap<String, Vec<Health>>,
+    sign_ins: &[SignIn],
 ) -> Screen {
+    let mark_of = |id: &str| {
+        sign_ins
+            .iter()
+            .find(|seen| matches!(&seen.of, Of::Service(of) if of == id))
+    };
+    // The column is there only when an entry names one of these.
+    let marked = services
+        .iter()
+        .any(|status| mark_of(&status.service.id).is_some());
     let mut blocks = Vec::new();
     if services.is_empty() {
         blocks.push(Block::Notice {
@@ -1996,6 +2035,7 @@ pub fn services(
                 Column::text(tx.t("services.state")),
             ]
             .into_iter()
+            .chain(marked.then(|| Column::text(tx.t("forward.column.sign_in"))))
             .chain((!trends.is_empty()).then(|| Column::text(tx.t("services.history"))))
             .collect(),
             rows: services
@@ -2019,6 +2059,12 @@ pub fn services(
                         Cell::optional(service.runs_on.as_deref()),
                         tx.status_cell(status.health),
                     ];
+                    if marked {
+                        row.push(
+                            mark_of(&service.id)
+                                .map_or(Cell::Empty, |seen| sign_in_cell(tx, &seen.mark())),
+                        );
+                    }
                     if !trends.is_empty() {
                         row.push(
                             trends
@@ -2202,7 +2248,7 @@ mod tests {
                         status: Section::NotConfigured,
                     },
                 ),
-                services(tx, &[], &HashMap::new()),
+                services(tx, &[], &HashMap::new(), &[]),
                 pool::overview(tx, &pool::PoolOverview::off(0)),
                 security::overview(tx, &paapeos_core::exposure::View::default()),
             ]
@@ -2295,7 +2341,12 @@ mod tests {
     fn the_map_names_modules_in_the_reader_language() {
         let i18n = I18n::load().unwrap();
         let screen = with(Lang::Pt, &[], |tx| {
-            services(tx, &[status("films", Some("http://m"))], &HashMap::new())
+            services(
+                tx,
+                &[status("films", Some("http://m"))],
+                &HashMap::new(),
+                &[],
+            )
         });
         let Block::Table { rows, .. } = &screen.blocks[0] else {
             panic!("a table of services");
@@ -2317,7 +2368,7 @@ mod tests {
 
     #[test]
     fn an_empty_registry_says_how_to_add_a_service() {
-        let screen = with(Lang::En, &[], |tx| services(tx, &[], &HashMap::new()));
+        let screen = with(Lang::En, &[], |tx| services(tx, &[], &HashMap::new(), &[]));
         assert!(matches!(
             &screen.blocks[0],
             Block::Notice { tone: Tone::NotConfigured, code: Some(code), .. } if code.contains("[[services]]")
@@ -2393,6 +2444,7 @@ mod tests {
             category: String::new(),
             source,
             health: Health::Unknown,
+            sign_in: None,
         };
         assert_eq!(
             display_name(&app("git.example.test", AppSource::Discovered)),
@@ -2857,7 +2909,7 @@ mod tests {
             vec![Health::Up, Health::Down, Health::Unknown, Health::Up],
         )]);
         let screen = with(Lang::En, &[], |tx| {
-            services(tx, &[status("films", None)], &trends)
+            services(tx, &[status("films", None)], &trends, &[])
         });
         let Some(Block::Table { columns, rows, .. }) = screen.blocks.first() else {
             panic!("a table of services");
@@ -2871,7 +2923,7 @@ mod tests {
             })
         );
         let screen = with(Lang::En, &[], |tx| {
-            services(tx, &[status("films", None)], &HashMap::new())
+            services(tx, &[status("films", None)], &HashMap::new(), &[])
         });
         let Some(Block::Table { columns, .. }) = screen.blocks.first() else {
             panic!("a table of services");

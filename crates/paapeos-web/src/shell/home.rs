@@ -9,8 +9,9 @@
 //! Services explorer), not groups.
 
 use super::icons;
+use paapeos_app::sign_in::{Of, SignIn};
 use paapeos_core::apps::{AppState, InstalledApp};
-use paapeos_core::model::{App, Audience, Health, Module, Principal};
+use paapeos_core::model::{App, Audience, Health, Module, Principal, SignInMark};
 use paapeos_core::sections::SectionCatalog;
 use paapeos_core::service::ServiceStatus;
 use paapeos_core::shell::prefs::Arrangement;
@@ -72,6 +73,8 @@ pub(crate) struct Item {
     /// Words that find it besides its name: its kind of service, its
     /// group's name.
     pub words: Vec<String>,
+    /// How its sign-in stands, when `[forward_auth.apps]` names it.
+    pub sign_in: Option<SignInMark>,
 }
 
 /// One group of the home screen.
@@ -92,6 +95,11 @@ impl Group {
     pub(crate) fn mark(&self, items: &[Item]) -> Option<Health> {
         worst(self.items.iter().filter_map(|i| items[*i].health))
     }
+}
+
+/// The mark of the entry whose rule is of what `is` recognises.
+fn of_entry(entries: &[SignIn], is: impl Fn(&Of) -> bool) -> Option<SignInMark> {
+    entries.iter().find(|entry| is(&entry.of)).map(SignIn::mark)
 }
 
 /// The worst health that deserves a mark (degraded or down).
@@ -135,6 +143,8 @@ pub(crate) struct Sources<'a> {
     pub apps: &'a [App],
     /// The installed apps.
     pub installed: &'a [InstalledApp],
+    /// The applications of `[forward_auth.apps]` the caller sees.
+    pub sign_ins: &'a [SignIn],
     /// The translated name of the infrastructure map.
     pub topology_name: &'a str,
     /// The translated name of films and series, for whoever has some to open
@@ -277,6 +287,7 @@ pub(crate) fn build(src: &Sources<'_>, arrangement: &Arrangement) -> Home {
                 health: None,
                 open: Open::Module(module),
                 words: words_of(module),
+                sign_in: None,
             });
             if module == Module::Infra && lab {
                 items.push(Item {
@@ -287,6 +298,7 @@ pub(crate) fn build(src: &Sources<'_>, arrangement: &Arrangement) -> Home {
                     health: None,
                     open: Open::Topology,
                     words: vec!["topology topologia diagram diagrama network rede red vlan".into()],
+                    sign_in: None,
                 });
             }
         } else {
@@ -298,6 +310,7 @@ pub(crate) fn build(src: &Sources<'_>, arrangement: &Arrangement) -> Home {
                 health: None,
                 open: Open::Section(section.id.as_str().to_string()),
                 words: vec![section.id.as_str().to_string()],
+                sign_in: None,
             });
         }
         groups.push(Group {
@@ -318,6 +331,7 @@ pub(crate) fn build(src: &Sources<'_>, arrangement: &Arrangement) -> Home {
             health: None,
             open: Open::Titles,
             words: words_of_titles(),
+            sign_in: None,
         });
     }
     if let Some(name) = src.requests_name {
@@ -329,6 +343,7 @@ pub(crate) fn build(src: &Sources<'_>, arrangement: &Arrangement) -> Home {
             health: None,
             open: Open::Requests,
             words: words_of_requests(),
+            sign_in: None,
         });
     }
     // The services of the registry: the real apps, with their logos. A
@@ -366,6 +381,19 @@ pub(crate) fn build(src: &Sources<'_>, arrangement: &Arrangement) -> Home {
             health: Some(status.health),
             open,
             words: vec![info.adapter.clone(), info.id.clone()],
+            // Of its entry, or of the link that leads to the same place.
+            sign_in: of_entry(
+                src.sign_ins,
+                |of| matches!(of, Of::Service(id) if *id == info.id),
+            )
+            .or_else(|| {
+                let url = info.url.as_deref()?.trim_end_matches('/');
+                let linked = src
+                    .apps
+                    .iter()
+                    .find(|app| app.url.trim_end_matches('/') == url)?;
+                linked.sign_in.clone()
+            }),
         });
     }
     // Web apps the registry does not already show.
@@ -397,6 +425,7 @@ pub(crate) fn build(src: &Sources<'_>, arrangement: &Arrangement) -> Home {
             health: Some(app.health),
             open,
             words: vec![app.category.clone(), app.name.clone()],
+            sign_in: app.sign_in.clone(),
         });
     }
     // Installed apps the caller sees, in the section their manifest names.
@@ -430,6 +459,10 @@ pub(crate) fn build(src: &Sources<'_>, arrangement: &Arrangement) -> Home {
             health: installed.health,
             open,
             words: vec![info.id.as_str().to_string()],
+            sign_in: of_entry(
+                src.sign_ins,
+                |of| matches!(of, Of::App(id) if id == info.id.as_str()),
+            ),
         });
     }
     // The shell's own apps; Services shows the lab's machinery.
@@ -442,6 +475,7 @@ pub(crate) fn build(src: &Sources<'_>, arrangement: &Arrangement) -> Home {
             health: None,
             open: Open::Services,
             words: vec!["services".into()],
+            sign_in: None,
         });
     }
     items.push(Item {
@@ -452,6 +486,7 @@ pub(crate) fn build(src: &Sources<'_>, arrangement: &Arrangement) -> Home {
         health: None,
         open: Open::Settings,
         words: vec!["settings".into(), "theme".into()],
+        sign_in: None,
     });
     // On a phone the system menu is not on the bar: whoever approves a new
     // device or takes one off finds them here, whatever their role.
@@ -479,6 +514,7 @@ pub(crate) fn build(src: &Sources<'_>, arrangement: &Arrangement) -> Home {
             health: None,
             open: Open::Page(page),
             words: vec![words.into()],
+            sign_in: None,
         });
     }
     for own in &arrangement.groups {
@@ -608,6 +644,7 @@ mod tests {
                 services,
                 apps,
                 installed: &[],
+                sign_ins: &[],
                 topology_name: "Topologia do lab",
                 titles_name: None,
                 requests_name: None,
@@ -699,6 +736,7 @@ mod tests {
             category: "media".into(),
             source: AppSource::Declared,
             health: Health::Up,
+            sign_in: None,
         }];
         let built = home(&services, &apps, &Arrangement::default());
         let media = built.groups.iter().find(|g| g.id == "media").unwrap();
@@ -742,6 +780,7 @@ mod tests {
             category: "family".into(),
             source: AppSource::Declared,
             health: Health::Up,
+            sign_in: None,
         };
         // The last two are known by name alone; one of them is a service.
         let apps = [
@@ -756,6 +795,7 @@ mod tests {
                 services: &services,
                 apps: &apps,
                 installed: &[],
+                sign_ins: &[],
                 topology_name: "Topology",
                 titles_name: Some("Films and series"),
                 requests_name: None,
@@ -809,6 +849,7 @@ mod tests {
             category: category.into(),
             source: AppSource::Declared,
             health: Health::Up,
+            sign_in: None,
         };
         for (category, group) in [
             ("mídia", Some("media")),
@@ -836,6 +877,7 @@ mod tests {
                 services: &[],
                 apps: &[],
                 installed: &[],
+                sign_ins: &[],
                 topology_name: "Topologia do lab",
                 titles_name: Some("Filmes e séries"),
                 requests_name: None,

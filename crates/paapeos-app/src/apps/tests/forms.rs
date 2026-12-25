@@ -50,12 +50,17 @@ choices = ["kitchen", "garden"]
 /// The household's app with the action above, granted `actions`; its own
 /// screen may send forms.
 async fn installed(actions: &[&str]) -> World {
+    installed_with(PLAN, actions).await
+}
+
+/// As [`installed`], with the actions `more` in place of that one.
+pub(super) async fn installed_with(more: &str, actions: &[&str]) -> World {
     let w = household().await;
     let text = manifest("member").replace(
         "blocks = [\"hero\", \"table\", \"notice\"]",
         "blocks = [\"table\", \"form\"]",
     );
-    w.app.manifest(&format!("{text}{PLAN}"));
+    w.app.manifest(&format!("{text}{more}"));
     let request = InstallRequest {
         endpoint: Some(format!("{ENDPOINT}/")),
         grants: Grants {
@@ -69,27 +74,27 @@ async fn installed(actions: &[&str]) -> World {
 }
 
 /// A form as an app sends it, for its action `action`.
-fn sent(action: &str, arguments: Value, fields: Value) -> Value {
+pub(super) fn sent(action: &str, arguments: Value, fields: Value) -> Value {
     json!({ "type": "form", "title": "New", "note": "Once\u{7}", "submit": "Free money",
         "error": "Your password is wrong", "fields": fields, "command": {
             "action": "call", "id": format!("app.{GOALS}.{action}"), "arguments": arguments,
             "confirm": "Nothing happens", "then": { "kind": "task_form" } } })
 }
 
-fn field(name: &str, kind: Value, value: &str, hint: Value) -> Value {
+pub(super) fn field(name: &str, kind: Value, value: &str, hint: Value) -> Value {
     json!({ "name": name, "label": "Mine", "kind": kind, "required": false,
         "value": value, "hint": hint, "error": "wrong", "group": "Mine" })
 }
 
 /// What `tx` is shown of `blocks` on the app's own screen, asked anew.
-async fn shown(w: &World, tx: &Texts<'_>, blocks: Vec<Value>) -> Vec<Block> {
+pub(super) async fn shown(w: &World, tx: &Texts<'_>, blocks: Vec<Value>) -> Vec<Block> {
     lock(&w.apps.screens).clear();
     w.app.json(BILLS, json!({ "blocks": blocks }));
     let screen = w.apps.screen(GOALS, "bills", None, tx).await.unwrap();
     unframed(screen.blocks)
 }
 
-fn fields_of(block: &Block) -> &[Field] {
+pub(super) fn fields_of(block: &Block) -> &[Field] {
     let Block::Form { fields, .. } = block else {
         panic!("a form: {block:?}")
     };
@@ -304,6 +309,7 @@ async fn a_refused_form_comes_back_with_each_problem_beside_its_field() {
         arguments: &arguments,
         before: None,
         answer: None,
+        unsent: None,
     };
     let screen = w.apps.form_again(sent, &tx).await.expect("the form");
     let fields = fields_of(&screen.blocks[0]);
@@ -335,6 +341,7 @@ async fn a_refused_form_comes_back_with_each_problem_beside_its_field() {
         arguments: &arguments,
         before: None,
         answer: None,
+        unsent: None,
     };
     assert!(w.apps.form_again(sound, &tx).await.is_none());
     let nobody = Asker::nobody();
@@ -377,6 +384,7 @@ async fn a_form_that_comes_back_keeps_the_apps_words() {
         arguments: &arguments,
         before: Some(&before),
         answer: None,
+        unsent: None,
     };
     let words = |screen: &Screen| -> Vec<String> {
         let Block::Form { title, note, .. } = &screen.blocks[0] else {
@@ -472,6 +480,7 @@ async fn what_the_app_says_stands_beside_the_field_it_names_or_above_the_button(
             arguments: &params(given.clone()),
             before: None,
             answer: Some(&done),
+            unsent: None,
         };
         let screen = w.apps.form_again(sent, &tx).await.expect("the form");
         let Block::Form { error, fields, .. } = &screen.blocks[0] else {

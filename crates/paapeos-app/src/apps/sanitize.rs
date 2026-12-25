@@ -21,6 +21,7 @@
 //! screen has: the core reads one from the pieces (ADR 88), and a figure an
 //! app sends is dropped too.
 
+use super::files::picture_path;
 use super::{asks, forms, Question};
 use crate::screens::Texts;
 use paapeos_core::apps::{is_web_url, ActionDeclaration, BlockKind, Given, InstalledApp};
@@ -31,7 +32,7 @@ pub use paapeos_core::presentation::format::clean_to;
 use paapeos_core::presentation::icons::{icon_name, ROW_VALUE_MAX};
 use paapeos_core::presentation::ui::{
     Action, Block, Card, CardStyle, Cell, ChartStyle, Column, Command, DaySeries, Fact, Mark,
-    Meter, Named, Series, SeriesKind, Status, Target, Tone,
+    Meter, Named, Picture, Series, SeriesKind, Status, Target, Tone,
 };
 use serde_json::{Map, Value};
 
@@ -45,6 +46,10 @@ pub const TEXT_MAX_BYTES: usize = 2048;
 pub const SMALL_LIST_MAX: usize = 16;
 /// The most points of a trend.
 pub const POINTS_MAX: usize = 64;
+/// The most pictures a screen keeps.
+pub const PICTURES_MAX: usize = 12;
+/// The most bytes of what a picture shows, in words.
+const ALT_MAX: usize = 120;
 /// The most bytes of one value in a button's question.
 const ASKED_VALUE_MAX: usize = 100;
 /// The percents a meter may have as its limit (ADR 88).
@@ -317,7 +322,25 @@ fn row_value(value: &str) -> String {
     clean_to(value, room)
 }
 
-fn card(card: Card, reader: &Reader<'_>) -> Card {
+/// The picture of a card, at the address the core serves it from; `None` for
+/// one without a good id, or past what a screen keeps.
+fn picture(sent: Option<&Picture>, reader: &Reader<'_>, pictures: &mut usize) -> Option<Picture> {
+    let sent = sent?;
+    let path = picture_path(reader.app.id().as_str(), sent.id.as_deref()?)?;
+    if *pictures >= PICTURES_MAX {
+        return None;
+    }
+    *pictures += 1;
+    Some(Picture {
+        id: None,
+        path: Some(path),
+        alt: clean_to(&sent.alt, ALT_MAX),
+        private: sent.private,
+    })
+}
+
+fn card(card: Card, reader: &Reader<'_>, pictures: &mut usize) -> Card {
+    let picture = picture(card.picture.as_ref(), reader, pictures);
     Card {
         title: clean(&card.title),
         eyebrow: card.eyebrow.as_deref().map(clean),
@@ -358,15 +381,18 @@ fn card(card: Card, reader: &Reader<'_>) -> Card {
                 url,
             })
         }),
-        // An app has no picture served by paapeOS to point at.
-        image: None,
+        // For a front end that reads no `picture`: a private one it is not
+        // to draw is not named here.
+        image: picture
+            .as_ref()
+            .filter(|picture| !picture.private)
+            .and_then(|picture| picture.path.clone()),
         // A name of the front end's own set; one it does not know is its
         // neutral shape, so only the form is asked here.
         icon: card.icon.filter(|name| icon_name(name).is_some()),
         mark: card.mark.filter(|mark| *mark != Mark::Unknown),
         value: card.value.map(|value| row_value(&value)),
-        // Kept by the change that brings the fields and pictures (ADR 87).
-        picture: None,
+        picture,
     }
 }
 
@@ -375,6 +401,7 @@ fn card(card: Card, reader: &Reader<'_>) -> Card {
 struct Kept {
     buttons: usize,
     forms: usize,
+    pictures: usize,
     /// Whether it has its main button (ADR 87).
     main: bool,
 }
@@ -467,7 +494,7 @@ fn block(
             cards: cards
                 .into_iter()
                 .take(CARDS_MAX)
-                .map(|sent| card(sent, reader))
+                .map(|sent| card(sent, reader, &mut kept.pictures))
                 .collect(),
         },
         Block::Notice {

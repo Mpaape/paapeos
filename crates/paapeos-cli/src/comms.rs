@@ -250,6 +250,7 @@ async fn routes(
         return ctx.lines(&crate::render::screen(&opened.screen));
     };
     let mut options = RunOptions {
+        files: &[],
         dry_run: false,
         key: None,
         yes: false,

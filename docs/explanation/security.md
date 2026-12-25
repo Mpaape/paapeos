@@ -28,6 +28,7 @@ paapeOS is a control panel for one owner's lab. It is meant to be reached from a
 | API tokens | anyone who reads the configuration file | only hashes are stored; token files are read once |
 | The server's reach on the network, through installed apps | an app's author, a manifest, an operator's mistake | apps off by default; the server contacts an app only at a host in `[app_platform] allowed_hosts`, checked on every call; no redirect to another origin; bounded answers ([ADR 14](../adr/0014-app-protocol.md)) |
 | The front ends, through what an app sends | an app's author | blocks only, read as untrusted data: undeclared types, forms, internal links, non-web addresses and every command but a call of the app's own declared actions dropped, texts cut and cleaned |
+| The photographs and files a person sends an app, and the pictures it shows them | an app's author, another person, whoever reads the server's state or logs | the bytes pass through in pieces and are written nowhere; what they are is told by the bytes; only the person's own request, with their key, reaches the app, and a picture is served to no cache and runs nothing ([below](#bytes-through-the-server), [ADR 87](../adr/0087-the-screen-language-of-an-app.md)) |
 | The agent that reads the lab, through a text a service wrote (an alert, a repository, a task name) that gives it orders | whoever can write that text | the owner's rules and the live state are separate parts of the context, the second one fenced and escaped; MCP answers carry an `untrusted` key. A model can still be fooled: what it may do is limited by its token's role, and every action is audited |
 | An app's secret | anyone who reads the state file | made at install, shown once; it reaches only the route where the app reads back what it was granted |
 | A program's credential | anyone who reads the state file, a program that wants more | shown once, kept as a digest, checked at every request so a revocation takes effect at once; never a role above its issuer's ([ADR 22](../adr/0022-credentials-and-audience.md)) |
@@ -86,10 +87,12 @@ With [`[forward_auth]`](../reference/configuration.md#forward_auth) a reverse pr
 - Signing out, **Revoke**, removing a person and a change of role or of a rule count at the next request. What is already open (a web socket, a film, a download) goes on.
 - Each entry is audited (`forward_auth_enter`: who, which application, from where), at most 10 a minute from one address and 60 in all.
 
+**What the screens say comes from what was seen**, never from the configuration alone ([ADR 85](../adr/0085-forward-authentication.md#what-is-seen)). An application is said to require the sign-in only when every route of its host that a proxy adapter read, `http` and `https`, asks this server, and its own address, where one is known, was asked and did not answer or asked for a sign-in. A route counts only when the proxy tells paapeOS of the request it holds itself. A source that could not be read, a check that cannot be read (a tunnel, a cluster `Ingress`) and an address that was not asked leave it **Not verified**. The probe sends no cookie and signs in nowhere. Nobody is told of an application they are not granted, nor of an address they may not open.
+
 What it rests on, which paapeOS cannot see:
 
-- **Nothing else reaches the application.** At its internal address it answers anybody, and one that trusts `Remote-User` believes anybody.
-- **The proxy removes `Remote-*` from what the browser sent**, also written with `_` or `.`, and refuses when paapeOS does not answer. The configuration in [the guide](../how-to/put-apps-behind-the-same-provider.md#2-tell-the-proxy-to-ask) is tried against a real proxy.
+- **Nothing else reaches the application.** At an address paapeOS was not given, it answers anybody, and one that trusts `Remote-User` believes anybody. What paapeOS asks, it asks from the server: another machine may get an answer it does not.
+- **The proxy removes `Remote-*` from what the browser sent**, also written with `_` or `.`, and refuses when paapeOS does not answer. The lines in [the guide](../how-to/put-apps-behind-the-same-provider.md#2-tell-the-proxy-to-ask) for Traefik, Caddy and nginx are tried against the real proxies.
 - **The state file is the server's alone.** It holds the key of the passes and the ids of the sessions: whoever reads it, or a copy, can enter the applications as anybody signed in.
 
 ### Actions
@@ -100,6 +103,17 @@ What it rests on, which paapeOS cannot see:
 - Every attempt is recorded in the audit log (who, when, what, outcome), refusals included. An attempt is recorded before anything changes; if it cannot be recorded, nothing is done.
 - Without `[state] path`, the audit log is kept in memory and lost on restart. It holds the latest 10 000 events, and refusals are dropped before real actions, so a caller that only gets refused cannot push actions out of it.
 - Each caller may ask for 10 actions a minute, refusals included; beyond that the API answers 429 and only the first attempt over the limit is recorded. Any signed-in caller, a viewer too, can reach the action endpoints, so without the limit it could write audit events as fast as it can send requests. The file log keeps every event, so its growth is bounded by this rate ([configuration](../reference/configuration.md#state)).
+
+### Bytes through the server
+
+A form of an app may send it a photograph or a file, and a card may show a picture of the app's.
+
+- Only a person who may run the action sends one, with the session's token or a bearer token, as for any action. Nobody, and no program without its person's apps, may.
+- What a file is comes from its first 512 bytes: a JPEG, PNG or WebP picture, a PDF, or text. The name, the extension and the type a device or an app claims decide nothing. An archive, a program, a page of HTML and an SVG are refused before the app is called.
+- paapeOS holds one piece of at most 256 KiB of a file, one file at a time for a person and four for the server, and never writes one: not in the state, a log, a cache or a temporary file, and neither a name nor the app's handle for it. The audit log says who sent what kind of file, of what size, to which app and action, and how it ended; of a personal action, less.
+- A file that is cut, by its size or by a device that went away, breaks the call to the app: it never looks whole.
+- A picture is asked of the app for each person who looks, with that person's key, and kept for none. It is served only when its bytes are a JPEG, PNG or WebP of at most 2 MiB, with `Cache-Control: no-store`, `nosniff`, a policy that runs nothing and no use from another site.
+- paapeOS does not take out what a camera wrote in a photograph (the place, the hour), and cannot make an app forget what it was sent.
 
 ### Plain http
 
@@ -145,6 +159,7 @@ Do not expose paapeOS to the internet.
 | Redirects only to the same host, never to `http` | `paapeos_providers::http::client` |
 | What an app may read, run and notify; its answers read as untrusted data | `paapeos_app::apps` (`Apps`, `sanitize`) |
 | An app's calls: time, size, JSON only, one origin | `paapeos_providers::app_protocol` |
+| A file on its way to an app, and a picture back | `paapeos_app::apps` (`files`), `paapeos_core::files::sent_kind` |
 | Who is notified of what | `paapeos_app::events::Notifier` |
 | Tokens only from files, never ignored in silence | `paapeos_providers::registry` (`TokenUse`) |
 

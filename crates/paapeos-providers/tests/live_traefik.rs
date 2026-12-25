@@ -6,8 +6,9 @@
 mod live;
 
 use paapeos_core::exposure::enforce::{ReachEnforcer, Refusal, Target};
-use paapeos_core::exposure::reach::{PublishedRoutes, Reach, Route};
+use paapeos_core::exposure::reach::{PublishedRoutes, Reach, Route, SignInBy};
 use paapeos_core::exposure::{House, Network};
+use paapeos_core::forward_auth::AskedAt;
 use std::path::Path;
 use std::process::Command;
 use std::time::Duration;
@@ -76,12 +77,30 @@ async fn traefik() {
         names,
         [
             "admin@file",
+            "diary@file",
             "half@file",
+            "paths@file",
             "photos@file",
+            "tasks@file",
             "websecure-photos@file",
             "wiki@file"
         ]
     );
+    // Whom each asks: the lines of the settings page are told for this
+    // server, another server is not.
+    let own = AskedAt::new(&["http://paapeos.internal:18090/forward-auth".into()], None);
+    let asks = |name: &str| {
+        let route = first
+            .routes
+            .iter()
+            .find(|r| r.name == name)
+            .expect("a route");
+        own.judge(route)
+    };
+    assert_eq!(asks("diary@file"), Some(SignInBy::ThisServer));
+    assert_eq!(asks("tasks@file"), Some(SignInBy::Other));
+    assert_eq!(asks("photos@file"), Some(SignInBy::Other));
+    assert_eq!(asks("wiki@file"), None);
     let before = routes_of(source, wiki).await;
     assert_eq!(before[0].backends, ["192.0.2.21:80"]);
     assert_eq!(before[0].sign_in, Some(false));
@@ -153,5 +172,5 @@ async fn traefik() {
     assert_eq!(asked("stranger", photos), 401);
     assert_eq!(owner(), first_file);
     let left = std::fs::read_dir(&dir).expect("the directory").count();
-    assert_eq!(left, 1, "only the owner's file");
+    assert_eq!(left, 2, "only the files the script wrote");
 }

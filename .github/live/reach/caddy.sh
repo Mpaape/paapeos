@@ -29,6 +29,18 @@ cat > "$LIVE_DIR/Caddyfile" <<CADDY
 	auto_https disable_redirects
 }
 
+CADDY
+# The lines of the settings page, word for word.
+lines=$(dirname "$0")/../../../crates/paapeos-providers/src/exposure/lines
+sed -e "s#{{upstream}}#http://paapeos.internal:18090#g" -e "s#{{path}}#/forward-auth#g" \
+  "$lines/caddy.caddyfile" >> "$LIVE_DIR/Caddyfile"
+cat >> "$LIVE_DIR/Caddyfile" <<CADDY
+
+# A site that asks paapeOS, beside one below that asks another server.
+http://diary.home.example.org {
+	import paapeos_sign_in 192.0.2.30:80
+}
+
 # One site over HTTPS, with a certificate of Caddy's own authority.
 https://secure.home.example.org {
 	tls internal

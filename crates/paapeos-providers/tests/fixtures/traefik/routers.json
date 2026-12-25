@@ -99,6 +99,30 @@
     "entryPoints": [
       "web"
     ],
+    "middlewares": [
+      "paapeos-sign-in@file"
+    ],
+    "service": "diary",
+    "rule": "Host(`diary.home.example.org`)",
+    "priority": 30,
+    "observability": {
+      "accessLogs": true,
+      "metrics": true,
+      "tracing": true,
+      "traceVerbosity": "minimal"
+    },
+    "status": "enabled",
+    "using": [
+      "web"
+    ],
+    "name": "diary@file",
+    "provider": "file",
+    "priorityStr": "30"
+  },
+  {
+    "entryPoints": [
+      "web"
+    ],
     "service": "half",
     "rule": "Host(`half.home.example.org`)",
     "priority": 29,
@@ -115,6 +139,27 @@
     "name": "half@file",
     "provider": "file",
     "priorityStr": "29"
+  },
+  {
+    "entryPoints": [
+      "web"
+    ],
+    "service": "tasks",
+    "rule": "PathPrefix(`/outpost/`)",
+    "priority": 1000,
+    "observability": {
+      "accessLogs": true,
+      "metrics": true,
+      "tracing": true,
+      "traceVerbosity": "minimal"
+    },
+    "status": "enabled",
+    "using": [
+      "web"
+    ],
+    "name": "paths@file",
+    "provider": "file",
+    "priorityStr": "1000"
   },
   {
     "entryPoints": [
@@ -139,6 +184,30 @@
     "name": "photos@file",
     "provider": "file",
     "priorityStr": "500"
+  },
+  {
+    "entryPoints": [
+      "web"
+    ],
+    "middlewares": [
+      "other-sign-in@file"
+    ],
+    "service": "tasks",
+    "rule": "Host(`tasks.home.example.org`)",
+    "priority": 30,
+    "observability": {
+      "accessLogs": true,
+      "metrics": true,
+      "tracing": true,
+      "traceVerbosity": "minimal"
+    },
+    "status": "enabled",
+    "using": [
+      "web"
+    ],
+    "name": "tasks@file",
+    "provider": "file",
+    "priorityStr": "30"
   },
   {
     "entryPoints": [

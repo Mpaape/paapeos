@@ -23,7 +23,7 @@ use paapeos_app_sdk::serde::{Deserialize, Serialize};
 use paapeos_app_sdk::ui::{Block, Cell, ChartStyle, Column, Series, Tone};
 use paapeos_app_sdk::{
     button, form, serde_json, ActionAnswer, ActionRequest, App, AppError, Caller, EventLog,
-    EventsAnswer, Manifest, ScreenAnswer, SearchAnswer, SearchResult, Secret,
+    EventsAnswer, FileSent, Manifest, ScreenAnswer, SearchAnswer, SearchResult, Secret,
 };
 use std::path::PathBuf;
 use std::process::ExitCode;
@@ -119,6 +119,7 @@ struct Bookmarks {
     file: PathBuf,
     items: Mutex<Vec<Bookmark>>,
     events: EventLog,
+    filing: fields::Filing,
 }
 
 impl Bookmarks {
@@ -136,6 +137,7 @@ impl Bookmarks {
             file,
             items: Mutex::new(items),
             events: EventLog::default(),
+            filing: fields::Filing::default(),
         })
     }
 
@@ -172,6 +174,9 @@ impl App for Bookmarks {
     }
 
     async fn screen(&self, caller: &Caller, screen: &str) -> Result<ScreenAnswer, AppError> {
+        if screen == "filing" {
+            return fields::screen(self, caller);
+        }
         let items = self.items().clone();
         match screen {
             "bookmarks" => {}
@@ -251,6 +256,9 @@ impl App for Bookmarks {
         action: &str,
         request: ActionRequest,
     ) -> Result<ActionAnswer, AppError> {
+        if matches!(action, "plan" | "cover" | "import") {
+            return fields::act(self, caller, action, &request);
+        }
         let title = request.text("title").unwrap_or_default().trim().to_string();
         let mut items = self.items();
         let mut marked = items.clone();
@@ -347,6 +355,14 @@ impl App for Bookmarks {
             }
             _ => Err(AppError::NotFound),
         }
+    }
+
+    async fn file(&self, caller: &Caller, file: FileSent) -> Result<String, AppError> {
+        self.filing.receive(caller, file)
+    }
+
+    async fn picture(&self, caller: &Caller, id: &str) -> Result<Vec<u8>, AppError> {
+        self.filing.picture(caller, id)
     }
 
     async fn events(&self, _: &Caller, after: &str) -> Result<EventsAnswer, AppError> {

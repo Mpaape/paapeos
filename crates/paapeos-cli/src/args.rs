@@ -2348,6 +2348,10 @@ pub enum ActionsCommand {
         /// Its arguments, as `NAME=VALUE`, typed as the catalog says.
         #[arg(value_name = "NAME=VALUE")]
         values: Vec<String>,
+        /// A photograph or a file for one of its arguments, sent to the app
+        /// before the action runs.
+        #[arg(long, value_name = "NAME=PATH", conflicts_with = "dry_run")]
+        file: Vec<String>,
         /// Its arguments as one JSON object; `NAME=VALUE` adds to it.
         #[arg(long, value_name = "JSON")]
         arguments: Option<String>,

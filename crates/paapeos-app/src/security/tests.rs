@@ -138,6 +138,10 @@ fn route(client_address: Option<bool>, sign_in: Option<bool>) -> Route {
         sign_in,
         allow_list: vec![],
         client_address,
+        asks: Vec::new(),
+        sign_in_by: None,
+        tls: None,
+        may_take: Vec::new(),
     }
 }
 

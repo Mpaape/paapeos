@@ -159,6 +159,11 @@
           "type": "string"
         },
         {
+          "const": "sign_in",
+          "description": "An application that is to ask for this server's sign-in and can be\nreached without it (ADR 85).",
+          "type": "string"
+        },
+        {
           "const": "other",
           "description": "A kind this build does not know, sent by a newer server. The kernel\nnever uses it.",
           "type": "string"
@@ -4787,6 +4792,11 @@
         {
           "const": "people",
           "description": "Who signs in: sessions, devices, credentials.",
+          "type": "string"
+        },
+        {
+          "const": "sign_in",
+          "description": "The applications a reverse proxy asks this server about (ADR 85).",
           "type": "string"
         },
         {

@@ -2,7 +2,9 @@ use super::*;
 use axum::extract::{RawQuery, State};
 use axum::http::{HeaderMap, StatusCode, Uri};
 use axum::response::{IntoResponse, Response};
+use paapeos_core::exposure::reach::SignInBy;
 use paapeos_core::exposure::House;
+use paapeos_core::forward_auth::AskedAt;
 use serde_json::json;
 use std::sync::{Arc, Mutex};
 
@@ -116,8 +118,11 @@ fn routers_become_routes_with_what_is_in_front_of_them() {
         names,
         [
             "admin@file",
+            "diary@file",
             "half@file",
+            "paths@file",
             "photos@file",
+            "tasks@file",
             "websecure-photos@file",
             "wiki@file"
         ],
@@ -144,6 +149,83 @@ fn routers_become_routes_with_what_is_in_front_of_them() {
         named("half@file").backends,
         ["192.0.2.23:3000", "192.0.2.30:3000"]
     );
+}
+
+/// The address the lines of the settings page had Traefik ask.
+const ASKED: &str = "http://paapeos.internal:18090/forward-auth";
+
+#[test]
+fn a_route_says_which_forward_authentication_it_asks() {
+    let own = AskedAt::new(&[ASKED.into()], None);
+    let read = routes(&recorded());
+    let named = |name: &str| read.iter().find(|r| r.name == name).unwrap();
+    // Through the chain of the two middlewares of the lines.
+    let diary = named("diary@file");
+    assert_eq!(diary.asks, [vec![ASKED.to_string()]]);
+    assert_eq!(own.judge(diary), Some(SignInBy::ThisServer));
+    assert_eq!(diary.tls, Some(false));
+    // Another server, and a password of Traefik's own.
+    assert_eq!(own.judge(named("tasks@file")), Some(SignInBy::Other));
+    assert_eq!(own.judge(named("admin@file")), Some(SignInBy::Other));
+    assert_eq!(own.judge(named("wiki@file")), None);
+    assert_eq!(named("websecure-photos@file").tls, Some(true));
+    // A rule of paths alone may take what is meant for any host of its
+    // entry point that does not come before it.
+    let paths = named("paths@file");
+    assert!(paths.hosts.is_empty());
+    for host in ["diary.home.example.org", WIKI] {
+        assert!(paths.may_take.iter().any(|h| h == host), "{paths:?}");
+    }
+    assert!(named("wiki@file").may_take.is_empty());
+}
+
+/// With `trustForwardHeader` whoever asks says which application and which
+/// path the question is about, so what is asked proves nothing.
+#[test]
+fn what_is_asked_with_the_browsers_own_headers_does_not_count() {
+    let mut api = recorded();
+    let auth = api
+        .middlewares
+        .iter_mut()
+        .find(|m| m["name"] == "paapeos-asks@file")
+        .unwrap();
+    auth["forwardAuth"]["trustForwardHeader"] = json!(true);
+    let read = routes(&api);
+    let diary = read.iter().find(|r| r.name == "diary@file").unwrap();
+    assert_eq!(diary.sign_in, Some(true));
+    assert!(diary.asks.is_empty());
+    let own = AskedAt::new(&[ASKED.into()], None);
+    assert_eq!(own.judge(diary), Some(SignInBy::Other));
+}
+
+/// A rule that names its host in one alternative and not in another may take
+/// what is meant for any host.
+#[test]
+fn a_rule_is_held_to_its_hosts_only_when_every_alternative_names_one() {
+    for (rule, takes) in [
+        ("Host(`a.example.org`)", false),
+        ("Host(`a.example.org`) || Host(`b.example.org`)", false),
+        (
+            "Host(`a.example.org`) && (PathPrefix(`/x`) || PathPrefix(`/y`))",
+            false,
+        ),
+        ("(Host(`a.example.org`) && !PathPrefix(`/x`))", false),
+        ("Host(`a.example.org`) && PathRegexp(`^/(a||b)$`)", false),
+        ("Host(`a.example.org`) || PathPrefix(`/x`)", true),
+        ("(PathPrefix(`/x`)) || (Host(`a.example.org`))", true),
+        ("(Host(`a.example.org`) || PathPrefix(`/x`))", true),
+        (
+            "Host(`a.example.org`) || HostRegexp(`^.+\\.example\\.org$`)",
+            true,
+        ),
+        ("HostRegexp(`^.+$`) && PathPrefix(`/x`)", true),
+        ("!Host(`a.example.org`)", true),
+        ("!(Host(`a.example.org`) || Host(`b.example.org`))", true),
+        ("PathPrefix(`/x`)", true),
+        ("", true),
+    ] {
+        assert_eq!(takes_unnamed(rule), takes, "{rule}");
+    }
 }
 
 #[test]

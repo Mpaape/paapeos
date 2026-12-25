@@ -191,6 +191,11 @@ pub fn parse_published(ingresses: &[Value], services: &[Value]) -> Published {
                 sign_in,
                 allow_list,
                 client_address: front.map(keeps_client_address),
+                // An Ingress does not say where its sign-in is asked.
+                asks: Vec::new(),
+                sign_in_by: None,
+                tls: None,
+                may_take: Vec::new(),
             })
         })
         .collect();

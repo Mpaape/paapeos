@@ -2,6 +2,7 @@ use super::certs::*;
 use super::enforce::*;
 use super::reach::*;
 use super::*;
+use crate::forward_auth::AskedAt;
 use crate::network::firewall::Opening;
 
 fn house() -> House {
@@ -32,6 +33,10 @@ fn route(name: &str, host: &str) -> Route {
         sign_in: None,
         allow_list: vec![],
         client_address: None,
+        asks: Vec::new(),
+        sign_in_by: None,
+        tls: None,
+        may_take: Vec::new(),
     }
 }
 
@@ -650,4 +655,159 @@ fn the_profile_is_signed_with_a_certificate_and_its_key_or_not_at_all() {
             "{error}"
         );
     }
+}
+
+/// A route of `host`, asking the forward authentication at each of `asks`.
+fn signed(host: &str, asks: &[&str], tls: bool) -> Route {
+    let mut route = route("r", host);
+    route.tls = Some(tls);
+    route.sign_in = Some(!asks.is_empty());
+    if !asks.is_empty() {
+        route.asks = vec![asks.iter().map(ToString::to_string).collect()];
+    }
+    route.sign_in_by = AskedAt::new(&[], Some("https://paapeos.example.org")).judge(&route);
+    route
+}
+
+const HERE: &str = "https://paapeos.example.org/forward-auth";
+const APP: &str = "wiki.example.org";
+
+fn answered(url: &str, asks: Option<bool>) -> PageProbe {
+    PageProbe {
+        url: url.into(),
+        answers: true,
+        status: Some(200),
+        plain_http: true,
+        asks_sign_in: asks,
+        admin: false,
+        password_field: false,
+        error: None,
+    }
+}
+
+#[test]
+fn a_route_asks_this_server_only_when_every_way_in_does() {
+    let asked = AskedAt::new(&[], Some("https://paapeos.example.org"));
+    let mut route = signed(APP, &[HERE], true);
+    assert_eq!(asked.judge(&route), Some(SignInBy::ThisServer));
+    route.asks.push(Vec::new());
+    assert_eq!(asked.judge(&route), Some(SignInBy::Other));
+    route.asks = vec![vec!["http://auth.example.org/verify".into()]];
+    assert_eq!(asked.judge(&route), Some(SignInBy::Other));
+    route.asks.clear();
+    assert_eq!(asked.judge(&route), Some(SignInBy::Other));
+    route.sign_in = None;
+    assert_eq!(asked.judge(&route), None);
+}
+
+#[test]
+fn an_application_requires_sign_in_when_every_route_asks_this_server() {
+    let routes = [signed(APP, &[HERE], true), signed(APP, &[HERE], false)];
+    let seen = sign_in_seen(APP, &routes, false, OwnAddress::None, false);
+    assert_eq!(
+        (seen.state, seen.address, seen.asked),
+        (SignInState::Required, None, true)
+    );
+    let shut = answered("http://192.0.2.21", Some(true));
+    let seen = sign_in_seen(APP, &routes, false, OwnAddress::Asked(&shut), false);
+    assert_eq!(seen.state, SignInState::Required);
+    let gone = PageProbe {
+        answers: false,
+        asks_sign_in: None,
+        ..shut
+    };
+    let seen = sign_in_seen(APP, &routes, false, OwnAddress::Asked(&gone), false);
+    assert_eq!(seen.state, SignInState::Required);
+}
+
+#[test]
+fn a_route_that_asks_for_nothing_leaves_it_open_beside() {
+    let routes = [signed(APP, &[HERE], true), signed(APP, &[], false)];
+    let seen = sign_in_seen(APP, &routes, false, OwnAddress::None, false);
+    assert_eq!(seen.state, SignInState::Beside);
+    assert_eq!(seen.address.as_deref(), Some("http://wiki.example.org"));
+    assert!(seen.by_route && seen.asked);
+    // Also when another source could not be read: it was seen.
+    let seen = sign_in_seen(APP, &routes, true, OwnAddress::None, false);
+    assert_eq!(seen.state, SignInState::Beside);
+}
+
+#[test]
+fn an_own_address_that_answers_without_asking_leaves_it_open_beside() {
+    let routes = [signed(APP, &[HERE], true)];
+    let open = answered("http://192.0.2.21:3000", Some(false));
+    let seen = sign_in_seen(APP, &routes, false, OwnAddress::Asked(&open), false);
+    assert_eq!(seen.state, SignInState::Beside);
+    assert_eq!(seen.address.as_deref(), Some("http://192.0.2.21:3000"));
+    assert!(!seen.by_route && seen.asked);
+}
+
+#[test]
+fn nothing_is_required_that_was_not_seen() {
+    let state = |routes: &[Route], unread, own| sign_in_seen(APP, routes, unread, own, false).state;
+    let asks = signed(APP, &[HERE], true);
+    // No proxy was read, or it has no route for the host.
+    assert_eq!(state(&[], false, OwnAddress::None), SignInState::Unknown);
+    let other = signed("notes.example.org", &[HERE], true);
+    assert_eq!(
+        state(&[other], false, OwnAddress::None),
+        SignInState::Unknown
+    );
+    // Another sign-in, a tunnel's, or a plugin's.
+    let elsewhere = signed(APP, &["http://auth.example.org/verify"], true);
+    let both = [asks.clone(), elsewhere];
+    assert_eq!(state(&both, false, OwnAddress::None), SignInState::Unknown);
+    let mut unsure = signed(APP, &[], true);
+    unsure.sign_in = None;
+    let both = [asks.clone(), unsure];
+    assert_eq!(state(&both, false, OwnAddress::None), SignInState::Unknown);
+    // A source of routes that did not answer.
+    let one = [asks.clone()];
+    assert_eq!(state(&one, true, OwnAddress::None), SignInState::Unknown);
+    // An own address that was not asked, or told nothing.
+    assert_eq!(
+        state(&one, false, OwnAddress::NotAsked),
+        SignInState::Unknown
+    );
+    let silent = answered("http://192.0.2.21", None);
+    let own = OwnAddress::Asked(&silent);
+    assert_eq!(state(&one, false, own), SignInState::Unknown);
+}
+
+#[test]
+fn a_wider_route_that_may_take_the_host_is_counted() {
+    let asks = signed(APP, &[HERE], true);
+    let state = |wider: Route| {
+        sign_in_seen(APP, &[asks.clone(), wider], false, OwnAddress::None, false).state
+    };
+    let wild = signed("*.example.org", &[], true);
+    assert_eq!(state(wild), SignInState::Unknown);
+    let mut paths = signed("other.example.net", &[], true);
+    paths.hosts.clear();
+    paths.may_take = vec![APP.into()];
+    assert_eq!(state(paths), SignInState::Unknown);
+    let wild = signed("*.example.org", &[HERE], true);
+    assert_eq!(state(wild.clone()), SignInState::Required);
+    // With no route of its own, the pattern is what serves it.
+    let seen = sign_in_seen(APP, &[wild], false, OwnAddress::None, false);
+    assert_eq!(seen.state, SignInState::Required);
+}
+
+#[test]
+fn an_application_that_trusts_the_name_is_open_at_any_address_that_answers() {
+    let routes = [signed(APP, &[HERE], true)];
+    for asks in [Some(true), None] {
+        let own = answered("http://192.0.2.21:3000", asks);
+        let seen = sign_in_seen(APP, &routes, false, OwnAddress::Asked(&own), true);
+        assert_eq!(seen.state, SignInState::Beside);
+        assert_eq!(seen.address.as_deref(), Some("http://192.0.2.21:3000"));
+        assert!(seen.direct);
+    }
+    let shut = PageProbe {
+        answers: false,
+        asks_sign_in: None,
+        ..answered("http://192.0.2.21:3000", None)
+    };
+    let seen = sign_in_seen(APP, &routes, false, OwnAddress::Asked(&shut), true);
+    assert_eq!(seen.state, SignInState::Required);
 }

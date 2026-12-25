@@ -1,0 +1,28 @@
+# Nobody outside says who they are. Some applications read "_" and "." in
+# the name of a header as "-".
+[http.middlewares.paapeos-no-names.headers.customRequestHeaders]
+"Remote-User" = ""
+"Remote-Name" = ""
+"Remote-Groups" = ""
+"Remote-Email" = ""
+"Remote_User" = ""
+"Remote_Name" = ""
+"Remote_Groups" = ""
+"Remote_Email" = ""
+"Remote.User" = ""
+"Remote.Name" = ""
+"Remote.Groups" = ""
+"Remote.Email" = ""
+
+# Never set trustForwardHeader to true: a browser could then say which
+# application it is asking about.
+[http.middlewares.paapeos-asks.forwardAuth]
+address = "{{ask}}"
+trustForwardHeader = false
+authRequestHeaders = ["Cookie", "Accept", "Sec-Fetch-Mode", "Sec-Fetch-Dest", "Sec-WebSocket-Key"]
+authResponseHeaders = ["Remote-User", "Remote-Name", "Remote-Groups", "Remote-Email"]
+
+# On every router of each application, the http one too:
+#   middlewares = ["paapeos-sign-in"]
+[http.middlewares.paapeos-sign-in.chain]
+middlewares = ["paapeos-no-names", "paapeos-asks"]
