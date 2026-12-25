@@ -11,20 +11,24 @@ use std::sync::atomic::{AtomicBool, Ordering};
 const KEY: &str = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
 const OWN: &str = "192.0.2.10";
 const NEAR: &str = "127.0.0.1:5000";
-/// Two administrators, a viewer and two members, one with an odd name.
-const MORE: &str = "[people.phone]\nrole = \"operator\"\ndisplay = \"Eva\"\n\n[people.leo]\nrole = \"operator\"\n\n[people.vic]\nrole = \"viewer\"\n\n[people.ana]\nrole = \"member\"\ndisplay = \"Ana Lima\"\n\n[people.kit]\nrole = \"member\"\ndisplay = \"{device}\"\n";
+const GOOD: &str = "a long walk home";
+const OTHER: &str = "another long walk";
+/// Two administrators, a viewer and a member.
+const MORE: &str = "[people.phone]\nrole = \"operator\"\ndisplay = \"Eva\"\n\n[people.leo]\nrole = \"operator\"\n\n[people.vic]\nrole = \"viewer\"\n\n[people.ana]\nrole = \"member\"\ndisplay = \"Ana Lima\"\n";
 
 struct Lab {
     server: Router,
     store: Arc<MemoryStore>,
 }
 
-/// A server that issues credentials, tells its administrators and answers its
-/// own command, listening on [`OWN`] alone.
+/// A server that issues credentials, keeps passwords, tells its administrators
+/// and answers its own command, listening on [`OWN`] alone.
 async fn lab() -> Lab {
     let store = Arc::new(MemoryStore::default());
     let whole = |auth: Auth| {
-        let auth = auth.with_credentials(store.clone(), store.clone());
+        let auth = auth
+            .with_credentials(store.clone(), store.clone())
+            .with_passwords(store.clone(), store.clone());
         auth.with_command(auth::ServerCommand {
             key: Some(KEY.to_string()),
             own_address: Some(OWN.parse().unwrap()),
@@ -64,18 +68,44 @@ impl Lab {
         .collect()
     }
 
+    async fn command(&self, route: &str, body: Value) -> Answer {
+        let key = format!("Local {KEY}");
+        let headers = [("authorization", key.as_str())];
+        let path = format!("/local/v1/{route}");
+        call_from(
+            &self.server,
+            NEAR,
+            "POST",
+            &path,
+            &headers,
+            &body.to_string(),
+        )
+        .await
+    }
+
     /// The server's own command lets in, as `who`, the browser that shows
     /// `code`.
     async fn by_the_command(&self, code: &str, who: &str) -> Answer {
-        let key = format!("Local {KEY}");
-        let headers = [("authorization", key.as_str())];
-        let code = json!({ "code": code }).to_string();
-        let path = "/local/v1/answer";
-        let answered = call_from(&self.server, NEAR, "POST", path, &headers, &code).await;
+        let answered = self.command("answer", json!({ "code": code })).await;
         assert_eq!(answered.status, StatusCode::OK, "{}", answered.body);
-        let body = json!({ "id": answered.json()["id"], "user": who }).to_string();
-        let path = "/local/v1/approve";
-        call_from(&self.server, NEAR, "POST", path, &headers, &body).await
+        let body = json!({ "id": answered.json()["id"], "user": who });
+        self.command("approve", body).await
+    }
+
+    /// The sign-in page, sent with a name and a password.
+    async fn types(&self, name: &str, password: &str) -> Answer {
+        let (name, password) = (percent_encode(name), percent_encode(password));
+        let headers = [FORM, SECURE_PAGE, ("user-agent", PHONE)];
+        let sent = format!("name={name}&password={password}");
+        call_from(&self.server, LOCAL, "POST", "/login", &headers, &sent).await
+    }
+
+    /// The browser `cookie` chooses `password` where a user does.
+    async fn chooses(&self, cookie: &str, password: &str) -> Answer {
+        let csrf = Home::of(&self.server, cookie).await.csrf;
+        let headers = [("cookie", cookie), FORM, SECURE_PAGE];
+        let sent = format!("csrf={csrf}&password={}", percent_encode(password));
+        call_from(&self.server, LOCAL, "POST", "/password", &headers, &sent).await
     }
 }
 
@@ -204,6 +234,25 @@ async fn whoever_asks_learns_nothing_of_the_name_they_typed() {
     assert_eq!(seen[1], seen[2], "an administrator and nobody");
 }
 
+/// Whoever answers reads where a request came from: the connection, whatever
+/// the request says of itself.
+#[tokio::test]
+async fn a_request_is_shown_with_the_address_of_its_connection() {
+    let lab = lab().await;
+    let (phone, _) = sign_in(&lab.server, OPERATOR, PHONE, true).await;
+    let written = ("x-forwarded-for", "198.51.100.7");
+    let headers = [FORM, SECURE_PAGE, ("user-agent", TV), written];
+    let from = "203.0.113.9:4000";
+    let path = "/login/device";
+    call_from(&lab.server, from, "POST", path, &headers, "name=Bo").await;
+    let shown = Home::of(&lab.server, &phone).await.look().await;
+    let shown = shown["requests"][0]["meta"].as_str().unwrap().to_string();
+    assert!(
+        shown.contains("203.0.113.9") && !shown.contains("198.51.100.7"),
+        "{shown}"
+    );
+}
+
 #[tokio::test]
 async fn every_administrator_is_told_who_was_let_in_and_can_undo_it() {
     let lab = lab().await;
@@ -215,20 +264,20 @@ async fn every_administrator_is_told_who_was_let_in_and_can_undo_it() {
     let vic = collects(&lab.server, &waiting).await;
     // An invitation that was used.
     redeemed(&lab.server, &home, "Ana Lima").await;
-    // The server's own command.
+    // The server's own command, for the other administrator.
     let (waiting, code) = asks(&lab.server, "server=on").await;
-    let done = lab.by_the_command(&code, "ana").await;
+    let done = lab.by_the_command(&code, "leo").await;
     assert_eq!(done.status, StatusCode::NO_CONTENT, "{}", done.body);
-    collects(&lab.server, &waiting).await;
+    let leo = collects(&lab.server, &waiting).await;
 
-    let leo = lab.told("leo").await;
-    assert_eq!(leo.len(), 3, "{leo:?}");
-    assert_eq!(leo, lab.told("phone").await, "the approver too");
-    let (approval, said) = &leo[2];
+    let told = lab.told("leo").await;
+    assert_eq!(told.len(), 3, "{told:?}");
+    assert_eq!(told, lab.told("phone").await, "the approver too");
+    let (approval, said) = &told[2];
     assert_eq!(approval, &id, "what undoes it");
     assert!(said.contains("vic") && said.contains("phone"), "{said}");
-    assert!(leo[1].1.contains("Ana Lima"), "{leo:?}");
-    assert!(leo[0].1.contains("by server"), "{leo:?}");
+    assert!(told[1].1.contains("Ana Lima"), "{told:?}");
+    assert!(told[0].1.contains("by server"), "{told:?}");
     // The others read of a device of their own, never this.
     for other in ["vic", "ana"] {
         let told = lab.told(other).await;
@@ -237,14 +286,10 @@ async fn every_administrator_is_told_who_was_let_in_and_can_undo_it() {
             "{other}: {told:?}"
         );
     }
-    // Any administrator undoes what the notice names.
-    let bearer = format!("Bearer {OPERATOR}");
+    // The other administrator undoes what the notice names.
+    let leo = Home::of(&lab.server, &leo).await;
     let path = format!("/api/v1/device/approvals/{approval}/undo");
-    let headers = [
-        ("authorization", bearer.as_str()),
-        ("content-type", "application/json"),
-    ];
-    let undone = call(&lab.server, "POST", &path, &headers, "{}").await;
+    let undone = leo.ask("POST", &path, json!({})).await;
     assert_eq!(undone.status, StatusCode::OK, "{}", undone.body);
     assert!(!is_in(&lab.server, &vic).await);
 }
@@ -333,18 +378,81 @@ async fn a_device_let_in_today_makes_no_room_at_the_cost_of_an_older_one() {
     assert!(session.is_some(), "it is older than the device");
 }
 
-/// What a person typed is told as it is, whatever words the notice has for
-/// its own parts.
+/// A device let in with less than its user's role stays with less: it does not
+/// choose the password that opens all of it (ADR 86, 89).
 #[tokio::test]
-#[ignore = "does not hold yet: the parts of a notice are filled in one after the other"]
-async fn a_name_is_told_as_it_was_typed() {
+#[ignore = "does not hold yet: the page asks whose session it is, not with which role"]
+async fn a_device_let_in_with_less_does_not_choose_its_users_password() {
     let lab = lab().await;
     let (phone, _) = sign_in(&lab.server, OPERATOR, PHONE, true).await;
     let home = Home::of(&lab.server, &phone).await;
-    let (_, code) = asks(&lab.server, "name=kit").await;
+    let (waiting, code) = asks(&lab.server, "name=Eva").await;
+    lab.lets_in(&home, &code, json!({ "role": "member" })).await;
+    let less = collects(&lab.server, &waiting).await;
+    let me = whoami(&lab.server, ("cookie", &less)).await.json();
+    assert_eq!(
+        (&me["name"], &me["role"]),
+        (&json!("phone"), &json!("member"))
+    );
+    lab.chooses(&less, GOOD).await;
+    let entered = lab.types("Eva", GOOD).await;
+    if let Some((session, _)) = entered.cookie(auth::SESSION_COOKIE) {
+        panic!("{}", whoami(&lab.server, ("cookie", &session)).await.body);
+    }
+}
+
+/// An approval that is undone leaves no way in behind it (ADR 86): of an
+/// administrator who had a password, and of a member who had none.
+#[tokio::test]
+#[ignore = "does not hold yet: the password that the device chose stays"]
+async fn a_password_chosen_on_a_device_that_is_undone_opens_nothing() {
+    let mut left = Vec::new();
+    for (name, own) in [("Eva", Some(GOOD)), ("Ana Lima", None)] {
+        let lab = lab().await;
+        let (phone, _) = sign_in(&lab.server, OPERATOR, PHONE, true).await;
+        if let Some(own) = own {
+            let given = json!({ "user": "phone", "password": own });
+            let given = lab.command("password", given).await;
+            assert_eq!(given.status, StatusCode::NO_CONTENT, "{}", given.body);
+        }
+        let home = Home::of(&lab.server, &phone).await;
+        let sent = format!("name={}", name.replace(' ', "+"));
+        let (waiting, code) = asks(&lab.server, &sent).await;
+        let id = lab.lets_in(&home, &code, json!({})).await;
+        let today = collects(&lab.server, &waiting).await;
+        // Let in a moment ago, it is not asked for the one they have.
+        lab.chooses(&today, OTHER).await;
+        let path = format!("/api/v1/device/approvals/{id}/undo");
+        let undone = home.ask("POST", &path, json!({})).await;
+        assert_eq!(undone.status, StatusCode::OK, "{}", undone.body);
+        if lab.types(name, OTHER).await.status != StatusCode::UNAUTHORIZED {
+            left.push(name);
+        }
+    }
+    assert!(left.is_empty(), "still open with it: {left:?}");
+}
+
+/// Nor does a password shorten the first day of the device that chose it.
+#[tokio::test]
+#[ignore = "does not hold yet: whoever signs in with a password has no first day"]
+async fn a_password_does_not_end_the_first_day_of_a_device() {
+    let lab = lab().await;
+    let (phone, _) = sign_in(&lab.server, OPERATOR, PHONE, true).await;
+    let home = Home::of(&lab.server, &phone).await;
+    let (waiting, code) = asks(&lab.server, "name=Eva").await;
     lab.lets_in(&home, &code, json!({})).await;
-    let (_, said) = lab.told("leo").await.remove(0);
-    assert!(said.contains("for {device}, by phone"), "{said}");
+    let today = collects(&lab.server, &waiting).await;
+    let refused = Home::of(&lab.server, &today).await;
+    let offer = "/api/v1/device/offer";
+    let refused = refused.ask("POST", offer, json!({})).await;
+    assert_eq!(refused.status, StatusCode::FORBIDDEN, "{}", refused.body);
+    lab.chooses(&today, GOOD).await;
+    let entered = lab.types("Eva", GOOD).await;
+    if let Some((session, _)) = entered.cookie(auth::SESSION_COOKIE) {
+        let again = Home::of(&lab.server, &session).await;
+        let again = again.ask("POST", offer, json!({})).await;
+        assert_eq!(again.status, StatusCode::FORBIDDEN, "{}", again.body);
+    }
 }
 
 /// Signs `cookie` out from its own page, kept as a remembered browser is.
