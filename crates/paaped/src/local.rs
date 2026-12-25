@@ -497,6 +497,9 @@ async fn run(
             })
         );
     }
+    if !now.setup && !now.users.is_empty() {
+        println!("{}", inhabited(say, now.users.len(), now.connected));
+    }
     if !now.keeps_users && now.users.is_empty() {
         eprintln!("{}", say.t("cli.approve.no_state"));
         return Ok(End::Refused);
@@ -528,7 +531,9 @@ async fn run(
         }
     }
     for asks in &now.requests {
-        println!("\n{}", describe(say, asks, now.setup));
+        // As what, before it is said whose it is: only where it can be one.
+        let first = now.setup && now.users.is_empty();
+        println!("\n{}", describe(say, asks, first));
     }
     // One try: a wrong code ends every request that was listed.
     let answered = match code {
@@ -584,16 +589,30 @@ async fn run(
     Ok(End::Approved)
 }
 
+/// How many users this server has, and whether a device of theirs could answer.
+fn inhabited(say: &Say, users: usize, connected: usize) -> String {
+    let count = |key, count: usize| {
+        let count = u64::try_from(count).unwrap_or(u64::MAX);
+        say.i18n.count(say.lang, key, count)
+    };
+    let devices = match connected {
+        0 => say.t("cli.approve.nobody_connected").to_string(),
+        some => count("cli.approve.connected", some),
+    };
+    format!("{} · {devices}", count("cli.approve.users", users))
+}
+
 fn row(say: &Say, key: &'static str, value: &str) {
     println!("  {:<14}{value}", say.t(key));
 }
 
 /// One request, as the terminal shows it.
-fn describe(say: &Say, asks: &Asks, setup: bool) -> String {
+fn describe(say: &Say, asks: &Asks, first: bool) -> String {
     let mut text = say.t("cli.approve.request").to_string();
     let mut line = |key: &'static str, value: &str| {
         let _ = write!(text, "\n  {:<14}{value}", say.t(key));
     };
+    let from = paapeos_app::device_notices::client_of(&asks.from).unwrap_or_default();
     let device = match plain(&asks.device) {
         device if device.is_empty() => say.t("approve.unknown").to_string(),
         device => device,
@@ -604,7 +623,7 @@ fn describe(say: &Say, asks: &Asks, setup: bool) -> String {
     } else {
         "approve.outside"
     });
-    match plain(&asks.from) {
+    match plain(from) {
         from if from.is_empty() => line("cli.approve.origin", place),
         from => line("cli.approve.origin", &format!("{from} · {place}")),
     }
@@ -616,7 +635,7 @@ fn describe(say: &Say, asks: &Asks, setup: bool) -> String {
     if !asks.name.is_empty() {
         line("cli.approve.name", &plain(&asks.name));
     }
-    if setup {
+    if first {
         line("cli.approve.role", say.t("cli.approve.first"));
     }
     text
