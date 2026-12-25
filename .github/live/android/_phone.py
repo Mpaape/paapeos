@@ -121,6 +121,19 @@ def see(*texts, kind=None, seconds=60):
     return until(f"to see {' or '.join(texts)}", lambda: find(look(), *texts, kind=kind), seconds)
 
 
+def still(test):
+    """What `test` finds, once it stands where it stood a moment ago."""
+    last = None
+
+    def again():
+        nonlocal last
+        now, before = test(), last
+        last = now
+        return now if now and before and (now.left, now.top) == (before.left, before.top) else None
+
+    return again
+
+
 def tap(node, covered=False):
     """Touches the middle of `node`, which must be clear of the bars and of the keyboard."""
     if not covered:
@@ -247,8 +260,15 @@ class Walk:
         """By its icon, in the list of applications."""
         key("KEYCODE_HOME")
         until("the launcher", lambda: front() == LAUNCHER, 20)
-        tap(until("the icon of paapeOS among the applications", self.icon, 60, every=1))
-        until("the client", lambda: front() == PACKAGE, 30)
+        icon = still(self.icon)
+
+        def opened():
+            if front() == LAUNCHER and (found := icon()):
+                tap(found)
+                time.sleep(3)
+            return front() == PACKAGE
+
+        until("the client, by its icon among the applications", opened, 90)
 
     @staticmethod
     def icon():
