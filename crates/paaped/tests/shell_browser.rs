@@ -3452,7 +3452,7 @@ fn open_moving_figure(browser: &mut Browser, base: &str, phone: bool) -> &'stati
 fn shows(browser: &mut Browser, title: &str) {
     browser.wait_for(
         title,
-        &format!("document.querySelector('#wins .fr .cab')?.textContent === '{title}' && document.querySelector('#wins .fr .fig>svg') && !document.querySelector('.vt') && document.getAnimations().every(a => a.playState !== 'running' || a.animationName === 'flui' || a.effect.getComputedTiming().iterations === Infinity)"),
+        &format!("document.querySelector('#wins .fr .cab')?.textContent === '{title}' && document.querySelector('#wins .fr .fig>svg') && !motion.running && document.getAnimations().every(a => a.playState !== 'running' || a.animationName === 'flui' || a.effect.getComputedTiming().iterations === Infinity)"),
     );
 }
 
@@ -3515,7 +3515,7 @@ fn a_figure_moves_to_its_next_reading_and_a_screen_opens_from_what_was_touched()
     shows(browser, "Máquinas");
     assert_eq!(browser.eval(focused), "gama");
     browser.key("Escape", 27, 0);
-    let left = "!document.querySelector('#wins>*') && !document.querySelector('.vt')";
+    let left = "!document.querySelector('#wins>*') && !motion.running";
     browser.wait_for("the home", left);
     assert_eq!(
         browser.eval(&format!("document.activeElement === {tile}")),

@@ -9,11 +9,13 @@
     { type: 'table', title: 'Máquinas', note: null, columns: [{ label: 'Máquina', numeric: false }], rows: names.map(n => [{ type: 'text', text: n }]) }] });
   const part = (name, i) => `<circle role="button" tabindex="${i ? -1 : 0}" aria-label="${name}" data-target='${JSON.stringify(to(name))}' data-ox="${25 + 25 * i}" data-oy="50" cx="${97.5 + 97.5 * i}" cy="238" r="40"/>`;
   const drawing = () => `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 390 476"><defs><clipPath id="k1"><path d="M55 94h280v280h-280z"/></clipPath></defs><g class="desenho" aria-hidden="true"><circle cx="195" cy="238" r="${motion.n}" fill="#ff3d63" clip-path="url(#k1)"/><path class="arco" d="M195 98A140 140 0 ${motion.n > 100 ? 1 : 0} 1 ${motion.n} 378" fill="none" stroke="#27e3ff" stroke-width="3"/><path class="flui" d="M20 440H370" stroke="#27e3ff" stroke-width="3" stroke-dasharray="10 16"/><text x="195" y="60" fill="#f0f4ff">${motion.n}</text>${motion.more ? '<circle cx="195" cy="238" r="9" fill="#08070f"/>' : ''}</g><g class="alvos">${names.map(part).join('')}</g></svg>`;
-  window.motion = { n: 40, asked: 0, more: false, passes: [] };
+  window.motion = { n: 40, asked: 0, more: false, passes: [], running: 0 };
   /* how each screen came: the kind of its passage, and what the thing touched became */
   const start = document.startViewTransition.bind(document);
   document.startViewTransition = change => {
-    const passage = start(change);
+    motion.running++;
+    const passage = start(change), over = () => { motion.running--; };
+    passage.finished.then(over, over);
     passage.ready.then(() => motion.passes.push([document.documentElement.dataset.vt, (document.querySelector('.vt') || { classList: ['none'] }).classList[0]]), () => { });
     return passage;
   };
