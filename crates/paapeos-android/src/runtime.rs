@@ -112,7 +112,10 @@ fn current(session: &SessionSlot) -> Option<Session> {
 /// What to do with `address`, asked for on the page that is shown now.
 fn step(own_page: bool, session: Option<&Session>, address: &str, list: Option<&Listing>) -> Step {
     match session {
-        _ if own_page => links::decide(address, View::Own, None),
+        _ if own_page => {
+            let shell = session.map(|open| &open.local);
+            links::decide(address, View::Own { shell }, None)
+        }
         Some(open) => {
             let view = View::Shell {
                 server: &open.server,
@@ -183,6 +186,30 @@ fn forget_behind(env: &mut JNIEnv<'_>, webview: &JObject<'_>) {
     {
         let _ = env.exception_clear();
     }
+}
+
+/// Loads `url` after the page that `webview` was told to show before it. Wry
+/// has the view load a page of the client's own from its queue, which waits
+/// until the view is on the screen, and an address at once: when the server
+/// answers before that, its shell would be loaded first, and the page that says
+/// it is connecting would then take its place and stay.
+fn load_in_turn(webview: &wry::WebView, url: &Url) {
+    let url = url.to_string();
+    webview.handle().exec(move |env, _, webview| {
+        let told: jni::errors::Result<()> = env.with_local_frame(4, |env| {
+            let url = env.new_string(&url)?;
+            env.call_method(
+                webview,
+                "loadUrlMainThread",
+                "(Ljava/lang/String;)V",
+                &[JValue::Object(&url)],
+            )?;
+            Ok(())
+        });
+        if told.is_err() && env.exception_check().unwrap_or(false) {
+            let _ = env.exception_clear();
+        }
+    });
 }
 
 /// Says `text` over whatever `webview` shows.
@@ -893,7 +920,7 @@ impl State {
         self.own_page.store(false, Ordering::SeqCst);
         self.asking.set(false);
         self.idle.set(false);
-        let _ = webview.load_url(url.as_str());
+        load_in_turn(webview, &url);
     }
 
     /// A page came to the screen. While no shell is open it is one of the
