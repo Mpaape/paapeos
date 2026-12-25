@@ -41,7 +41,7 @@ a new status.
 | [31](0031-household-people.md) | The household reaches its own things: whose data a section shows | 2026-12-17 | Proposed, amended by 49, 52 and 84 |
 | [32](0032-outbox-and-section-buttons.md) | The outbox as a screen, its retention, and buttons where a section asked for a command | 2026-12-17 | Proposed |
 | [33](0033-certificates-and-reach.md) | Certificates the house trusts, and services that stay in the house | 2026-12-17 | Proposed, amended by 55 |
-| [34](0034-updates.md) | Updates: what is installed, what is newer, what is vulnerable, fixed by policy | 2026-12-17 | Proposed |
+| [34](0034-updates.md) | Updates: what is installed, what is newer, what is vulnerable, fixed by policy | 2026-12-17 | Proposed, amended by 91 |
 | [36](0036-files.md) | Files: each person's folders and the shared ones, read only, through a neutral port | 2026-12-17 | Proposed |
 | [37](0037-projects.md) | Projects: progress read from where the work already lives | 2026-12-17 | Proposed |
 | [38](0038-television-client-on-tizen.md) | The television client on Tizen: Rust to WebAssembly, drawn from the blocks, measured on the television | 2026-12-17 | Accepted |
@@ -80,6 +80,7 @@ a new status.
 | [87](0087-the-screen-language-of-an-app.md) | One screen language for apps: places, fields and marks | 2026-12-23 | Proposed; amended by 88 |
 | [88](0088-one-figure-a-screen.md) | One figure a screen: the server reads what a screen holds and draws it | 2026-12-24 | Proposed |
 | [89](0089-a-name-and-a-password.md) | A user signs in with a name and a password | 2026-12-25 | Accepted |
+| [91](0091-packages-and-images.md) | Packages and images: a repository is a place, here or in a cloud | 2026-12-25 | Proposed |
 
 ## Writing a new record
 
