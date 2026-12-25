@@ -4,9 +4,11 @@
 //! Without script, every app is still a link (to its page in the current
 //! interface, or to its own address).
 
+use super::dials::{icon, sheet};
 use super::figures::{ring, sign};
 use super::home::{Home, Item, Open};
 use super::icons::{self, line, tile};
+use super::state::{sentences, state_of};
 use crate::routes::page_path;
 use maud::{html, Html, DOCTYPE};
 use paapeos_core::api::Attention;
@@ -21,10 +23,6 @@ use std::collections::BTreeMap;
 
 /// The most apps a group shows before "See all".
 const GROUP_SHOWN: usize = 8;
-
-/// The most sentences the state of the system says before "2 more need
-/// attention".
-const STATE_SHOWN: usize = 3;
 
 /// What the page needs besides the home screen.
 pub(crate) struct PageInput<'a> {
@@ -115,7 +113,7 @@ impl Tx<'_> {
     }
 }
 
-fn href(open: &Open) -> (String, bool) {
+pub(super) fn href(open: &Open) -> (String, bool) {
     match open {
         Open::Module(module) => (page_path(*module).to_string(), false),
         Open::Section(id) => (format!("/sections/{id}"), false),
@@ -144,7 +142,7 @@ fn short_forms(i18n: &I18n, lang: Lang) -> BTreeMap<&str, &str> {
         .collect()
 }
 
-fn opens(open: &Open) -> String {
+pub(super) fn opens(open: &Open) -> String {
     match open {
         Open::Module(module) => format!("module:{}", module.slug()),
         Open::Section(id) => format!("section:{id}"),
@@ -174,59 +172,6 @@ fn health_word(health: Option<Health>) -> &'static str {
 /// together; nothing when all is well.
 fn badge(mark: Option<Health>) -> Html {
     html! { @if let Some(mark) = mark { i class="bdg" aria-hidden="true" { (sign(mark)) } } }
-}
-
-/// The states of what the home watches as one sentence, for who hears the
-/// ring: how many of each, or that all is in order.
-pub(crate) fn state_of(i18n: &I18n, lang: Lang, states: &[Health]) -> String {
-    let parts: Vec<String> = [
-        (Health::Down, "figure.state_stopped"),
-        (Health::Degraded, "figure.state_attention"),
-        (Health::Unknown, "figure.state_unread"),
-        (Health::Up, "figure.state_in_order"),
-    ]
-    .into_iter()
-    .filter_map(|(state, key)| {
-        let count = states.iter().filter(|one| **one == state).count();
-        (count > 0).then(|| i18n.count(lang, key, count as u64))
-    })
-    .collect();
-    if states.is_empty() {
-        return i18n.t(lang, "shell.no_health").to_string();
-    }
-    if states.iter().all(|one| *one == Health::Up) {
-        return i18n.t(lang, "figure.state_fine").to_string();
-    }
-    i18n.t(lang, "figure.state")
-        .replace("{states}", &parts.join(", "))
-}
-
-/// The id of an app's small dial on the page.
-fn dial_id(key: &str) -> String {
-    format!("dl-{}", key.replace(':', "-"))
-}
-
-/// An app's icon: its small dial, when its screen has a figure, else its own.
-fn icon(home: &Home, item: &Item) -> Html {
-    if !home.dials.contains_key(&item.key) {
-        return tile(&item.icon);
-    }
-    html! {
-        span class="ic dl" {
-            svg viewBox="0 0 40 40" aria-hidden="true" { use href={ "#" (dial_id(&item.key)) } {} }
-        }
-    }
-}
-
-/// The small dials, once each: an app stands in several places of the page.
-fn dials(home: &Home) -> Html {
-    html! {
-        svg id="dials" width="0" height="0" aria-hidden="true" {
-            @for (key, drawn) in &home.dials {
-                symbol id=(dial_id(key)) viewBox="0 0 40 40" { (Html::from_already_escaped(drawn.clone())) }
-            }
-        }
-    }
 }
 
 fn state_label(tx: &Tx<'_>, mark: Option<Health>) -> String {
@@ -335,76 +280,6 @@ fn group_entry(tx: &Tx<'_>, home: &Home, group: &super::home::Group) -> Html {
                     (line("chev"))
                 }
             }
-        }
-    }
-}
-
-/// What needs a person, each in a sentence that leads to its screen, what
-/// has stopped first: what the overview says, and the apps that do not
-/// answer and that it does not name. Three are read at once.
-fn sentences(tx: &Tx<'_>, input: &PageInput<'_>) -> Html {
-    struct Told<'a> {
-        state: Health,
-        text: String,
-        open: &'a Open,
-        about: Option<&'a Attention>,
-    }
-    let modules: Vec<Open> = input
-        .attention
-        .iter()
-        .map(|one| Open::Module(one.module))
-        .collect();
-    let mut told: Vec<Told<'_>> = input
-        .attention
-        .iter()
-        .zip(&modules)
-        .map(|(one, open)| Told {
-            state: one.severity,
-            text: format!("{}: {}", one.title, one.detail),
-            open,
-            about: Some(one),
-        })
-        .collect();
-    for item in &input.home.items {
-        let key = match super::home::worst(item.health.into_iter()) {
-            Some(Health::Down) => "figure.thing_stopped",
-            Some(_) => "figure.thing_attention",
-            None => continue,
-        };
-        // A module says what needs attention in it, one thing at a time.
-        let own = matches!(item.open, Open::Module(_)) || item.key == "sys:services";
-        let named = input.attention.iter().any(|one| {
-            one.title == item.name
-                || one
-                    .source
-                    .as_deref()
-                    .is_some_and(|id| super::home::is_service(item, id))
-        });
-        if !own && !named {
-            told.push(Told {
-                state: item.health.unwrap_or(Health::Unknown),
-                text: tx.t(key).replace("{name}", &item.name),
-                open: &item.open,
-                about: None,
-            });
-        }
-    }
-    told.sort_by_key(|one| one.state != Health::Down);
-    let more = told.len().saturating_sub(STATE_SHOWN);
-    html! {
-        @if told.is_empty() {
-            p class="none" { (tx.t(if input.health.is_none() { "shell.no_health" } else { "shell.all_good" })) }
-        }
-        @for (n, one) in told.iter().enumerate() {
-            @let (link, outside) = href(one.open);
-            a class="hl" href=(link) data-open=(opens(one.open)) hidden[n >= STATE_SHOWN]
-                data-title=[one.about.map(|about| &about.title)] data-module=[one.about.map(|about| about.module.slug())]
-                target=[outside.then_some("_blank")] rel=[outside.then_some("noopener noreferrer")] {
-                (sign(one.state)) b { (one.text) } time {}
-            }
-        }
-        @if more > 0 {
-            button class="lnk all" { (tx.i18n.count(tx.lang, "figure.more", more as u64)) }
         }
     }
 }
@@ -856,8 +731,8 @@ pub(crate) fn render(input: &PageInput<'_>) -> Html {
                     }
                     (services_explorer(&tx, input))
                     (settings(&tx, input))
-                    template id="health" { (sentences(&tx, input)) }
-                    (dials(home))
+                    template id="health" { (sentences(input)) }
+                    (sheet(home))
                     template id="menu" {
                         div role="menu" {
                             button role="menuitem" data-act="theme-toggle" { span { (tx.t("shell.theme_dark")) } (line("moon")) }

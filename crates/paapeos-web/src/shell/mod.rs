@@ -13,10 +13,12 @@
 //! (their theme and the arrangement of their home screen), checked by the
 //! core and kept by the server.
 
+mod dials;
 pub(crate) mod figures;
 pub(crate) mod home;
 pub(crate) mod icons;
 pub(crate) mod page;
+mod state;
 pub(crate) mod wallpapers;
 
 use crate::auth::{Caller, Via};
@@ -611,7 +613,7 @@ pub(crate) async fn figure(
     let lang = crate::lang_from(&headers, state.server.default_lang);
     if let (Some(Part::Ring), None, None) = (asked.home, &asked.module, &asked.app) {
         let watched = read_home(&state, &caller, lang).await.home.watched();
-        let name = page::state_of(&state.i18n, lang, &watched);
+        let name = state::state_of(&state.i18n, lang, &watched);
         return svg(figures::ring(&watched, &name));
     }
     let frame = asked.frame;
@@ -783,50 +785,6 @@ async fn read_home(state: &Shared, caller: &Caller, lang: Lang) -> Read {
     }
 }
 
-/// How long the page waits for the small dials: an app whose screen takes
-/// longer keeps its icon until the page is drawn again.
-const DIALS: std::time::Duration = std::time::Duration::from_secs(1);
-
-/// The small dials of `home`: each is the figure of an app's first screen,
-/// built for `caller` as that screen is. An app without one is absent.
-async fn dials(
-    state: &Shared,
-    caller: &Caller,
-    lang: Lang,
-    home: &home::Home,
-) -> std::collections::BTreeMap<String, String> {
-    let asker = caller.asker();
-    let texts = &state.texts_as(lang, &asker);
-    let dial = |item: &home::Item| {
-        let (key, open) = (item.key.clone(), item.open.clone());
-        async move {
-            let target = match open {
-                home::Open::Module(module) => Target::Module { module },
-                home::Open::AppScreen { app, screen } => Target::AppScreen {
-                    app,
-                    screen,
-                    item: None,
-                },
-                home::Open::Section(id) => {
-                    let screen =
-                        crate::controllers::personal::section_screen(state, caller, lang, &id);
-                    return Some((key, figures::dial(&Box::pin(screen).await?.1)?));
-                }
-                _ => return None,
-            };
-            let screen = crate::controllers::pages::place_screen(state, caller, texts, &target);
-            Some((key, figures::dial(&Box::pin(screen).await?.1)?))
-        }
-    };
-    let limit = DIALS.min(state.server.deadline());
-    let asked = home.items.iter().map(|item| {
-        let one = dial(item);
-        async move { tokio::time::timeout(limit, one).await.ok().flatten() }
-    });
-    let drawn = futures::future::join_all(asked).await;
-    drawn.into_iter().flatten().collect()
-}
-
 /// Whether `theme` stands on the picture whose moon the ring goes round.
 fn has_moon(theme: &Theme) -> bool {
     let city = matches!(
@@ -856,7 +814,7 @@ pub(crate) async fn shell_page(
         overview,
         home: mut built,
     } = read_home(&state, &caller, lang).await;
-    built.dials = dials(&state, &caller, lang, &built).await;
+    built.dials = dials::read(&state, &caller, lang, &built).await;
     let i18n = &state.i18n;
     let server = server_theme(&state);
     let theme = prefs.effective(server, false);
