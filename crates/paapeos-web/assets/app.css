@@ -432,9 +432,9 @@ td .sub, th .sub { display: block; color: var(--soft); font-size: var(--fs-sm); 
   .tabbar { position: fixed; z-index: 40; left: 0; right: 0; bottom: 0; display: block; padding-bottom: env(safe-area-inset-bottom); background: var(--glass); border-top: 1px solid var(--line); }
   /* The blur is of a layer of its own: on the bar itself it would hold the sheet inside it. */
   .tabbar::before { content: ""; position: absolute; inset: 0; z-index: -1; backdrop-filter: blur(var(--glass-blur)); }
-  .tabbar > ul { display: grid; grid-template-columns: repeat(5, 1fr); height: var(--tabbar); }
+  .tabbar > ul { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); height: var(--tabbar); }
   .tabbar > ul > li { display: flex; }
-  .tabbar .nav-link, .tabbar summary.nav-link { flex: 1; flex-direction: column; justify-content: center; gap: 2px; min-height: var(--tabbar); padding: 4px 2px; border-radius: 0; font-size: var(--fs-xs); font-weight: 600; text-align: center; }
+  .tabbar .nav-link, .tabbar summary.nav-link { flex: 1; min-width: 0; flex-direction: column; justify-content: center; gap: 2px; min-height: var(--tabbar); padding: 4px 2px; border-radius: 0; font-size: var(--fs-xs); font-weight: 600; text-align: center; }
   .tabbar .nav-link span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 100%; }
   .tabbar .nav-link[aria-current="page"], .tabbar .nav-link.current { background: transparent; box-shadow: none; color: var(--link); }
   .tabbar .icon { width: 24px; height: 24px; }
