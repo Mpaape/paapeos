@@ -222,7 +222,7 @@ async fn whoever_was_let_in_chooses_a_password_and_needs_nobody_after() {
     let url = invited.json()["url"].as_str().unwrap().to_string();
     let pressed = press(&server, url.split_once('#').unwrap().1).await;
     assert_eq!(pressed.status, StatusCode::SEE_OTHER, "{}", pressed.body);
-    assert_eq!(pressed.location(), "/password?next=/&sent=1");
+    assert_eq!(pressed.location(), "/password?next=/sessions&sent=1");
     let (cookie, _) = pressed.cookie(auth::SESSION_COOKIE).unwrap();
     let asked = page(&server, "/password?next=/", &cookie).await.body;
     assert!(asked.contains("Create password"), "{asked}");
@@ -253,7 +253,7 @@ async fn whoever_was_let_in_chooses_a_password_and_needs_nobody_after() {
     }
     let saved = save(GOOD, csrf).await;
     assert_eq!(saved.status, StatusCode::SEE_OTHER, "{}", saved.body);
-    assert_eq!(saved.location(), "/");
+    assert_eq!(saved.location(), "/sessions");
     // On another device, alone.
     let entered = types(&server, "10.0.0.9:4000", "ana", GOOD).await;
     assert_eq!(entered.status, StatusCode::SEE_OTHER, "{}", entered.body);
@@ -455,7 +455,6 @@ async fn an_address_is_the_connections_and_no_header_makes_it_another() {
 /// The answer is the same to the end: the limit of a user does not tell that
 /// the name is somebody's.
 #[tokio::test]
-#[ignore = "does not hold yet: only the name of a user is counted from everywhere"]
 async fn the_limit_of_a_name_does_not_say_that_it_is_somebodys() {
     let store = Arc::new(MemoryStore::default());
     let server = lab(&store).await;

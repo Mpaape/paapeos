@@ -1162,7 +1162,7 @@ impl Auth {
         let roster = self.roster();
         let person = roster.called(typed).or_else(|| roster.account(typed));
         let holder = person.and_then(|person| holder_in(&roster, &person.name));
-        let right = passwords.right(holder, password, place, now).await?;
+        let right = passwords.right(holder, typed, password, place, now).await?;
         Ok(person.cloned().zip(right))
     }
 

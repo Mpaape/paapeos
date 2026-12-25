@@ -364,6 +364,16 @@ async fn an_approval_is_undone_by_whoever_it_is_for_and_for_a_day() {
     let mut record = sessions.session(session).await.unwrap().unwrap();
     record.created_at -= DAY;
     assert!(sessions.save(&record, Some(record.version)).await.unwrap());
+    // What is kept of the approval itself tells its age.
+    let key = format!("approvals/{id}");
+    let state: &dyn paapeos_core::ports::StateStore = lab.store.as_ref();
+    let kept = state.get(&key).await.unwrap().unwrap();
+    let mut kept: Value = serde_json::from_slice(&kept).unwrap();
+    kept["at"] = record.created_at.into();
+    state
+        .put(&key, serde_json::to_vec(&kept).unwrap())
+        .await
+        .unwrap();
     for home in [&home, &ana] {
         let late = home.ask("POST", &undo(id), json!({})).await;
         assert_eq!(late.status, StatusCode::NOT_FOUND, "{}", late.body);

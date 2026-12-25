@@ -215,7 +215,8 @@ impl Passwords {
 
     /// Whether `password` is the one of `who`, tried from `place` at `now`:
     /// which one it is, for [`Passwords::still`]. `None` for `who` is a name
-    /// that nobody has: refused, no sooner than a wrong password.
+    /// that nobody has: refused, no sooner than a wrong password, and `typed`
+    /// is counted as the name of a user is, or the limit would tell.
     ///
     /// # Errors
     ///
@@ -224,13 +225,16 @@ impl Passwords {
     pub async fn right(
         &self,
         who: Option<Holder<'_>>,
+        typed: &str,
         password: &str,
         place: &str,
         now: u64,
     ) -> Result<Option<Checked>, PasswordError> {
         let place = format!("place {}", place_name(place));
-        let user = who.map(|who| format!("user {}", who.name));
-        self.count(&place, user.as_deref(), now)?;
+        let user = who.map_or(typed.trim(), |who| who.name).to_lowercase();
+        let user: String = user.chars().take(LONGEST).collect();
+        let user = format!("user {user}");
+        self.count(&place, &user, now)?;
         let kept = match who {
             Some(who) if self.has(who) => self.kept(who.name).await?,
             _ => None,
@@ -254,7 +258,7 @@ impl Passwords {
             .await?;
         let right = checked.filter(|_| matches);
         if right.is_some() {
-            self.forget(&place, user.as_deref());
+            self.forget(&place, &user);
         }
         Ok(right)
     }
@@ -310,12 +314,11 @@ impl Passwords {
 
     /// Counts an attempt before it is looked at, so that many at once are
     /// counted too.
-    fn count(&self, place: &str, user: Option<&str>, now: u64) -> Result<(), PasswordError> {
+    fn count(&self, place: &str, user: &str, now: u64) -> Result<(), PasswordError> {
         let mut tries = self.tries.lock().unwrap_or_else(PoisonError::into_inner);
         tries.retain(|_, (since, _)| now.saturating_sub(*since) < WINDOW);
-        let limits = [(Some(place), TRIES_PER_PLACE), (user, TRIES_PER_USER)];
-        for (key, most) in limits {
-            if let Some((since, count)) = key.and_then(|key| tries.get(key)) {
+        for (key, most) in [(place, TRIES_PER_PLACE), (user, TRIES_PER_USER)] {
+            if let Some((since, count)) = tries.get(key) {
                 if *count >= most {
                     return Err(PasswordError::TooMany {
                         wait: WINDOW.saturating_sub(now.saturating_sub(*since)).max(1),
@@ -326,7 +329,7 @@ impl Passwords {
         if tries.len() >= COUNTED {
             return Err(PasswordError::TooMany { wait: WINDOW });
         }
-        for key in [Some(place), user].into_iter().flatten() {
+        for key in [place, user] {
             let (_, count) = tries.entry(key.to_string()).or_insert((now, 0));
             *count = count.saturating_add(1);
         }
@@ -334,10 +337,10 @@ impl Passwords {
     }
 
     /// The right password: what was tried from there before is forgotten.
-    fn forget(&self, place: &str, user: Option<&str>) {
+    fn forget(&self, place: &str, user: &str) {
         let mut tries = self.tries.lock().unwrap_or_else(PoisonError::into_inner);
         tries.remove(place);
-        if let Some((_, count)) = user.and_then(|user| tries.get_mut(user)) {
+        if let Some((_, count)) = tries.get_mut(user) {
             *count = count.saturating_sub(1);
         }
     }
@@ -505,25 +508,29 @@ mod tests {
         let passwords = passwords(&store);
         assert!(!passwords.any());
         assert!(passwords
-            .right(Some(ANA), GOOD, "p", 1)
+            .right(Some(ANA), "ana", GOOD, "p", 1)
             .await
             .unwrap()
             .is_none());
         passwords.set("ana", ANA, GOOD, None, 1).await.unwrap();
         assert!(passwords.any() && passwords.has(ANA));
         assert!(passwords
-            .right(Some(ANA), GOOD, "p", 1)
+            .right(Some(ANA), "ana", GOOD, "p", 1)
             .await
             .unwrap()
             .is_some());
         for wrong in ["", "a long walk", "A long walk home", "a long walk home "] {
             assert!(passwords
-                .right(Some(ANA), wrong, "p", 1)
+                .right(Some(ANA), "ana", wrong, "p", 1)
                 .await
                 .unwrap()
                 .is_none());
         }
-        assert!(passwords.right(None, GOOD, "p", 1).await.unwrap().is_none());
+        assert!(passwords
+            .right(None, "ana", GOOD, "p", 1)
+            .await
+            .unwrap()
+            .is_none());
         // Kept as a hash, and read again after a restart.
         let kept = store.get("password/ana").await.unwrap().unwrap();
         let kept = String::from_utf8(kept).unwrap();
@@ -536,7 +543,7 @@ mod tests {
         after.load().await.unwrap();
         assert!(after.has(ANA));
         assert!(after
-            .right(Some(ANA), GOOD, "p", 2)
+            .right(Some(ANA), "ana", GOOD, "p", 2)
             .await
             .unwrap()
             .is_some());
@@ -546,7 +553,7 @@ mod tests {
             .await
             .unwrap();
         assert!(after
-            .right(Some(ANA), GOOD, "p", 3)
+            .right(Some(ANA), "ana", GOOD, "p", 3)
             .await
             .unwrap()
             .is_none());
@@ -569,7 +576,7 @@ mod tests {
         tokio::time::pause();
         for who in [Some(ANA), Some(bo), None] {
             let since = tokio::time::Instant::now();
-            let refused = passwords.right(who, "not this one", "p", 1).await;
+            let refused = passwords.right(who, "ana", "not this one", "p", 1).await;
             assert!(
                 matches!(refused, Err(PasswordError::Unavailable(_))),
                 "{who:?} is answered without the work: {refused:?}"
@@ -589,7 +596,7 @@ mod tests {
         };
         assert!(!passwords.has(another));
         assert!(passwords
-            .right(Some(another), GOOD, "p", 1)
+            .right(Some(another), "ana", GOOD, "p", 1)
             .await
             .unwrap()
             .is_none());
@@ -602,25 +609,25 @@ mod tests {
         passwords.set("ana", ANA, GOOD, None, 0).await.unwrap();
         for _ in 1..TRIES_PER_PLACE {
             passwords
-                .count("place a", Some("user ana"), 100)
+                .count("place a", "user ana", 100)
                 .expect("within the limit");
         }
         assert!(passwords
-            .right(Some(ANA), "wrong", "a", 100)
+            .right(Some(ANA), "ana", "wrong", "a", 100)
             .await
             .unwrap()
             .is_none());
         // Not even the right one, and it is said for how long.
-        let refused = passwords.right(Some(ANA), GOOD, "a", 160).await;
+        let refused = passwords.right(Some(ANA), "ana", GOOD, "a", 160).await;
         assert_eq!(refused, Err(PasswordError::TooMany { wait: 540 }));
         // Somewhere else goes on, and so does this address later.
         assert!(passwords
-            .right(Some(ANA), GOOD, "b", 160)
+            .right(Some(ANA), "ana", GOOD, "b", 160)
             .await
             .unwrap()
             .is_some());
         assert!(passwords
-            .right(Some(ANA), GOOD, "a", 700)
+            .right(Some(ANA), "ana", GOOD, "a", 700)
             .await
             .unwrap()
             .is_some());
@@ -629,30 +636,29 @@ mod tests {
     #[test]
     fn attempts_are_counted_by_address_and_by_name() {
         let passwords = passwords(&Arc::default());
-        let count = |place: usize, user: Option<&str>| {
-            passwords.count(&format!("place {place}"), user, 100)
-        };
+        let count =
+            |place: usize, user: &str| passwords.count(&format!("place {place}"), user, 100);
         // For one user from everywhere at once, the name is what ends.
         for place in 0..TRIES_PER_USER as usize {
-            assert_eq!(count(place, Some("user ana")), Ok(()));
+            assert_eq!(count(place, "user ana"), Ok(()));
         }
         assert_eq!(
-            count(100, Some("user ana")),
+            count(100, "user ana"),
             Err(PasswordError::TooMany { wait: WINDOW })
         );
-        assert_eq!(count(100, Some("user bo")), Ok(()));
-        // A name that nobody has counts for its address alone.
+        assert_eq!(count(100, "user bo"), Ok(()));
+        // A name that nobody has is counted as one that somebody has.
         for _ in 0..TRIES_PER_PLACE {
-            assert_eq!(count(200, None), Ok(()));
+            assert_eq!(count(200, "user nobody"), Ok(()));
         }
-        assert!(count(200, None).is_err());
+        assert!(count(200, "user nobody").is_err());
         // The right password takes the address's attempts away, not those
         // of the name: whoever guesses goes on being counted.
         for _ in 0..TRIES_PER_PLACE {
-            assert_eq!(count(300, Some("user bo")), Ok(()));
+            assert_eq!(count(300, "user bo"), Ok(()));
         }
-        passwords.forget("place 300", Some("user bo"));
-        assert_eq!(count(300, Some("user bo")), Ok(()));
+        passwords.forget("place 300", "user bo");
+        assert_eq!(count(300, "user bo"), Ok(()));
         let tries = passwords.tries.lock().unwrap();
         assert_eq!(tries["user bo"].1, TRIES_PER_PLACE + 1);
     }
@@ -661,10 +667,16 @@ mod tests {
     fn what_is_counted_has_an_end() {
         let passwords = passwords(&Arc::default());
         for place in 0..COUNTED {
-            assert_eq!(passwords.count(&format!("place {place}"), None, 5), Ok(()));
+            assert_eq!(
+                passwords.count(&format!("place {place}"), &format!("place {place}"), 5),
+                Ok(())
+            );
         }
-        assert!(passwords.count("place new", None, 5).is_err());
-        assert_eq!(passwords.count("place new", None, 5 + WINDOW), Ok(()));
+        assert!(passwords.count("place new", "place new", 5).is_err());
+        assert_eq!(
+            passwords.count("place new", "place new", 5 + WINDOW),
+            Ok(())
+        );
     }
 
     #[test]
@@ -700,7 +712,10 @@ mod tests {
                 .unwrap();
             assert_eq!(take(50).await.unwrap(), (true, Ok(())));
             assert!(!passwords.has(ANA));
-            let right = passwords.right(Some(ANA), GOOD, "p", 91).await.unwrap();
+            let right = passwords
+                .right(Some(ANA), "ana", GOOD, "p", 91)
+                .await
+                .unwrap();
             assert!(right.is_none() && store.get("password/ana").await.unwrap().is_none());
             assert_eq!(take(50).await.unwrap(), (false, Ok(())), "once");
         }
