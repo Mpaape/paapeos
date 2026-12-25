@@ -393,7 +393,11 @@ pub(crate) async fn login(
         Ok(None) => {
             let place = sso::place(&state, &headers, peer);
             state.auth.refused_sign_in(&place).await;
-            (StatusCode::UNAUTHORIZED, LoginProblem::WrongToken)
+            let problem = match state.auth.takes_passwords() {
+                true => LoginProblem::NotAToken,
+                false => LoginProblem::WrongToken,
+            };
+            (StatusCode::UNAUTHORIZED, problem)
         }
         Err(OpenError::Sessions(SessionError::TooMany { .. } | SessionError::Full)) => {
             (StatusCode::TOO_MANY_REQUESTS, LoginProblem::TooMany)

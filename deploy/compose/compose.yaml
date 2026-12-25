@@ -2,7 +2,7 @@
 # `[state] path` under /var/lib/paapeos (docs/tutorials/first-deploy-compose.md).
 services:
   paapeos:
-    image: ghcr.io/mpaape/paapeos:0.18.0
+    image: ghcr.io/mpaape/paapeos:0.18.1
     restart: unless-stopped
     read_only: true
     cap_drop: [ALL]

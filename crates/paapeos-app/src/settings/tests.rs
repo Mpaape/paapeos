@@ -24,6 +24,8 @@ struct Fake {
     swapped: Arc<Mutex<Vec<toml::Table>>>,
     prepared: AtomicUsize,
     refuse: Mutex<Option<String>>,
+    /// Who signs in alone with what the settings do not say.
+    alone: Mutex<Vec<String>>,
 }
 
 struct Ready {
@@ -43,6 +45,9 @@ impl Prepared for Ready {
 
 #[async_trait]
 impl Apply for Fake {
+    fn signs_in_alone(&self, person: &Person) -> bool {
+        self.alone.lock().unwrap().contains(&person.name)
+    }
     async fn prepare(&self, merged: &toml::Table) -> Result<Box<dyn Prepared>, String> {
         self.prepared.fetch_add(1, Ordering::SeqCst);
         if let Some(why) = self.refuse.lock().unwrap().clone() {
@@ -558,6 +563,50 @@ async fn a_cookie_alone_lets_no_account_in_however_it_asks() {
         let saved = within(alone(), asked).await;
         assert!(saved.is_ok(), "{edit:?}: {saved:?}");
     }
+}
+
+fn role(name: &str, role: Role) -> Edit {
+    Edit::Person {
+        name: name.into(),
+        display: None,
+        role: Some(role),
+        sees: None,
+        accounts: None,
+        new: false,
+    }
+}
+
+/// Their password signs them in with the role they are given: a copied cookie
+/// must not raise it (ADR 89).
+#[tokio::test]
+async fn a_role_is_raised_by_no_cookie_alone_when_its_holder_has_a_password() {
+    let (settings, _store, fake) = setup_with(HOUSE, Policy::default());
+    let ops = operator();
+    save_as(&settings, 0, add("ana", Role::Operator)).await;
+    save_as(&settings, 1, role("ana", Role::Member)).await;
+    save_as(&settings, 2, add("bo", Role::Member)).await;
+    fake.alone.lock().unwrap().push("ana".into());
+    let alone = || AuditContext::new(AuditVia::Web, None).with_cookie_alone(true);
+    for edit in [
+        role("ana", Role::Viewer),
+        role("ana", Role::Operator),
+        Edit::Restore { version: 1 },
+    ] {
+        for dry_run in [true, false] {
+            let asked = settings.save(&ops, 3, edit.clone(), dry_run);
+            let refused = within(alone(), asked).await;
+            assert_eq!(refused.unwrap_err(), SettingsError::Unproven, "{edit:?}");
+        }
+    }
+    assert_eq!(settings.current().version, 3);
+    // Whoever has none is let in by somebody, each time; and one who proved
+    // who they are raises anybody.
+    let asked = settings.save(&ops, 3, role("bo", Role::Viewer), false);
+    within(alone(), asked).await.unwrap();
+    save_as(&settings, 4, role("ana", Role::Operator)).await;
+    // Less than they had asks for nothing.
+    let asked = settings.save(&ops, 5, role("ana", Role::Viewer), false);
+    within(alone(), asked).await.unwrap();
 }
 
 async fn save_as(settings: &Settings, version: u64, edit: Edit) {

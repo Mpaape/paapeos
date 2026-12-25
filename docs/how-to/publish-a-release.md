@@ -84,9 +84,10 @@ The public key is exported from it by each release and served as
 
 1. **Make sure `main` is green**: the `ci` workflow passed on the commit you
    will tag (format, lint, tests, doc-tests, documentation, cargo-deny,
-   minimum Rust, the builds on Linux and Windows; macOS is tried once a week). The release
-   workflow runs the same checks again (it calls `ci.yml`) and builds
-   nothing until they pass.
+   minimum Rust, the builds on Linux and Windows; macOS is tried once a week). A tag
+   may follow the merge at once: the release waits for that very run, and
+   signs and publishes nothing before it passed. When `main` has no run of the
+   commit, or it was cancelled, the release runs the same checks itself.
 
 2. **Choose the version** by [semantic versioning](https://semver.org): a
    configuration file that worked keeps working within a major version, so
@@ -138,8 +139,9 @@ The public key is exported from it by each release and served as
    ```
 
 The release workflow (`.github/workflows/release.yml`) refuses a tag that
-does not match the crate version or has no section in `CHANGELOG.md`, runs
-the CI checks, then:
+does not match the crate version or has no section in `CHANGELOG.md`. While
+the CI checks of the commit end, it builds; after they passed, it signs and
+publishes:
 
 - builds static `paaped` binaries (`paaped-amd64`, `paaped-arm64`, musl);
 - builds the `paapeos` command as `paapeos-X.Y.Z-<target>.tar.gz` for

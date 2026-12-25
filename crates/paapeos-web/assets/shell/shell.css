@@ -311,6 +311,8 @@ template{display:none}
   display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;
 }
 #os.mobile .group-name small {display:none}
+/* A long word keeps to one line: narrower letters, never a cut inside it. */
+#os.mobile .group-entry.long .nm {font-size:14px;font-stretch:88%}
 #os.mobile .hi .pile {--s:36px}
 #os.mobile .hi .bdg {left:36px;top:6px}
 /* The arrow goes to the group's own section, which the group shows as well:
@@ -328,7 +330,11 @@ template{display:none}
 #os.mobile #dock {left:24px;right:24px;bottom:24px;min-height:72px;gap:4px;padding:0 12px}
 #os.mobile .di {width:48px}
 #os.mobile .di .ic,#os.mobile .di .pile {--s:48px}
-@media (max-width:379px) {#os.mobile .group-entry.short .open-section {display:none}}
+@media (max-width:379px) {
+  #os.mobile .group-entry.short .open-section {display:none}
+  #os.mobile .hi.mv {padding:0 8px}
+  #os.mobile .group-entry.long .nm {font-size:13.5px;font-stretch:84%}
+}
 @media (max-height:700px) {
   #os.desktop #workspace {--group-size:54px;--group-gap:6px}
   #os.desktop .wordmark {font-size:42px}
@@ -407,6 +413,10 @@ template{display:none}
 #os.mobile .fg h2{color:var(--ink2s);text-shadow:none;font-size:13px}
 #os.mobile .lp .grid,#os.mobile .fgs.az .grid{grid-template-columns:repeat(4,1fr);width:100%}
 #os.mobile .lp .gi .nm{color:var(--ink);text-shadow:none;font-size:12px}
+/* a name of two or three words is read whole on a phone: two lines, then the ellipsis */
+#os.mobile .lp .gi .nm{max-width:100%;padding:0 2px;line-height:15px;text-align:center;white-space:normal;overflow-wrap:break-word;display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2}
+/* "Sign out" is a form among links: its button takes the place of a tile, as wide as the others */
+.lp .grid>form{display:contents}
 #os.mobile .field{width:calc(100% - 16px);flex:none}
 
 /* search */
@@ -1181,7 +1191,10 @@ input[type=color]{width:52px;height:44px;border-radius:calc(10px*var(--r,1));bac
 .dv-tall{--dv-zone:320px}
 .dv-tall .dv-zone{display:flex;flex-direction:column;padding-bottom:12px}
 .dv-form.dv-tall .dv-zone{display:block;padding-bottom:24px}
-.dv-zone .dv-meta{font-size:14px;line-height:24px;overflow-wrap:anywhere}
+.dv-zone .dv-meta{font-size:14px;line-height:24px;overflow:hidden}
+/* The dot stands in the room before each part, which the edge of the line cuts off. */
+.dv-zone .dv-meta span{display:inline-block;position:relative;max-width:100%;margin:0 1em 0 -1em;padding-left:1em;overflow-wrap:anywhere;vertical-align:top}
+.dv-zone .dv-meta span::before{content:"\00b7";position:absolute;left:0;width:1em;text-align:center}
 .dv-zone .dv-how{display:block;margin-top:16px;color:var(--ink);font-size:16px;line-height:24px;font-weight:650}
 .dv-label{margin-top:16px;color:var(--dv-soft);font-size:14px;line-height:20px;font-weight:600}
 .dv-row{display:flex;align-items:center;gap:12px;width:100%;min-height:var(--dv-ctl);padding:8px 16px;border-radius:var(--dv-r);background:var(--fill)}
@@ -1268,6 +1281,8 @@ input[type=color]{width:52px;height:44px;border-radius:calc(10px*var(--r,1));bac
 #notice .x{width:32px;margin-right:-8px}
 #notice .x svg{width:16px;height:16px}
 #os.mobile #notice{left:24px;right:24px;bottom:108px;width:auto}
+/* with an X beside its action the sentence still fits a phone's width whole */
+#os.mobile #notice:has(.x){gap:8px}
 #os.mobile:has(#notice:not([hidden])) #workspace{bottom:204px}
 #os:has(#notice:not([hidden])) #hint{display:none}
 @media (max-height:800px){#os.mobile:has(#notice:not([hidden])) #workspace .wordmark{display:none}#os.mobile:has(#notice:not([hidden])) #workspace::before{top:0}}
