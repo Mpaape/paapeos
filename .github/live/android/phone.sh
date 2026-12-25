@@ -64,9 +64,12 @@ phone_install > "$LIVE_DIR/log/sdk" 2>&1 || { tail -n 40 "$LIVE_DIR/log/sdk"; li
 # The telephone asks this computer for names: the house's is at its own
 # address for the computer it runs on.
 echo "10.0.2.2 $name" | sudo tee -a /etc/hosts > /dev/null
-emulator -avd phone -no-window -no-audio -no-boot-anim -no-snapshot -no-metrics -gpu swiftshader_indirect \
-  -camera-back none -camera-front none > "$LIVE_DIR/log/emulator" 2>&1 &
-said "the telephone starts"
+telephone_starts() {
+  emulator -avd phone -no-window -no-audio -no-boot-anim -no-snapshot -no-metrics -gpu swiftshader_indirect \
+    -camera-back none -camera-front none "$@" >> "$LIVE_DIR/log/emulator" 2>&1 &
+  said "the telephone starts"
+}
+telephone_starts
 
 # ----------------------------------------------- the packages and the server
 
@@ -90,16 +93,20 @@ mkdir -p "$packages"
 server() {
   if artifact paaped-x86_64-linux-musl "$LIVE_DIR/server"; then return; fi
   said "building the server"
-  cargo build --locked -p paaped
-  install -D "${CARGO_TARGET_DIR:-target}/debug/paaped" "$LIVE_DIR/server/paaped"
+  cargo build --locked -p paaped --target-dir "$LIVE_DIR/target"
+  install -D "$LIVE_DIR/target/debug/paaped" "$LIVE_DIR/server/paaped"
 }
 client() {
   if artifact paapeos-android-release-throwaway-key "$LIVE_DIR/client"; then return; fi
   said "building the client"
   packaging/android/build.sh "$version" "$LIVE_DIR/client" x86_64
 }
+# At the same time: each in a directory of its own, so that neither waits.
+server > "$LIVE_DIR/log/server" 2>&1 &
+building=$!
 client
-server
+wait "$building" || { tail -n 60 "$LIVE_DIR/log/server"; live_die "there is no server"; }
+grep '^==' "$LIVE_DIR/log/server"
 paaped=$LIVE_DIR/server/paaped
 chmod +x "$paaped"
 "$paaped" --version
@@ -205,20 +212,32 @@ booted() {
   [ "$(adb shell getprop sys.boot_completed | tr -d '\r')" = 1 ] &&
     adb shell pm path android && adb shell pidof com.google.android.apps.nexuslauncher
 }
-adb wait-for-device
-live_until 300 "the telephone" booted
-said "the telephone started"
-# Its language, before anything is installed: the system starts over with it.
-adb root
-live_until 60 "the telephone's account" adb wait-for-device
-adb shell 'setprop sys.boot_completed 0; setprop persist.sys.locale pt-BR; setprop ctl.restart zygote'
-live_until 180 "the telephone in Portuguese" booted
-# A camera in the screen, as telephones have: the upper bar is as tall as it.
-adb shell cmd overlay enable com.android.internal.display.cutout.emulation.hole
-said "the telephone speaks $(adb shell getprop persist.sys.locale), Android $(adb shell getprop ro.build.version.release)"
-adb logcat -b main,system,crash -v threadtime -v uid > "$LIVE_DIR/log/logcat" 2>&1 &
+telephone_is_ready() {
+  live_until 300 "the telephone" booted
+  said "the telephone started"
+  # Its language, before anything is installed: the system starts over with it.
+  adb root
+  live_until 60 "the telephone's account" adb wait-for-device
+  adb shell 'setprop sys.boot_completed 0; setprop persist.sys.locale pt-BR; setprop ctl.restart zygote'
+  live_until 180 "the telephone in Portuguese" booted
+  # A camera in the screen, as telephones have: the upper bar is as tall as it.
+  adb shell cmd overlay enable com.android.internal.display.cutout.emulation.hole
+  said "it speaks $(adb shell getprop persist.sys.locale), Android $(adb shell getprop ro.build.version.release)," \
+    "web view$(adb shell dumpsys package com.google.android.webview | sed -n 's/.*versionName=/ /p' | head -n 1)"
+  adb logcat -b main,system,crash -v threadtime -v uid >> "$LIVE_DIR/log/logcat" 2>&1 &
+}
 
 export PHONE_OUT=$out PHONE_SERVER=$name PHONE_PACKAGES=$packages PHONE_SECRETS=$LIVE_DIR PHONE_PAAPED=$paaped
 export PHONE_TEXTS=$root/locales/pt.toml PHONE_VERSION=$version PHONE_BEFORE=${before#v}
-python3 "$here/_phone.py" walk
+telephone_is_ready
+walked=0
+python3 "$here/_phone.py" walk || walked=$?
+if [ "$walked" = 3 ]; then
+  # The emulator ended, which says nothing of the client: a new telephone, once.
+  telephone_starts -wipe-data
+  telephone_is_ready
+  walked=0
+  python3 "$here/_phone.py" walk || walked=$?
+fi
+[ "$walked" = 0 ] || exit "$walked"
 said "walked"

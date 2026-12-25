@@ -3297,7 +3297,7 @@
 "trust.android.private" = "Seus dados não serão particulares"
 "trust.android.private_text" = "Instale certificados de CA apenas de organizações confiáveis."
 "trust.android.private_no" = "Não instalar"
-"trust.android.private_yes" = "Instalar mesmo assim"
+"trust.android.private_yes" = "Instalar assim mesmo"
 "trust.iphone.install" = "**Ajustes**, **Perfil Baixado**, **Instalar**."
 "trust.iphone.full" = "**Ajustes**, **Geral**, **Sobre**, **Confiança de Certificados**: ative **{name}**."
 "trust.mac.install" = "**Ajustes do Sistema**, **Privacidade e Segurança**, **Perfis**: instale-o."

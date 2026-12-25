@@ -25,6 +25,8 @@ from pathlib import Path
 PACKAGE = "org.paapeos.android"
 LAUNCHER = "com.google.android.apps.nexuslauncher"
 BROWSER = "com.android.chrome"
+# How the walk ends when there is no telephone any more (phone.sh).
+GONE = 3
 
 
 class Failed(Exception):
@@ -58,7 +60,8 @@ class Node:
         self.left, self.top, self.right, self.bottom = map(int, re.findall(r"-?\d+", node.get("bounds")))
 
     def says(self, text):
-        return text in (self.text, self.name)
+        """In any case: the system writes some of its buttons in capitals."""
+        return text.casefold() in (self.text.casefold(), self.name.casefold())
 
     def __str__(self):
         return f"{self.kind} [{self.left},{self.top}][{self.right},{self.bottom}] {self.text or self.name!r}"
@@ -674,6 +677,9 @@ def walk():
         try:
             run(w)
         except (Failed, subprocess.TimeoutExpired, ET.ParseError) as error:
+            if adb("get-state").strip() != "device":
+                print(f"::warning::phone: step {number}, {name}: the emulator itself ended")
+                sys.exit(GONE)
             w.picture("FAILED")
             screen = "\n".join(f"      {node}" for node in look() if node.text or node.name or node.kind == "EditText")
             print(f"   in front: {front()}; on the screen:\n{screen}", flush=True)
