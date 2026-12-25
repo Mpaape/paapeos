@@ -45,7 +45,7 @@ fn needs(event: &EventKind) -> bool {
         EventKind::RequestChanged { state, .. } => {
             matches!(state.as_str(), "stuck" | "declined" | "failed")
         }
-        EventKind::DeviceAsking { .. } => true,
+        EventKind::DeviceAsking { over, .. } => !over,
         _ => false,
     }
 }
@@ -111,7 +111,7 @@ fn card(tx: &Texts, now: u64, one: &Notification) -> Option<Card> {
         status,
         target: place(tx, &one.event.kind),
         // Answered on a page of its own, which is no screen of blocks.
-        url: matches!(one.event.kind, EventKind::DeviceAsking { .. })
+        url: matches!(one.event.kind, EventKind::DeviceAsking { over: false, .. })
             .then(|| "/device".to_string()),
         ..Card::default()
     })

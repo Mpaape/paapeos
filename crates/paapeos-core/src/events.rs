@@ -184,6 +184,11 @@ pub enum EventKind {
         /// notice that offers nothing.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         approval: Option<String>,
+        /// Whom it was let in for, as people read the name; absent from the
+        /// notice to that person. The sentence is written from these parts
+        /// when it is read, in the reader's language.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        person: Option<String>,
     },
     /// A device asks to be let in (ADR 86). Written only to the centres of
     /// who may answer, never to the event log. It is answered on `/device`.
@@ -194,6 +199,14 @@ pub enum EventKind {
         device: String,
         /// Where it asks from.
         from: String,
+        /// Which request it is; absent from a notice stored before it was
+        /// told.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        request: Option<String>,
+        /// Whether it waits for nobody any more: it was answered, or it
+        /// ended. Said when the notice is read, never stored.
+        #[serde(default)]
+        over: bool,
     },
     /// A kind this build does not know, read from a newer server or state
     /// file. It is never published, and notifies nobody.
