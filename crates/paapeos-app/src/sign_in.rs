@@ -112,7 +112,7 @@ pub enum Of {
 }
 
 impl Of {
-    fn of(entry: &Entry) -> Option<Of> {
+    fn named_by(entry: &Entry) -> Option<Of> {
         Some(match entry.resource()? {
             Resource::Link(slug) => Of::Link(slug.to_string()),
             Resource::Service(id) => Of::Service(id.to_string()),
@@ -278,7 +278,7 @@ impl Service {
             .entries
             .iter()
             .filter_map(|(id, entry, seen)| {
-                let of = Of::of(entry)?;
+                let of = Of::named_by(entry)?;
                 let (opens, to_act_on) = self.sees(&of)?;
                 Some(SignIn {
                     id: id.clone(),
