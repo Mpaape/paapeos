@@ -1954,6 +1954,7 @@
 "figure.state_fine" = "State of the system: all in order"
 
 # ADR 88, frame
+"figure.list" = "List"
 
 # ADR 88, home
 

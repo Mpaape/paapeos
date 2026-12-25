@@ -4,6 +4,7 @@
 
 use crate::icons::icon;
 use crate::routes::target_path;
+use crate::shell::figures;
 use crate::views::{
     asked, hue_class, layout, meter, monogram, page_head, sparkline, still, usage_bar, Ctx,
 };
@@ -13,12 +14,13 @@ use maud::{html, Html};
 use paapeos_core::apps::exact::{Decimal, PLACES_MAX};
 use paapeos_core::model::{time, Health};
 use paapeos_core::presentation::chart::{height, scale, with_unit};
+use paapeos_core::presentation::figure::Figure;
 use paapeos_core::presentation::days::{day_names, state_key, weeks, SHORT_DAYS};
 use paapeos_core::presentation::format::timestamp;
 use paapeos_core::presentation::i18n::Lang;
 use paapeos_core::presentation::icons::mark_key;
 use paapeos_core::presentation::ui::{
-    Axis, Block, Card, CardStyle, Cell, ChartStyle, Choice, Command, DaySeries, DayState, Field,
+    Axis, Block, Card, CardStyle, Cell, ChartStyle, Choice, Command, DaySeries, DayState, Fact, Field,
     FieldKind, FileKind, LogLine, Picture, Screen, Series, Stream, Target, Tone,
 };
 
@@ -563,6 +565,71 @@ fn notice(
             }
         }
     }
+}
+
+/// The figure of a screen (ADR 88), with what it says in words under it.
+fn drawing(summary: &str, figure: &Figure) -> Html {
+    html! {
+        figure class="figure" {
+            div class="figure-box" aria-hidden="true" {
+                (Html::from_already_escaped(figures::still(figure)))
+            }
+            figcaption { (summary) }
+        }
+    }
+}
+
+/// The hero of a screen with a figure: its answer. The first two facts are
+/// values, the headline the sentence and the eyebrow the note.
+fn answer(eyebrow: &str, headline: &str, facts: &[Fact]) -> Html {
+    let (values, more) = facts.split_at(facts.len().min(2));
+    html! {
+        section class="answer" {
+            @if !values.is_empty() {
+                div class="answer-values" {
+                    @for fact in values { p { strong { (fact.value) } " " span { (fact.label) } } }
+                }
+            }
+            h2 { (headline) }
+            @if !eyebrow.is_empty() { p class="note" { (eyebrow) } }
+            @if !more.is_empty() {
+                ul class="facts" {
+                    @for fact in more { li { strong { (fact.value) } " " span { (fact.label) } } }
+                }
+            }
+        }
+    }
+}
+
+/// The figure of `blocks` and its answer, which stand before the rest, and
+/// the rest; `None` for a screen without a figure this build knows.
+fn figured(blocks: &[Block]) -> Option<(Html, Vec<&Block>)> {
+    let drawn = blocks.iter().find_map(|block| match block {
+        Block::Figure {
+            figure: Figure::Unknown,
+            ..
+        } => None,
+        Block::Figure { summary, figure } => Some(drawing(summary, figure)),
+        _ => None,
+    })?;
+    let hero = blocks.iter().find_map(|block| match block {
+        Block::Hero {
+            eyebrow,
+            headline,
+            facts,
+            ..
+        } => Some((block, answer(eyebrow, headline, facts))),
+        _ => None,
+    });
+    let rest = blocks.iter().filter(|block| {
+        !matches!(block, Block::Figure { .. })
+            && !hero
+                .as_ref()
+                .is_some_and(|(hero, _)| std::ptr::eq(*hero, *block))
+    });
+    let rest = rest.collect();
+    let answer = hero.map(|(_, answer)| answer);
+    Some((html! { (drawn) @if let Some(answer) = answer { (answer) } }, rest))
 }
 
 pub(crate) fn block(cx: &Ctx, block: &Block) -> Html {
@@ -1276,7 +1343,11 @@ fn framed(cx: &Ctx, title: &str, frame: &Frame<'_>, blocks: &[Block]) -> Html {
     let mut main = html! {};
     let mut marked = false;
     let mut drawn = Vec::new();
-    for item in blocks {
+    let (head, blocks) = match figured(blocks) {
+        Some((head, rest)) => (Some(head), rest),
+        None => (None, blocks.iter().collect()),
+    };
+    for &item in &blocks {
         let was = std::mem::replace(&mut marked, matches!(item, Block::Main));
         if let Some((stands, button)) = was.then(|| main_button(cx, item)).flatten() {
             drawn.extend(stands);
@@ -1307,6 +1378,7 @@ fn framed(cx: &Ctx, title: &str, frame: &Frame<'_>, blocks: &[Block]) -> Html {
                 }
             }
         }
+        @if let Some(head) = head { (head) }
         div class=(if two { "place-blocks two" } else { "place-blocks" }) {
             @for item in drawn { (item) }
         }
@@ -1420,6 +1492,13 @@ fn log(title: &str, note: Option<&str>, lines: &[LogLine]) -> Html {
 }
 
 fn body(cx: &Ctx, screen: &Screen) -> Html {
+    if let Some((head, rest)) = figured(&screen.blocks) {
+        return html! {
+            (page_head(&screen.title, Some(screen.module)))
+            (head)
+            @for item in rest { (block(cx, item)) }
+        };
+    }
     let has_hero = matches!(screen.blocks.first(), Some(Block::Hero { .. }));
     html! {
         @if !has_hero { (page_head(&screen.title, Some(screen.module))) }
