@@ -439,8 +439,20 @@ impl Browser {
         }
     }
 
+    /// Goes to `url`, and returns once the page that was there is gone: what
+    /// is asked next is answered by the new one, not by the one before it.
     fn open(&mut self, url: &str) {
+        self.eval_unless_it_left("window.wasHere = true");
         self.call("Page.navigate", serde_json::json!({"url": url}));
+        // What is a file, or a place on the same page, leaves the page there.
+        let started = Instant::now();
+        while started.elapsed() < Duration::from_secs(3) {
+            let new = self.eval_unless_it_left("!!document.documentElement && !window.wasHere");
+            if new == Some(serde_json::Value::Bool(true)) {
+                return;
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        }
     }
 
     /// The value of a script run on the page.
@@ -482,10 +494,13 @@ impl Browser {
             if asked == Some(serde_json::Value::Bool(true)) {
                 return;
             }
-            assert!(
-                started.elapsed() < PATIENCE,
-                "the page never showed {what} ({condition})"
-            );
+            if started.elapsed() >= PATIENCE {
+                let there = self.eval_unless_it_left(
+                    "location.href + ' | ' + document.readyState + ' | ' \
+                     + (document.querySelector('h1')?.textContent || 'no title')",
+                );
+                panic!("the page never showed {what} ({condition}): {there:?}");
+            }
             std::thread::sleep(Duration::from_millis(50));
         }
     }
