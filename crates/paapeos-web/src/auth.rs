@@ -1964,8 +1964,9 @@ impl Auth {
     /// Who the browser session `id` is of, when it lives at `now`, for a
     /// pass to an application (ADR 85): the checks of [`resume`](Self::resume)
     /// without the secret, which is neither presented nor replaced. It
-    /// counts as a use of the session.
-    pub(crate) async fn behind_a_pass(&self, id: &str, now: u64) -> Option<Principal> {
+    /// counts as a use of the session. With them, whether the browser is
+    /// remembered: what it is given then outlives its closing.
+    pub(crate) async fn behind_a_pass(&self, id: &str, now: u64) -> Option<(Principal, bool)> {
         let sessions = self.sessions.as_ref()?;
         let record = match sessions.live(id, now).await {
             Ok(record) => record?,
@@ -1978,7 +1979,7 @@ impl Auth {
         if let Err(error) = sessions.touch(&record, now).await {
             report(&error);
         }
-        Some(principal)
+        Some((principal, record.remember))
     }
 
     /// Whether the session `id`, which a request already proved it holds,
