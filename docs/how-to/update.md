@@ -50,7 +50,7 @@ before the update is the way back that always works.
 
 Whoever is signed in stays signed in, with the same role, and tokens,
 programs, agents and the clients of 0.15.0 go on working. Look at these
-before you switch; `--check` does not mention them:
+before you switch; `--check` notes the first two and the application:
 
 - **A server whose `[server] public_url` is `https` refuses plain http**
   ([`https_required`](../reference/errors.md#https_required)). Give programs
@@ -59,7 +59,8 @@ before you switch; `--check` does not mention them:
 - **The reverse proxy must say `X-Forwarded-Proto: https`.** With two proxies
   in a row, see that the second keeps what the first said. If it says `http`,
   the command line, the applications and the agents are answered "Use HTTPS"
-  though they do, and an old browser goes round until it gives up. To see what
+  though they do, and an old browser cannot send its forms. The server's log
+  names the proxy. To see what
   a program gets, from another computer:
 
   ```sh
@@ -68,8 +69,9 @@ before you switch; `--check` does not mention them:
 
   It must answer `200`; `400` means that the proxy does not say it.
 - **"Initial setup" on the sign-in page of a server you already use** means
-  that no administrator was signed in when it started. Nothing was lost:
-  choose **Sign in with a token**, or run the line it shows and name yourself
+  that nothing says an administrator was ever here: none is signed in, and
+  none did anything the audit log keeps. Nothing was lost: choose **Sign in
+  with a token**, or run the line it shows and name yourself
   (`paaped approve <code> --user <you>`).
 - The default theme is another one, and the server downloads its Android
   application from the project's release. `[interface] theme = "auto"` and
@@ -92,21 +94,20 @@ sudo cp -a /var/lib/paapeos.before /var/lib/paapeos
 0.15.0 opens the state file of 0.16.0, but does not know all that is in it.
 While 0.16.0 still runs:
 
-1. **Under Devices, revoke every device that is signed out.** 0.15.0 does not
-   know that a device signed out and was kept, and takes it for signed in. The
-   same is true, for a day, of a device whose approval was undone, which is in
-   no list: wait a day after the last **Undo**, or use the copy.
-2. **If an account of the identity provider was given to somebody in Settings**,
-   go back to the version of the settings before the first one, in **Settings →
-   History** or with `paapeos settings restore <version>`. Taking the accounts
-   out is not enough. Otherwise 0.15.0 does not start: "the saved settings
+1. **If an account of the identity provider was given to somebody in Settings**,
+   take it out there, or go back to the version of the settings before the first
+   one, in **Settings → History** or with `paapeos settings restore <version>`.
+   Otherwise 0.15.0 does not start: "the saved settings
    cannot be read: unknown field `accounts`". It then proposes `paaped settings
    reset`, which **forgets every user, role and service added in Settings**
    and signs those users out: use it last.
-3. **Take the new keys out of the configuration file**: `[forward_auth]`,
+2. **Take the new keys out of the configuration file**: `[forward_auth]`,
    `local_networks`, `keep_clients`, `accounts` and `confirm`. 0.15.0 names the
    one it does not know and does not start. It also needs a token in
    `[[auth.tokens]]` when `mode = "token"`.
+
+A device that signed out, or whose approval was undone, stays out: 0.15.0 asks
+it to sign in again.
 
 Then set the previous tag (or binary). Themes and arrangements of the home
 that were saved in 0.16.0 are read as the default ones.

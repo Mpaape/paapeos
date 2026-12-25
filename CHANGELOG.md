@@ -36,9 +36,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **A request for access is answered on the home** ([how to](docs/how-to/sign-in-on-a-new-device.md), [ADR 86](docs/adr/0086-signing-in-without-a-token.md)): it appears by itself, on the phone and on the computer, with what asks, from where, for whom and as what. One tap on the right code, or the code typed, lets it in. **Undo** is there for 20 seconds on the home and for a day in the notifications. A device can be set not to approve requests.
 - **Add device**: an icon in the top bar of the home shows the server's address as a QR code. The new device asks by itself, and its code is typed in the same panel.
 - **Invite user**: a name, a role and one button. A member's invitation is a link to send, good for 24 hours; an administrator's or a viewer's is a QR code on your screen, good for 10 minutes. Whoever opens it reads their own name and presses **Sign in**.
+- **Approve from the server** stands wherever somebody may wait in vain, on the local network: on the sign-in page, on the page that nobody answered and on the one that expired. Whoever lost every signed-in device finds there the line to run.
+- **Google's own button** on the sign-in page of a server that signs in with Google.
+- `paaped --check` notes what a right configuration does more than before: that plain http is refused, and that the server keeps its Android application. `paaped approve` says how many users there are and whether a device of theirs is signed in.
 
 ### Changed
 
+- **The server's address opens the home** while the visual shell is on: `/`, the wordmark and **Close** lead there, where a request of another device appears. The overview is at `/overview`.
+- **The home on a phone has the measures and the letter of the sign-in pages**, and **All apps** has **Sign out**. The health mark is on the bar only when something needs attention.
+- The notices of requests and approvals are in the reader's language, and a request that was answered or ended no longer "needs you".
+- **Breaking (Rust API):** `EventKind::DeviceAdmitted` has the field `person`, `DeviceAsking` has `request` and `over`, `IdentityProvider` has `button`, `Standing` of `paapeos_web::local` has `connected`, and `Service::notifications_screen` takes the requests that wait.
 - **A screen of an app's own is a page**, `/apps/{id}/screens/{widget}`: a widget with `placement = "screen"` is listed under the app's section, where only the API reached it, and its tables and forms no longer have the app's name before their titles.
 - **Breaking (Rust API):** `Card` has the fields `icon`, `mark`, `value` and `picture`, and the block `Chart` the field `axis`: build a card from `Card::default()`, and write `axis: None` in a chart. `AppInfo` has `places`, `SearchHit` has `target`, `AppRequest::Screen` has `item`, and `Apps::screen` takes it.
 - Giving a role above member to somebody who signs in by themselves, with an account at the provider or with a token of the file, asks for the same proof as giving the account: a copied cookie of an administrator cannot do it.
@@ -71,6 +78,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **The page with the server's command no longer ends after five minutes**: it shows a new code and stays while somebody goes to run the line.
+- A request that expired is made again without typing the name; the button of one that must wait works when the minute is over; the sign-in page of a browser that is signed in leads home; and a copy that the browser refuses leaves the text selected.
+- **Sign in with a token** is offered only where the configuration has a token, on the initial setup too.
+- An application's name and address stay on the sign-in page when nobody is there to approve.
+- The panel of an invitation closes when it was used, a device is not offered to undo its own approval, and **Today only** is shown before the request is answered.
+- **A server whose administrator had signed out no longer opens on "Initial setup"** after the update: what they did before is found in the audit log.
+- **An old browser behind a proxy that says http no longer goes round for ever**, a proxy of `trusted_proxies` that says nothing is let through, and the log names the one to correct.
+- **Going back to 0.15.0 signs nobody in again** who had signed out or whose approval was undone, and accounts taken out in Settings no longer keep it from starting.
 - **Signing in over plain http no longer fails in silence**: a server without https says so in the place of the form, with the lines to configure, and a browser that refused the cookie is told which address to allow. The page came back the same before.
 - `paapeos app show` lists what the app asks for, with each action's id and label. It listed only what was granted, so nobody could read from it what to grant.
 - **The first tag of a new app is not refused for an empty changelog**: the `CHANGELOG.md` that `paapeos app new` writes has a line under `[Unreleased]` to move under the version. It had none, and the release refuses a version of which the changelog says nothing.
