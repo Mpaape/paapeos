@@ -290,6 +290,23 @@ async fn the_twenty_first_of_a_day_is_dropped_and_operators_are_told_once() {
     assert_eq!(lab.told("ops").await.len(), 1);
 }
 
+/// One past the limit that is about a notice already told is dropped, and that
+/// notice still ends when the app says it is over.
+#[tokio::test]
+async fn a_notice_past_the_limit_leaves_the_one_before_it_to_be_ended() {
+    let mut lab = lab(true).await;
+    lab.says_yes("kid").await;
+    let kid = lab.key("kid").await;
+    let many: Vec<Value> = (0..20).map(|n| due(&kid, &format!("b{n}"))).collect();
+    assert_eq!(lab.events(&many).await.told, 20);
+    assert_eq!(lab.events(&many[..1]).await.dropped, 1);
+    let mut over = due(&kid, "b0");
+    over["resolved"] = json!(true);
+    assert_eq!(lab.events(&[over]).await.told, 1);
+    let read = lab.told("kid").await.iter().filter(|one| one.3).count();
+    assert_eq!(read, 1);
+}
+
 #[tokio::test]
 async fn an_event_for_everybody_is_published_as_before() {
     let mut lab = lab(true).await;

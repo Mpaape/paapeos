@@ -161,10 +161,10 @@ impl PersonalNotices {
         let earlier = told
             .open
             .iter()
-            .position(|open| open.centre == centre && open.about == about)
-            .map(|at| told.open.remove(at).id);
+            .position(|open| open.centre == centre && open.about == about);
         if telling.event.resolved {
-            if let Some(id) = earlier {
+            if let Some(at) = earlier {
+                let id = told.open.remove(at).id;
                 self.notifier.mark_read(centre, Some(id)).await?;
                 self.keep(app, &told).await?;
             }
@@ -182,6 +182,8 @@ impl PersonalNotices {
         // Counted before it is told: a store that takes no more never makes
         // room for a notice too many.
         *given += 1;
+        // Only now: one past the limit leaves the earlier one to be ended.
+        let earlier = earlier.map(|at| told.open.remove(at).id);
         self.keep(app, &told).await?;
         if let Some(id) = earlier {
             self.notifier.mark_read(centre, Some(id)).await?;
