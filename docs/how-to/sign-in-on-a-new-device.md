@@ -11,9 +11,10 @@ time](sign-in-for-the-first-time.md).
    choose **Sign in with another device**. The page shows a verification code:
    two digits on the local network, six from anywhere else. It goes on by
    itself once approved.
-2. On a device where you are signed in, open the notification, or
-   **Approve a device** (`/device`; also in the search and in **Settings**). On
-   a computer that asks, its page also has a QR code for your phone.
+2. On a device where you are signed in, the request appears on the home within
+   a few seconds; also in the notifications, and under **Approve a device**
+   (`/device`). On a computer that asks, its page also has a QR code for your
+   phone.
 3. Read what asks, from where, for whom and as what. An administrator may
    **Change** the user, the role and how long it lasts (**Today only** for a
    borrowed computer).
@@ -26,9 +27,29 @@ request; everybody else only those for themselves, with a role up to their
 own. **There is one answer**: a wrong code ends the request and lets nobody in.
 
 Within a few seconds the new device is signed in and appears under
-**Devices**. Approved by mistake? **Undo** on the same page, before it signs
-in; afterwards, revoke it under **Devices**. Revoking the browser you approved
-from also ends what it approved.
+**Devices**. Approved by mistake? Press **Undo** in the line that appears, or in
+the notification, for a day; afterwards, revoke it under **Devices**. That also
+ends what the device approved in turn, and removes the user if the approval
+created them and nothing else is theirs.
+
+A tablet that a child uses, for one, can be kept from answering: on it, choose
+**This device does not approve requests** under **Devices**.
+
+## A device of your own
+
+1. On the home, choose the person with a plus sign in the top bar (**Add
+   device**). It shows the server's address and its QR code, which holds nothing
+   else.
+2. Read it with the camera of the new phone, or open the address on the new
+   computer. It asks by itself.
+3. Type the code that the new device shows in the panel that takes the place of
+   the first one.
+
+If the panel says "Another device read this code first.", refuse the request
+and start again.
+
+A device added this way has less on its first 24 hours: it approves and invites
+members only, and ends no session older than itself.
 
 ## A program or a television
 
@@ -154,21 +175,21 @@ The terminal prints the invitation's id, a link such as
 `https://paapeos.homelab.example/device/enrol#3f9c…` and a QR code of the
 same link. Scan the QR code with the new device or open the link in its
 browser. The page asks before anything happens, and signs in only when
-you press **Sign in with the browser** on it; it then stays signed in after a
-restart. Opening the link alone spends nothing and shows nothing about
-the invitation, so a chat's link preview or a mail scanner that fetches
-it neither takes the invitation nor learns what it grants. The page
+you press **Sign in** on it; it then stays signed in after a
+restart. Opening the link in a browser shows whom it is for and spends
+nothing; a chat's link preview or a mail scanner that fetches it learns
+nothing at all. The page
 needs JavaScript to read the link: without it, the button stays off.
-In a house with a certificate authority of its own, a new device first warns
+Where the server has a certificate authority of its own, a new device first warns
 that the page is not safe: it is solved once, on that device, at
 [`/trust`](trust-the-house.md#4-trust-it-on-each-device).
 On an Android phone the page also offers **Open in the
 application**, which hands the invitation to the
-[Android client](install-android-client.md) instead, and **Get the
+[Android client](install-android-client.md) instead, and **Download the
 application**, which downloads that client from the server
 [when it keeps it](offer-programs-to-devices.md).
 Check the label under **Devices** or with `paapeos devices list`.
-Use `--role member` for household access. Use `--role operator` only
+Use `--role member` for a member's access. Use `--role operator` only
 when you intend to give the device control.
 
 The link and QR code contain the same secret, after the `#`. Anyone who

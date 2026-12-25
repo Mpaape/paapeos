@@ -18,7 +18,7 @@ mod support;
 use serde_json::{json, Value};
 use support::house::{
     act, act_as, admit, ask_to_sign_in, browser, call, collect, device_of, get_as, hidden, mcp,
-    page, version,
+    page, settled_device_of, version,
 };
 use support::{toml_string, Lab, LabOptions, TempDir};
 
@@ -335,28 +335,14 @@ async fn a_person_is_invited_by_qr_code_from_the_screens_alone() {
     .await;
     saved(status, &body);
 
-    // ---- Invited: her page links to the invitation, which asks who asks.
+    // ---- Invited: her page links to the invitation. Looking makes nothing.
     let (_, shown) = page(&lab, person, &cookie).await;
     assert!(shown.contains("href=\"/device/invite?for=ana\""), "{shown}");
     let invite = "device/invite?for=ana";
-    let (status, refused) = submit(
-        &lab,
-        &cookie,
-        invite,
-        &["/device/invite"],
-        &[("token", "not the token")],
-    )
-    .await;
-    assert_eq!(status, 403, "a session's cookie alone invites nobody");
-    assert!(!refused.contains("/device/enrol#"), "{refused}");
-    let (status, made) = submit(
-        &lab,
-        &cookie,
-        invite,
-        &["/device/invite"],
-        &[("token", support::OPERATOR_TOKEN)],
-    )
-    .await;
+    let (status, asked) = page(&lab, invite, &cookie).await;
+    assert_eq!(status, 200);
+    assert!(!asked.contains("/device/enrol#"), "{asked}");
+    let (status, made) = submit(&lab, &cookie, invite, &["/device/invite"], &[]).await;
     assert_eq!(status, 200, "{made}");
     assert!(made.contains("<svg"), "a QR code: {made}");
     let ticket: String = made
@@ -765,7 +751,7 @@ async fn removing_a_person_ends_what_they_held_and_nobody_inherits_it() {
     )
     .await;
     assert_eq!(status, 200, "{added}");
-    let bea = device_of(&lab, "bea").await;
+    let bea = settled_device_of(&lab, "bea").await;
     // bea, an operator, issues a program from her own device; it is hers.
     let (status, issued) = call(
         &lab,
@@ -855,7 +841,7 @@ async fn a_saved_demotion_invalidates_issued_access_even_if_cleanup_never_ran() 
         .0,
         200
     );
-    let bea = device_of(&lab, "bea").await;
+    let bea = settled_device_of(&lab, "bea").await;
     let (status, body) = call(
         &lab,
         reqwest::Method::POST,
@@ -926,7 +912,7 @@ async fn current_access_after_a_role_change_survives_restart_and_keeps_an_operat
         .0,
         200
     );
-    let device = device_of(&lab, "viewer").await;
+    let device = settled_device_of(&lab, "viewer").await;
     let (status, body) = call(
         &lab,
         reqwest::Method::POST,

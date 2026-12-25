@@ -3,6 +3,7 @@
 
 pub(crate) mod actions;
 pub(crate) mod api;
+pub(crate) mod applications;
 pub(crate) mod apps;
 pub(crate) mod catalog;
 pub(crate) mod comms;

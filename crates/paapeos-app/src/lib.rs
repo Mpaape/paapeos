@@ -425,6 +425,9 @@ pub struct Service {
     /// What the catalogues said opens a title, for a while.
     opens: Arc<media_follow::Opens>,
     health_history: Option<Arc<dyn HealthHistory>>,
+    // Named by its path: its `record` and `recent` would clash with those of
+    // the other stores where they are in scope together.
+    measures: Option<Arc<dyn paapeos_core::ports::MeasureHistory>>,
     retention: Option<Duration>,
     declared_apps: Vec<AppEntry>,
     declared_agents: Vec<AgentEntry>,
@@ -472,6 +475,8 @@ pub struct Service {
     studio: studio::Studio,
     /// Updates: what is old or vulnerable, and fixing it (ADR 34).
     updates: Option<Arc<updates::Updates>>,
+    /// The programs kept for devices (ADR 59), also while updates are off.
+    programs: Option<Arc<updates::Programs>>,
     /// The sections, built-in and declared: who among the household sees
     /// the home and the games (ADR 31).
     sections: paapeos_core::sections::SectionCatalog,
@@ -587,6 +592,7 @@ impl Service {
             watch_wait: media_watch::Wait::default(),
             opens: Arc::default(),
             health_history: None,
+            measures: None,
             retention: None,
             declared_apps,
             declared_agents: Vec::new(),
@@ -622,6 +628,7 @@ impl Service {
             study: None,
             studio: studio::Studio::default(),
             updates: None,
+            programs: None,
             sections: paapeos_core::sections::SectionCatalog::default(),
             settings: None,
             people: None,
@@ -998,6 +1005,17 @@ impl Service {
         self
     }
 
+    /// Where a day and a month of a few numbers are kept (ADR 88): what each
+    /// sample read of them, while a history is kept at all
+    /// ([`Service::with_history`]). [`Service::measures_at`] reads them.
+    pub fn with_measures(
+        mut self,
+        measures: Arc<dyn paapeos_core::ports::MeasureHistory>,
+    ) -> Service {
+        self.measures = Some(measures);
+        self
+    }
+
     /// Whether `caller` may restart workloads of `scope` in `source`: an
     /// operator or whom a rule grants its actions (ADR 49), a scope allowed
     /// for that source in `[actions]`, and a service that can restart its
@@ -1293,7 +1311,8 @@ impl Service {
     /// Without a history or a retention it keeps nothing and returns 0.
     /// With an event bus ([`Service::with_notifier`]) it also reads what needs
     /// attention, and publishes what changed since it was last told, once
-    /// enough samples agree ([`Service::with_confirmation`]).
+    /// enough samples agree ([`Service::with_confirmation`]). The numbers
+    /// that reading holds are kept too ([`Service::with_measures`]).
     ///
     /// # Errors
     ///
@@ -1322,8 +1341,8 @@ impl Service {
             .map(|status| (status.service.id, status.health))
             .collect();
         self.publish_changes(at, &samples).await;
-        if let Some(looked) = looked {
-            self.publish_attention(&looked, &samples).await;
+        if let Some(looked) = &looked {
+            self.publish_attention(looked, &samples).await;
         }
         let Some((history, retention)) = history else {
             return Ok(0);
@@ -1332,6 +1351,11 @@ impl Service {
         history
             .prune(unix.saturating_sub(retention.as_secs()))
             .await?;
+        // Only what the reading above already holds: nothing is asked here.
+        if let (Some(measures), Some(looked)) = (&self.measures, &looked) {
+            measures.record(&looked.measured, unix).await?;
+            measures.forget_older(unix).await?;
+        }
         Ok(samples.len())
     }
 
@@ -1520,6 +1544,7 @@ impl Service {
         list.pools(&pools, &machines, at);
         list.disks(&disks, &machines, at);
         list.certificates(&issuers, time::now_unix(), issuers_at);
+        let measured = attention::measured(&machines, &pools, &disks, &checks);
         let attention::List {
             items: mut attention,
             found,
@@ -1549,6 +1574,7 @@ impl Service {
             },
             found: Arc::new(found),
             parts: Arc::new(parts),
+            measured: Arc::new(measured),
         }
     }
 
@@ -3182,6 +3208,136 @@ mod tests {
             runs_on: None,
             health_url: health_url.map(str::to_string),
         }
+    }
+
+    /// A server with one machine up and one down, a pool, a disk, and a
+    /// check that passes and one that fails.
+    struct Measured;
+
+    #[async_trait]
+    impl MachineProvider for Measured {
+        async fn machines(&self) -> ProviderResult<Vec<Machine>> {
+            let machine = |name: &str, up| Machine {
+                name: name.to_string(),
+                instance: format!("{name}.example.org:9100"),
+                up,
+                cpu_percent: Some(57.0),
+                memory_percent: Some(94.0),
+                memory_total_bytes: None,
+                root_avail_bytes: Some(250),
+                root_size_bytes: Some(1_000),
+            };
+            Ok(vec![machine("alfa", true), machine("beta", false)])
+        }
+        async fn filesystems(&self) -> ProviderResult<Vec<Filesystem>> {
+            Ok(Vec::new())
+        }
+        async fn pools(&self) -> ProviderResult<Vec<Pool>> {
+            Ok(vec![Pool {
+                machine: "alfa".to_string(),
+                name: "tank".to_string(),
+                state: "online".to_string(),
+                size_bytes: Some(200),
+                free_bytes: Some(50),
+            }])
+        }
+        async fn disks(&self) -> ProviderResult<Vec<Disk>> {
+            Ok(vec![Disk {
+                temperature_celsius: Some(41.0),
+                machine: "alfa".to_string(),
+                ..failing_disk()
+            }])
+        }
+    }
+
+    #[tokio::test]
+    async fn a_round_keeps_the_numbers_it_read_for_who_sees_their_source() {
+        use crate::screens::history::Thing;
+        use paapeos_core::ports::Measure;
+        const NOW: u64 = 20_000 * 86_400;
+        let store = Arc::new(MemoryStore::default());
+        let check = |name: &str, healthy| Check {
+            group: "web".to_string(),
+            name: name.to_string(),
+            healthy,
+            response_ms: Some(14),
+            checked_at: None,
+        };
+        let build = |retention| {
+            let providers = Providers {
+                machines: vec![Sourced::new("metrics", Arc::new(Measured))],
+                checks: vec![Sourced::new(
+                    "status",
+                    Arc::new(FixedChecks(vec![check("wiki", true), check("mail", false)])),
+                )],
+                ..Providers::default()
+            };
+            Service::new(providers, Vec::new(), Duration::from_millis(200))
+                .with_history(store.clone(), retention)
+                .with_measures(store.clone())
+        };
+        let service = with_bus(build(Some(Duration::from_secs(86_400))), &store).await;
+        let alfa = Thing::Machine("alfa");
+        assert_eq!(
+            service.measures_at(NOW).day(alfa, Measure::Memory).await,
+            None,
+            "a new server has nothing"
+        );
+        service.sample_health(NOW).await.unwrap();
+
+        let kept = service.measures_at(NOW);
+        let tank = Thing::Pool {
+            machine: "alfa",
+            name: "tank",
+        };
+        let disk = Thing::Disk {
+            machine: "alfa",
+            device: "sdb",
+        };
+        let wiki = Thing::Check {
+            group: "web",
+            name: "wiki",
+        };
+        for (thing, measure, value) in [
+            (alfa, Measure::Processor, 57.0),
+            (alfa, Measure::Memory, 94.0),
+            (alfa, Measure::Disk, 75.0),
+            (tank, Measure::Used, 75.0),
+            (disk, Measure::Temperature, 41.0),
+            (wiki, Measure::Response, 14.0),
+        ] {
+            let day = kept.day(thing, measure).await.expect("a day");
+            assert_eq!((day.len(), day[95]), (96, Some(value)), "{thing:?}");
+            assert_eq!(day[..95], vec![None; 95]);
+            let month = kept.month(thing, measure).await.expect("a month");
+            assert_eq!((month.len(), month[31]), (32, Some(value)), "{thing:?}");
+            assert_eq!(kept.before(thing, measure).await, None);
+        }
+        // A day on, what was read is the day before.
+        let tomorrow = service.measures_at(NOW + 95 * 900);
+        assert_eq!(tomorrow.before(alfa, Measure::Memory).await, Some(94.0));
+        // A machine that is down said nothing, and a failed check had no
+        // answer to time.
+        let beta = Thing::Machine("beta");
+        assert_eq!(kept.day(beta, Measure::Memory).await, None);
+        let mail = Thing::Check {
+            group: "web",
+            name: "mail",
+        };
+        assert_eq!(kept.day(mail, Measure::Response).await, None);
+        // Who sees no source of it, and a server that keeps no history.
+        let nobody = Service::new(Providers::default(), Vec::new(), Duration::from_secs(1))
+            .with_history(store.clone(), Some(Duration::from_secs(1)))
+            .with_measures(store.clone());
+        assert_eq!(
+            nobody.measures_at(NOW).day(alfa, Measure::Memory).await,
+            None
+        );
+        let off = build(None);
+        assert_eq!(
+            off.measures_at(NOW).month(alfa, Measure::Memory).await,
+            None
+        );
     }
 
     #[tokio::test]

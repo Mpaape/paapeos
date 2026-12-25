@@ -398,6 +398,25 @@ impl Server {
     }
 }
 
+/// Whether a browser of another device would lose its access at `address`,
+/// `[server] public_url`: it is neither https nor this machine itself.
+fn lost_elsewhere(address: Option<&str>) -> bool {
+    let Some(address) = address else { return true };
+    let Some(host) = address.strip_prefix("http://") else {
+        return false;
+    };
+    let host = host.split('/').next().unwrap_or_default();
+    let name = match host.rsplit_once(':') {
+        Some((name, port)) if port.bytes().all(|b| b.is_ascii_digit()) => name,
+        _ => host,
+    };
+    let local = name
+        .trim_matches(['[', ']'])
+        .parse::<std::net::IpAddr>()
+        .is_ok_and(|ip| ip.is_loopback());
+    !local && name != "localhost"
+}
+
 /// `paaped approve [CODE] [--user NAME]`; returns the exit code.
 pub(crate) async fn approve(
     state: &StateSettings,
@@ -491,6 +510,10 @@ async fn run(
     }
     if now.requests.is_empty() {
         println!("{}", say.with("cli.approve.none_yet", &[("url", &address)]));
+        // Why none may ever come from another device.
+        if lost_elsewhere(now.address.as_deref()) {
+            println!("{}", say.t("connect.no_https"));
+        }
         if !terminal {
             return Ok(End::Incomplete);
         }
@@ -743,6 +766,21 @@ mod tests {
                 Installation::Container
             ]
         );
+    }
+
+    #[test]
+    fn a_server_without_https_is_told_to_whoever_waits_for_a_request() {
+        for (address, lost) in [
+            (None, true),
+            (Some("http://192.0.2.10:8080"), true),
+            (Some("http://paapeos.example.org/x"), true),
+            (Some("https://paapeos.example.org"), false),
+            (Some("http://127.0.0.1:8080"), false),
+            (Some("http://[::1]:8080"), false),
+            (Some("http://localhost"), false),
+        ] {
+            assert_eq!(lost_elsewhere(address), lost, "{address:?}");
+        }
     }
 
     #[test]

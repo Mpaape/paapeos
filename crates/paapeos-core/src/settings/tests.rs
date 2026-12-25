@@ -356,6 +356,16 @@ fn the_policy_and_the_interface_are_checked() {
     assert!(interface.validate(&[]).is_ok());
     interface.theme = Some("neon-pink".into());
     assert!(interface.validate(&[]).is_err());
+    // The default is the approved look; `auto` is a value somebody sets.
+    for (set, answered) in [
+        (None, "cyberpunk"),
+        (Some("auto"), "auto"),
+        (Some("tokyo-night"), "tokyo-night"),
+    ] {
+        interface.theme = set.map(str::to_string);
+        assert!(interface.validate(&[]).is_ok(), "{set:?}");
+        assert_eq!(interface.default_theme(), answered);
+    }
     interface.theme = None;
     interface.sections.insert(
         "nowhere".into(),

@@ -14,6 +14,40 @@ use paapeos_core::updates::view::Refusal;
 const UPDATES_PATH: &str = "/updates";
 /// The key of the Android client, in the project's index.
 pub const ANDROID_KEY: &str = "android";
+/// The project's own clients, by their keys in its index: what a device may
+/// take before anybody signs in on it (ADR 86).
+pub const CLIENTS: [&str; 5] = [ANDROID_KEY, "android-tv", "tv-module", "desktop", "command"];
+
+/// The name of the file of the client `key` for `platform` in the project's
+/// release `version`, for a server that does not keep it. For Windows it is
+/// the installer.
+#[must_use]
+pub fn release_file(key: &str, platform: &str, version: &str) -> Option<String> {
+    let archive = |stem: &str, linux: &str| {
+        let target = match platform {
+            "windows-x86_64" => "x86_64-pc-windows-msvc.zip",
+            "macos-aarch64" => "aarch64-apple-darwin.tar.gz",
+            "macos-x86_64" => "x86_64-apple-darwin.tar.gz",
+            "linux-x86_64" => linux,
+            _ => return None,
+        };
+        Some(format!("{stem}-{version}-{target}"))
+    };
+    match (key, platform) {
+        (ANDROID_KEY, "android-arm64") => Some(format!("paapeos-android-{version}-arm64-v8a.apk")),
+        (ANDROID_KEY, "android-x86_64") => Some(format!("paapeos-android-{version}-x86_64.apk")),
+        ("android-tv", ANDROID_TV) => Some(format!("paapeos-android-tv-{version}.apk")),
+        ("tv-module", "television") => Some(format!("paapeos-tv-module-{version}.zip")),
+        ("desktop", "windows-x86_64") => Some(format!("paapeos-desktop-{version}-x86_64.msi")),
+        ("desktop", _) => archive("paapeos-desktop", "x86_64-unknown-linux-gnu.tar.gz"),
+        ("command", "linux-aarch64") => Some(format!(
+            "paapeos-{version}-aarch64-unknown-linux-musl.tar.gz"
+        )),
+        ("command", _) => archive("paapeos", "x86_64-unknown-linux-musl.tar.gz"),
+        _ => None,
+    }
+}
+
 /// How the platforms of Android begin.
 pub const ANDROID_PLATFORMS: &str = "android-";
 /// The platform of a television with Android, which has no browser to follow
@@ -435,6 +469,58 @@ mod tests {
         assert!(links(&unknown, "For this device").is_empty());
         assert_eq!(links(&unknown, "Every program").len(), 5);
         assert!(text(&unknown).contains("This server signs its own certificates"));
+    }
+
+    #[test]
+    fn a_file_of_a_release_has_the_name_the_release_gives_it() {
+        let file = |key, platform| release_file(key, platform, "1.2.0");
+        // As the workflow that publishes them writes them.
+        let release = include_str!("../../../../.github/workflows/release.yml");
+        for (key, platform, name, written) in [
+            (
+                "android",
+                "android-arm64",
+                "paapeos-android-1.2.0-arm64-v8a.apk",
+                "for abi in arm64-v8a x86_64; do echo \"dist/paapeos-android-$VERSION-$abi.apk\"",
+            ),
+            (
+                "android-tv",
+                "android-tv",
+                "paapeos-android-tv-1.2.0.apk",
+                "dist/paapeos-android-tv-$VERSION.apk",
+            ),
+            (
+                "desktop",
+                "windows-x86_64",
+                "paapeos-desktop-1.2.0-x86_64.msi",
+                "dist/paapeos-desktop-$VERSION-x86_64.msi",
+            ),
+            (
+                "desktop",
+                "linux-x86_64",
+                "paapeos-desktop-1.2.0-x86_64-unknown-linux-gnu.tar.gz",
+                "name=\"paapeos-desktop-$VERSION-$TARGET\"",
+            ),
+        ] {
+            assert_eq!(file(key, platform).as_deref(), Some(name));
+            assert!(release.contains(written), "{written}");
+        }
+        for (key, platform) in [
+            ("android", "windows-x86_64"),
+            ("desktop", "linux-aarch64"),
+            ("desktop", "any"),
+            ("server", "linux-x86_64"),
+        ] {
+            assert_eq!(file(key, platform), None, "{key} {platform}");
+        }
+        for key in CLIENTS {
+            assert!(
+                ["android-arm64", "android-tv", "television", "linux-x86_64"]
+                    .iter()
+                    .any(|platform| file(key, platform).is_some()),
+                "{key}"
+            );
+        }
     }
 
     #[test]

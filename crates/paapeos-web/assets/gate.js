@@ -101,8 +101,9 @@
     look();
   }
 
-  // The rain.
+  // The rain, over the city; another theme's picture has none.
   var sky = document.querySelector(".sky");
+  if (window.getComputedStyle(root).getPropertyValue("--city").trim() !== "1") { return; }
   if (!sky || !window.matchMedia || window.matchMedia("(prefers-reduced-motion: reduce)").matches) { return; }
   var canvas = document.createElement("canvas");
   var pen = canvas.getContext("2d");
@@ -137,4 +138,42 @@
   size();
   window.addEventListener("resize", size);
   window.requestAnimationFrame(fall);
+})();
+
+// On the way to https and to the application (ADR 86): goes on by itself once
+// the browser trusts the server's certificate, and says when the application
+// did not open.
+(function () {
+  // A page that started a download does not start it again when it is loaded
+  // again, as a phone does with a tab it had put away.
+  var started = window.location.href.replace(/([?&]start=)1(?=&|#|$)/, "$10");
+  if (started !== window.location.href) { window.history.replaceState(null, "", started); }
+
+  var probe = document.querySelector("[data-probe]");
+  function ask() {
+    if (document.hidden) { window.setTimeout(ask, 1000); return; }
+    var stop = new AbortController();
+    var late = window.setTimeout(function () { stop.abort(); }, 4000);
+    // No more than whether anything trusted answers there.
+    fetch(probe.dataset.probe, { mode: "no-cors", credentials: "omit", cache: "no-store", signal: stop.signal })
+      .then(function () { window.location.replace(probe.dataset.then); }, function () {
+        window.clearTimeout(late);
+        window.setTimeout(ask, 3000);
+      });
+  }
+  if (probe) { ask(); }
+
+  var opens = document.querySelector("[data-opens]");
+  if (opens) {
+    opens.addEventListener("click", function () {
+      // The page is left for the application, or nothing took the link.
+      var left = false;
+      var leaves = function () { left = left || document.hidden; };
+      document.addEventListener("visibilitychange", leaves);
+      window.setTimeout(function () {
+        document.removeEventListener("visibilitychange", leaves);
+        if (!left && !document.hidden) { window.location.replace(opens.dataset.opens); }
+      }, 1500);
+    });
+  }
 })();

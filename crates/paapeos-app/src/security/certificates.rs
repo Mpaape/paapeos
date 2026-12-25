@@ -198,6 +198,14 @@ impl Service {
                 forbidden: true,
             });
         }
+        // A device let in today does not change what the others trust.
+        if let Err(day) = crate::sessions::FirstDay::over() {
+            return Err(ExposureError::Refused {
+                reason: day.to_string(),
+                field: "device",
+                forbidden: true,
+            });
+        }
         if self.providers.renewers.iter().any(|one| one.id == id) {
             return Ok(());
         }

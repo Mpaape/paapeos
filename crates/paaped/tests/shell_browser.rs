@@ -78,15 +78,21 @@ impl Drop for Lab {
 impl Lab {
     /// The lab, which lets apps be installed from `app` when there is one.
     fn start(app: Option<&str>) -> Lab {
-        Lab::started_with(app.map(|app| ("PAAPEOS_LAB_APP", app)))
+        Lab::started_with(app.map(|app| ("PAAPEOS_LAB_APP", app)), None)
     }
 
     /// The lab behind a reverse proxy that asks it about a wiki.
     fn behind_a_proxy() -> Lab {
-        Lab::started_with(Some(("PAAPEOS_LAB_BEHIND_A_PROXY", PUBLIC)))
+        Lab::started_with(Some(("PAAPEOS_LAB_BEHIND_A_PROXY", PUBLIC)), None)
     }
 
-    fn started_with(variable: Option<(&str, &str)>) -> Lab {
+    /// A server with nothing on it but the pages of signing in, in one of
+    /// the lab's states.
+    fn at_the_door(state: &str) -> Lab {
+        Lab::started_with(None, Some(state))
+    }
+
+    fn started_with(variable: Option<(&str, &str)>, door: Option<&str>) -> Lab {
         let server = PathBuf::from(env!("CARGO_BIN_EXE_paaped"));
         let name = format!("shell_lab{}", std::env::consts::EXE_SUFFIX);
         let program = server.parent().unwrap().join("examples").join(name);
@@ -98,9 +104,15 @@ impl Lab {
         let dir = test_dir::TestDir::new("paapeos-shell-browser-");
         let mut command = Command::new(program);
         command.envs(variable);
+        // Each way of starting tells its address on a line of its own.
+        let address = match door {
+            Some(_) => "LOGIN_URL=",
+            None => "SHELL_URL=",
+        };
         let mut process = command
             .arg(dir.path())
             .arg("--until-stdin-closes")
+            .args(door.into_iter().flat_map(|state| ["--door", state]))
             .env("PAAPED", &server)
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
@@ -119,8 +131,9 @@ impl Lab {
                     panic!("the lab stopped:\n{}", String::from_utf8_lossy(&log))
                 })
                 .expect("a line");
-            if let Some(shell) = line.strip_prefix("SHELL_URL=") {
-                url = Some(shell.trim_end_matches("/shell").to_owned());
+            if let Some(at) = line.strip_prefix(address) {
+                let at = at.trim_end_matches("/shell").trim_end_matches("/login");
+                url = Some(at.to_owned());
             }
             for (key, kept) in [
                 ("TOKEN=", &mut token),
@@ -141,7 +154,11 @@ impl Lab {
             _dir: dir,
             url: url.unwrap(),
             token: token.unwrap(),
-            members: [ana.expect("ana's token"), bo.expect("bo's token")],
+            // The pages of signing in alone have no members.
+            members: [ana, bo].map(|token| match door {
+                None => token.expect("a member's token"),
+                Some(_) => String::new(),
+            }),
         }
     }
 }
@@ -170,7 +187,18 @@ impl Drop for Browser {
 
 impl Browser {
     fn start(chromium: &str) -> Browser {
+        Browser::start_with(chromium, None)
+    }
+
+    /// The same with `preferences` of its own, as somebody who changed the
+    /// settings has. The server's public name is this computer's.
+    fn start_with(chromium: &str, preferences: Option<&str>) -> Browser {
         let profile = test_dir::TestDir::new("paapeos-shell-chromium-");
+        if let Some(preferences) = preferences {
+            let first = profile.path().join("Default");
+            std::fs::create_dir_all(&first).expect("the profile");
+            std::fs::write(first.join("Preferences"), preferences).expect("its settings");
+        }
         let process = Command::new(chromium)
             .args([
                 "--headless",
@@ -181,7 +209,13 @@ impl Browser {
                 "--no-first-run",
                 "--hide-scrollbars",
                 "--remote-debugging-port=0",
+                // What is asked for over http is asked for over http.
+                "--disable-features=HttpsUpgrades",
             ])
+            .arg(format!(
+                "--host-resolver-rules=MAP {} 127.0.0.1",
+                PUBLIC.trim_start_matches("https://")
+            ))
             .arg(format!("--user-data-dir={}", profile.path().display()))
             .arg("about:blank")
             .stdout(Stdio::null())
@@ -251,13 +285,19 @@ impl Browser {
     /// Sends one debugging command and waits for its answer; the events
     /// that come before it are looked at on the way.
     fn call(&mut self, method: &str, params: serde_json::Value) -> serde_json::Value {
-        let id = self.send(method, &params);
+        let answer = self.answer(method, &params);
+        assert!(answer["error"].is_null(), "{method}: {answer}");
+        answer["result"].clone()
+    }
+
+    /// The same, with the error when that is the answer.
+    fn answer(&mut self, method: &str, params: &serde_json::Value) -> serde_json::Value {
+        let id = self.send(method, params);
         loop {
             let answer: serde_json::Value =
                 serde_json::from_slice(&self.message()).expect("DevTools answers JSON");
             if answer["id"] == id {
-                assert!(answer["error"].is_null(), "{method}: {answer}");
-                return answer["result"].clone();
+                return answer;
             }
             self.event(&answer);
         }
@@ -296,6 +336,12 @@ impl Browser {
                 let mut request = params["request"].clone();
                 // Told apart by DevTools because it is never sent.
                 request["urlFragment"].take();
+                // The one body that may hold an invitation's ticket (ADR 86).
+                let url = request["url"].as_str().unwrap_or_default();
+                if url.ends_with("/device/enrol/name") {
+                    request["postData"].take();
+                    request["postDataEntries"].take();
+                }
                 self.requests.push(request.to_string());
             }
             Some("Fetch.requestPaused") => {
@@ -311,7 +357,8 @@ impl Browser {
                     return;
                 };
                 let path = path.split('#').next().unwrap_or_default();
-                let (headers, body) = fetch(self.behind, path).expect("the lab answers");
+                let form = params["request"]["postData"].as_str();
+                let (headers, body) = asked_of(self.behind, path, form).expect("the lab answers");
                 let headers: Vec<_> = headers
                     .iter()
                     .map(|(name, value)| serde_json::json!({"name": name, "value": value}))
@@ -398,27 +445,41 @@ impl Browser {
 
     /// The value of a script run on the page.
     fn eval(&mut self, expression: &str) -> serde_json::Value {
-        let result = self.call(
+        self.eval_unless_it_left(expression)
+            .unwrap_or_else(|| panic!("the page was left during {expression}"))
+    }
+
+    /// The same, or nothing when the page was left before it answered.
+    fn eval_unless_it_left(&mut self, expression: &str) -> Option<serde_json::Value> {
+        let answer = self.answer(
             "Runtime.evaluate",
-            serde_json::json!({
+            &serde_json::json!({
                 "expression": expression,
                 "returnByValue": true,
                 "awaitPromise": true,
             }),
         );
+        let error = &answer["error"];
+        if error["message"] == "Inspected target navigated or closed" {
+            return None;
+        }
+        assert!(error.is_null(), "{expression}: {answer}");
+        let result = &answer["result"];
         assert!(
             result["exceptionDetails"].is_null(),
             "{expression}: {}",
             result["exceptionDetails"]
         );
-        result["result"]["value"].clone()
+        Some(result["result"]["value"].clone())
     }
 
     /// Waits until `condition`, a script, is true on the page.
     fn wait_for(&mut self, what: &str, condition: &str) {
         let started = Instant::now();
         loop {
-            if self.eval(&format!("!!({condition})")) == true {
+            // A page on its way to the next one is asked again there.
+            let asked = self.eval_unless_it_left(&format!("!!({condition})"));
+            if asked == Some(serde_json::Value::Bool(true)) {
                 return;
             }
             assert!(
@@ -524,6 +585,16 @@ impl Browser {
         );
     }
 
+    /// The language the browser asks pages in. A header added to its
+    /// requests is lost where one page leads on to another.
+    fn speak(&mut self, language: &str) {
+        let agent = self.eval("navigator.userAgent");
+        self.call(
+            "Emulation.setUserAgentOverride",
+            serde_json::json!({"userAgent": agent, "acceptLanguage": language}),
+        );
+    }
+
     /// Keeps a picture of the page, when `PAAPEOS_SHELL_SHOTS` names
     /// where.
     fn shot(&mut self, name: &str) {
@@ -592,11 +663,19 @@ type Headers = Vec<(String, String)>;
 
 /// The headers and the body that answer a plain `GET` to `port`.
 fn fetch(port: u16, path: &str) -> Option<(Headers, Vec<u8>)> {
+    asked_of(port, path, None)
+}
+
+/// The same, or what answers a `POST` of `form`.
+fn asked_of(port: u16, path: &str, form: Option<&str>) -> Option<(Headers, Vec<u8>)> {
     let mut stream = TcpStream::connect(("127.0.0.1", port)).ok()?;
     stream.set_read_timeout(Some(PATIENCE)).ok()?;
+    let (method, form) = form.map_or(("GET", ""), |form| ("POST", form));
     write!(
         stream,
-        "GET {path} HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\n\r\n"
+        "{method} {path} HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\n\
+         Content-Type: application/x-www-form-urlencoded\r\nContent-Length: {}\r\n\r\n{form}",
+        form.len()
     )
     .ok()?;
     let mut reader = BufReader::new(stream);
@@ -2833,13 +2912,7 @@ fn walk_letting_in(
     const READY: &str = "document.readyState === 'complete'";
     let (width, _) = size;
     let name = format!("Bo {width}");
-    let language = |browser: &mut Browser, headers: serde_json::Value| {
-        browser.call(
-            "Network.setExtraHTTPHeaders",
-            serde_json::json!({ "headers": headers }),
-        );
-    };
-    language(browser, serde_json::json!({ "Accept-Language": "pt" }));
+    browser.speak("pt");
     browser.call("Network.clearBrowserCookies", serde_json::json!({}));
     browser.open(&format!("{base}/login"));
     if width == 360 {
@@ -2952,7 +3025,7 @@ fn walk_letting_in(
     let who = browser.eval("document.querySelector('.zone').textContent");
     assert!(who.as_str().is_some_and(|who| who.contains(&name)), "{who}");
     look(browser, format!("an approval at {width}"));
-    language(browser, serde_json::json!({}));
+    browser.speak("en");
 }
 
 /// No page is wider than a phone: those a device sees before it is let in
@@ -2981,7 +3054,12 @@ fn no_page_is_wider_than_a_phone() {
         for (path, shown) in [
             ("/login?with=token", "#token"),
             ("/device", ".panel"),
-            ("/trust", ".code-box code"),
+            ("/trust", "h1"),
+            ("/get", ".rows .row"),
+            ("/get/android", ".system"),
+            ("/get/iphone", ".steps"),
+            ("/get/tv", ".steps"),
+            ("/get/computer", ".rows .row"),
         ] {
             browser.open(&format!("{base}{path}"));
             browser.wait_for(
@@ -3040,6 +3118,219 @@ fn no_page_is_wider_than_a_phone() {
     );
 }
 
+/// The colours of a built-in theme, as a browser writes them.
+struct Worn {
+    id: &'static str,
+    ground: String,
+    accent: String,
+    /// The two offsets of the wordmark, in the themes that split it.
+    offsets: Option<[String; 2]>,
+    dark: bool,
+}
+
+impl Worn {
+    fn of(id: &'static str) -> Worn {
+        use paapeos_core::shell::theme::{self, Base, Motion, Role};
+        let theme = theme::builtin(id).expect(id);
+        let written = |role| {
+            let colour = theme.colors.get(role);
+            format!("rgb({}, {}, {})", colour.0, colour.1, colour.2)
+        };
+        Worn {
+            id,
+            ground: written(Role::Background),
+            accent: written(Role::Accent),
+            offsets: (theme.motion == Motion::Glitch)
+                .then(|| [written(Role::AccentGlow), written(Role::Accent)]),
+            dark: theme.base == Base::Dark,
+        }
+    }
+
+    /// Looks at the page that is open: its ground, its main button and its
+    /// wordmark are the theme's, and on a dark theme nothing is white but
+    /// what must be (a logo's tile, a QR code, a thumbnail of a theme).
+    fn seen(&self, browser: &mut Browser, what: &str) {
+        let looked = browser.eval(
+            "(() => { const css = (e, p) => getComputedStyle(e)[p], \
+             all = q => [...document.querySelectorAll(q)].filter(e => e.offsetParent !== null), \
+             own = '.ic, .ic *, .qr-link, .qrc, .qr, .tm *, .swt, .swt *, .wl *'; \
+             return { \
+               ground: [document.body, document.documentElement].map(e => css(e, 'backgroundColor')).find(c => c !== 'rgba(0, 0, 0, 0)'), \
+               main: all('.button.primary, .btn.acc').map(e => css(e, 'backgroundColor')), \
+               marks: all('.wordmark, .brand').map(e => css(e, 'textShadow')), \
+               white: [document.documentElement, ...document.querySelectorAll('body, body *')] \
+                 .filter(e => !e.matches(own) && ['rgb(255, 255, 255)', 'rgb(243, 246, 246)'].includes(css(e, 'backgroundColor'))) \
+                 .map(e => e.tagName + '.' + (e.getAttribute('class') || e.id)), \
+             }; })()",
+        );
+        let what = format!("{what}, {}", self.id);
+        assert_eq!(looked["ground"], self.ground, "the ground of {what}");
+        for main in looked["main"].as_array().expect("a list") {
+            assert_eq!(main, &self.accent, "the main button of {what}");
+        }
+        if let Some(offsets) = &self.offsets {
+            for mark in looked["marks"].as_array().expect("a list") {
+                let mark = mark.as_str().expect("a shadow");
+                assert!(
+                    offsets.iter().all(|colour| mark.contains(colour)),
+                    "the wordmark of {what}: {mark}"
+                );
+            }
+        }
+        if self.dark {
+            assert_eq!(looked["white"], serde_json::json!([]), "white on {what}");
+        }
+    }
+}
+
+const SIZES: [(&str, u32, u32, bool); 2] =
+    [("phone", 390, 844, true), ("computer", 1280, 800, false)];
+
+/// Every page a browser meets before it is let in, in the server's theme.
+/// The last of them leaves a request that waits.
+fn wears_before_the_sign_in(browser: &mut Browser, base: &str, worn: &Worn) {
+    let ready = "document.readyState === 'complete'";
+    for (size, width, height, phone) in SIZES {
+        browser.emulate(width, height, phone, false);
+        browser.call("Network.clearBrowserCookies", serde_json::json!({}));
+        for (path, shown) in [
+            ("/login", "input[name=name]"),
+            ("/login?with=token", "#token"),
+            ("/trust", ".line code"),
+            ("/offline", "a[href='/'].button"),
+            ("/nowhere", "a[href='/login']"),
+        ] {
+            browser.open(&format!("{base}{path}"));
+            browser.wait_for(
+                path,
+                &format!("document.querySelector(\"{shown}\") && {ready}"),
+            );
+            worn.seen(browser, &format!("{path} on a {size}"));
+            let name = path.replace(['/', '?', '='], "-");
+            browser.shot(&format!("{}-{size}{name}", worn.id));
+        }
+        browser.open(&format!("{base}/login"));
+        browser.wait_for(
+            "the sign-in page",
+            "document.querySelector('input[name=name]')",
+        );
+        browser.eval(
+            "document.querySelector('input[name=name]').value = 'Cleo'; \
+             document.querySelector('.button.primary').click()",
+        );
+        browser.wait_for(
+            "a code",
+            &format!("document.querySelector('.moon.code') && {ready}"),
+        );
+        worn.seen(browser, &format!("the waiting page on a {size}"));
+        browser.shot(&format!("{}-{size}-waiting", worn.id));
+        if phone {
+            browser.click("giving up", "[name=cancel]");
+            browser.wait_for(
+                "the sign-in page",
+                &format!("location.pathname === '/login' && {ready}"),
+            );
+        }
+    }
+    // A page that does not exist is a failure to the browser; asked for here.
+    browser.problems.clear();
+}
+
+/// The home and one classic page of each kind, as the person signed in now
+/// sees them.
+fn wears_signed_in(browser: &mut Browser, base: &str, worn: &Worn) {
+    for (size, width, height, phone) in SIZES {
+        // The device prefers light: a theme that is dark stays dark.
+        browser.emulate(width, height, phone, false);
+        for (what, path, shown) in [
+            ("home", "/shell", "#os .wordmark"),
+            ("overview", "/", ".hero"),
+            ("module", "/infra", "main .shelf"),
+            ("settings", "/settings", "main h1"),
+            ("settings-form", "/settings/interface", "main form"),
+            ("devices", "/sessions", "main h1"),
+            ("notifications", "/notifications", "main h1"),
+            ("approve", "/device", ".codes button"),
+            ("programs", "/get", "h1"),
+        ] {
+            browser.open(&format!("{base}{path}"));
+            browser.wait_for(
+                path,
+                &format!(
+                    "location.pathname === '{path}' && document.querySelector('{shown}') && document.readyState === 'complete'"
+                ),
+            );
+            worn.seen(browser, &format!("{path} on a {size}"));
+            browser.shot(&format!("{}-{size}-{what}", worn.id));
+        }
+        browser.nothing_went_wrong(&format!("{size}: {}", worn.id));
+    }
+}
+
+/// One look on every page a person meets (ADR 86): the default theme with
+/// nothing configured, another one set in Settings at the next request, and
+/// a person's own choice on their pages and never before the sign-in.
+#[test]
+fn every_page_wears_the_theme_of_the_server_or_of_the_person() {
+    let Ok(chromium) = std::env::var("PAAPEOS_SHELL_CHROMIUM") else {
+        eprintln!("skipped: PAAPEOS_SHELL_CHROMIUM is not set");
+        return;
+    };
+    let lab = Lab::start(None);
+    let mut browser = Browser::start(&chromium);
+    let base = &lab.url;
+    let approved = Worn::of("cyberpunk");
+    // Nobody signed in to it yet: the page of the initial setup.
+    for (size, width, height, phone) in SIZES {
+        browser.emulate(width, height, phone, false);
+        browser.open(&format!("{base}/login"));
+        browser.wait_for(
+            "the initial setup",
+            "document.querySelector('.line code') && document.readyState === 'complete'",
+        );
+        approved.seen(&mut browser, &format!("the initial setup on a {size}"));
+        browser.shot(&format!("cyberpunk-{size}-setup"));
+    }
+    sign_in(&mut browser, base, &lab.token);
+    wears_before_the_sign_in(&mut browser, base, &approved);
+    sign_in(&mut browser, base, &lab.token);
+    wears_signed_in(&mut browser, base, &approved);
+
+    // The operator changes it for everyone, while the server runs.
+    browser.open(&format!("{base}/shell"));
+    browser.wait_for("the home", "window.paapeosShell && paapeosShell.api");
+    let set = browser.eval(
+        "(async () => { const { api } = paapeosShell, now = await api('GET', '/api/v1/settings'); \
+         const r = await api('POST', '/api/v1/actions/settings_interface_set', \
+           { arguments: { theme: 'tokyo-night', version: now.body.version } }); \
+         return r.ok ? '' : JSON.stringify(r.body); })()",
+    );
+    assert_eq!(set, "", "the theme of the server is set");
+    let other = Worn::of("tokyo-night");
+    wears_signed_in(&mut browser, base, &other);
+    wears_before_the_sign_in(&mut browser, base, &other);
+
+    // One person's own choice is on their pages alone.
+    sign_in(&mut browser, base, &lab.members[0]);
+    browser.wait_for("the home", "window.paapeosShell && paapeosShell.savePrefs");
+    let kept = browser.eval("paapeosShell.savePrefs(p => { p.theme = 'light'; })");
+    assert_eq!(kept, true, "ana keeps a theme");
+    for path in ["/shell", "/sessions", "/notifications"] {
+        browser.open(&format!("{base}{path}"));
+        browser.wait_for(
+            path,
+            &format!("location.pathname === '{path}' && document.readyState === 'complete'"),
+        );
+        Worn::of("light").seen(&mut browser, &format!("{path} of ana"));
+    }
+    browser.click("signing out", "form[action='/logout'] button");
+    browser.wait_for(
+        "the sign-in page",
+        "location.pathname === '/login' && document.readyState === 'complete'",
+    );
+    other.seen(&mut browser, "/login after ana");
+}
+
 /// Somebody on a telephone opens an application behind the reverse proxy
 /// (ADR 85): the sign-in page says which and where it is, and each page they
 /// may meet on the way is read whole.
@@ -3053,8 +3344,7 @@ fn signing_in_for_an_application_names_it_on_a_phone() {
     let lab = Lab::behind_a_proxy();
     let mut browser = Browser::start(&chromium);
     let base = &lab.url;
-    let portuguese = serde_json::json!({"headers": {"Accept-Language": "pt-BR"}});
-    browser.call("Network.setExtraHTTPHeaders", portuguese);
+    browser.speak("pt-BR");
     // The server is set up: an administrator is signed in (ADR 86).
     sign_in(&mut browser, base, &lab.token);
     // The proxy in front of the wiki is not here: only that the browser
@@ -3075,6 +3365,8 @@ fn signing_in_for_an_application_names_it_on_a_phone() {
              document.querySelector('#token').form.requestSubmit()"
         ));
     };
+    // The server is set up: an administrator came before.
+    sign_in(&mut browser, base, &lab.token);
     for (width, height) in [(360, 740), (390, 844)] {
         browser.emulate(width, height, true, true);
         browser.call("Network.clearBrowserCookies", serde_json::json!({}));
@@ -3100,7 +3392,7 @@ fn signing_in_for_an_application_names_it_on_a_phone() {
         browser.wait_for("the answer", "location.pathname === '/login/continue'");
         browser.wait_for("its title", "document.querySelector('h1')");
         assert_eq!(text(&mut browser, "h1"), "Acesso negado");
-        let said = text(&mut browser, ".lead");
+        let said = text(&mut browser, ".zone p");
         assert_eq!(said, "Wiki não está liberado para ana.");
         look(&mut browser, "denied");
         browser.click("another user", "a[href^=\"/login?next=\"]");
@@ -3151,6 +3443,167 @@ fn signing_in_for_an_application_names_it_on_a_phone() {
     }
 }
 
+/// The browser of a phone with Android, in Portuguese, whose requests reach
+/// the server with `more` headers.
+fn as_an_android_phone(browser: &mut Browser, more: &[(&str, &str)]) {
+    const ANDROID: &str = "Mozilla/5.0 (Linux; Android 10; K) AppleWebKit/537.36 \
+                           (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36";
+    browser.emulate(360, 740, true, false);
+    let mut headers = serde_json::json!({"Accept-Language": "pt"});
+    for (name, value) in more {
+        headers[*name] = (*value).into();
+    }
+    browser.call(
+        "Network.setExtraHTTPHeaders",
+        serde_json::json!({ "headers": headers }),
+    );
+    browser.call(
+        "Emulation.setUserAgentOverride",
+        serde_json::json!({"userAgent": ANDROID, "acceptLanguage": "pt"}),
+    );
+}
+
+/// Waits for the page called `title`, which is no wider than the phone and
+/// has what is pressed on it in sight.
+fn arrives(browser: &mut Browser, title: &str, pressed: &str) {
+    browser.wait_for(
+        title,
+        &format!(
+            "document.querySelector('h1')?.textContent === '{title}' \
+             && document.readyState === 'complete' \
+             && !document.querySelector('.panel').getAnimations().length"
+        ),
+    );
+    assert_eq!(sticking_out(browser), "", "{title}");
+    in_sight(browser, title, pressed, (360, 740));
+}
+
+/// Over plain http (ADR 86): a server with no https says so in the place of
+/// a form; one whose certificate is of its own authority leads through
+/// installing and comparing it, and goes on when https answers.
+#[test]
+fn a_page_opened_over_http_says_what_to_do_and_goes_on_by_itself() {
+    let Ok(chromium) = std::env::var("PAAPEOS_SHELL_CHROMIUM") else {
+        eprintln!("skipped: PAAPEOS_SHELL_CHROMIUM is not set");
+        return;
+    };
+    // This computer itself is secure to a browser: another name is not.
+    let over_http = |lab: &Lab| {
+        let port: u16 = lab.url.rsplit(':').next().unwrap().parse().unwrap();
+        (
+            port,
+            format!("{}:{port}", PUBLIC.replace("https:", "http:")),
+        )
+    };
+    let mut browser = Browser::start(&chromium);
+    as_an_android_phone(&mut browser, &[("X-Forwarded-Proto", "http")]);
+
+    let plain = Lab::at_the_door("plain");
+    let (_, base) = over_http(&plain);
+    browser.open(&format!("{base}/login"));
+    arrives(&mut browser, "Conexão sem HTTPS", ".acts .button");
+    assert_eq!(browser.eval("document.forms.length"), 0);
+    browser.shot("360-no-https");
+    drop(plain);
+
+    let lab = Lab::at_the_door("certificate");
+    let (port, base) = over_http(&lab);
+    browser.behind = port;
+    let unknown = "Certificado não reconhecido";
+    browser.open(&format!("{base}/get"));
+    arrives(&mut browser, unknown, ".acts .button");
+    assert_eq!(browser.eval("document.forms.length"), 0);
+    browser.shot("360-certificate");
+    browser.click("the download", ".button.primary");
+    arrives(
+        &mut browser,
+        "Instalar o certificado",
+        ".acts .button.primary",
+    );
+    let drawn = browser.eval("document.querySelector('.system').getAttribute('aria-label')");
+    let drawn = drawn.as_str().unwrap_or_default().to_owned();
+    assert!(drawn.starts_with("Tela do Android"), "{drawn}");
+    browser.wait_for(
+        "the download told once",
+        "location.search.includes('start=0')",
+    );
+    browser.shot("360-certificate-install");
+    // Installed: https answers now, and the page goes on to compare it.
+    let answers = serde_json::json!({"patterns": [{"urlPattern": format!("{PUBLIC}/*")}]});
+    browser.call("Fetch.enable", answers.clone());
+    arrives(&mut browser, "Conferir o certificado", ".acts .button");
+    browser.shot("360-certificate-check");
+    browser.click("they differ", ".acts .button:not(.primary)");
+    arrives(&mut browser, "Certificado diferente", ".acts .button");
+    browser.shot("360-certificate-differs");
+    // Known already: straight on, to the page that was asked for.
+    browser.call("Fetch.disable", serde_json::json!({}));
+    browser.open(&format!("{base}/get"));
+    arrives(&mut browser, unknown, ".acts .button");
+    browser.call("Fetch.enable", answers);
+    browser.wait_for("https", &format!("location.href === '{PUBLIC}/get'"));
+}
+
+/// A browser that keeps no cookie is told which, and is not asked for ever.
+#[test]
+fn a_browser_that_keeps_no_cookies_says_so() {
+    let Ok(chromium) = std::env::var("PAAPEOS_SHELL_CHROMIUM") else {
+        eprintln!("skipped: PAAPEOS_SHELL_CHROMIUM is not set");
+        return;
+    };
+    let lab = Lab::at_the_door("no-approver");
+    let mut browser = Browser::start_with(
+        &chromium,
+        Some(r#"{"profile": {"default_content_setting_values": {"cookies": 2}}}"#),
+    );
+    as_an_android_phone(&mut browser, &[]);
+    browser.open(&format!("{}/login?with=device", lab.url));
+    browser.wait_for("the name", "document.querySelector('input[name=name]')");
+    browser.eval("document.querySelector('input[name=name]').value = 'Bo'");
+    browser.click("another device", ".button.primary");
+    arrives(&mut browser, "Cookies bloqueados", ".acts .button");
+    let said = browser.eval("document.querySelector('.zone').innerText");
+    let said = said.as_str().unwrap_or_default().to_owned();
+    assert!(said.contains("Permita cookies para 127.0.0.1."), "{said}");
+    browser.shot("360-cookies");
+}
+
+/// The way to the application on a phone with Android, before anybody
+/// signed in: the link, the steps, and what is said when it did not open.
+#[test]
+fn an_android_phone_installs_the_application_before_signing_in() {
+    const MAIN: &str = "document.querySelector('.acts .primary').textContent.trim()";
+    let Ok(chromium) = std::env::var("PAAPEOS_SHELL_CHROMIUM") else {
+        eprintln!("skipped: PAAPEOS_SHELL_CHROMIUM is not set");
+        return;
+    };
+    let lab = Lab::at_the_door("no-approver");
+    let mut browser = Browser::start(&chromium);
+    as_an_android_phone(&mut browser, &[]);
+    // The file is of the project's release: nothing is downloaded here.
+    browser.held = (204, "");
+    browser.hold(&["https://github.com/*"]);
+    browser.open(&format!("{}/login?with=device", lab.url));
+    browser.click("the application", ".last a.on-phone[href^='/get']");
+    let title = "Instalar o aplicativo";
+    arrives(&mut browser, title, ".acts .button.primary");
+    browser.wait_for(
+        "the download told once",
+        "location.search.includes('start=0')",
+    );
+    assert_eq!(browser.eval(MAIN), "Abrir o aplicativo");
+    browser.shot("360-install");
+    // Nothing takes the link here: after a second and a half it is said.
+    browser.eval("document.querySelector('[data-opens]').click()");
+    browser.wait_for(
+        "that it is not there",
+        "document.querySelector('.steps .problem')",
+    );
+    arrives(&mut browser, title, ".acts .button.primary");
+    assert_eq!(browser.eval(MAIN), "Baixar novamente");
+    browser.shot("360-install-missing");
+}
+
 /// A home that stays open after its session ended, as a screen on a wall
 /// does, says so and leads back in.
 #[test]
@@ -3182,8 +3635,8 @@ fn a_home_whose_session_ended_says_so() {
 const HELD: &str = "JSON.parse(sessionStorage.getItem('paapeos.invitation'))";
 
 /// On the page of an invitation, on Android: a reloaded tab still offers to
-/// open and to get the application, until its ten minutes are over.
-fn survives_a_reload_and_not_ten_minutes(browser: &mut Browser, ticket: &str) {
+/// open and to get the application, until no invitation can be good any more.
+fn survives_a_reload_and_not_a_day(browser: &mut Browser, ticket: &str) {
     const FRESH: &str = "!window.old && document.readyState === 'complete'";
     let reload = |browser: &mut Browser| {
         browser.eval("window.old = true");
@@ -3192,35 +3645,40 @@ fn survives_a_reload_and_not_ten_minutes(browser: &mut Browser, ticket: &str) {
     };
     let offers = "[document.querySelector('[data-enrol-app]').hidden, \
                   document.querySelector('[data-enrol-get]').hidden, \
-                  document.querySelector('[data-enrol-over]').hidden, \
+                  document.querySelector('[data-enrol-missing]').hidden, \
                   [...document.querySelectorAll('input[name=ticket]')].map(i => i.value)]";
-    let link = "document.querySelector('[data-enrol-app] a').href";
+    let link = "document.querySelector('[data-enrol-app]').href";
     let before = browser.eval(link);
+    let whom = "document.querySelector('h1')?.textContent?.startsWith('Invitation for ')";
+    browser.wait_for("whom it is for", whom);
     reload(browser);
-    assert_eq!(
-        browser.eval(offers),
-        serde_json::json!([false, false, true, [ticket, ticket, ticket]])
-    );
+    let good = serde_json::json!([false, false, true, [ticket, ticket]]);
+    assert_eq!(browser.eval(offers), good);
     assert_eq!(browser.eval(link), before);
-    let left = browser.eval("document.querySelector('[data-enrol-left]').textContent");
-    assert!(left.as_str().is_some_and(|left| left.contains("10")));
+    browser.wait_for("whom it is for", whom);
     // Near the end it still does; past it, it does not, and says what to
     // do, however often it is reloaded.
-    for (seconds, over) in [(540, false), (601, true)] {
+    let seen = |browser: &mut Browser, seconds: u32| {
         browser.eval(&format!(
             "sessionStorage.setItem('paapeos.invitation', \
-             JSON.stringify({{ticket: '{ticket}', seen: Date.now() - {seconds} * 1000}}))"
+             JSON.stringify({{ticket: '{ticket}', name: 'Ana', seen: Date.now() - {seconds} * 1000}}))"
         ));
-        reload(browser);
-        let filled = if over { "" } else { ticket };
-        let shown = serde_json::json!([over, over, !over, [filled, filled, filled]]);
-        assert_eq!(browser.eval(offers), shown, "{seconds} seconds");
-    }
+        browser.eval("window.old = true");
+        browser.call("Page.reload", serde_json::json!({}));
+    };
+    seen(browser, 86_340);
+    browser.wait_for("the page again", FRESH);
+    assert_eq!(browser.eval(offers), good, "a minute before");
+    // The server's own name for it is kept, before anything else is.
+    let kept = "JSON.parse(sessionStorage.getItem('paapeos.invitation'))?.name !== 'Ana'";
+    browser.wait_for("whom the server says it is for", kept);
+    seen(browser, 86_401);
+    let over = "document.querySelector('h1')?.textContent === 'Invitation expired' \
+                && document.querySelector('input[name=name]')?.value === 'Ana'";
+    browser.wait_for("that it is over", over);
+    browser.wait_for("the page again", FRESH);
     reload(browser);
-    assert_eq!(
-        browser.eval(offers),
-        serde_json::json!([true, true, false, ["", "", ""]])
-    );
+    browser.wait_for("that it is over, again", over);
     let kept = browser.eval("sessionStorage.getItem('paapeos.invitation')");
     assert!(!kept.as_str().unwrap_or_default().contains(ticket));
     browser.shot("invitation-over");
@@ -3297,7 +3755,7 @@ fn an_invitation_offers_the_application_on_android_and_no_request_holds_its_secr
         assert_eq!(browser.eval("location.href"), page.as_str());
         if offered {
             assert_eq!(
-                browser.eval("document.querySelector('[data-enrol-app] a').href"),
+                browser.eval("document.querySelector('[data-enrol-app]').href"),
                 format!(
                     "intent://paapeos.homelab.example/device/enrol/{ticket}\
                      #Intent;scheme=paapeos;package=org.paapeos.android;end"
@@ -3305,14 +3763,14 @@ fn an_invitation_offers_the_application_on_android_and_no_request_holds_its_secr
                 .as_str()
             );
             browser.shot("invitation-android");
-            survives_a_reload_and_not_ten_minutes(&mut browser, &ticket);
+            survives_a_reload_and_not_a_day(&mut browser, &ticket);
         }
-        // An iPhone installs it from its browser: its steps, and no file.
-        let steps = "[document.querySelector('[data-enrol-apple]').hidden, \
-                     document.querySelector('[data-enrol-get]').hidden]";
+        // Another device gets the applications' page, and no file.
+        let page_of_them = "[document.querySelector('[data-enrol-apps]').hidden, \
+                             document.querySelector('[data-enrol-get]').hidden]";
         if !offered {
-            let shown = serde_json::json!([agent != IPHONE, true]);
-            assert_eq!(browser.eval(steps), shown, "{agent}");
+            let shown = serde_json::json!([false, true]);
+            assert_eq!(browser.eval(page_of_them), shown, "{agent}");
         }
         if agent == IPHONE {
             browser.shot("invitation-iphone");
@@ -3534,4 +3992,299 @@ fn signing_in_with_an_account_fits_a_phone() {
             ),
         );
     }
+}
+
+/// A home that answers a request, takes it back, adds a device, invites a
+/// user, signs out and comes back (ADR 86), in Portuguese: one gesture each,
+/// with another browser as the other device.
+#[test]
+fn a_home_lets_devices_and_users_in_and_comes_back_with_one_gesture() {
+    let Ok(chromium) = std::env::var("PAAPEOS_SHELL_CHROMIUM") else {
+        eprintln!("skipped: PAAPEOS_SHELL_CHROMIUM is not set");
+        return;
+    };
+    let lab = Lab::start(None);
+    let mut home = Browser::start(&chromium);
+    let mut other = Browser::start(&chromium);
+    for browser in [&mut home, &mut other] {
+        browser.call(
+            "Network.setExtraHTTPHeaders",
+            serde_json::json!({ "headers": { "Accept-Language": "pt" } }),
+        );
+    }
+    other.emulate(390, 844, true, false);
+    // The computer comes first: it is then the only device.
+    for (width, height, phone) in [(1280, 800, false), (360, 740, true)] {
+        home.emulate(width, height, phone, false);
+        sign_in(&mut home, &lab.url, &lab.token);
+        home.wait_for(
+            "its script",
+            "window.paapeosShell && paapeosShell.addDevice",
+        );
+        if !phone {
+            home.wait_for(
+                "the address on a computer with a single device",
+                "document.querySelector('.dv-add .dv-qr')",
+            );
+            home.click("its X", ".dv-add .x");
+        }
+        walk_a_request(&mut home, &mut other, &lab.url, (width, height), phone);
+        walk_another_device(&mut home, &mut other, (width, height));
+        walk_an_invitation(&mut home, &mut other, (width, height));
+        walk_out_and_back(&mut home, (width, height));
+    }
+}
+
+/// The panel over the home: nothing of it is outside the screen, at this
+/// height and, on a phone, on the shortest one.
+fn panel_in_sight(browser: &mut Browser, what: &str, (width, height): (u32, u32)) {
+    let phone = width < 721;
+    for tall in if phone {
+        vec![640, height]
+    } else {
+        vec![height]
+    } {
+        browser.emulate(width, tall, phone, false);
+        // It rises into its place.
+        std::thread::sleep(Duration::from_millis(600));
+        let out = browser.eval(
+            "[...document.querySelectorAll('.dv-card, .dv-head h2, .dv-acts button, .dv-acts input, .dv-last button')] \
+             .filter(e => { const r = e.getBoundingClientRect(); \
+               return r.left < -1 || r.top < -1 || r.right > innerWidth + 1 || r.bottom > innerHeight + 1; }) \
+             .map(e => e.tagName + ' ' + e.className + ' ' + e.textContent.slice(0, 30)).join(' | ')",
+        );
+        assert_eq!(out, "", "{what} at {width} by {tall}");
+        assert_eq!(sticking_out(browser), "", "{what} at {width} by {tall}");
+        browser.shot(&format!("{width}x{tall}-{}", what.replace(' ', "-")));
+    }
+}
+
+/// Keeps what the server gives this page for `path`, which a person reads
+/// with a camera or sends to somebody.
+fn keep_given(browser: &mut Browser, path: &str) {
+    browser.eval(&format!(
+        "(real => {{ window.given = null; window.fetch = async (...asked) => {{ const answer = await real(...asked); \
+         if (String(asked[0]).endsWith('{path}') && answer.ok) answer.clone().json().then(given => {{ window.given = given.url; }}); \
+         return answer; }}; }})(window.fetch.bind(window))"
+    ));
+}
+
+fn given(browser: &mut Browser) -> String {
+    browser.wait_for("the address", "window.given");
+    browser.eval("window.given").as_str().unwrap().to_owned()
+}
+
+/// The code the other device shows, once it asked.
+fn code_shown(browser: &mut Browser) -> String {
+    browser.wait_for(
+        "a code",
+        "document.readyState === 'complete' && document.querySelector('.moon.code')",
+    );
+    let code = browser.eval("document.querySelector('.moon.code').textContent.trim()");
+    code.as_str().expect("a code").to_owned()
+}
+
+fn walk_a_request(
+    home: &mut Browser,
+    other: &mut Browser,
+    base: &str,
+    size: (u32, u32),
+    phone: bool,
+) {
+    other.call("Network.clearBrowserCookies", serde_json::json!({}));
+    other.open(&format!("{base}/login?with=device"));
+    other.wait_for(
+        "the sign-in page",
+        "document.readyState === 'complete' && document.querySelector('input[name=name]')",
+    );
+    // It taps as soon as the codes are drawn, before anybody could read them.
+    home.eval(
+        "window.early = 0; new MutationObserver((_, seen) => { \
+           const codes = [...document.querySelectorAll('.dv-codes button')]; if (!codes.length) return; seen.disconnect(); \
+           const all = tap => { codes.forEach(tap); window.early += 1; }; \
+           all(b => b.click()); \
+           setTimeout(() => all(b => b.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true }))), 500); \
+           setTimeout(() => all(b => b.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, detail: 1 }))), 1400); \
+         }).observe(document.body, { childList: true, subtree: true })",
+    );
+    other.eval(
+        "document.querySelector('input[name=name]').value = 'Beto'; \
+         document.querySelector('.button.primary').click()",
+    );
+    let code = code_shown(other);
+    let asked = Instant::now();
+    let codes = "document.querySelector('.dv-codes button')";
+    home.wait_for("the request over the home", codes);
+    let after = asked.elapsed();
+    assert!(after < Duration::from_secs(4), "{after:?}");
+    assert_eq!(
+        home.eval("document.activeElement === document.body"),
+        true,
+        "it takes no focus"
+    );
+    let right = format!("document.querySelector('.dv-codes button[aria-label=\"{code}\"]')");
+    // A finger that was coming down for the home answers nothing, nor does a
+    // tap that began before the codes woke and ends after.
+    home.wait_for("the early taps", "window.early === 3");
+    assert_eq!(
+        home.eval(&format!("!!{right} && !{right}.disabled")),
+        true,
+        "a tap of the first second"
+    );
+    panel_in_sight(home, "request", size);
+    if phone {
+        tap_on(home, &right);
+    } else {
+        home.eval(&format!("{right}.click()"));
+    }
+    // Another line may stand there: an approval of a moment ago.
+    home.wait_for(
+        "the line that says so",
+        "document.querySelector('#notice[data-kind=approved]:not([hidden])') \
+         && document.querySelector('#notice').innerText.includes('Beto')",
+    );
+    let line = home.eval("document.querySelector('#notice').innerText");
+    let line = line.as_str().unwrap_or_default();
+    for said in ["Acesso aprovado", "Beto · ", " · Membro", "Desfazer"] {
+        assert!(line.contains(said), "{said}: {line}");
+    }
+    home.shot(&format!("{}-approved", size.0));
+    other.wait_for(
+        "the home of the other device",
+        "location.pathname === '/shell' && window.paapeosShell && paapeosShell.look",
+    );
+    home.click("Undo", "#notice button");
+    home.wait_for(
+        "that it was undone",
+        "document.querySelector('#notice[data-kind=removed]:not([hidden])')",
+    );
+    let line = home.eval("document.querySelector('#notice').innerText");
+    assert!(
+        line.as_str()
+            .is_some_and(|line| line.contains("Acesso removido")),
+        "{line}"
+    );
+    other.wait_for(
+        "that it is out",
+        "location.pathname === '/login' && document.querySelector('h1') \
+         && document.querySelector('h1').textContent === 'Acesso removido'",
+    );
+    other.shot(&format!("{}-removed", size.0));
+}
+
+fn walk_another_device(home: &mut Browser, other: &mut Browser, size: (u32, u32)) {
+    keep_given(home, "/device/offer");
+    home.click("Add device", "#b-add");
+    home.wait_for("its panel", "document.querySelector('.dv-add .dv-qr')");
+    let title = home.eval("document.querySelector('.dv h2').textContent");
+    assert_eq!(title, "Adicionar dispositivo");
+    panel_in_sight(home, "add", size);
+    let address = given(home);
+    other.call("Network.clearBrowserCookies", serde_json::json!({}));
+    other.open(&address);
+    // Nothing is typed there: it asks at once.
+    let code = code_shown(other);
+    home.wait_for(
+        "the same panel, asking",
+        "document.querySelector('.dv-code')",
+    );
+    assert_eq!(
+        home.eval("document.querySelectorAll('.dv-codes').length"),
+        0,
+        "its code is typed like any other"
+    );
+    home.wait_for(
+        "the field to wake",
+        "!document.querySelector('.dv-code').disabled",
+    );
+    panel_in_sight(home, "typed", size);
+    home.eval("document.querySelector('.dv-code').focus()");
+    home.type_text(&code);
+    home.enter();
+    home.wait_for(
+        "the line that says so",
+        "document.querySelector('#notice[data-kind=approved]:not([hidden])')",
+    );
+    other.wait_for(
+        "the home of the new device",
+        "location.pathname === '/shell'",
+    );
+}
+
+fn walk_an_invitation(home: &mut Browser, other: &mut Browser, size: (u32, u32)) {
+    let name = format!("Caio {}", size.0);
+    keep_given(home, "/device/invitations");
+    home.click("Add device", "#b-add");
+    home.click("Invite user", ".dv-add .dv-last button");
+    home.wait_for("the name", "document.querySelector('.dv-field input')");
+    let title = home.eval("document.querySelector('.dv h2').textContent");
+    assert_eq!(title, "Convidar usuário");
+    panel_in_sight(home, "invite", size);
+    home.eval("document.querySelector('.dv-field input').focus()");
+    home.type_text(&name);
+    home.enter();
+    home.wait_for(
+        "the invitation",
+        "document.querySelector('.dv-made .dv-qr')",
+    );
+    panel_in_sight(home, "invited", size);
+    let link = given(home);
+    home.click("its X", ".dv-made .x");
+    other.call("Network.clearBrowserCookies", serde_json::json!({}));
+    other.open("about:blank");
+    other.wait_for("a blank page", "location.href === 'about:blank'");
+    other.open(&link);
+    other.wait_for(
+        "their own name",
+        &format!("document.querySelector('h1') && document.querySelector('h1').textContent === 'Convite para {name}'"),
+    );
+    assert_eq!(
+        other.eval("location.hash"),
+        "",
+        "the ticket left the address"
+    );
+    other.shot(&format!("{}-invitation", size.0));
+    other.click("Sign in", "form[data-enrol] button");
+    other.wait_for(
+        "the home of who was invited",
+        "location.pathname === '/shell'",
+    );
+}
+
+fn walk_out_and_back(home: &mut Browser, size: (u32, u32)) {
+    if size.0 < 721 {
+        // A phone's bar has no menu: it is in Settings.
+        home.eval("paapeosShell.open('settings')");
+        home.click("the account", "#wins .sb[data-cat='account']");
+        home.wait_for(
+            "the account",
+            "document.querySelector('#wins [data-pane=\"account\"]:not([hidden])')",
+        );
+        home.click("Sign out", "#wins [data-pane='account'] form button");
+    } else {
+        home.click("the menu", "#b-brand");
+        home.click("Sign out", ".menu form[action='/logout'] button");
+    }
+    home.wait_for(
+        "who signed out here",
+        "document.readyState === 'complete' && document.querySelector('h1') \
+         && document.querySelector('h1').textContent === 'Sessão encerrada'",
+    );
+    let shown = home.eval("document.querySelector('main').innerText");
+    let shown = shown.as_str().unwrap_or_default();
+    for said in [
+        "Administrador",
+        "Entrar",
+        "Outro usuário",
+        "Esquecer este dispositivo",
+    ] {
+        assert!(shown.contains(said), "{said}: {shown}");
+    }
+    assert_eq!(sticking_out(home), "");
+    home.shot(&format!("{}-signed-out", size.0));
+    home.click("Sign in", ".acts .button.primary");
+    home.wait_for(
+        "the home again",
+        "location.pathname === '/shell' && window.paapeosShell && paapeosShell.addDevice",
+    );
 }

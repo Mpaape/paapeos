@@ -12,7 +12,7 @@ fn attribute(tag: &str, attribute: &str) -> Option<String> {
 /// What a browser sends of the form of `page` that posts to `action`: the
 /// fields drawn, in it or elsewhere for it, with `typed` in what is typed, and
 /// `more` for what is chosen or pressed.
-fn drawn(page: &str, action: &str, typed: &str, more: &str) -> String {
+pub(super) fn drawn(page: &str, action: &str, typed: &str, more: &str) -> String {
     let form = page
         .split("<form ")
         .skip(1)
@@ -41,11 +41,11 @@ fn drawn(page: &str, action: &str, typed: &str, more: &str) -> String {
     format!("{}{more}", sent.trim_start_matches('&'))
 }
 
-async fn open(server: &Router, cookie: &str, path: &str) -> Answer {
+pub(super) async fn open(server: &Router, cookie: &str, path: &str) -> Answer {
     call(server, "GET", path, &[("cookie", cookie)], "").await
 }
 
-async fn house(roster: &str) -> (Router, String, Arc<MemoryStore>) {
+pub(super) async fn house(roster: &str) -> (Router, String, Arc<MemoryStore>) {
     let store = Arc::new(MemoryStore::default());
     let server = server_with_people(&store, roster).await;
     let (phone, _) = sign_in(&server, OPERATOR, PHONE, true).await;
@@ -246,23 +246,20 @@ async fn whoever_was_warned_is_led_to_trust_the_house_and_back_to_sign_in() {
     }
     // An address with no invitation in it has a way on too.
     let bare = open(&server, "", "/device/enrol").await.body;
-    let missing = bare.split("data-enrol-missing").nth(1).unwrap();
-    let missing = missing.split("</div>").next().unwrap();
-    assert!(missing.contains("href=\"/login/device\""), "{missing}");
+    assert!(bare.contains("href=\"/login?with=device\""), "{bare}");
     let agent = [("user-agent", PHONE), ("host", "lab.test")];
     let trust = call(&server, "GET", "/trust", &agent, "").await.body;
-    // One button, for this device; the steps; what to compare; what is next.
+    // One main button, for this device; the steps; what to compare.
     assert_eq!(trust.matches("button primary").count(), 1, "{trust}");
     let at = |text: &str| {
         trust
             .find(text)
             .unwrap_or_else(|| panic!("{text}: {trust}"))
     };
-    let first = at("class=\"button primary wide\" href=\"/trust/house.crt\"");
-    assert!(first < at("Compare before installing"));
+    at("class=\"button primary\" href=\"/trust/house.crt\"");
+    assert!(at("CA certificate") < at("Compare before installing"));
     assert!(at("Compare before installing") < at("Another device"));
     assert!(at("Another device") < at("href=\"/login\""));
-    assert!(at("Now sign in") > at("Installed?"));
     assert!(trust.contains("paapeos trust install --url http://lab.test"));
     // A house whose certificates every device knows says nothing of it.
     let (server, phone, _) = house("[people.ana]\nrole = \"member\"\n").await;
@@ -288,7 +285,7 @@ async fn invite_ana(server: &Router, cookie: &str) -> String {
     let sent = drawn(&page.body, "/device/invite", OPERATOR, "");
     let made = call(server, "POST", "/device/invite", &headers, &sent).await;
     assert_eq!(made.status, StatusCode::OK, "{}", made.body);
-    assert!(made.body.contains("good for 10 minutes"));
+    assert!(made.body.contains("valid for 24 hours"), "{}", made.body);
     made.body
 }
 
@@ -322,7 +319,7 @@ async fn a_session_that_ended_is_said_and_what_was_sent_is_not_lost_in_silence()
         "POST",
         "/logout",
         &headers,
-        &format!("csrf={csrf}"),
+        &format!("csrf={csrf}&forget=on"),
     )
     .await;
     assert_eq!(out.location(), "/login?why=out");
@@ -381,7 +378,7 @@ async fn a_waiting_browser_keeps_its_code_goes_where_it_was_going_and_can_give_u
     let done = decide_with(&server, &phone, &code, "approve", "viewer", "&who=me").await;
     assert_eq!(done.status, StatusCode::OK, "{}", done.body);
     let entered = open(&server, &waiting, "/login/device").await;
-    assert_eq!(entered.location(), "/apps?a=1");
+    assert_eq!(entered.location(), "/apps?a=1&sent=1");
     // Given up: the code is nobody's any more.
     let waiting = bo_asks(&server, "").await;
     let code = codes_of(&server, &waiting).await;
@@ -447,15 +444,23 @@ async fn an_approval_is_taken_back_from_the_page_that_gave_it() {
     let back = call(&server, "POST", "/device", &headers, &sent).await;
     assert_eq!(back.status, StatusCode::OK, "{}", back.body);
     assert_eq!(refusal(&poll(&server, device_code).await), "access_denied");
-    // Too late: it is in, and its row is where it is revoked.
+    // It is in already: it is put out (ADR 86).
     let code = ask_for_a_code(&server, "laptop").await;
     let user_code = code["user_code"].as_str().unwrap();
     let done = decide(&server, &phone, user_code, "approve", "viewer").await;
     let collected = poll(&server, code["device_code"].as_str().unwrap()).await;
     assert_eq!(collected.status, StatusCode::OK);
-    let sent = drawn(&done.body, "/device", "", "&decision=deny");
+    let token = collected.json()["access_token"].clone();
+    let bearer = format!("Bearer {}", token.as_str().unwrap());
+    let held = ("authorization", bearer.as_str());
+    assert_eq!(whoami(&server, held).await.status, StatusCode::OK);
+    let sent = drawn(&done.body, "/device", "", "");
     let back = call(&server, "POST", "/device", &headers, &sent).await;
-    assert_eq!(back.location(), "/sessions");
+    assert!(back.body.contains("Access removed"), "{}", back.body);
+    assert_eq!(whoami(&server, held).await.status, StatusCode::UNAUTHORIZED);
+    // Pressed again, there is nothing left to take back.
+    let again = call(&server, "POST", "/device", &headers, &sent).await;
+    assert!(!again.body.contains("Access removed"), "{}", again.body);
 }
 
 #[tokio::test]
@@ -473,7 +478,7 @@ async fn cookies_of_another_host_of_the_domain_are_not_taken() {
         "POST",
         "/logout",
         &headers,
-        &format!("csrf={csrf}"),
+        &format!("csrf={csrf}&forget=on"),
     )
     .await;
     assert_eq!(max_age(&out.cookie(auth::OLD_SESSION_COOKIE).unwrap().1), 0);
@@ -542,7 +547,7 @@ async fn revoking_asks_first_and_names_the_device() {
 async fn a_member_let_in_by_a_code_lands_on_a_page_they_may_open() {
     let (server, _, _) = house("[people.ana]\nrole = \"member\"\n").await;
     let (cookie, entered) = member_let_in(&server).await;
-    let to = entered.location();
+    let to = entered.location().strip_suffix("?sent=1").unwrap();
     assert_ne!(to, "/", "a member's home is not the overview");
     assert_eq!(open(&server, &cookie, to).await.status, StatusCode::OK);
 }
@@ -588,23 +593,20 @@ impl Prover<'_> {
         }
     }
 
-    /// Asks one of the things that take a proof, with `token` as it.
-    async fn ask(&self, path: &str, token: &str) -> Answer {
-        let asked = match path {
-            "/device/invite" => "person=ana".to_string(),
-            _ => "name=helper&kind=agent&role=operator".to_string(),
-        };
-        let body = format!("{asked}&csrf={}&token={token}", self.csrf);
+    /// Asks for the credential `name`, which takes a proof, with `token` as it.
+    async fn ask_for(&self, name: &str, token: &str) -> Answer {
+        let body = format!(
+            "name={name}&kind=agent&role=operator&csrf={}&token={token}",
+            self.csrf
+        );
         let headers = [("cookie", self.cookie.as_str()), FORM];
-        call(self.server, "POST", path, &headers, &body).await
+        call(self.server, "POST", "/credentials", &headers, &body).await
+    }
+
+    async fn ask(&self, token: &str) -> Answer {
+        self.ask_for("helper", token).await
     }
 }
-
-/// What takes a proof, and what it answers when the proof holds.
-const PROVED: [(&str, StatusCode); 2] = [
-    ("/credentials", StatusCode::CREATED),
-    ("/device/invite", StatusCode::OK),
-];
 
 #[tokio::test]
 async fn past_the_limit_the_right_token_is_refused_until_the_window_ends() {
@@ -612,19 +614,16 @@ async fn past_the_limit_the_right_token_is_refused_until_the_window_ends() {
     let server = house_of_two(&store).await;
     let phone = Prover::new(&server, OPERATOR).await;
     let desk = Prover::new(&server, DESK).await;
-    // Every route counts in the one window.
-    for (path, _) in PROVED.iter().cycle().take(10) {
-        let refused = phone.ask(path, "guess").await;
-        assert_eq!(refused.status, StatusCode::FORBIDDEN, "{path}");
+    for _ in 0..10 {
+        let refused = phone.ask("guess").await;
+        assert_eq!(refused.status, StatusCode::FORBIDDEN);
     }
-    let eleventh = phone.ask("/device/invite", "guess").await;
+    let eleventh = phone.ask("guess").await;
     assert_eq!(eleventh.status, StatusCode::TOO_MANY_REQUESTS);
-    for (path, _) in PROVED {
-        let right = phone.ask(path, OPERATOR).await;
-        assert_eq!(right.status, StatusCode::TOO_MANY_REQUESTS, "{path}");
-        let says = "Too many attempts. Wait ";
-        assert!(right.body.contains(says), "{path}: {}", right.body);
-    }
+    let right = phone.ask(OPERATOR).await;
+    assert_eq!(right.status, StatusCode::TOO_MANY_REQUESTS);
+    let says = "Too many attempts. Wait ";
+    assert!(right.body.contains(says), "{}", right.body);
     // The API says when to come back.
     let json = [
         ("cookie", phone.cookie.as_str()),
@@ -636,31 +635,19 @@ async fn past_the_limit_the_right_token_is_refused_until_the_window_ends() {
     assert_eq!(refused.status, StatusCode::TOO_MANY_REQUESTS);
     assert!(refused.headers.contains_key("retry-after"));
     // Another person is not held back.
-    for (path, taken) in PROVED {
-        let right = desk.ask(path, DESK).await;
-        assert_eq!(right.status, taken, "{path}: {}", right.body);
-        if path == "/credentials" {
-            let listed = open(&server, &desk.cookie, path).await.body;
-            let id = listed.split("name=\"id\" value=\"").nth(1).unwrap();
-            let id = id.split('"').next().unwrap();
-            let revoke = format!("id={id}&csrf={}", desk.csrf);
-            let headers = [("cookie", desk.cookie.as_str()), FORM];
-            call(&server, "POST", "/credentials/revoke", &headers, &revoke).await;
-        }
-    }
+    let theirs = desk.ask_for("other", DESK).await;
+    assert_eq!(theirs.status, StatusCode::CREATED, "{}", theirs.body);
     // Once the window is over the right one is taken.
     let ends = tokio::time::Instant::now() + 3 * WINDOW;
-    for (path, taken) in PROVED {
-        let answer = loop {
-            let answer = phone.ask(path, OPERATOR).await;
-            let over = answer.status != StatusCode::TOO_MANY_REQUESTS;
-            if over || tokio::time::Instant::now() > ends {
-                break answer;
-            }
-            tokio::time::sleep(Duration::from_millis(100)).await;
-        };
-        assert_eq!(answer.status, taken, "{path}: {}", answer.body);
-    }
+    let answer = loop {
+        let answer = phone.ask(OPERATOR).await;
+        let over = answer.status != StatusCode::TOO_MANY_REQUESTS;
+        if over || tokio::time::Instant::now() > ends {
+            break answer;
+        }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    };
+    assert_eq!(answer.status, StatusCode::CREATED, "{}", answer.body);
 }
 
 /// The refusals of `actor` in the audit log.
@@ -672,17 +659,6 @@ async fn refused_rows(store: &MemoryStore, actor: &str) -> usize {
     log.iter()
         .filter(|event| event.actor == actor && refused(&event.outcome))
         .count()
-}
-
-#[tokio::test]
-async fn a_loop_of_refusals_does_not_fill_the_audit_log() {
-    let store = Arc::new(MemoryStore::default());
-    let server = server_with_people(&store, "[people.ana]\nrole = \"member\"\n").await;
-    let phone = Prover::new(&server, OPERATOR).await;
-    for _ in 0..12 {
-        phone.ask("/device/invite", "guess").await;
-    }
-    assert_eq!(refused_rows(&store, "phone").await, 11, "and the limiter's");
 }
 
 #[tokio::test]
@@ -712,5 +688,530 @@ async fn refusals_of_a_bearer_token_are_recorded_up_to_a_limit_too() {
         let ana = serde_json::json!({ "person": "ana" });
         let made = device_post(&server, INVITE, OPERATOR, ana).await;
         assert_eq!(made.status, StatusCode::OK, "{path} {actor}");
+    }
+}
+
+/// A server people reach at `https://lab.example.org`, set up as `more`
+/// says, as [`server_with_people_and`] builds one.
+async fn server_at(public_url: Option<&str>, providers: Providers) -> Router {
+    server_keeping(public_url, providers, None).await
+}
+
+/// The same, with `programs` kept for devices.
+async fn server_keeping(
+    public_url: Option<&str>,
+    providers: Providers,
+    programs: Option<Arc<paapeos_app::updates::Programs>>,
+) -> Router {
+    let mut service = Service::new(providers, Vec::new(), Duration::from_millis(200));
+    if let Some(programs) = programs {
+        service = service.with_programs(programs);
+    }
+    let settings: auth::AuthSettings = toml::from_str(&both_tokens()).unwrap();
+    let store = Arc::new(MemoryStore::default());
+    router(AppState {
+        service: Arc::new(service),
+        adapters: Vec::new(),
+        config: Config::default(),
+        server: ServerSettings {
+            public_url: public_url.map(str::to_string),
+            ..ServerSettings::default()
+        },
+        auth: Auth::from_settings(&settings)
+            .unwrap()
+            .with_sessions(store.clone(), store, true),
+        i18n: I18n::load().unwrap(),
+        sections: paapeos_core::sections::SectionCatalog::default(),
+        version: "test",
+    })
+}
+
+const AT: &str = "https://lab.example.org";
+/// A browser that opens a page.
+const OPENS: (&str, &str) = ("accept", "text/html,application/xhtml+xml");
+
+#[tokio::test]
+async fn a_page_opened_over_http_goes_to_https_and_everything_else_is_refused() {
+    let server = server_at(Some(AT), Providers::default()).await;
+    let from = |method, path, headers| {
+        let server = server.clone();
+        async move { call_from(&server, DEVICE_AT, method, path, headers, "token=secret").await }
+    };
+    for path in ["/login", "/login?next=/apps%3Fa%3D1", "/", "/nothing/here"] {
+        let page = from("GET", path, &[OPENS]).await;
+        assert_eq!(page.status, StatusCode::PERMANENT_REDIRECT, "{path}");
+        assert_eq!(page.location(), format!("{AT}{path}"));
+        assert!(!page.headers.contains_key("strict-transport-security"));
+        assert!(!page.headers.contains_key(header::SET_COOKIE));
+        assert_eq!(page.headers["cache-control"], "no-store");
+    }
+    let bearer = format!("Bearer {OPERATOR}");
+    let program = [("authorization", bearer.as_str())];
+    for (method, path, headers) in [
+        ("POST", "/login", &[OPENS, FORM][..]),
+        ("POST", "/login/device", &[OPENS, FORM]),
+        ("GET", "/api/v1/whoami", &program),
+        ("POST", "/mcp", &program),
+        ("GET", "/assets/app.css", &[("accept", "text/css,*/*")]),
+    ] {
+        let refused = from(method, path, headers).await;
+        assert_eq!(refused.status, StatusCode::BAD_REQUEST, "{method} {path}");
+        assert_eq!(refused.json()["kind"], "https_required");
+        assert_eq!(refused.json()["error"], format!("Use HTTPS: {AT}"));
+        assert!(refused.location().is_empty());
+        assert!(!refused.headers.contains_key(header::SET_COOKIE));
+    }
+    // What says that the server is alive answers as before.
+    assert_eq!(from("GET", "/healthz", &[]).await.status, StatusCode::OK);
+    let probe = [("user-agent", "paapeos/0.1"), OPENS];
+    let probed = from("GET", "/login", &probe).await;
+    assert_eq!(
+        (probed.status, probed.body.as_str()),
+        (StatusCode::NO_CONTENT, "")
+    );
+    // Nobody is sent round for ever: https, this computer, and a proxy that
+    // does not say.
+    for headers in [
+        &[OPENS, ("x-forwarded-proto", "https")][..],
+        &[OPENS, ("x-forwarded-for", "192.0.2.9")],
+        &[OPENS, ("sec-fetch-mode", "navigate")],
+    ] {
+        assert_eq!(from("GET", "/login", headers).await.status, StatusCode::OK);
+    }
+    let here = call_from(&server, "127.0.0.1:4000", "GET", "/login", &[OPENS], "").await;
+    assert_eq!(here.status, StatusCode::OK);
+    // A server whose address is http has nowhere to send anybody.
+    let plain = server_at(Some("http://192.0.2.10:8080"), Providers::default()).await;
+    let page = call_from(&plain, DEVICE_AT, "GET", "/healthz", &[OPENS], "").await;
+    assert_eq!(page.status, StatusCode::OK);
+}
+
+#[tokio::test]
+async fn what_is_sent_over_http_is_refused_before_it_is_read() {
+    let server = server_at(Some(AT), Providers::default()).await;
+    let peer: std::net::SocketAddr = DEVICE_AT.parse().unwrap();
+    let body = Body::from_stream(futures::stream::poll_fn(
+        |_| -> std::task::Poll<Option<Result<axum::body::Bytes, std::io::Error>>> {
+            panic!("the body was read")
+        },
+    ));
+    let request = Request::builder()
+        .method("POST")
+        .uri("/login")
+        .header(FORM.0, FORM.1)
+        .extension(axum::extract::ConnectInfo(peer))
+        .body(body)
+        .unwrap();
+    let answer = server.oneshot(request).await.unwrap();
+    assert_eq!(answer.status(), StatusCode::BAD_REQUEST);
+}
+
+#[tokio::test]
+async fn a_server_with_no_https_says_so_where_a_cookie_would_be_lost() {
+    for url in [None, Some("http://192.0.2.10:8080")] {
+        let server = server_at(url, Providers::default()).await;
+        let host = ("host", "192.0.2.10:8080");
+        for path in [
+            "/login",
+            "/login/device",
+            "/login/sso/callback",
+            "/device/enrol",
+        ] {
+            let page = call_from(&server, DEVICE_AT, "GET", path, &[OPENS, host], "").await;
+            assert_eq!(page.status, StatusCode::OK, "{path}");
+            assert!(page.body.contains("Connection without HTTPS"), "{path}");
+            assert!(page
+                .body
+                .contains("public_url = &quot;https://paapeos.example.org&quot;"));
+            assert!(page.body.contains("/docs/how-to/"));
+            assert!(!page.body.contains("<form"), "{path}: {}", page.body);
+            assert!(!page.headers.contains_key(header::SET_COOKIE));
+        }
+        for path in ["/login", "/login/device", "/device/enrol"] {
+            let headers = [OPENS, FORM, host];
+            let sent = format!("token={OPERATOR}&next=%2F");
+            let form = call_from(&server, DEVICE_AT, "POST", path, &headers, &sent).await;
+            assert_eq!(form.status, StatusCode::BAD_REQUEST, "{path}");
+            assert!(!form.headers.contains_key(header::SET_COOKIE), "{path}");
+            assert!(form.body.contains("Connection without HTTPS"), "{path}");
+        }
+        // Reading needs no cookie, and this computer counts as secure.
+        let trust = call_from(&server, DEVICE_AT, "GET", "/trust", &[OPENS], "").await;
+        assert!(!trust.body.contains("Connection without HTTPS"));
+        for headers in [&[OPENS][..], &[OPENS, ("x-forwarded-proto", "https")]] {
+            let page = call_from(&server, "127.0.0.1:4000", "GET", "/login", headers, "").await;
+            assert!(page.body.contains("<form"), "{}", page.body);
+        }
+    }
+    // The name it was asked for by goes into the line to write.
+    let server = server_at(None, Providers::default()).await;
+    let headers = [OPENS, ("host", "lab.example.org:8080")];
+    let page = call_from(&server, DEVICE_AT, "GET", "/login", &headers, "").await;
+    assert!(page.body.contains("&quot;https://lab.example.org&quot;"));
+}
+
+#[tokio::test]
+async fn a_browser_that_keeps_no_cookie_is_told_and_never_goes_round() {
+    let (server, phone, _) = house("").await;
+    // Signed in with the token, and with a code.
+    let form = format!("token={OPERATOR}&next=%2Fapps%3Fa%3D1");
+    let entered = call(&server, "POST", "/login", &[FORM], &form).await;
+    assert_eq!(entered.location(), "/apps?a=1&sent=1");
+    let asked = ask(&server, "", "name=Bo").await;
+    assert_eq!(asked.location(), "/login/device?sent=1");
+    let host = ("host", "lab.example.org:8443");
+    for to in [entered.location(), asked.location(), "/shell?sent=1"] {
+        let lost = call(&server, "GET", to, &[host], "").await;
+        assert_eq!(lost.status, StatusCode::OK, "{to}");
+        assert!(lost.body.contains("Cookies blocked"), "{to}");
+        assert!(lost
+            .body
+            .contains("Allow cookies for <b class=\"free\">lab.example.org</b>."));
+        assert!(lost.body.contains("href=\"/login\""));
+        assert!(lost.location().is_empty());
+        assert!(!lost.body.contains("<form method=\"post\" action=\"/login"));
+    }
+    // One cookie is not the other.
+    let waiting = asked.cookie(auth::DEVICE_LOGIN_COOKIE).unwrap().0;
+    let lost = open(&server, &waiting, "/apps?sent=1").await;
+    assert!(lost.body.contains("Cookies blocked"));
+    let lost = open(&server, &phone, "/login/device?sent=1").await;
+    assert!(lost.body.contains("Cookies blocked"));
+    // Kept: the same page, and the mark leaves the address.
+    let session = entered.cookie(auth::SESSION_COOKIE).unwrap().0;
+    let there = open(&server, &session, entered.location()).await;
+    assert_eq!(there.location(), "/apps?a=1");
+    let there = open(&server, &waiting, asked.location()).await;
+    assert_eq!(there.location(), "/login/device");
+    // A session that ended meanwhile is that, and not a lost cookie.
+    let ended = format!("{}=0.0", auth::SESSION_COOKIE);
+    let there = open(&server, &ended, "/apps?sent=1").await;
+    assert_eq!(there.location(), "/apps");
+    // The mark is no way out of this site.
+    let away = open(&server, &session, "//elsewhere.example.org/x?sent=1").await;
+    assert_eq!(away.location(), "/");
+    // The API has no such thing.
+    let api = open(&server, "", "/api/v1/version?sent=1").await;
+    assert_eq!(api.status, StatusCode::OK);
+    assert!(!api.body.contains("Cookies blocked"));
+}
+
+/// The page of a server whose certificate is of its own authority.
+async fn server_with_its_own_certificate() -> Router {
+    server_of_an_authority(Some(AT)).await
+}
+
+async fn server_of_an_authority(public_url: Option<&str>) -> Router {
+    let providers = Providers {
+        issuers: vec![paapeos_core::network::Source {
+            id: "lab".into(),
+            name: "Lab".into(),
+            port: Arc::new(OwnAuthority),
+        }],
+        ..Providers::default()
+    };
+    server_at(public_url, providers).await
+}
+
+#[tokio::test]
+async fn no_page_in_clear_prints_the_fingerprint_beside_the_certificate() {
+    // With no https address to go to, the page of the certificate is the
+    // one of https: over http it leaves the comparison to other devices.
+    for url in [None, Some("http://192.0.2.10:8080")] {
+        let server = server_of_an_authority(url).await;
+        let own = call(&server, "GET", "/api/v1/trust", &[HTTPS], "").await;
+        let own = own.json()["fingerprint"].as_str().unwrap().to_string();
+        let trust = |headers: Vec<(&'static str, &'static str)>| {
+            let server = server.clone();
+            async move { call_from(&server, DEVICE_AT, "GET", "/trust", &headers, "").await }
+        };
+        for clear in [vec![OPENS], vec![OPENS, ("x-forwarded-proto", "http")]] {
+            let page = trust(clear).await.body;
+            assert!(page.contains("href=\"/trust/house.crt\""), "{page}");
+            assert!(page.contains("Compare the SHA-256 fingerprints."));
+            assert!(!page.contains(&own), "{page}");
+        }
+        assert!(trust(vec![OPENS, HTTPS]).await.body.contains(&own));
+    }
+}
+
+#[tokio::test]
+async fn an_unknown_certificate_is_dealt_with_before_the_browser_warns() {
+    let server = server_with_its_own_certificate().await;
+    const IPHONE: &str = "Mozilla/5.0 (iPhone; CPU iPhone OS 18_1 like Mac OS X) Safari/604.1";
+    let from = |agent, path| {
+        let server = server.clone();
+        async move {
+            let headers = [OPENS, ("user-agent", agent)];
+            call_from(&server, DEVICE_AT, "GET", path, &headers, "").await
+        }
+    };
+    let fingerprint = {
+        let own = call(&server, "GET", "/api/v1/trust", &[HTTPS], "").await;
+        own.json()["fingerprint"].as_str().unwrap().to_string()
+    };
+    // Every step, and an address that is none, is the same: nothing of a
+    // user, of an application or of the true fingerprint, and no form.
+    for path in [
+        "/login?next=/apps%3Fa%3D1",
+        "/get",
+        "/nothing",
+        "/trust?step=install&system=android&start=1&to=/apps",
+        "/trust?step=install&system=apple&to=/apps",
+        "/trust?step=install&system=windows",
+        "/trust?step=install&system=linux",
+        "/trust?step=check&system=android",
+        "/trust?step=differs&system=apple",
+        "/trust?step=nonsense&system=nonsense",
+    ] {
+        let page = from(PHONE, path).await;
+        assert_eq!(page.status, StatusCode::OK, "{path}");
+        assert!(page.location().is_empty(), "{path}");
+        assert!(!page.headers.contains_key(header::SET_COOKIE), "{path}");
+        assert_eq!(page.headers["cache-control"], "no-store", "{path}");
+        for never in ["<form", "<input", &fingerprint, "/get/", "releases", ".apk"] {
+            assert!(!page.body.contains(never), "{path} holds {never}");
+        }
+    }
+    // Its script asks that one address, and goes where the reader was going.
+    let page = from(PHONE, "/login?next=/apps%3Fa%3D1").await;
+    assert!(page.body.contains("Certificate not recognised"));
+    assert!(page.body.contains(&format!("data-probe=\"{AT}/healthz\"")));
+    let then = format!("data-then=\"{AT}/login?next=/apps%3Fa%3D1\"");
+    assert!(page.body.contains(&then), "{}", page.body);
+    let policy = page.headers["content-security-policy"].to_str().unwrap();
+    assert!(
+        policy.ends_with(&format!("connect-src 'self' {AT}")),
+        "{policy}"
+    );
+    assert_eq!(policy.matches("connect-src").count(), 1, "the first counts");
+    // One step for this device.
+    assert!(page.body.contains("Download the certificate"));
+    let page = from(IPHONE, "/login").await;
+    assert!(page.body.contains("Download the profile"), "{}", page.body);
+    // From a certificate that differs nothing goes on to https by itself.
+    let page = from(PHONE, "/trust?step=differs&system=android&to=/apps").await;
+    let back = "href=\"/trust?step=check&amp;system=android&amp;to=/apps\"";
+    assert!(page.body.contains(back), "{}", page.body);
+    let page = from(PHONE, "/trust?step=check&system=android&to=/apps").await;
+    assert!(!page.body.contains("data-probe"), "{}", page.body);
+    // Where it leads stays on the server.
+    for path in [
+        "/trust?step=check&to=//elsewhere.example.org",
+        "/trust?step=check&to=https://elsewhere.example.org",
+    ] {
+        let page = from(PHONE, path).await;
+        assert!(!page.body.contains("elsewhere"), "{path}: {}", page.body);
+    }
+    // The download starts with the steps, and once.
+    let refresh = |page: &Answer| page.headers.get("refresh").cloned();
+    let page = from(PHONE, "/trust?step=install&system=android&start=1").await;
+    assert_eq!(refresh(&page).unwrap(), "0;url=/trust/house.crt");
+    assert!(page.body.contains("paapeos-ca.crt downloaded"));
+    assert!(page.body.contains("aria-label=\"Android screen"));
+    let page = from(IPHONE, "/trust?step=install&system=apple&start=1").await;
+    assert_eq!(refresh(&page).unwrap(), "0;url=/trust/house.mobileconfig");
+    let page = from(PHONE, "/trust?step=install&system=android&start=0").await;
+    assert!(refresh(&page).is_none() && page.body.contains("paapeos-ca.crt downloaded"));
+    // The two files, and what the page is drawn with, are read in clear;
+    // with a credential nothing is.
+    for path in [
+        "/trust/house.crt",
+        "/trust/house.mobileconfig",
+        "/assets/gate.css",
+        "/assets/gate.js",
+    ] {
+        let file = call_from(&server, DEVICE_AT, "GET", path, &[], "").await;
+        assert_eq!(file.status, StatusCode::OK, "{path}");
+        assert!(!file.headers.contains_key(header::SET_COOKIE), "{path}");
+        let bearer = format!("Bearer {OPERATOR}");
+        let with = [("authorization", bearer.as_str())];
+        let refused = call_from(&server, DEVICE_AT, "GET", path, &with, "").await;
+        assert_eq!(refused.status, StatusCode::BAD_REQUEST, "{path}");
+    }
+    let form = call_from(&server, DEVICE_AT, "POST", "/login", &[OPENS, FORM], "a=b").await;
+    assert_eq!(form.json()["kind"], "https_required");
+}
+
+/// The project's releases: one, with the Android client.
+struct Releases;
+
+#[paapeos_core::async_trait]
+impl paapeos_core::updates::Indexes for Releases {
+    async fn read(
+        &self,
+        place: &paapeos_core::updates::IndexPlace,
+    ) -> Result<paapeos_core::updates::ReadIndex, paapeos_core::updates::IndexFailure> {
+        use paapeos_core::updates::{IndexFailure, IndexPlace, ReadIndex, Trust};
+        let IndexPlace::Release { version } = place else {
+            return Err(IndexFailure::Unreachable("not served".into()));
+        };
+        let file = |platform: &str| {
+            serde_json::json!({
+                "platform": platform,
+                "url": format!("https://example.org/paapeos-{platform}.apk"),
+                "size": 7, "sha256": "0".repeat(64),
+            })
+        };
+        let entry = |key: &str| {
+            serde_json::json!({
+                "key": key, "kind": "program", "name": key, "version": version,
+                "server": {"min": version},
+                "files": [file("android-arm64"), file("android-x86_64")],
+            })
+        };
+        let index = serde_json::json!({
+            "format": 1, "id": "paapeos", "name": "paapeOS",
+            "entries": [entry("android"), entry("agent")],
+        });
+        Ok(ReadIndex {
+            index: serde_json::from_value(index).unwrap(),
+            address: "https://example.org/index.json".into(),
+            trust: Trust::Unsigned,
+        })
+    }
+
+    async fn bytes(
+        &self,
+        _: &paapeos_core::updates::FileAt,
+    ) -> Result<Vec<u8>, paapeos_core::updates::IndexFailure> {
+        Ok(b"package".to_vec())
+    }
+
+    async fn save(
+        &self,
+        _: &paapeos_core::updates::FileAt,
+        to: &std::path::Path,
+    ) -> Result<(), paapeos_core::updates::IndexFailure> {
+        tokio::fs::write(to, b"package").await.unwrap();
+        Ok(())
+    }
+}
+
+/// What a server at version 0.15.0 keeps, in `directory`; nothing yet.
+fn kept_in(directory: &std::path::Path) -> Arc<paapeos_app::updates::Programs> {
+    let store = Arc::new(MemoryStore::default());
+    Arc::new(paapeos_app::updates::Programs::new(
+        store.clone(),
+        paapeos_app::updates::Looks::new(store, "0.15.0"),
+        Some(Arc::new(Releases)),
+        Some(directory.to_path_buf()),
+    ))
+}
+
+#[tokio::test]
+async fn the_way_in_is_downloaded_without_signing_in_and_nothing_else_is() {
+    let files = tempfile::TempDir::new().unwrap();
+    let programs = kept_in(files.path());
+    for key in ["android", "agent"] {
+        assert!(programs.keep_own(key).await.unwrap(), "{key}");
+    }
+    let server = server_keeping(Some(AT), Providers::default(), Some(programs)).await;
+    let get = |headers: Vec<(&'static str, &'static str)>, path: &'static str| {
+        let server = server.clone();
+        async move { call_from(&server, DEVICE_AT, "GET", path, &headers, "").await }
+    };
+    let phone = || vec![HTTPS, OPENS, ("user-agent", PHONE)];
+    let page = get(phone(), "/get").await;
+    assert_eq!(page.status, StatusCode::OK);
+    assert!(page.body.contains("Download without signing in."));
+    assert!(
+        page.body.contains("paapeOS 0.15.0 \u{b7} 7 B"),
+        "{}",
+        page.body
+    );
+    assert!(page.body.contains("href=\"/get/android?start=1\""));
+    assert!(page.body.contains("href=\"/login\""));
+    // What an operator kept is for who signs in.
+    assert!(!page.body.contains("agent"), "{}", page.body);
+    assert_eq!(
+        get(phone(), "/get/agent/android-arm64").await.status,
+        StatusCode::NOT_FOUND
+    );
+    let bearer = format!("Bearer {OPERATOR}");
+    let headers = [HTTPS, OPENS, ("authorization", bearer.as_str())];
+    let signed_in = call(&server, "GET", "/get", &headers, "").await;
+    assert!(signed_in.body.contains("/api/v1/updates/programs/agent/"));
+    // Where "Download the application" leads: a phone goes on at once.
+    assert_eq!(
+        get(phone(), "/get?now=1").await.location(),
+        "/get/android?start=1"
+    );
+    let computer = vec![HTTPS, OPENS, ("user-agent", TV)];
+    let page = get(computer, "/get?now=1").await;
+    assert_eq!(page.status, StatusCode::OK, "a computer has a choice");
+    // The steps, with the download started and Android's own refusal drawn.
+    let steps = get(phone(), "/get/android?start=1").await;
+    assert_eq!(steps.headers["refresh"], "0;url=/get/android/android-arm64");
+    assert!(steps.body.contains("aria-label=\"Android screen"));
+    let link = steps.body.split("href=\"intent:").nth(1).unwrap();
+    let link = link.split('"').next().unwrap();
+    assert_eq!(
+        link,
+        "//lab.example.org/#Intent;scheme=paapeos;package=org.paapeos.android;\
+         S.browser_fallback_url=https%3A%2F%2Flab.example.org%2Fget%2Fandroid%3Fmissing%3D1;end"
+    );
+    let missing = get(phone(), "/get/android?missing=1").await;
+    assert!(missing
+        .body
+        .contains("Application not installed on this device."));
+    assert!(!missing.headers.contains_key("refresh"));
+    // An iPhone is offered its browser, and no file.
+    let iphone = vec![HTTPS, OPENS, ("user-agent", "Mozilla/5.0 (iPhone) Safari")];
+    let page = get(iphone.clone(), "/get").await;
+    assert!(page.body.contains("href=\"/get/iphone\""));
+    assert!(!get(iphone, "/get/iphone").await.body.contains(".apk"));
+    // The file itself, six times a minute from one address.
+    for _ in 0..6 {
+        let file = get(phone(), "/get/android/android-arm64").await;
+        assert_eq!(
+            (file.status, file.body.as_str()),
+            (StatusCode::OK, "package")
+        );
+    }
+    let busy = get(phone(), "/get/android/android-arm64").await;
+    assert_eq!(busy.status, StatusCode::TOO_MANY_REQUESTS);
+    assert_eq!(busy.headers["retry-after"], "60");
+    assert!(busy.body.contains("Too many downloads"), "{}", busy.body);
+    let path = "/get/android/android-arm64";
+    let other = call_from(&server, OPERATOR_AT, "GET", path, &[HTTPS], "").await;
+    assert_eq!(other.status, StatusCode::OK, "another address is another");
+}
+
+#[tokio::test]
+async fn the_servers_own_copy_is_never_sent_in_clear() {
+    let files = tempfile::TempDir::new().unwrap();
+    let programs = kept_in(files.path());
+    // Until it is kept, and where the way is not certain, the project's own
+    // release over https.
+    let server = server_keeping(None, Providers::default(), Some(programs.clone())).await;
+    let release = "/releases/download/vtest/paapeos-android-test-arm64-v8a.apk";
+    let open = |headers: Vec<(&'static str, &'static str)>, path: &'static str| {
+        let server = server.clone();
+        async move {
+            let mut headers = headers;
+            headers.extend([OPENS, ("user-agent", PHONE)]);
+            call_from(&server, DEVICE_AT, "GET", path, &headers, "").await
+        }
+    };
+    let own = "/get/android/android-arm64";
+    let refresh = |page: &Answer| page.headers["refresh"].to_str().unwrap().to_string();
+    let page = open(vec![HTTPS], "/get").await;
+    assert!(page.body.contains("File from the project"), "{}", page.body);
+    let steps = open(vec![HTTPS], "/get/android?start=1").await;
+    assert!(refresh(&steps).starts_with("0;url=https://"));
+    assert!(refresh(&steps).ends_with(release), "{}", refresh(&steps));
+    assert!(programs.keep_own("android").await.unwrap());
+    for (how, kept) in [
+        (vec![HTTPS], true),
+        (vec![], false),
+        (vec![("x-forwarded-proto", "http")], false),
+        (vec![("x-forwarded-for", "192.0.2.9")], false),
+    ] {
+        let steps = open(how.clone(), "/get/android?start=1").await;
+        assert_eq!(refresh(&steps).ends_with(own), kept, "{how:?}");
+        assert_eq!(refresh(&steps).ends_with(release), !kept, "{how:?}");
+        let file = open(how.clone(), own).await;
+        assert_eq!(file.status == StatusCode::OK, kept, "{how:?}");
     }
 }

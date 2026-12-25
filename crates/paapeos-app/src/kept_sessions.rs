@@ -236,6 +236,10 @@ mod tests {
             last_used_at: 0,
             expires_at: 100,
             secrets: SessionSecrets::new(SecretDigest([1; 32]), 0),
+            locked_at: None,
+            approval: None,
+            undone: false,
+            never_approves: false,
             version: 0,
         }
     }

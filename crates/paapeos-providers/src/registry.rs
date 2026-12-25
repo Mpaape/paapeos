@@ -2347,7 +2347,7 @@ mod tests {
             ))
         };
         let consoles = "consoles = [{ name = \"Console\", slot = \"B\", input = \"HDMI 2\" }]";
-        let (providers, services) = converter("192.168.1.9", consoles).expect("private");
+        let (providers, services) = converter("192.168.77.9", consoles).expect("private");
         assert_eq!(services[0].capabilities, vec![Capability::Consoles]);
         assert_eq!(providers.converters[0].source, "converter");
         assert_eq!(providers.converters[0].provider.consoles()[0].slot, "B");

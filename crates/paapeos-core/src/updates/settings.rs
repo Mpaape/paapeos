@@ -50,6 +50,10 @@ pub struct UpdatesSettings {
     pub indexes: Vec<IndexEntry>,
     /// Hours between two looks at the indexes.
     pub index_hours: u64,
+    /// Whether the server keeps the project's own Android client, at its own
+    /// version, for the devices that have none yet (ADR 86). It needs
+    /// `[state] path`, and neither `enabled` nor any source.
+    pub keep_clients: bool,
     /// Registries that need a token, or speak plain HTTP.
     pub registries: Vec<RegistryEntry>,
     /// Rules per item pattern, the first that matches wins.
@@ -84,6 +88,7 @@ impl Default for UpdatesSettings {
             sources: Sources::default(),
             indexes: Vec::new(),
             index_hours: 12,
+            keep_clients: true,
             registries: Vec::new(),
             rules: Vec::new(),
             managed: Vec::new(),

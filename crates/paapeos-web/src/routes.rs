@@ -3,10 +3,10 @@
 //! for agents lists it, so the three cannot drift apart.
 
 use crate::controllers::{
-    actions, api, apps, catalog, comms, contract, credentials, device, files, forward_auth, games,
-    gaming, home, install, mcp, media_catalog, media_requests, media_subtitles, media_titles,
-    media_watch, messages, network, pages, personal, pool, projects, reports, security, session,
-    settings_pages, sso, study, system, topology, updates, workloads,
+    actions, api, applications, apps, catalog, comms, contract, credentials, device, files,
+    forward_auth, games, gaming, home, install, mcp, media_catalog, media_requests,
+    media_subtitles, media_titles, media_watch, messages, network, pages, personal, pool, projects,
+    reports, security, session, settings_pages, sso, study, system, topology, updates, workloads,
 };
 use crate::shell;
 use crate::Shared;
@@ -1017,9 +1017,17 @@ fn core_catalog() -> Vec<Route> {
         .with(Access::Public),
         route(
             "POST",
+            "/login/known",
+            Page,
+            "The browser of a signed-out, remembered session opens it again or forgets it (form: csrf, next, forget); same site only",
+            || post(session::come_back),
+        )
+        .with(Access::Public),
+        route(
+            "POST",
             "/logout",
             Page,
-            "Sign out form (csrf): closes the session",
+            "Sign out form (csrf, forget): a remembered browser is signed out and kept, to come back with one button; `forget`, or any other session, ends it",
             || post(session::logout),
         )
         .with(Access::Act)
@@ -1037,9 +1045,34 @@ fn core_catalog() -> Vec<Route> {
             "GET",
             "/get",
             Page,
-            "Get the applications: the program for the reader's own device first, then every one this server keeps (ADR 59). Members too",
-            || get(pages::programs),
+            "Applications: the project's own for the reader's device first, then the others (ADR 59, ADR 86); signed in, what else this server keeps",
+            || get(applications::applications),
         )
+        .with(Access::Public),
+        route(
+            "GET",
+            "/get/{device}",
+            Page,
+            "The steps that install the application on one kind of device: android, iphone, tv or computer; `start=1` starts the download",
+            || get(applications::device),
+        )
+        .with(Access::Public),
+        route(
+            "GET",
+            "/get/{key}/{platform}",
+            Page,
+            "The kept file of one of the project's own clients, over https; 6 a minute and 30 an hour from one address, then 429",
+            || get(applications::file),
+        )
+        .with(Access::Public),
+        route(
+            "POST",
+            "/sessions/approves",
+            Page,
+            "Whether this device answers the requests of others (csrf, never): for the browser that asks, alone",
+            || post(session::form_approves),
+        )
+        .with(Access::Act)
         .for_members(),
         route(
             "POST",
@@ -1121,7 +1154,7 @@ fn core_catalog() -> Vec<Route> {
             "POST",
             "/login/device",
             Page,
-            "Ask to be let in (name, next; server, again or cancel): shows a verification code; same site only",
+            "Ask to be let in (name or add, next; server, again or cancel): shows a verification code; same site only",
             || post(device::start),
         )
         .with(Access::Public),
@@ -1129,7 +1162,7 @@ fn core_catalog() -> Vec<Route> {
             "GET",
             "/login/device/state",
             Page,
-            "How the request of this browser stands, for the waiting page's script: waiting, quiet, answered or none",
+            "How the request of this browser stands, for the waiting page's script: waiting, quiet, answered, none, or removed when its approval was undone",
             || get(device::waiting_state),
         )
         .with(Access::Public),
@@ -1159,6 +1192,14 @@ fn core_catalog() -> Vec<Route> {
         .with(Access::Public),
         route(
             "POST",
+            "/device/enrol/name",
+            Page,
+            "The display name of whom a live invitation is for (form: ticket), and nothing else; same site only, the same answer for an unknown, spent or expired ticket",
+            || post(device::home::invited_name),
+        )
+        .with(Access::Public),
+        route(
+            "POST",
             "/device/enrol/app",
             Page,
             "Download the kept Android application with a live invitation (form: ticket, platform), which stays good; same site only, one same page for any other ticket or when nothing is kept",
@@ -1169,7 +1210,7 @@ fn core_catalog() -> Vec<Route> {
             "GET",
             "/device/invite",
             Page,
-            "Invite a person's device by QR code (`for`, operators): what it does and the form that asks for the operator's proof; makes nothing",
+            "Invite a person's device by QR code (`for`, operators): what it does and its button; makes nothing",
             || get(device::invite_page),
         )
         .with(Access::Act),
@@ -1177,7 +1218,7 @@ fn core_catalog() -> Vec<Route> {
             "POST",
             "/device/invite",
             Page,
-            "Make a single-use invitation for a person of the roster (person, csrf, the operator's token or a fresh provider sign-in) and show its link and QR code once; audited",
+            "Make a single-use invitation for a person of the roster (person, csrf) and show its QR code once, with its link for a member; audited",
             || post(device::invite_make),
         )
         .with(Access::Act),
@@ -1306,6 +1347,76 @@ fn core_catalog() -> Vec<Route> {
             || get(api::api_whoami),
         )
         .for_members(),
+        route(
+            "GET",
+            "/api/v1/device/requests",
+            Api,
+            "What waits for the caller to answer: each request with what asks, from where, for whom and as what, in words, and how it is answered (choose among three codes, or type one); the approvals they may undo, the invitations that wait and the device they are adding. Browser sessions only",
+            || get(device::home::requests),
+        )
+        .with(Access::Act)
+        .for_members(),
+        route(
+            "GET",
+            "/api/v1/device/requests/{id}",
+            Api,
+            "One request as it would be approved (?who=, role=, term=), and the users and roles to choose from. Browser sessions only",
+            || get(device::home::request),
+        )
+        .with(Access::Act)
+        .for_members(),
+        route(
+            "POST",
+            "/api/v1/device/requests/{id}",
+            Api,
+            "The one answer to a request ({answer, chosen}, or {refuse: true}; optionally user, role, today): a wrong code ends it. Browser sessions only, with their CSRF token; audited",
+            || post(device::home::answer),
+        )
+        .with(Access::Act)
+        .for_members(),
+        route(
+            "POST",
+            "/api/v1/device/approvals/{id}/undo",
+            Api,
+            "Undo an approval of the last day: its device is out, what it approved in turn, and the user it created when nothing else is theirs. Browser sessions only, with their CSRF token; audited",
+            || post(device::home::undo_approval),
+        )
+        .with(Access::Act)
+        .for_members(),
+        route(
+            "POST",
+            "/api/v1/device/offer",
+            Api,
+            "Show an address for another device of the caller: this server and a marker, no secret. Browser sessions only, with their CSRF token",
+            || post(device::home::offer),
+        )
+        .with(Access::Act)
+        .for_members(),
+        route(
+            "DELETE",
+            "/api/v1/device/offer",
+            Api,
+            "End the address the caller shows for another device. Browser sessions only, with their CSRF token",
+            || delete(device::home::end_offer),
+        )
+        .with(Access::Act)
+        .for_members(),
+        route(
+            "POST",
+            "/api/v1/device/invitations",
+            Api,
+            "Invite a person ({name, role}), created when the name is new: a link good for 24 hours for a member, a QR code good for 10 minutes for anybody else. Operators in a browser session, with their CSRF token; audited",
+            || post(device::home::invite),
+        )
+        .with(Access::Act),
+        route(
+            "DELETE",
+            "/api/v1/device/invitations/{id}",
+            Api,
+            "Take back an invitation that waits. Operators in a browser session, with their CSRF token; audited",
+            || delete(device::home::cancel_invitation),
+        )
+        .with(Access::Act),
         route(
             "POST",
             "/api/v1/device/invite",
@@ -2642,6 +2753,13 @@ fn core_catalog() -> Vec<Route> {
             || get(shell::theme_stylesheet),
         )
         .for_members(),
+        route(
+            "GET",
+            "/theme.css",
+            System,
+            "The theme of every page outside the shell as style variables: the caller's, or the server's for nobody (?base=light or dark: the plain ones)",
+            || get(shell::page_stylesheet),
+        ),
         route(
             "GET",
             "/shell/wallpapers/night-city.webp",

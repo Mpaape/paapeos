@@ -10,10 +10,11 @@ const COMPUTER: &str = "Mozilla/5.0 (X11; Linux x86_64; rv:133.0) Gecko/20100101
 async fn ask_as(server: &Router, device: &str, person: &str) -> Value {
     let answer = call_from(
         server,
-        "192.168.1.20:40000",
+        "192.168.77.20:40000",
         "POST",
         "/api/v1/device/code",
-        &[FORM, ("host", "lab.test"), ("x-forwarded-proto", "https")],
+        // No header of a proxy's: with one, what asks could be anywhere.
+        &[FORM, ("host", "lab.test")],
         &format!(
             "client_id=paapeos-cli&device_name={}&name={}",
             percent_encode(device),
@@ -168,7 +169,7 @@ async fn a_program_learns_that_the_code_given_was_another() {
     // Refused by the approver's own hand, it says nothing of a code.
     let asked = call_from(
         &server,
-        "192.168.1.21:40000",
+        "192.168.77.21:40000",
         "POST",
         "/api/v1/device/code",
         &[FORM, ("host", "lab.test")],

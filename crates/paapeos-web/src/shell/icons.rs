@@ -390,6 +390,20 @@ pub(crate) fn line(name: &str) -> Html {
             r#"<path d="M14 5h5v5M19 5l-8 8M10 6H6.5A1.5 1.5 0 0 0 5 7.5v10A1.5 1.5 0 0 0 6.5 19h10a1.5 1.5 0 0 0 1.5-1.5V14"/>"#
         }
         "plus" => r#"<path d="M12 5v14M5 12h14"/>"#,
+        "add-person" => {
+            r#"<circle cx="10" cy="8" r="4"/><path d="M2.5 20.5c.8-4 3.6-6 7.5-6 1.6 0 3 .3 4.2 1M19 14v6M16 17h6"/>"#
+        }
+        "phone" => r#"<rect x="7" y="2.5" width="10" height="19" rx="2.2"/><path d="M11 18.3h2"/>"#,
+        "screen" => {
+            r#"<rect x="3" y="4" width="18" height="12" rx="1.6"/><path d="M8.5 20.5h7M12 16v4.5"/>"#
+        }
+        "alert" => r#"<path d="M12 4 2.8 19.5h18.4ZM12 10v4.5M12 17.3v.2"/>"#,
+        "share" => {
+            r#"<path d="M12 15V4m-4 4 4-4 4 4M5 13v6a1.5 1.5 0 0 0 1.5 1.5h11A1.5 1.5 0 0 0 19 19v-6"/>"#
+        }
+        "copy" => {
+            r#"<rect x="8" y="8" width="12" height="12" rx="2"/><path d="M4 15V5a1 1 0 0 1 1-1h10"/>"#
+        }
         "sun" => {
             r#"<circle cx="12" cy="12" r="4"/><path d="M12 2.8v2M12 19.2v2M2.8 12h2M19.2 12h2M5.5 5.5l1.4 1.4M17.1 17.1l1.4 1.4M5.5 18.5l1.4-1.4M17.1 6.9l1.4-1.4"/>"#
         }

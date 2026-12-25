@@ -215,7 +215,7 @@ async fn approved(state: &Shared, body: ApproveBody) -> Response {
             } else {
                 &admitted.person
             };
-            tell_of_admission(state, person, &admitted.by, &admitted.device).await;
+            tell_of_admission(state, person, &admitted.by, &admitted.device, &body.id).await;
             StatusCode::NO_CONTENT.into_response()
         }
         Err(error) => refused(&error),
