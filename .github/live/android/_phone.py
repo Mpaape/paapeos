@@ -245,10 +245,21 @@ class Walk:
     @staticmethod
     def icon():
         """On the launcher's first page once it was used, else in the list that a swipe brings up."""
-        found = next((n for n in look() if n.package == LAUNCHER and n.kind == "TextView" and n.says("paapeOS")), None)
+
+        def there():
+            nodes = look()
+            return next((n for n in nodes if n.package == LAUNCHER and n.kind == "TextView" and n.says("paapeOS")), None)
+
+        found = there()
         if not found:
             width, height = map(int, re.findall(r"(\d+)x(\d+)", shell("wm size"))[-1])
-            swipe(width // 2, height * 6 // 10, width // 2, height // 10, 200)
+            swipe(width // 2, height * 7 // 10, width // 2, height // 10, 700)
+            time.sleep(1)
+            found = there()
+        if not found:
+            # The same list, asked for by the key that a keyboard has for it.
+            key("KEYCODE_ALL_APPS")
+            time.sleep(1)
         return found
 
     def put_away(self):

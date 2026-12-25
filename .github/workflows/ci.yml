@@ -20,7 +20,7 @@ on:
   workflow_call:       # the release workflow runs the same checks before it builds
     inputs:
       check-only:
-        description: Run only the parts of `check` (format, lint, tests, documents), and the television job when it is touched.
+        description: Run only the parts of `check` (format, lint, tests, documents), and the television and telephone jobs when they are touched.
         type: boolean
         default: false
 
@@ -61,6 +61,7 @@ jobs:
       programs: ${{ steps.paths.outputs.programs }}
       systems: ${{ steps.paths.outputs.systems }}
       television: ${{ steps.paths.outputs.television }}
+      telephone: ${{ steps.paths.outputs.telephone }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -83,12 +84,21 @@ jobs:
           # The television's texts and pages have their tests in a job of their
           # own: a branch that touches them is told before its pull request.
           television=$programs
+          # The Android client is walked on a telephone by whoever touches it or
+          # the pages of signing in, on the main branch and before a release.
+          telephone=$programs
+          client='^(crates/paapeos-(android|desktop)/|packaging/android/|\.github/live/android/|crates/paapeos-web/(assets/gate\.|src/(gate_view|reach_view|controllers/(applications|device|password|session))))'
+          touched=${files:-}
           if [ "$CHECK_ONLY" = true ]; then
             git fetch --quiet --depth=1 origin main
             touched=$(git diff --name-only FETCH_HEAD HEAD)
             if echo "$touched" | grep -qE '^(crates/paapeos-tv|packaging/tv/)'; then television=true; fi
           fi
+          if [ "$CHECK_ONLY" = true ] || [ "$GITHUB_EVENT_NAME" = pull_request ]; then
+            if echo "$touched" | grep -qE "$client"; then telephone=true; else telephone=false; fi
+          fi
           echo "television=$television" | tee -a "$GITHUB_OUTPUT"
+          echo "telephone=$telephone" | tee -a "$GITHUB_OUTPUT"
           # The systems the programs are built and tested on. GitHub seldom has
           # a macOS computer free, so nothing that somebody waits for asks for
           # one: a pull request, the main branch and a release go without.
@@ -855,3 +865,54 @@ jobs:
           name: paapeos-android-release-throwaway-key
           path: live-artifacts/*
           if-no-files-found: error
+
+  telephone:
+    # The release package as its owner meets it: installed on an Android,
+    # walked by touch and keyboard against the server built here, and put over
+    # the release before it. Two telephones, since the oldest web view that is
+    # still common and the newest one treat the bars and the keyboard
+    # differently. A release waits for this job, as for every other here.
+    name: Android client on a telephone (${{ matrix.android }})
+    needs: [changes, android-release, server]
+    if: >-
+      !cancelled() && needs.changes.outputs.telephone == 'true' &&
+      needs.android-release.result != 'failure' && needs.server.result != 'failure'
+    strategy:
+      fail-fast: false
+      matrix:
+        android: [android-36, android-37.2]
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      # On a branch without a pull request the two jobs before do not run, and
+      # the script builds what it needs.
+      - uses: ./.github/actions/setup-rust
+        if: needs.android-release.result != 'success' || needs.server.result != 'success'
+        with:
+          shared-key: android-release
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        if: needs.android-release.result == 'success'
+        with:
+          name: paapeos-android-release-throwaway-key
+          path: ${{ runner.temp }}/live/client
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        if: needs.server.result == 'success'
+        with:
+          name: paaped-x86_64-linux-musl
+          path: ${{ runner.temp }}/live/server
+      - name: Walk it
+        env:
+          GH_TOKEN: ${{ github.token }}   # the release before is read with it
+          PHONE_ANDROID: ${{ matrix.android }}
+        run: LIVE_DIR="$RUNNER_TEMP/live" bash .github/live/android/phone.sh
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: telephone-${{ matrix.android }}
+          path: live-artifacts
+          if-no-files-found: ignore

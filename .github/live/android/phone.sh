@@ -70,9 +70,11 @@ said "the telephone starts"
 
 # ----------------------------------------------- the packages and the server
 
-# artifact <name> <directory>: what a run of ci.yml for this commit left.
+# artifact <name> <directory>: what a run of ci.yml for this commit left, unless
+# the workflow put it there already.
 artifact() {
   local run=${PHONE_RUN:-} commit
+  if [ -d "$2" ]; then return; fi
   [ -n "${GH_TOKEN:-}" ] && [ -n "${GITHUB_REPOSITORY:-}" ] || return 1
   if [ -z "$run" ]; then
     commit=$(git rev-parse HEAD)
