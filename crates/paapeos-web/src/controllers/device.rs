@@ -16,10 +16,11 @@
 pub(crate) mod home;
 
 use crate::auth::{
-    device_hint, device_label, Caller, Collected, DeviceCode, DeviceLoginError, LetIn, NewAsk,
+    device_hint, device_label, Caller, Collected, DeviceCode, DeviceLoginError, LetIn, LostWhat, NewAsk,
     ProviderSession, SessionCookie, Via, DEVICE_LOGIN_COOKIE,
 };
 use crate::controllers::password::{tell_of_password, Changed};
+use crate::controllers::second_factor::{tell_of_second_factor, Done};
 use crate::controllers::session::{entrance, Entrance};
 use crate::gate_view::known::{self, EnrolView};
 use crate::gate_view::{self, Access, Answered, Ended, For, Over, Wait, With};
@@ -2192,11 +2193,16 @@ async fn undo(
     }
     // Whoever is still a user, also when the rest could not be undone.
     for one in &lost {
-        let how = Changed::Undone {
-            by: &state.auth.shown_name(&by.name),
-            device: &one.device,
-        };
-        tell_of_password(state, &one.user, how).await;
+        let by = &state.auth.shown_name(&by.name);
+        let device = &one.device;
+        match one.what {
+            LostWhat::Password => {
+                tell_of_password(state, &one.user, Changed::Undone { by, device }).await;
+            }
+            LostWhat::SecondFactor => {
+                tell_of_second_factor(state, &one.user, Done::Undone { by, device }).await;
+            }
+        }
     }
     Ok(undone?.map(|undone| undone.one).zip(done))
 }

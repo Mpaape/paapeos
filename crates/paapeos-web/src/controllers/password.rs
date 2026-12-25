@@ -1,9 +1,10 @@
 //! Signing in with a name and a password (ADR 89): the form of the sign-in
 //! page, the same for a program, and the page where a user chooses theirs.
 
-use crate::auth::{device_hint, device_label, Caller, Collected, OpenError, PASSWORD_FRESH};
+use crate::auth::{device_hint, device_label, Caller, Collected, OpenError, SessionCookie, PASSWORD_FRESH};
 use crate::controllers::device::{from_this_site, inside_of, no_longer_waits, origin_of, place_of};
 use crate::controllers::pages::expired;
+use crate::controllers::second_factor;
 use crate::controllers::session::{entrance, Entrance};
 use crate::controllers::sso;
 use crate::gate_view::password::{self as view, Choose};
@@ -17,10 +18,13 @@ use paapeos_app::device_login::SERVER;
 use paapeos_app::device_notices::password_words;
 use paapeos_app::passwords::PasswordError;
 use paapeos_app::people::Directory;
+use paapeos_app::second_factor::SignIn;
 use paapeos_app::sessions::{FirstDay, SessionError};
 use paapeos_core::events::{EventKind, PasswordChange};
 use paapeos_core::model::{time, Principal};
+use paapeos_core::roster::Person;
 use paapeos_core::session::{PasswordRefusal, PasswordRefusalBody, PasswordSignIn, SessionKind};
+use serde::de::DeserializeOwned;
 use serde::Deserialize;
 
 /// Where a user chooses their password.
@@ -39,7 +43,7 @@ pub(crate) enum Refused {
 }
 
 impl Refused {
-    fn status(&self) -> StatusCode {
+    pub(crate) fn status(&self) -> StatusCode {
         match self {
             Refused::Wrong => StatusCode::UNAUTHORIZED,
             Refused::TooMany(_) => StatusCode::TOO_MANY_REQUESTS,
@@ -48,7 +52,7 @@ impl Refused {
     }
 
     /// Says when to come back, to whoever is told to wait.
-    fn on(&self, response: Response) -> Response {
+    pub(crate) fn on(&self, response: Response) -> Response {
         let mut response = response;
         if let Refused::TooMany(wait) = self {
             if let Ok(value) = HeaderValue::from_str(&wait.to_string()) {
@@ -69,13 +73,25 @@ pub(crate) struct Typed<'a> {
     /// The browser or the program, by its rough name.
     pub(crate) device: String,
     pub(crate) remember: bool,
+    /// The page it goes on to.
+    pub(crate) next: &'a str,
 }
 
-/// Opens a session for the user whose name and password were typed.
-async fn open(state: &Shared, typed: Typed<'_>) -> Result<(Principal, Collected), Refused> {
+/// What a name and a password that are right open.
+pub(crate) enum Entered {
+    /// A session.
+    In(Principal, Collected),
+    /// Nothing yet: a code is asked too (ADR 90), and this ticket names the
+    /// sign-in that waits for it.
+    AsksCode(String),
+}
+
+/// Opens a session for the user whose name and password were typed; for one
+/// who has a second factor, has the sign-in wait for its code.
+async fn open(state: &Shared, typed: Typed<'_>) -> Result<Entered, Refused> {
     let person = state
         .auth
-        .by_password(typed.name, typed.password, typed.place, time::now_unix())
+        .look_at_password(typed.name, typed.password, typed.place, time::now_unix())
         .await
         .map_err(|error| match error {
             PasswordError::TooMany { wait } => Refused::TooMany(wait),
@@ -85,9 +101,50 @@ async fn open(state: &Shared, typed: Typed<'_>) -> Result<(Principal, Collected)
         state.auth.refused_password(typed.place).await;
         return Err(Refused::Wrong);
     };
+    // What cannot be read is no "none": nobody comes in without the code that
+    // may be asked of them.
+    let second = state.auth.second_factor(&person.name).await;
+    let second = second.map_err(|error| {
+        eprintln!("paapeos-web: {error}");
+        Refused::Unavailable
+    })?;
+    let sign_in = SignIn {
+        name: person.name.clone(),
+        generation: person.generation,
+        password: checked,
+        typed: typed.name.to_string(),
+        kind: typed.kind,
+        device: typed.device,
+        remember: typed.remember,
+        next: typed.next.to_string(),
+    };
+    if second.is_some() {
+        let ticket = state.auth.wait_for_code(sign_in);
+        return ticket
+            .map(Entered::AsksCode)
+            .map_err(|_| Refused::Unavailable);
+    }
+    state.auth.came_in(&person, typed.place, 1);
+    let (principal, opened) = open_session(state, person, sign_in).await?;
+    Ok(Entered::In(principal, opened))
+}
+
+/// Opens the session of `sign_in` for `person`, who gave all that was asked.
+pub(crate) async fn open_session(
+    state: &Shared,
+    person: Person,
+    sign_in: SignIn,
+) -> Result<(Principal, Collected), Refused> {
+    let SignIn {
+        password,
+        kind,
+        device,
+        remember,
+        ..
+    } = sign_in;
     let opened = state
         .auth
-        .open_for(&person, &checked, typed.kind, typed.device, typed.remember)
+        .open_for(&person, &password, kind, device, remember)
         .await
         .map_err(|error| match error {
             OpenError::Sessions(SessionError::TooMany { .. } | SessionError::Full) => {
@@ -133,17 +190,14 @@ pub(crate) async fn sign_in(
         kind: SessionKind::Browser,
         device: device_label(user_agent),
         remember: form.remember && state.auth.remembers(),
+        next: form.next,
     };
     let refused = match open(state, typed).await {
-        Ok((principal, Collected::Cookie(cookie))) => {
-            let old = crate::session_cookie(headers);
-            state.auth.replace_session(caller, old).await;
-            let to = crate::reach::sent(&landing(state, principal, form.next));
-            let opened = [(header::SET_COOKIE, cookie.header())];
-            let response = (opened, Redirect::to(&to)).into_response();
-            return no_longer_waits(state, headers, response).await;
+        Ok(Entered::In(principal, Collected::Cookie(cookie))) => {
+            return let_in(state, caller, headers, principal, &cookie, form.next).await;
         }
-        Ok(_) => Refused::Unavailable,
+        Ok(Entered::AsksCode(ticket)) => return second_factor::asks(&ticket),
+        Ok(Entered::In(..)) => Refused::Unavailable,
         Err(refused) => refused,
     };
     let (wrong, wait) = match refused {
@@ -164,35 +218,39 @@ pub(crate) async fn sign_in(
     refused.on((refused.status(), page(markup)).into_response())
 }
 
+/// The answer to a browser that is in: its `cookie`, in the place of the
+/// session it had, and the page it asked for.
+pub(crate) async fn let_in(
+    state: &Shared,
+    caller: &Caller,
+    headers: &HeaderMap,
+    principal: Principal,
+    cookie: &SessionCookie,
+    next: &str,
+) -> Response {
+    let old = crate::session_cookie(headers);
+    state.auth.replace_session(caller, old).await;
+    let to = crate::reach::sent(&landing(state, principal, next));
+    let opened = [(header::SET_COOKIE, cookie.header())];
+    let response = (opened, Redirect::to(&to)).into_response();
+    no_longer_waits(state, headers, response).await
+}
+
 /// `POST /api/v1/session/password`: a program signs in for whoever typed
 /// their name and password into it, and gets a credential of its own.
-pub(crate) async fn api_sign_in(State(state): State<Shared>, mut request: Request) -> Response {
+pub(crate) async fn api_sign_in(State(state): State<Shared>, request: Request) -> Response {
     if !state.auth.takes_passwords() {
         return refusal(
             StatusCode::NOT_FOUND,
             PasswordRefusal::NotOffered,
             "nobody signs in to this server with a password",
-            None,
         );
     }
     let place = origin_of(&state, &request).1;
-    DefaultBodyLimit::max(BODY).apply(&mut request);
-    let ask = match Json::<PasswordSignIn>::from_request(request, &state).await {
-        Ok(Json(ask)) => ask,
-        Err(rejection) => {
-            // What a page of another site may send without asking is a form,
-            // and would spend the attempts of whoever reads that page.
-            let status = match rejection {
-                JsonRejection::MissingJsonContentType(_) => StatusCode::UNSUPPORTED_MEDIA_TYPE,
-                _ => StatusCode::BAD_REQUEST,
-            };
-            return refusal(
-                status,
-                PasswordRefusal::Unknown,
-                "send {\"name\", \"password\", \"device\"} as application/json",
-                None,
-            );
-        }
+    let fields = "{\"name\", \"password\", \"device\"}";
+    let ask: PasswordSignIn = match sent_as_json(&state, request, fields).await {
+        Ok(ask) => ask,
+        Err(refused) => return refused,
     };
     let typed = Typed {
         name: &ask.name,
@@ -201,48 +259,98 @@ pub(crate) async fn api_sign_in(State(state): State<Shared>, mut request: Reques
         kind: SessionKind::Device,
         device: device_hint(&ask.device),
         remember: state.auth.remembers(),
+        next: "/",
     };
     match open(&state, typed).await {
-        Ok((_, Collected::Credential(credential))) => Json(credential).into_response(),
-        Ok(_) => refusal(
-            StatusCode::SERVICE_UNAVAILABLE,
-            PasswordRefusal::Unavailable,
-            "no credential could be made",
-            None,
-        ),
-        Err(refused) => {
-            let (error, said, wait) = match refused {
-                Refused::Wrong => (
-                    PasswordRefusal::WrongPassword,
-                    "the name and the password are not those of a user",
-                    None,
-                ),
-                Refused::TooMany(wait) => (
-                    PasswordRefusal::TooManyAttempts,
-                    "too many attempts: wait before the next one",
-                    Some(wait),
-                ),
-                Refused::Unavailable => (
-                    PasswordRefusal::Unavailable,
-                    "the server cannot sign anybody in now",
-                    None,
-                ),
+        Ok(Entered::In(_, collected)) => collected_by_a_program(collected),
+        Ok(Entered::AsksCode(ticket)) => {
+            let body = PasswordRefusalBody {
+                error: PasswordRefusal::SecondFactor,
+                error_description: "the password is right: send the ticket and a code of the \
+                                    authenticator app to POST /api/v1/session/code"
+                    .to_string(),
+                retry_after: None,
+                ticket: Some(ticket),
             };
-            refused.on(refusal(refused.status(), error, said, wait))
+            (StatusCode::UNAUTHORIZED, Json(body)).into_response()
+        }
+        Err(Refused::Wrong) => refusal(
+            StatusCode::UNAUTHORIZED,
+            PasswordRefusal::WrongPassword,
+            "the name and the password are not those of a user",
+        ),
+        Err(refused) => refused_a_program(&refused),
+    }
+}
+
+/// The body of a sign-in that a program sent, whose `fields` are named to who
+/// sent something else.
+pub(crate) async fn sent_as_json<T: DeserializeOwned>(
+    state: &Shared,
+    mut request: Request,
+    fields: &str,
+) -> Result<T, Response> {
+    DefaultBodyLimit::max(BODY).apply(&mut request);
+    match Json::<T>::from_request(request, state).await {
+        Ok(Json(ask)) => Ok(ask),
+        Err(rejection) => {
+            // What a page of another site may send without asking is a form,
+            // and would spend the attempts of whoever reads that page.
+            let status = match rejection {
+                JsonRejection::MissingJsonContentType(_) => StatusCode::UNSUPPORTED_MEDIA_TYPE,
+                _ => StatusCode::BAD_REQUEST,
+            };
+            let said = format!("send {fields} as application/json");
+            Err(refusal(status, PasswordRefusal::Unknown, &said))
         }
     }
 }
 
-fn refusal(
-    status: StatusCode,
-    error: PasswordRefusal,
-    said: &str,
-    retry_after: Option<u64>,
-) -> Response {
+/// The answer to a program that signed in.
+pub(crate) fn collected_by_a_program(collected: Collected) -> Response {
+    match collected {
+        Collected::Credential(credential) => Json(credential).into_response(),
+        _ => refusal(
+            StatusCode::SERVICE_UNAVAILABLE,
+            PasswordRefusal::Unavailable,
+            "no credential could be made",
+        ),
+    }
+}
+
+/// The answer to a program for which nothing was looked at.
+pub(crate) fn refused_a_program(refused: &Refused) -> Response {
+    let (error, said, retry_after) = match refused {
+        Refused::TooMany(wait) => (
+            PasswordRefusal::TooManyAttempts,
+            "too many attempts: wait before the next one",
+            Some(*wait),
+        ),
+        _ => (
+            PasswordRefusal::Unavailable,
+            "the server cannot sign anybody in now",
+            None,
+        ),
+    };
+    let status = match refused {
+        Refused::Wrong => StatusCode::SERVICE_UNAVAILABLE,
+        other => other.status(),
+    };
     let body = PasswordRefusalBody {
         error,
         error_description: said.to_string(),
         retry_after,
+        ticket: None,
+    };
+    refused.on((status, Json(body)).into_response())
+}
+
+pub(crate) fn refusal(status: StatusCode, error: PasswordRefusal, said: &str) -> Response {
+    let body = PasswordRefusalBody {
+        error,
+        error_description: said.to_string(),
+        retry_after: None,
+        ticket: None,
     };
     (status, Json(body)).into_response()
 }
@@ -328,7 +436,7 @@ pub(crate) struct PageQuery {
 
 /// The user of a request who may choose a password here: signed in with a
 /// session of their own, not a program that acts for somebody.
-fn chooser(caller: &Caller) -> Option<(&Principal, &str)> {
+pub(crate) fn chooser(caller: &Caller) -> Option<(&Principal, &str)> {
     let principal = caller.principal.as_ref().filter(|_| caller.is_person())?;
     Some((principal, caller.session.as_deref()?))
 }

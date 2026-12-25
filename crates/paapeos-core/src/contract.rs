@@ -32,6 +32,11 @@ pub const API: u32 = 1;
 /// full. Raised only when a deprecated part of the contract is removed.
 pub const MIN_CLIENT: &str = "0.10.0";
 
+/// The first version of the applications and of the command line that asks
+/// for the code of a second factor (ADR 90). An older one says that the
+/// password was not accepted.
+pub const SECOND_FACTOR_CLIENT: &str = "0.19.0";
+
 /// What a server can do, as words a client checks before using it.
 pub mod feature {
     /// The fields of an app's form that take a day, an exact number, an
@@ -59,12 +64,15 @@ pub mod feature {
     pub const APP_PLACES: &str = "app_places";
     /// The JSON Schema at `/api/v1/schema`.
     pub const SCHEMA: &str = "schema";
+    /// A code of an authenticator app after the password, for the users who
+    /// turned it on: `/api/v1/session/code` (ADR 90).
+    pub const SECOND_FACTOR: &str = "second_factor";
     /// Sections as data, `/api/v1/sections`.
     pub const SECTIONS: &str = "sections";
 }
 
 /// Every feature a server of this build always announces, sorted.
-pub const FEATURES: [&str; 11] = [
+pub const FEATURES: [&str; 12] = [
     feature::APP_FIELDS,
     feature::APP_MARKS,
     feature::APP_PLACES,
@@ -75,6 +83,7 @@ pub const FEATURES: [&str; 11] = [
     feature::MCP,
     feature::POOL,
     feature::SCHEMA,
+    feature::SECOND_FACTOR,
     feature::SECTIONS,
 ];
 

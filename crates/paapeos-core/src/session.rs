@@ -591,6 +591,15 @@ pub enum PasswordRefusal {
     /// Too many attempts: [`PasswordRefusalBody::retry_after`] says when to
     /// try again.
     TooManyAttempts,
+    /// They are right, and a code of the user's authenticator app is asked
+    /// too (ADR 90): send it with [`PasswordRefusalBody::ticket`] to
+    /// `POST /api/v1/session/code`.
+    SecondFactor,
+    /// The code is not right, or was used before; another one may be typed.
+    WrongCode,
+    /// The ticket is of no sign-in that waits: five wrong codes, five
+    /// minutes, or none at all. The password is typed again.
+    SignInOver,
     /// Nobody signs in to this server with a password.
     NotOffered,
     /// The server cannot answer now.
@@ -600,8 +609,25 @@ pub enum PasswordRefusal {
     Unknown,
 }
 
-/// The body of a refused [`PasswordSignIn`].
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+/// `POST /api/v1/session/code`: the second step of a [`PasswordSignIn`] whose
+/// user has a second factor (ADR 90). The answer is as for the first.
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CodeSignIn {
+    /// What names the sign-in: [`PasswordRefusalBody::ticket`].
+    pub ticket: String,
+    /// The code the authenticator app shows, or a recovery code, as it was
+    /// typed.
+    pub code: String,
+}
+
+impl std::fmt::Debug for CodeSignIn {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("CodeSignIn(<redacted>)")
+    }
+}
+
+/// The body of a refused [`PasswordSignIn`] or [`CodeSignIn`].
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PasswordRefusalBody {
     /// Why.
     pub error: PasswordRefusal,
@@ -611,6 +637,21 @@ pub struct PasswordRefusalBody {
     /// Seconds to wait before the next attempt.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub retry_after: Option<u64>,
+    /// With [`PasswordRefusal::SecondFactor`]: what names this sign-in, for
+    /// five minutes. It opens nothing without a code.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ticket: Option<String>,
+}
+
+impl std::fmt::Debug for PasswordRefusalBody {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("PasswordRefusalBody")
+            .field("error", &self.error)
+            .field("error_description", &self.error_description)
+            .field("retry_after", &self.retry_after)
+            .field("ticket", &self.ticket.as_ref().map(|_| "<redacted>"))
+            .finish()
+    }
 }
 
 /// What an approved device collects: a credential of its own, sent as a

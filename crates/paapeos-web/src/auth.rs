@@ -35,6 +35,8 @@
 //!
 //! Tokens, session secrets and CSRF tokens are compared in constant time.
 
+mod second_factor;
+
 use paapeos_app::approvals::{Approvals, Given};
 use paapeos_app::credentials::{CredentialError, Credentials, Issue};
 use paapeos_app::device_login::{
@@ -46,6 +48,7 @@ use paapeos_app::forward_auth::Passes;
 use paapeos_app::passwords::{
     Checked as CheckedPassword, Chosen, Holder, PasswordError, Passwords,
 };
+use paapeos_app::second_factor::SecondFactors;
 use paapeos_app::sessions::{
     Checked, FirstDay, NewSession, Policy, Renewal, SessionError, Sessions, SignedOut, Unlocked,
     FIRST_DAY,
@@ -86,6 +89,9 @@ pub(crate) const OLD_SESSION_COOKIE: &str = "paapeos_session";
 /// approval. With the prefix for the same reason: a planted one would show
 /// the planter's code, and hand the approval to whoever planted it.
 pub(crate) const DEVICE_LOGIN_COOKIE: &str = "__Host-paapeos_device_login";
+/// The cookie of a browser whose name and password were right and that is
+/// asked for a code (ADR 90). It opens nothing: it names that sign-in alone.
+pub(crate) const CODE_COOKIE: &str = "__Host-paapeos_code";
 /// The page of a browser that waits for approval.
 pub(crate) const DEVICE_LOGIN_PATH: &str = "/login/device";
 /// Seconds the waiting cookie outlives its code, for the page to say that
@@ -525,6 +531,21 @@ impl SessionCookie {
         )
     }
 
+    /// The `Set-Cookie` header value of a sign-in that waits for a code,
+    /// named by `ticket`. It outlives it a little, for the page to say that it
+    /// ended.
+    pub(crate) fn code(ticket: &str) -> String {
+        let max_age = paapeos_app::second_factor::SIGN_IN_FOR + DEVICE_LOGIN_GRACE;
+        format!(
+            "{CODE_COOKIE}={ticket}; Path=/; Max-Age={max_age}; HttpOnly; Secure; SameSite=Strict"
+        )
+    }
+
+    /// The `Set-Cookie` header value that removes that cookie.
+    pub(crate) fn clear_code() -> String {
+        format!("{CODE_COOKIE}=; Path=/; Max-Age=0; HttpOnly; Secure; SameSite=Strict")
+    }
+
     /// The `Set-Cookie` header value that removes the device-code cookie.
     pub(crate) fn clear_device_login() -> String {
         format!("{DEVICE_LOGIN_COOKIE}=; Path=/; Max-Age=0; HttpOnly; Secure; SameSite=Strict")
@@ -698,8 +719,19 @@ pub(crate) struct LetIn {
     pub(crate) session: Option<String>,
 }
 
-/// A password that was taken back with the approval of a device.
-pub(crate) struct LostPassword {
+/// What was taken back with the approval of a device.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum LostWhat {
+    /// The password chosen on it.
+    Password,
+    /// The second factor turned on from it (ADR 90).
+    SecondFactor,
+}
+
+/// A password, or a second factor, that was taken back with the approval of a
+/// device.
+pub(crate) struct Lost {
+    pub(crate) what: LostWhat,
     /// Whose it was.
     pub(crate) user: String,
     /// The rough name of the device it was chosen on.
@@ -824,6 +856,11 @@ pub struct Auth {
     pub(crate) passes: Option<Arc<Passes>>,
     /// The passwords of users (ADR 89), once the composition root adds them.
     passwords: Option<Arc<Passwords>>,
+    /// Their second factors (ADR 90): wherever passwords are, so that none is
+    /// ever asked without the other being looked for.
+    second_factors: Option<Arc<SecondFactors>>,
+    /// The versions of the programs that came by.
+    programs: Arc<second_factor::Programs>,
     /// Shared by whoever lets a device in, from the look at the session that
     /// gives its word to the writing; held alone while an approval is undone
     /// or a session is revoked. Nothing is on its way then: what was done
@@ -857,6 +894,8 @@ impl Default for Auth {
             command: Arc::default(),
             passes: None,
             passwords: None,
+            second_factors: None,
+            programs: Arc::default(),
             letting_in: Arc::default(),
             founding: Arc::default(),
         }
@@ -978,6 +1017,8 @@ impl Auth {
             media_playback: Arc::default(),
             passes: None,
             passwords: None,
+            second_factors: None,
+            programs: Arc::default(),
             letting_in: Arc::default(),
             founding: Arc::default(),
             mode: settings.mode,
@@ -1211,9 +1252,12 @@ impl Auth {
     }
 
     /// Lets users sign in with their name and a password (ADR 89), kept in
-    /// `store`. Who has one is read by [`Auth::remember_passwords`].
+    /// `store`. Who has one is read by [`Auth::remember_passwords`]. The second
+    /// factors that go with them are kept there too (ADR 90).
     #[must_use]
     pub fn with_passwords(mut self, store: Arc<dyn StateStore>, audit: Arc<dyn AuditLog>) -> Auth {
+        let factors = SecondFactors::new(store.clone(), audit.clone());
+        self.second_factors = Some(Arc::new(factors));
         self.passwords = Some(Arc::new(Passwords::new(store, audit)));
         self
     }
@@ -1269,10 +1313,34 @@ impl Auth {
         whole && !(first_day.is_some() && principal.role.may_read())
     }
 
+    /// [`look_at_password`](Self::look_at_password), where nothing is asked
+    /// after it: the right one forgets the attempts of its address.
+    pub(crate) async fn by_password(
+        &self,
+        typed: &str,
+        password: &str,
+        place: &str,
+        now: u64,
+    ) -> Result<Option<(Person, CheckedPassword)>, PasswordError> {
+        let right = self.look_at_password(typed, password, place, now).await?;
+        if let Some((person, _)) = &right {
+            self.came_in(person, place, 1);
+        }
+        Ok(right)
+    }
+
+    /// `person` came in from `place` with `right` attempts that were right.
+    pub(crate) fn came_in(&self, person: &Person, place: &str, right: u32) {
+        if let Some(passwords) = &self.passwords {
+            passwords.came_in(Holder::from(person), place, right);
+        }
+    }
+
     /// Whether `password` is the one of the user a typed name means: by the
     /// name, or by an account's address. The user, when it is, and which
-    /// password it was.
-    pub(crate) async fn by_password(
+    /// password it was. It stays counted among the attempts until
+    /// [`came_in`](Self::came_in).
+    pub(crate) async fn look_at_password(
         &self,
         typed: &str,
         password: &str,
@@ -1286,7 +1354,7 @@ impl Auth {
         let roster = self.roster();
         let person = roster.called(typed).or_else(|| roster.account(typed));
         let holder = person.and_then(|person| holder_in(&roster, &person.name));
-        let right = passwords.right(holder, typed, password, place, now).await?;
+        let right = passwords.look(holder, typed, password, place, now).await?;
         Ok(person.cloned().zip(right))
     }
 
@@ -2587,6 +2655,13 @@ impl Auth {
         }
     }
 
+    /// The same of a code of a second factor (ADR 90).
+    pub(crate) async fn refused_code(&self, place: &str) {
+        if let Some(sessions) = &self.sessions {
+            sessions.refused_code(place, time::now_unix()).await;
+        }
+    }
+
     /// For the browser session `id` opened with the provider: whether it is
     /// fresh at `now` (may grant operator), and whether it is remembered.
     /// `None` for any other session.
@@ -3033,7 +3108,8 @@ impl Auth {
     /// password chosen under it, its session with those that the password
     /// opened, the credentials issued from one of those, and what was given
     /// from one and nobody used yet. What could not be recorded is put in
-    /// `wrong`, and stops nothing; whose password was taken, in `lost`.
+    /// `wrong`, and stops nothing; whose password or second factor was taken,
+    /// in `lost`.
     /// Returns the users that these approvals and invitations created.
     async fn undo_one(
         &self,
@@ -3041,7 +3117,7 @@ impl Auth {
         one: &Given,
         now: u64,
         wrong: &mut Option<SessionError>,
-        lost: &mut Vec<LostPassword>,
+        lost: &mut Vec<Lost>,
     ) -> Result<Vec<(String, Role)>, SessionError> {
         let sessions = self
             .sessions
@@ -3059,12 +3135,20 @@ impl Auth {
         while more {
             // The password before what it opened: a sign-in looks at it again
             // once its session is open.
-            more = self.take_back_password(by, one, now, wrong).await?;
-            if more {
-                lost.push(LostPassword {
-                    user: one.user().to_string(),
-                    device: one.device.clone(),
-                });
+            let password = self.take_back_password(by, one, now, wrong).await?;
+            let second = self.take_back_second_factor(by, one, now, wrong).await?;
+            more = password || second;
+            for (taken, what) in [
+                (password, LostWhat::Password),
+                (second, LostWhat::SecondFactor),
+            ] {
+                if taken {
+                    lost.push(Lost {
+                        what,
+                        user: one.user().to_string(),
+                        device: one.device.clone(),
+                    });
+                }
             }
             match sessions.undo(&acting, id, now).await {
                 Ok(ended) => more |= ended.is_some(),
@@ -3137,13 +3221,13 @@ impl Auth {
     /// opened (ADR 89), and so is every device let in from one of those, with
     /// what came of it in turn, whoever it is of. Whatever else its user did
     /// stays. `None` when there is nothing to undo. An undoing that failed can
-    /// be done again. Whose password was taken is put in `lost`, also when it
-    /// failed after that: they are told.
+    /// be done again. Whose password or second factor was taken is put in
+    /// `lost`, also when it failed after that: they are told.
     pub(crate) async fn undo(
         &self,
         by: &Principal,
         id: &str,
-        lost: &mut Vec<LostPassword>,
+        lost: &mut Vec<Lost>,
     ) -> Result<Option<Undone>, SessionError> {
         let Some(devices) = &self.devices else {
             return Ok(None);

@@ -207,6 +207,13 @@ fn as_typed(password: &str) -> Vec<String> {
     forms
 }
 
+/// What an attempt from `place` for the user `name` is counted as.
+fn counted_as(name: &str, place: &str) -> (String, String) {
+    let user: String = name.trim().to_lowercase().chars().take(LONGEST).collect();
+    let place = format!("place {}", place_name(place));
+    (place, format!("user {user}"))
+}
+
 /// The passwords of the users of this server.
 pub struct Passwords {
     state: Arc<dyn StateStore>,
@@ -286,15 +293,12 @@ impl Passwords {
             .map_err(|error| PasswordError::Unavailable(format!("what is kept: {error}")))
     }
 
-    /// Whether `password` is the one of `who`, tried from `place` at `now`:
-    /// which one it is, for [`Passwords::still`]. `None` for `who` is a name
-    /// that nobody has: refused, no sooner than a wrong password, and `typed`
-    /// is counted as the name of a user is, or the limit would tell.
+    /// [`Passwords::look`], when nothing else is asked of whoever has it: the
+    /// right one forgets the attempts of its address.
     ///
     /// # Errors
     ///
-    /// [`PasswordError::TooMany`] before anything is looked at, and
-    /// [`PasswordError::Unavailable`].
+    /// As [`Passwords::look`].
     pub async fn right(
         &self,
         who: Option<Holder<'_>>,
@@ -303,10 +307,32 @@ impl Passwords {
         place: &str,
         now: u64,
     ) -> Result<Option<Checked>, PasswordError> {
-        let place = format!("place {}", place_name(place));
-        let user = who.map_or(typed.trim(), |who| who.name).to_lowercase();
-        let user: String = user.chars().take(LONGEST).collect();
-        let user = format!("user {user}");
+        let right = self.look(who, typed, password, place, now).await?;
+        if let (Some(_), Some(who)) = (&right, who) {
+            self.came_in(who, place, 1);
+        }
+        Ok(right)
+    }
+
+    /// Whether `password` is the one of `who`, tried from `place` at `now`:
+    /// which one it is, for [`Passwords::still`]. `None` for `who` is a name
+    /// that nobody has: refused, no sooner than a wrong password, and `typed`
+    /// is counted as the name of a user is, or the limit would tell. The
+    /// attempt stays counted until [`Passwords::came_in`].
+    ///
+    /// # Errors
+    ///
+    /// [`PasswordError::TooMany`] before anything is looked at, and
+    /// [`PasswordError::Unavailable`].
+    pub async fn look(
+        &self,
+        who: Option<Holder<'_>>,
+        typed: &str,
+        password: &str,
+        place: &str,
+        now: u64,
+    ) -> Result<Option<Checked>, PasswordError> {
+        let (place, user) = counted_as(who.map_or(typed, |who| who.name), place);
         self.count(&place, &user, who.is_some(), now)?;
         let kept = match who {
             Some(who) if self.has(who) => self.kept(who.name).await?,
@@ -335,11 +361,25 @@ impl Passwords {
                 })
             })
             .await?;
-        let right = checked.filter(|_| matches);
-        if right.is_some() {
-            self.forget(&place, &user);
-        }
-        Ok(right)
+        Ok(checked.filter(|_| matches))
+    }
+
+    /// Counts a code of the second factor of `who` (ADR 90), before it is
+    /// looked at, among the attempts at their password.
+    ///
+    /// # Errors
+    ///
+    /// [`PasswordError::TooMany`]: then it is not looked at.
+    pub fn count_code(&self, who: Holder<'_>, place: &str, now: u64) -> Result<(), PasswordError> {
+        let (place, user) = counted_as(who.name, place);
+        self.count(&place, &user, true, now)
+    }
+
+    /// `who` came in from `place` with `right` attempts that were right: what
+    /// was tried from there before is forgotten.
+    pub fn came_in(&self, who: Holder<'_>, place: &str, right: u32) {
+        let (place, user) = counted_as(who.name, place);
+        self.forget(&place, &user, right);
     }
 
     /// Whether the password that was `checked` is still the one of `name`:
@@ -433,12 +473,12 @@ impl Passwords {
         Ok(())
     }
 
-    /// The right password: what was tried from there before is forgotten.
-    fn forget(&self, place: &str, user: &str) {
+    /// The attempts of `place` are forgotten, and `right` of those of `user`.
+    fn forget(&self, place: &str, user: &str, right: u32) {
         let mut tries = self.tries.lock().unwrap_or_else(PoisonError::into_inner);
         tries.remove(place);
         if let Some(one) = tries.get_mut(user) {
-            one.count = one.count.saturating_sub(1);
+            one.count = one.count.saturating_sub(right);
         }
     }
 
@@ -781,7 +821,7 @@ mod tests {
         for _ in 0..TRIES_PER_PLACE {
             assert_eq!(count(300, "user bo"), Ok(()));
         }
-        passwords.forget("place 300", "user bo");
+        passwords.forget("place 300", "user bo", 1);
         assert_eq!(count(300, "user bo"), Ok(()));
         let tries = passwords.tries.lock().unwrap();
         assert_eq!(tries["user bo"].count, TRIES_PER_PLACE + 1);
@@ -831,6 +871,30 @@ mod tests {
         let passwords = passwords(&store);
         passwords.load().await.unwrap();
         assert!(passwords.nobody.initialized());
+    }
+
+    /// The right password alone takes nothing away while a code is asked
+    /// after it: whoever has the password and guesses the code is held by the
+    /// limit of their address (ADR 90).
+    #[tokio::test]
+    async fn codes_are_counted_among_the_attempts_until_somebody_came_in() {
+        let store = Arc::<MemoryStore>::default();
+        let passwords = passwords(&store);
+        passwords.set("ana", ANA, GOOD, CHOSEN, 0).await.unwrap();
+        let looked = passwords.look(Some(ANA), "ana", GOOD, "a", 100).await;
+        assert!(looked.unwrap().is_some());
+        for _ in 1..TRIES_PER_PLACE {
+            passwords.count_code(ANA, "a", 100).unwrap();
+        }
+        let refused = Err(PasswordError::TooMany { wait: WINDOW });
+        assert_eq!(passwords.count_code(ANA, "a", 100), refused);
+        let again = passwords.look(Some(ANA), "ana", GOOD, "a", 100).await;
+        assert!(matches!(again, Err(PasswordError::TooMany { .. })));
+        passwords.came_in(ANA, "a", 2);
+        assert_eq!(passwords.count_code(ANA, "a", 100), Ok(()));
+        // The wrong ones go on being counted for the user.
+        let tries = passwords.tries.lock().unwrap();
+        assert_eq!(tries["user ana"].count, TRIES_PER_PLACE - 2 + 1);
     }
 
     #[test]

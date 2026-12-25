@@ -424,6 +424,11 @@ async fn identify(State(state): State<Shared>, mut request: Request, next: Next)
         let mut owner = None;
         if device {
             session = state.auth.resume_credential(&token, arrived).await;
+            let agent = request.headers().get(header::USER_AGENT);
+            let agent = agent.and_then(|value| value.to_str().ok());
+            if let (Some(session), Some(agent)) = (&session, agent) {
+                state.auth.note_program(&session.id, agent);
+            }
             // A program a person approved from another device; or, let in
             // for a person (ADR 44), that person's own device.
             kind = if session.as_ref().is_some_and(|session| session.for_person) {
