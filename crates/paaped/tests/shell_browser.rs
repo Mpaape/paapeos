@@ -2419,9 +2419,17 @@ fn walk_fields(browser: &mut Browser, base: &str, app: &Bookmarks, since: Instan
     );
     browser.only_this_went_wrong("a page sent as a picture", "415");
     choose(browser, &picture);
-    browser.wait_for(
-        "the file's state",
-        &format!("{cover}.querySelector('.fbox [role=status]').textContent === 'Arquivo recebido.' && !{cover}.querySelector('[type=submit]').disabled"),
+    // The state, or why not: a failure here says which.
+    let said = format!(
+        "((f, w) => f.textContent.trim() && f.textContent !== 'Enviando o arquivo.' ? f.textContent : w.hidden ? '' : w.textContent)\
+         ({cover}.querySelector('.fbox [role=status]'), {cover}.querySelector('.fbox .err'))"
+    );
+    browser.wait_for("how the file went", &said);
+    assert_eq!(browser.eval(&said), "Arquivo recebido.");
+    holds(
+        browser,
+        "the form can be sent",
+        &format!("!{cover}.querySelector('[type=submit]').disabled"),
     );
     see(browser, &format!("{cover}.querySelector('.fbox')"));
     browser.shot("360-fields-file");
