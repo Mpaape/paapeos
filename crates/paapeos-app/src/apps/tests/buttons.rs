@@ -57,7 +57,8 @@ async fn installed(section: &str, actions: &[&str]) -> World {
 }
 
 async fn bills(apps: &Apps, tx: &Texts<'_>) -> Vec<Block> {
-    apps.screen(GOALS, "bills", tx).await.unwrap().blocks
+    let screen = apps.screen(GOALS, "bills", None, tx).await.unwrap();
+    unframed(screen.blocks)
 }
 
 /// The title of the first table, and its buttons: label, command.
@@ -126,7 +127,7 @@ async fn a_button_says_and_asks_what_the_operator_saw_at_install() {
         ],
     )
     .await;
-    assert_eq!(title, "Personal finance: Due");
+    assert_eq!(title, "Due", "the screen says whose it is");
     let labels: Vec<&str> = buttons.iter().map(|(label, _)| label.as_str()).collect();
     assert_eq!(labels, ["Mark as paid", "Water the plants", "Done"]);
     assert_eq!(
@@ -147,7 +148,7 @@ async fn a_button_says_and_asks_what_the_operator_saw_at_install() {
         ..w.tx_for(&boss)
     };
     let (title, buttons) = read(&bills(&w.apps, &tx).await);
-    assert_eq!(title, "Finanzas personales: Due");
+    assert_eq!(title, "Due");
     assert_eq!(buttons[0].0, "Marcar como pagada");
     assert_eq!(
         question(&buttons[0].1),
@@ -169,7 +170,7 @@ async fn a_button_says_and_asks_what_the_operator_saw_at_install() {
 }
 
 #[tokio::test]
-async fn a_table_with_a_button_says_whose_it_is_everywhere() {
+async fn a_table_with_a_button_says_whose_it_is_among_the_cores_own() {
     for (title, marked) in [
         ("Due", "Personal finance: Due"),
         (" ", "Personal finance"),

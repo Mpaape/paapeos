@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- From Android 12 the system shows the icon while the application
+         starts: on the icon's own ground. -->
+    <style name="Theme.Paapeos" parent="Theme.AppCompat.DayNight.NoActionBar">
+        <item name="android:windowSplashScreenBackground">@color/icon_ground</item>
+    </style>
+</resources>

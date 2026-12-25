@@ -2,12 +2,13 @@
 //! `paapeos-tv-module-<version>.zip` (ADR 38, ADR 46): everything
 //! `paapeos tv pack` and `pack-android` make a package from, so that whoever
 //! packs one builds nothing. The pictures of the packages are drawn as SVG in
-//! `crates/paapeos-tv/art` and rendered here.
+//! `crates/paapeos-tv/art` and rendered here, with the mark of the application's
+//! icon (`icon`).
 //!
 //! The same files give the same bytes: the names are in order, and the
 //! archive holds no date and nothing of the computer that wrote it.
 
-use resvg::{tiny_skia, usvg};
+use crate::icon;
 use std::collections::BTreeMap;
 use std::io::{Cursor, Write as _};
 use std::path::Path;
@@ -23,10 +24,13 @@ const BUILT: [&str; 4] = [
     "paapeos_tv_tls_bg.wasm",
 ];
 
-/// The pictures: the drawing, where it goes, and its size in pixels.
-const PICTURES: [(&str, &str, u32, u32); 3] = [
+/// Android's icon, from the drawing of the application's icon.
+const ICON: (&str, u32) = ("android/res/mipmap-xxxhdpi/icon.png", 192);
+
+/// The pictures with the name: the drawing, where it goes, and its size in
+/// pixels. Each takes the mark of the application's icon where it says.
+const PICTURES: [(&str, &str, u32, u32); 2] = [
     ("tile.svg", "app/icon.png", 512, 423),
-    ("icon.svg", "android/res/mipmap-xxxhdpi/icon.png", 192, 192),
     (
         "banner.svg",
         "android/res/drawable-xhdpi/banner.png",
@@ -52,10 +56,22 @@ pub fn files(repository: &Path, built: &Path) -> Result<BTreeMap<String, Vec<u8>
     for name in BUILT {
         files.insert(format!("module/{name}"), read(&built.join(name))?);
     }
+    let source = repository.join(icon::SOURCE);
+    let named = |error: String| format!("{}: {error}", source.display());
+    let drawing = String::from_utf8(read(&source)?).map_err(|error| named(error.to_string()))?;
+    let (name, side) = ICON;
+    let picture = icon::rendered(drawing.as_bytes(), side, side).map_err(named)?;
+    files.insert(name.to_string(), picture);
+    let mark = icon::mark(&drawing)?;
     for (drawing, name, width, height) in PICTURES {
         let path = television.join("art").join(drawing);
-        let picture = rendered(&read(&path)?, width, height)
-            .map_err(|error| format!("{}: {error}", path.display()))?;
+        let named = |error: String| format!("{}: {error}", path.display());
+        let drawing = String::from_utf8(read(&path)?).map_err(|error| named(error.to_string()))?;
+        if !drawing.contains(icon::PLACE) {
+            return Err(named(format!("no place for the mark, {}", icon::PLACE)));
+        }
+        let drawing = drawing.replace(icon::PLACE, &mark);
+        let picture = icon::rendered(drawing.as_bytes(), width, height).map_err(named)?;
         files.insert(name.to_string(), picture);
     }
     Ok(files)
@@ -90,29 +106,6 @@ fn gather(
         }
     }
     Ok(())
-}
-
-/// A drawing as a PNG of `width` by `height` pixels, which has its shape.
-/// Nothing it refers to is read.
-fn rendered(svg: &[u8], width: u32, height: u32) -> Result<Vec<u8>, String> {
-    let resolvers = usvg::Resolvers {
-        image_href: usvg::ImageHrefResolver {
-            resolve_data: Box::new(|_, _, _, _| None),
-            resolve_string: Box::new(|_, _, _| None),
-        },
-    };
-    let tree = usvg::Tree::from_data(svg, &usvg::Options::default(), &resolvers)
-        .map_err(|error| error.to_string())?;
-    let size = tree.size();
-    let mut pixels =
-        tiny_skia::Pixmap::new(width, height).ok_or("a picture has a width and a height")?;
-    #[allow(clippy::cast_precision_loss)]
-    let scale = tiny_skia::Transform::from_scale(
-        width as f32 / size.width(),
-        height as f32 / size.height(),
-    );
-    resvg::render(&tree, scale, &mut pixels.as_mut());
-    pixels.encode_png().map_err(|error| error.to_string())
 }
 
 /// The files as a Zip archive, the same bytes for the same files.

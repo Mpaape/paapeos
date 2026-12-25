@@ -94,6 +94,8 @@ Pages (`/`, `/apps`...) and their JSON (`/api/v1/overview`, `/api/v1/apps`...) m
 | `GET` | `/refresh/{state}` | `paapeos tui` | Gap | paapeos tui --interval sets how often it refreshes |
 | `GET` | `/login` | `paapeos login` | Gap | sign in with paapeos login |
 | `POST` | `/login` | `paapeos login` | Gap | sign in with paapeos login |
+| `GET` | `/password` | — | Gap | a user chooses their password in a browser; paaped password does on the server |
+| `POST` | `/password` | — | Gap | a user chooses their password in a browser; paaped password does on the server |
 | `POST` | `/logout` | `paapeos logout` | Gap | sign out with paapeos logout |
 | `GET` | `/sessions` | `paapeos devices list` | Gap | a list to act on once; paapeos devices |
 | `GET` | `/get` | `paapeos updates programs` | Gap | the Updates tab lists the programs kept; paapeos updates programs gives each file's address, for a device to download |
@@ -150,6 +152,7 @@ Pages (`/`, `/apps`...) and their JSON (`/api/v1/overview`, `/api/v1/apps`...) m
 | `POST` | `/api/v1/device/lookup` | `paapeos devices approve` | Gap | paapeos devices approve shows what asks before approving |
 | `POST` | `/api/v1/device/code` | `paapeos login` | Gap | paapeos login shows the code and waits |
 | `POST` | `/api/v1/device/token` | `paapeos login` | Gap | paapeos login shows the code and waits |
+| `POST` | `/api/v1/session/password` | `paapeos login` | Gap | sign in with paapeos login --user |
 | `GET` | `/api/v1/settings` | `paapeos settings show` | TUI | tab **settings** |
 | `GET` | `/api/v1/settings/history` | `paapeos settings history` | TUI | tab **settings**: the History part |
 | `GET` | `/api/v1/sessions` | `paapeos devices list` | Gap | a list to act on once; paapeos devices |
@@ -187,6 +190,7 @@ Pages (`/`, `/apps`...) and their JSON (`/api/v1/overview`, `/api/v1/apps`...) m
 | `GET` | `/api/v1/adapters` | `paapeos adapters` | Gap | a reference, not a state |
 | `GET` | `/api/v1/ui/{module}` | `paapeos ui` | TUI | module list (all modules) |
 | `GET` | `/sections/{id}` | `paapeos sections` | TUI | a tab per declared section, after the modules |
+| `GET` | `/apps/{id}/screens/{widget}` | `paapeos open` | TUI | Enter on the app in its section; `1` to `4` for its places, Enter on a row for a detail |
 | `GET` | `/api/v1/sections` | `paapeos sections` | Gap | a reference, not a state |
 | `GET` | `/api/v1/sections/{id}/apps` | `paapeos sections` | TUI | a tab per declared section, after the modules |
 | `GET` | `/api/v1/sections/{id}/data` | `paapeos sections` | Gap | JSON for programs: `paapeos sections <id> --data`; the section's tab draws its screen |

@@ -13,6 +13,7 @@
 
 mod call;
 mod manifest;
+mod place;
 mod version;
 
 pub use call::{
@@ -26,6 +27,7 @@ pub use manifest::{
     ACTIONS_MAX, AUTHORS_MAX, CAPABILITIES_MAX, CHOICES_MAX, EVENTS_MAX, MANIFEST_MAX_BYTES,
     MANIFEST_VERSIONS, PARAMS_MAX, PROTOCOL, WIDGETS_MAX,
 };
+pub use place::{item, NotOwnPlace, ITEM_MAX, PLACES_MAX, PLACE_TITLE_MAX};
 pub use version::{Identifier, Requirement, Version, VersionError};
 
 use crate::model::Health;

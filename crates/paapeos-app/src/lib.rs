@@ -61,6 +61,7 @@ pub mod media_watch;
 pub mod messages;
 pub mod network;
 pub mod notices;
+pub mod passwords;
 pub mod people;
 pub mod personal;
 pub mod play;

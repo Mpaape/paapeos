@@ -10,6 +10,7 @@
 //! every page works without it.
 
 pub(crate) mod known;
+pub(crate) mod password;
 
 use crate::auth::{CommandLine, Door, Installation, ProviderSession, Ways, DEVICE_LOGIN_PATH};
 use crate::controllers::device::{ADMINISTRATOR_PATH, APPROVE_PATH};
@@ -41,6 +42,8 @@ pub(crate) enum Frame {
     Base,
     /// A sentence, a label and a command.
     Line,
+    /// Two fields.
+    Fields,
     /// What asks, for whom, and how to answer.
     Asks,
     /// Several commands.
@@ -54,6 +57,7 @@ impl Frame {
         match self {
             Frame::Base => "base",
             Frame::Line => "with-line",
+            Frame::Fields => "fields",
             Frame::Asks => "asks",
             Frame::Tall => "tall",
             Frame::Form => "form",
@@ -256,16 +260,26 @@ fn applications_beside(cx: &Ctx, page: &SignIn) -> Html {
     }
 }
 
+/// The server's own command, in the last line. A new server shows it already,
+/// and the page that says that nobody is there to approve has it as a button.
+fn by_server(cx: &Ctx, page: &SignIn) -> Html {
+    let shown = match page.door {
+        Door::Setup { .. } => true,
+        Door::NoApprover => page.with == With::Any && !page.by_password,
+        Door::Ordinary => false,
+    };
+    html! {
+        @if page.ways.server && !shown { a href=(server_way(page.next)) { (cx.t("none.server")) } }
+    }
+}
+
 /// The other ways: the applications, a token, the server's own command, and
 /// the server's certificate where devices do not know it.
 fn ways(cx: &Ctx, page: &SignIn) -> Html {
-    // A new server shows that command already, and a page with nobody to
-    // approve has it as a button.
-    let server = page.ways.server && page.door == Door::Ordinary;
     html! {
         (applications_beside(cx, page))
         (with_token(cx, page.ways, page.next))
-        @if server { a href=(server_way(page.next)) { (cx.t("none.server")) } }
+        (by_server(cx, page))
         @if page.own_authority { a href="/trust" { (cx.t("auth.certificate")) } }
     }
 }
@@ -275,8 +289,8 @@ fn back(cx: &Ctx, href: &str) -> Html {
 }
 
 /// The identity provider's button; after a refused account, the one that has
-/// the provider offer the others.
-fn provider_button(cx: &Ctx, provider: &str, page: &SignIn) -> Html {
+/// the provider offer the others. `primary` where nothing stands above it.
+fn provider_button(cx: &Ctx, provider: &str, page: &SignIn, primary: bool) -> Html {
     let label = match page.other_account {
         true => cx.t("auth.sso_other_account").to_string(),
         false => cx.t("auth.with_provider").replace("{provider}", provider),
@@ -293,7 +307,7 @@ fn provider_button(cx: &Ctx, provider: &str, page: &SignIn) -> Html {
                         span { (cx.t("auth.with_branded").replace("{provider}", name)) }
                     }
                 },
-                _ => { button type="submit" class="button primary" { (label) } },
+                _ => { button type="submit" class=(if primary { "button primary" } else { "button" }) { (label) } },
             }
         }
     }
@@ -334,6 +348,11 @@ pub(crate) struct SignIn<'a> {
     pub(crate) by_device: bool,
     /// The ways in beside the one the page is about.
     pub(crate) ways: Ways,
+    /// Whether some user has a password: a name and a password are asked
+    /// first (ADR 89).
+    pub(crate) by_password: bool,
+    /// Seconds to wait, when the problem is too many attempts.
+    pub(crate) wait: Option<u64>,
     /// The way the reader chose.
     pub(crate) with: With,
     /// What went wrong, by its text key.
@@ -369,6 +388,7 @@ impl SignIn<'_> {
     fn wrong(&self, cx: &Ctx, key: &str) -> String {
         cx.t(key)
             .replace("{provider}", self.provider.unwrap_or_default())
+            .replace("{wait}", &password::minutes(self.wait.unwrap_or_default()))
     }
 }
 
@@ -423,6 +443,9 @@ pub(crate) fn sign_in(cx: &Ctx, page: &SignIn) -> Html {
         };
         return gate(cx, &page.moon(), None, &panel);
     }
+    if page.by_password && page.with == With::Any && !matches!(page.door, Door::Setup { .. }) {
+        return with_password(cx, page);
+    }
     match page.door {
         Door::Setup { registered } => setup(cx, page, registered),
         Door::NoApprover if page.with == With::Any => {
@@ -438,7 +461,7 @@ pub(crate) fn sign_in(cx: &Ctx, page: &SignIn) -> Html {
                 zone: html! { (at.unwrap_or_default()) (said(sentence(cx.t("none.lead")))) },
                 acts: html! {
                     @match page.provider {
-                        Some(provider) => { (provider_button(cx, provider, page)) },
+                        Some(provider) => { (provider_button(cx, provider, page, true)) },
                         None => { (tell) },
                     }
                     (link(&server_way(page.next), cx.t("none.server"), false))
@@ -464,6 +487,45 @@ fn heading(cx: &Ctx, next: &str) -> (String, Option<Html>) {
     }
 }
 
+/// A name and a password, and below them the ways of who has none or forgot
+/// it (ADR 89).
+fn with_password(cx: &Ctx, page: &SignIn) -> Html {
+    let (title, at) = heading(cx, page.next);
+    let form = "by-password";
+    let wrong = page.problem == Some("auth.wrong_password");
+    let panel = Panel {
+        title: &title,
+        close: None,
+        frame: Frame::Fields,
+        zone: html! {
+            (at.unwrap_or_default())
+            @match (page.problem, page.notice) {
+                (Some(key), _) => { (problem(&page.wrong(cx, key))) },
+                (None, Some(key)) => { p role="status" { (lines(cx.t(key))) } },
+                (None, None) => {},
+            }
+            form id=(form) method="post" action="/login" {
+                input type="hidden" name="next" value=(page.next);
+                @if page.remembers { input type="hidden" name="remember" value="on"; }
+                label class="field" {
+                    input name="name" type="text" required maxlength=(NAME_MAX) autocomplete="username" autocapitalize="none" spellcheck="false" enterkeyhint="next" value=(page.name) aria-invalid=[wrong.then_some("true")];
+                    span { (cx.t("auth.name")) }
+                }
+                (password::secret_field(cx, "password", cx.t("auth.password"), false, wrong, true))
+            }
+        },
+        acts: html! {
+            button type="submit" form=(form) class="button primary" { (cx.t("auth.title")) }
+            @if let Some(provider) = page.provider { (provider_button(cx, provider, page, false)) }
+            @if page.by_device {
+                (link(&onward("/login?with=device", page.next), cx.t("auth.with_device"), false))
+            }
+        },
+        last: Some(ways(cx, page)),
+    };
+    gate(cx, &page.moon(), None, &panel)
+}
+
 fn ordinary(cx: &Ctx, page: &SignIn, said: &dyn Fn(Html) -> Html) -> Html {
     let (title, at) = heading(cx, page.next);
     let title = title.as_str();
@@ -479,7 +541,7 @@ fn ordinary(cx: &Ctx, page: &SignIn, said: &dyn Fn(Html) -> Html) -> Html {
                 )
             })),
             acts: html! {
-                (provider_button(cx, provider, page))
+                (provider_button(cx, provider, page, true))
                 (link(&onward("/login?with=device", page.next), cx.t("auth.with_device"), false))
             },
             last: Some(ways(cx, page)),
@@ -508,10 +570,10 @@ fn ordinary(cx: &Ctx, page: &SignIn, said: &dyn Fn(Html) -> Html) -> Html {
             }
         },
         last: Some(html! {
-            @if page.provider.is_some() {
+            @if page.provider.is_some() || page.by_password {
                 (back(cx, &onward("/login", page.next)))
                 (with_token(cx, page.ways, page.next))
-                @if page.ways.server && page.door == Door::Ordinary { a href=(server_way(page.next)) { (cx.t("none.server")) } }
+                (by_server(cx, page))
             } @else {
                 (ways(cx, page))
             }
@@ -528,7 +590,7 @@ fn setup(cx: &Ctx, page: &SignIn, registered: bool) -> Html {
         "setup.none"
     });
     let provider = html! {
-        @if let Some(provider) = page.provider { (provider_button(cx, provider, page)) }
+        @if let Some(provider) = page.provider { (provider_button(cx, provider, page, true)) }
     };
     let panel = if page.remembers {
         let ask = html! {

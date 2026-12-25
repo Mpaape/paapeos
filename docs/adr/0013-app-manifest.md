@@ -1,6 +1,7 @@
 # 13. The app manifest is a versioned, closed contract
 
-Date: 2026-12-15. Status: proposed, amended 2026-12-23 (actions for members).
+Date: 2026-12-15. Status: proposed, amended 2026-12-23 (actions for members);
+amended by [ADR 87](0087-the-screen-language-of-an-app.md) (new optional keys).
 
 ## Context
 

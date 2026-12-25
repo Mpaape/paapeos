@@ -103,6 +103,16 @@ the phone scrolls sideways, with a shade on the edge that hides columns.
 On a phone, the parts of Settings and the filters of Services are a row of
 chips above what they show.
 
+An installed app that has [places](../reference/app-manifest.md#places) opens from
+its own icon at the first one, in a window with its name (ADR 87). On a phone the bar
+of its places is at the foot with the screen's main button above it, and a row opens
+its detail as a sheet: back, its close button, Esc or a pull down by its top edge
+closes it, and the focus returns to the row. In a window of 900 pixels or more the bar
+is on the heading's line, and the detail stands beside the list, the first one already
+open. While a keyboard is open on a phone, the bar is away and the main button stands
+above the keys. The app says which screens it has and which row opens what; where each
+is drawn is the shell's.
+
 A window stays true. What it read from the server is read again when the
 window comes to the front and is older than 15 seconds, every 30 seconds
 while it is in front and the page is visible, and at once after a button

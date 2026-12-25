@@ -1,5 +1,6 @@
 #![doc = include_str!("../README.md")]
 
+pub mod icon;
 pub mod index;
 pub mod tv_module;
 

@@ -81,7 +81,7 @@ pub(crate) fn base_url(state: &Shared, headers: &HeaderMap) -> String {
 /// `[server] trusted_proxies` is `X-Forwarded-For` read, from the right,
 /// up to the first address that is not one of them: what a client writes
 /// in that header itself is never taken for where it is.
-fn origin_of(state: &Shared, request: &Request) -> (String, String) {
+pub(crate) fn origin_of(state: &Shared, request: &Request) -> (String, String) {
     place_of(state, request.headers(), peer_in(request))
 }
 
@@ -820,10 +820,14 @@ pub(crate) async fn enrol_app(
 }
 
 /// Where whoever a browser session just opened belongs to goes: `next`, or
-/// their home.
+/// their home; first to choose a password, when they have none (ADR 89).
 async fn landing_of(state: &Shared, cookie: &SessionCookie, next: &str) -> String {
     match state.auth.resume(&cookie.value, time::now_unix()).await {
-        Some(session) => crate::landing(state, session.principal, next),
+        Some(session) => {
+            let name = session.principal.name.clone();
+            let to = crate::landing(state, session.principal, next);
+            crate::controllers::password::first(state, &name, next, to)
+        }
         None => next.to_string(),
     }
 }

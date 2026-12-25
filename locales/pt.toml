@@ -1192,7 +1192,7 @@
 "tui.key.theme" = "temas"
 "tui.themes.title" = "Temas"
 "tui.themes.keys" = "enter usar · esc voltar"
-"cli.outcome.succeeded" = "Reiniciado"
+"cli.outcome.succeeded" = "Concluído"
 "cli.outcome.refused" = "Recusado"
 "cli.outcome.failed" = "Falhou"
 "cli.outcome.requested" = "Solicitado"
@@ -1442,6 +1442,7 @@
 "cli.tasks.none_active" = "Nenhuma tarefa rodando ou esperando."
 "tui.pool" = "Pool"
 "tui.key.back" = "voltar"
+"tui.key.places" = "telas do aplicativo"
 "tui.call.done" = "Feito"
 
 # The machine pool: its page, its task pages and its forms.
@@ -1733,6 +1734,14 @@
 "apps.ask_label" = 'Executar "{label}"?'
 "apps.widget_failed" = "Não foi possível carregar o widget deste aplicativo."
 "apps.block_broken" = "O aplicativo enviou um bloco que não pôde ser lido."
+
+# ADR 87, places
+"apps.places" = "Telas de {app}"
+"apps.place_failed" = "Este aplicativo não respondeu."
+
+# ADR 87, fields
+
+# ADR 87, marks
 "cli.app.title" = "Aplicativos instalados"
 "cli.app.id" = "Id"
 "cli.app.name" = "Nome"
@@ -3839,6 +3848,29 @@
 "auth.with_provider_lead" = "Use o {provider} ou um dispositivo conectado."
 "auth.applications" = "Aplicativos"
 "auth.token_label" = "Token"
+"auth.password" = "Senha"
+"auth.password_show" = "Mostrar senha"
+"auth.password_hide" = "Ocultar senha"
+"auth.wrong_password" = "Nome ou senha incorretos."
+"auth.too_many_attempts" = "Muitas tentativas. Tente de novo em {wait}."
+"password.create" = "Criar senha"
+"password.change" = "Alterar senha"
+"password.lead" = "Use seu nome e esta senha para entrar em qualquer dispositivo."
+"password.new" = "Nova senha"
+"password.current" = "Senha atual"
+"password.short" = "Pelo menos {count} caracteres."
+"password.long" = "No máximo 128 caracteres."
+"password.common" = "Esta senha é muito comum. Escolha outra."
+"password.wrong" = "A senha atual está incorreta."
+"password.unavailable" = "A senha não foi salva. Consulte o log do servidor."
+"password.later" = "Agora não"
+"cli.login.password" = "Senha: "
+"cli.login.no_password" = "Nenhum usuário deste servidor tem senha."
+"cli.password.new" = "Nova senha: "
+"cli.password.again" = "De novo: "
+"cli.password.differ" = "As duas não são iguais. Nada foi alterado."
+"cli.password.set" = "Senha de {name} salva."
+"cli.password.no_user" = "Não há usuário chamado {name}."
 "setup.copy" = "Copiar o comando"
 "setup.kind.cluster" = "Kubernetes"
 "setup.no_state_lead" = "O servidor não tem onde registrar usuários."

@@ -25,6 +25,21 @@
   var asks = document.querySelector("form[data-ask]");
   if (asks) { asks.submit(); return; }
 
+  // A password is read by whoever typed it, while its button is on. It is
+  // sent as a password again, or the browser would not offer to keep it.
+  all("[data-show]").forEach(function (button) {
+    var field = document.getElementById(button.getAttribute("data-show"));
+    var shows = button.getAttribute("aria-label");
+    function show(on) {
+      field.type = on ? "text" : "password";
+      button.setAttribute("aria-pressed", String(on));
+      button.setAttribute("aria-label", on ? button.getAttribute("data-hides") : shows);
+    }
+    button.hidden = false;
+    button.addEventListener("click", function () { show(field.type === "password"); field.focus(); });
+    field.form.addEventListener("submit", function () { show(false); });
+  });
+
   // A form is sent once: a second tap would be another answer, or another
   // administrator. A page shown again from the browser's memory starts anew.
   var sent = false;

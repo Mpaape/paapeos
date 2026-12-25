@@ -11,11 +11,14 @@ use crate::{CliError, Texts};
 use clap::CommandFactory;
 use paapeos_client::approval::{self, SignInError};
 use paapeos_client::reports::Shelf;
-use paapeos_client::{Client, ClientConfig, ClientError, RestartOutcome, ToolInfo};
+use paapeos_client::{Client, ClientConfig, ClientError, PasswordAnswer, RestartOutcome, ToolInfo};
+use paapeos_core::contract::feature;
 use paapeos_core::games::{GameQuery, PAGE};
 use paapeos_core::model::{AuditOutcome, Health, Module};
 use paapeos_core::presentation::ui::{Block, Cell, Column, Tone};
-use paapeos_core::session::{DeviceInvitation, SessionKind};
+use paapeos_core::session::{
+    DeviceCredential, DeviceInvitation, PasswordRefusal, PasswordSignIn, SessionKind,
+};
 use paapeos_core::Section;
 use serde_json::{json, Value};
 use std::io::{IsTerminal, Write};
@@ -184,9 +187,15 @@ pub async fn execute(cli: &Cli, settings: &Settings, out: &mut dyn Write) -> Res
         out,
     };
     match &cli.command {
-        Command::Login { device, prompt } => {
+        Command::Login {
+            user,
+            device,
+            prompt,
+        } => {
             let settings = &known_house(settings, &mut ctx).await?;
-            return if login_by_device(&cli.global, *device, *prompt) {
+            return if let Some(user) = user {
+                password_login(settings, user, &mut ctx).await
+            } else if login_by_device(&cli.global, *device, *prompt) {
                 device_login(settings, &mut ctx).await
             } else {
                 login(&cli.global, settings, *prompt, &mut ctx).await
@@ -1388,9 +1397,73 @@ async fn device_login(settings: &Settings, ctx: &mut Ctx<'_>) -> Result<(), CliE
         SignInError::Client(error) => CliError::Client(error),
         other => CliError::NotDone(other.to_string()),
     })?;
+    keep_credential(settings, &url, &credential, ctx).await
+}
+
+/// `paapeos login --user NAME`: signs in with the user's password, and
+/// saves the credential this device gets as [`device_login`] does. The
+/// password itself is written nowhere.
+async fn password_login(
+    settings: &Settings,
+    user: &str,
+    ctx: &mut Ctx<'_>,
+) -> Result<(), CliError> {
+    let url = settings
+        .url
+        .clone()
+        .ok_or_else(|| CliError::Usage(ctx.t("cli.no_server")))?;
+    let anonymous = Settings {
+        token: None,
+        ..settings.clone()
+    };
+    let client = client(&anonymous, ctx.texts)?;
+    warn_in_clear(client.base(), ctx.texts);
+    if !client.compatibility().await?.has(feature::PASSWORD) {
+        return Err(CliError::NotDone(ctx.t("cli.login.no_password")));
+    }
+    let password = if std::io::stdin().is_terminal() {
+        rpassword::prompt_password(ctx.t("cli.login.password"))?
+    } else {
+        let mut line = String::new();
+        std::io::stdin().read_line(&mut line)?;
+        line.trim_end_matches(['\r', '\n']).to_string()
+    };
+    let ask = PasswordSignIn {
+        name: user.to_string(),
+        password,
+        device: device_name(),
+    };
+    let credential = match client.sign_in_with_password(&ask).await? {
+        PasswordAnswer::SignedIn(credential) => credential,
+        PasswordAnswer::Refused(refused) => {
+            return Err(match refused.error {
+                PasswordRefusal::WrongPassword => {
+                    CliError::NotRecognised(ctx.t("auth.wrong_password"))
+                }
+                PasswordRefusal::TooManyAttempts => {
+                    let wait = refused.retry_after.unwrap_or(60).div_ceil(60).max(1);
+                    let wait = format!("{wait} min");
+                    let text = ctx.texts.fill("auth.too_many_attempts", &[("wait", &wait)]);
+                    CliError::NotDone(text)
+                }
+                _ => CliError::NotDone(clean(&refused.error_description)),
+            })
+        }
+    };
+    keep_credential(settings, &url, &credential, ctx).await
+}
+
+/// Saves the credential this device got in the configuration file (mode
+/// 600), in the place of the one it had, which is ended.
+async fn keep_credential(
+    settings: &Settings,
+    url: &str,
+    credential: &DeviceCredential,
+    ctx: &mut Ctx<'_>,
+) -> Result<(), CliError> {
     let warning = end_saved_credential(settings, ctx.texts).await;
     config::update_file(&settings.path, |table| {
-        remember_server(table, &url, settings.ca_cert.as_deref());
+        remember_server(table, url, settings.ca_cert.as_deref());
         for key in ["token", "token_file", "token_cmd"] {
             table.remove(key);
         }

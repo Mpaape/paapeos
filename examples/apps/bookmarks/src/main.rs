@@ -5,7 +5,7 @@
 //! button to remove each, a form to add one and how many were added on each
 //! of the last 30 days, adds and removes them when paapeOS asks (after it
 //! checked and audited the request), reports each addition as an event, and
-//! answers search.
+//! answers search. It has screens of its own too ([`places`]).
 //!
 //! Configuration, from the environment:
 //!
@@ -14,6 +14,10 @@
 //! | `PAAPEOS_APP_ADDRESS` | `127.0.0.1:8080` | where it listens |
 //! | `PAAPEOS_APP_SECRET` or `PAAPEOS_APP_SECRET_FILE` | none | the secret paapeOS printed at install |
 //! | `BOOKMARKS_FILE` | `bookmarks.json` | where the bookmarks are kept |
+
+mod fields;
+mod marks;
+mod places;
 
 use paapeos_app_sdk::serde::{Deserialize, Serialize};
 use paapeos_app_sdk::ui::{Block, Cell, ChartStyle, Column, Series, Tone};
@@ -33,6 +37,10 @@ const MANIFEST: &str = include_str!("../paapeos-app.toml");
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(crate = "paapeos_app_sdk::serde")]
 struct Bookmark {
+    /// Which one it is on a screen, never 0; a list written before this was
+    /// kept has none, and they are numbered when it is read.
+    #[serde(default)]
+    id: u64,
     title: String,
     url: String,
     /// When it was added, seconds since 1970, UTC; a list written before
@@ -84,7 +92,17 @@ fn added_per_day(items: &[Bookmark], now: u64, caller: &Caller) -> Option<Block>
             points,
         }],
         summary: String::new(),
+        axis: None,
     })
+}
+
+/// Gives the bookmarks that have no number yet the next ones.
+fn number(items: &mut [Bookmark]) {
+    let mut last = items.iter().map(|item| item.id).max().unwrap_or(0);
+    for item in items.iter_mut().filter(|item| item.id == 0) {
+        last = last.saturating_add(1);
+        item.id = last;
+    }
 }
 
 struct Bookmarks {
@@ -96,13 +114,14 @@ struct Bookmarks {
 
 impl Bookmarks {
     fn open(manifest: Manifest, file: PathBuf) -> Result<Bookmarks, String> {
-        let items = match std::fs::read_to_string(&file) {
+        let mut items: Vec<Bookmark> = match std::fs::read_to_string(&file) {
             Ok(text) => serde_json::from_str(&text).map_err(|error| {
                 format!("{} is not a list of bookmarks: {error}", file.display())
             })?,
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => Vec::new(),
             Err(error) => return Err(format!("cannot read {}: {error}", file.display())),
         };
+        number(&mut items);
         Ok(Bookmarks {
             manifest,
             file,
@@ -200,6 +219,20 @@ impl App for Bookmarks {
         Ok(ScreenAnswer::new(blocks))
     }
 
+    /// Its places and the detail a row opens; `screen` answers the rest.
+    async fn screen_item(
+        &self,
+        caller: &Caller,
+        screen: &str,
+        item: Option<&str>,
+    ) -> Result<ScreenAnswer, AppError> {
+        let items = self.items().clone();
+        match places::blocks(&self.manifest, &items, caller, screen, item)? {
+            Some(blocks) => Ok(ScreenAnswer::new(blocks)),
+            None => self.screen(caller, screen).await,
+        }
+    }
+
     async fn action(
         &self,
         caller: &Caller,
@@ -243,10 +276,12 @@ impl App for Bookmarks {
                 }
                 let mut next = items.clone();
                 next.push(Bookmark {
+                    id: 0,
                     title: title.clone(),
                     url: url.clone(),
                     added: Some(now()),
                 });
+                number(&mut next);
                 if let Err(error) = self.save(&next) {
                     return Ok(ActionAnswer::failed(error));
                 }

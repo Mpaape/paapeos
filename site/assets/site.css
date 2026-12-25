@@ -92,7 +92,7 @@ p { margin: 0; }
 }
 .top .wrap { display: flex; align-items: center; gap: 24px; height: 64px; }
 .brand { display: inline-flex; align-items: center; gap: 10px; color: var(--text); text-decoration: none; font-weight: 700; font-size: 18px; letter-spacing: -.01em; }
-.brand svg { width: 28px; height: 28px; }
+.brand img { width: 28px; height: 28px; }
 .brand b { color: var(--accent-text); font-weight: 700; }
 .nav { display: flex; gap: 4px; margin-left: 8px; }
 .nav a { color: var(--muted); text-decoration: none; font-size: 15px; padding: 8px 10px; border-radius: 8px; }
