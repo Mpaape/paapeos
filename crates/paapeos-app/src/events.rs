@@ -663,4 +663,5 @@ mod readers;
 mod tests;
 
 pub use pool::{publishing_pool, PublishingAuditLog, PublishingPoolStore};
+pub(crate) use readers::owner_name;
 pub use readers::Readers;

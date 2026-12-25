@@ -70,6 +70,12 @@ fn named(key: &str) -> (&str, u64) {
         .unwrap_or((key, 0))
 }
 
+/// The name of the owner of the notification centre `key`. A name may hold a
+/// `#` of its own: only a generation at its end is taken off.
+pub(crate) fn owner_name(key: &str) -> &str {
+    named(key).0
+}
+
 impl Reader {
     /// Whether the events of `topic` are for somebody of their role: those of
     /// tasks name nothing a rule could be asked about, and are for who reads

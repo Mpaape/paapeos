@@ -9,7 +9,7 @@
 
 use super::{clean_to, unavailable, AppError, AppEventIn, Apps};
 use crate::comms::{clean, fill, Comms, CommsError};
-use crate::events::Notifier;
+use crate::events::{owner_name, Notifier};
 use data_encoding::HEXLOWER;
 use paapeos_core::access::Level as Reach;
 use paapeos_core::apps::{
@@ -229,11 +229,10 @@ impl PersonalNotices {
         let Some(comms) = &self.comms else {
             return;
         };
-        let person = centre.split_once('#').map_or(centre, |(name, _)| name);
         let message = Message {
             kind: MessageKind::Notice,
             priority,
-            recipient: Recipient::User(person.to_owned()),
+            recipient: Recipient::User(owner_name(centre).to_owned()),
             subject,
             text: self
                 .texts
