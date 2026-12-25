@@ -335,7 +335,8 @@
                 "cards",
                 "notice",
                 "chart",
-                "form"
+                "form",
+                "days"
               ]
             }
           },

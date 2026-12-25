@@ -147,6 +147,41 @@ was written in one field is why the action fails, answer
 sentence is read under that field, with what was written still there. Write it in
 `caller.lang`, for the person who reads it.
 
+### A list a person reads at a glance
+
+`row(title)` makes a card for a `cards` block of style `row`:
+
+```rust
+use paapeos_app_sdk::ui::Mark;
+use paapeos_app_sdk::{row, RowExt};
+
+row("Walk").mark(Mark::Active).value("3 of 5 km").progress("How far", 60.0)
+```
+
+`days(title, first, series)` is a board of days and `chart_by(every, first, ..)` a
+chart by days, weeks or months. You say which day is the first; paapeOS writes
+every name and summary in the reader's language
+([how each is drawn](../reference/blocks.md#cards)).
+
+### Telling one person
+
+Build every event with `AppEvent::new`. `for_person` makes it a notice for the
+person whose key `caller.person` gave you, and `opens` says where it leads:
+
+```rust
+use paapeos_app_sdk::AppEvent;
+
+self.events.append(
+    AppEvent::new("due", "lease", "The lease ends on Friday.")
+        .for_person(person)
+        .opens("unread", None),
+);
+```
+
+Only they read it, once they turned **Notices for me** on for your app. Keep the
+title of the event in the manifest free of anything personal: it is what a
+message outside paapeOS says ([the rules](../reference/app-manifest.md#a-notice-for-one-user)).
+
 ### Places
 
 The example has screens of its own besides its table in the section: the manifest

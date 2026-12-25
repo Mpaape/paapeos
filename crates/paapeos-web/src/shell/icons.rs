@@ -8,6 +8,7 @@
 //! never put markup on a page.
 
 use maud::{html, Html};
+use paapeos_core::presentation::icons::ROW_ICONS;
 use paapeos_core::service::Capability;
 
 /// An app's icon.
@@ -274,6 +275,37 @@ pub(crate) fn glyph(name: &str) -> (&'static str, &'static str) {
         "launcher" => {
             r##"<circle cx="6" cy="6" r="2.15" fill="#e5503c"/><circle cx="12" cy="6" r="2.15" fill="#e08e0b"/><circle cx="18" cy="6" r="2.15" fill="#0b8079"/><circle cx="6" cy="12" r="2.15" fill="#2a6fe0"/><circle cx="12" cy="12" r="2.15" fill="#6a4de0"/><circle cx="18" cy="12" r="2.15" fill="#d83a5a"/><circle cx="6" cy="18" r="2.15" fill="#48525c"/><circle cx="12" cy="18" r="2.15" fill="#39b8b0"/><circle cx="18" cy="18" r="2.15" fill="#f2a31b"/>"##
         }
+        // What a row of an app is about (ADR 87).
+        "calendar" => {
+            r#"<rect class="a" x="3.4" y="5" width="17.2" height="15.6" rx="3"/><path class="b" d="M6.4 5h11.2a3 3 0 0 1 3 3v1.8H3.4V8a3 3 0 0 1 3-3z"/><path class="k" d="M8 3.4v3M16 3.4v3M8 14.6h3.4"/>"#
+        }
+        "language" => {
+            r#"<path class="a" d="M4.5 3.6h15A1.5 1.5 0 0 1 21 5.1v10a1.5 1.5 0 0 1-1.5 1.5H11l-4.5 3.8v-3.8h-2A1.5 1.5 0 0 1 3 15.1v-10a1.5 1.5 0 0 1 1.5-1.5z"/><path class="k" d="m8.4 13.2 3.6-7 3.6 7M9.6 11h4.8"/>"#
+        }
+        "meal" => {
+            r#"<circle class="a" cx="13.4" cy="12.4" r="7.6"/><circle class="b" cx="13.4" cy="12.4" r="3.6"/><path class="k" d="M3.6 4v4.2M3.6 20.4V8.2"/>"#
+        }
+        "pulse" => {
+            r#"<rect class="a" x="2.8" y="4.5" width="18.4" height="15" rx="3.5"/><path class="k" d="M5.6 12.4h3l1.8-4 3.2 7.6 1.9-3.6h2.9"/>"#
+        }
+        "ruler" => {
+            r#"<rect class="a" x="2.6" y="7.4" width="18.8" height="9.2" rx="2.2"/><path class="k" d="M6.6 7.8v3M10.2 7.8v4.6M13.8 7.8v3M17.4 7.8v4.6"/>"#
+        }
+        "scale" => {
+            r#"<rect class="a" x="3.4" y="3.8" width="17.2" height="16.4" rx="3.6"/><path class="b" d="M7 11.4a5 5 0 0 1 10 0z"/><path class="g" d="m11.4 11.4 1.9-3.3.9.5-1.3 2.8z"/>"#
+        }
+        "sleep" => {
+            r#"<path class="b" d="M18.6 15.6A8 8 0 0 1 8.9 5a8 8 0 1 0 9.7 10.6z"/><path class="s" d="M14.6 4.6h5l-5 5.4h5"/>"#
+        }
+        "target" => {
+            r#"<circle class="a" cx="12" cy="12" r="9"/><circle class="s" cx="12" cy="12" r="5.4"/><circle class="b" cx="12" cy="12" r="2.4"/>"#
+        }
+        "tool" => {
+            r#"<path class="a" d="m10.7 10.3 3 3-6.3 6.5a2.1 2.1 0 0 1-3-3z"/><path class="b" d="M20.5 7.2a5 5 0 0 1-6.9 5.7 5 5 0 0 1 3.3-9.3l-2.7 2.9.5 2.7 2.7.5z"/>"#
+        }
+        "training" => {
+            r#"<rect class="a" x="2.2" y="8.8" width="3.2" height="6.4" rx="1.3"/><rect class="a" x="18.6" y="8.8" width="3.2" height="6.4" rx="1.3"/><rect class="b" x="5.4" y="6.4" width="3.6" height="11.2" rx="1.5"/><rect class="b" x="15" y="6.4" width="3.6" height="11.2" rx="1.5"/><path class="k" d="M9 12h6"/>"#
+        }
         // The requests of films and series, in the colours of the media.
         "requests" => {
             r#"<rect class="a" x="3" y="5" width="18" height="14" rx="3"/><path class="k" d="M12 8v7M9 12.4l3 3 3-3"/>"#
@@ -327,12 +359,42 @@ pub(crate) fn glyph(name: &str) -> (&'static str, &'static str) {
         "projects" => "projects",
         "updates" => "updates",
         "photos" => "photos",
+        "calendar" => "calendar",
+        "language" => "language",
+        "meal" => "meal",
+        "pulse" => "pulse",
+        "ruler" => "ruler",
+        "scale" => "scale",
+        "sleep" => "sleep",
+        "target" => "target",
+        "tool" => "tool",
+        "training" => "training",
         "launcher" => "launcher",
         "search" => "search",
         "sign-out" => "sign-out",
         _ => "app",
     };
     (canonical, inside)
+}
+
+/// Every icon a row may name ([`ROW_ICONS`]) and the neutral shape, in one
+/// drawing the shell reads once: a `symbol` each, whose class is the tile's.
+/// One without a drawing has that of the name in its class.
+pub(crate) fn sheet() -> &'static str {
+    static SHEET: std::sync::LazyLock<String> = std::sync::LazyLock::new(|| {
+        let mut out = String::from("<svg xmlns=\"http://www.w3.org/2000/svg\">");
+        for name in ROW_ICONS.into_iter().chain(["neutral"]) {
+            let (canonical, inside) = glyph(name);
+            let own = canonical == name || glyph(canonical).1 != inside;
+            let inside = if own { inside } else { "" };
+            out.push_str(&format!(
+                "<symbol id=\"{name}\" class=\"{canonical}\">{inside}</symbol>"
+            ));
+        }
+        out.push_str("</svg>");
+        out
+    });
+    &SHEET
 }
 
 /// An app's tile.
@@ -550,6 +612,27 @@ mod tests {
             }
         }
         assert!(seen > 5, "the guides name icons");
+    }
+
+    #[test]
+    fn every_icon_a_row_may_name_is_drawn_and_no_other_is() {
+        let sheet = sheet();
+        for name in ROW_ICONS {
+            assert_ne!(glyph(name).0, "neutral", "{name}");
+            assert!(sheet.contains(&format!("<symbol id=\"{name}\"")), "{name}");
+        }
+        for name in ["bed", "neutral", "Sleep", ""] {
+            assert_eq!(glyph(name).0, "neutral", "{name}");
+        }
+        // An alias says whose drawing it has; what has its own keeps it.
+        assert!(sheet.contains("<symbol id=\"wallet\" class=\"finance\"></symbol>"));
+        assert!(sheet.contains("<symbol id=\"requests\" class=\"media\"><rect"));
+        for name in [
+            "calendar", "language", "meal", "pulse", "ruler", "scale", "sleep", "target", "tool",
+            "training",
+        ] {
+            assert_eq!(glyph(name).0, name);
+        }
     }
 
     #[test]

@@ -348,6 +348,13 @@ pub(crate) fn render(input: &PageInput<'_>) -> Html {
         ("secret_leave", "shell.secret.leave"),
         ("secret_stay", "shell.secret.stay"),
         ("secret_go", "shell.secret.go"),
+        ("mark_todo", "mark.todo"),
+        ("mark_done", "mark.done"),
+        ("mark_active", "mark.active"),
+        ("mark_waiting", "mark.waiting"),
+        ("days_done", "days.done"),
+        ("days_rest", "days.rest"),
+        ("days_none", "days.none"),
         ("add_device", "shell.add_device"),
         ("add_open", "add.open"),
         ("add_qr_only", "add.qr_only"),
@@ -444,6 +451,8 @@ pub(crate) fn render(input: &PageInput<'_>) -> Html {
         (state.to_string(), serde_json::Value::String(words))
     });
     texts.insert("requests".into(), requests.into_iter().collect());
+    let week = paapeos_core::presentation::days::SHORT_DAYS.map(|key| tx.t(key));
+    texts.insert("week".into(), json!(week));
     if input.its_own {
         texts.insert("its_own".into(), tx.t("notices.its_own").into());
     }

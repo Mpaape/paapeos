@@ -11,7 +11,7 @@ use axum::http::{header, HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
 use axum::{Json, Router};
-use paapeos_core::apps::Manifest;
+use paapeos_core::apps::{Manifest, Version};
 use serde::Deserialize;
 use serde_json::json;
 use std::collections::VecDeque;
@@ -359,6 +359,13 @@ fn remember<A>(shared: &Shared<A>, key: String, answer: ActionAnswer) {
     }
 }
 
+/// Whether the server that asks keeps an event for one person to that person:
+/// 0.16.0 and those before it publish it.
+fn tells_one_person(caller: &Caller) -> bool {
+    let version = caller.core_version.as_deref().map(str::parse::<Version>);
+    matches!(version, Some(Ok(version)) if (version.major, version.minor) >= (0, 17))
+}
+
 #[derive(Deserialize)]
 struct After {
     #[serde(default)]
@@ -375,7 +382,14 @@ async fn events<A: App>(
         Err(refused) => return refused,
     };
     match shared.app.events(&caller, &query.after).await {
-        Ok(answer) => Json(answer).into_response(),
+        Ok(mut answer) => {
+            // An older server would publish what is for one person. It is left
+            // out, and the cursor still moves past it.
+            if !tells_one_person(&caller) {
+                answer.events.retain(|event| event.person.is_none());
+            }
+            Json(answer).into_response()
+        }
         Err(error) => failure(&error),
     }
 }
@@ -522,6 +536,42 @@ kinds = ["greeting"]
                     })
                     .collect(),
             })
+        }
+    }
+
+    /// An older paapeOS knows no person in an event, and would publish it.
+    #[tokio::test]
+    async fn an_older_server_is_not_told_what_is_for_one_person() {
+        let (router, hello) = app();
+        hello.log.push("waved", "1", "Someone waved.", None);
+        let mine = crate::AppEvent::new("waved", "2", "You waved.").for_person("4f1c");
+        hello.log.append(mine);
+        let asked = async |version: Option<&str>| {
+            let mut request =
+                Request::get("/paapeos/v1/events?after=").header("authorization", "Bearer s3cret");
+            if let Some(version) = version {
+                request = request.header(crate::HEADER_VERSION, version);
+            }
+            let request = request.body(Body::empty()).unwrap();
+            let answer = router.clone().oneshot(request).await.unwrap();
+            let body = axum::body::to_bytes(answer.into_body(), 10_000).await;
+            serde_json::from_slice::<EventsAnswer>(&body.unwrap()).unwrap()
+        };
+        let whole = asked(Some("0.17.0")).await;
+        assert_eq!(whole.events.len(), 2);
+        assert_eq!(whole.events[1].person.as_deref(), Some("4f1c"));
+        assert_eq!(asked(Some("1.0.0")).await, whole);
+        for older in [
+            Some("0.16.0"),
+            Some("0.16.9"),
+            Some("0.15.0"),
+            Some("0.9.12"),
+            Some("new"),
+            None,
+        ] {
+            let page = asked(older).await;
+            assert_eq!(page.events, whole.events[..1], "{older:?}");
+            assert_eq!(page.next, whole.next, "the cursor moves past it");
         }
     }
 
