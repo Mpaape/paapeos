@@ -210,7 +210,6 @@ impl Lab {
 /// An account is a way in that nothing done to a device takes back (ADR 84):
 /// one that was let in today gives none, to a new member either.
 #[tokio::test]
-#[ignore = "does not hold yet: a new member is added with an account on the first day"]
 async fn a_device_let_in_today_gives_nobody_an_account() {
     let lab = with_settings(PEOPLE).await;
     let browser = lab.ana().await;
