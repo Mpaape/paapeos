@@ -438,7 +438,6 @@ async fn the_users_that_an_undone_device_added_go_with_it() {
 
 /// The person who names themselves presses twice: one administrator is made.
 #[tokio::test]
-#[ignore = "does not hold yet: two requests at once make two, without the script of the page"]
 async fn the_first_administrator_is_made_once() {
     let lab = with_settings("").await;
     assert!(lab.auth.in_setup());

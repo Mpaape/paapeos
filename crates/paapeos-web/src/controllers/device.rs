@@ -1539,6 +1539,7 @@ pub(crate) async fn administrator(
     let Some(waiting) = WaitingCookie::of(&headers) else {
         return Redirect::to("/login").into_response();
     };
+    let _turn = state.auth.turn_to_found().await;
     if !state.auth.founding(&waiting.device_code).await {
         // Over, or never let in: its own page says which.
         return Redirect::to(crate::auth::DEVICE_LOGIN_PATH).into_response();

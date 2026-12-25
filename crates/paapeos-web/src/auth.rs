@@ -789,6 +789,9 @@ pub struct Auth {
     /// before is found and ends too, and what comes after finds its session
     /// ended.
     letting_in: Arc<tokio::sync::RwLock<()>>,
+    /// Held by whoever makes the first administrator, from the look at whether
+    /// there is one to the opening of their session.
+    founding: Arc<tokio::sync::Mutex<()>>,
 }
 
 impl Default for Auth {
@@ -813,6 +816,7 @@ impl Default for Auth {
             passes: None,
             passwords: None,
             letting_in: Arc::default(),
+            founding: Arc::default(),
         }
     }
 }
@@ -933,6 +937,7 @@ impl Auth {
             passes: None,
             passwords: None,
             letting_in: Arc::default(),
+            founding: Arc::default(),
             mode: settings.mode,
             policy,
             tokens,
@@ -3446,6 +3451,12 @@ impl Auth {
             }
             _ => false,
         }
+    }
+
+    /// The turn of whoever makes the first administrator: a button pressed
+    /// twice finds, the second time, that there is one.
+    pub(crate) async fn turn_to_found(&self) -> tokio::sync::MutexGuard<'_, ()> {
+        self.founding.lock().await
     }
 
     /// The first administrator is the person `name` of the roster now: opens
