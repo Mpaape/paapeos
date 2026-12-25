@@ -739,9 +739,9 @@ async fn an_app_on_the_sdk_alone_is_built_checked_installed_and_used() {
     };
     assert_eq!(rows[0][0], Cell::text("Maps"));
 
-    bytes_go_in_and_come_back(&lab, work.path()).await;
-
     its_places_open_through_a_real_server(&lab).await;
+
+    bytes_go_in_and_come_back(&lab, work.path()).await;
 
     if let Some(author) = author {
         app_repository::follow_the_first_guide(author, &lab, &url, &secret_file).await;
