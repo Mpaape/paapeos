@@ -742,8 +742,17 @@ async fn a_page_opened_over_http_goes_to_https_and_everything_else_is_refused() 
         assert_eq!(page.status, StatusCode::PERMANENT_REDIRECT, "{path}");
         assert_eq!(page.location(), format!("{AT}{path}"));
         assert!(!page.headers.contains_key("strict-transport-security"));
-        assert!(!page.headers.contains_key(header::SET_COOKIE));
         assert_eq!(page.headers["cache-control"], "no-store");
+        // Nobody goes round: whoever was there and is back is shown the page.
+        let went = page.cookie("paapeos_went_to_https").expect("a mark");
+        assert!(went.1.contains("Max-Age=10"), "{}", went.1);
+        let back = [OPENS, ("cookie", went.0.as_str())];
+        let back = from("GET", path, &back).await;
+        assert_ne!(back.status, StatusCode::PERMANENT_REDIRECT, "{path}");
+        // A form it holds is not taken in clear for all that.
+        let form = [OPENS, FORM, ("cookie", went.0.as_str())];
+        let form = from("POST", "/login", &form).await;
+        assert_eq!(form.json()["kind"], "https_required");
     }
     let bearer = format!("Bearer {OPERATOR}");
     let program = [("authorization", bearer.as_str())];
@@ -761,6 +770,13 @@ async fn a_page_opened_over_http_goes_to_https_and_everything_else_is_refused() 
         assert!(refused.location().is_empty());
         assert!(!refused.headers.contains_key(header::SET_COOKIE));
     }
+    // Forwarded, the message itself says what the proxy has to do: a program
+    // may show nothing else of the answer.
+    let said = [program[0], ("x-forwarded-proto", "http")];
+    let refused = from("GET", "/api/v1/whoami", &said).await.json();
+    let message = refused["message"].as_str().unwrap().to_string();
+    assert!(message.starts_with(&format!("Use HTTPS: {AT}")));
+    assert!(message.contains("X-Forwarded-Proto: https"), "{message}");
     // What says that the server is alive answers as before.
     assert_eq!(from("GET", "/healthz", &[]).await.status, StatusCode::OK);
     let probe = [("user-agent", "paapeos/0.1"), OPENS];
@@ -1020,6 +1036,8 @@ async fn an_unknown_certificate_is_dealt_with_before_the_browser_warns() {
         "/trust/house.mobileconfig",
         "/assets/gate.css",
         "/assets/gate.js",
+        "/theme.css",
+        "/shell/wallpapers/night-city.webp",
     ] {
         let file = call_from(&server, DEVICE_AT, "GET", path, &[], "").await;
         assert_eq!(file.status, StatusCode::OK, "{path}");
@@ -1029,6 +1047,11 @@ async fn an_unknown_certificate_is_dealt_with_before_the_browser_warns() {
         let refused = call_from(&server, DEVICE_AT, "GET", path, &with, "").await;
         assert_eq!(refused.status, StatusCode::BAD_REQUEST, "{path}");
     }
+    // The theme is the server's: a person's is not drawn in clear.
+    let (cookie, _) = sign_in(&server, OPERATOR, PHONE, true).await;
+    let held = [("cookie", cookie.as_str())];
+    let theirs = call_from(&server, DEVICE_AT, "GET", "/theme.css", &held, "").await;
+    assert_eq!(theirs.status, StatusCode::BAD_REQUEST);
     let form = call_from(&server, DEVICE_AT, "POST", "/login", &[OPENS, FORM], "a=b").await;
     assert_eq!(form.json()["kind"], "https_required");
 }
