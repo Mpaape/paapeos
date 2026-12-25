@@ -133,6 +133,18 @@ jobs:
           run --list | tee "$RUNNER_TEMP/tests"
           if ! grep -q ': test$' "$RUNNER_TEMP/tests"; then echo "::error::$SUITE has no test named $FILTER"; exit 1; fi
           run --nocapture
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: paapeos-android-release-throwaway-key
+          path: ${{ runner.temp }}/live/client
+          if-no-files-found: ignore
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: paaped-x86_64-linux-musl
+          path: ${{ runner.temp }}/live/server/paaped
+          if-no-files-found: ignore
       - name: What the containers said
         if: failure()
         run: |
