@@ -270,6 +270,13 @@ fn code_of(page: &str) -> String {
         .collect()
 }
 
+/// Whether `text` has `code` as a number of its own: 19 is not said by the
+/// address 192.168.0.41.
+fn says(text: &str, code: &str) -> bool {
+    text.split_whitespace()
+        .any(|word| word.trim_matches(|c: char| !c.is_ascii_digit()) == code)
+}
+
 /// Another code of as many digits.
 fn other_than(code: &str) -> String {
     let next = code.parse::<u32>().unwrap() + 1;
@@ -304,7 +311,7 @@ async fn a_new_server_lets_its_first_administrator_in_with_its_own_command() {
         listed.contains(NEAR) && listed.contains("Administrator"),
         "{listed}"
     );
-    assert!(!listed.contains(&format!(" {code}")), "{listed}");
+    assert!(!says(&listed, &code), "{listed}");
     let (end, said) = server.approve(&[&code]).await;
     assert_eq!(end, 0, "{said}\n{}", server.log());
 

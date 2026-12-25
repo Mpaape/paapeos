@@ -1,7 +1,8 @@
 name: release
 
-# Pushing a tag vX.Y.Z runs the CI checks, then builds the binaries, the
-# signed multi-architecture image and the GitHub release. A tag
+# Pushing a tag vX.Y.Z builds the programs while the CI checks of that commit
+# end, and signs and publishes them, with the multi-architecture image, only
+# after every check passed. A tag
 # android-vX.Y.Z builds, signs and publishes the Android client alone, with
 # the whole update index (ADR 59). A version with a "-", such as 1.0.0-rc.1,
 # is a pre-release: published, and the latest of nothing. Nothing is published
@@ -74,16 +75,62 @@ jobs:
           if [[ "$version" == *-* ]]; then prerelease=true; else prerelease=false; fi
           echo "prerelease=$prerelease" >> "$GITHUB_OUTPUT"
 
+  tested:
+    # A push to main runs every check on the commit it brings, which is the one
+    # a tag names. They are waited for here, not run a second time beside it:
+    # the two took each other's machines, and nothing was built meanwhile.
+    name: the checks of this commit on main
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    permissions:
+      actions: read
+    outputs:
+      # `true` when they passed. Empty when main has no such run, or one that
+      # was cancelled: `checks` runs them then.
+      passed: ${{ steps.main.outputs.passed }}
+    steps:
+      - name: Wait for them
+        id: main
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          runs="repos/$GITHUB_REPOSITORY/actions/workflows/ci.yml/runs?branch=main&event=push&head_sha=$GITHUB_SHA&per_page=1"
+          none=0
+          while :; do
+            said=$(gh api "$runs" --jq '.workflow_runs[0] // {} | "\(.status // "none") \(.conclusion // "")"') || said="unread "
+            case "$said" in
+              "completed success")
+                echo "passed=true" >> "$GITHUB_OUTPUT"
+                exit 0 ;;
+              "completed cancelled" | "completed skipped" | "completed stale")
+                echo "::notice::the checks of this commit were not finished on main: they run here"
+                exit 0 ;;
+              "completed "*)
+                echo "::error::the checks of this commit did not pass on main ($said)"
+                exit 1 ;;
+              "none ")
+                # The tag may arrive a moment before the run begins.
+                none=$((none + 1))
+                if [ "$none" -ge 8 ]; then
+                  echo "::notice::main has no checks of this commit: they run here"
+                  exit 0
+                fi ;;
+            esac
+            sleep 15
+          done
+
   checks:
     # The same checks as every push: format, lint, tests, doc-tests, docs,
-    # cargo-deny, minimum Rust and the builds on Linux, macOS and Windows.
+    # cargo-deny, minimum Rust and the builds on Linux and Windows.
+    needs: tested
+    if: needs.tested.outputs.passed != 'true'
     uses: ./.github/workflows/ci.yml
     permissions:
       contents: read
 
   server:
     name: paaped ${{ matrix.arch }}
-    needs: [meta, checks]
+    needs: [meta]
     if: needs.meta.outputs.program == 'all'
     runs-on: ubuntu-latest
     permissions:
@@ -129,7 +176,7 @@ jobs:
 
   cli:
     name: paapeos and paapeos-agent ${{ matrix.target }}
-    needs: [meta, checks]
+    needs: [meta]
     if: needs.meta.outputs.program == 'all'
     runs-on: ${{ matrix.os }}
     permissions:
@@ -253,7 +300,7 @@ jobs:
     # that names resolve through the system. The NDK is the one of ci.yml's
     # client job.
     name: paapeos-agent aarch64-linux-android
-    needs: [meta, checks]
+    needs: [meta]
     if: needs.meta.outputs.program == 'all'
     runs-on: ubuntu-latest
     permissions:
@@ -305,7 +352,7 @@ jobs:
     # no static musl build on Linux, but one on an older glibc (2.35), for
     # the distributions that came after it. No Debian or RPM package.
     name: paapeos-desktop ${{ matrix.target }}
-    needs: [meta, checks]
+    needs: [meta]
     if: needs.meta.outputs.program == 'all'
     runs-on: ${{ matrix.os }}
     permissions:
@@ -378,7 +425,7 @@ jobs:
     # key is only where nothing is built. The artifact is not called
     # release-*, so that no job that publishes picks it up.
     name: client for Android
-    needs: [meta, checks]
+    needs: [meta]
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -404,7 +451,7 @@ jobs:
     # The television's module as one file (ADR 38, ADR 46): `paapeos tv pack`
     # makes a Samsung television's package from it, on its owner's computer.
     name: television module
-    needs: [meta, checks]
+    needs: [meta]
     if: needs.meta.outputs.program == 'all'
     runs-on: ubuntu-latest
     permissions:
@@ -463,7 +510,7 @@ jobs:
     # repository without the key publishes its release without the packages,
     # and no release of the client alone.
     name: sign the client for Android
-    needs: [meta, android, android-tv]
+    needs: [meta, tested, checks, android, android-tv]
     # The television's job is skipped for a release of the phone's client.
     if: ${{ !cancelled() && !failure() }}
     runs-on: ubuntu-latest
@@ -617,8 +664,8 @@ jobs:
     # with the packages. Without the secret there is none, and the release
     # goes on: docs/how-to/publish-a-release.md.
     name: APT and DNF metadata
-    needs: [meta, debian, rpm]
-    if: needs.meta.outputs.program == 'all'
+    needs: [meta, tested, checks, debian, rpm]
+    if: ${{ !cancelled() && !failure() && needs.meta.outputs.program == 'all' }}
     runs-on: ubuntu-latest
     # Where the key is: only the tags of a release reach it.
     environment: repository-signing
@@ -657,8 +704,8 @@ jobs:
 
   image:
     name: container image
-    needs: [meta, server]
-    if: needs.meta.outputs.program == 'all'
+    needs: [meta, tested, checks, server]
+    if: ${{ !cancelled() && !failure() && needs.meta.outputs.program == 'all' }}
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -826,7 +873,7 @@ jobs:
     # Signs and publishes: downloads, checksums, cosign and the upload, and
     # nothing that builds or restores a cache while it holds the token.
     name: GitHub release
-    needs: [meta, server, cli, agent-android, android-tv, android-sign, tv-module, desktop, debian, rpm, repositories, image, manifests]
+    needs: [meta, tested, checks, server, cli, agent-android, android-tv, android-sign, tv-module, desktop, debian, rpm, repositories, image, manifests]
     if: ${{ !cancelled() && !failure() }}
     runs-on: ubuntu-latest
     permissions:

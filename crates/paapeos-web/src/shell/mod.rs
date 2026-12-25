@@ -797,8 +797,19 @@ pub(crate) async fn shell_page(
     };
     let services: &[paapeos_core::service::ServiceStatus] = if lab { &services } else { &[] };
     let devices = devices_of(&state, &caller, &headers).await;
+    // As the Devices page offers it: to a person, from a session of their own.
+    let password = caller
+        .principal
+        .as_ref()
+        .filter(|who| {
+            caller.is_person()
+                && caller.session.is_some()
+                && state.auth.may_choose_password(who, caller.first_day)
+        })
+        .and_then(|who| state.auth.has_password(&who.name));
     let markup = page::render(&page::PageInput {
         devices,
+        password,
         lang,
         i18n,
         site: &state.server.title,

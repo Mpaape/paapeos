@@ -326,6 +326,7 @@
     if (id === 'theme-dark' || id === 'theme-light') return setTheme(id === 'theme-dark' ? 'dark' : 'light');
     if (id === 'theme-toggle') return setTheme(getComputedStyle(document.documentElement).getPropertyValue('--base').trim() === 'dark' ? 'light' : 'dark');
     if (id === 'classic') { location.href = '/overview'; return; }
+    if (id === 'password') { location.href = '/password'; return; }
     if (id === 'sign-out') {
       const form = $('#menu').content.querySelector('form[action="/logout"]');
       if (form) { const sent = form.cloneNode(true); sent.hidden = true; document.body.append(sent); sent.submit(); }
@@ -2993,7 +2994,8 @@
     const change = link(T.change, () => { if (request.change) location.assign(request.change); else changing(request, set); });
     row.append(change);
     const what = Object.assign({}, set.user ? { user: set.user } : {}, set.role ? { role: set.role } : {}, set.today ? { today: true } : {});
-    const zone = [h('p', { class: 'dv-meta' }, request.meta), row];
+    /* each part whole, and the dot between two never at the beginning or the end of a line */
+    const zone = [h('p', { class: 'dv-meta' }, ...String(request.meta).split(' \u00b7 ').map(part => h('span', {}, part))), row];
     let acts, box;
     if (request.prove) {
       /* a program that may act: who approves confirms who they are first, on a page of its own */

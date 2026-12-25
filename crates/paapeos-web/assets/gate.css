@@ -96,6 +96,8 @@ b { color: var(--ink); font-weight: 650; }
 /* A name and what it is, on one line where it fits. */
 .fact { display: flex; flex-wrap: wrap; column-gap: var(--g3); }
 .fact b { min-width: 0; overflow-wrap: anywhere; }
+/* A sentence below a labelled line is another thing: it stands apart from it. */
+.zone .fact + p { margin-top: var(--g1); }
 .label { display: block; margin-top: var(--g4); color: var(--soft); font-size: 14px; line-height: 20px; font-weight: 600; }
 .zone .label { margin-top: var(--g4); }
 .asks .zone .label { color: var(--ink); font-size: 16px; line-height: 24px; font-weight: 650; }
@@ -195,6 +197,9 @@ details code { overflow-wrap: anywhere; font-size: 13px; }
   .asks .zone .label { font-size: 15px; }
   .zone .meta, .zone .problem { font-size: 14px; }
   .line code { font-size: 12px; }
+  /* The application's name stays on one line beside its button. */
+  .offer { gap: var(--g2); }
+  .offer i { padding: 0 var(--g3); }
 }
 /* The wordmark stands where the whole head and it have room over the panel,
    so each frame has its own limit: the head ends at 290 units, and 68 more
