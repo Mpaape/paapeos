@@ -4472,6 +4472,12 @@ fn as_an_android_phone(browser: &mut Browser, more: &[(&str, &str)]) {
         "Emulation.setUserAgentOverride",
         serde_json::json!({"userAgent": ANDROID, "acceptLanguage": "pt"}),
     );
+    // What is said here is the page's. The service worker is not the page:
+    // once it is there it asks for the next one as the computer it runs on.
+    browser.call(
+        "Page.addScriptToEvaluateOnNewDocument",
+        serde_json::json!({"source": "delete Navigator.prototype.serviceWorker"}),
+    );
 }
 
 /// Waits for the page called `title`, which is no wider than the phone and
