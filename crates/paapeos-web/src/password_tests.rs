@@ -113,9 +113,17 @@ async fn a_name_and_a_password_open_a_session_with_no_other_device() {
         .unwrap()
         .with_sessions(store.clone(), store.clone(), true)
         .with_passwords(store.clone(), store.clone());
+    let people = |raw: &str| {
+        let table = toml::from_str(raw).unwrap();
+        after.set_roster(paapeos_core::roster::Roster::from_table(&table).unwrap());
+    };
+    people(PEOPLE);
     assert!(!after.takes_passwords());
     after.remember_passwords().await;
     assert!(after.takes_passwords());
+    // Whose password it was is gone: nobody is asked for one.
+    people("[people.bo]\nrole = \"operator\"\n");
+    assert!(!after.takes_passwords());
 }
 
 #[tokio::test]

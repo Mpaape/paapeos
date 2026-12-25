@@ -1141,9 +1141,12 @@ impl Auth {
     /// Whether the sign-in page asks for a name and a password: some user
     /// has one, and a session can be opened.
     pub(crate) fn takes_passwords(&self) -> bool {
-        self.mode != AuthMode::Open
-            && self.sessions.is_some()
-            && self.passwords.as_ref().is_some_and(|kept| kept.any())
+        let (Some(passwords), Some(_), Ok(roster)) =
+            (&self.passwords, &self.sessions, self.roster.read())
+        else {
+            return false;
+        };
+        self.mode != AuthMode::Open && passwords.any(roster.people().map(Holder::from))
     }
 
     /// Whether the user `name` may have a password: `Some(true)` when they
@@ -3740,11 +3743,7 @@ fn note(wrong: &mut Option<SessionError>, error: SessionError) -> Result<(), Ses
 
 /// The user `name` of `roster`, as passwords know them.
 fn holder_in<'a>(roster: &'a Roster, name: &str) -> Option<Holder<'a>> {
-    let person = roster.get(name)?;
-    Some(Holder {
-        name: &person.name,
-        generation: person.generation,
-    })
+    roster.get(name).map(Holder::from)
 }
 
 /// Who the session `record`, of the person `name` of the roster, is now:

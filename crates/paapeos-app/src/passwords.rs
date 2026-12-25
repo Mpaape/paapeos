@@ -12,6 +12,7 @@ use argon2::password_hash::{PasswordHasher, PasswordVerifier};
 use argon2::Argon2;
 use paapeos_core::model::{time, AuditEvent, AuditOutcome};
 use paapeos_core::ports::{AuditLog, ProviderError, StateStore};
+use paapeos_core::roster::Person;
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, HashMap};
 use std::sync::{Arc, Mutex, PoisonError, RwLock};
@@ -39,7 +40,8 @@ pub const TAKEN_BACK_ACTION: &str = "password.taken_back";
 const AT_ONCE: usize = 2;
 /// How long somebody waits for their turn.
 const TURN: Duration = Duration::from_secs(10);
-/// The most addresses and names counted at once.
+/// The most addresses and names counted at once; those of users are kept
+/// however many they are.
 const COUNTED: usize = 4096;
 /// Where they are kept.
 const PREFIX: &str = "password/";
@@ -115,6 +117,15 @@ pub struct Holder<'a> {
     pub generation: u64,
 }
 
+impl<'a> From<&'a Person> for Holder<'a> {
+    fn from(person: &'a Person) -> Holder<'a> {
+        Holder {
+            name: &person.name,
+            generation: person.generation,
+        }
+    }
+}
+
 /// What is kept of one password.
 #[derive(Serialize, Deserialize)]
 struct Kept {
@@ -146,14 +157,23 @@ impl std::fmt::Debug for Checked {
     }
 }
 
+/// The attempts of one address, or for one name.
+struct Tries {
+    /// When the window began, in unix seconds.
+    since: u64,
+    count: u32,
+    /// Whether they are for a user: these are never forgotten to make room.
+    of_a_user: bool,
+}
+
 /// The passwords of the users of this server.
 pub struct Passwords {
     state: Arc<dyn StateStore>,
     audit: Arc<dyn AuditLog>,
     /// Who has one, by name, with the generation it is of.
     holders: RwLock<BTreeMap<String, u64>>,
-    /// Attempts by address and by name: when the window began, and how many.
-    tries: Mutex<HashMap<String, (u64, u32)>>,
+    /// Attempts by address and by name.
+    tries: Mutex<HashMap<String, Tries>>,
     turns: Semaphore,
     /// What an attempt for nobody is compared with.
     nobody: OnceCell<String>,
@@ -173,7 +193,9 @@ impl Passwords {
         }
     }
 
-    /// Reads who has a password. Called at start.
+    /// Reads who has a password, and makes what an attempt for nobody is
+    /// compared with: made at the first of them, that one would take twice as
+    /// long. Called at start.
     ///
     /// # Errors
     ///
@@ -189,14 +211,13 @@ impl Passwords {
             }
         }
         *self.holders.write().unwrap_or_else(PoisonError::into_inner) = found;
-        Ok(())
+        self.nobody().await.map(drop)
     }
 
-    /// Whether some user has a password: nobody is asked for one before.
-    #[must_use]
-    pub fn any(&self) -> bool {
-        let holders = self.holders.read().unwrap_or_else(PoisonError::into_inner);
-        !holders.is_empty()
+    /// Whether one of `users` has a password: nobody is asked for one before.
+    /// One that is kept of somebody who left is nobody's.
+    pub fn any<'a>(&self, users: impl IntoIterator<Item = Holder<'a>>) -> bool {
+        users.into_iter().any(|who| self.has(who))
     }
 
     /// Whether `who` has one.
@@ -236,7 +257,7 @@ impl Passwords {
         let user = who.map_or(typed.trim(), |who| who.name).to_lowercase();
         let user: String = user.chars().take(LONGEST).collect();
         let user = format!("user {user}");
-        self.count(&place, &user, now)?;
+        self.count(&place, &user, who.is_some(), now)?;
         let kept = match who {
             Some(who) if self.has(who) => self.kept(who.name).await?,
             _ => None,
@@ -318,25 +339,43 @@ impl Passwords {
     }
 
     /// Counts an attempt before it is looked at, so that many at once are
-    /// counted too.
-    fn count(&self, place: &str, user: &str, now: u64) -> Result<(), PasswordError> {
+    /// counted too. `of_a_user` says whether `user` is one. When no more are
+    /// counted, the oldest gives way that is not of a user: names of nobody
+    /// neither shut everybody out nor take the count of a user away.
+    fn count(
+        &self,
+        place: &str,
+        user: &str,
+        of_a_user: bool,
+        now: u64,
+    ) -> Result<(), PasswordError> {
         let mut tries = self.tries.lock().unwrap_or_else(PoisonError::into_inner);
-        tries.retain(|_, (since, _)| now.saturating_sub(*since) < WINDOW);
+        tries.retain(|_, one| now.saturating_sub(one.since) < WINDOW);
         for (key, most) in [(place, TRIES_PER_PLACE), (user, TRIES_PER_USER)] {
-            if let Some((since, count)) = tries.get(key) {
-                if *count >= most {
-                    return Err(PasswordError::TooMany {
-                        wait: WINDOW.saturating_sub(now.saturating_sub(*since)).max(1),
-                    });
-                }
+            if let Some(one) = tries.get(key).filter(|one| one.count >= most) {
+                return Err(PasswordError::TooMany {
+                    wait: WINDOW.saturating_sub(now.saturating_sub(one.since)).max(1),
+                });
             }
         }
-        if tries.len() >= COUNTED {
-            return Err(PasswordError::TooMany { wait: WINDOW });
-        }
-        for key in [place, user] {
-            let (_, count) = tries.entry(key.to_string()).or_insert((now, 0));
-            *count = count.saturating_add(1);
+        for (key, of_a_user) in [(place, false), (user, of_a_user)] {
+            if !tries.contains_key(key) && tries.len() >= COUNTED {
+                let its_own = |other: &str| other == place || other == user;
+                let others = tries
+                    .iter()
+                    .filter(|(other, one)| !one.of_a_user && !its_own(other));
+                let oldest = others.min_by_key(|(_, one)| one.since);
+                if let Some(oldest) = oldest.map(|(other, _)| other.clone()) {
+                    tries.remove(&oldest);
+                }
+            }
+            let one = tries.entry(key.to_string()).or_insert(Tries {
+                since: now,
+                count: 0,
+                of_a_user,
+            });
+            one.count = one.count.saturating_add(1);
+            one.of_a_user |= of_a_user;
         }
         Ok(())
     }
@@ -345,8 +384,8 @@ impl Passwords {
     fn forget(&self, place: &str, user: &str) {
         let mut tries = self.tries.lock().unwrap_or_else(PoisonError::into_inner);
         tries.remove(place);
-        if let Some((_, count)) = tries.get_mut(user) {
-            *count = count.saturating_sub(1);
+        if let Some(one) = tries.get_mut(user) {
+            one.count = one.count.saturating_sub(1);
         }
     }
 
@@ -514,14 +553,14 @@ mod tests {
     async fn the_password_that_was_set_is_the_one_that_is_right() {
         let store = Arc::<MemoryStore>::default();
         let passwords = passwords(&store);
-        assert!(!passwords.any());
+        assert!(!passwords.any([ANA]));
         assert!(passwords
             .right(Some(ANA), "ana", GOOD, "p", 1)
             .await
             .unwrap()
             .is_none());
         passwords.set("ana", ANA, GOOD, None, 1).await.unwrap();
-        assert!(passwords.any() && passwords.has(ANA));
+        assert!(passwords.any([ANA]) && passwords.has(ANA));
         assert!(passwords
             .right(Some(ANA), "ana", GOOD, "p", 1)
             .await
@@ -602,7 +641,7 @@ mod tests {
             generation: 4,
             ..ANA
         };
-        assert!(!passwords.has(another));
+        assert!(!passwords.has(another) && !passwords.any([another]));
         assert!(passwords
             .right(Some(another), "ana", GOOD, "p", 1)
             .await
@@ -617,7 +656,7 @@ mod tests {
         passwords.set("ana", ANA, GOOD, None, 0).await.unwrap();
         for _ in 1..TRIES_PER_PLACE {
             passwords
-                .count("place a", "user ana", 100)
+                .count("place a", "user ana", true, 100)
                 .expect("within the limit");
         }
         assert!(passwords
@@ -644,8 +683,9 @@ mod tests {
     #[test]
     fn attempts_are_counted_by_address_and_by_name() {
         let passwords = passwords(&Arc::default());
-        let count =
-            |place: usize, user: &str| passwords.count(&format!("place {place}"), user, 100);
+        let count = |place: usize, user: &str| {
+            passwords.count(&format!("place {place}"), user, user != "user nobody", 100)
+        };
         // For one user from everywhere at once, the name is what ends.
         for place in 0..TRIES_PER_USER as usize {
             assert_eq!(count(place, "user ana"), Ok(()));
@@ -668,23 +708,53 @@ mod tests {
         passwords.forget("place 300", "user bo");
         assert_eq!(count(300, "user bo"), Ok(()));
         let tries = passwords.tries.lock().unwrap();
-        assert_eq!(tries["user bo"].1, TRIES_PER_PLACE + 1);
+        assert_eq!(tries["user bo"].count, TRIES_PER_PLACE + 1);
     }
 
-    #[test]
-    fn what_is_counted_has_an_end() {
-        let passwords = passwords(&Arc::default());
-        for place in 0..COUNTED {
-            assert_eq!(
-                passwords.count(&format!("place {place}"), &format!("place {place}"), 5),
-                Ok(())
-            );
+    /// Hundreds of addresses that try names of nobody fill what is counted:
+    /// everybody else goes on, and the count of a user stays.
+    #[tokio::test]
+    async fn names_of_nobody_shut_nobody_out_and_take_no_count_away() {
+        let store = Arc::<MemoryStore>::default();
+        let passwords = passwords(&store);
+        let bo = Holder { name: "bo", ..ANA };
+        passwords.set("ana", ANA, GOOD, None, 0).await.unwrap();
+        for place in 0..TRIES_PER_USER {
+            let place = format!("place near {place}");
+            passwords.count(&place, "user bo", true, 100).unwrap();
         }
-        assert!(passwords.count("place new", "place new", 5).is_err());
-        assert_eq!(
-            passwords.count("place new", "place new", 5 + WINDOW),
-            Ok(())
-        );
+        let counted = || passwords.tries.lock().unwrap().len();
+        for attempt in 0..COUNTED * 2 {
+            let place = format!("place far {}", attempt / TRIES_PER_PLACE as usize);
+            let name = format!("user nobody {attempt}");
+            passwords.count(&place, &name, false, 101).unwrap();
+        }
+        assert_eq!(counted(), COUNTED);
+        let right = passwords.right(Some(ANA), "ana", GOOD, "home", 102).await;
+        assert!(right.unwrap().is_some(), "ana comes in");
+        // Whoever guesses the password of bo goes on being counted.
+        let refused = passwords.right(Some(bo), "bo", GOOD, "home", 102).await;
+        assert_eq!(refused, Err(PasswordError::TooMany { wait: 598 }));
+        // An address keeps its own count, however old it is.
+        for attempt in 0..TRIES_PER_PLACE {
+            let name = format!("user other {attempt}");
+            passwords.count("place b", &name, false, 90).unwrap();
+        }
+        let more = passwords.count("place b", "user another", false, 103);
+        assert_eq!(more, Err(PasswordError::TooMany { wait: 587 }));
+        assert!(counted() <= COUNTED);
+        passwords.count("place b", "user b", false, 800).unwrap();
+        assert_eq!(counted(), 2, "ten minutes later all of it is forgotten");
+    }
+
+    /// Made at the first attempt for nobody, that one would take twice as long
+    /// as any other.
+    #[tokio::test]
+    async fn what_nobody_is_compared_with_is_made_at_start() {
+        let store = Arc::<MemoryStore>::default();
+        let passwords = passwords(&store);
+        passwords.load().await.unwrap();
+        assert!(passwords.nobody.initialized());
     }
 
     #[test]
