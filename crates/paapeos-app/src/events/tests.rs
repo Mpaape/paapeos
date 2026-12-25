@@ -652,7 +652,6 @@ async fn what_needs_attention_is_told_to_who_reads_its_source() {
 /// ADR 86: who was let in is told, and can be undone, for a day. Devices that
 /// ask meanwhile, each of which is told too, do not push it out.
 #[tokio::test]
-#[ignore = "does not hold yet: the centre keeps the newest, whatever they are"]
 async fn whoever_was_let_in_today_stays_among_the_notices() {
     let store = Arc::new(MemoryStore::default());
     let bus = bus(&store, 100, 1).await;
