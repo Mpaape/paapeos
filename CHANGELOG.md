@@ -7,6 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.18.0] - 2026-12-25
+
+The Android application behaves on a telephone as its other applications do: it
+was opened and walked on an emulated one before this version, for the first
+time. Whoever waits in vain to sign in finds the way on, and the server's
+address opens the home.
+
 ### Added
 
 - **Approve from the server** stands wherever somebody may wait in vain, on the local network: on the sign-in page, on the page that nobody answered and on the one that expired. Whoever lost every signed-in device finds there the line to run.
@@ -1099,7 +1106,8 @@ Fixes from a review of the sessions and device sign-in before the release:
 - The kind of a provider's error was lost at the edge of the use cases: a failed section held only text. `Section::Failed` now carries a `Failure` (`kind`, `message`), and the JSON of a failed section gains a `kind` field (`timeout`, `unauthorized`, `not_found`, `unreachable`, `invalid`, `unsupported`, `other`) next to `data`, which keeps the message, so existing clients read it as before. `FailureKind::is_transient` tells what may pass if asked again.
 - ZFS pools are counted once, with the space of their datasets; app titles; texts that read well in the singular and the plural.
 
-[Unreleased]: https://github.com/Mpaape/paapeos/compare/v0.17.0...HEAD
+[Unreleased]: https://github.com/Mpaape/paapeos/compare/v0.18.0...HEAD
+[0.18.0]: https://github.com/Mpaape/paapeos/compare/v0.17.0...v0.18.0
 [0.17.0]: https://github.com/Mpaape/paapeos/compare/v0.16.0...v0.17.0
 [0.16.0]: https://github.com/Mpaape/paapeos/compare/v0.15.0...v0.16.0
 [0.15.0]: https://github.com/Mpaape/paapeos/compare/v0.14.0...v0.15.0
