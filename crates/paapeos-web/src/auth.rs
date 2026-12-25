@@ -1259,6 +1259,7 @@ impl Auth {
                     owner_generation: None,
                     approval: None,
                     password_of: checked.came_of.clone(),
+                    first_day: None,
                     remember,
                 },
                 now,
@@ -2006,6 +2007,7 @@ impl Auth {
                     owner_generation: grant.owner_generation,
                     approval: Some(grant.approval),
                     password_of: None,
+                    first_day: None,
                     remember: grant.remember,
                 }
             },
@@ -2076,10 +2078,9 @@ impl Auth {
         let sessions = self.sessions.as_ref().ok_or(OpenError::Unavailable)?;
         let id = random_hex::<16>().map_err(|_| OpenError::NoRandomness)?;
         let secret = random_hex::<32>().map_err(|_| OpenError::NoRandomness)?;
-        let record = sessions
-            .open(make(id, SecretDigest(digest(&secret))), now)
-            .await
-            .map_err(OpenError::Sessions)?;
+        let mut new = make(id, SecretDigest(digest(&secret)));
+        new.first_day = self.first_day_behind(&new, now).await;
+        let record = sessions.open(new, now).await.map_err(OpenError::Sessions)?;
         if record.principal.role == Role::Operator {
             self.administrator_entered().await;
         }
@@ -2089,6 +2090,29 @@ impl Auth {
             }
         }
         Ok((record, secret))
+    }
+
+    /// The first day of the device that `new` came of, while it lasts: the one
+    /// that let it in, or on which its password was chosen.
+    async fn first_day_behind(&self, new: &NewSession, now: u64) -> Option<FirstDay> {
+        let under = new
+            .approval
+            .as_ref()
+            .and_then(|given| given.came_of.as_ref());
+        let under = under.or(new.password_of.as_ref())?;
+        let given = match self.approvals()?.standing(now).await {
+            Ok(given) => given,
+            Err(error) => {
+                eprintln!("paapeos-web: whose device this is could not be read: {error}");
+                return Some(FirstDay { since: now });
+            }
+        };
+        let one = given.into_iter().find(|one| one.approval.id == *under)?;
+        match self.record_of(&one.session).await {
+            Some(record) => FirstDay::of(&record, now),
+            // Signed out for good since: nothing says that it had none.
+            None => Some(FirstDay { since: one.at }),
+        }
     }
 
     /// The live browser session a cookie value names, at `now`, with the
@@ -3622,6 +3646,7 @@ impl Auth {
                     owner_generation: grant.owner_generation,
                     approval: Some(grant.approval.clone()),
                     password_of: None,
+                    first_day: None,
                     remember: grant.remember,
                 },
                 now,

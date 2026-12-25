@@ -197,6 +197,9 @@ pub struct NewSession {
     /// The approval that the password it is opened with came of (see
     /// [`SessionRecord::password_of`]).
     pub password_of: Option<String>,
+    /// The first day of the device that let this one in, or on which its
+    /// password was chosen: no session older than that one ends to make room.
+    pub first_day: Option<FirstDay>,
     /// Whether they asked to stay signed in on this device; a program's
     /// credential always is. Ignored when sessions do not survive a
     /// restart.
@@ -229,6 +232,7 @@ impl NewSession {
             owner_generation: None,
             approval: None,
             password_of: None,
+            first_day: None,
             remember,
         }
     }
@@ -584,7 +588,9 @@ impl Sessions {
     /// one no person may hold (a machine of the pool never has a session);
     /// [`SessionError::TooMany`] beyond [`ActionLimit::burst`] sign-ins a
     /// window with one token (the first one over is recorded);
-    /// [`SessionError::Full`] when [`MAX_SESSIONS`] sessions are open;
+    /// [`SessionError::Full`] when [`MAX_SESSIONS`] sessions are open, or
+    /// when the holder has too many and none is as young as the first day
+    /// that this one came of ([`NewSession::first_day`]);
     /// [`SessionError::Store`] when the store fails; and
     /// [`SessionError::NotAudited`] when the sign-in, or a session ended
     /// to make room, cannot be recorded; the new session is then closed
@@ -629,12 +635,19 @@ impl Sessions {
             .collect();
         let mut open = all.len();
         if own.len() >= MAX_PER_HOLDER {
+            let too_many = own.len() + 1 - MAX_PER_HOLDER;
+            if let Some(day) = new.first_day {
+                own.retain(|record| record.created_at >= day.since);
+            }
+            if own.len() < too_many {
+                return Err(SessionError::Full);
+            }
             own.sort_by(|a, b| {
                 a.last_used_at
                     .cmp(&b.last_used_at)
                     .then_with(|| a.id.cmp(&b.id))
             });
-            for record in own.iter().take(own.len() + 1 - MAX_PER_HOLDER) {
+            for record in own.iter().take(too_many) {
                 if self.store.remove(&record.id).await.map_err(store_error)? {
                     open -= 1;
                     let evicted = self.event(

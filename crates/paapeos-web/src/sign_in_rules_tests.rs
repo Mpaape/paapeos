@@ -413,7 +413,6 @@ async fn an_approval_is_undone_by_whoever_it_is_for_and_for_a_day() {
 /// A device let in today ends no session older than itself, nor does it by
 /// letting others in until their holder has no room left for one.
 #[tokio::test]
-#[ignore = "does not hold yet: room is made without asking about the first day"]
 async fn a_device_let_in_today_makes_no_room_at_the_cost_of_an_older_one() {
     let lab = lab().await;
     let (phone, _) = sign_in(&lab.server, OPERATOR, PHONE, true).await;
