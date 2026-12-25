@@ -18,6 +18,25 @@ use serde::Deserialize;
 use serde_json::json;
 use std::net::SocketAddr;
 
+/// `GET /login/provider/{file}`: what the provider's own button is drawn
+/// with, the same for everybody.
+pub(crate) async fn button_file(
+    State(state): State<Shared>,
+    axum::extract::Path(file): axum::extract::Path<String>,
+) -> Response {
+    let Some(button) = state.auth.sso_button() else {
+        return StatusCode::NOT_FOUND.into_response();
+    };
+    let (kind, bytes) = match file.as_str() {
+        "mark.png" => ("image/png", button.mark),
+        "font.woff2" => ("font/woff2", button.font),
+        "font-OFL.txt" => ("text/plain; charset=utf-8", button.font_licence.as_bytes()),
+        _ => return StatusCode::NOT_FOUND.into_response(),
+    };
+    let kept = (header::CACHE_CONTROL, "public, max-age=86400");
+    ([(header::CONTENT_TYPE, kind), kept], bytes).into_response()
+}
+
 /// The address a request came from, as the limits count it.
 pub(super) type Peer = Option<Extension<ConnectInfo<SocketAddr>>>;
 

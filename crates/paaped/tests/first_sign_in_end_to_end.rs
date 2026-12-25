@@ -630,7 +630,7 @@ async fn a_request_is_answered_on_the_home_and_undone() {
         "{one}"
     );
     let approved = home.let_in(&code).await;
-    assert_eq!(approved["line"], "Bo · Chrome · Android · Member");
+    assert_eq!(approved["line"], "Bo · Member");
     phone.goes_on().await;
     assert_eq!(phone.who().await, ("bo".into(), "member".into()));
 

@@ -9,7 +9,7 @@ use crate::controllers::device::{
 };
 use crate::controllers::pages::expired;
 use crate::controllers::sso;
-use crate::gate_view::{self, Ended, SignIn, With};
+use crate::gate_view::{self, Ended, Over, SignIn, With};
 use crate::views::{self, LoginProblem};
 use crate::{home_of, landing, page, safe_local_path, same_origin, Shared};
 use axum::extract::{Path, Query, State};
@@ -83,8 +83,10 @@ pub(crate) async fn entrance(
             door: state.auth.door(inside).await,
             next: page_of.next,
             provider: state.auth.sso_name(),
+            branded: state.auth.sso_button().map(|button| button.name),
             remembers: state.auth.remembers(),
             by_device: state.auth.has_device_login(),
+            ways: state.auth.ways(inside),
             with,
             problem: page_of.wrong.or(said.filter(|_| !notice)),
             notice: said.filter(|_| notice),
@@ -154,11 +156,26 @@ pub(crate) async fn login_page(
         // It is in already: there is nothing to add.
         return Redirect::to("/").into_response();
     }
+    let plain = [&query.why, &query.who, &query.with, &query.add]
+        .iter()
+        .all(|one| one.is_empty());
+    if let (Some(principal), true, "/") = (&caller.principal, plain, next.as_str()) {
+        // Let in a moment ago and gone back, or an old bookmark: not a form
+        // that looks as if the sign-in had failed.
+        return Redirect::to(&landing(&state, principal.clone(), &next)).into_response();
+    }
     let known = known(&state, &caller, &headers).await;
     if let Known::Undone { name } = &known {
         let cx = state.ctx(&headers, &caller, None);
         let name = state.auth.shown_name(name);
-        let markup = gate_view::ended(&cx, Ended::Removed, &name, &next, false);
+        let over = Over {
+            how: Ended::Removed,
+            name: &name,
+            next: &next,
+            by_server: false,
+            ways: state.auth.ways(false),
+        };
+        let markup = gate_view::ended(&cx, &over);
         return ([(header::SET_COOKIE, SessionCookie::clear())], page(markup)).into_response();
     }
     let other = query.who == "other" || !add.is_empty();

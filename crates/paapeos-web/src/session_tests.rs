@@ -3184,6 +3184,8 @@ mod clients_tests;
 mod connecting_tests;
 #[path = "gate_tests.rs"]
 mod gate_tests;
+#[path = "gate_ways_tests.rs"]
+mod gate_ways_tests;
 #[path = "home_tests.rs"]
 mod home_tests;
 #[path = "known_tests.rs"]

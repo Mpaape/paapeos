@@ -21,7 +21,7 @@ use crate::auth::{
 };
 use crate::controllers::session::{entrance, Entrance};
 use crate::gate_view::known::{self, EnrolView};
-use crate::gate_view::{self, Access, Answered, Ended, For, Wait, With};
+use crate::gate_view::{self, Access, Answered, Ended, For, Over, Wait, With};
 use crate::views::{self, InviteView};
 use crate::{cookie_value, page, qr, same_origin, Shared};
 use axum::extract::{ConnectInfo, FromRequest, Query, Request, State};
@@ -682,7 +682,7 @@ pub(crate) async fn enrol(
 ) -> Response {
     let cx = state.ctx(&headers, &caller, None);
     if caller.principal.is_some() {
-        return enrol_page(&cx, StatusCode::CONFLICT, &EnrolView::SignedIn);
+        return enrol_page(&state, &cx, StatusCode::CONFLICT, &EnrolView::SignedIn);
     }
     // The script comes back here when the ticket is no longer good.
     let view = if query.over.is_some() {
@@ -690,7 +690,12 @@ pub(crate) async fn enrol(
     } else {
         EnrolView::Offer
     };
-    page(known::enrol(&cx, &view, own_authority(&state).await))
+    page(known::enrol(
+        &cx,
+        &view,
+        own_authority(&state).await,
+        state.auth.ways(false),
+    ))
 }
 
 /// Whether the house has a certificate authority of its own: a device that
@@ -700,8 +705,14 @@ pub(crate) async fn own_authority(state: &Shared) -> bool {
     state.service.house_authority().await.is_some()
 }
 
-fn enrol_page(cx: &views::Ctx<'_>, status: StatusCode, view: &EnrolView) -> Response {
-    (status, page(known::enrol(cx, view, false))).into_response()
+fn enrol_page(
+    state: &Shared,
+    cx: &views::Ctx<'_>,
+    status: StatusCode,
+    view: &EnrolView,
+) -> Response {
+    let ways = state.auth.ways(false);
+    (status, page(known::enrol(cx, view, false, ways))).into_response()
 }
 
 /// Whether a browser's request comes from a page of this site: its
@@ -729,7 +740,7 @@ pub(crate) async fn enrol_redeem(
     }
     let cx = state.ctx(&headers, &caller, None);
     if caller.principal.is_some() {
-        return enrol_page(&cx, StatusCode::CONFLICT, &EnrolView::SignedIn);
+        return enrol_page(&state, &cx, StatusCode::CONFLICT, &EnrolView::SignedIn);
     }
     let by = redeemer(&state, &request, SessionKind::Browser);
     let ticket = match Form::<Redemption>::from_request(request, &state).await {
@@ -750,9 +761,10 @@ pub(crate) async fn enrol_redeem(
             with_cookie(Redirect::to(&to).into_response(), &cookie.header())
         }
         Err(DeviceLoginError::Refused(DeviceError::NotFound)) | Ok(_) => {
-            enrol_page(&cx, StatusCode::GONE, &EnrolView::Gone)
+            enrol_page(&state, &cx, StatusCode::GONE, &EnrolView::Gone)
         }
         Err(_) => enrol_page(
+            &state,
             &cx,
             StatusCode::SERVICE_UNAVAILABLE,
             &EnrolView::Unavailable,
@@ -787,7 +799,7 @@ pub(crate) async fn enrol_app(
 ) -> Response {
     let headers = request.headers().clone();
     let cx = state.ctx(&headers, &caller, None);
-    let refused = || enrol_page(&cx, StatusCode::GONE, &EnrolView::NoApplication);
+    let refused = || enrol_page(&state, &cx, StatusCode::GONE, &EnrolView::NoApplication);
     if !from_this_site(&headers) {
         return refused();
     }
@@ -803,7 +815,7 @@ pub(crate) async fn enrol_app(
                 .unwrap_or_else(|_| refused())
         }
         Some(_) => refused(),
-        None => enrol_page(&cx, StatusCode::TOO_MANY_REQUESTS, &EnrolView::Busy),
+        None => enrol_page(&state, &cx, StatusCode::TOO_MANY_REQUESTS, &EnrolView::Busy),
     }
 }
 
@@ -995,7 +1007,8 @@ pub(crate) async fn api_code(State(state): State<Shared>, request: Request) -> R
         Ok(code) => code,
         Err(error) => return refusal_of(&error),
     };
-    tell_of_request(&state, &device, &from, &name).await;
+    let id = code.device_code.split('.').next().unwrap_or_default();
+    tell_of_request(&state, id, &device, &from, &name).await;
     let (verification_uri, complete) = approval_links(&base_url(&state, &headers), &code.user_code);
     let qr_svg = qr::svg(&complete, "QR code of the approval link");
     Json(DeviceAuthorization {
@@ -1177,22 +1190,49 @@ pub(crate) async fn waiting_page(
         next,
     } = waiting;
     let now = time::now_unix();
+    let inside = inside_of(&state, headers, peer_in(&request));
+    let origin = origin_of(&state, &request);
     // Read before it is collected, which forgets a request that ended.
     let asking = state.auth.asking(&device_code).await;
+    let asked = state.auth.asked_as(&device_code).await;
     let collected = state
         .auth
         .collect_device(&device_code, SessionKind::Browser, now)
         .await;
     let ended = |how| {
-        let (name, by_server) = asking.as_ref().map_or(("", false), |asking| {
-            (asking.name.as_str(), asking.by_server)
-        });
+        let (name, by_server) = asked
+            .as_ref()
+            .map_or(("", false), |(name, by_server)| (name.as_str(), *by_server));
+        let over = Over {
+            how,
+            name,
+            next: &next,
+            by_server,
+            ways: state.auth.ways(inside),
+        };
         with_cookie(
-            page(gate_view::ended(&cx, how, name, &next, by_server)),
+            page(gate_view::ended(&cx, &over)),
             &SessionCookie::clear_device_login(),
         )
     };
     match collected {
+        // The page of a command stays while somebody goes to run it: with a
+        // new code, and without telling the approvers once more.
+        Ok(Collected::Expired) if runs_a_command(&state, asked.as_ref()) => {
+            match renew(&state, headers, origin, inside, now).await {
+                Ok(code) => {
+                    let value = WaitingCookie::write(&code, &next);
+                    with_cookie(
+                        Redirect::to(crate::auth::DEVICE_LOGIN_PATH).into_response(),
+                        &SessionCookie::device_login(&value, code.expires_in),
+                    )
+                }
+                Err(DeviceLoginError::Refused(DeviceError::TooMany { retry_after })) => {
+                    ended(Ended::TooMany(retry_after))
+                }
+                Err(_) => ended(Ended::Expired),
+            }
+        }
         Ok(Collected::Cookie(session)) => {
             let old = crate::session_cookie(headers);
             let_in(&state, &caller, old, &session, &next).await
@@ -1225,6 +1265,8 @@ pub(crate) async fn waiting_page(
                     every: query.every.is_some(),
                     qr: qr.as_deref(),
                     refresh: refresh + PAGE_MARGIN,
+                    ways: state.auth.ways(inside),
+                    next: &next,
                 },
             ))
         }
@@ -1239,6 +1281,33 @@ pub(crate) async fn waiting_page(
         }
         Err(_) => ended(Ended::Unavailable),
     }
+}
+
+/// Whether the request that `asked` says how it was made is answered by the
+/// server's own command: it was asked for, or no administrator ever came.
+fn runs_a_command(state: &Shared, asked: Option<&(String, bool)>) -> bool {
+    asked.is_some_and(|(_, by_server)| *by_server || state.auth.in_setup())
+}
+
+/// Asks again for a browser whose page shows the server's own command.
+async fn renew(
+    state: &Shared,
+    headers: &HeaderMap,
+    (from, place): (String, String),
+    inside: bool,
+    now: u64,
+) -> Result<DeviceCode, DeviceLoginError> {
+    let ask = NewAsk {
+        kind: SessionKind::Browser,
+        device: device_label(user_agent(headers)),
+        from,
+        place,
+        inside,
+        name: String::new(),
+        by_server: !state.auth.in_setup(),
+        marker: None,
+    };
+    state.auth.request_device(ask, now).await
 }
 
 /// The browser is in: its new session, in the place of the one it had, which
@@ -1322,7 +1391,14 @@ pub(crate) async fn start(
             .is_some_and(|asking| asking.undecided && asking.by_server != by_server);
         if form.again.is_some() {
             if let Some(request) = state.auth.tell_again(&waiting.device_code).await {
-                tell_of_request(&state, &request.device, &request.from, &request.name).await;
+                let Waiting {
+                    id,
+                    device,
+                    from,
+                    name,
+                    ..
+                } = &request;
+                tell_of_request(&state, id, device, from, name).await;
             }
             return waiting_page();
         }
@@ -1387,7 +1463,8 @@ pub(crate) async fn start(
     match state.auth.request_device(ask, time::now_unix()).await {
         Ok(code) => {
             if !setup {
-                tell_of_request(&state, &device, &from, &name).await;
+                let id = code.device_code.split('.').next().unwrap_or_default();
+                tell_of_request(&state, id, &device, &from, &name).await;
             }
             let value = WaitingCookie::write(&code, &next);
             let cookie = SessionCookie::device_login(&value, code.expires_in);
@@ -1405,7 +1482,14 @@ pub(crate) async fn start(
                 _ => (StatusCode::SERVICE_UNAVAILABLE, Ended::Unavailable),
             };
             let cx = state.ctx(&headers, &caller, None);
-            let markup = gate_view::ended(&cx, how, &shown, &next, by_server);
+            let over = Over {
+                how,
+                name: &shown,
+                next: &next,
+                by_server,
+                ways: state.auth.ways(inside),
+            };
+            let markup = gate_view::ended(&cx, &over);
             (status, page(markup)).into_response()
         }
     }
@@ -1414,24 +1498,27 @@ pub(crate) async fn start(
 /// Tells who may answer that a device asks: every administrator, and the
 /// person whose name was typed. The asking device is told of neither. A
 /// notice that cannot be kept stops nothing: `/device` lists the request.
-async fn tell_of_request(state: &Shared, device: &str, from: &str, name: &str) {
+async fn tell_of_request(state: &Shared, id: &str, device: &str, from: &str, name: &str) {
     let Some(notifier) = state.service.notifier() else {
         return;
     };
+    // What a reader is told is written from the parts, in their language;
+    // this sentence is for a client that reads the event as it is stored.
     let lang = state.server.default_lang;
-    let device = if device.is_empty() {
-        state.i18n.t(lang, "approve.unknown")
-    } else {
-        device
+    let shown = match device {
+        "" => state.i18n.t(lang, "approve.unknown"),
+        device => device,
     };
     let notice = EventKind::DeviceAsking {
         text: state
             .i18n
             .t(lang, "approve.told")
-            .replace("{device}", device)
+            .replace("{device}", shown)
             .replace("{from}", if from.is_empty() { "?" } else { from }),
         device: device.to_string(),
         from: from.to_string(),
+        request: Some(id.to_string()),
+        over: false,
     };
     let now = time::now_unix();
     let mut told = notifier.tell_operators(notice.clone(), now).await;
@@ -1484,6 +1571,7 @@ pub(crate) async fn tell_of_admission(
         device: device.to_string(),
         from: by.to_string(),
         approval: Some(approval.to_string()),
+        person: Some(person.to_string()),
     };
     if notifier
         .tell_operators(notice, time::now_unix())

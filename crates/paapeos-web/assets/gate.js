@@ -40,6 +40,12 @@
     window.setTimeout(function () { button.disabled = false; }, 1000);
   });
 
+  // One that would only be told to wait again is still until it need not be.
+  all("[data-after]").forEach(function (button) {
+    button.disabled = true;
+    window.setTimeout(function () { button.disabled = false; }, button.dataset.after * 1000);
+  });
+
   // What the page holds to send or to copy.
   var modern = !!(navigator.clipboard && window.isSecureContext);
   function copy(text) {
@@ -56,13 +62,21 @@
       if (done) { resolve(); } else { reject(new Error("copy refused")); }
     });
   }
-  function copied(button) {
+  function say(button, words, seconds) {
     var label = button.querySelector("span");
+    if (label.dataset.said) { return; }
     var before = label.textContent;
-    if (before === button.dataset.done) { return; }
-    label.textContent = button.dataset.done;
-    window.setTimeout(function () { label.textContent = before; }, 2000);
+    label.dataset.said = "1";
+    label.textContent = words;
+    window.setTimeout(function () { label.textContent = before; delete label.dataset.said; }, seconds * 1000);
   }
+  // The browser keeps the clipboard to itself: the text is shown, selected.
+  function refused(button) {
+    var texts = all(".line code, [data-unscripted]").filter(function (part) { return part.textContent.trim() === button.dataset.send; });
+    if (texts[0]) { texts[0].hidden = false; window.getSelection().selectAllChildren(texts[0]); }
+    say(button, button.dataset.refused, 4);
+  }
+  function hand(button) { copy(button.dataset.send).then(function () { say(button, button.dataset.done, 2); }, function () { refused(button); }); }
   // Only a button that says when it copied: the phone's application draws its
   // pages with this script too, and its own buttons send messages.
   all("[data-send][data-done]").forEach(function (button) {
@@ -70,10 +84,10 @@
     button.hidden = false;
     button.addEventListener("click", function () {
       var text = button.dataset.send;
-      if (!shares) { copy(text).then(function () { copied(button); }, function () {}); return; }
+      if (!shares) { hand(button); return; }
       navigator.share(/^https?:/.test(text) ? { url: text } : { text: text }).catch(function (error) {
         // Closing the sheet is an answer; anything else is no sheet at all.
-        if (error && error.name !== "AbortError") { copy(text).then(function () { copied(button); }, function () {}); }
+        if (error && error.name !== "AbortError") { hand(button); }
       });
     });
   });

@@ -10,6 +10,7 @@ use crate::icons::{icon, module as module_icon};
 use crate::prefs::{Prefs, Theme};
 use crate::shell::Look;
 use maud::{html, Html, DOCTYPE};
+use paapeos_app::device_login::SERVER;
 use paapeos_app::sso::Confirm;
 use paapeos_core::model::Module;
 use paapeos_core::model::{time, Principal, Role};
@@ -656,7 +657,11 @@ pub(crate) fn sessions(cx: &Ctx, auth: &Auth, list: &SessionList) -> Html {
                                             // Two of the same name are told apart by when each came in.
                                             span class="sub" { (cx.t("sessions.since").replace("{time}", &lately(cx, &session.created_at))) }
                                             @if let Some(from) = &session.approved_from {
-                                                span class="sub" { (cx.t("sessions.approved_from").replace("{device}", if from.is_empty() { cx.t("sessions.unknown_device") } else { from })) }
+                                                span class="sub" { (cx.t("sessions.approved_from").replace("{device}", match from.as_str() {
+                                                    "" => cx.t("sessions.unknown_device"),
+                                                    SERVER => cx.t("sessions.the_server"),
+                                                    from => from,
+                                                })) }
                                             }
                                             @if !session.reads.is_empty() {
                                                 span class="sub" { (reads_of(cx, &session.name, &session.reads)) }

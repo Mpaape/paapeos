@@ -86,6 +86,10 @@ pub(crate) const DEVICE_LOGIN_PATH: &str = "/login/device";
 /// the code expired instead of starting again without a word.
 const DEVICE_LOGIN_GRACE: u64 = 15 * 60;
 
+/// How many events of the audit log are read, once, to find an administrator
+/// who came before that was noted.
+const AUDIT_READ: usize = 100_000;
+
 /// The state store's note that an administrator has signed in once: the
 /// server is set up from then on.
 const ENTERED_KEY: &str = "auth/administrator-entered";
@@ -563,6 +567,17 @@ pub(crate) enum Door {
     Ordinary,
 }
 
+/// The ways in that stand beside the one a page of signing in is about, as
+/// this server has them for whoever reads it.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub(crate) struct Ways {
+    /// The configuration has a token to sign in with.
+    pub(crate) token: bool,
+    /// The server's own command lets a device in. Said to the local networks
+    /// only, as [`Door::NoApprover`] is.
+    pub(crate) server: bool,
+}
+
 /// A device that asks to sign in, as the front end finds it.
 pub(crate) struct NewAsk {
     /// A browser, or a program.
@@ -665,6 +680,8 @@ pub(crate) struct LetIn {
     pub(crate) device: String,
     /// When, in unix seconds.
     pub(crate) at: u64,
+    /// Its session; `None` until the device collected it.
+    pub(crate) session: Option<String>,
 }
 
 impl LetIn {
@@ -675,6 +692,7 @@ impl LetIn {
             role: record.principal.role,
             device: record.device,
             at: record.created_at,
+            session: Some(record.id),
         })
     }
 }
@@ -755,6 +773,8 @@ pub struct Auth {
     entered: Arc<AtomicBool>,
     /// Where that is kept.
     state: Option<Arc<dyn StateStore>>,
+    /// What happened here, read once: whether an administrator ever came.
+    audit: Option<Arc<dyn AuditLog>>,
     /// The server's own command (ADR 86).
     command: Arc<ServerCommand>,
     /// The tickets and passes to the applications behind the reverse proxy
@@ -780,6 +800,7 @@ impl Default for Auth {
             media_playback: Arc::default(),
             entered: Arc::default(),
             state: None,
+            audit: None,
             command: Arc::default(),
             passes: None,
         }
@@ -914,6 +935,7 @@ impl Auth {
             credentials: None,
             entered: Arc::default(),
             state: None,
+            audit: None,
             command: Arc::default(),
         })
     }
@@ -954,8 +976,10 @@ impl Auth {
             && !self.entered.load(Ordering::Relaxed)
     }
 
-    /// Reads whether an administrator has signed in once; a server that had
-    /// sessions before this was noted finds it in them. Called at start.
+    /// Reads whether an administrator has signed in once. A server from before
+    /// this was noted finds it in its sessions or, when its administrator had
+    /// signed out or only ever used a program, in what they did, which the
+    /// audit log keeps. Called at start.
     pub async fn remember_setup(&self) {
         let noted = match &self.state {
             Some(state) => match state.get(ENTERED_KEY).await {
@@ -970,13 +994,34 @@ impl Auth {
         };
         if noted {
             self.entered.store(true, Ordering::Relaxed);
-        } else if self.administrator_connected().await {
+        } else if self.administrator_connected().await || self.administrator_acted().await {
             self.administrator_entered().await;
         }
     }
 
+    /// Whether the audit log holds something that somebody who is an
+    /// administrator today did, or a program of theirs. Nothing the server
+    /// does by itself, and nobody who only asked, has such a name.
+    async fn administrator_acted(&self) -> bool {
+        let Some(audit) = &self.audit else {
+            return false;
+        };
+        let events = match audit.recent(AUDIT_READ).await {
+            Ok(events) => events,
+            Err(error) => {
+                eprintln!("paapeos-web: what was done here before could not be read: {error}");
+                return true;
+            }
+        };
+        let roster = self.roster();
+        events.iter().any(|event| {
+            let who = event.actor.split('/').next().unwrap_or_default();
+            roster.role(who) == Some(Role::Operator)
+        })
+    }
+
     /// Notes that an administrator signed in.
-    async fn administrator_entered(&self) {
+    pub(crate) async fn administrator_entered(&self) {
         if self.entered.swap(true, Ordering::Relaxed) {
             return;
         }
@@ -1014,6 +1059,20 @@ impl Auth {
         })
     }
 
+    /// How many devices are signed in now, for the server's own command.
+    pub(crate) async fn connected(&self) -> usize {
+        let everyone = Principal {
+            name: String::new(),
+            role: Role::Operator,
+        };
+        let now = time::now_unix();
+        let records = self.list(&everyone).await.unwrap_or_default();
+        let signed_in = records
+            .iter()
+            .filter(|record| record.locked_at.is_none() && self.still_valid(record, now).is_ok());
+        signed_in.count()
+    }
+
     /// What the sign-in page is for a request, `inside` the local networks
     /// or not.
     pub(crate) async fn door(&self, inside: bool) -> Door {
@@ -1027,6 +1086,16 @@ impl Auth {
             return Door::NoApprover;
         }
         Door::Ordinary
+    }
+
+    /// The other ways in, for a request `inside` the local networks or not.
+    /// Somebody who lost every signed-in device finds the server's own
+    /// command on every page that can wait for an answer in vain.
+    pub(crate) fn ways(&self, inside: bool) -> Ways {
+        Ways {
+            token: !self.tokens.is_empty(),
+            server: inside && self.has_device_login() && !self.command_lines().is_empty(),
+        }
     }
 
     /// Whether some person of the roster is an administrator.
@@ -1048,6 +1117,7 @@ impl Auth {
         persistent: bool,
     ) -> Auth {
         self.devices = Some(Arc::new(DeviceLogins::new(audit.clone())));
+        self.audit = Some(audit.clone());
         self.sessions = Some(Arc::new(Sessions::new(
             store,
             audit,
@@ -2214,6 +2284,11 @@ impl Auth {
         self
     }
 
+    /// The button the provider prescribes, when it does.
+    pub(crate) fn sso_button(&self) -> Option<paapeos_core::identity::ProviderButton> {
+        self.sso.as_ref()?.button()
+    }
+
     /// Who, of the operators of `roster`, can sign in with the provider: a
     /// person whose account was signed in with before (ADR 84).
     #[must_use]
@@ -2561,6 +2636,7 @@ impl Auth {
                     role: grant.principal.role,
                     device: grant.device,
                     at: now,
+                    session: None,
                 });
             }
         }
@@ -2598,6 +2674,7 @@ impl Auth {
                     role: grant.principal.role,
                     device: grant.device,
                     at: now,
+                    session: None,
                 }));
             }
             if !devices.collecting(id).await {
@@ -2789,6 +2866,17 @@ impl Auth {
             .await
     }
 
+    /// The name typed for the request of the browser that holds
+    /// `device_code`, and whether it asked for the server's own command, also
+    /// once the request expired.
+    pub(crate) async fn asked_as(&self, device_code: &str) -> Option<(String, bool)> {
+        let (id, secret) = split_cookie(device_code)?;
+        self.devices
+            .as_ref()?
+            .asked_as(id, &SecretDigest(digest(secret)))
+            .await
+    }
+
     /// The request of the browser that holds `device_code`, when its
     /// approvers may be told of it again now.
     pub(crate) async fn tell_again(&self, device_code: &str) -> Option<Waiting> {
@@ -2797,6 +2885,18 @@ impl Auth {
             .as_ref()?
             .tell_again(id, &SecretDigest(digest(secret)), time::now_unix())
             .await
+    }
+
+    /// The ids of the requests `viewer` may still answer, for what their
+    /// notices say.
+    pub(crate) async fn waiting_for(&self, viewer: Option<&Principal>) -> Vec<String> {
+        match viewer {
+            Some(viewer) => {
+                let waiting = self.requests_for(viewer).await;
+                waiting.into_iter().map(|one| one.id).collect()
+            }
+            None => Vec::new(),
+        }
     }
 
     /// The requests `viewer` may answer without having been given their

@@ -203,7 +203,7 @@ const fn route(
 /// the kernel, which only knows modules by their slug.
 pub fn page_path(module: Module) -> &'static str {
     match module {
-        Module::Overview => "/",
+        Module::Overview => "/overview",
         Module::Apps => "/apps",
         Module::Media => "/media",
         Module::Code => "/code",
@@ -597,6 +597,13 @@ fn core_catalog() -> Vec<Route> {
         route(
             "GET",
             "/",
+            Page,
+            "The home of whoever is signed in: the visual shell where it is on, else the overview",
+            || get(pages::front),
+        ),
+        route(
+            "GET",
+            "/overview",
             Page,
             "Overview: overall health and what needs attention",
             || get(pages::overview),
@@ -1116,6 +1123,14 @@ fn core_catalog() -> Vec<Route> {
             Page,
             "Sign in with the identity provider (next, remember, fresh: prove it there again, choose: another account): a page that moves on there with PKCE, state and nonce; same site only",
             || post(sso::start),
+        )
+        .with(Access::Public),
+        route(
+            "GET",
+            "/login/provider/{file}",
+            System,
+            "What a page of signing in draws the provider's own button with, when it prescribes one: mark.png, font.woff2 and its licence, font-OFL.txt",
+            || get(sso::button_file),
         )
         .with(Access::Public),
         route(

@@ -664,7 +664,7 @@ never writes a route.
 
 | `kind` | Fields | Place | Web page |
 |---|---|---|---|
-| `module` | `module: Module` | A module's screen. | `/{module}` (`/` for the overview) |
+| `module` | `module: Module` | A module's screen. | `/{module}` |
 | `task` | `task: TaskId` | One task of the pool: its attempts and its output. | `/pool/tasks/{task}` |
 | `task_form` | none | The form that submits a task. | `/pool/tasks/new` |
 | `enrolment_form` | none | The form that creates an enrolment token. | `/pool/enrol` |
