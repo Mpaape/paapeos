@@ -34,8 +34,11 @@ pub struct Listing {
 /// The page a link is followed on.
 #[derive(Debug, Clone, Copy)]
 pub enum View<'a> {
-    /// One of the client's own, before the shell opens.
-    Own,
+    /// One of the client's own, before the shell opens or over it.
+    Own {
+        /// The private origin of the shell that is open, if one is.
+        shell: Option<&'a Url>,
+    },
     /// The shell of `server`, drawn from the origin `local`.
     Shell {
         /// The server's address.
@@ -126,30 +129,25 @@ impl Reading {
 ///
 /// The shell names a service by `/service/{id}` on its own origin. The
 /// client's own pages have one link, where the code is approved, and it opens
-/// in the browser.
+/// in the browser. The shell takes the place of any of them, also of one that
+/// came to the screen after the client asked for the shell: the web view asks
+/// this of what the client itself loads too.
 ///
 /// # Examples
 ///
 /// ```
 /// use paapeos_android::links::{decide, Step, View};
 ///
+/// let own = View::Own { shell: None };
 /// let approval = "https://paapeos.homelab.example/device?code=BCDF-GHJK";
-/// assert!(matches!(decide(approval, View::Own, None), Step::System(_)));
-/// assert_eq!(decide("file:///etc/passwd", View::Own, None), Step::Refuse);
+/// assert!(matches!(decide(approval, own, None), Step::System(_)));
+/// assert_eq!(decide("file:///etc/passwd", own, None), Step::Refuse);
 /// ```
 #[must_use]
 pub fn decide(address: &str, view: View<'_>, listing: Option<&Listing>) -> Step {
-    let View::Shell { server, local } = view else {
-        return match Url::parse(address.trim()) {
-            Ok(url)
-                if matches!(url.scheme(), "http" | "https")
-                    && url.username().is_empty()
-                    && url.password().is_none() =>
-            {
-                Step::System(url)
-            }
-            _ => Step::Refuse,
-        };
+    let (server, local) = match view {
+        View::Shell { server, local } => (server, local),
+        View::Own { shell } => return from_own_page(address, shell),
     };
     if let Ok(url) = Url::parse(address.trim()) {
         if is_shell(&url, local) {
@@ -180,6 +178,21 @@ pub fn decide(address: &str, view: View<'_>, listing: Option<&Listing>) -> Step 
             Step::Video(url)
         }
         other => step(other, local),
+    }
+}
+
+/// What to do with `address`, followed on a page of the client's own.
+fn from_own_page(address: &str, shell: Option<&Url>) -> Step {
+    match Url::parse(address.trim()) {
+        Ok(url) if shell.is_some_and(|local| is_shell(&url, local)) => Step::Stay,
+        Ok(url)
+            if matches!(url.scheme(), "http" | "https")
+                && url.username().is_empty()
+                && url.password().is_none() =>
+        {
+            Step::System(url)
+        }
+        _ => Step::Refuse,
     }
 }
 
@@ -568,18 +581,31 @@ mod tests {
     #[test]
     fn the_clients_own_pages_send_only_web_links_to_the_browser() {
         let approval = "https://paapeos.homelab.example/device?code=BCDF-GHJK";
-        assert_eq!(
-            decide(approval, View::Own, None),
-            Step::System(url(approval))
-        );
+        let own = View::Own { shell: None };
+        assert_eq!(decide(approval, own, None), Step::System(url(approval)));
         for address in [
             "https://user:pw@example.org/",
             "mailto:someone@example.org",
             "javascript:alert(1)",
             "about:blank",
         ] {
-            assert_eq!(decide(address, View::Own, None), Step::Refuse, "{address}");
+            assert_eq!(decide(address, own, None), Step::Refuse, "{address}");
         }
+    }
+
+    #[test]
+    fn the_shell_takes_the_place_of_a_page_of_the_clients_that_came_late() {
+        let (shell, local) = (format!("{LOCAL}shell"), url(LOCAL));
+        let over = View::Own {
+            shell: Some(&local),
+        };
+        assert_eq!(decide(&shell, over, None), Step::Stay);
+        // Any other address still leaves for the browser, and so does that of
+        // a shell that is not open.
+        let approval = "https://paapeos.homelab.example/device?code=BCDF-GHJK";
+        assert_eq!(decide(approval, over, None), Step::System(url(approval)));
+        let left = View::Own { shell: None };
+        assert_eq!(decide(&shell, left, None), Step::System(url(&shell)));
     }
 
     #[test]
