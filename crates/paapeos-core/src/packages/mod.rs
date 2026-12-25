@@ -25,6 +25,8 @@ mod repository;
 mod sum;
 #[cfg(test)]
 mod testing;
+#[cfg(test)]
+mod tests;
 mod uses;
 mod view;
 mod ways;
