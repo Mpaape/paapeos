@@ -462,7 +462,7 @@ class Walk:
                 drag(300, height, 900, height)
             return own
 
-        tap(until("the person's own page in the settings", person, 45))
+        tap(until("the person's own page in the settings", still(person), 45))
         self.reach(self.t("shell.client.sign_out"))
 
     def reach(self, *texts, seconds=45):
@@ -476,7 +476,7 @@ class Walk:
                 time.sleep(1)
             return node
 
-        tap(until(f"to reach {texts[0]}", there, seconds))
+        tap(until(f"to reach {texts[0]}", still(there), seconds))
 
     def leave(self):
         """Signed out, back at the question of the server."""
