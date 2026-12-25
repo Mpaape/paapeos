@@ -2,5 +2,11 @@
 <resources>
     <!-- The ground of the icon: the same as in crates/paapeos-web/assets/icon.svg. -->
     <color name="icon_ground">#08070F</color>
-    <style name="Theme.Paapeos" parent="Theme.AppCompat.DayNight.NoActionBar" />
+    <!-- Under the pages, and beside them where the system's bars are: the
+         colour the panel of a page of signing in has at the lower edge, and
+         the shell's bar at the upper one (src/main/kotlin/.../Window.kt). -->
+    <color name="page_ground">#111020</color>
+    <style name="Theme.Paapeos" parent="Theme.AppCompat.DayNight.NoActionBar">
+        <item name="android:windowBackground">@color/page_ground</item>
+    </style>
 </resources>

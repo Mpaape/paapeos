@@ -12,13 +12,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **The figure of a screen, as data** ([ADR 88](docs/adr/0088-one-figure-a-screen.md), [reference](docs/reference/blocks.md#figure)): a screen may carry one block `figure`, of thirteen kinds, that says in numbers what the screen is about, and only the server writes it. `GET /shell/figure` draws it as SVG for whoever may see that screen. A meter may say its `limit` and where it `usual`ly is, a chart its `range` and up to three `named` points, and a series whether it is a plan or an estimate; an app may send all of these. No screen has a figure yet, and nothing is drawn differently.
 - **Approve from the server** stands wherever somebody may wait in vain, on the local network: on the sign-in page, on the page that nobody answered and on the one that expired. Whoever lost every signed-in device finds there the line to run.
 - `paaped --check` notes what a right configuration does more than before: that plain http is refused, and that the server keeps its Android application. `paaped approve` says how many users there are and whether a device of theirs is signed in.
-- **An app asks for a day, an exact number, an amount, a photograph or a file, and shows a picture** ([#130](https://github.com/Mpaape/paapeos/issues/130), [reference](docs/reference/app-manifest.md#what-a-person-gives), [ADR 87](docs/adr/0087-the-screen-language-of-an-app.md)): a form has the date control of the device, a number that takes a comma or a dot, a ruler that starts at the last value, and a choice among the person's own things. A photograph or a file goes to the app when it is chosen, also from a page without scripts and with `paapeos actions run --file`; paapeOS keeps nothing of it. A private picture stays covered until the person asks for it.
-- **See which applications really require the sign-in** ([how to](docs/how-to/put-apps-behind-the-same-provider.md#4-read-how-each-one-stands), [ADR 85](docs/adr/0085-forward-authentication.md#what-is-seen)): each application that `[forward_auth.apps]` names is marked **Sign-in required**, **Open on the network** (with the address that answers without it) or **Not verified**, from the routes paapeOS reads in Traefik and Caddy and from the application's own address, never from the configuration alone. One open on the network is a finding in Security and is told once. **Settings**, **Sign-in for applications** shows how each stands and the lines for Traefik, Caddy and nginx, filled with your addresses, each with a button that copies it. New key [`[forward_auth] asked_at`](docs/reference/configuration.md#forward_auth) for a proxy that reaches paapeOS at another address than the public one. `GET /api/v1/apps` gives `sign_in`.
-- **One sign-in behind Caddy and nginx too** ([how to](docs/how-to/put-apps-behind-the-same-provider.md#2-tell-the-proxy-to-ask)): the guide has the lines of each, tried against the real proxies as those of Traefik are. For nginx, which passes no redirect of the answer on, there is `GET /forward-auth?style=status`.
-- **An app's list is read at a glance** ([#130](https://github.com/Mpaape/paapeos/issues/130), [reference](docs/reference/blocks.md#cards), [ADR 87](docs/adr/0087-the-screen-language-of-an-app.md)): a row has an icon or a mark (to do, done, active, waiting), a value at its end and how far it is, in the shell, on the pages and in the terminal. The kit builds one with `row`.
-- **A board of days, and charts by days, weeks and months** ([#130](https://github.com/Mpaape/paapeos/issues/130), [reference](docs/reference/blocks.md#days)): an app shows which days were done, of rest or without a record, and a chart whose points have the names of the person's days in their language, with no UTC. An app that lists `days` in its manifest needs this version.
-- **An app may tell one user something that nobody else can read** ([#130](https://github.com/Mpaape/paapeos/issues/130), [how to](docs/how-to/follow-events-and-notifications.md#what-an-app-tells-you)): each user turns **Notices for me** on for the app on their notifications screen, or with `paapeos notifications subscribe mine:<app>`. No operator reads the text, and a message outside paapeOS says only the app's name and the kind of notice.
-- `paapeos app check` says which icon, value, board of days or axis paapeOS would cut or drop.
+- **You are told when your password is created, changed or taken back**, in your notifications and in nobody else's, with the device and the address it was done from, also when the server's command did it.
 
 ### Changed
 
@@ -26,14 +20,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **The server's address opens the home** while the visual shell is on: `/`, the wordmark and **Close** lead there, where a request of another device appears. The overview is at `/overview`.
 - **The home on a phone has the measures and the letter of the sign-in pages**, and **All apps** has **Sign out**. The health mark is on the bar only when something needs attention.
 - The notices of requests and approvals are in the reader's language, and a request that was answered or ended no longer "needs you".
+- **A program is approved as an administrator only after you confirm that it is you** ([how to](docs/how-to/sign-in-on-a-new-device.md#a-program-or-a-television), [ADR 89](docs/adr/0089-a-name-and-a-password.md#what-it-confirms)), when you signed in more than five minutes ago. **Confirm that it is you** stands in the place of the code and leads back to the same request. A program with less, and a browser, are approved as before.
+- **Your password confirms who you are**, wherever a token or the identity provider did: before an account or a higher role is given, a credential that acts is issued, or a program is approved as an administrator. The page asks for it first. A password chosen on a device that was already signed in does not until it is chosen again after another proof.
+- **Breaking (API):** `POST /api/v1/session/password` answers `415` to a body that is not sent as `application/json`.
+- **Breaking (Rust API):** `EventKind` has the variant `PasswordChanged`, `SessionRecord`, `NewSession` and `Grant` the field `unproven`, `Approver` the field `proved`, and `DeviceError` the variant `NeedsProof`; `DeviceLogins::redeem` also returns what gives the invitation back; `Passwords::set` takes where the password was chosen from, and `Passwords::any` the users; `Approvals::note` takes the approval.
 - **Breaking (Rust API):** `EventKind::DeviceAdmitted` has the field `person`, `DeviceAsking` has `request` and `over`, `IdentityProvider` has `button`, `Standing` of `paapeos_web::local` has `connected`, and `Service::notifications_screen` takes the requests that wait.
-- **A short choice is a group of buttons in every form**: up to eight options of up to 24 characters are all in sight, one pressed at a time. A longer choice stays a list.
-- **Breaking (Rust API):** `ParamKind` has the variants `Date`, `Decimal`, `Amount`, `Photo` and `File`, `Param` their keys, `AppRefusalKind` the variants `TooLarge` and `NotAccepted`, and `Filled` of `paapeos_app` the field `unsent`.
-- **Breaking (Rust API):** `Route` has the fields `asks`, `sign_in_by`, `tls` and `may_take`, `App` the field `sign_in`, `ForwardAuth` the field `asked_at`, `screens::services` takes the sign-ins, and `people::Directory` has `principals`.
-- **Breaking (Rust API):** `AppEvent` of the app kit has three new members, `person`, `screen` and `item`: build it with `AppEvent::new`. `Topic` has the variant `Mine`, and `AppsTick` the fields `told` and `dropped`.
 
 ### Fixed
 
+- On Android, going back from the home leaves the application. It showed **Connecting**, with nothing connecting, until the application was closed and opened again.
+- On Android 15 and later, the upper bar of the shell is no longer behind the telephone's own, and the keyboard no longer covers the field and its button where the telephone's web view is older than version 139.
+- In Portuguese, the page that installs the server's certificate names the button of Android's warning as Android does.
 - **Whoever waits in vain is offered their name and password first**, on the page that nobody answered and on the one of a request that expired, with the name kept. Signing in withdraws the request, so that nobody is asked to approve a device that is in. A new server asks for a password too, once `paaped password` gave somebody one.
 - **Create password** is offered also when the installed home was opened, which begins at `/shell`: it was skipped there.
 - **The page with the server's command no longer ends after five minutes**: it shows a new code and stays while somebody goes to run the line.
@@ -44,6 +41,45 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **A server whose administrator had signed out no longer opens on "Initial setup"** after the update: what they did before is found in the audit log.
 - **An old browser behind a proxy that says http no longer goes round for ever**, a proxy of `trusted_proxies` that says nothing is let through, and the log names the one to correct.
 - **Going back to 0.15.0 signs nobody in again** who had signed out or whose approval was undone, and accounts taken out in Settings no longer keep it from starting.
+- The sign-in page no longer asks for a password once the last user who had one was removed.
+
+### Security
+
+- **A copied cookie of an administrator no longer comes to more by way of a program or a password.** It let a program in that, a day later, gave accounts, raised roles and issued credentials that act; and it could choose the first password of its user. Such a program, or one that came in by its invitation, is refused what asks for a proof, and such a password confirms nothing.
+- Attempts with names of nobody, from a few hundred addresses, no longer shut everybody out for ten minutes, and never take away the count of a user.
+- A page of another site can no longer spend a visitor's attempts at a password.
+- A device is not let in when its approval cannot be noted, since it could not be undone later. It is told to try again, and an invitation is not spent.
+- The first attempt with a name of nobody after a start no longer takes longer than the others.
+
+## [0.17.0] - 2026-12-25
+
+The first published version since 0.15.0: the tag 0.16.0 was stopped before its
+publication, for a fault told below under Security. Read
+[0.16.0](#0160---2026-12-25) too, for signing in with a name and a password and
+for what to do **before you upgrade**.
+
+An app has a screen language of its own: places with a bar, fields for a date, an
+amount or a photograph, and marks that say at a glance how each row stands.
+
+### Added
+
+- **An app asks for a day, an exact number, an amount, a photograph or a file, and shows a picture** ([#130](https://github.com/Mpaape/paapeos/issues/130), [reference](docs/reference/app-manifest.md#what-a-person-gives), [ADR 87](docs/adr/0087-the-screen-language-of-an-app.md)): a form has the date control of the device, a number that takes a comma or a dot, a ruler that starts at the last value, and a choice among the person's own things. A photograph or a file goes to the app when it is chosen, also from a page without scripts and with `paapeos actions run --file`; paapeOS keeps nothing of it. A private picture stays covered until the person asks for it.
+- **See which applications really require the sign-in** ([how to](docs/how-to/put-apps-behind-the-same-provider.md#4-read-how-each-one-stands), [ADR 85](docs/adr/0085-forward-authentication.md#what-is-seen)): each application that `[forward_auth.apps]` names is marked **Sign-in required**, **Open on the network** (with the address that answers without it) or **Not verified**, from the routes paapeOS reads in Traefik and Caddy and from the application's own address, never from the configuration alone. One open on the network is a finding in Security and is told once. **Settings**, **Sign-in for applications** shows how each stands and the lines for Traefik, Caddy and nginx, filled with your addresses, each with a button that copies it. New key [`[forward_auth] asked_at`](docs/reference/configuration.md#forward_auth) for a proxy that reaches paapeOS at another address than the public one. `GET /api/v1/apps` gives `sign_in`.
+- **One sign-in behind Caddy and nginx too** ([how to](docs/how-to/put-apps-behind-the-same-provider.md#2-tell-the-proxy-to-ask)): the guide has the lines of each, tried against the real proxies as those of Traefik are. For nginx, which passes no redirect of the answer on, there is `GET /forward-auth?style=status`.
+- **An app's list is read at a glance** ([#130](https://github.com/Mpaape/paapeos/issues/130), [reference](docs/reference/blocks.md#cards), [ADR 87](docs/adr/0087-the-screen-language-of-an-app.md)): a row has an icon or a mark (to do, done, active, waiting), a value at its end and how far it is, in the shell, on the pages and in the terminal. The kit builds one with `row`.
+- **A board of days, and charts by days, weeks and months** ([#130](https://github.com/Mpaape/paapeos/issues/130), [reference](docs/reference/blocks.md#days)): an app shows which days were done, of rest or without a record, and a chart whose points have the names of the person's days in their language, with no UTC. An app that lists `days` in its manifest needs this version.
+- **An app may tell one user something that nobody else can read** ([#130](https://github.com/Mpaape/paapeos/issues/130), [how to](docs/how-to/follow-events-and-notifications.md#what-an-app-tells-you)): each user turns **Notices for me** on for the app on their notifications screen, or with `paapeos notifications subscribe mine:<app>`. No operator reads the text, and a message outside paapeOS says only the app's name and the kind of notice.
+- `paapeos app check` says which icon, value, board of days or axis paapeOS would cut or drop.
+
+### Changed
+
+- **A short choice is a group of buttons in every form**: up to eight options of up to 24 characters are all in sight, one pressed at a time. A longer choice stays a list.
+- **Breaking (Rust API):** `ParamKind` has the variants `Date`, `Decimal`, `Amount`, `Photo` and `File`, `Param` their keys, `AppRefusalKind` the variants `TooLarge` and `NotAccepted`, and `Filled` of `paapeos_app` the field `unsent`.
+- **Breaking (Rust API):** `Route` has the fields `asks`, `sign_in_by`, `tls` and `may_take`, `App` the field `sign_in`, `ForwardAuth` the field `asked_at`, `screens::services` takes the sign-ins, and `people::Directory` has `principals`.
+- **Breaking (Rust API):** `AppEvent` of the app kit has three new members, `person`, `screen` and `item`: build it with `AppEvent::new`. `Topic` has the variant `Mine`, and `AppsTick` the fields `told` and `dropped`.
+
+### Fixed
+
 - Signing out in a browser that is not remembered offers signing out at the identity provider again.
 - An approval given with a token, as the command line does (`POST /api/v1/device/approve`), is told to every administrator, with **Undo**, as any other.
 - The button that names the first administrator makes one, however often it is pressed.
@@ -1079,7 +1115,8 @@ Fixes from a review of the sessions and device sign-in before the release:
 - The kind of a provider's error was lost at the edge of the use cases: a failed section held only text. `Section::Failed` now carries a `Failure` (`kind`, `message`), and the JSON of a failed section gains a `kind` field (`timeout`, `unauthorized`, `not_found`, `unreachable`, `invalid`, `unsupported`, `other`) next to `data`, which keeps the message, so existing clients read it as before. `FailureKind::is_transient` tells what may pass if asked again.
 - ZFS pools are counted once, with the space of their datasets; app titles; texts that read well in the singular and the plural.
 
-[Unreleased]: https://github.com/Mpaape/paapeos/compare/v0.16.0...HEAD
+[Unreleased]: https://github.com/Mpaape/paapeos/compare/v0.17.0...HEAD
+[0.17.0]: https://github.com/Mpaape/paapeos/compare/v0.16.0...v0.17.0
 [0.16.0]: https://github.com/Mpaape/paapeos/compare/v0.15.0...v0.16.0
 [0.15.0]: https://github.com/Mpaape/paapeos/compare/v0.14.0...v0.15.0
 [0.14.0]: https://github.com/Mpaape/paapeos/compare/v0.13.0...v0.14.0
