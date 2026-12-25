@@ -334,9 +334,10 @@ git push -u origin HEAD
 gh pr create --fill
 ```
 
-When the release [lacks macOS programs](#macos-may-be-missing), copy only the
-formulas that cover macOS: the ones in `Formula/` keep a Mac on the version
-before.
+When the release [lacks macOS programs](#macos-may-be-missing), a formula
+without `on_macos` would take macOS out of the tap: leave that file of
+`Formula/` as it is, on the version before (for Linux too), and the check
+below passes.
 
 The pull request is checked like any other. `gh workflow run live.yml --ref
 chore/formulas-X.Y.Z -f only=packages/tap` installs the formulas on macOS
