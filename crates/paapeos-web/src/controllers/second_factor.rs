@@ -146,7 +146,7 @@ pub(crate) async fn code_typed(
         return (StatusCode::FORBIDDEN, "cross-origin request refused").into_response();
     }
     let ticket = cookie_value(&headers, CODE_COOKIE).unwrap_or_default();
-    let (from, place) = place_of(&state, &headers, sso::peer_of(peer.clone()));
+    let (from, place) = place_of(&state, &headers, sso::peer_of(peer));
     let kind = SessionKind::Browser;
     let answered = state.auth.answer_code(ticket, kind, &form.code, &place);
     let recovery = form.with == "recovery";

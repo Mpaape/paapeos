@@ -1839,7 +1839,10 @@ Its `place`, when it has one, is the [place](blocks.md#target) it leads to. So i
 user whose password was chosen, changed or taken back, by one of kind
 `password_changed`: `subject` and `text` are in the reader's language, `what` is
 `created`, `changed` or `removed`, `device` and `from` say where it was done, and
-`by` who did it when that was not the user (`server` for the server's command). An app's events notify only while it is
+`by` who did it when that was not the user (`server` for the server's command). What was
+done to a user's second factor is told to them in the same way, by one of kind
+`second_factor_changed`, whose `what` is `turned_on`, `turned_off`, `recovery_used` or
+`removed`. An app's events notify only while it is
 enabled, granted `notify`, and the event is declared `notify = "opt_in"`.
 
 ## Errors

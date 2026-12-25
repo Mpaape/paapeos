@@ -46,6 +46,45 @@ the page says how long.
 At a terminal, `paapeos login --url https://paapeos.homelab.example --user ana`
 asks for the password and saves a credential of this computer's own.
 
+### With a code of an authenticator app too
+
+With **Two-step verification** on, a password that somebody else knows does not
+open the server. After the right one, paapeOS asks for the code that an
+authenticator app shows: any app that reads such codes. It is yours alone, and off
+until you turn it on:
+
+1. Open **Two-step verification**: in the system's menu, in the search of the
+   home, under **Devices**, or at `/second-factor`. You need a password first.
+2. Type your password. The page names the version that the paapeOS applications
+   need: an older one says that your password was not accepted. Update first the
+   ones it lists.
+3. Add the key to the authenticator app: read the QR code with it; on the
+   telephone that has the app, choose **Open in the authenticator app**; or copy
+   the key.
+4. Type the code that the app shows. Nothing is on before that.
+5. Keep the ten **recovery codes** away from the telephone: **Copy** or
+   **Download**. They are shown this once. If you lose the telephone, choose **Use a
+   recovery code** when you sign in; each one works once.
+
+To turn it off, open the same page and type your password and a code, or a
+recovery code. For new recovery codes, turn it off and on again.
+
+**Lost the telephone and the recovery codes?** On the server:
+
+```sh
+paaped second-factor --user ana --off
+```
+
+In a container, put `docker exec -it paapeos` before it; in Kubernetes,
+`kubectl exec -it deploy/paapeos --`.
+
+A code is asked in a browser, in the applications and by `paapeos login --user`.
+It is not asked when another device lets you in, nor of the identity provider or
+a token. Each code works once, and five wrong ones lead back to the password. You
+are told among your notifications when it is turned on or off, and when a recovery
+code is used. **Undo** of an approval also turns off one that was turned on from
+the device it let in.
+
 The page asks for a name and a password once some user of the server has one.
 Before that it asks for the name alone. **Sign in with a password** is also the
 first button of a request that nobody answered: signing in withdraws the

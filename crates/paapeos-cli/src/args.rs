@@ -297,8 +297,9 @@ pub enum Command {
     },
     /// Save the server address and a credential in the configuration file.
     ///
-    /// With `--user`, it asks for that user's password. Otherwise, in a
-    /// terminal with no token given, this device is approved from another
+    /// With `--user`, it asks for that user's password, and for the code of
+    /// their authenticator app when they use two-step verification. Otherwise,
+    /// in a terminal with no token given, this device is approved from another
     /// one where you are signed in: it shows a code and a link, and waits
     /// (`--device` does so anywhere). A token from `--token`,
     /// `PAAPEOS_TOKEN`, `--token-file` or standard input is used as before,
@@ -307,7 +308,8 @@ pub enum Command {
     /// anything is written.
     Login {
         /// Sign in as this user, with their password: asked for at a hidden
-        /// prompt, or the first line of the standard input.
+        /// prompt, or the first line of the standard input; the next line is
+        /// the code, where one is asked.
         #[arg(long, value_name = "NAME", conflicts_with_all = ["device", "prompt"])]
         user: Option<String>,
         /// Approve this device from another one where you are signed in,
