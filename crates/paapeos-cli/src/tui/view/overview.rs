@@ -93,12 +93,15 @@ pub(super) fn answer(pen: &mut Pen<'_>, at: Rect, answer: &Answer, screen: Rect)
     };
     let mut rows = piece(&answer.sentence, Role::Strong, 2);
     rows.extend(piece(&answer.note, Role::Muted, 2));
-    if large || rows.len() < 2 {
-        rows.extend(piece(&answer.label, Role::Muted, 1));
+    // What the value counts stands over them, as after the value itself.
+    let label = piece(&answer.label, Role::Muted, 1);
+    let labelled = large && !label.is_empty();
+    if labelled || rows.is_empty() {
+        rows.splice(0..0, label);
     }
     rows.truncate(usize::from(if large { NUMERAL_ROWS } else { 2 }));
     // Beside the middle of the value when there is room above.
-    let down = u16::from(large && rows.len() < usize::from(NUMERAL_ROWS));
+    let down = u16::from(large && !labelled && rows.len() < usize::from(NUMERAL_ROWS));
     for (y, row) in (at.y + down..).zip(&rows) {
         let mut left = x;
         for span in &row.spans {

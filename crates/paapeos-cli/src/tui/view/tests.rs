@@ -83,7 +83,7 @@ fn a_screen_without_a_figure_is_its_answer_and_its_list() {
     assert!(lines[2].contains("▀"), "{screen}");
     assert!(lines[3].contains("Everything is running"), "{screen}");
     assert!(lines[4].contains("Home lab"), "{screen}");
-    assert!(lines[5].contains("machines up"), "{screen}");
+    assert!(lines[2].contains("machines up"), "{screen}");
     assert!(lines[22].contains("/ search applications"), "{screen}");
     // In a small terminal it is a word.
     let screen = render(&mut app, 70, 16);
