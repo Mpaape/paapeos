@@ -53,6 +53,43 @@ fn the_browser_brings_the_client_back_without_handing_anything_over() {
     assert!(!filter.contains("<data"));
 }
 
+/// Android makes an activity again for a change it does not list, and the web
+/// view then starts over with its first page: a code that waits for approval,
+/// or the shell, would be gone from the screen.
+#[test]
+fn a_change_of_the_screen_or_of_the_theme_does_not_start_the_client_over() {
+    let manifest = plain(MANIFEST);
+    let activity = manifest
+        .split("<activity ")
+        .find(|activity| activity.contains("\".WryActivity\""))
+        .expect("the activity");
+    let listed = activity
+        .split("android:configChanges=\"")
+        .nth(1)
+        .and_then(|rest| rest.split('"').next())
+        .expect("the changes it takes itself");
+    let listed: Vec<&str> = listed.split('|').collect();
+    for change in [
+        // A turn, a split screen, a floating window, another display.
+        "orientation",
+        "screenSize",
+        "smallestScreenSize",
+        "screenLayout",
+        "density",
+        // The dark theme, the size of letters, the language.
+        "uiMode",
+        "fontScale",
+        "locale",
+        "layoutDirection",
+        // A keyboard that is plugged in.
+        "keyboard",
+        "keyboardHidden",
+        "navigation",
+    ] {
+        assert!(listed.contains(&change), "{change}");
+    }
+}
+
 fn sources(directory: &Path, found: &mut Vec<PathBuf>) {
     for entry in std::fs::read_dir(directory).unwrap() {
         let path = entry.unwrap().path();
