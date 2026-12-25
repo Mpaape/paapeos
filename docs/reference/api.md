@@ -1642,8 +1642,8 @@ announces the feature `password` in `GET /api/v1/version`.
 { "name": "ana", "password": "...", "device": "My program 1.2" }
 ```
 
-The answer is the credential that an approved device collects
-([below](#post-apiv1devicetoken)). A refusal is
+Send it as `application/json`. The answer is the credential that an approved
+device collects ([below](#post-apiv1devicetoken)). A refusal is
 `{ "error", "error_description", "retry_after" }`:
 
 | Status | `error` | Meaning |
@@ -1651,6 +1651,8 @@ The answer is the credential that an approved device collects
 | `401` | `wrong_password` | The name and the password are not those of a user. Which one is wrong is not said |
 | `429` | `too_many_attempts` | Wait `retry_after` seconds, also in `Retry-After` |
 | `404` | `not_offered` | No user of this server has a password |
+| `415` | `unknown` | The body is not said to be `application/json`: a page of another site can send any other kind without asking. It is not counted as an attempt |
+| `400` | `unknown` | The body is not the one above |
 | `503` | `unavailable` | The server cannot sign anybody in now |
 
 ### `POST /api/v1/device/token`

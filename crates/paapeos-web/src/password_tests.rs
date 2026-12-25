@@ -212,8 +212,30 @@ async fn a_program_gets_a_credential_of_its_own() {
     )
     .await;
     assert!(listed.body.contains("paapeOS Android"), "{}", listed.body);
-    let bad = call(&server, "POST", "/api/v1/session/password", &[HTTPS], "{}").await;
+    let json = [HTTPS, ("content-type", "application/json")];
+    let bad = call(&server, "POST", "/api/v1/session/password", &json, "{}").await;
     assert_eq!(bad.status, StatusCode::BAD_REQUEST);
+}
+
+/// A page of another site sends a form without asking first, from the address
+/// of whoever reads it: it is no attempt of theirs.
+#[tokio::test]
+async fn a_form_of_another_site_spends_no_attempt() {
+    let store = Arc::new(MemoryStore::default());
+    let server = lab(&store).await;
+    give(&server, "ana", GOOD).await;
+    let body = serde_json::json!({"name": "ana", "password": "not this one"}).to_string();
+    for sent_as in [Some("text/plain"), Some(FORM.1), None] {
+        for _ in 0..TRIES_PER_PLACE {
+            let mut headers = vec![HTTPS, ("origin", "https://elsewhere.example")];
+            headers.extend(sent_as.map(|kind| ("content-type", kind)));
+            let path = "/api/v1/session/password";
+            let refused = call_from(&server, NEAR, "POST", path, &headers, &body).await;
+            assert_eq!(refused.status, StatusCode::UNSUPPORTED_MEDIA_TYPE);
+        }
+    }
+    let hers = program(&server, "ana", GOOD).await;
+    assert_eq!(hers.status, StatusCode::OK, "{}", hers.body);
 }
 
 #[tokio::test]

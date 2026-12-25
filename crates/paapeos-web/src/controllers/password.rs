@@ -8,7 +8,8 @@ use crate::controllers::session::{entrance, Entrance};
 use crate::controllers::sso;
 use crate::gate_view::password::{self as view, Choose};
 use crate::{landing, page, percent_encode, safe_local_path, Shared};
-use axum::extract::{Query, Request, State};
+use axum::extract::rejection::JsonRejection;
+use axum::extract::{DefaultBodyLimit, FromRequest as _, Query, Request, State};
 use axum::http::{header, HeaderMap, HeaderValue, StatusCode};
 use axum::response::{IntoResponse, Redirect, Response};
 use axum::{Extension, Form, Json};
@@ -160,7 +161,7 @@ pub(crate) async fn sign_in(
 
 /// `POST /api/v1/session/password`: a program signs in for whoever typed
 /// their name and password into it, and gets a credential of its own.
-pub(crate) async fn api_sign_in(State(state): State<Shared>, request: Request) -> Response {
+pub(crate) async fn api_sign_in(State(state): State<Shared>, mut request: Request) -> Response {
     if !state.auth.takes_passwords() {
         return refusal(
             StatusCode::NOT_FOUND,
@@ -170,17 +171,23 @@ pub(crate) async fn api_sign_in(State(state): State<Shared>, request: Request) -
         );
     }
     let place = origin_of(&state, &request).1;
-    let body = axum::body::to_bytes(request.into_body(), BODY).await;
-    let ask = body
-        .ok()
-        .and_then(|bytes| serde_json::from_slice::<PasswordSignIn>(&bytes).ok());
-    let Some(ask) = ask else {
-        return refusal(
-            StatusCode::BAD_REQUEST,
-            PasswordRefusal::Unknown,
-            "send {\"name\", \"password\", \"device\"} as JSON",
-            None,
-        );
+    DefaultBodyLimit::max(BODY).apply(&mut request);
+    let ask = match Json::<PasswordSignIn>::from_request(request, &state).await {
+        Ok(Json(ask)) => ask,
+        Err(rejection) => {
+            // What a page of another site may send without asking is a form,
+            // and would spend the attempts of whoever reads that page.
+            let status = match rejection {
+                JsonRejection::MissingJsonContentType(_) => StatusCode::UNSUPPORTED_MEDIA_TYPE,
+                _ => StatusCode::BAD_REQUEST,
+            };
+            return refusal(
+                status,
+                PasswordRefusal::Unknown,
+                "send {\"name\", \"password\", \"device\"} as application/json",
+                None,
+            );
+        }
     };
     let typed = Typed {
         name: &ask.name,
