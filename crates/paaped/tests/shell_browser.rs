@@ -439,8 +439,20 @@ impl Browser {
         }
     }
 
+    /// Goes to `url`, and returns once the page that was there is gone: what
+    /// is asked next is answered by the new one, not by the one before it.
     fn open(&mut self, url: &str) {
+        self.eval_unless_it_left("window.wasHere = true");
         self.call("Page.navigate", serde_json::json!({"url": url}));
+        // What is a file, or a place on the same page, leaves the page there.
+        let started = Instant::now();
+        while started.elapsed() < Duration::from_secs(3) {
+            let new = self.eval_unless_it_left("!!document.documentElement && !window.wasHere");
+            if new == Some(serde_json::Value::Bool(true)) {
+                return;
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        }
     }
 
     /// The value of a script run on the page.
@@ -482,10 +494,13 @@ impl Browser {
             if asked == Some(serde_json::Value::Bool(true)) {
                 return;
             }
-            assert!(
-                started.elapsed() < PATIENCE,
-                "the page never showed {what} ({condition})"
-            );
+            if started.elapsed() >= PATIENCE {
+                let there = self.eval_unless_it_left(
+                    "location.href + ' | ' + document.readyState + ' | ' \
+                     + (document.querySelector('h1')?.textContent || 'no title')",
+                );
+                panic!("the page never showed {what} ({condition}): {there:?}");
+            }
             std::thread::sleep(Duration::from_millis(50));
         }
     }
@@ -3197,7 +3212,8 @@ fn walk_places(browser: &mut Browser, base: &str) {
 
 /// A screen that holds a figure, its answer, a table and a main button, and
 /// its drawing with two parts that lead somewhere: no module has one yet.
-fn screen_with_a_figure() -> serde_json::Value {
+/// `facts` are those of its hero.
+fn screen_with_a_figure(facts: &serde_json::Value) -> serde_json::Value {
     let place = serde_json::json!({ "kind": "app_screen", "app": "checks", "screen": "today", "item": null });
     let machines: Vec<_> = (1..=10)
         .map(|n| serde_json::json!([{ "type": "text", "text": format!("maq-{n:02}") }]))
@@ -3208,7 +3224,7 @@ fn screen_with_a_figure() -> serde_json::Value {
         { "type": "figure", "summary": "Fotos não responde há 3 horas e 40 minutos.",
           "figure": { "kind": "day", "now": 1, "spans": [] } },
         { "type": "hero", "eyebrow": "Sem resposta desde 18:36. As outras 21 respondem.",
-          "headline": "Fotos não responde", "health": "down", "facts": [{ "value": "3h40", "label": "" }] },
+          "headline": "Fotos não responde", "health": "down", "facts": facts },
         { "type": "table", "title": "Máquinas", "note": null,
           "columns": [{ "label": "Máquina", "numeric": false }], "rows": machines },
         { "type": "main" },
@@ -3220,14 +3236,14 @@ fn screen_with_a_figure() -> serde_json::Value {
 const DRAWING: &str = r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 390 476"><defs><clipPath id="k1"><path d="M55 94h280v280h-280z"/></clipPath></defs><g class="desenho" aria-hidden="true"><path d="M55 234a140 140 0 1 1 280 0a140 140 0 1 1 -280 0z" fill="#ff3d63" clip-path="url(#k1)"/></g><g class="alvos"><path role="button" aria-label="fotos" data-open="services" d="M55 234h140v140z"/><path role="button" aria-label="painel" data-open="services" d="M195 234h140v140z"/></g></svg>"##;
 
 /// Opens that screen in the window of a module, the server answering all else.
-fn open_figure(browser: &mut Browser, base: &str) {
+fn open_figure(browser: &mut Browser, base: &str, facts: &serde_json::Value) {
     browser.open(&format!("{base}/shell"));
     home(browser);
     browser.eval(&format!(
         "(() => {{ const ask = window.fetch, screen = {}, drawing = {}; \
          window.fetch = (path, how) => path === '/api/v1/ui/infra' ? Promise.resolve(new Response(JSON.stringify(screen))) \
          : String(path).startsWith('/shell/figure?') ? Promise.resolve(new Response(drawing)) : ask(path, how); }})()",
-        screen_with_a_figure(),
+        screen_with_a_figure(facts),
         serde_json::json!(DRAWING),
     ));
     open_window(browser, "module:infra");
@@ -3448,9 +3464,10 @@ fn walk_figure(browser: &mut Browser, base: &str) {
     let at = "(s => { const r = document.querySelector('.fr ' + s).getBoundingClientRect(); return { l: r.left, t: r.top, r: r.right, b: r.bottom }; })";
     let near = |a: &str, b: u32| format!("Math.abs({a} - {b}) <= 2");
     let sheet = "document.querySelector('.fr>.tray.open')";
+    let one = serde_json::json!([{ "value": "3h40", "label": "" }]);
 
     browser.emulate(390, 844, true, true);
-    open_figure(browser, base);
+    open_figure(browser, base, &one);
     browser.shot("390-figure");
     holds(
         browser,
@@ -3541,7 +3558,7 @@ fn walk_figure(browser: &mut Browser, base: &str) {
 
     // A narrow telephone: the action in short, and nothing cut.
     browser.emulate(360, 640, true, true);
-    open_figure(browser, base);
+    open_figure(browser, base, &one);
     browser.shot("360-figure");
     holds(browser, "three controls on one line", controls);
     holds(
@@ -3556,9 +3573,27 @@ fn walk_figure(browser: &mut Browser, base: &str) {
     );
 
     // A computer: the list is open at the right, the action under the answer.
+    // Its answer is a pair, placed as the drawing of the network has it.
     browser.emulate(1440, 900, false, true);
-    open_figure(browser, base);
+    let pair = serde_json::json!([
+        { "value": "57 MB/s", "label": "recebidos" },
+        { "value": "6,4 MB/s", "label": "enviados" },
+    ]);
+    open_figure(browser, base, &pair);
     browser.shot("1440-figure");
+    let about = |a: &str, b: u32| format!("Math.abs({a} - {b}) < 1");
+    holds(
+        browser,
+        "a unit 6 from its value, the second value 32 from it, a label of 26 and the sentence 12 under it",
+        &[
+            about(&format!("({at}('.par2 small').l - {at}('.par2 span').r)"), 6),
+            about(&format!("({at}('.par2>div+div .val').l - {at}('.par2 small').r)"), 32),
+            about(&format!("({at}('.par2 .nt').b - {at}('.par2 .nt').t)"), 26),
+            about(&format!("({at}('.resp .s').t - {at}('.par2 .nt').b)"), 12),
+            format!("{at}('.par2 small').t < {at}('.par2 span').b"),
+        ]
+        .join(" && "),
+    );
     holds(
         browser,
         "the list open at the right",
@@ -3578,8 +3613,17 @@ fn walk_figure(browser: &mut Browser, base: &str) {
 
     // Narrower: the list is a button, and opens as a panel at the right.
     browser.emulate(1100, 800, false, true);
-    open_figure(browser, base);
+    open_figure(
+        browser,
+        base,
+        &serde_json::json!([{ "value": "94", "label": "%" }]),
+    );
     browser.shot("1100-figure");
+    holds(
+        browser,
+        "the unit is 4 from its value",
+        &about(&format!("({at}('.val small').l - {at}('.val span').r)"), 4),
+    );
     holds(
         browser,
         "the list is a button",
@@ -3821,6 +3865,15 @@ fn no_page_is_wider_than_a_phone() {
         look(&mut browser, format!("an invitation at {width}"));
         browser.open(&format!("{base}/sessions"));
         browser.wait_for("the navigation", "document.querySelector('a.nav-link')");
+        // Its switch stands in the column of the text, and the two ways out
+        // of this device are two buttons apart.
+        let stands = browser.eval(
+            "(() => { const left = q => Math.round(document.querySelector(q).getBoundingClientRect().left); \
+               const out = [...document.querySelectorAll(\"td.act form[action='/logout'] button\")].map(b => b.getBoundingClientRect()); \
+               return [left('#main .switch') - left('#main > .lead'), \
+                 out.length < 2 || out[1].top >= out[0].bottom + 8 || out[1].left >= out[0].right + 4].join(); })()",
+        );
+        assert_eq!(stands, "0,true", "the Devices page at {width}");
         let pages = browser.eval(
             "[...new Set([...document.querySelectorAll('a.nav-link')] \
              .map(a => a.getAttribute('href')).filter(h => h.startsWith('/') && h !== '/shell'))]",
@@ -4393,6 +4446,26 @@ fn an_android_phone_installs_the_application_before_signing_in() {
     browser.held = (204, "");
     browser.hold(&["https://github.com/*"]);
     browser.open(&format!("{}/login?with=device", lab.url));
+    browser.wait_for(
+        "the offer in the page's own letters",
+        "document.querySelector('a.offer b') && document.readyState === 'complete' \
+         && document.fonts.status === 'loaded' \
+         && getComputedStyle(document.querySelector('a.offer b')).display === 'block'",
+    );
+    for width in [360, 390] {
+        browser.emulate(width, 740, true, false);
+        assert_eq!(
+            browser.eval("document.querySelector('a.offer b').getBoundingClientRect().height"),
+            20,
+            "the application's name on one line at {width}"
+        );
+    }
+    browser.emulate(360, 740, true, false);
+    // A phone raises its keyboard over the page: no field takes the cursor.
+    assert_eq!(
+        browser.eval("document.activeElement === document.body"),
+        true
+    );
     browser.click("the application", "a.offer[href^='/get']");
     let title = "Instalar o aplicativo";
     arrives(&mut browser, title, ".acts .button.primary");
@@ -4825,6 +4898,14 @@ fn a_home_lets_devices_and_users_in_and_comes_back_with_one_gesture() {
     // The computer comes first: it is then the only device.
     for (width, height, phone) in [(1280, 800, false), (360, 740, true)] {
         home.emulate(width, height, phone, false);
+        if !phone {
+            // A computer has its keyboard out: the cursor waits in the field.
+            home.open(&format!("{}/login?with=token", lab.url));
+            home.wait_for(
+                "the cursor in the first field",
+                "document.activeElement === document.querySelector('#token')",
+            );
+        }
         sign_in(&mut home, &lab.url, &lab.token);
         home.wait_for(
             "its script",
@@ -4863,9 +4944,27 @@ fn stands_on_its_measures(home: &mut Browser) {
         home.wait_for("the phone's home", "document.querySelector('#os.mobile')");
         let wanted = format!("[24,24,24,24,24,24,56,{group},72,true,true]");
         assert_eq!(home.eval(measured), wanted.as_str(), "{width} by {height}");
+        // No name of a group is cut inside a word, a long one among them; and
+        // the line above the dock, when it stands there, is read whole.
+        assert_eq!(
+            home.eval("document.querySelectorAll('.group-entry.long').length > 0"),
+            true,
+            "a group with a long word in its name"
+        );
+        assert_eq!(home.eval(CUT_SHORT), "", "{width} by {height}");
         home.shot(&format!("{width}x{height}-home"));
     }
 }
+
+/// The names of groups that take more lines than they have words, and the
+/// sentence of the home's line when it does not fit.
+const CUT_SHORT: &str = "(() => { \
+    const lines = e => Math.round(e.getBoundingClientRect().height / parseFloat(getComputedStyle(e).lineHeight)); \
+    const names = [...document.querySelectorAll('.group-name .nm')] \
+      .filter(e => lines(e) > e.textContent.trim().split(/\\s+/).length); \
+    const said = [...document.querySelectorAll('#notice:not([hidden]) small')] \
+      .filter(e => e.scrollWidth > e.clientWidth); \
+    return names.concat(said).map(e => e.textContent).join(' | '); })()";
 
 /// The panel over the home: nothing of it is outside the screen, at this
 /// height and, on a phone, on the shortest one.
@@ -4965,6 +5064,24 @@ fn walk_a_request(
         "a tap of the first second"
     );
     panel_in_sight(home, "request", size);
+    // Where it asks from, on its line and on one too short for it: no part
+    // stands over another, and the dot between two neither begins a line nor
+    // ends one.
+    for (width, broken) in [("", false), ("150px", true)] {
+        let lines = home.eval(&format!(
+            "(() => {{ const meta = document.querySelector('.dv-meta'); meta.style.width = '{width}'; \
+               const edge = meta.getBoundingClientRect().left; let top = null, end = 0, begun = 0, wrong = []; \
+               for (const part of meta.children) {{ const box = part.getBoundingClientRect(); \
+                 if (box.top !== top) {{ top = box.top; begun += 1; \
+                   if (Math.abs(box.left + parseFloat(getComputedStyle(part).paddingLeft) - edge) > 1) wrong.push(part.textContent); }} \
+                 else if (box.left < end - 1) wrong.push('over ' + part.textContent); \
+                 end = box.right; }} \
+               const cut = getComputedStyle(meta).overflow; meta.style.width = ''; \
+               return [meta.children.length > 1, begun > 1, cut, wrong.join()].join(); }})()"
+        ));
+        let wanted = format!("true,{broken},hidden,");
+        assert_eq!(lines, wanted.as_str(), "where it asks from, at '{width}'");
+    }
     if phone {
         tap_on(home, &right);
     } else {
@@ -5093,8 +5210,15 @@ fn walk_an_invitation(home: &mut Browser, other: &mut Browser, size: (u32, u32))
     leaves_the_password_for_later(other);
     other.wait_for(
         "the home of who was invited",
-        "location.pathname === '/shell'",
+        "location.pathname === '/shell' && document.querySelector('#shell-data') && document.querySelector('#menu')",
     );
+    // The search and the menu lead to the password they left for later.
+    let leads = other.eval(
+        "JSON.parse(document.querySelector('#shell-data').textContent).actions \
+           .filter(a => a.id === 'password').map(a => a.name).join() + ' / ' \
+         + (document.querySelector('#menu').content.querySelector('a[href=\"/password\"]')?.textContent || '')",
+    );
+    assert_eq!(leads, "Criar senha / Criar senha");
     home.wait_for(
         "the line in the place of a used invitation",
         &format!(
@@ -5108,6 +5232,16 @@ fn walk_out_and_back(home: &mut Browser, size: (u32, u32)) {
     if size.0 < 721 {
         // A phone's bar has no menu: it is in "All apps", under the system's.
         home.click("All apps", "#dock [data-sys='launcher']");
+        home.wait_for(
+            "the system's own",
+            "document.querySelector(\".lpw form[action='/logout'] button\")",
+        );
+        // It stands in the grid as the tiles beside it do.
+        let even = home.eval(
+            "(() => { const wide = q => document.querySelector(q).getBoundingClientRect().width; \
+               return Math.abs(wide(\".lpw form[action='/logout'] button\") - wide('.lpw a.gi')) < 1; })()",
+        );
+        assert_eq!(even, true, "Sign out is as wide as a tile");
         home.click("Sign out", ".lpw form[action='/logout'] button");
     } else {
         home.click("the menu", "#b-brand");

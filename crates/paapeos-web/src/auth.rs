@@ -1247,6 +1247,14 @@ impl Auth {
         Some(passwords.has(holder_in(&roster, name)?))
     }
 
+    /// Whether `person`, of this roster or of one about to be, signs in with
+    /// a password (ADR 89).
+    #[must_use]
+    pub fn signs_in_with_a_password(&self, person: &Person) -> bool {
+        let passwords = self.passwords.as_ref();
+        passwords.is_some_and(|passwords| passwords.has(Holder::from(person)))
+    }
+
     /// Whether a session of `principal` may choose the password of that
     /// user. A password signs in with all a user may do, and outlives the
     /// session it was chosen from: so only a session that has all of it, and
@@ -2569,6 +2577,13 @@ impl Auth {
     pub(crate) async fn refused_sign_in(&self, place: &str) {
         if let Some(sessions) = &self.sessions {
             sessions.refused(place, time::now_unix()).await;
+        }
+    }
+
+    /// The same of a name and a password (ADR 89).
+    pub(crate) async fn refused_password(&self, place: &str) {
+        if let Some(sessions) = &self.sessions {
+            sessions.refused_password(place, time::now_unix()).await;
         }
     }
 

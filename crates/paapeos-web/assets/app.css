@@ -456,6 +456,8 @@ main.bare { min-height: 100vh; display: flex; flex-direction: column; align-item
 /* On a page of the application, what is not in a shelf keeps its margin too. */
 #main > .lead, #main > .note, #main > .login, #main > p:not(.banner) { margin-inline: var(--gutter); }
 #main > .login, #main > p:not(.banner) { margin-top: var(--sp-4); }
+/* A switch of the page itself stands in the column of its text. */
+#main > form:has(> .switch) { margin: var(--sp-4) var(--gutter) 0; }
 #main > .lead { margin-top: 0; max-width: 60ch; }
 .decide { display: flex; gap: var(--sp-3); flex-wrap: wrap; }
 td .sub, th .sub { display: block; color: var(--soft); font-size: var(--fs-sm); font-weight: 400; }
@@ -565,6 +567,8 @@ td .sub, th .sub { display: block; color: var(--soft); font-size: var(--fs-sm); 
   table.stack td.num { text-align: left; }
   table.stack td.wide { min-width: 0; }
   table.stack td.act { width: auto; }
+  /* Two buttons of one form, as the two ways out of this device, stand apart. */
+  table.stack td.act form.inline { display: flex; flex-wrap: wrap; gap: var(--sp-2); }
   .usage { min-width: 0; }
   table.stack td { justify-items: start; }
   .confirm { display: block; }

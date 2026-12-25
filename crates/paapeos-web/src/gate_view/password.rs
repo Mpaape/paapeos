@@ -29,7 +29,8 @@ pub(crate) enum Field {
 }
 
 /// A field for a password, with the button that shows what was typed. The
-/// button needs the script, which draws it.
+/// button needs the script, which draws it. A new one carries no `minlength`:
+/// the page says what is too short in its own words, not the browser in its.
 pub(super) fn secret_field(
     cx: &Ctx,
     id: &str,
@@ -46,7 +47,7 @@ pub(super) fn secret_field(
     html! {
         div class="field secret" {
             input id=(id) name=(id) type="password" required autocomplete=(fills)
-                minlength=[new.then_some(SHORTEST)] enterkeyhint=(if last { "go" } else { "next" })
+                enterkeyhint=(if last { "go" } else { "next" })
                 aria-invalid=[wrong.then_some("true")];
             label for=(id) { (label) }
             button type="button" class="show" hidden data-show=(id) aria-pressed="false"
@@ -75,11 +76,19 @@ fn said(cx: &Ctx, field: Field, error: &PasswordError) -> String {
     }
 }
 
+/// Whose password the page takes.
+pub(crate) struct Whose<'a> {
+    /// The name everything records, for the password manager.
+    pub(crate) name: &'a str,
+    /// The name people read: the one they are told to type.
+    pub(crate) shown: &'a str,
+}
+
 /// The page. `next` is where somebody who is coming in goes on to: then it
 /// may be left for later.
 pub(crate) fn choose(
     cx: &Ctx,
-    name: &str,
+    whose: &Whose,
     csrf: &str,
     how: Choose,
     next: Option<&str>,
@@ -91,8 +100,9 @@ pub(crate) fn choose(
         Choose::First => "password.create",
         Choose::Another | Choose::Change => "password.change",
     };
-    let short = cx
-        .t("password.short")
+    // Read before anything is typed: the rule is in the field's own label.
+    let new = cx
+        .t("password.new_rule")
         .replace("{count}", &SHORTEST.to_string());
     let panel = Panel {
         title: cx.t(title),
@@ -101,18 +111,19 @@ pub(crate) fn choose(
         zone: html! {
             @match wrong {
                 Some((field, error)) => { (problem(&said(cx, *field, error))) },
-                None if how == Choose::First => { (sentence(cx.t("password.lead"))) },
-                None => { (sentence(&short)) },
+                // Two fields fill the zone: the title says what they are for.
+                None if how == Choose::Change => {},
+                None => { (sentence(&cx.t("password.lead").replace("{name}", whose.shown))) },
             }
             form id=(form) method="post" action=(PASSWORD_PATH) {
                 input type="hidden" name="csrf" value=(csrf);
                 @if let Some(next) = next { input type="hidden" name="next" value=(next); }
                 // For the password manager, which keeps the two together.
-                input type="text" name="username" value=(name) autocomplete="username" hidden;
+                input type="text" name="username" value=(whose.name) autocomplete="username" hidden;
                 @if how == Choose::Change {
                     (secret_field(cx, "current", cx.t("password.current"), false, about(Field::Current), false))
                 }
-                (secret_field(cx, "password", cx.t("password.new"), true, about(Field::New), true))
+                (secret_field(cx, "password", &new, true, about(Field::New), true))
             }
         },
         acts: html! {

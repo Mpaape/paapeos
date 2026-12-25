@@ -9,7 +9,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
-- **The figure of a screen, as data** ([ADR 88](docs/adr/0088-one-figure-a-screen.md), [reference](docs/reference/blocks.md#figure)): a screen may carry one block `figure`, of thirteen kinds, that says in numbers what the screen is about, and only the server writes it. `GET /shell/figure` draws it as SVG for whoever may see that screen. A meter may say its `limit` and where it `usual`ly is, a chart its `range` and up to three `named` points, and a series whether it is a plan or an estimate; an app may send these four. No screen has a figure yet, and nothing is drawn differently.
 - **A screen with a figure has a frame of its own** ([ADR 88](docs/adr/0088-one-figure-a-screen.md), [the measures](docs/explanation/visual-shell.md#the-frame)): the title, the figure and its answer, with the list one step behind. On a phone, back, the list and the action are in one row at the foot; on a computer the answer is at the left and the list is open at the right. The classic pages draw it too. No screen has its figure yet.
 - **The figure of a screen, as data** ([ADR 88](docs/adr/0088-one-figure-a-screen.md), [reference](docs/reference/blocks.md#figure)): a screen may carry one block `figure`, of thirteen kinds, that says in numbers what the screen is about, and only the server writes it. `GET /shell/figure` draws it as SVG for whoever may see that screen. A meter may say its `limit` and where it `usual`ly is, a chart its `range` and up to three `named` points, and a series whether it is a plan or an estimate; an app may send all of these. No screen has a figure yet.
 - **The home says the state of the system round its moon** ([ADR 88](docs/adr/0088-one-figure-a-screen.md), [the home](docs/explanation/visual-shell.md#the-home-screen)): one piece of a ring for each thing it watches, whole and light when all is in order, thick and amber where something needs attention, cut with "×" where something stopped. It opens the state in sentences. An app whose screen has a figure will have that figure, small, as its icon. The search finds machines and storage pools, each with its bar and its limit.
@@ -26,20 +25,36 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Your password confirms who you are**, wherever a token or the identity provider did: before an account or a higher role is given, a credential that acts is issued, or a program is approved as an administrator. The page asks for it first. A password chosen on a device that was already signed in does not until it is chosen again after another proof.
 - **Breaking (API):** `POST /api/v1/session/password` answers `415` to a body that is not sent as `application/json`.
 - **Breaking (Rust API):** `EventKind` has the variant `PasswordChanged`, `SessionRecord`, `NewSession` and `Grant` the field `unproven`, `Approver` the field `proved`, and `DeviceError` the variant `NeedsProof`; `DeviceLogins::redeem` also returns what gives the invitation back; `Passwords::set` takes where the password was chosen from, and `Passwords::any` the users; `Approvals::note` takes the approval.
+- **Breaking (Rust API):** `Roster::lets_in_more_than` takes who signs in by what the roster does not say, and `paapeos_app::settings::Apply` has `signs_in_alone`, which says nobody unless it is written.
 
 ### Fixed
 
 - On a phone the first hint of the home is no longer cut by the dock.
 - With reduced motion, the Cyberpunk theme keeps the moon in its place on a phone.
 - The sign-in page no longer asks for a password once the last user who had one was removed.
+- **A wrong password leaves the sign-in page as it was.** After one mistake its second button turned into **Sign in with another device** where no administrator was signed in, and **Approve from the server** was gone. The name typed goes along to the page of another device.
+- **Create password** says which name goes with it and that it takes at least 8 characters before anything is typed, and a password that is too short is told by the page, in its language, not by the browser. **Change password** is in the system's menu and in the search of the home.
+- **On a phone, the home cuts no group's name inside a word** ("Armazenamen-to", "Infraestrutur-a"), the line "Single device" is read whole, **Sign out** stands in line with the tiles beside it in All apps, and the names there take two lines. On the Devices page the switch stands in the column and the two ways out are two buttons apart. The application offered above the sign-in page keeps its name on one line on a narrow phone.
+- On a computer the cursor waits in the first field of the sign-in pages.
 
 ### Security
 
+- **A browser that did not confirm who you are no longer raises the role of a user who has a password** ([ADR 84](docs/adr/0084-provider-accounts-belong-to-people.md)): it asks for the confirmation, as it did for whoever signs in with an account or a token.
 - **A copied cookie of an administrator no longer comes to more by way of a program or a password.** It let a program in that, a day later, gave accounts, raised roles and issued credentials that act; and it could choose the first password of its user. Such a program, or one that came in by its invitation, is refused what asks for a proof, and such a password confirms nothing.
 - Attempts with names of nobody, from a few hundred addresses, no longer shut everybody out for ten minutes, and never take away the count of a user.
 - A page of another site can no longer spend a visitor's attempts at a password.
 - A device is not let in when its approval cannot be noted, since it could not be undone later. It is told to try again, and an invitation is not spent.
 - The first attempt with a name of nobody after a start no longer takes longer than the others.
+
+## [0.18.1] - 2026-12-25
+
+Signing in with a name and a password from a telephone: a password was refused
+for what its keyboard adds or changes.
+
+### Fixed
+
+- **Your password opens as a telephone's keyboard writes it** ([ADR 89](docs/adr/0089-a-name-and-a-password.md)): with a space left at its end, or with its first letter in the other case. It was refused, and the person saw only dots.
+- A password typed on the page of the token is told where it belongs, and the audit log says that a name or a password was refused, not a token.
 
 ## [0.18.0] - 2026-12-25
 
@@ -1140,7 +1155,8 @@ Fixes from a review of the sessions and device sign-in before the release:
 - The kind of a provider's error was lost at the edge of the use cases: a failed section held only text. `Section::Failed` now carries a `Failure` (`kind`, `message`), and the JSON of a failed section gains a `kind` field (`timeout`, `unauthorized`, `not_found`, `unreachable`, `invalid`, `unsupported`, `other`) next to `data`, which keeps the message, so existing clients read it as before. `FailureKind::is_transient` tells what may pass if asked again.
 - ZFS pools are counted once, with the space of their datasets; app titles; texts that read well in the singular and the plural.
 
-[Unreleased]: https://github.com/Mpaape/paapeos/compare/v0.18.0...HEAD
+[Unreleased]: https://github.com/Mpaape/paapeos/compare/v0.18.1...HEAD
+[0.18.1]: https://github.com/Mpaape/paapeos/compare/v0.18.0...v0.18.1
 [0.18.0]: https://github.com/Mpaape/paapeos/compare/v0.17.0...v0.18.0
 [0.17.0]: https://github.com/Mpaape/paapeos/compare/v0.16.0...v0.17.0
 [0.16.0]: https://github.com/Mpaape/paapeos/compare/v0.15.0...v0.16.0

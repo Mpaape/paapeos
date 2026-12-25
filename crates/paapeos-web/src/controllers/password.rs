@@ -2,7 +2,7 @@
 //! page, the same for a program, and the page where a user chooses theirs.
 
 use crate::auth::{device_hint, device_label, Caller, Collected, OpenError, PASSWORD_FRESH};
-use crate::controllers::device::{from_this_site, no_longer_waits, origin_of, place_of};
+use crate::controllers::device::{from_this_site, inside_of, no_longer_waits, origin_of, place_of};
 use crate::controllers::pages::expired;
 use crate::controllers::session::{entrance, Entrance};
 use crate::controllers::sso;
@@ -16,6 +16,7 @@ use axum::{Extension, Form, Json};
 use paapeos_app::device_login::SERVER;
 use paapeos_app::device_notices::password_words;
 use paapeos_app::passwords::PasswordError;
+use paapeos_app::people::Directory;
 use paapeos_app::sessions::{FirstDay, SessionError};
 use paapeos_core::events::{EventKind, PasswordChange};
 use paapeos_core::model::{time, Principal};
@@ -81,7 +82,7 @@ async fn open(state: &Shared, typed: Typed<'_>) -> Result<(Principal, Collected)
             _ => Refused::Unavailable,
         })?;
     let Some((person, checked)) = person else {
-        state.auth.refused_sign_in(typed.place).await;
+        state.auth.refused_password(typed.place).await;
         return Err(Refused::Wrong);
     };
     let opened = state
@@ -123,7 +124,8 @@ pub(crate) async fn sign_in(
         .get(header::USER_AGENT)
         .and_then(|value| value.to_str().ok())
         .unwrap_or_default();
-    let place = sso::place(state, headers, peer);
+    let peer = sso::peer_of(peer);
+    let place = place_of(state, headers, peer).1;
     let typed = Typed {
         name: form.name,
         password: form.password,
@@ -156,7 +158,9 @@ pub(crate) async fn sign_in(
         name: form.name,
         ..Entrance::default()
     };
-    let markup = entrance(state, caller, headers, false, entrance_).await;
+    // The same page as before the mistake, with the same ways beside it.
+    let inside = inside_of(state, headers, peer);
+    let markup = entrance(state, caller, headers, inside, entrance_).await;
     refused.on((refused.status(), page(markup)).into_response())
 }
 
@@ -364,9 +368,13 @@ pub(crate) async fn password_page(
     };
     let cx = state.ctx(&headers, &caller, None);
     let next = query.next.as_deref().map(safe_local_path);
+    let shown = state.auth.shown_name(&principal.name);
     page(view::choose(
         &cx,
-        &principal.name,
+        &view::Whose {
+            name: &principal.name,
+            shown: &shown,
+        },
         caller.csrf.as_deref().unwrap_or_default(),
         how,
         next.as_deref(),
@@ -465,9 +473,13 @@ pub(crate) async fn choose_password(
         _ => StatusCode::UNPROCESSABLE_ENTITY,
     };
     let cx = state.ctx(&headers, &caller, None);
+    let shown = state.auth.shown_name(&principal.name);
     let markup = view::choose(
         &cx,
-        &principal.name,
+        &view::Whose {
+            name: &principal.name,
+            shown: &shown,
+        },
         caller.csrf.as_deref().unwrap_or_default(),
         how,
         next.as_deref(),

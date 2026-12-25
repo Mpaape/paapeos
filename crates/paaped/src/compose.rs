@@ -296,6 +296,10 @@ impl Apply for Applier {
         .collect()
     }
 
+    fn signs_in_alone(&self, person: &paapeos_core::roster::Person) -> bool {
+        self.0.auth.signs_in_with_a_password(person)
+    }
+
     async fn prepare(&self, merged: &toml::Table) -> Result<Box<dyn Prepared>, String> {
         let settings = Settings::from_table(merged.clone()).map_err(|error| error.to_string())?;
         let state = self.0.assemble(&settings)?;
