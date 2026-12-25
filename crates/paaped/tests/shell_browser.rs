@@ -2393,7 +2393,10 @@ fn walk_fields(browser: &mut Browser, base: &str, app: &Bookmarks, since: Instan
         "nine bookmarks are a list",
         &format!("{cover}.querySelectorAll('select[name=\"p.bookmark\"] option:not([value=\"\"])').length === 9"),
     );
-    let picture = example_app::root().join("crates/paapeos-web/assets/icon-192.png");
+    // A browser reads no file whose path has a step up.
+    let picture = app.dir.path().join("cover.png");
+    let icon = example_app::root().join("crates/paapeos-web/assets/icon-192.png");
+    std::fs::copy(icon, &picture).expect("a picture");
     browser.eval(&format!(
         "(f => {{ f.querySelector('[name=\"p.bookmark\"]').value = '0'; f.querySelector('[name=\"p.private\"][value=true]').click(); \
          f.querySelector('[type=file]').setAttribute('data-walk', 'file'); }})({cover})"
