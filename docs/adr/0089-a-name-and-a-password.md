@@ -38,7 +38,17 @@ A password signs in with all that its user may do, and outlives the session it w
 
 - **only a session with the whole role of its user chooses one**: not a browser that was let in for an administrator as a member;
 - **a device that another one let in does not on its first day** (ADR 86) when its user reads the whole system. A member's may choose the first one, and is always asked for the one they have before another;
-- **undoing an approval undoes what its user came to by themselves since**: a password chosen from a session opened after it, every session opened with a password, and the devices they let in from one of those. What an older device of theirs did stays, and so does what somebody else gave them. The approval is kept for its day apart from its session, which may be gone: a browser that signs in again ends the one it was given.
+- **undoing an approval undoes what came of it**, whoever it is of.
+
+What came of it is known by an id, not by the time. A session came of the approval that let its device in, or of the one that the password it was opened with was chosen under. Whatever is made from a session keeps a copy of that id: a password, a credential, an invitation, an approval. Undoing one takes back, by that id:
+
+- the password, and every session opened with it, also one that signed out and could be opened again;
+- the credentials, with those they issued in turn;
+- the invitations and the approvals that nobody used yet;
+- every device let in from one of those sessions, and what came of that one in the same way;
+- the users that one of these approvals or invitations created, unless something else here is theirs.
+
+What came by another word stays: a password that the user had before, a device that somebody else let in, whatever was done with a token, the provider or the server's own command. So undoing the television does not put out those whom the laptop let in an hour later. The approval itself is kept for its day apart from its session, which may be gone: a browser that signs in again ends the one it was given. While one is undone nobody is let in, and a password or a credential that was on its way is taken back when its session has ended. What an older version kept has no such id, and is never undone by one.
 
 ## Consequences
 
