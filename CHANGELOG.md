@@ -16,10 +16,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- **The Android application is opened on a telephone before every release** ([what is walked](docs/how-to/publish-a-release.md#the-android-client-on-a-telephone)): the package itself, on Android 16 and 17, from the first start to the update over the release before, by touch and keyboard, with a picture of each step.
 - **Breaking (Rust API):** `AppEvent` of the app kit has three new members, `person`, `screen` and `item`: build it with `AppEvent::new`. `Topic` has the variant `Mine`, and `AppsTick` the fields `told` and `dropped`.
 
 ### Fixed
 
+- On Android, going back from the home leaves the application. It showed **Connecting**, with nothing connecting, until the application was closed and opened again.
+- On Android 15 and later, the upper bar of the shell is no longer behind the telephone's own, and the keyboard no longer covers the field and its button where the telephone's web view is older than version 139.
 - Signing out in a browser that is not remembered offers signing out at the identity provider again.
 - An approval given with a token, as the command line does (`POST /api/v1/device/approve`), is told to every administrator, with **Undo**, as any other.
 - The button that names the first administrator makes one, however often it is pressed.
