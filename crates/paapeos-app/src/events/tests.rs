@@ -307,6 +307,7 @@ async fn recycled_names_inherit_no_admission_notice_or_subscription() {
     let store = Arc::new(MemoryStore::default());
     let notifier = Notifier::new(bus(&store, 100, 1).await, store.clone(), None);
     let notice = |who: &str| EventKind::DeviceAdmitted {
+        approval: None,
         subject: "Device admitted".into(),
         text: format!("A device was admitted for {who}"),
         by: "operator".into(),

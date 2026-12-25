@@ -9,6 +9,8 @@
 //! places from one state to the next. `assets/gate.js` adds what a script can;
 //! every page works without it.
 
+pub(crate) mod known;
+
 use crate::auth::{CommandLine, Door, Installation, ProviderSession, DEVICE_LOGIN_PATH};
 use crate::controllers::device::{ADMINISTRATOR_PATH, APPROVE_PATH};
 use crate::icons::icon;
@@ -23,16 +25,18 @@ use paapeos_core::session::{SessionKind, PHONE_CLIENT};
 use std::time::Duration;
 
 /// What the moon says.
-enum Moon<'a> {
+pub(crate) enum Moon<'a> {
     /// The hour of the reader's device, which the script writes.
     Hour,
+    /// Nothing: the application for the phone that reads is offered there.
+    Application,
     /// The verification code.
     Code(&'a str),
 }
 
 /// The height of the panel's zone.
 #[derive(Clone, Copy, PartialEq, Eq)]
-enum Frame {
+pub(crate) enum Frame {
     /// Two lines of text, or a field.
     Base,
     /// A sentence, a label and a command.
@@ -58,21 +62,83 @@ impl Frame {
 }
 
 /// One panel.
-struct Panel<'a> {
-    title: &'a str,
+pub(crate) struct Panel<'a> {
+    pub(crate) title: &'a str,
     /// Where its X goes.
-    close: Option<String>,
-    frame: Frame,
-    zone: Html,
+    pub(crate) close: Option<String>,
+    pub(crate) frame: Frame,
+    pub(crate) zone: Html,
     /// The controls, one below the other.
-    acts: Html,
+    pub(crate) acts: Html,
     /// The last line; none leaves the space of a panel's edge.
-    last: Option<Html>,
+    pub(crate) last: Option<Html>,
 }
 
 /// The whole page. `refresh` is after how many seconds it loads itself again
 /// where no script runs.
-fn gate(cx: &Ctx, moon: &Moon, refresh: Option<u64>, panel: &Panel) -> Html {
+pub(crate) fn gate(cx: &Ctx, moon: &Moon, refresh: Option<u64>, panel: &Panel) -> Html {
+    let body = html! {
+        div class="sky" {
+            @match moon {
+                Moon::Hour => {
+                    p class="day" data-day="" {}
+                    p class="moon hour" data-hour="" aria-hidden="true" {}
+                },
+                // Above the sky: it is a link.
+                Moon::Application => {},
+                Moon::Code(code) => {
+                    p class=(if code.len() > 2 { "moon code long" } else { "moon code" })
+                        role="img" aria-label=(cx.t("wait.code").replace("{code}", &spaced(code))) { (spaced(code)) }
+                },
+            }
+        }
+        @if matches!(moon, Moon::Application) { (offer(cx)) }
+        main id="main" class="gate" {
+            div class="column" {
+                a class="wordmark" href="/" { "paapeOS" }
+                section class="panel" {
+                    @if let Some(href) = &panel.close {
+                        div class="heading" {
+                            h1 { (panel.title) }
+                            a class="close" href=(href) aria-label=(cx.t("approve.close")) { (icon("close")) }
+                        }
+                    } @else {
+                        h1 { (panel.title) }
+                    }
+                    div class="zone" { (panel.zone) }
+                    div class="acts" { (panel.acts) }
+                    @match &panel.last {
+                        Some(last) => { div class="last" { (last) } },
+                        None => { div class="end" {} },
+                    }
+                }
+            }
+        }
+    };
+    document(cx, panel.title, refresh, panel.frame.class(), &body)
+}
+
+/// The application, offered to the phone that reads the page before it has to
+/// look for it: one tap starts the download and shows the steps.
+fn offer(cx: &Ctx) -> Html {
+    let icon = format!("/assets/icon.svg?v={}", cx.version);
+    html! {
+        a class="offer" href="/get?now=1" {
+            img src=(icon) alt="" width="40" height="40";
+            span { b { (cx.t("client.app")) } small { (cx.t("offer.phone")) } }
+            i { (cx.t("offer.get")) }
+        }
+    }
+}
+
+/// A page of the city, `class` being what its style needs to know of it.
+pub(crate) fn document(
+    cx: &Ctx,
+    title: &str,
+    refresh: Option<u64>,
+    class: &str,
+    body: &Html,
+) -> Html {
     let version = cx.version;
     html! {
         (DOCTYPE)
@@ -80,13 +146,13 @@ fn gate(cx: &Ctx, moon: &Moon, refresh: Option<u64>, panel: &Panel) -> Html {
             head {
                 meta charset="utf-8";
                 meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover";
-                meta name="color-scheme" content="dark";
-                meta name="theme-color" content="#08070f";
+                (cx.look.marks())
                 @if let Some(seconds) = refresh {
                     noscript { meta http-equiv="refresh" content=(seconds); }
                 }
-                title { (panel.title) " · paapeOS" }
+                title { (title) " · paapeOS" }
                 link rel="stylesheet" href=(format!("/assets/gate.css?v={version}"));
+                link rel="stylesheet" href="/theme.css";
                 link rel="icon" href=(format!("/assets/icon.svg?v={version}")) type="image/svg+xml";
                 link rel="apple-touch-icon" href="/assets/apple-touch-icon.png";
                 link rel="manifest" href="/manifest.webmanifest";
@@ -96,41 +162,7 @@ fn gate(cx: &Ctx, moon: &Moon, refresh: Option<u64>, panel: &Panel) -> Html {
                 script src=(format!("/assets/pwa.js?v={version}")) defer {}
                 script src=(format!("/assets/gate.js?v={version}")) defer {}
             }
-            body class=(panel.frame.class()) {
-                div class="sky" {
-                    @match moon {
-                        Moon::Hour => {
-                            p class="day" data-day="" {}
-                            p class="moon hour" data-hour="" aria-hidden="true" {}
-                        },
-                        Moon::Code(code) => {
-                            p class=(if code.len() > 2 { "moon code long" } else { "moon code" })
-                                role="img" aria-label=(cx.t("wait.code").replace("{code}", &spaced(code))) { (spaced(code)) }
-                        },
-                    }
-                }
-                main id="main" class="gate" {
-                    div class="column" {
-                        a class="wordmark" href="/" { "paapeOS" }
-                        section class="panel" {
-                            @if let Some(href) = &panel.close {
-                                div class="heading" {
-                                    h1 { (panel.title) }
-                                    a class="close" href=(href) aria-label=(cx.t("approve.close")) { (icon("close")) }
-                                }
-                            } @else {
-                                h1 { (panel.title) }
-                            }
-                            div class="zone" { (panel.zone) }
-                            div class="acts" { (panel.acts) }
-                            @match &panel.last {
-                                Some(last) => { div class="last" { (last) } },
-                                None => { div class="end" {} },
-                            }
-                        }
-                    }
-                }
-            }
+            body class=(class) { (body) }
         }
     }
 }
@@ -145,7 +177,7 @@ fn spaced(code: &str) -> String {
 }
 
 /// Each sentence of `text` on a line of its own.
-fn lines(text: &str) -> Html {
+pub(crate) fn lines(text: &str) -> Html {
     html! {
         @for (at, sentence) in text.split_inclusive(". ").enumerate() {
             @if at > 0 { br; }
@@ -167,7 +199,7 @@ fn with_code(cx: &Ctx, key: &str, code: &str) -> Html {
     }
 }
 
-fn sentence(text: &str) -> Html {
+pub(crate) fn sentence(text: &str) -> Html {
     html! { p { (lines(text)) } }
 }
 
@@ -176,7 +208,7 @@ fn note(text: &str) -> Html {
     html! { p class="note" { (lines(text)) } }
 }
 
-fn problem(text: &str) -> Html {
+pub(crate) fn problem(text: &str) -> Html {
     html! { p class="problem" role="alert" { (icon("alert")) span { (text) } } }
 }
 
@@ -195,9 +227,9 @@ fn onward(path: &str, next: &str) -> String {
 }
 
 /// The page of the applications, by its name on each size.
-fn applications(cx: &Ctx) -> Html {
+pub(crate) fn applications(cx: &Ctx) -> Html {
     html! {
-        a class="on-phone" href="/get" { (cx.t("auth.get_app")) }
+        a class="on-phone" href="/get?now=1" { (cx.t("auth.get_app")) }
         a class="on-computer" href="/get" { (cx.t("auth.applications")) }
     }
 }
@@ -278,13 +310,27 @@ pub(crate) struct SignIn<'a> {
     pub(crate) own_authority: bool,
     /// The name typed before.
     pub(crate) name: &'a str,
+    /// The marker of a live "Add device": the page asks by itself with it.
+    pub(crate) add: &'a str,
     /// This server's address, to send to the administrator.
     pub(crate) address: &'a str,
     /// Whether the account at the provider was refused: another is offered.
     pub(crate) other_account: bool,
+    /// Whether the reader is the browser of a phone with Android: it is
+    /// offered the application. Not the one an application holds itself.
+    pub(crate) offers_application: bool,
 }
 
 impl SignIn<'_> {
+    /// What the moon of the sign-in page says.
+    fn moon(&self) -> Moon<'static> {
+        if self.offers_application {
+            Moon::Application
+        } else {
+            Moon::Hour
+        }
+    }
+
     /// The sentence of the problem `key`.
     fn wrong(&self, cx: &Ctx, key: &str) -> String {
         cx.t(key)
@@ -316,6 +362,21 @@ pub(crate) fn sign_in(cx: &Ctx, page: &SignIn) -> Html {
     if page.with == With::Token || !page.by_device {
         return token(cx, page);
     }
+    if !page.add.is_empty() && !matches!(page.door, Door::Setup { .. }) {
+        let ask = html! {
+            input type="hidden" name="add" value=(page.add);
+            button type="submit" class="button primary" { (cx.t("wait.ask")) }
+        };
+        let panel = Panel {
+            title: cx.t("shell.add_device"),
+            close: None,
+            frame: Frame::Base,
+            zone: said(sentence(cx.t("auth.device_lead"))),
+            acts: ask_form(page.next, false, page.problem.is_none(), &ask),
+            last: Some(ways(cx, page)),
+        };
+        return gate(cx, &page.moon(), None, &panel);
+    }
     if page.with == With::Server && !matches!(page.door, Door::Setup { .. }) {
         let ask = html! { button type="submit" class="button primary" { (cx.t("wait.ask")) } };
         let panel = Panel {
@@ -326,7 +387,7 @@ pub(crate) fn sign_in(cx: &Ctx, page: &SignIn) -> Html {
             acts: ask_form(page.next, true, page.problem.is_none(), &ask),
             last: Some(back(cx, &onward("/login", page.next))),
         };
-        return gate(cx, &Moon::Hour, None, &panel);
+        return gate(cx, &page.moon(), None, &panel);
     }
     match page.door {
         Door::Setup { registered } => setup(cx, page, registered),
@@ -349,7 +410,7 @@ pub(crate) fn sign_in(cx: &Ctx, page: &SignIn) -> Html {
                 },
                 last: Some(ways(cx, page)),
             };
-            gate(cx, &Moon::Hour, None, &panel)
+            gate(cx, &page.moon(), None, &panel)
         }
         Door::NoApprover | Door::Ordinary => ordinary(cx, page, &said),
     }
@@ -384,7 +445,7 @@ fn ordinary(cx: &Ctx, page: &SignIn, said: &dyn Fn(Html) -> Html) -> Html {
             },
             last: Some(ways(cx, page)),
         };
-        return gate(cx, &Moon::Hour, None, &panel);
+        return gate(cx, &page.moon(), None, &panel);
     }
     // The field is in the zone and its button below it: one form holds both.
     let form = "ask";
@@ -416,7 +477,7 @@ fn ordinary(cx: &Ctx, page: &SignIn, said: &dyn Fn(Html) -> Html) -> Html {
             }
         }),
     };
-    gate(cx, &Moon::Hour, None, &panel)
+    gate(cx, &page.moon(), None, &panel)
 }
 
 /// A new server, before this browser asked: it does by itself.
@@ -462,7 +523,7 @@ fn setup(cx: &Ctx, page: &SignIn, registered: bool) -> Html {
             last: Some(ways(cx, page)),
         }
     };
-    gate(cx, &Moon::Hour, None, &panel)
+    gate(cx, &page.moon(), None, &panel)
 }
 
 /// `/login?why=prove`: whoever is signed in confirms who they are, at the
@@ -555,7 +616,7 @@ fn token(cx: &Ctx, page: &SignIn) -> Html {
         },
         last: Some(applications(cx)),
     };
-    gate(cx, &Moon::Hour, None, &panel)
+    gate(cx, &page.moon(), None, &panel)
 }
 
 /// The button that hands `text` to another person or another computer: a
@@ -760,7 +821,7 @@ pub(crate) fn waiting(cx: &Ctx, wait: &Wait) -> Html {
                 form method="post" action=(DEVICE_LOGIN_PATH) {
                     button type="submit" name="cancel" value="on" class="on-computer" { (cx.t("wait.cancel")) }
                 }
-                a class="on-phone" href="/get" { (cx.t("auth.get_app")) }
+                a class="on-phone" href="/get?now=1" { (cx.t("auth.get_app")) }
             } @else {
                 (applications(cx))
             }
@@ -800,9 +861,10 @@ pub(crate) enum Ended {
     /// Asked too often from here.
     TooMany(Duration),
     Unavailable,
-    /// The browser did not keep the cookie of its request, as over plain
-    /// HTTP: it would wait for nothing.
-    NotKept,
+    /// The approval was undone.
+    Removed,
+    /// Another device opened the same "Add device" first.
+    Taken,
 }
 
 /// One sentence, and the button that asks again with the name kept.
@@ -821,11 +883,18 @@ pub(crate) fn ended(cx: &Ctx, how: Ended, name: &str, next: &str, by_server: boo
                 .count(cx.lang, "end.wait", wait.as_secs().div_ceil(60).max(1)),
         ),
         Ended::Unavailable => ("end.refused.title", cx.t("end.unavailable").to_string()),
-        Ended::NotKept => ("end.refused.title", cx.t("end.not_kept").to_string()),
+        Ended::Removed => ("undo.removed", cx.t("end.removed").to_string()),
+        Ended::Taken => ("end.refused.title", cx.t("add.taken").to_string()),
     };
     let again = html! {
         @if !name.is_empty() { input type="hidden" name="name" value=(name); }
         button type="submit" class="button primary" { (cx.t("end.again")) }
+    };
+    // Without a name there is one to give first.
+    let again = if name.is_empty() && !by_server {
+        link(&onward("/login?with=device", next), cx.t("end.again"), true)
+    } else {
+        ask_form(next, by_server, false, &again)
     };
     let panel = Panel {
         title: cx.t(title),
@@ -833,7 +902,7 @@ pub(crate) fn ended(cx: &Ctx, how: Ended, name: &str, next: &str, by_server: boo
         frame: Frame::Base,
         zone: html! { div role="alert" { (sentence(&text)) } },
         acts: html! {
-            (ask_form(next, by_server, false, &again))
+            (again)
             (link(&onward("/login", next), cx.t("auth.back"), false))
         },
         last: Some(html! { (applications(cx)) (with_token(cx, next)) }),
@@ -1235,6 +1304,8 @@ pub(crate) enum Answered<'a> {
         application: Option<String>,
     },
     Refused,
+    /// An approval was taken back.
+    Undone,
     /// The code was another: nothing was granted.
     Wrong,
     /// What went wrong, in the reader's language, and where to go on.
@@ -1257,7 +1328,7 @@ pub(crate) fn answered(cx: &Ctx, answer: &Answered) -> Html {
                             input type="hidden" name="csrf" value=(csrf);
                             input type="hidden" name="code" value=(code);
                             input type="hidden" name="undo" value="on";
-                            button type="submit" name="decision" value="deny" class=[class] { (cx.t("device.take_back")) }
+                            button type="submit" class=[class] { (cx.t("undo.button")) }
                         }
                     }
                 }
@@ -1293,6 +1364,14 @@ pub(crate) fn answered(cx: &Ctx, answer: &Answered) -> Html {
             acts: close(true),
             last: None,
         },
+        Answered::Undone => Panel {
+            title: cx.t("undo.removed"),
+            close: None,
+            frame: Frame::Base,
+            zone: html! { p role="status" { (cx.t("undo.done")) } },
+            acts: close(true),
+            last: None,
+        },
         Answered::Wrong => Panel {
             title: cx.t("approve.wrong.title"),
             close: None,
@@ -1311,4 +1390,156 @@ pub(crate) fn answered(cx: &Ctx, answer: &Answered) -> Html {
         },
     };
     gate(cx, &Moon::Hour, None, &panel)
+}
+
+// ---- the pages that only say one thing --------------------------------
+
+/// A page with nothing to fill in: what happened, and where to go on.
+fn notice(cx: &Ctx, title: &str, zone: Html, acts: Html) -> Html {
+    let panel = Panel {
+        title,
+        close: None,
+        frame: Frame::Base,
+        zone,
+        acts,
+        last: None,
+    };
+    gate(cx, &Moon::Hour, None, &panel)
+}
+
+/// What a member reads in place of a page that is not open to members:
+/// the way to their home and to their devices.
+pub(crate) fn not_yours(cx: &Ctx, home: &str) -> Html {
+    let acts = html! {
+        (link(home, cx.t("page.go_home"), true))
+        (link("/sessions", cx.t("sessions.title"), false))
+    };
+    notice(cx, cx.t("page.not_yours"), html! {}, acts)
+}
+
+/// A form sent with a token that is no longer good: `back` is the page that
+/// holds it, which draws a fresh one.
+pub(crate) fn expired(cx: &Ctx, back: &str) -> Html {
+    let acts = link(back, cx.t("form.go_back"), true);
+    notice(cx, cx.t("form.expired"), html! {}, acts)
+}
+
+/// The page a browser sees once the identity provider signed it in: it
+/// moves on to `next` by itself (a new navigation from this site, which
+/// carries the `SameSite=Strict` session cookie), with a link for a
+/// browser that does not.
+pub(crate) fn sso_continue(cx: &Ctx, next: &str) -> Html {
+    let acts = link(next, cx.t("auth.sso_continue"), true);
+    notice(cx, cx.t("auth.sso_signed_in"), html! {}, acts)
+}
+
+/// On the way to the provider: the page moves on by itself, and this link
+/// does the same.
+pub(crate) fn sso_leaving(cx: &Ctx, provider: &str, url: &str) -> Html {
+    let title = cx.t("auth.sso_going").replace("{provider}", provider);
+    let acts = html! {
+        a class="button primary" href=(url) rel="noreferrer" { (cx.t("auth.sso_continue")) }
+    };
+    notice(cx, &title, html! {}, acts)
+}
+
+/// A confirmation at the provider that was not taken: `why`, and the way
+/// back to `next`, the page that asked for it.
+pub(crate) fn sso_not_confirmed(cx: &Ctx, provider: &str, why: &str, next: &str) -> Html {
+    let title = cx.t("device.sso_confirm").replace("{provider}", provider);
+    let why = cx.t(why).replace("{provider}", provider);
+    let acts = link(next, cx.t("form.go_back"), true);
+    notice(cx, &title, problem(&why), acts)
+}
+
+/// On the way to an application behind the reverse proxy (ADR 85): the page
+/// moves on by itself, and this link does the same.
+pub(crate) fn forward_continuing(cx: &Ctx, app: &str, url: &str) -> Html {
+    let title = cx.t("forward.continuing").replace("{app}", app);
+    let acts = html! {
+        a class="button" href=(url) rel="noreferrer" { (cx.t("auth.sso_continue")) }
+    };
+    notice(cx, &title, html! {}, acts)
+}
+
+/// Signed in as `user`, who is not granted the application `app`.
+pub(crate) fn forward_denied(cx: &Ctx, app: &str, user: &str, sign_in: &str) -> Html {
+    let who = cx.t("forward.denied_who");
+    let who = who.replace("{app}", app).replace("{user}", user);
+    let zone = html! {
+        (sentence(&who))
+        (sentence(cx.t("forward.denied_how")))
+    };
+    let acts = html! {
+        (link(sign_in, cx.t("forward.other_user"), true))
+        (link("/", cx.t("forward.open_paapeos"), false))
+    };
+    notice(cx, cx.t("forward.denied"), zone, acts)
+}
+
+/// Asked to go on to an address that `[forward_auth]` does not name.
+pub(crate) fn forward_unknown(cx: &Ctx) -> Html {
+    let acts = link("/", cx.t("forward.open_paapeos"), true);
+    notice(
+        cx,
+        cx.t("forward.unknown"),
+        sentence(cx.t("forward.unknown_why")),
+        acts,
+    )
+}
+
+/// The browser came back from paapeOS without the cookie of the
+/// application's host.
+pub(crate) fn forward_cookie(cx: &Ctx, host: &str, again: &str) -> Html {
+    let (before, after) = cx
+        .t("forward.cookie_how")
+        .split_once("{host}")
+        .unwrap_or_default();
+    let zone = html! {
+        (sentence(cx.t("forward.cookie_why")))
+        p { (before) b { (host) } (after) }
+    };
+    let acts = html! {
+        a class="button primary" href=(again) rel="noreferrer" { (cx.t("forward.try_again")) }
+    };
+    notice(cx, cx.t("forward.cookie"), zone, acts)
+}
+
+/// Signed out of a session opened with the provider: a link to sign out at
+/// the provider too (a link, not a redirect, so it is the person's choice).
+pub(crate) fn signed_out_sso(cx: &Ctx, provider: &str, url: &str) -> Html {
+    let hint = cx
+        .t("auth.sso_sign_out_hint")
+        .replace("{provider}", provider);
+    let there = cx
+        .t("auth.sso_sign_out_too")
+        .replace("{provider}", provider);
+    let acts = html! {
+        (link("/login", cx.t("auth.sign_in"), true))
+        a class="button" href=(url) rel="noreferrer" { (there) }
+    };
+    notice(cx, cx.t("auth.signed_out"), sentence(&hint), acts)
+}
+
+/// An address that leads nowhere, opened by who may read nothing here: it
+/// names no section of the server.
+pub(crate) fn not_found(cx: &Ctx) -> Html {
+    let acts = link("/login", cx.t("auth.sign_in"), true);
+    notice(
+        cx,
+        cx.t("notfound.title"),
+        sentence(cx.t("notfound.text")),
+        acts,
+    )
+}
+
+/// What the service worker shows when the server cannot be reached.
+pub(crate) fn offline(cx: &Ctx) -> Html {
+    let acts = link("/", cx.t("offline.retry"), true);
+    notice(
+        cx,
+        cx.t("offline.title"),
+        sentence(cx.t("offline.text")),
+        acts,
+    )
 }

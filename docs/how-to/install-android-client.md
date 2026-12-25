@@ -39,9 +39,8 @@ To check a package before installing it, see
 
 A server can also [keep the client for its
 devices](offer-programs-to-devices.md): the phone then downloads it from the
-server, and is offered newer versions by it. Anybody of the house who is
-signed in finds it at `https://<your server>/get`, and the page of an
-invitation offers it to a phone that is not signed in yet.
+server, and is offered newer versions by it. It is at
+`https://<your server>/get`, before anybody signs in.
 
 ## Install a debug build
 
@@ -157,13 +156,14 @@ house](trust-the-house.md)), install that authority on the phone. Until you
 do, the app says that the phone does not know who signed the certificate, and
 leads through these steps:
 
-1. Press **Open the page in the browser**, or open
-   `https://<your server>/trust` in the phone's browser. The browser warns
-   about the same certificate: go on, to this page only.
+1. Open `http://<your server>` in the phone's browser, with `http`: the page
+   there comes [before the browser's
+   warning](trust-the-house.md#4-trust-it-on-each-device). **Open the page in
+   the browser** in the app leads to the same steps over `https`, where the
+   browser warns first.
 2. Download the certificate.
-3. Open Settings, Security, Encryption and credentials, Install a
-   certificate, CA certificate, and choose the downloaded file. The names
-   vary from phone to phone: search the settings for "certificate".
+3. Open Settings, search for "CA certificate" and tap Install, and choose the
+   downloaded file. The names vary from phone to phone.
 4. Before anything else, check what was installed. In the same settings open
    Trusted credentials, User, touch the new authority, and compare its
    SHA-256 fingerprint with the one on a device that is already signed in

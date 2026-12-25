@@ -12,12 +12,14 @@
 // 3. On the page a device invitation opens (/device/enrol), copies the
 //    ticket from the link's fragment, which no server ever sees, into the
 //    form, takes it off the address and enables the button
-//    (docs/adr/0040-device-enrolment.md). Nothing is sent until the button
-//    is pressed. On Android it also offers to hand the ticket to the
+//    (docs/adr/0040-device-enrolment.md). It asks this server, with the
+//    ticket in the body, whom the invitation is for (ADR 86); nothing is
+//    spent until the button is pressed. On Android it also offers to hand the
+//    ticket to the
 //    paapeOS application (docs/adr/0041-android-client.md) and to download
 //    the application (docs/adr/0059-updates-of-apps-and-programs.md). The
 //    ticket stays in this tab's session storage until it is redeemed or
-//    ten minutes have passed, so that a reload does not lose it.
+//    over, so that a reload does not lose it.
 // 4. On the page a phone's enrolment code opens (/pool/phone), puts the
 //    token of the link's fragment into the line to copy, takes it off the
 //    address and enables the copy button. The token is never sent.
@@ -105,10 +107,12 @@ if ("serviceWorker" in navigator) {
 
 (function () {
   // The ticket of an invitation, kept for this tab while the application is
-  // downloaded and installed. It leaves the tab only in the body of the
-  // page's forms, and on Android in the address the application reads.
+  // downloaded and installed. It leaves the tab only in the body of a
+  // request to this server, and on Android in the address the application
+  // reads. The server says whether it is still good, and for whom.
   var KEY = "paapeos.invitation";
-  var LASTS = 10 * 60 * 1000;
+  // As long as an invitation can last.
+  var LASTS = 24 * 60 * 60 * 1000;
 
   function read() {
     try {
@@ -131,25 +135,25 @@ if ("serviceWorker" in navigator) {
   }
 
   // What this tab holds, from what it kept, what its address brought and
-  // the time: a ticket and when it was first seen here, that one is over
-  // (without it), or nothing.
+  // the time: a ticket with when it was first seen here, that one is over
+  // (without it, but with the name it was for), or nothing.
   function holds(kept, brought, now) {
     var shape = /^[0-9a-fA-F]{64}$/;
     if (shape.test(brought) && !(kept && kept.ticket === brought)) {
       return { ticket: brought, seen: now };
     }
     if (kept && kept.over) {
-      return { over: true };
+      return kept;
     }
     if (!kept || !shape.test(kept.ticket) || typeof kept.seen !== "number") {
       return null;
     }
     return now - kept.seen < LASTS
-      ? { ticket: kept.ticket, seen: Math.min(kept.seen, now) }
-      : { over: true };
+      ? { ticket: kept.ticket, seen: Math.min(kept.seen, now), name: kept.name }
+      : { over: true, name: kept.name };
   }
 
-  var page = document.querySelector("[data-enrolment]");
+  var page = document.querySelector("template[data-enrolment]");
   if (!page) {
     // The button was pressed and led to another page: it was redeemed.
     var before = read();
@@ -160,7 +164,7 @@ if ("serviceWorker" in navigator) {
   }
 
   function each(selector, change) {
-    Array.prototype.forEach.call(page.querySelectorAll(selector), change);
+    Array.prototype.forEach.call(document.querySelectorAll(selector), change);
   }
 
   function hide(selector, hidden) {
@@ -176,89 +180,113 @@ if ("serviceWorker" in navigator) {
     // reload then asks for the page again, and sends no form twice.
     window.history.replaceState(null, "", path);
   }
-  var held =
-    page.getAttribute("data-enrolment") === "gone"
-      ? { over: true }
-      : holds(read(), brought, Date.now());
-  write(held);
-
-  // The application takes servers over HTTPS only. A new iPad says it is a
-  // Mac, and no Mac has a touch screen.
-  var agent = navigator.userAgent;
-  var android = /Android/.test(agent) && window.location.protocol === "https:";
-  var iphone = /iPhone|iPod/.test(agent);
-  var apple = iphone || /iPad/.test(agent) || (/Macintosh/.test(agent) && navigator.maxTouchPoints > 1);
-  if (android || iphone) {
-    each("[data-enrol-phone]", function (heading) {
-      heading.textContent = heading.getAttribute("data-enrol-phone");
-    });
-  }
-
-  function show() {
-    held = holds(held, "", Date.now());
-    var ticket = (held && held.ticket) || "";
-    each("input[name=ticket]", function (input) {
-      input.value = ticket;
-    });
-    each("button[type=submit]", function (button) {
-      if (ticket) {
-        button.disabled = false;
-      } else {
-        button.disabled = true;
-      }
-    });
-    hide("[data-enrol-missing]", !!held);
-    hide("[data-enrol-over]", !(held && held.over));
-    hide("[data-enrol-live]", !!(held && held.over));
-    hide("[data-enrol-again]", !ticket);
-    hide("[data-enrol-get]", !(ticket && android));
-    hide("[data-enrol-apple]", !(ticket && apple));
-    hide("[data-enrol-or]", !(ticket && (android || apple)));
-    each("[data-enrol-live] form[data-enrol] button", function (button) {
-      // One filled button: on Android it is the one of the application.
-      button.className = ticket && android ? "button" : "button primary";
-    });
-    each("[data-enrol-left]", function (left) {
-      if (ticket) {
-        var minutes = Math.ceil((held.seen + LASTS - Date.now()) / 60000);
-        left.textContent = left
-          .getAttribute(minutes > 1 ? "data-enrol-left" : "data-enrol-left-one")
-          .replace("{minutes}", minutes);
-      }
-    });
-    // An address only Android understands, and only for the package it names:
-    // the browser opens the application with it and asks no server for it. Its
-    // fragment is the instruction to Android, so the ticket goes in the path.
-    each("[data-enrol-app]", function (app) {
-      var link = app.querySelector("a");
-      if (ticket && android) {
-        link.href =
-          "intent://" + window.location.host + path + "/" + ticket +
-          "#Intent;scheme=paapeos;package=" + app.getAttribute("data-enrol-app") + ";end";
-      } else {
-        link.removeAttribute("href");
-      }
-      app.hidden = !(ticket && android);
-    });
-    if (!ticket) {
-      write(held);
-      window.clearInterval(clock);
-    }
-  }
-
-  var clock = window.setInterval(show, 5000);
-  show();
-
-  each("form[data-enrol]", function (form) {
-    form.addEventListener("submit", function () {
-      if (held && held.ticket) {
-        write({ ticket: held.ticket, seen: held.seen, sent: true });
-      }
-    });
-  });
   // Another invitation opened in this tab changes the fragment alone.
   window.addEventListener("hashchange", function () {
     window.location.reload();
+  });
+  var held = holds(read(), brought, Date.now());
+
+  // The page of an invitation that is over, with the name it was for: the
+  // button asks for access with it.
+  function over() {
+    write({ over: true, name: held && held.name });
+    window.location.replace(path + "?over=1");
+  }
+
+  if (page.getAttribute("data-enrolment") === "gone") {
+    if (brought && held && held.ticket) {
+      write(held);
+      window.location.reload();
+      return;
+    }
+    write({ over: true, name: held && held.name });
+    each("input[name=name]", function (input) {
+      if (!input.value && held && held.name) {
+        input.value = held.name;
+      }
+    });
+    return;
+  }
+  if (held && held.over) {
+    over();
+    return;
+  }
+  write(held);
+  if (!held) {
+    return;
+  }
+
+  each("input[name=ticket]", function (input) {
+    input.value = held.ticket;
+  });
+  each("form[data-enrol] button, form[data-enrol-get] button", function (button) {
+    button.disabled = false;
+  });
+  hide("[data-enrol-missing]", true);
+  hide("[data-enrol-live]", false);
+
+  // The application takes servers over HTTPS only.
+  var android = /Android/.test(navigator.userAgent) && window.location.protocol === "https:";
+  if (android) {
+    hide("[data-enrol-get]", false);
+    hide("[data-enrol-apps]", true);
+    if (/x86|i686/.test(navigator.platform || "")) {
+      each("input[name=platform]", function (input) {
+        input.value = "android-x86_64";
+      });
+    }
+    // An address only Android understands, and only for the package it names:
+    // the browser opens the application with it and asks no server for it. Its
+    // fragment is the instruction to Android, so the ticket goes in the path.
+    each("[data-enrol-app]", function (link) {
+      link.href =
+        "intent://" + window.location.host + path + "/" + held.ticket +
+        "#Intent;scheme=paapeos;package=" + link.getAttribute("data-enrol-app") + ";end";
+      link.hidden = false;
+    });
+  }
+
+  function named(name) {
+    var title = page.getAttribute("data-enrolment-title").replace("{name}", name);
+    each(".panel h1", function (heading) {
+      heading.textContent = title;
+    });
+    document.title = title + " · paapeOS";
+  }
+  if (held.name) {
+    named(held.name);
+  }
+  // Whom it is for, asked with the ticket in the body: never in an address.
+  window
+    .fetch(page.getAttribute("data-enrolment-name"), {
+      method: "POST",
+      credentials: "same-origin",
+      cache: "no-store",
+      headers: { "content-type": "application/x-www-form-urlencoded" },
+      body: "ticket=" + held.ticket,
+    })
+    .then(function (answer) {
+      if (answer.status === 410) {
+        over();
+        return null;
+      }
+      return answer.ok ? answer.json() : null;
+    })
+    .then(function (said) {
+      if (said && said.name) {
+        held.name = said.name;
+        write(held);
+        named(said.name);
+      }
+    })
+    .catch(function () {
+      // No answer: the button says the rest.
+    });
+
+  each("form[data-enrol]", function (form) {
+    form.addEventListener("submit", function () {
+      write({ ticket: held.ticket, seen: held.seen, name: held.name, sent: true });
+    });
   });
 })();
 

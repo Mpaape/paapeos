@@ -13,6 +13,7 @@ use paapeos_core::model::Health;
 use paapeos_core::presentation::i18n::{I18n, Lang};
 use paapeos_core::sections::SectionCatalog;
 use paapeos_core::service::ServiceStatus;
+use paapeos_core::shell::prefs::SERVER_THEME;
 use paapeos_core::shell::theme::{self, Motion, Role, Theme, WallpaperName};
 use serde_json::json;
 
@@ -31,6 +32,10 @@ pub(crate) struct PageInput<'a> {
     pub attention: &'a [Attention],
     /// The theme drawn by day (for the motion and the base).
     pub theme: &'a Theme,
+    /// What the page says of the theme before its stylesheet arrives.
+    pub look: super::Look,
+    /// Whether the server's default theme follows the device.
+    pub server_follows_device: bool,
     /// The session's CSRF token, for writes; `None` without a session.
     pub csrf: Option<&'a str>,
     /// Who is signed in, by name.
@@ -60,6 +65,9 @@ pub(crate) struct PageInput<'a> {
     /// Whether the outbox is a place to search: communications are on and
     /// the person reads the lab (ADR 32).
     pub outbox: bool,
+    /// What the shell does about other devices and people (ADR 86): `None`
+    /// where no browser session asks.
+    pub devices: Option<Devices>,
     /// The person's preferences, as the API serves them.
     pub prefs: serde_json::Value,
     /// The service registry, with health.
@@ -70,6 +78,19 @@ pub(crate) struct PageInput<'a> {
     pub own_themes: Vec<(String, String)>,
     /// This server's version.
     pub version: &'a str,
+}
+
+/// What the home needs to add devices, invite people and answer requests.
+pub(crate) struct Devices {
+    /// Whether they invite people.
+    pub operator: bool,
+    /// The roles a person may be invited with, in words.
+    pub roles: Vec<serde_json::Value>,
+    /// Whether they were just let in on a phone this server has an
+    /// application for.
+    pub welcome: bool,
+    /// Whether signing out keeps the device, to come back with one button.
+    pub remembered: bool,
 }
 
 struct Tx<'a> {
@@ -330,6 +351,40 @@ pub(crate) fn render(input: &PageInput<'_>) -> Html {
         ("days_done", "days.done"),
         ("days_rest", "days.rest"),
         ("days_none", "days.none"),
+        ("add_device", "shell.add_device"),
+        ("add_open", "add.open"),
+        ("add_qr_only", "add.qr_only"),
+        ("add_camera", "add.camera"),
+        ("add_taken", "add.taken"),
+        ("add_server", "add.server"),
+        ("ask_title", "approve.title"),
+        ("approve", "approve.yes"),
+        ("refuse", "approve.no"),
+        ("change", "approve.change"),
+        ("change_title", "approve.change.title"),
+        ("user", "approve.user"),
+        ("role", "approve.role"),
+        ("term", "approve.term"),
+        ("keep", "approve.term.keep"),
+        ("today_only", "approve.term.today"),
+        ("save", "approve.save"),
+        ("wrong_title", "approve.wrong.title"),
+        ("more_asks", "approve.more"),
+        ("no_asks", "approve.none"),
+        ("name", "auth.name"),
+        ("invite_user", "shell.invite_user"),
+        ("invite_create", "invite.create"),
+        ("invite_send", "invite.send"),
+        ("invite_copy", "invite.copy"),
+        ("invite_cancel", "invite.cancel"),
+        ("first_single", "first.single"),
+        ("first_another", "first.add_another"),
+        ("first_add", "first.add"),
+        ("first_app", "first.app"),
+        ("first_download", "first.download"),
+        ("approved", "undo.approved"),
+        ("undo", "undo.button"),
+        ("removed", "undo.removed"),
     ] {
         texts.insert(name.to_string(), serde_json::Value::String(tx.t(key)));
     }
@@ -420,6 +475,12 @@ pub(crate) fn render(input: &PageInput<'_>) -> Html {
         json!({ "id": "services", "icon": "grid", "name": tx.t("shell.services"), "words": "services" }),
         json!({ "id": "classic", "icon": "arrow", "name": tx.t("shell.classic"), "words": "classic" }),
     ];
+    if let Some(devices) = &input.devices {
+        actions.push(json!({ "id": "add-device", "icon": "add-person", "name": tx.t("shell.add_device"), "words": "add device phone computer qr code" }));
+        if devices.operator {
+            actions.push(json!({ "id": "invite-user", "icon": "add-person", "name": tx.t("shell.invite_user"), "words": "invite user person people member" }));
+        }
+    }
     if input.csrf.is_some() {
         actions.push(json!({ "id": "sign-out", "icon": "arrow", "name": tx.t("shell.sign_out"), "words": "sign out log out leave" }));
     }
@@ -440,6 +501,11 @@ pub(crate) fn render(input: &PageInput<'_>) -> Html {
         "kept": input.kept,
         "centre": input.centre,
         "lab": input.lab,
+        "devices": input.devices.as_ref().map(|devices| json!({
+            "operator": devices.operator,
+            "roles": devices.roles,
+            "welcome": devices.welcome,
+        })),
         "hidden": home.hidden.iter().map(|i| home.items[*i].key.as_str()).collect::<Vec<_>>(),
         "prefs": input.prefs,
     });
@@ -476,10 +542,8 @@ pub(crate) fn render(input: &PageInput<'_>) -> Html {
             head {
                 meta charset="utf-8";
                 meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover";
-                meta name="color-scheme" content="light dark";
+                (input.look.marks())
                 meta name="referrer" content="same-origin";
-                meta name="theme-color" media="(prefers-color-scheme: light)" content="#f3f6f6";
-                meta name="theme-color" media="(prefers-color-scheme: dark)" content="#0b1114";
                 @if let Some(csrf) = input.csrf { meta name="csrf-token" content=(csrf); }
                 @if input.bearer { meta name="paapeos-bearer" content="true"; }
                 title { (input.site) }
@@ -503,6 +567,9 @@ pub(crate) fn render(input: &PageInput<'_>) -> Html {
                         button id="b-done" class="bt" hidden { i { (line("check")) } span { (tx.t("shell.done")) } }
                         button class="bb" id="b-search" aria-label=(tx.t("shell.search")) aria-haspopup="dialog" aria-keyshortcuts="Control+K Meta+K /" { (line("search")) }
                         button class="bb" id="b-health" aria-label=(health_label) aria-haspopup="dialog" { (icons::health(health)) }
+                        @if input.devices.is_some() {
+                            button class="bb" id="b-add" aria-label=(tx.t("shell.add_device")) aria-haspopup="dialog" { (line("add-person")) }
+                        }
                         @if input.centre {
                             button class="bb" id="b-bell" aria-label=(tx.t("shell.notifications")) aria-haspopup="dialog" { (line("bell")) i class="dot" hidden {} }
                         }
@@ -539,6 +606,7 @@ pub(crate) fn render(input: &PageInput<'_>) -> Html {
                         }
                         p id="hint" hidden data-phone=(tx.t("shell.first_hint_phone")) { (hint) }
                     }
+                    div id="notice" role="status" hidden {}
                     div id="wins" {}
                     nav id="dock" aria-label=(tx.t("shell.dock")) {
                         button class="di sys" data-sys="search" aria-label=(tx.t("shell.search")) aria-haspopup="dialog" {
@@ -639,6 +707,9 @@ pub(crate) fn render(input: &PageInput<'_>) -> Html {
                                 form method="post" action="/logout" {
                                     input type="hidden" name="csrf" value=[input.csrf];
                                     button role="menuitem" type="submit" { span { (tx.t("shell.sign_out")) } (line("out")) }
+                                    @if input.devices.as_ref().is_some_and(|devices| devices.remembered) {
+                                        button role="menuitem" type="submit" name="forget" value="on" { span { (tx.t("out.sign_out_forget")) } (line("out")) }
+                                    }
                                 }
                             }
                             @for (path, key, icon) in client_links(input) {
@@ -824,8 +895,24 @@ fn part_glyph(part: paapeos_core::settings::SettingsPart) -> &'static str {
 }
 
 /// The line icons search draws beside its actions, kept once in the page.
-const ACTION_ICONS: [&str; 9] = [
-    "moon", "sun", "pen", "sliders", "grid", "arrow", "plus", "server", "bell",
+const ACTION_ICONS: [&str; 17] = [
+    "moon",
+    "sun",
+    "pen",
+    "sliders",
+    "grid",
+    "arrow",
+    "plus",
+    "server",
+    "bell",
+    "add-person",
+    "phone",
+    "screen",
+    "check",
+    "x",
+    "alert",
+    "share",
+    "copy",
 ];
 
 /// A theme's thumbnail: its wallpaper, a glass window with text and an
@@ -900,6 +987,10 @@ fn settings(tx: &Tx<'_>, input: &PageInput<'_>) -> Html {
                                 form method="post" action="/logout" {
                                     input type="hidden" name="csrf" value=(csrf);
                                     button class="btn" type="submit" { (tx.t("shell.sign_out")) }
+                                    @if input.devices.as_ref().is_some_and(|devices| devices.remembered) {
+                                        " "
+                                        button class="btn" type="submit" name="forget" value="on" { (tx.t("out.sign_out_forget")) }
+                                    }
                                 }
                             }
                             @for (path, key, _) in client_links(input) {
@@ -913,6 +1004,7 @@ fn settings(tx: &Tx<'_>, input: &PageInput<'_>) -> Html {
                         div class="fld col" {
                             span { (tx.t("shell.theme")) }
                             div class="tms" role="group" aria-label=(tx.t("shell.theme")) {
+                                (theme_button(SERVER_THEME, &tx.t("shell.theme_server"), input.server_follows_device.then_some("default-night")))
                                 (theme_button("auto", &tx.t("shell.automatic"), Some("auto-night")))
                                 @for (id, name) in &all { (theme_button(id, name, None)) }
                             }

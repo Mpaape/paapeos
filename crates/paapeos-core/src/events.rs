@@ -180,6 +180,10 @@ pub enum EventKind {
         device: String,
         /// Where the operator approved the device from.
         from: String,
+        /// What names the approval, to undo it with (ADR 86); absent from a
+        /// notice that offers nothing.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        approval: Option<String>,
     },
     /// A device asks to be let in (ADR 86). Written only to the centres of
     /// who may answer, never to the event log. It is answered on `/device`.

@@ -103,6 +103,21 @@ impl Default for Clocks {
     }
 }
 
+/// `extra` for a server that does not take the project's Android client from
+/// its releases by itself, unless `extra` says something of it.
+fn keeping_no_client(extra: &str) -> String {
+    if extra.contains("keep_clients") {
+        return extra.to_string();
+    }
+    let section = "[updates]\n";
+    let off = format!("{section}keep_clients = false\n");
+    if extra.contains(section) {
+        extra.replacen(section, &off, 1)
+    } else {
+        format!("{extra}\n{off}")
+    }
+}
+
 /// How a [`Lab`] is configured.
 #[derive(Debug, Clone, Default)]
 pub struct LabOptions {
@@ -300,7 +315,7 @@ max_disk_bytes = 1099511627776
             aging = c.aging,
             hold_after = c.hold_after,
             program = toml_string(&program_path()),
-            extra = options.extra,
+            extra = keeping_no_client(&options.extra),
         );
         std::fs::write(&config, text).unwrap();
         let url = format!("http://127.0.0.1:{port}");

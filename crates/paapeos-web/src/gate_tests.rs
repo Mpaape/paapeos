@@ -39,11 +39,12 @@ async fn gate(store: &Arc<MemoryStore>, raw: &str, roster: &str) -> Router {
 const NEW: &str = "mode = \"token\"\n";
 
 async fn page(server: &Router, peer: &str, path: &str, cookie: &str) -> Answer {
-    call_from(server, peer, "GET", path, &[("cookie", cookie)], "").await
+    let headers = [("cookie", cookie), SECURE_PAGE];
+    call_from(server, peer, "GET", path, &headers, "").await
 }
 
 async fn asks(server: &Router, peer: &str, body: &str, more: &[(&str, &str)]) -> Answer {
-    let mut headers = vec![FORM, ("user-agent", PHONE)];
+    let mut headers = vec![FORM, SECURE_PAGE, ("user-agent", PHONE)];
     headers.extend_from_slice(more);
     call_from(server, peer, "POST", "/login/device", &headers, body).await
 }
@@ -210,12 +211,12 @@ fn a_proxy_that_is_ours_says_who_is_near() {
     };
     let proxy = "10.0.0.1:5000";
     let for_ = |address: &'static str| ("x-forwarded-for", address);
-    assert!(inside(proxy, &[for_("192.168.1.9")]));
+    assert!(inside(proxy, &[for_("192.168.77.9")]));
     assert!(!inside(proxy, &[for_("203.0.113.9")]));
     // The proxy names nobody: it cannot be told who asks.
     assert!(!inside(proxy, &[]) && !inside(proxy, &[for_("unknown")]));
     // What the client wrote itself only makes its own code longer.
-    assert!(!inside(proxy, &[for_("203.0.113.9, 192.168.1.9")]));
+    assert!(!inside(proxy, &[for_("203.0.113.9, 192.168.77.9")]));
     // An inner proxy that saw only the outer one, whose own header is kept.
     let kept = [for_("10.42.0.3"), ("edge-connecting-ip", "2001:db8::9")];
     assert!(!inside(proxy, &kept));
@@ -263,12 +264,14 @@ async fn a_new_member_from_near_is_let_in_with_one_tap_and_nobody_else() {
                 "{case}"
             );
         } else {
-            assert!(
-                !shown.body.contains(&format!("\"{right}\"")),
-                "never told: {case}"
-            );
+            // Told as a button, in a field or by itself; an icon may be as
+            // wide as the code says.
+            for told in ["aria-label=\"@\"", "value=\"@\"", ">@<"] {
+                let told = told.replace('@', &right);
+                assert!(!shown.body.contains(&told), "never told: {case}");
+            }
         }
-        let headers = [("cookie", cookie.as_str()), FORM];
+        let headers = [("cookie", cookie.as_str()), FORM, SECURE_PAGE];
         call_from(
             &server,
             LOCAL,
@@ -370,7 +373,7 @@ async fn a_new_server_shows_the_line_and_the_page_says_how_it_stands() {
     // A browser that keeps no cookie does not ask for ever.
     let lost = page(&server, LOCAL, "/login/device?sent=1", "").await.body;
     assert!(
-        lost.contains("over HTTPS") && !lost.contains("data-ask"),
+        lost.contains("Cookies blocked") && !lost.contains("data-ask"),
         "{lost}"
     );
 }
@@ -502,7 +505,7 @@ async fn whoever_comes_second_is_not_made_the_first_administrator() {
     assert!(names.contains("Create the administrator"), "{names}");
     // Another one came in with a token meanwhile.
     sign_in(&server, OPERATOR, PHONE, true).await;
-    let headers = [("cookie", cookie.as_str()), FORM];
+    let headers = [("cookie", cookie.as_str()), FORM, SECURE_PAGE];
     let late = call_from(
         &server,
         LOCAL,
@@ -582,4 +585,50 @@ fn the_sentences_are_short_and_name_no_mechanism() {
             }
         }
     }
+}
+
+/// The application is offered to the browser of a phone with Android, on the
+/// page of signing in and in every state of it; to nobody else, and not where a
+/// code has to be read.
+#[tokio::test]
+async fn the_application_is_offered_to_a_phone_before_it_looks_for_it() {
+    const OFFER: &str = "class=\"offer\" href=\"/get?now=1\"";
+    let android = "Mozilla/5.0 (Linux; Android 16; K) Chrome/143.0.0.0 Mobile Safari/537.36";
+    let read = |server: Router, agent: &'static str, path: &'static str| async move {
+        let headers = [SECURE_PAGE, ("user-agent", agent)];
+        call_from(&server, LOCAL, "GET", path, &headers, "")
+            .await
+            .body
+    };
+    let new = gate(&Arc::new(MemoryStore::default()), NEW, "").await;
+    let set_up = gate(&Arc::new(MemoryStore::default()), &both_tokens(), "").await;
+    sign_in(&set_up, OPERATOR, PHONE, true).await;
+    for (server, path) in [
+        (&new, "/login"),
+        (&set_up, "/login"),
+        (&set_up, "/login?with=token"),
+        (&set_up, "/login?with=device"),
+    ] {
+        let shown = read(server.clone(), android, path).await;
+        assert_eq!(shown.matches(OFFER).count(), 1, "{path}: {shown}");
+        assert!(!shown.contains("data-hour"), "one thing there: {path}");
+    }
+    for agent in [
+        // The window an application on the phone holds.
+        "Mozilla/5.0 (Linux; Android 16; K; wv) Version/4.0 Chrome/143.0.0.0 Mobile Safari/537.36",
+        // A television, and a computer.
+        "Mozilla/5.0 (Linux; Android 14; TV) Chrome/143.0.0.0 Safari/537.36",
+        "Mozilla/5.0 (X11; Linux x86_64; rv:143.0) Gecko/20100101 Firefox/143.0",
+        "Mozilla/5.0 (iPhone; CPU iPhone OS 26_0 like Mac OS X) Mobile Safari/604.1",
+    ] {
+        let shown = read(set_up.clone(), agent, "/login").await;
+        assert!(
+            !shown.contains(OFFER) && shown.contains("data-hour"),
+            "{agent}"
+        );
+    }
+    // Waiting, the place is the code's.
+    let asked = asks(&set_up, LOCAL, "name=Bo", &[("user-agent", android)]).await;
+    let waits = page(&set_up, LOCAL, "/login/device", &waiting(&asked)).await;
+    assert!(!waits.body.contains(OFFER), "{}", waits.body);
 }

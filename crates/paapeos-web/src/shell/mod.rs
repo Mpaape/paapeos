@@ -19,16 +19,17 @@ pub(crate) mod page;
 pub(crate) mod wallpapers;
 
 use crate::auth::{Caller, Via};
-use crate::Shared;
+use crate::{AppState, Shared};
 use axum::body::Bytes;
-use axum::extract::{Path, State};
+use axum::extract::{Path, Query, State};
 use axum::http::{header, HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
 use axum::{Extension, Json};
+use maud::{html, Html};
 use paapeos_core::model::Principal;
 use paapeos_core::presentation::palette::Rgb;
-use paapeos_core::shell::prefs::{Prefs, PrefsError};
-use paapeos_core::shell::theme::{self, Base, Theme, ThemeError, WallpaperName};
+use paapeos_core::shell::prefs::{Prefs, PrefsError, SERVER_THEME};
+use paapeos_core::shell::theme::{self, Base, Role, Theme, ThemeError, WallpaperName};
 use serde::Deserialize;
 use serde_json::{json, Map, Value};
 
@@ -79,6 +80,76 @@ fn person(caller: &Caller) -> Option<&Principal> {
     caller.principal.as_ref().filter(|_| caller.is_person())
 }
 
+/// The id of the server's default theme: what every page starts from, and
+/// the only one drawn before the sign-in (ADR 86).
+pub(crate) fn server_theme(state: &AppState) -> &str {
+    state.service.interface().default_theme()
+}
+
+/// The preferences as the API serves them: the document, and what its
+/// `default` stands for.
+fn told(prefs: &Prefs, server: &str) -> Value {
+    let mut value = prefs.to_value();
+    value["server_theme"] = json!(server);
+    value
+}
+
+/// What a page says of its theme before any stylesheet arrives: the base
+/// and the ground, by day and, when the device decides, by night.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct Look {
+    pub(crate) day: (Base, Rgb),
+    pub(crate) night: Option<(Base, Rgb)>,
+}
+
+impl Look {
+    fn ground(theme: &Theme) -> (Base, Rgb) {
+        (theme.base, theme.colors.get(Role::Background))
+    }
+
+    /// The look of `prefs` on a server whose default theme is `server`.
+    pub(crate) fn of(prefs: &Prefs, server: &str) -> Look {
+        Look {
+            day: Look::ground(&prefs.effective(server, false)),
+            night: prefs
+                .follows_device(server)
+                .then(|| Look::ground(&prefs.effective(server, true))),
+        }
+    }
+
+    /// The look of the built-in theme of a base.
+    pub(crate) fn plain(base: Base) -> Look {
+        Look {
+            day: Look::ground(&theme::default_of(base)),
+            night: None,
+        }
+    }
+
+    /// The marks of a page's head: the colour scheme, and the colour of the
+    /// browser's own bars.
+    pub(crate) fn marks(self) -> Html {
+        html! {
+            @match self.night {
+                Some(night) => {
+                    meta name="color-scheme" content="light dark";
+                    meta name="theme-color" media="(prefers-color-scheme: light)" content=(self.day.1);
+                    meta name="theme-color" media="(prefers-color-scheme: dark)" content=(night.1);
+                }
+                None => {
+                    meta name="color-scheme" content=(self.day.0.slug());
+                    meta name="theme-color" content=(self.day.1);
+                }
+            }
+        }
+    }
+}
+
+/// The look of the pages `caller` reads: their theme, or the server's.
+pub(crate) async fn look_of(state: &Shared, caller: &Caller) -> Look {
+    let (prefs, _) = prefs_of(state, caller).await;
+    Look::of(&prefs, server_theme(state))
+}
+
 /// What `caller` keeps; the defaults for nobody, or without a store.
 pub(crate) async fn prefs_of(state: &Shared, caller: &Caller) -> (Prefs, bool) {
     let (Some(who), Some(shell)) = (person(caller), state.service.shell()) else {
@@ -108,11 +179,11 @@ pub(crate) async fn get_prefs(
         );
     };
     let Some(shell) = state.service.shell() else {
-        return Json(Prefs::default().to_value()).into_response();
+        return Json(told(&Prefs::default(), server_theme(&state))).into_response();
     };
     let owner = paapeos_core::roster::state_key(&who.name, caller.generation);
     match shell.load(&owner).await {
-        Ok(prefs) => Json(prefs.to_value()).into_response(),
+        Ok(prefs) => Json(told(&prefs, server_theme(&state))).into_response(),
         Err(error) => refused(
             StatusCode::SERVICE_UNAVAILABLE,
             &error.to_string(),
@@ -155,7 +226,7 @@ pub(crate) async fn put_prefs(
     };
     let owner = paapeos_core::roster::state_key(&who.name, caller.generation);
     match shell.replace(&owner, text).await {
-        Ok(prefs) => Json(prefs.to_value()).into_response(),
+        Ok(prefs) => Json(told(&prefs, server_theme(&state))).into_response(),
         Err(paapeos_app::shell::ShellError::Invalid(error)) => prefs_refused(&error),
         Err(error) => refused(
             StatusCode::SERVICE_UNAVAILABLE,
@@ -262,7 +333,10 @@ pub(crate) async fn check(
             Ok(theme) => theme,
             Err(error) => return theme_refused(&error),
         },
-        None => prefs_of(&state, &caller).await.0.effective(request.night),
+        None => prefs_of(&state, &caller)
+            .await
+            .0
+            .effective(server_theme(&state), request.night),
     };
     if let Some(base) = request.base.as_deref() {
         let base = match base {
@@ -289,9 +363,9 @@ pub(crate) async fn check(
     Json(checked(&theme)).into_response()
 }
 
-fn css_block(theme: &Theme) -> String {
+fn css_block(variables: Vec<(&'static str, String)>) -> String {
     let mut out = String::new();
-    for (name, value) in theme.variables() {
+    for (name, value) in variables {
         out.push_str(name);
         out.push(':');
         out.push_str(&value);
@@ -300,27 +374,36 @@ fn css_block(theme: &Theme) -> String {
     out
 }
 
-/// The stylesheet of a person's theme: the variables of the theme they
-/// chose, and in `auto` those of the night theme when the device prefers
-/// dark.
-pub(crate) fn theme_css(prefs: &Prefs) -> String {
-    let day = prefs.effective(false);
-    let mut out = format!(":root{{{}}}\n", css_block(&day));
-    if prefs.theme == "auto" {
-        let night = prefs.effective(true);
+/// The rule that draws a page: `day`, and `night` when the device prefers
+/// dark and decides.
+fn root_rules(day: &str, night: Option<&str>) -> String {
+    let mut out = format!(":root{{{day}}}\n");
+    if let Some(night) = night {
         out.push_str(&format!(
-            "@media (prefers-color-scheme: dark){{:root{{{}}}}}\n",
-            css_block(&night)
+            "@media (prefers-color-scheme: dark){{:root{{{night}}}}}\n"
         ));
     }
+    out
+}
+
+/// The stylesheet of a person's theme: the variables of the theme they
+/// chose, else of `server`, the server's default; and in `auto` those of
+/// the night theme when the device prefers dark.
+pub(crate) fn theme_css(prefs: &Prefs, server: &str) -> String {
+    let drawn = |night| css_block(prefs.effective(server, night).variables());
+    let night = prefs.follows_device(server).then(|| drawn(true));
+    let mut out = root_rules(&drawn(false), night.as_deref());
     // The thumbnails of Settings: every theme the person may choose, as it
-    // is, and the two of "Automatic".
+    // is, the server's, and the two of "Automatic".
     let mut thumbs: Vec<(String, Theme)> = theme::BUILT_IN_IDS
         .iter()
         .filter_map(|id| theme::builtin(id).map(|t| ((*id).to_string(), t)))
         .collect();
     thumbs.extend(prefs.themes.iter().map(|t| (t.id.clone(), t.theme.clone())));
+    let unset = Prefs::default();
     for (id, name) in [
+        (SERVER_THEME, unset.chosen(server, false)),
+        ("default-night", unset.chosen(server, true)),
         ("auto", &prefs.auto_light),
         ("auto-night", &prefs.auto_dark),
     ] {
@@ -329,7 +412,7 @@ pub(crate) fn theme_css(prefs: &Prefs) -> String {
         }
     }
     for (id, t) in thumbs {
-        out.push_str(&format!(".th-{id}{{{}}}\n", css_block(&t)));
+        out.push_str(&format!(".th-{id}{{{}}}\n", css_block(t.variables())));
     }
     out
 }
@@ -345,16 +428,63 @@ pub(crate) async fn theme_stylesheet(
     let (prefs, _) = prefs_of(&state, &caller).await;
     (
         [(header::CONTENT_TYPE, "text/css; charset=utf-8")],
-        theme_css(&prefs),
+        theme_css(&prefs, server_theme(&state)),
     )
         .into_response()
 }
 
-/// A built-in wallpaper, served only by its exact name.
-pub(crate) async fn wallpaper(State(state): State<Shared>, Path(file): Path<String>) -> Response {
-    if !enabled(&state) {
-        return StatusCode::NOT_FOUND.into_response();
+#[derive(Deserialize)]
+pub(crate) struct PageTheme {
+    /// The reader of the classic pages asked for light or dark there.
+    base: Option<String>,
+}
+
+/// `GET /theme.css`: the theme as the style variables of every page outside
+/// the shell: the signed-in person's, and for anybody else the server's,
+/// so a page before the sign-in tells nobody who uses the device (ADR 86).
+pub(crate) async fn page_stylesheet(
+    State(state): State<Shared>,
+    Extension(caller): Extension<Caller>,
+    Query(asked): Query<PageTheme>,
+    headers: HeaderMap,
+) -> Response {
+    let css = match asked.base.as_deref().and_then(plain_base) {
+        Some(base) => root_rules(&css_block(theme::default_of(base).page_variables()), None),
+        None => {
+            let (prefs, _) = prefs_of(&state, &caller).await;
+            let server = server_theme(&state);
+            let drawn = |night| css_block(prefs.effective(server, night).page_variables());
+            let night = prefs.follows_device(server).then(|| drawn(true));
+            root_rules(&drawn(false), night.as_deref())
+        }
+    };
+    let etag = format!("\"{}\"", &crate::auth::hash_token(&css)[..32]);
+    let kept = headers
+        .get(header::IF_NONE_MATCH)
+        .and_then(|value| value.to_str().ok())
+        .is_some_and(|value| value.split(',').any(|known| known.trim() == etag));
+    let rules = [
+        // One address for every person: only their browser keeps it, and
+        // asks again each time.
+        (header::CACHE_CONTROL, "private, no-cache".to_string()),
+        (header::ETAG, etag),
+        (header::CONTENT_TYPE, "text/css; charset=utf-8".to_string()),
+    ];
+    if kept {
+        return (StatusCode::NOT_MODIFIED, rules).into_response();
     }
+    (rules, css).into_response()
+}
+
+fn plain_base(text: &str) -> Option<Base> {
+    [Base::Light, Base::Dark]
+        .into_iter()
+        .find(|base| base.slug() == text)
+}
+
+/// A built-in wallpaper, served only by its exact name, whether or not the
+/// shell is on: the pages before the sign-in stand on one too.
+pub(crate) async fn wallpaper(Path(file): Path<String>) -> Response {
     if file == "night-city.png" {
         return (
             [
@@ -424,6 +554,31 @@ pub(crate) async fn logo(State(state): State<Shared>, Path(file): Path<String>) 
             .into_response(),
         None => StatusCode::NOT_FOUND.into_response(),
     }
+}
+
+/// What the shell does about other devices and people, for the holder of a
+/// browser session (ADR 86). A program answers no request.
+async fn devices_of(state: &Shared, caller: &Caller, headers: &HeaderMap) -> Option<page::Devices> {
+    let who = person(caller)?;
+    let session = caller.session.as_deref()?;
+    if caller.via != Via::Session || !state.auth.has_device_login() {
+        return None;
+    }
+    let (remembered, just_in) = state.auth.standing_of(session).await;
+    let android = just_in
+        && crate::controllers::device::reader(headers)
+            == Some(paapeos_app::screens::programs::Reader::Android);
+    Some(page::Devices {
+        operator: who.role.may_act(),
+        roles: crate::gate_view::known::roles(
+            &state.ctx(headers, caller, None),
+            who.role,
+            caller.first_day.is_some(),
+            "invite.qr_only",
+        ),
+        welcome: android && crate::controllers::updates::has_android(state).await,
+        remembered,
+    })
 }
 
 /// `GET /shell`: the shell, drawn from what the API knows for this caller.
@@ -500,7 +655,8 @@ pub(crate) async fn shell_page(
         },
         &prefs.arrangement,
     );
-    let theme = prefs.effective(false);
+    let server = server_theme(&state);
+    let theme = prefs.effective(server, false);
     // The lab's health is for viewers and operators; a member sees the
     // health of their own apps only (ADR 22).
     let lab = paapeos_core::model::Audience::Viewer.admits(caller.principal.as_ref());
@@ -519,7 +675,9 @@ pub(crate) async fn shell_page(
         ),
     };
     let services: &[paapeos_core::service::ServiceStatus] = if lab { &services } else { &[] };
+    let devices = devices_of(&state, &caller, &headers).await;
     let markup = page::render(&page::PageInput {
+        devices,
         lang,
         i18n,
         site: &state.server.title,
@@ -541,7 +699,9 @@ pub(crate) async fn shell_page(
                 .is_some_and(|p| p.role.may_read() && p.role >= paapeos_core::model::Role::Viewer),
         pool: state.pool().is_some(),
         outbox: lab && state.service.comms().is_some(),
-        prefs: prefs.to_value(),
+        look: Look::of(&prefs, server),
+        server_follows_device: Prefs::default().follows_device(server),
+        prefs: told(&prefs, server),
         services,
         sections: &state.sections,
         own_themes: prefs

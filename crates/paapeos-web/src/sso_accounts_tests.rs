@@ -9,7 +9,7 @@ use paapeos_core::roster::Roster;
 const ANA: &str = "110169484474386276334";
 const OTHER: &str = "104527681150022000001";
 const PEOPLE: &str = "[people.ana]\nrole = \"operator\"\naccounts = [\"ana@example.com\"]\n";
-const INVITE: &str = "/device/invite?for=owner";
+const ISSUE: &str = "/credentials";
 const CONFIRM: &str = "confirm = \"session\"\n";
 
 /// The provider, with the claims it lists.
@@ -47,7 +47,8 @@ fn lab(people: &str, more: &str) -> Lab {
     let fake = Arc::new(provider());
     let service = Service::new(Providers::default(), Vec::new(), Duration::from_millis(200))
         .with_audit(store.clone());
-    let state = state_from(&format!("{OIDC}{more}"), &store, &fake, true, service);
+    let mut state = state_from(&format!("{OIDC}{more}"), &store, &fake, true, service);
+    state.auth = state.auth.with_credentials(store.clone(), store.clone());
     let auth = state.auth.clone();
     let lab = Lab {
         server: router(state),
@@ -119,20 +120,20 @@ impl Lab {
         format!("Bearer {}", token.as_str().expect(&collected.body))
     }
 
-    /// Where the device of `owner` is invited: what asks its maker for a proof
+    /// Where a program's credential is issued: what asks its maker for a proof
     /// of who they are.
-    async fn invite_page(&self, cookie: &str) -> Answer {
+    async fn issue_page(&self, cookie: &str) -> Answer {
         let headers = [("cookie", cookie), ("host", "localhost")];
-        call(&self.server, "GET", INVITE, &headers, "").await
+        call(&self.server, "GET", ISSUE, &headers, "").await
     }
 
-    /// Invites it with `token` as the proof.
-    async fn invite(&self, cookie: &str, token: &str) -> Answer {
+    /// Issues it with `token` as the proof.
+    async fn issue(&self, cookie: &str, token: &str) -> Answer {
         let (user_code, _) = ask_device(&self.server).await;
         let (_, csrf) = approval_page(&self.server, cookie, &user_code).await;
         let headers = [("cookie", cookie), ("host", "localhost"), FORM];
-        let body = format!("person=owner&csrf={csrf}&token={token}");
-        call(&self.server, "POST", "/device/invite", &headers, &body).await
+        let body = format!("name=helper&kind=agent&role=operator&csrf={csrf}&token={token}");
+        call(&self.server, "POST", ISSUE, &headers, &body).await
     }
 
     /// The session of a browser that the server's own command lets in as
@@ -396,13 +397,12 @@ async fn a_provider_that_cannot_confirm_is_not_said_to() {
     let browser = lab.ana().await;
     let sentence = "Example ID does not confirm a new authentication";
     // The page that asks for a proof does not offer what cannot be sent.
-    let page = lab.invite_page(&browser).await;
+    let page = lab.issue_page(&browser).await;
     assert!(page.body.contains(sentence), "{}", page.body);
     assert!(!page.body.contains("Sign in again"));
     assert!(!page.body.contains("name=\"fresh\""));
     assert!(!page.body.contains("name=\"token\""), "ana holds none");
-    assert!(!page.body.contains("name=\"person\""), "{}", page.body);
-    let refused = lab.invite(&browser, "").await;
+    let refused = lab.issue(&browser, "").await;
     assert_eq!(refused.status, StatusCode::FORBIDDEN);
     assert!(refused.body.contains(sentence), "{}", refused.body);
     // Written by hand, it is refused before the provider is asked.
@@ -425,15 +425,15 @@ async fn a_token_of_their_own_proves_a_person_who_signed_in_by_an_account() {
     let lab = lab(owner, "");
     let back = lab.try_in(ANA, "owner@example.com", true).await;
     let browser = pair(&back.set_cookie(auth::SESSION_COOKIE).unwrap());
-    let page = lab.invite_page(&browser).await;
+    let page = lab.issue_page(&browser).await;
     assert!(page.body.contains("name=\"token\""), "{}", page.body);
     // Another person's token is not their word.
     for (token, status) in [
         (KIOSK, StatusCode::FORBIDDEN),
         ("nonsense", StatusCode::FORBIDDEN),
-        (OPERATOR, StatusCode::OK),
+        (OPERATOR, StatusCode::CREATED),
     ] {
-        let answer = lab.invite(&browser, token).await;
+        let answer = lab.issue(&browser, token).await;
         assert_eq!(answer.status, status, "{}", answer.body);
     }
 }
@@ -443,15 +443,15 @@ async fn choosing_the_same_account_again_confirms_where_the_owner_allows_it() {
     let bo = "[people.bo]\nrole = \"operator\"\naccounts = [\"bo@example.com\"]\n";
     let lab = lab(&format!("{PEOPLE}{bo}"), CONFIRM);
     let browser = lab.ana().await;
-    let next = INVITE.to_string();
-    let page = lab.invite_page(&browser).await;
+    let next = ISSUE.to_string();
+    let page = lab.issue_page(&browser).await;
     assert!(
         page.body.contains("Confirm with Example ID"),
         "{}",
         page.body
     );
     assert!(page.body.contains("name=\"fresh\" value=\"on\""));
-    let refused = lab.invite(&browser, "").await;
+    let refused = lab.issue(&browser, "").await;
     assert_eq!(
         refused.status,
         StatusCode::FORBIDDEN,
@@ -491,7 +491,7 @@ async fn choosing_the_same_account_again_confirms_where_the_owner_allows_it() {
         .fake
         .account(&param(&url, "nonce"), ANA, "ana@example.com", true);
     let back = come_back(&lab.server, &lab.fake, &url, &state, token).await;
-    assert_eq!(back.header("refresh"), format!("0;url={next}"));
+    assert_eq!(back.header("refresh"), format!("0;url={next}?sent=1"));
     let fresh = pair(&back.set_cookie(auth::SESSION_COOKIE).unwrap());
     let id = fresh.split_once('=').unwrap().1.split_once('.').unwrap().0;
     let now = time::now_unix();
@@ -499,8 +499,8 @@ async fn choosing_the_same_account_again_confirms_where_the_owner_allows_it() {
         let session = lab.auth.provider_session(id, at).await.unwrap();
         assert_eq!(session.fresh, holds, "{}", at - now);
     }
-    let made = lab.invite(&fresh, "").await;
-    assert_eq!(made.status, StatusCode::OK, "{}", made.body);
+    let made = lab.issue(&fresh, "").await;
+    assert_eq!(made.status, StatusCode::CREATED, "{}", made.body);
 }
 
 #[tokio::test]

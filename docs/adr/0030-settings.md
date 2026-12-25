@@ -1,6 +1,6 @@
 # 30. Settings: a checked overlay over the file, applied live
 
-Date: 2026-12-17. Status: proposed. Amended by [ADR 44](0044-people-in-settings.md): the overlay holds the people.
+Date: 2026-12-17. Status: proposed. Amended by [ADR 44](0044-people-in-settings.md) (the overlay holds the people) and [ADR 86](0086-signing-in-without-a-token.md) (`interface.theme` unset is the approved theme, and applies to every page).
 
 ## Context
 

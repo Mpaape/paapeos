@@ -54,7 +54,7 @@ comments, and a test parses it, so it always matches this page.
 | `default_lang` | `"en"`, `"es"`, `"pt"` | `"en"` | Language used when the browser asks for none of the supported ones. |
 | `refresh_seconds` | integer | `30` | Seconds between automatic page refreshes; `0` turns it off. Each reader can also turn it off. |
 | `deadline_seconds` | integer | `3` | Seconds a page waits for its data (at least 1). When they take longer, the page says it is still loading and asks again; the load goes on meanwhile. |
-| `public_url` | string | none | The address people use to reach paapeOS, such as `https://paapeos.example.org`: an `http://` or `https://` address, which may end with a path. Starts the links to approve a device that signs in from another one, their QR code, and the enrolment page's installer lines. Without it they start with the request's `Host`, and `X-Forwarded-Proto` when a reverse proxy sets it. |
+| `public_url` | string | none | The address people use to reach paapeOS, such as `https://paapeos.example.org`: an `http://` or `https://` address, which may end with a path. Starts the links to approve a device that signs in from another one, their QR code, and the enrolment page's installer lines. Without it they start with the request's `Host`, and `X-Forwarded-Proto` when a reverse proxy sets it. When it is `https`, a page opened over `http` is redirected here and every other request over `http` is refused with [`https_required`](errors.md#https_required), except `/healthz` and what this machine asks itself: the reverse proxy has to set `X-Forwarded-Proto`. |
 | `trusted_proxies` | list of IP addresses or networks | `[]` | The reverse proxies in front of paapeOS, such as `["192.0.2.1"]`, or the networks they get their addresses from, such as `["198.51.100.0/24"]`: list only a network where nothing but the proxy can reach paapeOS. Only a request from one of them may say in `X-Forwarded-For` where its client is (read from the right, up to the first entry that is not one of these); any other request is taken to come from the address that opened the connection. Used by device sign-in to show where a request came from and to count its limits. |
 | `local_networks` | list of IP addresses or networks | loopback, `10.0.0.0/8`, `172.16.0.0/12`, `192.168.0.0/16`, `169.254.0.0/16`, `fc00::/7`, `fe80::/10` | The networks whose devices count as local: a request to sign in from one of them has a verification code of two digits, from anywhere else one of six, and only they are told that no signed-in device can approve ([ADR 86](../adr/0086-signing-in-without-a-token.md)). Listing some replaces the default; leave out a network for guests. It gives nobody access. |
 | `shell` | boolean | `false` | The visual shell, a desktop and a phone drawn from the API, at `/shell` ([ADR 27](../adr/0027-visual-shell.md)). Off: every shell route answers 404 and the current interface is unchanged. |
@@ -72,7 +72,7 @@ comments, and a test parses it, so it always matches this page.
 |---|---|---|---|
 | `mode` | `"open"`, `"token"`, `"oidc"` | `"open"` | `open`: anyone who reaches the server reads everything; actions still need an operator token. `token`: every route that is not public needs a token or a browser session. `oidc`: as `token`, and people may also sign in with an OpenID Connect provider, configured in `[auth.oidc]`. |
 | `session_hours` | integer | `12` | How long a browser stays signed in when the device is not remembered, from 1 to 9600. |
-| `remember_idle_days` | integer | `30` | How long a remembered device stays signed in without being used, from 1 to `remember_max_days`. Each use starts it again. |
+| `remember_idle_days` | integer | `30` | How long a remembered device stays signed in without being used, from 1 to `remember_max_days`. Each use starts it again. After it the device is signed out, and one button there opens the session again until `remember_max_days`; a program's credential ends. |
 | `remember_max_days` | integer | `90` | The longest a remembered device stays signed in, used or not, from 1 to 400 (browsers keep a cookie 400 days at most). Also how long a program signed in with `paapeos login` keeps its credential at most. |
 | `tokens` | list of tables | `[]` | The API tokens, as `[[auth.tokens]]` below. Token mode needs at least one, or `[state] path`: people are then let in without a token, the first by `paaped approve` ([how](../how-to/sign-in-for-the-first-time.md)). |
 
@@ -120,7 +120,7 @@ itself is first reached when someone signs in.
 | `userinfo` | boolean | `false` | Also read the userinfo endpoint, for providers that leave groups out of the ID token. |
 | `confirm` | `"authentication"`, `"session"` | `"authentication"` | What proves that a person is at the provider now, before a program gets a role that may act, a device is invited or an account is added ([ADR 84](../adr/0084-provider-accounts-belong-to-people.md)). `authentication`: they signed in there again, and the token's `auth_time` says so; a provider whose metadata lists its claims without `auth_time` cannot confirm it, so the pages say that and take a token of the file, or an approval from the server, instead. `session`: they chose the same account there again within five minutes. That proves that this browser holds their session at the provider, not that they typed a password: whoever sits at an administrator's unlocked browser can do it too. |
 | `reauthenticate_after_hours` | integer, 1–9600 | `168` | How long one sign-in with the provider is trusted, for somebody known by their groups; not for a person signed in by one of their `accounts`. A session it opened, remembered or not, and every device that session approved, ends this long after the sign-in, whatever `remember_max_days` says; the person then signs in with the provider again, which reads their groups again. A change of group at the provider reaches paapeOS within this time. |
-| `logout` | boolean | `true` | After signing out of paapeOS, offer a link to sign out at the provider too, when it supports RP-initiated logout. Register `<base>/login` as a post-logout redirect URL at the provider. |
+| `logout` | boolean | `true` | After signing out of paapeOS for good (**Sign out and forget this device**, or a browser that is not remembered), offer a link to sign out at the provider too, when it supports RP-initiated logout. Register `<base>/login` as a post-logout redirect URL at the provider. |
 
 Sessions opened with the provider are the sessions above: remembered or
 not, listed on the Devices page, revoked there or with `paapeos sessions`.
@@ -175,8 +175,8 @@ admit them; the same for `games` and `projects`. Readers named there narrow view
 
 | Key | Type | Default | Meaning |
 |---|---|---|---|
-| `path` | path | none | The redb file for what the server keeps: the audit log, the health history, the browser sessions, the event log, notifications and subscriptions, and, when they are on, the machine pool (machines, credentials, tasks) and installed apps (their secrets, grants and manifest revisions). Without it all of that is kept in memory and lost on restart; the server warns at start, once more for the pool and for the app platform. One process at a time may open it. A file from an earlier release gains the tables it lacks when it is opened. Back it up and keep it private: it holds credentials. |
-| `history_days` | integer | `7` | Days of health history to keep; `0` keeps none. Health and what needs attention are sampled in the background only while this is above `0`, `[app_platform] enabled` is on, or a rule of [`[[comms.events]]`](#commsevents) sends `health` or `attention`. |
+| `path` | path | none | The redb file for what the server keeps: the audit log, the health history, a day and a month of a few numbers, the browser sessions, the event log, notifications and subscriptions, and, when they are on, the machine pool (machines, credentials, tasks) and installed apps (their secrets, grants and manifest revisions). Without it all of that is kept in memory and lost on restart; the server warns at start, once more for the pool and for the app platform. One process at a time may open it. A file from an earlier release gains the tables it lacks when it is opened. Back it up and keep it private: it holds credentials. |
+| `history_days` | integer | `7` | Days of health history to keep; `0` keeps none. While it is above `0` the server also keeps [a day and a month of a few numbers](../explanation/architecture.md#what-is-kept-of-the-numbers), whatever its value. Health and what needs attention are sampled in the background only while this is above `0`, `[app_platform] enabled` is on, or a rule of [`[[comms.events]]`](#commsevents) sends `health` or `attention`. |
 | `sample_seconds` | integer | `60` | Seconds between two health samples of every service (at least 10). |
 
 The audit log in the file keeps every event: nothing prunes it. Each caller
@@ -479,6 +479,7 @@ Updates ([ADR 34](../adr/0034-updates.md), [reference](updates.md)). Off by defa
 | `notify` | list of strings | `[]` | Users of `[comms]` who get the monthly summary and the alerts. |
 | `self_image` | string | none | The image paapeOS is published as, to tell a newer server version. |
 | `index_hours` | integer | `12` | Hours between two looks at the indexes of apps and programs, at least 1. |
+| `keep_clients` | boolean | `true` | Keep the project's Android client, at the server's own version, for devices to download from `/get` ([how to](../how-to/offer-programs-to-devices.md)). It needs `[state] path`, and works while `enabled` is `false`. The files come from the release source (`[pool.install] releases` and `repository`), at start and every `index_hours`, and are kept only when the release's signed sums list them. |
 
 ### `[updates.sources]`
 
@@ -944,7 +945,7 @@ person's own language and theme still win for them.
 
 | Key | Type | Default | Meaning |
 |---|---|---|---|
-| `theme` | string | `"auto"` | The default theme: `auto` (light or dark, as the reader's system says), or a built-in theme of the shell (`light`, `dark`, `cyberpunk`, ...). |
+| `theme` | string | `"cyberpunk"` | The default theme of every page, signed in or not: a built-in theme of the shell (`cyberpunk`, `light`, `dark`, ...), or `auto` (light or dark, as the reader's device says). Before the sign-in it is the only one used (ADR 86). |
 | `sections.<id>.order` | integer | the section's | Its place in the navigation, instead of its declared `order` (0 to 100000). |
 | `sections.<id>.hidden` | boolean | `false` | Left out of the navigation and the shell's home; its address still answers, to whom it is shown. `overview` cannot be hidden. |
 

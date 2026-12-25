@@ -69,21 +69,26 @@ paapeos people accounts ana ana@example.org        # exactly these
 
 ## Let their device in
 
-### With a QR code
+### With an invitation
 
-1. Open the person in **Settings → People** and follow **Show a QR code for
-   their device** (`/device/invite?for=<name>`).
-2. Type your own token again (or prove it at the provider) and
-   choose **Show the QR code**.
-3. They scan it with their phone's camera, or open the link on the new
-   device, and press **Sign in with the browser**. The browser stays signed in
-   across restarts.
+1. On the home, choose the person with a plus sign in the top bar and then
+   **Invite user** (or search for "invite"). Give a name and a role, and press
+   **Create invitation**. A name nobody has yet creates the user; somebody who
+   exists keeps their role. From **Settings → People**, **Show a QR code for
+   their device** (`/device/invite?for=<name>`) does the same for that person.
+2. For a **member**, send the link, or show its QR code. It works once, for 24
+   hours. For a **viewer** or an **administrator** there is only the QR code, on
+   your screen, for ten minutes.
+3. They open it, read their own name and press **Sign in**. The browser stays
+   signed in across restarts. On Android the same page downloads the
+   application, or opens it.
 
-The link and its code are shown once. They work once, for ten minutes, and
-**whoever opens the link first signs in as that person**: do not send it in a
-chat. A restart of the server, or a change of their role, voids it. It needs
-`[state] path`, and `[server] public_url` with HTTPS unless you open it on
-the server itself.
+**Whoever opens it first signs in as that user.** Every administrator is told
+when it is used, with **Undo** for a day. While it waits it is listed in the
+notifications, with **Cancel invitation**. A restart of the server, or a change
+of their role, voids it; so does, for a viewer or an administrator, the end of
+the session that made it. It needs `[state] path`, and `[server] public_url` with
+HTTPS unless you open it on the server itself.
 
 ```sh
 paapeos people invite ana            # prints the link and its QR code
@@ -105,8 +110,10 @@ paapeos people invite ana            # prints the link and its QR code
 3. Their device signs in as them, with their role. A browser stays signed in
    across restarts unless you chose **Today only**.
 
-A person who exists is let in only by an administrator who types the code; an
-invitation (QR code) still asks for your own token or a fresh sign-in.
+A person who exists is let in only by an administrator who types the code.
+
+A device that another device let in less than 24 hours ago invites and approves
+members only, and changes no other user: use an older one, or wait.
 
 The person receives a notice in their notification centre naming the device
 and who admitted it. Their devices are listed on their page, each with **End**; ending one signs

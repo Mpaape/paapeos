@@ -642,8 +642,35 @@ async fn serve(
         tokio::spawn(schedule(pool.clone()));
         pool_built = Some(pool);
     }
+    // What the server keeps for its devices is beside the state file; what a
+    // stopped server left there is removed before a run it left is finished
+    // or undone (ADR 59).
+    let keeps_clients = config.updates.keep_clients && state_settings.path.is_some();
+    let mut programs_built = None;
+    if config.updates.enabled || keeps_clients {
+        let programs = Arc::new(paapeos_app::updates::Programs::new(
+            stores.state.clone(),
+            paapeos_app::updates::Looks::new(stores.state.clone(), env!("CARGO_PKG_VERSION")),
+            updates_indexes.clone(),
+            state_settings.path.as_ref().map(|path| {
+                let mut directory = path.clone().into_os_string();
+                directory.push(".programs");
+                directory.into()
+            }),
+        ));
+        if let Err(error) = programs.sweep().await {
+            tracing::warn!(%error, "[updates]: what was left of the programs kept was not removed");
+        }
+        if keeps_clients {
+            tokio::spawn(keep_the_client(
+                programs.clone(),
+                Duration::from_secs(config.updates.index_hours.max(1) * 3600),
+            ));
+        }
+        programs_built = Some(programs);
+    }
     let mut updates_running = None;
-    if config.updates.enabled {
+    if let (true, Some(programs)) = (config.updates.enabled, &programs_built) {
         if !stores.persistent {
             tracing::warn!(
                 "[updates] is on but [state] has no path: the journal of runs is lost on restart, so a run the server stopped in the middle cannot be finished or undone"
@@ -676,22 +703,6 @@ async fn serve(
                 "apps".to_string(),
                 Arc::new(paapeos_app::updates::AppsInventory::new(apps.clone())),
             ));
-        }
-        // What the server keeps for the house's devices is beside the state
-        // file; what a stopped server left there is removed before a run it
-        // left is finished or undone (ADR 59).
-        let programs = Arc::new(paapeos_app::updates::Programs::new(
-            stores.state.clone(),
-            paapeos_app::updates::Looks::new(stores.state.clone(), env!("CARGO_PKG_VERSION")),
-            updates_indexes.clone(),
-            state_settings.path.as_ref().map(|path| {
-                let mut directory = path.clone().into_os_string();
-                directory.push(".programs");
-                directory.into()
-            }),
-        ));
-        if let Err(error) = programs.sweep().await {
-            tracing::warn!(%error, "[updates]: what was left of the programs kept was not removed");
         }
         inventories.push((
             "programs".to_string(),
@@ -736,7 +747,7 @@ async fn serve(
             Arc::new(SystemClock),
         )
         .with_version(env!("CARGO_PKG_VERSION"))
-        .with_programs(programs);
+        .with_programs(programs.clone());
         if let Some(comms) = &comms_built {
             updates = updates.with_comms(comms.clone());
         }
@@ -766,6 +777,7 @@ async fn serve(
         state: stores.state.clone(),
         audit: stores.audit.clone(),
         history: stores.history.clone(),
+        measures: stores.measures.clone(),
         study: stores.study.clone(),
         speedtest: Arc::new(paapeos_app::speedtest::SpeedTestHandle::new()),
         renewals: Arc::default(),
@@ -774,6 +786,7 @@ async fn serve(
         apps,
         comms: comms_built,
         pool: pool_built,
+        programs: programs_built,
         updates: updates_running,
         app_platform: config.app_platform.enabled,
         settings: std::sync::OnceLock::new(),
@@ -1093,6 +1106,35 @@ async fn look_for_updates(updates: Arc<paapeos_app::updates::Updates>) {
     loop {
         ticker.tick().await;
         updates.tick().await;
+    }
+}
+
+/// After how long a client that could not be kept is tried again.
+const CLIENT_RETRY: Duration = Duration::from_secs(3600);
+
+/// Keeps the project's Android client at this server's version (ADR 86): at
+/// start, then every `every`, and sooner while it could not be.
+async fn keep_the_client(programs: Arc<paapeos_app::updates::Programs>, every: Duration) {
+    let mut told = false;
+    loop {
+        let key = paapeos_app::screens::programs::ANDROID_KEY;
+        let wait = match programs.keep_own(key).await {
+            Ok(downloaded) => {
+                if downloaded {
+                    tracing::info!("the Android application of this version is kept for devices");
+                }
+                told = false;
+                every
+            }
+            Err(error) => {
+                // Once: a server with no way out would say it every hour.
+                if !std::mem::replace(&mut told, true) {
+                    tracing::warn!(%error, "[updates] keep_clients: the Android application is not kept here yet; /get leads to the project's release");
+                }
+                every.min(CLIENT_RETRY)
+            }
+        };
+        tokio::time::sleep(wait).await;
     }
 }
 

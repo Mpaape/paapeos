@@ -53,13 +53,24 @@ about; such a rule shows the thing and does not grant its actions
 (`needs` is `[access]`); a program ran an app's action made for the
 people of the house, without the grant of one of them to open their apps; a browser session did not send its CSRF token in
 `X-CSRF-Token` from the same origin, or a policy refused it (the pool's
-profile, an app's host). The attempt is audited.
+profile, an app's host). A device that another device let in less than 24
+hours ago is told until when it waits to give or take an administrator's or a
+viewer's access ([ADR 86](../adr/0086-signing-in-without-a-token.md)). The
+attempt is audited.
 
 ### `invalid`
 
 HTTP 400. An argument breaks a rule: missing, of the wrong type, too long,
 not one of the choices. `needs` names it. `GET /api/v1/actions` says what
 each action takes.
+
+### `https_required`
+
+HTTP 400. The request came over plain `http` to a server whose
+`[server] public_url` is `https`. Nothing of it was read. Send it to the
+address in the message. When it was sent over `https`, the reverse proxy in
+front says otherwise: have it set `X-Forwarded-Proto` to `https`. A page
+opened in a browser is redirected instead ([ADR 86](../adr/0086-signing-in-without-a-token.md)).
 
 ### `not_found`
 

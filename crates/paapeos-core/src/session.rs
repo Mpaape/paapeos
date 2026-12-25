@@ -250,6 +250,18 @@ impl SessionKind {
     }
 }
 
+/// How a device was let in, for whoever undoes it (ADR 86).
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Approval {
+    /// What names it: random, and not a credential.
+    pub id: String,
+    /// Who approved or invited it.
+    pub by: String,
+    /// Whether it created the person who signed in.
+    #[serde(default)]
+    pub made: bool,
+}
+
 /// What paapeOS keeps about one session.
 ///
 /// It holds no secret: only digests ([`SessionSecrets`]) and what a person
@@ -310,6 +322,21 @@ pub struct SessionRecord {
     pub last_used_at: u64,
     /// When it ends unless it is used again, in unix seconds.
     pub expires_at: u64,
+    /// When its holder signed out of a remembered browser, or left it unused
+    /// too long, in unix seconds: the session then identifies nobody until
+    /// it is opened again on that same device (ADR 86).
+    #[serde(default)]
+    pub locked_at: Option<u64>,
+    /// How it was let in, when somebody approved or invited it (ADR 86).
+    #[serde(default)]
+    pub approval: Option<Approval>,
+    /// Whether its approval was undone: it is kept for a day, identifies
+    /// nobody and is in no list, so that its device can be told.
+    #[serde(default)]
+    pub undone: bool,
+    /// Whether this device never answers another one's request (ADR 86).
+    #[serde(default)]
+    pub never_approves: bool,
     /// The digests of its secrets.
     pub secrets: SessionSecrets,
     /// Set by the store on every write; a write based on an older version
@@ -335,6 +362,8 @@ impl SessionRecord {
             created_at: time::rfc3339(self.created_at),
             last_used_at: time::rfc3339(self.last_used_at),
             expires_at: time::rfc3339(self.expires_at),
+            signed_out: self.locked_at.is_some(),
+            never_approves: self.never_approves,
             current,
         }
     }
@@ -369,6 +398,13 @@ pub struct SessionInfo {
     pub last_used_at: String,
     /// When it ends unless it is used again, as an RFC 3339 timestamp in UTC.
     pub expires_at: String,
+    /// Whether that device is signed out and kept: it opens again there with
+    /// one button, and nowhere else (ADR 86).
+    #[serde(default)]
+    pub signed_out: bool,
+    /// Whether that device never answers another one's request (ADR 86).
+    #[serde(default)]
+    pub never_approves: bool,
     /// Whether it is the session of the caller who asked.
     pub current: bool,
 }
@@ -676,6 +712,10 @@ mod tests {
             created_at: 0,
             last_used_at: 60,
             expires_at: 86_400,
+            locked_at: None,
+            approval: None,
+            undone: false,
+            never_approves: false,
             secrets: SessionSecrets::new(digest(9), 0),
             version: 3,
         };

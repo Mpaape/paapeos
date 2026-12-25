@@ -82,6 +82,10 @@ Open `http://<machine>:8080`. You see:
 - every other module saying "not configured", each with the block of
   configuration that would fill it.
 
+Reading needs no sign-in here, so plain `http` is enough. Signing in needs
+`https`, or a browser on the machine itself at `http://localhost:8080`:
+browsers keep a sign-in nowhere else, and the page says so.
+
 The same data is JSON for scripts:
 
 ```sh

@@ -1,6 +1,6 @@
 //! Everything in one redb file: what runs when `[state] path` is set.
 //!
-//! Four tables, plus the pool's (see the `pool` module):
+//! Five tables, plus the pool's (see the `pool` module):
 //!
 //! | Table | Key | Value |
 //! |---|---|---|
@@ -8,6 +8,7 @@
 //! | `audit` | sequence number, from 1 | the event as JSON |
 //! | `sessions` | session id | the session as JSON: digests, never a secret |
 //! | `health` | (service id, unix seconds) | health as one byte |
+//! | `measures` | (thing, measure, resolution) | a ring of means (see the `series` module) |
 //!
 //! Opening a file creates the tables it lacks, so a file written by an
 //! earlier release keeps everything it had and gains what is new: a file of
@@ -20,7 +21,7 @@
 use crate::comms as outbox;
 use crate::platform;
 use crate::pool::{self as records, inverted, Entry, Table, Tables, TablesMut};
-use crate::{health_code, health_from, store_error};
+use crate::{health_code, health_from, series, store_error};
 use paapeos_core::apps::{AppId, AppRecord, ManifestRevision};
 use paapeos_core::async_trait;
 use paapeos_core::comms::{
@@ -36,8 +37,8 @@ use paapeos_core::pool::{
 use paapeos_core::ports::OutboxStore;
 use paapeos_core::ports::{AppStore, EventLog, NotificationStore};
 use paapeos_core::ports::{
-    AuditLog, HealthHistory, MachineRegistry, ProviderError, ProviderResult, SessionStore,
-    StateStore, TaskStore,
+    AuditLog, HealthHistory, MachineRegistry, MeasureKey, ProviderError, ProviderResult,
+    Resolution, SessionStore, StateStore, TaskStore, MEASURE_KEYS,
 };
 use paapeos_core::session::SessionRecord;
 use redb::{
@@ -51,6 +52,7 @@ use std::sync::Arc;
 const STATE: TableDefinition<&str, &[u8]> = TableDefinition::new("state");
 const AUDIT: TableDefinition<u64, &[u8]> = TableDefinition::new("audit");
 const HEALTH: TableDefinition<(&str, u64), u8> = TableDefinition::new("health");
+const MEASURES: TableDefinition<(&str, u8, u8), &[u8]> = TableDefinition::new("measures");
 const SESSIONS: TableDefinition<&str, &[u8]> = TableDefinition::new("sessions");
 
 /// A store in one redb file. Cheap to clone; clones share the file.
@@ -76,6 +78,7 @@ impl RedbStore {
             write.open_table(STATE).map_err(store_error)?;
             write.open_table(AUDIT).map_err(store_error)?;
             write.open_table(HEALTH).map_err(store_error)?;
+            write.open_table(MEASURES).map_err(store_error)?;
             write.open_table(SESSIONS).map_err(store_error)?;
             for table in Table::ALL {
                 write.open_table(definition(table)).map_err(store_error)?;
@@ -140,6 +143,15 @@ impl RedbStore {
             .await
             .map_err(store_error)?
             .map_err(store_error)
+    }
+
+    /// The bytes the series of numbers take.
+    #[cfg(test)]
+    pub(crate) fn measure_bytes(&self) -> usize {
+        let read = self.db.begin_read().unwrap();
+        let table = read.open_table(MEASURES).unwrap();
+        let rows = table.iter().unwrap();
+        rows.map(|row| row.unwrap().1.value().len()).sum()
     }
 }
 
@@ -519,6 +531,109 @@ impl HealthHistory for RedbStore {
             }
             write.commit()?;
             Ok(usize::try_from(removed).unwrap_or(usize::MAX))
+        })
+        .await
+    }
+}
+
+#[async_trait]
+// By its path: in scope, its `record` and `recent` clash with the others'.
+impl paapeos_core::ports::MeasureHistory for RedbStore {
+    async fn record(&self, samples: &[(MeasureKey, f32)], at: u64) -> ProviderResult<()> {
+        if samples.is_empty() {
+            return Ok(());
+        }
+        let samples = samples.to_vec();
+        self.blocking(move |db| {
+            let mut write = db.begin_write()?;
+            // Not flushed to disk on its own, which is what would cost: the
+            // next commit that is (the health samples of the next round) takes
+            // these with it, and so does closing the file. A crash loses the
+            // last readings, which are one of many in their slots.
+            write.set_durability(redb::Durability::None)?;
+            {
+                let mut table = write.open_table(MEASURES)?;
+                // A series is a row of each resolution.
+                let mut kept = usize::try_from(table.len()?).unwrap_or(usize::MAX) / 2;
+                for (key, value) in &samples {
+                    let (thing, measure) = (key.thing.as_str(), series::measure_code(key.measure));
+                    for resolution in [Resolution::Quarter, Resolution::Day] {
+                        let row = (thing, measure, series::resolution_code(resolution));
+                        let (ring, new) = {
+                            let old = table.get(row)?;
+                            let ring = old.as_ref().map(redb::AccessGuard::value);
+                            (series::add(ring, resolution, at, *value), old.is_none())
+                        };
+                        let Some(ring) = ring else {
+                            continue;
+                        };
+                        if new && resolution == Resolution::Quarter {
+                            if kept >= MEASURE_KEYS {
+                                break;
+                            }
+                            kept += 1;
+                        }
+                        table.insert(row, ring.as_slice())?;
+                    }
+                }
+            }
+            write.commit()?;
+            Ok(())
+        })
+        .await
+    }
+
+    async fn recent(
+        &self,
+        key: &MeasureKey,
+        resolution: Resolution,
+        at: u64,
+    ) -> ProviderResult<Vec<Option<f32>>> {
+        let key = key.clone();
+        self.blocking(move |db| {
+            let read = db.begin_read()?;
+            let table = read.open_table(MEASURES)?;
+            let row = table.get((
+                key.thing.as_str(),
+                series::measure_code(key.measure),
+                series::resolution_code(resolution),
+            ))?;
+            let ring = row.as_ref().map(redb::AccessGuard::value);
+            Ok(series::read(ring, resolution, at))
+        })
+        .await
+    }
+
+    async fn forget_older(&self, now: u64) -> ProviderResult<usize> {
+        self.blocking(move |db| {
+            let days = series::resolution_code(Resolution::Day);
+            let mut old = Vec::new();
+            {
+                let read = db.begin_read()?;
+                for entry in read.open_table(MEASURES)?.iter()? {
+                    let (row, ring) = entry?;
+                    let (thing, measure, resolution) = row.value();
+                    if resolution == days && series::stale(ring.value(), now) {
+                        old.push((thing.to_string(), measure));
+                    }
+                }
+            }
+            // Most times nothing is old, and then nothing is written.
+            if old.is_empty() {
+                return Ok(0);
+            }
+            let write = db.begin_write()?;
+            {
+                let mut table = write.open_table(MEASURES)?;
+                for (thing, measure) in &old {
+                    for resolution in [Resolution::Quarter, Resolution::Day] {
+                        let code = series::resolution_code(resolution);
+                        table.remove((thing.as_str(), *measure, code))?;
+                    }
+                }
+            }
+            write.commit()?;
+            Ok(old.len())
         })
         .await
     }
@@ -1064,6 +1179,7 @@ mod tests {
                         by: "operator".into(),
                         device: "phone".into(),
                         from: "browser".into(),
+                        approval: None,
                     },
                     11,
                     10,
