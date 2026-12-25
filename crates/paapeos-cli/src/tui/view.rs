@@ -165,6 +165,13 @@ pub(crate) fn read_overview(app: &App) -> Overview<'_> {
     }
 }
 
+/// How each area of the overview is, for the arcs of its picture.
+#[must_use]
+pub fn area_signs(app: &App) -> Vec<Sign> {
+    let data = read_overview(app);
+    data.areas.iter().map(|area| figures::sign(&area.figure)).collect()
+}
+
 /// The bar: the system, the screen, how many areas ask for something, and
 /// the hour. In order it says nothing.
 fn bar(frame: &mut Frame, app: &App, theme: &Theme, area: Rect) {

@@ -221,6 +221,19 @@ impl Page {
 }
 
 impl App {
+    /// Whether something is open over the screen. Pixels cannot be drawn
+    /// over, so the picture goes meanwhile.
+    #[must_use]
+    pub fn covered(&self) -> bool {
+        self.help
+            || self.failure
+            || self.search.is_some()
+            || self.acting.is_some()
+            || self.choosing_theme.is_some()
+            || self.dialog.is_some()
+            || self.asking.is_some()
+    }
+
     /// Whether a meter is on its way to a new value.
     #[must_use]
     pub fn moving(&self) -> bool {

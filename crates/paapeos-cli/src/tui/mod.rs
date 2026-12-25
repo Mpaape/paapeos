@@ -15,6 +15,7 @@ pub mod app;
 pub mod figures;
 #[cfg(test)]
 mod fixtures;
+pub mod picture;
 pub mod status;
 pub mod theme;
 pub mod view;
@@ -24,8 +25,10 @@ use crate::{failure, CliError, Texts};
 use app::{App, Effect, Msg, Tab, View};
 use paapeos_client::reports::{watch, Shelf, Trail, Why};
 use paapeos_client::{Client, ClientError};
+use picture::{Made, Picture};
 use ratatui::crossterm::event::{self, Event, KeyEventKind};
 use ratatui::crossterm::execute;
+use ratatui::layout::{Rect, Size};
 use std::io::{IsTerminal, Write};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -290,6 +293,8 @@ async fn event_loop(
 ) -> Result<(), CliError> {
     let (sender, mut receiver) = unbounded_channel::<Msg>();
     let stop = Arc::new(AtomicBool::new(false));
+    // The terminal answers on the input the keys come from.
+    let picker = options.color.then(picture::picker).flatten();
     read_input(sender.clone(), stop.clone());
     let mut app = App::new(texts, options.server.clone(), options.first);
     app.themes = themes::all(&themes::directory(&options.config));
@@ -301,6 +306,10 @@ async fn event_loop(
     app.motion = options.motion;
     app.zone = jiff::tz::TimeZone::system();
     let turns = Turns::default();
+    app.pictures = picker.is_some();
+    let (pictures, mut made) = unbounded_channel::<Picture>();
+    let mut picture: Option<Picture> = None;
+    let mut asked: Option<Made> = None;
     if keeping.ended {
         app.status = Some((app.texts.t("tui.ended"), crate::render::Role::Warn));
     }
@@ -424,12 +433,41 @@ async fn event_loop(
             }
         }
         app.now = paapeos_core::model::time::now_unix();
-        if let Err(error) = terminal.draw(|frame| view::draw(frame, &mut app, &theme)) {
+        let size = terminal.size()?;
+        let place = view::picture_place(&app, Rect::new(0, 0, size.width, size.height));
+        if let (Some(picker), Some(place)) = (&picker, place) {
+            let wanted = Made {
+                areas: view::area_signs(&app),
+                size: Size::new(place.width, place.height),
+            };
+            if asked.as_ref() != Some(&wanted) {
+                asked = Some(wanted.clone());
+                let (picker, pictures) = (picker.clone(), pictures.clone());
+                tokio::task::spawn_blocking(move || {
+                    if let Some(picture) = Picture::make(&picker, wanted) {
+                        let _ = pictures.send(picture);
+                    }
+                });
+            }
+        }
+        let shown = place.filter(|_| !app.covered());
+        let drawing = terminal.draw(|frame| {
+            view::draw(frame, &mut app, &theme);
+            let picture = picture.as_ref();
+            if let Some((place, picture)) = shown.zip(picture).filter(|(p, one)| one.fits(*p)) {
+                frame.render_widget(ratatui_image::Image::new(&picture.protocol), place);
+            }
+        });
+        if let Err(error) = drawing {
             break Err(CliError::from(error));
         }
         let moving = app.moving();
         let message = tokio::select! {
             Some(message) = receiver.recv() => message,
+            Some(one) = made.recv() => {
+                picture = Some(one);
+                Msg::Tick
+            }
             () = tokio::time::sleep(FRAME), if moving => Msg::Frame,
             _ = refresh.tick() => Msg::Refresh,
             _ = clock.tick() => Msg::Tick,
