@@ -1060,6 +1060,29 @@ async fn a_password_does_not_end_the_first_day_of_a_device() {
     }
 }
 
+/// Of a member's neither: with the password that it chose it signs in again,
+/// and still ends no device older than itself.
+#[tokio::test]
+async fn a_password_does_not_let_a_new_device_end_an_older_one() {
+    let lab = lab().await;
+    let (phone, _) = sign_in(&lab.server, OPERATOR, PHONE, true).await;
+    let home = Home::of(&lab.server, &phone).await;
+    let (old, _) = lab.lets_ana_in(&home).await;
+    let session = session_id(&lab.server, &old).await;
+    // Sessions tell their age in seconds: what follows is later by one.
+    tokio::time::sleep(Duration::from_millis(1100)).await;
+    let (today, _) = lab.lets_ana_in(&home).await;
+    lab.chooses(&today, OTHER).await;
+    let again = lab.ana_with(OTHER).await.expect("ana is in");
+    let path = format!("/api/v1/sessions/{session}");
+    for cookie in [&today, &again] {
+        let on_it = Home::of(&lab.server, cookie).await;
+        let refused = on_it.ask("DELETE", &path, Value::Null).await;
+        assert_eq!(refused.status, StatusCode::FORBIDDEN, "{}", refused.body);
+    }
+    assert!(is_in(&lab.server, &old).await);
+}
+
 /// Signs `cookie` out from its own page, kept as a remembered browser is.
 async fn signs_out(server: &Router, cookie: &str) -> Answer {
     let page = open(server, cookie, "/sessions").await;

@@ -73,7 +73,7 @@ The command shows what asks, from where and since when, and takes the code once:
 
 **Signing out** on a remembered browser locks its session and keeps it: it identifies nobody, and one button on the sign-in page opens it again, with a new secret, within the limit it had. "Sign out and forget this device" is beside it. A session that is not remembered is deleted, and so is any that is revoked or that the identity provider ended.
 
-**On its first day** a device that another device let in may not: approve, invite or issue a credential as an administrator or a viewer; end a session older than itself; make, change or take out anybody but a new member, or give one an account at the provider; or renew a certificate. A device let in by `paaped approve`, one that signed in with a token or the identity provider, and one that the holder of a token let in for themselves have no first day.
+**On its first day** a device that another device let in may not: approve, invite or issue a credential as an administrator or a viewer; end a session older than itself; make, change or take out anybody but a new member, or give one an account at the provider; or renew a certificate. A device let in by `paaped approve`, one that signed in with a token or the identity provider, and one that the holder of a token let in for themselves have no first day. A password does not end that day: whatever is signed in to with one that was chosen on such a device has what is left of it.
 
 ### How a device reaches the server
 

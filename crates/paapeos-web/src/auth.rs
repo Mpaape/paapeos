@@ -46,6 +46,7 @@ use paapeos_app::forward_auth::Passes;
 use paapeos_app::passwords::{Checked as CheckedPassword, Holder, PasswordError, Passwords};
 use paapeos_app::sessions::{
     Checked, FirstDay, NewSession, Policy, Renewal, SessionError, Sessions, SignedOut, Unlocked,
+    FIRST_DAY,
 };
 use paapeos_app::sso::{Confirm, LogoutTarget, SignedIn, Sso, FRESH_FOR};
 use paapeos_core::access::Subject;
@@ -2079,7 +2080,11 @@ impl Auth {
         let id = random_hex::<16>().map_err(|_| OpenError::NoRandomness)?;
         let secret = random_hex::<32>().map_err(|_| OpenError::NoRandomness)?;
         let mut new = make(id, SecretDigest(digest(&secret)));
-        new.first_day = self.first_day_behind(&new, now).await;
+        let let_in = new.approval.as_ref();
+        let under = let_in.and_then(|given| given.came_of.as_ref());
+        if let Some(id) = under.or(new.password_of.as_ref()) {
+            new.first_day = self.first_day_under(id, now).await;
+        }
         let record = sessions.open(new, now).await.map_err(OpenError::Sessions)?;
         if record.principal.role == Role::Operator {
             self.administrator_entered().await;
@@ -2092,22 +2097,16 @@ impl Auth {
         Ok((record, secret))
     }
 
-    /// The first day of the device that `new` came of, while it lasts: the one
-    /// that let it in, or on which its password was chosen.
-    async fn first_day_behind(&self, new: &NewSession, now: u64) -> Option<FirstDay> {
-        let under = new
-            .approval
-            .as_ref()
-            .and_then(|given| given.came_of.as_ref());
-        let under = under.or(new.password_of.as_ref())?;
-        let given = match self.approvals()?.standing(now).await {
-            Ok(given) => given,
+    /// The first day of the device that the approval `id` let in, while it
+    /// lasts at `now`: of what came of it, as of the device itself.
+    async fn first_day_under(&self, id: &str, now: u64) -> Option<FirstDay> {
+        let one = match self.approvals()?.given(id, now).await {
+            Ok(given) => given?,
             Err(error) => {
                 eprintln!("paapeos-web: whose device this is could not be read: {error}");
                 return Some(FirstDay { since: now });
             }
         };
-        let one = given.into_iter().find(|one| one.approval.id == *under)?;
         match self.record_of(&one.session).await {
             Some(record) => FirstDay::of(&record, now),
             // Signed out for good since: nothing says that it had none.
@@ -2156,7 +2155,13 @@ impl Auth {
         // origin too, but is a program all the same.
         let for_person =
             record.origin.starts_with(PERSON_ORIGIN) && !record.principal.name.contains('/');
-        let first_day = FirstDay::of(&record, now);
+        let mut first_day = FirstDay::of(&record, now);
+        // A password that was chosen on such a device does not end its day.
+        // Whatever it opened is no older than the device: a day on, both are over.
+        let young = now < record.created_at.saturating_add(FIRST_DAY);
+        if let Some(id) = record.password_of.as_ref().filter(|_| young) {
+            first_day = self.first_day_under(id, now).await;
+        }
         let grant =
             (kind == SessionKind::Device && !for_person && !record.reads.is_empty()).then(|| {
                 OwnGrant {

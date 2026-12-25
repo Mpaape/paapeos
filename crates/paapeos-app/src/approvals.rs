@@ -117,6 +117,17 @@ impl Approvals {
         Ok(standing)
     }
 
+    /// The approval `id`, while it can still be undone at `now`.
+    ///
+    /// # Errors
+    ///
+    /// When the store cannot be read.
+    pub async fn given(&self, id: &str, now: u64) -> ProviderResult<Option<Given>> {
+        let kept = self.state.get(&format!("{PREFIX}{id}")).await?;
+        let given = kept.and_then(|bytes| serde_json::from_slice::<Given>(&bytes).ok());
+        Ok(given.filter(|given| given.stands(now)))
+    }
+
     /// Forgets the approval `id`: it was undone.
     ///
     /// # Errors
