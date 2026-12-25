@@ -24,6 +24,7 @@ pub mod media_subtitles;
 pub mod messages;
 pub mod model;
 pub mod network;
+pub mod packages;
 pub mod people;
 pub mod personal;
 pub mod pool;
