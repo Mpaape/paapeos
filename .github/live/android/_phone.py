@@ -430,7 +430,7 @@ def unknown_certificate(w):
     fill(lambda: (page := w.address()) and page[0], w.server)
     w.picture("address-typed")
     tap(until("the button over the keyboard", lambda: (page := w.address()) and seen(page[1]), 20))
-    inside(see(w.t("android.untrusted.title")))
+    see(w.t("android.untrusted.title"))
     w.picture("certificate-unknown")
 
 
