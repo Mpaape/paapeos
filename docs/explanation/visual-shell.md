@@ -266,6 +266,8 @@ the next.
   list open in 320 at the right. Under 1280: margins of 48, a column of 360, and
   the list is a button that opens a panel of 420 at the right. A kind with a wide form
   (`figures::WIDE`) takes the middle and the right, and its list is always a button.
+  While it is in front, the bar has the wordmark at the left, which opens the system's
+  menu, and the dock holds All apps alone.
 - **The parts of a figure that lead somewhere** are controls that the server
   writes over the drawing, in the group `alvos`: a role, a name, and in
   `data-open` where it leads, as an icon of the home says it (`module:infra`).
