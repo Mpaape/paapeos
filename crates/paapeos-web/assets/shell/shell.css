@@ -1201,7 +1201,7 @@ input[type=color]{width:52px;height:44px;border-radius:calc(10px*var(--r,1));bac
    figure (data-vt) grows from its own place, --ox and --oy. After a reading what flows runs three times, and stops. */
 .fig{touch-action:pan-y}.grab{touch-action:none}
 @keyframes flui{to{stroke-dashoffset:-78}}.flow .flui{animation:flui 1.7s linear 3}
-.vt{view-transition-name:lua}
+.vt{view-transition-name:lua}::view-transition{pointer-events:none}
 ::view-transition-group(lua){animation-duration:.36s;animation-timing-function:cubic-bezier(.3,.7,.2,1)}
 ::view-transition-old(root),::view-transition-new(root){animation-duration:.24s}
 @keyframes vt-cresce{from{transform:scale(.3);opacity:0}}@keyframes vt-some{to{transform:scale(2.8);opacity:0}}

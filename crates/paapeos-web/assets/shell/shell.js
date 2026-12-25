@@ -1402,7 +1402,7 @@
   function morph(old, now, done) {
     const all = svg => [svg, ...svg.querySelectorAll('*')], next = all(now), moves = [], run = {}, t0 = performance.now();
     const pairs = all(old).map((e, i) => [e, next[i]]);
-    if (pairs.length !== next.length || pairs.some(([e, n]) => e.tagName !== n.tagName || e.childElementCount !== n.childElementCount)) return false;
+    if (pairs.length !== next.length || pairs.some(([e, n]) => e.tagName !== n.tagName || e.childElementCount !== n.childElementCount || (n.childElementCount && e.childNodes.length !== n.childNodes.length))) return false;
     old.run = run;
     for (const [e, n] of pairs) {
       for (const name of e.getAttributeNames()) if (name !== 'tabindex' && !n.hasAttribute(name)) e.removeAttribute(name);
@@ -1412,7 +1412,8 @@
         if (SHAPE.test(name) && was && was.replace(NUM, '#') === value.replace(NUM, '#')) moves.push([e, name, value, value.split(NUM), was.match(NUM).map(Number), value.match(NUM).map(Number)]);
         else e.setAttribute(name, value);
       }
-      if (!e.childElementCount && e.textContent !== n.textContent) e.textContent = n.textContent;
+      if (!n.childElementCount) { if (e.textContent !== n.textContent) e.textContent = n.textContent; }
+      else e.childNodes.forEach((t, i) => { if (t.nodeType === 3) t.data = n.childNodes[i].textContent; });
     }
     const step = now => {
       if (old.run !== run) return;
