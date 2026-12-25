@@ -9,14 +9,17 @@ use paapeos_core::model::Role;
 use paapeos_core::people::OwnGrant;
 use paapeos_core::ports::{EventLog, ManualClock, ProviderResult};
 use paapeos_core::presentation::i18n::{I18n, Lang};
-use paapeos_core::presentation::ui::Cell;
+use paapeos_core::presentation::ui::{Cell, Target};
 use paapeos_core::sections::SectionDeclaration;
 use paapeos_store::MemoryStore;
 use serde_json::json;
 
 mod buttons;
 mod forms;
+mod marks;
 mod members;
+mod notices;
+mod places;
 
 const LINK: &str = include_str!("../../../paapeos-core/src/apps/manifest/fixtures/link.toml");
 const HTTP: &str = include_str!("../../../paapeos-core/src/apps/manifest/fixtures/http.toml");
@@ -108,7 +111,16 @@ fn path_of(request: AppRequest<'_>) -> (String, Option<Vec<u8>>) {
     };
     match request {
         AppRequest::Manifest => ("/.well-known/paapeos/manifest".into(), None),
-        AppRequest::Screen { screen } => (format!("/paapeos/v1/screens/{screen}"), None),
+        AppRequest::Screen { screen, item: None } => {
+            (format!("/paapeos/v1/screens/{screen}"), None)
+        }
+        AppRequest::Screen {
+            screen,
+            item: Some(item),
+        } => (
+            format!("/paapeos/v1/screens/{screen}?item={}", encode(item)),
+            None,
+        ),
         AppRequest::Action { action, body } => {
             (format!("/paapeos/v1/actions/{action}"), Some(body.to_vec()))
         }
@@ -247,6 +259,14 @@ impl World {
             .await
             .unwrap()
     }
+}
+
+/// The blocks an app sent for a screen of its own, without the first one,
+/// which says whose it is and is the core's (ADR 87).
+fn unframed(mut blocks: Vec<Block>) -> Vec<Block> {
+    let frame = blocks.remove(0);
+    assert!(matches!(frame, Block::Places { .. }), "{frame:?}");
+    blocks
 }
 
 fn refusal(error: AppError) -> AppRefusal {
@@ -688,7 +708,7 @@ fn bills_screen() -> Value {
 #[tokio::test]
 async fn an_app_screen_is_kept_for_who_asked() {
     fn headline(screen: &Screen) -> &str {
-        let Block::Hero { headline, .. } = &screen.blocks[0] else {
+        let Block::Hero { headline, .. } = &screen.blocks[1] else {
             panic!("a hero")
         };
         headline
@@ -722,7 +742,8 @@ async fn an_app_screen_is_kept_for_who_asked() {
                 caller: who.as_ref(),
                 ..tx
             };
-            apps.screen("personal-finance", "bills", &tx).await.unwrap()
+            let screen = apps.screen("personal-finance", "bills", None, &tx).await;
+            screen.unwrap()
         }
     };
 
@@ -763,17 +784,14 @@ async fn an_app_screen_is_read_as_untrusted_data() {
     w.app.json("/paapeos/v1/screens/bills", bills_screen());
     let screen = w
         .apps
-        .screen("personal-finance", "bills", &w.tx())
+        .screen("personal-finance", "bills", None, &w.tx())
         .await
         .unwrap();
     assert_eq!(screen.module, Module::Apps, "the core sets the module");
     assert_eq!(screen.title, "Bills", "the manifest's title, not the app's");
-    assert_eq!(
-        screen.blocks.len(),
-        2,
-        "cards are not declared for this widget"
-    );
-    let Block::Table { rows, .. } = &screen.blocks[1] else {
+    let blocks = unframed(screen.blocks);
+    assert_eq!(blocks.len(), 2, "cards are not declared for this widget");
+    let Block::Table { rows, .. } = &blocks[1] else {
         panic!("a table")
     };
     assert_eq!(rows[0][0], Cell::text("Power"));
@@ -781,13 +799,13 @@ async fn an_app_screen_is_read_as_untrusted_data() {
     assert_eq!(call.secret.as_deref(), Some(installed.secret.as_str()));
     // Reused for the widget's refresh_seconds.
     w.apps
-        .screen("personal-finance", "bills", &w.tx())
+        .screen("personal-finance", "bills", None, &w.tx())
         .await
         .unwrap();
     assert_eq!(w.app.seen("/paapeos/v1/screens/bills").len(), 1);
     let unknown = refusal(
         w.apps
-            .screen("personal-finance", "secrets", &w.tx())
+            .screen("personal-finance", "secrets", None, &w.tx())
             .await
             .unwrap_err(),
     );
@@ -799,7 +817,7 @@ async fn an_app_screen_is_read_as_untrusted_data() {
     );
     let broken = refusal(
         w.apps
-            .screen("personal-finance", "budget", &w.tx())
+            .screen("personal-finance", "budget", None, &w.tx())
             .await
             .unwrap_err(),
     );
@@ -810,7 +828,7 @@ async fn an_app_screen_is_read_as_untrusted_data() {
         .unwrap();
     let disabled = refusal(
         w.apps
-            .screen("personal-finance", "bills", &w.tx())
+            .screen("personal-finance", "bills", None, &w.tx())
             .await
             .unwrap_err(),
     );
@@ -836,7 +854,7 @@ async fn a_host_taken_out_of_the_list_is_not_contacted_again() {
     let refused = refusal(
         narrowed
             .apps
-            .screen("personal-finance", "bills", &narrowed.tx())
+            .screen("personal-finance", "bills", None, &narrowed.tx())
             .await
             .unwrap_err(),
     );
@@ -862,8 +880,18 @@ async fn a_section_lists_its_apps_and_survives_a_failing_widget() {
         panic!("cards")
     };
     assert_eq!(cards[0].title, "Personal finance");
+    assert_eq!(cards[0].target, None, "it has no places");
+    // A screen of its own that no bar holds is listed, whose it is under it.
+    let Block::Cards { cards, .. } = &screen.blocks[1] else {
+        panic!("cards")
+    };
+    assert_eq!((cards.len(), cards[0].title.as_str()), (1, "Bills"));
+    assert_eq!(cards[0].subtitle.as_deref(), Some("Personal finance"));
+    assert!(
+        matches!(&cards[0].target, Some(Target::AppScreen { screen, .. }) if screen == "bills")
+    );
     assert!(matches!(
-        &screen.blocks[1],
+        &screen.blocks[2],
         Block::Notice {
             tone: Tone::Failed,
             ..
@@ -1101,7 +1129,7 @@ async fn search_keeps_only_declared_and_safe_results() {
         "/paapeos/v1/search",
         json!({"results": [
             {"kind": "bill", "title": "Power", "url": "https://finance.example.com/p"},
-            {"kind": "bill", "title": "Gas", "url": "javascript:x", "screen": "bills"},
+            {"kind": "bill", "title": "Gas", "url": "javascript:x", "screen": "bills", "item": "gas-7"},
             {"kind": "password", "title": "nope"},
             {"kind": "account", "title": "Checking", "screen": "not_a_screen"}
         ]}),
@@ -1113,7 +1141,16 @@ async fn search_keeps_only_declared_and_safe_results() {
         results.hits[1].screen.as_ref().map(LocalId::as_str),
         Some("bills")
     );
+    assert_eq!(
+        results.hits[1].target,
+        Some(Target::AppScreen {
+            app: "personal-finance".into(),
+            screen: "bills".into(),
+            item: Some("gas-7".into()),
+        })
+    );
     assert_eq!(results.hits[2].screen, None);
+    assert_eq!(results.hits[2].target, None);
     assert_eq!(
         w.app.seen("/paapeos/v1/search")[0].path,
         "/paapeos/v1/search?q=po%20wer%26x&limit=10"
@@ -1400,12 +1437,15 @@ async fn household() -> World {
     w
 }
 
+/// The apps a section shows, without the rows of their own screens.
 fn cards_of(screen: &Screen) -> Vec<String> {
     screen
         .blocks
         .iter()
         .filter_map(|block| match block {
-            Block::Cards { cards, .. } => Some(cards.iter().map(|card| card.title.clone())),
+            Block::Cards { cards, style, .. } if *style != CardStyle::Row => {
+                Some(cards.iter().map(|card| card.title.clone()))
+            }
             _ => None,
         })
         .flatten()
@@ -1472,7 +1512,7 @@ async fn an_app_for_operators_vanishes_from_sections_search_and_screens_for_a_me
     );
     let hidden = refusal(
         w.apps
-            .screen("personal-finance", "budget", &as_(&kid))
+            .screen("personal-finance", "budget", None, &as_(&kid))
             .await
             .unwrap_err(),
     );
@@ -1570,7 +1610,10 @@ async fn an_app_hidden_by_a_rule_is_in_no_list_search_or_action() {
     assert!(cards_of(&section).is_empty());
     for error in [
         hidden.detail(id, Some(&owner)).await.unwrap_err(),
-        hidden.screen(id, "budget", &as_(&owner)).await.unwrap_err(),
+        hidden
+            .screen(id, "budget", None, &as_(&owner))
+            .await
+            .unwrap_err(),
         hidden
             .run_action(&Asker::nobody(), &owner, id, &action, Map::new(), "en")
             .await
@@ -1877,7 +1920,7 @@ async fn an_app_is_told_the_same_person_on_every_device_of_theirs() {
 
     for asker in [&person, &phone] {
         w.apps
-            .screen("personal-finance", "bills", &w.tx_for(asker))
+            .screen("personal-finance", "bills", None, &w.tx_for(asker))
             .await
             .unwrap();
     }
@@ -1951,7 +1994,7 @@ async fn two_apps_know_one_person_by_two_keys() {
 #[tokio::test]
 async fn a_program_without_the_grant_is_no_person_and_shares_no_answer() {
     fn headline(screen: &Screen) -> &str {
-        let Block::Hero { headline, .. } = &screen.blocks[0] else {
+        let Block::Hero { headline, .. } = &screen.blocks[1] else {
             panic!("a hero")
         };
         headline
@@ -1973,7 +2016,7 @@ async fn a_program_without_the_grant_is_no_person_and_shares_no_answer() {
         );
         let screen = w
             .apps
-            .screen("personal-finance", "bills", &w.tx_for(asker))
+            .screen("personal-finance", "bills", None, &w.tx_for(asker))
             .await
             .unwrap();
         assert_eq!(headline(&screen), says);
@@ -1981,7 +2024,7 @@ async fn a_program_without_the_grant_is_no_person_and_shares_no_answer() {
     for (kept, asker) in [("phone's", &phone), ("laptop's", &laptop)] {
         let screen = w
             .apps
-            .screen("personal-finance", "bills", &w.tx_for(asker))
+            .screen("personal-finance", "bills", None, &w.tx_for(asker))
             .await
             .unwrap();
         assert_eq!(headline(&screen), kept);

@@ -11,11 +11,14 @@ use paapeos_app_sdk::{
     HEADER_ROLE,
 };
 use paapeos_core::apps::{
-    ActionDeclaration, BlockKind, Entry, Given, Level, Placement, BLOCKS_MAX, BUTTONS_MAX,
-    COLUMNS_MAX, FORMS_MAX, ROWS_MAX,
+    item, ActionDeclaration, BlockKind, Entry, Given, Level, Placement, BLOCKS_MAX, BUTTONS_MAX,
+    COLUMNS_MAX, FORMS_MAX, ITEM_MAX, PLACE_TITLE_MAX, ROWS_MAX,
 };
 use paapeos_core::model::{Principal, Role};
-use paapeos_core::presentation::ui::{Block, Cell, Command};
+use paapeos_core::presentation::chart::instants;
+use paapeos_core::presentation::days::{is_day, most_days, DAY_SERIES_MAX};
+use paapeos_core::presentation::icons::{ROW_ICONS, ROW_VALUE_MAX};
+use paapeos_core::presentation::ui::{Block, Cell, Command, Target};
 use paapeos_core::updates::index::Index;
 use serde_json::{json, Value};
 use std::collections::BTreeSet;
@@ -712,6 +715,7 @@ pub async fn check(url: &str, secret: Option<&str>, timeout: Duration, seen: &Se
         return checks;
     };
 
+    checks.extend(long_names(&manifest));
     let mut buttons = Buttons::default();
     for widget in &manifest.widgets {
         let name = format!("screen {}", widget.screen.as_str());
@@ -907,30 +911,154 @@ fn button(
     }
 }
 
-/// Reads the forms of `blocks` as the core would for `seen`: counts the ones
-/// kept, and says why each other one is dropped.
+/// The places whose name the bar of the app cuts, in any language.
+fn long_names(manifest: &Manifest) -> Vec<Check> {
+    let mut notes = Vec::new();
+    for id in &manifest.app.places {
+        let Some(widget) = manifest.place(id.as_str()) else {
+            continue;
+        };
+        for lang in ["en", "es", "pt"] {
+            let title = widget.titles.pick(&widget.title, lang);
+            let short = widget.short_title(lang);
+            let translated = lang == "en" || title != widget.title;
+            if translated && short != title {
+                notes.push(Check::note(
+                    format!("place {id}"),
+                    format!(
+                        "its title {title:?} is longer than {PLACE_TITLE_MAX} characters: the bar says {short:?}"
+                    ),
+                ));
+            }
+        }
+    }
+    notes
+}
+
+/// Why the core would drop where `target` leads, or the thing it names there.
+fn place(manifest: &Manifest, target: &Target) -> Result<(), String> {
+    manifest
+        .own_place(target)
+        .map_err(|problem| problem.to_string())?;
+    match target {
+        Target::AppScreen {
+            item: Some(about), ..
+        } if item(about).is_none() => Err(format!(
+            "its item {about:?} is not from 1 to {ITEM_MAX} letters, digits, \"_\", \".\" and \"-\": the screen opens without it"
+        )),
+        _ => Ok(()),
+    }
+}
+
+/// Reads where the rows, the cells, the buttons and the forms of `blocks`
+/// lead as the core would, and says why each one dropped is.
+fn read_places(manifest: &Manifest, blocks: &[Block]) -> Vec<Dropped> {
+    let mut dropped = Vec::new();
+    let mut read = |label: &str, target: &Target| {
+        if let Err(why) = place(manifest, target) {
+            drop_button(&mut dropped, label, why, true);
+        }
+    };
+    let then = |command: &Command| match command {
+        Command::Call { then, .. } => then.as_deref().cloned(),
+        _ => None,
+    };
+    for block in blocks {
+        match block {
+            Block::Cards { cards, .. } => {
+                for card in cards {
+                    if let Some(target) = &card.target {
+                        read(&card.title, target);
+                    }
+                }
+            }
+            Block::Table { rows, .. } => {
+                for cell in rows.iter().flatten() {
+                    match cell {
+                        Cell::Open { text, target } => read(text, target),
+                        Cell::Command { label, command } => {
+                            if let Some(target) = then(command) {
+                                read(label, &target);
+                            }
+                        }
+                        _ => {}
+                    }
+                }
+            }
+            Block::Form { title, command, .. } => {
+                if let Some(target) = then(command) {
+                    read(title, &target);
+                }
+            }
+            _ => {}
+        }
+    }
+    dropped
+}
+
+/// Why the core would drop each mark of the main button of `blocks` but the
+/// first it keeps: `kept` says which blocks are forms it keeps.
+fn read_marks(blocks: &[Block], kept: &BTreeSet<usize>) -> Vec<Dropped> {
+    let mut dropped = Vec::new();
+    let mut main = false;
+    for (nth, block) in blocks.iter().enumerate() {
+        if !matches!(block, Block::Main) {
+            continue;
+        }
+        let (why, mistake) = if main {
+            (
+                "a screen has one main button: the form after this mark stands in place",
+                true,
+            )
+        } else if !matches!(blocks.get(nth + 1), Some(Block::Form { .. })) {
+            ("no form stands directly after it", true)
+        } else if !kept.contains(&(nth + 1)) {
+            // Which is said of the form.
+            ("the form after it is dropped", false)
+        } else {
+            main = true;
+            continue;
+        };
+        drop_button(&mut dropped, "", why.into(), mistake);
+    }
+    dropped
+}
+
+/// Reads the forms of `blocks` as the core would for `seen`: says which ones
+/// are kept, and why each other one is dropped.
 fn read_forms(
     manifest: &Manifest,
     widget: &paapeos_core::apps::Widget,
     blocks: &[Block],
     seen: &Seen,
     buttons: &mut Buttons,
-) -> (usize, Vec<Dropped>) {
-    let mut kept = 0;
+) -> (BTreeSet<usize>, Vec<Dropped>) {
+    let mut kept = BTreeSet::new();
     let mut dropped = Vec::new();
+    let mut main = false;
     for (nth, block) in blocks.iter().enumerate() {
         let Block::Form { title, command, .. } = block else {
             continue;
         };
+        let marked = !main && nth > 0 && matches!(blocks[nth - 1], Block::Main);
         let answer = if nth >= BLOCKS_MAX {
             Err((format!("a screen keeps {BLOCKS_MAX} blocks"), false))
         } else if widget.blocks.contains(&BlockKind::Form) {
-            form(manifest, command, seen, buttons)
+            match command {
+                // The main button may also lead to a screen of the app.
+                Command::Open { target } if marked => {
+                    place(manifest, target).map_err(|why| (why, true))
+                }
+                _ => form(manifest, command, seen, buttons),
+            }
         } else {
             Err(("\"form\" is not among the widget's blocks".into(), true))
         };
         match answer {
-            Ok(()) if kept < FORMS_MAX => kept += 1,
+            Ok(()) if kept.len() < FORMS_MAX => {
+                main |= marked;
+                kept.insert(nth);
+            }
             Ok(()) => drop_button(
                 &mut dropped,
                 title,
@@ -1011,11 +1139,17 @@ fn screen_check(
         detail.push_str(&format!(", {kept} button(s)"));
     }
     let (forms, dropped_forms) = read_forms(manifest, widget, &screen.blocks, seen, buttons);
-    if forms > 0 {
-        detail.push_str(&format!(", {forms} form(s)"));
+    if !forms.is_empty() {
+        detail.push_str(&format!(", {} form(s)", forms.len()));
     }
     let mut checks = vec![Check::pass(name, detail)];
-    for (what, dropped) in [("button", dropped), ("form", dropped_forms)] {
+    checks.extend(marks_checks(name, &screen.blocks));
+    for (what, dropped) in [
+        ("button", dropped),
+        ("form", dropped_forms),
+        ("place", read_places(manifest, &screen.blocks)),
+        ("main button", read_marks(&screen.blocks, &forms)),
+    ] {
         checks.extend(dropped.into_iter().map(|one| {
             let times = if one.times > 1 {
                 format!(" ({} times)", one.times)
@@ -1030,6 +1164,75 @@ fn screen_check(
         }));
     }
     checks
+}
+
+/// What the core would change of the marks, the boards of days and the
+/// charts of a screen (ADR 87): each is said once, and none is a failure.
+fn marks_checks(name: &str, blocks: &[Block]) -> Vec<Check> {
+    let mut said = std::collections::BTreeSet::new();
+    for block in blocks.iter().take(BLOCKS_MAX) {
+        match block {
+            Block::Cards { cards, .. } => {
+                for card in cards {
+                    if let Some(icon) = card.icon.as_deref() {
+                        if !ROW_ICONS.contains(&icon) {
+                            said.insert(format!(
+                                "icon {icon:?} is not one paapeOS draws: a neutral shape stands in its place"
+                            ));
+                        }
+                    }
+                    if card
+                        .value
+                        .as_ref()
+                        .is_some_and(|value| value.len() > ROW_VALUE_MAX)
+                    {
+                        said.insert(format!(
+                            "the value of {:?} is cut: a row keeps {ROW_VALUE_MAX} bytes",
+                            card.title
+                        ));
+                    }
+                }
+            }
+            Block::Days {
+                title,
+                first,
+                series,
+                ..
+            } => {
+                if !is_day(first) {
+                    said.insert(format!(
+                        "the board {title:?} is not shown: {first:?} is no day, such as 2027-01-31"
+                    ));
+                }
+                if series.len() > DAY_SERIES_MAX {
+                    said.insert(format!(
+                        "the board {title:?} is cut: it keeps {DAY_SERIES_MAX} series"
+                    ));
+                }
+                let kept = most_days(series.len());
+                if series.iter().any(|one| one.days.len() > kept) {
+                    said.insert(format!(
+                        "the board {title:?} is cut: with {} series it keeps the newest {kept} days",
+                        series.len()
+                    ));
+                }
+            }
+            Block::Chart {
+                title,
+                axis: Some(axis),
+                ..
+            } if instants(axis).is_none() => {
+                said.insert(format!(
+                    "the axis of {title:?} is dropped: it needs \"every\" as day, week or month, and \"first\" as a day that exists"
+                ));
+            }
+            _ => {}
+        }
+    }
+    let name = format!("marks of {name}");
+    said.into_iter()
+        .map(|why| Check::note(name.clone(), why))
+        .collect()
 }
 
 fn read_screen(
@@ -1052,8 +1255,9 @@ fn read_screen(
         .filter_map(|kind| serde_json::to_value(kind).ok())
         .filter_map(|value| value.as_str().map(ToString::to_string))
         .collect();
-    // A form that is not declared is named with the ones the core drops.
-    let others = |block: &&Block| !matches!(block, Block::Form { .. });
+    // A form that is not declared is named with the ones the core drops, and
+    // so is the mark of the main button, which needs no line there.
+    let others = |block: &&Block| !matches!(block, Block::Form { .. } | Block::Main);
     for block in screen.blocks.iter().filter(others) {
         let kind = serde_json::to_value(block)
             .ok()
@@ -1124,6 +1328,21 @@ async fn events_check(
         return Check::fail(
             "events",
             format!("event id {:?} is not declared in [[events]]", event.id),
+        );
+    }
+    let no_place = |screen: &str| {
+        manifest
+            .widget(screen)
+            .is_none_or(|widget| widget.placement != Placement::Screen)
+    };
+    if let Some(screen) = page
+        .events
+        .iter()
+        .find_map(|event| event.screen.as_deref().filter(|screen| no_place(screen)))
+    {
+        return Check::fail(
+            "events",
+            format!("screen {screen:?} of an event is not a widget with placement = \"screen\""),
         );
     }
     if page.next.len() > 512 || page.next.chars().any(char::is_control) {
@@ -1587,6 +1806,61 @@ audit = { verb = "quest.reset" }
         (ran.is_ok(), String::from_utf8(out).unwrap())
     }
 
+    #[test]
+    fn check_says_what_the_core_changes_of_marks_boards_and_axes() {
+        use paapeos_app_sdk::ui::{CardStyle, ChartStyle, DayState, Every};
+        use paapeos_app_sdk::{chart_by, days, row, RowExt};
+        let rows = |cards| Block::Cards {
+            title: "Today".into(),
+            style: CardStyle::Row,
+            cards,
+        };
+        let by = |first: &str| {
+            let points = [("", vec![Some(1.0)])];
+            chart_by(
+                Every::Month,
+                first,
+                "Weight",
+                "kg",
+                ChartStyle::Line,
+                points,
+            )
+        };
+        let sound = [
+            rows(vec![row("Walk").icon("training").value("x".repeat(48))]),
+            days("Walks", "2027-01-31", [("", vec![DayState::Done; 92])]),
+            by("2027-01-31"),
+        ];
+        assert_eq!(marks_checks("screen today", &sound), []);
+        let two = || vec![DayState::Done; 8];
+        let changed = [
+            rows(vec![
+                row("Walk").icon("shoe"),
+                row("Run").icon("shoe").value("x".repeat(49)),
+            ]),
+            days("Walks", "2027-02-30", [("", vec![DayState::Done; 93])]),
+            days("Both", "2027-01-31", [("a", two()), ("b", two())]),
+            by("January"),
+        ];
+        let checks = marks_checks("screen today", &changed);
+        assert!(checks.iter().all(|check| check.ok.is_none()));
+        let said: Vec<&str> = checks.iter().map(|check| check.detail.as_str()).collect();
+        assert_eq!(said.len(), 6, "{said:#?}");
+        for part in [
+            "icon \"shoe\"",
+            "the value of \"Run\"",
+            "\"2027-02-30\" is no day",
+            "newest 92 days",
+            "newest 7 days",
+            "the axis of \"Weight\"",
+        ] {
+            assert!(
+                said.iter().any(|one| one.contains(part)),
+                "{part}: {said:#?}"
+            );
+        }
+    }
+
     #[tokio::test]
     async fn check_names_each_form_the_core_drops_and_why() {
         use paapeos_app_sdk::{button, form};
@@ -1736,8 +2010,118 @@ audit = { verb = "quest.reset" }
         let mut buttons = Buttons::default();
         let widget = &manifest.widgets[1];
         let (left, dropped) = read_forms(&manifest, widget, &blocks, &seen, &mut buttons);
-        assert_eq!((left, dropped.len()), (1, 1));
+        assert_eq!((left.len(), dropped.len()), (1, 1));
         assert_eq!(dropped[0].why, "a screen keeps 32 blocks");
         assert!(!dropped[0].mistake);
+    }
+
+    #[test]
+    fn what_the_core_would_drop_of_places_is_said_with_why() {
+        let manifest = Manifest::from_toml(
+            r#"
+manifest_version = 1
+[app]
+id = "plants"
+version = "1.0.0"
+name = "Plants"
+section = "home"
+icon = "home"
+levels = ["screen", "actions"]
+places = ["all"]
+[entry]
+kind = "http"
+protocol = "paapeos-app/1"
+[[widgets]]
+id = "all"
+placement = "screen"
+title = "All of the plants"
+titles = { es = "Todas" }
+screen = "all"
+blocks = ["cards", "form"]
+[[actions]]
+id = "water"
+label = "Water"
+role = "operator"
+confirm = "Water?"
+audit = { verb = "plant.water" }
+"#,
+        )
+        .unwrap();
+        let notes = long_names(&manifest);
+        assert_eq!(notes.len(), 1, "the Spanish one fits");
+        assert!(notes[0].detail.contains("All of the plan…"));
+
+        let to = |app: &str, item: Option<&str>| Target::AppScreen {
+            app: app.into(),
+            screen: "all".into(),
+            item: item.map(str::to_string),
+        };
+        let card = |title: &str, target: Target| paapeos_core::presentation::ui::Card {
+            title: title.into(),
+            target: Some(target),
+            ..Default::default()
+        };
+        let form = |command: Command| Block::Form {
+            title: "Now".into(),
+            note: None,
+            command,
+            fields: Vec::new(),
+            submit: String::new(),
+            error: None,
+        };
+        let water = || Command::call("app.plants.water", json!({}));
+        let blocks = vec![
+            Block::Cards {
+                title: String::new(),
+                style: paapeos_core::presentation::ui::CardStyle::Row,
+                cards: vec![
+                    card("mine", to("plants", Some("fern"))),
+                    card("theirs", to("garden", None)),
+                    card("the core's", Target::TaskForm),
+                    card("odd", to("plants", Some("a/b"))),
+                ],
+            },
+            Block::Main,
+            form(Command::Open {
+                target: Box::new(to("plants", None)),
+            }),
+            Block::Main,
+            form(water()),
+            form(Command::Open {
+                target: Box::new(to("plants", None)),
+            }),
+        ];
+        let body = serde_json::to_vec(&json!({ "blocks": blocks })).unwrap();
+        let seen = Seen {
+            role: Some(Role::Operator),
+            ..Seen::default()
+        };
+        let widget = manifest.widget("all").unwrap();
+        let checks = screen_check(
+            "screen all",
+            &manifest,
+            widget,
+            &body,
+            &seen,
+            &mut Buttons::default(),
+        );
+        let said: Vec<(&str, Option<bool>)> = checks
+            .iter()
+            .map(|check| (check.name.as_str(), check.ok))
+            .collect();
+        assert_eq!(
+            said,
+            [
+                ("screen all", Some(true)),
+                ("form \"Now\" of screen all", Some(false)),
+                ("place \"theirs\" of screen all", Some(false)),
+                ("place \"the core's\" of screen all", Some(false)),
+                ("place \"odd\" of screen all", Some(false)),
+                ("main button \"\" of screen all", Some(false)),
+            ],
+            "{:?}",
+            checks.iter().map(|c| &c.detail).collect::<Vec<_>>()
+        );
+        assert!(checks[0].detail.contains("2 form(s)"));
     }
 }

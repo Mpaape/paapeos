@@ -1518,17 +1518,15 @@ async fn run_action(
     };
     // The reason is written in the audit log, untrusted, with `via` = `mcp`.
     let context = AuditContext::new(AuditVia::Mcp, options.reason.as_deref());
-    let called = paapeos_app::audit::within(
-        context,
-        state.service.call(
-            &caller.asker(),
-            &spec.id,
-            request,
-            options.key.as_deref(),
-            "en",
-        ),
-    )
-    .await;
+    let asker = caller.asker();
+    // On the heap: it has room for the largest action of the catalog.
+    let call =
+        Box::pin(
+            state
+                .service
+                .call(&asker, &spec.id, request, options.key.as_deref(), "en"),
+        );
+    let called = paapeos_app::audit::within(context, call).await;
     Ok(match called {
         Ok(Called::Ran(answer)) => {
             let operation = answer.operation;

@@ -12,7 +12,7 @@ use paapeos_client::{ClientError, RestartOutcome, WhoAmI};
 use paapeos_core::api::pool::MachineView;
 use paapeos_core::model::{AuditOutcome, Module, WorkloadKind, WorkloadRef};
 use paapeos_core::pool::{MachineId, TaskId};
-use paapeos_core::presentation::ui::{Screen, Target};
+use paapeos_core::presentation::ui::{Block, Screen, Target};
 use ratatui::crossterm::event::{
     KeyCode, KeyEvent, KeyModifiers, MouseButton, MouseEvent, MouseEventKind,
 };
@@ -292,6 +292,9 @@ pub struct Page {
     /// How `lines` were wrapped, in an opened place; the tabs draw theirs
     /// as they are.
     pub wrapped: Option<Wrapped>,
+    /// The places of the app it is a screen of (ADR 87), in order: `1` to
+    /// `4` open them.
+    pub places: Vec<Target>,
 }
 
 /// The lines of an opened place before they were wrapped to the panel, to
@@ -343,6 +346,7 @@ fn place_command(target: &Target) -> String {
         }
     };
     match target {
+        Target::AppScreen { .. } => render::open_command(target),
         Target::Updates => "paapeos updates".to_string(),
         Target::Conversation {
             inbox,
@@ -861,6 +865,30 @@ impl App {
         effects
     }
 
+    /// Shows the `nth` place of the app whose screen is open, in the place
+    /// of whatever is open of that app.
+    fn turn_to(&mut self, nth: usize) -> Vec<Effect> {
+        let Some(target) = self.page().and_then(|page| page.places.get(nth)).cloned() else {
+            return Vec::new();
+        };
+        let of = |target: &Target| match target {
+            Target::AppScreen { app, .. } => Some(app.clone()),
+            _ => None,
+        };
+        let same = |opened: &Opened| of(&opened.target) == of(&target);
+        let below = self.opened.iter().rev().take_while(|one| same(one)).count();
+        let Some(index) = self.opened.len().checked_sub(below.max(1)) else {
+            return Vec::new();
+        };
+        let Ok(number) = u8::try_from(index) else {
+            return Vec::new();
+        };
+        self.drop_places(index + 1);
+        self.forget(index);
+        self.opened[index].target = target;
+        self.open_detail(View::Opened(number))
+    }
+
     /// Keeps an opened place's screen, unless the person has left it.
     fn place_arrived(&mut self, index: u8, target: &Target, result: Result<Screen, ClientError>) {
         let view = View::Opened(index);
@@ -875,15 +903,20 @@ impl App {
             .and_then(|page| page.wrapped.as_ref())
             .map_or(self.columns, |wrapped| wrapped.columns);
         let mut wrapped = None;
+        let mut places = Vec::new();
         let result = result.map(|screen| {
+            if let Some(Block::Places { places: links, .. }) = screen.blocks.first() {
+                places.extend(links.iter().map(|link| link.target.clone()));
+            }
             let blocks = render::one_button_a_line(screen.blocks);
-            let (rows, how) = Wrapped::new(render::blocks(&blocks), columns);
+            let (rows, how) = Wrapped::new(render::blocks_said(&blocks, &self.texts), columns);
             wrapped = Some(how);
             (clean(&screen.title), rows)
         });
         self.loaded(view, result);
         if let Some(page) = self.pages.get_mut(&view).filter(|_| wrapped.is_some()) {
             page.wrapped = wrapped;
+            page.places = places;
         }
         // A card's front, or the end of a review: the highlight starts on
         // the way on. Never on an answer, where it would be on a grade.
@@ -1279,6 +1312,9 @@ impl App {
             KeyCode::Home | KeyCode::Char('g') => self.cursor = 0,
             KeyCode::End | KeyCode::Char('G') => self.move_cursor(isize::MAX),
             KeyCode::Enter => return self.enter(),
+            KeyCode::Char(digit @ '1'..='4') => {
+                return self.turn_to(usize::from(digit as u8 - b'1'));
+            }
             _ => {}
         }
         Vec::new()

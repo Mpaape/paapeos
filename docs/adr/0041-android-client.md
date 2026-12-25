@@ -1,6 +1,7 @@
 # 41. The Android client: the visual shell in the system's webview
 
-Date: 2026-12-19. Status: proposed.
+Date: 2026-12-19. Status: proposed, amended by
+[ADR 89](0089-a-name-and-a-password.md) (a name and a password first).
 
 ## Context
 
@@ -18,8 +19,8 @@ the Android system WebView. The APK is the package for that system. Native
 code keeps the device credential outside page content and uses the same
 device approval and single-use invitation contracts as the desktop
 client (ADR 12, 40 and 42). It uses the server's shell and its screens;
-the application's own sign-in flow only supplies the address and the
-approval the shell needs. Declared web services open separately from the
+the application's own sign-in flow only supplies the address, and the password
+or the approval the shell needs. Declared web services open separately from the
 shell's credential-bearing requests.
 
 **Credential storage.** The client implements the desktop client's vault
@@ -46,8 +47,22 @@ The server's session remains the authority for whether the credential
 is accepted. The application only uses it for the server it belongs to,
 through the shell's isolated forwarding path.
 
-**The remembered server.** The canonical address of the last server that
-opened a shell is kept in a file beside the vault's records, replaced
+**A password** (amended by ADR 89) is typed on a page of the client's own, where
+the server announces the feature `password`. It goes to the server once, over
+HTTPS, and is kept nowhere; the name is, for the next time. The phone's
+password manager is told when it opened the shell. The address a link brought
+is shown, and confirmed by the person, before anything asks for a password.
+
+**A request that waits outlives the application** (amended by ADR 89). Android
+pauses an application that was left, takes its network away, and ends it when
+it needs the memory. While a request waits, no failure of the network ends the
+wait: only the server's answer does, or the request's time. The client asks the
+server as soon as the person comes back. The request, with the secret that
+collects its credential, is kept in the vault under a key of its own until it
+has its answer or the person cancels it, and the next start goes on with it.
+
+**The remembered server.** The canonical address of the last server that asked
+the person to sign in, or opened a shell, is kept in a file beside the vault's records, replaced
 atomically. It holds no secret. A damaged file, or an address the client
 would not use (plain HTTP to another machine), counts as no address. When
 the application opens with an address it goes straight to the server; the

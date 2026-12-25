@@ -1,13 +1,15 @@
-//! Device approval and per-server credential lifecycle for the Android shell.
+//! Passwords, device approval and the per-server credential lifecycle for the
+//! Android shell.
 
 use crate::authorities;
 use crate::entry::Entry;
 use crate::links::Listing;
 use paapeos_client::{Client, ClientError, Url};
 use paapeos_core::gaming::ComputersView;
-use paapeos_core::session::PHONE_CLIENT;
+use paapeos_core::model::time::now_unix;
+use paapeos_core::session::{PasswordSignIn, PHONE_CLIENT};
 use paapeos_core::Section;
-use paapeos_desktop::signin::{SignedOut, Standing};
+use paapeos_desktop::signin::{SignInError, SignedOut, Standing, Wake};
 use paapeos_desktop::{proxy, signin, vault::Vault};
 
 /// An authorization request ready to display in the Android shell.
@@ -38,10 +40,12 @@ pub enum Next {
     Ask,
     /// Open the shell, with the credential if the server wants one.
     Shell(Option<String>),
+    /// Ask the person for their name and their password.
+    Password,
     /// Ask to be let in and wait for a person to approve it.
     Approve,
-    /// Show the address of a server a link brought, which needs no sign-in:
-    /// it is opened only by the person's own hand.
+    /// Show the address of a server a link brought, which needs no sign-in or
+    /// asks for a password: the person goes on to it by their own hand.
     Confirm,
     /// Ask for the address again, saying this device was revoked.
     Revoked,
@@ -154,9 +158,38 @@ pub async fn next(server: Option<&str>, given: Given, vault: &impl Vault) -> Nex
         Ok(Session::Open) => Next::Shell(None),
         Ok(Session::SignedIn { credential, .. }) => Next::Shell(Some(credential)),
         Ok(Session::Revoked) if given == Given::Remembered => Next::Revoked,
-        Ok(Session::Revoked | Session::ApprovalRequired) => Next::Approve,
+        Ok(Session::Revoked | Session::ApprovalRequired) => match takes_password(server).await {
+            // Nobody types a password before they saw whose page asks for it.
+            Ok(true) if given == Given::Linked => Next::Confirm,
+            Ok(true) => Next::Password,
+            Ok(false) => Next::Approve,
+            Err(error) => Next::Failed(error),
+        },
         Err(error) => Next::Failed(error),
     }
+}
+
+/// Whether some user of `server` has a password ([`signin::takes_password`]).
+async fn takes_password(server: &str) -> Result<bool, AuthError> {
+    signin::takes_password(&Client::new(authorities::config(server)?)?).await
+}
+
+/// Signs in to `server` with the name and the password in `ask`, and keeps
+/// the credential in the vault, as an approval does.
+///
+/// # Errors
+/// Returns an error when the server does not take them or cannot be asked,
+/// or the vault cannot persist the credential.
+pub async fn with_password(
+    server: &str,
+    ask: PasswordSignIn,
+    vault: &impl Vault,
+) -> Result<String, FinishError> {
+    let config = authorities::config(server)?;
+    let credential = signin::with_password(&config, ask).await?;
+    vault.store(config.base().as_str(), credential.expose())?;
+    give_up(server, vault);
+    Ok(credential.expose().to_owned())
 }
 
 /// After the server refused a request of a shell opened with `credential`,
@@ -198,14 +231,43 @@ pub fn who(typed: Option<String>, kept: Option<String>, given: Given) -> Option<
 }
 
 /// Requests the server's one-time approval code for this Android device, for
-/// the person who calls themselves `person`.
+/// the person who calls themselves `person`. The vault keeps the request
+/// while it waits: Android ends an application that was left when it needs
+/// the memory, and the next start goes on with it ([`waiting`]).
 ///
 /// # Errors
 /// Returns a client error when the address is invalid or the server refuses
 /// or cannot serve a device approval request.
-pub async fn request_approval(server: &str, person: &str) -> Result<Approval, AuthError> {
+pub async fn request_approval(
+    server: &str,
+    person: &str,
+    vault: &impl Vault,
+) -> Result<Approval, AuthError> {
     let client = Client::new(authorities::config(server)?)?;
-    signin::ask_as(&client, PHONE_CLIENT, person).await
+    let approval = signin::ask_as(&client, PHONE_CLIENT, person).await?;
+    // Not keeping it only means asking again.
+    let _ = vault.store(&waiting_at(server), &approval.stored(now_unix()));
+    Ok(approval)
+}
+
+/// Where the vault keeps the request that waits at `server`, beside this
+/// device's credential for it: no address of a server ends so.
+fn waiting_at(server: &str) -> String {
+    format!("{}/#waiting", server.trim_end_matches('/'))
+}
+
+/// The request this device made at `server` that still waits there, if one
+/// does.
+#[must_use]
+pub fn waiting(server: &str, vault: &impl Vault) -> Option<Approval> {
+    let kept = vault.load(&waiting_at(server)).ok()??;
+    Approval::restore(&kept, now_unix())
+}
+
+/// Forgets the request that waits at `server`: it has its answer, or the
+/// person gave it up.
+pub fn give_up(server: &str, vault: &impl Vault) {
+    let _ = vault.forget(&waiting_at(server));
 }
 
 /// Reads what this server declares, for the links of the shell. A server
@@ -273,7 +335,9 @@ pub async fn redeem_invitation(
     Ok(credential.access_token)
 }
 
-/// Waits for approval and persists the resulting credential in the Android vault.
+/// Waits for approval and persists the resulting credential in the Android
+/// vault. The server is asked every few seconds, and at once when `wake` says
+/// so.
 ///
 /// # Errors
 /// Returns an error when the address is invalid, approval is denied or expires,
@@ -282,20 +346,36 @@ pub async fn finish_approval(
     server: &str,
     approval: &Approval,
     vault: &impl Vault,
+    wake: &Wake,
 ) -> Result<String, FinishError> {
     let config = authorities::config(server)?;
     let client = Client::new(config.clone())?;
-    let credential = signin::wait(&client, approval).await?;
-    vault.store(config.base().as_str(), credential.expose())?;
-    Ok(credential.expose().to_owned())
+    match signin::wait(&client, approval, wake).await {
+        Ok(credential) => {
+            // First of all: the server hands it out once.
+            let kept = vault.store(config.base().as_str(), credential.expose());
+            give_up(server, vault);
+            kept?;
+            Ok(credential.expose().to_owned())
+        }
+        // The server could not be asked: the request may still wait there.
+        Err(error @ SignInError::Client(_)) => Err(error.into()),
+        Err(error) => {
+            give_up(server, vault);
+            Err(error.into())
+        }
+    }
 }
 
-/// Errors from polling or securing the approved credential.
+/// Errors from obtaining or securing the credential.
 #[derive(Debug, thiserror::Error)]
 pub enum FinishError {
     /// The server request failed.
     #[error(transparent)]
     Client(#[from] ClientError),
+    /// The name and the password brought none.
+    #[error(transparent)]
+    Password(#[from] signin::PasswordError),
     /// Approval failed or expired.
     #[error(transparent)]
     Approval(#[from] signin::SignInError),
@@ -485,8 +565,18 @@ mod tests {
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let server = format!("http://{}/", listener.local_addr().unwrap());
         let task = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
-        let approval = request_approval(&server, "Zé Bo").await.unwrap();
+        let vault = MemoryVault::default();
+        let approval = request_approval(&server, "Zé Bo", &vault).await.unwrap();
         assert_eq!(approval.verification.as_deref(), Some("482 913"));
+        // Kept while it waits, with all the time it has, and forgotten when
+        // the person gives it up.
+        let kept = waiting(&server, &vault).unwrap();
+        assert_eq!(kept.user_code, approval.user_code);
+        assert_eq!(kept.verification, approval.verification);
+        assert!((295..=300).contains(&kept.expires_in), "{kept:?}");
+        assert_eq!(vault.load(&server).unwrap(), None, "no credential yet");
+        give_up(&server, &vault);
+        assert_eq!(waiting(&server, &vault), None);
         let form = asked.lock().unwrap().clone();
         assert!(form.contains("name=Z%C3%A9+Bo"), "{form}");
         assert!(form.contains("device_name=paapeOS+Android"), "{form}");

@@ -112,6 +112,7 @@ fn href(open: &Open) -> (String, bool) {
         Open::Service(_) | Open::Services => ("/services".to_string(), false),
         Open::Settings => ("/shell#settings".to_string(), false),
         Open::Page(path) => ((*path).to_string(), false),
+        Open::AppScreen { app, screen } => (format!("/apps/{app}/screens/{screen}"), false),
         Open::Topology => ("/infra/topology".to_string(), false),
         Open::Titles => ("/media/titles".to_string(), false),
         Open::Requests => ("/media/requests".to_string(), false),
@@ -128,6 +129,7 @@ fn opens(open: &Open) -> String {
         Open::Services => "services".to_string(),
         Open::Settings => "settings".to_string(),
         Open::Page(_) => "page".to_string(),
+        Open::AppScreen { app, screen } => format!("app:{app}/{screen}"),
         Open::Topology => "place:topology".to_string(),
         Open::Titles => "place:media_home".to_string(),
         Open::Requests => "place:media_requests".to_string(),
@@ -341,6 +343,7 @@ pub(crate) fn render(input: &PageInput<'_>) -> Html {
         ("call_hint", "action.confirm_call_hint"),
         ("call_yes", "action.confirm_call_yes"),
         ("read_at", "shell.read_at"),
+        ("places", "apps.places"),
         ("read_failed", "shell.read_failed"),
         ("notice", "shell.notice"),
         ("choose_notices", "notices.open"),
@@ -359,6 +362,13 @@ pub(crate) fn render(input: &PageInput<'_>) -> Html {
         ("secret_leave", "shell.secret.leave"),
         ("secret_stay", "shell.secret.stay"),
         ("secret_go", "shell.secret.go"),
+        ("mark_todo", "mark.todo"),
+        ("mark_done", "mark.done"),
+        ("mark_active", "mark.active"),
+        ("mark_waiting", "mark.waiting"),
+        ("days_done", "days.done"),
+        ("days_rest", "days.rest"),
+        ("days_none", "days.none"),
         ("add_device", "shell.add_device"),
         ("add_open", "add.open"),
         ("add_qr_only", "add.qr_only"),
@@ -455,6 +465,8 @@ pub(crate) fn render(input: &PageInput<'_>) -> Html {
         (state.to_string(), serde_json::Value::String(words))
     });
     texts.insert("requests".into(), requests.into_iter().collect());
+    let week = paapeos_core::presentation::days::SHORT_DAYS.map(|key| tx.t(key));
+    texts.insert("week".into(), json!(week));
     if input.its_own {
         texts.insert("its_own".into(), tx.t("notices.its_own").into());
     }

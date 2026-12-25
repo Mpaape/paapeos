@@ -34,6 +34,9 @@ pub const MIN_CLIENT: &str = "0.10.0";
 
 /// What a server can do, as words a client checks before using it.
 pub mod feature {
+    /// The marks of an app's rows, its boards of days, charts by calendar
+    /// periods and notices for one person (ADR 87).
+    pub const APP_MARKS: &str = "app_marks";
     /// Installed apps, `/api/v1/apps/...`.
     pub const APPS: &str = "apps";
     /// The communications layer, `/api/v1/comms/...`.
@@ -44,16 +47,23 @@ pub mod feature {
     pub const EVENTS: &str = "events";
     /// MCP at `/mcp`.
     pub const MCP: &str = "mcp";
+    /// Signing in with a name and a password, `/api/v1/session/password`.
+    /// Announced while some user of the server has a password.
+    pub const PASSWORD: &str = "password";
     /// The machine pool and the agent protocol.
     pub const POOL: &str = "pool";
+    /// The screens of an app as places (ADR 87).
+    pub const APP_PLACES: &str = "app_places";
     /// The JSON Schema at `/api/v1/schema`.
     pub const SCHEMA: &str = "schema";
     /// Sections as data, `/api/v1/sections`.
     pub const SECTIONS: &str = "sections";
 }
 
-/// Every feature a server of this build announces, sorted.
-pub const FEATURES: [&str; 8] = [
+/// Every feature a server of this build always announces, sorted.
+pub const FEATURES: [&str; 10] = [
+    feature::APP_MARKS,
+    feature::APP_PLACES,
     feature::APPS,
     feature::COMMS,
     feature::DOCS,
@@ -100,6 +110,17 @@ impl ApiVersion {
             min_client: Some(MIN_CLIENT.to_string()),
             features: FEATURES.iter().map(ToString::to_string).collect(),
         }
+    }
+
+    /// The answer with `feature` announced too, for what a server of this
+    /// build does only as it is set up.
+    #[must_use]
+    pub fn with(mut self, feature: &str) -> ApiVersion {
+        if !self.has(feature) {
+            self.features.push(feature.to_string());
+            self.features.sort();
+        }
+        self
     }
 
     /// Whether the server announces `feature`.

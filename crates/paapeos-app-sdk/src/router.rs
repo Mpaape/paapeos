@@ -11,7 +11,7 @@ use axum::http::{header, HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
 use axum::{Json, Router};
-use paapeos_core::apps::Manifest;
+use paapeos_core::apps::{Manifest, Version};
 use serde::Deserialize;
 use serde_json::json;
 use std::collections::VecDeque;
@@ -41,6 +41,51 @@ pub trait App: Send + Sync + 'static {
     ) -> impl Future<Output = Result<ScreenAnswer, AppError>> + Send {
         let _ = (caller, screen);
         async { Err(AppError::NotFound) }
+    }
+
+    /// A screen about one thing of a list, by the `item` a row's target named
+    /// ([`place_of`](crate::place_of)). By default it is
+    /// [`screen`](App::screen), whatever the item: an app with a detail
+    /// implements this, and answers a `None` or an unknown item too.
+    ///
+    /// # Errors
+    ///
+    /// As [`screen`](App::screen).
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use paapeos_app_sdk::{App, AppError, Caller, Manifest, ScreenAnswer};
+    ///
+    /// struct Plants(Manifest);
+    ///
+    /// impl App for Plants {
+    ///     fn manifest(&self) -> &Manifest {
+    ///         &self.0
+    ///     }
+    ///
+    ///     async fn screen_item(
+    ///         &self,
+    ///         caller: &Caller,
+    ///         screen: &str,
+    ///         item: Option<&str>,
+    ///     ) -> Result<ScreenAnswer, AppError> {
+    ///         match (screen, item) {
+    ///             ("one", Some("fern")) => Ok(ScreenAnswer::new(Vec::new())),
+    ///             ("one", _) => Err(AppError::NotFound),
+    ///             _ => self.screen(caller, screen).await,
+    ///         }
+    ///     }
+    /// }
+    /// ```
+    fn screen_item(
+        &self,
+        caller: &Caller,
+        screen: &str,
+        item: Option<&str>,
+    ) -> impl Future<Output = Result<ScreenAnswer, AppError>> + Send {
+        let _ = item;
+        self.screen(caller, screen)
     }
 
     /// Carries out an action the core already checked and audited. A
@@ -238,16 +283,24 @@ async fn healthy<A: App>(State(shared): State<Arc<Shared<A>>>) -> Response {
     }
 }
 
+#[derive(Deserialize)]
+struct Item {
+    #[serde(default)]
+    item: Option<String>,
+}
+
 async fn screen<A: App>(
     State(shared): State<Arc<Shared<A>>>,
     Path(screen): Path<String>,
+    Query(query): Query<Item>,
     headers: HeaderMap,
 ) -> Response {
     let caller = match admit(&shared, &headers) {
         Ok(caller) => caller,
         Err(refused) => return refused,
     };
-    match shared.app.screen(&caller, &screen).await {
+    let item = query.item.as_deref().and_then(paapeos_core::apps::item);
+    match shared.app.screen_item(&caller, &screen, item).await {
         Ok(answer) => Json(answer).into_response(),
         Err(error) => failure(&error),
     }
@@ -306,6 +359,13 @@ fn remember<A>(shared: &Shared<A>, key: String, answer: ActionAnswer) {
     }
 }
 
+/// Whether the server that asks keeps an event for one person to that person:
+/// 0.16.0 and those before it publish it.
+fn tells_one_person(caller: &Caller) -> bool {
+    let version = caller.core_version.as_deref().map(str::parse::<Version>);
+    matches!(version, Some(Ok(version)) if (version.major, version.minor) >= (0, 17))
+}
+
 #[derive(Deserialize)]
 struct After {
     #[serde(default)]
@@ -322,7 +382,14 @@ async fn events<A: App>(
         Err(refused) => return refused,
     };
     match shared.app.events(&caller, &query.after).await {
-        Ok(answer) => Json(answer).into_response(),
+        Ok(mut answer) => {
+            // An older server would publish what is for one person. It is left
+            // out, and the cursor still moves past it.
+            if !tells_one_person(&caller) {
+                answer.events.retain(|event| event.person.is_none());
+            }
+            Json(answer).into_response()
+        }
         Err(error) => failure(&error),
     }
 }
@@ -423,6 +490,21 @@ kinds = ["greeting"]
             }]))
         }
 
+        async fn screen_item(
+            &self,
+            caller: &Caller,
+            screen: &str,
+            item: Option<&str>,
+        ) -> Result<ScreenAnswer, AppError> {
+            let mut answer = self.screen(caller, screen).await?;
+            if let (Some(Block::Notice { title, .. }), Some(item)) =
+                (answer.blocks.first_mut(), item)
+            {
+                *title = item.to_string();
+            }
+            Ok(answer)
+        }
+
         async fn action(
             &self,
             _: &Caller,
@@ -454,6 +536,42 @@ kinds = ["greeting"]
                     })
                     .collect(),
             })
+        }
+    }
+
+    /// An older paapeOS knows no person in an event, and would publish it.
+    #[tokio::test]
+    async fn an_older_server_is_not_told_what_is_for_one_person() {
+        let (router, hello) = app();
+        hello.log.push("waved", "1", "Someone waved.", None);
+        let mine = crate::AppEvent::new("waved", "2", "You waved.").for_person("4f1c");
+        hello.log.append(mine);
+        let asked = async |version: Option<&str>| {
+            let mut request =
+                Request::get("/paapeos/v1/events?after=").header("authorization", "Bearer s3cret");
+            if let Some(version) = version {
+                request = request.header(crate::HEADER_VERSION, version);
+            }
+            let request = request.body(Body::empty()).unwrap();
+            let answer = router.clone().oneshot(request).await.unwrap();
+            let body = axum::body::to_bytes(answer.into_body(), 10_000).await;
+            serde_json::from_slice::<EventsAnswer>(&body.unwrap()).unwrap()
+        };
+        let whole = asked(Some("0.17.0")).await;
+        assert_eq!(whole.events.len(), 2);
+        assert_eq!(whole.events[1].person.as_deref(), Some("4f1c"));
+        assert_eq!(asked(Some("1.0.0")).await, whole);
+        for older in [
+            Some("0.16.0"),
+            Some("0.16.9"),
+            Some("0.15.0"),
+            Some("0.9.12"),
+            Some("new"),
+            None,
+        ] {
+            let page = asked(older).await;
+            assert_eq!(page.events, whole.events[..1], "{older:?}");
+            assert_eq!(page.next, whole.next, "the cursor moves past it");
         }
     }
 
@@ -539,6 +657,14 @@ kinds = ["greeting"]
         assert_eq!(status, StatusCode::OK);
         assert_eq!(screen["blocks"][0]["text"], "Hello, ana.");
         assert_eq!(screen["blocks"][0]["detail"], "4f1c", "the person's key");
+        for (item, read) in [("a-1", "a-1"), ("a%2Fb", "")] {
+            let path = format!("/paapeos/v1/screens/hello?item={item}");
+            let (_, about) = call(&router, "GET", &path, secret, "").await;
+            assert_eq!(
+                about["blocks"][0]["title"], read,
+                "one that is none is none"
+            );
+        }
         let (status, _) = call(&router, "GET", "/paapeos/v1/screens/nope", secret, "").await;
         assert_eq!(status, StatusCode::NOT_FOUND);
 

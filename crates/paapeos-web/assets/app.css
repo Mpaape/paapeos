@@ -273,6 +273,25 @@ td.wide { min-width: 180px; }
 .chart-key li.ser1::before { border-top-style: dashed; } .chart-key li.ser2::before { border-top-style: dotted; } .chart-key li.ser3::before { border-top-style: double; }
 .chart-key span { color: var(--ink); }
 .chart-times { display: flex; justify-content: space-between; gap: var(--sp-3); }
+/* The calendar periods of a chart (ADR 87), each under its point. */
+.chart-times.each { gap: 0; }
+.chart-times.each span { flex: 0 0 0; display: flex; justify-content: center; white-space: nowrap; }
+.chart-times.each span:first-child { justify-content: flex-start; } .chart-times.each span:last-child { justify-content: flex-end; }
+.bars ~ .chart-times.each span { flex: 1 1 0; justify-content: center; min-width: 0; }
+@media (min-width: 541px) and (max-width: 900px) { .chart-times.many span:nth-child(even) { visibility: hidden; } }
+@media (max-width: 540px) { .chart-times.many span:not(:nth-child(3n+1)) { visibility: hidden; } }
+/* What a row of an app says at a glance, and a board of days (ADR 87). */
+.row-mark { margin-right: 6px; color: var(--soft); font-size: var(--fs-sm); font-weight: 600; }
+.row-value { margin-left: auto; color: var(--soft); font-variant-numeric: tabular-nums; text-align: right; }
+table.days { width: auto; }
+.days th, .days td { padding: 5px 7px; border: 0; text-align: center; background: none; }
+.days tbody th { text-align: left; }
+.days tbody tr:hover { background: none; }
+.day { display: inline-block; vertical-align: middle; width: 22px; height: 22px; border-radius: 50%; border: 1.5px dashed var(--soft); }
+.day.done { border: 0; background: var(--accent); }
+.day.rest { border: 0; background: linear-gradient(var(--soft), var(--soft)) 50% / 100% 2.5px no-repeat, var(--surface-2); }
+.days-key { display: flex; flex-wrap: wrap; gap: var(--sp-2) var(--sp-4); margin: var(--sp-3) 0; padding: 0; list-style: none; color: var(--soft); font-size: var(--fs-sm); }
+.days-key .day { width: 16px; height: 16px; margin-right: var(--sp-2); }
 
 /* ---- States: empty, not configured, failed, loading, lost ------------- */
 .state { display: flex; gap: var(--sp-4); align-items: flex-start; padding: var(--sp-5); border: 1px solid var(--line); border-radius: var(--r-lg); background: var(--surface); color: var(--soft); }
@@ -424,6 +443,43 @@ main.bare { min-height: 100vh; display: flex; flex-direction: column; align-item
 #main > .lead { margin-top: 0; max-width: 60ch; }
 .decide { display: flex; gap: var(--sp-3); flex-wrap: wrap; }
 td .sub, th .sub { display: block; color: var(--soft); font-size: var(--fs-sm); font-weight: 400; }
+
+/* ---- A screen of an app (ADR 87) -------------------------------------- */
+.place-head { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: end; gap: 0 var(--sp-5); padding: var(--sp-5) var(--gutter) 0; }
+.place-head > * { grid-column: 1; }
+.place-app a { display: inline-flex; align-items: center; min-height: var(--touch); gap: 4px; color: var(--soft); font-weight: 650; text-decoration: none; }
+.place-app a:hover { color: var(--ink); }
+.place-head h1 { font-size: var(--fs-2xl); font-weight: 760; letter-spacing: -.015em; line-height: var(--lh-tight); overflow-wrap: anywhere; }
+.place-bar { grid-column: 2; grid-row: 2; }
+.place-bar ul { display: flex; flex-wrap: wrap; gap: 0 var(--sp-5); }
+.place-bar a { display: inline-flex; align-items: center; min-height: var(--touch); border-bottom: 3px solid transparent; color: var(--soft); font-weight: 650; text-decoration: none; }
+.place-bar a:hover { color: var(--ink); }
+.place-bar a[aria-current] { border-bottom-color: var(--accent); color: var(--ink); }
+/* A row is a line, and what is filled in stands on the page: no boxes. */
+.place-blocks .rows { gap: 0; }
+.place-blocks .rows .card { position: relative; gap: 2px; padding: var(--sp-3) var(--sp-5) var(--sp-3) 0; border: 0; border-bottom: 1px solid var(--line); border-radius: 0; background: none; box-shadow: none; }
+.place-blocks .rows .card-head h3 a { text-decoration: none; }
+.place-blocks .rows .card-head h3 a::after { content: ""; position: absolute; inset: 0; }
+.place-blocks .rows .card:has(h3 a):hover { background: var(--surface-2); }
+.place-blocks .rows .card:has(h3 a)::after { content: ""; position: absolute; right: 6px; top: calc(50% - 4px); width: 8px; height: 8px; border: solid var(--accent); border-width: 2px 2px 0 0; transform: rotate(45deg); }
+.place-blocks .rows .card p { color: var(--soft); }
+.place-blocks .form { padding: 0; border: 0; background: none; box-shadow: none; }
+/* The main button stays at the foot of the window until the page ends, where it rests after the last block. */
+.place-act { position: sticky; z-index: 20; bottom: 0; padding: var(--sp-3) var(--gutter); background: var(--bg); }
+.place-act .form { margin: 0; padding: 0; border: 0; }
+.place-act .button.primary { width: 100%; min-height: 56px; justify-content: center; border-radius: var(--r-sm); font-size: 17px; }
+.place-act .confirm { width: 100%; }
+.place-act .confirm-pop { top: auto; bottom: calc(100% + var(--sp-2)); }
+@media (min-width: 900px) {
+  .place-blocks.two { column-count: 2; column-gap: 0; }
+  .place-blocks.two > * { break-inside: avoid; }
+  .place-blocks.two > .hero { column-span: all; }
+  .place-act { max-width: calc(428px + 2 * var(--gutter)); }
+}
+@media (max-width: 899px) {
+  .place-head { display: block; }
+  .place-act { bottom: calc(var(--tabbar) + env(safe-area-inset-bottom)); }
+}
 
 /* ---- Phones and narrow windows ---------------------------------------- */
 @media (max-width: 899px) {

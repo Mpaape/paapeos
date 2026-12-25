@@ -6,7 +6,8 @@
 //! row, its form. `paapeos app new` writes a repository whose program passes
 //! the checks its own workflow runs, and whose release and index take the app
 //! from that directory to a server and to its next version, by the commands
-//! of the guides (`support/app_repository.rs`, on Linux).
+//! of the guides (`support/app_repository.rs`, on Linux). And the example
+//! tells one user something that nobody else reads (ADR 87).
 
 #[path = "support/app_repository.rs"]
 mod app_repository;
@@ -24,9 +25,11 @@ use paapeos_cli::CliError;
 use paapeos_core::api::apps::{ActionRequest, InstallRequest};
 use paapeos_core::api::commands::CommandAnswer;
 use paapeos_core::apps::{Grants, LocalId};
+use paapeos_core::events::{EventKind, Topic};
 use paapeos_core::model::{AuditOutcome, Role};
-use paapeos_core::presentation::ui::{Block, Cell, ChartStyle, Command as Press, Screen};
+use paapeos_core::presentation::ui::{Block, Cell, ChartStyle, Command as Press, Screen, Target};
 use serde_json::json;
+use std::collections::BTreeMap;
 use std::path::Path;
 use std::time::Duration;
 use support::{eventually, Lab, LabOptions, TempDir};
@@ -147,6 +150,83 @@ async fn grant_all_asks_and_the_new_app_knows_who_asks(notes: &Path, work: &Path
     assert!(text.starts_with("You waved, person "), "{text}");
     assert_eq!(label, "Take it back");
     assert_eq!(shown(&lab.viewer).await.1, "Wave");
+}
+
+/// The screens of the example's own (ADR 87): the first place, a row that
+/// opens its detail, and the main button, which only an operator is shown.
+async fn its_places_open_through_a_real_server(lab: &Lab) {
+    let place = |screen: &str, item: Option<String>| Target::AppScreen {
+        app: "bookmarks".into(),
+        screen: screen.into(),
+        item,
+    };
+    let read = async |client: &paapeos_client::Client, target: Target| {
+        let opened = client.open(&target).await.unwrap();
+        assert_eq!(opened.status, 200, "{opened:?}");
+        opened.screen
+    };
+    let first = read(&lab.viewer, place("all", None)).await;
+    let Block::Places { name, places, .. } = &first.blocks[0] else {
+        panic!("whose screen it is: {first:?}")
+    };
+    assert_eq!(name, "Bookmarks");
+    let bar: Vec<_> = places
+        .iter()
+        .map(|p| (p.title.as_str(), p.current))
+        .collect();
+    assert_eq!(bar, [("All", true), ("By site", false)]);
+    assert!(
+        !first.blocks.contains(&Block::Main),
+        "a viewer adds nothing: {first:?}"
+    );
+    let rows = |screen: &Screen| -> Vec<(String, Option<Target>)> {
+        let Block::Cards { cards, .. } = &screen.blocks[1] else {
+            panic!("rows: {screen:?}")
+        };
+        cards
+            .iter()
+            .map(|card| (card.title.clone(), card.target.clone()))
+            .collect()
+    };
+    let [(title, Some(detail))] = &rows(&first)[..] else {
+        panic!("one row that opens: {first:?}")
+    };
+    assert_eq!(title, "Maps");
+    let one = read(&lab.viewer, detail.clone()).await;
+    assert!(
+        matches!(&one.blocks[1], Block::Table { title, rows, .. }
+            if title == "Maps" && rows[0][0] == Cell::link("https://maps.example.org/", Some("https://maps.example.org/"))),
+        "{one:?}"
+    );
+
+    let shown = read(&lab.operator, place("all", None)).await;
+    let at = shown.blocks.iter().position(|b| *b == Block::Main).unwrap();
+    let Block::Form { command, title, .. } = &shown.blocks[at + 1] else {
+        panic!("the main button: {shown:?}")
+    };
+    assert_eq!(title, "New bookmark", "the screen says whose it is");
+    let fields = [("p.title", "Wiki"), ("p.url", "https://wiki.example.org/")]
+        .map(|(name, value)| (name.to_string(), value.to_string()))
+        .into_iter()
+        .collect();
+    let sent = lab.operator.run_command(command, &fields).await.unwrap();
+    assert_eq!(sent.status, 200, "{sent:?}");
+    let shown = read(&lab.operator, place("all", None)).await;
+    let titles: Vec<_> = rows(&shown).into_iter().map(|(title, _)| title).collect();
+    assert_eq!(titles, ["Maps", "Wiki"]);
+    // Whatever is no screen of the app's own is one that is not there.
+    for (screen, app) in [("bookmarks", "bookmarks"), ("all", "wiki")] {
+        let target = Target::AppScreen {
+            app: app.into(),
+            screen: screen.into(),
+            item: None,
+        };
+        let missing = lab.viewer.open(&target).await.unwrap_err();
+        assert!(
+            matches!(missing, paapeos_client::ClientError::NotFound(_)),
+            "{missing:?}"
+        );
+    }
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -515,8 +595,198 @@ async fn an_app_on_the_sdk_alone_is_built_checked_installed_and_used() {
     };
     assert_eq!(rows[0][0], Cell::text("Maps"));
 
+    its_places_open_through_a_real_server(&lab).await;
+
     if let Some(author) = author {
         app_repository::follow_the_first_guide(author, &lab, &url, &secret_file).await;
     }
+    lab.kill().await;
+}
+
+const ANA_TOKEN: &str = "pe_test_ana_0123456789abcdef0123456789abcdef";
+const BO_TOKEN: &str = "pe_test_bo_0123456789abcdef0123456789abcdef";
+
+/// Passes every call on to the app at `to`, as a server of 0.17.0. The kit
+/// gives an event for one person to no older server, and this tree says it is
+/// 0.16.0 until its next release: from then on this may go.
+async fn as_the_next_release(to: String) -> String {
+    let http = reqwest::Client::new();
+    let pass = move |request: axum::extract::Request| {
+        let (http, to) = (http.clone(), to.clone());
+        async move {
+            let (parts, body) = request.into_parts();
+            let path = parts.uri.path_and_query().map_or("/", |path| path.as_str());
+            let mut headers = parts.headers;
+            headers.remove("host");
+            headers.insert("x-paapeos-version", "0.17.0".parse().unwrap());
+            let body = axum::body::to_bytes(body, 1 << 20).await.unwrap();
+            let answer = http
+                .request(parts.method, format!("http://{to}{path}"))
+                .headers(headers)
+                .body(body)
+                .send()
+                .await
+                .unwrap();
+            let kind = answer.headers()["content-type"].clone();
+            let status = answer.status();
+            (
+                status,
+                [("content-type", kind)],
+                answer.bytes().await.unwrap(),
+            )
+        }
+    };
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let address = listener.local_addr().unwrap().to_string();
+    let router = axum::Router::new().fallback(pass);
+    tokio::spawn(async move { axum::serve(listener, router).await });
+    address
+}
+
+/// A member says yes to the notices of the app on their notifications screen,
+/// asks the app to be reminded, and is; another member, who said yes too, is
+/// not told, and no route of an operator holds a word of it.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn an_app_tells_one_member_what_nobody_else_can_read() {
+    const TITLE: &str = "The lease of the blue flat";
+    let work = TempDir::new("sdk-notice");
+    let binary = build(
+        &root().join("examples/apps/bookmarks"),
+        &work.path().join("bookmarks"),
+        "bookmarks",
+    );
+    let list = work.path().join("bookmarks.json");
+    let kept = json!([{ "title": TITLE, "url": "https://example.org/lease" }]);
+    std::fs::write(&list, kept.to_string()).unwrap();
+    let app = format!("127.0.0.1:{}", free_port());
+    let secret_file = work.path().join("secret");
+    let _app = run_bookmarks(&binary, &app, &secret_file, &list);
+    let authority = as_the_next_release(app).await;
+    let member = |name: &str, token: &str| {
+        format!(
+            "[[auth.tokens]]\nname = \"{name}\"\nrole = \"member\"\nsha256 = \"{}\"\n\n",
+            paapeos_web::auth::hash_token(token)
+        )
+    };
+    let mut lab = Lab::start_with(
+        "sdk-notice",
+        LabOptions {
+            extra: format!(
+                "[app_platform]\nenabled = true\nallowed_hosts = [\"{authority}\"]\n\n\
+                 {}{}[access.apps.bookmarks.people]\noperator = \"operate\"\n\
+                 ana = \"operate\"\nbo = \"operate\"\n",
+                member("ana", ANA_TOKEN),
+                member("bo", BO_TOKEN),
+            ),
+            ..LabOptions::default()
+        },
+    )
+    .await;
+    let url = format!("http://{authority}");
+    eventually("the app answers", Duration::from_secs(20), || async {
+        let checks = app_dev::check(&url, None, Duration::from_secs(2), &Seen::default()).await;
+        (checks.first().and_then(|check| check.ok) == Some(true)).then_some(())
+    })
+    .await;
+    let installed = lab
+        .operator
+        .install_app(&InstallRequest {
+            endpoint: Some(url),
+            grants: Grants {
+                actions: vec![LocalId::new("remind").unwrap()],
+                notify: true,
+                ..Grants::default()
+            },
+            ..InstallRequest::default()
+        })
+        .await
+        .unwrap();
+    std::fs::write(&secret_file, &installed.secret).unwrap();
+
+    let client = |token: &str| {
+        paapeos_client::Client::new(
+            paapeos_client::ClientConfig::new(&lab.url())
+                .unwrap()
+                .with_token(token)
+                .with_timeout(Duration::from_secs(30)),
+        )
+        .unwrap()
+    };
+    let (ana, bo) = (client(ANA_TOKEN), client(BO_TOKEN));
+    for person in [&ana, &bo] {
+        // The form of the app on the screen, with both answers still "no".
+        let screen = person.open(&Target::Notifications).await.unwrap().screen;
+        let form = screen.blocks.iter().find_map(|block| match block {
+            Block::Form {
+                command, fields, ..
+            } if fields.iter().any(|field| field.name == "mine:bookmarks") => {
+                Some((command, fields))
+            }
+            _ => None,
+        });
+        let (command, fields) = form.unwrap_or_else(|| panic!("the app's choices: {screen:?}"));
+        let said: Vec<_> = fields
+            .iter()
+            .map(|field| (field.name.as_str(), field.value.as_str()))
+            .collect();
+        assert_eq!(said, [("app:bookmarks", "no"), ("mine:bookmarks", "no")]);
+        let answers = [("app:bookmarks", "no"), ("mine:bookmarks", "yes")]
+            .map(|(name, answer)| (name.to_owned(), answer.to_owned()));
+        let sent = person
+            .run_command(command, &answers.into_iter().collect())
+            .await
+            .unwrap();
+        assert_eq!(sent.status, 200, "{sent:?}");
+        let mine = "mine:bookmarks".parse::<Topic>().unwrap();
+        assert_eq!(person.subscriptions().await.unwrap().topics, [mine]);
+    }
+    let remind = Press::call("app.bookmarks.remind", json!({ "title": TITLE }));
+    let asked = ana.run_command(&remind, &BTreeMap::new()).await.unwrap();
+    assert_eq!(asked.status, 200, "{asked:?}");
+
+    // The server reads the events of an app once a minute.
+    let told = eventually("ana is told", Duration::from_secs(120), || async {
+        let list = ana.notifications(false).await.unwrap().notifications;
+        list.into_iter().next()
+    })
+    .await;
+    let EventKind::Message {
+        subject,
+        text,
+        place,
+        ..
+    } = &told.event.kind
+    else {
+        panic!("a private message: {told:?}")
+    };
+    assert_eq!(
+        (subject.as_str(), text.as_str()),
+        ("Bookmarks: A bookmark to read", TITLE)
+    );
+    let unread = Target::AppScreen {
+        app: "bookmarks".into(),
+        screen: "unread".into(),
+        item: None,
+    };
+    assert_eq!(place.as_ref(), Some(&unread));
+    let shown = ana.open(&Target::Notifications).await.unwrap().screen;
+    assert!(format!("{shown:?}").contains(TITLE), "{shown:?}");
+
+    for other in [&bo, &lab.operator] {
+        let list = other.notifications(false).await.unwrap();
+        assert!(list.notifications.is_empty(), "{list:?}");
+    }
+    for route in [
+        "events",
+        "audit",
+        "apps/installed/bookmarks",
+        "notifications",
+    ] {
+        let answer = lab.operator.get_json(&format!("api/v1/{route}")).await;
+        let answer = answer.unwrap().to_string();
+        assert!(!answer.contains("blue flat"), "{route}: {answer}");
+    }
+    let log = lab.server_log();
+    assert!(!log.contains("blue flat"), "{log}");
     lab.kill().await;
 }

@@ -37,6 +37,13 @@ pub(crate) enum Open {
     Settings,
     /// A page of this site outside the shell, in this same tab.
     Page(&'static str),
+    /// The first screen of an installed app's own, in a window (ADR 87).
+    AppScreen {
+        /// The app's id.
+        app: String,
+        /// Its first place.
+        screen: String,
+    },
     /// The lab's topology, in a window.
     Topology,
     /// Films and series, in a window.
@@ -432,13 +439,17 @@ pub(crate) fn build(src: &Sources<'_>, arrangement: &Arrangement) -> Home {
             .get(info.section.as_str())
             .filter(|s| !s.module.is_some_and(|m| OWN_PARTS.contains(&m)))
             .map(|s| s.id.as_str().to_string());
-        let open = match src
+        let module = src
             .sections
             .get(info.section.as_str())
-            .and_then(|s| s.module)
-        {
-            Some(module) => Open::Module(module),
-            None => Open::Section(info.section.as_str().to_string()),
+            .and_then(|s| s.module);
+        let open = match (info.places.first(), module) {
+            (Some(first), _) => Open::AppScreen {
+                app: info.id.to_string(),
+                screen: first.to_string(),
+            },
+            (None, Some(module)) => Open::Module(module),
+            (None, None) => Open::Section(info.section.as_str().to_string()),
         };
         items.push(Item {
             key: format!("app:{}", info.id.as_str()),

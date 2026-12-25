@@ -70,7 +70,7 @@ minor versions.
   "version": "0.12.0",
   "api": 1,
   "min_client": "0.10.0",
-  "features": ["apps", "comms", "docs", "events", "mcp", "pool", "schema", "sections"]
+  "features": ["app_marks", "app_places", "apps", "comms", "docs", "events", "mcp", "pool", "schema", "sections"]
 }
 ```
 
@@ -83,11 +83,13 @@ minor versions.
 
 | Feature | Means |
 |---|---|
+| `app_marks` | a row of an app has an icon, a mark and a value; an app sends a board of `days` and a chart with an `axis`, and may tell one user something ([ADR 87](../adr/0087-the-screen-language-of-an-app.md), part 3) |
 | `apps` | installed apps, `/api/v1/apps/...` |
 | `comms` | the communications layer, `/api/v1/comms/...` |
 | `docs` | the reference at `/api/v1/docs` and as MCP resources |
 | `events` | the event log, the stream and notifications |
 | `mcp` | MCP at `/mcp` |
+| `password` | signing in with a name and a password, `/api/v1/session/password`; only while some user has one |
 | `pool` | the machine pool and the agent protocol |
 | `schema` | the JSON Schema at `/api/v1/schema` |
 | `sections` | sections as data, `/api/v1/sections` |

@@ -8,7 +8,7 @@ mod settings;
 use anyhow::Context;
 use clap::{CommandFactory, Parser, Subcommand};
 use compose::{Applier, Runtime};
-use paapeos_app::apps::{Apps, AppsSettings};
+use paapeos_app::apps::{Apps, AppsSettings, PersonalNotices};
 use paapeos_app::comms::{CentreChannel, Comms, EventRelay};
 use paapeos_app::events::{publishing_pool, Bus, Notifier, NOTIFICATIONS_KEPT};
 use paapeos_app::kept_sessions::KeptSessions;
@@ -76,6 +76,15 @@ enum Command {
         /// The user the device is for.
         #[arg(long, value_name = "NAME")]
         user: Option<String>,
+    },
+    /// Choose the password of a user from the server itself, for who has
+    /// none yet or forgot it. It is asked twice at a terminal; otherwise it
+    /// is the first line of the input. Run it on the server, as its account
+    /// or as root.
+    Password {
+        /// The user.
+        #[arg(long, value_name = "NAME")]
+        user: String,
     },
     /// Install paapeOS as a service of this system (systemd or `OpenRC` on
     /// Linux, launchd on macOS, a Windows service) and start it. A new
@@ -238,6 +247,10 @@ async fn serve(
         .await?;
         std::process::exit(end);
     }
+    if let Some(Command::Password { user }) = &cli.command {
+        let end = local::password(&file_settings.state, &file_settings.server, user).await?;
+        std::process::exit(end);
+    }
     if let Some(Command::Settings { action }) = &cli.command {
         return settings_command(action, &file_settings).await;
     }
@@ -398,7 +411,8 @@ async fn serve(
             stores.persistent,
         )
         .with_credentials(stores.state.clone(), stores.audit.clone())
-        .with_passes(stores.state.clone(), stores.audit.clone());
+        .with_passes(stores.state.clone(), stores.audit.clone())
+        .with_passwords(stores.state.clone(), stores.audit.clone());
     // The people of the house: the file's, with the settings changed here
     // over them (ADR 44). Replaced at every save that applies.
     auth.set_roster(effective.people.clone());
@@ -421,6 +435,7 @@ async fn serve(
     // again if its address is ever listed for somebody else (ADR 84).
     auth.reconcile_roster_access("settings").await;
     auth.remember_setup().await;
+    auth.remember_passwords().await;
     match auth.mode() {
         AuthMode::Open => tracing::warn!(
             tokens = auth.token_count(),
@@ -467,31 +482,29 @@ async fn serve(
     tokio::spawn(notifier.clone().run(Duration::from_secs(5)));
     let app_client = HttpAppClient::new(&http, env!("CARGO_PKG_VERSION"))
         .map_err(|error| anyhow::anyhow!("[http]: {error}"))?;
-    let apps = Arc::new(
-        Apps::new(
-            stores.apps.clone(),
-            tagged_audit.clone(),
-            Arc::new(SystemClock),
-            AppsSettings {
-                platform: config.app_platform.clone(),
-                sections: sections.clone(),
-                adapters: registry::adapters(),
-                services: effective
-                    .config
-                    .services
-                    .iter()
-                    .map(|s| s.id.clone())
-                    .collect(),
-                core: env!("CARGO_PKG_VERSION")
-                    .parse()
-                    .map_err(|error| anyhow::anyhow!("the build's version: {error}"))?,
-                limit,
-                action_limit: ActionLimit::default(),
-            },
-        )
-        .with_client(Arc::new(app_client))
-        .with_events(bus.clone()),
-    );
+    let apps = Apps::new(
+        stores.apps.clone(),
+        tagged_audit.clone(),
+        Arc::new(SystemClock),
+        AppsSettings {
+            platform: config.app_platform.clone(),
+            sections: sections.clone(),
+            adapters: registry::adapters(),
+            services: effective
+                .config
+                .services
+                .iter()
+                .map(|s| s.id.clone())
+                .collect(),
+            core: env!("CARGO_PKG_VERSION")
+                .parse()
+                .map_err(|error| anyhow::anyhow!("the build's version: {error}"))?,
+            limit,
+            action_limit: ActionLimit::default(),
+        },
+    )
+    .with_client(Arc::new(app_client))
+    .with_events(bus.clone());
     if config.app_platform.enabled {
         if !stores.persistent {
             tracing::warn!(
@@ -502,7 +515,6 @@ async fn serve(
             hosts = ?config.app_platform.allowed_hosts,
             "operators may install apps"
         );
-        tokio::spawn(apps_tick(apps.clone()));
     }
     let mut comms_built = None;
     if let Some(mut channels) = comms_channels {
@@ -560,6 +572,17 @@ async fn serve(
         );
         tokio::spawn(relay.run(Duration::from_secs(5)));
         comms_built = Some(comms);
+    }
+    let private = PersonalNotices::new(
+        notifier.clone(),
+        stores.state.clone(),
+        effective.server.default_lang,
+    )
+    .map_err(anyhow::Error::msg)?
+    .with_comms(comms_built.clone());
+    let apps = Arc::new(apps.with_personal_notices(private));
+    if config.app_platform.enabled {
+        tokio::spawn(apps_tick(apps.clone()));
     }
     let mut pool_built = None;
     if config.pool.enabled {

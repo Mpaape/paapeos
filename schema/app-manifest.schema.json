@@ -127,6 +127,16 @@
         },
         "audience": {
           "enum": ["member", "viewer", "operator"]
+        },
+        "places": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 4,
+          "uniqueItems": true,
+          "items": {
+            "type": "string",
+            "pattern": "^[a-z][a-z0-9_]{0,31}$"
+          }
         }
       }
     },
@@ -325,7 +335,8 @@
                 "cards",
                 "notice",
                 "chart",
-                "form"
+                "form",
+                "days"
               ]
             }
           },

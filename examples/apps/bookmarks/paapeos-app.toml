@@ -5,7 +5,7 @@ manifest_version = 1
 
 [app]
 id = "bookmarks"
-version = "0.3.0"
+version = "0.4.0"
 name = "Bookmarks"
 names = { es = "Marcadores", pt = "Favoritos" }
 summary = "Web addresses shared by all users."
@@ -13,7 +13,10 @@ summaries = { es = "Direcciones web compartidas entre todos los usuarios.", pt =
 section = "apps"
 icon = "apps"
 levels = ["shortcut", "health", "screen", "actions", "notifications", "search"]
-paapeos = ">=0.15.0"
+places = ["all", "by_site"]
+# The block "days" needs 0.17.0, the version this tree becomes: an app outside
+# it says paapeos = ">=0.17.0". `places` needs 0.16.0.
+paapeos = ">=0.16.0"
 license = "Apache-2.0"
 
 [entry]
@@ -80,3 +83,99 @@ notify = "opt_in"
 
 [search]
 kinds = ["bookmark"]
+
+# ADR 87, places
+
+[[widgets]]
+id = "all"
+placement = "screen"
+title = "All"
+titles = { es = "Todos", pt = "Todos" }
+screen = "all"
+blocks = ["cards", "notice", "form"]
+refresh_seconds = 10
+
+[[widgets]]
+id = "by_site"
+placement = "screen"
+title = "By site"
+titles = { es = "Por sitio", pt = "Por site" }
+screen = "by_site"
+blocks = ["cards", "notice"]
+refresh_seconds = 10
+
+[[widgets]]
+id = "one"
+placement = "screen"
+title = "Bookmark"
+titles = { es = "Marcador", pt = "Favorito" }
+screen = "one"
+blocks = ["table", "notice"]
+refresh_seconds = 10
+
+# ADR 87, fields
+
+# ADR 87, marks
+
+[[widgets]]
+id = "reading"
+placement = "section"
+title = "Reading"
+titles = { es = "Lectura", pt = "Leitura" }
+screen = "reading"
+blocks = ["cards", "days", "chart"]
+
+[[widgets]]
+id = "unread"
+placement = "screen"
+title = "To read"
+titles = { es = "Por leer", pt = "Para ler" }
+screen = "unread"
+blocks = ["cards", "notice"]
+
+[[actions]]
+id = "mark_read"
+label = "Mark as read"
+labels = { es = "Marcar como leído", pt = "Marcar como lido" }
+role = "member"
+confirm = "Mark {title} as read?"
+confirms = { es = "¿Marcar {title} como leído?", pt = "Marcar {title} como lido?" }
+audit = { verb = "bookmark.read", target = "bookmark {title}" }
+
+[[actions.params]]
+name = "title"
+type = "string"
+max_length = 120
+
+[[actions]]
+id = "remind"
+label = "Remind me"
+labels = { es = "Avisarme", pt = "Avisar-me" }
+role = "member"
+personal = true
+confirm = "Remind you to read {title}?"
+confirms = { es = "¿Avisarle para leer {title}?", pt = "Avisar para ler {title}?" }
+audit = { verb = "bookmark.remind" }
+
+[[actions.params]]
+name = "title"
+type = "string"
+max_length = 120
+
+[[actions.params]]
+name = "days"
+type = "integer"
+label = "In how many days"
+labels = { es = "En cuántos días", pt = "Em quantos dias" }
+minimum = 0
+maximum = 365
+required = false
+
+# For the one person who asked to be reminded. It reaches them when they turn
+# "Notices for me" on for this app, and nobody else can read it.
+[[events]]
+id = "due"
+title = "A bookmark to read"
+titles = { es = "Un marcador por leer", pt = "Um favorito para ler" }
+severity = "info"
+notify = "opt_in"

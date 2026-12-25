@@ -656,12 +656,12 @@ The certificate comes from the public `GET /api/v1/trust`; a server this machine
 
 ### `paapeos notifications [list|read|subscriptions|subscribe]`
 
-Your own notifications: the events of the topics you subscribed to, and what became of the films and series you asked for. Nobody is subscribed to anything until they choose.
+Your own notifications: the events of the topics you subscribed to, what became of the films and series you asked for, and what an app told you alone, once you said yes to it. Nobody is subscribed to anything until they choose.
 
 - `paapeos notifications` or `paapeos notifications list [--unread]`: newest first, with how many are unread.
 - `paapeos notifications read [<id>]`: marks one read, or every one.
 - `paapeos notifications subscriptions`: your topics.
-- `paapeos notifications subscribe [<topic>...]`: subscribes to exactly these: `health`, `actions`, `apps`, `tasks`, `attention`, `media`, or `app:<id>` for an app's own events (delivered only while the app is enabled, was granted `notify`, and declares the event `opt_in`). None subscribes to nothing. A topic whose events you could not read is refused by name.
+- `paapeos notifications subscribe [<topic>...]`: subscribes to exactly these: `health`, `actions`, `apps`, `tasks`, `attention`, `media`, or `app:<id>` for an app's own events (delivered only while the app is enabled, was granted `notify`, and declares the event `opt_in`), or `mine:<id>` for [what an app tells you alone](app-manifest.md#a-notice-for-one-user). None subscribes to nothing. A topic whose events you could not read is refused by name.
 
 ### `paapeos ui <module>`
 
@@ -767,8 +767,24 @@ Writes the manual pages into a directory, one per command
 ## The server's own command
 
 `paaped` is the server's program; [installing](install.md) and
-[the configuration](configuration.md) say how it runs. One of its commands
-is for people.
+[the configuration](configuration.md) say how it runs. Two of its commands
+are for people.
+
+### `paaped password --user NAME`
+
+Chooses the password of a user from the server itself, for who has none yet or
+forgot it ([ADR 89](../adr/0089-a-name-and-a-password.md)). Run it on the
+server, as the account the server runs as or as root. At a terminal it asks for
+the password twice and shows neither; otherwise the password is the first line
+of its input, never an argument:
+
+```sh
+printf '%s\n' "$NEW_PASSWORD" | paaped password --user ana
+```
+
+It is recorded as `password.set` by `server`. Exit code `0` when it was saved,
+`1` when it was not: no such user, a password that is too short, too long or too
+common, or no server running here.
 
 ### `paaped approve [CODE] [--user NAME]`
 

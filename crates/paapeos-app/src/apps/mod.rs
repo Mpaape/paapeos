@@ -15,6 +15,8 @@
 //!   key that is its own for them ([`person_key`], ADR 14), and may read back
 //!   only the capabilities it was granted, with the secret it shares with the
 //!   core.
+//! - **One person** may be told something by an app, once they said yes to it
+//!   themselves; nobody else can read it ([`PersonalNotices`]).
 //! - **Time** ([`Apps::tick`]) checks the health of each app that offers it
 //!   and reads the events of each app that declares them.
 //!
@@ -22,12 +24,14 @@
 
 mod acts;
 mod forms;
+mod notices;
 mod sanitize;
 #[cfg(test)]
 mod tests;
 
 pub use acts::{asks, is_personal, Question};
 pub use forms::{sent_values, Filled};
+pub use notices::{AppChoice, PersonalNotices, PERSONAL_NOTICES_MAX};
 pub use sanitize::{
     clean, clean_to, screen_blocks, Reader, Unreadable, BLOCKS_MAX, BUTTONS_MAX, CARDS_MAX,
     COLUMNS_MAX, FORMS_MAX, POINTS_MAX, ROWS_MAX, SCREEN_MAX_BYTES, SMALL_LIST_MAX, TEXT_MAX_BYTES,
@@ -46,7 +50,7 @@ use paapeos_core::api::apps::{
 use paapeos_core::apps::{
     is_web_url, ActionDeclaration, AppId, AppRecord, AppState, Entry, Given, Grants, Installation,
     InstalledApp, Level, LocalId, Manifest, ManifestError, Origin, ParamProblem, Placement,
-    Version,
+    Version, Widget,
 };
 use paapeos_core::config::AppPlatform;
 use paapeos_core::credentials::{holder, ActorKind};
@@ -57,7 +61,9 @@ use paapeos_core::ports::{
     AppCall, AppClient, AppRequest, AppStore, AuditLog, Clock, EventSink, ProviderError,
 };
 use paapeos_core::presentation::i18n::TextKey;
-use paapeos_core::presentation::ui::{Block, Card, CardStyle, Cell, Column, Screen, Status, Tone};
+use paapeos_core::presentation::ui::{
+    Block, Card, CardStyle, Cell, Column, PlaceLink, Screen, Status, Tone,
+};
 use paapeos_core::sections::{SectionCatalog, SectionDeclaration};
 use paapeos_core::service::{AdapterInfo, Capability};
 use serde::Deserialize;
@@ -164,6 +170,10 @@ pub struct AppsTick {
     pub changed: usize,
     /// Events read from apps and published.
     pub events: usize,
+    /// Notices for one person that were given to them.
+    pub told: usize,
+    /// Notices for one person that reached nobody, whatever the reason.
+    pub dropped: usize,
 }
 
 /// The apps' use cases. Built by the composition root over the store, the
@@ -174,6 +184,8 @@ pub struct Apps {
     audit: Arc<dyn AuditLog>,
     client: Option<Arc<dyn AppClient>>,
     events: Option<Arc<dyn EventSink>>,
+    /// Where an app tells one person something.
+    private: Option<Arc<PersonalNotices>>,
     clock: Arc<dyn Clock>,
     settings: AppsSettings,
     throttle: Arc<Throttle>,
@@ -234,13 +246,20 @@ fn approved_without_apps(asker: &Asker) -> bool {
         && asker.owner(Own::Apps).is_none()
 }
 
-/// A widget's answer in one language to one caller: app, widget, language
-/// code, and who asked. The app is told who asks (ADR 14) and may answer with
+/// A widget's answer in one language to one caller: app, widget, which thing
+/// of a list it was asked about, language code, and who asked. The app is told who asks (ADR 14) and may answer with
 /// that person's own things, so what it answered one is not shown to another.
 /// Its buttons are kept for who may press them, so what a rule of `[access]`
 /// says of the app for this caller is part of the key: a device may be ruled
 /// apart from its person.
-type WidgetKey = (AppId, LocalId, String, AskedFor, Option<Reach>);
+type WidgetKey = (
+    AppId,
+    LocalId,
+    Option<String>,
+    String,
+    AskedFor,
+    Option<Reach>,
+);
 /// Widgets' answers, each with when it expires.
 type Answers = HashMap<WidgetKey, (Instant, Vec<Block>)>;
 
@@ -292,6 +311,7 @@ impl Apps {
             audit,
             client: None,
             events: None,
+            private: None,
             clock,
             settings,
             throttle: Arc::default(),
@@ -332,6 +352,14 @@ impl Apps {
     #[must_use]
     pub fn with_events(mut self, events: Arc<dyn EventSink>) -> Apps {
         self.events = Some(events);
+        self
+    }
+
+    /// Lets an app tell one person something, through `notices`. Without it,
+    /// an event for one person reaches nobody.
+    #[must_use]
+    pub fn with_personal_notices(mut self, notices: PersonalNotices) -> Apps {
+        self.private = Some(Arc::new(notices));
         self
     }
 
@@ -1458,6 +1486,11 @@ impl Apps {
         match removed {
             Ok(true) => {
                 self.forget(current.app.id());
+                if let Some(private) = &self.private {
+                    if let Err(error) = private.forget(current.app.id()).await {
+                        tracing::warn!(app = %current.app.id(), %error, "who chose the notices of a removed app is still kept");
+                    }
+                }
                 self.publish(EventKind::AppRemoved {
                     app: current.app.id().clone(),
                     actor: actor.name.clone(),
@@ -1640,18 +1673,20 @@ impl Apps {
             })
     }
 
-    /// The cleaned blocks of one widget, reused for its `refresh_seconds` by
-    /// who asked for them.
+    /// The cleaned blocks of one widget, about `item` when it is one of a
+    /// list, reused for its `refresh_seconds` by who asked for them.
     async fn widget_blocks(
         &self,
         record: &AppRecord,
-        widget: &paapeos_core::apps::Widget,
+        widget: &Widget,
+        item: Option<&str>,
         tx: &Texts<'_>,
     ) -> Result<Vec<Block>, AppError> {
         let asked_for = AskedFor::of(tx);
         let key = (
             record.app.id().clone(),
             widget.id.clone(),
+            item.map(str::to_string),
             tx.lang.code().to_string(),
             asked_for.clone(),
             self.visible.app(record.app.id().as_str()),
@@ -1670,6 +1705,7 @@ impl Apps {
                 &request_id(),
                 AppRequest::Screen {
                     screen: widget.screen.as_str(),
+                    item,
                 },
             )
             .await
@@ -1685,6 +1721,7 @@ impl Apps {
             app: &record.app,
             tx,
             may_run: &may_run,
+            own_screen: widget.placement == Placement::Screen,
         };
         let blocks =
             screen_blocks(&bytes, &widget.blocks, &reader).map_err(|Unreadable(message)| {
@@ -1715,8 +1752,53 @@ impl Apps {
             .unwrap_or(Module::Apps)
     }
 
+    /// Whose screen the one of `widget` is, and the places of the app: the
+    /// first block of a screen of an app's own (ADR 87). A detail is none of
+    /// the places, so none is the current one then.
+    fn places(&self, record: &AppRecord, widget: &Widget, lang: &str) -> Block {
+        let manifest = &record.app.manifest;
+        let info = &manifest.app;
+        Block::Places {
+            app: info.id.to_string(),
+            name: info.names.pick(&info.name, lang).to_string(),
+            icon: info.icon.as_str().to_string(),
+            section: info.section.as_str().to_string(),
+            places: info
+                .places
+                .iter()
+                .filter_map(|id| manifest.place(id.as_str()))
+                .map(|place| PlaceLink {
+                    title: place.short_title(lang),
+                    target: manifest.target_of(place, None),
+                    current: place.id == widget.id,
+                })
+                .collect(),
+        }
+    }
+
+    /// The screen `target` names, of an app the reader sees (ADR 87). To
+    /// anybody else, of an app that is not there and of a widget that is no
+    /// screen of its own, the answer is one and the same (ADR 22).
+    ///
+    /// # Errors
+    ///
+    /// As [`screen`](Self::screen).
+    pub async fn place_screen(
+        &self,
+        (id, screen, item): (&str, &str, Option<&str>),
+        tx: &Texts<'_>,
+    ) -> Result<Screen, AppError> {
+        let record = self.seen(id, tx.caller, Reach::Read).await?;
+        if record.app.manifest.place(screen).is_none() {
+            return Err(not_installed(id));
+        }
+        self.screen(id, screen, item, tx).await
+    }
+
     /// One widget of an enabled app, as a screen: the app's answer, read as
-    /// untrusted data.
+    /// untrusted data. A screen of the app's own starts with whose it is
+    /// ([`Block::Places`]). `item` says which thing of a list is meant; one
+    /// that is not well formed is none.
     ///
     /// # Errors
     ///
@@ -1724,7 +1806,13 @@ impl Apps {
     /// [`AppRefusalKind::Disabled`], [`AppRefusalKind::NotOffered`] for an
     /// app not served over HTTP, [`AppRefusalKind::Unreachable`] when the
     /// app's answer could not be had or read.
-    pub async fn screen(&self, id: &str, widget: &str, tx: &Texts<'_>) -> Result<Screen, AppError> {
+    pub async fn screen(
+        &self,
+        id: &str,
+        widget: &str,
+        item: Option<&str>,
+        tx: &Texts<'_>,
+    ) -> Result<Screen, AppError> {
         // Not said to exist to who is not in its audience (ADR 22), nor
         // granted to read it by its rule (ADR 49).
         let record = self.seen(id, tx.caller, Reach::Read).await?;
@@ -1735,7 +1823,11 @@ impl Apps {
                 format!("{id} declares no widget \"{}\"", clean_to(widget, 64)),
             ));
         };
-        let blocks = self.widget_blocks(&record, widget, tx).await?;
+        let item = item.and_then(paapeos_core::apps::item);
+        let mut blocks = self.widget_blocks(&record, widget, item, tx).await?;
+        if widget.placement == Placement::Screen {
+            blocks.insert(0, self.places(&record, widget, tx.lang.code()));
+        }
         Ok(Screen {
             module: self.module_of(record.app.manifest.app.section.as_str()),
             title: widget
@@ -1846,8 +1938,17 @@ impl Apps {
                 .is_none_or(|section| section.shown_to(caller))
     }
 
-    /// A card per enabled app placed in `declaration`, then the blocks of
-    /// every widget placed there; empty when no enabled app is.
+    /// Whether `record` answers with screens the reader may open.
+    fn served(&self, record: &AppRecord, tx: &Texts<'_>) -> bool {
+        matches!(record.app.manifest.entry, Entry::Http { .. })
+            && self.settings.platform.enabled
+            && self.shown(record, tx.caller, Reach::Read)
+    }
+
+    /// A card per enabled app placed in `declaration`, which leads to the
+    /// first of its places when it has any; the screens of theirs that are no
+    /// place (ADR 87); then the blocks of every widget placed there. Empty
+    /// when no enabled app is.
     ///
     /// # Errors
     ///
@@ -1871,7 +1972,13 @@ impl Apps {
             let cards = records
                 .iter()
                 .map(|record| {
-                    let info = &record.app.manifest.app;
+                    let manifest = &record.app.manifest;
+                    let info = &manifest.app;
+                    let first = info
+                        .places
+                        .first()
+                        .filter(|_| self.served(record, tx))
+                        .and_then(|id| manifest.place(id.as_str()));
                     Card {
                         title: info.names.pick(&info.name, lang).to_string(),
                         subtitle: info
@@ -1882,8 +1989,11 @@ impl Apps {
                             health,
                             label: tx.t(health.text_key()),
                         }),
-                        url: match &record.app.manifest.entry {
+                        // Its own screens come before its page elsewhere.
+                        target: first.map(|place| manifest.target_of(place, None)),
+                        url: match &manifest.entry {
                             Entry::Link { url } => Some(url.clone()).filter(|url| !url.is_empty()),
+                            _ if first.is_some() => None,
                             _ => info.homepage.clone(),
                         },
                         ..Card::default()
@@ -1898,12 +2008,31 @@ impl Apps {
         }
         let served: Vec<&AppRecord> = records
             .iter()
-            .filter(|record| {
-                matches!(record.app.manifest.entry, Entry::Http { .. })
-                    && self.settings.platform.enabled
-                    && self.shown(record, tx.caller, Reach::Read)
+            .filter(|record| self.served(record, tx))
+            .collect();
+        let more: Vec<Card> = served
+            .iter()
+            .flat_map(|record| {
+                let manifest = &record.app.manifest;
+                let info = &manifest.app;
+                let other = |widget: &&Widget| {
+                    widget.placement == Placement::Screen && !info.places.contains(&widget.id)
+                };
+                manifest.widgets.iter().filter(other).map(|widget| Card {
+                    title: widget.titles.pick(&widget.title, lang).to_string(),
+                    subtitle: Some(info.names.pick(&info.name, lang).to_string()),
+                    target: Some(manifest.target_of(widget, None)),
+                    ..Card::default()
+                })
             })
             .collect();
+        if !more.is_empty() {
+            blocks.push(Block::Cards {
+                title: String::new(),
+                style: CardStyle::Row,
+                cards: more,
+            });
+        }
         if !served.is_empty() && approved_without_apps(tx.asker) {
             blocks.push(Block::Notice {
                 title: String::new(),
@@ -1930,7 +2059,8 @@ impl Apps {
                 .iter()
                 .filter(|widget| widget.placement == Placement::Section)
             {
-                match self.widget_blocks(record, widget, tx).await {
+                // On the heap: every screen of a module holds this one.
+                match Box::pin(self.widget_blocks(record, widget, None, tx)).await {
                     Ok(found) => blocks.extend(found),
                     Err(error) => blocks.push(Block::Notice {
                         title: widget.titles.pick(&widget.title, lang).to_string(),
@@ -2286,7 +2416,10 @@ impl Apps {
                     .entry(record.app.id().clone())
                     .or_default()
                     .1 = now + EVENTS_INTERVAL;
-                report.events += self.read_events(record.app.id()).await?;
+                let read = self.read_events(record.app.id()).await?;
+                report.events += read.events;
+                report.told += read.told;
+                report.dropped += read.dropped;
             }
         }
         Ok(report)
@@ -2355,10 +2488,12 @@ impl Apps {
         )))
     }
 
-    /// Reads one page of an app's events and publishes them.
-    async fn read_events(&self, id: &AppId) -> Result<usize, AppError> {
+    /// Reads one page of an app's events, publishes those that are for
+    /// everybody and tells each of the others to its person.
+    async fn read_events(&self, id: &AppId) -> Result<AppsTick, AppError> {
+        let mut read = AppsTick::default();
         let Some(record) = self.store.app(id).await.map_err(unavailable)? else {
-            return Ok(0);
+            return Ok(read);
         };
         let after = record.app.events_cursor.clone().unwrap_or_default();
         let Ok(bytes) = self
@@ -2371,22 +2506,24 @@ impl Apps {
             )
             .await
         else {
-            return Ok(0);
+            return Ok(read);
         };
-        let Some((events, next)) = read_app_events(&record.app, &bytes) else {
-            return Ok(0);
+        let Some(page) = read_app_events(&record.app, &bytes) else {
+            return Ok(read);
         };
-        let count = events.len();
+        read.events = page.events.len();
         // The cursor moves first: an event is published at most once, and
         // a page that cannot be kept is asked again.
-        if next != record.app.events_cursor {
-            self.change(id, |app| app.events_cursor.clone_from(&next))
+        if page.next != record.app.events_cursor {
+            self.change(id, |app| app.events_cursor.clone_from(&page.next))
                 .await?;
         }
-        for event in events {
+        for event in page.events {
             self.publish(event).await;
         }
-        Ok(count)
+        let given = self.tell_people(&record, &page.personal).await;
+        (read.told, read.dropped) = (given.told, given.dropped);
+        Ok(read)
     }
 }
 
@@ -2588,11 +2725,14 @@ struct Hit {
     url: Option<String>,
     #[serde(default)]
     screen: Option<LocalId>,
+    #[serde(default)]
+    item: Option<String>,
 }
 
 /// An app's search results, read as untrusted data: declared kinds only,
 /// at most `max_results`, an address only when `http` or `https`, a screen
-/// only when the app declares it.
+/// only when the app declares it, and where it opens when that is a screen of
+/// the app's own (ADR 87).
 fn read_hits(
     app: &InstalledApp,
     bytes: &[u8],
@@ -2610,6 +2750,13 @@ fn read_hits(
         .filter(|hit| declared.kinds.contains(&hit.kind))
         .take(declared.max_results() as usize)
         .map(|hit| SearchHit {
+            target: hit.screen.as_ref().and_then(|screen| {
+                let own = |widget: &&Widget| {
+                    widget.placement == Placement::Screen && widget.screen == *screen
+                };
+                let widget = app.manifest.widgets.iter().find(own)?;
+                Some(app.manifest.target_of(widget, hit.item.as_deref()))
+            }),
             app: app.id().clone(),
             kind: hit.kind,
             title: clean_to(&hit.title, 200),
@@ -2638,12 +2785,37 @@ struct AppEventIn {
     url: Option<String>,
     #[serde(default)]
     resolved: bool,
+    /// The key of the one person it is for. An event that has the member at
+    /// all, also as `null`, is for one person: it is never published.
+    #[serde(default, deserialize_with = "of_a_person")]
+    person: Option<String>,
+    /// The widget with `placement = "screen"` it leads to.
+    #[serde(default)]
+    screen: Option<String>,
+    /// Which thing of that screen.
+    #[serde(default)]
+    item: Option<String>,
+}
+
+fn of_a_person<'de, D: serde::Deserializer<'de>>(value: D) -> Result<Option<String>, D::Error> {
+    Option::deserialize(value).map(|key: Option<String>| Some(key.unwrap_or_default()))
+}
+
+/// What a page of an app's events holds.
+struct EventsRead {
+    /// Those for everybody who may see the app.
+    events: Vec<EventKind>,
+    /// Those for one person, as they came.
+    personal: Vec<AppEventIn>,
+    /// The cursor to ask with next.
+    next: Option<String>,
 }
 
 /// An app's events page, read as untrusted data: declared ids only, at
 /// most [`EVENTS_PER_CALL`], texts cut, addresses only when `http` or
-/// `https`, and the next cursor when it is short printable text.
-fn read_app_events(app: &InstalledApp, bytes: &[u8]) -> Option<(Vec<EventKind>, Option<String>)> {
+/// `https`, and the next cursor when it is short printable text. One that
+/// names a person is kept apart.
+fn read_app_events(app: &InstalledApp, bytes: &[u8]) -> Option<EventsRead> {
     if bytes.len() > SMALL_ANSWER_MAX {
         return None;
     }
@@ -2651,11 +2823,14 @@ fn read_app_events(app: &InstalledApp, bytes: &[u8]) -> Option<(Vec<EventKind>, 
     let next = page
         .next
         .filter(|next| next.len() <= CURSOR_MAX && !next.chars().any(char::is_control));
-    let events: Vec<EventKind> = page
+    let (personal, events): (Vec<AppEventIn>, Vec<AppEventIn>) = page
         .events
         .into_iter()
         .take(EVENTS_PER_CALL)
         .filter_map(|value| serde_json::from_value::<AppEventIn>(value).ok())
+        .partition(|event| event.person.is_some());
+    let events: Vec<EventKind> = events
+        .into_iter()
         .filter_map(|event| {
             let declared = app.manifest.event(event.id.as_str())?;
             Some(EventKind::AppEvent {
@@ -2671,8 +2846,13 @@ fn read_app_events(app: &InstalledApp, bytes: &[u8]) -> Option<(Vec<EventKind>, 
         .collect();
     // Events come with a cursor that moves past them; without one, the same
     // page would be read, and published, again every minute.
-    if !events.is_empty() && (next.is_none() || next == app.events_cursor) {
+    let some = !events.is_empty() || !personal.is_empty();
+    if some && (next.is_none() || next == app.events_cursor) {
         return None;
     }
-    Some((events, next.or_else(|| app.events_cursor.clone())))
+    Some(EventsRead {
+        events,
+        personal,
+        next: next.or_else(|| app.events_cursor.clone()),
+    })
 }

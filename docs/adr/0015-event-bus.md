@@ -1,6 +1,7 @@
 # 15. A typed event bus over a durable log
 
-Date: 2026-12-15. Status: proposed.
+Date: 2026-12-15. Status: proposed. What an app tells one
+person is in no log and in no message: [ADR 87](0087-the-screen-language-of-an-app.md), 3.4.
 
 ## Context
 

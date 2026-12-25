@@ -11,12 +11,16 @@
 //! provider cannot move the cursor or recolour the terminal.
 
 use crate::text::{clean, pad, truncate, width};
+use crate::Texts;
 use paapeos_core::apps::{is_app_action, FIELD_PREFIX};
 use paapeos_core::model::{Health, Module, WorkloadKind, WorkloadRef};
 use paapeos_core::pool::{MachineId, TaskId};
 use paapeos_core::presentation::chart::{height, scale};
+use paapeos_core::presentation::days::{state_key, weeks};
+use paapeos_core::presentation::icons::mark_key;
 use paapeos_core::presentation::ui::{
-    Block, Card, CardStyle, Cell, ChartStyle, Command, Field, Screen, Series, Target, Tone,
+    Axis, Block, Card, CardStyle, Cell, ChartStyle, Command, DaySeries, DayState, Field, FieldKind,
+    Mark, PlaceLink, Screen, Series, Target, Tone,
 };
 use serde_json::{Map, Value};
 
@@ -114,6 +118,7 @@ pub fn opens(target: &Target) -> bool {
             | Target::MediaAsk { .. }
             | Target::MediaWanted { .. }
             | Target::Programs
+            | Target::AppScreen { .. }
     )
 }
 
@@ -423,6 +428,141 @@ fn table(
     }
 }
 
+/// The shape of a row's mark; `None` for one this build does not know.
+fn mark_sign(mark: Mark) -> Option<(&'static str, Role)> {
+    Some(match mark {
+        Mark::Todo => ("○", Role::Muted),
+        Mark::Done => ("●", Role::Plain),
+        Mark::Active => ("◉", Role::Accent),
+        Mark::Waiting => ("◌", Role::Muted),
+        _ => return None,
+    })
+}
+
+/// Whether a card says at a glance what a row says (ADR 87).
+fn is_row(card: &Card, style: CardStyle) -> bool {
+    style == CardStyle::Row && (card.icon.is_some() || card.mark.is_some() || card.value.is_some())
+}
+
+/// The first line of a row: its mark and the mark's word, its title and what
+/// is said of it, without its value.
+fn row_title(card: &Card, texts: Option<&Texts>) -> Line {
+    let mut line = Line::default();
+    let (sign, role) = card.mark.and_then(mark_sign).unwrap_or(("•", Role::Muted));
+    line.spans.push(Span::new(format!("{sign} "), role));
+    if let (Some(texts), Some(key)) = (texts, card.mark.and_then(mark_key)) {
+        line.spans
+            .push(Span::new(format!("{}  ", texts.t(key)), Role::Muted));
+    }
+    line.spans.push(Span::new(clean(&card.title), Role::Strong));
+    if let Some(eyebrow) = &card.eyebrow {
+        line.spans
+            .push(Span::new(format!("  {}", clean(eyebrow)), Role::Muted));
+    }
+    if let Some(status) = &card.status {
+        let (symbol, role) = health_mark(status.health);
+        line.spans.push(Span::new(
+            format!("  {symbol} {}", clean(&status.label)),
+            role,
+        ));
+    }
+    line
+}
+
+/// The rows of a list, one under another, their values in one column at the
+/// end of the longest title that leaves them room.
+fn rows(cards: &[Card], columns: usize, texts: Option<&Texts>, out: &mut Vec<Line>) {
+    let titles: Vec<Line> = cards.iter().map(|card| row_title(card, texts)).collect();
+    let value = |card: &Card| card.value.as_deref().map(clean).unwrap_or_default();
+    let widest = cards.iter().map(|card| width(&value(card))).max();
+    let room = columns
+        .min(CHART_COLUMNS)
+        .saturating_sub(widest.unwrap_or(0) + 2);
+    let ends = titles.iter().map(|line| width(&line.plain()));
+    let end = ends.filter(|end| *end <= room).max().unwrap_or(0);
+    for (card, mut title) in cards.iter().zip(titles) {
+        let said = value(card);
+        if !said.is_empty() {
+            let gap = end.saturating_sub(width(&title.plain())) + 2;
+            title
+                .spans
+                .push(Span::new(format!("{}{said}", " ".repeat(gap)), Role::Plain));
+        }
+        title.action = card_action(card);
+        out.push(title);
+        card_details(card, out);
+    }
+}
+
+/// The shape of a day of a board.
+fn day_sign(state: DayState) -> (&'static str, Role) {
+    match state {
+        DayState::Done => ("■", Role::Accent),
+        DayState::Rest => ("▬", Role::Plain),
+        _ => ("□", Role::Muted),
+    }
+}
+
+/// A board of days: seven to a line, a line for each series when there are
+/// several, what each shape is, and the same in words.
+fn days(
+    first: &str,
+    series: &[DaySeries],
+    summary: &str,
+    texts: Option<&Texts>,
+    out: &mut Vec<Line>,
+) {
+    let cells = |line: &mut Line, week: &[Option<DayState>]| {
+        for state in week {
+            let (sign, role) = state.map_or((" ", Role::Muted), day_sign);
+            line.spans.push(Span::new(format!(" {sign} "), role));
+        }
+    };
+    if let [one] = series {
+        for week in weeks(first, &one.days) {
+            let mut line = Line::of(" ", Role::Plain);
+            cells(&mut line, &week);
+            out.push(line);
+        }
+    } else {
+        let labels: Vec<String> = series.iter().map(|one| clean(&one.label)).collect();
+        let label_width = labels.iter().map(|label| width(label)).max().unwrap_or(0);
+        for (label, one) in labels.iter().zip(series) {
+            let mut line = Line::of(
+                format!("  {} ", pad(label, label_width, false)),
+                Role::Plain,
+            );
+            let week: Vec<Option<DayState>> = one.days.iter().copied().map(Some).collect();
+            cells(&mut line, &week);
+            out.push(line);
+        }
+    }
+    if let (Some(texts), true) = (texts, series.iter().any(|one| !one.days.is_empty())) {
+        let mut key = Line::of(" ", Role::Plain);
+        for state in [DayState::Done, DayState::Rest, DayState::Unsaid] {
+            let (sign, role) = day_sign(state);
+            key.spans.push(Span::new(format!(" {sign} "), role));
+            key.spans.push(Span::new(
+                format!("{} ", texts.t(state_key(state))),
+                Role::Muted,
+            ));
+        }
+        out.push(key);
+    }
+    out.push(Line::of(clean(summary), Role::Plain));
+}
+
+/// What a card opens, when it leads inside paapeOS.
+fn card_action(card: &Card) -> Option<LineAction> {
+    if card.url.is_some() {
+        return None;
+    }
+    match &card.target {
+        Some(target) if opens(target) => Some(LineAction::Place(target.clone())),
+        _ => card.module.map(LineAction::Open),
+    }
+}
+
 fn card(card: &Card, style: CardStyle, out: &mut Vec<Line>) {
     let mut title = Line::default();
     let (symbol, role) = match (&card.status, style) {
@@ -444,13 +584,13 @@ fn card(card: &Card, style: CardStyle, out: &mut Vec<Line>) {
             .spans
             .push(Span::new(format!("  {}", clean(&status.label)), role));
     }
-    if card.url.is_none() {
-        title.action = match &card.target {
-            Some(target) if opens(target) => Some(LineAction::Place(target.clone())),
-            _ => card.module.map(LineAction::Open),
-        };
-    }
+    title.action = card_action(card);
     out.push(title);
+    card_details(card, out);
+}
+
+/// The lines of a card under its first.
+fn card_details(card: &Card, out: &mut Vec<Line>) {
     if let Some(subtitle) = &card.subtitle {
         out.push(Line::of(format!("  {}", clean(subtitle)), Role::Plain));
     }
@@ -525,7 +665,7 @@ fn chart(
     style: ChartStyle,
     series: &[Series],
     summary: &str,
-    columns: usize,
+    (axis, columns): (Option<&Axis>, usize),
     out: &mut Vec<Line>,
 ) {
     heading(title, out);
@@ -560,6 +700,19 @@ fn chart(
             ],
             action: None,
         });
+    }
+    // The first and the last of its calendar periods, at the ends.
+    if let Some([first, .., last]) = axis.map(|axis| axis.labels.as_slice()) {
+        let (first, last) = (clean(first), clean(last));
+        let gap = times.min(room).saturating_sub(width(&first) + width(&last));
+        out.push(Line::of(
+            format!(
+                "{}{first}{}{last}",
+                " ".repeat(label_width + 4),
+                " ".repeat(gap.max(2))
+            ),
+            Role::Muted,
+        ));
     }
 }
 
@@ -665,11 +818,17 @@ fn search_command(target: &Target) -> String {
         Target::GameLibrary { .. } => "paapeos games --search TEXT".to_string(),
         Target::FileSearch { .. } => "paapeos files find TEXT".to_string(),
         Target::MediaAsk { .. } => r#"paapeos open '{"kind":"media_ask","q":"TEXT"}'"#.to_string(),
-        _ => format!(
-            "paapeos open '{}'",
-            clean(&serde_json::to_string(target).unwrap_or_default())
-        ),
+        _ => open_command(target),
     }
+}
+
+/// The command that shows `target`, any place the server knows.
+#[must_use]
+pub fn open_command(target: &Target) -> String {
+    format!(
+        "paapeos open '{}'",
+        clean(&serde_json::to_string(target).unwrap_or_default())
+    )
 }
 
 /// The command that runs `action` with what a form of an app fixes, and what
@@ -696,6 +855,69 @@ fn action_command(action: &str, fixed: &Map<String, Value>, fields: &[Field]) ->
     line
 }
 
+/// Whose screen it is and the places of its app (ADR 87), on a line each:
+/// the one shown is in brackets, so that no colour is needed to tell it.
+fn places(name: &str, places: &[PlaceLink], out: &mut Vec<Line>) {
+    out.push(Line::of(clean(name), Role::Muted));
+    if places.len() < 2 {
+        return;
+    }
+    let mut line = Line::default();
+    for (index, place) in places.iter().enumerate() {
+        if index > 0 {
+            line.spans.push(Span::new("  ", Role::Plain));
+        }
+        let title = clean(&place.title);
+        line.spans.push(if place.current {
+            Span::new(format!("[{title}]"), Role::Strong)
+        } else {
+            Span::new(title, Role::Accent)
+        });
+    }
+    out.push(line);
+}
+
+/// The main button of a screen (ADR 87), on a line of its own: Enter presses
+/// it, or it says the command that asks for what it needs. Nothing for a form
+/// this build does not send.
+fn main_button(form: &Block) -> Option<Line> {
+    let Block::Form {
+        command,
+        fields,
+        submit,
+        ..
+    } = form
+    else {
+        return None;
+    };
+    let label = clean(submit);
+    let asks = fields.iter().any(|field| field.kind != FieldKind::Hidden);
+    let pressed = |action| Line {
+        spans: vec![Span::new(format!("▶ {label}"), Role::Accent)],
+        action: Some(action),
+    };
+    match command {
+        Command::Open { target } => {
+            opens(target).then(|| pressed(LineAction::Place((**target).clone())))
+        }
+        Command::Call { confirm, .. } if !asks => Some(pressed(LineAction::Call {
+            label: label.clone(),
+            command: serde_json::to_value(command).ok()?,
+            confirm: confirm.as_deref().map(clean),
+        })),
+        Command::Call {
+            action, arguments, ..
+        } => Some(Line {
+            spans: vec![
+                Span::new(format!("▶ {label}: "), Role::Accent),
+                Span::new(action_command(action, arguments, fields), Role::Code),
+            ],
+            action: None,
+        }),
+        _ => None,
+    }
+}
+
 /// The lines of some blocks, with a blank line between blocks.
 #[must_use]
 pub fn blocks(blocks: &[Block]) -> Vec<Line> {
@@ -706,14 +928,48 @@ pub fn blocks(blocks: &[Block]) -> Vec<Line> {
 /// scaled to.
 #[must_use]
 pub fn blocks_in(blocks: &[Block], columns: usize) -> Vec<Line> {
+    drawn(blocks, columns, None)
+}
+
+/// As [`blocks`], for what may hold blocks of an app: the marks of its rows
+/// and the days of its boards are also said, in the words of `texts`.
+#[must_use]
+pub fn blocks_said(blocks: &[Block], texts: &Texts) -> Vec<Line> {
+    drawn(blocks, terminal_columns(), Some(texts))
+}
+
+fn drawn(blocks: &[Block], columns: usize, texts: Option<&Texts>) -> Vec<Line> {
     let mut out: Vec<Line> = Vec::new();
-    for block in blocks {
+    // On a screen of an app the main button stands first, whatever place its
+    // form has. Among the core's own blocks the form stays where it is, under
+    // the title that says whose it is.
+    let framed = matches!(blocks.first(), Some(Block::Places { .. }));
+    let main = blocks
+        .windows(2)
+        .position(|two| framed && matches!(two, [Block::Main, Block::Form { .. }]))
+        .and_then(|at| Some((at + 1, main_button(&blocks[at + 1])?)));
+    let (form, mut button) = main.map_or((None, None), |(at, line)| (Some(at), Some(line)));
+    for (nth, block) in blocks.iter().enumerate() {
+        if form == Some(nth) {
+            continue;
+        }
         let separated = !out.is_empty();
         if separated {
             out.push(Line::blank());
         }
         let before = out.len();
         match block {
+            Block::Places {
+                name,
+                places: links,
+                ..
+            } => {
+                places(name, links, &mut out);
+                if let Some(button) = button.take() {
+                    out.push(Line::blank());
+                    out.push(button);
+                }
+            }
             Block::Hero {
                 eyebrow,
                 headline,
@@ -756,6 +1012,10 @@ pub fn blocks_in(blocks: &[Block], columns: usize) -> Vec<Line> {
                 cards,
             } => {
                 heading(title, &mut out);
+                if cards.iter().any(|one| is_row(one, *style)) {
+                    rows(cards, columns, texts, &mut out);
+                    continue;
+                }
                 for (index, item) in cards.iter().enumerate() {
                     if index > 0 && !matches!(style, CardStyle::Poster | CardStyle::Shelf) {
                         out.push(Line::blank());
@@ -794,6 +1054,7 @@ pub fn blocks_in(blocks: &[Block], columns: usize) -> Vec<Line> {
                 style,
                 series,
                 summary,
+                axis,
                 ..
             } => chart(
                 title,
@@ -801,9 +1062,22 @@ pub fn blocks_in(blocks: &[Block], columns: usize) -> Vec<Line> {
                 *style,
                 series,
                 summary,
-                columns,
+                (axis.as_ref(), columns),
                 &mut out,
             ),
+            Block::Days {
+                title,
+                note,
+                first,
+                series,
+                summary,
+            } => {
+                heading(title, &mut out);
+                if let Some(note) = note {
+                    out.push(Line::of(clean(note), Role::Muted));
+                }
+                days(first, series, summary, texts, &mut out);
+            }
             // A search: the terminal does not fill it in, so it says which
             // command does.
             Block::Form {
@@ -871,6 +1145,15 @@ pub fn screen(screen: &Screen) -> Vec<Line> {
     out
 }
 
+/// As [`screen`], for one that may hold blocks of an app
+/// ([`blocks_said`]).
+#[must_use]
+pub fn screen_said(screen: &Screen, texts: &Texts) -> Vec<Line> {
+    let mut out = vec![Line::of(clean(&screen.title), Role::Heading), Line::blank()];
+    out.extend(blocks_said(&screen.blocks, texts));
+    out
+}
+
 /// How lines are written to a terminal or a pipe.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Paint {
@@ -927,7 +1210,7 @@ impl Paint {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use paapeos_core::presentation::ui::{Column, Fact, Meter, Status};
 
@@ -955,6 +1238,143 @@ mod tests {
              '{\"kind\":\"it\\u0027s \\u0024(due)\",\"month\":3}' bill=… sum=…\n"
         );
         assert!(blocks(&[form("study_add")]).is_empty());
+    }
+
+    /// A screen of an app: its frame, a row that opens a detail, and `form`
+    /// as its main button.
+    pub(crate) fn place(form: Block) -> Vec<Block> {
+        let target = |screen: &str, item: Option<&str>| Target::AppScreen {
+            app: "bookmarks".into(),
+            screen: screen.into(),
+            item: item.map(str::to_string),
+        };
+        let link = |title: &str, screen: &str, current| PlaceLink {
+            title: title.into(),
+            target: target(screen, None),
+            current,
+        };
+        vec![
+            Block::Places {
+                app: "bookmarks".into(),
+                name: "Bookmarks".into(),
+                icon: "apps".into(),
+                section: "apps".into(),
+                places: vec![link("All", "all", true), link("By site", "by_site", false)],
+            },
+            Block::Cards {
+                title: String::new(),
+                style: CardStyle::Row,
+                cards: vec![Card {
+                    title: "Docs".into(),
+                    target: Some(target("one", Some("b1"))),
+                    ..Card::default()
+                }],
+            },
+            Block::Main,
+            form,
+        ]
+    }
+
+    pub(crate) fn sends(fields: Vec<Field>) -> Block {
+        Block::Form {
+            title: "New".into(),
+            note: None,
+            command: Command::call("app.bookmarks.add", serde_json::json!({})),
+            fields,
+            submit: "Add".into(),
+            error: None,
+        }
+    }
+
+    #[test]
+    fn a_screen_of_an_app_says_its_places_and_its_main_button_first() {
+        let text = |blocks: &[Block]| Paint { color: false }.lines(&super::blocks(blocks));
+        let asks = sends(vec![Field::new("p.url", "Address", FieldKind::Text)]);
+        assert_eq!(
+            text(&place(asks)),
+            "Bookmarks\n[All]  By site\n\n\
+             ▶ Add: paapeos actions run app.bookmarks.add url=…\n\n• Docs\n"
+        );
+        let lines = super::blocks(&place(sends(Vec::new())));
+        assert_eq!(lines[3].plain(), "▶ Add");
+        assert!(matches!(lines[3].action, Some(LineAction::Call { .. })));
+        let row = lines.last().unwrap();
+        assert!(matches!(row.action, Some(LineAction::Place(_))), "{row:?}");
+        // Among the core's own blocks the form stays, under whose it is.
+        let mut section = place(sends(Vec::new()));
+        section.remove(0);
+        assert_eq!(
+            text(&section),
+            "• Docs\n\nNew\nAdd: paapeos actions run app.bookmarks.add\n"
+        );
+        // One place is no choice, and a form the mark does not know stays.
+        let mut one = place(sends(Vec::new()));
+        if let Block::Places { places, .. } = &mut one[0] {
+            places.truncate(1);
+        }
+        one.remove(2);
+        assert_eq!(
+            text(&one),
+            "Bookmarks\n\n• Docs\n\nNew\nAdd: paapeos actions run app.bookmarks.add\n"
+        );
+    }
+
+    #[test]
+    fn a_row_says_its_mark_and_ends_with_its_value() {
+        let texts = Texts::new(paapeos_core::presentation::i18n::Lang::Pt);
+        let row = |title: &str, mark, value: Option<&str>| Card {
+            title: title.into(),
+            mark,
+            value: value.map(Into::into),
+            ..Card::default()
+        };
+        let list = Block::Cards {
+            title: "Hoje".into(),
+            style: CardStyle::Row,
+            cards: vec![
+                row("Caminhar", Some(Mark::Todo), Some("3 de 5")),
+                row("Ler", Some(Mark::Done), Some("20 min")),
+                row("Dormir", Some(Mark::Active), None),
+                row("Consulta", Some(Mark::Waiting), Some("sexta")),
+            ],
+        };
+        let said = drawn(std::slice::from_ref(&list), 80, Some(&texts));
+        assert_eq!(
+            Paint { color: false }.lines(&said),
+            "Hoje\n\
+             ○ A fazer  Caminhar     3 de 5\n\
+             ● Feito  Ler            20 min\n\
+             ◉ Ativo  Dormir\n\
+             ◌ Aguardando  Consulta  sexta\n"
+        );
+    }
+
+    #[test]
+    fn a_board_of_days_is_three_shapes_and_its_words() {
+        use DayState::{Done, Rest, Unsaid};
+        let texts = Texts::new(paapeos_core::presentation::i18n::Lang::En);
+        let board = |series| Block::Days {
+            title: "Walks".into(),
+            note: None,
+            first: "2027-04-17".into(),
+            series,
+            summary: "Said in words.".into(),
+        };
+        let one = |label: &str, days: &[DayState]| DaySeries {
+            label: label.into(),
+            days: days.to_vec(),
+        };
+        let shown =
+            |series| Paint { color: false }.lines(&drawn(&[board(series)], 80, Some(&texts)));
+        // A Saturday, a Sunday, and the Monday under them.
+        assert_eq!(
+            shown(vec![one("", &[Done, Rest, Unsaid])]),
+            "Walks\n                 ■  ▬\n  □\n  ■ Done  ▬ Rest  □ No record\nSaid in words.\n"
+        );
+        assert_eq!(
+            shown(vec![one("Walk", &[Done, Done]), one("Read", &[Rest])]),
+            "Walks\n  Walk  ■  ■\n  Read  ▬\n  ■ Done  ▬ Rest  □ No record\nSaid in words.\n"
+        );
     }
 
     #[test]
@@ -999,6 +1419,7 @@ mod tests {
                 },
             ],
             summary: "Down: Now 5 Mbit/s. Up: Now 5 Mbit/s.".into(),
+            axis: None,
         };
         let at = |columns| {
             let lines = blocks_in(std::slice::from_ref(&chart), columns);
@@ -1032,6 +1453,7 @@ mod tests {
                 points: vec![Some(5.0); 96],
             }],
             summary: "Now 5.".into(),
+            axis: None,
         };
         let panel = crate::tui::view::WIDE_WIDTH - crate::tui::view::SIDEBAR_WIDTH - 4;
         for columns in [96, 100, 200] {
@@ -1053,6 +1475,7 @@ mod tests {
                 points: day.to_vec(),
             }],
             summary: "Now 5.".into(),
+            axis: None,
         };
         assert_eq!(
             Paint { color: false }.lines(&blocks_in(&[few], 80)),

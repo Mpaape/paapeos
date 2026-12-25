@@ -9,7 +9,8 @@ use paapeos_core::presentation::ui::Block;
 /// its `blocks`.
 ///
 /// paapeOS writes the fields again from what the manifest declares, asks the
-/// question, and puts the app's name before `title`. Of a field it reads only
+/// question, and puts the app's name before `title` where the form stands
+/// among blocks of its own. Of a field it reads only
 /// the `value`, the `hint` and the words for each option of a `choice`: change
 /// those in the block before answering with it. What the person must not
 /// change goes in the command's `arguments`, and is then no field. paapeOS

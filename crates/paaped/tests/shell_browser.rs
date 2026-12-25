@@ -2344,6 +2344,98 @@ fn tap_on(browser: &mut Browser, of: &str) {
     browser.tap(x, y);
 }
 
+/// What an app says at a glance (ADR 87), on a small phone in Portuguese: a
+/// row has its mark and its value, a reader hears the mark by its name, the
+/// board of days is also in words, and the chart has days and no instants.
+fn walk_marks(browser: &mut Browser, base: &str) {
+    browser.open(&format!("{base}/shell"));
+    home(browser);
+    open_window(browser, "module:apps");
+    let row = "document.querySelector('#wins .wb .c-line .card')";
+    browser.wait_for(
+        "a row with its mark and its value",
+        &format!(
+            "{row}?.querySelector('svg.mk-todo') && {row}.querySelector('.vh').textContent === 'A fazer' && {row}.querySelector('.cv').textContent.includes('example.org')"
+        ),
+    );
+    browser.wait_for(
+        "the icon of a site",
+        "document.querySelector('#wins .wb .c-line .ic.g-files svg path')",
+    );
+    let board = "document.querySelector('#wins .wb .dg')";
+    let words = browser.eval(&format!(
+        "{board}.closest('.blk').querySelector('p.note:last-child').textContent"
+    ));
+    let words = words.as_str().expect("the summary").to_owned();
+    assert!(words.contains(" de 28 dias feitos, "), "{words}");
+    let first =
+        browser.eval("document.querySelector('#wins .wb .chart-times.each span').textContent");
+    let first = first.as_str().expect("the first label").to_owned();
+    let month = first.split_once(' ').map(|(_, month)| month);
+    assert!(
+        month
+            .is_some_and(|month| "jan fev mar abr mai jun jul ago set out nov dez".contains(month)),
+        "{first}"
+    );
+    let tree = browser.call("Accessibility.getFullAXTree", serde_json::json!({}));
+    let tree = tree.to_string();
+    for said in ["\"A fazer\"", words.as_str()] {
+        assert!(
+            tree.contains(said),
+            "{said} is not in the tree a reader has"
+        );
+    }
+    for (what, name) in [
+        (row, "rows"),
+        (board, "days"),
+        (
+            "document.querySelector('#wins .wb .chart-times.each')",
+            "axis",
+        ),
+    ] {
+        browser.eval(&format!("{what}.scrollIntoView({{ block: 'center' }})"));
+        browser.shot(&format!("360-marks-{name}"));
+    }
+    assert_eq!(
+        browser.eval("(b => b.scrollWidth <= b.clientWidth)(document.querySelector('#wins .wb'))"),
+        true,
+        "something is wider than the window"
+    );
+    browser.nothing_went_wrong("360: the marks of an app");
+
+    // The screen a notice leads to holds the same rows, in a window and as a page.
+    let opens = "[...document.querySelectorAll('#wins .wb [data-kind=app_screen]')].find(b => b.textContent.includes('Para ler'))";
+    browser.wait_for("the row of the screen", opens);
+    browser.eval(&format!("{opens}.click()"));
+    // The seven it began with, and the two the walk of the form added.
+    let marked = |list: &str| {
+        format!(
+            "[...document.querySelectorAll('{list}')].length === 9 && document.querySelector('{list}').textContent.startsWith('A fazer')"
+        )
+    };
+    browser.wait_for(
+        "the rows of the screen",
+        &marked(".appw .place .c-line .card"),
+    );
+    browser.shot("360-marks-screen");
+    for (width, phone) in [(360, true), (1280, false)] {
+        browser.emulate(width, 800, phone, false);
+        browser.open(&format!("{base}/apps/bookmarks/screens/unread"));
+        browser.wait_for("the rows of the page", &marked(".place-blocks .rows .card"));
+        assert_eq!(sticking_out(browser), "", "at {width}");
+        browser.shot(&format!("{width}-marks-page"));
+        browser.open(&format!("{base}/apps"));
+        browser.wait_for(
+            "the board of the page",
+            "document.querySelector('table.days .day.done')",
+        );
+        assert_eq!(sticking_out(browser), "", "at {width}");
+        browser.eval("document.querySelector('table.days').scrollIntoView({ block: 'center' })");
+        browser.shot(&format!("{width}-marks-section"));
+    }
+    browser.nothing_went_wrong("the pages of the marks of an app");
+}
+
 /// What the app refuses is read under the field it names, in the window it
 /// was sent from, with what was typed; corrected, it is saved. Then the same
 /// on the page, without a script. In Portuguese, on a phone.
@@ -2686,6 +2778,215 @@ fn the_shell_walks_without_an_error_at_a_desktops_and_a_phones_size() {
     walk_kept_height(&mut browser, &lab.url);
     walk_gone_and_yes_or_no(&mut browser, &lab.url);
     walk_form_answers(&mut browser, &lab.url);
+    browser.emulate(360, 640, true, false);
+    walk_marks(&mut browser, &lab.url);
+    walk_places(&mut browser, &lab.url);
+}
+
+/// Opens the bookmarks app by its own icon, among all the apps, and waits for
+/// its first place.
+fn open_bookmarks(browser: &mut Browser, base: &str) {
+    browser.open(&format!("{base}/shell"));
+    home(browser);
+    browser.click("all the apps", "#dock [data-sys='launcher']");
+    browser.click("the app's icon", "#layers [data-key='app:bookmarks']");
+    browser.wait_for(
+        "the first place of the app",
+        "document.querySelector('.appw .pbar [aria-current=page]')?.textContent === 'Todos' && document.querySelector('.appw .place .c-row button.card')",
+    );
+}
+
+/// The screens of an app's own (ADR 87), in Portuguese: from its icon to its
+/// first place, the bar, a row that opens a detail, and the main button. On a
+/// small phone, then on a computer, then with the keyboard alone, then
+/// without a script.
+fn walk_places(browser: &mut Browser, base: &str) {
+    let row = |n: u32| {
+        format!(
+            "[...document.querySelectorAll('.appw .wb .c-row button.card')].find(b => b.textContent.includes('Page {n}'))"
+        )
+    };
+    let at_rest = "document.getAnimations().every(a => a.playState !== 'running' || a.effect.getComputedTiming().iterations === Infinity)";
+    let sheet = "document.querySelector('.appw .psheet')";
+
+    browser.emulate(360, 640, true, false);
+    open_bookmarks(browser, base);
+    browser.wait_for("the window at rest", at_rest);
+    browser.shot("360-app-place");
+    let sits = browser.eval(
+        "(() => { const m = document.querySelector('.appw .mainb').getBoundingClientRect(), b = document.querySelector('.appw .pbar').getBoundingClientRect(); \
+         return [m.height >= 56, m.left >= 20 && m.right <= innerWidth - 20, m.bottom <= b.top, b.bottom <= innerHeight + 1, b.height >= 72]; })()",
+    );
+    assert_eq!(
+        sits,
+        serde_json::json!([true, true, true, true, true]),
+        "the main button above the bar, both in the window"
+    );
+    assert_eq!(
+        browser.eval("document.querySelector('.appw .pbar').getAttribute('aria-label')"),
+        "Telas de Favoritos"
+    );
+    assert_eq!(
+        browser.eval("document.querySelector('.appw .tt').textContent"),
+        "Favoritos",
+        "the window has the app's name"
+    );
+    tap_on(
+        browser,
+        "document.querySelectorAll('.appw .pbar button')[1]",
+    );
+    browser.wait_for(
+        "the second place",
+        "document.querySelector('.appw .pbar [aria-current=page]')?.textContent === 'Por site' && document.querySelector('.appw .c-row .cmt')",
+    );
+    browser.wait_for("the window at rest", at_rest);
+    browser.shot("360-app-second-place");
+    std::thread::sleep(Duration::from_millis(1100));
+    tap_on(
+        browser,
+        "document.querySelectorAll('.appw .pbar button')[0]",
+    );
+    browser.wait_for("the first place again", &row(1));
+
+    // A row opens a sheet over the list, which Esc and the system's back close.
+    for by_back in [false, true] {
+        browser.eval(&format!("{}.scrollIntoView({{ block: 'center' }})", row(1)));
+        std::thread::sleep(Duration::from_millis(1100));
+        tap_on(browser, &row(1));
+        browser.wait_for(
+            "the detail over the list",
+            &format!("{sheet}?.textContent.includes('https://example.org/1')"),
+        );
+        assert_eq!(
+            browser.eval(&format!(
+                "[{sheet}.getAttribute('role'), {sheet}.getAttribute('aria-modal'), document.getElementById({sheet}.getAttribute('aria-labelledby')).textContent, \
+                 {sheet}.contains(document.activeElement), document.querySelector('.appw>.wb').inert]"
+            )),
+            serde_json::json!(["dialog", "true", "Favorito", true, true])
+        );
+        browser.wait_for("the sheet at rest", at_rest);
+        if by_back {
+            browser.eval("history.back()");
+        } else {
+            browser.shot("360-app-detail");
+            browser.key("Escape", 27, 0);
+        }
+        browser.wait_for("the list again", &format!("!{sheet}"));
+        browser.wait_for(
+            "the focus on the row",
+            &format!("document.activeElement === {}", row(1)),
+        );
+    }
+
+    // The main button: it shows what is still to fill in, then asks and sends.
+    let press = "document.querySelector('.appw .mainb')";
+    std::thread::sleep(Duration::from_millis(1100));
+    tap_on(browser, press);
+    let title = "document.querySelector('.appw [name=\"p.title\"]')";
+    browser.wait_for(
+        "the field left empty",
+        &format!("document.activeElement === {title}"),
+    );
+    browser.type_text("Manual");
+    browser.eval("(() => { const u = document.querySelector('.appw [name=\"p.url\"]'); u.focus(); u.select(); })()");
+    browser.type_text("https://manual.example.org/");
+    tap_on(browser, press);
+    browser.wait_for(
+        "the question, by the button",
+        "document.querySelector('.appw .pact .confirm .btn.acc')",
+    );
+    browser.shot("360-app-main-button");
+    tap_on(
+        browser,
+        "document.querySelector('.appw .pact .confirm .btn.acc')",
+    );
+    browser.wait_for(
+        "the new row",
+        "[...document.querySelectorAll('.appw .c-row .ct')].some(t => t.textContent === 'Manual')",
+    );
+    browser.nothing_went_wrong("the places of an app on a phone");
+
+    // A computer: the first detail is open beside the list.
+    browser.emulate(1280, 800, false, false);
+    open_bookmarks(browser, base);
+    let panel = "document.querySelector('.appw .panel-in')";
+    browser.wait_for(
+        "the first detail beside the list",
+        &format!("{panel}?.querySelector('.tw') && document.querySelector('.appw .c-row [aria-current=true]')"),
+    );
+    browser.wait_for("the window at rest", at_rest);
+    browser.shot("1280-app-place");
+    assert_eq!(
+        browser.eval(&format!(
+            "(() => {{ const p = {panel}.getBoundingClientRect(), l = document.querySelector('.appw .place').getBoundingClientRect(), b = document.querySelector('.appw .pbar').getBoundingClientRect(), h = document.querySelector('.appw .ph .h1').getBoundingClientRect(); \
+             return [{panel}.getAttribute('role'), p.left >= l.right, Math.abs(p.top - l.top) < 40, b.left > h.right, {panel}.contains(document.activeElement)]; }})()"
+        )),
+        serde_json::json!(["region", true, true, true, false])
+    );
+    browser.eval(&format!("{}.focus()", row(2)));
+    browser.enter();
+    browser.wait_for(
+        "another row takes its place",
+        &format!("{panel}?.textContent.includes('https://example.org/2') && {}.getAttribute('aria-current') === 'true' && {panel}.contains(document.activeElement)", row(2)),
+    );
+    browser.key("Escape", 27, 0);
+    browser.wait_for(
+        "the panel closed, and the focus on its row",
+        &format!("!{panel} && document.activeElement === {}", row(2)),
+    );
+
+    // Two places asked for at once: the last one is drawn, and stays.
+    browser.eval("document.querySelectorAll('.appw .pbar button').forEach((b, i, all) => all[1 - i].click())");
+    browser.wait_for(
+        "the last place asked for, with its first detail",
+        &format!("{panel}?.querySelector('.tw') && document.querySelector('.appw .pbar [aria-current=page]')?.textContent === 'Todos' && document.querySelector('.appw .ph .h1').textContent === 'Todos'"),
+    );
+    browser.eval("document.querySelectorAll('.appw .pbar button').forEach(b => b.click())");
+    browser.wait_for(
+        "the other one, which has no detail",
+        &format!("!{panel} && document.querySelector('.appw .pbar [aria-current=page]')?.textContent === 'Por site' && document.querySelector('.appw .ph .h1').textContent === 'Por site'"),
+    );
+    browser.eval("document.querySelectorAll('.appw .pbar button')[0].click()");
+    browser.wait_for(
+        "the first place again",
+        &format!("{panel}?.querySelector('.tw')"),
+    );
+    browser.eval(&format!("{panel}.querySelector('.wc').click()"));
+    browser.wait_for("the panel closed", &format!("!{panel}"));
+
+    // With the keyboard alone, every place and the main button.
+    browser.eval("document.querySelector('.appw').focus()");
+    let mut reached = Vec::new();
+    for _ in 0..40 {
+        browser.key("Tab", 9, 0);
+        let at = browser.eval("document.activeElement.textContent.trim()");
+        reached.push(at.as_str().unwrap_or_default().to_owned());
+    }
+    for name in ["Todos", "Por site", "Adicionar um favorito"] {
+        assert!(
+            reached.iter().any(|at| at == name),
+            "{name} is not reached: {reached:?}"
+        );
+    }
+    browser.nothing_went_wrong("the places of an app on a computer");
+
+    // The same place as a page.
+    for (width, phone) in [(360, true), (1280, false)] {
+        browser.emulate(width, 800, phone, false);
+        browser.open(&format!("{base}/apps/bookmarks/screens/all"));
+        browser.wait_for(
+            "the page of a place",
+            "document.readyState === 'complete' && document.querySelector('.place-bar [aria-current=page]') && document.querySelector('.place-act')",
+        );
+        assert_eq!(sticking_out(browser), "", "at {width}");
+        assert_eq!(
+            browser.eval("(r => r.top >= 0 && r.bottom <= innerHeight)(document.querySelector('.place-act').getBoundingClientRect())"),
+            true,
+            "the main button is not in the window at {width}"
+        );
+        browser.shot(&format!("{width}-app-page"));
+    }
+    browser.nothing_went_wrong("the pages of an app");
 }
 
 /// What sticks out of the screen on the page that is open, if anything: the
@@ -4044,6 +4345,7 @@ fn walk_a_request(
         assert!(line.contains(said), "{said}: {line}");
     }
     home.shot(&format!("{}-approved", size.0));
+    leaves_the_password_for_later(other);
     other.wait_for(
         "the home of the other device",
         "location.pathname === '/shell' && window.paapeosShell && paapeosShell.look",
@@ -4065,6 +4367,16 @@ fn walk_a_request(
          && document.querySelector('h1')?.textContent === 'Acesso removido'",
     );
     other.shot(&format!("{}-removed", size.0));
+}
+
+/// Whoever is let in without a password is offered one before their home
+/// (ADR 89).
+fn leaves_the_password_for_later(other: &mut Browser) {
+    other.wait_for(
+        "the offer of a password",
+        "location.pathname === '/password' && document.querySelector('.acts a.button')",
+    );
+    other.eval("document.querySelector('.acts a.button').click()");
 }
 
 fn walk_another_device(home: &mut Browser, other: &mut Browser, size: (u32, u32)) {
@@ -4100,6 +4412,7 @@ fn walk_another_device(home: &mut Browser, other: &mut Browser, size: (u32, u32)
         "the line that says so",
         "document.querySelector('#notice[data-kind=approved]:not([hidden])')",
     );
+    leaves_the_password_for_later(other);
     other.wait_for(
         "the home of the new device",
         "location.pathname === '/shell'",
@@ -4140,6 +4453,7 @@ fn walk_an_invitation(home: &mut Browser, other: &mut Browser, size: (u32, u32))
     );
     other.shot(&format!("{}-invitation", size.0));
     other.click("Sign in", "form[data-enrol] button");
+    leaves_the_password_for_later(other);
     other.wait_for(
         "the home of who was invited",
         "location.pathname === '/shell'",

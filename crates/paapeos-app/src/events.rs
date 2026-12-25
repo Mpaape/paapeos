@@ -414,7 +414,7 @@ impl Notifier {
 
     /// Writes `notice` directly into the notification centre `owner`, a
     /// person's [`state_key`](paapeos_core::roster::state_key), whatever they
-    /// subscribed to.
+    /// subscribed to; answers with its id there.
     ///
     /// # Errors
     ///
@@ -424,11 +424,32 @@ impl Notifier {
         owner: &str,
         notice: EventKind,
         now: u64,
-    ) -> ProviderResult<()> {
+    ) -> ProviderResult<u64> {
         self.store
             .notify_one(owner, notice, now, NOTIFICATIONS_KEPT)
             .await
-            .map(|_| ())
+    }
+
+    /// The notification centres of who said yes to what `app` tells them
+    /// alone ([`Topic::Mine`]).
+    pub(crate) async fn chose_mine(&self, app: &AppId) -> ProviderResult<Vec<String>> {
+        let wanted = Topic::Mine(app.clone());
+        let mut centres = self.store.subscribers().await?;
+        centres.retain(|(_, topics)| topics.contains(&wanted));
+        Ok(centres.into_iter().map(|(centre, _)| centre).collect())
+    }
+
+    /// Takes back every yes to what `app` tells one person: another app of
+    /// the same id is not the one they said it to.
+    pub(crate) async fn forget_mine(&self, app: &AppId) -> ProviderResult<()> {
+        let gone = Topic::Mine(app.clone());
+        for (centre, mut topics) in self.store.subscribers().await? {
+            if topics.contains(&gone) {
+                topics.retain(|topic| *topic != gone);
+                self.store.set_subscriptions(&centre, topics).await?;
+            }
+        }
+        Ok(())
     }
 
     /// Writes `notice` directly into the centre of every operator of the
@@ -554,7 +575,7 @@ impl Notifier {
         }
         if let Some(unknown) = topics.iter().find(|t| matches!(t, Topic::Unknown(_))) {
             return Err(SubscriptionError::Invalid(format!(
-                "\"{unknown}\" is not a topic: health, actions, apps, tasks, attention, media or app:<app id>"
+                "\"{unknown}\" is not a topic: health, actions, apps, tasks, attention, media, app:<app id> or mine:<app id>"
             )));
         }
         if let Some(repeated) = topics
@@ -642,4 +663,5 @@ mod readers;
 mod tests;
 
 pub use pool::{publishing_pool, PublishingAuditLog, PublishingPoolStore};
+pub(crate) use readers::owner_name;
 pub use readers::Readers;

@@ -50,7 +50,7 @@ pub(crate) fn clean(text: &str, max: usize) -> String {
 
 /// `template` with each `{name}` replaced by its value, in one pass: a value
 /// that looks like a placeholder stays as it is.
-fn fill(template: &str, values: &[(&str, &str)]) -> String {
+pub(crate) fn fill(template: &str, values: &[(&str, &str)]) -> String {
     let mut out = String::new();
     let mut rest = template;
     while let Some(open) = rest.find('{') {

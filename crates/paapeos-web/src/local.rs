@@ -16,6 +16,7 @@ use axum::http::{header, Method, StatusCode};
 use axum::response::{IntoResponse, Response};
 use axum::Json;
 use paapeos_app::device_login::{DeviceError, Waiting};
+use paapeos_app::passwords::PasswordError;
 use paapeos_core::model::{time, Role};
 use paapeos_core::session::SessionKind;
 use serde::{Deserialize, Serialize};
@@ -29,6 +30,8 @@ pub const SCHEME: &str = "Local ";
 pub const LISTED: usize = 3;
 /// The largest body these routes read.
 const BODY: usize = 4096;
+/// Whose word a password set here is by, in the audit log.
+const SERVER: &str = "server";
 
 /// `GET /local/v1/requests`: how the server stands and what waits.
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -114,6 +117,15 @@ pub struct ApproveBody {
     pub user: Option<String>,
 }
 
+/// `POST /local/v1/password`: the new password of a user (ADR 89).
+#[derive(Clone, Serialize, Deserialize)]
+pub struct PasswordBody {
+    /// The user, by the name everything records.
+    pub user: String,
+    /// The password.
+    pub password: String,
+}
+
 /// Answers a request of the server's own command ([`is_the_command`]).
 pub(crate) async fn answer(state: Shared, request: Request) -> Response {
     let route = request.uri().path().trim_start_matches(PREFIX).to_string();
@@ -125,6 +137,10 @@ pub(crate) async fn answer(state: Shared, request: Request) -> Response {
         },
         (Method::POST, "approve") => match body(request).await {
             Some(body) => approved(&state, body).await,
+            None => StatusCode::BAD_REQUEST.into_response(),
+        },
+        (Method::POST, "password") => match body(request).await {
+            Some(body) => password(&state, body).await,
             None => StatusCode::BAD_REQUEST.into_response(),
         },
         _ => StatusCode::NOT_FOUND.into_response(),
@@ -219,6 +235,24 @@ async fn approved(state: &Shared, body: ApproveBody) -> Response {
             StatusCode::NO_CONTENT.into_response()
         }
         Err(error) => refused(&error),
+    }
+}
+
+async fn password(state: &Shared, body: PasswordBody) -> Response {
+    let set = state
+        .auth
+        .set_password(SERVER, &body.user, &body.password)
+        .await;
+    match set {
+        Ok(true) => StatusCode::NO_CONTENT.into_response(),
+        Ok(false) => StatusCode::GONE.into_response(),
+        Err(error) => {
+            let status = match error {
+                PasswordError::Unavailable(_) => StatusCode::SERVICE_UNAVAILABLE,
+                _ => StatusCode::UNPROCESSABLE_ENTITY,
+            };
+            (status, error.to_string()).into_response()
+        }
     }
 }
 

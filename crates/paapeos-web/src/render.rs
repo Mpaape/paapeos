@@ -12,11 +12,13 @@ use axum::http::Uri;
 use maud::{html, Html};
 use paapeos_core::model::{time, Health};
 use paapeos_core::presentation::chart::{height, scale, with_unit};
+use paapeos_core::presentation::days::{day_names, state_key, weeks, SHORT_DAYS};
 use paapeos_core::presentation::format::timestamp;
 use paapeos_core::presentation::i18n::Lang;
+use paapeos_core::presentation::icons::mark_key;
 use paapeos_core::presentation::ui::{
-    Block, Card, CardStyle, Cell, ChartStyle, Command, Field, FieldKind, LogLine, Screen, Series,
-    Stream, Target, Tone,
+    Axis, Block, Card, CardStyle, Cell, ChartStyle, Command, DaySeries, DayState, Field, FieldKind,
+    LogLine, Screen, Series, Stream, Target, Tone,
 };
 
 /// Where every command and form of a screen is posted, but a restart.
@@ -339,13 +341,21 @@ fn poster(card: &Card) -> Html {
 }
 
 fn panel(cx: &Ctx, card: &Card) -> Html {
-    panel_with(cx, card, |item| meter(cx, &item.label, item.percent))
+    panel_with(cx, card, false, |item| meter(cx, &item.label, item.percent))
+}
+
+/// A row (ADR 87): its mark by name before its title, and its value at the
+/// end. The icon is a drawing of the shell's: here it is not said.
+fn row(cx: &Ctx, card: &Card) -> Html {
+    panel_with(cx, card, true, |item| {
+        crate::views::progress(&item.label, item.percent)
+    })
 }
 
 /// A title that is watched (ADR 64): a panel whose bars say how far it was,
 /// which is never too full.
 fn watched(cx: &Ctx, card: &Card) -> Html {
-    panel_with(cx, card, |item| {
+    panel_with(cx, card, false, |item| {
         crate::views::progress(&item.label, item.percent)
     })
 }
@@ -353,18 +363,23 @@ fn watched(cx: &Ctx, card: &Card) -> Html {
 fn panel_with(
     cx: &Ctx,
     card: &Card,
+    is_row: bool,
     bar: impl Fn(&paapeos_core::presentation::ui::Meter) -> Html,
 ) -> Html {
+    let mark = card.mark.filter(|_| is_row).and_then(mark_key);
+    let value = card.value.as_ref().filter(|_| is_row);
     html! {
         article class="card" {
             @if let Some(image) = card.own_image() { img class="card-art" src=(image) alt="" loading="lazy" decoding="async"; }
             header class="card-head" {
                 h3 {
+                    @if let Some(mark) = mark { span class="row-mark" { (cx.t(mark)) } " " }
                     @match &href(card) {
                         Some(url) => { a href=(url) rel="noopener noreferrer" { (card.title) } },
                         None => { (card.title) },
                     }
                 }
+                @if let Some(value) = value { span class="row-value" { (value) } }
                 @if let Some(status) = &card.status { (status_pill(status.health, &status.label)) }
             }
             @if let Some(eyebrow) = &card.eyebrow { p class="card-kind" { (eyebrow) } }
@@ -533,7 +548,8 @@ pub(crate) fn block(cx: &Ctx, block: &Block) -> Html {
                             CardStyle::Poster | CardStyle::Shelf => { (poster(item)) },
                             CardStyle::Panel => { (panel(cx, item)) },
                             CardStyle::Alert => { (alert(item)) },
-                            CardStyle::Feature | CardStyle::Still | CardStyle::Row | CardStyle::News => {
+                            CardStyle::Row => { (row(cx, item)) },
+                            CardStyle::Feature | CardStyle::Still | CardStyle::News => {
                                 (watched(cx, item))
                             },
                             _ => { (panel(cx, item)) },
@@ -595,15 +611,30 @@ pub(crate) fn block(cx: &Ctx, block: &Block) -> Html {
             step,
             series,
             summary,
+            axis,
         } => html! {
             section class="shelf" {
                 (heading(title))
                 @if let Some(note) = note { p class="note" { (note) } }
                 // Never a picture without its numbers in words.
                 @if !summary.is_empty() {
-                    (plot(cx.lang, unit, *style, (*start, *step), series, summary))
+                    (plot(cx.lang, unit, *style, (*start, *step), axis.as_ref(), series, summary))
                     p class="note" { (summary) }
                 }
+            }
+        },
+        Block::Days {
+            title,
+            note,
+            first,
+            series,
+            summary,
+        } => html! {
+            section class="shelf" {
+                (heading(title))
+                @if let Some(note) = note { p class="note" { (note) } }
+                (days(cx, first, series))
+                p class="note" { (summary) }
             }
         },
         // A kind of block this front end does not know yet draws nothing.
@@ -672,6 +703,7 @@ fn plot(
     unit: &str,
     style: ChartStyle,
     (start, step): (u64, u32),
+    axis: Option<&Axis>,
     series: &[Series],
     summary: &str,
 ) -> Html {
@@ -702,9 +734,85 @@ fn plot(
                 }
             }
             span { (with_unit(lang, range.0, unit)) }
-            div class="chart-times" {
-                span { (time_of(0)) }
-                span { (time_of(times.saturating_sub(1))) }
+            @match axis {
+                // Calendar periods, by name: each under its point when they
+                // are all there.
+                Some(axis) => {
+                    div class=(match axis.labels.len() {
+                        each if each == times && each > 7 => "chart-times each many",
+                        each if each == times && each > 1 => "chart-times each",
+                        _ => "chart-times",
+                    }) {
+                        @for name in &axis.labels { span { (name) } }
+                    }
+                },
+                None => {
+                    div class="chart-times" {
+                        span { (time_of(0)) }
+                        span { (time_of(times.saturating_sub(1))) }
+                    }
+                },
+            }
+        }
+    }
+}
+
+/// A day of a board: a shape for the eye, and its word for a reader.
+fn day(cx: &Ctx, state: DayState) -> Html {
+    let key = state_key(state);
+    let class = match key {
+        "days.done" => "day done",
+        "days.rest" => "day rest",
+        _ => "day",
+    };
+    html! { span class=(class) { span class="sr-only" { (cx.t(key)) } } }
+}
+
+/// A board of days (ADR 87): the weeks of one series, Monday first, or a
+/// line for each of several, under the short names of the days; then what
+/// each shape is. Nothing when no day is in it.
+fn days(cx: &Ctx, first: &str, series: &[DaySeries]) -> Html {
+    let count = series.iter().map(|one| one.days.len()).max().unwrap_or(0);
+    if count == 0 {
+        return html! {};
+    }
+    let several = series.len() > 1;
+    let mut names = day_names(first, count.min(7));
+    names.resize(7, "");
+    html! {
+        table class="days" {
+            thead {
+                tr {
+                    @if several {
+                        td {}
+                        @for name in &names { th scope="col" { @if !name.is_empty() { (cx.t(name)) } } }
+                    } @else {
+                        @for name in SHORT_DAYS { th scope="col" { (cx.t(name)) } }
+                    }
+                }
+            }
+            tbody {
+                @if several {
+                    @for one in series {
+                        tr {
+                            th scope="row" { (one.label) }
+                            @for at in 0..7 {
+                                td { @if let Some(state) = one.days.get(at) { (day(cx, *state)) } }
+                            }
+                        }
+                    }
+                } @else {
+                    @for week in weeks(first, &series[0].days) {
+                        tr {
+                            @for state in week { td { @if let Some(state) = state { (day(cx, state)) } } }
+                        }
+                    }
+                }
+            }
+        }
+        ul class="days-key" aria-hidden="true" {
+            @for state in [DayState::Done, DayState::Rest, DayState::Unsaid] {
+                li { (day(cx, state)) (cx.t(state_key(state))) }
             }
         }
     }
@@ -821,6 +929,26 @@ fn form(
             }
         };
     };
+    html! {
+        section class="shelf" {
+            (heading(title))
+            @if let Some(note) = note { p class="note" { (note) } }
+            form class="form" method="post" action=(COMMAND_PATH) {
+                (form_body((csrf, &json), command, fields, error))
+                (form_actions(cx, command, submit, None))
+            }
+        }
+    }
+}
+
+/// What a form holds before its button: the command and the session's token,
+/// its fields, and what is wrong.
+fn form_body(
+    (csrf, json): (&str, &str),
+    command: &Command,
+    fields: &[Field],
+    error: Option<&str>,
+) -> Html {
     // What is said of the whole form is read where it is sent; that some
     // fields are wrong, before them.
     let marked = fields.iter().any(|field| field.error.is_some());
@@ -830,37 +958,147 @@ fn form(
         }
     };
     html! {
+        @if marked { (why) }
+        input type="hidden" name="csrf" value=(csrf);
+        input type="hidden" name="command" value=(json);
+        (back(command))
+        (field_groups(fields))
+        @if !marked { (why) }
+    }
+}
+
+/// The button that sends a form, behind its question when it has one. `of` is
+/// the id of the form when the button does not stand inside it.
+fn form_actions(cx: &Ctx, command: &Command, submit: &str, of: Option<&str>) -> Html {
+    html! {
+        div class="form-actions" {
+            @if let Some(confirm) = confirmation(cx, submit, None, command) {
+                // Asked first: the button that sends is behind it. Enter
+                // in a field presses a form's first button, even one that
+                // is not shown: this one, which does nothing.
+                button type="submit" form=[of] disabled hidden {}
+                details class="confirm" {
+                    summary class="button primary" { (submit) }
+                    div class="confirm-pop" role="group" aria-label=(confirm.question) {
+                        p class="confirm-title" { (confirm.question) }
+                        @if !confirm.hint.is_empty() { p class="hint" { (confirm.hint) } }
+                        button type="submit" form=[of] class=(confirm.yes_class()) { (confirm.yes) }
+                    }
+                }
+            } @else {
+                button type="submit" form=[of] class="button primary" { (submit) }
+            }
+        }
+    }
+}
+
+/// The id of the form that is the main button of its page.
+const MAIN_FORM: &str = "main-form";
+
+/// The main button of a screen of an app (ADR 87): what a person fills in,
+/// which stands where the form does, and the button, which the page keeps at
+/// the foot of the window. `None` for a block that is no form, or without a
+/// session.
+fn main_button(cx: &Ctx, item: &Block) -> Option<(Option<Html>, Html)> {
+    let Block::Form {
+        title,
+        note,
+        command,
+        fields,
+        submit,
+        error,
+    } = item
+    else {
+        return None;
+    };
+    if let Command::Open { target } = command {
+        let path = target_path(target)?;
+        let link = html! { a class="button primary" href=(path) { (submit) } };
+        return Some((None, link));
+    }
+    let (csrf, json) = (cx.csrf()?, serde_json::to_string(command).ok()?);
+    let body = form_body((csrf, &json), command, fields, error.as_deref());
+    let button = form_actions(cx, command, submit, Some(MAIN_FORM));
+    let shown = fields.iter().any(|field| field.kind != FieldKind::Hidden) || error.is_some();
+    let form = html! {
+        form id=(MAIN_FORM) class="form" method="post" action=(COMMAND_PATH) { (body) }
+    };
+    if !shown {
+        return Some((None, html! { (form) (button) }));
+    }
+    let stands = html! {
         section class="shelf" {
             (heading(title))
             @if let Some(note) = note { p class="note" { (note) } }
-            form class="form" method="post" action=(COMMAND_PATH) {
-                @if marked { (why) }
-                input type="hidden" name="csrf" value=(csrf);
-                input type="hidden" name="command" value=(json);
-                (back(command))
-                (field_groups(fields))
-                @if !marked { (why) }
-                div class="form-actions" {
-                    @if let Some(confirm) = confirmation(cx, submit, None, command) {
-                        // Asked first: the button that sends is behind it. Enter
-                        // in a field presses a form's first button, even one that
-                        // is not shown: this one, which does nothing.
-                        button type="submit" disabled hidden {}
-                        details class="confirm" {
-                            summary class="button primary" { (submit) }
-                            div class="confirm-pop" role="group" aria-label=(confirm.question) {
-                                p class="confirm-title" { (confirm.question) }
-                                @if !confirm.hint.is_empty() { p class="hint" { (confirm.hint) } }
-                                button type="submit" class=(confirm.yes_class()) { (confirm.yes) }
+            (form)
+        }
+    };
+    Some((Some(stands), button))
+}
+
+/// A screen of an app (ADR 87) in its frame: the app's name, which leads back
+/// (to its section, or from a detail to its first place), the bar of its
+/// places when it has two or more, its blocks, and its main button.
+fn framed(cx: &Ctx, title: &str, frame: &Frame<'_>, blocks: &[Block]) -> Html {
+    let detail = !frame.places.iter().any(|place| place.current);
+    let back = frame
+        .places
+        .first()
+        .filter(|_| detail)
+        .and_then(|place| target_path(&place.target))
+        .unwrap_or_else(|| {
+            let module = cx.sections.get(frame.section).and_then(|s| s.module);
+            module.map_or_else(
+                || format!("/sections/{}", frame.section),
+                |module| crate::routes::page_path(module).to_string(),
+            )
+        });
+    let mut main = html! {};
+    let mut marked = false;
+    let mut drawn = Vec::new();
+    for item in blocks {
+        let was = std::mem::replace(&mut marked, matches!(item, Block::Main));
+        if let Some((stands, button)) = was.then(|| main_button(cx, item)).flatten() {
+            drawn.extend(stands);
+            main = html! { div class="place-act" { (button) } };
+        } else if !matches!(item, Block::Main) {
+            drawn.push(block(cx, item));
+        }
+    }
+    let heroes = blocks
+        .iter()
+        .filter(|item| matches!(item, Block::Hero { .. }))
+        .count();
+    let two = drawn.len() > heroes + 1;
+    let name = cx.t("apps.places").replace("{app}", frame.name);
+    html! {
+        header class="place-head" {
+            p class="place-app" { a href=(back) { span aria-hidden="true" { "‹ " } (frame.name) } }
+            @if !matches!(blocks.first(), Some(Block::Hero { .. })) { h1 { (title) } }
+            @if frame.places.len() > 1 {
+                nav class="place-bar" aria-label=(name) {
+                    ul {
+                        @for place in frame.places {
+                            @if let Some(path) = target_path(&place.target) {
+                                li { a href=(path) aria-current=[place.current.then_some("page")] { (place.title) } }
                             }
                         }
-                    } @else {
-                        button type="submit" class="button primary" { (submit) }
                     }
                 }
             }
         }
+        div class=(if two { "place-blocks two" } else { "place-blocks" }) {
+            @for item in drawn { (item) }
+        }
+        (main)
     }
+}
+
+/// Whose screen it is, of the block that says so.
+struct Frame<'a> {
+    name: &'a str,
+    section: &'a str,
+    places: &'a [paapeos_core::presentation::ui::PlaceLink],
 }
 
 /// The fields of a form, those of one group together, with the focus on the
@@ -970,8 +1208,27 @@ fn body(cx: &Ctx, screen: &Screen) -> Html {
 
 /// Draws any screen. A screen that opens with a hero needs no page heading.
 /// One that holds a form never reloads by itself: it would lose what is
-/// being typed.
+/// being typed. Nor does a screen of an app, which stands in a frame of its
+/// own.
 pub fn screen(cx: &Ctx, screen: &Screen) -> Html {
+    if let Some((
+        Block::Places {
+            name,
+            section,
+            places,
+            ..
+        },
+        blocks,
+    )) = screen.blocks.split_first()
+    {
+        let frame = Frame {
+            name,
+            section,
+            places,
+        };
+        // It may hold a form: it does not reload by itself.
+        return still(cx, &screen.title, framed(cx, &screen.title, &frame, blocks));
+    }
     let has_form = screen
         .blocks
         .iter()
@@ -995,7 +1252,7 @@ mod tests {
     use crate::prefs::{Prefs, Theme};
     use paapeos_core::model::Module;
     use paapeos_core::presentation::i18n::{I18n, Lang};
-    use paapeos_core::presentation::ui::{Column, Status};
+    use paapeos_core::presentation::ui::{Column, Mark, Status};
 
     #[test]
     fn a_form_whose_command_has_a_question_asks_it_before_it_sends() {
@@ -1115,6 +1372,108 @@ mod tests {
             step: 3600,
             series,
             summary: "Now 3 Mbit/s, average 2, peak 3.".into(),
+            axis: None,
+        }
+    }
+
+    #[test]
+    fn a_row_says_its_mark_before_its_title_and_its_value_after() {
+        let row = |lang, style| {
+            let cards = vec![Card {
+                title: "Walk".into(),
+                icon: Some("training".into()),
+                mark: Some(Mark::Todo),
+                value: Some("3 of 5".into()),
+                meters: vec![paapeos_core::presentation::ui::Meter {
+                    label: "How far".into(),
+                    percent: Some(60.0),
+                }],
+                ..Card::default()
+            }];
+            let title = String::new();
+            in_lang(lang, |cx| {
+                block(
+                    cx,
+                    &Block::Cards {
+                        title,
+                        style,
+                        cards,
+                    },
+                )
+            })
+        };
+        let page = row(Lang::En, CardStyle::Row);
+        let at = |text: &str| page.find(text).unwrap_or_else(|| panic!("{text}: {page}"));
+        assert!(at(">To do</span>") < at("Walk") && at("Walk") < at(">3 of 5</span>"));
+        assert!(at("How far") > at("Walk"));
+        assert!(!page.contains("training"), "{page}");
+        assert!(row(Lang::Pt, CardStyle::Row).contains(">A fazer</span>"));
+        // No other style draws them.
+        let panel = row(Lang::En, CardStyle::Panel);
+        assert!(!panel.contains("To do") && !panel.contains("3 of 5"));
+    }
+
+    #[test]
+    fn a_board_of_days_is_a_table_whose_cells_hold_words() {
+        use DayState::{Done, Rest, Unsaid};
+        let board = |series: Vec<DaySeries>| {
+            let board = Block::Days {
+                title: "Walks".into(),
+                note: None,
+                first: "2027-04-17".into(),
+                series,
+                summary: "Said in words.".into(),
+            };
+            in_lang(Lang::Pt, |cx| block(cx, &board))
+        };
+        let one = |label: &str, days: &[DayState]| DaySeries {
+            label: label.into(),
+            days: days.to_vec(),
+        };
+        // A Saturday, a Sunday and a Monday: two weeks.
+        let page = board(vec![one("", &[Done, Rest, Unsaid])]);
+        let body = page.split("</table>").next().unwrap();
+        assert_eq!(body.matches("<th scope=\"col\">").count(), 7);
+        assert!(body.contains("<th scope=\"col\">seg</th>"));
+        assert_eq!(body.matches("<tr>").count(), 3);
+        assert_eq!(body.matches("<td></td>").count(), 11);
+        for word in ["Feito", "Folga", "Sem registro"] {
+            assert_eq!(body.matches(word).count(), 1, "{word}");
+            assert_eq!(page.matches(word).count(), 3, "and in the key: {page}");
+        }
+        assert!(page.contains("Said in words."));
+        // Several: a line each, from the first day on.
+        let page = board(vec![one("Walk", &[Done, Rest]), one("Read", &[Unsaid])]);
+        assert!(page.contains("<th scope=\"row\">Walk</th>"));
+        assert!(page.contains("<th scope=\"col\">sáb</th><th scope=\"col\">dom</th><th"));
+        assert!(!board(vec![one("", &[])]).contains("<table"));
+    }
+
+    #[test]
+    fn a_chart_by_days_prints_their_names_and_no_instant() {
+        let page = |labels: &[&str], points: usize| {
+            let series = Series {
+                label: "a".into(),
+                points: vec![Some(1.0); points],
+            };
+            let mut chart = chart(ChartStyle::Line, vec![series]);
+            if let Block::Chart { axis, .. } = &mut chart {
+                *axis = Some(Axis {
+                    every: paapeos_core::presentation::ui::Every::Day,
+                    first: "2027-01-17".into(),
+                    labels: labels.iter().map(|name| (*name).to_owned()).collect(),
+                });
+            }
+            in_lang(Lang::Pt, |cx| block(cx, &chart))
+        };
+        let each = page(&["dom", "seg", "ter"], 3);
+        assert!(each.contains(
+            "<div class=\"chart-times each\"><span>dom</span><span>seg</span><span>ter</span></div>"
+        ));
+        let ends = page(&["17 jan", "16 fev"], 31);
+        assert!(ends.contains("<div class=\"chart-times\"><span>17 jan</span><span>16 fev</span>"));
+        for page in [each, ends] {
+            assert!(!page.contains("UTC"), "{page}");
         }
     }
 
@@ -1168,7 +1527,16 @@ mod tests {
         assert!(!html.contains("<svg") && html.contains("Now 3 Mbit/s"));
     }
 
+    /// What `draw` writes for a reader of `lang`.
+    fn in_lang(lang: Lang, draw: impl FnOnce(&Ctx) -> Html) -> String {
+        with_cx_in(lang, None, |cx| draw(cx).into_string())
+    }
+
     fn with_cx<R>(csrf: Option<&str>, run: impl FnOnce(&Ctx) -> R) -> R {
+        with_cx_in(Lang::En, csrf, run)
+    }
+
+    fn with_cx_in<R>(lang: Lang, csrf: Option<&str>, run: impl FnOnce(&Ctx) -> R) -> R {
         let i18n = I18n::load().unwrap();
         let sections = paapeos_core::sections::SectionCatalog::default();
         let caller = Caller {
@@ -1176,7 +1544,7 @@ mod tests {
             ..Caller::nobody(AuthMode::Open)
         };
         let cx = Ctx {
-            lang: Lang::En,
+            lang,
             i18n: &i18n,
             title: "paapeOS",
             version: "test",
