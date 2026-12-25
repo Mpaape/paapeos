@@ -507,7 +507,7 @@ pub const PASSWORD_FIELD: &str = "id=\"password\" name=\"password\" type=\"passw
 autocomplete=\"current-password\" enterkeyhint=\"go\"";
 
 /// The button inside the field `#password`, which shows what was typed there
-/// while it is on. The script that turns it draws it: [`SHOW`] here, the
+/// while it is on. The script that turns it draws it: `SHOW` here, the
 /// server's own on a phone.
 #[must_use]
 pub fn show_password(i18n: &I18n, lang: Lang) -> String {

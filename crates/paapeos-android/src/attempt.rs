@@ -50,7 +50,7 @@ pub enum Came {
     /// To the shell, with the credential when the server wants one.
     In(Option<String>),
     /// To a question for the person.
-    To(Screen),
+    To(Box<Screen>),
 }
 
 /// Signs in to the server of `attempt`, saying what to `show` meanwhile. What
@@ -83,12 +83,12 @@ pub async fn sign_in(
         return Ok(Came::In(Some(credential)));
     }
     let password = |name: String, refused| {
-        Came::To(Screen::Password {
+        Came::To(Box::new(Screen::Password {
             url: server.to_owned(),
             name,
             refused,
             now,
-        })
+        }))
     };
     let (known, typed) = match way {
         Way::Known => (true, None),
@@ -116,10 +116,10 @@ pub async fn sign_in(
     match &next {
         Next::Shell(credential) => return Ok(Came::In(credential.clone())),
         Next::Confirm => {
-            return Ok(Came::To(Screen::Address {
+            return Ok(Came::To(Box::new(Screen::Address {
                 value: entry.link(),
                 problem: None,
-            }))
+            })))
         }
         Next::Revoked => return Err(Problem::Revoked),
         Next::Failed(error) => return Err(Problem::client(server, error)),
@@ -151,11 +151,11 @@ pub async fn sign_in(
                 (_, None) => match auth::who(None, kept.clone().filter(|_| known), given) {
                     Some(name) => name,
                     None => {
-                        return Ok(Came::To(Screen::Name {
+                        return Ok(Came::To(Box::new(Screen::Name {
                             url: server.to_owned(),
                             name: kept.unwrap_or_default(),
                             wrong: false,
-                        }))
+                        })))
                     }
                 },
             };
