@@ -2,9 +2,7 @@
 //! page, the same for a program, and the page where a user chooses theirs.
 
 use crate::auth::{device_hint, device_label, Caller, Collected, OpenError, PASSWORD_FRESH};
-use crate::controllers::device::{
-    from_this_site, inside_of, no_longer_waits, origin_of, place_of,
-};
+use crate::controllers::device::{from_this_site, inside_of, no_longer_waits, origin_of, place_of};
 use crate::controllers::pages::expired;
 use crate::controllers::session::{entrance, Entrance};
 use crate::controllers::sso;

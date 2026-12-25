@@ -157,7 +157,11 @@ async fn a_wrong_password_and_a_name_of_nobody_are_told_the_same() {
         assert!(refused.body.contains("Wrong name or password."));
         assert!(refused.body.contains(&format!("value=\"{name}\"")), "kept");
         assert!(!refused.body.contains("not this one"));
-        said.push(refused.body.replace(&format!("value=\"{name}\""), ""));
+        // The name is in its field, and goes along to another device.
+        let other = format!("with=device&amp;name={name}");
+        assert!(refused.body.contains(&other), "{}", refused.body);
+        let field = format!("value=\"{name}\"");
+        said.push(refused.body.replace(&field, "").replace(&other, ""));
         let program = program(&server, name, "not this one").await;
         assert_eq!(program.status, StatusCode::UNAUTHORIZED);
         assert_eq!(program.json()["error"], "wrong_password");
