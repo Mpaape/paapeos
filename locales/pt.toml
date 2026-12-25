@@ -1053,7 +1053,7 @@
 "auth.sso_other_account" = "Usar outra conta"
 "auth.prove" = "Confirme que é você"
 "auth.prove_lead" = "Esta operação exige confirmar quem você é. Vale por cinco minutos."
-"auth.prove_password" = "Sua senha ainda não serve para confirmar. Confirme de outra forma e depois altere a senha."
+"auth.prove_password" = "Sua senha ainda não serve para confirmar. Confirme de outra forma e depois a altere."
 "auth.prove_no_provider" = "O {provider} não confirma uma nova autenticação. Digite um token."
 "auth.sso_not_verified" = "O {provider} não verificou o endereço desta conta. Ela não pode ser usada aqui."
 "auth.sso_account_taken" = "Este endereço está vinculado a outra conta do {provider}. Um administrador pode desvincular em Configurações."
