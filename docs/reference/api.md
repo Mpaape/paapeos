@@ -424,7 +424,8 @@ only the `app` route, and the use case decides what the app may read (see
 
 | Method | Path | Kind | Access | Summary |
 |---|---|---|---|---|
-| `GET` | `/` | page | read | Overview: overall health and what needs attention |
+| `GET` | `/` | page | read | The home of whoever is signed in: the visual shell where it is on, else the overview |
+| `GET` | `/overview` | page | read | Overview: overall health and what needs attention |
 | `GET` | `/apps` | page | read | Every web app, with whether it answers |
 | `GET` | `/media` | page | read | Media libraries and what is playing |
 | `GET` | `/code` | page | read | Repositories on the code host |
@@ -494,6 +495,7 @@ only the `app` route, and the use case decides what the app may read (see
 | `POST` | `/credentials` | page | act | Issue form of the Programs page (name, kind, role, expires_in_days, reads_messages, reads_photos, reads_study, reads_files, reads_apps, csrf): shows the token once; audited |
 | `POST` | `/credentials/revoke` | page | act | Revoke button of the Programs page (id, csrf); audited |
 | `POST` | `/login/sso` | page | public | Sign in with the identity provider (next, remember, fresh: prove at the provider again that it is you, choose: let the person choose another account there): a page that moves on there by itself (a `Refresh` header and a link, not a redirect), with PKCE, state and nonce; same site only |
+| `GET` | `/login/provider/{file}` | system | public | What a page of signing in draws the provider's own button with, when it prescribes one: button.css, mark.png, font.woff2 and its licence, font-OFL.txt |
 | `GET` | `/login/sso/callback` | page | public | Where the identity provider sends the browser back (state, code, iss, error): checks the ID token and opens a session |
 | `POST` | `/login/sso/logout` | api | public | Back-channel logout from the identity provider (form: logout_token): ends the sessions it names |
 | `GET` | `/login/continue` | page | public | Go on to an [application behind the reverse proxy](#applications-behind-the-reverse-proxy) (`to`, `try`): a page that moves on there with a ticket for whoever is signed in and granted it, else to sign in first |

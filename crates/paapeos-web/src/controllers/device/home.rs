@@ -208,6 +208,9 @@ pub(crate) async fn requests(
         .let_in(principal)
         .await
         .iter()
+        // Nobody undoes the approval that let their own device in: that
+        // would put out the very device they hold.
+        .filter(|one| one.session.as_deref() != Some(session))
         .map(|one| approval(&cx, principal, one, &state.auth.shown_name(&one.name)))
         .collect();
     let invitations: Vec<Value> = if principal.role.may_act() {

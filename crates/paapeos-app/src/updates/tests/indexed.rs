@@ -876,7 +876,7 @@ async fn messages_speak_the_language_of_the_server() {
         ]
     );
     assert!(alerts[0].1.contains("Ela não será corrigida sozinha."));
-    assert!(alerts[1].1.contains("até um operador retomar"));
+    assert!(alerts[1].1.contains("até um administrador retomar"));
 
     updates.summarise(NOON).await;
     updates.summarise(NOON + 40 * 86_400).await;

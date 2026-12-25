@@ -48,6 +48,8 @@ struct Fake {
     tokens: Mutex<HashMap<String, String>>,
     /// The claims its metadata lists, when it does.
     claims: Option<Vec<String>>,
+    /// Whether it prescribes its own button.
+    branded: bool,
 }
 
 impl Fake {
@@ -56,6 +58,7 @@ impl Fake {
             key: ed25519_dalek::SigningKey::from_bytes(&[3; 32]),
             tokens: Mutex::new(HashMap::new()),
             claims: None,
+            branded: false,
         }
     }
 
@@ -99,6 +102,16 @@ impl Fake {
 
 #[async_trait]
 impl IdentityProvider for Fake {
+    fn button(&self, _issuer: &str) -> Option<paapeos_core::identity::ProviderButton> {
+        self.branded
+            .then_some(paapeos_core::identity::ProviderButton {
+                name: "Example",
+                mark: b"a mark",
+                font: b"a font",
+                font_licence: "a licence",
+            })
+    }
+
     async fn metadata(&self, _issuer: &str) -> ProviderResult<ProviderMetadata> {
         Ok(ProviderMetadata {
             issuer: ISSUER.into(),
@@ -398,6 +411,43 @@ async fn whoami(server: &Router, cookie: &str) -> Value {
     call(server, "GET", "/api/v1/whoami", &[("cookie", cookie)], "")
         .await
         .json()
+}
+
+#[tokio::test]
+async fn a_provider_that_prescribes_its_button_gets_it() {
+    let store = Arc::new(MemoryStore::default());
+    let fake = Arc::new(Fake {
+        branded: true,
+        ..Fake::new()
+    });
+    let branded = server(&store, &fake, true);
+    let page = call(&branded, "GET", "/login", &[("accept-language", "pt")], "").await;
+    assert!(page.body.contains("class=\"button branded\""));
+    assert!(page.body.contains("src=\"/login/provider/mark.png\""));
+    assert!(page.body.contains("href=\"/login/provider/button.css\""));
+    assert!(page.body.contains("Fazer login com o Example"));
+    for (file, kind, body) in [
+        ("mark.png", "image/png", "a mark"),
+        (
+            "button.css",
+            "text/css; charset=utf-8",
+            crate::controllers::sso::BUTTON_STYLE,
+        ),
+        ("font.woff2", "font/woff2", "a font"),
+        ("font-OFL.txt", "text/plain; charset=utf-8", "a licence"),
+    ] {
+        let path = format!("/login/provider/{file}");
+        let held = call(&branded, "GET", &path, &[], "").await;
+        assert_eq!((held.status, held.body.as_str()), (StatusCode::OK, body));
+        assert_eq!(held.header("content-type"), kind);
+    }
+    let none = call(&branded, "GET", "/login/provider/else", &[], "").await;
+    assert_eq!(none.status, StatusCode::NOT_FOUND);
+    let plain = server(&store, &Arc::new(Fake::new()), true);
+    let page = call(&plain, "GET", "/login", &[], "").await;
+    assert!(!page.body.contains("branded"), "{}", page.body);
+    let none = call(&plain, "GET", "/login/provider/mark.png", &[], "").await;
+    assert_eq!(none.status, StatusCode::NOT_FOUND);
 }
 
 #[tokio::test]
@@ -1136,6 +1186,7 @@ async fn the_provider_signs_people_out_with_a_signed_logout_token_only() {
         key: forged,
         tokens: Mutex::new(HashMap::new()),
         claims: None,
+        branded: false,
     };
     let bad = fake_signer.sign(
         &json!({"alg": "EdDSA", "kid": "k1", "typ": "logout+jwt"}),

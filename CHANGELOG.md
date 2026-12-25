@@ -9,6 +9,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **Approve from the server** stands wherever somebody may wait in vain, on the local network: on the sign-in page, on the page that nobody answered and on the one that expired. Whoever lost every signed-in device finds there the line to run.
+- `paaped --check` notes what a right configuration does more than before: that plain http is refused, and that the server keeps its Android application. `paaped approve` says how many users there are and whether a device of theirs is signed in.
 - **An app asks for a day, an exact number, an amount, a photograph or a file, and shows a picture** ([#130](https://github.com/Mpaape/paapeos/issues/130), [reference](docs/reference/app-manifest.md#what-a-person-gives), [ADR 87](docs/adr/0087-the-screen-language-of-an-app.md)): a form has the date control of the device, a number that takes a comma or a dot, a ruler that starts at the last value, and a choice among the person's own things. A photograph or a file goes to the app when it is chosen, also from a page without scripts and with `paapeos actions run --file`; paapeOS keeps nothing of it. A private picture stays covered until the person asks for it.
 - **See which applications really require the sign-in** ([how to](docs/how-to/put-apps-behind-the-same-provider.md#4-read-how-each-one-stands), [ADR 85](docs/adr/0085-forward-authentication.md#what-is-seen)): each application that `[forward_auth.apps]` names is marked **Sign-in required**, **Open on the network** (with the address that answers without it) or **Not verified**, from the routes paapeOS reads in Traefik and Caddy and from the application's own address, never from the configuration alone. One open on the network is a finding in Security and is told once. **Settings**, **Sign-in for applications** shows how each stands and the lines for Traefik, Caddy and nginx, filled with your addresses, each with a button that copies it. New key [`[forward_auth] asked_at`](docs/reference/configuration.md#forward_auth) for a proxy that reaches paapeOS at another address than the public one. `GET /api/v1/apps` gives `sign_in`.
 - **One sign-in behind Caddy and nginx too** ([how to](docs/how-to/put-apps-behind-the-same-provider.md#2-tell-the-proxy-to-ask)): the guide has the lines of each, tried against the real proxies as those of Traefik are. For nginx, which passes no redirect of the answer on, there is `GET /forward-auth?style=status`.
@@ -19,6 +21,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- **The server's address opens the home** while the visual shell is on: `/`, the wordmark and **Close** lead there, where a request of another device appears. The overview is at `/overview`.
+- **The home on a phone has the measures and the letter of the sign-in pages**, and **All apps** has **Sign out**. The health mark is on the bar only when something needs attention.
+- The notices of requests and approvals are in the reader's language, and a request that was answered or ended no longer "needs you".
+- **Breaking (Rust API):** `EventKind::DeviceAdmitted` has the field `person`, `DeviceAsking` has `request` and `over`, `IdentityProvider` has `button`, `Standing` of `paapeos_web::local` has `connected`, and `Service::notifications_screen` takes the requests that wait.
 - **A short choice is a group of buttons in every form**: up to eight options of up to 24 characters are all in sight, one pressed at a time. A longer choice stays a list.
 - **Breaking (Rust API):** `ParamKind` has the variants `Date`, `Decimal`, `Amount`, `Photo` and `File`, `Param` their keys, `AppRefusalKind` the variants `TooLarge` and `NotAccepted`, and `Filled` of `paapeos_app` the field `unsent`.
 - **Breaking (Rust API):** `Route` has the fields `asks`, `sign_in_by`, `tls` and `may_take`, `App` the field `sign_in`, `ForwardAuth` the field `asked_at`, `screens::services` takes the sign-ins, and `people::Directory` has `principals`.
@@ -26,6 +32,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **Whoever waits in vain is offered their name and password first**, on the page that nobody answered and on the one of a request that expired, with the name kept. Signing in withdraws the request, so that nobody is asked to approve a device that is in. A new server asks for a password too, once `paaped password` gave somebody one.
+- **Create password** is offered also when the installed home was opened, which begins at `/shell`: it was skipped there.
+- **The page with the server's command no longer ends after five minutes**: it shows a new code and stays while somebody goes to run the line.
+- A request that expired is made again without typing the name; the button of one that must wait works when the minute is over; the sign-in page of a browser that is signed in leads home; and a copy that the browser refuses leaves the text selected.
+- **Sign in with a token** is offered only where the configuration has a token, on the initial setup too.
+- An application's name and address stay on the sign-in page when nobody is there to approve.
+- The panel of an invitation closes when it was used, a device is not offered to undo its own approval, and **Today only** is shown before the request is answered.
+- **A server whose administrator had signed out no longer opens on "Initial setup"** after the update: what they did before is found in the audit log.
+- **An old browser behind a proxy that says http no longer goes round for ever**, a proxy of `trusted_proxies` that says nothing is let through, and the log names the one to correct.
+- **Going back to 0.15.0 signs nobody in again** who had signed out or whose approval was undone, and accounts taken out in Settings no longer keep it from starting.
 - Signing out in a browser that is not remembered offers signing out at the identity provider again.
 - An approval given with a token, as the command line does (`POST /api/v1/device/approve`), is told to every administrator, with **Undo**, as any other.
 - The button that names the first administrator makes one, however often it is pressed.

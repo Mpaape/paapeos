@@ -226,6 +226,20 @@ impl std::fmt::Debug for TokenResponse {
     }
 }
 
+/// The button a provider prescribes for signing in with it, in place of this
+/// server's own: a white one with its mark and its letter (ADR 84).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ProviderButton {
+    /// The name the sentence on the button says.
+    pub name: &'static str,
+    /// Its mark, a PNG image.
+    pub mark: &'static [u8],
+    /// The letters of that sentence, in WOFF2.
+    pub font: &'static [u8],
+    /// Under what licence the font is handed on.
+    pub font_licence: &'static str,
+}
+
 /// An OpenID Connect provider, reached over the network. A **read** port:
 /// paapeOS changes nothing at the provider.
 ///
@@ -265,4 +279,11 @@ pub trait IdentityProvider: Send + Sync {
     /// something that is not a JSON object (a signed userinfo answer is not
     /// read).
     async fn userinfo(&self, endpoint: &str, access_token: &str) -> ProviderResult<Claims>;
+
+    /// The button `issuer` prescribes; `None` for one that leaves it to who
+    /// draws the page.
+    fn button(&self, issuer: &str) -> Option<ProviderButton> {
+        let _ = issuer;
+        None
+    }
 }

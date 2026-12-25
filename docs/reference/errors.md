@@ -69,7 +69,8 @@ each action takes.
 HTTP 400. The request came over plain `http` to a server whose
 `[server] public_url` is `https`. Nothing of it was read. Send it to the
 address in the message. When it was sent over `https`, the reverse proxy in
-front says otherwise: have it set `X-Forwarded-Proto` to `https`. A page
+front says otherwise: have it set `X-Forwarded-Proto` to `https`. The message
+says so when the request was forwarded, and the log names the proxy. A page
 opened in a browser is redirected instead ([ADR 86](../adr/0086-signing-in-without-a-token.md)).
 
 ### `not_found`
