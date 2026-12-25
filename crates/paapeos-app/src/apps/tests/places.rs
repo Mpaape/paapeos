@@ -336,6 +336,14 @@ async fn a_screen_says_whose_it_is_and_an_app_never_does() {
     assert_eq!(cards[0].title, "Una factura");
     assert_eq!(cards[0].target, Some(own("one", None)));
 
+    // A button that only opens a screen says whose it is there as well.
+    let to = json!({ "action": "open", "target": target(GOALS, "one", Value::Null) });
+    lock(&w.apps.screens).clear();
+    w.app
+        .json(BUDGET, json!({ "blocks": [{ "type": "main" }, form(to)] }));
+    let section = w.apps.section_screen("finance", &tx).await.unwrap().blocks;
+    assert_eq!(titles(&section), ["Finanzas personales"]);
+
     // A detail is no place of the bar.
     w.app
         .json("/paapeos/v1/screens/one", json!({ "blocks": [] }));

@@ -62,13 +62,13 @@ pub(super) fn form(sent: &Sent<'_>, reader: &Reader<'_>) -> Option<Block> {
 }
 
 /// The main button that opens `target`, a screen of the app: a form without
-/// fields, which says that screen's title (ADR 87). `None` for any other
-/// place.
+/// fields, which says that screen's title (ADR 87), and whose it is among the
+/// core's own blocks. `None` for any other place.
 pub(super) fn opens(target: &Target, reader: &Reader<'_>) -> Option<Block> {
     let (widget, target) = reader.app.manifest.own_place(target).ok()?;
     let lang = reader.tx.lang.code();
     Some(Block::Form {
-        title: String::new(),
+        title: marked("", reader),
         note: None,
         command: Command::Open {
             target: Box::new(target),

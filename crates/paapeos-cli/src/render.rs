@@ -778,16 +778,15 @@ pub fn blocks(blocks: &[Block]) -> Vec<Line> {
 #[must_use]
 pub fn blocks_in(blocks: &[Block], columns: usize) -> Vec<Line> {
     let mut out: Vec<Line> = Vec::new();
-    // The main button stands first, whatever place its form has.
+    // On a screen of an app the main button stands first, whatever place its
+    // form has. Among the core's own blocks the form stays where it is, under
+    // the title that says whose it is.
+    let framed = matches!(blocks.first(), Some(Block::Places { .. }));
     let main = blocks
         .windows(2)
-        .position(|two| matches!(two, [Block::Main, Block::Form { .. }]))
+        .position(|two| framed && matches!(two, [Block::Main, Block::Form { .. }]))
         .and_then(|at| Some((at + 1, main_button(&blocks[at + 1])?)));
-    let framed = matches!(blocks.first(), Some(Block::Places { .. }));
     let (form, mut button) = main.map_or((None, None), |(at, line)| (Some(at), Some(line)));
-    if !framed {
-        out.extend(button.take());
-    }
     for (nth, block) in blocks.iter().enumerate() {
         if form == Some(nth) {
             continue;
@@ -1112,6 +1111,13 @@ pub(crate) mod tests {
         assert!(matches!(lines[3].action, Some(LineAction::Call { .. })));
         let row = lines.last().unwrap();
         assert!(matches!(row.action, Some(LineAction::Place(_))), "{row:?}");
+        // Among the core's own blocks the form stays, under whose it is.
+        let mut section = place(sends(Vec::new()));
+        section.remove(0);
+        assert_eq!(
+            text(&section),
+            "• Docs\n\nNew\nAdd: paapeos actions run app.bookmarks.add\n"
+        );
         // One place is no choice, and a form the mark does not know stays.
         let mut one = place(sends(Vec::new()));
         if let Block::Places { places, .. } = &mut one[0] {
