@@ -326,7 +326,7 @@ pub(crate) async fn login(
         Ok(Some((principal, cookie))) => {
             let old = crate::session_cookie(&headers);
             state.auth.replace_session(&caller, old).await;
-            let to = landing(&state, principal, &next);
+            let to = crate::reach::sent(&landing(&state, principal, &next));
             return ([(header::SET_COOKIE, cookie.header())], Redirect::to(&to)).into_response();
         }
         Ok(None) => {

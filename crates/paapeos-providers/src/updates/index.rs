@@ -39,7 +39,8 @@ const MAX_REDIRECTS: usize = 10;
 /// time of a request, and this much more for its size.
 const SLOWEST: u64 = 64 * 1024;
 
-/// The adapter of `settings`, `None` when updates are off. `source` and
+/// The adapter of `settings`, `None` when updates are off and no client is
+/// kept. `source` and
 /// `repository` are `[pool.install] releases` and `repository`: they place
 /// the project's index too. `releases` proves a release signed.
 ///
@@ -54,7 +55,7 @@ pub fn build(
     releases: Arc<dyn Releases>,
     http: &HttpSettings,
 ) -> Result<Option<Arc<dyn Indexes>>, String> {
-    if !settings.enabled {
+    if !settings.enabled && !settings.keep_clients {
         return Ok(None);
     }
     let indexes = HttpIndexes::new(settings, source, repository, releases, http)?;
@@ -329,6 +330,14 @@ impl Indexes for HttpIndexes {
     async fn read(&self, place: &IndexPlace) -> Result<ReadIndex, IndexFailure> {
         let (address, base) = match place {
             IndexPlace::Project => (self.project.to_string(), self.project.clone()),
+            // Told by the address of every release's: what is kept from one
+            // is updated from the next.
+            IndexPlace::Release { version } => (
+                self.project.to_string(),
+                self.source
+                    .join(&format!("v{version}/{FILE}"))
+                    .map_err(|_| IndexFailure::Invalid("that is no version".to_string()))?,
+            ),
             IndexPlace::Other { address } => {
                 // Not repeated in the reason: it may hold a password.
                 let base = Url::parse(address)
@@ -352,7 +361,14 @@ impl Indexes for HttpIndexes {
                 other => IndexFailure::Unreachable(other.to_string()),
             })?;
         let mut index = Index::from_json(&bytes)?;
-        let project = *place == IndexPlace::Project;
+        let project = !matches!(place, IndexPlace::Other { .. });
+        if let IndexPlace::Release { version } = place {
+            if index.release.as_deref() != Some(format!("v{version}").as_str()) {
+                return Err(IndexFailure::NotTrusted(format!(
+                    "the index of the release {version} says it is of another"
+                )));
+            }
+        }
         let trust = if project {
             self.signed(&index, &bytes).await?
         } else if index.id == PROJECT {

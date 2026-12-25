@@ -459,6 +459,11 @@ async fn signing_in_for_an_application_goes_on_to_it() {
         "/login/continue?to=https%3A//wiki.example.com/page%3Fx%3D1&try={}",
         "A".repeat(43)
     );
+    let (url, cookie) = start(&server, &own).await;
+    let token = fake.id_token(&param(&url, "nonce"), json!(["lab-admins"]), "alex");
+    let back = come_back(&server, &fake, &url, &cookie, token).await;
+    assert_eq!(back.header("refresh"), format!("0;url={own}&sent=1"));
+    // The next to come reads what they sign in for.
     let page = call(
         &server,
         "GET",
@@ -472,10 +477,6 @@ async fn signing_in_for_an_application_goes_on_to_it() {
         "{}",
         page.body
     );
-    let (url, cookie) = start(&server, &own).await;
-    let token = fake.id_token(&param(&url, "nonce"), json!(["family"]), "alex");
-    let back = come_back(&server, &fake, &url, &cookie, token).await;
-    assert_eq!(back.header("refresh"), format!("0;url={own}"));
     let session = pair(&back.set_cookie(auth::SESSION_COOKIE).unwrap());
     let ready = call(&server, "GET", &own, &[("cookie", &session)], "").await;
     assert!(
@@ -501,10 +502,10 @@ async fn a_member_signs_in_and_gets_the_same_session_a_token_gives() {
     assert_eq!(back.status, StatusCode::OK, "{}", back.body);
     assert_eq!(
         back.header("refresh"),
-        "0;url=/infra",
+        "0;url=/infra?sent=1",
         "a same-site navigation"
     );
-    assert!(back.body.contains("href=\"/infra\""));
+    assert!(back.body.contains("href=\"/infra?sent=1\""));
     let session = back.set_cookie(auth::SESSION_COOKIE).unwrap();
     assert!(
         session.contains("SameSite=Strict") && session.contains("Max-Age="),
@@ -555,6 +556,7 @@ async fn a_member_the_provider_signs_in_lands_on_a_page_they_may_open() {
     let cookie = pair(&back.set_cookie(auth::SESSION_COOKIE).expect("a session"));
     assert_eq!(whoami(&server, &cookie).await["role"], "member");
     let to = back.header("refresh").strip_prefix("0;url=").unwrap();
+    let to = to.strip_suffix("?sent=1").unwrap();
     assert_ne!(to, "/", "a member's home is not the overview");
     let home = call(&server, "GET", to, &[("cookie", &cookie)], "").await;
     assert_eq!(home.status, StatusCode::OK, "{to}: {}", home.body);
@@ -654,7 +656,7 @@ async fn the_return_address_never_leaves_this_site() {
         let token = fake.id_token(&param(&url, "nonce"), json!(["family"]), "alex");
         let back = come_back(&server, &fake, &url, &state, token).await;
         assert_eq!(back.status, StatusCode::OK, "{next}: {}", back.body);
-        assert_eq!(back.header("refresh"), "0;url=/", "{next}");
+        assert_eq!(back.header("refresh"), "0;url=/?sent=1", "{next}");
         assert!(!back.body.contains("evil"), "{next}");
         assert!(back.header("location").is_empty());
     }
@@ -1052,7 +1054,7 @@ async fn granting_operator_needs_a_password_typed_at_the_provider_again() {
     let state = pair(&pressed.set_cookie(controllers::sso::SSO_COOKIE).unwrap());
     let token = fake.id_token(&param(&url, "nonce"), json!(["lab-admins"]), "alex");
     let back = come_back(&server, &fake, &url, &state, token).await;
-    assert_eq!(back.header("refresh"), "0;url=/credentials");
+    assert_eq!(back.header("refresh"), "0;url=/credentials?sent=1");
     let fresh = pair(&back.set_cookie(auth::SESSION_COOKIE).unwrap());
     assert_ne!(whoami(&server, &browser).await["name"], "alex");
     let (user_code, _) = ask_device(&server).await;

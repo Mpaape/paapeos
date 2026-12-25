@@ -444,7 +444,7 @@ async fn sign_in(lab: &Lab, token: &str) -> String {
     )
     .await;
     assert_eq!(answer.status, StatusCode::SEE_OTHER);
-    assert_eq!(answer.headers[header::LOCATION], "/infra");
+    assert_eq!(answer.headers[header::LOCATION], "/infra?sent=1");
     let cookie = answer.headers[header::SET_COOKIE]
         .to_str()
         .unwrap()

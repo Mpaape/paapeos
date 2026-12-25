@@ -200,6 +200,9 @@ async fn send(
     }
 }
 
+/// What the proxy says of a request of paapeOS's own that came over https.
+const HTTPS: (&str, &str) = ("x-forwarded-proto", "https");
+
 /// What the proxy asks about a page of `host` being opened, with `changed`
 /// over it: a header without a value is left out.
 fn question(host: &str, uri: &str, changed: &[(&str, &str)]) -> axum::http::request::Builder {
@@ -279,7 +282,10 @@ impl Browser {
     /// so that the session cookie comes along.
     async fn open(&self, router: &Router, path: &str, from_here: bool) -> Answer {
         let path = path.strip_prefix(BASE).unwrap_or(path);
-        let mut request = Request::builder().uri(path).header("accept", "text/html");
+        let mut request = Request::builder()
+            .uri(path)
+            .header(HTTPS.0, HTTPS.1)
+            .header("accept", "text/html");
         let cookies = self.cookies("paapeos");
         if from_here && !cookies.is_empty() {
             request = request.header("cookie", cookies);
@@ -295,6 +301,7 @@ impl Browser {
         let mut request = Request::builder()
             .method("POST")
             .uri("/login")
+            .header(HTTPS.0, HTTPS.1)
             .header("content-type", "application/x-www-form-urlencoded");
         let cookies = self.cookies("paapeos");
         if !cookies.is_empty() {
@@ -720,8 +727,11 @@ async fn somebody_signs_in_once_and_opens_two_applications() {
 
     let signed = browser.sign_in(&router, "eva", &next).await;
     assert_eq!(signed.status, StatusCode::SEE_OTHER);
-    assert_eq!(signed.location(), next);
-    let ready = browser.open(&router, signed.location(), true).await;
+    // Its cookie is looked for first, and the mark of that taken away.
+    assert_eq!(signed.location(), format!("{next}&sent=1"));
+    let kept = browser.open(&router, signed.location(), true).await;
+    assert_eq!(kept.location(), next);
+    let ready = browser.open(&router, kept.location(), true).await;
     assert_eq!(ready.status, StatusCode::OK);
     let enter = ready
         .moves_on()
@@ -1051,6 +1061,7 @@ async fn a_programs_credential_gets_no_ticket() {
     );
     let request = Request::builder()
         .uri(&path)
+        .header(HTTPS.0, HTTPS.1)
         .header("authorization", format!("Bearer {}", token("ops")));
     let answer = call(&router, PROXY, request).await;
     assert_eq!(answer.status, StatusCode::FORBIDDEN);
@@ -1093,8 +1104,10 @@ async fn a_long_address_still_comes_back_after_another_device_approved() {
     let request = Request::builder()
         .method("POST")
         .uri("/login/device")
+        .header(HTTPS.0, HTTPS.1)
         .header("content-type", "application/x-www-form-urlencoded");
-    let asked = send(&router, "198.51.100.7:1", request, format!("next={next}")).await;
+    let body = format!("name=Bo&next={next}");
+    let asked = send(&router, "198.51.100.7:1", request, body).await;
     let cookie = asked.cookie(auth::DEVICE_LOGIN_COOKIE).unwrap();
     assert!(cookie.contains("wiki.home.example.org"), "{cookie}");
 }

@@ -739,7 +739,7 @@ pub(crate) async fn enrol_redeem(
             tell_of_enrolment(&state, let_in.as_ref()).await;
             let old = crate::session_cookie(&headers);
             state.auth.replace_session(&caller, old).await;
-            let to = landing_of(&state, &cookie, "/").await;
+            let to = crate::reach::sent(&landing_of(&state, &cookie, "/").await);
             with_cookie(Redirect::to(&to).into_response(), &cookie.header())
         }
         Err(DeviceLoginError::Refused(DeviceError::NotFound)) | Ok(_) => {
@@ -1142,10 +1142,6 @@ pub(crate) struct WaitingQuery {
     /// Present to show the lines of every kind of installation.
     #[serde(default)]
     every: Option<String>,
-    /// Present right after the browser asked: without the cookie it was
-    /// given then, it keeps none.
-    #[serde(default)]
-    sent: Option<String>,
 }
 
 /// `GET /login/device`: the page of a browser that waits to be let in. It
@@ -1160,9 +1156,6 @@ pub(crate) async fn waiting_page(
     let headers = request.headers();
     let cx = state.ctx(headers, &caller, None);
     let Some(waiting) = WaitingCookie::of(headers) else {
-        if query.sent.is_some() {
-            return page(gate_view::ended(&cx, Ended::NotKept, "", "/", false));
-        }
         let inside = inside_of(&state, headers, peer_in(&request));
         let page_of = Entrance {
             next: "/",
@@ -1251,7 +1244,7 @@ async fn let_in(
     next: &str,
 ) -> Response {
     state.auth.replace_session(caller, old).await;
-    let to = landing_of(state, session, next).await;
+    let to = crate::reach::sent(&landing_of(state, session, next).await);
     let response = with_cookie(Redirect::to(&to).into_response(), &session.header());
     with_cookie(response, &SessionCookie::clear_device_login())
 }
@@ -1391,7 +1384,7 @@ pub(crate) async fn start(
             }
             let value = WaitingCookie::write(&code, &next);
             let cookie = SessionCookie::device_login(&value, code.expires_in);
-            let to = format!("{}?sent=1", crate::auth::DEVICE_LOGIN_PATH);
+            let to = crate::reach::sent(crate::auth::DEVICE_LOGIN_PATH);
             with_cookie(Redirect::to(&to).into_response(), &cookie)
         }
         Err(error) => {

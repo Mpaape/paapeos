@@ -46,6 +46,12 @@
 //! - `invited`: Ana was invited. `INVITATION_URL=...` is the link to open;
 //! - `signed-out`: the operator signed out on a browser that stays known.
 //!   `COOKIE=...` is what that browser holds.
+//! - `plain`: a server with no https;
+//! - `certificate`: one at `https://paapeos.homelab.example`, where nothing
+//!   answers, with a certificate of its own authority.
+//!
+//! For the last two, ask as another device would over http, with the header
+//! `X-Forwarded-Proto: http`: this computer itself counts as secure.
 //!
 //! With `PAAPEOS_LAB_APP` naming the `host:port` of a running app, an app
 //! may be installed from that address (the browser test installs the bookmarks
@@ -1731,6 +1737,7 @@ vpn_networks = ["100.64.0.0/10"]
 
 [updates]
 enabled = true
+keep_clients = false
 
 [comms]
 enabled = true
@@ -2235,10 +2242,12 @@ async fn open_door(dir: &Path, door: &str, until_stdin_closes: bool) -> anyhow::
             "outside",
             "no-approver",
             "invited",
-            "signed-out"
+            "signed-out",
+            "plain",
+            "certificate"
         ]
         .contains(&door),
-        "--door is new, asking, outside, no-approver, invited or signed-out"
+        "--door is new, asking, outside, no-approver, invited, signed-out, plain or certificate"
     );
     let new = door == "new";
     let state = dir.join("door.redb");
@@ -2251,9 +2260,27 @@ async fn open_door(dir: &Path, door: &str, until_stdin_closes: bool) -> anyhow::
     let port = lab_port(dir)?;
     let mut text = format!(
         "[server]\nlisten = \"127.0.0.1:{port}\"\npublic_url = \"http://127.0.0.1:{port}\"\nshell = true\n\
-         trusted_proxies = [\"127.0.0.1/32\"]\n\n[state]\npath = {}\n\n[auth]\nmode = \"token\"\n",
+         trusted_proxies = [\"127.0.0.1/32\"]\n\n[state]\npath = {}\n\n\
+         [updates]\nkeep_clients = false\n\n[auth]\nmode = \"token\"\n",
         toml_path(&state)
     );
+    let address = format!("public_url = \"http://127.0.0.1:{port}\"\n");
+    match door {
+        "plain" => text = text.replace(&address, ""),
+        "certificate" => {
+            text = text.replace(
+                &address,
+                "public_url = \"https://paapeos.homelab.example\"\n",
+            );
+            let file = authority(dir)?;
+            text.push_str(&format!(
+                "\n[[services]]\nid = \"authority\"\nadapter = \"certificate-files\"\n\
+                 [services.options]\nauthority_file = {}\n",
+                toml_path(&file)
+            ));
+        }
+        _ => {}
+    }
     if new {
         text = text.replace("trusted_proxies = [\"127.0.0.1/32\"]\n", "");
     } else {

@@ -939,20 +939,20 @@ fn household() -> paapeos_core::sections::SectionCatalog {
 async fn a_person_lands_on_their_home() {
     let off = shell_lab_with(false, false, household());
     let (to, cookie) = signs_in(&off, MEMBER).await;
-    assert_eq!(to, "/sections/home");
+    assert_eq!(to, "/sections/home?sent=1");
     let root = call(&off, "GET", "/", &[("cookie", &cookie)], "").await;
     assert_eq!(root.status, StatusCode::SEE_OTHER);
     assert_eq!(root.headers["location"], "/sections/home");
-    assert_eq!(signs_in(&off, VIEWER).await.0, "/");
+    assert_eq!(signs_in(&off, VIEWER).await.0, "/?sent=1");
     // With no section to open, their devices.
     assert_eq!(
         signs_in(&shell_lab(false, false), MEMBER).await.0,
-        "/sessions"
+        "/sessions?sent=1"
     );
 
     let on = shell_lab_with(true, false, household());
     for token in [MEMBER, VIEWER, OPERATOR] {
-        assert_eq!(signs_in(&on, token).await.0, "/shell");
+        assert_eq!(signs_in(&on, token).await.0, "/shell?sent=1");
     }
     // An operator who asks for the overview gets the overview.
     let (_, cookie) = signs_in(&on, OPERATOR).await;

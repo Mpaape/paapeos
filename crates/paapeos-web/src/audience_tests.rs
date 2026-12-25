@@ -47,8 +47,6 @@ const FOR_MEMBERS: &[(&str, &str)] = &[
     ("GET", "/sections/{id}"),
     ("POST", "/logout"),
     ("GET", "/sessions"),
-    // The applications for every device of the house (ADR 59).
-    ("GET", "/get"),
     // Whether this device answers requests (ADR 86): its holder's choice.
     ("POST", "/sessions/approves"),
     ("POST", "/sessions/revoke"),
@@ -488,8 +486,8 @@ async fn what_a_member_reaches_is_cut_to_their_audience() {
     assert_eq!(status, StatusCode::FORBIDDEN);
     // The applications, and trusting the device, are for everybody.
     for (kind, title) in [
-        ("programs", "Get the applications"),
-        ("trust", "Trust this house"),
+        ("programs", "Applications"),
+        ("trust", "The server's certificate"),
     ] {
         let place = Some(json!({ "kind": kind }));
         let (status, screen) = call(&lab, "POST", "/api/v1/ui/open", MEMBER, place).await;

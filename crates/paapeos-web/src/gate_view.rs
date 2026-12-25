@@ -25,7 +25,7 @@ use paapeos_core::session::{SessionKind, PHONE_CLIENT};
 use std::time::Duration;
 
 /// What the moon says.
-enum Moon<'a> {
+pub(crate) enum Moon<'a> {
     /// The hour of the reader's device, which the script writes.
     Hour,
     /// The verification code.
@@ -34,7 +34,7 @@ enum Moon<'a> {
 
 /// The height of the panel's zone.
 #[derive(Clone, Copy, PartialEq, Eq)]
-enum Frame {
+pub(crate) enum Frame {
     /// Two lines of text, or a field.
     Base,
     /// A sentence, a label and a command.
@@ -60,21 +60,67 @@ impl Frame {
 }
 
 /// One panel.
-struct Panel<'a> {
-    title: &'a str,
+pub(crate) struct Panel<'a> {
+    pub(crate) title: &'a str,
     /// Where its X goes.
-    close: Option<String>,
-    frame: Frame,
-    zone: Html,
+    pub(crate) close: Option<String>,
+    pub(crate) frame: Frame,
+    pub(crate) zone: Html,
     /// The controls, one below the other.
-    acts: Html,
+    pub(crate) acts: Html,
     /// The last line; none leaves the space of a panel's edge.
-    last: Option<Html>,
+    pub(crate) last: Option<Html>,
 }
 
 /// The whole page. `refresh` is after how many seconds it loads itself again
 /// where no script runs.
-fn gate(cx: &Ctx, moon: &Moon, refresh: Option<u64>, panel: &Panel) -> Html {
+pub(crate) fn gate(cx: &Ctx, moon: &Moon, refresh: Option<u64>, panel: &Panel) -> Html {
+    let body = html! {
+        div class="sky" {
+            @match moon {
+                Moon::Hour => {
+                    p class="day" data-day="" {}
+                    p class="moon hour" data-hour="" aria-hidden="true" {}
+                },
+                Moon::Code(code) => {
+                    p class=(if code.len() > 2 { "moon code long" } else { "moon code" })
+                        role="img" aria-label=(cx.t("wait.code").replace("{code}", &spaced(code))) { (spaced(code)) }
+                },
+            }
+        }
+        main id="main" class="gate" {
+            div class="column" {
+                a class="wordmark" href="/" { "paapeOS" }
+                section class="panel" {
+                    @if let Some(href) = &panel.close {
+                        div class="heading" {
+                            h1 { (panel.title) }
+                            a class="close" href=(href) aria-label=(cx.t("approve.close")) { (icon("close")) }
+                        }
+                    } @else {
+                        h1 { (panel.title) }
+                    }
+                    div class="zone" { (panel.zone) }
+                    div class="acts" { (panel.acts) }
+                    @match &panel.last {
+                        Some(last) => { div class="last" { (last) } },
+                        None => { div class="end" {} },
+                    }
+                }
+            }
+        }
+    };
+    document(cx, panel.title, refresh, panel.frame.class(), &body)
+}
+
+/// A page of the city, `class` being what its style needs to know of it.
+pub(crate) fn document(
+    cx: &Ctx,
+    title: &str,
+    refresh: Option<u64>,
+    class: &str,
+    body: &Html,
+) -> Html {
     let version = cx.version;
     html! {
         (DOCTYPE)
@@ -87,7 +133,7 @@ fn gate(cx: &Ctx, moon: &Moon, refresh: Option<u64>, panel: &Panel) -> Html {
                 @if let Some(seconds) = refresh {
                     noscript { meta http-equiv="refresh" content=(seconds); }
                 }
-                title { (panel.title) " · paapeOS" }
+                title { (title) " · paapeOS" }
                 link rel="stylesheet" href=(format!("/assets/gate.css?v={version}"));
                 link rel="icon" href=(format!("/assets/icon.svg?v={version}")) type="image/svg+xml";
                 link rel="apple-touch-icon" href="/assets/apple-touch-icon.png";
@@ -98,41 +144,7 @@ fn gate(cx: &Ctx, moon: &Moon, refresh: Option<u64>, panel: &Panel) -> Html {
                 script src=(format!("/assets/pwa.js?v={version}")) defer {}
                 script src=(format!("/assets/gate.js?v={version}")) defer {}
             }
-            body class=(panel.frame.class()) {
-                div class="sky" {
-                    @match moon {
-                        Moon::Hour => {
-                            p class="day" data-day="" {}
-                            p class="moon hour" data-hour="" aria-hidden="true" {}
-                        },
-                        Moon::Code(code) => {
-                            p class=(if code.len() > 2 { "moon code long" } else { "moon code" })
-                                role="img" aria-label=(cx.t("wait.code").replace("{code}", &spaced(code))) { (spaced(code)) }
-                        },
-                    }
-                }
-                main id="main" class="gate" {
-                    div class="column" {
-                        a class="wordmark" href="/" { "paapeOS" }
-                        section class="panel" {
-                            @if let Some(href) = &panel.close {
-                                div class="heading" {
-                                    h1 { (panel.title) }
-                                    a class="close" href=(href) aria-label=(cx.t("approve.close")) { (icon("close")) }
-                                }
-                            } @else {
-                                h1 { (panel.title) }
-                            }
-                            div class="zone" { (panel.zone) }
-                            div class="acts" { (panel.acts) }
-                            @match &panel.last {
-                                Some(last) => { div class="last" { (last) } },
-                                None => { div class="end" {} },
-                            }
-                        }
-                    }
-                }
-            }
+            body class=(class) { (body) }
         }
     }
 }
@@ -147,7 +159,7 @@ fn spaced(code: &str) -> String {
 }
 
 /// Each sentence of `text` on a line of its own.
-fn lines(text: &str) -> Html {
+pub(crate) fn lines(text: &str) -> Html {
     html! {
         @for (at, sentence) in text.split_inclusive(". ").enumerate() {
             @if at > 0 { br; }
@@ -169,7 +181,7 @@ fn with_code(cx: &Ctx, key: &str, code: &str) -> Html {
     }
 }
 
-fn sentence(text: &str) -> Html {
+pub(crate) fn sentence(text: &str) -> Html {
     html! { p { (lines(text)) } }
 }
 
@@ -178,7 +190,7 @@ fn note(text: &str) -> Html {
     html! { p class="note" { (lines(text)) } }
 }
 
-fn problem(text: &str) -> Html {
+pub(crate) fn problem(text: &str) -> Html {
     html! { p class="problem" role="alert" { (icon("alert")) span { (text) } } }
 }
 
@@ -197,9 +209,9 @@ fn onward(path: &str, next: &str) -> String {
 }
 
 /// The page of the applications, by its name on each size.
-fn applications(cx: &Ctx) -> Html {
+pub(crate) fn applications(cx: &Ctx) -> Html {
     html! {
-        a class="on-phone" href="/get" { (cx.t("auth.get_app")) }
+        a class="on-phone" href="/get?now=1" { (cx.t("auth.get_app")) }
         a class="on-computer" href="/get" { (cx.t("auth.applications")) }
     }
 }
@@ -779,7 +791,7 @@ pub(crate) fn waiting(cx: &Ctx, wait: &Wait) -> Html {
                 form method="post" action=(DEVICE_LOGIN_PATH) {
                     button type="submit" name="cancel" value="on" class="on-computer" { (cx.t("wait.cancel")) }
                 }
-                a class="on-phone" href="/get" { (cx.t("auth.get_app")) }
+                a class="on-phone" href="/get?now=1" { (cx.t("auth.get_app")) }
             } @else {
                 (applications(cx))
             }
@@ -819,9 +831,6 @@ pub(crate) enum Ended {
     /// Asked too often from here.
     TooMany(Duration),
     Unavailable,
-    /// The browser did not keep the cookie of its request, as over plain
-    /// HTTP: it would wait for nothing.
-    NotKept,
     /// The approval was undone.
     Removed,
     /// Another device opened the same "Add device" first.
@@ -844,7 +853,6 @@ pub(crate) fn ended(cx: &Ctx, how: Ended, name: &str, next: &str, by_server: boo
                 .count(cx.lang, "end.wait", wait.as_secs().div_ceil(60).max(1)),
         ),
         Ended::Unavailable => ("end.refused.title", cx.t("end.unavailable").to_string()),
-        Ended::NotKept => ("end.refused.title", cx.t("end.not_kept").to_string()),
         Ended::Removed => ("undo.removed", cx.t("end.removed").to_string()),
         Ended::Taken => ("end.refused.title", cx.t("add.taken").to_string()),
     };
@@ -853,7 +861,7 @@ pub(crate) fn ended(cx: &Ctx, how: Ended, name: &str, next: &str, by_server: boo
         button type="submit" class="button primary" { (cx.t("end.again")) }
     };
     // Without a name there is one to give first.
-    let again = if name.is_empty() && !by_server && how != Ended::NotKept {
+    let again = if name.is_empty() && !by_server {
         link(&onward("/login?with=device", next), cx.t("end.again"), true)
     } else {
         ask_form(next, by_server, false, &again)

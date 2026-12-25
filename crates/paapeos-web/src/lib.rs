@@ -14,6 +14,8 @@ mod mcp_studio;
 mod media_playback;
 mod prefs;
 mod qr;
+mod reach;
+mod reach_view;
 mod render;
 pub mod routes;
 pub mod settings;
@@ -390,6 +392,11 @@ fn identity_generation(
 /// an answer no cache keeps, which then says `no-store`, and never over a
 /// cookie the answer sets itself (signing in or out).
 async fn identify(State(state): State<Shared>, mut request: Request, next: Next) -> Response {
+    // Before anybody is asked who they are: what came in clear goes no
+    // further. No layer of its own, which every request would go through.
+    if let Some(answer) = Box::pin(reach::before(&state, &mut request)).await {
+        return answer;
+    }
     let mode = state.auth.mode();
     let arrived = time::now_unix();
     let kept_by_the_app = kept_by_the_app(request.uri().path());

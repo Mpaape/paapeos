@@ -101,6 +101,10 @@ fn shape(name: &str) -> &'static str {
             r#"<path d="M9 6H6a1.5 1.5 0 0 0-1.5 1.5V18A1.5 1.5 0 0 0 6 19.5h10.5A1.5 1.5 0 0 0 18 18v-3M13 4.5h6.5V11M19 5l-8 8"/>"#
         }
         "check" => r#"<circle cx="12" cy="12" r="9"/><path d="m8 12.3 2.7 2.7L16.5 9"/>"#,
+        "done" => r#"<path d="m5 12.5 4.6 4.6L19 7.5"/>"#,
+        "forward" => r#"<path d="m9 5 7 7-7 7"/>"#,
+        "shield" => r#"<path d="M12 3.5 5 6v5.5c0 4.3 2.8 7.3 7 9 4.2-1.7 7-4.7 7-9V6z"/>"#,
+        "tv" => r#"<rect x="2.5" y="5" width="19" height="12.5" rx="1.6"/><path d="M7 21h10"/>"#,
         "plug" => r#"<path d="M9 2.5v5M15 2.5v5M6 7.5h12v4a6 6 0 0 1-12 0zM12 17.5v4"/>"#,
         "bell" => r#"<path d="M6 16.5V11a6 6 0 0 1 12 0v5.5l1.6 2H4.4zM10 21h4"/>"#,
         "inbox" => {
