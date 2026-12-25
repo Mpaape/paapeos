@@ -90,6 +90,7 @@ impl RowExt for Card {
         let meter = Meter {
             label: label.into(),
             percent: Some(percent),
+            ..Meter::default()
         };
         self.meters.insert(0, meter);
         self
@@ -182,10 +183,13 @@ pub fn chart_by<L: Into<String>>(
             .map(|(label, points)| Series {
                 label: label.into(),
                 points,
+                ..Series::default()
             })
             .collect(),
         summary: String::new(),
         axis: Some(axis),
+        range: None,
+        named: Vec::new(),
     }
 }
 

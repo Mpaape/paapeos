@@ -5,6 +5,7 @@ pub mod auth;
 mod context;
 mod controllers;
 mod diagram;
+mod figure_view;
 mod gate_view;
 mod icons;
 pub mod local;
@@ -494,7 +495,7 @@ async fn identify(State(state): State<Shared>, mut request: Request, next: Next)
                 grant,
                 generation,
                 first_day: session.as_ref().and_then(|device| device.first_day),
-                cookie_alone: false,
+                cookie_alone: session.as_ref().is_some_and(|device| device.cookie_alone),
             }
         } else {
             // A device credential or an issued one is never a machine's.

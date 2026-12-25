@@ -475,6 +475,9 @@ pub(crate) fn page_head(title: &str, module: Option<Module>) -> Html {
 pub(crate) enum LoginProblem {
     /// The token is not one of the configured tokens.
     WrongToken,
+    /// It is no token, and users have passwords here: it may be theirs, typed
+    /// on the wrong page.
+    NotAToken,
     /// Too many sign-ins with this token in a short time.
     TooMany,
     /// No session could be opened (no store, the store failed, or the
@@ -509,6 +512,7 @@ impl LoginProblem {
     pub(crate) fn text_key(self) -> Option<&'static str> {
         match self {
             LoginProblem::WrongToken => Some("auth.login_failed"),
+            LoginProblem::NotAToken => Some("auth.not_a_token"),
             LoginProblem::TooMany => Some("auth.login_too_many"),
             LoginProblem::Unavailable => Some("auth.login_unavailable"),
             LoginProblem::SsoUnavailable => Some("auth.sso_unavailable"),
@@ -548,7 +552,10 @@ impl LoginProblem {
     pub(crate) fn of_the_token(self) -> bool {
         matches!(
             self,
-            LoginProblem::WrongToken | LoginProblem::TooMany | LoginProblem::Unavailable
+            LoginProblem::WrongToken
+                | LoginProblem::NotAToken
+                | LoginProblem::TooMany
+                | LoginProblem::Unavailable
         )
     }
 }
@@ -650,7 +657,9 @@ pub(crate) fn sessions(cx: &Ctx, auth: &Auth, list: &SessionList) -> Html {
                                 th scope="col" { span class="sr-only" { (cx.t("sessions.actions")) } }
                             } }
                             tbody {
-                                @for session in sessions {
+                                // The device that reads the page stands first: it is the one they leave from.
+                                @let here = sessions.iter().filter(|session| session.current);
+                                @for session in here.chain(sessions.iter().filter(|session| !session.current)) {
                                     tr {
                                         th scope="row" {
                                             @if session.device.is_empty() { (cx.t("sessions.unknown_device")) } @else { (session.device) }
@@ -757,7 +766,7 @@ pub(crate) fn credentials(
     >,
     outcome: &crate::controllers::credentials::Outcome<'_>,
     single_sign_on: bool,
-    provider: Option<&(String, ProviderSession)>,
+    proofs: &Proofs<'_>,
 ) -> Html {
     use crate::controllers::credentials::Outcome;
     use paapeos_core::credentials::ActorKind;
@@ -831,13 +840,13 @@ pub(crate) fn credentials(
                             }
                             @if role.may_act() {
                                 div class="proof-operator" {
-                                    (proof_field(cx, provider, "device.confirm_token", "device.confirm_token_hint"))
+                                    (proof_field(cx, proofs, "/credentials"))
                                 }
                             }
                             button type="submit" class="button" { (icon("plus")) span { (cx.t("credentials.issue")) } }
                         }
                         @if role.may_act() {
-                            (sso_again(cx, provider, "/credentials"))
+                            (sso_again(cx, proofs.provider, "/credentials"))
                         }
                     }
                 }
@@ -994,33 +1003,42 @@ fn roughly(cx: &Ctx, seconds: u64) -> String {
     duration(cx, Duration::from_secs(units * unit))
 }
 
-/// The approver's own proof: nothing to type after a fresh sign-in at the
-/// provider, their token otherwise. Where the provider cannot confirm one,
-/// that is said, and only a token of theirs is taken.
-fn proof_field(
-    cx: &Ctx,
-    provider: Option<&(String, ProviderSession)>,
-    label: &str,
-    hint: &str,
-) -> Html {
+/// How whoever issues a program that may act proves who they are.
+pub(crate) struct Proofs<'a> {
+    /// They did just now, in this browser.
+    pub(crate) given: bool,
+    /// They have a password that confirms it (ADR 89).
+    pub(crate) password: bool,
+    /// Their session at the provider, with its name.
+    pub(crate) provider: Option<&'a (String, ProviderSession)>,
+}
+
+/// The issuer's own proof: nothing to type once it was given a moment ago,
+/// their password on a page that comes back to `next`, or their token. Where
+/// the provider cannot confirm one, that is said.
+fn proof_field(cx: &Ctx, proofs: &Proofs<'_>, next: &str) -> Html {
+    let token = |hint: Option<&str>| {
+        html! {
+            label for="token" { (cx.t("device.confirm_token")) }
+            input id="token" name="token" type="password" autocomplete="current-password" aria-describedby="token-hint";
+            @if let Some(hint) = hint { p id="token-hint" class="hint" { (cx.t(hint)) } }
+        }
+    };
     html! {
-        @match provider {
+        @if proofs.password && !proofs.given {
+            p { a class="button" href=(crate::gate_view::prove_way(next)) { (icon("key")) span { (cx.t("credentials.by_password")) } } }
+        }
+        @match proofs.provider {
             Some((name, session)) if session.fresh => {
                 p class="hint" { (cx.t("device.sso_fresh").replace("{provider}", name)) }
             },
+            _ if proofs.given => { p class="hint" { (cx.t("credentials.proved")) } },
             Some((name, session)) if session.proof.is_none() => {
                 p id="token-hint" class="hint" { (cx.t("device.sso_no_proof").replace("{provider}", name)) }
-                @if session.token {
-                    label for="token" { (cx.t(label)) }
-                    input id="token" name="token" type="password" autocomplete="current-password" aria-describedby="token-hint";
-                }
+                @if session.token { (token(None)) }
             },
             Some(_) => {},
-            None => {
-                label for="token" { (cx.t(label)) }
-                input id="token" name="token" type="password" autocomplete="current-password" aria-describedby="token-hint";
-                p id="token-hint" class="hint" { (cx.t(hint)) }
-            },
+            None => { (token(Some("device.confirm_token_hint"))) },
         }
     }
 }

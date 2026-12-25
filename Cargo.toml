@@ -8,7 +8,7 @@ members = [
 ]
 
 [workspace.package]
-version = "0.16.0"
+version = "0.18.1"
 edition = "2021"
 license = "Apache-2.0"
 repository = "https://github.com/Mpaape/paapeos"
@@ -41,6 +41,7 @@ serde_ignored = "0.1"
 schemars = { version = "1", default-features = false, features = ["derive", "std"] }
 # The agent checks the digest of a task's inputs before running it.
 sha2 = "0.11"
+hmac = { version = "0.13", default-features = false }
 # Capacity and live load of the machine the agent runs on (and the free space
 # of its scratch disk). 0.38 is the newest release whose minimum Rust is not
 # above `rust-version`.

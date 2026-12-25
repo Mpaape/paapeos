@@ -12,6 +12,7 @@
 use super::guard::{GuardedResolver, TargetRules};
 use super::{roots, Secret};
 use crate::http::HttpSettings;
+use hmac::{Hmac, KeyInit, Mac};
 use paapeos_core::async_trait;
 use paapeos_core::comms::{validate_topic, AddressKind, Envelope, Outcome, Priority, Reason};
 use paapeos_core::model::time;
@@ -20,7 +21,7 @@ use reqwest::header::{HeaderMap, HeaderValue, AUTHORIZATION, CONTENT_TYPE, RETRY
 use reqwest::{redirect, Client, StatusCode, Url};
 use serde::Deserialize;
 use serde_json::json;
-use sha2::{Digest, Sha256};
+use sha2::Sha256;
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Duration;
@@ -48,24 +49,17 @@ fn ten() -> u64 {
 ///     "5bdcc146bf60754e6a042426089575c75a003f089d2739839dec58b964ec3843"
 /// );
 /// ```
+///
+/// # Panics
+///
+/// Never: HMAC takes a key of any length.
 #[must_use]
 pub fn hmac_sha256(key: &[u8], data: &[u8]) -> [u8; 32] {
-    const BLOCK: usize = 64;
-    let mut block = [0u8; BLOCK];
-    if key.len() > BLOCK {
-        block[..32].copy_from_slice(&Sha256::digest(key));
-    } else {
-        block[..key.len()].copy_from_slice(key);
-    }
-    let pad = |byte: u8| -> [u8; BLOCK] { block.map(|k| k ^ byte) };
-    let inner = Sha256::new()
-        .chain_update(pad(0x36))
+    Hmac::<Sha256>::new_from_slice(key)
+        .expect("HMAC takes a key of any length")
         .chain_update(data)
-        .finalize();
-    Sha256::new()
-        .chain_update(pad(0x5c))
-        .chain_update(inner)
         .finalize()
+        .into_bytes()
         .into()
 }
 

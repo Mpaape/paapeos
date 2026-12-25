@@ -1,6 +1,7 @@
 # 87. One screen language for apps: places, fields and marks
 
-Date: 2026-12-23. Status: proposed. Amends [ADR 13](0013-app-manifest.md) (new optional keys),
+Date: 2026-12-23. Status: proposed; amended by [ADR 88](0088-one-figure-a-screen.md) (how its pieces are drawn, and
+four members of them). Amends [ADR 13](0013-app-manifest.md) (new optional keys),
 [ADR 14](0014-app-protocol.md) (two routes that carry bytes, a query, three members of an event),
 [ADR 19](0019-screens-are-the-front-end-contract.md) (new members of the contract) and
 [ADR 65](0065-what-an-apps-screen-may-hold.md) (its point 5, its forms, and the places it left open). Builds on

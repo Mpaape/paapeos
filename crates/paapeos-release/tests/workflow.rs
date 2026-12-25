@@ -7,6 +7,9 @@
 //! which the tags of a release reach and a branch does not.
 
 const WORKFLOW: &str = include_str!("../../../.github/workflows/release.yml");
+const PAGES: &str = include_str!("../../../.github/workflows/pages.yml");
+/// What the release calls to build the programs of macOS.
+const MACOS: &str = include_str!("../../../.github/workflows/macos-programs.yml");
 
 /// What runs third-party code at build time, or restores what such code left.
 const BUILDS: [&str; 5] = [
@@ -305,6 +308,99 @@ fn the_release_waits_for_every_job_that_makes_a_file() {
     assert!(making >= 1, "no job uploads a file of the release");
 }
 
+/// The owner of the project has no computer with macOS: its programs are
+/// built beside the release, which takes those that are ready.
+#[test]
+fn nothing_of_a_release_waits_for_macos() {
+    for (id, body) in jobs(WORKFLOW) {
+        let body = code(&body);
+        let needs = body
+            .lines()
+            .filter_map(|line| line.strip_prefix("    needs: "))
+            .flat_map(|list| list.split(|c: char| !(c.is_ascii_alphanumeric() || c == '-')))
+            .collect::<Vec<_>>();
+        assert!(!needs.contains(&"macos"), "{id} waits for macOS");
+        // A list of needs written over several lines would not be read above.
+        assert!(!body.lines().any(|line| line == "    needs:"), "{id}");
+    }
+    let built = code(WORKFLOW);
+    for line in built.lines() {
+        // The release names macOS's files to leave out those that came late.
+        assert!(
+            !line.contains("apple-darwin") || line.contains("*-apple-darwin.tar.gz"),
+            "{line}"
+        );
+        assert!(!line.contains("macos-1"), "{line}");
+    }
+    let call = job("macos");
+    for line in [
+        "    needs: [meta]",
+        WHOLE_ONLY,
+        "    uses: ./.github/workflows/macos-programs.yml",
+    ] {
+        assert!(call.lines().any(|found| found == line), "{line}");
+    }
+}
+
+#[test]
+fn the_macos_programs_are_built_with_read_access_and_each_on_its_own() {
+    let macos = code(MACOS);
+    for forbidden in ["id-token", ": write", "secrets", "environment:"] {
+        assert!(!macos.contains(forbidden), "{forbidden:?}");
+    }
+    let jobs = jobs(MACOS);
+    assert_eq!(jobs.len(), 2);
+    for (id, body) in jobs {
+        let body = code(&body);
+        // A failure is not the release's, and stops no other target.
+        assert!(body.contains("    continue-on-error: true\n"), "{id}");
+        assert!(body.contains("      fail-fast: false\n"), "{id}");
+        assert!(
+            body.contains(&format!("name: release-{id}-${{{{ matrix.target }}}}")),
+            "{id}"
+        );
+        for target in ["x86_64-apple-darwin", "aarch64-apple-darwin"] {
+            assert!(body.contains(target), "{id}: {target}");
+        }
+    }
+}
+
+#[test]
+fn a_file_of_macos_that_came_late_is_left_out_and_its_absence_is_told() {
+    // What the index and the formulas saw is what is published.
+    let manifests = job("manifests");
+    assert!(manifests.contains("      macos: ${{ steps.macos.outputs.files }}\n"));
+    let publish = job("publish");
+    let steps = steps(&publish);
+    let at = |what: &str| {
+        steps
+            .iter()
+            .position(|step| step.contains(what))
+            .unwrap_or_else(|| panic!("no step with {what:?}"))
+    };
+    let dropped = at("LISTED: ${{ needs.manifests.outputs.macos }}");
+    assert!(dropped < at("xargs sha256sum > SHA256SUMS"));
+    assert!(steps[dropped].contains("rm \"$file\""));
+    let notes = &steps[at("compgen -G 'dist/*-apple-darwin.tar.gz'")];
+    assert!(notes.contains("This version has no macOS programs."));
+}
+
+/// The package repositories are served once the release is published, not
+/// once every job of its run has ended.
+#[test]
+fn the_package_repositories_do_not_wait_for_the_whole_run() {
+    assert!(!code(PAGES).contains("workflow_run"));
+    let site = job("site");
+    for line in [
+        "    needs: [meta, publish]",
+        "    if: ${{ !cancelled() && !failure() }}",
+        "      actions: write",
+    ] {
+        assert!(site.lines().any(|found| found == line), "{line}");
+    }
+    assert!(site.contains("gh workflow run pages.yml --repo \"$GITHUB_REPOSITORY\" --ref main"));
+}
+
 /// The job that writes `index.json`, without its comments.
 fn index_job() -> String {
     let writing: Vec<String> = jobs(WORKFLOW)
@@ -355,8 +451,65 @@ fn the_previous_index_is_verified_before_the_tool_reads_it() {
     assert!(job.contains("[ \"$status\" = 200 ] ||"));
 }
 
+/// Everything of a tag is built while the checks of its commit end; what
+/// signs, pushes or publishes waits for them, wherever they run.
+#[test]
+fn nothing_is_signed_or_published_before_the_checks_passed() {
+    let mut waiting = 0;
+    for (id, body) in jobs(WORKFLOW) {
+        let body = code(&body);
+        let gives = [
+            "    environment: ",
+            "id-token: write",
+            "packages: write",
+            "contents: write",
+        ];
+        if !gives.iter().any(|gives| body.contains(gives)) {
+            continue;
+        }
+        waiting += 1;
+        let needs = body
+            .lines()
+            .find_map(|line| line.strip_prefix("    needs: [meta, tested, checks, "));
+        assert!(needs.is_some(), "{id} does not wait for the checks");
+        // `checks` is skipped when main ran them; that alone must not skip
+        // this job, and one that failed must.
+        let condition = body
+            .lines()
+            .find_map(|line| line.strip_prefix("    if: ${{ "))
+            .unwrap_or_else(|| panic!("{id} has no condition"));
+        assert!(
+            condition.starts_with("!cancelled() && !failure()"),
+            "{id}: {condition}"
+        );
+    }
+    assert_eq!(waiting, 4, "the two keys, the image and the release");
+}
+
+/// Main's word is taken for this very commit, and only when every check of it
+/// passed; without it they run in the release.
+#[test]
+fn the_checks_of_a_release_are_those_of_main_or_its_own() {
+    let tested = job("tested");
+    assert!(tested.contains("workflows/ci.yml/runs?branch=main&event=push&head_sha=$GITHUB_SHA"));
+    assert_eq!(tested.matches("passed=true").count(), 1);
+    let (_, after) = tested.split_once("\"completed success\")").unwrap();
+    assert!(after.trim_start().starts_with("echo \"passed=true\""));
+    let checks = job("checks");
+    for line in [
+        "    needs: tested",
+        "    if: needs.tested.outputs.passed != 'true'",
+        "    uses: ./.github/workflows/ci.yml",
+    ] {
+        assert!(checks.lines().any(|found| found == line), "{line}");
+    }
+}
+
 /// The condition of a job that a release of one program skips.
 const WHOLE_ONLY: &str = "    if: needs.meta.outputs.program == 'all'";
+/// The same, of one that waits for the checks.
+const WHOLE_ONLY_AND_CHECKED: &str =
+    "    if: ${{ !cancelled() && !failure() && needs.meta.outputs.program == 'all' }}";
 
 /// The job `name`, without its comments.
 fn job(name: &str) -> String {
@@ -388,18 +541,24 @@ fn a_tag_of_the_android_client_builds_the_client_and_nothing_else() {
     let running: Vec<(String, String)> = jobs(WORKFLOW)
         .into_iter()
         .map(|(id, body)| (id, code(&body)))
-        .filter(|(_, body)| !body.lines().any(|line| line == WHOLE_ONLY))
+        .filter(|(_, body)| {
+            !body
+                .lines()
+                .any(|line| line == WHOLE_ONLY || line == WHOLE_ONLY_AND_CHECKED)
+        })
         .collect();
     let ids: Vec<&str> = running.iter().map(|(id, _)| id.as_str()).collect();
     assert_eq!(
         ids,
         [
             "meta",
+            "tested",
             "checks",
             "android",
             "android-sign",
             "manifests",
-            "publish"
+            "publish",
+            "site"
         ]
     );
     for (id, body) in &running {
@@ -417,7 +576,7 @@ fn a_tag_of_the_android_client_builds_the_client_and_nothing_else() {
         }
     }
     // A job whose needs were skipped is skipped too, unless it says so.
-    for id in ["android-sign", "manifests", "publish"] {
+    for id in ["android-sign", "manifests", "publish", "site"] {
         let line = "    if: ${{ !cancelled() && !failure() }}";
         assert!(job(id).lines().any(|found| found == line), "{id}");
     }
@@ -607,7 +766,6 @@ fn the_index_before_may_be_of_either_release_and_of_no_other() {
 #[test]
 fn nothing_takes_the_latest_release_for_one_of_everything() {
     const CI: &str = include_str!("../../../.github/workflows/ci.yml");
-    const PAGES: &str = include_str!("../../../.github/workflows/pages.yml");
     const NEWEST: &str = include_str!("../../../.github/scripts/newest-full-release.sh");
     for workflow in [CI, PAGES] {
         for forbidden in ["releases/latest", "isLatest"] {

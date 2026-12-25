@@ -343,9 +343,9 @@ paapeos people programs                            # list; programs new NAME, pr
   opens it first signs in as them (`--json` prints the link alone). In a
   browser it is `/device/invite?for=NAME`. With the code a device shows, it
   shows what asks and asks before letting it in (`--remember`, `--yes`), and
-  calls `POST /api/v1/device/approve`; in a browser, `/device?for=NAME`. Both
-  pages ask for your own token (or a fresh sign-in with the provider) again,
-  and the person is told.
+  calls `POST /api/v1/device/approve`; in a browser, `/device?for=NAME`, which
+  asks for the code and, for a program let in as an administrator, also to
+  confirm that it is you. The person is told.
 - `remove` and `role` are refused when they would leave the server without
   an operator, or take away your own role while no other operator exists.
 

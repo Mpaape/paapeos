@@ -2815,6 +2815,14 @@ fn core_catalog() -> Vec<Route> {
         .for_members(),
         route(
             "GET",
+            "/shell/figure",
+            Page,
+            "The figure of a screen the caller may see, as SVG (?module=, or ?app=&screen=&item=; &frame=phone, wide or mini); 404 when it has none (ADR 88)",
+            || get(shell::figure),
+        )
+        .for_members(),
+        route(
+            "GET",
             "/theme.css",
             System,
             "The theme of every page outside the shell as style variables: the caller's, or the server's for nobody (?base=light or dark: the plain ones)",

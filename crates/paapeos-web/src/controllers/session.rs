@@ -2,7 +2,7 @@
 //! exchanged for a session cookie on the sign-in form; the Devices page and
 //! `/api/v1/sessions` list the sessions and revoke them (ADR 12).
 
-use crate::auth::{equal, AuthMode, Caller, Known, OpenError, SessionCookie, Via};
+use crate::auth::{AuthMode, Caller, Known, OpenError, SessionCookie, Via};
 use crate::controllers::actions::CSRF_HEADER;
 use crate::controllers::device::{
     base_url, from_this_site, inside_of, no_longer_waits, own_authority, phone_browser,
@@ -11,7 +11,7 @@ use crate::controllers::device::{
 use crate::controllers::pages::expired;
 use crate::controllers::password;
 use crate::controllers::sso;
-use crate::gate_view::{self, Ended, Over, SignIn, With};
+use crate::gate_view::{self, Ended, Over, Prove, SignIn, With};
 use crate::views::{self, LoginProblem};
 use crate::{home_of, landing, page, safe_local_path, same_origin, Shared};
 use axum::extract::{Path, Query, State};
@@ -23,7 +23,7 @@ use paapeos_app::people::Directory;
 use paapeos_app::sessions::SessionError;
 use paapeos_core::model::Principal;
 use paapeos_core::section::{Failure, FailureKind};
-use paapeos_core::session::SessionList;
+use paapeos_core::session::{same_secret, SessionList};
 use paapeos_core::Section;
 use serde::Deserialize;
 use serde_json::json;
@@ -230,12 +230,22 @@ pub(crate) async fn login_page(
     if query.why == "prove" && caller.via == Via::Session {
         let cx = state.ctx(&headers, &caller, None);
         let provider = provider_of(&state, &caller).await;
-        return page(gate_view::prove(
+        let name = caller
+            .principal
+            .as_ref()
+            .map_or("", |who| who.name.as_str());
+        let markup = gate_view::prove(
             &cx,
-            provider.as_ref(),
-            &next,
-            state.auth.remembers(),
-        ));
+            &Prove {
+                name,
+                password: state.auth.password_confirms(name),
+                provider: provider.as_ref(),
+                ways: state.auth.ways(false),
+                next: &next,
+                remembers: state.auth.remembers(),
+            },
+        );
+        return page(markup);
     }
     let problem = match query.why.as_str() {
         "ended" => Some(LoginProblem::Ended),
@@ -299,7 +309,7 @@ pub(crate) async fn come_back(
     ) else {
         return Redirect::to(&sign_in).into_response();
     };
-    if !equal(known.csrf.as_bytes(), form.csrf.as_bytes()) {
+    if !same_secret(known.csrf.as_bytes(), form.csrf.as_bytes()) {
         // A page from before a restart: it is drawn again, with a new one.
         return Redirect::to(&sign_in).into_response();
     }
@@ -383,7 +393,11 @@ pub(crate) async fn login(
         Ok(None) => {
             let place = sso::place(&state, &headers, peer);
             state.auth.refused_sign_in(&place).await;
-            (StatusCode::UNAUTHORIZED, LoginProblem::WrongToken)
+            let problem = match state.auth.takes_passwords() {
+                true => LoginProblem::NotAToken,
+                false => LoginProblem::WrongToken,
+            };
+            (StatusCode::UNAUTHORIZED, problem)
         }
         Err(OpenError::Sessions(SessionError::TooMany { .. } | SessionError::Full)) => {
             (StatusCode::TOO_MANY_REQUESTS, LoginProblem::TooMany)

@@ -197,6 +197,9 @@ pub struct NewSession {
     /// The approval that the password it is opened with came of (see
     /// [`SessionRecord::password_of`]).
     pub password_of: Option<String>,
+    /// Whether all that said whose it is was a cookie (see
+    /// [`SessionRecord::unproven`]).
+    pub unproven: bool,
     /// The first day of the device that let this one in, or on which its
     /// password was chosen: no session older than that one ends to make room.
     pub first_day: Option<FirstDay>,
@@ -232,6 +235,7 @@ impl NewSession {
             owner_generation: None,
             approval: None,
             password_of: None,
+            unproven: false,
             first_day: None,
             remember,
         }
@@ -475,6 +479,17 @@ impl Sessions {
     /// [`crate::sso::REFUSALS_IN_ALL`]): anyone can be refused, so without
     /// them anyone could fill the audit log.
     pub async fn refused(&self, place: &str, now: u64) {
+        self.refused_for("the token is not valid", place, now).await;
+    }
+
+    /// The same of a name and a password (ADR 89), so that whoever reads the
+    /// log knows on which page somebody stands.
+    pub async fn refused_password(&self, place: &str, now: u64) {
+        self.refused_for("the name or the password is not right", place, now)
+            .await;
+    }
+
+    async fn refused_for(&self, why: &str, place: &str, now: u64) {
         let place = place_name(place);
         let admitted = self
             .refusals
@@ -482,7 +497,7 @@ impl Sessions {
             .unwrap_or_else(std::sync::PoisonError::into_inner)
             .admit(&place, now);
         let reason = match admitted {
-            Recording::Refusal => "the token is not valid".to_string(),
+            Recording::Refusal => why.to_string(),
             Recording::Limit(reason) => reason,
             Recording::Nothing => return,
         };
@@ -687,6 +702,7 @@ impl Sessions {
             locked_at: None,
             approval: new.approval,
             password_of: new.password_of,
+            unproven: new.unproven,
             undone: false,
             never_approves: false,
             secrets: SessionSecrets::new(new.secret, now),
@@ -1623,6 +1639,7 @@ mod tests {
             locked_at: None,
             approval: None,
             password_of: None,
+            unproven: false,
             undone: false,
             never_approves: false,
             secrets: SessionSecrets::new(digest(1), 0),

@@ -1036,7 +1036,7 @@ mod tests {
         // A server that let everybody in until now says that it no longer does.
         let now = render(&waiting(Some("47"), true), &i18n, Lang::Pt);
         assert!(now.contains(
-            "<p>Este servidor agora pede que você entre.</p><p>Expira em 5 minutos.</p></div>"
+            "<p>Este servidor agora exige autenticação.</p><p>Expira em 5 minutos.</p></div>"
         ));
         // The link leaves for the browser, and nothing else does.
         assert!(matches!(
@@ -1128,7 +1128,7 @@ mod tests {
             assert!(page.contains(part), "{part}");
         }
         let now = render(&password(None, true), &i18n, Lang::Pt);
-        assert!(now.contains("role=\"status\">Este servidor agora pede que você entre.</p>"));
+        assert!(now.contains("role=\"status\">Este servidor agora exige autenticação.</p>"));
     }
 
     #[test]

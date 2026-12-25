@@ -29,7 +29,6 @@ serde.workspace = true
 serde_json.workspace = true
 tokio.workspace = true
 sha2.workspace = true
-subtle = "2.6"
 getrandom.workspace = true
 # The address a browser goes to once another device approved it, in a cookie.
 percent-encoding = "2"

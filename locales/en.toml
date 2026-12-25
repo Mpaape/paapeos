@@ -449,6 +449,7 @@
 "connect.back" = "Back"
 "connect.continue_https" = "Continue in HTTPS"
 "auth.login_failed" = "Invalid token."
+"auth.not_a_token" = "That is not a token. If it is your password, sign in with your name and password."
 "attention.job" = "Scheduled job failing"
 "attention.storage" = "Storage problem"
 "attention.other" = "Needs attention"
@@ -1052,7 +1053,8 @@
 "auth.sso_name_taken" = "Your name at the identity provider is also the name of an API token here, so it cannot be used. Ask the administrator."
 "auth.sso_other_account" = "Use another account"
 "auth.prove" = "Confirm that it is you"
-"auth.prove_lead" = "To let a new account sign in, confirm now. It lasts five minutes."
+"auth.prove_lead" = "This action asks you to confirm who you are. It lasts five minutes."
+"auth.prove_password" = "Your password does not confirm this yet. Confirm in another way, then change it."
 "auth.prove_no_provider" = "{provider} does not confirm a new authentication. Type a token."
 "auth.sso_not_verified" = "{provider} has not verified this account's address. It cannot be used here."
 "auth.sso_account_taken" = "This address is linked to another account at {provider}. An administrator can unlink it in Settings."
@@ -1938,6 +1940,29 @@
 "cli.command.unknown" = "The server answered in a way this version does not know; show the screen again."
 "cli.command.not_done" = "Not done (HTTP {status})."
 
+# ADR 88, marks
+"figure.attention" = "Needs attention"
+"figure.stopped" = "Stopped"
+"figure.no_reading" = "No reading"
+"figure.solved" = "Solved"
+"figure.plan" = "plan"
+"figure.estimate" = "estimate"
+"figure.before" = "before"
+"figure.now" = "now"
+"figure.no_reading_since" = "No reading since {time}."
+"figure.open_list" = "{n} {things}, open the list"
+"figure.more" = "{n} more need attention"
+"figure.state" = "State of the system: {stopped} stopped, {attention} need attention, {fine} in order"
+"figure.state_fine" = "State of the system: all in order"
+
+# ADR 88, frame
+"figure.list" = "List"
+"figure.see_all" = "See all {count}"
+
+# ADR 88, home
+
+# ADR 88, figures
+
 # Smart home (ADR 26)
 "capability.home" = "Smart home"
 "adapter.home-assistant" = "Areas, devices, state and battery of a Home Assistant server; actions only where [home] allows"
@@ -2351,6 +2376,8 @@
 "credentials.once" = "Copy this token now: it is shown this once, and the server keeps only its digest."
 "credentials.failed" = "That could not be done"
 "credentials.needs_proof" = "Not issued yet: a program that acts needs your own proof."
+"credentials.by_password" = "Confirm with your password"
+"credentials.proved" = "You confirmed who you are just now: for five minutes no other proof is asked for."
 "credentials.unavailable" = "The credentials cannot be shown"
 "credentials.none" = "No program has a credential yet."
 "credentials.never" = "never"
@@ -3896,6 +3923,7 @@
 "approve.choose.app" = "Select the code shown in the application"
 "approve.type" = "Type the code shown on the device"
 "approve.type_outside" = "Confirm by phone and type the code"
+"approve.needs_proof" = "Full access: confirm first that it is you."
 "approve.yes" = "Approve"
 "approve.no" = "Refuse"
 "approve.change" = "Change"
@@ -3923,8 +3951,8 @@
 "auth.too_many_attempts" = "Too many attempts. Try again in {wait}."
 "password.create" = "Create password"
 "password.change" = "Change password"
-"password.lead" = "Use your name and this password to sign in on any device."
-"password.new" = "New password"
+"password.lead" = "Use the name {name} and this password to sign in on any device."
+"password.new_rule" = "New password · at least {count} characters"
 "password.current" = "Current password"
 "password.short" = "At least {count} characters."
 "password.long" = "At most 128 characters."
@@ -3932,6 +3960,12 @@
 "password.wrong" = "The current password is wrong."
 "password.unavailable" = "The password was not saved. See the server log."
 "password.later" = "Not now"
+"password.told.created" = "Password created"
+"password.told.changed" = "Password changed"
+"password.told.removed" = "Password removed"
+"password.told.where" = "On {device}, from {from}."
+"password.told.by_server" = "With the server's command."
+"password.told.undone" = "{by} undid the access of the device it was created on: {device}."
 "cli.login.password" = "Password: "
 "cli.login.no_password" = "No user of this server has a password."
 "cli.password.new" = "New password: "
