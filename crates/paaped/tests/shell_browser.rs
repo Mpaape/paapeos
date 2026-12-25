@@ -2979,6 +2979,7 @@ fn the_shell_walks_without_an_error_at_a_desktops_and_a_phones_size() {
     browser.emulate(360, 640, true, false);
     walk_marks(&mut browser, &lab.url);
     walk_places(&mut browser, &lab.url);
+    walk_figure(&mut browser, &lab.url);
 }
 
 /// Opens the bookmarks app by its own icon, among all the apps, and waits for
@@ -3185,6 +3186,219 @@ fn walk_places(browser: &mut Browser, base: &str) {
         browser.shot(&format!("{width}-app-page"));
     }
     browser.nothing_went_wrong("the pages of an app");
+}
+
+/// A screen that holds a figure, its answer, a table and a main button, and
+/// its drawing with two parts that lead somewhere: no module has one yet.
+fn screen_with_a_figure() -> serde_json::Value {
+    let place = serde_json::json!({ "kind": "app_screen", "app": "checks", "screen": "today", "item": null });
+    let machines: Vec<_> = (1..=10)
+        .map(|n| serde_json::json!([{ "type": "text", "text": format!("maq-{n:02}") }]))
+        .collect();
+    serde_json::json!({ "module": "infra", "title": "Monitoramento", "blocks": [
+        { "type": "places", "app": "checks", "name": "Verificações", "icon": "apps", "section": "apps",
+          "places": [{ "title": "Hoje", "target": place, "current": true }] },
+        { "type": "figure", "summary": "Fotos não responde há 3 horas e 40 minutos.",
+          "figure": { "kind": "day", "now": 1, "spans": [] } },
+        { "type": "hero", "eyebrow": "Sem resposta desde 18:36. As outras 21 respondem.",
+          "headline": "Fotos não responde", "health": "down", "facts": [{ "value": "3h40", "label": "" }] },
+        { "type": "table", "title": "Máquinas", "note": null,
+          "columns": [{ "label": "Máquina", "numeric": false }], "rows": machines },
+        { "type": "main" },
+        { "type": "form", "title": "", "note": null, "fields": [], "submit": "Verificar agora", "error": null,
+          "command": { "action": "call", "id": "checks", "params": {}, "confirm": "Verificar agora?" } },
+    ] })
+}
+
+const DRAWING: &str = r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 390 476"><defs><clipPath id="k1"><path d="M55 94h280v280h-280z"/></clipPath></defs><g class="desenho" aria-hidden="true"><path d="M55 234a140 140 0 1 1 280 0a140 140 0 1 1 -280 0z" fill="#ff3d63" clip-path="url(#k1)"/></g><g class="alvos"><path role="button" aria-label="fotos" data-open="services" d="M55 234h140v140z"/><path role="button" aria-label="painel" data-open="services" d="M195 234h140v140z"/></g></svg>"##;
+
+/// Opens that screen in the window of a module, the server answering all else.
+fn open_figure(browser: &mut Browser, base: &str) {
+    browser.open(&format!("{base}/shell"));
+    home(browser);
+    browser.eval(&format!(
+        "(() => {{ const ask = window.fetch, screen = {}, drawing = {}; \
+         window.fetch = (path, how) => path === '/api/v1/ui/infra' ? Promise.resolve(new Response(JSON.stringify(screen))) \
+         : String(path).startsWith('/shell/figure?') ? Promise.resolve(new Response(drawing)) : ask(path, how); }})()",
+        screen_with_a_figure(),
+        serde_json::json!(DRAWING),
+    ));
+    open_window(browser, "module:infra");
+    browser.wait_for(
+        "the figure in its place",
+        "document.querySelector('#wins .fr .fig>svg')",
+    );
+    browser.wait_for("the window at rest", AT_REST);
+}
+
+/// Nothing on the page moves.
+const AT_REST: &str = "document.getAnimations().every(a => a.playState !== 'running' || a.effect.getComputedTiming().iterations === Infinity)";
+
+/// The frame of a screen with a figure (ADR 88), in Portuguese: on two
+/// telephones and on two computers.
+fn walk_figure(browser: &mut Browser, base: &str) {
+    let holds = |browser: &mut Browser, what: &str, condition: &str| {
+        let seen = browser.eval(&format!(
+            "[!!({condition}), JSON.stringify([...document.querySelectorAll('.fr>*,.fr>.pe>*')].map(e => {{ const r = e.getBoundingClientRect(); return [e.className, r.left, r.top, r.right, r.bottom]; }}))]"
+        ));
+        assert_eq!(seen[0], true, "{what}: {condition}\n{}", seen[1]);
+    };
+    // Where the first thing found stands.
+    let at = "(s => { const r = document.querySelector('.fr ' + s).getBoundingClientRect(); return { l: r.left, t: r.top, r: r.right, b: r.bottom }; })";
+    let near = |a: &str, b: u32| format!("Math.abs({a} - {b}) <= 2");
+    let sheet = "document.querySelector('.fr>.tray.open')";
+
+    browser.emulate(390, 844, true, true);
+    open_figure(browser, base);
+    browser.shot("390-figure");
+    holds(
+        browser,
+        "the title and the foot are at their heights",
+        &[
+            near(&format!("{at}('.cab').t"), 48),
+            near(&format!("{at}('.cab').b"), 100),
+            near(&format!("{at}('.pe .bk').t"), 764),
+            near(&format!("{at}('.pe .bk').b"), 820),
+        ]
+        .join(" && "),
+    );
+    let controls = "(c => c.length === 3 && c.every(e => { const r = e.getBoundingClientRect(); return r.height >= 56 && Math.abs(r.top - c[0].getBoundingClientRect().top) < 1 && r.left >= 0 && r.right <= innerWidth && r.bottom <= innerHeight; }))([...document.querySelectorAll('.fr .pe button')])";
+    holds(browser, "three controls on one line", controls);
+    assert_eq!(
+        browser.eval("[document.querySelector('.fr .cab').textContent, document.querySelector('.fr .val').textContent, document.querySelector('.fr .s').textContent, document.querySelector('.fr .nt').textContent, document.querySelector('.fr .fig').getAttribute('aria-label')]"),
+        serde_json::json!(["Monitoramento", "3h40", "Fotos não responde", "Sem resposta desde 18:36. As outras 21 respondem.", "Fotos não responde há 3 horas e 40 minutos."])
+    );
+    holds(
+        browser,
+        "the ids of the drawing are the window's own",
+        "(c => c && document.querySelector(`.fr clipPath[id=\"${c[1]}\"]`) && c[1] !== 'k1')(/#(.+)\\)/.exec(document.querySelector('.fr .desenho path').getAttribute('clip-path')))",
+    );
+
+    // The list is one step behind, and goes back to its button.
+    let more = "document.querySelector('.fr .lst')";
+    for way in ["Escape", "back", "touch", "pull"] {
+        browser.eval(&format!("{more}.click()"));
+        browser.wait_for("the list", sheet);
+        browser.wait_for("the list at rest", AT_REST);
+        assert_eq!(
+            browser.eval(&format!(
+                "[{more}.getAttribute('aria-label'), {sheet}.getAttribute('role'), {sheet}.getAttribute('aria-modal'), document.getElementById({sheet}.getAttribute('aria-labelledby')).textContent, \
+                 {sheet}.contains(document.activeElement), document.querySelector('.fr .pe').inert, [...{sheet}.querySelectorAll('tbody tr')].filter(r => !r.hidden).length]"
+            )),
+            serde_json::json!(["10 máquinas, abrir a lista", "dialog", "true", "Monitoramento", true, true, 8])
+        );
+        match way {
+            "Escape" => {
+                browser.shot("390-figure-list");
+                browser.key("Escape", 27, 0);
+            }
+            "back" => drop(browser.eval("history.back()")),
+            "touch" => browser.tap(200.0, 80.0),
+            _ => {
+                let grip = browser.eval(&format!("{sheet}.getBoundingClientRect().top"));
+                let grip = grip.as_f64().expect("a height") + 12.0;
+                for (kind, y) in [
+                    ("touchStart", 0.0),
+                    ("touchMove", 40.0),
+                    ("touchMove", 80.0),
+                ] {
+                    browser.call(
+                        "Input.dispatchTouchEvent",
+                        serde_json::json!({ "type": kind, "touchPoints": [{ "x": 195.0, "y": grip + y }] }),
+                    );
+                }
+                browser.call(
+                    "Input.dispatchTouchEvent",
+                    serde_json::json!({ "type": "touchEnd", "touchPoints": [] }),
+                );
+            }
+        }
+        browser.wait_for(
+            &format!("the list closed by {way}, and the focus on its button"),
+            &format!("!{sheet} && document.activeElement === {more}"),
+        );
+        // A step of the history that was given back has gone.
+        browser.wait_for("its step gone", "history.state?.shell === 1");
+    }
+
+    // One stop of Tab; the arrows go from part to part, and Enter follows one.
+    assert_eq!(
+        browser.eval("[...document.querySelectorAll('.fr .alvos [role]')].map(p => p.getAttribute('tabindex'))"),
+        serde_json::json!(["0", "-1"])
+    );
+    browser.eval("document.querySelector('.fr .alvos [role]').focus()");
+    browser.key("ArrowRight", 39, 0);
+    assert_eq!(
+        browser.eval("[document.activeElement.getAttribute('aria-label'), document.activeElement.getAttribute('tabindex')]"),
+        serde_json::json!(["painel", "0"])
+    );
+    browser.enter();
+    browser.wait_for(
+        "the place the part leads to, with the way back at the foot",
+        "document.querySelector('.mapp:not(.fw) .svc') && document.querySelector('.mapp>.pe .bk').getBoundingClientRect().top > 700",
+    );
+
+    // A narrow telephone: the action in short, and nothing cut.
+    browser.emulate(360, 640, true, true);
+    open_figure(browser, base);
+    browser.shot("360-figure");
+    holds(browser, "three controls on one line", controls);
+    holds(
+        browser,
+        "the action in short, by its whole name to who hears it",
+        "(b => b.querySelector('.brief').offsetWidth > 40 && b.querySelector('.brief').textContent === 'Verificar' && b.querySelector('.full').offsetWidth <= 1 && b.querySelector('.full').textContent === 'Verificar agora')(document.querySelector('.fr .mainb'))",
+    );
+    holds(
+        browser,
+        "nothing is cut",
+        "[...document.querySelectorAll('.fr .h,.fr .val,.fr .s,.fr .nt,.fr .brief')].filter(e => !e.closest('.tray')).every(e => e.scrollWidth <= Math.max(e.clientWidth, e.offsetWidth) && e.getBoundingClientRect().right <= innerWidth) && document.querySelector('.fr').scrollHeight <= document.querySelector('.fw>.wb').clientHeight",
+    );
+
+    // A computer: the list is open at the right, the action under the answer.
+    browser.emulate(1440, 900, false, true);
+    open_figure(browser, base);
+    browser.shot("1440-figure");
+    holds(
+        browser,
+        "the list open at the right",
+        &format!("(t => t.getAttribute('role') === 'region' && {at}('.tray').l >= 1000 && {at}('.tray').r <= 1344 && !document.querySelector('.fr .lst').offsetParent && t.querySelector('.h').textContent === '10 máquinas')(document.querySelector('.fr .tray'))"),
+    );
+    holds(
+        browser,
+        "the action under the answer",
+        &format!("{at}('.mainb').l === {at}('.resp').l && {at}('.mainb').t >= {at}('.resp').b && {at}('.mainb').t < {at}('.resp').b + 48"),
+    );
+    browser.click("every row", ".fr .tray .all");
+    holds(
+        browser,
+        "ten rows",
+        "[...document.querySelectorAll('.fr .tray tbody tr')].every(r => !r.hidden) && !document.querySelector('.fr .tray .all')",
+    );
+
+    // Narrower: the list is a button, and opens as a panel at the right.
+    browser.emulate(1100, 800, false, true);
+    open_figure(browser, base);
+    browser.shot("1100-figure");
+    holds(
+        browser,
+        "the list is a button",
+        &format!("{more}.offsetWidth === 56 && getComputedStyle(document.querySelector('.fr .tray')).visibility === 'hidden'"),
+    );
+    browser.click("the list", ".fr .lst");
+    browser.wait_for("the panel at rest", AT_REST);
+    holds(
+        browser,
+        "a panel at the right",
+        &format!("{sheet}.offsetWidth === 420 && {sheet}.getBoundingClientRect().right === 1076"),
+    );
+    browser.key("Escape", 27, 0);
+    browser.wait_for(
+        "the list closed",
+        &format!("!{sheet} && document.activeElement === {more}"),
+    );
+    browser.click("the way back", ".fr .cab .bk");
+    browser.wait_for("the home", "!document.querySelector('#wins>*')");
+    browser.nothing_went_wrong("a screen with a figure");
 }
 
 /// What sticks out of the screen on the page that is open, if anything: the
