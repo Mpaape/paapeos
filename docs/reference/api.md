@@ -478,7 +478,9 @@ only the `app` route, and the use case decides what the app may read (see
 | `GET` | `/theme/{mode}` | page | public | Choose the theme (auto, light, dark) and go back |
 | `GET` | `/refresh/{state}` | page | public | Turn the automatic refresh of pages on or off for this browser, and go back |
 | `GET` | `/login` | page | public | Sign in (next, why; with: `device`, `server` or `token`), or the initial setup of a new server. In `oidc` mode it answers `302` at a host other than the one the provider comes back to, to the same page there. `why=prove` asks who is signed in to prove who they are, before an account is added |
-| `POST` | `/login` | page | public | Sign in form (token, next, remember): sets an HttpOnly session cookie |
+| `POST` | `/login` | page | public | Sign in form (name and password, or token; next, remember): sets an HttpOnly session cookie |
+| `GET` | `/password` | page | act | Where a signed-in user chooses their password (ADR 89) |
+| `POST` | `/password` | page | act | Keeps the new password of the signed-in user (form: csrf, current, password, next); same site only |
 | `POST` | `/login/known` | page | public | The browser of a signed-out, remembered session opens it again or forgets it (form: csrf, next, forget); same site only |
 | `POST` | `/logout` | page | act | Sign out form (csrf, forget): a remembered browser is signed out and kept, to come back with one button; `forget`, or any other session, ends it |
 | `GET` | `/sessions` | page | act | Devices: the signed-in sessions the caller may see, to sign out or revoke |
@@ -541,6 +543,7 @@ only the `app` route, and the use case decides what the app may read (see
 | `POST` | `/api/v1/device/token` | api | public | Collect an approved device's credential (RFC 8628, form: grant_type, device_code); errors as RFC 6749 |
 | `GET` | `/api/v1/settings` | api | act | The settings that can be changed here ([ADR 30](../adr/0030-settings.md)): `version`, `applied`, `ignored` (why the server runs on the file alone), `changed` (the keys changed here), and `values`: each `key` with its `value` now, its `origin` (`default`, `file`, `here`) and the `file`'s value. Viewers and operators who signed in read general settings; `people.*` and `access.*` values are shown only to an operator person, and the key of a service that is gone only to who administers the server; never a secret |
 | `GET` | `/api/v1/settings/history` | api | act | The versions of the settings kept (the last 100), newest first: `version`, `at`, `by`, `keys`; `people.*` and `access.*` keys are shown only to an operator person, and the key of a service that is gone only to who administers the server |
+| `POST` | `/api/v1/session/password` | api | public | Sign in on a program with a name and a password ({name, password, device}): a credential of its own, as an approved device collects (ADR 89) |
 | `GET` | `/api/v1/sessions` | api | act | Signed-in sessions: all for an operator, the caller's token's otherwise; never a secret |
 | `DELETE` | `/api/v1/sessions/{id}` | api | act | Revoke one session the caller may see; audited |
 | `GET` | `/api/v1/audit` | api | read | The audit log, newest first (?limit= at most 1000, ?actor= ?action= ?target= ?since= ?outcome=): who did what, when, through which front end, and how it ended |
@@ -1589,6 +1592,27 @@ curl -s -X POST -d device_name=laptop https://paapeos.homelab.example/api/v1/dev
 ```
 
 `device_code` is a secret for the asking device only; a person approves `user_code` (eight consonants, no vowel or digit to mistake) on `/device`, typed or through `verification_uri_complete` and its QR code. `verification_code` is what they then compare: show it large. It has two digits from `[server] local_networks` and six from elsewhere; whoever approves types it, or the user code; when the request carries a `name`, so that the program is known to show the code, a member on the local network may be approved by choosing it among three ([ADR 86](../adr/0086-signing-in-without-a-token.md)). The links start with `[server] public_url` when it is set, else with the request's `Host`. A code lasts 5 minutes and works once, for one answer; at most 16 wait at once, at most 3 from one address (one more takes the place of the oldest of the address that holds most), and each address, or /64 network of an IPv6 one, may ask 5 times a minute, and waits a minute after a refusal or a wrong code, an hour after three in ten minutes (`429 too_many_requests`, with `Retry-After`). The address is the peer's: `X-Forwarded-For` counts only from a peer listed in `[server] trusted_proxies`.
+
+### `POST /api/v1/session/password`
+
+A user signs in on a program with their name and their password
+([ADR 89](../adr/0089-a-name-and-a-password.md)). Offer it only to a server that
+announces the feature `password` in `GET /api/v1/version`.
+
+```json
+{ "name": "ana", "password": "...", "device": "My program 1.2" }
+```
+
+The answer is the credential that an approved device collects
+([below](#post-apiv1devicetoken)). A refusal is
+`{ "error", "error_description", "retry_after" }`:
+
+| Status | `error` | Meaning |
+|---|---|---|
+| `401` | `wrong_password` | The name and the password are not those of a user. Which one is wrong is not said |
+| `429` | `too_many_attempts` | Wait `retry_after` seconds, also in `Retry-After` |
+| `404` | `not_offered` | No user of this server has a password |
+| `503` | `unavailable` | The server cannot sign anybody in now |
 
 ### `POST /api/v1/device/token`
 

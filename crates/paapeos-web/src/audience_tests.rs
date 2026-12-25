@@ -50,6 +50,9 @@ const FOR_MEMBERS: &[(&str, &str)] = &[
     // Whether this device answers requests (ADR 86): its holder's choice.
     ("POST", "/sessions/approves"),
     ("POST", "/sessions/revoke"),
+    // A user's own password (ADR 89): of nobody else, and never by a token.
+    ("GET", "/password"),
+    ("POST", "/password"),
     // A person's own programs (ADR 52): the use case shows and revokes
     // only theirs.
     ("GET", "/credentials"),

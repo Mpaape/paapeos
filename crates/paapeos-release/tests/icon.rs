@@ -84,19 +84,19 @@ fn the_shape_alone_has_no_ground() {
         &made["packaging/android/src/main/res/mipmap-xxxhdpi/ic_launcher_monochrome.png"],
     )
     .unwrap();
-    let clear = picture
-        .pixels()
-        .iter()
-        .filter(|pixel| pixel.alpha() == 0)
-        .count();
-    let full = picture
-        .pixels()
-        .iter()
-        .filter(|pixel| pixel.alpha() == 255)
-        .count();
+    let count = |wanted: fn(u8) -> bool| {
+        let pixels = picture.pixels().iter();
+        pixels.filter(|pixel| wanted(pixel.alpha())).count()
+    };
+    // Nothing, the moon (fainter) and the letter (full).
+    let (clear, moon, letter) = (
+        count(|alpha| alpha == 0),
+        count(|alpha| (100..156).contains(&alpha)),
+        count(|alpha| alpha == 255),
+    );
     assert!(
-        clear > 432 * 432 / 2 && full > 432 * 432 / 10,
-        "{clear} {full}"
+        clear > 432 * 432 / 2 && moon > 4000 && letter > 8000,
+        "{clear} {moon} {letter}"
     );
     assert_eq!(picture.pixel(0, 0).map(|pixel| pixel.alpha()), Some(0));
 }
