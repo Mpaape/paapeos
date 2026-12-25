@@ -13,7 +13,9 @@ use paapeos_core::model::Role;
 use paapeos_core::presentation::i18n::{I18n, Lang};
 use paapeos_store::StateSettings;
 use paapeos_web::auth::{CommandLine, Installation, ServerCommand};
-use paapeos_web::local::{AnswerBody, ApproveBody, Asks, Standing, User, PREFIX, SCHEME};
+use paapeos_web::local::{
+    AnswerBody, ApproveBody, Asks, PasswordBody, Standing, User, PREFIX, SCHEME,
+};
 use paapeos_web::ServerSettings;
 use std::fmt::Write as _;
 use std::io::{BufRead, IsTerminal, Write as _};
@@ -386,6 +388,17 @@ impl Server {
             .ok_or_else(|| Failure::Other("no answer".into()))
     }
 
+    async fn password(&self, user: &str, password: String) -> Result<(), Failure> {
+        let url = format!("{}{PREFIX}password", self.base);
+        let body = PasswordBody {
+            user: user.to_string(),
+            password,
+        };
+        self.call::<serde_json::Value>(self.client.post(url).json(&body))
+            .await
+            .map(|_| ())
+    }
+
     async fn approve(&self, id: &str, user: Option<&str>) -> Result<(), Failure> {
         let url = format!("{}{PREFIX}approve", self.base);
         let body = ApproveBody {
@@ -417,13 +430,12 @@ fn lost_elsewhere(address: Option<&str>) -> bool {
     !local && name != "localhost"
 }
 
-/// `paaped approve [CODE] [--user NAME]`; returns the exit code.
-pub(crate) async fn approve(
+/// The command's language, and the server that runs on this machine; said
+/// on the standard error when there is none to talk to.
+fn connect(
     state: &StateSettings,
     server: &ServerSettings,
-    code: Option<&str>,
-    user: Option<&str>,
-) -> anyhow::Result<i32> {
+) -> anyhow::Result<(Say, Option<Server>)> {
     let say = Say {
         i18n: I18n::load().map_err(|error| anyhow::anyhow!("{error}"))?,
         lang: language(server),
@@ -437,12 +449,12 @@ pub(crate) async fn approve(
                 "{}",
                 say.with("cli.approve.no_server", &[("address", &base)])
             );
-            return Ok(End::Refused as i32);
+            return Ok((say, None));
         }
         Err(_) => {
             let path = path.display().to_string();
             eprintln!("{}", say.with("cli.approve.no_key", &[("path", &path)]));
-            return Ok(End::Refused as i32);
+            return Ok((say, None));
         }
     };
     let client = reqwest::Client::builder()
@@ -450,9 +462,62 @@ pub(crate) async fn approve(
         .no_proxy()
         .redirect(reqwest::redirect::Policy::none())
         .timeout(Duration::from_secs(15))
-        .user_agent("paaped-approve")
+        .user_agent("paaped")
         .build()?;
-    let server = Server { client, base, key };
+    Ok((say, Some(Server { client, base, key })))
+}
+
+/// `paaped password --user NAME`; returns the exit code. The password is
+/// typed twice at a terminal, or is the first line of what is piped in: it
+/// never stands in the list of processes.
+pub(crate) async fn password(
+    state: &StateSettings,
+    server: &ServerSettings,
+    user: &str,
+) -> anyhow::Result<i32> {
+    let (say, server) = connect(state, server)?;
+    let Some(server) = server else {
+        return Ok(End::Refused as i32);
+    };
+    let password = if std::io::stdin().is_terminal() {
+        let first = rpassword::prompt_password(say.t("cli.password.new"))?;
+        if first != rpassword::prompt_password(say.t("cli.password.again"))? {
+            eprintln!("{}", say.t("cli.password.differ"));
+            return Ok(End::Refused as i32);
+        }
+        first
+    } else {
+        let mut line = String::new();
+        std::io::stdin().read_line(&mut line)?;
+        line.trim_end_matches(['\r', '\n']).to_string()
+    };
+    let name = [("name", user)];
+    let text = match server.password(user, password).await {
+        Ok(()) => {
+            println!("{}", say.with("cli.password.set", &name));
+            return Ok(End::Approved as i32);
+        }
+        Err(Failure::NoServer | Failure::WrongKey) => {
+            say.with("cli.approve.no_server", &[("address", &server.base)])
+        }
+        Err(Failure::Gone | Failure::Mismatch) => say.with("cli.password.no_user", &name),
+        Err(Failure::Other(why)) => why,
+    };
+    eprintln!("{text}");
+    Ok(End::Refused as i32)
+}
+
+/// `paaped approve [CODE] [--user NAME]`; returns the exit code.
+pub(crate) async fn approve(
+    state: &StateSettings,
+    server: &ServerSettings,
+    code: Option<&str>,
+    user: Option<&str>,
+) -> anyhow::Result<i32> {
+    let (say, server) = connect(state, server)?;
+    let Some(server) = server else {
+        return Ok(End::Refused as i32);
+    };
     let terminal = std::io::stdin().is_terminal() && std::io::stdout().is_terminal();
     let end = match run(&server, &say, code, user, terminal).await {
         Ok(end) => end,
