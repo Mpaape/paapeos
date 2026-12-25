@@ -471,8 +471,8 @@ impl Roster {
 
     /// Whether somebody comes in here who did not in `before`, or as more than
     /// they were: an account that is new or now another person's, or a role
-    /// that is not a member's given to somebody who signs in by themselves,
-    /// with an account or with a token of the file.
+    /// above a member's, and above the one they had, given to somebody who
+    /// signs in by themselves, with an account or with a token of the file.
     #[must_use]
     pub fn lets_in_more_than(&self, before: &Roster) -> bool {
         let whose = |roster: &Roster, address: &str| {
@@ -483,7 +483,9 @@ impl Roster {
         let raised = |person: &Person| {
             person.role != Role::Member
                 && (person.token || !person.accounts.is_empty())
-                && before.role(&person.name) != Some(person.role)
+                && before
+                    .role(&person.name)
+                    .is_none_or(|was| person.role > was)
         };
         self.accounts.keys().any(account) || self.people.values().any(raised)
     }
@@ -703,7 +705,6 @@ mod tests {
     /// ADR 84: only what lets somebody in who was not, or as more than they
     /// were, asks for a proof.
     #[test]
-    #[ignore = "does not hold yet: any change to a role that reads everything counts"]
     fn a_role_lowered_lets_nobody_more_in() {
         let ana = |role: &str| {
             let raw = format!(
