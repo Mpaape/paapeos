@@ -2389,6 +2389,19 @@ async fn server_of(
     roster: &str,
     providers: Providers,
 ) -> Router {
+    server_that(store, raw, with, roster, providers, false).await
+}
+
+/// The same; with `tells`, its centre knows the people, as the real server's
+/// does, and tells the administrators of who is let in.
+async fn server_that(
+    store: &Arc<MemoryStore>,
+    raw: &str,
+    with: impl FnOnce(Auth) -> Auth,
+    roster: &str,
+    providers: Providers,
+    tells: bool,
+) -> Router {
     let settings: auth::AuthSettings = toml::from_str(raw).unwrap();
     let auth =
         Auth::from_settings(&settings)
@@ -2409,7 +2422,11 @@ async fn server_of(
         .await
         .unwrap(),
     );
-    let notifier = Arc::new(paapeos_app::events::Notifier::new(bus, store.clone(), None));
+    let mut notifier = paapeos_app::events::Notifier::new(bus, store.clone(), None);
+    if tells {
+        notifier = notifier.with_roster(auth.roster_handle());
+    }
+    let notifier = Arc::new(notifier);
     let service = Service::new(providers, Vec::new(), Duration::from_millis(200))
         .with_audit(store.clone())
         .with_notifier(notifier);
