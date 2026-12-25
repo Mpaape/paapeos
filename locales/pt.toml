@@ -3474,7 +3474,7 @@
 "desktop.signin.check" = "Aprove só se esta janela mostrar o mesmo código, e dê a ela um nome que você reconheça, como desktop."
 "desktop.signin.waiting" = "Esperando a aprovação; o código expira em {minutes} min…"
 "desktop.kept.title" = "Você entrou"
-"desktop.kept.run_only" = "Este sistema não tem um cofre para guardar a credencial, então ela vale só até esta janela fechar: da próxima vez será preciso aprovar de novo."
+"desktop.kept.run_only" = "Este sistema não tem um cofre para guardar a credencial, então ela vale só até esta janela fechar: da próxima vez será preciso entrar de novo."
 "desktop.continue" = "Continuar"
 "desktop.problem.title" = "O paapeOS não abriu"
 "desktop.problem.retry" = "Tentar de novo"

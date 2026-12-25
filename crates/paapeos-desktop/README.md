@@ -2,8 +2,9 @@
 
 The paapeOS desktop client: the visual shell (`/shell`) in a window of its
 own on Linux, Windows and macOS, drawn by the webview the system already
-has. It signs in by device approval, keeps its credential in the system's
-vault, and opens the services the server declares in windows of their own.
+has. It signs in with a name and a password or by device approval, keeps its
+credential in the system's vault, and opens the services the server declares in
+windows of their own.
 The design is [ADR 42](../../docs/adr/0042-desktop-client.md); how to use
 it is [run paapeOS as a desktop application](../../docs/how-to/run-the-desktop-client.md).
 

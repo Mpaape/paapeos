@@ -4,7 +4,8 @@ mod downloads;
 mod reports;
 mod updates;
 
-use crate::auth::{Given, Next};
+use crate::attempt::{sign_in, Attempt, Came, Way};
+use crate::auth::Given;
 use crate::bridge::Bridge;
 use crate::entry::{Entry, Handed};
 use crate::gate;
@@ -21,13 +22,14 @@ use jni::JNIEnv;
 use paapeos_client::{ClientError, Url};
 use paapeos_core::gaming::ComputersView;
 use paapeos_core::presentation::i18n::{I18n, Lang};
+use paapeos_core::session::{PasswordSignIn, PHONE_CLIENT};
 use paapeos_desktop::attempt::Owed;
 use paapeos_desktop::download::{self, Saved};
 use paapeos_desktop::failure::Desk;
 use paapeos_desktop::links::{DeclaredApp, Pace};
 use paapeos_desktop::page::{read_message, Message};
 use paapeos_desktop::proxy::Texts;
-use paapeos_desktop::signin::{SignedOut, Standing};
+use paapeos_desktop::signin::{SignedOut, Standing, Wake};
 use std::cell::{Cell, RefCell};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
@@ -36,6 +38,7 @@ use tao::event::{Event, WindowEvent};
 use tao::event_loop::{ControlFlow, EventLoopBuilder, EventLoopProxy};
 use tao::platform::android::WindowBuilderExtAndroid;
 use tao::window::WindowBuilder;
+use tokio::sync::oneshot;
 use wry::{NewWindowResponse, PageLoadEvent, WebViewBuilder, WebViewExtAndroid};
 
 #[allow(unsafe_code)]
@@ -145,6 +148,31 @@ fn toast(env: &mut JNIEnv<'_>, activity: &JObject<'_>, text: &str) {
     }
 }
 
+/// Tells Android that what was typed on the page before let the person in,
+/// so that the phone's password manager offers to keep it: no page of a
+/// browser follows, from which it would know. Without such a manager it does
+/// nothing. Runs on the thread of the screens.
+fn keep_typed(env: &mut JNIEnv<'_>, activity: &JObject<'_>) {
+    let told: jni::errors::Result<()> = env.with_local_frame(8, |env| {
+        let class = env.find_class("android/view/autofill/AutofillManager")?;
+        let manager = env
+            .call_method(
+                activity,
+                "getSystemService",
+                "(Ljava/lang/Class;)Ljava/lang/Object;",
+                &[JValue::Object(&class)],
+            )?
+            .l()?;
+        if !manager.is_null() {
+            env.call_method(&manager, "commit", "()V", &[])?;
+        }
+        Ok(())
+    });
+    if told.is_err() && env.exception_check().unwrap_or(false) {
+        let _ = env.exception_clear();
+    }
+}
+
 /// Says `text` over whatever `webview` shows.
 fn say(webview: &wry::WebView, text: String) {
     webview
@@ -248,84 +276,6 @@ fn system_language() -> Option<String> {
     tag.ok()
 }
 
-/// How an attempt to sign in is made.
-#[derive(Clone)]
-struct Attempt {
-    entry: Entry,
-    /// Where the address came from.
-    given: Given,
-    /// The name the person just typed.
-    typed: Option<String>,
-    /// The name kept from the last time.
-    kept: Option<String>,
-    /// The server let everybody in until a moment ago.
-    now: bool,
-}
-
-/// What an attempt came to.
-enum Came {
-    /// To the shell, with the credential when the server wants one.
-    In(Option<String>),
-    /// To a question for the person.
-    To(Screen),
-}
-
-/// Signs in to the server of `attempt`, saying what to show meanwhile.
-async fn sign_in(attempt: &Attempt, show: impl Fn(Screen)) -> Result<Came, Problem> {
-    let Attempt { entry, given, .. } = attempt;
-    let server = entry.server.as_str();
-    let vault = AndroidVault::from_android_context().map_err(|error| Problem::Vault {
-        reason: error.to_string(),
-    })?;
-    if let Some(ticket) = entry.ticket() {
-        let credential = crate::auth::redeem_invitation(server, ticket, &vault)
-            .await
-            .map_err(|error| Problem::finish(server, &error, 0))?;
-        // Not remembering it only means seeing the form once more.
-        let _ = crate::place::used(vault.directory(), ticket);
-        return Ok(Came::In(Some(credential)));
-    }
-    match crate::auth::next(Some(server), *given, &vault).await {
-        Next::Shell(credential) => Ok(Came::In(credential)),
-        Next::Confirm => Ok(Came::To(Screen::Address {
-            value: entry.link(),
-            problem: None,
-        })),
-        Next::Revoked => Err(Problem::Revoked),
-        Next::Failed(error) => Err(Problem::client(server, &error)),
-        Next::Ask | Next::Approve => {
-            let (typed, kept) = (attempt.typed.clone(), attempt.kept.clone());
-            let Some(name) = crate::auth::who(typed, kept, *given) else {
-                return Ok(Came::To(Screen::Name {
-                    url: server.to_owned(),
-                    name: attempt.kept.clone().unwrap_or_default(),
-                    wrong: false,
-                }));
-            };
-            if attempt.typed.is_some() {
-                // Not remembering it only means typing it again.
-                let _ = crate::place::save_name(vault.directory(), &name);
-            }
-            let approval = crate::auth::request_approval(server, &name)
-                .await
-                .map_err(|error| Problem::client(server, &error))?;
-            show(Screen::Approval {
-                url: server.to_owned(),
-                verification: approval.verification.clone(),
-                user_code: approval.user_code.clone(),
-                verification_uri: approval.verification_uri.clone(),
-                link: approval.verification_uri_complete.clone(),
-                expires_in: approval.expires_in,
-                now: attempt.now,
-            });
-            crate::auth::finish_approval(server, &approval, &vault)
-                .await
-                .map(|credential| Came::In(Some(credential)))
-                .map_err(|error| Problem::finish(server, &error, approval.expires_in))
-        }
-    }
-}
-
 /// Keeps the address of `server` for the next start. Not remembering it only
 /// means typing it again.
 fn remember(server: &Url) {
@@ -334,9 +284,16 @@ fn remember(server: &Url) {
     }
 }
 
-/// Runs `sign_in` on a thread of its own, as the attempt `number`, which ends
-/// even when the thread panics.
-fn connect(number: u64, attempt: Attempt, proxy: EventLoopProxy<ShellEvent>) {
+/// Runs `attempt` on a thread of its own, as the one of this `number`: it
+/// ends even when the thread panics, and at once when it was `left`. `wake`
+/// has its wait for an approval ask the server at once.
+fn connect(
+    number: u64,
+    attempt: Attempt,
+    wake: Wake,
+    left: oneshot::Receiver<()>,
+    proxy: EventLoopProxy<ShellEvent>,
+) {
     let server = attempt.entry.server.clone();
     let ended = Screen::Address {
         value: server.to_string(),
@@ -360,8 +317,12 @@ fn connect(number: u64, attempt: Attempt, proxy: EventLoopProxy<ShellEvent>) {
                 reason: error.to_string(),
             })
             .and_then(|runtime| {
-                runtime.block_on(async {
-                    let came = sign_in(&attempt, &show).await?;
+                let came = async {
+                    let vault =
+                        AndroidVault::from_android_context().map_err(|error| Problem::Vault {
+                            reason: error.to_string(),
+                        })?;
+                    let came = sign_in(attempt, &vault, vault.directory(), &wake, show).await?;
                     let Came::In(credential) = &came else {
                         return Ok(came);
                     };
@@ -372,11 +333,19 @@ fn connect(number: u64, attempt: Attempt, proxy: EventLoopProxy<ShellEvent>) {
                     // Signed in: the next start asks this server again.
                     remember(&server);
                     Err(Problem::ShellOff)
+                };
+                runtime.block_on(async {
+                    tokio::select! {
+                        biased;
+                        // Nobody hears how it ended.
+                        _ = left => Err(Problem::inside(server.as_str())),
+                        came = came => came,
+                    }
                 })
             });
         owed.answer(match result {
             Ok(Came::In(credential)) => ShellEvent::Open(number, server, credential, authorities),
-            Ok(Came::To(screen)) => ShellEvent::Show(number, screen),
+            Ok(Came::To(screen)) => ShellEvent::Show(number, *screen),
             Err(problem) => ShellEvent::Show(
                 number,
                 Screen::Address {
@@ -443,12 +412,17 @@ struct State {
     reading: Reading,
     /// The server began to ask for a sign-in while its shell was open.
     asks_now: bool,
+    /// The attempt that is current ends when this is dropped.
+    under_way: Option<oneshot::Sender<()>>,
+    /// Has its wait for an approval ask the server at once.
+    wake: Wake,
     /// Screens and browser tabs open at a bounded pace.
     pace: Pace,
     updating: updates::Updating,
     downloading: downloads::Downloading,
     desk: RefCell<Desk>,
-    /// A page of a failure asks the server again, and has no answer yet.
+    /// A page of a failure asks the server again, or a password was sent, and
+    /// there is no answer yet.
     trying: bool,
     /// What the attempt came to while the person looks at a report.
     held: Option<ShellEvent>,
@@ -466,6 +440,7 @@ impl State {
     /// Withdraws the shell, its credential and any attempt under way.
     fn leave(&mut self) {
         self.attempt += 1;
+        drop(self.under_way.take());
         self.trying = false;
         self.held = None;
         *self.session.lock().unwrap_or_else(PoisonError::into_inner) = None;
@@ -499,39 +474,68 @@ impl State {
     }
 
     fn connect(&mut self, webview: &wry::WebView, entry: Entry, given: Given) {
-        self.connect_as(webview, entry, given, None);
+        self.connect_by(webview, entry, given, Way::Known);
     }
 
-    /// How the server of `entry` is asked again.
-    fn attempt(&self, entry: Entry, given: Given, typed: Option<String>) -> Attempt {
-        Attempt {
-            entry,
-            given,
-            typed,
-            kept: self.name.clone(),
-            now: self.asks_now,
-        }
-    }
-
-    /// The same, with the name the person just typed.
-    fn connect_as(
-        &mut self,
-        webview: &wry::WebView,
-        entry: Entry,
-        given: Given,
-        typed: Option<String>,
-    ) {
+    /// The same, signing in by `way`. The page where a password was typed
+    /// stays until the server answers.
+    fn connect_by(&mut self, webview: &wry::WebView, entry: Entry, given: Given, way: Way) {
         self.leave();
         self.address = entry.server.to_string();
         self.entry = Some(entry.clone());
-        self.show(
-            webview,
-            &Screen::Connecting {
-                url: self.address.clone(),
-            },
-        );
-        let attempt = self.attempt(entry, given, typed);
-        connect(self.attempt, attempt, self.proxy.clone());
+        if matches!(way, Way::Password(_)) {
+            self.trying = true;
+        } else {
+            let url = self.address.clone();
+            self.show(webview, &Screen::Connecting { url });
+        }
+        self.begin(entry, given, way);
+    }
+
+    /// Begins an attempt under the present number, in the place of any other.
+    fn begin(&mut self, entry: Entry, given: Given, way: Way) {
+        let attempt = Attempt {
+            entry,
+            given,
+            way,
+            kept: self.name.clone(),
+            now: self.asks_now,
+        };
+        let (under_way, left) = oneshot::channel();
+        self.under_way = Some(under_way);
+        self.wake = Wake::default();
+        let wake = self.wake.clone();
+        connect(self.attempt, attempt, wake, left, self.proxy.clone());
+    }
+
+    /// Signs in with what was typed. While the server is asked, another press
+    /// sends nothing.
+    fn password(&mut self, webview: &wry::WebView, typed: PasswordSignIn) {
+        let Some(entry) = self.entry.clone().filter(|_| !self.trying) else {
+            return;
+        };
+        if let Some(name) = crate::place::usable_name(&typed.name) {
+            self.name = Some(name);
+        }
+        let way = Way::Password(PasswordSignIn {
+            device: PHONE_CLIENT.to_owned(),
+            ..typed
+        });
+        self.connect_by(webview, entry.confirmed(), Given::Asked, way);
+    }
+
+    /// Gives up what waits at the server of the last attempt, and asks who
+    /// signs in there.
+    fn ask_again(&mut self, webview: &wry::WebView) {
+        self.leave();
+        let Some(entry) = self.entry.clone() else {
+            return self.ask(webview, self.address.clone(), None);
+        };
+        if let Ok(vault) = AndroidVault::from_android_context() {
+            crate::auth::give_up(entry.server.as_str(), &vault);
+        }
+        let given = Given::again(&entry);
+        self.connect_by(webview, entry, given, Way::Asked);
     }
 
     /// Answers a page of signing in.
@@ -545,12 +549,10 @@ impl State {
                     return self.ask_name(webview, typed, true);
                 };
                 self.name = Some(name.clone());
-                self.connect_as(webview, entry.confirmed(), Given::Asked, Some(name));
+                let way = Way::Device(name);
+                self.connect_by(webview, entry.confirmed(), Given::Asked, way);
             }
-            gate::Message::NameAgain => {
-                self.leave();
-                self.ask_name(webview, self.name.clone().unwrap_or_default(), false);
-            }
+            gate::Message::NameAgain => self.ask_again(webview),
             // Its page says how to install it, in the browser that keeps it.
             gate::Message::Certificate(typed) => match crate::entry::parse(&typed) {
                 Ok(entry) => {
@@ -597,6 +599,7 @@ impl State {
                     self.connect(webview, entry, given);
                 }
             }
+            Message::Password(typed) => self.password(webview, typed),
             Message::KeepTrying => self.keep_trying(),
             Message::Report => {
                 let sheet = self.desk.borrow_mut().ask();
@@ -617,7 +620,11 @@ impl State {
             Message::DownloadOpen => self.hand(webview, Hand::Open),
             Message::DownloadSend => self.hand(webview, Hand::Send),
             // Of pages only the desktop shows.
-            Message::Continue | Message::Trust | Message::PlayAgain => {}
+            Message::Continue
+            | Message::Trust
+            | Message::PlayAgain
+            | Message::WithDevice
+            | Message::WithPassword => {}
         }
     }
 
@@ -904,6 +911,9 @@ impl State {
                     credential: kept,
                 });
                 self.bridge = Some(next);
+                webview
+                    .handle()
+                    .exec(|env, activity, _| keep_typed(env, activity));
                 self.load_shell(webview, &local);
                 self.look(false);
             }
@@ -990,6 +1000,8 @@ fn run_shell() {
         listing: None,
         reading: Reading::default(),
         asks_now: false,
+        under_way: None,
+        wake: Wake::default(),
         pace: links::pace(),
         updating: updates::Updating::default(),
         downloading: downloads::Downloading::default(),
@@ -1079,8 +1091,7 @@ fn run_shell() {
         state.address = entry.server.to_string();
         state.entry = Some(entry.clone());
         if !offering {
-            let attempt = state.attempt(entry, Given::Remembered, None);
-            connect(state.attempt, attempt, proxy);
+            state.begin(entry, Given::Remembered, Way::Known);
         }
     }
     let shell_id = window.id();
@@ -1147,6 +1158,13 @@ fn run_shell() {
             {
                 state.checked(&webview, standing);
             }
+            // Whoever comes back may have had this device approved meanwhile,
+            // while Android had the wait paused with the rest.
+            Event::WindowEvent {
+                window_id,
+                event: WindowEvent::Resumed,
+                ..
+            } if window_id == shell_id => state.wake.now(),
             Event::WindowEvent {
                 window_id,
                 event: WindowEvent::CloseRequested | WindowEvent::Destroyed,

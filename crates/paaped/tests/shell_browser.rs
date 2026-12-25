@@ -4277,6 +4277,7 @@ fn walk_a_request(
         assert!(line.contains(said), "{said}: {line}");
     }
     home.shot(&format!("{}-approved", size.0));
+    leaves_the_password_for_later(other);
     other.wait_for(
         "the home of the other device",
         "location.pathname === '/shell' && window.paapeosShell && paapeosShell.look",
@@ -4298,6 +4299,16 @@ fn walk_a_request(
          && document.querySelector('h1')?.textContent === 'Acesso removido'",
     );
     other.shot(&format!("{}-removed", size.0));
+}
+
+/// Whoever is let in without a password is offered one before their home
+/// (ADR 89).
+fn leaves_the_password_for_later(other: &mut Browser) {
+    other.wait_for(
+        "the offer of a password",
+        "location.pathname === '/password' && document.querySelector('.acts a.button')",
+    );
+    other.eval("document.querySelector('.acts a.button').click()");
 }
 
 fn walk_another_device(home: &mut Browser, other: &mut Browser, size: (u32, u32)) {
@@ -4333,6 +4344,7 @@ fn walk_another_device(home: &mut Browser, other: &mut Browser, size: (u32, u32)
         "the line that says so",
         "document.querySelector('#notice[data-kind=approved]:not([hidden])')",
     );
+    leaves_the_password_for_later(other);
     other.wait_for(
         "the home of the new device",
         "location.pathname === '/shell'",
@@ -4373,6 +4385,7 @@ fn walk_an_invitation(home: &mut Browser, other: &mut Browser, size: (u32, u32))
     );
     other.shot(&format!("{}-invitation", size.0));
     other.click("Sign in", "form[data-enrol] button");
+    leaves_the_password_for_later(other);
     other.wait_for(
         "the home of who was invited",
         "location.pathname === '/shell'",
