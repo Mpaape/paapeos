@@ -263,10 +263,11 @@ async fn a_new_member_from_near_is_let_in_with_one_tap_and_nobody_else() {
                 "{case}"
             );
         } else {
-            assert!(
-                !shown.body.contains(&format!("\"{right}\"")),
-                "never told: {case}"
-            );
+            // Two digits: an icon's size may be the same.
+            for told in ["aria-label", "value"] {
+                let told = format!("{told}=\"{right}\"");
+                assert!(!shown.body.contains(&told), "never told: {case}");
+            }
         }
         let headers = [("cookie", cookie.as_str()), FORM];
         call_from(

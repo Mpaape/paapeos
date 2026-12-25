@@ -123,6 +123,7 @@ b { color: var(--text); font-weight: 650; }
 .row { display: flex; align-items: center; gap: var(--g3); width: 100%; min-height: var(--control); padding: var(--g2) var(--g4); border-radius: var(--radius); background: var(--fill); }
 .zone > .row { margin-top: var(--g3); }
 .row > svg { width: 24px; height: 24px; color: var(--focus); }
+.row > .who { flex: none; display: grid; place-items: center; width: 36px; height: 36px; border-radius: 50%; background: var(--focus); color: var(--bg); font-style: normal; font-weight: 800; }
 .row > span { flex: 1; min-width: 0; font-weight: 650; line-height: 20px; overflow-wrap: anywhere; }
 .row small { display: block; color: var(--muted); font-size: 14px; line-height: 20px; font-weight: 450; }
 .row > a { display: inline-flex; align-items: center; min-height: 44px; margin: -2px 0; color: #6beaff; font-size: 14px; font-weight: 650; text-decoration: none; }
@@ -158,6 +159,8 @@ details { margin-top: var(--g4); color: var(--muted); font-size: 14px; line-heig
 summary { display: flex; align-items: center; min-height: 44px; font-weight: 600; cursor: pointer; }
 details code { overflow-wrap: anywhere; font-size: 13px; }
 
+.lines > * { display: block; }
+.lines a { color: #6beaff; font-weight: 650; text-decoration: none; }
 @media (max-width: 379px) {
   body, .zone p { font-size: 15px; }
   h1 { font-size: 22px; }

@@ -122,6 +122,34 @@ pub async fn named_device_of(lab: &Lab, name: &str, device: &str) -> String {
     credential["access_token"].as_str().unwrap().to_string()
 }
 
+/// A device of the person `name` that the server's own command let in: it has
+/// no first day (ADR 86), so it issues credentials at once.
+pub async fn settled_device_of(lab: &Lab, name: &str) -> String {
+    let asked: Value = reqwest::Client::new()
+        .post(format!("{}/api/v1/device/code", lab.url()))
+        .form(&[("device_name", "Phone")])
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    let mut command = std::process::Command::new(env!("CARGO_BIN_EXE_paaped"));
+    command
+        .arg("--config")
+        .arg(lab.dir.path().join("config.toml"))
+        .args(["approve", asked["verification_code"].as_str().unwrap()])
+        .args(["--user", name])
+        .stdin(std::process::Stdio::null());
+    let done = tokio::task::spawn_blocking(move || command.output().unwrap())
+        .await
+        .unwrap();
+    assert!(done.status.success(), "{done:?}");
+    let (status, credential) = collect(lab, asked["device_code"].as_str().unwrap()).await;
+    assert_eq!(status, 200, "{credential}");
+    credential["access_token"].as_str().unwrap().to_string()
+}
+
 /// The value of the hidden field `name` in the form `form`, as sent.
 pub fn hidden(form: &str, name: &str) -> Option<String> {
     let after = form.split(&format!("name=\"{name}\" value=\"")).nth(1)?;

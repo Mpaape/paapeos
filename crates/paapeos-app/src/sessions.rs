@@ -18,6 +18,11 @@
 //!   lasts as a remembered session does.
 //! - A replaced secret that comes back after that means a copy of it is in
 //!   other hands: the session is ended and the event audited.
+//! - Signing out of a remembered browser, or leaving it unused for
+//!   [`Policy::idle`], locks its session (ADR 86): it identifies nobody,
+//!   and that browser alone opens it again, with a new secret, until
+//!   [`Policy::max`] after it was opened. A revocation, an identity
+//!   provider's logout and "forget this device" remove it.
 //! - Every write names the version it read, and the store refuses a stale
 //!   one, so two requests renewing at once cannot both win; the loser reads
 //!   again and finds the other's work.
@@ -36,7 +41,7 @@ use paapeos_core::model::{time, AuditEvent, AuditOutcome, Principal, Role};
 use paapeos_core::people::Own;
 use paapeos_core::ports::{AuditLog, SessionStore};
 use paapeos_core::session::{
-    GraceSecret, IssuedSecret, SecretDigest, SecretMatch, SessionKind, SessionRecord,
+    Approval, GraceSecret, IssuedSecret, SecretDigest, SecretMatch, SessionKind, SessionRecord,
     SessionSecrets,
 };
 use std::sync::{Arc, Mutex};
@@ -46,6 +51,11 @@ use std::time::{Duration, Instant};
 pub const OPEN_ACTION: &str = "session.open";
 /// The audit name of a sign-out.
 pub const END_ACTION: &str = "session.end";
+/// The audit name of a remembered session its holder signed out of, or left
+/// unused too long: it is kept, and identifies nobody.
+pub const LOCK_ACTION: &str = "session.lock";
+/// The audit name of a locked session opened again on its own device.
+pub const UNLOCK_ACTION: &str = "session.unlock";
 /// The audit name of a session revoked by someone.
 pub const REVOKE_ACTION: &str = "session.revoke";
 /// The audit name of a session paapeOS refused and ended on its own: a
@@ -95,15 +105,52 @@ impl Default for Policy {
 }
 
 impl Policy {
-    /// When `record` ends unless it is used again, under this policy.
+    /// The last moment `record` may be kept, used or not: a remembered one
+    /// is over [`Policy::max`] after it was opened, locked or not.
+    #[must_use]
+    pub fn limit(&self, record: &SessionRecord) -> u64 {
+        let lasts = if record.remember {
+            self.max
+        } else {
+            self.short
+        };
+        record.created_at.saturating_add(lasts.as_secs())
+    }
+
+    /// When `record` ends unless it is used again, under this policy. A
+    /// locked one waits for its device until [`Policy::limit`].
     #[must_use]
     pub fn expiry(&self, record: &SessionRecord) -> u64 {
-        if record.remember {
-            let max = record.created_at.saturating_add(self.max.as_secs());
+        if record.remember && record.locked_at.is_none() {
+            let max = self.limit(record);
             let idle = record.last_used_at.saturating_add(self.idle.as_secs());
             max.min(idle)
         } else {
-            record.created_at.saturating_add(self.short.as_secs())
+            self.limit(record)
+        }
+    }
+
+    /// Whether `record` can be locked instead of removed at `now`: only a
+    /// remembered browser's, within its limit.
+    fn locks(&self, record: &SessionRecord, now: u64) -> bool {
+        record.remember && record.kind == SessionKind::Browser && now < self.limit(record)
+    }
+
+    /// Whether `record` is over for good at `now`. A remembered browser's
+    /// left unused too long is not, whether or not somebody looked at it
+    /// since and locked it: its device may still open it again.
+    fn is_over(&self, record: &SessionRecord, now: u64) -> bool {
+        now >= self.ends_at(record) && (record.locked_at.is_some() || !self.locks(record, now))
+    }
+
+    /// Until when the browser keeps the cookie of `record`: as long as the
+    /// session can be opened again there.
+    #[must_use]
+    pub fn kept_until(&self, record: &SessionRecord) -> u64 {
+        if self.locks(record, record.last_used_at) {
+            self.limit(record)
+        } else {
+            record.expires_at
         }
     }
 
@@ -145,6 +192,8 @@ pub struct NewSession {
     /// The approver's access generation, when they granted `reads` (see
     /// [`SessionRecord::owner_generation`]).
     pub owner_generation: Option<u64>,
+    /// How it was let in, when somebody approved or invited it.
+    pub approval: Option<Approval>,
     /// Whether they asked to stay signed in on this device; a program's
     /// credential always is. Ignored when sessions do not survive a
     /// restart.
@@ -175,6 +224,7 @@ impl NewSession {
             approved_by: None,
             reads: Vec::new(),
             owner_generation: None,
+            approval: None,
             remember,
         }
     }
@@ -198,6 +248,9 @@ pub enum SessionError {
     Full,
     /// The session would act with more than its credential's role.
     NotAllowed,
+    /// The caller's device was let in today, and the session is older than
+    /// it; nothing was done.
+    FirstDay(FirstDay),
 }
 
 impl std::fmt::Display for SessionError {
@@ -218,6 +271,7 @@ impl std::fmt::Display for SessionError {
             SessionError::NotAllowed => {
                 f.write_str("sessions: a session may not act with more than its credential's role")
             }
+            SessionError::FirstDay(day) => day.fmt(f),
         }
     }
 }
@@ -250,9 +304,100 @@ pub enum Renewal {
     /// The fresh secret is now the session's pending one: send it to the
     /// device, to keep until `expires_at` (unix seconds).
     Issued {
-        /// When the session ends unless it is used again.
+        /// Until when the browser keeps it ([`Policy::kept_until`]).
         expires_at: u64,
     },
+}
+
+/// What signing out did.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SignedOut {
+    /// The session is gone: it was not a remembered browser's.
+    Ended,
+    /// It is locked, and its device keeps the fresh secret until
+    /// `expires_at` (unix seconds). The secret it had opens nothing.
+    Locked {
+        /// When the session is over for good.
+        expires_at: u64,
+    },
+}
+
+/// What opening a locked session again found.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Unlocked {
+    /// It is open: its device now holds the fresh secret.
+    Open(Box<SessionRecord>),
+    /// It was open already (the button pressed twice): nothing changed.
+    Already,
+    /// There is no such session for this secret, or it is over.
+    Gone,
+}
+
+/// How long an approval can be undone, in seconds.
+pub const UNDO_WITHIN: u64 = 24 * 3600;
+
+/// How long a device let in by another one waits before it may admit
+/// administrators or readers, end older sessions, change people or change
+/// the certificates (ADR 86), in seconds.
+pub const FIRST_DAY: u64 = 24 * 3600;
+
+/// The first day of a device another one let in.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct FirstDay {
+    /// When it was let in, in unix seconds.
+    pub since: u64,
+}
+
+impl FirstDay {
+    /// The first day of the device that holds `record`, while it lasts at
+    /// `now`. None for a session opened with a proof of its holder's own (a
+    /// token, the identity provider), and none for a device let in with a
+    /// configured token for its holder or with the server's own command: whoever
+    /// holds the token, or the server, needs no device.
+    #[must_use]
+    pub fn of(record: &SessionRecord, now: u64) -> Option<FirstDay> {
+        // The id of a session has no colon; an origin does.
+        let by_origin = record
+            .approved_by
+            .as_deref()
+            .is_some_and(|by| by.contains(':'));
+        let day = FirstDay {
+            since: record.created_at,
+        };
+        (record.approved_from.is_some() && !by_origin && now < day.until()).then_some(day)
+    }
+
+    /// When it is over, in unix seconds.
+    #[must_use]
+    pub fn until(self) -> u64 {
+        self.since.saturating_add(FIRST_DAY)
+    }
+
+    /// The day of the caller of the request running now, as the front end
+    /// found it ([`crate::audit::AuditContext::with_first_day`]).
+    #[must_use]
+    pub fn of_caller() -> Option<FirstDay> {
+        crate::audit::current().and_then(|context| context.first_day)
+    }
+
+    /// Refuses what a device may not do on its first day.
+    ///
+    /// # Errors
+    ///
+    /// The day, when the caller of this request is in it.
+    pub fn over() -> Result<(), FirstDay> {
+        FirstDay::of_caller().map_or(Ok(()), Err)
+    }
+}
+
+impl std::fmt::Display for FirstDay {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(
+            f,
+            "this device was added today: use another device, or wait until {}",
+            time::rfc3339(self.until())
+        )
+    }
 }
 
 /// The sessions use case, over a [`SessionStore`] and the audit log.
@@ -384,7 +529,20 @@ impl Sessions {
         Ok(self
             .session(id)
             .await?
-            .filter(|record| now < self.policy.ends_at(record)))
+            .filter(|record| record.locked_at.is_none() && now < self.policy.ends_at(record)))
+    }
+
+    /// The session `id` unless it is over at `now`: one that is signed out,
+    /// and waits for its device, is still there.
+    ///
+    /// # Errors
+    ///
+    /// [`SessionError::Store`] when the store fails.
+    pub async fn kept(&self, id: &str, now: u64) -> Result<Option<SessionRecord>, SessionError> {
+        Ok(self
+            .session(id)
+            .await?
+            .filter(|record| !record.undone && !self.policy.is_over(record, now)))
     }
 
     /// Records that `record`, a live session just read, was used at `now`
@@ -458,6 +616,7 @@ impl Sessions {
             }
             Admission::Over(retry_after) => return Err(SessionError::TooMany { retry_after }),
         }
+        self.lock_unused(now).await?;
         self.store.prune(now).await.map_err(store_error)?;
         let all = self.store.sessions().await.map_err(store_error)?;
         let mut own: Vec<&SessionRecord> = all
@@ -508,6 +667,10 @@ impl Sessions {
             created_at: now,
             last_used_at: now,
             expires_at: 0,
+            locked_at: None,
+            approval: new.approval,
+            undone: false,
+            never_approves: false,
             secrets: SessionSecrets::new(new.secret, now),
             version: 0,
         };
@@ -536,7 +699,7 @@ impl Sessions {
 
     /// What the secret with digest `presented` is worth for the session
     /// `id` at `now`. Reads only, except that an expired session is
-    /// removed, and a session whose replaced secret came back is ended and
+    /// removed, a remembered browser's left unused too long is locked, and a session whose replaced secret came back is ended and
     /// the event audited.
     ///
     /// # Errors
@@ -553,11 +716,16 @@ impl Sessions {
         let Some(record) = self.store.session(id).await.map_err(store_error)? else {
             return Ok(Checked::Invalid);
         };
-        if now >= self.policy.ends_at(&record) {
+        if now >= self.policy.ends_at(&record) && !self.lock_if_unused(&record, now).await? {
             self.store.remove(id).await.map_err(store_error)?;
             return Ok(Checked::Invalid);
         }
         match record.secrets.classify(presented, now) {
+            SecretMatch::Current | SecretMatch::Pending | SecretMatch::Previous
+                if record.locked_at.is_some() || now >= self.policy.ends_at(&record) =>
+            {
+                Ok(Checked::Invalid)
+            }
             SecretMatch::Current | SecretMatch::Pending | SecretMatch::Previous => {
                 Ok(Checked::Valid(Box::new(record)))
             }
@@ -597,7 +765,7 @@ impl Sessions {
             let Some(record) = self.store.session(id).await.map_err(store_error)? else {
                 return Ok(Renewal::Unchanged);
             };
-            if now >= self.policy.ends_at(&record) {
+            if record.locked_at.is_some() || now >= self.policy.ends_at(&record) {
                 return Ok(Renewal::Unchanged);
             }
             let Some((next, issued)) = advance(&record, presented, fresh, now, &self.policy) else {
@@ -611,7 +779,7 @@ impl Sessions {
             {
                 return Ok(if issued {
                     Renewal::Issued {
-                        expires_at: next.expires_at,
+                        expires_at: self.policy.kept_until(&next),
                     }
                 } else {
                     Renewal::Recorded
@@ -648,6 +816,295 @@ impl Sessions {
             ))
         })?;
         Ok(true)
+    }
+
+    /// Signs the holder of the session `id` out of its device: a remembered
+    /// browser's session is locked, and `fresh` becomes its only secret, so
+    /// that a copy of the one it had opens nothing; any other is ended.
+    ///
+    /// # Errors
+    ///
+    /// [`SessionError::Store`] when the store fails (the session is then as
+    /// it was), and [`SessionError::NotAudited`] when it cannot be recorded
+    /// (it is locked or ended all the same).
+    pub async fn sign_out(
+        &self,
+        id: &str,
+        fresh: &SecretDigest,
+        now: u64,
+    ) -> Result<SignedOut, SessionError> {
+        for _ in 0..ATTEMPTS {
+            let Some(record) = self.store.session(id).await.map_err(store_error)? else {
+                return Ok(SignedOut::Ended);
+            };
+            if !self.policy.locks(&record, now) {
+                break;
+            }
+            let mut next = replaced(&record, fresh, now);
+            next.locked_at = Some(now);
+            next.expires_at = self.policy.expiry(&next);
+            if self.save_over(&next, &record).await? {
+                self.told(LOCK_ACTION, &next, now).await?;
+                return Ok(SignedOut::Locked {
+                    expires_at: next.expires_at,
+                });
+            }
+        }
+        self.end(id, now).await?;
+        Ok(SignedOut::Ended)
+    }
+
+    /// The locked session `id`, for the device that presents the secret whose
+    /// digest is `presented`: what its sign-in page says. It identifies
+    /// nobody. A replaced secret that comes back ends it, as everywhere.
+    ///
+    /// # Errors
+    ///
+    /// As [`Sessions::check`].
+    pub async fn locked(
+        &self,
+        id: &str,
+        presented: &SecretDigest,
+        now: u64,
+    ) -> Result<Option<SessionRecord>, SessionError> {
+        // It locks one left unused, and ends one whose old secret came back.
+        self.check(id, presented, now).await?;
+        Ok(self.session(id).await?.filter(|record| {
+            record.locked_at.is_some()
+                && !record.undone
+                && now < self.policy.ends_at(record)
+                && holds(&record, presented, now)
+        }))
+    }
+
+    /// Opens the locked session `id` again on the device that presents the
+    /// secret whose digest is `presented`; `fresh` replaces it. Never past
+    /// [`Policy::limit`]. The front end asks first whether the credential it
+    /// was opened with still holds.
+    ///
+    /// # Errors
+    ///
+    /// [`SessionError::TooMany`] beyond the sign-ins allowed;
+    /// [`SessionError::Store`] when the store fails; and
+    /// [`SessionError::NotAudited`] when it cannot be recorded: the session
+    /// is then locked again.
+    pub async fn unlock(
+        &self,
+        id: &str,
+        presented: &SecretDigest,
+        fresh: &SecretDigest,
+        now: u64,
+    ) -> Result<Unlocked, SessionError> {
+        for _ in 0..ATTEMPTS {
+            if let Checked::Valid(_) = self.check(id, presented, now).await? {
+                return Ok(Unlocked::Already);
+            }
+            let Some(record) = self.locked(id, presented, now).await? else {
+                return Ok(Unlocked::Gone);
+            };
+            match self
+                .throttle
+                .admit(&record.principal.name, self.limit, Instant::now())
+            {
+                Admission::Allowed => {}
+                Admission::FirstOver(retry_after) | Admission::Over(retry_after) => {
+                    return Err(SessionError::TooMany { retry_after })
+                }
+            }
+            let mut next = record.clone();
+            if next.secrets.classify(presented, now) == SecretMatch::Pending {
+                // Its device was given this one in the last answer it had.
+                let old = next.secrets.current;
+                next.secrets.retire(old);
+                next.secrets.current = *presented;
+                next.secrets.pending = None;
+            }
+            let mut next = replaced(&next, fresh, now);
+            next.locked_at = None;
+            next.last_used_at = now.max(record.last_used_at);
+            next.expires_at = self.policy.expiry(&next);
+            if !self.save_over(&next, &record).await? {
+                continue;
+            }
+            next.version = record.version + 1;
+            if let Err(error) = self.told(UNLOCK_ACTION, &next, now).await {
+                let mut back = next.clone();
+                back.locked_at = record.locked_at;
+                back.expires_at = record.expires_at;
+                let _ = self.save_over(&back, &next).await;
+                return Err(error);
+            }
+            return Ok(Unlocked::Open(Box::new(next)));
+        }
+        Ok(Unlocked::Gone)
+    }
+
+    /// The devices let in within the last day that `viewer` may see at `now`,
+    /// the newest first, each with who let it in: what can still be undone.
+    ///
+    /// # Errors
+    ///
+    /// [`SessionError::Store`] when the store fails.
+    pub async fn let_in(
+        &self,
+        viewer: &Principal,
+        now: u64,
+    ) -> Result<Vec<SessionRecord>, SessionError> {
+        let mut found = self.list(viewer, now).await?;
+        found.retain(|record| {
+            record.approval.is_some() && now.saturating_sub(record.created_at) < UNDO_WITHIN
+        });
+        found.sort_by_key(|record| std::cmp::Reverse(record.created_at));
+        Ok(found)
+    }
+
+    /// Takes back the approval `approval`, given within the last day, for
+    /// `by`, who must be allowed to see the device ([`Sessions::list`]): its
+    /// session ends, and what it approved in turn. A browser's is kept for a
+    /// day, identifying nobody, so that its own page can say so
+    /// ([`Sessions::undone`]). Returns what ended, or `None` when there is
+    /// nothing to undo.
+    ///
+    /// # Errors
+    ///
+    /// As [`Sessions::revoke`].
+    pub async fn undo(
+        &self,
+        by: &Principal,
+        approval: &str,
+        now: u64,
+    ) -> Result<Option<SessionRecord>, SessionError> {
+        let named = |record: &SessionRecord| {
+            record
+                .approval
+                .as_ref()
+                .is_some_and(|given| given.id == approval)
+        };
+        let Some(record) = self.let_in(by, now).await?.into_iter().find(named) else {
+            return Ok(None);
+        };
+        // Ended as a revocation is, with its audit and what it approved.
+        if self.revoke(by, &record.id, now).await?.is_none() {
+            return Ok(None);
+        }
+        if record.kind == SessionKind::Browser {
+            let mut kept = record.clone();
+            kept.undone = true;
+            kept.locked_at = Some(now);
+            kept.expires_at = now.saturating_add(UNDO_WITHIN);
+            self.store.save(&kept, None).await.map_err(store_error)?;
+        }
+        Ok(Some(record))
+    }
+
+    /// The session `id` whose approval was undone, for the browser that
+    /// presents its secret. `told` forgets it: it is said once.
+    ///
+    /// # Errors
+    ///
+    /// [`SessionError::Store`] when the store fails.
+    pub async fn undone(
+        &self,
+        id: &str,
+        presented: &SecretDigest,
+        now: u64,
+        told: bool,
+    ) -> Result<Option<SessionRecord>, SessionError> {
+        let Some(record) = self.session(id).await? else {
+            return Ok(None);
+        };
+        let its = matches!(
+            record.secrets.classify(presented, now),
+            SecretMatch::Current | SecretMatch::Pending | SecretMatch::Previous
+        );
+        if !record.undone || !its {
+            return Ok(None);
+        }
+        if told {
+            self.store.remove(id).await.map_err(store_error)?;
+        }
+        Ok(Some(record))
+    }
+
+    /// Whether the device that holds the session `id` answers requests, as
+    /// its holder wants.
+    ///
+    /// # Errors
+    ///
+    /// [`SessionError::Store`] when the store fails.
+    pub async fn set_never_approves(&self, id: &str, never: bool) -> Result<(), SessionError> {
+        for _ in 0..ATTEMPTS {
+            let Some(record) = self.session(id).await? else {
+                return Ok(());
+            };
+            let mut next = record.clone();
+            next.never_approves = never;
+            if record.never_approves == never || self.save_over(&next, &record).await? {
+                return Ok(());
+            }
+        }
+        Err(SessionError::Store(
+            "sessions: it was written by others at once: try again".to_string(),
+        ))
+    }
+
+    /// Locks `record` when it is a remembered browser's left unused too long.
+    /// Its secret stays: no answer can carry another one to the device.
+    /// Returns whether it is locked now.
+    async fn lock_if_unused(&self, record: &SessionRecord, now: u64) -> Result<bool, SessionError> {
+        if record.locked_at.is_some() || !self.policy.locks(record, now) {
+            return Ok(false);
+        }
+        let mut next = record.clone();
+        next.locked_at = Some(now);
+        next.expires_at = self.policy.expiry(&next);
+        // Whoever wrote first decided: the next request reads it.
+        if self.save_over(&next, record).await? {
+            self.told(LOCK_ACTION, &next, now).await?;
+        }
+        Ok(true)
+    }
+
+    /// Locks every remembered browser's session left unused too long, before
+    /// what is over is removed.
+    async fn lock_unused(&self, now: u64) -> Result<(), SessionError> {
+        for record in self.store.sessions().await.map_err(store_error)? {
+            if now >= self.policy.ends_at(&record) {
+                self.lock_if_unused(&record, now).await?;
+            }
+        }
+        Ok(())
+    }
+
+    /// Writes `next` over `record`; `false` when somebody wrote meanwhile.
+    async fn save_over(
+        &self,
+        next: &SessionRecord,
+        record: &SessionRecord,
+    ) -> Result<bool, SessionError> {
+        self.store
+            .save(next, Some(record.version))
+            .await
+            .map_err(store_error)
+    }
+
+    /// Records that the holder of `record` did `action` on their own device.
+    async fn told(
+        &self,
+        action: &str,
+        record: &SessionRecord,
+        now: u64,
+    ) -> Result<(), SessionError> {
+        let event = self.event(
+            &record.principal.name,
+            action,
+            describe(record),
+            AuditOutcome::Succeeded,
+            now,
+        );
+        self.audit.record(event).await.map_err(|error| {
+            SessionError::NotAudited(format!("{action} could not be recorded: {error}"))
+        })
     }
 
     /// Ends `record` because it may no longer be used, with the `reason`,
@@ -749,7 +1206,8 @@ impl Sessions {
             .await
             .map_err(store_error)?
             .into_iter()
-            .filter(|record| matches(record))
+            // One undone is over already, and waits only to say so.
+            .filter(|record| !record.undone && matches(record))
             .collect();
         let mut ended = 0;
         let mut unrecorded = None;
@@ -776,8 +1234,9 @@ impl Sessions {
         }
     }
 
-    /// The live sessions `viewer` may see at `now`, most recently used
-    /// first: every session for an operator; for anyone else, the sessions
+    /// The sessions `viewer` may see at `now`, most recently used first, those
+    /// that are signed out and may be opened again on their device included:
+    /// every session for an operator; for anyone else, the sessions
     /// opened with the viewer's own token that act with no more than the
     /// viewer's role.
     ///
@@ -795,7 +1254,18 @@ impl Sessions {
             .await
             .map_err(store_error)?
             .into_iter()
-            .filter(|record| now < self.policy.ends_at(record) && may_see(viewer, record))
+            .filter(|record| {
+                !record.undone && !self.policy.is_over(record, now) && may_see(viewer, record)
+            })
+            .map(|mut record| {
+                // Left unused too long, and nobody has locked it yet.
+                let ended = self.policy.ends_at(&record);
+                if record.locked_at.is_none() && now >= ended {
+                    record.locked_at = Some(ended);
+                    record.expires_at = self.policy.expiry(&record);
+                }
+                record
+            })
             .collect();
         visible.sort_by(|a, b| {
             b.last_used_at
@@ -819,7 +1289,9 @@ impl Sessions {
             .await
             .map_err(store_error)?
             .into_iter()
-            .filter(|record| record.television && now < self.policy.ends_at(record))
+            .filter(|record| {
+                record.television && record.locked_at.is_none() && now < self.policy.ends_at(record)
+            })
             .collect();
         found.sort_by(|a, b| {
             b.last_used_at
@@ -866,7 +1338,8 @@ impl Sessions {
     ///
     /// # Errors
     ///
-    /// [`SessionError::Store`] when the store fails, and
+    /// [`SessionError::FirstDay`] when the caller's own device was let in
+    /// today and the session is older; [`SessionError::Store`] when the store fails, and
     /// [`SessionError::NotAudited`] when an event cannot be recorded. If
     /// the request cannot be recorded, nothing is done.
     pub async fn revoke(
@@ -878,11 +1351,17 @@ impl Sessions {
         let Some(record) = self.store.session(id).await.map_err(store_error)? else {
             return Ok(None);
         };
-        if now >= self.policy.ends_at(&record) || !may_see(by, &record) {
+        if record.undone || self.policy.is_over(&record, now) || !may_see(by, &record) {
             return Ok(None);
         }
         let target = format!("{} of {}", describe(&record), record.principal.name);
         let event = |outcome| self.event(&by.name, REVOKE_ACTION, target.clone(), outcome, now);
+        if let Some(day) = FirstDay::of_caller().filter(|day| record.created_at < day.since) {
+            let refused = event(AuditOutcome::Refused(day.to_string()));
+            // A refusal changes nothing, so it goes ahead even unrecorded.
+            let _ = self.audit.record(refused).await;
+            return Err(SessionError::FirstDay(day));
+        }
         self.audit
             .record(event(AuditOutcome::Requested))
             .await
@@ -958,6 +1437,36 @@ pub(crate) fn describe(record: &SessionRecord) -> String {
     } else {
         format!("{what} {} ({device}){reads}", record.id)
     }
+}
+
+/// Whether `presented` is what the device of the locked `record` holds: its
+/// secret, or the one the last answer before it was left unused gave it.
+#[must_use]
+pub fn holds(record: &SessionRecord, presented: &SecretDigest, now: u64) -> bool {
+    matches!(
+        record.secrets.classify(presented, now),
+        SecretMatch::Current | SecretMatch::Pending
+    )
+}
+
+/// `record` with `fresh` in place of its secret at `now`. The old one is
+/// accepted no more than the time of requests already on their way, and
+/// ends the session when it comes back later.
+fn replaced(record: &SessionRecord, fresh: &SecretDigest, now: u64) -> SessionRecord {
+    let mut next = record.clone();
+    let secrets = &mut next.secrets;
+    if let Some(pending) = secrets.pending.take() {
+        secrets.retire(pending.digest);
+    }
+    let old = secrets.current;
+    secrets.retire(old);
+    secrets.previous = Some(GraceSecret {
+        digest: old,
+        until: now.saturating_add(GRACE),
+    });
+    secrets.current = *fresh;
+    secrets.current_since = now;
+    next
 }
 
 /// The session after a request that presented `presented` at `now`, and
@@ -1075,6 +1584,10 @@ mod tests {
             created_at: 0,
             last_used_at,
             expires_at,
+            locked_at: None,
+            approval: None,
+            undone: false,
+            never_approves: false,
             secrets: SessionSecrets::new(digest(1), 0),
             version: 0,
         }
@@ -1194,6 +1707,263 @@ mod tests {
             lab.sessions.check("s", &digest(1), 30 * DAY).await.unwrap(),
             Checked::Invalid
         );
+    }
+
+    #[tokio::test]
+    async fn signing_out_of_a_remembered_browser_locks_it_and_it_opens_again_there() {
+        let lab = lab(true);
+        let remembered = new("s", 1, phone(), true);
+        lab.sessions.open(remembered, 0).await.unwrap();
+        // A copy of its cookie was taken: secret 1.
+        let out = lab.sessions.sign_out("s", &digest(2), DAY).await.unwrap();
+        assert_eq!(
+            out,
+            SignedOut::Locked {
+                expires_at: 90 * DAY
+            }
+        );
+        // It identifies nobody, with either secret, and is renewed by none.
+        for secret in [1, 2] {
+            let checked = lab.sessions.check("s", &digest(secret), DAY + 1).await;
+            assert_eq!(checked, Ok(Checked::Invalid), "{secret}");
+        }
+        assert_eq!(lab.sessions.live("s", DAY + 1).await.unwrap(), None);
+        let renewed = lab
+            .sessions
+            .renew("s", &digest(2), &digest(9), DAY + 1)
+            .await;
+        assert_eq!(renewed, Ok(Renewal::Unchanged));
+        // Its holder and the operators still see it, as signed out.
+        let listed = lab.sessions.list(&phone(), DAY + 1).await.unwrap();
+        assert!(listed[0].info(false).signed_out);
+
+        // The device comes back, days after the idle time.
+        let back = 60 * DAY;
+        let seen = lab.sessions.locked("s", &digest(2), back).await.unwrap();
+        assert_eq!(seen.unwrap().device, "Firefox · Android");
+        let opened = lab.sessions.unlock("s", &digest(2), &digest(3), back).await;
+        assert!(matches!(opened, Ok(Unlocked::Open(_))), "{opened:?}");
+        assert!(valid(
+            &lab.sessions.check("s", &digest(3), back + 1).await.unwrap()
+        ));
+        // Pressed twice: the first answer holds.
+        let twice = lab
+            .sessions
+            .unlock("s", &digest(2), &digest(4), back + 1)
+            .await;
+        assert_eq!(twice, Ok(Unlocked::Already));
+        // The total is counted from the day it was let in.
+        let stored = lab.store.session("s").await.unwrap().unwrap();
+        assert_eq!((stored.created_at, stored.expires_at), (0, 90 * DAY));
+        assert_eq!(
+            actions(&lab.store).await,
+            [OPEN_ACTION, LOCK_ACTION, UNLOCK_ACTION].map(|a| (a.into(), "succeeded".into()))
+        );
+    }
+
+    #[tokio::test]
+    async fn a_copy_of_the_cookie_from_before_signing_out_opens_nothing_and_ends_it() {
+        let lab = lab(true);
+        lab.sessions
+            .open(new("s", 1, phone(), true), 0)
+            .await
+            .unwrap();
+        lab.sessions.sign_out("s", &digest(2), 100).await.unwrap();
+        // At once, as a request already on its way; later, as a copy.
+        let soon = lab.sessions.unlock("s", &digest(1), &digest(9), 101).await;
+        assert_eq!(soon, Ok(Unlocked::Gone));
+        assert!(lab.store.session("s").await.unwrap().is_some());
+        let late = 100 + GRACE + 1;
+        let copy = lab.sessions.unlock("s", &digest(1), &digest(9), late).await;
+        assert_eq!(copy, Ok(Unlocked::Gone));
+        assert!(lab.store.session("s").await.unwrap().is_none(), "ended");
+        assert_eq!(
+            actions(&lab.store).await.last().unwrap(),
+            &(USE_ACTION.to_string(), "refused".to_string())
+        );
+    }
+
+    #[tokio::test]
+    async fn a_locked_session_is_over_at_its_total_limit_and_when_revoked() {
+        let lab = lab(true);
+        for id in ["old", "gone"] {
+            lab.sessions
+                .open(new(id, 1, phone(), true), 0)
+                .await
+                .unwrap();
+            lab.sessions
+                .sign_out(id, &digest(2), 5 * DAY)
+                .await
+                .unwrap();
+        }
+        let revoked = lab.sessions.revoke(&phone(), "gone", 6 * DAY).await;
+        assert!(revoked.unwrap().is_some());
+        for (id, now) in [("gone", 7 * DAY), ("old", 90 * DAY)] {
+            let back = lab.sessions.unlock(id, &digest(2), &digest(9), now).await;
+            assert_eq!(back, Ok(Unlocked::Gone), "{id}");
+        }
+        assert!(lab.store.session("old").await.unwrap().is_none());
+    }
+
+    #[tokio::test]
+    async fn what_is_not_a_remembered_browser_ends_when_it_signs_out() {
+        let lab = lab(true);
+        let today = new("today", 1, phone(), false);
+        let mut program = new("program", 1, phone(), true);
+        program.kind = SessionKind::Device;
+        for new in [today, program] {
+            let id = new.id.clone();
+            lab.sessions.open(new, 0).await.unwrap();
+            let out = lab.sessions.sign_out(&id, &digest(2), 10).await.unwrap();
+            assert_eq!(out, SignedOut::Ended, "{id}");
+            assert!(lab.store.session(&id).await.unwrap().is_none(), "{id}");
+        }
+    }
+
+    #[tokio::test]
+    async fn a_remembered_browser_left_unused_is_locked_and_kept() {
+        let lab = lab(true);
+        for id in ["asked", "swept"] {
+            lab.sessions
+                .open(new(id, 1, phone(), true), 0)
+                .await
+                .unwrap();
+        }
+        let checked = lab.sessions.check("asked", &digest(1), 30 * DAY).await;
+        assert_eq!(checked, Ok(Checked::Invalid));
+        // Somebody else signs in: what is over is removed, not what waits.
+        lab.sessions
+            .open(new("other", 5, tv(), true), 31 * DAY)
+            .await
+            .unwrap();
+        for id in ["asked", "swept"] {
+            let kept = lab.store.session(id).await.unwrap().expect(id);
+            assert!(kept.locked_at.is_some(), "{id}");
+            let back = lab
+                .sessions
+                .unlock(id, &digest(1), &digest(2), 40 * DAY)
+                .await;
+            assert!(matches!(back, Ok(Unlocked::Open(_))), "{id}: {back:?}");
+        }
+    }
+
+    /// Its device can still open it, so whoever lost that device must see it
+    /// and end it, though nobody has asked for it since.
+    #[tokio::test]
+    async fn a_browser_left_unused_is_listed_as_signed_out_and_revoked() {
+        let lab = lab(true);
+        for (id, remember) in [("lost", true), ("today", false)] {
+            let opened = lab.sessions.open(new(id, 1, phone(), remember), 0).await;
+            opened.unwrap();
+        }
+        let later = 40 * DAY;
+        let listed = lab.sessions.list(&phone(), later).await.unwrap();
+        assert_eq!(listed.len(), 1, "{listed:?}");
+        let info = listed[0].info(false);
+        assert!(info.signed_out, "{info:?}");
+        assert_eq!(info.expires_at, time::rfc3339(90 * DAY));
+        assert_eq!(lab.sessions.live("lost", later).await.unwrap(), None);
+        assert!(lab.sessions.kept("lost", later).await.unwrap().is_some());
+        let revoked = lab.sessions.revoke(&phone(), "lost", later).await;
+        assert!(revoked.unwrap().is_some());
+        let back = lab
+            .sessions
+            .unlock("lost", &digest(1), &digest(2), later)
+            .await;
+        assert_eq!(back, Ok(Unlocked::Gone));
+        // At its total limit it is over, seen or not.
+        lab.sessions
+            .open(new("old", 1, phone(), true), 0)
+            .await
+            .unwrap();
+        assert!(lab.sessions.list(&phone(), 90 * DAY).await.unwrap() == []);
+        assert_eq!(lab.sessions.kept("old", 90 * DAY).await.unwrap(), None);
+    }
+
+    /// The last answer before it was left unused may have carried a new secret.
+    #[tokio::test]
+    async fn a_browser_left_unused_comes_back_with_the_secret_it_was_given_last() {
+        for held in [1, 2] {
+            let lab = lab(true);
+            lab.sessions
+                .open(new("s", 1, phone(), true), 0)
+                .await
+                .unwrap();
+            let given = lab
+                .sessions
+                .renew("s", &digest(1), &digest(2), ROTATE_EVERY)
+                .await;
+            assert!(matches!(given, Ok(Renewal::Issued { .. })), "{given:?}");
+            let later = 40 * DAY;
+            let seen = lab.sessions.locked("s", &digest(held), later).await;
+            assert!(seen.unwrap().is_some(), "{held}");
+            let back = lab
+                .sessions
+                .unlock("s", &digest(held), &digest(3), later)
+                .await;
+            assert!(matches!(back, Ok(Unlocked::Open(_))), "{held}: {back:?}");
+            // Pressed twice, and then only the new one is good.
+            let twice = lab
+                .sessions
+                .unlock("s", &digest(held), &digest(4), later + 1)
+                .await;
+            assert_eq!(twice, Ok(Unlocked::Already), "{held}");
+            let after = lab.sessions.check("s", &digest(3), later + GRACE + 2).await;
+            assert!(valid(&after.unwrap()), "{held}");
+            let copy = lab
+                .sessions
+                .check("s", &digest(held), later + GRACE + 3)
+                .await;
+            assert_eq!(copy, Ok(Checked::Invalid), "{held}");
+            assert!(lab.store.session("s").await.unwrap().is_none(), "ended");
+        }
+    }
+
+    #[tokio::test]
+    async fn a_device_let_in_today_ends_no_session_older_than_itself() {
+        let lab = lab(true);
+        lab.sessions
+            .open(new("old", 1, phone(), true), 0)
+            .await
+            .unwrap();
+        let mut let_in = new("today", 2, phone(), true);
+        let_in.approved_from = Some("Firefox · Android".to_string());
+        let today = lab.sessions.open(let_in, 5 * DAY).await.unwrap();
+        lab.sessions
+            .open(new("newer", 3, phone(), true), 5 * DAY + 60)
+            .await
+            .unwrap();
+        let day = FirstDay::of(&today, 5 * DAY + 100);
+        assert_eq!(day.map(FirstDay::until), Some(6 * DAY));
+        assert_eq!(FirstDay::of(&today, 6 * DAY), None, "a day later");
+        let mut by_token = today.clone();
+        by_token.approved_by = Some("token:0011".to_string());
+        assert_eq!(FirstDay::of(&by_token, 5 * DAY), None);
+        by_token.approved_from = None;
+        by_token.approved_by = None;
+        assert_eq!(FirstDay::of(&by_token, 5 * DAY), None, "signed in itself");
+
+        let context = crate::audit::AuditContext::new(paapeos_core::model::AuditVia::Web, None)
+            .with_first_day(day);
+        let revoke = |id| {
+            let context = context.clone();
+            let sessions = &lab.sessions;
+            async move {
+                let work = async { sessions.revoke(&phone(), id, 5 * DAY + 100).await };
+                crate::audit::within(context, work).await
+            }
+        };
+        assert_eq!(
+            revoke("old").await,
+            Err(SessionError::FirstDay(FirstDay { since: 5 * DAY }))
+        );
+        assert!(lab.store.session("old").await.unwrap().is_some());
+        assert_eq!(
+            actions(&lab.store).await.last().unwrap(),
+            &(REVOKE_ACTION.to_string(), "refused".to_string())
+        );
+        assert!(revoke("newer").await.unwrap().is_some());
+        assert!(revoke("today").await.unwrap().is_some(), "its own");
     }
 
     #[tokio::test]

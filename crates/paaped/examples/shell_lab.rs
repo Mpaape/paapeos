@@ -42,7 +42,10 @@
 //! - `asking`: a phone on the local network asks to be let in as Bo. Sign in
 //!   with the token and open `/device`: three codes to choose among;
 //! - `outside`: the same from another network: six digits to type;
-//! - `no-approver`: the operator signed in once and is signed in nowhere.
+//! - `no-approver`: the operator signed in once and is signed in nowhere;
+//! - `invited`: Ana was invited. `INVITATION_URL=...` is the link to open;
+//! - `signed-out`: the operator signed out on a browser that stays known.
+//!   `COOKIE=...` is what that browser holds.
 //!
 //! With `PAAPEOS_LAB_APP` naming the `host:port` of a running app, an app
 //! may be installed from that address (the browser test installs the bookmarks
@@ -2226,8 +2229,16 @@ async fn serve(
 /// A server with nothing on it but its door, in the state `door` names.
 async fn open_door(dir: &Path, door: &str, until_stdin_closes: bool) -> anyhow::Result<()> {
     anyhow::ensure!(
-        ["new", "asking", "outside", "no-approver"].contains(&door),
-        "--door is new, asking, outside or no-approver"
+        [
+            "new",
+            "asking",
+            "outside",
+            "no-approver",
+            "invited",
+            "signed-out"
+        ]
+        .contains(&door),
+        "--door is new, asking, outside, no-approver, invited or signed-out"
     );
     let new = door == "new";
     let state = dir.join("door.redb");
@@ -2284,18 +2295,21 @@ async fn open_door(dir: &Path, door: &str, until_stdin_closes: bool) -> anyhow::
                 .send()
                 .await?;
         }
-        "no-approver" => {
+        "no-approver" | "invited" | "signed-out" => {
+            let held = |answer: &reqwest::Response| {
+                answer
+                    .headers()
+                    .get_all("set-cookie")
+                    .iter()
+                    .filter_map(|value| value.to_str().ok()?.split(';').next())
+                    .collect::<Vec<_>>()
+                    .join("; ")
+            };
             let entered = form("/login", "192.168.0.41")
-                .body(format!("token={token}"))
+                .body(format!("token={token}&remember=on"))
                 .send()
                 .await?;
-            let cookie = entered
-                .headers()
-                .get_all("set-cookie")
-                .iter()
-                .filter_map(|value| value.to_str().ok()?.split(';').next())
-                .collect::<Vec<_>>()
-                .join("; ");
+            let cookie = held(&entered);
             let page = http
                 .get(format!("{url}/sessions"))
                 .header("cookie", &cookie)
@@ -2308,11 +2322,34 @@ async fn open_door(dir: &Path, door: &str, until_stdin_closes: bool) -> anyhow::
                 .nth(1)
                 .and_then(|rest| rest.split('"').next())
                 .ok_or_else(|| anyhow::anyhow!("the operator did not sign in"))?;
-            form("/logout", "192.168.0.41")
-                .header("cookie", &cookie)
-                .body(format!("csrf={csrf}"))
-                .send()
-                .await?;
+            if door == "invited" {
+                let made: Value = http
+                    .post(format!("{url}/api/v1/device/invitations"))
+                    .header("cookie", &cookie)
+                    .header("x-csrf-token", csrf)
+                    .json(&json!({ "name": "Ana", "role": "member" }))
+                    .send()
+                    .await?
+                    .json()
+                    .await?;
+                let link = made["url"]
+                    .as_str()
+                    .ok_or_else(|| anyhow::anyhow!("nobody was invited: {made}"))?;
+                println!("INVITATION_URL={link}");
+            } else {
+                let forget = match door {
+                    "no-approver" => "&forget=on",
+                    _ => "",
+                };
+                let left = form("/logout", "192.168.0.41")
+                    .header("cookie", &cookie)
+                    .body(format!("csrf={csrf}{forget}"))
+                    .send()
+                    .await?;
+                if door == "signed-out" {
+                    println!("COOKIE={}", held(&left));
+                }
+            }
         }
         _ => {}
     }

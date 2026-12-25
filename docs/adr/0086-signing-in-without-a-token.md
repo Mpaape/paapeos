@@ -1,6 +1,6 @@
 # 86. Signing in without a token: the verification code, the server's own approval, and what a device may be given
 
-Date: 2026-12-24. Status: accepted. Amends [ADR 4](0004-actions-with-tokens-and-audit.md) (the first administrator needs no token), [ADR 12](0012-remembered-devices.md) (what is compared, what is proved, how long), [ADR 40](0040-device-enrolment.md) (an invitation is no longer the only way to the first device) and [ADR 44](0044-people-in-settings.md) (an approval may create the user).
+Date: 2026-12-24. Status: accepted. Amends [ADR 4](0004-actions-with-tokens-and-audit.md) (the first administrator needs no token), [ADR 12](0012-remembered-devices.md) (what is compared, what is proved, how long), [ADR 40](0040-device-enrolment.md) (an invitation is no longer the only way to the first device; how long it lasts, whether it may be sent, what its page says) and [ADR 44](0044-people-in-settings.md) (an approval may create the user).
 
 ## Context
 
@@ -63,6 +63,18 @@ The command shows what asks, from where and since when, and takes the code once:
 
 `[auth] mode = "token"` with no token is accepted when `[state] path` is set, and is what a new installation starts with.
 
+### Where the person already is
+
+`/device` stays, and works without a script. On the home the same request rises as a panel, answered by the same rules in the server: it takes no focus, answers nothing in its first second, and one of these panels is on the screen at a time. The home asks for what waits every three seconds, only while its page is visible. **Devices** has a choice for one device alone: "This device does not approve requests". Only a browser's session answers there; a program's credential goes on answering as before.
+
+**An approval can be undone** for a day, by whoever gave it, whoever it is for, or an administrator: the device is out, with what it approved in turn, and the user too when that approval created them and nothing else here is theirs. The device's own page says so once.
+
+**Adding a device of one's own** shows this server's address as a QR code, with a marker of 16 random bits. The marker is no secret and gives no power: the request it makes is for its owner, whatever role they have, and is always answered by typing the code. A second device with the same marker is refused while the first one waits, and the owner reads that another device was first.
+
+**Signing out** on a remembered browser locks its session and keeps it: it identifies nobody, and one button on the sign-in page opens it again, with a new secret, within the limit it had. "Sign out and forget this device" is beside it. A session that is not remembered is deleted, and so is any that is revoked or that the identity provider ended.
+
+**On its first day** a device that another device let in may not: approve, invite or issue a credential as an administrator or a viewer; end a session older than itself; make, change or take out anybody but a new member; or renew a certificate. A device let in by `paaped approve`, one that signed in with a token or the identity provider, and one that the holder of a token let in for themselves have no first day.
+
 ## What changes in earlier decisions, the attack each change opens, and what answers it
 
 **ADR 4: identity is a token the owner creates.** The first administrator, and any device later, may be admitted by the server's command.
@@ -78,7 +90,7 @@ The command shows what asks, from where and since when, and takes the code once:
 **ADR 12 and 44: to admit an administrator, or another user's device, the approver proves who they are again.** No longer asked on `/device`.
 
 - *Opens:* a copy of an administrator's cookie admits the thief's own device as administrator.
-- *Answers:* what a session approved ends with it when the copy is found by the rotation of its secret, or the session is revoked. The code is typed, so a page under the thief's control cannot have the owner tap it. Every administrator is told at once.
+- *Answers:* what a session approved ends with it when the copy is found by the rotation of its secret, or the session is revoked: the approver's own devices, and another administrator's or a viewer's that it let in or invited. A member's stays, so that ending an administrator's old phone puts no member out. The code is typed, so a page under the thief's control cannot have the owner tap it. Every administrator is told at once.
 - *Not answered:* a program that runs on the approver's own unlocked device.
 
 **ADR 84: a new account that may sign in is added after a token typed or a proof at the provider.** The server's own command is a third proof, for five minutes in the browser it let in, and for whatever still asks who one is (an invitation, a program that may act). The administrator this decision is for has neither of the other two.
@@ -91,7 +103,29 @@ The command shows what asks, from where and since when, and takes the code once:
 - *Opens:* a borrowed computer stays signed in.
 - *Answers:* the limits without use and in all stay, **Devices** ends it, and the choice of two words is on the same page.
 
-**ADR 40: the first device is let in by an invitation.** The invitation stays, for whoever holds a token; a new server no longer needs one. Nothing is opened: its secret, its limits and the ten minutes it lasts are as they were.
+**ADR 12: a session that signed out is over.** On a remembered device it is locked, and one tap opens it again, within its total limit.
+
+- *Opens:* whoever holds the unlocked device comes back in.
+- *Answers:* the device's own screen lock is the lock, as it is for a session that was never signed out. "Sign out and forget this device" is offered beside it, and is the only thing that happens where the device is not remembered. Revoking it from another device deletes it. The secret is replaced at each return, and an old one that comes back ends it. The total limit is never passed. Asking the device's own lock at that tap (a passkey) is left for later.
+
+**ADR 12: what a new device may do.** Its first 24 hours have less.
+
+- *Opens:* nothing. A person who lost every other device waits a day, or uses the server's own command.
+- *Answers:* what the copied cookie of an administrator left open above. A device that a thief admits can neither make administrators nor remove the owner's devices before the owner had a day to read the notification and undo it.
+
+**ADR 40: the first device is let in by an invitation.** The invitation stays, and a new server no longer needs one. That opens nothing.
+
+**ADR 40: an invitation lasts ten minutes and is shown privately.** One for a member may be sent, and lasts 24 hours. An administrator's or a viewer's lasts ten minutes and is only a QR code on the screen of whoever made it.
+
+- *Opens:* whoever reads the message first signs in as that user, a member.
+- *Answers:* it works once. The inviter and every administrator are told at once, with "Undo". "Cancel invitation" ends it while it waits, and so does a restart of the server.
+
+**ADR 40: the page of an invitation tells nothing before the button.** Whoever holds its ticket learns the display name of the invited user.
+
+- *Opens:* a stolen link shows a name.
+- *Answers:* the same holder could take the whole grant. The role and the inviter stay hidden. The question is asked with the ticket in the body, from this site only, and is limited. A preview of the link still learns nothing, because the ticket is in the fragment. A ticket that is spent, expired or unknown gets one answer.
+
+**ADR 44: the inviter proves who they are again.** No longer asked, as for an approval: the first day of a device, the notice to every administrator, and that an administrator's or a viewer's device ends with the session that invited it, and is not let in once that session is gone, stand in its place. Giving a person an account at the identity provider keeps its proof (ADR 84): that way in would outlive the session.
 
 **ADR 44: the operator names the user, in Settings.** The asking device types a name, and approving may create the user.
 
@@ -121,6 +155,8 @@ The command shows what asks, from where and since when, and takes the code once:
 - The verification code is worth what the approver's attention is worth, which is why the server types what matters and chooses only what a member may do.
 - A server behind a reverse proxy that is not in `trusted_proxies` asks for six digits from everybody. That is the safe mistake.
 - In setup the sign-in page answers from anywhere that reaches the server, as a page that can only be completed on the server itself.
+
+- The audit keeps an approval and its undoing, both.
 
 ## Alternatives
 

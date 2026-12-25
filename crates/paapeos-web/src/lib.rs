@@ -473,6 +473,7 @@ async fn identify(State(state): State<Shared>, mut request: Request, next: Next)
                 owner,
                 grant,
                 generation,
+                first_day: session.as_ref().and_then(|device| device.first_day),
                 cookie_alone: false,
             }
         } else {
@@ -509,6 +510,7 @@ async fn identify(State(state): State<Shared>, mut request: Request, next: Next)
                 owner: None,
                 grant: None,
                 generation: 0,
+                first_day: None,
                 cookie_alone: false,
             }
         }
@@ -532,6 +534,7 @@ async fn identify(State(state): State<Shared>, mut request: Request, next: Next)
                     .roster()
                     .generation(&session.principal.name)
                     .unwrap_or(0),
+                first_day: session.first_day,
                 cookie_alone: session.cookie_alone,
             },
             None => Caller::nobody(mode),
@@ -610,6 +613,7 @@ fn audit_context(request: &Request, caller: &Caller) -> paapeos_app::audit::Audi
         .map(|value| String::from_utf8_lossy(value.as_bytes()).into_owned());
     paapeos_app::audit::AuditContext::new(via, reason.as_deref())
         .with_kind(caller.kind)
+        .with_first_day(caller.first_day)
         .with_cookie_alone(caller.cookie_alone)
 }
 

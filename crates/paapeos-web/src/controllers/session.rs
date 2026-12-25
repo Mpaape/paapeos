@@ -2,19 +2,23 @@
 //! exchanged for a session cookie on the sign-in form; the Devices page and
 //! `/api/v1/sessions` list the sessions and revoke them (ADR 12).
 
-use crate::auth::{AuthMode, Caller, OpenError, SessionCookie, Via};
+use crate::auth::{equal, AuthMode, Caller, Known, OpenError, SessionCookie, Via};
 use crate::controllers::actions::CSRF_HEADER;
-use crate::controllers::device::{base_url, inside_of, own_authority, provider_of, waits_with};
+use crate::controllers::device::{
+    base_url, from_this_site, inside_of, own_authority, provider_of, waits_with,
+};
 use crate::controllers::pages::expired;
 use crate::controllers::sso;
-use crate::gate_view::{self, SignIn, With};
+use crate::gate_view::{self, Ended, SignIn, With};
 use crate::views::{self, LoginProblem};
 use crate::{home_of, landing, page, safe_local_path, same_origin, Shared};
 use axum::extract::{Path, Query, State};
 use axum::http::{header, HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Redirect, Response};
 use axum::{Extension, Form, Json};
+use paapeos_app::people::Directory;
 use paapeos_app::sessions::SessionError;
+use paapeos_core::model::Principal;
 use paapeos_core::section::{Failure, FailureKind};
 use paapeos_core::session::SessionList;
 use paapeos_core::Section;
@@ -27,9 +31,15 @@ pub(crate) struct NextQuery {
     /// Why the browser was sent here: `ended`, `unsaved`, `out` or `prove`.
     #[serde(default)]
     why: String,
+    /// `other`: somebody else signs in on a device the server knows.
+    #[serde(default, rename = "as")]
+    who: String,
     /// The way in that was chosen: `device`, `server` or `token`.
     #[serde(default)]
     with: String,
+    /// The marker of the "Add device" whose address was opened (ADR 86).
+    #[serde(default)]
+    add: String,
     /// Present once the browser was sent to the provider's host: it is not
     /// sent again, whatever name a proxy gives this server.
     #[serde(default)]
@@ -47,6 +57,8 @@ pub(crate) struct Entrance<'a> {
     pub(crate) wrong: Option<&'a str>,
     /// The name typed before.
     pub(crate) name: &'a str,
+    /// The marker of a live "Add device": the page asks by itself with it.
+    pub(crate) add: &'a str,
 }
 
 /// The sign-in page, in the state this server is in (ADR 86).
@@ -78,6 +90,7 @@ pub(crate) async fn entrance(
             notice: said.filter(|_| notice),
             own_authority: own_authority(state).await,
             name: page_of.name,
+            add: page_of.add,
             address: &base_url(state, headers),
             other_account: page_of.problem.is_some_and(LoginProblem::of_the_account),
         },
@@ -95,9 +108,24 @@ pub(crate) struct LoginForm {
 }
 
 #[derive(Deserialize)]
-pub(crate) struct CsrfForm {
+pub(crate) struct LogoutForm {
     #[serde(default)]
     csrf: String,
+    /// Present on "Sign out and forget this device".
+    #[serde(default)]
+    forget: Option<String>,
+}
+
+/// The buttons of the page of a signed-out device.
+#[derive(Deserialize)]
+pub(crate) struct KnownForm {
+    #[serde(default)]
+    csrf: String,
+    #[serde(default)]
+    next: String,
+    /// Present on "Forget this device".
+    #[serde(default)]
+    forget: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -117,12 +145,42 @@ pub(crate) async fn login_page(
     Query(query): Query<NextQuery>,
 ) -> Response {
     let next = safe_local_path(query.next.as_deref().unwrap_or("/"));
+    let add = match state.auth.offer_of(query.add.trim()) {
+        Some(_) => query.add.trim(),
+        None => "",
+    };
+    if !add.is_empty() && caller.principal.is_some() {
+        // It is in already: there is nothing to add.
+        return Redirect::to("/").into_response();
+    }
+    let known = known(&state, &caller, &headers).await;
+    if let Known::Undone { name } = &known {
+        let cx = state.ctx(&headers, &caller, None);
+        let name = state.auth.shown_name(name);
+        let markup = gate_view::ended(&cx, Ended::Removed, &name, &next, false);
+        return ([(header::SET_COOKIE, SessionCookie::clear())], page(markup)).into_response();
+    }
+    let other = query.who == "other" || !add.is_empty();
+    if let (Known::Locked(known), false) = (&known, other) {
+        let cx = state.ctx(&headers, &caller, None);
+        return page(gate_view::known::signed_out(&cx, &state.auth, known, &next));
+    }
+    let over = match known {
+        Known::Over { name } => state.auth.shown_name(&name),
+        _ => String::new(),
+    };
     let mut path = format!("/login?next={}", crate::percent_encode(&next));
     if matches!(query.why.as_str(), "ended" | "unsaved" | "out" | "prove") {
         path.push_str(&format!("&why={}", query.why));
     }
     if matches!(query.with.as_str(), "device" | "server" | "token") {
         path.push_str(&format!("&with={}", query.with));
+    }
+    if other {
+        path.push_str("&as=other");
+    }
+    if !add.is_empty() {
+        path.push_str(&format!("&add={add}"));
     }
     path.push_str("&moved=1");
     if let Some(there) =
@@ -153,7 +211,8 @@ pub(crate) async fn login_page(
         _ => With::Any,
     };
     // What this browser asked already is shown again: nothing asks twice.
-    let asks_itself = with == With::Server || (with == With::Any && state.auth.in_setup());
+    let asks_itself =
+        with == With::Server || !add.is_empty() || (with == With::Any && state.auth.in_setup());
     if asks_itself && waits_with(&state, &headers, with == With::Server).await {
         return Redirect::to(crate::auth::DEVICE_LOGIN_PATH).into_response();
     }
@@ -162,9 +221,84 @@ pub(crate) async fn login_page(
         next: &next,
         with,
         problem,
+        name: &over,
+        add,
         ..Entrance::default()
     };
     page(entrance(&state, &caller, &headers, inside, entrance_).await)
+}
+
+/// The signed-out session this browser holds, when nobody is signed in.
+async fn known(state: &Shared, caller: &Caller, headers: &HeaderMap) -> Known {
+    match crate::session_cookie(headers) {
+        Some(cookie) if caller.principal.is_none() => state.auth.known(cookie).await,
+        _ => Known::Nobody,
+    }
+}
+
+/// `POST /login/known`: the browser of a signed-out session opens it again,
+/// or forgets it. Only from this site, with the CSRF token of that page.
+pub(crate) async fn come_back(
+    State(state): State<Shared>,
+    Extension(caller): Extension<Caller>,
+    headers: HeaderMap,
+    Form(form): Form<KnownForm>,
+) -> Response {
+    if !from_this_site(&headers) {
+        return (StatusCode::FORBIDDEN, "cross-origin request refused").into_response();
+    }
+    let next = safe_local_path(&form.next);
+    let sign_in = format!("/login?next={}", crate::percent_encode(&next));
+    if let Some(principal) = caller.principal.clone() {
+        // The button pressed twice: the first answer signed them in.
+        return Redirect::to(&landing(&state, principal, &next)).into_response();
+    }
+    let (Some(cookie), Known::Locked(known)) = (
+        crate::session_cookie(&headers),
+        known(&state, &caller, &headers).await,
+    ) else {
+        return Redirect::to(&sign_in).into_response();
+    };
+    if !equal(known.csrf.as_bytes(), form.csrf.as_bytes()) {
+        // A page from before a restart: it is drawn again, with a new one.
+        return Redirect::to(&sign_in).into_response();
+    }
+    if form.forget.is_some() {
+        state.auth.end_session(&known.id).await;
+        return (
+            [(header::SET_COOKIE, SessionCookie::clear())],
+            Redirect::to("/login"),
+        )
+            .into_response();
+    }
+    let principal = Principal {
+        name: known.name.clone(),
+        role: known.role,
+    };
+    match state.auth.unlock(cookie).await {
+        Ok(opened) => {
+            let mut response = Redirect::to(&landing(&state, principal, &next)).into_response();
+            if let Some(Ok(value)) = opened.map(|cookie| cookie.header().parse()) {
+                response.headers_mut().append(header::SET_COOKIE, value);
+            }
+            response
+        }
+        Err(error) => {
+            let (status, problem) = match error {
+                OpenError::Sessions(SessionError::TooMany { .. }) => {
+                    (StatusCode::TOO_MANY_REQUESTS, LoginProblem::TooMany)
+                }
+                _ => (StatusCode::SERVICE_UNAVAILABLE, LoginProblem::Unavailable),
+            };
+            let page_of = Entrance {
+                next: &next,
+                problem: Some(problem),
+                ..Entrance::default()
+            };
+            let markup = entrance(&state, &caller, &headers, false, page_of).await;
+            (status, page(markup)).into_response()
+        }
+    }
 }
 
 /// Checks the token and opens a session, remembered when asked and when
@@ -190,12 +324,8 @@ pub(crate) async fn login(
         .await;
     let problem = match opened {
         Ok(Some((principal, cookie))) => {
-            // The session this browser had, if any, ends: left open, a copy
-            // of its cookie would work on, and its owner would never present
-            // it again for the copy to be found out.
-            if let (Via::Session, Some(old)) = (caller.via, &caller.session) {
-                state.auth.end_session(old).await;
-            }
+            let old = crate::session_cookie(&headers);
+            state.auth.replace_session(&caller, old).await;
             let to = landing(&state, principal, &next);
             return ([(header::SET_COOKIE, cookie.header())], Redirect::to(&to)).into_response();
         }
@@ -239,12 +369,23 @@ pub(crate) async fn logout(
     State(state): State<Shared>,
     Extension(caller): Extension<Caller>,
     headers: HeaderMap,
-    Form(form): Form<CsrfForm>,
+    Form(form): Form<LogoutForm>,
 ) -> Response {
     if !same_origin(&headers) || !caller.csrf_matches(&form.csrf) {
         return expired(&state, &caller, &headers, &home_of(&state, &caller));
     }
     if let Some(id) = &caller.session {
+        if form.forget.is_none() {
+            // A remembered browser is signed out and kept: it comes back with
+            // one button, and holds a new secret for it (ADR 86).
+            if let Some(cookie) = state.auth.sign_out(id).await {
+                return (
+                    [(header::SET_COOKIE, cookie.header())],
+                    Redirect::to("/login"),
+                )
+                    .into_response();
+            }
+        }
         if state.auth.end_session(id).await {
             // Signed in with the provider: offer signing out there too.
             if let Some(response) = sso::signed_out_page(&state, &caller, &headers).await {
@@ -289,6 +430,41 @@ pub(crate) async fn sessions_page(
     page(views::sessions(&cx, &state.auth, &list))
 }
 
+#[derive(Deserialize)]
+pub(crate) struct ApprovesForm {
+    #[serde(default)]
+    csrf: String,
+    /// Present when this device answers no request.
+    #[serde(default)]
+    never: Option<String>,
+}
+
+/// `POST /sessions/approves`: whether this device answers the requests of
+/// others, from its own Devices page and for itself alone (ADR 86).
+pub(crate) async fn form_approves(
+    State(state): State<Shared>,
+    Extension(caller): Extension<Caller>,
+    headers: HeaderMap,
+    Form(form): Form<ApprovesForm>,
+) -> Response {
+    let session_ok =
+        caller.via == Via::Session && same_origin(&headers) && caller.csrf_matches(&form.csrf);
+    let Some(session) = caller.session.clone().filter(|_| session_ok) else {
+        return expired(&state, &caller, &headers, "/sessions");
+    };
+    let set = state
+        .auth
+        .set_never_approves(&session, form.never.is_some());
+    match set.await {
+        Ok(()) => Redirect::to(&views::Said::Done.on("/sessions")).into_response(),
+        Err(problem) => {
+            let cx = state.ctx(&headers, &caller, None);
+            let markup = views::sessions_problem(&cx, &problem.to_string());
+            (StatusCode::SERVICE_UNAVAILABLE, page(markup)).into_response()
+        }
+    }
+}
+
 /// `POST /sessions/revoke`: the revoke button of the Devices page.
 pub(crate) async fn form_revoke(
     State(state): State<Shared>,
@@ -306,11 +482,14 @@ pub(crate) async fn form_revoke(
         Ok(_) => Redirect::to(&views::Said::Done.on("/sessions")).into_response(),
         Err(problem) => {
             let cx = state.ctx(&headers, &caller, None);
-            (
-                StatusCode::SERVICE_UNAVAILABLE,
-                page(views::sessions_problem(&cx, &problem.to_string())),
-            )
-                .into_response()
+            let (status, why) = match &problem {
+                SessionError::FirstDay(day) => (
+                    StatusCode::FORBIDDEN,
+                    crate::controllers::device::first_day_words(&cx, *day),
+                ),
+                _ => (StatusCode::SERVICE_UNAVAILABLE, problem.to_string()),
+            };
+            (status, page(views::sessions_problem(&cx, &why))).into_response()
         }
     }
 }
@@ -361,6 +540,7 @@ pub(crate) async fn api_revoke(
             response
         }
         Ok(None) => error(StatusCode::NOT_FOUND, "no such session"),
+        Err(SessionError::FirstDay(day)) => error(StatusCode::FORBIDDEN, &day.to_string()),
         Err(problem) => error(StatusCode::SERVICE_UNAVAILABLE, &problem.to_string()),
     }
 }

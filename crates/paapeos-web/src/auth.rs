@@ -38,11 +38,13 @@
 use paapeos_app::credentials::{CredentialError, Credentials, Issue};
 use paapeos_app::device_login::{
     self, AdmissionNotice, Admitted, Answer, Approver, Asking, Decision, DeviceAdmission,
-    DeviceError, DeviceLogins, DeviceRequest, InvitedPerson, NewInvitation, Poll, Redeemer,
-    Redeeming, Waiting, Whom,
+    DeviceError, DeviceLogins, DeviceRequest, InvitationWaiting, InvitedPerson, NewInvitation,
+    Poll, Redeemer, Redeeming, Waiting, Whom,
 };
 use paapeos_app::forward_auth::Passes;
-use paapeos_app::sessions::{Checked, NewSession, Policy, Renewal, SessionError, Sessions};
+use paapeos_app::sessions::{
+    Checked, FirstDay, NewSession, Policy, Renewal, SessionError, Sessions, SignedOut, Unlocked,
+};
 use paapeos_app::sso::{Confirm, LogoutTarget, SignedIn, Sso, FRESH_FOR};
 use paapeos_core::access::Subject;
 use paapeos_core::credentials::{
@@ -53,7 +55,7 @@ use paapeos_core::people::{Asker, Own, OwnGrant};
 use paapeos_core::pool::MachineId;
 use paapeos_core::ports::{AuditLog, SessionStore, StateStore};
 use paapeos_core::roster::{Person, Roster, PERSON_ORIGIN};
-use paapeos_core::session::{DeviceCredential, SecretDigest, SessionKind, SessionRecord};
+use paapeos_core::session::{Approval, DeviceCredential, SecretDigest, SessionKind, SessionRecord};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::path::PathBuf;
@@ -281,6 +283,8 @@ pub(crate) struct Named<'a> {
     pub program: Option<&'a str>,
     /// The person it is let in for, with their role.
     pub person: Option<&'a str>,
+    /// Whether this approval created that person.
+    pub made: bool,
     /// The private admission notice, when admitting for a person.
     pub notice: Option<&'a AdmissionNotice<'a>>,
 }
@@ -315,6 +319,9 @@ pub struct Caller {
     /// The roster identity generation of the person, or of a program grant's
     /// target person, whose state this caller reads (ADR 44).
     pub generation: u64,
+    /// The first day of the caller's device, while it lasts: what it may not
+    /// do yet (ADR 86).
+    pub first_day: Option<FirstDay>,
     /// Whether all that is known of the caller is the cookie of a session
     /// whose holder did not prove who they are in the last five minutes.
     pub cookie_alone: bool,
@@ -335,6 +342,7 @@ impl Caller {
             owner: None,
             grant: None,
             generation: 0,
+            first_day: None,
             cookie_alone: false,
         }
     }
@@ -449,6 +457,8 @@ pub(crate) struct Resumed {
     /// What a program approved from another device reads of its
     /// approver's own things (ADR 52).
     pub(crate) grant: Option<OwnGrant>,
+    /// The first day of the device that holds it, while it lasts (ADR 86).
+    pub(crate) first_day: Option<FirstDay>,
     /// The digest of the secret the request presented.
     presented: SecretDigest,
 }
@@ -569,6 +579,8 @@ pub(crate) struct NewAsk {
     pub(crate) name: String,
     /// Whether it asks for the server's own command.
     pub(crate) by_server: bool,
+    /// The marker of the "Add device" it opened; `name` is then its owner's.
+    pub(crate) marker: Option<String>,
 }
 
 /// What a device that asks to sign in is given, as the front end shows it.
@@ -602,6 +614,8 @@ pub(crate) enum Collected {
     Denied,
     /// Ended by a wrong verification code.
     Mismatch,
+    /// Approved, and taken back before it was collected.
+    Undone,
     /// Expired before anyone approved it, or was already collected.
     Expired,
     /// Not a device code this server handed out.
@@ -636,6 +650,68 @@ impl std::fmt::Display for DeviceLoginError {
             DeviceLoginError::Sessions(error) => write!(f, "{error}"),
         }
     }
+}
+
+/// A device let in within the last day, for whoever may undo it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct LetIn {
+    /// Who let it in, and what undoes it.
+    pub(crate) approval: Approval,
+    /// Whom it signed in as.
+    pub(crate) name: String,
+    /// As what.
+    pub(crate) role: Role,
+    /// Its rough name.
+    pub(crate) device: String,
+    /// When, in unix seconds.
+    pub(crate) at: u64,
+}
+
+impl LetIn {
+    fn of(record: SessionRecord) -> Option<LetIn> {
+        Some(LetIn {
+            approval: record.approval?,
+            name: record.principal.name,
+            role: record.principal.role,
+            device: record.device,
+            at: record.created_at,
+        })
+    }
+}
+
+/// What a browser's cookie says of a session its holder signed out of.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum Known {
+    /// Nothing: no such session, or an open one.
+    Nobody,
+    /// It waits to be opened again.
+    Locked(Box<Locked>),
+    /// Its approval was undone: said once, with the name it had.
+    Undone {
+        /// Who it was signed in as.
+        name: String,
+    },
+    /// A remembered one that is ended now (its limit passed, or the person
+    /// was removed or has another role): the name it had fills the form.
+    Over {
+        /// Who, as the roster or the token named them.
+        name: String,
+    },
+}
+
+/// A signed-out session, as its own browser sees it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct Locked {
+    /// Who, as the roster or the token names them.
+    pub(crate) name: String,
+    /// What they may do once in.
+    pub(crate) role: Role,
+    /// The rough name of the device.
+    pub(crate) device: String,
+    /// What names the session.
+    pub(crate) id: String,
+    /// The CSRF token of its forms.
+    pub(crate) csrf: String,
 }
 
 /// Why a session could not be opened.
@@ -930,8 +1006,11 @@ impl Auth {
             }
         };
         records.iter().any(|record| {
-            self.still_valid(record, now)
-                .is_ok_and(|principal| principal.role == Role::Operator)
+            // Signed out, it can approve nothing.
+            record.locked_at.is_none()
+                && self
+                    .still_valid(record, now)
+                    .is_ok_and(|principal| principal.role == Role::Operator)
         })
     }
 
@@ -1424,7 +1503,7 @@ impl Auth {
         role: Role,
     ) -> Result<(String, String, u64), DeviceLoginError> {
         let by = self.token_approver(bearer, from)?;
-        self.make_invitation(&by, device, role, None).await
+        self.make_invitation(&by, device, role, None, false).await
     }
 
     /// The same for the person `name` of the roster (ADR 44), by the
@@ -1437,19 +1516,18 @@ impl Auth {
         name: &str,
     ) -> Result<(String, String, u64), DeviceLoginError> {
         let by = self.token_approver(bearer, from)?;
-        self.invite_person(&by, name).await
+        self.invite_person(&by, name, false).await
     }
 
-    /// The same for the browser session `session` of `principal`, which
-    /// needs the operator's own proof, as letting a device in does: the
-    /// token the session was opened with, `confirm`, typed again, or a fresh
-    /// sign-in at the provider.
+    /// The same for the browser session `session` of `principal`; `made` says
+    /// whether the person was created for it. No proof of the operator's own
+    /// is asked (ADR 86).
     pub(crate) async fn invite_person_with_session(
         &self,
         principal: &Principal,
         session: &str,
-        confirm: &str,
         name: &str,
+        made: bool,
     ) -> Result<(String, String, u64), DeviceLoginError> {
         let sessions = self
             .sessions
@@ -1460,12 +1538,6 @@ impl Auth {
             .await
             .map_err(DeviceLoginError::Sessions)?
             .ok_or(DeviceLoginError::Unavailable)?;
-        let proved = self.proof_holds(principal, &record, confirm).await;
-        if !proved.map_err(DeviceLoginError::Refused)? {
-            return Err(DeviceLoginError::Refused(DeviceError::NotAllowed(
-                "to invite a device for someone, prove it is you".to_string(),
-            )));
-        }
         let by = Approver {
             session: Some(record.id),
             principal: principal.clone(),
@@ -1475,13 +1547,14 @@ impl Auth {
             by_person: record.kind == SessionKind::Browser,
             owner_generation: self.roster().access_generation(&principal.name),
         };
-        self.invite_person(&by, name).await
+        self.invite_person(&by, name, made).await
     }
 
     async fn invite_person(
         &self,
         by: &Approver,
         name: &str,
+        made: bool,
     ) -> Result<(String, String, u64), DeviceLoginError> {
         let roster = self.roster();
         let target = roster.get(name).ok_or_else(|| {
@@ -1496,7 +1569,7 @@ impl Auth {
         };
         // Their device names itself when it redeems; until then, theirs.
         let device = name.to_string();
-        self.make_invitation(by, device, target.role, Some(person))
+        self.make_invitation(by, device, target.role, Some(person), made)
             .await
     }
 
@@ -1506,6 +1579,7 @@ impl Auth {
         device: String,
         role: Role,
         person: Option<InvitedPerson>,
+        made: bool,
     ) -> Result<(String, String, u64), DeviceLoginError> {
         if !self.remembers() {
             return Err(DeviceLoginError::Unavailable);
@@ -1522,6 +1596,7 @@ impl Auth {
                     device,
                     role,
                     person,
+                    made,
                 },
                 time::now_unix(),
             )
@@ -1613,15 +1688,16 @@ impl Auth {
     /// Spends the invitation `ticket` for `by` and opens its session.
     /// [`Collected::Invalid`] for a ticket that is not an invitation's
     /// shape; unknown, spent and expired ones are refused alike
-    /// ([`DeviceError::NotFound`]).
+    /// ([`DeviceError::NotFound`]). Also returns what was let in, for whoever
+    /// may undo it.
     pub(crate) async fn enrol_device(
         &self,
         ticket: &str,
         by: &Redeemer,
         notice: Option<&AdmissionNotice<'_>>,
-    ) -> Result<Collected, DeviceLoginError> {
+    ) -> Result<(Collected, Option<LetIn>), DeviceLoginError> {
         if !Self::ticket_shape(ticket) {
-            return Ok(Collected::Invalid);
+            return Ok((Collected::Invalid, None));
         }
         let now = time::now_unix();
         let devices = self.devices.as_ref().ok_or(DeviceLoginError::Unavailable)?;
@@ -1635,8 +1711,22 @@ impl Auth {
             standing: &standing,
             notice,
         };
+        let secret = SecretDigest(digest(ticket));
+        if let Some(inviter) = devices.invited_on(&secret).await {
+            let sessions = self
+                .sessions
+                .as_ref()
+                .ok_or(DeviceLoginError::Unavailable)?;
+            let kept = sessions
+                .kept(&inviter, now)
+                .await
+                .map_err(DeviceLoginError::Sessions)?;
+            if !kept.is_some_and(|record| self.still_valid(&record, now).is_ok()) {
+                devices.inviter_gone(&secret, now).await;
+            }
+        }
         let grant = devices
-            .redeem(&SecretDigest(digest(ticket)), by, &check, now)
+            .redeem(&secret, by, &check, now)
             .await
             .map_err(DeviceLoginError::Refused)?;
         let (record, secret) = self
@@ -1647,7 +1737,8 @@ impl Auth {
                 OpenError::NoRandomness => DeviceLoginError::NoRandomness,
                 OpenError::Sessions(error) => DeviceLoginError::Sessions(error),
             })?;
-        Ok(Self::collected(record, secret, now))
+        let let_in = LetIn::of(record.clone());
+        Ok((Self::collected(record, secret, now), let_in))
     }
 
     /// Whether `ticket` is of a live invitation, asked from `place`. It
@@ -1702,6 +1793,7 @@ impl Auth {
                     approved_by: grant.approved_by,
                     reads: grant.reads,
                     owner_generation: grant.owner_generation,
+                    approval: Some(grant.approval),
                     remember: grant.remember,
                 }
             },
@@ -1756,7 +1848,7 @@ impl Auth {
             holder,
             SessionCookie {
                 value: format!("{}.{secret}", record.id),
-                max_age: record.expires_at.saturating_sub(now),
+                max_age: self.policy.kept_until(&record).saturating_sub(now),
                 persistent: record.remember,
             },
         )))
@@ -1823,6 +1915,7 @@ impl Auth {
         // origin too, but is a program all the same.
         let for_person =
             record.origin.starts_with(PERSON_ORIGIN) && !record.principal.name.contains('/');
+        let first_day = FirstDay::of(&record, now);
         let grant =
             (kind == SessionKind::Device && !for_person && !record.reads.is_empty()).then(|| {
                 OwnGrant {
@@ -1839,6 +1932,7 @@ impl Auth {
             for_person,
             cookie_alone,
             grant,
+            first_day,
             presented,
         })
     }
@@ -2193,7 +2287,7 @@ impl Auth {
         }
         Ok(SessionCookie {
             value: format!("{}.{secret}", record.id),
-            max_age: record.expires_at.saturating_sub(now),
+            max_age: self.policy.kept_until(&record).saturating_sub(now),
             persistent: record.remember,
         })
     }
@@ -2217,6 +2311,130 @@ impl Auth {
             Err(error) => {
                 report(&error);
                 0
+            }
+        }
+    }
+
+    /// Signs the holder of the session `id` out of this browser. A remembered
+    /// one is locked, and the cookie to send holds the only secret that opens
+    /// it again; any other ends, and there is none.
+    pub(crate) async fn sign_out(&self, id: &str) -> Option<SessionCookie> {
+        let sessions = self.sessions.as_ref()?;
+        if let Some(devices) = &self.devices {
+            devices.signed_out(id).await;
+        }
+        let now = time::now_unix();
+        let Ok(fresh) = random_hex::<32>() else {
+            // Nothing to lock it with: it ends.
+            self.end_session(id).await;
+            return None;
+        };
+        match sessions
+            .sign_out(id, &SecretDigest(digest(&fresh)), now)
+            .await
+        {
+            Ok(SignedOut::Locked { expires_at }) => Some(SessionCookie {
+                value: format!("{id}.{fresh}"),
+                max_age: expires_at.saturating_sub(now),
+                persistent: true,
+            }),
+            Ok(SignedOut::Ended) => None,
+            Err(error) => {
+                report(&error);
+                None
+            }
+        }
+    }
+
+    /// The signed-out session this browser's `cookie` names: who and which
+    /// device, for the page that opens it again. It identifies nobody.
+    pub(crate) async fn known(&self, cookie: &str) -> Known {
+        let (Some(sessions), Some((id, secret))) = (&self.sessions, split_cookie(cookie)) else {
+            return Known::Nobody;
+        };
+        let now = time::now_unix();
+        let presented = SecretDigest(digest(secret));
+        if let Ok(Some(record)) = sessions.undone(id, &presented, now, true).await {
+            return Known::Undone {
+                name: record.principal.name,
+            };
+        }
+        // What is over is removed by the look itself: its name is read first.
+        let over = match sessions.session(id).await {
+            Ok(Some(record))
+                if record.remember && paapeos_app::sessions::holds(&record, &presented, now) =>
+            {
+                Known::Over {
+                    name: paapeos_core::credentials::holder(&record.principal.name).to_string(),
+                }
+            }
+            _ => Known::Nobody,
+        };
+        let record = match sessions.locked(id, &presented, now).await {
+            Ok(Some(record)) => record,
+            Ok(None) => return over,
+            Err(error) => {
+                report(&error);
+                return Known::Nobody;
+            }
+        };
+        let name = paapeos_core::credentials::holder(&record.principal.name).to_string();
+        match (self.still_valid(&record, now), self.csrf_for(&record.id)) {
+            (Ok(principal), Some(csrf)) => Known::Locked(Box::new(Locked {
+                name,
+                role: principal.role,
+                device: record.device,
+                id: record.id,
+                csrf,
+            })),
+            (Err(reason), _) => {
+                if let Err(error) = sessions.refuse(&record, &reason, now).await {
+                    report(&error);
+                }
+                over
+            }
+            (Ok(_), None) => Known::Nobody,
+        }
+    }
+
+    /// Opens the signed-out session of `cookie` again, for the browser that
+    /// holds it: the cookie to send, with a new secret. `Ok(None)` when it
+    /// is open already.
+    pub(crate) async fn unlock(&self, cookie: &str) -> Result<Option<SessionCookie>, OpenError> {
+        let sessions = self.sessions.as_ref().ok_or(OpenError::Unavailable)?;
+        let (id, secret) = split_cookie(cookie).ok_or(OpenError::Unavailable)?;
+        let fresh = random_hex::<32>().map_err(|_| OpenError::NoRandomness)?;
+        let now = time::now_unix();
+        let unlocked = sessions
+            .unlock(
+                id,
+                &SecretDigest(digest(secret)),
+                &SecretDigest(digest(&fresh)),
+                now,
+            )
+            .await
+            .map_err(OpenError::Sessions)?;
+        match unlocked {
+            Unlocked::Open(record) => Ok(Some(SessionCookie {
+                value: format!("{id}.{fresh}"),
+                max_age: self.policy.kept_until(&record).saturating_sub(now),
+                persistent: true,
+            })),
+            Unlocked::Already => Ok(None),
+            Unlocked::Gone => Err(OpenError::Unavailable),
+        }
+    }
+
+    /// Ends the session this browser had before another one was opened in it:
+    /// left behind, a copy of its cookie would work on, and its owner would
+    /// never present it again for the copy to be found out. Signed out and
+    /// kept, or open.
+    pub(crate) async fn replace_session(&self, caller: &Caller, cookie: Option<&str>) {
+        if let (Via::Session, Some(old)) = (caller.via, &caller.session) {
+            self.end_session(old).await;
+        } else if let Some(cookie) = cookie {
+            if let Known::Locked(known) = self.known(cookie).await {
+                self.end_session(&known.id).await;
             }
         }
     }
@@ -2257,6 +2475,264 @@ impl Auth {
         self.devices.is_some() && self.sessions.is_some()
     }
 
+    /// Whether the browser that sends `headers` was let in by an approval
+    /// undone since. It is told by its sign-in page, later.
+    pub(crate) async fn was_undone(&self, headers: &axum::http::HeaderMap) -> bool {
+        let (Some(sessions), Some((id, secret))) = (
+            &self.sessions,
+            crate::session_cookie(headers).and_then(split_cookie),
+        ) else {
+            return false;
+        };
+        let presented = SecretDigest(digest(secret));
+        let undone = sessions
+            .undone(id, &presented, time::now_unix(), false)
+            .await;
+        matches!(undone, Ok(Some(_)))
+    }
+
+    /// Whether the session `id` of a browser is remembered on its device, and
+    /// so kept when its holder signs out; and whether an approval let it in
+    /// within the last hour.
+    pub(crate) async fn standing_of(&self, id: &str) -> (bool, bool) {
+        let Some(sessions) = &self.sessions else {
+            return (false, false);
+        };
+        match sessions.session(id).await {
+            Ok(Some(record)) => (
+                record.remember && sessions.persistent(),
+                record.approval.is_some()
+                    && time::now_unix().saturating_sub(record.created_at) < 3600,
+            ),
+            _ => (false, false),
+        }
+    }
+
+    /// Shows an address for another device of `principal`, on their session:
+    /// its marker (ADR 86).
+    pub(crate) fn offer_device(
+        &self,
+        principal: &Principal,
+        session: &str,
+    ) -> Result<String, DeviceLoginError> {
+        let devices = self.devices.as_ref().ok_or(DeviceLoginError::Unavailable)?;
+        if principal.role.may_read() {
+            FirstDay::over()
+                .map_err(|day| DeviceLoginError::Refused(DeviceError::FirstDay(day)))?;
+        }
+        let mut random = [0u8; 2];
+        getrandom::fill(&mut random).map_err(|_| DeviceLoginError::NoRandomness)?;
+        Ok(devices.offer(&principal.name, session, random, time::now_unix()))
+    }
+
+    /// Whose device opens the address with `marker`, while it lasts.
+    pub(crate) fn offer_of(&self, marker: &str) -> Option<String> {
+        self.devices.as_ref()?.offer_of(marker, time::now_unix())
+    }
+
+    /// Whether the address `session` shows was opened by two devices; `None`
+    /// when it shows none.
+    pub(crate) fn offer_contested(&self, session: &str) -> Option<bool> {
+        let offered = self
+            .devices
+            .as_ref()?
+            .offered_on(session, time::now_unix())?;
+        Some(offered.contested)
+    }
+
+    /// Ends the address `session` shows.
+    pub(crate) fn end_offer(&self, session: &str) {
+        if let Some(devices) = &self.devices {
+            devices.end_offer(session);
+        }
+    }
+
+    /// The approvals of the last day `viewer` may undo, the newest first:
+    /// collected by their device already, or not yet.
+    pub(crate) async fn let_in(&self, viewer: &Principal) -> Vec<LetIn> {
+        let now = time::now_unix();
+        let mut all = Vec::new();
+        if let Some(devices) = &self.devices {
+            for grant in devices.approved(viewer, now).await {
+                all.push(LetIn {
+                    approval: grant.approval,
+                    name: grant.principal.name,
+                    role: grant.principal.role,
+                    device: grant.device,
+                    at: now,
+                });
+            }
+        }
+        if let Some(sessions) = &self.sessions {
+            match sessions.let_in(viewer, now).await {
+                Ok(records) => all.extend(records.into_iter().filter_map(LetIn::of)),
+                Err(error) => report(&error),
+            }
+        }
+        all
+    }
+
+    /// Takes back the approval `id` for `by` (ADR 86): its device is out, and
+    /// what it approved in turn. Returns what it was; `None` when there is
+    /// nothing left to undo.
+    pub(crate) async fn undo(
+        &self,
+        by: &Principal,
+        id: &str,
+    ) -> Result<Option<LetIn>, SessionError> {
+        let (Some(devices), Some(sessions)) = (&self.devices, &self.sessions) else {
+            return Ok(None);
+        };
+        // While its device is collecting it, the session is about to be.
+        for _ in 0..20 {
+            let now = time::now_unix();
+            if let Some(grant) = devices
+                .undo(by, id, now)
+                .await
+                .map_err(|error| SessionError::NotAudited(error.to_string()))?
+            {
+                return Ok(Some(LetIn {
+                    approval: grant.approval,
+                    name: grant.principal.name,
+                    role: grant.principal.role,
+                    device: grant.device,
+                    at: now,
+                }));
+            }
+            if !devices.collecting(id).await {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+        let ended = sessions.undo(by, id, time::now_unix()).await?;
+        Ok(ended.and_then(LetIn::of))
+    }
+
+    /// Whether the person `name`, let in with `role`, has nothing here but
+    /// that: no device, let in or about to be, no credential, invitation,
+    /// account at the provider or section, and the same role.
+    pub(crate) async fn has_nothing_else(&self, name: &str, role: Role) -> bool {
+        let roster = self.roster();
+        let Some(person) = roster.get(name) else {
+            return false;
+        };
+        let everyone = Principal {
+            name: String::new(),
+            role: Role::Operator,
+        };
+        let theirs = |holder: &str| paapeos_core::credentials::holder(holder) == name;
+        let device = match self.list(&everyone).await {
+            Ok(records) => records.iter().any(|one| theirs(&one.principal.name)),
+            Err(_) => true,
+        };
+        let credential = match &self.credentials {
+            None => false,
+            Some(_) => match self.credentials(&everyone, false).await {
+                Ok(records) => records.iter().any(|one| theirs(&one.owner)),
+                Err(_) => true,
+            },
+        };
+        let coming = match &self.devices {
+            Some(devices) => devices.approved(&everyone, time::now_unix()).await,
+            None => Vec::new(),
+        };
+        let coming = coming.iter().any(|one| theirs(&one.principal.name));
+        let invited = self
+            .invitations()
+            .await
+            .iter()
+            .any(|one| one.person == name);
+        person.role == role
+            && !person.token
+            && person.sees.is_empty()
+            && person.accounts.is_empty()
+            && !device
+            && !coming
+            && !credential
+            && !invited
+    }
+
+    /// The invitations for people that wait, for an operator's shell.
+    pub(crate) async fn invitations(&self) -> Vec<InvitationWaiting> {
+        match &self.devices {
+            Some(devices) => devices.invitations(time::now_unix()).await,
+            None => Vec::new(),
+        }
+    }
+
+    /// Ends the invitation `id` before it is used.
+    pub(crate) async fn cancel_invitation(
+        &self,
+        by: &Principal,
+        id: &str,
+    ) -> Result<Option<InvitationWaiting>, DeviceLoginError> {
+        let devices = self.devices.as_ref().ok_or(DeviceLoginError::Unavailable)?;
+        devices
+            .cancel_invitation(by, id, time::now_unix())
+            .await
+            .map_err(DeviceLoginError::Refused)
+    }
+
+    /// The name people read of whom the invitation `ticket` is for, asked
+    /// from `place`: `Some(None)` for any ticket that is not live, and `None`
+    /// when `place` asked too often. Nothing is spent or recorded.
+    pub(crate) async fn invited_name(&self, ticket: &str, place: &str) -> Option<Option<String>> {
+        let Some(devices) = &self.devices else {
+            return Some(None);
+        };
+        if !devices.may_ask_for_application(place) {
+            return None;
+        }
+        if !Self::ticket_shape(ticket) {
+            return Some(None);
+        }
+        let roster = self.roster();
+        let standing = |name: &str| {
+            roster
+                .get(name)
+                .map(|person| (person.role, person.access_generation))
+        };
+        let secret = SecretDigest(digest(ticket));
+        let name = devices
+            .invited_name(&secret, &standing, time::now_unix())
+            .await;
+        Some(name.map(|name| paapeos_app::people::Directory::shown_name(self, &name)))
+    }
+
+    /// Whether the device of `session` never answers requests, as its holder
+    /// wants.
+    pub(crate) async fn never_approves(&self, session: &str) -> bool {
+        match &self.sessions {
+            Some(sessions) => match sessions.session(session).await {
+                Ok(record) => record.is_none_or(|record| record.never_approves),
+                Err(_) => true,
+            },
+            None => true,
+        }
+    }
+
+    /// Keeps whether the device of `session` answers requests.
+    pub(crate) async fn set_never_approves(
+        &self,
+        session: &str,
+        never: bool,
+    ) -> Result<(), SessionError> {
+        match &self.sessions {
+            Some(sessions) => sessions.set_never_approves(session, never).await,
+            None => Ok(()),
+        }
+    }
+
+    /// How many devices `principal` is signed in on, this one included.
+    pub(crate) async fn devices_of(&self, principal: &Principal) -> usize {
+        self.list(principal).await.map_or(0, |records| {
+            records
+                .iter()
+                .filter(|record| record.principal.name == principal.name)
+                .count()
+        })
+    }
+
     /// Records a device asking to sign in, at `now`.
     pub(crate) async fn request_device(
         &self,
@@ -2288,6 +2764,7 @@ impl Auth {
                     setup: self.in_setup(),
                     by_server: ask.by_server,
                     random,
+                    marker: ask.marker,
                 },
                 now,
             )
@@ -2456,6 +2933,7 @@ impl Auth {
             program: name,
             person,
             notice,
+            made,
         } = named;
         let devices = self.devices.as_ref().ok_or(DeviceLoginError::Unavailable)?;
         let approver = self.approver(principal, session).await?;
@@ -2495,6 +2973,7 @@ impl Auth {
                         identity_generation: target.generation,
                         standing: target.role,
                         remember: *remember,
+                        made,
                         notice: notice.ok_or(DeviceLoginError::Unavailable)?,
                     },
                     time::now_unix(),
@@ -2681,6 +3160,7 @@ impl Auth {
                     identity_generation: target.generation,
                     standing: target.role,
                     remember,
+                    made: false,
                     notice,
                 },
                 time::now_unix(),
@@ -2712,6 +3192,7 @@ impl Auth {
             Poll::Founding { .. } => return Ok(Collected::Founding),
             Poll::Denied => return Ok(Collected::Denied),
             Poll::Mismatch => return Ok(Collected::Mismatch),
+            Poll::Undone => return Ok(Collected::Undone),
             Poll::Expired => return Ok(Collected::Expired),
             Poll::Invalid => return Ok(Collected::Invalid),
             Poll::Approved(grant) => grant,
@@ -2744,6 +3225,7 @@ impl Auth {
                     approved_by: grant.approved_by.clone(),
                     reads: grant.reads.clone(),
                     owner_generation: grant.owner_generation,
+                    approval: Some(grant.approval.clone()),
                     remember: grant.remember,
                 },
                 now,
@@ -3209,6 +3691,10 @@ mod tests {
             created_at: 0,
             last_used_at: 0,
             expires_at: u64::MAX,
+            locked_at: None,
+            approval: None,
+            undone: false,
+            never_approves: false,
             secrets: paapeos_core::session::SessionSecrets::new(SecretDigest([1; 32]), 0),
             version: 1,
         };
@@ -3391,7 +3877,11 @@ mod tests {
             .unwrap()
             .expect("a configured token");
         assert_eq!(principal.name, "phone");
-        assert_eq!(cookie.max_age, 30 * 86_400, "remembered: the idle limit");
+        assert_eq!(
+            cookie.max_age,
+            90 * 86_400,
+            "remembered: the total limit, since a session left unused waits there"
+        );
         assert!(auth
             .open_session("wrong", "", false)
             .await
@@ -3427,6 +3917,7 @@ mod tests {
             owner: None,
             grant: None,
             generation: 0,
+            first_day: None,
             cookie_alone: false,
         };
         assert!(caller.csrf_matches(&session.csrf));

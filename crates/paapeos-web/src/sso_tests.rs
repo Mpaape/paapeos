@@ -1192,7 +1192,7 @@ async fn signing_out_offers_signing_out_at_the_provider_too() {
         "POST",
         "/logout",
         &[("cookie", &browser), FORM],
-        &format!("csrf={csrf}"),
+        &format!("csrf={csrf}&forget=on"),
     )
     .await;
     assert_eq!(out.status, StatusCode::OK, "{}", out.body);

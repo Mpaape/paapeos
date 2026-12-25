@@ -290,7 +290,8 @@ impl Browser {
     }
 
     async fn sign_in(&self, router: &Router, name: &str, next: &str) -> Answer {
-        let body = format!("token={}&next={}", token(name), percent_encode(next));
+        let next = percent_encode(next);
+        let body = format!("token={}&next={next}&remember=on", token(name));
         let mut request = Request::builder()
             .method("POST")
             .uri("/login")
@@ -967,6 +968,13 @@ async fn a_pass_ends_at_the_next_request_after_its_session_or_its_person() {
     assert_eq!(checked(&out).await, StatusCode::UNAUTHORIZED);
     let page = out.visit(&router, WIKI, "/").await;
     assert_eq!(page.status, StatusCode::FOUND, "sent to sign in again");
+
+    // Signed out and kept on a remembered device (ADR 86): nobody either.
+    let kept = signed_in(&router, "eva").await;
+    kept.enter(&router, WIKI, "/").await;
+    let locked = lab.auth.sign_out(&kept.session()).await;
+    assert!(locked.is_some(), "it waits to be opened again");
+    assert_eq!(checked(&kept).await, StatusCode::UNAUTHORIZED);
 
     // A change of role, and a person taken out.
     for roster in [

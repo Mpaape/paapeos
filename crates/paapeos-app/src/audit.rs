@@ -28,6 +28,10 @@ pub struct AuditContext {
     /// program its credential was issued for (ADR 22). Use cases that
     /// treat programs apart (settings, ADR 30) read it here.
     pub kind: Option<paapeos_core::credentials::ActorKind>,
+    /// The first day of the caller's device, while it lasts (ADR 86). What
+    /// such a device may not do is asked with
+    /// [`crate::sessions::FirstDay::over`].
+    pub first_day: Option<crate::sessions::FirstDay>,
     /// Whether all that says who it is, is the cookie of a browser session
     /// whose holder did not prove who they are just now: it may be a copy.
     /// What would let somebody in for good asks for more (ADR 12, 84).
@@ -45,6 +49,7 @@ impl AuditContext {
             via,
             reason: reason.and_then(clean_reason),
             kind: current().and_then(|context| context.kind),
+            first_day: current().and_then(|context| context.first_day),
             cookie_alone: current().is_some_and(|context| context.cookie_alone),
         }
     }
@@ -53,6 +58,13 @@ impl AuditContext {
     #[must_use]
     pub fn with_kind(mut self, kind: Option<paapeos_core::credentials::ActorKind>) -> AuditContext {
         self.kind = kind;
+        self
+    }
+
+    /// The same context, for a device in its first day.
+    #[must_use]
+    pub fn with_first_day(mut self, day: Option<crate::sessions::FirstDay>) -> AuditContext {
+        self.first_day = day;
         self
     }
 

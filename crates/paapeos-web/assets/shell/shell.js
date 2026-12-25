@@ -148,30 +148,34 @@
   let LY = null;
   function closeLayer(refocus = true, fromHistory = false) {
     if (!LY) return;
-    const { el, opener, step } = LY;
+    const { el, opener, step, gone } = LY;
     LY = null;
     if (step && !fromHistory && SHELL.dropStep) SHELL.dropStep();
     el.remove();
     $$('[aria-expanded="true"]').forEach(b => b.setAttribute('aria-expanded', 'false'));
     if (refocus && opener && opener.isConnected) opener.focus({ preventScroll: true });
+    if (gone) gone(false);
   }
+  /* `still`: it came by itself. It takes no focus and no step of the history, and lets the rest of
+     the home be used; `gone(replaced)` is told when it leaves */
   function layer(cls, content, opener, opts = {}) {
     let reuse = false;
-    if (LY) { reuse = LY.step; LY.el.remove(); LY = null; $$('[aria-expanded="true"]').forEach(b => b.setAttribute('aria-expanded', 'false')); }
-    const veil = h('div', { class: 'ly' + (opts.dim ? ' dim' : '') });
+    if (LY) { const { gone } = LY; reuse = LY.step; LY.el.remove(); LY = null; if (gone) gone(true); $$('[aria-expanded="true"]').forEach(b => b.setAttribute('aria-expanded', 'false')); }
+    const veil = h('div', { class: 'ly' + (opts.dim ? ' dim' : '') + (opts.still ? ' still' : '') });
     const box = h('div', { class: cls, role: opts.role || 'dialog', 'aria-modal': opts.modal ? 'true' : null, 'aria-label': opts.label || null });
     box.append(content);
     veil.append(box);
-    veil.addEventListener('pointerdown', e => { if (e.target === veil) { e.preventDefault(); closeLayer(); } });
+    const drawn = Date.now();
+    veil.addEventListener('pointerdown', e => { if (e.target === veil && !(opts.still && Date.now() - drawn < 1000)) { e.preventDefault(); closeLayer(); } });
     $('#layers').append(veil);
-    LY = { el: veil, box, opener, step: reuse || !!SHELL.pushStep };
-    if (!reuse && SHELL.pushStep) SHELL.pushStep();
+    LY = { el: veil, box, opener, step: reuse || (!opts.still && !!SHELL.pushStep), still: !!opts.still, gone: opts.gone };
+    if (!reuse && !opts.still && SHELL.pushStep) SHELL.pushStep();
     if (opener && opener.hasAttribute('aria-expanded')) opener.setAttribute('aria-expanded', 'true');
     return box;
   }
   /* keep Tab inside the open layer */
   function trap(e) {
-    if (!LY || e.key !== 'Tab') return;
+    if (!LY || LY.still || e.key !== 'Tab') return;
     const f = $$('a[href],button:not([disabled]),input,select,textarea,[tabindex="0"]', LY.box).filter(x => x.offsetParent !== null);
     if (!f.length) return;
     const first = f[0], last = f[f.length - 1];
@@ -327,6 +331,8 @@
       if (form) { const sent = form.cloneNode(true); sent.hidden = true; document.body.append(sent); sent.submit(); }
       return;
     }
+    if (id === 'add-device' && SHELL.addDevice) return SHELL.addDevice(from);
+    if (id === 'invite-user' && SHELL.inviteUser) return SHELL.inviteUser(from);
     if (id === 'edit' && SHELL.edit) return SHELL.edit(from);
     if (id === 'settings' && SHELL.open && SHELL.open('settings', null, from)) return;
     if (id === 'services' && SHELL.open && SHELL.open('services', null, from)) return;
@@ -447,7 +453,7 @@
     if (!place) return null;
     if (e.place && e.place.kind !== 'unknown') return from => place(e.place, from);
     const section = app => { const el = app && tile('section:' + app); return el ? from => SHELL.open('section:' + app, el, from) : null; };
-    if (e.kind === 'device_asking') return () => location.assign('/device');
+    if (e.kind === 'device_asking') return () => (SHELL.answer ? SHELL.answer() : location.assign('/device'));
     if (e.kind === 'request_changed') return from => place({ kind: 'media_requests' }, from);
     if (e.kind === 'task_finished') return from => place({ kind: 'task', task: e.task }, from);
     if (e.kind === 'health_changed') {
@@ -469,6 +475,7 @@
     const row = h(go ? 'button' : 'div', { class: 'n' + (n.read ? '' : ' unread'), type: go ? 'button' : null }, mark,
       h('span', { class: 'tx' }, eventText(n), h('time', { datetime: e.at }, isNaN(d) ? '' : fmt(d))),
       go ? lineIcon('m9 5 7 7-7 7') : null);
+    if (e.kind === 'device_admitted' && kept().approvals.some(a => a.id === e.approval)) row.append(takeBack(T.undo, () => SHELL.undo(e.approval)));
     if (go) row.addEventListener('click', () => {
       /* what opens takes the panel's place in history: one back closes it */
       SHELL.carry = !!LY && LY.step && phone();
@@ -477,6 +484,20 @@
       if (SHELL.carry) { SHELL.carry = false; if (SHELL.dropStep) SHELL.dropStep(); }
     });
     return row;
+  }
+  /* what of other devices and people may still be taken back: an approval of the last day, an
+     invitation that waits */
+  const kept = () => (SHELL.waiting ? SHELL.waiting() : { approvals: [], invitations: [] });
+  function takeBack(text, go) {
+    const b = h('button', { class: 'dv-in', type: 'button' }, text);
+    b.addEventListener('click', async () => { b.disabled = true; if (await go()) { const row = b.closest('.n'); b.remove(); if (row) row.classList.add('past'); } else b.disabled = false; });
+    return b;
+  }
+  function keptRows(all) {
+    const told = new Set(all.map(n => (n.event || {}).approval));
+    const row = (title, text, act) => h('div', { class: 'n' }, h('span', { class: 'mk', 'aria-hidden': 'true' }), h('span', { class: 'tx' }, title, h('time', {}, text)), act);
+    return [...kept().invitations.map(i => row(i.title, i.terms, takeBack(T.invite_cancel, () => SHELL.cancel(i.id)))),
+      ...kept().approvals.filter(a => a.mine && !told.has(a.id)).map(a => row(T.approved, a.line, takeBack(T.undo, () => SHELL.undo(a.id))))];
   }
   function lineIcon(d) {
     const s = document.createElementNS(svgNS, 'svg');
@@ -496,7 +517,8 @@
       list.replaceChildren();
       if (!r || !r.ok) { list.append(h('p', { class: 'none' }, r && r.status === 404 ? T.no_centre : wrong(r))); return; }
       const all = (r.body.notifications || []);
-      if (!all.length) { list.append(h('p', { class: 'none' }, T.nothing_new)); return; }
+      list.append(...keptRows(all));
+      if (!all.length && !list.childElementCount) { list.append(h('p', { class: 'none' }, T.nothing_new)); return; }
       let under = null;
       all.slice(0, limit).forEach(n => {
         const when = day(n.event.at);
@@ -540,7 +562,7 @@
     }
     lastOk = Date.now();
     if (quiet) { quiet = false; $('#offline').hidden = true; }
-    if (n && n.ok && n.body) { unread = n.body.unread || 0; bellDot(); }
+    if (n && n.ok && n.body) { const before = unread; unread = n.body.unread || 0; bellDot(); if (unread > before && SHELL.look) SHELL.look(); }
     if (DATA.lab && o && o.ok && o.body && o.body.health) healthIcon(o.body.health);
   }
   function healthIcon(state) {
@@ -670,7 +692,7 @@
     if (SHELL.back) SHELL.back();
   });
 
-  Object.assign(SHELL, { lineIcon, drawDots, h, api, layer, closeLayer, toast, say, glyph, activate, openGroup, openSearch, openLauncher, phone, DATA, T, $, $$, csrf, bearer, fmt, poll, failure, wrong, readFailures, failures: () => failures });
+  Object.assign(SHELL, { lineIcon, drawDots, h, api, layer, closeLayer, layered: () => !!LY, toast, say, glyph, activate, openGroup, openSearch, openLauncher, phone, DATA, T, $, $$, csrf, bearer, fmt, poll, failure, wrong, readFailures, failures: () => failures });
   fit();
   syncMotion();
 })();
@@ -2067,4 +2089,320 @@
   };
   /* keep the description the screen reader hears in edit mode */
   if (!$('#ed-help')) $('#os').append(h('span', { id: 'ed-help', class: 'vh' }, T.editing));
+})();
+
+/* ---------- other devices and people (ADR 86): a request is answered where the person is, a device
+   is added, a person invited, and an approval undone. Every rule is the server's; the words come
+   from it too. A program's window asks for none of this: only a browser's session answers ---------- */
+(() => {
+  const S = window.paapeosShell;
+  const D = S && S.DATA && S.DATA.devices;
+  if (!D) return;
+  const { h, api, $, $$, T } = S;
+  const os = $('#os');
+  const glyph = name => { const svg = $('#action-icons').content.querySelector(`[data-l="${name}"] svg`); return svg ? svg.cloneNode(true) : ''; };
+  const kept = key => { try { return localStorage.getItem('paapeos.shell.' + key); } catch (e) { return null; } };
+  const keep = (key, value) => { try { localStorage.setItem('paapeos.shell.' + key, value); } catch (e) { } };
+  const at = (...parts) => '/api/v1/device/' + parts.map(encodeURIComponent).join('/');
+  /* what the server last said, the panel on the screen, and the requests left for later */
+  let now = null, open = null, busy = false;
+  const later = new Set(), said = new Set();
+
+  /* ---------- the panel: one skeleton for all of them, over the home ---------- */
+  function panel(kind, title, parts, opts = {}) {
+    const close = h('button', { class: 'x', type: 'button', 'aria-label': T.close }, glyph('x'));
+    close.addEventListener('click', () => S.closeLayer());
+    const card = h('section', { class: 'dv-card' },
+      h('div', { class: 'dv-head' }, h('h2', {}, title), opts.close ? close : null),
+      h('div', { class: 'dv-zone' }, parts.zone), h('div', { class: 'dv-acts' }, parts.acts),
+      parts.last && parts.last.some(Boolean) ? h('div', { class: 'dv-last' }, parts.last) : h('div', { class: 'dv-end' }));
+    const box = S.layer('dv ' + kind, h('div', { class: 'dv-col' }, h('p', { class: 'wordmark', 'aria-hidden': 'true' }, 'paape', h('span', {}, 'OS')), card), opts.from, { label: title, still: opts.still, gone: opts.gone });
+    open = { kind, box, id: opts.id || null };
+    if (!opts.still) { box.setAttribute('tabindex', '-1'); const first = opts.focus || (opts.close ? close : box); first.focus({ preventScroll: true }); }
+    return box;
+  }
+  const mine = () => (open && open.box.isConnected ? open : (open = null));
+  const button = (text, name, primary, ...more) => h('button', { class: 'dv-b' + (primary ? ' acc' : ''), type: 'button' }, name ? glyph(name) : null, text, more);
+  const link = (text, go) => { const b = h('button', { type: 'button' }, text); b.addEventListener('click', go); return b; };
+  function problem(box, text, first) {
+    const old = $('.dv-wrong', box);
+    if (old) old.remove();
+    $('.dv-zone', box)[first ? 'prepend' : 'append'](h('p', { class: 'dv-wrong', role: 'alert' }, glyph('alert'), h('span', {}, text)));
+  }
+  const failed = r => (r && r.body && r.body.error) || S.wrong(r);
+  /* the server's code, drawn as nodes: no markup comes from data */
+  const ns = 'http://www.w3.org/2000/svg';
+  function qr(code, label) {
+    const make = (tag, attrs) => { const el = document.createElementNS(ns, tag); for (const [k, v] of Object.entries(attrs)) el.setAttribute(k, v); return el; };
+    const svg = make('svg', { viewBox: `0 0 ${code.side} ${code.side}`, role: 'img', 'aria-label': label, 'shape-rendering': 'crispEdges' });
+    svg.append(make('path', { d: code.path, fill: '#08070f' }));
+    return h('div', { class: 'dv-qr' }, svg);
+  }
+  /* rows to choose one from, as radio buttons */
+  function choices(name, list, chosen) {
+    return list.map(one => {
+      const input = h('input', { type: 'radio', name, value: one.value, disabled: !!one.off });
+      input.checked = one.value === chosen;
+      return h('label', { class: one.does ? 'dv-row dv-choice' : 'dv-chip' }, input, one.does ? h('span', {}, one.label, h('small', {}, one.does)) : one.label);
+    });
+  }
+  const chosen = (box, name) => (box.querySelector(`input[name="${name}"]:checked`) || {}).value || '';
+
+  /* ---------- a request: it takes no focus, and for a second nothing on it answers: a tap or a
+     key meant for the home does not land here ---------- */
+  function asleep(box) {
+    let awake = false, began = false;
+    const parts = $$('button, input', box);
+    parts.forEach(b => { b.disabled = true; });
+    setTimeout(() => { awake = true; parts.forEach(b => { b.disabled = false; }); }, 1000);
+    box.addEventListener('pointerdown', () => { began = awake; }, true);
+    box.addEventListener('click', e => { if (!awake || (e.detail && !began)) { e.preventDefault(); e.stopPropagation(); } }, true);
+  }
+  async function send(request, body, box) {
+    if (busy) return;
+    busy = true;
+    $$('button, input', box).forEach(b => { b.disabled = true; });
+    const r = await api('POST', at('requests', request.id), body, 20000).catch(e => ({ lost: e.name === 'TimeoutError' ? 'slow' : 'unreachable' }));
+    busy = false;
+    const code = r.body && r.body.code;
+    if (r.ok) {
+      later.add(request.id);
+      S.closeLayer(false);
+      if (r.body.approved) approved(r.body.approved);
+    } else if (code === 'mismatch') {
+      later.add(request.id);
+      const shut = button(T.close, null, true);
+      shut.addEventListener('click', () => S.closeLayer());
+      panel('dv-said', T.wrong_title, { zone: h('p', { role: 'alert' }, ...sentences(failed(r))), acts: shut }, { focus: shut });
+    } else if (code === 'gone') {
+      later.add(request.id);
+      S.closeLayer(false);
+      S.toast(failed(r));
+    } else if (box.isConnected) {
+      $$('button, input', box).forEach(b => { b.disabled = false; });
+      problem(box, failed(r));
+    }
+    /* answered: the address that brought it asks nothing more */
+    if (request.added && code !== 'too_many') api('DELETE', at('offer')).catch(() => null);
+    look();
+  }
+  /* one sentence, one line */
+  const sentences = text => String(text).split(/(?<=\.) (?=\p{Lu})/u).map(s => h('span', { class: 'dv-line' }, s));
+  /* a second device opened the address the first one came with */
+  function taken(request, box) {
+    if (request.added && now && now.offer && now.offer.contested && !$('.dv-wrong', box)) problem(box, T.add_taken, true);
+  }
+  let handing = false;
+  function askAbout(request, set = {}, opts = {}) {
+    handing = !!request.added;
+    const row = h('div', { class: 'dv-row' }, glyph(request.phone ? 'phone' : 'screen'), h('span', {}, request.whom, h('small', {}, request.access)));
+    const change = link(T.change, () => { if (request.change) location.assign(request.change); else changing(request, set); });
+    row.append(change);
+    const what = Object.assign({}, set.user ? { user: set.user } : {}, set.role ? { role: set.role } : {}, set.today ? { today: true } : {});
+    const zone = [h('p', { class: 'dv-meta' }, request.meta), row];
+    let acts, box;
+    if (request.answer === 'choose' && request.choices) {
+      zone.push(h('p', { class: 'dv-how', id: 'dv-how' }, request.how));
+      acts = h('div', { class: 'dv-codes', role: 'group', 'aria-labelledby': 'dv-how' }, request.choices.map(code => {
+        const b = h('button', { type: 'button', 'aria-label': code }, code);
+        b.addEventListener('click', () => send(request, Object.assign({ answer: code, chosen: true }, what), box));
+        return b;
+      }));
+    } else {
+      zone.push(h('label', { class: 'dv-how', for: 'dv-code' }, request.how));
+      const input = h('input', { id: 'dv-code', class: 'dv-code' + (request.letters ? ' letters' : ''), type: 'text', autocomplete: 'off', spellcheck: 'false', autocapitalize: 'characters', inputmode: request.letters ? 'text' : 'numeric', maxlength: request.letters ? 12 : request.digits + 1, required: true });
+      const yes = h('button', { class: 'dv-b acc', type: 'submit' }, T.approve);
+      const form = h('form', {}, input, yes);
+      form.addEventListener('submit', e => { e.preventDefault(); if (input.value.trim()) send(request, Object.assign({ answer: input.value }, what), box); });
+      acts = form;
+    }
+    const more = now ? now.requests.filter(r => r.id !== request.id && !later.has(r.id)).length : 0;
+    box = panel('dv-ask', T.ask_title, { zone, acts, last: [link(T.refuse, () => send(request, { refuse: true }, box)), more ? h('span', {}, T.more_asks.replace('{count}', more)) : null] },
+      { still: true, id: request.id, gone: replaced => { if (!replaced) later.add(request.id); } });
+    handing = false;
+    asleep(box);
+    taken(request, box);
+    if (opts.focus) { box.setAttribute('tabindex', '-1'); box.focus({ preventScroll: true }); }
+    S.say(T.ask_title + '. ' + request.meta + '. ' + request.whom + '.');
+  }
+  async function changing(request, set) {
+    const asked = set => { const q = new URLSearchParams({ who: set.user || '', role: set.role || '', term: set.today ? 'today' : '' }); return api('GET', at('requests', request.id) + '?' + q, undefined, 10000).catch(() => null); };
+    const r = await asked(set);
+    if (!r || !r.ok) { S.toast(failed(r)); return; }
+    const { users, roles } = r.body, was = r.body.request;
+    const form = h('form', { id: 'dv-change' },
+      h('p', { class: 'dv-label', id: 'dv-who' }, T.user), h('div', { class: 'dv-chips', role: 'radiogroup', 'aria-labelledby': 'dv-who' }, choices('user', users.map(u => ({ value: u.user, label: u.label })), was.user)),
+      h('p', { class: 'dv-label', id: 'dv-as' }, T.role), h('div', { class: 'dv-rows', role: 'radiogroup', 'aria-labelledby': 'dv-as' }, choices('role', roles.map(r => ({ value: r.role, label: r.name, does: r.does, off: r.off })), was.role)),
+      h('p', { class: 'dv-label', id: 'dv-term' }, T.term), h('div', { class: 'dv-chips', role: 'radiogroup', 'aria-labelledby': 'dv-term' }, choices('term', [{ value: 'keep', label: T.keep }, { value: 'today', label: T.today_only }], was.today ? 'today' : 'keep')));
+    const save = h('button', { class: 'dv-b acc', type: 'submit', form: 'dv-change' }, T.save);
+    const box = panel('dv-form dv-tall', T.change_title, { zone: form, acts: save }, { close: true, id: request.id });
+    form.addEventListener('submit', async e => {
+      e.preventDefault();
+      const next = { user: chosen(box, 'user'), role: chosen(box, 'role'), today: chosen(box, 'term') === 'today' };
+      const r = await asked(next);
+      if (!r || !r.ok) { problem(box, failed(r)); return; }
+      later.delete(request.id);
+      askAbout(r.body.request, next, { focus: true });
+    });
+  }
+
+  /* ---------- the line under the home: an approval to undo, a second device to add ---------- */
+  let line = null, ends;
+  function notice(kind, name, title, text, act, lasts, close) {
+    const el = $('#notice');
+    clearTimeout(ends);
+    line = kind;
+    const shut = close ? h('button', { class: 'x', type: 'button', 'aria-label': T.close }, glyph('x')) : null;
+    if (shut) shut.addEventListener('click', () => { hush(); close(); });
+    el.replaceChildren(glyph(name), h('span', {}, h('b', {}, title), h('small', {}, text)));
+    if (act) { const b = h(act.href ? 'a' : 'button', { class: 'dv-in', type: act.href ? null : 'button', href: act.href || null }, act.text); b.addEventListener('click', () => { if (act.go) act.go(b); else { hush(); if (close) close(); } }); el.append(b); }
+    if (shut) el.append(shut);
+    el.dataset.kind = kind;
+    el.hidden = false;
+    if (lasts) ends = setTimeout(hush, lasts);
+  }
+  function hush() { clearTimeout(ends); line = null; $('#notice').hidden = true; standing(); }
+  function approved(one) {
+    said.add(one.id);
+    notice('approved', 'check', T.approved, one.line, { text: T.undo, go: b => undo(one.id, b) }, 20000);
+  }
+  async function undo(id, from) {
+    if (from) from.disabled = true;
+    const r = await api('POST', at('approvals', id, 'undo'), {}, 20000).catch(() => null);
+    if (r && r.ok) { said.add(id); notice('removed', 'check', T.removed, r.body.undone.line, null, 8000); }
+    else { if (from) from.disabled = false; S.toast(failed(r)); }
+    look();
+    return !!(r && r.ok);
+  }
+  /* what stands there until it is done or closed */
+  function standing() {
+    if (line || !now) return;
+    if (D.welcome && !kept('app')) notice('app', 'check', T.approved, T.first_app, { text: T.first_download, href: '/get' }, 0, () => keep('app', '1'));
+    else if (D.operator && now.devices === 1 && !now.first_day && !kept('single') && S.phone()) notice('single', 'phone', T.first_single, T.first_another, { text: T.first_add, go: b => adding(b) }, 0, () => keep('single', '1'));
+  }
+
+  /* ---------- adding a device: this server's address, and a mark that says whose it is ---------- */
+  let offers = 0;
+  async function adding(from, still) {
+    const turn = ++offers;
+    const r = await api('POST', at('offer'), {}, 10000).catch(() => null);
+    if (turn !== offers) return;
+    if (!r || !r.ok) { if (!still) S.toast(failed(r)); return; }
+    const { address, qr: code } = r.body;
+    const code_ = code ? qr(code, T.add_device) : null;
+    const server = () => h('p', { class: 'dv-kv' }, h('span', {}, T.add_server), h('b', {}, address));
+    const wide = !S.phone();
+    const parts = wide
+      ? { zone: h('p', {}, T.add_camera), acts: h('div', { class: 'dv-pair' }, code_, h('div', {}, server(), h('p', {}, T.add_qr_only))) }
+      : { zone: [h('p', {}, h('span', { class: 'dv-line' }, T.add_open), h('span', { class: 'dv-line' }, T.add_qr_only)), h('div', { class: 'dv-well' }, code_)], acts: server() };
+    parts.last = [D.operator ? link(T.invite_user, () => inviting(from)) : null];
+    const single = () => { if (now && now.devices === 1) keep('single', '1'); };
+    panel('dv-add' + (wide ? '' : ' dv-tall'), T.add_device, parts, {
+      from, still, close: true,
+      gone: replaced => { offers++; if (!replaced) single(); if (!handing) api('DELETE', at('offer')).catch(() => null); },
+    });
+    open.address = r.body.url;
+    look();
+  }
+
+  /* ---------- inviting a person: a name, a role, one button ---------- */
+  function inviting(from) {
+    const name = h('input', { type: 'text', name: 'name', required: true, maxlength: 40, autocomplete: 'off', autocapitalize: 'words', spellcheck: 'false' });
+    const form = h('form', { id: 'dv-invite' }, h('label', { class: 'dv-field' }, name, h('span', {}, T.name)),
+      h('p', { class: 'dv-label', id: 'dv-as' }, T.role), h('div', { class: 'dv-rows', role: 'radiogroup', 'aria-labelledby': 'dv-as' }, choices('role', D.roles.map(r => ({ value: r.role, label: r.name, does: r.does, off: r.off })), 'member')));
+    const make = h('button', { class: 'dv-b acc', type: 'submit', form: 'dv-invite' }, T.invite_create);
+    const box = panel('dv-form', T.invite_user, { zone: form, acts: make }, { from, close: true, focus: name });
+    form.addEventListener('submit', async e => {
+      e.preventDefault();
+      make.disabled = true;
+      const r = await api('POST', at('invitations'), { name: name.value, role: chosen(box, 'role') }, 20000).catch(() => null);
+      if (!box.isConnected) return;
+      make.disabled = false;
+      if (!r || !r.ok) { problem(box, failed(r)); return; }
+      invited(r.body, from);
+    });
+  }
+  function invited(one, from) {
+    const copy = () => navigator.clipboard ? navigator.clipboard.writeText(one.url).then(() => S.toast(T.copied), () => S.toast(T.failed)) : S.toast(T.failed);
+    const shares = typeof navigator.share === 'function';
+    let act = null;
+    if (one.url) {
+      act = button(shares ? T.invite_send : T.invite_copy, shares ? 'share' : 'copy', true);
+      act.addEventListener('click', () => { if (shares) navigator.share({ url: one.url }).catch(e => { if (e && e.name !== 'AbortError') copy(); }); else copy(); });
+    }
+    const last = [one.url && shares ? link(T.invite_copy, copy) : null, link(T.invite_cancel, async () => { if (await cancel(one.id)) S.closeLayer(); })];
+    panel('dv-made dv-tall', one.title, { zone: [h('p', {}, one.terms), h('div', { class: 'dv-well' }, one.qr ? qr(one.qr, one.title) : null)], acts: act, last }, { from, close: true, focus: act });
+    look();
+  }
+  async function cancel(id) {
+    const r = await api('DELETE', at('invitations', id)).catch(() => null);
+    if (!r || !(r.ok || r.status === 404)) { S.toast(failed(r)); return false; }
+    look();
+    return true;
+  }
+
+  /* ---------- looking: every three seconds while the page is seen, never while it is hidden ---------- */
+  let asking = false, again = false, begun = false;
+  async function look() {
+    if (document.hidden) return;
+    if (asking) { again = true; return; }
+    asking = true;
+    const r = await api('GET', at('requests'), undefined, 10000).catch(() => null);
+    asking = false;
+    if (again) { again = false; look(); return; }
+    if (r && r.status === 401) { over(); return; }
+    if (!r || !r.ok || !r.body) return;
+    now = r.body;
+    draw();
+  }
+  /* an approval that was undone: this device's own page says so */
+  let left = false;
+  async function over() {
+    if (left) return;
+    const r = await api('GET', '/login/device/state').catch(() => null);
+    if (r && r.ok && r.body && r.body.state === 'removed') { left = true; location.assign('/login'); }
+  }
+  const typing = () => /^(input|textarea|select)$/i.test((document.activeElement || {}).tagName || '');
+  function draw() {
+    const on = mine();
+    const waits = now.requests;
+    const its = on && on.id && waits.find(r => r.id === on.id);
+    if (its) taken(its, on.box);
+    else if (on && on.id && !busy) S.closeLayer(false);
+    const added = waits.find(r => r.added && !later.has(r.id));
+    const here = mine();
+    if (here && here.kind.indexOf('dv-add') === 0) {
+      if (added) { askAbout(added, {}, { focus: true }); return; }
+      /* its ten minutes went by */
+      if (!now.offer) adding(null, here.box.parentElement.classList.contains('still'));
+      return;
+    }
+    now.approvals.forEach(a => { if (a.mine && !said.has(a.id)) { if (Date.now() - new Date(a.at) < 20000) approved(a); else said.add(a.id); } });
+    if (line === 'single' && now.devices > 1) hush();
+    standing();
+    if (S.layered() || typing() || busy) return;
+    const next = waits.find(r => !later.has(r.id));
+    if (next) { askAbout(next); return; }
+    /* on a computer with a single device the address stands on the home from the start */
+    if (!begun) {
+      begun = true;
+      if (D.operator && now.devices === 1 && !now.first_day && !kept('single') && !S.phone() && !$('.win')) adding(null, true);
+    }
+  }
+  setInterval(look, 3000);
+  document.addEventListener('visibilitychange', look);
+  setTimeout(look, 400);
+
+  /* ---------- the ways in: the bar, search, the bell ---------- */
+  Object.assign(S, {
+    look, undo, cancel,
+    addDevice: from => adding(from),
+    inviteUser: from => inviting(from),
+    /* a request left for later, or one a notification tells of */
+    answer() { later.clear(); if (now && now.requests.length) askAbout(now.requests[0], {}, { focus: true }); else S.toast(T.no_asks); },
+    /* what of `approvals` and `invitations` the bell offers to take back */
+    waiting: () => (now ? { approvals: now.approvals, invitations: now.invitations } : { approvals: [], invitations: [] }),
+  });
+  const add = $('#b-add');
+  if (add) add.addEventListener('click', e => S.addDevice(e.currentTarget));
 })();

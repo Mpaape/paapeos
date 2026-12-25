@@ -424,6 +424,31 @@ pub(crate) async fn logo(State(state): State<Shared>, Path(file): Path<String>) 
     }
 }
 
+/// What the shell does about other devices and people, for the holder of a
+/// browser session (ADR 86). A program answers no request.
+async fn devices_of(state: &Shared, caller: &Caller, headers: &HeaderMap) -> Option<page::Devices> {
+    let who = person(caller)?;
+    let session = caller.session.as_deref()?;
+    if caller.via != Via::Session || !state.auth.has_device_login() {
+        return None;
+    }
+    let (remembered, just_in) = state.auth.standing_of(session).await;
+    let android = just_in
+        && crate::controllers::device::reader(headers)
+            == Some(paapeos_app::screens::programs::Reader::Android);
+    Some(page::Devices {
+        operator: who.role.may_act(),
+        roles: crate::gate_view::known::roles(
+            &state.ctx(headers, caller, None),
+            who.role,
+            caller.first_day.is_some(),
+            "invite.qr_only",
+        ),
+        welcome: android && crate::controllers::updates::has_android(state).await,
+        remembered,
+    })
+}
+
 /// `GET /shell`: the shell, drawn from what the API knows for this caller.
 /// Each source has the page's deadline; one that does not answer in time
 /// is drawn as unknown, never made up.
@@ -517,7 +542,9 @@ pub(crate) async fn shell_page(
         ),
     };
     let services: &[paapeos_core::service::ServiceStatus] = if lab { &services } else { &[] };
+    let devices = devices_of(&state, &caller, &headers).await;
     let markup = page::render(&page::PageInput {
+        devices,
         lang,
         i18n,
         site: &state.server.title,

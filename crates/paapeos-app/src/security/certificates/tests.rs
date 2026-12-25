@@ -216,6 +216,13 @@ async fn an_operator_renews_now_without_waiting_and_nobody_else_does() {
         .iter()
         .any(|spec| spec.id == CERTIFICATES_RENEW));
 
+    // A device let in today asks for none (ADR 86).
+    let since = paapeos_core::model::time::now_unix();
+    let today = crate::audit::AuditContext::new(paapeos_core::model::AuditVia::Web, None)
+        .with_first_day(Some(crate::sessions::FirstDay { since }));
+    let asked = crate::audit::within(today, call(Role::Operator, "house")).await;
+    assert_eq!(asked, Err(ErrorKind::Forbidden));
+
     // One is in place and its last try was a moment ago.
     assert_eq!(service.renew_tick(NOW).await, Ok(1));
     assert_eq!(call(Role::Operator, "house").await, Ok(()));

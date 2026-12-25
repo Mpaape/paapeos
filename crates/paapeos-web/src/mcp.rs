@@ -622,7 +622,8 @@ pub async fn handle(state: &AppState, caller: &Caller, message: &Value) -> Optio
         "initialize" => Ok(initialize(state, params)),
         "ping" => Ok(json!({})),
         "tools/list" => Ok(list_tools(state, caller).await),
-        "tools/call" => call_tool(state, caller, params).await,
+        // Apart: with every tool in it, it would fill a small stack.
+        "tools/call" => Box::pin(call_tool(state, caller, params)).await,
         "resources/list" => Ok(list_resources()),
         "resources/read" => read_resource(params),
         _ => Err((-32601, format!("Method not found: {method}"))),

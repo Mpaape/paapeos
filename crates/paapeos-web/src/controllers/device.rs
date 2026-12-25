@@ -13,13 +13,16 @@
 //! - A signed-in person approves on `/device`: a `GET` only shows what asks;
 //!   approving or denying is a `POST` with the session's CSRF token.
 
+pub(crate) mod home;
+
 use crate::auth::{
-    device_hint, device_label, Caller, Collected, DeviceCode, DeviceLoginError, NewAsk,
+    device_hint, device_label, Caller, Collected, DeviceCode, DeviceLoginError, LetIn, NewAsk,
     ProviderSession, SessionCookie, Via, DEVICE_LOGIN_COOKIE,
 };
 use crate::controllers::session::{entrance, Entrance};
+use crate::gate_view::known::{self, EnrolView};
 use crate::gate_view::{self, Access, Answered, Ended, For, Wait, With};
-use crate::views::{self, EnrolView, InviteView};
+use crate::views::{self, InviteView};
 use crate::{cookie_value, page, qr, same_origin, Shared};
 use axum::extract::{ConnectInfo, FromRequest, Query, Request, State};
 use axum::http::{header, HeaderMap, HeaderValue, StatusCode};
@@ -29,8 +32,9 @@ use paapeos_app::device_login::{
     may_choose, request_name, AdmissionNotice, Answer, Asking, Decision, DeviceError, Redeemer,
     Waiting, Whom,
 };
+use paapeos_app::people::Directory;
 use paapeos_app::screens::programs::{Reader, ANDROID_KEY, ANDROID_PLATFORMS};
-use paapeos_app::sessions::SessionError;
+use paapeos_app::sessions::{FirstDay, SessionError};
 use paapeos_core::events::EventKind;
 use paapeos_core::model::{time, Principal, Role};
 use paapeos_core::people::Own;
@@ -466,9 +470,6 @@ pub(crate) struct InviteForm {
     person: String,
     #[serde(default)]
     csrf: String,
-    /// The operator's token, typed again.
-    #[serde(default)]
-    token: String,
 }
 
 /// The person of the roster named `name`, with their role.
@@ -499,7 +500,7 @@ fn invite_view(cx: &views::Ctx<'_>, status: StatusCode, view: &InviteView) -> Re
 }
 
 /// `GET /device/invite?for=<name>`: what inviting that person's device
-/// does, and the form that asks for the operator's proof. It makes nothing.
+/// does, and its button. It makes nothing.
 pub(crate) async fn invite_page(
     State(state): State<Shared>,
     Extension(caller): Extension<Caller>,
@@ -532,16 +533,14 @@ pub(crate) async fn invite_page(
         StatusCode::OK,
         &InviteView::Ask {
             person: &person,
-            provider: provider_of(&state, &caller).await,
             may_invite: caller.via == Via::Session,
-            refused: false,
         },
     )
 }
 
 /// `POST /device/invite`: makes the invitation, for a browser session that
-/// sends its CSRF token and its holder's own proof, and shows its link and
-/// QR code once. The page is never stored.
+/// sends its CSRF token, and shows its QR code once, with its link when it is
+/// a member's (ADR 86). The page is never stored.
 pub(crate) async fn invite_make(
     State(state): State<Shared>,
     Extension(caller): Extension<Caller>,
@@ -574,7 +573,7 @@ pub(crate) async fn invite_make(
     };
     let made = state
         .auth
-        .invite_person_with_session(&principal, &session, &form.token, &person.name)
+        .invite_person_with_session(&principal, &session, &person.name, false)
         .await;
     if let Err(error) = &made {
         state
@@ -587,27 +586,20 @@ pub(crate) async fn invite_make(
             &cx,
             StatusCode::OK,
             &InviteView::Made {
-                person: &person.name,
+                person: &person,
                 link: format!("{base}{ENROL_PATH}#{ticket}"),
-                expires_at: time::now_unix().saturating_add(lifetime),
+                lifetime,
                 trust: own_authority(&state).await.then(|| format!("{base}/trust")),
             },
         ),
-        Err(DeviceLoginError::Refused(DeviceError::NotAllowed(_))) => invite_view(
+        Err(DeviceLoginError::Refused(DeviceError::FirstDay(day))) => invite_view(
             &cx,
             StatusCode::FORBIDDEN,
-            &InviteView::Ask {
-                person: &person,
-                provider: provider_of(&state, &caller).await,
-                may_invite: true,
-                refused: true,
-            },
+            &InviteView::Said(first_day_words(&cx, day)),
         ),
-        Err(DeviceLoginError::Refused(DeviceError::TooMany { retry_after })) => invite_view(
-            &cx,
-            StatusCode::TOO_MANY_REQUESTS,
-            &InviteView::TooMany(retry_after),
-        ),
+        Err(DeviceLoginError::Refused(DeviceError::NotAllowed(_))) => {
+            problem(StatusCode::FORBIDDEN, "device.invite_operator_only")
+        }
         Err(DeviceLoginError::Refused(DeviceError::Full)) => {
             problem(StatusCode::TOO_MANY_REQUESTS, "device.invite_full")
         }
@@ -649,7 +641,10 @@ pub(crate) async fn api_enrol(State(state): State<Shared>, request: Request) -> 
         .enrol_device(&form.ticket, &by, notice.as_ref())
         .await
     {
-        Ok(Collected::Credential(credential)) => Json(credential).into_response(),
+        Ok((Collected::Credential(credential), let_in)) => {
+            tell_of_enrolment(&state, let_in.as_ref()).await;
+            Json(credential).into_response()
+        }
         Err(DeviceLoginError::Refused(DeviceError::NotFound)) | Ok(_) => refusal(
             StatusCode::GONE,
             DeviceRefusal::InvalidGrant,
@@ -657,6 +652,13 @@ pub(crate) async fn api_enrol(State(state): State<Shared>, request: Request) -> 
         ),
         Err(error) => refusal_of(&error),
     }
+}
+
+#[derive(Deserialize)]
+pub(crate) struct EnrolQuery {
+    /// Present when the page's script found the invitation over.
+    #[serde(default)]
+    over: Option<String>,
 }
 
 /// `GET /device/enrol`: the page an invitation's link opens. The server
@@ -669,18 +671,19 @@ pub(crate) async fn enrol(
     State(state): State<Shared>,
     Extension(caller): Extension<Caller>,
     headers: HeaderMap,
+    Query(query): Query<EnrolQuery>,
 ) -> Response {
     let cx = state.ctx(&headers, &caller, None);
     if caller.principal.is_some() {
-        return enrol_page(&state, &cx, StatusCode::CONFLICT, &signed_in(&headers));
+        return enrol_page(&cx, StatusCode::CONFLICT, &EnrolView::SignedIn);
     }
-    enrol_page_of(
-        &state,
-        &cx,
-        StatusCode::OK,
-        &EnrolView::Offer,
-        own_authority(&state).await,
-    )
+    // The script comes back here when the ticket is no longer good.
+    let view = if query.over.is_some() {
+        EnrolView::Gone
+    } else {
+        EnrolView::Offer
+    };
+    page(known::enrol(&cx, &view, own_authority(&state).await))
 }
 
 /// Whether the house has a certificate authority of its own: a device that
@@ -690,42 +693,14 @@ pub(crate) async fn own_authority(state: &Shared) -> bool {
     state.service.house_authority().await.is_some()
 }
 
-/// The view of a browser that is signed in already.
-fn signed_in(headers: &HeaderMap) -> EnrolView {
-    EnrolView::SignedIn {
-        from_browser: reader(headers).is_some_and(Reader::installs_from_browser),
-    }
-}
-
-fn enrol_page(
-    state: &Shared,
-    cx: &views::Ctx<'_>,
-    status: StatusCode,
-    view: &EnrolView,
-) -> Response {
-    enrol_page_of(state, cx, status, view, false)
-}
-
-fn enrol_page_of(
-    state: &Shared,
-    cx: &views::Ctx<'_>,
-    status: StatusCode,
-    view: &EnrolView,
-    own_authority: bool,
-) -> Response {
-    // The picture is a wallpaper of the shell, served only with it.
-    let picture = state.server.shell;
-    (
-        status,
-        page(views::device_enrol(cx, view, picture, own_authority)),
-    )
-        .into_response()
+fn enrol_page(cx: &views::Ctx<'_>, status: StatusCode, view: &EnrolView) -> Response {
+    (status, page(known::enrol(cx, view, false))).into_response()
 }
 
 /// Whether a browser's request comes from a page of this site: its
 /// `Origin`, when it sends one, names this host, and its
 /// `Sec-Fetch-Site`, when it sends one, says `same-origin`.
-fn from_this_site(headers: &HeaderMap) -> bool {
+pub(crate) fn from_this_site(headers: &HeaderMap) -> bool {
     same_origin(headers)
         && headers
             .get("sec-fetch-site")
@@ -747,7 +722,7 @@ pub(crate) async fn enrol_redeem(
     }
     let cx = state.ctx(&headers, &caller, None);
     if caller.principal.is_some() {
-        return enrol_page(&state, &cx, StatusCode::CONFLICT, &signed_in(&headers));
+        return enrol_page(&cx, StatusCode::CONFLICT, &EnrolView::SignedIn);
     }
     let by = redeemer(&state, &request, SessionKind::Browser);
     let ticket = match Form::<Redemption>::from_request(request, &state).await {
@@ -760,15 +735,17 @@ pub(crate) async fn enrol_redeem(
         .enrol_device(ticket.trim(), &by, notice.as_ref())
         .await
     {
-        Ok(Collected::Cookie(cookie)) => {
+        Ok((Collected::Cookie(cookie), let_in)) => {
+            tell_of_enrolment(&state, let_in.as_ref()).await;
+            let old = crate::session_cookie(&headers);
+            state.auth.replace_session(&caller, old).await;
             let to = landing_of(&state, &cookie, "/").await;
             with_cookie(Redirect::to(&to).into_response(), &cookie.header())
         }
         Err(DeviceLoginError::Refused(DeviceError::NotFound)) | Ok(_) => {
-            enrol_page(&state, &cx, StatusCode::GONE, &EnrolView::Gone)
+            enrol_page(&cx, StatusCode::GONE, &EnrolView::Gone)
         }
         Err(_) => enrol_page(
-            &state,
             &cx,
             StatusCode::SERVICE_UNAVAILABLE,
             &EnrolView::Unavailable,
@@ -803,7 +780,7 @@ pub(crate) async fn enrol_app(
 ) -> Response {
     let headers = request.headers().clone();
     let cx = state.ctx(&headers, &caller, None);
-    let refused = || enrol_page(&state, &cx, StatusCode::GONE, &EnrolView::NoApplication);
+    let refused = || enrol_page(&cx, StatusCode::GONE, &EnrolView::NoApplication);
     if !from_this_site(&headers) {
         return refused();
     }
@@ -819,7 +796,7 @@ pub(crate) async fn enrol_app(
                 .unwrap_or_else(|_| refused())
         }
         Some(_) => refused(),
-        None => enrol_page(&state, &cx, StatusCode::TOO_MANY_REQUESTS, &EnrolView::Busy),
+        None => enrol_page(&cx, StatusCode::TOO_MANY_REQUESTS, &EnrolView::Busy),
     }
 }
 
@@ -1002,6 +979,7 @@ pub(crate) async fn api_code(State(state): State<Shared>, request: Request) -> R
                 inside,
                 name: name.clone(),
                 by_server: false,
+                marker: None,
             },
             now,
         )
@@ -1070,6 +1048,10 @@ pub(crate) async fn api_token(
             };
             return (StatusCode::BAD_REQUEST, Json(body)).into_response();
         }
+        Ok(Collected::Undone) => (
+            DeviceRefusal::AccessDenied,
+            "the approval was undone before this device collected it",
+        ),
         Ok(Collected::Expired) => (
             DeviceRefusal::ExpiredToken,
             "the request expired: ask for a new code",
@@ -1211,7 +1193,10 @@ pub(crate) async fn waiting_page(
         )
     };
     match collected {
-        Ok(Collected::Cookie(session)) => let_in(&state, &caller, &session, &next).await,
+        Ok(Collected::Cookie(session)) => {
+            let old = crate::session_cookie(headers);
+            let_in(&state, &caller, old, &session, &next).await
+        }
         Ok(Collected::Founding) if state.auth.in_setup() => {
             page(gate_view::administrator(&cx, "", None))
         }
@@ -1245,6 +1230,7 @@ pub(crate) async fn waiting_page(
         }
         Ok(Collected::Denied) => ended(Ended::Refused),
         Ok(Collected::Mismatch) => ended(Ended::Mismatch),
+        Ok(Collected::Undone) => ended(Ended::Removed),
         Ok(Collected::Expired | Collected::Invalid | Collected::Credential(_)) => {
             ended(Ended::Expired)
         }
@@ -1257,10 +1243,14 @@ pub(crate) async fn waiting_page(
 
 /// The browser is in: its new session, in the place of the one it had, which
 /// would stay valid, out of the owner's sight, for whoever copied it.
-async fn let_in(state: &Shared, caller: &Caller, session: &SessionCookie, next: &str) -> Response {
-    if let (Via::Session, Some(old)) = (caller.via, &caller.session) {
-        state.auth.end_session(old).await;
-    }
+async fn let_in(
+    state: &Shared,
+    caller: &Caller,
+    old: Option<&str>,
+    session: &SessionCookie,
+    next: &str,
+) -> Response {
+    state.auth.replace_session(caller, old).await;
     let to = landing_of(state, session, next).await;
     let response = with_cookie(Redirect::to(&to).into_response(), &session.header());
     with_cookie(response, &SessionCookie::clear_device_login())
@@ -1273,7 +1263,12 @@ pub(crate) async fn waiting_state(State(state): State<Shared>, headers: HeaderMa
         Some(waiting) => state.auth.asking(&waiting.device_code).await,
         None => None,
     };
-    let now = asking.as_ref().map_or("none", Wait::state);
+    let now = match &asking {
+        Some(asking) => Wait::state(asking),
+        // Read by the home of a device whose approval was undone.
+        None if state.auth.was_undone(&headers).await => "removed",
+        None => "none",
+    };
     Json(serde_json::json!({ "state": now })).into_response()
 }
 
@@ -1295,6 +1290,9 @@ pub(crate) struct StartForm {
     /// Present on the waiting page's "Cancel".
     #[serde(default)]
     cancel: Option<String>,
+    /// The marker of the "Add device" whose address was opened (ADR 86).
+    #[serde(default)]
+    add: String,
 }
 
 /// `POST /login/device`: a browser asks to be let in, tells the approvers
@@ -1354,7 +1352,10 @@ pub(crate) async fn start(
     }
     let next = crate::safe_local_path(&form.next);
     let setup = state.auth.in_setup();
-    let name = request_name(&form.name);
+    // Whose "Add device" it opened says the user; nothing is typed.
+    let owner = state.auth.offer_of(form.add.trim()).filter(|_| !setup);
+    let marker = owner.is_some().then(|| form.add.trim().to_string());
+    let name = owner.or_else(|| request_name(&form.name));
     if (name.is_none() && !by_server && !setup) || (setup && !state.auth.remembers()) {
         let page_of = Entrance {
             next: &next,
@@ -1374,8 +1375,15 @@ pub(crate) async fn start(
         inside,
         name: name.unwrap_or_default(),
         by_server,
+        marker,
     };
     let (device, from, name) = (ask.device.clone(), ask.from.clone(), ask.name.clone());
+    // The new device is not told whose address it read.
+    let shown = if ask.marker.is_some() {
+        String::new()
+    } else {
+        name.clone()
+    };
     match state.auth.request_device(ask, time::now_unix()).await {
         Ok(code) => {
             if !setup {
@@ -1391,10 +1399,13 @@ pub(crate) async fn start(
                 DeviceLoginError::Refused(DeviceError::TooMany { retry_after }) => {
                     (StatusCode::TOO_MANY_REQUESTS, Ended::TooMany(retry_after))
                 }
+                DeviceLoginError::Refused(DeviceError::Taken) => {
+                    (StatusCode::CONFLICT, Ended::Taken)
+                }
                 _ => (StatusCode::SERVICE_UNAVAILABLE, Ended::Unavailable),
             };
             let cx = state.ctx(&headers, &caller, None);
-            let markup = gate_view::ended(&cx, how, &name, &next, by_server);
+            let markup = gate_view::ended(&cx, how, &shown, &next, by_server);
             (status, page(markup)).into_response()
         }
     }
@@ -1439,8 +1450,24 @@ async fn tell_of_request(state: &Shared, device: &str, from: &str, name: &str) {
     }
 }
 
-/// Tells every administrator who was let in, by whom and on what device.
-pub(crate) async fn tell_of_admission(state: &Shared, person: &str, by: &str, device: &str) {
+/// Tells every administrator of an invitation that was used.
+async fn tell_of_enrolment(state: &Shared, let_in: Option<&LetIn>) {
+    if let Some(one) = let_in {
+        let approval = &one.approval;
+        let shown = state.auth.shown_name(&one.name);
+        tell_of_admission(state, &shown, &approval.by, &one.device, &approval.id).await;
+    }
+}
+
+/// Tells every administrator who was let in, by whom and on what device;
+/// `approval` is what undoes it (ADR 86).
+pub(crate) async fn tell_of_admission(
+    state: &Shared,
+    person: &str,
+    by: &str,
+    device: &str,
+    approval: &str,
+) {
     let Some(notifier) = state.service.notifier() else {
         return;
     };
@@ -1456,6 +1483,7 @@ pub(crate) async fn tell_of_admission(state: &Shared, person: &str, by: &str, de
         by: by.to_string(),
         device: device.to_string(),
         from: by.to_string(),
+        approval: Some(approval.to_string()),
     };
     if notifier
         .tell_operators(notice, time::now_unix())
@@ -1525,7 +1553,10 @@ pub(crate) async fn administrator(
         }
     };
     match collected {
-        Ok(Collected::Cookie(session)) => let_in(&state, &caller, &session, &waiting.next).await,
+        Ok(Collected::Cookie(session)) => {
+            let old = crate::session_cookie(&headers);
+            let_in(&state, &caller, old, &session, &waiting.next).await
+        }
         // The approval is kept: its page collects it.
         _ => Redirect::to(crate::auth::DEVICE_LOGIN_PATH).into_response(),
     }
@@ -1705,12 +1736,12 @@ fn access_of(
     })
 }
 
-/// Whether what asks may be the application of the very phone that approves:
-/// it says it is the client for phones, and the approver reads on Android.
-/// Both are only said, and nothing but a button depends on it.
-fn application_here(headers: &HeaderMap, waiting: &Waiting) -> bool {
-    waiting.kind == SessionKind::Device
-        && waiting.device == PHONE_CLIENT
+/// Whether what was let in may be the application of the very phone that
+/// approves: it says it is the client for phones, and the approver reads on
+/// Android. Both are only said, and nothing but a button depends on it.
+fn application_here(headers: &HeaderMap, given: &Given) -> bool {
+    given.kind == SessionKind::Device
+        && given.device == PHONE_CLIENT
         && reader(headers) == Some(Reader::Android)
 }
 
@@ -1726,6 +1757,20 @@ fn back_to_application(base: &str) -> String {
     format!(
         "intent:#Intent;action={PHONE_PACKAGE}.OPEN;package={PHONE_PACKAGE};\
          S.browser_fallback_url={home};end"
+    )
+}
+
+/// Whether a request approved as `access` is answered by choosing its code.
+fn chosen_among(waiting: &Waiting, access: &Access) -> bool {
+    may_choose(waiting.choices.is_some(), access.role, whom_of(access))
+}
+
+/// What a device let in today may not do yet, and until when.
+pub(crate) fn first_day_words(cx: &views::Ctx<'_>, day: FirstDay) -> String {
+    let until = time::rfc3339(day.until());
+    cx.t("devices.first_day").replace(
+        "{time}",
+        &paapeos_core::presentation::format::timestamp(&until),
     )
 }
 
@@ -1750,6 +1795,9 @@ fn approval_problem(cx: &views::Ctx<'_>, error: &DeviceLoginError, back: &str) -
             StatusCode::FORBIDDEN,
             cx.t("device.not_allowed").to_string(),
         ),
+        DeviceLoginError::Refused(DeviceError::FirstDay(day)) => {
+            (StatusCode::FORBIDDEN, first_day_words(cx, *day))
+        }
         _ => (
             StatusCode::SERVICE_UNAVAILABLE,
             cx.t("device.unavailable").to_string(),
@@ -1829,7 +1877,7 @@ pub(crate) async fn approve_page(
         .collect();
     let authority = state.service.house_authority().await;
     let request = gate_view::Request {
-        choose: may_choose(waiting.choices.is_some(), access.role, whom_of(&access)),
+        choose: chosen_among(&waiting, &access),
         waiting: &waiting,
         access: &access,
         approver: &approver,
@@ -1847,8 +1895,178 @@ pub(crate) async fn approve_page(
     })
 }
 
+/// Why a request was not approved by an answer.
+enum Unanswered {
+    /// It waits no more.
+    Missing,
+    /// The code was another's: the request is ended.
+    Wrong,
+    /// This device answers nobody, as its holder wants.
+    Never,
+    /// What was set cannot be granted: the text that says why.
+    Cannot(StatusCode, &'static str),
+    /// The new person could not be created.
+    NotAdded,
+    /// Anything else.
+    Refused(DeviceLoginError),
+}
+
+/// What an answer let in.
+struct Given {
+    /// What names the approval, to undo it.
+    approval: String,
+    /// The name people read.
+    shown: String,
+    role: Role,
+    kind: SessionKind,
+    device: String,
+}
+
+/// Takes the one answer of `approver`, on the browser session `session`, to
+/// the request `code` names, approved as `set` says: the page `/device` and
+/// the shell's sheet both come here. What it is approved as is worked out
+/// again: they only say what the approver set.
+async fn give(
+    state: &Shared,
+    approver: &Principal,
+    session: &str,
+    code: &str,
+    answer: &Answer,
+    set: &Set,
+) -> Result<Given, Unanswered> {
+    if state.auth.never_approves(session).await {
+        return Err(Unanswered::Never);
+    }
+    let waiting = state
+        .auth
+        .answered_device(approver, code)
+        .await
+        .map_err(Unanswered::Refused)?
+        .ok_or(Unanswered::Missing)?;
+    let access = access_of(state, approver, &waiting, set)
+        .map_err(|(status, key)| Unanswered::Cannot(status, key))?;
+    let of = |error| match error {
+        DeviceLoginError::Refused(DeviceError::Mismatch) => Unanswered::Wrong,
+        DeviceLoginError::Refused(DeviceError::NotFound) => Unanswered::Missing,
+        error => Unanswered::Refused(error),
+    };
+    let whom = whom_of(&access);
+    state
+        .auth
+        .answer_device(approver, session, &waiting.id, answer, access.role, whom)
+        .await
+        .map_err(of)?;
+    // From here on the request is this approver's to decide, or to give back.
+    let person = match &access.whom {
+        For::Me => None,
+        For::Person(name) => Some(name.clone()),
+        For::New => match add_person(state, approver, &waiting.name, access.role).await {
+            Ok(name) => Some(name),
+            Err(error) => {
+                eprintln!("paapeos-web: a person could not be added by an approval: {error}");
+                state.auth.undecided_device(approver, &waiting.id).await;
+                return Err(Unanswered::NotAdded);
+            }
+        },
+    };
+    let made = access.whom == For::New;
+    let notice = admission_notice(state);
+    let decided = state
+        .auth
+        .decide_device(
+            approver,
+            session,
+            &waiting.id,
+            Decision::Approve {
+                role: access.role,
+                remember: !access.today && state.auth.remembers(),
+                reads: access.reads.clone(),
+            },
+            crate::auth::Named {
+                program: Some(access.program.as_str()),
+                person: person.as_deref(),
+                made,
+                notice: notice.as_ref(),
+            },
+        )
+        .await;
+    if let Err(error) = decided {
+        state.auth.undecided_device(approver, &waiting.id).await;
+        if let Some(person) = &person {
+            state
+                .auth
+                .admit_refused(&approver.name, person, &error)
+                .await;
+            if made {
+                take_out(state, approver, person, access.role).await;
+            }
+        }
+        return Err(of(error));
+    }
+    let who = person.unwrap_or_else(|| approver.name.clone());
+    let shown = state.auth.shown_name(&who);
+    tell_of_admission(state, &shown, &approver.name, &waiting.device, &waiting.id).await;
+    Ok(Given {
+        approval: waiting.id,
+        shown,
+        role: access.role,
+        kind: waiting.kind,
+        device: waiting.device,
+    })
+}
+
+/// Adds the person called `shown`, with `role`, for `by`; returns the name
+/// they are recorded with.
+async fn add_person(
+    state: &Shared,
+    by: &Principal,
+    shown: &str,
+    role: Role,
+) -> Result<String, String> {
+    match state.service.settings() {
+        Some(settings) => settings
+            .admit_person(by, shown, role, false)
+            .await
+            .map_err(|error| error.to_string()),
+        None => Err("this server keeps no settings".to_string()),
+    }
+}
+
+/// Takes out the person `name`, whom an approval or an invitation of an
+/// operator created, unless something else here is theirs.
+async fn take_out(state: &Shared, by: &Principal, name: &str, role: Role) {
+    if !by.role.may_act() || !state.auth.has_nothing_else(name, role).await {
+        return;
+    }
+    let Some(settings) = state.service.settings() else {
+        return;
+    };
+    if let Err(error) = settings.remove_admitted(by, name).await {
+        eprintln!("paapeos-web: a person added by an approval could not be taken out: {error}");
+    }
+}
+
+/// Undoes the approval `id` for `by` (ADR 86): the device is out, and the
+/// person too when the approval created them and nothing else is theirs.
+/// Returns what it was, with the name people read.
+async fn undo(
+    state: &Shared,
+    by: &Principal,
+    id: &str,
+) -> Result<Option<(LetIn, String)>, SessionError> {
+    let Some(one) = state.auth.undo(by, id).await? else {
+        return Ok(None);
+    };
+    // Read before they may be gone.
+    let shown = state.auth.shown_name(&one.name);
+    if one.approval.made {
+        take_out(state, by, &one.name, one.role).await;
+    }
+    Ok(Some((one, shown)))
+}
+
 /// `POST /device`: the one answer to a request, for a browser session that
-/// sends its CSRF token, from this site.
+/// sends its CSRF token, from this site; or an approval undone.
 pub(crate) async fn decide(
     State(state): State<Shared>,
     Extension(caller): Extension<Caller>,
@@ -1856,7 +2074,7 @@ pub(crate) async fn decide(
     Form(form): Form<DecideForm>,
 ) -> Response {
     let session_ok =
-        caller.via == Via::Session && same_origin(&headers) && caller.csrf_matches(&form.csrf);
+        caller.via == Via::Session && from_this_site(&headers) && caller.csrf_matches(&form.csrf);
     let back = gate_view::request_path(form.code.trim());
     let (Some(approver), Some(session), true) =
         (caller.principal.clone(), caller.session.clone(), session_ok)
@@ -1871,6 +2089,13 @@ pub(crate) async fn decide(
         let markup = gate_view::no_request(&cx, true, None);
         (StatusCode::NOT_FOUND, page(markup)).into_response()
     };
+    if form.undo.is_some() {
+        return match undo(&state, &approver, form.code.trim()).await {
+            Ok(Some(_)) => answered(StatusCode::OK, &Answered::Undone),
+            Ok(None) => Redirect::to("/sessions").into_response(),
+            Err(error) => approval_problem(&cx, &DeviceLoginError::Sessions(error), &back),
+        };
+    }
     if form.decision == "deny" {
         let denied = state
             .auth
@@ -1884,10 +2109,6 @@ pub(crate) async fn decide(
             .await;
         return match denied {
             Ok(_) => answered(StatusCode::OK, &Answered::Refused),
-            // It signed in meanwhile: there it is revoked.
-            Err(DeviceLoginError::Refused(DeviceError::NotFound)) if form.undo.is_some() => {
-                Redirect::to("/sessions").into_response()
-            }
             Err(DeviceLoginError::Refused(DeviceError::NotFound)) => missing(),
             Err(error) => approval_problem(&cx, &error, &back),
         };
@@ -1897,107 +2118,27 @@ pub(crate) async fn decide(
         ("", typed) => Answer::Typed(typed.to_string()),
         (choice, _) => Answer::Chosen(choice.to_string()),
     };
-    // What it is approved as is worked out again here: the form only says
-    // what the approver set.
-    let waiting = match state.auth.answered_device(&approver, &form.code).await {
-        Ok(Some(waiting)) => waiting,
-        Ok(None) => return missing(),
-        Err(error) => return approval_problem(&cx, &error, &back),
+    let said = |status, key: &str| {
+        let view = Answered::Problem(cx.t(key).to_string(), back.clone());
+        answered(status, &view)
     };
-    let access = match access_of(&state, &approver, &waiting, &form.set) {
-        Ok(access) => access,
-        Err((status, key)) => {
-            let view = Answered::Problem(cx.t(key).to_string(), back);
-            return answered(status, &view);
-        }
-    };
-    let whom = whom_of(&access);
-    let given = state
-        .auth
-        .answer_device(&approver, &session, &waiting.id, &answer, access.role, whom)
-        .await;
-    match given {
-        Ok(()) => {}
-        Err(DeviceLoginError::Refused(DeviceError::Mismatch)) => {
-            return answered(StatusCode::FORBIDDEN, &Answered::Wrong)
-        }
-        Err(DeviceLoginError::Refused(DeviceError::NotFound)) => return missing(),
-        Err(error) => return approval_problem(&cx, &error, &back),
-    }
-    // From here on the request is this approver's to decide, or to give back.
-    let person = match &access.whom {
-        For::Me => None,
-        For::Person(name) => Some(name.clone()),
-        For::New => {
-            let made = match state.service.settings() {
-                Some(settings) => settings
-                    .admit_person(&approver, &waiting.name, access.role, false)
-                    .await
-                    .map_err(|error| error.to_string()),
-                None => Err("this server keeps no settings".to_string()),
-            };
-            match made {
-                Ok(name) => Some(name),
-                Err(error) => {
-                    eprintln!("paapeos-web: a person could not be added by an approval: {error}");
-                    state.auth.undecided_device(&approver, &waiting.id).await;
-                    let why = cx.t("approve.not_added").to_string();
-                    return answered(
-                        StatusCode::SERVICE_UNAVAILABLE,
-                        &Answered::Problem(why, back),
-                    );
-                }
-            }
-        }
-    };
-    let notice = admission_notice(&state);
-    let decided = state
-        .auth
-        .decide_device(
-            &approver,
-            &session,
-            &waiting.id,
-            Decision::Approve {
-                role: access.role,
-                remember: !access.today && state.auth.remembers(),
-                reads: access.reads.clone(),
-            },
-            crate::auth::Named {
-                program: Some(access.program.as_str()),
-                person: person.as_deref(),
-                notice: notice.as_ref(),
-            },
-        )
-        .await;
-    if let Err(error) = &decided {
-        state.auth.undecided_device(&approver, &waiting.id).await;
-        if let Some(person) = &person {
-            state
-                .auth
-                .admit_refused(&approver.name, person, error)
-                .await;
-        }
-    }
-    match decided {
-        Ok(_) => {
-            let who = person.unwrap_or_else(|| approver.name.clone());
-            tell_of_admission(&state, &who, &approver.name, &waiting.device).await;
-            let shown = state
-                .auth
-                .roster()
-                .get(&who)
-                .map_or(who, |person| person.shown().to_string());
+    match give(&state, &approver, &session, &form.code, &answer, &form.set).await {
+        Ok(given) => {
             let view = Answered::Approved {
-                whom: shown,
-                role: access.role,
-                code: &waiting.id,
-                application: application_here(&headers, &waiting)
+                application: application_here(&headers, &given)
                     .then(|| back_to_application(&base_url(&state, &headers))),
+                whom: given.shown,
+                role: given.role,
+                code: &given.approval,
             };
             answered(StatusCode::OK, &view)
         }
-        Err(DeviceLoginError::Refused(DeviceError::NotFound)) => missing(),
-        Err(error) => approval_problem(&cx, &error, &back),
+        Err(Unanswered::Missing) => missing(),
+        Err(Unanswered::Wrong) => answered(StatusCode::FORBIDDEN, &Answered::Wrong),
+        Err(Unanswered::Never) => said(StatusCode::FORBIDDEN, "devices.no_approve"),
+        Err(Unanswered::Cannot(status, key)) => said(status, key),
+        Err(Unanswered::NotAdded) => said(StatusCode::SERVICE_UNAVAILABLE, "approve.not_added"),
+        Err(Unanswered::Refused(error)) => approval_problem(&cx, &error, &back),
     }
 }
 
