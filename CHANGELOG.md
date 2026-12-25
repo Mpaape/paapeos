@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- **Your password opens as a telephone's keyboard writes it** ([ADR 89](docs/adr/0089-a-name-and-a-password.md)): with a space left at its end, or with its first letter in the other case. It was refused, and the person saw only dots.
+- A password typed on the page of the token is told where it belongs, and the audit log says that a name or a password was refused, not a token.
+
 ## [0.18.0] - 2026-12-25
 
 The Android application behaves on a telephone as its other applications do: it

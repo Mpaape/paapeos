@@ -475,6 +475,17 @@ impl Sessions {
     /// [`crate::sso::REFUSALS_IN_ALL`]): anyone can be refused, so without
     /// them anyone could fill the audit log.
     pub async fn refused(&self, place: &str, now: u64) {
+        self.refused_for("the token is not valid", place, now).await;
+    }
+
+    /// The same of a name and a password (ADR 89), so that whoever reads the
+    /// log knows on which page somebody stands.
+    pub async fn refused_password(&self, place: &str, now: u64) {
+        self.refused_for("the name or the password is not right", place, now)
+            .await;
+    }
+
+    async fn refused_for(&self, why: &str, place: &str, now: u64) {
         let place = place_name(place);
         let admitted = self
             .refusals
@@ -482,7 +493,7 @@ impl Sessions {
             .unwrap_or_else(std::sync::PoisonError::into_inner)
             .admit(&place, now);
         let reason = match admitted {
-            Recording::Refusal => "the token is not valid".to_string(),
+            Recording::Refusal => why.to_string(),
             Recording::Limit(reason) => reason,
             Recording::Nothing => return,
         };

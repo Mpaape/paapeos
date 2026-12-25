@@ -81,7 +81,7 @@ async fn open(state: &Shared, typed: Typed<'_>) -> Result<(Principal, Collected)
             _ => Refused::Unavailable,
         })?;
     let Some((person, checked)) = person else {
-        state.auth.refused_sign_in(typed.place).await;
+        state.auth.refused_password(typed.place).await;
         return Err(Refused::Wrong);
     };
     let opened = state
