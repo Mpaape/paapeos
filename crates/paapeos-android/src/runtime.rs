@@ -345,7 +345,7 @@ fn connect(
             });
         owed.answer(match result {
             Ok(Came::In(credential)) => ShellEvent::Open(number, server, credential, authorities),
-            Ok(Came::To(screen)) => ShellEvent::Show(number, screen),
+            Ok(Came::To(screen)) => ShellEvent::Show(number, *screen),
             Err(problem) => ShellEvent::Show(
                 number,
                 Screen::Address {

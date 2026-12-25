@@ -176,12 +176,12 @@ impl Lab {
 
     /// The page that asks for a password with this name in it.
     fn page(&self, name: &str, refused: Option<Refused>) -> Came {
-        Came::To(Screen::Password {
+        Came::To(Box::new(Screen::Password {
             url: self.url(),
             name: name.into(),
             refused,
             now: false,
-        })
+        }))
     }
 }
 
@@ -239,11 +239,11 @@ async fn a_name_and_a_password_open_the_shell_with_no_other_device() {
 async fn a_server_where_nobody_has_a_password_is_signed_in_to_as_before() {
     let lab = Lab::new(false).await;
     let name = |name: &str| {
-        Came::To(Screen::Name {
+        Came::To(Box::new(Screen::Name {
             url: lab.url(),
             name: name.into(),
             wrong: false,
-        })
+        }))
     };
     let asked = lab.sign_in(lab.attempt(Way::Known, None)).await;
     assert_eq!(asked.unwrap(), name(""));
@@ -339,10 +339,10 @@ async fn a_link_leads_to_the_address_before_a_password_is_asked_for() {
     };
     assert_eq!(
         lab.sign_in(linked).await.unwrap(),
-        Came::To(Screen::Address {
+        Came::To(Box::new(Screen::Address {
             value: lab.url(),
             problem: None,
-        })
+        }))
     );
     assert_eq!(place::load(lab.directory.path()), None);
     let server = lab.server.lock().unwrap();
