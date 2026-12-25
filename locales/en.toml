@@ -449,6 +449,7 @@
 "connect.back" = "Back"
 "connect.continue_https" = "Continue in HTTPS"
 "auth.login_failed" = "Invalid token."
+"auth.not_a_token" = "That is not a token. If it is your password, sign in with your name and password."
 "attention.job" = "Scheduled job failing"
 "attention.storage" = "Storage problem"
 "attention.other" = "Needs attention"
