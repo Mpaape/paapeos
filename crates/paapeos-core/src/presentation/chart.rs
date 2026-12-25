@@ -2,9 +2,13 @@
 //! the words that say what it shows, and the one scale every front end draws
 //! it on. The numbers are always readable without the picture.
 
+use super::days::{day, short_day};
 use super::format::{number, shortened};
 use super::i18n::{I18n, Lang};
-use super::ui::{Block, ChartStyle, Named, Series};
+use super::ui::{Axis, Block, ChartStyle, Every, Named, Series};
+use jiff::civil::Date;
+use jiff::tz::TimeZone;
+use jiff::{Span, ToSpan};
 
 /// The most series a chart keeps.
 pub const SERIES_MAX: usize = 4;
@@ -14,6 +18,12 @@ pub const CHART_POINTS_MAX: usize = 360;
 pub const NAMED_MAX: usize = 3;
 /// The most characters of such a word.
 pub const NAMED_TEXT_MAX: usize = 16;
+/// The most points that have a name each under a chart of calendar periods.
+pub const AXIS_LABELS_MAX: usize = 14;
+/// Seconds in a day.
+const DAY: u32 = 86_400;
+/// Seconds in a month, on average.
+const MONTH: u32 = 2_629_800;
 
 /// The translations a summary is written with, and the reader's language.
 #[derive(Debug, Clone, Copy)]
@@ -114,6 +124,136 @@ impl Chart {
             range: ordered(self.range),
             named: named_points(self.named, dropped, longest),
         }
+    }
+}
+
+impl Chart {
+    /// The block, whose points are the calendar periods `axis` names: cleaned
+    /// as [`block`](Self::block) cleans it, with the first period moved when
+    /// old points are dropped, a name for each point (or for the first and
+    /// the last when there are more than [`AXIS_LABELS_MAX`]), and `start`
+    /// and `step` written again for a front end that knows no axis: the
+    /// instants it prints fall on the right day, or in the right month.
+    ///
+    /// With a period this build does not know, or a first day that does not
+    /// exist, it is the chart as it was sent, without an axis. What `axis`
+    /// says in `labels` is never read.
+    #[must_use]
+    pub fn block_by(self, tx: Words<'_>, axis: Axis) -> Block {
+        let Some(periods) = Periods::of(&axis) else {
+            return self.block(tx);
+        };
+        let kept = self.series.iter().take(SERIES_MAX);
+        let points = kept.map(|one| one.points.len()).max().unwrap_or(0);
+        let dropped = points.saturating_sub(CHART_POINTS_MAX);
+        let periods = periods.after(dropped);
+        let mut block = self.block(tx);
+        if let Block::Chart {
+            start,
+            step,
+            axis: named,
+            ..
+        } = &mut block
+        {
+            (*start, *step) = periods.instants();
+            *named = Some(Axis {
+                every: axis.every,
+                first: periods.first.to_string(),
+                labels: periods.labels(points - dropped, tx),
+            });
+        }
+        block
+    }
+}
+
+/// The `start` and the `step` that say the points of `axis` as instants, for
+/// a front end that knows no axis; `None` for an axis that cannot be read.
+#[must_use]
+pub fn instants(axis: &Axis) -> Option<(u64, u32)> {
+    Periods::of(axis).map(|periods| periods.instants())
+}
+
+/// Calendar periods one after another.
+#[derive(Debug, Clone, Copy)]
+struct Periods {
+    every: Every,
+    /// The first day of the first: of its month, for months.
+    first: Date,
+}
+
+impl Periods {
+    fn of(axis: &Axis) -> Option<Periods> {
+        let first = day(&axis.first)?;
+        let first = match axis.every {
+            Every::Day | Every::Week => first,
+            Every::Month => first.first_of_month(),
+            _ => return None,
+        };
+        Some(Periods {
+            every: axis.every,
+            first,
+        })
+    }
+
+    /// The first day of the period `count` after the first.
+    fn day(&self, count: usize) -> Date {
+        // No answer of an app holds as many points as a day has seconds.
+        let count = i64::try_from(count).unwrap_or(0).min(i64::from(DAY));
+        let span: Span = match self.every {
+            Every::Week => count.weeks(),
+            Every::Month => count.months(),
+            _ => count.days(),
+        };
+        self.first.saturating_add(span)
+    }
+
+    fn after(self, count: usize) -> Periods {
+        Periods {
+            first: self.day(count),
+            ..self
+        }
+    }
+
+    /// The `start` and the `step` of the same points as instants: noon, UTC,
+    /// so that no zone moves the day, and the middle of a month.
+    fn instants(&self) -> (u64, u32) {
+        let (day, step) = match self.every {
+            Every::Week => (self.first, 7 * DAY),
+            Every::Month => (self.first.saturating_add(14.days()), MONTH),
+            _ => (self.first, DAY),
+        };
+        let noon = TimeZone::UTC.to_timestamp(day.at(12, 0, 0, 0));
+        let start = noon.map_or(0, |noon| u64::try_from(noon.as_second()).unwrap_or(0));
+        (start, step)
+    }
+
+    /// The names of `points` periods, or of the first and the last.
+    fn labels(&self, points: usize, tx: Words<'_>) -> Vec<String> {
+        let Some(last) = points.checked_sub(1) else {
+            return Vec::new();
+        };
+        let passes = self.first.year() != self.day(last).year();
+        let each = points <= AXIS_LABELS_MAX;
+        let named: Vec<usize> = if each {
+            (0..points).collect()
+        } else {
+            vec![0, last]
+        };
+        let name = |at: usize| {
+            let day = self.day(at);
+            let key = format!("date.month.short.{}", day.month());
+            let month = tx.i18n.t(tx.lang, &key);
+            match self.every {
+                Every::Day if points <= 7 => tx.i18n.t(tx.lang, short_day(day)).to_string(),
+                // Where a year begins, it is said.
+                Every::Month if passes && (at == 0 || day.month() == 1 || !each) => {
+                    format!("{month} {}", day.year())
+                }
+                Every::Month => month.to_string(),
+                _ => format!("{} {month}", day.day()),
+            }
+        };
+        named.into_iter().map(name).collect()
     }
 }
 
@@ -300,6 +440,120 @@ mod tests {
             none.block(tx),
             Block::Chart { step: 1, summary, .. } if summary == "No data yet."
         ));
+    }
+
+    /// The chart by `axis` of `count` points: `first`, `labels`, `start` and
+    /// `step`.
+    fn by(every: Every, first: &str, count: usize, lang: Lang) -> (String, Vec<String>, u64, u32) {
+        let i18n = I18n::load().unwrap();
+        let axis = Axis {
+            every,
+            first: first.into(),
+            labels: vec!["<b>".into()],
+        };
+        let points = vec![Some(1.0); count];
+        match chart(vec![series("a", &points)]).block_by(Words { i18n: &i18n, lang }, axis) {
+            Block::Chart {
+                axis: Some(axis),
+                start,
+                step,
+                ..
+            } => (axis.first, axis.labels, start, step),
+            other => panic!("a chart by its days: {other:?}"),
+        }
+    }
+
+    #[test]
+    fn the_points_of_an_axis_are_named_in_the_readers_language() {
+        // 2027-01-16 is a Saturday.
+        let week = |lang| by(Every::Day, "2027-01-16", 7, lang).1.join(" ");
+        assert_eq!(week(Lang::En), "Sat Sun Mon Tue Wed Thu Fri");
+        assert_eq!(week(Lang::Es), "sáb dom lun mar mié jue vie");
+        assert_eq!(week(Lang::Pt), "sáb dom seg ter qua qui sex");
+        let ends = |every, first, count, lang| by(every, first, count, lang).1;
+        assert_eq!(
+            ends(Every::Day, "2027-01-17", 31, Lang::Pt),
+            ["17 jan", "16 fev"]
+        );
+        assert_eq!(
+            ends(Every::Day, "2027-01-17", 31, Lang::Es),
+            ["17 ene", "16 feb"]
+        );
+        let eight = ends(Every::Day, "2027-01-27", 8, Lang::En);
+        assert_eq!((eight.len(), eight[7].as_str()), (8, "3 Feb"));
+        assert_eq!(
+            ends(Every::Week, "2027-01-18", 3, Lang::En),
+            ["18 Jan", "25 Jan", "1 Feb"]
+        );
+        assert_eq!(
+            ends(Every::Month, "2027-01-20", 12, Lang::Pt).join(" "),
+            "jan fev mar abr mai jun jul ago set out nov dez"
+        );
+        assert_eq!(
+            ends(Every::Month, "2026-11-30", 14, Lang::En).join(", "),
+            "Nov 2026, Dec, Jan 2027, Feb, Mar, Apr, May, Jun, Jul, Aug, Sep, Oct, Nov, Dec"
+        );
+        assert_eq!(
+            ends(Every::Month, "2026-11-30", 15, Lang::En),
+            ["Nov 2026", "Jan 2028"]
+        );
+        assert!(ends(Every::Day, "2027-01-17", 0, Lang::En).is_empty());
+        assert_eq!(ends(Every::Week, "2027-01-17", 1, Lang::En), ["17 Jan"]);
+    }
+
+    #[test]
+    fn the_instants_of_an_axis_fall_in_its_periods() {
+        let noon = |day: &str| crate::model::time::unix(&format!("{day}T12:00:00Z")).unwrap();
+        let (first, _, start, step) = by(Every::Day, "2027-01-17", 7, Lang::En);
+        assert_eq!(
+            (first.as_str(), start, step),
+            ("2027-01-17", noon(&first), 86_400)
+        );
+        let (_, _, start, step) = by(Every::Week, "2027-01-17", 7, Lang::En);
+        assert_eq!((start, step), (noon("2027-01-17"), 604_800));
+        // Old points go, and the first moves by as many periods.
+        assert_eq!(by(Every::Day, "2027-01-01", 370, Lang::En).0, "2027-01-11");
+        assert_eq!(by(Every::Week, "2027-01-01", 362, Lang::En).0, "2027-01-15");
+        let (first, _, start, _) = by(Every::Month, "2026-12-31", 362, Lang::En);
+        assert_eq!((first.as_str(), start), ("2027-02-01", noon("2027-02-15")));
+        // Each month of ten years, seen from each of them.
+        for from in 0..120_u64 {
+            let first = format!("{}-{:02}-28", 2027 + from / 12, from % 12 + 1);
+            let axis = Axis {
+                every: Every::Month,
+                first: first.clone(),
+                labels: Vec::new(),
+            };
+            let (start, step) = instants(&axis).unwrap();
+            for at in 0..120 - from {
+                let printed = crate::model::time::rfc3339(start + at * u64::from(step));
+                let month = from + at;
+                let expected = format!("{}-{:02}-", 2027 + month / 12, month % 12 + 1);
+                assert!(printed.starts_with(&expected), "{first}, {at}: {printed}");
+            }
+        }
+    }
+
+    #[test]
+    fn an_axis_that_cannot_be_read_leaves_the_chart_as_it_was() {
+        let i18n = I18n::load().unwrap();
+        let tx = Words {
+            i18n: &i18n,
+            lang: Lang::En,
+        };
+        let sent = || chart(vec![series("a", &[Some(1.0)])]);
+        for (every, first) in [
+            (Every::Unknown, "2027-01-01"),
+            (Every::Day, "2027-02-30"),
+            (Every::Month, "January"),
+        ] {
+            let axis = Axis {
+                every,
+                first: first.into(),
+                labels: Vec::new(),
+            };
+            assert_eq!(sent().block_by(tx, axis), sent().block(tx), "{first}");
+        }
     }
 
     #[test]

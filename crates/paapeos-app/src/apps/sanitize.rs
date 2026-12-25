@@ -26,10 +26,12 @@ use crate::screens::Texts;
 use paapeos_core::apps::{is_web_url, ActionDeclaration, BlockKind, Given, InstalledApp};
 pub use paapeos_core::apps::{BLOCKS_MAX, BUTTONS_MAX, COLUMNS_MAX, FORMS_MAX, ROWS_MAX};
 use paapeos_core::presentation::chart::{Chart, Words};
+use paapeos_core::presentation::days::Days;
 pub use paapeos_core::presentation::format::clean_to;
+use paapeos_core::presentation::icons::{icon_name, ROW_VALUE_MAX};
 use paapeos_core::presentation::ui::{
-    Action, Block, Card, CardStyle, Cell, ChartStyle, Column, Command, Fact, Meter, Named, Series,
-    SeriesKind, Status, Target, Tone,
+    Action, Block, Card, CardStyle, Cell, ChartStyle, Column, Command, DaySeries, Fact, Mark,
+    Meter, Named, Series, SeriesKind, Status, Target, Tone,
 };
 use serde_json::{Map, Value};
 
@@ -120,6 +122,7 @@ fn kind_of(block: &Block) -> Option<BlockKind> {
         Block::Notice { .. } => Some(BlockKind::Notice),
         Block::Chart { .. } => Some(BlockKind::Chart),
         Block::Form { .. } => Some(BlockKind::Form),
+        Block::Days { .. } => Some(BlockKind::Days),
         _ => None,
     }
 }
@@ -304,6 +307,16 @@ fn cell(cell: Cell, reader: &Reader<'_>, buttons: &mut usize) -> Cell {
     }
 }
 
+/// The value of a row, whole when it fits.
+fn row_value(value: &str) -> String {
+    let room = if value.len() > ROW_VALUE_MAX {
+        ROW_VALUE_MAX
+    } else {
+        ROW_VALUE_MAX + '…'.len_utf8()
+    };
+    clean_to(value, room)
+}
+
 fn card(card: Card, reader: &Reader<'_>) -> Card {
     Card {
         title: clean(&card.title),
@@ -347,12 +360,11 @@ fn card(card: Card, reader: &Reader<'_>) -> Card {
         }),
         // An app has no picture served by paapeOS to point at.
         image: None,
-        // Kept by the change that brings the marks of a row (ADR 87).
-        icon: None,
-        // Kept by the change that brings the marks of a row (ADR 87).
-        mark: None,
-        // Kept by the change that brings the marks of a row (ADR 87).
-        value: None,
+        // A name of the front end's own set; one it does not know is its
+        // neutral shape, so only the form is asked here.
+        icon: card.icon.filter(|name| icon_name(name).is_some()),
+        mark: card.mark.filter(|mark| *mark != Mark::Unknown),
+        value: card.value.map(|value| row_value(&value)),
         // Kept by the change that brings the fields and pictures (ADR 87).
         picture: None,
     }
@@ -503,29 +515,65 @@ fn block(
             step,
             series,
             summary,
-            // `axis` is kept by the change that brings the marks (ADR 87).
-            axis: _,
+            axis,
             range,
             named,
-        } => Chart {
+        } => {
+            let words = Words {
+                i18n: reader.tx.i18n,
+                lang: reader.tx.lang,
+            };
+            let chart = Chart {
+                title: clean(&title),
+                note: note.as_deref().map(clean),
+                unit: clean_to(&unit, 32),
+                style: match style {
+                    ChartStyle::Unknown => ChartStyle::Line,
+                    known => known,
+                },
+                start,
+                step,
+                series: series
+                    .into_iter()
+                    .map(|one| Series {
+                        label: clean_to(&one.label, 128),
+                        points: one.points,
+                        kind: match one.kind {
+                            SeriesKind::Unknown => SeriesKind::Measured,
+                            known => known,
+                        },
+                    })
+                    .collect(),
+                summary: clean(&summary),
+                range,
+                named: named
+                    .into_iter()
+                    .map(|one| Named {
+                        at: one.at,
+                        text: clean(&one.text),
+                    })
+                    .collect(),
+            };
+            match axis {
+                Some(axis) => chart.block_by(words, axis),
+                None => chart.block(words),
+            }
+        }
+        Block::Days {
+            title,
+            note,
+            first,
+            series,
+            summary,
+        } => Days {
             title: clean(&title),
             note: note.as_deref().map(clean),
-            unit: clean_to(&unit, 32),
-            style: match style {
-                ChartStyle::Unknown => ChartStyle::Line,
-                known => known,
-            },
-            start,
-            step,
+            first,
             series: series
                 .into_iter()
-                .map(|one| Series {
+                .map(|one| DaySeries {
                     label: clean_to(&one.label, 128),
-                    points: one.points,
-                    kind: match one.kind {
-                        SeriesKind::Unknown => SeriesKind::Measured,
-                        known => known,
-                    },
+                    days: one.days,
                 })
                 .collect(),
             summary: clean(&summary),
@@ -617,13 +665,14 @@ mod tests {
     use paapeos_core::presentation::i18n::{I18n, Lang};
     use serde_json::json;
 
-    const ALL: [BlockKind; 6] = [
+    const ALL: [BlockKind; 7] = [
         BlockKind::Hero,
         BlockKind::Table,
         BlockKind::Cards,
         BlockKind::Notice,
         BlockKind::Chart,
         BlockKind::Form,
+        BlockKind::Days,
     ];
 
     /// What anybody reads of an app that was granted nothing.

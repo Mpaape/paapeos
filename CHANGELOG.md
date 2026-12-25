@@ -10,6 +10,45 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Added
 
 - **The figure of a screen, as data** ([ADR 88](docs/adr/0088-one-figure-a-screen.md), [reference](docs/reference/blocks.md#figure)): a screen may carry one block `figure`, of thirteen kinds, that says in numbers what the screen is about, and only the server writes it. `GET /shell/figure` draws it as SVG for whoever may see that screen. A meter may say its `limit` and where it `usual`ly is, a chart its `range` and up to three `named` points, and a series whether it is a plan or an estimate; an app may send these four. No screen has a figure yet, and nothing is drawn differently.
+- **An app's list is read at a glance** ([#130](https://github.com/Mpaape/paapeos/issues/130), [reference](docs/reference/blocks.md#cards), [ADR 87](docs/adr/0087-the-screen-language-of-an-app.md)): a row has an icon or a mark (to do, done, active, waiting), a value at its end and how far it is, in the shell, on the pages and in the terminal. The kit builds one with `row`.
+- **A board of days, and charts by days, weeks and months** ([#130](https://github.com/Mpaape/paapeos/issues/130), [reference](docs/reference/blocks.md#days)): an app shows which days were done, of rest or without a record, and a chart whose points have the names of the person's days in their language, with no UTC. An app that lists `days` in its manifest needs this version.
+- **An app may tell one user something that nobody else can read** ([#130](https://github.com/Mpaape/paapeos/issues/130), [how to](docs/how-to/follow-events-and-notifications.md#what-an-app-tells-you)): each user turns **Notices for me** on for the app on their notifications screen, or with `paapeos notifications subscribe mine:<app>`. No operator reads the text, and a message outside paapeOS says only the app's name and the kind of notice.
+- `paapeos app check` says which icon, value, board of days or axis paapeOS would cut or drop.
+
+### Changed
+
+- **Breaking (Rust API):** `AppEvent` of the app kit has three new members, `person`, `screen` and `item`: build it with `AppEvent::new`. `Topic` has the variant `Mine`, and `AppsTick` the fields `told` and `dropped`.
+
+## [0.16.0] - 2026-12-25
+
+Signing in, made again from end to end. A user signs in with their name and a
+password, on any device and with no other one; a new server gets its first
+administrator without a token; a television, a terminal or a device without a
+password is let in from one that is in already; a user may have an account at
+Google or another provider; and one sign-in opens the applications behind the
+reverse proxy. The night city is the look of every
+page, before the sign-in and after it, and a phone is offered the application
+on the first page it opens.
+
+**Before you upgrade**
+
+- **The server first, then the applications.** Those of 0.15.0 go on working;
+  their requests are answered by typing the code.
+- **Set `X-Forwarded-Proto` in your reverse proxy**, and name it in
+  `[server] trusted_proxies`. With a `public_url` that is https, plain http is
+  redirected or refused; from a proxy that is not named, every code to sign in
+  has six digits and is typed.
+- **Your proxy should pass on the client's address.** Without it nobody counts
+  as being on the local network.
+- **A token in the configuration file is not an administrator who signed in**:
+  until one does, `/login` shows the initial setup. It asks for `[state] path`.
+- **The default theme is Cyberpunk.** `[interface] theme = "auto"` is the
+  former one. Who chose a theme keeps it.
+- **Expect Android to update by itself**: the server now keeps its own Android
+  application. `[updates] keep_clients = false` leaves it out.
+
+### Added
+
 - **Sign in with your name and a password** ([how to](docs/how-to/sign-in-on-a-new-device.md), [ADR 89](docs/adr/0089-a-name-and-a-password.md)), with no other device: in the browser, in the applications, and for programs at `POST /api/v1/session/password`. Whoever is let in without one is offered **Create password**; `/password` changes it, and `paaped password --user NAME` sets it on the server. It is kept as an Argon2id hash, and attempts are limited by address and by user.
 - **The Android and desktop applications ask for your name and your password** ([Android](docs/how-to/install-android-client.md#sign-in-and-open-a-service), [desktop](docs/how-to/run-the-desktop-client.md#the-first-time)) where a user of the server has a password. A phone's password manager can fill them in and keep them, and **Sign in with another device** is one button below.
 - On a phone with Android, the sign-in page offers the paapeOS application at the top: one tap downloads it and shows the steps to install it.
@@ -38,6 +77,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **A request for access is answered on the home** ([how to](docs/how-to/sign-in-on-a-new-device.md), [ADR 86](docs/adr/0086-signing-in-without-a-token.md)): it appears by itself, on the phone and on the computer, with what asks, from where, for whom and as what. One tap on the right code, or the code typed, lets it in. **Undo** is there for 20 seconds on the home and for a day in the notifications. A device can be set not to approve requests.
 - **Add device**: an icon in the top bar of the home shows the server's address as a QR code. The new device asks by itself, and its code is typed in the same panel.
 - **Invite user**: a name, a role and one button. A member's invitation is a link to send, good for 24 hours; an administrator's or a viewer's is a QR code on your screen, good for 10 minutes. Whoever opens it reads their own name and presses **Sign in**.
+
 
 ### Changed
 
@@ -999,7 +1039,8 @@ Fixes from a review of the sessions and device sign-in before the release:
 - The kind of a provider's error was lost at the edge of the use cases: a failed section held only text. `Section::Failed` now carries a `Failure` (`kind`, `message`), and the JSON of a failed section gains a `kind` field (`timeout`, `unauthorized`, `not_found`, `unreachable`, `invalid`, `unsupported`, `other`) next to `data`, which keeps the message, so existing clients read it as before. `FailureKind::is_transient` tells what may pass if asked again.
 - ZFS pools are counted once, with the space of their datasets; app titles; texts that read well in the singular and the plural.
 
-[Unreleased]: https://github.com/Mpaape/paapeos/compare/v0.15.0...HEAD
+[Unreleased]: https://github.com/Mpaape/paapeos/compare/v0.16.0...HEAD
+[0.16.0]: https://github.com/Mpaape/paapeos/compare/v0.15.0...v0.16.0
 [0.15.0]: https://github.com/Mpaape/paapeos/compare/v0.14.0...v0.15.0
 [0.14.0]: https://github.com/Mpaape/paapeos/compare/v0.13.0...v0.14.0
 [0.13.0]: https://github.com/Mpaape/paapeos/compare/v0.12.0...v0.13.0

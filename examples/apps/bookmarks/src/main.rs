@@ -34,7 +34,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 const MANIFEST: &str = include_str!("../paapeos-app.toml");
 
 /// One address worth keeping.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(crate = "paapeos_app_sdk::serde")]
 struct Bookmark {
     /// Which one it is on a screen, never 0; a list written before this was
@@ -47,6 +47,12 @@ struct Bookmark {
     /// this was kept has none.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     added: Option<u64>,
+    /// Whether it was read.
+    #[serde(default)]
+    read: bool,
+    /// Who asked to be reminded of it.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    reminders: Vec<marks::Reminder>,
 }
 
 /// Seconds in a day.
@@ -166,10 +172,13 @@ impl App for Bookmarks {
     }
 
     async fn screen(&self, caller: &Caller, screen: &str) -> Result<ScreenAnswer, AppError> {
-        if screen != "bookmarks" {
-            return Err(AppError::NotFound);
-        }
         let items = self.items().clone();
+        match screen {
+            "bookmarks" => {}
+            marks::READING => return Ok(ScreenAnswer::new(marks::reading(&items, now(), caller))),
+            marks::UNREAD => return Ok(ScreenAnswer::new(marks::unread(&items, caller))),
+            _ => return Err(AppError::NotFound),
+        }
         // paapeOS writes the fields from the parameters of the action, and
         // keeps the form only for who may add one.
         let title = say(
@@ -244,6 +253,14 @@ impl App for Bookmarks {
     ) -> Result<ActionAnswer, AppError> {
         let title = request.text("title").unwrap_or_default().trim().to_string();
         let mut items = self.items();
+        let mut marked = items.clone();
+        if let Some(answer) = marks::action(caller, action, &request, &mut marked, now()) {
+            if let Err(error) = self.save(&marked) {
+                return Ok(ActionAnswer::failed(error));
+            }
+            *items = marked;
+            return Ok(answer);
+        }
         match action {
             "add" => {
                 let url = request.text("url").unwrap_or_default().trim().to_string();
@@ -283,6 +300,7 @@ impl App for Bookmarks {
                     title: title.clone(),
                     url: url.clone(),
                     added: Some(now()),
+                    ..Bookmark::default()
                 });
                 number(&mut next);
                 if let Err(error) = self.save(&next) {
@@ -332,6 +350,10 @@ impl App for Bookmarks {
     }
 
     async fn events(&self, _: &Caller, after: &str) -> Result<EventsAnswer, AppError> {
+        let mut items = self.items();
+        if marks::tell(&mut items, now(), &self.events) {
+            self.save(&items).map_err(AppError::Failed)?;
+        }
         Ok(self.events.page(after))
     }
 

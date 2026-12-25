@@ -36,6 +36,7 @@ mod worker;
 pub use centre::CentreChannel;
 pub(crate) use relay::clean;
 pub(crate) use relay::describe;
+pub(crate) use relay::fill;
 pub use relay::EventRelay;
 pub use worker::{TickReport, PRUNE_BATCH};
 
@@ -398,6 +399,27 @@ impl Comms {
     /// the recipient, [`CommsError::Unavailable`] when the outbox cannot
     /// be written (nothing was then sent).
     pub async fn publish(&self, source: &str, message: Message) -> Result<Published, CommsError> {
+        self.publish_to(source, message, |_| true).await
+    }
+
+    /// As [`publish`](Self::publish), through the routes that leave the
+    /// server only: for what its person's notification centre already lists,
+    /// in words these routes do not carry.
+    pub(crate) async fn publish_outside(
+        &self,
+        source: &str,
+        message: Message,
+    ) -> Result<Published, CommsError> {
+        self.publish_to(source, message, |kind| kind != AddressKind::User)
+            .await
+    }
+
+    async fn publish_to(
+        &self,
+        source: &str,
+        message: Message,
+        takes: impl Fn(AddressKind) -> bool,
+    ) -> Result<Published, CommsError> {
         message
             .validate()
             .map_err(|error| refused(CommsRefusalKind::Invalid, error.to_string()))?;
@@ -405,7 +427,11 @@ impl Comms {
         let mut planned = Vec::new();
         let mut skipped = Vec::new();
         for routed in self.settings().route(message.kind, message.priority) {
-            let Some(channel) = self.channels.get(&routed.channel) else {
+            let Some(channel) = self
+                .channels
+                .get(&routed.channel)
+                .filter(|channel| takes(channel.address_kind()))
+            else {
                 continue;
             };
             match self.address(channel.as_ref(), &message.recipient) {
