@@ -2,8 +2,9 @@
 
 `paapeos-desktop` opens the [visual shell](../explanation/visual-shell.md)
 in a window of its own on Linux, Windows and macOS, with no tabs and no
-address bar. It signs in by approval from a device where you are already
-signed in, keeps its credential in the system's vault, and opens the
+address bar. You sign in with your name and your password, or by approval from
+a device where you are signed in. It keeps its credential in the system's
+vault, and opens the
 services your server lists in windows of their own. Why it is built this
 way is in [ADR 42](../adr/0042-desktop-client.md).
 
@@ -14,8 +15,9 @@ You need a paapeOS server with the shell on:
 shell = true
 ```
 
-and, unless the server is in open mode, a device already signed in with a
-browser to approve this one ([sign in on a new device](sign-in-on-a-new-device.md)).
+and, unless the server is in open mode, a password of yours, or a device already
+signed in with a browser to approve this one
+([sign in on a new device](sign-in-on-a-new-device.md)).
 
 ## Download and install it
 
@@ -126,20 +128,24 @@ and nothing else.
    It is written as `url` in the configuration file of the `paapeos`
    command, so both find the same server; `--url` or `PAAPEOS_URL` skip
    the question.
-3. The window shows a code such as `BCDF-GHJK` and a QR code. On your
-   phone, scan it, or open **Devices**, then **Approve a device**, and
-   type the code. Approve it only if this window shows the same code, and
-   give it a name you will recognise, such as `desktop`.
-4. Within a few seconds the shell opens.
+3. Type your name and your password, and press **Sign in**. The shell opens.
+   The program keeps neither of them.
 
-The program now acts as `<you>/desktop`, listed under **Devices** with the
-others and in the audit log under that name. Its credential is kept in the
+The window asks for a password once some user of the server has one. Before
+that, and after **Sign in with another device**, it shows a code such as
+`BCDF-GHJK` and a QR code instead. On your phone, scan it, or open **Devices**,
+then **Approve a device**, and type the code. Approve it only if this window
+shows the same code, and give it a name you will recognise, such as `desktop`.
+Within a few seconds the shell opens.
+
+The program now acts as you, or as `<you>/desktop` when it was approved with
+that name, and is listed under **Devices** with the others. Its credential is kept in the
 Secret Service on Linux (GNOME Keyring, KWallet and others), in the
 Credential Manager on Windows, in the Keychain on macOS, never in a file;
 the next time, the shell opens straight away.
 
 A Linux desktop with no Secret Service running has no vault: the window
-says so after you approve it, keeps the credential until it closes, and
+says so after you sign in, keeps the credential until it closes, and
 asks again the next time.
 
 ## Services in their own windows
@@ -152,9 +158,10 @@ browser, and so does a link inside a service's window that leaves that
 service. The service's own sign-in is its own: its window keeps its
 cookies, and paapeOS's credential is never sent to it.
 
-A service's window has no address bar. paapeOS itself never asks for a
-password or a token in a window, only for an approval on another device:
-a window that asks for one is the service's own, or is imitating it.
+A service's window has no address bar. paapeOS asks for your password in one
+place: its own window, before the shell opens, with your server's address over
+the fields. A service's window that asks for one is the service's own, or is
+imitating paapeOS.
 
 ## Films and downloads
 
@@ -240,7 +247,9 @@ approved again the next time it talks to the server.
 | Is this your server? | Nobody this computer trusts signed the server's certificate. Compare the fingerprint shown with the one a signed-in device shows (Settings, Certificates) and say that it is the same: the program keeps the authority. `--ca-cert` gives it beforehand, and is remembered too. |
 | The server is not answering (`D-NET-…`) | The address is wrong or the server is down. The window asks again by itself, after 5 seconds, 10, then every 30, and opens the shell when the server comes back. **Change the server** asks for the address again; **Details** says what the connection said. |
 | paapeOS ended unexpectedly last time | The program crashed. The page shows a [report](read-reports.md#from-the-other-applications) you can send to your server or throw away. |
-| This server now asks you to sign in | It let everybody in until now. Approve the code from a device where you are signed in. |
+| Wrong name or password | Which of the two is not said. Forgot it? [Choose another one](sign-in-on-a-new-device.md#with-your-name-and-your-password). |
+| Too many attempts | The page says how long to wait before the next one. |
+| This server now asks you to sign in | It let everybody in until now. Type your name and your password, or approve the code from a device where you are signed in. |
 | The sign-in was denied, or the code expired | **Try again** asks for a new code. |
 | Moonlight was not found on this computer | Install it, or put it on `PATH` ([where it is looked for](#play-on-a-gaming-computer)). |
 | The computer is off | Wake it from the Games section, then **Try again**. |

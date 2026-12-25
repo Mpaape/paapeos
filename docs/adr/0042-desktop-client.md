@@ -1,6 +1,7 @@
 # 42. The desktop client: the system's webview, the shell through a local scheme, the credential in the system's vault
 
-Date: 2026-12-18. Status: accepted.
+Date: 2026-12-18. Status: accepted, amended by
+[ADR 89](0089-a-name-and-a-password.md) (a name and a password first).
 
 ## Context
 
@@ -87,8 +88,12 @@ so the shell's document it replaces can never speak for it.
 WebView2 reports the native HTML as a base64 data URL during navigation;
 only the exact document the program generated is admitted, once.
 
-**Signing in is the device approval of ADR 12.** With no credential, the
-program asks for a code (`POST /api/v1/device/code`, through
+**Signing in is a name and a password, or the device approval of ADR 12**
+(amended by ADR 89). Where the server announces the feature `password`, the
+program asks for both on a page of its own window, which shows the server's
+address, sends them once and keeps neither: what it keeps is the credential the
+server gives it, as after an approval. One button below, and on any other
+server, the program asks for a code (`POST /api/v1/device/code`, through
 `paapeos-client`), shows the short code and the server's QR code in its
 own window, and polls as the standard says (the interval, five seconds
 more after `slow_down`). The person approves it from a phone or a browser
@@ -124,8 +129,8 @@ keeps its cookies in the program's data directory, and paapeOS's
 credential is never sent to it.
 A service's window has no address bar, so the person cannot see where it
 is: a service, or a page it lets in, can draw a screen that imitates a
-sign-in, paapeOS's own included. paapeOS never asks for a password or a
-token in a window, only for an approval on another device, and the how-to
+sign-in, paapeOS's own included. paapeOS asks for a password in its own window
+alone, before the shell opens, never in a service's, and the how-to
 says so. Windows and browser tabs open at a bounded pace (five in ten
 seconds), counted separately for the shell and service windows. Opening
 Moonlight asks for no gesture either: only the server's own pages can do it,

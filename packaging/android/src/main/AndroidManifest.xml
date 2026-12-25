@@ -25,9 +25,13 @@
         android:networkSecurityConfig="@xml/network_security_config"
         android:supportsRtl="true"
         android:theme="@style/Theme.Paapeos">
+        <!-- For a change that is not listed, Android makes the activity again,
+             and its web view starts over with the first page it had: a window
+             made small, or the dark theme at sunset, would take the code that
+             waits for approval off the screen. -->
         <activity
             android:name=".WryActivity"
-            android:configChanges="keyboardHidden|orientation|screenSize"
+            android:configChanges="colorMode|density|fontScale|keyboard|keyboardHidden|layoutDirection|locale|navigation|orientation|screenLayout|screenSize|smallestScreenSize|touchscreen|uiMode"
             android:exported="true"
             android:launchMode="singleTask"
             android:windowSoftInputMode="adjustResize">
