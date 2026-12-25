@@ -1145,12 +1145,14 @@ impl Sessions {
             AuditOutcome::Refused(reason.to_string()),
             now,
         );
-        self.audit.record(refused).await.map_err(|error| {
+        let recorded = self.audit.record(refused).await.map_err(|error| {
             SessionError::NotAudited(format!(
                 "the session was ended, but this could not be recorded: {error}"
             ))
-        })?;
-        self.end_approved_by(&record.id, now).await
+        });
+        // Recorded or not, what it approved does not outlive it.
+        let approved = self.end_approved_by(&record.id, now).await;
+        recorded.and(approved)
     }
 
     /// Ends every session that `id` approved, and those they approved in
@@ -1392,16 +1394,17 @@ impl Sessions {
         };
         let removed = outcome == AuditOutcome::Succeeded;
         let done = event(outcome);
-        self.audit.record(done.clone()).await.map_err(|error| {
+        let recorded = self.audit.record(done.clone()).await.map_err(|error| {
             SessionError::NotAudited(format!(
                 "the revocation {} but its result could not be recorded: {error}",
                 done.outcome.slug()
             ))
-        })?;
+        });
         if removed {
+            // Recorded or not, what it approved does not outlive it.
             self.end_approved_by(id, now).await?;
         }
-        Ok(Some(done))
+        recorded.map(|()| Some(done))
     }
 
     fn event(
@@ -2719,19 +2722,21 @@ mod tests {
         assert!(store.session("s").await.unwrap().is_some(), "not revoked");
     }
 
-    /// An audit log that stops being written.
-    #[derive(Default)]
-    struct Stops {
+    /// An audit log that takes so many events more, and then no other.
+    struct Fills {
         inner: MemoryStore,
-        full: std::sync::atomic::AtomicBool,
+        left: std::sync::atomic::AtomicUsize,
     }
 
     #[async_trait]
-    impl AuditLog for Stops {
+    impl AuditLog for Fills {
         async fn record(&self, event: AuditEvent) -> ProviderResult<()> {
-            if self.full.load(std::sync::atomic::Ordering::SeqCst) {
+            let order = std::sync::atomic::Ordering::SeqCst;
+            let left = self.left.load(order);
+            if left == 0 {
                 return Broken.record(event).await;
             }
+            self.left.store(left - 1, order);
             self.inner.record(event).await
         }
         async fn recent(&self, limit: usize) -> ProviderResult<Vec<AuditEvent>> {
@@ -2740,20 +2745,30 @@ mod tests {
     }
 
     #[tokio::test]
-    #[ignore = "does not hold yet: the record comes first, and its failure ends the work"]
-    async fn what_a_copied_session_approved_ends_though_it_cannot_be_recorded() {
-        let store = Arc::new(MemoryStore::default());
-        let audit = Arc::new(Stops::default());
-        let sessions = Sessions::new(store.clone(), audit.clone(), Policy::default(), true);
-        let phone = sessions.open(new("phone", 1, phone(), true), 0).await;
-        let mut laptop = new("laptop", 2, tv(), true);
-        laptop.approved_by = Some("phone".to_string());
-        sessions.open(laptop, 0).await.unwrap();
-        audit.full.store(true, std::sync::atomic::Ordering::SeqCst);
-        let refused = sessions.refuse(&phone.unwrap(), "copied", 1).await;
-        assert!(matches!(refused, Err(SessionError::NotAudited(_))));
-        assert!(store.session("phone").await.unwrap().is_none());
-        assert!(store.session("laptop").await.unwrap().is_none());
+    async fn what_a_session_approved_ends_with_it_though_it_cannot_be_recorded() {
+        // Copied: nothing is recorded. Revoked: only that it was asked.
+        for (how, more) in [("copied", 0), ("revoked", 1)] {
+            let store = Arc::new(MemoryStore::default());
+            let audit = Arc::new(Fills {
+                inner: MemoryStore::default(),
+                left: usize::MAX.into(),
+            });
+            let sessions = Sessions::new(store.clone(), audit.clone(), Policy::default(), true);
+            let opened = sessions.open(new("phone", 1, phone(), true), 0).await;
+            let mut laptop = new("laptop", 2, tv(), true);
+            laptop.approved_by = Some("phone".to_string());
+            sessions.open(laptop, 0).await.unwrap();
+            audit.left.store(more, std::sync::atomic::Ordering::SeqCst);
+            let ended = if how == "copied" {
+                sessions.refuse(&opened.unwrap(), "copied", 1).await
+            } else {
+                sessions.revoke(&phone(), "phone", 1).await.map(|_| ())
+            };
+            assert!(matches!(ended, Err(SessionError::NotAudited(_))), "{how}");
+            for id in ["phone", "laptop"] {
+                assert!(store.session(id).await.unwrap().is_none(), "{how}: {id}");
+            }
+        }
     }
 
     #[tokio::test]
