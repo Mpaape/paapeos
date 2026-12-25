@@ -36,6 +36,22 @@ template{display:none}
 #wall{position:absolute;inset:0;z-index:-1;background:var(--wall) 50% 50%/cover no-repeat,var(--bg)}
 #wall::after{content:"";position:absolute;inset:0;background:var(--veil)}
 #os.mobile #wall{background-position:72% 50%}
+/* the ring round the moon of the approved picture (ADR 88): drawn in the picture's own units, and laid over it by the
+   same rule. Its lines keep their width on the screen. */
+#ring{display:none;position:absolute;inset:0;width:100%;height:100%;overflow:visible;pointer-events:none}
+#os[data-moon] #ring{display:block}
+#ring .hit{pointer-events:all;cursor:pointer}
+#ring .l{vector-effect:non-scaling-stroke}
+#os #ring:focus-visible{outline:none}
+#ring:focus-visible .desenho{filter:drop-shadow(0 0 2px #27e3ff) drop-shadow(0 0 6px #27e3ff)}
+#ring .fresh{animation:fresh .42s var(--ease)}
+@keyframes fresh{from{opacity:.25}}
+/* the server does not answer: nothing on it is a present state */
+#os.quiet #ring .l{stroke:#b4bfe6;stroke-width:1.5;stroke-dasharray:3 4}
+#os.quiet #ring .desenho>path:not(.l,[stroke-dasharray]){display:none}
+/* the ring is the state of the home; over a window the bar says it */
+#os[data-moon]:not(:has(.mapp,.win:not([hidden]))) #b-health{display:none}
+#dials{position:absolute}
 .glass{background:rgb(var(--surf)/var(--ga));-webkit-backdrop-filter:blur(var(--gb)) saturate(1.8);backdrop-filter:blur(var(--gb)) saturate(1.8);box-shadow:var(--neon),var(--spec),var(--sh)}
 @supports not ((backdrop-filter:blur(1px)) or (-webkit-backdrop-filter:blur(1px))){#os .glass,#os .win.on{background:rgb(var(--surf)/.97)}#os .win{background:rgb(var(--surf)/.9)}#os #dock{background:rgb(var(--surf)/.78)}}
 
@@ -100,8 +116,11 @@ template{display:none}
 .ic.g-launcher,.ic.g-search{background:#f4f6f7}
 .pile{--s:56px;width:var(--s);height:var(--s);position:relative;flex:none;display:block}
 .pile>.ic{--s:inherit}
-.bdg{position:absolute;top:-3px;right:-3px;width:18px;height:18px;border-radius:50%;background:var(--warn);color:var(--on-warn);font-size:12px;font-weight:800;line-height:18px;text-align:center;z-index:2;box-shadow:0 1px 3px rgba(0,0,0,.3);font-style:normal}
-.bdg.down{background:#d6334a;color:#fff}
+/* the small dial of an app: its figure, on the night it was drawn for */
+.ic.dl{background:none;box-shadow:none}.ic.dl::after{content:none}.ic.dl svg{width:100%;height:100%}
+#os[data-base="light"] .ic.dl{background:#08070f}#os[data-base="light"] .ic.dl svg{width:88%;height:88%}
+.bdg{position:absolute;top:-6px;right:-6px;width:21px;height:21px;z-index:2}
+.bdg svg{width:100%;height:100%}
 .rm{display:none}
 
 /* ---------- dock ---------- */
@@ -206,8 +225,10 @@ template{display:none}
   position:relative;
   min-height:44px;
 }
-.hi .pile {--s:clamp(38px,5vh,46px);transition:transform .2s var(--ease)}
-.hi .bdg {left:8px;top:6px}
+.hi {--in:14px;--pile:clamp(38px,5vh,46px)}
+.hi:has(.dl) {--pile:50px}
+.hi .pile {--s:var(--pile);transition:transform .2s var(--ease)}
+.hi .bdg {right:auto;left:calc(var(--in) + var(--pile) - 15px);top:calc(50% - var(--pile)/2 - 6px)}
 .nm{font-size:12.5px;font-weight:600;color:var(--on-wall);max-width:92px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;text-shadow:var(--wall-glow)}
 /* How the sign-in of an application stands (ADR 85): words under its name,
    and what is open beside stands out. */
@@ -290,7 +311,7 @@ template{display:none}
 }
 /* The picture darkens once, from 96 above the wordmark to its foot. */
 #os.mobile #workspace::before {
-  content:"";position:absolute;z-index:-1;
+  content:"";position:absolute;z-index:-1;pointer-events:none;
   left:-24px;right:-24px;top:-96px;bottom:-204px;
   background:linear-gradient(180deg,rgb(var(--surf)/0),rgb(var(--surf)/.1) 35px,rgb(var(--surf)/.36) 70px,rgb(var(--surf)/.62) 105px,rgb(var(--surf)/.72) 140px);
 }
@@ -310,29 +331,29 @@ template{display:none}
   display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;
 }
 #os.mobile .group-name small {display:none}
-#os.mobile .hi .pile {--s:36px}
-#os.mobile .hi .bdg {left:36px;top:6px}
+#os.mobile .hi {--in:12px;--pile:36px}
+#os.mobile .hi:has(.dl) {--pile:42px}
 /* The arrow goes to the group's own section, which the group shows as well:
    it stands where the name leaves room for it. */
 #os.mobile .open-section {display:none}
 #os.mobile .group-entry.short .open-section {display:grid;position:absolute;right:0;top:0;bottom:0;width:44px;justify-items:end;padding-right:12px;color:var(--link)}
 #os.mobile .group-entry.short .open-section svg {width:12px;height:12px}
 #os.mobile.edit .group-entry.short .open-section {display:none}
-/* The health of the lab is on the bar when it asks for somebody. */
+/* With no ring, the state is on the bar when it asks for somebody. */
 #os.mobile:is([data-health="up"],[data-health="unknown"]):not(:has(.mapp)) #b-health {display:none}
-#os.mobile #hint {font-size:12px;top:calc(100% + 6px)}
-#os.mobile .pop .grid {grid-template-columns:repeat(3,minmax(0,92px))}
-#os.mobile .pop .gi {min-width:0}
-#os.mobile .pop .nm {max-width:100%}
+/* Whole over the dock, however many lines it takes: the home stands higher while it shows. */
+#os.mobile #hint {position:static;margin-top:8px;font-size:12px;line-height:16px}
+#os.mobile #workspace:has(#hint:not([hidden])) {bottom:104px}
 #os.mobile #dock {left:24px;right:24px;bottom:24px;min-height:72px;gap:4px;padding:0 12px}
 #os.mobile .di {width:48px}
 #os.mobile .di .ic,#os.mobile .di .pile {--s:48px}
-@media (max-width:379px) {#os.mobile .group-entry.short .open-section {display:none}}
+@media (max-width:379px) {#os.mobile .group-entry.short .open-section {display:none}#os.mobile .hi {--in:8px}#os.mobile .hi:has(.dl) {--pile:38px}}
 @media (max-height:700px) {
   #os.desktop #workspace {--group-size:54px;--group-gap:6px}
   #os.desktop .wordmark {font-size:42px}
   #workspace #hint {display:none}
-  #os.mobile #workspace {--group-size:52px;--group-gap:6px}
+  /* Four groups to a page, whole, and one more page. */
+  #os.mobile .pg {grid-template-rows:repeat(2,var(--group-size))}
   /* No room for the whole head of the figure and the wordmark. */
   #os.mobile #workspace .wordmark {display:none}
   #os.mobile #workspace::before {top:0}
@@ -340,8 +361,6 @@ template{display:none}
 @media (max-height:550px) {
   #workspace .wordmark {display:none}
   #os.desktop #workspace {top:52px;transform:none}
-  #os.mobile #workspace {--group-size:44px;--group-gap:4px}
-  #os.mobile .hi .pile {display:none}
   #workspace .page-heading {margin:0}
 }
 @media (max-height:460px) {
@@ -360,92 +379,103 @@ template{display:none}
 .lnk{min-height:44px;min-width:44px;color:var(--link);font-weight:650;display:inline-flex;align-items:center;justify-content:center;gap:4px;border-radius:calc(10px*var(--r,1));padding:0 6px}
 .lnk svg{width:16px;height:16px}
 
-/* an open group: a glass balloon anchored to its one icon, apps in a grid, never fanned */
-.pop{position:absolute;padding:14px 12px 10px;border-radius:calc(28px*var(--r,1));max-width:calc(100% - 20px);max-height:calc(100% - 140px);overflow:auto;animation:fade .16s var(--ease)}
-.pop h2{font-size:13px;font-weight:700;color:var(--ink2s);text-align:center;margin-bottom:6px;letter-spacing:.01em}
-.grid{display:grid;grid-template-columns:repeat(var(--c,4),92px);gap:4px 0;justify-content:center}
-.pop .grid{--c:4}
-.gi{display:flex;flex-direction:column;align-items:center;gap:7px;padding:9px 0 7px;border-radius:calc(18px*var(--r,1));position:relative;min-height:44px}
-.gi .ic{--s:58px}
-.gi .nm{color:var(--ink);text-shadow:none;max-width:88px}
+/* an open group: a panel in the place of the groups, that grows from its tile */
+.pop{position:absolute;display:flex;flex-direction:column;padding:12px 12px 16px;border-radius:var(--r2);background:var(--glass);box-shadow:inset 0 0 0 1px color-mix(in srgb,var(--ink2) 28%,transparent);overflow:auto;scrollbar-width:none;animation:grow .22s var(--folha)}
+@keyframes grow{from{transform:scale(.4);opacity:0}}
+.ly:has(>.pop){animation:none}
+#os.opened #pages>*{opacity:0}
+.pop h2{flex:none;height:28px;font-size:15px;line-height:20px;font-weight:750;text-align:center}
+.grid{display:grid;grid-template-columns:repeat(var(--c,4),minmax(0,92px));gap:8px 4px;justify-content:center}
+.pop .grid{grid-template-columns:repeat(5,minmax(0,1fr))}
+#os.mobile :is(.pop,.lpw) .grid{grid-template-columns:repeat(4,minmax(0,1fr))}
+.gi{display:flex;flex-direction:column;align-items:center;gap:6px;min-width:0;width:100%;min-height:44px;padding:8px 0 4px;border-radius:var(--r1);position:relative}
+.gi .ic{--s:48px}
+.gi .nm{width:100%;max-width:100%;color:var(--ink);text-align:center;text-shadow:none;font-size:13px;line-height:16px;font-stretch:80%}
+.gi .nm.long{font-size:12.5px;font-stretch:66%}
 .gi .si:not(.si-beside){color:var(--ink);text-shadow:none}
 #os.desktop .gi:hover{background:var(--hover)}
-.gi .bdg{right:13px;top:5px}
+.gi .bdg{right:auto;left:calc(50% + 9px);top:2px}
 .pop .gi.more{display:none}
 .pop.all .gi.more{display:flex}
-.pop .all{display:flex;margin:4px auto 0}
+.pop .all{display:flex;margin:auto auto 0}
 .pop.all .all{display:none}
 
+/* ---------- layers with a title (ADR 88): from the foot of a telephone or from its top, a panel on a computer ---------- */
+.ly:has(>.lay){background:rgb(8 7 15/.66)}
+#os.mobile:has(.lay) #bar{z-index:30}
+.lay{position:absolute;right:24px;top:56px;width:420px;max-width:calc(100% - 48px);max-height:calc(100% - 160px);display:flex;flex-direction:column;padding:8px 0 12px;border-radius:var(--r2);background:rgb(var(--surf));color:var(--ink);box-shadow:inset 0 2px var(--acc-hi),var(--sh);animation:lay-in .26s var(--folha)}
+.lay:focus-visible{outline:none}
+@keyframes lay-in{from{transform:translateY(-24px);opacity:0}}
+.lay-h{flex:none;display:flex;align-items:center;justify-content:space-between;height:48px;padding:0 12px 6px 24px}
+.lay-h h2{font-size:22px;line-height:28px;font-weight:760;letter-spacing:-.02em}
+.lay-x{flex:none;display:grid;place-items:center;width:44px;height:44px;border-radius:var(--r1)}.lay-x svg{width:22px;height:22px}
+.lay>:last-child{min-height:0;overflow:auto;padding:0 24px;scrollbar-width:thin}
+.lay .none{padding:14px 0}
+.lay .lnk{justify-content:flex-start;padding:0;font-size:17px;color:var(--ink)}
+.grab{display:none}.grab i{width:40px;height:4px;border-radius:2px;background:color-mix(in srgb,var(--ink2) 50%,transparent)}
+#os.mobile .grab{flex:none;display:grid;place-items:center;width:100%;height:24px;margin:-8px 0 0}
+#os.mobile .lay{left:0;right:0;top:auto;bottom:0;width:auto;max-width:none;max-height:88%;padding:10px 0 calc(16px + env(safe-area-inset-bottom));border-radius:var(--r2) var(--r2) 0 0;animation-name:lay-foot}
+#os.mobile .lay.from-top{top:0;bottom:auto;padding:48px 0 0;border-radius:0 0 var(--r2) var(--r2);box-shadow:inset 0 -2px var(--acc-hi);animation-name:lay-top}
+.from-top .grab{order:9}#os.mobile .from-top .grab{margin:0;height:28px}
+@keyframes lay-foot{from{transform:translateY(100%)}}
+@keyframes lay-top{from{transform:translateY(-100%)}}
+
 /* all apps */
-.lp{background:var(--haze);-webkit-backdrop-filter:blur(44px) saturate(1.5);backdrop-filter:blur(44px) saturate(1.5);overflow:auto}
-.lpc{display:flex;flex-direction:column;align-items:center;padding:70px 40px 120px;min-height:100%}
-.field{position:relative;display:flex;align-items:center;gap:10px;width:360px;max-width:100%;height:46px;padding:0 18px;border-radius:calc(23px*var(--r,1));background:rgb(var(--surf)/.7);box-shadow:0 8px 22px -10px rgba(8,28,36,.35);cursor:text;color:var(--ink)}
-.field svg{width:18px;height:18px;flex:none;color:var(--ink2s)}
-.field input{flex:1;height:100%}
-.field input::placeholder,.q input::placeholder{color:var(--ink2s);opacity:1}
-.field::after{content:"";position:absolute;left:46px;right:22px;bottom:8px;height:2px;border-radius:1px;background:var(--acc);transform:scaleX(0);transform-origin:0 50%;transition:transform .25s var(--ease)}
-.field:focus-within{background:rgb(var(--surf)/.96)}
-.field:focus-within::after{transform:scaleX(1)}
+#os.desktop :is(.lpw,.find){left:50%;right:auto;top:120px;translate:-50% 0;max-height:70%}
+#os.desktop .lpw{width:760px}
+.lpw .grid{grid-template-columns:repeat(6,minmax(0,1fr))}
+#os.mobile .lpw>:last-child{padding:4px 20px 12px}
+
 .seg{display:inline-flex;padding:3px;border-radius:calc(15px*var(--r,1));background:var(--fill)}
 .seg button{min-height:44px;padding:0 15px;border-radius:calc(12px*var(--r,1));font-weight:650;font-size:13.5px}
 .seg button[aria-pressed="true"]{background:rgb(var(--surf));box-shadow:0 1px 4px rgba(8,28,36,.22)}
-.lpm{margin-top:18px;background:rgb(var(--surf)/.55);color:var(--ink)}
-.fgs{display:grid;grid-template-columns:repeat(3,auto);gap:34px 56px;margin-top:34px;align-items:start}
-.fgs.az{display:block}
-.fgs.az .grid{grid-template-columns:repeat(7,104px);gap:10px 0}
-.fg h2{font-size:14px;font-weight:700;color:var(--on-wall);text-shadow:var(--wall-glow);padding-left:14px;margin-bottom:8px}
-.lp .grid{grid-template-columns:repeat(4,96px);gap:10px 0}
-.lp .gi .nm{color:var(--on-wall);text-shadow:var(--wall-glow)}
-.lp .gi[data-hide]{opacity:.55}
-.grab{display:none}
-#os.mobile .lp{background:none;-webkit-backdrop-filter:none;backdrop-filter:none;overflow:visible}
-#os.mobile .lpc{position:absolute;inset:48px 0 0 0;min-height:0;padding:0 10px 20px;border-radius:calc(32px*var(--r,1)) calc(32px*var(--r,1)) 0 0;overflow:auto;animation:rise .34s var(--ease);justify-content:flex-start;background:rgb(var(--surf)/.96);-webkit-backdrop-filter:blur(var(--gb));backdrop-filter:blur(var(--gb))}
-#os.mobile .grab{display:grid;width:100%;height:44px;place-items:center;flex:none}
-.grab i{width:40px;height:5px;border-radius:3px;background:var(--fill2)}
-#os.mobile .fgs{display:flex;flex-direction:column;align-items:stretch;gap:20px;width:100%;margin-top:18px}
-#os.mobile .fg h2{color:var(--ink2s);text-shadow:none;font-size:13px}
-#os.mobile .lp .grid,#os.mobile .fgs.az .grid{grid-template-columns:repeat(4,1fr);width:100%}
-#os.mobile .lp .gi .nm{color:var(--ink);text-shadow:none;font-size:12px}
-#os.mobile .field{width:calc(100% - 16px);flex:none}
 
-/* search */
-.box{position:absolute;left:50%;top:16%;width:620px;max-width:calc(100% - 24px);transform:translateX(-50%);border-radius:calc(26px*var(--r,1));overflow:hidden;animation:drop .22s var(--ease)}
-.q{display:flex;align-items:center;gap:12px;height:62px;padding:0 22px;font-size:20px;cursor:text;box-shadow:inset 0 -2px 0 transparent;transition:box-shadow .2s}
-.q:focus-within{box-shadow:inset 0 -2px 0 var(--acc)}
-.q svg{width:22px;height:22px;flex:none;color:var(--ink2s)}
+/* search: a drawn sign, a name, where it is, and a value against its limit */
+#os.desktop .find{width:640px}#os.mobile .find{min-height:70%}
+.q{display:flex;align-items:center;gap:12px;height:var(--ctl);margin:4px 0 8px;padding:0 16px;border-radius:var(--r1);background:color-mix(in srgb,var(--ink2) 10%,transparent);box-shadow:inset 2px 0 0 var(--acc-hi);font-size:16px;cursor:text}
+#os .q:focus-within{outline:3px solid var(--focus);outline-offset:-3px}
+.q svg{width:20px;height:20px;flex:none;color:var(--acc-hi)}
 .q input{flex:1;height:100%}
-.res{padding:8px;max-height:60vh;overflow:auto}
-.res:empty{display:none}
-.res h3{font-size:12px;font-weight:700;color:var(--ink2s);padding:8px 12px 4px}
-.r{display:flex;align-items:center;gap:12px;width:100%;min-height:48px;padding:6px 12px;border-radius:calc(14px*var(--r,1));font-weight:550}
-.r .ic{--s:34px}
-.r .hint{margin-left:auto;font-size:12.5px;font-weight:600;color:var(--ink2s);display:none}
+.q input::placeholder{color:var(--ink2s);opacity:1}
+.res h3{padding:16px 0 4px;font-size:13px;line-height:20px;font-weight:650;color:var(--ink2s)}
+.r{display:flex;align-items:center;gap:12px;width:100%;min-height:62px;padding:8px;border-radius:var(--r1)}
+.res{margin:0 -8px}.res :is(h3,.none,.lnk){margin-inline:8px}
+.r+.r{box-shadow:0 -1px var(--line)}
+.r .ic{--s:36px}
+.r .ac{width:36px;height:36px;flex:none;display:grid;place-items:center;color:var(--ink2s)}.r .ac svg{width:24px;height:24px}
 .r[aria-selected="true"]{background:var(--sel)}
-.r[aria-selected="true"] .hint{display:block}
-.r .ac{width:34px;height:34px;display:grid;place-items:center;border-radius:calc(9px*var(--r,1));background:var(--fill);flex:none}
-.r .ac svg{width:18px;height:18px}
+.dn{flex:1;min-width:0;display:flex;flex-direction:column}
+.dn b{font-size:17px;line-height:22px;font-weight:680;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.dn small{font-size:13px;line-height:16px;color:var(--ink2s)}
+/* a value against its limit: a tick at the limit, and a hatch past it */
+.vb{position:relative;flex:none;width:60px;height:10px;background:linear-gradient(color-mix(in srgb,var(--ink2) 35%,transparent) 0 0) 0 50%/100% 1px no-repeat}
+.vb i{position:absolute;top:2.75px;height:4.5px}
+.vb .on{background:var(--moon)}.vb .tick{top:1px;height:8px;width:1.5px!important;background:var(--ink)}
+.hatch{background:repeating-linear-gradient(45deg,rgb(8 7 15/.62) 0 1.8px,transparent 1.8px 5px),var(--warn)}
 .none{padding:14px 16px;color:var(--ink2s)}
-#os.mobile .box{inset:48px 0 0 0;width:auto;max-width:none;transform:none;border-radius:calc(32px*var(--r,1)) calc(32px*var(--r,1)) 0 0;animation:rise .3s var(--ease)}
 
-/* notifications, health, menu */
+/* the notices, the state, what is reported, the menu */
 .panel{position:absolute;top:48px;right:10px;width:380px;max-width:calc(100% - 20px);border-radius:calc(26px*var(--r,1));padding:12px 10px 8px;animation:drop .22s var(--ease);max-height:calc(100% - 140px);overflow:auto}
 .panel h2{font-size:20px;font-weight:750;padding:4px 10px 8px}
 #os.mobile .panel{inset:0 0 auto 0;width:auto;max-width:none;padding:56px 10px 12px;border-radius:0 0 calc(34px*var(--r,1)) calc(34px*var(--r,1));max-height:82%}
-.n{display:flex;align-items:center;gap:10px;width:100%;min-height:46px;padding:11px 10px;border-radius:calc(12px*var(--r,1));text-align:left}
-.n+.n{border-top:1px solid var(--fill)}
-.n .mk{width:18px;flex:none;display:flex;justify-content:center}
-.n.unread .mk:empty::before{content:"";width:9px;height:9px;border-radius:50%;background:var(--acc-hi)}
-.n .mk svg{width:18px;height:18px;color:var(--warn)}
-.n>svg{width:16px;height:16px;flex:none;color:var(--link)}
-.nl .day{font-size:13px;font-weight:700;color:var(--ink2s);padding:10px 10px 2px}
-#os.desktop .n:hover{background:var(--hover)}
-.n .tx{flex:1;min-width:0;overflow-wrap:anywhere}
-.n time{display:block;font-size:13px;font-weight:400;color:var(--ink2s)}
-.n.unread .tx{font-weight:650}
-.hb{position:absolute;top:48px;max-width:360px;padding:8px;border-radius:calc(20px*var(--r,1));display:flex;flex-direction:column;animation:drop .2s var(--ease)}
-.hl{display:flex;gap:10px;align-items:center;min-height:44px;padding:8px 10px;border-radius:calc(14px*var(--r,1));font-weight:550;position:relative}
-.hl .bdg{position:static;flex:none}
-#os.desktop a.hl:hover{background:var(--hover)}
+.n{display:grid;grid-template-columns:20px minmax(0,1fr) auto auto;align-items:start;gap:0 8px;width:100%;padding:12px 0 10px;text-align:left}
+.n+.n,.hl+.hl,.n+.lnk,.hl+.lnk{border-top:1px solid var(--line)}
+.n .mk{padding-top:1px}.n .mk svg{width:20px;height:20px}
+.n.unread .mk:empty::before{content:"";display:block;width:8px;height:8px;margin:7px 6px;border-radius:50%;background:var(--acc-hi)}
+.n .tx{font-size:17px;line-height:22px;overflow-wrap:anywhere}
+.n.unread .tx,.hl b{font-weight:680}
+.n .tx small{display:block;font-size:13px;line-height:16px;font-weight:400;color:var(--ink2s)}
+.n time,.hl time{padding-left:8px;font-size:15px;line-height:22px;font-variant-numeric:tabular-nums;color:var(--ink2s);white-space:nowrap}
+#os.desktop :is(button.n,a.hl):hover{background:var(--hover)}
+/* the last 24 hours, now at the right: a stretch for as long as the matter lasted */
+.day24{position:relative;grid-column:1/-1;height:16px;margin-top:8px;background:linear-gradient(color-mix(in srgb,var(--ink2) 40%,transparent) 0 0) 0 50%/100% 1px no-repeat,repeating-linear-gradient(90deg,color-mix(in srgb,var(--ink2) 60%,transparent) 0 1px,transparent 1px calc(25% - .25px)) 0 9px/100% 5px no-repeat}
+.day24 i{position:absolute;min-width:3px;top:5.5px;height:5px;background:var(--ink2s)}
+.day24 .d-down{top:2px;height:12px;border-left:2.5px solid var(--stop);background:linear-gradient(var(--stop) 0 0) 0 50%/100% 2px no-repeat}
+.day24 .d-degraded{top:4.5px;height:7px;background:repeating-linear-gradient(45deg,rgb(8 7 15/.62) 0 1.8px,transparent 1.8px 5px),var(--warn)}
+.day24 .d-unknown{top:7px;height:2px;background:repeating-linear-gradient(90deg,var(--ink2s) 0 5px,transparent 5px 9px)}
+.day24 u{position:absolute;right:-1px;top:5px;width:6px;height:6px;border-radius:50%;background:var(--acc-hi)}
+.hl{display:flex;align-items:flex-start;gap:8px;min-height:48px;padding:12px 0;font-size:17px;line-height:22px}
+.hl svg{flex:none;width:20px;height:20px;margin-top:1px}.hl b{flex:1;min-width:0;overflow-wrap:anywhere}
 .menu{position:absolute;top:46px;left:8px;min-width:240px;padding:6px;border-radius:calc(18px*var(--r,1));animation:drop .18s var(--ease)}
 .menu [role="menuitem"]{display:flex;align-items:center;justify-content:space-between;gap:16px;width:100%;min-height:44px;padding:0 12px;border-radius:calc(10px*var(--r,1));font-size:14px}
 .menu [role="menuitem"]:hover,.menu [role="menuitem"]:focus-visible{background:var(--sel)}
@@ -456,7 +486,7 @@ template{display:none}
 
 /* glitch: once, on opening and closing */
 @keyframes gl{0%{clip-path:inset(44% -20px 46% -20px);translate:-14px 0}25%{clip-path:inset(6% -20px 60% -20px);translate:9px 0}50%{clip-path:inset(55% -20px 4% -20px);translate:-5px 0}75%,100%{clip-path:inset(-60px);translate:0 0}}
-#os[data-motion="glitch"] .box,#os[data-motion="glitch"] .panel,#os[data-motion="glitch"] .menu,#os[data-motion="glitch"] .hb,#os[data-motion="glitch"] .pop{animation:gl .22s steps(1,end)}
+#os[data-motion="glitch"] .panel,#os[data-motion="glitch"] .menu{animation:gl .22s steps(1,end)}
 
 /* ---------- windows (desktop) ---------- */
 #wins{position:absolute;inset:0;z-index:20;pointer-events:none}
@@ -1132,17 +1162,18 @@ input[type=color]{width:52px;height:44px;border-radius:calc(10px*var(--r,1));bac
   border-radius:3px;
   font-family:"Cascadia Code", Consolas, monospace;
 }
-/* The city, counted in its own units as in assets/gate.css: --s is one of them.
+/* The city, counted in its own units as in assets/gate.css: --u is one of them.
    Here the moon is whole, in the middle, and the picture ends in the dark. */
-#os[data-motion="glitch"].mobile #wall {
-  --s:max(calc(100vh/941*.847),calc(100vw/900));
-  background-position:calc(50vw - 1222*var(--s)) 0;
-  background-size:calc(1672*var(--s)) auto;
+#os[data-moon].mobile {--u:max(calc(100vh/941*.847),calc(100vw/900))}
+#os[data-moon].mobile #wall {
+  background-position:calc(50vw - 1222*var(--u)) 0;
+  background-size:calc(1672*var(--u)) auto;
 }
-@supports (height:100svh) {#os[data-motion="glitch"].mobile #wall {--s:max(calc(100svh/941*.847),calc(100vw/900))}}
-#os[data-motion="glitch"].mobile #wall::after {
-  background:linear-gradient(180deg,transparent calc(640*var(--s)),var(--bg) calc(930*var(--s))),var(--veil);
+@supports (height:100svh) {#os[data-moon].mobile {--u:max(calc(100svh/941*.847),calc(100vw/900))}}
+#os[data-moon].mobile #wall::after {
+  background:linear-gradient(180deg,transparent calc(640*var(--u)),var(--bg) calc(930*var(--u))),var(--veil);
 }
+#os[data-moon].mobile #ring {inset:0 auto auto calc(50vw - 1222*var(--u));width:calc(1672*var(--u));height:calc(941*var(--u))}
 /* somebody shown no group: their own applications, or who can give them some */
 .own-apps{justify-content:start}
 .own-none{color:var(--on-wall);text-shadow:var(--wall-glow);max-width:44ch}

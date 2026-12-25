@@ -7,10 +7,12 @@ mod decks;
 mod gauges;
 mod links;
 mod load;
+mod mini;
 mod phase;
 mod playing;
 mod queue;
 mod reach;
+mod ring;
 mod store;
 mod tasks;
 mod trace;
@@ -23,9 +25,13 @@ mod mark;
 #[allow(dead_code)]
 mod svg;
 
+use maud::Html;
+use paapeos_core::model::Health;
 use paapeos_core::presentation::figure::Figure;
 use paapeos_core::presentation::ui::{Block, Screen};
 use serde::Deserialize;
+
+pub(crate) use ring::ring;
 
 /// The kinds with a wide form, by their name in JSON: the shell asks them for
 /// [`Frame::Wide`] on a computer. A painter that draws one adds its kind.
@@ -64,17 +70,38 @@ impl Frame {
     }
 }
 
-/// The figure of `screen` as an SVG document; `None` when it has none, or one
-/// of a kind this build does not know.
-pub(crate) fn of(screen: &Screen, frame: Frame) -> Option<String> {
+/// The figure `screen` holds, of a kind this build knows.
+fn held(screen: &Screen) -> Option<&Figure> {
     screen.blocks.iter().find_map(|block| match block {
         Block::Figure {
             figure: Figure::Unknown,
             ..
         } => None,
-        Block::Figure { figure, .. } => Some(paint(figure, frame)),
+        Block::Figure { figure, .. } => Some(figure),
         _ => None,
     })
+}
+
+/// The small dial of `screen`, without its document; `None` when it has
+/// none, and its app keeps its icon.
+pub(crate) fn dial(screen: &Screen) -> Option<String> {
+    held(screen).and_then(mini::inside)
+}
+
+/// The mark of what has stopped or asks for attention, alone; nothing for
+/// what is in order.
+pub(crate) fn sign(health: Health) -> Html {
+    let state = mark::State::of(Some(health));
+    let drawn = state.map(|state| mark::mark(12.0, 12.0, state, 8.0));
+    Html::from_already_escaped(drawn.map_or_else(String::new, |drawn| {
+        format!(r#"<svg viewBox="0 0 24 24" aria-hidden="true">{drawn}</svg>"#)
+    }))
+}
+
+/// The figure of `screen` as an SVG document; `None` when it has none, or one
+/// of a kind this build does not know.
+pub(crate) fn of(screen: &Screen, frame: Frame) -> Option<String> {
+    held(screen).map(|figure| paint(figure, frame))
 }
 
 /// The same drawing for a page without a script: without the controls over
@@ -90,6 +117,9 @@ pub(crate) fn still(figure: &Figure) -> String {
 
 /// `figure` as an SVG document. The same data gives the same text.
 pub(crate) fn paint(figure: &Figure, frame: Frame) -> String {
+    if frame == Frame::Mini {
+        return mini::mini(figure).unwrap_or_else(|| blank(frame));
+    }
     match figure {
         Figure::Gauges { .. } => blank(frame),
         Figure::Load { .. } => blank(frame),

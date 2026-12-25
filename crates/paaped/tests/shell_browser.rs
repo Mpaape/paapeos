@@ -912,26 +912,29 @@ fn walk(browser: &mut Browser, base: &str, size: &str, phone: bool) {
     shot(browser, "10-topology");
     browser.nothing_went_wrong(&format!("{size}: the topology"));
 
-    // All apps, by function and A to Z.
+    // All apps, in the order of the alphabet.
     browser.open(&format!("{base}/shell"));
     home(browser);
     browser.click("All apps", "#dock [data-sys='launcher']");
     browser.wait_for("All apps", "document.querySelector('#layers .lpw .gi')");
     shot(browser, "11-all-apps");
-    browser.click("A to Z", "#layers .lpm [data-view='az']");
-    browser.wait_for(
-        "All apps from A to Z",
-        "document.querySelector('#layers .fgs[data-view=\"az\"]:not([hidden]) .gi')",
+    let sorted = browser.eval(
+        "(names => names.length > 1 && names.every((name, i) => !i || names[i - 1].localeCompare(name, document.documentElement.lang) <= 0))\
+         ([...document.querySelectorAll('#layers .lpw .gi[data-key]')].map(app => app.dataset.name))",
     );
+    assert_eq!(sorted, true, "{size}: all apps are not in order");
     browser.nothing_went_wrong(&format!("{size}: All apps"));
 
     // Health, then notifications: each a layer of the bar.
     browser.open(&format!("{base}/shell"));
     home(browser);
-    browser.click("health", "#b-health");
+    // The ring says it round the moon, and the bar anywhere else.
+    browser.eval(
+        "document.querySelector(document.querySelector('#os').hasAttribute('data-moon') ? '#ring .hit' : '#b-health').dispatchEvent(new MouseEvent('click', { bubbles: true }))",
+    );
     browser.wait_for(
-        "the health sentence",
-        "document.querySelector('#layers .hb .hl')",
+        "the state in sentences",
+        "document.querySelector('#layers .hb :is(.hl, .none)')",
     );
     shot(browser, "12-health");
     browser.nothing_went_wrong(&format!("{size}: health"));
@@ -2028,9 +2031,9 @@ fn walk_choices(browser: &mut Browser, base: &str) {
         browser.click("the bell", "#b-bell");
         browser.wait_for(
             "a notice, and the way to the choices",
-            "document.querySelector('#layers .nl .n') && document.querySelector('#layers .panel>div>.lnk')",
+            "document.querySelector('#layers .nl .n') && document.querySelector('#layers .nts>div>.lnk')",
         );
-        browser.click("choosing what to be told", "#layers .panel>div>.lnk");
+        browser.click("choosing what to be told", "#layers .nts>div>.lnk");
         browser.wait_for(
             "the news and the choices",
             "document.querySelector('#wins .c-news .card .ct') && document.querySelector('#wins .frm .seg input:checked')",
@@ -4907,7 +4910,7 @@ fn walk_out_and_back(home: &mut Browser, size: (u32, u32)) {
     if size.0 < 721 {
         // A phone's bar has no menu: it is in "All apps", under the system's.
         home.click("All apps", "#dock [data-sys='launcher']");
-        home.click("Sign out", ".lp form[action='/logout'] button");
+        home.click("Sign out", ".lpw form[action='/logout'] button");
     } else {
         home.click("the menu", "#b-brand");
         home.click("Sign out", ".menu form[action='/logout'] button");

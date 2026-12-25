@@ -18,6 +18,7 @@
     navigator.serviceWorker.register('/sw.js', { scope: '/' }).catch(() => {});
   }
   const mqPhone = matchMedia('(max-width: 720px)');
+  const mqShort = matchMedia('(max-width: 720px) and (max-height: 700px)');
   const mqDark = matchMedia('(prefers-color-scheme: dark)');
   const mqStill = matchMedia('(prefers-reduced-motion: reduce)');
   const phone = () => os.classList.contains('mobile');
@@ -183,67 +184,89 @@
     else if (!e.shiftKey && document.activeElement === last) { e.preventDefault(); first.focus(); }
   }
 
-  /* ---------- groups: one icon, a glass balloon with the apps in a grid ---------- */
-  function place(pop, from) {
-    const r = from.getBoundingClientRect(), o = os.getBoundingClientRect();
-    const w = pop.offsetWidth, hgt = pop.offsetHeight;
-    let left = r.left + r.width / 2 - w / 2 - o.left;
-    left = Math.max(10, Math.min(o.width - w - 10, left));
-    let top = from.closest('#dock') ? r.top - o.top - hgt - 14 : r.bottom - o.top + 10;
-    if (top + hgt > o.height - 10) top = Math.max(54, r.top - o.top - hgt - 10);
-    pop.style.left = left + 'px';
-    pop.style.top = Math.max(54, top) + 'px';
+  /* a layer with a title and a way out: from the foot of a telephone, or from its top; a panel on a computer */
+  function sheet(cls, title, body, from, top) {
+    const x = h('button', { class: 'lay-x', type: 'button', 'aria-label': T.close }, lineIcon('M6 6l12 12M18 6 6 18'));
+    x.addEventListener('click', () => closeLayer());
+    const all = document.createDocumentFragment();
+    all.append(h('div', { class: 'grab', 'aria-hidden': 'true' }, h('i')), h('div', { class: 'lay-h' }, h('h2', {}, title), x), body);
+    const box = layer('lay ' + cls + (top ? ' from-top' : ''), all, from, { label: title, modal: true, dim: true });
+    box.setAttribute('tabindex', '-1');
+    return box;
   }
+
+  /* ---------- groups: a panel in the place of the groups, that grows from its tile ---------- */
   function openGroup(id, from) {
     const tpl = document.getElementById('group-' + id);
     if (!tpl) return;
-    const content = tpl.content.cloneNode(true);
+    const content = tpl.content.cloneNode(true), apps = content.querySelectorAll('.gi');
+    if (apps.length === 1 && !(SHELL.editing && SHELL.editing())) { activate(apps[0], from); return; }
     const name = (content.querySelector('h2') || {}).textContent || '';
-    const pop = layer('pop glass', content, from, { label: name });
-    const all = pop.querySelector('.all');
-    if (all) all.addEventListener('click', () => { pop.classList.add('all'); place(pop, from); const m = pop.querySelector('.gi.more'); if (m) m.focus(); });
-    place(pop, from);
-    const first = pop.querySelector('.gi');
-    if (first) first.focus();
-  }
-
-  /* ---------- All apps: by function, or A to Z ---------- */
-  function openLauncher(from) {
-    const content = $('#launcher').content.cloneNode(true);
-    const box = layer('lp', content, from, { label: T.all_apps, modal: true });
-    box.parentElement.classList.add('lp');
-    box.className = 'lpw';
-    const q = box.querySelector('#lp-q');
-    const views = box.querySelectorAll('.fgs');
-    box.querySelectorAll('.lpm button').forEach(b => b.addEventListener('click', () => {
-      box.querySelectorAll('.lpm button').forEach(x => x.setAttribute('aria-pressed', String(x === b)));
-      views.forEach(v => { v.hidden = v.dataset.view !== b.dataset.view; });
-      filter();
-    }));
-    const filter = () => {
-      const words = norm(q.value).split(' ').filter(Boolean);
-      box.querySelectorAll('.gi').forEach(g => { g.hidden = !words.every(w => norm(g.dataset.name + ' ' + g.dataset.words).includes(w)); });
-      box.querySelectorAll('.fg').forEach(f => { f.hidden = !f.querySelector('.gi:not([hidden])'); });
+    const pop = layer('pop', content, from, { label: name, gone: () => { os.classList.remove('opened'); pages.style.minHeight = ''; } });
+    LY.group = id;
+    os.classList.add('opened');
+    /* the home makes room for a group that needs more than the place of the groups has */
+    LY.seat = () => {
+      pages.style.minHeight = '';
+      const o = os.getBoundingClientRect(), place = pages.getBoundingClientRect();
+      pop.style.width = place.width + 'px'; pop.style.minHeight = place.height + 'px';
+      pop.style.maxHeight = place.height + Math.max(0, $('#workspace').getBoundingClientRect().top - o.top - 52) + 'px';
+      pages.style.minHeight = pop.offsetHeight + 'px';
+      const now = pages.getBoundingClientRect(), t = from.getBoundingClientRect();
+      pop.style.left = now.left - o.left + 'px'; pop.style.top = now.top - o.top + 'px';
+      pop.style.transformOrigin = `${t.left + t.width / 2 - now.left}px ${t.top + t.height / 2 - now.top}px`;
     };
-    q.addEventListener('input', filter);
-    box.querySelector('.grab')?.addEventListener('click', () => closeLayer());
-    if (!phone()) q.focus(); else box.querySelector('.lpm button').focus();
+    LY.seat();
+    const all = pop.querySelector('.all');
+    if (all) all.addEventListener('click', () => { pop.classList.add('all'); LY.seat(); const m = pop.querySelector('.gi.more'); if (m) m.focus(); });
+    const first = pop.querySelector('.gi');
+    if (first) first.focus(); else { pop.setAttribute('tabindex', '-1'); pop.focus(); }
+  }
+  addEventListener('resize', () => { if (LY && LY.seat) LY.seat(); });
+
+  /* ---------- All apps, in the order of the alphabet ---------- */
+  function openLauncher(from) {
+    const all = $('#launcher').content.cloneNode(true), grid = all.querySelector('.grid');
+    grid.prepend(...[...grid.querySelectorAll('.gi[data-key]')].sort((a, b) => a.dataset.name.localeCompare(b.dataset.name, DATA.lang)));
+    const box = sheet('lpw', T.all_apps, all, from);
+    (box.querySelector('.gi') || box).focus({ preventScroll: true });
   }
 
-  /* ---------- search: apps, groups and actions, grouped by kind, the best already chosen ---------- */
+  /* ---------- search: apps, machines, pools, groups and actions, by kind, the best already chosen ---------- */
   const norm = s => String(s || '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/\s+/g, ' ').trim();
   const RECENT = 'paapeos.shell.recent';
   const recents = () => { try { return JSON.parse(localStorage.getItem(RECENT)) || []; } catch (e) { return []; } };
   const remember = key => { try { localStorage.setItem(RECENT, JSON.stringify([key, ...recents().filter(k => k !== key)].slice(0, 3))); } catch (e) { } };
+  /* the limits a machine and a pool are measured against */
+  const LIMITS = { cpu: 90, memory: 85, disk: 90, pool: 85 };
+  let machines = [], pools = [];
+  const ready = section => (section && section.state === 'ready' && section.data) || [];
+  const used = (size, free) => (size > 0 && free != null ? (1 - free / size) * 100 : null);
   function index() {
-    const out = [], seen = new Set();
-    $$('#launcher').forEach(t => t.content.querySelectorAll('.gi').forEach(a => {
+    const out = [], seen = new Set(), where = {};
+    $$('template[id^="group-"]').forEach(t => t.content.querySelectorAll('.gi').forEach(a => { where[a.dataset.key] = t.content.querySelector('h2').textContent; }));
+    $$('#launcher').forEach(t => t.content.querySelectorAll('.gi[data-key]').forEach(a => {
       if (seen.has(a.dataset.key)) return; seen.add(a.dataset.key);
-      out.push({ kind: 'app', key: a.dataset.key, name: a.dataset.name, words: a.dataset.words, el: a });
+      const group = where[a.dataset.key];
+      out.push({ kind: 'app', key: a.dataset.key, name: a.dataset.name, words: a.dataset.words, el: a, where: group === a.dataset.name ? null : group });
     }));
+    const app = key => out.find(e => e.key === key);
+    const infra = app('m:infra'), storage = app('m:storage');
+    if (infra) for (const m of machines) {
+      const [value, limit] = [[m.cpu_percent, LIMITS.cpu], [m.memory_percent, LIMITS.memory], [used(m.root_size_bytes, m.root_avail_bytes), LIMITS.disk]]
+        .filter(one => m.up && one[0] != null).sort((a, b) => b[0] / b[1] - a[0] / a[1])[0] || [];
+      out.push({ kind: 'machine', key: 'machine:' + m.name, name: m.name, words: T.kind_machine, el: infra.el, where: infra.name, value, limit });
+    }
+    if (storage) for (const p of pools) out.push({ kind: 'pool', key: 'pool:' + p.machine + '/' + p.name, name: p.name, words: T.kind_pool + ' ' + storage.words, el: storage.el, where: `${storage.name} \u00b7 ${p.machine}`, value: used(p.size_bytes, p.free_bytes), limit: LIMITS.pool });
     $$('#pages [data-group]').forEach(b => out.push({ kind: 'group', key: 'group:' + b.dataset.group, name: b.querySelector('.nm').textContent, words: '', el: b }));
     DATA.actions.forEach(a => out.push({ kind: 'action', key: 'act:' + a.id, name: a.name, words: a.words, id: a.id, icon: a.icon }));
     return out;
+  }
+  /* a value against its limit: what passes it is hatched */
+  function gauge(value, limit) {
+    const part = (cls, from, to) => { const i = h('i', { class: cls }); i.style.left = from + '%'; i.style.width = Math.max(0, to - from) + '%'; return i; };
+    const v = Math.max(0, Math.min(100, value));
+    return h('span', { class: 'vb', 'aria-hidden': 'true' }, part('on', 0, Math.min(v, limit)), v > limit ? part('hatch', limit, v) : null, part('tick', limit, limit));
   }
   function score(entry, words) {
     const name = norm(entry.name), all = name + ' ' + norm(entry.words);
@@ -256,12 +279,15 @@
     const svg = name && tpl ? tpl.content.querySelector(`[data-l="${name}"] svg`) : null;
     return svg ? svg.cloneNode(true) : glyph('#b-brand svg');
   }
-    function openSearch(from) {
-    const input = h('input', { type: 'search', 'aria-label': T.search, placeholder: T.search, autocomplete: 'off', spellcheck: 'false', role: 'combobox', 'aria-expanded': 'true', 'aria-controls': 'search-res', 'aria-autocomplete': 'list' });
-    const q = h('label', { class: 'q' }, glyph('#b-search svg'), input);
+  function openSearch(from) {
+    const input = h('input', { type: 'search', 'aria-label': T.search, placeholder: $('.finder').childNodes[1].textContent, autocomplete: 'off', spellcheck: 'false', role: 'combobox', 'aria-expanded': 'true', 'aria-controls': 'search-res', 'aria-autocomplete': 'list' });
     const res = h('div', { class: 'res', id: 'search-res', role: 'listbox', 'aria-label': T.search });
-    const box = layer('box glass', h('div', {}, q, res), from, { label: T.search, modal: true });
-    const entries = index();
+    const box = sheet('find', T.search, h('div', {}, h('label', { class: 'q' }, glyph('#b-search svg'), input), res), from);
+    let entries = index();
+    if (DATA.lab) api('GET', '/api/v1/storage').then(r => {
+      pools = ready(r.ok && r.body && r.body.pools);
+      if (box.isConnected && pools.length) { entries = index(); if (input.value.trim()) draw(sel); }
+    }).catch(() => null);
     let rows = [], sel = 0;
     const select = i => {
       if (!rows.length) return;
@@ -271,13 +297,14 @@
       rows[sel].scrollIntoView({ block: 'nearest' });
     };
     const row = (entry, n) => {
-      const icon = entry.el ? (entry.el.querySelector('.ic') || h('span')).cloneNode(true) : h('span', { class: 'ac' }, actionIcon(entry.icon));
-      icon.classList && icon.classList.remove('rm');
-      const r = h('button', { class: 'r', role: 'option', id: 'sr-' + n, 'aria-selected': 'false', tabindex: '-1' }, icon, h('span', {}, entry.name), h('span', { class: 'hint' }, entry.kind === 'action' ? '↵' : T.open));
+      const own = entry.el && entry.el.querySelector('.ic');
+      const icon = own ? own.cloneNode(true) : h('span', { class: 'ac' }, actionIcon(entry.icon));
+      const r = h('button', { class: 'r', role: 'option', id: 'sr-' + n, 'aria-selected': 'false', tabindex: '-1' }, icon,
+        h('span', { class: 'dn' }, h('b', {}, entry.name), entry.where ? h('small', {}, entry.where) : null), entry.value != null ? gauge(entry.value, entry.limit) : null);
       r.addEventListener('click', () => run(entry));
       return r;
     };
-    function draw() {
+    function draw(keep) {
       const words = norm(input.value).split(' ').filter(Boolean);
       res.replaceChildren(); rows = [];
       let groups;
@@ -287,7 +314,7 @@
         groups = [[T.recent, recent], [T.suggested, suggested]];
       } else {
         const found = entries.map(e => [score(e, words), e]).filter(x => x[0] > 0).sort((a, b) => b[0] - a[0]).map(x => x[1]);
-        groups = [[T.kind_app, 'app'], [T.kind_group, 'group'], [T.kind_action, 'action']].map(([t, k]) => [t, found.filter(e => e.kind === k).slice(0, 3)]);
+        groups = [[T.kind_app, 'app'], [T.kind_machine, 'machine'], [T.kind_pool, 'pool'], [T.kind_group, 'group'], [T.kind_action, 'action']].map(([t, k]) => [t, found.filter(e => e.kind === k).slice(0, 3)]);
         let left = 8;
         groups = groups.map(([t, l]) => { const cut = l.slice(0, left); left -= cut.length; return [t, cut]; });
       }
@@ -297,13 +324,13 @@
         list.forEach(e => { const r = row(e, rows.length); rows.push(r); res.append(r); });
       }
       if (!rows.length && words.length) {
-        const all = h('button', { class: 'lnk' }, T.all_apps);
+        const all = h('button', { class: 'lnk' }, T.see_apps);
         all.addEventListener('click', () => openLauncher(from));
-        res.append(h('p', { class: 'none' }, T.nothing_for.replace('{query}', input.value.trim()), ' '), all);
+        res.append(h('p', { class: 'none' }, T.nothing_for.replace('{query}', input.value.trim())), all);
       }
-      sel = 0; select(0);
+      select(Number.isInteger(keep) ? keep : 0);
     }
-    input.addEventListener('input', draw);
+    input.addEventListener('input', () => draw());
     input.addEventListener('keydown', e => {
       if (e.key === 'ArrowDown') { e.preventDefault(); select(sel + 1); }
       else if (e.key === 'ArrowUp') { e.preventDefault(); select(sel - 1); }
@@ -314,7 +341,7 @@
     function run(entry) {
       remember(entry.key);
       closeLayer(false);
-      if (entry.kind === 'app') activate(entry.el, from);
+      if (entry.kind === 'app' || entry.kind === 'machine' || entry.kind === 'pool') activate(entry.el, from);
       else if (entry.kind === 'group') { const b = $(`#pages [data-group="${CSS.escape(entry.key.slice(6))}"]`); SHELL.openGroup(entry.key.slice(6), b || from); }
       else action(entry.id, from);
     }
@@ -369,6 +396,8 @@
     const m = getComputedStyle(document.documentElement).getPropertyValue('--motion').trim();
     if (m) os.dataset.motion = mqStill.matches ? 'none' : m;
     os.dataset.base = getComputedStyle(document.documentElement).getPropertyValue('--base').trim();
+    /* the ring goes round the moon of one picture; without it the state stays in the bar */
+    os.toggleAttribute('data-moon', getComputedStyle(document.documentElement).getPropertyValue('--wall').includes('night-city.png'));
   }
   mqStill.addEventListener('change', syncMotion);
   mqDark.addEventListener('change', syncMotion);
@@ -389,14 +418,20 @@
     location.href = el.getAttribute('href');
   }
 
-  /* ---------- the health sentence ---------- */
+  /* ---------- the state of the system in sentences, each with the hour it began, when it was told ---------- */
   function openHealth(from) {
-    const box = layer('hb glass', $('#health').content.cloneNode(true), from, { label: T.health });
-    const r = from.getBoundingClientRect(), o = os.getBoundingClientRect();
-    box.style.right = Math.max(10, o.right - r.right) + 'px';
-    const first = box.querySelector('a,button');
-    (first || box).focus();
-    if (!first) box.setAttribute('tabindex', '-1');
+    const box = sheet('hb', T.health, h('div', {}, $('#health').content.cloneNode(true)), from);
+    const more = box.querySelector('.all');
+    if (more) more.addEventListener('click', () => { const rest = $$('.hl[hidden]', box); rest.forEach(row => { row.hidden = false; }); more.remove(); rest[0].focus(); });
+    (box.querySelector('a') || box).focus({ preventScroll: true });
+    const rows = $$('.hl[data-title]', box);
+    if (DATA.centre && rows.length) api('GET', '/api/v1/notifications?limit=50').then(r => {
+      const last = matters((r.ok && r.body && r.body.notifications) || []).filter(m => m.to == null);
+      for (const row of rows) {
+        const one = last.find(m => m.n.event.title === row.dataset.title && m.n.event.module === row.dataset.module);
+        if (one) { const time = row.querySelector('time'); time.textContent = hour(one.from); time.dateTime = new Date(one.from).toISOString(); }
+      }
+    }).catch(() => null);
   }
 
   /* ---------- system menu ---------- */
@@ -438,14 +473,32 @@
       default: return e.kind || '';
     }
   }
-  /* the day a notice is listed under */
-  function day(at) {
-    const d = new Date(at);
-    if (isNaN(d)) return '';
-    const today = new Date(), yesterday = new Date(Date.now() - 864e5);
-    if (d.toDateString() === today.toDateString()) return T.today;
-    if (d.toDateString() === yesterday.toDateString()) return T.yesterday;
-    return d.toLocaleDateString(DATA.lang, { day: 'numeric', month: 'long' });
+  /* the hour of a moment of the last day, else its date */
+  const DAY = 864e5;
+  const hour = at => (Date.now() - at < DAY ? fmt(new Date(at)) : new Date(at).toLocaleDateString(DATA.lang, { day: 'numeric', month: 'short' }));
+  /* how a notice leaves what it is about: well, or in a state that lasts until a later one; null when it is of a moment */
+  const leaves = e => (e.kind === 'health_changed' ? e.to : e.kind === 'attention_changed' ? (e.over ? 'up' : e.severity) : null);
+  /* the notices, newest first, as matters: each from when it began to when it was over; the notices of one matter are one */
+  function matters(all) {
+    const open = new Map(), out = [];
+    for (const n of all) {
+      const e = n.event || {}, at = Date.parse(e.at), state = leaves(e);
+      if (!state) { out.push({ n, state: needs(e) ? 'degraded' : null, from: at, to: at }); continue; }
+      const key = e.kind + ' ' + (e.key || e.subject), later = open.get(key);
+      if (later && state !== 'up') { later.from = at; continue; }
+      const one = { n, state, from: at, to: state === 'up' ? at : null };
+      open.set(key, one); out.push(one);
+    }
+    return out;
+  }
+  /* the last 24 hours, now at the right, and the stretch of a matter in them */
+  function dayLine(m) {
+    const now = Date.now(), to = m.to == null ? now : m.to;
+    if (!(now - to < DAY)) return null;
+    const x = at => Math.max(0, 100 - (now - at) / DAY * 100);
+    const span = h('i', { class: m.to == null ? 'd-' + m.state : 'd-past' });
+    span.style.left = x(m.from) + '%'; span.style.width = Math.max(0, x(to) - x(m.from)) + '%';
+    return h('span', { class: 'day24', 'aria-hidden': 'true' }, span, m.to == null ? h('u') : null);
   }
   /* an icon that opens something: on the page, or in what is folded away in it */
   const tile = open => { const q = `[data-open="${CSS.escape(open)}"]`; return $(q) || $$('template').map(t => t.content.querySelector(q)).find(Boolean); };
@@ -469,15 +522,12 @@
   }
   /* what needs somebody is marked with more than a dot */
   const needs = e => (e.kind === 'attention_changed' && !e.over) || (e.kind === 'health_changed' && (e.to === 'down' || e.to === 'degraded')) || (e.kind === 'task_finished' && e.state !== 'succeeded' && e.state !== 'cancelled') || (e.kind === 'request_changed' && ['stuck', 'declined', 'failed'].includes(e.state)) || (e.kind === 'device_asking' && !e.over);
-  function notice(n, opener) {
-    const e = n.event || {};
-    const go = leads(e);
-    const mark = h('span', { class: 'mk', 'aria-hidden': 'true' });
-    if (!n.read && needs(e)) { const icon = lineIcon('M12 4 2.8 20h18.4zM12 10v4.5M12 17.4v.1'); icon.setAttribute('class', 'warn'); mark.append(icon); }
-    const d = new Date(e.at);
-    const row = h(go ? 'button' : 'div', { class: 'n' + (n.read ? '' : ' unread'), type: go ? 'button' : null }, mark,
-      h('span', { class: 'tx' }, eventText(n), h('time', { datetime: e.at }, isNaN(d) ? '' : fmt(d))),
-      go ? lineIcon('m9 5 7 7-7 7') : null);
+  function notice(m, opener) {
+    const n = m.n, e = n.event || {}, go = leads(e), at = m.to == null ? m.from : m.to;
+    const said = { down: T.stopped, degraded: T.needs, up: leaves(e) ? T.solved : null }[m.state];
+    const row = h(go ? 'button' : 'div', { class: 'n' + (n.read ? '' : ' unread'), type: go ? 'button' : null },
+      h('span', { class: 'mk' }, m.state ? markIcon(m.state) : null, said ? h('span', { class: 'vh' }, said) : null),
+      h('span', { class: 'tx' }, eventText(n)), h('time', { datetime: e.at }, isNaN(at) ? '' : hour(at)), dayLine(m));
     if (e.kind === 'device_admitted' && kept().approvals.some(a => a.id === e.approval)) row.append(takeBack(T.undo, () => SHELL.undo(e.approval)));
     if (go) row.addEventListener('click', () => {
       /* what opens takes the panel's place in history: one back closes it */
@@ -498,7 +548,7 @@
   }
   function keptRows(all) {
     const told = new Set(all.map(n => (n.event || {}).approval));
-    const row = (title, text, act) => h('div', { class: 'n' }, h('span', { class: 'mk', 'aria-hidden': 'true' }), h('span', { class: 'tx' }, title, h('time', {}, text)), act);
+    const row = (title, text, act) => h('div', { class: 'n' }, h('span', { class: 'mk', 'aria-hidden': 'true' }), h('span', { class: 'tx' }, title, h('small', {}, text)), act);
     return [...kept().invitations.map(i => row(i.title, i.terms, takeBack(T.invite_cancel, () => SHELL.cancel(i.id)))),
       ...kept().approvals.filter(a => a.mine && !told.has(a.id)).map(a => row(T.approved, a.line, takeBack(T.undo, () => SHELL.undo(a.id))))];
   }
@@ -512,25 +562,21 @@
     const list = h('div', { class: 'nl' }, h('p', { class: 'none' }, T.loading));
     const choose = h('button', { class: 'lnk' }, T.choose_notices);
     choose.addEventListener('click', () => { closeLayer(false); action('place:notifications', from); });
-    const box = layer('panel glass', h('div', {}, h('h2', {}, $('#b-bell').getAttribute('aria-label')), list, T.its_own ? h('p', { class: 'none' }, T.its_own) : null, choose), from, { label: $('#b-bell').getAttribute('aria-label') });
-    box.setAttribute('tabindex', '-1'); box.focus();
+    const box = sheet('nts', $('#b-bell').getAttribute('aria-label'), h('div', {}, list, T.its_own ? h('p', { class: 'none' }, T.its_own) : null, choose), from, true);
+    box.focus();
     let limit = 5;
     async function load() {
-      const r = await api('GET', '/api/v1/notifications?limit=' + (limit + 1)).catch(() => null);
+      const r = await api('GET', '/api/v1/notifications?limit=50').catch(() => null);
       list.replaceChildren();
       if (!r || !r.ok) { list.append(h('p', { class: 'none' }, r && r.status === 404 ? T.no_centre : wrong(r))); return; }
       const all = (r.body.notifications || []);
       list.append(...keptRows(all));
       if (!all.length && !list.childElementCount) { list.append(h('p', { class: 'none' }, T.nothing_new)); return; }
-      let under = null;
-      all.slice(0, limit).forEach(n => {
-        const when = day(n.event.at);
-        if (when !== under) { under = when; if (when) list.append(h('h3', { class: 'day' }, when)); }
-        list.append(notice(n, from));
-      });
-      if (all.length > limit) {
-        const more = h('button', { class: 'lnk' }, T.show_more);
-        more.addEventListener('click', () => { limit = 50; load(); });
+      const told = matters(all);
+      told.slice(0, limit).forEach(m => list.append(notice(m, from)));
+      if (told.length > limit) {
+        const more = h('button', { class: 'lnk' }, T.show_more.replace('{count}', told.length - limit));
+        more.addEventListener('click', () => { const at = limit; limit = 50; load().then(() => { const next = $$('.n', list)[at]; if (next && next.matches('button')) next.focus(); }); });
         list.append(more);
       }
     }
@@ -560,25 +606,53 @@
       if (ended) off.replaceChildren(T.signed_out + ' ', h('a', { href: '/login?next=/shell&why=ended' }, T.sign_in));
       else off.textContent = T.no_data_since.replace('{time}', fmt(new Date(lastOk)));
       off.hidden = false;
+      os.classList.add('quiet');
       healthIcon('unknown');
       return;
     }
     lastOk = Date.now();
-    if (quiet) { quiet = false; $('#offline').hidden = true; }
+    if (quiet) { quiet = false; $('#offline').hidden = true; os.classList.remove('quiet'); }
     if (n && n.ok && n.body) { const before = unread; unread = n.body.unread || 0; bellDot(); if (unread > before && SHELL.look) SHELL.look(); }
-    if (DATA.lab && o && o.ok && o.body && o.body.health) healthIcon(o.body.health);
+    const seen = (DATA.lab && o && o.ok && o.body) || {};
+    if (seen.health) healthIcon(seen.health);
+    machines = ready(seen.machines);
+    await current(JSON.stringify(seen.attention || []));
   }
+  /* the ring is drawn again when a state changed, and with it the tiles, the small dials and the sentences:
+     once nothing is open over them */
+  let ringed = null, drawn = null;
+  async function current(attention) {
+    if (document.hidden) return;
+    const r = await fetch('/shell/figure?home=ring', { credentials: 'same-origin' }).catch(() => null);
+    const text = r && r.ok ? await r.text() : null;
+    if (!text) return;
+    if (text !== ringed) {
+      const fresh = new DOMParser().parseFromString(text, 'image/svg+xml').querySelector('.desenho'), ring = $('#ring');
+      if (!fresh) return;
+      const before = ringed; ringed = text;
+      if (before) fresh.classList.add('fresh');
+      ring.querySelector('.desenho').replaceWith(document.adoptNode(fresh));
+      ring.setAttribute('aria-label', new DOMParser().parseFromString(text, 'image/svg+xml').documentElement.getAttribute('aria-label'));
+    }
+    const now = text + attention;
+    if (drawn == null) drawn = now;
+    if (drawn === now || LY || !SHELL.redraw || SHELL.editing()) return;
+    drawn = now;
+    await SHELL.redraw();
+  }
+  const make = (tag, attrs) => { const el = document.createElementNS(svgNS, tag); for (const [k, v] of Object.entries(attrs)) el.setAttribute(k, v); return el; };
+  /* the mark of a state: its shape says it, its colour says it again */
+  const shapes = state => ({
+    degraded: [make('path', { class: 'hw', d: 'M12 4 2.8 19.6h18.4z' }), make('path', { class: 'hi', d: 'M12 9.8v4.4m0 2.9v.1' })],
+    down: [make('circle', { class: 'hx', cx: 12, cy: 12, r: 9.6 }), make('path', { class: 'hi', d: 'm8.6 8.6 6.8 6.8M15.4 8.6l-6.8 6.8' })],
+    unknown: [make('circle', { class: 'hn', cx: 12, cy: 12, r: 8.4 })],
+  }[state] || [make('circle', { class: 'ho', cx: 12, cy: 12, r: 8.4 }), make('path', { class: 'ho', d: 'm8.4 12.3 2.5 2.5 4.7-5' })]);
+  function markIcon(state) { const svg = make('svg', { viewBox: '0 0 24 24', class: 'hg', 'aria-hidden': 'true' }); svg.append(...shapes(state)); return svg; }
   function healthIcon(state) {
     if (os.dataset.health === state && !quiet) return;
     os.dataset.health = state;
     const b = $('#b-health');
-    const svg = b.querySelector('svg');
-    const make = (tag, attrs) => { const el = document.createElementNS(svgNS, tag); for (const [k, v] of Object.entries(attrs)) el.setAttribute(k, v); return el; };
-    svg.replaceChildren(...({
-      degraded: [make('path', { class: 'hw', d: 'M12 4 2.8 19.6h18.4z' }), make('path', { class: 'hi', d: 'M12 9.8v4.4m0 2.9v.1' })],
-      down: [make('circle', { class: 'hx', cx: 12, cy: 12, r: 9.6 }), make('path', { class: 'hi', d: 'm8.6 8.6 6.8 6.8M15.4 8.6l-6.8 6.8' })],
-      unknown: [make('circle', { class: 'hn', cx: 12, cy: 12, r: 8.4 })],
-    }[state] || [make('circle', { class: 'ho', cx: 12, cy: 12, r: 8.4 }), make('path', { class: 'ho', d: 'm8.4 12.3 2.5 2.5 4.7-5' })]));
+    b.querySelector('svg').replaceChildren(...shapes(state));
     b.setAttribute('aria-label', T.health + ': ' + (T['health_' + state] || state));
   }
   setInterval(poll, 30000);
@@ -597,7 +671,19 @@
 
   /* ---------- pages and dots ---------- */
   const pages = $('#pages');
+  /* a short telephone has room for four groups: the same ones, in the same order, on pages of four. Each
+     remembers the page the person gave it (its data-p), which is what is kept */
+  function pack() {
+    const of = $$('.pg', pages), entries = $$('.group-entry', pages);
+    if (!pages.querySelector('[data-p]')) of.forEach((pg, i) => $$('.group-entry', pg).forEach(g => { g.dataset.p = i; }));
+    const want = [];
+    entries.forEach((g, i) => { const at = mqShort.matches ? Math.floor(i / 4) : +g.dataset.p; (want[at] = want[at] || []).push(g); });
+    const full = want.filter(Boolean);
+    if (!full.length || (full.length === of.length && full.every((list, i) => list.every(g => g.parentElement === of[i])))) return;
+    pages.replaceChildren(...full.map((list, i) => { const pg = h('section', { class: 'pg', 'aria-label': T.page.replace('{n}', i + 1) }); pg.append(...list); return pg; }));
+  }
   function drawDots() {
+    pack();
     const dots = $('#dots'), n = $$('.pg', pages).length;
     dots.replaceChildren();
     if (n < 2) return;
@@ -620,6 +706,8 @@
     pages.scrollBy({ left: Math.sign(e.deltaY) * pages.clientWidth });
   }, { passive: false });
 
+  mqShort.addEventListener('change', drawDots);
+
   /* ---------- the one hint of the first run ---------- */
   const HINT = 'paapeos.shell.hint';
   try { if (!localStorage.getItem(HINT) && $('#pages [data-group]')) { const hint = $('#hint'); if (mqPhone.matches) hint.textContent = hint.dataset.phone; hint.hidden = false; } } catch (e) { }
@@ -639,19 +727,23 @@
       e.preventDefault(); dropHint();
       if (app.dataset.open === 'none') return;
       const from = LY ? LY.opener : app;
+      /* what a group opened goes back to it */
+      SHELL.within = LY && LY.group;
       if (app.dataset.open !== 'url' && LY) {
         /* the app takes the layer's place in history: one back closes it */
         SHELL.carry = LY.step && phone();
         closeLayer(false, SHELL.carry);
       }
       activate(app, from || app);
+      SHELL.within = null;
       if (SHELL.carry) { SHELL.carry = false; if (SHELL.dropStep) SHELL.dropStep(); }
       return;
     }
   });
   $('#b-search').addEventListener('click', e => openSearch(e.currentTarget));
   $('#b-brand').addEventListener('click', e => openMenu(e.currentTarget));
-  $('#b-health').addEventListener('click', e => openHealth(e.currentTarget));
+  for (const b of [$('#b-health'), $('#ring')]) b.addEventListener('click', () => openHealth(b));
+  $('#ring').addEventListener('keydown', e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); openHealth($('#ring')); } });
   if ($('#b-bell')) $('#b-bell').addEventListener('click', e => openBell(e.currentTarget));
   document.addEventListener('keydown', e => {
     trap(e);
@@ -676,12 +768,12 @@
   swipe($('#dock'), { up: () => openLauncher($('#dock [data-sys="launcher"]')) });
   swipe(pages, { up: () => openLauncher($('#dock [data-sys="launcher"]')), down: () => openSearch($('#dock [data-sys="search"]')) });
   if ($('#b-bell')) swipe($('#bar'), { down: () => openBell($('#b-bell')) });
-  /* a sheet goes away when pulled down by its grip */
+  /* a sheet goes away when its grip is pulled to the edge it came from */
   $('#layers').addEventListener('touchstart', e => {
     const grab = e.target.closest('.grab');
     if (!grab) return;
-    const y0 = e.touches[0].clientY;
-    const end = ev => { grab.removeEventListener('touchend', end); if (ev.changedTouches[0].clientY - y0 > 60) closeLayer(); };
+    const y0 = e.touches[0].clientY, way = grab.closest('.from-top') ? -1 : 1;
+    const end = ev => { grab.removeEventListener('touchend', end); if ((ev.changedTouches[0].clientY - y0) * way > 70) closeLayer(); };
     grab.addEventListener('touchend', end, { passive: true });
   }, { passive: true });
   /* back: each layer, window or sheet opened is one step of the browser's history */
@@ -2036,10 +2128,12 @@
     if (S.phone() && S.dropStep) S.dropStep(win.views.length && trayOf(topView(win).node) ? 2 : 1);
     if (win.from && win.from.isConnected) win.from.focus({ preventScroll: true });
   }
+  /* out of an app that a group opened, back is that group */
+  function toGroup(win) { if (win.within && !W.size && document.getElementById('group-' + win.within)) S.openGroup(win.within, $(`#pages [data-group="${CSS.escape(win.within)}"]`) || $('#pages')); }
   /* one level up by a button or a key, or out of the window: the step it took goes with it */
   function level(win) {
     const views = win.views.length;
-    if (!backIn(win)) closeWin(win);
+    if (!backIn(win)) { closeWin(win); if (!W.has(win.key)) toGroup(win); }
     else if (win.views.length < views && S.phone() && S.dropStep) S.dropStep();
   }
   function backButton(win) {
@@ -2069,7 +2163,7 @@
     const close = h('button', { class: 'wc', 'aria-label': T.close }, S.glyph('#b-done svg'));
     close.replaceChildren(xIcon());
     const min = h('button', { class: 'wc', 'aria-label': T.minimize }, minusIcon());
-    const win = { key, id: ++made, name, tile, from, views: [] }, phone = S.phone();
+    const win = { key, id: ++made, name, tile, from, within: S.within, views: [] }, phone = S.phone();
     const back = backButton(win);
     const title = h('span', { class: 'tt' });
     /* on a phone the title is alone, and the way back is under the thumb */
@@ -2227,7 +2321,7 @@
       mayLeave(win, () => { if (!backIn(win)) closeWin(win, true); else if (S.phone() && S.dropStep) S.dropStep(); });
       return;
     }
-    if (!backIn(win)) { W.delete(win.key); win.el.remove(); dockMark(); $('#appname').textContent = ''; if (win.from && win.from.isConnected) win.from.focus(); }
+    if (!backIn(win)) { W.delete(win.key); win.el.remove(); dockMark(); $('#appname').textContent = ''; if (win.from && win.from.isConnected) win.from.focus(); toGroup(win); }
   };
   S.escape = () => {
     const win = [...W.values()].filter(w => !w.el.hidden && w.el.classList.contains('on'))[0];
@@ -2451,7 +2545,9 @@
   /* the arrangement as it is drawn now: what the person sees is what is kept */
   function current() {
     const a = JSON.parse(JSON.stringify(S.prefs().arrangement || {}));
-    a.pages = $$('#pages .pg').map(pg => $$('[data-group]', pg).map(g => g.dataset.group));
+    a.pages = [];
+    for (const g of $$('#pages .group-entry')) (a.pages[+g.dataset.p] = a.pages[+g.dataset.p] || []).push(g.querySelector('[data-group]').dataset.group);
+    a.pages = a.pages.filter(Boolean);
     a.dock = $$('#dock > .di.mv[data-key]').map(d => d.dataset.key);
     for (const k of ['groups', 'hidden']) a[k] = a[k] || [];
     for (const k of ['names', 'places', 'order']) a[k] = a[k] || {};
@@ -2470,15 +2566,17 @@
     const r = await fetch('/shell', { credentials: 'same-origin', headers: { accept: 'text/html' } }).catch(() => null);
     if (!r || !r.ok) return;
     const doc = new DOMParser().parseFromString(await r.text(), 'text/html');
-    for (const sel of ['#pages', '#dock']) { const fresh = doc.querySelector(sel); if (fresh) $(sel).replaceChildren(...[...fresh.childNodes].map(n => document.adoptNode(n))); }
-    $$('template[id^="group-"], template#launcher').forEach(t => t.remove());
-    const anchor = $('#launcher-anchor') || $('#layers');
-    doc.querySelectorAll('template[id^="group-"], template#launcher').forEach(t => $('#os').append(document.adoptNode(t)));
+    const held = document.activeElement, at = held && held.closest('#pages, #dock');
+    const again = at && (held.dataset.group ? `[data-group="${CSS.escape(held.dataset.group)}"]` : held.dataset.key ? `[data-key="${CSS.escape(held.dataset.key)}"]` : null);
+    for (const sel of ['#pages', '#dock', '#dials']) { const fresh = doc.querySelector(sel); if (fresh) $(sel).replaceChildren(...[...fresh.childNodes].map(n => document.adoptNode(n))); }
+    $$('template[id^="group-"], template#launcher, template#health').forEach(t => t.remove());
+    doc.querySelectorAll('template[id^="group-"], template#launcher, template#health').forEach(t => $('#os').append(document.adoptNode(t)));
     if (S.dockMark) S.dockMark();
     if (S.drawDots) S.drawDots();
     mark();
-    void anchor;
+    if (again && !held.isConnected) { const one = $(at.id === 'dock' ? '#dock ' + again : '#pages ' + again); if (one) one.focus({ preventScroll: true }); }
   }
+  S.redraw = redraw;
   function mark() {
     $$('#dock .mv, #pages .mv, #layers .pop .mv').forEach((el, i) => {
       el.classList.toggle('wobble', ED);
@@ -2614,7 +2712,7 @@
     if (!ic) return;
     const ghost = h('div', { class: 'ghost', 'aria-hidden': 'true' }, ic.cloneNode(true));
     document.body.append(ghost);
-    DR = { el, ghost, key: el.dataset.key, group: el.dataset.group, from: el.closest('#dock') ? 'dock' : el.closest('.pop') ? 'pop' : el.closest('.lp') ? 'launcher' : 'home', popGroup: S.openGroupId };
+    DR = { el, ghost, key: el.dataset.key, group: el.dataset.group, from: el.closest('#dock') ? 'dock' : el.closest('.pop') ? 'pop' : el.closest('.lpw') ? 'launcher' : 'home', popGroup: S.openGroupId };
     el.classList.add('held');
     os.classList.add('dragging');
     /* from a group or All apps the destination is the home: get the layer out of the way */
@@ -2640,7 +2738,7 @@
     if (docked) return { kind: 'dock', el: docked, before: docked.dataset.key };
     if (under.closest('#dock')) return { kind: 'dock', el: null, before: null };
     const page = under.closest('#pages .pg');
-    if (page) return { kind: 'page', el: null, page: $$('#pages .pg').indexOf(page) };
+    if (page) return { kind: 'page', el: null, page: +((page.querySelector('.group-entry') || { dataset: {} }).dataset.p || 0) };
     return { kind: 'wall', el: null };
   }
   function finish(x, y) {
@@ -2681,11 +2779,11 @@
       });
     }
   }
-  const draggable = el => ED && el && (el.dataset.key || el.dataset.group) && el.matches('.mv, .lp .gi');
+  const draggable = el => ED && el && (el.dataset.key || el.dataset.group) && el.matches('.mv, .lpw .gi');
   /* mouse and pen */
   os.addEventListener('pointerdown', e => {
     if (e.pointerType === 'touch' || e.button !== 0) return;
-    const el = e.target.closest('.mv, .lp .gi');
+    const el = e.target.closest('.mv, .lpw .gi');
     if (!draggable(el) || e.target.closest('.rm')) return;
     e.preventDefault(); /* no native link drag: the shell moves it */
     const x0 = e.clientX, y0 = e.clientY;
@@ -2697,7 +2795,7 @@
      so an app found below the fold of All apps is dragged out after scrolling */
   let hold = null;
   os.addEventListener('touchstart', e => {
-    const el = e.target.closest('.mv, .lp .gi');
+    const el = e.target.closest('.mv, .lpw .gi');
     if (!el || (!ED && !el.matches('.mv')) || e.target.closest('.rm')) return;
     const t = e.touches[0], x0 = t.clientX, y0 = t.clientY;
     clearTimeout(hold && hold.timer);

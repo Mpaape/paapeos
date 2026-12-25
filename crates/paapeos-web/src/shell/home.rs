@@ -10,6 +10,7 @@
 
 use super::icons;
 use paapeos_app::sign_in::{Of, SignIn};
+use paapeos_core::api::Attention;
 use paapeos_core::apps::{AppState, InstalledApp};
 use paapeos_core::model::{App, Audience, Health, Module, Principal, SignInMark};
 use paapeos_core::sections::SectionCatalog;
@@ -95,6 +96,16 @@ impl Group {
     pub(crate) fn mark(&self, items: &[Item]) -> Option<Health> {
         worst(self.items.iter().filter_map(|i| items[*i].health))
     }
+
+    /// The app that stands for the group on its tile: the first one, or the
+    /// first in the worst state when one needs somebody.
+    pub(crate) fn face<'a>(&self, items: &'a [Item]) -> Option<&'a Item> {
+        let mark = self.mark(items);
+        self.items
+            .iter()
+            .map(|i| &items[*i])
+            .find(|item| mark.is_none() || item.health == mark)
+    }
 }
 
 /// The mark of the entry whose rule is of what `is` recognises.
@@ -128,6 +139,42 @@ pub(crate) struct Home {
     pub dock: Vec<usize>,
     /// Apps taken off the home screen (still in "All apps").
     pub hidden: Vec<usize>,
+    /// The small dials of the apps whose screen has a figure (ADR 88), by
+    /// key, each without its document.
+    pub dials: BTreeMap<String, String>,
+}
+
+/// The most things the ring tells apart; past them, a piece is a group.
+const RING_MAX: usize = 60;
+
+impl Home {
+    /// The state of everything the home watches, in the order the person
+    /// gave it: page by page, group by group, app by app, and last what no
+    /// group holds. The order changes only when they move something.
+    pub(crate) fn watched(&self) -> Vec<Health> {
+        let groups = self.pages.iter().flatten().map(|g| &self.groups[*g].items);
+        let grouped: Vec<Vec<usize>> = groups.cloned().collect();
+        let rest = (0..self.items.len())
+            .filter(|i| !grouped.iter().flatten().any(|one| one == i))
+            .collect();
+        let states: Vec<Vec<Health>> = grouped
+            .into_iter()
+            .chain([rest])
+            .map(|group| {
+                let of = |i: usize| self.items[i].health;
+                group.into_iter().filter_map(of).collect()
+            })
+            .collect();
+        if states.iter().map(Vec::len).sum::<usize>() <= RING_MAX {
+            return states.concat();
+        }
+        let whole = |group: Vec<Health>| {
+            let read = group.contains(&Health::Up);
+            let calm = if read { Health::Up } else { Health::Unknown };
+            (!group.is_empty()).then(|| worst(group.into_iter()).unwrap_or(calm))
+        };
+        states.into_iter().filter_map(whole).collect()
+    }
 }
 
 /// Everything the home screen is built from.
@@ -143,6 +190,8 @@ pub(crate) struct Sources<'a> {
     pub apps: &'a [App],
     /// The installed apps.
     pub installed: &'a [InstalledApp],
+    /// What needs a person; `None` when the overview did not answer.
+    pub attention: Option<&'a [Attention]>,
     /// The applications of `[forward_auth.apps]` the caller sees.
     pub sign_ins: &'a [SignIn],
     /// The translated name of the infrastructure map.
@@ -251,6 +300,49 @@ fn group_of_module(sections: &SectionCatalog, module: Module) -> Option<String> 
         .iter()
         .find(|s| s.module == Some(module))
         .map(|s| s.id.as_str().to_string())
+}
+
+/// Whether `item` is the app of the service `id`.
+pub(crate) fn is_service(item: &Item, id: &str) -> bool {
+    item.key.strip_prefix("svc:") == Some(&slug(id))
+}
+
+/// The state of the lab's own modules, for whoever is told of it: that of
+/// what needs attention in each. One that no service feeds is not watched
+/// until something in it does. What a service's own app says already is said
+/// there alone, and what no app of the home shows is said by the services.
+fn watch(items: &mut [Item], src: &Sources<'_>) {
+    let read = if src.attention.is_some() {
+        Health::Up
+    } else {
+        Health::Unknown
+    };
+    for item in items.iter_mut() {
+        if let Open::Module(module) = item.open {
+            let feeds = |one: &ServiceStatus| one.service.modules.contains(&module);
+            if item.key.starts_with("m:") && src.services.iter().any(feeds) {
+                item.health = Some(read);
+            }
+        }
+    }
+    for one in src.attention.unwrap_or_default() {
+        let told = |item: &Item| {
+            let of = one.source.as_deref().is_some_and(|id| is_service(item, id));
+            of && worst(item.health.into_iter()).is_some()
+        };
+        if items.iter().any(told) {
+            continue;
+        }
+        let module = format!("m:{}", one.module.slug());
+        let at = items
+            .iter()
+            .position(|item| item.key == module)
+            .or_else(|| items.iter().position(|item| item.key == "sys:services"));
+        if let Some(at) = at {
+            let both = items[at].health.into_iter().chain([one.severity]);
+            items[at].health = worst(both).or(Some(read));
+        }
+    }
 }
 
 /// Builds the apps and groups, then arranges them as `arrangement` says.
@@ -517,6 +609,9 @@ pub(crate) fn build(src: &Sources<'_>, arrangement: &Arrangement) -> Home {
             sign_in: None,
         });
     }
+    if lab {
+        watch(&mut items, src);
+    }
     for own in &arrangement.groups {
         groups.push(Group {
             id: own.id.clone(),
@@ -600,6 +695,7 @@ pub(crate) fn build(src: &Sources<'_>, arrangement: &Arrangement) -> Home {
         pages,
         dock,
         hidden,
+        dials: BTreeMap::new(),
     }
 }
 
@@ -644,6 +740,7 @@ mod tests {
                 services,
                 apps,
                 installed: &[],
+                attention: Some(&[]),
                 sign_ins: &[],
                 topology_name: "Topologia do lab",
                 titles_name: None,
@@ -658,6 +755,113 @@ mod tests {
             },
             arrangement,
         )
+    }
+
+    /// What the overview says needs a person, in `module`, from `source`.
+    fn attention(module: Module, severity: Health, source: Option<&str>) -> Attention {
+        Attention {
+            kind: paapeos_core::api::AttentionKind::Alert,
+            severity,
+            title: "alfa".into(),
+            detail: "memory over its limit".into(),
+            module,
+            suggestion: None,
+            source: source.map(Into::into),
+        }
+    }
+
+    /// A home whose services have these states, and what the overview said.
+    fn watching(states: &[Health], attention: Option<&[Attention]>) -> Home {
+        let services: Vec<ServiceStatus> = states
+            .iter()
+            .enumerate()
+            .map(|(i, health)| ServiceStatus {
+                health: *health,
+                ..service(&format!("alfa-{i:02}"), "http", Module::Infra, None)
+            })
+            .collect();
+        build(
+            &Sources {
+                lang: "pt",
+                sections: &catalog(),
+                services: &services,
+                apps: &[],
+                installed: &[],
+                attention,
+                sign_ins: &[],
+                topology_name: "Topologia",
+                titles_name: None,
+                requests_name: None,
+                own_names: ("Serviços", "Ajustes", "Dispositivos", "Aprovar"),
+                caller: None,
+            },
+            &Arrangement::default(),
+        )
+    }
+
+    #[test]
+    fn a_home_watches_its_apps_and_the_modules_something_feeds() {
+        let states = [Health::Up, Health::Down, Health::Unknown];
+        // The module comes first in its group, then its services.
+        let built = watching(&states, Some(&[]));
+        let all = [Health::Up, Health::Up, Health::Down, Health::Unknown];
+        assert_eq!(built.watched(), all);
+        // Without the overview nobody knows how the module is.
+        let built = watching(&states, None);
+        assert_eq!(built.watched()[0], Health::Unknown);
+        assert_eq!(built.watched().len(), 4);
+    }
+
+    #[test]
+    fn what_needs_attention_is_on_the_home_once() {
+        let of = |attention: &[Attention]| watching(&[Health::Up, Health::Down], Some(attention));
+        let state = |built: &Home, key: &str| {
+            let item = built.items.iter().find(|item| item.key == key);
+            item.unwrap().health
+        };
+        let infra = |severity, source| attention(Module::Infra, severity, source);
+        // In its module, the worst of them.
+        let built = of(&[
+            infra(Health::Degraded, None),
+            infra(Health::Down, Some("alfa-00")),
+            infra(Health::Degraded, None),
+        ]);
+        assert_eq!(state(&built, "m:infra"), Some(Health::Down));
+        // The app of the service says it already.
+        let built = of(&[infra(Health::Down, Some("alfa-01"))]);
+        assert_eq!(state(&built, "m:infra"), Some(Health::Up));
+        // One no app shows is said by the services, and never lost.
+        let built = of(&[attention(Module::Apps, Health::Degraded, None)]);
+        assert_eq!(state(&built, "sys:services"), Some(Health::Degraded));
+        assert!(built.watched().contains(&Health::Degraded));
+        // A module nothing feeds is watched once something in it needs it.
+        let built = of(&[]);
+        assert_eq!(state(&built, "m:storage"), None);
+        let built = of(&[attention(Module::Storage, Health::Degraded, None)]);
+        assert_eq!(state(&built, "m:storage"), Some(Health::Degraded));
+    }
+
+    #[test]
+    fn past_sixty_things_a_piece_of_the_ring_is_a_group() {
+        assert_eq!(watching(&[Health::Up; 59], Some(&[])).watched().len(), 60);
+        let mut states = [Health::Up; 60];
+        states[7] = Health::Degraded;
+        let built = watching(&states, Some(&[]));
+        assert_eq!(built.watched(), [Health::Degraded]);
+    }
+
+    #[test]
+    fn a_tile_shows_the_app_that_needs_somebody() {
+        let face = |states: &[Health]| {
+            let built = watching(states, Some(&[]));
+            let group = built.groups.iter().find(|group| group.id == "infra");
+            group.unwrap().face(&built.items).unwrap().key.clone()
+        };
+        assert_eq!(face(&[Health::Up; 3]), "m:infra");
+        assert_eq!(
+            face(&[Health::Degraded, Health::Down, Health::Down]),
+            "svc:alfa-01"
+        );
     }
 
     #[test]
@@ -795,6 +999,7 @@ mod tests {
                 services: &services,
                 apps: &apps,
                 installed: &[],
+                attention: Some(&[]),
                 sign_ins: &[],
                 topology_name: "Topology",
                 titles_name: Some("Films and series"),
@@ -877,6 +1082,7 @@ mod tests {
                 services: &[],
                 apps: &[],
                 installed: &[],
+                attention: Some(&[]),
                 sign_ins: &[],
                 topology_name: "Topologia do lab",
                 titles_name: Some("Filmes e séries"),

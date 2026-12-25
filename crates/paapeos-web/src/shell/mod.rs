@@ -28,6 +28,7 @@ use axum::response::{IntoResponse, Response};
 use axum::{Extension, Json};
 use maud::{html, Html};
 use paapeos_core::model::{Module, Principal};
+use paapeos_core::presentation::i18n::Lang;
 use paapeos_core::presentation::palette::Rgb;
 use paapeos_core::presentation::ui::{Screen, Target};
 use paapeos_core::shell::prefs::{Prefs, PrefsError, SERVER_THEME};
@@ -558,15 +559,25 @@ pub(crate) async fn logo(State(state): State<Shared>, Path(file): Path<String>) 
     }
 }
 
-/// Whose figure is asked for: a module's, or that of a screen of an app.
+/// Whose figure is asked for: a module's, that of a screen of an app, or the
+/// ring of the home.
 #[derive(Deserialize)]
 pub(crate) struct FigureQuery {
+    home: Option<Part>,
     module: Option<String>,
     app: Option<String>,
     screen: Option<String>,
     item: Option<String>,
     #[serde(default)]
     frame: figures::Frame,
+}
+
+/// A drawing of the home that is asked for by itself.
+#[derive(Clone, Copy, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "snake_case")]
+enum Part {
+    /// The state of everything it watches.
+    Ring,
 }
 
 impl FigureQuery {
@@ -587,7 +598,7 @@ impl FigureQuery {
 
 /// `GET /shell/figure?module=` or `?app=&screen=&item=`, with `&frame=`: the
 /// figure of that screen (ADR 88), built for whoever asks and refused as the
-/// screen is.
+/// screen is. With `?home=ring`, the ring of their home.
 pub(crate) async fn figure(
     State(state): State<Shared>,
     Extension(caller): Extension<Caller>,
@@ -596,6 +607,12 @@ pub(crate) async fn figure(
 ) -> Response {
     if !enabled(&state) {
         return off();
+    }
+    let lang = crate::lang_from(&headers, state.server.default_lang);
+    if let (Some(Part::Ring), None, None) = (asked.home, &asked.module, &asked.app) {
+        let watched = read_home(&state, &caller, lang).await.home.watched();
+        let name = page::state_of(&state.i18n, lang, &watched);
+        return svg(figures::ring(&watched, &name));
     }
     let frame = asked.frame;
     let Some(target) = asked.target() else {
@@ -609,7 +626,6 @@ pub(crate) async fn figure(
     if !shown {
         return crate::controllers::api::not_shown();
     }
-    let lang = crate::lang_from(&headers, state.server.default_lang);
     let asker = caller.asker();
     let texts = state.texts_as(lang, &asker);
     let place = crate::controllers::pages::place_screen(&state, &caller, &texts, &target);
@@ -621,16 +637,17 @@ pub(crate) async fn figure(
 
 /// The figure of `screen` as the answer to a request.
 pub(crate) fn drawn(screen: &Screen, frame: figures::Frame) -> Response {
-    let Some(svg) = figures::of(screen, frame) else {
-        return no_figure();
-    };
+    figures::of(screen, frame).map_or_else(no_figure, svg)
+}
+
+fn svg(drawing: String) -> Response {
     (
         [
             (header::CONTENT_TYPE, "image/svg+xml"),
             (header::CACHE_CONTROL, "no-store"),
             (header::CONTENT_SECURITY_POLICY, SVG_POLICY),
         ],
-        svg,
+        drawing,
     )
         .into_response()
 }
@@ -669,18 +686,18 @@ async fn devices_of(state: &Shared, caller: &Caller, headers: &HeaderMap) -> Opt
     })
 }
 
-/// `GET /shell`: the shell, drawn from what the API knows for this caller.
-/// Each source has the page's deadline; one that does not answer in time
-/// is drawn as unknown, never made up.
-pub(crate) async fn shell_page(
-    State(state): State<Shared>,
-    Extension(caller): Extension<Caller>,
-    headers: HeaderMap,
-) -> Response {
-    if !enabled(&state) {
-        return StatusCode::NOT_FOUND.into_response();
-    }
-    let lang = crate::lang_from(&headers, state.server.default_lang);
+/// What the home of one caller is drawn from.
+struct Read {
+    prefs: Prefs,
+    kept: bool,
+    services: Vec<paapeos_core::service::ServiceStatus>,
+    overview: Option<paapeos_core::api::Overview>,
+    home: home::Home,
+}
+
+/// Reads what the home of `caller` shows. Each source has the page's
+/// deadline; one that does not answer in time is unknown, never made up.
+async fn read_home(state: &Shared, caller: &Caller, lang: Lang) -> Read {
     let deadline = state.server.deadline();
     let in_time = |future| tokio::time::timeout(deadline, future);
     let installed = async {
@@ -700,7 +717,7 @@ pub(crate) async fn shell_page(
         async move { state.service.sign_ins().await }
     });
     let ((prefs, kept), services, apps, overview, installed, sign_ins) = tokio::join!(
-        prefs_of(&state, &caller),
+        prefs_of(state, caller),
         in_time(state.service.services()),
         tokio::time::timeout(deadline, state.service.listed_apps()),
         tokio::time::timeout(deadline, state.service.overview()),
@@ -728,13 +745,15 @@ pub(crate) async fn shell_page(
     let sign_ins = sign_ins.ok().and_then(Result::ok).unwrap_or_default();
     let apps = state.service.marked(apps, &sign_ins);
     let i18n = &state.i18n;
-    let built = home::build(
+    let overview = overview.ok();
+    let home = home::build(
         &home::Sources {
             lang: lang.code(),
             sections: &state.sections,
             services: &services,
             apps: &apps,
             installed: &installed,
+            attention: overview.as_ref().map(|all| all.attention.as_slice()),
             sign_ins: &sign_ins,
             topology_name: i18n.t(lang, "topology.title"),
             titles_name: state
@@ -755,13 +774,97 @@ pub(crate) async fn shell_page(
         },
         &prefs.arrangement,
     );
+    Read {
+        prefs,
+        kept,
+        services,
+        overview,
+        home,
+    }
+}
+
+/// How long the page waits for the small dials: an app whose screen takes
+/// longer keeps its icon until the page is drawn again.
+const DIALS: std::time::Duration = std::time::Duration::from_secs(1);
+
+/// The small dials of `home`: each is the figure of an app's first screen,
+/// built for `caller` as that screen is. An app without one is absent.
+async fn dials(
+    state: &Shared,
+    caller: &Caller,
+    lang: Lang,
+    home: &home::Home,
+) -> std::collections::BTreeMap<String, String> {
+    let asker = caller.asker();
+    let texts = &state.texts_as(lang, &asker);
+    let dial = |item: &home::Item| {
+        let (key, open) = (item.key.clone(), item.open.clone());
+        async move {
+            let target = match open {
+                home::Open::Module(module) => Target::Module { module },
+                home::Open::AppScreen { app, screen } => Target::AppScreen {
+                    app,
+                    screen,
+                    item: None,
+                },
+                home::Open::Section(id) => {
+                    let screen =
+                        crate::controllers::personal::section_screen(state, caller, lang, &id);
+                    return Some((key, figures::dial(&Box::pin(screen).await?.1)?));
+                }
+                _ => return None,
+            };
+            let screen = crate::controllers::pages::place_screen(state, caller, texts, &target);
+            Some((key, figures::dial(&Box::pin(screen).await?.1)?))
+        }
+    };
+    let limit = DIALS.min(state.server.deadline());
+    let asked = home.items.iter().map(|item| {
+        let one = dial(item);
+        async move { tokio::time::timeout(limit, one).await.ok().flatten() }
+    });
+    let drawn = futures::future::join_all(asked).await;
+    drawn.into_iter().flatten().collect()
+}
+
+/// Whether `theme` stands on the picture whose moon the ring goes round.
+fn has_moon(theme: &Theme) -> bool {
+    let city = matches!(
+        theme.wallpaper,
+        theme::Wallpaper::BuiltIn {
+            name: WallpaperName::City,
+            ..
+        }
+    );
+    city && theme.base == Base::Dark
+}
+
+/// `GET /shell`: the shell, drawn from what the API knows for this caller.
+pub(crate) async fn shell_page(
+    State(state): State<Shared>,
+    Extension(caller): Extension<Caller>,
+    headers: HeaderMap,
+) -> Response {
+    if !enabled(&state) {
+        return StatusCode::NOT_FOUND.into_response();
+    }
+    let lang = crate::lang_from(&headers, state.server.default_lang);
+    let Read {
+        prefs,
+        kept,
+        services,
+        overview,
+        home: mut built,
+    } = read_home(&state, &caller, lang).await;
+    built.dials = dials(&state, &caller, lang, &built).await;
+    let i18n = &state.i18n;
     let server = server_theme(&state);
     let theme = prefs.effective(server, false);
     // The lab's health is for viewers and operators; a member sees the
     // health of their own apps only (ADR 22).
     let lab = paapeos_core::model::Audience::Viewer.admits(caller.principal.as_ref());
     let (health, attention) = match &overview {
-        Ok(overview) if lab => (Some(overview.health), overview.attention.as_slice()),
+        Some(overview) if lab => (Some(overview.health), overview.attention.as_slice()),
         _ if lab => (None, &[][..]),
         _ => (
             home::worst(built.items.iter().filter_map(|i| i.health)).or_else(|| {
@@ -784,6 +887,7 @@ pub(crate) async fn shell_page(
         home: &built,
         health,
         attention,
+        moon: has_moon(&theme),
         theme: &theme,
         csrf: caller.csrf.as_deref(),
         person: caller.principal.as_ref().map(|who| who.name.as_str()),

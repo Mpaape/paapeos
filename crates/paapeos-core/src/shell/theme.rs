@@ -1762,6 +1762,8 @@ fn make(id: &str) -> Option<Theme> {
                 color: t.colors.get(Role::Accent),
                 color2: t.colors.get(Role::AccentGlow),
             };
+            // The amber of a mark and of a hatch (ADR 88), so that both match.
+            t.colors.set(Role::Attention, hex(0x00ff_c24b));
             t.motion = Motion::Glitch;
             t.wallpaper = Wallpaper::BuiltIn {
                 name: WallpaperName::City,
