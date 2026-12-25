@@ -1404,8 +1404,10 @@
     });
     return box;
   }
-  /* What a part opens in the window `win` itself: another machine, the sheet of the row it is, or the list; false for a place of its own */
+  /* What a part opens in the window `win` itself, from where back leads to it again: a place, as the JSON of its target, another
+     machine, the sheet of the row it is, or the list; false for what has a window of its own */
   function within(to, win, part) {
+    if (win && to.startsWith('{')) { topView(win).left = to; place(win, JSON.parse(to)); return true; }
     const [, kind, of] = /^(machine|part|list):?(.*)$/s.exec(to) || [];
     if (!kind || !win) return false;
     if (kind === 'machine') other(win, of);
@@ -1531,6 +1533,7 @@
   function sheet(win, title, kids, from) {
     const el = tray('one', title, title, kids, win);
     el.from = from;
+    from.setAttribute('aria-expanded', 'true');
     topView(win).node.append(el);
     stand(win, 'one');
   }
@@ -1550,7 +1553,7 @@
     const node = win.views.length && topView(win).node, el = node && node.isConnected && trayOf(node);
     if (!el) return false;
     el.previousSibling.remove(); el.opens(false);
-    if (el.from) el.remove();
+    if (el.from) { el.remove(); el.from.removeAttribute('aria-expanded'); }
     const from = el.from ? el.from.isConnected && el.from : node.querySelector(`[data-opens=${el.dataset.tray}]`);
     if (from) from.focus({ preventScroll: true });
     if (S.phone() && !back) S.dropStep();
@@ -2142,10 +2145,11 @@
     win.stepped = false;
     paint(win); return true;
   }
-  /* back from one machine, the focus is on it: its row, or its part of the figure */
+  /* back from what a figure led to, the focus is where it left: a machine's row, or the part */
   function led(win, target) {
-    if (!target || target.kind !== 'machine') return;
-    const node = topView(win).node, own = `[data-open="${CSS.escape('machine:' + target.machine)}"]`, open = trayOf(node);
+    const { node, left } = topView(win), to = target && target.kind === 'machine' ? 'machine:' + target.machine : left;
+    if (!to) return;
+    const own = `[data-open="${CSS.escape(to)}"]`, open = trayOf(node);
     const one = (open && open.querySelector('.rw' + own)) || node.querySelector('.alvos ' + own);
     if (!one) return;
     if (!open) stop(partsOf(node), one);

@@ -239,7 +239,10 @@ the next.
   (`figures::WIDE`) takes the middle and the right, and its list is always a button.
 - **The parts of a figure that lead somewhere** are controls that the server
   writes over the drawing, in the group `alvos`: a role, a name, and in
-  `data-open` where it leads, as an icon of the home says it (`module:infra`).
+  `data-open` where it leads, as an icon of the home says it (`module:infra`); the
+  JSON of a [`Target`](../reference/blocks.md#target) opens in the same window, and the
+  way back leads to the part. `machine:<name>` is a machine, `part:<n>` the sheet of the
+  row `n` of the list, `list` the list itself.
   The figure is one stop of Tab, the arrows go from part to part, and Enter or
   Space follows one.
 - **The wallpaper** is the theme's, dark enough to read on. A figure is the

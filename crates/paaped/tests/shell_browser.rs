@@ -3234,7 +3234,7 @@ fn screen_with_a_figure(facts: &serde_json::Value) -> serde_json::Value {
     ] })
 }
 
-const DRAWING: &str = r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 390 476"><defs><clipPath id="k1"><path d="M55 94h280v280h-280z"/></clipPath></defs><g class="desenho" aria-hidden="true"><path d="M55 234a140 140 0 1 1 280 0a140 140 0 1 1 -280 0z" fill="#ff3d63" clip-path="url(#k1)"/></g><g class="alvos"><path role="button" aria-label="fotos" data-open="services" d="M55 234h140v140z"/><path role="button" aria-label="painel" data-open="services" d="M195 234h140v140z"/></g></svg>"##;
+const DRAWING: &str = r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 390 476"><defs><clipPath id="k1"><path d="M55 94h280v280h-280z"/></clipPath></defs><g class="desenho" aria-hidden="true"><path d="M55 234a140 140 0 1 1 280 0a140 140 0 1 1 -280 0z" fill="#ff3d63" clip-path="url(#k1)"/></g><g class="alvos"><path role="button" aria-label="fotos" data-open="{&quot;kind&quot;:&quot;topology&quot;}" d="M55 234h140v140z"/><path role="button" aria-label="painel" data-open="services" d="M195 234h140v140z"/></g></svg>"##;
 
 /// Opens that screen in the window of a module, the server answering all else.
 fn open_figure(browser: &mut Browser, base: &str, facts: &serde_json::Value) {
@@ -3345,6 +3345,20 @@ fn walk_figure(browser: &mut Browser, base: &str) {
         // A step of the history that was given back has gone.
         browser.wait_for("its step gone", "history.state?.shell === 1");
     }
+
+    // A part that leads to a place opens it in the same window, and back leads
+    // to the part.
+    browser.eval("document.querySelector('.fr .alvos [role]').focus()");
+    browser.enter();
+    browser.wait_for(
+        "the place in the same window",
+        "document.querySelectorAll('#wins>*').length === 1 && !document.querySelector('.fw') && document.querySelector('#wins table')",
+    );
+    browser.key("Escape", 27, 0);
+    browser.wait_for(
+        "the figure again, and the focus on its part",
+        "document.activeElement.getAttribute('aria-label') === 'fotos'",
+    );
 
     // One stop of Tab; the arrows go from part to part, and Enter follows one.
     assert_eq!(
