@@ -700,6 +700,43 @@ mod tests {
         assert!(!file("member").lets_in_more_than(&file("operator")));
     }
 
+    /// ADR 84: only what lets somebody in who was not, or as more than they
+    /// were, asks for a proof.
+    #[test]
+    #[ignore = "does not hold yet: any change to a role that reads everything counts"]
+    fn a_role_lowered_lets_nobody_more_in() {
+        let ana = |role: &str| {
+            let raw = format!(
+                "{TOKENS}[people.ana]\nrole = \"{role}\"\naccounts = [\"ana@example.com\"]\n"
+            );
+            Roster::from_table(&table(&raw)).unwrap()
+        };
+        assert!(!ana("viewer").lets_in_more_than(&ana("operator")));
+    }
+
+    /// Whoever approves reads a name to tell people apart: none may hold what
+    /// shows nothing and makes it another name.
+    #[test]
+    #[ignore = "does not hold yet: the list of characters is short"]
+    fn a_name_holds_nothing_that_does_not_show() {
+        assert!(valid_display("Ana L\u{fa}cia"));
+        for hidden in [
+            '\u{ad}',
+            '\u{34f}',
+            '\u{61c}',
+            '\u{115f}',
+            '\u{180e}',
+            '\u{2060}',
+            '\u{2064}',
+            '\u{3164}',
+            '\u{fe0f}',
+            '\u{ffa0}',
+            '\u{e0041}',
+        ] {
+            assert!(!valid_display(&format!("Ana{hidden} Lima")), "{hidden:?}");
+        }
+    }
+
     #[test]
     fn a_wrong_account_names_its_key() {
         let ana =

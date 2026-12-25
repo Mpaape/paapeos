@@ -751,3 +751,6 @@ async fn a_device_that_does_not_approve_is_shown_nothing_and_answers_nothing() {
     let given = home.answer(&id, json!({ "answer": code })).await;
     assert_eq!(given.status, StatusCode::OK, "{}", given.body);
 }
+
+#[path = "sign_in_rules_tests.rs"]
+mod rules;
