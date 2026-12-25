@@ -34,6 +34,7 @@ fn read(lang: Lang, blocks: Value) -> Vec<Block> {
         app: &app,
         tx: &tx,
         may_run: &|_| false,
+        own_screen: false,
     };
     let allowed = [BlockKind::Cards, BlockKind::Days, BlockKind::Chart];
     let bytes = serde_json::to_vec(&json!({ "blocks": blocks })).unwrap();
