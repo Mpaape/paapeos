@@ -363,11 +363,18 @@ A **member** (the role below `viewer`, ADR 22) reaches only the routes the
 catalog opens to members (`"members": true` in `GET /api/v1/routes`); every
 other route answers a member `403`, whatever its access, so a new route is
 closed to members until it says otherwise. Those routes are: `POST /logout`,
-`GET /sessions`, `POST /sessions/revoke`, `GET /get`, `GET /device`, `POST /device`,
+`GET /sessions`, `POST /sessions/revoke`, `GET /device`, `POST /device`,
 `GET /credentials`, `POST /credentials`, `POST /credentials/revoke`,
 `/api/v1/credentials` (`GET`, `POST`) and `DELETE /api/v1/credentials/{id}`
 (a person's own programs, [ADR 52](../adr/0052-what-a-program-of-ones-own-reads.md)),
+<<<<<<< HEAD
 `GET /sections/{id}`, `GET /apps/{id}/screens/{widget}`, `GET /api/v1/whoami`, `POST /api/v1/device/approve`, `POST /api/v1/device/lookup`, `GET /api/v1/sessions`,
+=======
+`GET /sections/{id}`, `GET /api/v1/whoami`, `POST /api/v1/device/approve`, `POST /api/v1/device/lookup`,
+`/api/v1/device/requests` (`GET`), `/api/v1/device/requests/{id}` (`GET`, `POST`),
+`POST /api/v1/device/approvals/{id}/undo`, `/api/v1/device/offer` (`POST`, `DELETE`),
+`POST /sessions/approves`, `GET /api/v1/sessions`,
+>>>>>>> origin/feat/next
 `DELETE /api/v1/sessions/{id}`, `GET /api/v1/ui/{module}`,
 `GET /api/v1/sections`, `GET /api/v1/sections/{id}/apps`, `GET /api/v1/sections/{id}/data`, `GET /api/v1/sections/{id}/screen`,
 `GET /api/v1/apps/installed/{id}/screens/{widget}`, `GET /api/v1/apps/search`,
@@ -475,11 +482,15 @@ only the `app` route, and the use case decides what the app may read (see
 | `GET` | `/lang/{code}` | page | public | Choose the interface language (en, es, pt) and go back |
 | `GET` | `/theme/{mode}` | page | public | Choose the theme (auto, light, dark) and go back |
 | `GET` | `/refresh/{state}` | page | public | Turn the automatic refresh of pages on or off for this browser, and go back |
-| `GET` | `/login` | page | public | Sign in: with the identity provider, another device or an API token. In `oidc` mode it answers `302` at a host other than the one the provider comes back to, to the same page there. `why=prove` asks who is signed in to prove who they are, before an account is added |
+| `GET` | `/login` | page | public | Sign in (next, why; with: `device`, `server` or `token`), or the initial setup of a new server. In `oidc` mode it answers `302` at a host other than the one the provider comes back to, to the same page there. `why=prove` asks who is signed in to prove who they are, before an account is added |
 | `POST` | `/login` | page | public | Sign in form (token, next, remember): sets an HttpOnly session cookie |
-| `POST` | `/logout` | page | act | Sign out form (csrf): closes the session |
+| `POST` | `/login/known` | page | public | The browser of a signed-out, remembered session opens it again or forgets it (form: csrf, next, forget); same site only |
+| `POST` | `/logout` | page | act | Sign out form (csrf, forget): a remembered browser is signed out and kept, to come back with one button; `forget`, or any other session, ends it |
 | `GET` | `/sessions` | page | act | Devices: the signed-in sessions the caller may see, to sign out or revoke |
-| `GET` | `/get` | page | read | Get the applications: the program for the reader's own device first, then every one this server keeps (ADR 59). Members too |
+| `GET` | `/get` | page | public | Applications: the project's own for the reader's device first, then the others (ADR 59, ADR 86); signed in, also every other program this server keeps |
+| `GET` | `/get/{device}` | page | public | The steps that install the application on one kind of device: `android`, `iphone`, `tv` or `computer`; `start=1` starts the download |
+| `GET` | `/get/{key}/{platform}` | page | public | The kept file of one of the project's own clients, over https only; 6 a minute and 30 an hour from one address, then `429` |
+| `POST` | `/sessions/approves` | page | act | Whether this device answers the requests of others (csrf; `never` to answer none): for the browser that asks, alone |
 | `POST` | `/sessions/revoke` | page | act | Revoke button of the Devices page (id, csrf); audited |
 | `GET` | `/credentials` | page | act | Programs: the credentials of agents, clients and other programs, to issue and revoke (operators every one, anyone else in person their own) |
 | `POST` | `/credentials` | page | act | Issue form of the Programs page (name, kind, role, expires_in_days, reads_messages, reads_photos, reads_study, reads_files, reads_apps, csrf): shows the token once; audited |
@@ -488,15 +499,18 @@ only the `app` route, and the use case decides what the app may read (see
 | `GET` | `/login/sso/callback` | page | public | Where the identity provider sends the browser back (state, code, iss, error): checks the ID token and opens a session |
 | `POST` | `/login/sso/logout` | api | public | Back-channel logout from the identity provider (form: logout_token): ends the sessions it names |
 | `GET` | `/login/continue` | page | public | Go on to an [application behind the reverse proxy](#applications-behind-the-reverse-proxy) (`to`, `try`): a page that moves on there with a ticket for whoever is signed in and granted it, else to sign in first |
-| `GET` | `/login/device` | page | public | Sign in from another device: the code and QR code to approve, looked at again until approved |
-| `POST` | `/login/device` | page | public | Ask for a code to be approved from a signed-in device, to go to `next` once approved; `cancel` gives the one that waits up; same site only |
+| `GET` | `/login/device` | page | public | The page of a browser that waits to be let in: its verification code, looked at again until answered (`every`: the command for each kind of installation) |
+| `GET` | `/login/device/state` | page | public | How the request of this browser stands, for the waiting page's script: `{"state": "waiting"}`, `quiet` (nobody answered for a minute), `answered`, `none`, or `removed` for a browser whose approval was undone |
+| `POST` | `/login/administrator` | page | public | Create the first administrator (name), for the browser that `paaped approve` let in; same site only, audited |
+| `POST` | `/login/device` | page | public | Ask to be let in (name, or `add` with the marker of an address shown by `/api/v1/device/offer`; next; `server` to be approved by the server's own command); `again` tells the approvers once more, `cancel` gives the request up; same site only |
 | `GET` | `/device/enrol` | page | public | The page an invitation's link opens (its ticket in the fragment): the same for every invitation, with a button; spends and reveals nothing |
 | `POST` | `/device/enrol` | page | public | Redeem a single-use invitation (form: ticket) for a remembered browser session; same site only, the same answer for an unknown, spent or expired ticket |
+| `POST` | `/device/enrol/name` | page | public | The display name of whom a live invitation is for (form: ticket), and nothing else: `{"name": ...}`; same site only, `410` alike for an unknown, spent or expired ticket, `429` past the limit of the downloads |
 | `POST` | `/device/enrol/app` | page | public | Download the kept Android application with a live invitation (form: ticket, platform), which stays good; same site only, one same page for any other ticket or when nothing is kept |
-| `GET` | `/device/invite` | page | act | Invite a person's device by QR code (`for`, operators): what it does and the form that asks for the operator's proof; makes nothing |
-| `POST` | `/device/invite` | page | act | Make a single-use invitation for a person of the roster (person, csrf, the operator's token or a fresh provider sign-in) and show its link and QR code once; audited |
-| `GET` | `/device` | page | act | Approve a device (code; `for`, an operator letting it in for a person of the roster, ADR 44): shows what asks to sign in; changes nothing |
-| `POST` | `/device` | page | act | Approve or deny a device (code, role, decision, csrf; token to grant operator, remember for a browser, name for a program and reads_messages, reads_photos, reads_study, reads_files, reads_apps for what it reads of one's own; person to let it in for someone else, with their role); audited |
+| `GET` | `/device/invite` | page | act | Invite a person's device by QR code (`for`, operators): what it does and its button; makes nothing |
+| `POST` | `/device/invite` | page | act | Make a single-use invitation for a person of the roster (person, csrf) and show its QR code once, with its link for a member; audited |
+| `GET` | `/device` | page | act | Approve a device: what asks to sign in, the request `code` names or the newest one (`for`, an operator letting it in for a person of the roster, ADR 44); changes nothing |
+| `POST` | `/device` | page | act | Answer a request (code, csrf; `choice` or `typed` with the verification code; who: `me`, `new` or `person:<name>`; role; `term=today`; name for a program and reads_messages, reads_photos, reads_study, reads_files, reads_apps for what it reads of one's own), or `decision=deny`; one answer each, audited |
 | `POST` | `/actions/restart` | page | act | Restart button of the Infra page (source, scope, kind, name, csrf); audited |
 | `POST` | `/actions/command` | page | act | Any command or form of a screen (csrf, command as JSON, the form's fields); the use case checks the role and audits |
 
@@ -516,6 +530,14 @@ only the `app` route, and the use case decides what the app may read (see
 | `GET` | `/api/v1/reports` | api | act | The reports of the last 30 days (at most 500), grouped by `key`, newest first: `groups` (`key`, `code`, `client`, `place`, `count`, `first`, `last`, `versions`, `systems`, `ended`, `notes` at most five, `solved`, `issue`: the address of a new issue of the project with the facts written, which the server never opens). Operators |
 | `POST` | `/api/v1/reports/{key}/solved` | api | act | Mark the reports of one failure solved; a later report of it opens it again. Operators; audited as `reports.solve` |
 | `GET` | `/api/v1/whoami` | api | read | Who the caller is: the access mode, and the caller's name, role and kind |
+| `GET` | `/api/v1/device/requests` | api | act | What waits for the caller to answer, and what else of other devices their home shows ([below](#answering-a-request-from-the-home)); browser sessions only |
+| `GET` | `/api/v1/device/requests/{id}` | api | act | One request as it would be approved with `who`, `role` and `term`, and the users and roles to choose from; browser sessions only |
+| `POST` | `/api/v1/device/requests/{id}` | api | act | The one answer to a request; browser sessions only, audited |
+| `POST` | `/api/v1/device/approvals/{id}/undo` | api | act | Undo an approval of the last day: its device is out, with what it approved, and the user it created when nothing else is theirs; browser sessions only, audited |
+| `POST` | `/api/v1/device/offer` | api | act | Show an address for another device of the caller: `url`, `address`, `qr` and `expires_in`; browser sessions only |
+| `DELETE` | `/api/v1/device/offer` | api | act | End the address the caller shows |
+| `POST` | `/api/v1/device/invitations` | api | act | Invite a person ({name, role}), created when the name is new; `url` only for a member; operators, browser sessions only, audited |
+| `DELETE` | `/api/v1/device/invitations/{id}` | api | act | Take back an invitation that waits; operators, browser sessions only, audited |
 | `POST` | `/api/v1/device/invite` | api | act | Create a single-use device invitation with a personal operator token: of one's own ({name, role}), or of a person of the roster ({person}, ADR 44) |
 | `POST` | `/api/v1/device/enrol` | api | public | Redeem a single-use invitation for a native device credential |
 | `POST` | `/api/v1/device/approve` | api | act | Approve a short code with a personal API token; `reads` grants a program one's own things (ADR 52); with `person`, an operator lets it in for that person of the roster (ADR 44) |
@@ -657,7 +679,7 @@ A `secret` block holds text shown once. `POST /api/v1/qr` with `{"text": "..."}`
 
 ### Visual shell
 
-Only while `[server] shell = true` (off by default); otherwise every route here answers `404`. The shell draws everything else from the routes above; these are what it keeps of its own: each person's preferences, read strictly by the core. See [the visual shell](../explanation/visual-shell.md) and [ADR 27](../adr/0027-visual-shell.md).
+Only while `[server] shell = true` (off by default); otherwise every route here answers `404`, but for `/theme.css` and the wallpapers, which every page uses. The shell draws everything else from the routes above; these are what it keeps of its own: each person's preferences, read strictly by the core. See [the visual shell](../explanation/visual-shell.md) and [ADR 27](../adr/0027-visual-shell.md).
 
 | Method | Path | Kind | Access | Summary |
 |---|---|---|---|---|
@@ -667,11 +689,13 @@ Only while `[server] shell = true` (off by default); otherwise every route here 
 | `POST` | `/api/v1/shell/themes/check` | api | read | Read a theme document, apply an accent or base, fix it if asked, and answer its contrast |
 | `GET` | `/shell` | page | read | The visual shell: desktop and phone, drawn from the API (ADR 27) |
 | `GET` | `/shell/theme.css` | page | read | The caller's shell theme as style variables |
+| `GET` | `/theme.css` | system | public | The theme of every page outside the shell as style variables: the caller's, or the server's for nobody (?base=light or dark: the plain ones) |
+| `GET` | `/shell/wallpapers/night-city.webp` | system | public | The city behind the pages of signing in, served whether or not the shell is on |
 | `GET` | `/shell/wallpapers/{file}` | system | public | A built-in wallpaper of the shell, drawn as SVG |
 | `GET` | `/shell/assets/{file}` | system | public | The shell's script and stylesheet |
 | `GET` | `/shell/logos/{file}` | system | public | A logo of the dashboard-icons collection (Apache-2.0), for the shell |
 
-`PUT /api/v1/shell/prefs` takes the whole document (see [the theme format](theme-format.md)) with a browser session's `X-CSRF-Token`, and answers it as kept, or `422` with `{"error", "code", "field"}` naming what is wrong. `POST /api/v1/shell/themes/check` takes `{"theme"?, "night"?, "accent"?, "base"?, "fix"?}` (without `theme`, the caller's own theme as drawn, by day or by `night`) and answers `{"theme", "variables", "contrast": [{"pair", "ratio", "passes"}], "passes"}`; nothing is kept.
+`PUT /api/v1/shell/prefs` takes the whole document (see [the theme format](theme-format.md)) with a browser session's `X-CSRF-Token`, and answers it as kept, with `server_theme`, the id of the server's default theme, or `422` with `{"error", "code", "field"}` naming what is wrong. `POST /api/v1/shell/themes/check` takes `{"theme"?, "night"?, "accent"?, "base"?, "fix"?}` (without `theme`, the caller's own theme as drawn, by day or by `night`) and answers `{"theme", "variables", "contrast": [{"pair", "ratio", "passes"}], "passes"}`; nothing is kept.
 
 ### Communications
 
@@ -934,7 +958,7 @@ Each route has an access rule, listed as **Access** in the [route table](#routes
 
 People sign in on `/login`, which exchanges a token for a session cookie (`__Host-paapeos_session`: `HttpOnly`, `Secure`, `SameSite=Strict`), on `/login/device` by approving the browser from a device that is already signed in, or, in `oidc` mode, with the identity provider (`/login/sso`, [ADR 17](../adr/0017-single-sign-on.md)): as a person of the roster by one of their accounts ([ADR 84](../adr/0084-provider-accounts-belong-to-people.md)), or with the role of their groups. A page asked for without a session in token mode redirects to `/login?next=…`, with `why=ended` when the browser brought a session that is over and `why=unsaved` for a form, which was not carried out.
 
-A session ends after `[auth] session_hours`, and its cookie has no `Max-Age`, so it also goes when the browser closes. With "Remember this device" ticked it renews itself as it is used, ends after `remember_idle_days` without use and after `remember_max_days` in any case, survives a restart when `[state] path` is set, and its cookie lasts as long. Signing in again in a browser that has a session ends that session. One token keeps at most 32 sessions: beyond it, its own least recently used one ends (audited as `session.evict`). With 1024 sessions open, a new sign-in is refused (`429`). Its secret is replaced as it is used: the answer that carries a new one also carries `Cache-Control: no-store`. See [stay signed in on your devices](../how-to/stay-signed-in.md) and [ADR 12](../adr/0012-remembered-devices.md).
+A session ends after `[auth] session_hours`, and its cookie has no `Max-Age`, so it also goes when the browser closes. Remembered, as a browser is where `[state] path` is set and it was not let in for today only, it renews itself as it is used, is signed out after `remember_idle_days` without use, as with "Sign out", and opens again there with one button; it ends after `remember_max_days` in any case, survives a restart when `[state] path` is set, and its cookie lasts until that limit. Signing in again in a browser that has a session ends that session. One token keeps at most 32 sessions: beyond it, its own least recently used one ends (audited as `session.evict`). With 1024 sessions open, a new sign-in is refused (`429`). Its secret is replaced as it is used: the answer that carries a new one also carries `Cache-Control: no-store`. See [stay signed in on your devices](../how-to/stay-signed-in.md) and [ADR 12](../adr/0012-remembered-devices.md).
 
 A program that signed in from another device (`paapeos login`) sends its own credential, `paapeos_device_<id>_<secret>`, as a bearer token, exactly like an API token. It acts with the role it was granted and ends when it is revoked, when it goes unused for `remember_idle_days`, after `remember_max_days`, when the token of the person who approved it leaves the configuration or changes role, or when the session that approved it is found copied or is revoked.
 
@@ -1401,34 +1425,36 @@ The sessions the caller may see: every one for an operator; for a viewer, those 
       "expires_at": "2027-01-14T08:10:00Z", "current": false } ] } }
 ```
 
-`kind` is `browser` or `device` (a program's credential); `approved_from` names the device that approved it, when another device did; `reads` lists what a program's approver let it read of their own things. `expires_at` is when it ends unless it is used again.
+`kind` is `browser` or `device` (a program's credential); `approved_from` names the device that approved it, when another device did; `reads` lists what a program's approver let it read of their own things. `expires_at` is when it ends unless it is used again. `signed_out` is true for a remembered browser whose holder signed out: it identifies nobody until its page opens it again. `never_approves` is true for a device set not to answer requests.
 
 ### `DELETE /api/v1/sessions/{id}`
 
-Revokes one session the caller may see, and the sessions it approved: that device is signed out at its next request, the others stay signed in. The request is audited (`session.revoke`, `requested` then the result) and the answer is the last event. 404 for a session that does not exist or that the caller may not see; 503 when the audit log cannot be written (nothing was done). A browser session sends its CSRF token in `X-CSRF-Token`.
+Revokes one session the caller may see, and the sessions it approved: that device is signed out at its next request, the others stay signed in. The request is audited (`session.revoke`, `requested` then the result) and the answer is the last event. 403 when the caller's own device was let in today and the session is older than it; 404 for a session that does not exist or that the caller may not see; 503 when the audit log cannot be written (nothing was done). A browser session sends its CSRF token in `X-CSRF-Token`.
 
 ### `POST /api/v1/device/invite` and `POST /api/v1/device/enrol`
 
 A personal operator token and persistent sessions are required to issue
 a link. Send JSON `{"name":"Pocket","role":"viewer"}` to the first route.
 The answer is `{"url", "id", "expires_in"}`: `url` is secret and valid
-once for `expires_in` seconds; `id` names the invitation in the audit
-log and is no part of the ticket. The ticket is in the link's fragment,
+once for `expires_in` seconds: 86,400 when it is for a person who is a
+member, 600 for anybody else and for a device of the operator's own (ADR
+86); `id` names the invitation in the audit log and is no part of the
+ticket. The ticket is in the link's fragment,
 `https://…/device/enrol#<ticket>`, which a browser never sends: it
 reaches no access log, proxy or `Referer`. `GET /device/enrol` is the
 same page for every invitation (`Referrer-Policy: same-origin`,
 `Cache-Control: no-store`, no cookie): it spends and reveals nothing.
 Its script copies the fragment into the form and takes it off the
-address; the button, `POST /device/enrol` with the form field `ticket`,
+address, and asks `POST /device/enrol/name` with the ticket in the body for
+the display name of whom it is for; the button, `POST /device/enrol` with the form field `ticket`,
 spends it, sets a remembered browser cookie and redirects to `/`. That
 `POST` is refused (403) when its `Origin` names another host or its
 `Sec-Fetch-Site` is not `same-origin`; a ticket in its address counts
 for nothing. A native client can instead exchange the ticket via
 the second route for a bearer. See the [exchange format](../how-to/build-a-client-app.md#use-an-invitation-on-the-first-device).
 Spent, unknown, expired and malformed tickets get the same answer, 410.
-The page's script keeps the ticket in the tab's session storage for the ten
-minutes it can last, so a reload does not lose it, and drops it when it is
-redeemed. On Android the page also offers the application: `POST
+The page's script keeps the ticket in the tab's session storage, so a reload
+does not lose it, and drops it when it is redeemed or over. On Android the page also offers the application: `POST
 /device/enrol/app`, with the form fields `ticket` and `platform`
 (`android-arm64` or `android-x86_64`), answers the file kept for that
 platform and leaves the invitation good. A ticket that is not live, another
@@ -1448,8 +1474,68 @@ program that redeems it is `ana` herself. She is told in her notification
 centre before the device is let in; an invitation whose person changed role
 or left since gets the same 410. Such a session ends with her place in the
 roster, not with the inviting token. The page `/device/invite?for=ana` makes
-the same invitation for a browser, after the operator's token typed again or
-a fresh sign-in with the provider, and shows its QR code.
+the same invitation for a browser session with its CSRF token, and shows its
+QR code; so does `POST /api/v1/device/invitations`, which creates the person
+when the name is new. Both give the link only when the person is a member.
+
+### Answering a request from the home
+
+`GET /api/v1/device/requests` is what the shell reads every three seconds while
+its page is visible. It answers a browser session on a page of this site, and
+nobody else (`403`): a program answers with `POST /api/v1/device/approve`. The
+words come in the language of `Accept-Language`.
+
+```json
+{
+  "more": 0,
+  "requests": [{
+    "id": "3f9c0d2a7b1e4c58", "device": "Chrome · Android", "from": "192.0.2.41", "local": true,
+    "requested_at": "2026-12-24T12:00:00Z", "expires_at": "2026-12-24T12:05:00Z",
+    "meta": "Chrome · Android · 192.0.2.41 · local network",
+    "whom": "Bo · new user", "access": "Member: applications and media", "how": "Select the code shown on the device",
+    "phone": true, "user": "new", "role": "member", "today": false,
+    "answer": "choose", "choices": ["12", "47", "83"], "digits": 2,
+    "letters": false, "added": false, "change": null
+  }],
+  "approvals": [{"id": "91bc55e0a4f7d210", "line": "Ana · Member", "removed": "Ana · Firefox · Windows", "mine": true, "at": "2026-12-24T11:40:00Z"}],
+  "invitations": [{"id": "0a1b2c3d", "title": "Invitation for Caio", "terms": "Member · valid for 24 hours · single use", "expires_at": "2026-12-25T11:00:00Z"}],
+  "offer": {"contested": false},
+  "devices": 2,
+  "first_day": null
+}
+```
+
+- `requests`: the newest first; every one for an operator, and for anybody else
+  those that name them. `answer` is `choose`, with the three `choices` in their
+  order, or `type`, with how many `digits`: the choices are then not sent.
+  `letters` is for a program, which may show the eight-letter code. `added` is
+  true for the device that opened the address this session shows. `change` is
+  the page where a program's own name and reads are chosen.
+- `approvals`: those of the last day that the caller may undo. `mine` are those
+  they gave.
+- `offer`: the address this session shows, or `null`; `contested` when a second
+  device opened it. A device that answers no request shows none (`never`,
+  `403`).
+- `first_day`: until when this device may not approve, invite or offer as an
+  operator or a viewer, or `null`.
+
+`GET /api/v1/device/requests/{id}?who=new&role=viewer&term=today` gives that
+request (`request`) as it would be approved, with the `users` and `roles` to
+choose from.
+
+`POST /api/v1/device/requests/{id}`, with the session's CSRF token in
+`X-CSRF-Token`, is the one answer:
+
+```json
+{"answer": "47", "chosen": true, "user": "new", "role": "member", "today": false}
+```
+
+`chosen` says that the code was picked among the three; without it the code was
+typed. `user` is `me`, `new` or `person:<name>`. `{"refuse": true}` refuses.
+The answer is `{"approved": {"id": ..., "line": ...}}` or `{"refused": true}`;
+otherwise `error`, in words, and `code`: `mismatch` (`409`: the request is
+ended), `gone` (`404`), `first_day`, `never` (this device answers no request),
+`access` or `role` (`403`), `too_many` (`429`).
 
 ### `POST /api/v1/device/approve`
 
@@ -1483,7 +1569,7 @@ it. Send a personal bearer token and JSON `{"code":"BCDF-GHJK"}`:
 ```json
 { "user_code": "BCDF-GHJK", "kind": "device", "device": "laptop",
   "from": "192.0.2.10", "requested_at": "2026-12-18T10:00:00Z",
-  "expires_at": "2026-12-18T10:10:00Z" }
+  "expires_at": "2026-12-18T10:05:00Z" }
 ```
 
 It spends nothing, and counts against the same limit of lookups as the
@@ -1493,7 +1579,7 @@ approving, unless given `--yes`.
 
 ### `POST /api/v1/device/code`
 
-A device asks to sign in without a token ([RFC 8628](https://www.rfc-editor.org/rfc/rfc8628) §3.1). Form fields: `device_name`, the program's own short name for the device (optional; at most 40 plain characters are kept), and `client_id`, accepted and ignored.
+A device asks to sign in without a token ([RFC 8628](https://www.rfc-editor.org/rfc/rfc8628) §3.1). Form fields: `device_name`, the program's own short name for the device (optional; at most 40 plain characters are kept), `name`, what the person who asks typed as their own (optional; at most 40 characters, and one that cannot be a name is ignored: it is shown to whoever approves and proves nothing), and `client_id`, accepted and ignored.
 
 ```sh
 curl -s -X POST -d device_name=laptop https://paapeos.homelab.example/api/v1/device/code
@@ -1503,10 +1589,11 @@ curl -s -X POST -d device_name=laptop https://paapeos.homelab.example/api/v1/dev
 { "device_code": "9b2e….c41f…", "user_code": "BCDF-GHJK",
   "verification_uri": "https://paapeos.homelab.example/device",
   "verification_uri_complete": "https://paapeos.homelab.example/device?code=BCDF-GHJK",
-  "expires_in": 600, "interval": 5, "qr_svg": "<svg …>" }
+  "verification_code": "47",
+  "expires_in": 300, "interval": 5, "qr_svg": "<svg …>" }
 ```
 
-`device_code` is a secret for the asking device only; a person approves `user_code` (eight consonants, no vowel or digit to mistake) on `/device`, typed or through `verification_uri_complete` and its QR code. The links start with `[server] public_url` when it is set, else with the request's `Host`. A code lasts 10 minutes and works once; at most 16 wait at once, at most 3 from one address (one more takes the place of the oldest of the address that holds most), and each address, or /64 network of an IPv6 one, may ask 5 times a minute (`429 too_many_requests`, with `Retry-After`). The address is the peer's: `X-Forwarded-For` counts only from a peer listed in `[server] trusted_proxies`.
+`device_code` is a secret for the asking device only; a person approves `user_code` (eight consonants, no vowel or digit to mistake) on `/device`, typed or through `verification_uri_complete` and its QR code. `verification_code` is what they then compare: show it large. It has two digits from `[server] local_networks` and six from elsewhere; whoever approves types it, or the user code; when the request carries a `name`, so that the program is known to show the code, a member on the local network may be approved by choosing it among three ([ADR 86](../adr/0086-signing-in-without-a-token.md)). The links start with `[server] public_url` when it is set, else with the request's `Host`. A code lasts 5 minutes and works once, for one answer; at most 16 wait at once, at most 3 from one address (one more takes the place of the oldest of the address that holds most), and each address, or /64 network of an IPv6 one, may ask 5 times a minute, and waits a minute after a refusal or a wrong code, an hour after three in ten minutes (`429 too_many_requests`, with `Retry-After`). The address is the peer's: `X-Forwarded-For` counts only from a peer listed in `[server] trusted_proxies`.
 
 ### `POST /api/v1/device/token`
 
@@ -1523,14 +1610,14 @@ Until then the answer is `400` with `{"error": …, "error_description": …}` a
 |---|---|
 | `authorization_pending` | nobody decided yet: ask again after `interval` |
 | `slow_down` | polled too soon: wait 5 seconds more from now on |
-| `access_denied` | a person denied it |
+| `access_denied` | a person denied it; with `"mismatch": true`, nobody did: the verification code given was another one, which ends the request |
 | `expired_token` | it expired before it was approved |
 | `invalid_grant` | not a device code this server handed out (a restart forgets them), already collected, or replaced by a newer request: ask for another |
 | `unsupported_grant_type`, `invalid_request` | the form is wrong |
 
-On `/device`, granting `operator` needs the approver's token typed again in the `token` field (a copy of the browser's cookie alone grants `viewer` at most), and a browser is remembered only when the approver ticks `remember`. An approval ends with the session that gave it when that is revoked, collected or not; until it is collected, the approver may take it back.
+On `/device`, one answer settles a request: a wrong code ends it. A browser let in is remembered unless `term=today`. An approval ends with the session that gave it when that is revoked, collected or not; until it is collected, the approver may take it back.
 
-`temporarily_unavailable` (503) means the server has no session store or cannot write its audit log. Requests, approvals, denials and expiries are audited (`device.request`, `device.approve`, `device.deny`, `device.expire`).
+`temporarily_unavailable` (503) means the server has no session store or cannot write its audit log. Requests, approvals, denials and expiries are audited (`device.request`, `device.approve`, `device.deny`, `device.expire`; `device.approve_local` for the server's own command). The server's own command, [`paaped approve`](cli.md#paaped-approve-code---user-name), uses addresses under `/local/v1/` that answer only it, on the same machine; to any other caller they do not exist.
 
 ## Sections
 

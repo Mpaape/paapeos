@@ -4,8 +4,10 @@
 //! The overview shows the items. Telling a change needs more: which part of
 //! which source said it, when that part was read, whether it answered, and a
 //! name of the condition that stays the same while it lasts. [`List`] gathers
-//! both from the same answers, so no service is asked twice.
+//! both from the same answers, so no service is asked twice. [`measured`]
+//! takes from them the numbers that are kept over time (ADR 88).
 
+use crate::screens::history::Thing;
 use crate::workloads::Unhealthy;
 use crate::{same_address, Attention, AttentionKind, Dns, Overview};
 use paapeos_core::exposure::certs::{Issued, IssuedState, ENDS_SOON};
@@ -14,6 +16,7 @@ use paapeos_core::model::{
     time, Agent, Alert, App, AppSource, Check, Disk, DnsOutcome, Health, Jobs, Machine, Module,
     Pool,
 };
+use paapeos_core::ports::{Measure, MeasureKey};
 use paapeos_core::section::SourceOutcome;
 use paapeos_core::service::ServiceInfo;
 use paapeos_core::Section;
@@ -61,6 +64,76 @@ pub(crate) struct Looked {
     pub overview: Overview,
     pub found: std::sync::Arc<Vec<Found>>,
     pub parts: std::sync::Arc<Vec<Part>>,
+    pub measured: std::sync::Arc<Vec<(MeasureKey, f32)>>,
+}
+
+/// The share of `size` that `free` leaves in use, from 0 to 100.
+#[expect(clippy::cast_precision_loss, reason = "a percentage")]
+fn used(size: Option<u64>, free: Option<u64>) -> Option<f64> {
+    let (size, free) = (size.filter(|size| *size > 0)?, free?);
+    Some(size.saturating_sub(free) as f64 / size as f64 * 100.0)
+}
+
+/// The numbers of one reading that are kept over time, each under the source
+/// that said it. What a source did not say is not recorded, and a check that
+/// failed had no answer to time.
+pub(crate) fn measured(
+    machines: &Asked<Vec<Machine>>,
+    pools: &Asked<Vec<Pool>>,
+    disks: &Asked<Vec<Disk>>,
+    checks: &Asked<Vec<Check>>,
+) -> Vec<(MeasureKey, f32)> {
+    fn ready<T>(asked: &Asked<Vec<T>>) -> impl Iterator<Item = (&str, &T)> {
+        asked.iter().flat_map(|(source, section)| {
+            let items = section.ready().into_iter().flatten();
+            items.map(move |item| (source.as_str(), item))
+        })
+    }
+    let mut kept = Vec::new();
+    let mut keep = |source: &str, thing: Thing<'_>, measure, value: Option<f64>| {
+        if let Some(value) = value {
+            #[expect(clippy::cast_possible_truncation, reason = "kept in 4 bytes")]
+            kept.push((thing.key(source, measure), value as f32));
+        }
+    };
+    for (source, machine) in ready(machines).filter(|(_, machine)| machine.up) {
+        let thing = Thing::Machine(&machine.name);
+        keep(source, thing, Measure::Processor, machine.cpu_percent);
+        keep(source, thing, Measure::Memory, machine.memory_percent);
+        let root = used(machine.root_size_bytes, machine.root_avail_bytes);
+        keep(source, thing, Measure::Disk, root);
+    }
+    for (source, pool) in ready(pools) {
+        let thing = Thing::Pool {
+            machine: &pool.machine,
+            name: &pool.name,
+        };
+        let space = used(pool.size_bytes, pool.free_bytes);
+        keep(source, thing, Measure::Used, space);
+    }
+    for (source, check) in ready(checks).filter(|(_, check)| check.healthy) {
+        let thing = Thing::Check {
+            group: &check.group,
+            name: &check.name,
+        };
+        #[expect(clippy::cast_precision_loss, reason = "milliseconds")]
+        let response = check.response_ms.map(|ms| ms as f64);
+        keep(source, thing, Measure::Response, response);
+    }
+    // Last, so that a server with more series than are kept loses these first.
+    for (source, disk) in ready(disks) {
+        let thing = Thing::Disk {
+            machine: &disk.machine,
+            device: &disk.device,
+        };
+        keep(
+            source,
+            thing,
+            Measure::Temperature,
+            disk.temperature_celsius,
+        );
+    }
+    kept
 }
 
 /// The name of a condition: words a person recognises, and enough of a hash

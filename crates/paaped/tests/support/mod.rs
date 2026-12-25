@@ -103,6 +103,21 @@ impl Default for Clocks {
     }
 }
 
+/// `extra` for a server that does not take the project's Android client from
+/// its releases by itself, unless `extra` says something of it.
+fn keeping_no_client(extra: &str) -> String {
+    if extra.contains("keep_clients") {
+        return extra.to_string();
+    }
+    let section = "[updates]\n";
+    let off = format!("{section}keep_clients = false\n");
+    if extra.contains(section) {
+        extra.replacen(section, &off, 1)
+    } else {
+        format!("{extra}\n{off}")
+    }
+}
+
 /// How a [`Lab`] is configured.
 #[derive(Debug, Clone, Default)]
 pub struct LabOptions {
@@ -152,7 +167,7 @@ pub fn toml_string(text: &str) -> String {
 /// given to another test in between, and one lab would then talk to
 /// another's server, which takes the same tokens. These are counted up
 /// instead, below the ranges systems pick ports from.
-fn free_port() -> u16 {
+pub fn free_port() -> u16 {
     const FIRST: u32 = 20_000;
     const COUNT: u32 = 10_000;
     static NEXT: AtomicU64 = AtomicU64::new(0);
@@ -300,7 +315,7 @@ max_disk_bytes = 1099511627776
             aging = c.aging,
             hold_after = c.hold_after,
             program = toml_string(&program_path()),
-            extra = options.extra,
+            extra = keeping_no_client(&options.extra),
         );
         std::fs::write(&config, text).unwrap();
         let url = format!("http://127.0.0.1:{port}");

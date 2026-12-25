@@ -326,6 +326,11 @@ impl Credentials {
                 by.role.slug()
             )));
         }
+        // It would do what its device may not do today, and outlive it.
+        if request.role.may_read() {
+            crate::sessions::FirstDay::over()
+                .map_err(|day| CredentialError::NotAllowed(day.to_string()))?;
+        }
         if !valid_name(&request.name) {
             return Err(CredentialError::Invalid(format!(
                 "\"{}\" is not a valid name: 1 to 64 letters, digits, - _ ., not starting with sso-",

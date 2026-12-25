@@ -1254,7 +1254,7 @@ async fn a_place_of_an_app_is_a_page_in_a_frame() {
     }
     // The reader's theme comes after the page's own style, and the page does
     // not load itself again over what is being typed.
-    let (own, theme) = (html.find("/assets/app.css"), html.find("/shell/theme.css"));
+    let (own, theme) = (html.find("/assets/app.css"), html.find("/theme.css"));
     assert!(own.is_some() && own < theme, "{html}");
     assert!(!html.contains("http-equiv=\"refresh\""), "{html}");
     let (_, html) = read("/apps/quests/screens/week", "es").await;

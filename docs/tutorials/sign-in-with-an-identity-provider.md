@@ -111,9 +111,8 @@ Restart paapeOS.
 
 ## 4. Sign in
 
-Open `https://paapeos.example.com/login`. The first button is now **Sign in
-with Example ID**. Tick "Remember this device" below it if this is your own
-device, and press it.
+Open `https://paapeos.example.com/login`. The first button is now
+**Sign in with Example ID**. Press it.
 
 Your browser goes to the provider; sign in there as you always do. It comes
 back to paapeOS, which shows "Signed in" for a moment and opens the page
@@ -144,10 +143,13 @@ paapeos --url https://paapeos.example.com login
 ```
 
 It shows a code. In the browser, open **Devices**, then **Approve a device**,
-type the code, and approve it as viewer. To give it operator, use **Sign in
-again with Example ID** on the same page: Example ID asks for your password
-again, even though you are signed in there, and brings you back. For five
-minutes after that, you may grant operator. Signing out and back in is not
+type the code to see what asks, and type it again to approve it, as viewer
+unless you choose **Change**.
+
+Some things ask for more than your being signed in: giving somebody an account
+in Settings, or a program a credential that may change things. There, **Sign in again with Example
+ID** has Example ID ask for your password again, even though you are signed in
+there, and counts for five minutes. Signing out and back in is not
 enough: while your session at the provider is open, it lets you straight
 through, and that does not prove that you are the one at the keyboard.
 
@@ -158,9 +160,11 @@ offers **Confirm with Example ID**, a weaker proof
 
 ## 6. Sign out
 
-**Sign out** in the header signs you out of paapeOS and offers a link to sign
-out at Example ID too. Follow it only if you want to leave every app that
-uses the provider in this browser.
+**Sign out** in the header signs you out of paapeOS. A remembered browser stays
+known, and one button brings you back. **Sign out and forget this device**, on
+**Devices**, ends the session, and then a link offers to sign out at Example ID
+too; so does **Sign out** where the browser is not remembered. Follow it only if
+you want to leave every app that uses the provider in this browser.
 
 When the owner removes someone at the provider, that person can no longer
 sign in. Their open sessions, and the devices those approved, end at once if

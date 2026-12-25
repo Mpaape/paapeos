@@ -365,7 +365,7 @@ mod tests {
     ];
 
     /// The keys that may say one of [`HOUSE_WORDS`].
-    const MAY_SAY_HOUSE: [&str; 30] = [
+    const MAY_SAY_HOUSE: [&str; 26] = [
         // The smart home's own name, in Spanish and Portuguese.
         "capability.home",
         "home.title",
@@ -377,7 +377,6 @@ mod tests {
         "cli.security.bad_reach",
         // The pages before the sign-in, which are being drawn again: a key
         // leaves this list with its new sentence.
-        "auth.first_time",
         "connect.certificate",
         "connect.expired",
         "connect.invitation_over",
@@ -387,9 +386,6 @@ mod tests {
         "device.enrol_get_refused",
         "device.enrol_over",
         "device.enrol_signed_in",
-        "device.house_fingerprint",
-        "device.invite_no_person",
-        "device.role_hint.member",
         "trust.android.2",
         "trust.compare",
         "trust.compare_alone",

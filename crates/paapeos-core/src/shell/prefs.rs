@@ -17,19 +17,27 @@
 //!
 //! let prefs = Prefs::parse(r#"{"version":1,"theme":"cyberpunk","arrangement":{"dock":["m:media"]}}"#)?;
 //! assert_eq!(prefs.theme, "cyberpunk");
-//! assert_eq!(prefs.effective(false).name, "Cyberpunk");
+//! assert_eq!(prefs.effective("light", false).name, "Cyberpunk");
+//! // Who chose none gets the server's.
+//! assert_eq!(Prefs::default().effective("light", false).name, "Light");
 //! assert_eq!(prefs.arrangement.dock, ["m:media"]);
 //! # Ok::<(), paapeos_core::shell::prefs::PrefsError>(())
 //! ```
 
 use super::theme::{self, Theme, ThemeError, WallpaperName};
 use crate::presentation::palette::Rgb;
+use crate::settings::AUTO_THEME;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::collections::BTreeMap;
 
-/// The newest version of the document.
-pub const VERSION: u64 = 1;
+/// The newest version of the document. In version 1 `auto` was also what a
+/// person who had chosen nothing held; since version 2 (ADR 86) that is
+/// [`SERVER_THEME`], and `auto` is a choice.
+pub const VERSION: u64 = 2;
+/// The value of [`Prefs::theme`] of whoever chose none: the server's
+/// default theme, whatever it is at the time.
+pub const SERVER_THEME: &str = "default";
 /// The longest document read, in bytes.
 pub const TEXT_MAX: usize = 256 * 1024;
 /// The most themes of one person's own.
@@ -116,7 +124,7 @@ pub struct OwnTheme {
 /// Everything one person keeps.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Prefs {
-    /// `auto`, or the id of a built-in or own theme.
+    /// [`SERVER_THEME`], `auto`, or the id of a built-in or own theme.
     pub theme: String,
     /// In `auto`, the theme by day.
     pub auto_light: String,
@@ -137,7 +145,7 @@ pub struct Prefs {
 impl Default for Prefs {
     fn default() -> Prefs {
         Prefs {
-            theme: "auto".to_string(),
+            theme: SERVER_THEME.to_string(),
             auto_light: "light".to_string(),
             auto_dark: "dark".to_string(),
             accent: None,
@@ -342,7 +350,8 @@ impl Prefs {
     pub fn from_value(value: Value) -> Result<Prefs, PrefsError> {
         let wire: Wire =
             serde_json::from_value(value).map_err(|e| PrefsError::Shape(e.to_string()))?;
-        if wire.version.unwrap_or(VERSION) > VERSION {
+        let version = wire.version.unwrap_or(VERSION);
+        if version > VERSION {
             return Err(PrefsError::Newer);
         }
         if wire.themes.len() > OWN_THEMES_MAX {
@@ -363,8 +372,12 @@ impl Prefs {
         }
         let known =
             |id: &str| theme::BUILT_IN_IDS.contains(&id) || themes.iter().any(|t| t.id == id);
-        let theme = wire.theme.unwrap_or_else(|| "auto".into());
-        if theme != "auto" && !known(&theme) {
+        let theme = match wire.theme {
+            Some(theme) if version >= 2 || theme != AUTO_THEME => theme,
+            // What version 1 wrote for whoever had chosen nothing.
+            _ => SERVER_THEME.to_string(),
+        };
+        if theme != SERVER_THEME && theme != AUTO_THEME && !known(&theme) {
             return Err(limit(format!(
                 "there is no theme \"{}\"",
                 theme.escape_default()
@@ -431,26 +444,45 @@ impl Prefs {
         })
     }
 
-    /// The id of the theme in use: in `auto`, the night one when `night`.
-    #[must_use]
-    pub fn chosen(&self, night: bool) -> &str {
+    /// The theme chosen: `server`, the server's default, for who chose none.
+    fn wanted<'a>(&'a self, server: &'a str) -> &'a str {
         match self.theme.as_str() {
-            "auto" if night => &self.auto_dark,
-            "auto" => &self.auto_light,
+            SERVER_THEME => server,
             id => id,
         }
     }
 
-    /// The theme drawn: the one chosen, with the quick changes over it.
+    /// Whether the device decides between a theme by day and one by night,
+    /// on a server whose default theme is `server`.
     #[must_use]
-    pub fn effective(&self, night: bool) -> Theme {
-        let mut t = self.theme_by_id(self.chosen(night)).unwrap_or_else(|| {
-            theme::default_of(if night {
-                theme::Base::Dark
-            } else {
-                theme::Base::Light
-            })
-        });
+    pub fn follows_device(&self, server: &str) -> bool {
+        self.wanted(server) == AUTO_THEME
+    }
+
+    /// The id of the theme in use on a server whose default theme is
+    /// `server`: in `auto`, the night one when `night`.
+    #[must_use]
+    pub fn chosen<'a>(&'a self, server: &'a str, night: bool) -> &'a str {
+        match self.wanted(server) {
+            AUTO_THEME if night => &self.auto_dark,
+            AUTO_THEME => &self.auto_light,
+            id => id,
+        }
+    }
+
+    /// The theme drawn on a server whose default theme is `server`: the one
+    /// chosen, with the quick changes over it.
+    #[must_use]
+    pub fn effective(&self, server: &str, night: bool) -> Theme {
+        let mut t = self
+            .theme_by_id(self.chosen(server, night))
+            .unwrap_or_else(|| {
+                theme::default_of(if night {
+                    theme::Base::Dark
+                } else {
+                    theme::Base::Light
+                })
+            });
         if let Some(accent) = self.accent {
             theme::set_accent(&mut t, accent);
         }
@@ -478,19 +510,42 @@ mod tests {
     use super::*;
 
     #[test]
-    fn nothing_kept_is_the_default() {
+    fn nothing_kept_is_the_servers_default() {
         let prefs = Prefs::parse("{}").unwrap();
         assert_eq!(prefs, Prefs::default());
-        assert_eq!(prefs.effective(true).name, "Dark");
-        assert_eq!(prefs.effective(false).name, "Light");
+        assert_eq!(prefs.theme, SERVER_THEME);
+        for night in [false, true] {
+            assert_eq!(prefs.effective("cyberpunk", night).name, "Cyberpunk");
+            assert_eq!(prefs.effective("light", night).name, "Light");
+        }
+        assert!(!prefs.follows_device("cyberpunk") && prefs.follows_device("auto"));
+        assert_eq!(prefs.effective("auto", true).name, "Dark");
+        assert_eq!(prefs.effective("auto", false).name, "Light");
         assert_eq!(Prefs::parse(&prefs.to_value().to_string()), Ok(prefs));
+    }
+
+    #[test]
+    fn automatic_is_a_choice_only_since_the_second_version() {
+        let first = Prefs::parse(r##"{"version":1,"theme":"auto","accent":"#6a4de0"}"##).unwrap();
+        assert_eq!(first.theme, SERVER_THEME);
+        assert_eq!(first.effective("cyberpunk", false).name, "Cyberpunk");
+        // The rest of the document is kept as it was.
+        assert_eq!(first.accent, Some(Rgb(0x6a, 0x4d, 0xe0)));
+        assert_eq!(first.to_value()["version"], 2);
+        let second = Prefs::parse(r#"{"version":2,"theme":"auto"}"#).unwrap();
+        assert!(second.follows_device("cyberpunk"));
+        assert_eq!(second.effective("cyberpunk", false).name, "Light");
+        assert_eq!(second.effective("cyberpunk", true).name, "Dark");
+        // What a person of version 1 did choose stays theirs.
+        let chosen = Prefs::parse(r#"{"version":1,"theme":"light"}"#).unwrap();
+        assert_eq!(chosen.effective("cyberpunk", true).name, "Light");
     }
 
     #[test]
     fn own_themes_are_read_as_themes() {
         let good = r#"{"themes":[{"id":"t1","doc":{"format":"paapeos.theme","version":1,"name":"Mine","base":"dark"}}],"theme":"t1"}"#;
         let prefs = Prefs::parse(good).unwrap();
-        assert_eq!(prefs.effective(false).name, "Mine");
+        assert_eq!(prefs.effective("cyberpunk", false).name, "Mine");
         assert_eq!(prefs.next_theme_id().as_deref(), Some("t2"));
         let bad = good.replace("\"dark\"", "\"dim\"");
         assert!(matches!(Prefs::parse(&bad), Err(PrefsError::Theme { .. })));
@@ -505,7 +560,7 @@ mod tests {
             r##"{"theme":"light","accent":"#6a4de0","wallpaper":"city","transparency":0}"##,
         )
         .unwrap();
-        let t = prefs.effective(false);
+        let t = prefs.effective("cyberpunk", false);
         assert_eq!(t.colors.get(theme::Role::Accent), Rgb(0x6a, 0x4d, 0xe0));
         assert_eq!(t.transparency, 0);
         assert!(matches!(
@@ -534,7 +589,7 @@ mod tests {
             r#"{"arrangement":{"groups":[{"id":"own:1","name":""}]}}"#,
             r#"{"arrangement":{"places":{"<b>":"media"}}}"#,
             r#"{"arrangement":{"dock":["../etc"]}}"#,
-            r#"{"version":2}"#,
+            r#"{"version":3}"#,
         ] {
             assert!(Prefs::parse(wrong).is_err(), "{wrong}");
         }

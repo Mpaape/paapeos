@@ -17,10 +17,17 @@ These references contain no private service addresses or personal library data.
 | Desktop group | [PNG](portal-desktop-group.png) |
 | Mobile home | [PNG](portal-mobile.png) |
 | Mobile group | [PNG](portal-mobile-group.png) |
+| Signing in, desktop | [PNG](sign-in-desktop.png) |
+| Signing in, mobile | [PNG](sign-in-mobile.png) |
+| A page of tables, desktop | [PNG](settings-desktop.png) |
+| A page of tables, mobile | [PNG](settings-mobile.png) |
+| The applications, desktop | [PNG](applications-desktop.png) |
+| The applications, mobile | [PNG](applications-mobile.png) |
 | TV home | [PNG](tv-home.png) |
 | TV title details | [PNG](tv-details.png) |
 | This television | [PNG](tv-this-tv.png) |
 | TV games | [PNG](tv-games.png) |
+| TV sign-in | [PNG](tv-sign-in.png) |
 
 ## Portal
 
@@ -33,6 +40,19 @@ italic wordmark, the dark translucent surfaces, readable labels, search,
 named groups and the dock. The group layout accommodates new applications
 and services. Every shortcut must lead to a working destination.
 
+The pages outside the home are the same product
+([ADR 86](../../adr/0086-signing-in-without-a-token.md)): before the sign-in
+the city, the wordmark and one panel; the pages of tables and forms on the
+theme's ground, with no picture behind them. All take their colours from the
+theme, and `crates/paaped/tests/shell_browser.rs` walks them and compares
+(`PAAPEOS_SHELL_SHOTS` keeps the pictures).
+
+![Signing in, desktop](sign-in-desktop.png)
+
+![Signing in, mobile](sign-in-mobile.png)
+
+![A page of tables, mobile](settings-mobile.png)
+
 ## Television
 
 ![TV home](tv-home.png)
@@ -42,6 +62,8 @@ and services. Every shortcut must lead to a working destination.
 ![This television](tv-this-tv.png)
 
 ![TV games](tv-games.png)
+
+![TV sign-in](tv-sign-in.png)
 
 The owner replaced the television's look in December 2026
 ([#121](https://github.com/Mpaape/paapeos/issues/121)). What it fixes:
@@ -61,6 +83,11 @@ The owner replaced the television's look in December 2026
   `#ff9db0` (needs somebody).
 - The night city is the ground of the home, and dimmed elsewhere. A title's
   page has the title's own picture from the media server.
+- Signing in is a place of its own: the city in full, the verification code
+  between the moon's edge and the figure, and one panel at the left, 864 px
+  wide, with the italic wordmark over it. The title and the button keep their
+  places when a request ends. The phone's client draws its own pages with the
+  server's stylesheet for signing in (`crates/paapeos-web/assets/gate.css`).
 - The next row always shows at the bottom edge.
 - Where to play is one row of tiles, the computers and then the consoles, each
   with its picture, its name and its state: aqua for what is ready or chosen,

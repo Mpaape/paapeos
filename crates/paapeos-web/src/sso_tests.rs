@@ -413,7 +413,8 @@ async fn the_sign_in_page_offers_the_provider_with_the_strict_policy() {
         page.body
     );
     assert!(page.body.contains("action=\"/login/sso\""));
-    assert!(page.body.contains("name=\"token\""), "tokens keep working");
+    let token = "href=\"/login?with=token&amp;next=/infra\"";
+    assert!(page.body.contains(token), "tokens keep working");
     // The policy stays strict: the way to the provider is not a form's
     // redirect but a page that moves on by itself (see `start`).
     let policy = page.header("content-security-policy");
@@ -450,10 +451,19 @@ async fn signing_in_for_an_application_goes_on_to_it() {
     state.server.public_url = Some("https://paapeos.example.com".into());
     state.auth = state.auth.with_passes(store.clone(), store.clone());
     let server = router(state);
+    // The server is set up: an administrator has signed in (ADR 86).
+    let (url, cookie) = start(&server, "/").await;
+    let token = fake.id_token(&param(&url, "nonce"), json!(["lab-admins"]), "ops");
+    come_back(&server, &fake, &url, &cookie, token).await;
     let own = format!(
         "/login/continue?to=https%3A//wiki.example.com/page%3Fx%3D1&try={}",
         "A".repeat(43)
     );
+    let (url, cookie) = start(&server, &own).await;
+    let token = fake.id_token(&param(&url, "nonce"), json!(["lab-admins"]), "alex");
+    let back = come_back(&server, &fake, &url, &cookie, token).await;
+    assert_eq!(back.header("refresh"), format!("0;url={own}&sent=1"));
+    // The next to come reads what they sign in for.
     let page = call(
         &server,
         "GET",
@@ -467,10 +477,6 @@ async fn signing_in_for_an_application_goes_on_to_it() {
         "{}",
         page.body
     );
-    let (url, cookie) = start(&server, &own).await;
-    let token = fake.id_token(&param(&url, "nonce"), json!(["family"]), "alex");
-    let back = come_back(&server, &fake, &url, &cookie, token).await;
-    assert_eq!(back.header("refresh"), format!("0;url={own}"));
     let session = pair(&back.set_cookie(auth::SESSION_COOKIE).unwrap());
     let ready = call(&server, "GET", &own, &[("cookie", &session)], "").await;
     assert!(
@@ -496,10 +502,10 @@ async fn a_member_signs_in_and_gets_the_same_session_a_token_gives() {
     assert_eq!(back.status, StatusCode::OK, "{}", back.body);
     assert_eq!(
         back.header("refresh"),
-        "0;url=/infra",
+        "0;url=/infra?sent=1",
         "a same-site navigation"
     );
-    assert!(back.body.contains("href=\"/infra\""));
+    assert!(back.body.contains("href=\"/infra?sent=1\""));
     let session = back.set_cookie(auth::SESSION_COOKIE).unwrap();
     assert!(
         session.contains("SameSite=Strict") && session.contains("Max-Age="),
@@ -550,6 +556,7 @@ async fn a_member_the_provider_signs_in_lands_on_a_page_they_may_open() {
     let cookie = pair(&back.set_cookie(auth::SESSION_COOKIE).expect("a session"));
     assert_eq!(whoami(&server, &cookie).await["role"], "member");
     let to = back.header("refresh").strip_prefix("0;url=").unwrap();
+    let to = to.strip_suffix("?sent=1").unwrap();
     assert_ne!(to, "/", "a member's home is not the overview");
     let home = call(&server, "GET", to, &[("cookie", &cookie)], "").await;
     assert_eq!(home.status, StatusCode::OK, "{to}: {}", home.body);
@@ -649,7 +656,7 @@ async fn the_return_address_never_leaves_this_site() {
         let token = fake.id_token(&param(&url, "nonce"), json!(["family"]), "alex");
         let back = come_back(&server, &fake, &url, &state, token).await;
         assert_eq!(back.status, StatusCode::OK, "{next}: {}", back.body);
-        assert_eq!(back.header("refresh"), "0;url=/", "{next}");
+        assert_eq!(back.header("refresh"), "0;url=/?sent=1", "{next}");
         assert!(!back.body.contains("evil"), "{next}");
         assert!(back.header("location").is_empty());
     }
@@ -869,7 +876,7 @@ async fn approve_operator(server: &Router, browser: &str, user_code: &str, csrf:
         "POST",
         "/device",
         &[("cookie", browser), FORM],
-        &format!("code={user_code}&role=operator&decision=approve&csrf={csrf}"),
+        &format!("code={user_code}&typed={user_code}&role=operator&decision=approve&csrf={csrf}"),
     )
     .await
 }
@@ -887,7 +894,7 @@ async fn approve_device(server: &Router, browser: &str) -> Answer {
         "POST",
         "/device",
         &[("cookie", browser), FORM],
-        &format!("code={user_code}&role=operator&decision=approve&csrf={csrf}"),
+        &format!("code={user_code}&typed={user_code}&role=operator&decision=approve&csrf={csrf}"),
     )
     .await;
     assert_eq!(approved.status, StatusCode::OK, "{}", approved.body);
@@ -966,7 +973,11 @@ async fn a_session_opened_with_the_provider_approves_paapeos_login() {
 async fn granting_operator_needs_a_password_typed_at_the_provider_again() {
     let store = Arc::new(MemoryStore::default());
     let fake = Arc::new(Fake::new());
-    let server = server(&store, &fake, true);
+    let whole = Service::new(Providers::default(), Vec::new(), Duration::from_millis(200))
+        .with_audit(store.clone());
+    let mut app = state(&store, &fake, true, whole);
+    app.auth = app.auth.with_credentials(store.clone(), store.clone());
+    let server = router(app);
     // Someone at an owner's unlocked browser signs out and back in: the
     // provider's session is still open, so it answers at once, and its
     // ID token says the owner authenticated hours ago.
@@ -981,25 +992,22 @@ async fn granting_operator_needs_a_password_typed_at_the_provider_again() {
     let back = come_back(&server, &fake, &url, &state, token).await;
     let browser = pair(&back.set_cookie(auth::SESSION_COOKIE).unwrap());
     assert_eq!(whoami(&server, &browser).await["role"], "operator");
+    // Letting a device in takes its code and nothing else (ADR 86)...
     let (user_code, _) = ask_device(&server).await;
-    let (page, csrf) = approval_page(&server, &browser, &user_code).await;
-    // No token field for a session from the provider, but a way to sign in
-    // there again, coming back to this page.
-    assert!(!page.body.contains("name=\"token\""), "{}", page.body);
-    assert!(
-        page.body.contains("Sign in again with Example ID"),
-        "{}",
-        page.body
-    );
-    assert!(page.body.contains("name=\"fresh\" value=\"on\""));
-    assert!(page
-        .body
-        .contains(&format!("value=\"/device?code={user_code}\"")));
-    let refused = approve_operator(&server, &browser, &user_code, &csrf).await;
+    let (_, csrf) = approval_page(&server, &browser, &user_code).await;
+    let approved = approve_operator(&server, &browser, &user_code, &csrf).await;
+    assert_eq!(approved.status, StatusCode::OK, "{}", approved.body);
+    // ...and a program's credential that acts still takes a sign-in of now.
+    let issue = |browser: String, csrf: String| {
+        let server = server.clone();
+        async move {
+            let body = format!("name=helper&kind=agent&role=operator&csrf={csrf}");
+            let headers = [FORM, ("cookie", browser.as_str())];
+            call(&server, "POST", "/credentials", &headers, &body).await
+        }
+    };
+    let refused = issue(browser.clone(), csrf).await;
     assert_eq!(refused.status, StatusCode::FORBIDDEN, "{}", refused.body);
-    assert!(refused
-        .body
-        .contains("fresh sign-in at the identity provider"));
 
     // Signing in again asks the provider for the password (prompt=login,
     // max_age=0)...
@@ -1008,10 +1016,7 @@ async fn granting_operator_needs_a_password_typed_at_the_provider_again() {
         "POST",
         "/login/sso",
         &[FORM, ("cookie", &browser)],
-        &format!(
-            "next={}&fresh=on",
-            encode(&format!("/device?code={user_code}"))
-        ),
+        &format!("next={}&fresh=on", encode("/credentials")),
     )
     .await;
     let url = pressed
@@ -1039,10 +1044,7 @@ async fn granting_operator_needs_a_password_typed_at_the_provider_again() {
         "POST",
         "/login/sso",
         &[FORM, ("cookie", &browser)],
-        &format!(
-            "next={}&fresh=on",
-            encode(&format!("/device?code={user_code}"))
-        ),
+        &format!("next={}&fresh=on", encode("/credentials")),
     )
     .await;
     let url = pressed
@@ -1052,21 +1054,13 @@ async fn granting_operator_needs_a_password_typed_at_the_provider_again() {
     let state = pair(&pressed.set_cookie(controllers::sso::SSO_COOKIE).unwrap());
     let token = fake.id_token(&param(&url, "nonce"), json!(["lab-admins"]), "alex");
     let back = come_back(&server, &fake, &url, &state, token).await;
-    assert_eq!(
-        back.header("refresh"),
-        format!("0;url=/device?code={user_code}")
-    );
+    assert_eq!(back.header("refresh"), "0;url=/credentials?sent=1");
     let fresh = pair(&back.set_cookie(auth::SESSION_COOKIE).unwrap());
     assert_ne!(whoami(&server, &browser).await["name"], "alex");
-    let (page, csrf) = approval_page(&server, &fresh, &user_code).await;
-    assert!(
-        page.body
-            .contains("for five minutes no other proof is asked for"),
-        "{}",
-        page.body
-    );
-    let approved = approve_operator(&server, &fresh, &user_code, &csrf).await;
-    assert_eq!(approved.status, StatusCode::OK, "{}", approved.body);
+    let (user_code, _) = ask_device(&server).await;
+    let (_, csrf) = approval_page(&server, &fresh, &user_code).await;
+    let issued = issue(fresh, csrf).await;
+    assert_eq!(issued.status, StatusCode::CREATED, "{}", issued.body);
 }
 
 #[tokio::test]
@@ -1190,20 +1184,36 @@ async fn the_provider_signs_people_out_with_a_signed_logout_token_only() {
 async fn signing_out_offers_signing_out_at_the_provider_too() {
     let store = Arc::new(MemoryStore::default());
     let fake = Arc::new(Fake::new());
-    let server = server(&store, &fake, true);
+    let service = Service::new(Providers::default(), Vec::new(), Duration::from_millis(200))
+        .with_audit(store.clone())
+        .with_shell(Arc::new(paapeos_app::shell::Shell::new(store.clone())));
+    let mut state = state(&store, &fake, true, service);
+    state.server.shell = true;
+    let server = router(state);
     let browser = sign_in(&server, &fake, json!(["family"])).await;
     let page = call(&server, "GET", "/sessions", &[("cookie", &browser)], "").await;
     let start = page.body.find("name=\"csrf\" value=\"").unwrap() + 19;
     let csrf = page.body[start..start + 64].to_string();
+    let kept = call(
+        &server,
+        "PUT",
+        "/api/v1/shell/prefs",
+        &[("cookie", &browser), ("x-csrf-token", &csrf)],
+        r#"{"theme":"light"}"#,
+    )
+    .await;
+    assert_eq!(kept.status, StatusCode::OK, "{}", kept.body);
     let out = call(
         &server,
         "POST",
         "/logout",
         &[("cookie", &browser), FORM],
-        &format!("csrf={csrf}"),
+        &format!("csrf={csrf}&forget=on"),
     )
     .await;
     assert_eq!(out.status, StatusCode::OK, "{}", out.body);
+    // Already the server's theme, not the one of who just left.
+    assert!(out.body.contains("content=\"#08070f\""), "{}", out.body);
     assert!(out
         .set_cookie(auth::SESSION_COOKIE)
         .unwrap()

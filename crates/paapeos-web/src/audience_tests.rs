@@ -49,8 +49,8 @@ const FOR_MEMBERS: &[(&str, &str)] = &[
     ("GET", "/apps/{id}/screens/{widget}"),
     ("POST", "/logout"),
     ("GET", "/sessions"),
-    // The applications for every device of the house (ADR 59).
-    ("GET", "/get"),
+    // Whether this device answers requests (ADR 86): its holder's choice.
+    ("POST", "/sessions/approves"),
     ("POST", "/sessions/revoke"),
     // A person's own programs (ADR 52): the use case shows and revokes
     // only theirs.
@@ -64,6 +64,15 @@ const FOR_MEMBERS: &[(&str, &str)] = &[
     ("POST", "/actions/command"),
     ("POST", "/api/v1/reports"),
     ("GET", "/api/v1/whoami"),
+    // A person lets their own devices in (ADR 86): the use case shows and
+    // answers only the requests that are theirs, and the caller's session is
+    // asked for.
+    ("GET", "/api/v1/device/requests"),
+    ("GET", "/api/v1/device/requests/{id}"),
+    ("POST", "/api/v1/device/requests/{id}"),
+    ("POST", "/api/v1/device/approvals/{id}/undo"),
+    ("POST", "/api/v1/device/offer"),
+    ("DELETE", "/api/v1/device/offer"),
     ("POST", "/api/v1/device/approve"),
     ("POST", "/api/v1/device/lookup"),
     ("GET", "/api/v1/sessions"),
@@ -479,8 +488,8 @@ async fn what_a_member_reaches_is_cut_to_their_audience() {
     assert_eq!(status, StatusCode::FORBIDDEN);
     // The applications, and trusting the device, are for everybody.
     for (kind, title) in [
-        ("programs", "Get the applications"),
-        ("trust", "Trust this house"),
+        ("programs", "Applications"),
+        ("trust", "The server's certificate"),
     ] {
         let place = Some(json!({ "kind": kind }));
         let (status, screen) = call(&lab, "POST", "/api/v1/ui/open", MEMBER, place).await;

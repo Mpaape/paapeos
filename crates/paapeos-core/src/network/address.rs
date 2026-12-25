@@ -68,7 +68,7 @@ pub enum Reach {
 /// ```
 /// use paapeos_core::network::address::{reach, Reach};
 ///
-/// assert_eq!(reach("192.168.1.2".parse().unwrap()), Reach::Private);
+/// assert_eq!(reach("192.168.77.2".parse().unwrap()), Reach::Private);
 /// assert_eq!(reach("100.70.0.1".parse().unwrap()), Reach::SharedNat);
 /// assert_eq!(reach("192.0.2.7".parse().unwrap()), Reach::Reserved);
 /// assert_eq!(reach("9.9.9.9".parse().unwrap()), Reach::Public);

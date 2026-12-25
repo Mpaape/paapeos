@@ -1,6 +1,8 @@
 # 59. Updates of apps and programs: an index, and items of the updates engine
 
-Date: 2026-12-22. Status: proposed.
+Date: 2026-12-22. Status: proposed, amended by
+[ADR 86](0086-signing-in-without-a-token.md): the project's own clients are
+public, and the server keeps its Android client by default.
 
 ## Context
 

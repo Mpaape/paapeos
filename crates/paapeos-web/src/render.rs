@@ -5,7 +5,7 @@
 use crate::icons::icon;
 use crate::routes::target_path;
 use crate::views::{
-    asked, hue_class, layout, meter, monogram, page_head, place, sparkline, still, usage_bar, Ctx,
+    asked, hue_class, layout, meter, monogram, page_head, sparkline, still, usage_bar, Ctx,
 };
 use axum::extract::Query;
 use axum::http::Uri;
@@ -1118,7 +1118,8 @@ pub fn screen(cx: &Ctx, screen: &Screen) -> Html {
             section,
             places,
         };
-        return place(cx, &screen.title, framed(cx, &screen.title, &frame, blocks));
+        // It may hold a form: it does not reload by itself.
+        return still(cx, &screen.title, framed(cx, &screen.title, &frame, blocks));
     }
     let has_form = screen
         .blocks
@@ -1336,6 +1337,7 @@ mod tests {
                 refresh_off: false,
                 reduced_motion: false,
             },
+            look: crate::shell::Look::plain(paapeos_core::shell::theme::Base::Dark),
             active: None,
             caller: &caller,
             sections: &sections,

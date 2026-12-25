@@ -62,7 +62,7 @@ fn only_a_private_address_is_accepted() {
         "http://127.0.0.1",
         "http://10.1.2.3/",
         "http://172.16.0.9:8080",
-        "http://192.168.1.9",
+        "http://192.168.77.9",
         "http://169.254.7.7",
         "http://[::1]",
         "http://[fd00::9]",
@@ -99,11 +99,11 @@ fn a_name_is_refused_when_one_of_its_addresses_is_not_private() {
         texts.iter().map(|text| text.parse().unwrap()).collect()
     };
     let name = "converter.example.org";
-    assert!(private_only(name, &all(&["192.168.1.9", "9.9.9.9"])).is_err());
+    assert!(private_only(name, &all(&["192.168.77.9", "9.9.9.9"])).is_err());
     assert!(private_only(name, &[]).is_err());
     assert_eq!(
-        private_only(name, &all(&["fd00::9", "192.168.1.9"])),
-        Ok("192.168.1.9".parse().unwrap())
+        private_only(name, &all(&["fd00::9", "192.168.77.9"])),
+        Ok("192.168.77.9".parse().unwrap())
     );
 }
 

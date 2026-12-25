@@ -124,7 +124,7 @@ keeps the app's name everywhere.
 | Detail | A sheet from below, over the list. Back, the close button, a pull down or Esc closes it. | A panel beside the list. The row stays marked. Esc closes it. | A page of its own, with a link back to the list. | It takes the panel's place; Esc goes back. |
 | Main button | Above the bar, the width of the content. It stands above the keyboard while one is open, and clear of the device's own gesture area. | At the end of the first column. It stays in view while the column scrolls. | Where the form stands, held at the foot of the window by the style sheet. | The first line under the title: Enter runs it, or it prints the `paapeos actions run` that asks the same when it has fields. |
 | Two columns | One column. | As 1.4. | Two balanced columns by the style sheet; a detail is a page. | One column. |
-| Theme | The reader's. | The reader's. | The reader's saved theme when the shell is on; the classic one otherwise. | The terminal's own. |
+| Theme | The reader's. | The reader's. | The reader's, as every page ([ADR 86](0086-signing-in-without-a-token.md)). | The terminal's own. |
 
 Reader and keyboard: the bar is a navigation named "Screens of {app}", its current place marked
 (`aria-current`) and underlined, each place a link. A sheet is a dialog named by its title that holds focus; what

@@ -3,10 +3,10 @@
 //! callback, which opens the same kind of session a token opens, and the
 //! provider may end sessions with a back-channel logout.
 
-use crate::auth::{fresh_secret, Caller, OpenError, SessionCookie, Via};
+use crate::auth::{fresh_secret, Caller, Known, OpenError, SessionCookie, Via};
 use crate::controllers::device::place_of;
-use crate::views::{self, LoginProblem};
-use crate::{cookie_value, page, safe_local_path, same_origin, Shared};
+use crate::views::LoginProblem;
+use crate::{cookie_value, gate_view, page, safe_local_path, same_origin, Shared};
 use axum::extract::{ConnectInfo, Query, State};
 use axum::http::{header, HeaderMap, HeaderValue, StatusCode};
 use axum::response::{AppendHeaders, IntoResponse, Response};
@@ -22,12 +22,11 @@ use std::net::SocketAddr;
 pub(super) type Peer = Option<Extension<ConnectInfo<SocketAddr>>>;
 
 pub(super) fn place(state: &Shared, headers: &HeaderMap, peer: Peer) -> String {
-    place_of(
-        state,
-        headers,
-        peer.map(|Extension(ConnectInfo(peer))| peer),
-    )
-    .1
+    place_of(state, headers, peer_of(peer)).1
+}
+
+pub(super) fn peer_of(peer: Peer) -> Option<SocketAddr> {
+    peer.map(|Extension(ConnectInfo(peer))| peer)
 }
 
 /// The cookie that ties the provider's answer to the browser that started
@@ -75,9 +74,12 @@ async fn problem(
     status: StatusCode,
     problem: LoginProblem,
 ) -> Response {
-    let cx = state.ctx(headers, caller, None);
-    let own = super::device::own_authority(state).await;
-    let markup = views::login(&cx, &state.auth, next, problem, own);
+    let entrance = super::session::Entrance {
+        next,
+        problem: Some(problem),
+        ..Default::default()
+    };
+    let markup = super::session::entrance(state, caller, headers, false, entrance).await;
     let mut response = (status, page(markup)).into_response();
     if let Ok(clear) = clear_state_cookie().parse() {
         response.headers_mut().append(header::SET_COOKIE, clear);
@@ -199,6 +201,11 @@ pub(crate) async fn start(
         Ok(started) => {
             if let (Via::Session, Some(old)) = (caller.via, &caller.session) {
                 sso.replacing(&secrets.state, old);
+            } else if let Some(cookie) = crate::session_cookie(&headers) {
+                // Signed out and kept: somebody signs in anew in its place.
+                if let Known::Locked(known) = state.auth.known(cookie).await {
+                    sso.replacing(&secrets.state, &known.id);
+                }
             }
             // A page and not a redirect: the form's submission ends here, on
             // this site, and the way to the provider is a new navigation,
@@ -209,7 +216,7 @@ pub(crate) async fn start(
             moving_on(
                 (
                     [(header::SET_COOKIE, state_cookie(&secrets.state))],
-                    page(views::sso_leaving(&cx, provider, url)),
+                    page(gate_view::sso_leaving(&cx, provider, url)),
                 )
                     .into_response(),
                 url,
@@ -247,7 +254,7 @@ fn not_confirmed(
     let cx = state.ctx(headers, caller, None);
     let provider = state.auth.sso_name().unwrap_or_default();
     let next = safe_local_path(next);
-    let markup = views::sso_not_confirmed(&cx, provider, why, &next);
+    let markup = gate_view::sso_not_confirmed(&cx, provider, why, &next);
     let mut response = (StatusCode::FORBIDDEN, page(markup)).into_response();
     if let Ok(clear) = clear_state_cookie().parse() {
         response.headers_mut().append(header::SET_COOKIE, clear);
@@ -382,6 +389,7 @@ pub(crate) async fn callback(
     // same-site navigation, which carries it.
     let next = safe_local_path(&signed_in.next);
     let next = crate::landing(&state, signed_in.principal.clone(), &next);
+    let next = crate::reach::sent(&next);
     let cx = state.ctx(&headers, &caller, None);
     moving_on(
         (
@@ -389,7 +397,7 @@ pub(crate) async fn callback(
                 (header::SET_COOKIE, cookie.header()),
                 (header::SET_COOKIE, clear_state_cookie()),
             ]),
-            page(views::sso_continue(&cx, &next)),
+            page(gate_view::sso_continue(&cx, &next)),
         )
             .into_response(),
         &next,
@@ -451,7 +459,7 @@ pub(crate) async fn signed_out_page(
     Some(
         (
             [(header::SET_COOKIE, SessionCookie::clear())],
-            page(views::signed_out_sso(&cx, name, &url)),
+            page(gate_view::signed_out_sso(&cx, name, &url)),
         )
             .into_response(),
     )

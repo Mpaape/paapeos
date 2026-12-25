@@ -153,17 +153,33 @@ new one, and that the new one is refused for any other name.
 
 ## 4. Trust it on each device
 
-Open `/trust` on the device. The sign-in page leads there (**Did this device
-warn that the page is not safe?**), and so does Settings, Certificates, **Trust
-this house**. It has one button for the device you are on, its steps, the
-fingerprint under **Compare before installing**, the other systems under
-**Another device**, and then **Now sign in**:
+Open the server's address on the device with **`http://`**, and not
+`https://`: the page there comes before the browser's own warning. It needs
+the reverse proxy to pass `http` on to paapeOS with `X-Forwarded-Proto: http`,
+instead of redirecting by itself.
+
+1. **Certificate not recognised**: choose **Download the certificate**, or on
+   an iPhone or iPad **Download the profile**. A device that knows the
+   certificate already goes straight on to the server.
+2. **Install the certificate**: follow the steps. Android shows a warning of its
+   own; the page has a picture of it, with the button to press.
+3. **Check the certificate**: compare the SHA-256 fingerprint in the device's
+   own settings with the one that a signed-in device shows in Settings,
+   Certificates. **They match** opens the server. **They differ** says how to
+   remove the certificate: do not use it.
+
+The page prints no fingerprint: whoever could change the file on the way could
+print the true one beside it. When this is the first device, read the
+server's with `paapeos trust status` on a computer that you trust.
+
+The same steps are at `https://<server>/trust`, for a signed-in device, with
+the other systems and the fingerprint:
 
 - **iPhone, iPad, Mac**: download the profile, install it in Settings,
   then (iPhone and iPad) turn on full trust in General, About,
   Certificate Trust Settings.
-- **Android**: download the certificate, then Settings, Security,
-  Encryption and credentials, Install a certificate, CA certificate. Some
+- **Android**: download the certificate, then in Settings search for CA
+  certificate and tap Install. Some
   apps trust only their own list and will still warn.
 - **Windows**: open the certificate, Install Certificate, Local Machine,
   Trusted Root Certification Authorities; or
@@ -212,8 +228,8 @@ profile too.
 
 **Compare the fingerprint before you install.** The device fetched the
 certificate over a connection it cannot check yet, so someone on the path
-could have handed it another one. The page shows the SHA-256 fingerprint
-as text and as a QR code; compare it with the one a device you already
+could have handed it another one. The page over `https` shows the SHA-256
+fingerprint as text and as a QR code; compare it with the one a device you already
 trust shows (its Certificates page, the device approval page when you
 approve this device's sign-in, or `paapeos trust status`).
 `paapeos trust install` needs no trust beforehand: it asks the server without
@@ -231,7 +247,7 @@ own configuration:
   same question and remembers the authority. So does `paapeos trust install`
   when the configuration file already names the server.
 - The desktop client asks the same on its first page.
-- `paapeos-agent join` takes the downloaded file with `--ca house.crt`.
+- `paapeos-agent join` takes the downloaded file with `--ca paapeos-ca.crt`.
 
 `paapeos trust` remembers what it installed (in your data directory);
 `paapeos trust remove` takes out exactly those, showing each fingerprint

@@ -395,7 +395,7 @@ impl Updates {
             let address = match (&read, place) {
                 (Some(read), _) => read.address.clone(),
                 (None, IndexPlace::Other { address }) => address,
-                (None, IndexPlace::Project) => String::new(),
+                (None, IndexPlace::Project | IndexPlace::Release { .. }) => String::new(),
             };
             let entries = read.as_ref().map(|read| self.entry_views(read, items));
             views.push(IndexView {

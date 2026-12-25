@@ -180,6 +180,20 @@ pub enum EventKind {
         device: String,
         /// Where the operator approved the device from.
         from: String,
+        /// What names the approval, to undo it with (ADR 86); absent from a
+        /// notice that offers nothing.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        approval: Option<String>,
+    },
+    /// A device asks to be let in (ADR 86). Written only to the centres of
+    /// who may answer, never to the event log. It is answered on `/device`.
+    DeviceAsking {
+        /// The notice, in the server's language.
+        text: String,
+        /// The device that asks, by its rough name.
+        device: String,
+        /// Where it asks from.
+        from: String,
     },
     /// A kind this build does not know, read from a newer server or state
     /// file. It is never published, and notifies nobody.
@@ -203,9 +217,10 @@ impl EventKind {
             EventKind::AttentionChanged { .. } => Topic::Attention,
             EventKind::AppEvent { app, .. } => Topic::App(app.clone()),
             EventKind::RequestChanged { .. } => Topic::Media,
-            EventKind::Message { .. } | EventKind::DeviceAdmitted { .. } | EventKind::Unknown => {
-                return None
-            }
+            EventKind::Message { .. }
+            | EventKind::DeviceAdmitted { .. }
+            | EventKind::DeviceAsking { .. }
+            | EventKind::Unknown => return None,
         })
     }
 
@@ -226,6 +241,7 @@ impl EventKind {
             EventKind::RequestChanged { .. } => "request_changed",
             EventKind::Message { .. } => "message",
             EventKind::DeviceAdmitted { .. } => "device_admitted",
+            EventKind::DeviceAsking { .. } => "device_asking",
             EventKind::Unknown => "unknown",
         }
     }

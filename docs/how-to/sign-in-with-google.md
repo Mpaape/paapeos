@@ -94,16 +94,18 @@ another provider. Google verified it on the day it was opened, and whoever gets
 that mailbox later can open another. An account already linked is not affected:
 paapeOS holds the person to the account, not to the address.
 
-## Grant the administrator role
+## Confirm that it is you
 
-Letting a device in as an operator, or giving somebody an account in Settings,
-asks for a new proof that it is you. Google
+Giving somebody an account in Settings, or a program a credential that may
+change things, asks for a new proof that it is you. A device that waits to be approved asks for its
+verification code instead ([how](sign-in-on-a-new-device.md)). Google
 does not say when somebody typed their password, so it cannot give that proof.
-There are two ways:
+There are three ways:
 
-- **Type a token.** The default. The approval page shows the field when the
-  person holds a token in the configuration file. With no token, give accounts
-  in the configuration file, or with `paapeos people accounts`.
+- **Type a token** of yours that is in the configuration file.
+- **Approve from the server.** Run the line the page shows
+  ([how](sign-in-for-the-first-time.md#when-no-administrator-is-signed-in-any-more)):
+  it needs no token, and counts for five minutes.
 - **Confirm with Google.** With `confirm = "session"` in `[auth.oidc]`, the page
   offers **Confirm with Google**: you choose your account again and come back,
   and for five minutes no other proof is asked for. It proves that this browser

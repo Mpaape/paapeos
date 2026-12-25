@@ -597,6 +597,22 @@ fn first_user(
     }
 }
 
+/// Whether `edit` changes who may do what: a person made anything but a new
+/// member, changed or taken out, or an earlier version put back. A device let
+/// in today does none of it (ADR 86): it could make the administrator it may
+/// not admit, or take out the one who would remove it.
+fn gives_or_takes_authority(edit: &Edit) -> bool {
+    match edit {
+        Edit::Person { role, new, .. } => !new || role.is_some_and(Role::may_read),
+        Edit::RemovePerson { .. } | Edit::Restore { .. } => true,
+        Edit::Reset { key } => key.starts_with("people."),
+        _ => false,
+    }
+}
+
+/// How many names [`Settings::admit_person`] tries.
+const ADMITTED_NAMES: usize = 20;
+
 /// Resolves a path as the system does; `None` when it does not exist.
 fn resolve(path: &Path) -> Option<PathBuf> {
     std::fs::canonicalize(path).ok()
@@ -730,6 +746,87 @@ impl Settings {
             .await
     }
 
+    /// Adds the person a device was approved for (ADR 86), shown as `shown`
+    /// and with `role`, for `by`, and returns the name they are recorded with
+    /// ([`paapeos_core::roster::name_for`]), numbered when it is taken. `first`
+    /// is the first administrator of the server, whom its own command let in:
+    /// until then there is no operator to keep.
+    ///
+    /// # Errors
+    ///
+    /// As a person added from Settings.
+    pub async fn admit_person(
+        &self,
+        by: &Principal,
+        shown: &str,
+        role: Role,
+        first: bool,
+    ) -> Result<String, SettingsError> {
+        if role.may_read() && !first {
+            crate::sessions::FirstDay::over()
+                .map_err(|day| SettingsError::Forbidden(day.to_string()))?;
+        }
+        let base = paapeos_core::roster::name_for(shown).unwrap_or_else(|| "user".to_string());
+        let whole = Service::new(Default::default(), Vec::new(), std::time::Duration::ZERO);
+        let mut refused = SettingsError::Invalid("no name is free for this person".to_string());
+        // The audit log calls the server and who is not signed in by these.
+        let theirs = [crate::device_login::SERVER, crate::device_login::ANONYMOUS];
+        let from = if theirs.contains(&base.as_str()) {
+            2
+        } else {
+            1
+        };
+        for number in from..=ADMITTED_NAMES {
+            let name = match number {
+                1 => base.clone(),
+                _ => format!("{base}-{number}"),
+            };
+            let edit = Edit::Person {
+                name: name.clone(),
+                display: Some(shown.to_string()),
+                role: Some(role),
+                sees: None,
+                accounts: None,
+                new: true,
+            };
+            let expected = self.current().version;
+            match self.save_as(by, expected, edit, false, &whole, first).await {
+                Ok(_) => return Ok(name),
+                // Taken by a person, a program or an account of the provider;
+                // or somebody saved something meanwhile.
+                Err(
+                    error @ (SettingsError::Refused(Refusal { .. })
+                    | SettingsError::Conflict { .. }),
+                ) => refused = error,
+                Err(error) => return Err(error),
+            }
+        }
+        Err(refused)
+    }
+
+    /// Removes the person `name`, whom an approval created, because `by`
+    /// undid it (ADR 86). The caller says that nothing else is theirs.
+    ///
+    /// # Errors
+    ///
+    /// As a person removed from Settings.
+    pub async fn remove_admitted(&self, by: &Principal, name: &str) -> Result<(), SettingsError> {
+        let whole = Service::new(Default::default(), Vec::new(), std::time::Duration::ZERO);
+        for _ in 0..ADMITTED_NAMES {
+            let edit = Edit::RemovePerson {
+                name: name.to_string(),
+            };
+            let expected = self.current().version;
+            match self.save_as(by, expected, edit, false, &whole, false).await {
+                Err(SettingsError::Conflict { .. }) => {}
+                done => return done.map(|_| ()),
+            }
+        }
+        Err(SettingsError::Invalid(
+            "the settings are being changed: try again".to_string(),
+        ))
+    }
+
     /// Makes the change `edit` for `actor`, on top of `expected`, the
     /// version the caller read. A dry run checks and builds everything,
     /// tries the service when the change is one, and writes nothing.
@@ -748,6 +845,24 @@ impl Settings {
         edit: Edit,
         dry_run: bool,
         seen: &Service,
+    ) -> Result<Saved, SettingsError> {
+        self.may_change(actor)?;
+        if gives_or_takes_authority(&edit) {
+            crate::sessions::FirstDay::over()
+                .map_err(|day| SettingsError::Forbidden(day.to_string()))?;
+        }
+        // Apart: whoever saves is deep in a request already.
+        Box::pin(self.save_as(actor, expected, edit, dry_run, seen, false)).await
+    }
+
+    async fn save_as(
+        &self,
+        actor: &Principal,
+        expected: u64,
+        edit: Edit,
+        dry_run: bool,
+        seen: &Service,
+        first: bool,
     ) -> Result<Saved, SettingsError> {
         self.may_change(actor)?;
         let _saving = self.saving.lock().await;
@@ -777,9 +892,10 @@ impl Settings {
         if changed.is_empty() && !dry_run {
             return Err(SettingsError::Invalid("this changes nothing".to_string()));
         }
-        if changed
-            .iter()
-            .any(|change| change.key.starts_with("people."))
+        if !first
+            && changed
+                .iter()
+                .any(|change| change.key.starts_with("people."))
         {
             let roster = Roster::from_table(&after).map_err(SettingsError::Invalid)?;
             // However it comes, a version of before included: a copied cookie

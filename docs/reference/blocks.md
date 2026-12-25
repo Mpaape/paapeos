@@ -457,7 +457,7 @@ A bar is drawn for two places or more. A screen that `places` does not list is a
 
 | Front end | Drawing |
 |---|---|
-| Web | The app's name over the title, a link to its section's page (from a detail, to the first place); the bar as a `<nav>` named "Screens of {app}" with `aria-current="page"`; the blocks in two balanced columns from 900 pixels. A detail is a page of its own. The page has the reader's theme when the shell is on, and does not load itself again. |
+| Web | The app's name over the title, a link to its section's page (from a detail, to the first place); the bar as a `<nav>` named "Screens of {app}" with `aria-current="page"`; the blocks in two balanced columns from 900 pixels. A detail is a page of its own. The page does not load itself again. |
 | Visual shell | A window with the app's name. On a phone the bar is at the foot and a detail is a sheet over the list. In a window of 900 pixels or more the bar is on the heading's line and a detail stands beside the list, whose first row is opened with the place. |
 | Text and TUI | The app's name, then the places on one line with the current one in brackets (`[All]  By site`). In the TUI `1` to `4` open them, Enter opens a detail and Esc goes back to its row. |
 | Television | Opens no screen of an app. |
