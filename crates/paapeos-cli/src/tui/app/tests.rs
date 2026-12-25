@@ -87,15 +87,19 @@ fn highlight(app: &mut App, text: &str) {
 
 #[test]
 fn quitting_keys() {
-    for code in [KeyCode::Char('q'), KeyCode::Esc] {
-        assert_eq!(app().update(key(code)), vec![Effect::Quit]);
-    }
+    assert_eq!(app().update(key(KeyCode::Char('q'))), vec![Effect::Quit]);
     let ctrl_c = Msg::Key(KeyEvent::new(KeyCode::Char('c'), KeyModifiers::CONTROL));
     assert_eq!(app().update(ctrl_c), vec![Effect::Quit]);
+    // Esc goes up one level, and leaves from the first screen.
+    let mut app = app();
+    let overview = View::Module(Module::Overview);
+    assert_eq!(app.update(key(KeyCode::Esc)), vec![Effect::Load(overview)]);
+    assert_eq!(app.view(), overview);
+    assert_eq!(app.update(key(KeyCode::Esc)), vec![Effect::Quit]);
 }
 
 #[test]
-fn tab_and_arrows_change_modules_and_load_them_once() {
+fn brackets_change_modules_and_load_them_once() {
     let mut app = app();
     let tabs = Tab::all();
     let infra = tabs
@@ -103,15 +107,172 @@ fn tab_and_arrows_change_modules_and_load_them_once() {
         .position(|tab| *tab == Tab::Module(Module::Infra))
         .unwrap();
     let next = tabs[infra + 1];
-    assert_eq!(
-        app.update(key(KeyCode::Tab)),
-        vec![Effect::Load(next.view())]
-    );
+    let (back, on) = (KeyCode::Char('['), KeyCode::Char(']'));
+    assert_eq!(app.update(key(on)), vec![Effect::Load(next.view())]);
     assert_eq!(app.tab(), next);
-    assert_eq!(app.update(key(KeyCode::BackTab)), Vec::new());
+    assert_eq!(app.update(key(back)), Vec::new());
     assert_eq!(app.tab(), Tab::Module(Module::Infra));
-    assert_eq!(app.update(key(KeyCode::Char('j'))), Vec::new());
+    assert_eq!(app.update(key(on)), Vec::new());
     assert_eq!(app.tab(), next, "still loading, not asked again");
+}
+
+/// The interface on the machines of the invented day.
+fn machines() -> App {
+    crate::tui::fixtures::app(Tab::Module(Module::Infra), false)
+}
+
+#[test]
+fn a_digit_opens_an_area_and_the_overview_reads_them_all_once() {
+    let mut app = crate::tui::fixtures::app(Tab::Module(Module::Overview), false);
+    let areas = app.areas();
+    assert_eq!(areas.len(), AREAS);
+    app.update(key(KeyCode::Char('4')));
+    assert_eq!(app.tab(), Tab::Module(Module::Monitoring));
+    app.update(key(KeyCode::Char('0')));
+    assert_eq!(app.tab(), Tab::Section(2), "the tenth");
+    app.update(key(KeyCode::Esc));
+    // The arrows choose one too.
+    app.update(key(KeyCode::Down));
+    app.update(key(KeyCode::Down));
+    app.update(key(KeyCode::Enter));
+    assert_eq!(app.tab(), Tab::Module(Module::Network));
+
+    // A new one asks for the screens it has not read, a few at a time.
+    let first = Tab::Module(Module::Overview);
+    let mut app = App::new(Texts::new(Lang::En), String::new(), first);
+    app.start();
+    let effects = app.update(Msg::Screen(Module::Overview, Ok(infra())));
+    let glance = |module| Effect::Glance(View::Module(module));
+    assert!(effects.contains(&glance(Module::Infra)), "{effects:?}");
+    assert!(!effects.contains(&glance(Module::Apps)), "{effects:?}");
+    assert!(app
+        .update(Msg::Screen(Module::Overview, Ok(infra())))
+        .is_empty());
+    // One that fails there says nothing, and is asked again when opened.
+    let late = || Err(ClientError::Timeout("late".into()));
+    app.update(Msg::Screen(Module::Infra, late()));
+    assert!(app.status.is_none());
+    app.update(Msg::Screen(Module::Media, Ok(infra())));
+    let digit = app.ordered().iter().position(|at| app.tabs[*at] == Tab::Module(Module::Infra));
+    let digit = char::from_digit(u32::try_from(digit.unwrap() + 1).unwrap(), 10).unwrap();
+    // Without a figure anywhere, the digits are the first tabs.
+    let effects = app.update(key(KeyCode::Char(digit)));
+    assert_eq!(effects, [Effect::Load(View::Module(Module::Infra))]);
+    // Without a figure, only the open screen is refreshed.
+    app.update(Msg::Screen(Module::Infra, Ok(infra())));
+    let effects = app.update(Msg::Refresh);
+    assert_eq!(effects, [Effect::Load(View::Module(Module::Infra))]);
+}
+
+#[test]
+fn a_thing_is_read_when_it_is_chosen_and_opened_by_enter() {
+    use crate::tui::fixtures;
+    let mut app = machines();
+    // The one past its limit is chosen first, and was read.
+    assert_eq!(app.chosen_thing(), Some(2));
+    let (name, page) = app.beside().expect("gama was read");
+    assert_eq!((name.as_str(), page.title.as_str()), ("gama", "gama"));
+    assert!(page.figure.is_some());
+    let effects = app.update(key(KeyCode::Char(']')));
+    assert_eq!(effects, [Effect::Beside(fixtures::machine("delta"))]);
+    assert!(app.beside().is_none(), "not read yet");
+    assert!(app.update(Msg::Tick).is_empty(), "asked once");
+    app.update(key(KeyCode::Up));
+    assert!(app.beside().is_some(), "what was read is kept");
+    let effects = app.update(key(KeyCode::Enter));
+    assert_eq!(effects, [Effect::Load(View::Opened(0))]);
+    app.update(key(KeyCode::Esc));
+    assert_eq!(app.view(), View::Module(Module::Infra));
+    assert_eq!(app.chosen_thing(), Some(2), "as it was left");
+}
+
+#[test]
+fn tab_passes_from_the_figure_to_the_list_and_escape_goes_up() {
+    let mut app = machines();
+    assert!(!app.listing());
+    app.update(key(KeyCode::Tab));
+    assert!(app.listing());
+    app.update(key(KeyCode::Down));
+    assert_eq!((app.cursor, app.chosen_thing()), (1, Some(2)));
+    assert!(app.update(key(KeyCode::Esc)).is_empty());
+    assert!(!app.listing(), "back to the figure");
+    app.update(key(KeyCode::Esc));
+    assert!(app.on_overview());
+    // A screen without a figure is its list.
+    let mut app = super::tests::app();
+    assert!(app.listing());
+    app.update(key(KeyCode::Down));
+    assert_eq!(app.cursor, 1);
+}
+
+#[test]
+fn x_shows_what_may_be_done_and_enter_does_it() {
+    let mut app = machines();
+    let labels: Vec<String> = app.actions().into_iter().map(|(label, _)| label).collect();
+    assert_eq!(labels, ["▶ reiniciar um serviço"]);
+    app.update(key(KeyCode::Char('x')));
+    assert_eq!(app.acting, Some(0));
+    assert!(app.update(key(KeyCode::Enter)).is_empty());
+    assert!(app.asking.is_some(), "it asks first");
+    app.update(key(KeyCode::Char('n')));
+    // Where there is none, it says so.
+    app.update(key(KeyCode::Esc));
+    app.update(key(KeyCode::Char('x')));
+    assert_eq!(app.acting, None);
+    assert_eq!(app.status.as_ref().unwrap().0, "Não há ações aqui.");
+}
+
+#[test]
+fn the_search_finds_tabs_things_and_actions() {
+    let mut app = machines();
+    app.update(key(KeyCode::Char('/')));
+    assert!(matches!(app.found().first(), Some(Found::Tab(_))));
+    for c in "GAMA".chars() {
+        app.update(key(KeyCode::Char(c)));
+    }
+    let found = app.found();
+    assert!(
+        matches!(found.as_slice(), [Found::Thing { name, .. }] if name == "gama"),
+        "{found:?}"
+    );
+    app.update(key(KeyCode::Enter));
+    assert_eq!(app.view(), View::Opened(0));
+    let mut app = machines();
+    app.update(key(KeyCode::Char('/')));
+    for c in "reiniciar".chars() {
+        app.update(key(KeyCode::Char(c)));
+    }
+    app.update(key(KeyCode::Enter));
+    assert!(app.asking.is_some());
+}
+
+#[test]
+fn a_meter_eases_to_its_new_value_and_rests() {
+    use crate::tui::fixtures;
+    let memory = |app: &App| match app.page().unwrap().drawn().unwrap().as_ref() {
+        Figure::Gauges { things, .. } => things[2].values[1].unwrap().percent,
+        other => panic!("{other:?}"),
+    };
+    let mut app = machines();
+    app.motion = true;
+    assert!(!app.moving(), "nothing moves at rest");
+    app.update(Msg::Screen(Module::Infra, Ok(fixtures::machines(true))));
+    let mut seen = Vec::new();
+    while app.moving() {
+        seen.push(memory(&app));
+        app.update(Msg::Frame);
+    }
+    assert!((3..=5).contains(&seen.len()), "{seen:?}");
+    assert!(seen.windows(2).all(|two| two[1] < two[0]), "{seen:?}");
+    assert!(seen[0] < 94.0);
+    assert!((memory(&app) - 62.0).abs() < f64::EPSILON);
+    // The same reading again moves nothing, and nothing does without motion.
+    app.update(Msg::Screen(Module::Infra, Ok(fixtures::machines(true))));
+    assert!(!app.moving());
+    app.motion = false;
+    app.update(Msg::Screen(Module::Infra, Ok(fixtures::machines(false))));
+    assert!(!app.moving());
+    assert!((memory(&app) - 94.0).abs() < f64::EPSILON);
 }
 
 #[test]
@@ -144,7 +305,7 @@ fn the_pool_has_one_tab_where_the_navigation_lists_it() {
     let pool = tabs.iter().position(|tab| *tab == Tab::Pool).unwrap();
     let mut effects = Vec::new();
     for _ in 0..pool {
-        effects = app.update(key(KeyCode::Tab));
+        effects = app.update(key(KeyCode::Char(']')));
     }
     assert_eq!(effects, vec![Effect::Load(View::Pool)]);
     assert_eq!(app.tab(), Tab::Pool);
@@ -155,8 +316,7 @@ fn the_pool_has_one_tab_where_the_navigation_lists_it() {
 #[test]
 fn enter_on_a_restart_row_asks_first_and_y_confirms() {
     let mut app = app();
-    app.update(key(KeyCode::Enter));
-    assert_eq!(app.focus, Focus::Panel);
+    app.focus = Focus::Panel;
     // The panel starts with the table's title, then its heading row.
     app.update(key(KeyCode::Down));
     app.update(key(KeyCode::Down));
@@ -188,7 +348,7 @@ fn escape_cancels_a_restart_without_quitting() {
 #[test]
 fn the_filter_keeps_matching_rows_and_headings_and_q_types() {
     let mut app = app();
-    app.update(key(KeyCode::Char('/')));
+    app.update(key(KeyCode::Char('f')));
     for c in "bot".chars() {
         app.update(key(KeyCode::Char(c)));
     }
@@ -316,7 +476,7 @@ fn enter_on_a_machine_opens_it() {
     app.update(key(KeyCode::Backspace));
     assert_eq!(app.view(), View::Pool);
     app.update(key(KeyCode::Enter));
-    app.update(key(KeyCode::Tab));
+    app.update(key(KeyCode::Char(']')));
     assert_eq!(app.detail, None);
 }
 
@@ -355,7 +515,7 @@ fn declared_sections_become_tabs_that_load_their_screen() {
     assert_eq!(app.tabs.len(), modules + 2);
     assert_eq!(app.tab_name(modules), "Money");
     // From the first tab, back to the last one.
-    let effects = app.update(key(KeyCode::BackTab));
+    let effects = app.update(key(KeyCode::Char('[')));
     assert_eq!(app.tab(), Tab::Section(1));
     assert_eq!(effects, vec![Effect::Load(View::Section(1))]);
     assert_eq!(app.section_id(View::Section(1)).as_deref(), Some("news"));
@@ -734,8 +894,6 @@ fn the_places_of_an_app_open_by_number_and_a_row_opens_its_detail() {
         blocks: render::tests::place(render::tests::sends(Vec::new())),
     };
     highlight(&mut app, "Bookmarks");
-    // A number is nothing where no app is open.
-    assert!(app.update(key(KeyCode::Char('2'))).is_empty());
     let open = |index: u8| vec![Effect::Load(View::Opened(index))];
     assert_eq!(app.update(key(KeyCode::Enter)), open(0));
     app.update(Msg::Opened(0, target("all", None), Ok(screen("All"))));

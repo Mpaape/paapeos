@@ -356,7 +356,7 @@ fn draw_beside(
         area: Rect::new(
             room.x + 1,
             room.y + 2,
-            room.width - 2,
+            room.width - 3,
             room.height.saturating_sub(4),
         ),
     };
@@ -390,7 +390,7 @@ fn draw_beside(
         .actions()
         .first()
         .filter(|_| acts)
-        .map(|(label, _)| format!("x {label}"))
+        .map(|(label, _)| format!("x {}", label.trim_start_matches(['▶', '↻', ' '])))
         .unwrap_or_default();
     pen.frame(Rect { height, ..room }, &title, &number, &keys);
     true

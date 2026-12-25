@@ -134,7 +134,8 @@ pub(crate) fn draw(
         _ => None,
     });
     if let Some((now, slots, spans)) = day.filter(|_| screen.height >= 20) {
-        let w = area.width.saturating_sub(2).min(84);
+        // Its quarters are whole cells, so that the hours stand under them.
+        let w = area.width.min(85).saturating_sub(1) / 4 * 4;
         figures::strip(pen, (area.x, y, w), now, &slots, &spans, look);
         y += 4;
     }
@@ -151,7 +152,6 @@ pub(crate) fn draw(
     let total = |wide: bool, gap: u16| sizes(wide).iter().map(|(rows, _)| rows + gap).sum::<u16>();
     let (wide, gap) = match (look.wide, room + 1) {
         (true, room) if total(true, 1) <= room => (true, 1),
-        (true, room) if total(true, 0) < room => (true, 0),
         (_, room) if total(false, 1) <= room => (false, 1),
         _ => (false, 0),
     };

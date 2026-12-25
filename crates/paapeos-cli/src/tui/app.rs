@@ -562,6 +562,8 @@ pub struct App {
     pub tabs: Vec<Tab>,
     /// The same in the order of the home's groups, as indices of `tabs`.
     order: Vec<usize>,
+    /// The names the server gives them, where it gives one.
+    names: HashMap<usize, String>,
     /// The open tab, as an index of `tabs`.
     pub selected: usize,
     /// A task or a machine opened from the Pool tab, or the last of
@@ -644,6 +646,7 @@ impl App {
             texts,
             server,
             order: (0..tabs.len()).collect(),
+            names: HashMap::new(),
             tabs,
             selected,
             detail: None,
@@ -704,6 +707,9 @@ impl App {
     /// The name of a tab, translated.
     #[must_use]
     pub fn tab_name(&self, index: usize) -> String {
+        if let Some(name) = self.names.get(&index) {
+            return name.clone();
+        }
         match self.tabs[index] {
             Tab::Section(section) => self
                 .sections
@@ -1146,7 +1152,10 @@ impl App {
                     // One with a tab of its own (a module, the home, the
                     // Studio) does not get a second one.
                     if let Some(own) = Tab::from_slug(&id) {
-                        order.extend(self.tabs.iter().position(|tab| *tab == own));
+                        if let Some(at) = self.tabs.iter().position(|tab| *tab == own) {
+                            self.names.insert(at, clean(&name));
+                            order.push(at);
+                        }
                     } else if let Ok(index) = u8::try_from(self.sections.len()) {
                         self.sections.push((id, name));
                         order.push(self.tabs.len());

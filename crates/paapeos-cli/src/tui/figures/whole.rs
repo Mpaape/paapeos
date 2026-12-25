@@ -291,8 +291,9 @@ impl Whole<'_, '_, '_> {
 
     /// A dotted row over what is not drawn.
     fn dotted(&mut self, plot: Rect, y: u16, style: Style) {
-        for x in plot.x..plot.right() {
-            if self.pen.buf[(x, y)].symbol() == " " {
+        let row = Rect::new(plot.x, y, plot.width, 1).intersection(self.pen.area);
+        for x in row.x..row.right() {
+            if row.height > 0 && self.pen.buf[(x, y)].symbol() == " " {
                 self.pen.set(x, y, '·', style);
             }
         }
@@ -411,8 +412,7 @@ impl Whole<'_, '_, '_> {
         }
         let long = names(devices.iter().map(|group| &group.machine), 14) + 2;
         for group in devices {
-            let worst = group.devices.iter().map(|one| Sign::of(one.state)).max();
-            self.name(&group.machine, long, worst.unwrap_or_default());
+            self.name(&group.machine, long, Sign::Fine);
             let all: Vec<_> = group
                 .devices
                 .iter()
@@ -688,11 +688,19 @@ impl Whole<'_, '_, '_> {
             7,
         );
         let theme = self.pen.theme;
-        let bars: Vec<_> = stretched(points, usize::from(plot.width) * 2)
+        // A line, so that the plan and the range are seen on both sides.
+        let mut before = None;
+        let line: Vec<_> = stretched(points, usize::from(plot.width) * 2)
             .into_iter()
-            .map(|value| value.map(|value| (0.0, at(value))))
+            .map(|value| {
+                let here = value.map(at);
+                let from = before.or(here);
+                before = here;
+                let (from, here) = (from?, here?);
+                Some((from.min(here), from.max(here)))
+            })
             .collect();
-        self.pen.dots(plot, &bars, |t| theme.measure(t));
+        self.pen.dots(plot, &line, |t| theme.measure(t));
         let plain = self.role(Role::Plain);
         let muted = self.role(Role::Muted);
         for (value, text) in &labels {
@@ -703,14 +711,17 @@ impl Whole<'_, '_, '_> {
         for (nth, value) in (0u16..).zip(stretched(plan, usize::from(plot.width))) {
             if let Some(value) = value.filter(|_| nth % 2 == 0) {
                 let row = plot.y + row_of(at(value), plot.height);
-                self.pen.set(plot.x + nth, row, '·', plain);
+                self.dotted(Rect::new(plot.x + nth, plot.y, 1, 1), row, plain);
             }
         }
         self.y = plot.bottom();
         if !days.is_empty() {
-            let bars = stretched(days, usize::from(plot.width));
+            // Under the points they are of: what has not come is not known.
+            let mut days = days.clone();
+            days.resize(points.len().max(days.len()), None);
+            let bars = stretched(&days, usize::from(plot.width));
             self.pen
-                .spark(plot.x, self.y, &bars, (0.0, largest(days)), muted);
+                .spark(plot.x, self.y, &bars, (0.0, largest(&days)), muted);
             self.y += 1;
         }
         let across = f64::from(plot.width) / f64::from(count(points.len().max(1)));
@@ -911,31 +922,26 @@ pub(super) fn mirrored(
     received: &[Option<f64>],
     sent: &[Option<f64>],
 ) {
-    let most = largest(received).max(largest(sent));
-    let area = Rect::new(x, y, w, h);
+    // The line is between two rows of cells, since a cell has one colour;
+    // the upper half has the odd one.
+    let above = h.div_ceil(2);
+    let below = h - above;
+    // What a row stands for, so that both fit on the same scale.
+    let a_row = (largest(received) / f64::from(above)).max(largest(sent) / f64::from(below));
     let columns = usize::from(w) * 2;
-    let dots = f64::from(h) * 4.0 - 1.0;
-    // The line between two rows of dots.
-    let middle = dots / 2.0;
+    let theme = pen.theme;
     let up: Vec<_> = stretched(received, columns)
         .into_iter()
-        .map(|value| {
-            let long = (share(value?, most) * middle).max(0.0);
-            Some(((middle + 0.5) / dots, (middle + 0.5 + long.floor()) / dots))
-        })
+        .map(|value| Some((0.0, share(value?, a_row * f64::from(above)))))
         .collect();
     let down: Vec<_> = stretched(sent, columns)
         .into_iter()
-        .map(|value| {
-            let long = (share(value?, most) * middle).max(0.0);
-            Some(((middle - 0.5 - long.floor()) / dots, (middle - 0.5) / dots))
-        })
+        .map(|value| Some((1.0 - share(value?, a_row * f64::from(below)), 1.0)))
         .collect();
-    let theme = pen.theme;
-    // Both in the cells of the middle row, whose colour is the first's: with
-    // an even number of rows none is shared.
-    pen.dots(area, &down, |_| theme.measure(1.0));
-    pen.over(area, &up, |_| theme.measure(0.0));
+    pen.dots(Rect::new(x, y, w, above), &up, |_| theme.measure(0.0));
+    pen.dots(Rect::new(x, y + above, w, below), &down, |_| {
+        theme.measure(1.0)
+    });
 }
 
 /// The last of both rates, in words, `apart` rows from each other.

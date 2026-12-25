@@ -231,7 +231,7 @@ pub fn day(calm: bool) -> Figure {
         spans: if calm {
             Vec::new()
         } else {
-            vec![span("Painel", 13.2, Some(12.75)), span("Fotos", 3.67, None)]
+            vec![span("Painel", 13.2, Some(12.75)), span("Fotos", 11.0 / 3.0, None)]
         },
     }
 }

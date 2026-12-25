@@ -184,6 +184,11 @@ impl Pen<'_> {
         }
         let room = room.min(self.area.right() - x);
         let text = truncate(text, usize::from(room));
+        let text = if self.theme.console() {
+            text.chars().map(on_console).collect()
+        } else {
+            text
+        };
         self.buf.set_string(x, y, &text, style);
         x + u16::try_from(width(&text)).unwrap_or(room)
     }
@@ -356,20 +361,6 @@ impl Pen<'_> {
         columns: &[Option<(f64, f64)>],
         style: impl Fn(f64) -> Style,
     ) {
-        for position in area.intersection(self.area).positions() {
-            self.buf[position].set_char(' ');
-        }
-        self.over(area, columns, style);
-    }
-
-    /// As [`Pen::dots`], over what is already drawn there: a cell keeps the
-    /// dots it has.
-    pub fn over(
-        &mut self,
-        area: Rect,
-        columns: &[Option<(f64, f64)>],
-        style: impl Fn(f64) -> Style,
-    ) {
         let area = area.intersection(self.area);
         if area.is_empty() || columns.is_empty() {
             return;
@@ -407,12 +398,10 @@ impl Pen<'_> {
             })
             .render(area, &mut apart);
         for position in area.positions() {
-            let drawn = braille(apart[position].symbol());
-            if drawn > 0 {
-                let both = drawn | braille(self.buf[position].symbol());
+            let symbol = apart[position].symbol();
+            if symbol != " " && symbol != "\u{2800}" {
                 let t = f64::from(position.x - area.x) / f64::from(area.width);
-                let c = char::from_u32(0x2800 + both).unwrap_or(' ');
-                self.buf[position].set_char(c).set_style(style(t));
+                self.buf[position].set_symbol(symbol).set_style(style(t));
             }
         }
     }
@@ -427,14 +416,11 @@ impl Pen<'_> {
             }
         }
         for (position, [foot, head]) in area.positions().zip(lit) {
-            let there = self.buf[position].symbol();
-            let foot_there = foot || matches!(there, "▄" | "█");
-            let head_there = head || matches!(there, "▀" | "█");
-            let c = match (foot_there, head_there) {
-                _ if !foot && !head => continue,
+            let c = match (foot, head) {
                 (true, true) => '█',
                 (true, false) => '▄',
-                (false, _) => '▀',
+                (false, true) => '▀',
+                (false, false) => continue,
             };
             let t = f64::from(position.x - area.x) / f64::from(area.width);
             self.buf[position].set_char(c).set_style(style(t));
@@ -445,7 +431,7 @@ impl Pen<'_> {
     /// the right, the keys that act on it in the lower edge. Returns what is
     /// inside.
     pub fn frame(&mut self, rect: Rect, title: &str, number: &str, keys: &str) -> Rect {
-        let edge = self.theme.border(true);
+        let edge = self.theme.measure(0.0);
         let (right, foot) = (rect.right() - 1, rect.bottom() - 1);
         for x in rect.x + 1..right {
             self.set(x, rect.y, '─', edge);
@@ -487,17 +473,6 @@ impl Pen<'_> {
             rect.width.saturating_sub(4),
             rect.height.saturating_sub(2),
         )
-    }
-}
-
-/// The dots of a braille character, as the last bits of its number; none for
-/// any other.
-fn braille(symbol: &str) -> u32 {
-    let c = symbol.chars().next().map_or(0, u32::from);
-    if (0x2800..=0x28FF).contains(&c) {
-        c - 0x2800
-    } else {
-        0
     }
 }
 

@@ -263,7 +263,7 @@ fn columns_fit(things: &[Gauged], w: u16) -> bool {
 }
 
 /// The rows an area takes in the overview, and in which of them its name
-/// stands.
+/// stands. A wide one may put a mark in the row after them, which is empty.
 #[must_use]
 pub fn row_size(figure: &Figure, wide: bool, w: u16) -> (u16, u16) {
     match figure {
@@ -274,7 +274,6 @@ pub fn row_size(figure: &Figure, wide: bool, w: u16) -> (u16, u16) {
         Figure::Store { pools, .. } if wide => {
             (u16::try_from(pools.len().clamp(1, 4)).unwrap_or(1), 0)
         }
-        Figure::Trace { whole: Some(_), .. } if wide => (2, 0),
         _ => (1, 0),
     }
 }

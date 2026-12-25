@@ -1,4 +1,5 @@
 use super::*;
+use crate::tui::fixtures;
 use crate::tui::app::{Dialog, Msg, Tab, View};
 use crate::Texts;
 use paapeos_core::model::{Health, Module, WorkloadKind, WorkloadRef};
@@ -73,26 +74,31 @@ fn the_themes_preview_and_only_enter_keeps_one() {
 }
 
 #[test]
-fn a_wide_terminal_has_a_sidebar_header_panel_and_footer() {
+fn a_screen_without_a_figure_is_its_answer_and_its_list() {
     let mut app = app();
-    let screen = render(&mut app, 100, 20);
+    let screen = render(&mut app, 100, 24);
     let lines: Vec<&str> = screen.lines().collect();
-    assert!(
-        lines[0].starts_with(" paapeOS ▸ https://lab.example"),
-        "{}",
-        lines[0]
-    );
-    assert!(lines[0].contains("updated 0s ago"), "{}", lines[0]);
-    assert!(screen.contains("▸ Overview"));
-    assert!(screen.contains("Infrastructure"));
-    assert!(screen.contains("● Everything is running"));
-    assert!(screen.contains("3 machines up"));
-    assert!(
-        lines[19].starts_with(" q quit • ↑↓ move • tab module"),
-        "{}",
-        lines[19]
-    );
-    assert!(app.hits.sidebar.is_some());
+    assert!(lines[0].starts_with("  paapeOS   Overview"), "{}", lines[0]);
+    // The value is drawn large, its words beside it.
+    assert!(lines[2].contains("▀"), "{screen}");
+    assert!(lines[3].contains("Everything is running"), "{screen}");
+    assert!(lines[4].contains("Home lab"), "{screen}");
+    assert!(lines[5].contains("machines up"), "{screen}");
+    assert!(lines[22].contains("/ search applications"), "{screen}");
+    // In a small terminal it is a word.
+    let screen = render(&mut app, 70, 16);
+    assert!(screen.contains("3   Everything is running"), "{screen}");
+}
+
+/// The keys of the foot, five at most, on every screen.
+#[test]
+fn the_foot_has_five_keys_at_most() {
+    for keys in [OVERVIEW_KEYS, FIGURE_KEYS, LIST_KEYS, ONLY_LIST_KEYS] {
+        assert!(keys.len() <= 5);
+        for (_, text) in keys {
+            assert!(ALL_KEYS.len() > 5 && text.starts_with("tui.key."));
+        }
+    }
 }
 
 #[test]
@@ -142,13 +148,33 @@ fn what_failed_says_what_to_do_until_it_comes_back() {
 }
 
 #[test]
-fn a_narrow_terminal_has_tabs_instead() {
+fn the_search_opens_with_the_groups_of_the_home() {
+    use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+    let key = |code| Msg::Key(KeyEvent::new(code, KeyModifiers::NONE));
     let mut app = app();
-    let screen = render(&mut app, 70, 20);
-    let lines: Vec<&str> = screen.lines().collect();
-    assert!(lines[1].starts_with("[Overview] Apps"), "{}", lines[1]);
-    assert!(app.hits.sidebar.is_none());
-    assert!(!app.hits.tabs.is_empty());
+    let groups = [("storage", "Disks"), ("money", "Money"), ("infra", "Machines")];
+    let groups = groups.map(|(id, name)| (id.to_string(), name.to_string()));
+    app.update(Msg::Sections(Ok(groups.to_vec())));
+    app.update(key(KeyCode::Char('/')));
+    let screen = render(&mut app, 100, 24);
+    let at = |text: &str| screen.find(text).unwrap_or_else(|| panic!("{text}: {screen}"));
+    // In the order and with the names of the server; then the rest.
+    assert!(at("Disks") < at("Money"), "{screen}");
+    assert!(at("Money") < at("Machines"), "{screen}");
+    assert!(at("Machines") < at("Media"), "{screen}");
+    for c in "mone".chars() {
+        app.update(key(KeyCode::Char(c)));
+    }
+    let screen = render(&mut app, 100, 24);
+    assert!(screen.contains("/ mone▏"), "{screen}");
+    assert!(!screen.contains("Disks"), "{screen}");
+    app.update(key(KeyCode::Enter));
+    assert_eq!(app.tab(), Tab::Section(0));
+    app.update(key(KeyCode::Char('/')));
+    app.update(key(KeyCode::Char('§')));
+    let screen = render(&mut app, 100, 24);
+    assert!(screen.contains("Nothing found for “§”."), "{screen}");
+    assert!(app.update(key(KeyCode::Enter)).is_empty());
 }
 
 #[test]
@@ -186,7 +212,7 @@ fn the_pool_tab_draws_its_meters_and_a_task_in_full() {
     app.start();
     app.update(Msg::Pool(Ok(pool_data())));
     let screen = render(&mut app, 140, 30);
-    assert!(screen.contains("▸ Pool"), "{screen}");
+    assert!(screen.contains("paapeOS   Pool"), "{screen}");
     assert!(screen.contains("1 of 2 machines take work"), "{screen}");
     assert!(screen.contains("███░░░░░░░  25%"), "{screen}");
     assert!(screen.contains("▲ Waiting for an operator"), "{screen}");
@@ -211,30 +237,34 @@ fn the_pool_tab_draws_its_meters_and_a_task_in_full() {
     ));
     let screen = render(&mut app, 140, 40);
     assert!(
-        screen.contains(" #7 compile "),
-        "the panel's title: {screen}"
+        screen.contains("paapeOS   #7 compile"),
+        "the title: {screen}"
     );
     assert!(screen.contains("── attempt 1 ──"), "{screen}");
     assert!(!screen.contains("hunter22"), "{screen}");
 }
 
 #[test]
-fn a_click_on_the_sidebar_opens_a_module() {
+fn a_click_on_an_area_opens_it_and_one_on_a_thing_chooses_it() {
     use ratatui::crossterm::event::{KeyModifiers, MouseButton, MouseEvent, MouseEventKind};
-    let mut app = app();
-    render(&mut app, 100, 20);
-    let sidebar = app.hits.sidebar.unwrap();
-    let effects = app.update(Msg::Mouse(MouseEvent {
-        kind: MouseEventKind::Down(MouseButton::Left),
-        column: sidebar.x + 1,
-        row: sidebar.y + 5,
-        modifiers: KeyModifiers::NONE,
-    }));
+    let click = |rect: Rect| {
+        Msg::Mouse(MouseEvent {
+            kind: MouseEventKind::Down(MouseButton::Left),
+            column: rect.x + 3,
+            row: rect.y,
+            modifiers: KeyModifiers::NONE,
+        })
+    };
+    let mut app = fixtures::app(Tab::Module(Module::Overview), false);
+    render(&mut app, 100, 24);
+    let first = app.hits.areas[0];
+    app.update(click(first));
     assert_eq!(app.tab(), Tab::Module(Module::Infra));
-    assert_eq!(
-        effects,
-        vec![crate::tui::app::Effect::Load(View::Module(Module::Infra))]
-    );
+    render(&mut app, 100, 24);
+    assert_eq!(app.chosen_thing(), Some(2), "gama, past its limit");
+    let beta = app.hits.things[1];
+    app.update(click(beta));
+    assert_eq!(app.chosen_thing(), Some(1));
 }
 
 /// A long message and what may be done after it, opened from its list.
@@ -320,7 +350,7 @@ fn a_long_message_is_read_whole_and_the_highlight_stays_on_its_line() {
     // A panel of 40 columns, as beside the list of modules.
     app.fit(40);
     let rows: Vec<String> = app.visible().iter().map(|line| line.plain()).collect();
-    assert!(rows.iter().all(|row| super::width(row) <= 40), "{rows:?}");
+    assert!(rows.iter().all(|row| crate::text::width(row) <= 40), "{rows:?}");
     let text = rows.join(" ");
     let there: Vec<&str> = text.split_whitespace().collect();
     assert!(words.iter().all(|word| there.contains(&word.as_str())));
@@ -344,4 +374,156 @@ fn a_tab_is_drawn_as_it_was() {
     let lines = app.page().unwrap().lines.clone();
     render(&mut app, 24, 20);
     assert_eq!(app.page().unwrap().lines, lines);
+}
+
+/// How a drawing is looked at.
+fn draw_with(app: &mut App, theme: &Theme, width: u16, height: u16) -> ratatui::buffer::Buffer {
+    let mut terminal = Terminal::new(TestBackend::new(width, height)).unwrap();
+    terminal.draw(|frame| draw(frame, app, theme)).unwrap();
+    terminal.backend().buffer().clone()
+}
+
+fn text_of(buffer: &ratatui::buffer::Buffer) -> String {
+    let rows = buffer.area.rows();
+    rows.map(|row| {
+        let row: String = row.positions().map(|at| buffer[at].symbol()).collect();
+        format!("{}\n", row.trim_end())
+    })
+    .collect()
+}
+
+/// Compares a drawing with the one kept under `snapshots/`. With
+/// `PAAPEOS_SNAPSHOTS=write` it is kept instead, and its colours beside it as
+/// a terminal reads them (`.ans`, which git ignores), to be looked at.
+fn snapshot(name: &str, buffer: &ratatui::buffer::Buffer) {
+    let folder = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src/tui/view/snapshots");
+    let text = text_of(buffer);
+    let file = folder.join(format!("{name}.txt"));
+    if std::env::var("PAAPEOS_SNAPSHOTS").is_ok_and(|value| value == "write") {
+        std::fs::write(&file, &text).unwrap();
+        let colours = crate::tui::status::bytes(buffer, buffer.area.height);
+        std::fs::write(folder.join(format!("{name}.ans")), colours).unwrap();
+    }
+    let kept = std::fs::read_to_string(&file).unwrap_or_default();
+    assert_eq!(text, kept.replace("\r\n", "\n"), "{name}:\n{text}");
+}
+
+fn night() -> Theme {
+    use crate::themes::Depth;
+    use paapeos_core::presentation::palette::{built_in, Palette};
+    let palette = Palette::parse(built_in("cyberpunk").unwrap()).unwrap();
+    Theme::of(Some(&palette), Depth::True)
+}
+
+const OVERVIEW: Tab = Tab::Module(Module::Overview);
+const MACHINES: Tab = Tab::Module(Module::Infra);
+
+#[test]
+fn the_overview_at_132_by_40() {
+    let mut app = fixtures::app(OVERVIEW, false);
+    snapshot("overview-132x40", &draw_with(&mut app, &night(), 132, 40));
+    // With a picture, the same beside it.
+    app.pictures = true;
+    let drawn = draw_with(&mut app, &night(), 132, 40);
+    snapshot("overview-132x40-picture", &drawn);
+}
+
+#[test]
+fn the_machines_at_132_by_40() {
+    let mut app = fixtures::app(MACHINES, false);
+    snapshot("machines-132x40", &draw_with(&mut app, &night(), 132, 40));
+}
+
+#[test]
+fn the_overview_at_80_by_24() {
+    let mut app = fixtures::app(OVERVIEW, false);
+    snapshot("overview-80x24", &draw_with(&mut app, &night(), 80, 24));
+}
+
+#[test]
+fn the_machines_at_80_by_24() {
+    let mut app = fixtures::app(MACHINES, false);
+    snapshot("machines-80x24", &draw_with(&mut app, &night(), 80, 24));
+}
+
+#[test]
+fn the_machines_without_colour() {
+    use ratatui::style::Color;
+    let mut app = fixtures::app(MACHINES, false);
+    let drawn = draw_with(&mut app, &Theme::new(false), 132, 40);
+    let plain = |cell: &ratatui::buffer::Cell| cell.fg == Color::Reset && cell.bg == Color::Reset;
+    assert!(drawn.content.iter().all(plain));
+    snapshot("machines-132x40-no-colour", &drawn);
+}
+
+#[test]
+fn the_overview_on_the_linux_console() {
+    let mut app = fixtures::app(OVERVIEW, false);
+    let theme = Theme::of(None, crate::themes::Depth::Console);
+    snapshot("overview-80x24-console", &draw_with(&mut app, &theme, 80, 24));
+}
+
+#[test]
+fn a_calm_day_has_no_state_colour() {
+    let theme = night();
+    let warn = theme.role(Role::Warn).fg;
+    let bad = theme.role(Role::Bad).fg;
+    for tab in [OVERVIEW, MACHINES] {
+        for (width, height) in [(132, 40), (80, 24)] {
+            let mut app = fixtures::app(tab, true);
+            let drawn = draw_with(&mut app, &theme, width, height);
+            let text = text_of(&drawn);
+            assert!(!text.contains(['×', '▲', '▓', '✖']), "{text}");
+            let coloured = |cell: &&ratatui::buffer::Cell| {
+                (Some(cell.fg) == warn || Some(cell.fg) == bad) && cell.symbol() != " "
+            };
+            assert_eq!(drawn.content.iter().find(coloured), None, "{text}");
+        }
+    }
+    let mut app = fixtures::app(OVERVIEW, true);
+    snapshot("overview-132x40-calm", &draw_with(&mut app, &theme, 132, 40));
+}
+
+#[test]
+fn every_figure_has_its_screen() {
+    use paapeos_core::presentation::figure::Figure;
+    for (nth, figure) in fixtures::every_kind().into_iter().enumerate() {
+        for (width, height) in [(132, 40), (80, 24), (60, 15)] {
+            let mut app = fixtures::app(MACHINES, false);
+            let screen = Screen {
+                module: Module::Infra,
+                title: "x".into(),
+                blocks: vec![figure.clone().block("")],
+            };
+            app.update(Msg::Screen(Module::Infra, Ok(screen)));
+            let drawn = draw_with(&mut app, &night(), width, height);
+            let text = text_of(&drawn);
+            assert!(text.matches('╭').count() <= 3, "{text}");
+            if matches!(figure, Figure::Unknown) {
+                continue;
+            }
+            if width == 80 {
+                snapshot(&format!("figure-{nth:02}"), &drawn);
+            }
+        }
+    }
+}
+
+#[test]
+fn the_overview_is_drawn_in_two_milliseconds() {
+    let mut app = fixtures::app(OVERVIEW, false);
+    let theme = night();
+    let mut terminal = Terminal::new(TestBackend::new(132, 40)).unwrap();
+    // The best of some: another test may have the processor meanwhile.
+    let best = (0..40)
+        .map(|_| {
+            let start = std::time::Instant::now();
+            terminal.draw(|frame| draw(frame, &mut app, &theme)).unwrap();
+            start.elapsed()
+        })
+        .min()
+        .unwrap();
+    // Without optimisation it takes several times as long.
+    let most = if cfg!(debug_assertions) { 10 } else { 2 };
+    assert!(best.as_millis() < most, "{best:?}");
 }

@@ -638,8 +638,8 @@ fn card_details(card: &Card, out: &mut Vec<Line>) {
 /// The most characters of a chart's line.
 const CHART_MAX: usize = 60;
 /// The widest terminal a chart uses all of. In a wider one the full-screen
-/// interface has its sidebar beside the panel, which would cut the newest
-/// values.
+/// interface may have the list in a pane of its own, which would cut the
+/// newest values.
 const CHART_COLUMNS: usize = 72;
 
 /// `points`, padded to `times`, as at most `room` values from 0 to 1 on the
@@ -1485,7 +1485,7 @@ pub(crate) mod tests {
             range: None,
             named: Vec::new(),
         };
-        let panel = crate::tui::view::WIDE_WIDTH - crate::tui::view::SIDEBAR_WIDTH - 4;
+        let panel: u16 = 72;
         for columns in [96, 100, 200] {
             let text =
                 Paint { color: false }.lines(&blocks_in(std::slice::from_ref(&long), columns));

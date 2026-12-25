@@ -88,7 +88,7 @@ pub fn drawing(app: &App, theme: &Theme, columns: u16) -> Option<String> {
 }
 
 /// The first `rows` of a buffer as text with its colours.
-fn bytes(buffer: &Buffer, rows: u16) -> String {
+pub(super) fn bytes(buffer: &Buffer, rows: u16) -> String {
     let mut out = Vec::new();
     for y in 0..rows.min(buffer.area.height) {
         let row: Vec<_> = (0..buffer.area.width).map(|x| &buffer[(x, y)]).collect();
