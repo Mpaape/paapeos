@@ -1868,6 +1868,27 @@
 "cli.command.unknown" = "O servidor respondeu de um jeito que esta versão não conhece; mostre a tela de novo."
 "cli.command.not_done" = "Não foi feito (HTTP {status})."
 
+# ADR 88, marks
+"figure.attention" = "Pede atenção"
+"figure.stopped" = "Parado"
+"figure.no_reading" = "Sem leitura"
+"figure.solved" = "Resolvido"
+"figure.plan" = "previsto"
+"figure.estimate" = "estimativa"
+"figure.before" = "antes"
+"figure.now" = "agora"
+"figure.no_reading_since" = "Sem leitura desde {time}."
+"figure.open_list" = "{n} {things}, abrir a lista"
+"figure.more" = "Mais {n} pedem atenção"
+"figure.state" = "Estado do sistema: {stopped} parados, {attention} pedem atenção, {fine} em ordem"
+"figure.state_fine" = "Estado do sistema: tudo em ordem"
+
+# ADR 88, frame
+
+# ADR 88, home
+
+# ADR 88, figures
+
 # Smart home (ADR 26)
 "capability.home" = "Casa inteligente"
 "adapter.home-assistant" = "Áreas, dispositivos, estado e bateria de um servidor Home Assistant; ações só onde [home] permite"

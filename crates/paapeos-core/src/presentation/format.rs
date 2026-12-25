@@ -7,6 +7,57 @@ use super::i18n::Lang;
 
 const UNITS: [&str; 6] = ["B", "KB", "MB", "GB", "TB", "PB"];
 
+/// `text` without control characters (each becomes a space) or invisible
+/// direction marks (dropped), and cut at `max` bytes on a character boundary,
+/// with `…` when cut: a text of somebody else, safe to show.
+///
+/// # Examples
+///
+/// ```
+/// use paapeos_core::presentation::format::clean_to;
+///
+/// assert_eq!(clean_to("a\u{1b}[31mb", 128), "a [31mb");
+/// assert_eq!(clean_to("abcdefgh", 6), "abc…");
+/// ```
+#[must_use]
+pub fn clean_to(text: &str, max: usize) -> String {
+    let mut out = String::with_capacity(text.len().min(max));
+    for c in text.chars() {
+        // Invisible direction marks would let an app show text reversed or
+        // reordered (a spoofed file name): they are dropped.
+        if crate::sections::is_hidden_format(c) {
+            continue;
+        }
+        let c = if c.is_control() { ' ' } else { c };
+        if out.len() + c.len_utf8() > max.saturating_sub('…'.len_utf8()) {
+            out.push('…');
+            return out;
+        }
+        out.push(c);
+    }
+    out
+}
+
+/// `text` in at most `max` characters, the last one `…` when it was cut.
+///
+/// # Examples
+///
+/// ```
+/// use paapeos_core::presentation::format::shortened;
+///
+/// assert_eq!(shortened("Mercado", 8), "Mercado");
+/// assert_eq!(shortened("Mercado e feira", 9), "Mercado…");
+/// ```
+#[must_use]
+pub fn shortened(text: &str, max: usize) -> String {
+    let text = text.trim();
+    if text.chars().count() <= max {
+        return text.to_string();
+    }
+    let kept: String = text.chars().take(max.saturating_sub(1)).collect();
+    format!("{}…", kept.trim_end())
+}
+
 /// A size in bytes, in binary multiples, with one decimal below 10.
 ///
 /// The decimal separator follows `lang`. Units are written `KB`, `MB`... and

@@ -77,7 +77,8 @@ a new status.
 | [84](0084-provider-accounts-belong-to-people.md) | An account of the identity provider belongs to a person | 2026-12-23 | Proposed |
 | [85](0085-forward-authentication.md) | One sign-in for the applications behind the reverse proxy | 2026-12-23 | Proposed |
 | [86](0086-signing-in-without-a-token.md) | Signing in without a token: the verification code, the server's own approval, and what a device may be given | 2026-12-24 | Accepted |
-| [87](0087-the-screen-language-of-an-app.md) | One screen language for apps: places, fields and marks | 2026-12-23 | Proposed |
+| [87](0087-the-screen-language-of-an-app.md) | One screen language for apps: places, fields and marks | 2026-12-23 | Proposed; amended by 88 |
+| [88](0088-one-figure-a-screen.md) | One figure a screen: the server reads what a screen holds and draws it | 2026-12-24 | Proposed |
 
 ## Writing a new record
 

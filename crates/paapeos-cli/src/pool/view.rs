@@ -562,14 +562,17 @@ pub fn machine_blocks(texts: &Texts, view: &MachineView, now: u64) -> Vec<Block>
             Meter {
                 label: texts.t("cli.pool.cpu"),
                 percent: cpu_used(machine),
+                ..Meter::default()
             },
             Meter {
                 label: texts.t("cli.pool.memory"),
                 percent: memory_used(machine),
+                ..Meter::default()
             },
             Meter {
                 label: texts.t("cli.pool.disk"),
                 percent: disk_used(machine),
+                ..Meter::default()
             },
         ],
         footer: Some(texts.fill(

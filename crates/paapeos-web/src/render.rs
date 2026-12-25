@@ -594,7 +594,7 @@ pub(crate) fn block(cx: &Ctx, block: &Block) -> Html {
             step,
             series,
             summary,
-            axis: _,
+            ..
         } => html! {
             section class="shelf" {
                 (heading(title))
@@ -1265,6 +1265,8 @@ mod tests {
             series,
             summary: "Now 3 Mbit/s, average 2, peak 3.".into(),
             axis: None,
+            range: None,
+            named: Vec::new(),
         }
     }
 
@@ -1274,10 +1276,12 @@ mod tests {
             Series {
                 label: "Down".into(),
                 points: vec![Some(1.0), None, Some(2.0), Some(3.0)],
+                ..Series::default()
             },
             Series {
                 label: "Up".into(),
                 points: vec![Some(0.0), Some(1.5)],
+                ..Series::default()
             },
         ];
         let block = chart(ChartStyle::Line, series.clone());

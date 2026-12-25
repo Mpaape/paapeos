@@ -333,10 +333,12 @@ fn machine_card(tx: &Texts, machine: &Machine) -> Card {
             Meter {
                 label: tx.t("infra.cpu"),
                 percent: machine.cpu_percent,
+                ..Meter::default()
             },
             Meter {
                 label: tx.t("infra.memory"),
                 percent: machine.memory_percent,
+                ..Meter::default()
             },
         ],
         footer: Some(match (machine.root_avail_bytes, machine.root_size_bytes) {
@@ -1809,6 +1811,7 @@ fn transfers_blocks(tx: &Texts, source: &ModelSource) -> Vec<Block> {
             .map(|item| Meter {
                 label: item.file.clone().unwrap_or_else(|| item.model.clone()),
                 percent: item.progress_percent(),
+                ..Meter::default()
             })
             .collect(),
         footer: (!queue.complete).then(|| tx.t("ml.transfers_partial")),

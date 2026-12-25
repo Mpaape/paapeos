@@ -17,16 +17,19 @@
 //!
 //! Whose screen it is, the app never says: the frame of a place is the
 //! core's, and one an app sends is dropped. Under that frame its tables and
-//! forms keep the titles it gave them.
+//! forms keep the titles it gave them. Nor does it say which figure its
+//! screen has: the core reads one from the pieces (ADR 88), and a figure an
+//! app sends is dropped too.
 
 use super::{asks, forms, Question};
 use crate::screens::Texts;
 use paapeos_core::apps::{is_web_url, ActionDeclaration, BlockKind, Given, InstalledApp};
 pub use paapeos_core::apps::{BLOCKS_MAX, BUTTONS_MAX, COLUMNS_MAX, FORMS_MAX, ROWS_MAX};
 use paapeos_core::presentation::chart::{Chart, Words};
+pub use paapeos_core::presentation::format::clean_to;
 use paapeos_core::presentation::ui::{
-    Action, Block, Card, CardStyle, Cell, ChartStyle, Column, Command, Fact, Meter, Series, Status,
-    Target, Tone,
+    Action, Block, Card, CardStyle, Cell, ChartStyle, Column, Command, Fact, Meter, Named, Series,
+    SeriesKind, Status, Target, Tone,
 };
 use serde_json::{Map, Value};
 
@@ -42,6 +45,8 @@ pub const SMALL_LIST_MAX: usize = 16;
 pub const POINTS_MAX: usize = 64;
 /// The most bytes of one value in a button's question.
 const ASKED_VALUE_MAX: usize = 100;
+/// The percents a meter may have as its limit (ADR 88).
+const LIMITS: std::ops::RangeInclusive<f64> = 1.0..=999.0;
 
 /// Whose screen is read, and for whom.
 pub struct Reader<'a> {
@@ -80,26 +85,6 @@ impl Reader<'_> {
 #[must_use]
 pub fn clean(text: &str) -> String {
     clean_to(text, TEXT_MAX_BYTES)
-}
-
-/// As [`clean`], cut at `max` bytes.
-#[must_use]
-pub fn clean_to(text: &str, max: usize) -> String {
-    let mut out = String::with_capacity(text.len().min(max));
-    for c in text.chars() {
-        // Invisible direction marks would let an app show text reversed or
-        // reordered (a spoofed file name): they are dropped.
-        if paapeos_core::sections::is_hidden_format(c) {
-            continue;
-        }
-        let c = if c.is_control() { ' ' } else { c };
-        if out.len() + c.len_utf8() > max.saturating_sub('…'.len_utf8()) {
-            out.push('…');
-            return out;
-        }
-        out.push(c);
-    }
-    out
 }
 
 /// The address when it is `http` or `https`.
@@ -322,6 +307,11 @@ fn card(card: Card, reader: &Reader<'_>) -> Card {
             .map(|meter| Meter {
                 label: clean(&meter.label),
                 percent: meter.percent.map(clamp_percent),
+                limit: meter.limit.filter(|limit| LIMITS.contains(limit)),
+                usual: meter
+                    .usual
+                    .filter(|ends| ends.iter().all(|end| end.is_finite()))
+                    .map(|[a, b]| [a.min(b), a.max(b)].map(clamp_percent)),
             })
             .collect(),
         footer: card.footer.as_deref().map(clean),
@@ -499,6 +489,8 @@ fn block(
             summary,
             // `axis` is kept by the change that brings the marks (ADR 87).
             axis: _,
+            range,
+            named,
         } => Chart {
             title: clean(&title),
             note: note.as_deref().map(clean),
@@ -514,9 +506,21 @@ fn block(
                 .map(|one| Series {
                     label: clean_to(&one.label, 128),
                     points: one.points,
+                    kind: match one.kind {
+                        SeriesKind::Unknown => SeriesKind::Measured,
+                        known => known,
+                    },
                 })
                 .collect(),
             summary: clean(&summary),
+            range,
+            named: named
+                .into_iter()
+                .map(|one| Named {
+                    at: one.at,
+                    text: clean(&one.text),
+                })
+                .collect(),
         }
         .block(Words {
             i18n: reader.tx.i18n,
@@ -804,6 +808,41 @@ mod tests {
         assert_eq!(series[0].label, "x");
         assert_eq!(series[0].points.len(), 360);
         assert!(summary.starts_with("x: Now 399 uuu"), "{summary}");
+    }
+
+    #[test]
+    fn an_app_cannot_send_a_figure() {
+        let answer = json!({"blocks": [
+            {"type": "figure", "summary": "s", "figure":
+                {"kind": "decks", "decks": [{"name": "a", "due": 3, "done": 1}]}},
+            {"type": "cards", "title": "", "style": "row", "cards": [
+                {"title": "a", "lines": [], "meters": [
+                    {"label": "m", "percent": 94, "limit": 85, "usual": [70, 30]},
+                    {"label": "n", "percent": 10, "limit": 0.5, "usual": [20, 400]}]}]},
+            {"type": "chart", "title": "", "note": null, "unit": "", "style": "line",
+             "start": 0, "step": 86400, "summary": "s",
+             "series": [{"label": "p", "points": [1, 2], "kind": "plan"},
+                        {"label": "q", "points": [1, 2], "kind": "guess"}],
+             "range": [3, 1], "named": [{"at": 1, "text": "Rent\u{0007} \u{202E}of the month"}]}
+        ]});
+        let blocks = read(answer, &ALL);
+        let [Block::Cards { cards, .. }, Block::Chart {
+            series,
+            range,
+            named,
+            ..
+        }] = &blocks[..]
+        else {
+            panic!("the figure is dropped, and nothing else: {blocks:?}")
+        };
+        let meters = &cards[0].meters;
+        assert_eq!(meters[0].limit, Some(85.0));
+        assert_eq!(meters[0].usual, Some([30.0, 70.0]));
+        assert_eq!((meters[1].limit, meters[1].usual), (None, Some([20.0, 100.0])));
+        assert_eq!(series[0].kind, SeriesKind::Plan);
+        assert_eq!(series[1].kind, SeriesKind::Measured);
+        assert_eq!(*range, Some([1.0, 3.0]));
+        assert_eq!(named[0].text, "Rent  of the mo…");
     }
 
     #[test]

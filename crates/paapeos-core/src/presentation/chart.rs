@@ -2,14 +2,18 @@
 //! the words that say what it shows, and the one scale every front end draws
 //! it on. The numbers are always readable without the picture.
 
-use super::format::number;
+use super::format::{number, shortened};
 use super::i18n::{I18n, Lang};
-use super::ui::{Block, ChartStyle, Series};
+use super::ui::{Block, ChartStyle, Named, Series};
 
 /// The most series a chart keeps.
 pub const SERIES_MAX: usize = 4;
 /// The most points of a series a chart keeps: the newest ones.
 pub const CHART_POINTS_MAX: usize = 360;
+/// The most points with a word a chart keeps.
+pub const NAMED_MAX: usize = 3;
+/// The most characters of such a word.
+pub const NAMED_TEXT_MAX: usize = 16;
 
 /// The translations a summary is written with, and the reader's language.
 #[derive(Debug, Clone, Copy)]
@@ -39,14 +43,44 @@ pub struct Chart {
     pub series: Vec<Series>,
     /// The same content in words; empty to have it written from the points.
     pub summary: String,
+    /// Where the values usually are.
+    pub range: Option<[f64; 2]>,
+    /// Points with a word each, the first [`NAMED_MAX`] of which are kept.
+    pub named: Vec<Named>,
+}
+
+/// `range` with the lower first; absent when an end is not a number.
+pub(super) fn ordered(range: Option<[f64; 2]>) -> Option<[f64; 2]> {
+    range
+        .filter(|range| range.iter().all(|end| end.is_finite()))
+        .map(|[a, b]| [a.min(b), a.max(b)])
+}
+
+/// `named` after the first `dropped` of `points` points went: without the
+/// ones that name no point or say nothing, at most [`NAMED_MAX`], each cut at
+/// [`NAMED_TEXT_MAX`] characters.
+pub(super) fn named_points(named: Vec<Named>, dropped: usize, points: usize) -> Vec<Named> {
+    named
+        .into_iter()
+        .filter(|one| usize::from(one.at) < points)
+        .filter_map(|one| {
+            let at = usize::from(one.at).checked_sub(dropped)?;
+            let text = shortened(&one.text, NAMED_TEXT_MAX);
+            (!text.is_empty()).then_some(Named {
+                at: at.try_into().ok()?,
+                text,
+            })
+        })
+        .take(NAMED_MAX)
+        .collect()
 }
 
 impl Chart {
     /// The block, which nothing is refused from but cleaned: a number that
     /// is not finite becomes unknown, series past [`SERIES_MAX`] are dropped,
     /// only the newest [`CHART_POINTS_MAX`] points are kept (with `start`
-    /// moved to match), `step` is at least 1, and an empty summary is
-    /// written by [`summary_of`].
+    /// and `named` moved to match), `step` is at least 1, and an empty summary
+    /// is written by [`summary_of`].
     #[must_use]
     pub fn block(self, tx: Words<'_>) -> Block {
         let mut series = self.series;
@@ -77,6 +111,8 @@ impl Chart {
             series,
             summary,
             axis: None,
+            range: ordered(self.range),
+            named: named_points(self.named, dropped, longest),
         }
     }
 }
@@ -191,6 +227,7 @@ mod tests {
         Series {
             label: label.to_string(),
             points: points.to_vec(),
+            ..Series::default()
         }
     }
 
@@ -204,6 +241,8 @@ mod tests {
             step: 60,
             series,
             summary: String::new(),
+            range: None,
+            named: Vec::new(),
         }
     }
 
@@ -261,6 +300,39 @@ mod tests {
             none.block(tx),
             Block::Chart { step: 1, summary, .. } if summary == "No data yet."
         ));
+    }
+
+    #[test]
+    fn the_range_and_the_named_points_follow_the_kept_ones() {
+        let i18n = I18n::load().unwrap();
+        let tx = Words {
+            i18n: &i18n,
+            lang: Lang::En,
+        };
+        let named = |at, text: &str| Named {
+            at,
+            text: text.to_string(),
+        };
+        let long: Vec<Option<f64>> = (0..400).map(|i| Some(f64::from(i))).collect();
+        let mut sent = chart(vec![series("a", &long)]);
+        sent.range = Some([9.0, 2.0]);
+        sent.named = vec![
+            named(3, "Dropped"),
+            named(400, "Past the end"),
+            named(40, "  "),
+            named(41, "A word that is much too long"),
+            named(42, "Rent"),
+            named(43, "Trip"),
+            named(44, "One too many"),
+        ];
+        let Block::Chart { range, named, .. } = sent.clone().block(tx) else {
+            panic!("a chart")
+        };
+        assert_eq!(range, Some([2.0, 9.0]));
+        let read: Vec<(u16, &str)> = named.iter().map(|n| (n.at, n.text.as_str())).collect();
+        assert_eq!(read, [(1, "A word that is…"), (2, "Rent"), (3, "Trip")]);
+        sent.range = Some([f64::NAN, 2.0]);
+        assert!(matches!(sent.block(tx), Block::Chart { range: None, .. }));
     }
 
     #[test]

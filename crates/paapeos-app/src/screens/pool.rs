@@ -707,10 +707,12 @@ fn capacity_card(tx: &Texts, machines: &[MachineView]) -> Card {
             Meter {
                 label: tx.t("pool.processors"),
                 percent: used_percent(free_cpu, total_cpu),
+                ..Meter::default()
             },
             Meter {
                 label: tx.t("pool.memory"),
                 percent: used_percent(free_memory, total_memory),
+                ..Meter::default()
             },
         ]
     };

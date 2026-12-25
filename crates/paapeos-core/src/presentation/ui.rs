@@ -17,8 +17,8 @@
 //! kind of link, so the kernel never writes a route.
 //!
 //! [`Block`], [`Cell`], [`Command`], [`Target`], [`FieldKind`],
-//! [`Stream`], [`CardStyle`], [`ChartStyle`], [`Tone`], [`Mark`],
-//! [`DayState`], [`Every`] and [`FileKind`] are
+//! [`Stream`], [`CardStyle`], [`ChartStyle`], [`SeriesKind`], [`Tone`],
+//! [`Mark`], [`DayState`], [`Every`], [`FileKind`] and [`Figure`] are
 //! `#[non_exhaustive]`, and each has an `Unknown` variant that a kind this build does not know is read
 //! into (`#[serde(other)]`). A client built
 //! against an older core therefore still reads a screen from a newer server:
@@ -56,6 +56,7 @@
 //! assert_eq!(back, screen);
 //! ```
 
+use super::figure::Figure;
 use crate::model::{Health, Module, WorkloadKind};
 use crate::pool::{MachineId, TaskId};
 use serde::{Deserialize, Serialize};
@@ -190,6 +191,12 @@ pub enum Block {
         /// does not know it.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         axis: Option<Axis>,
+        /// Where the values usually are, the lower first (ADR 88).
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        range: Option<[f64; 2]>,
+        /// Up to three points with a word each (ADR 88): what happened there.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        named: Vec<Named>,
     },
     /// Whose screen this is, and its places (ADR 87): the first block of a
     /// screen of an app. Only the kernel builds one. A front end takes it
@@ -227,6 +234,17 @@ pub enum Block {
         series: Vec<DaySeries>,
         /// The same content in words.
         summary: String,
+    },
+    /// The one picture that answers the screen's question, said as data
+    /// (ADR 88): at most one a screen, before the blocks that hold the same
+    /// content as a list. Only the kernel builds one, with
+    /// [`Figure::block`]. A front end that does not draw its kind draws the
+    /// other blocks.
+    Figure {
+        /// The figure in words, for who cannot see it.
+        summary: String,
+        /// What it shows.
+        figure: Figure,
     },
     /// A kind of block this build does not know, sent by a newer server.
     /// Its fields are dropped when it is read; a front end draws it as
@@ -321,13 +339,55 @@ pub enum Every {
 }
 
 /// One series of a [`Block::Chart`].
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
 pub struct Series {
     /// What it measures, already translated.
     pub label: String,
     /// The values, oldest first, each a finite number; `None` where nothing
     /// is known.
     pub points: Vec<Option<f64>>,
+    /// What the series is (ADR 88); left out of the JSON when measured.
+    #[serde(default, skip_serializing_if = "SeriesKind::is_measured")]
+    pub kind: SeriesKind,
+}
+
+/// What a [`Series`] is (ADR 88): it says how sure its values are, never how
+/// they look.
+#[derive(
+    Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema,
+)]
+#[serde(rename_all = "snake_case")]
+#[non_exhaustive]
+pub enum SeriesKind {
+    /// What was measured.
+    #[default]
+    Measured,
+    /// What was planned.
+    Plan,
+    /// What is expected at the present pace.
+    Estimate,
+    /// A kind this build does not know, sent by a newer server; drawn as
+    /// [`SeriesKind::Measured`]. The kernel never uses it.
+    #[serde(other)]
+    Unknown,
+}
+
+impl SeriesKind {
+    /// Whether it is [`SeriesKind::Measured`], which is not written.
+    #[must_use]
+    pub fn is_measured(&self) -> bool {
+        *self == SeriesKind::Measured
+    }
+}
+
+/// One point of a [`Block::Chart`] with a word for what happened there
+/// (ADR 88).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+pub struct Named {
+    /// Which point, counted from 0.
+    pub at: u16,
+    /// The word: at most 16 characters.
+    pub text: String,
 }
 
 /// A number and what it counts, as in "3 machines".
@@ -830,12 +890,16 @@ impl Card {
     /// ```
     #[must_use]
     pub fn own_image(&self) -> Option<&str> {
-        self.image.as_deref().filter(|path| {
-            path.starts_with('/')
-                && !path.starts_with("//")
-                && !path.contains(|c: char| c == '\\' || c.is_control())
-        })
+        self.image.as_deref().filter(|path| own_path(path))
     }
+}
+
+/// Whether `path` is one on this server, that no browser reads as another
+/// site's address.
+pub(super) fn own_path(path: &str) -> bool {
+    path.starts_with('/')
+        && !path.starts_with("//")
+        && !path.contains(|c: char| c == '\\' || c.is_control())
 }
 
 /// A state with its name.
@@ -848,12 +912,18 @@ pub struct Status {
 }
 
 /// A bar in a card.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
 pub struct Meter {
     /// What the bar measures.
     pub label: String,
     /// From 0 to 100; `None` when the provider did not say.
     pub percent: Option<f64>,
+    /// The percent from which it asks for attention (ADR 88).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub limit: Option<f64>,
+    /// Where it usually is: two percents, the lower first (ADR 88).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub usual: Option<[f64; 2]>,
 }
 
 /// A button: something a person can open from a card.
@@ -1502,7 +1572,7 @@ mod tests {
                         }),
                         meters: vec![Meter {
                             label: "Disk".to_string(),
-                            percent: None,
+                            ..Meter::default()
                         }],
                         footer: Some("foot".to_string()),
                         url: None,
