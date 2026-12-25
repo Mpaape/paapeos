@@ -25,15 +25,9 @@ pub fn blocks(
 }
 
 /// What a bookmark is called in a target: its title may hold any character,
-/// and an item only letters, digits, `_`, `.` and `-`. The same title has the
-/// same name after a restart (FNV-1a).
-fn name(title: &str) -> String {
-    let hash = title
-        .bytes()
-        .fold(0xcbf2_9ce4_8422_2325, |hash: u64, byte| {
-            (hash ^ u64::from(byte)).wrapping_mul(0x0100_0000_01b3)
-        });
-    format!("b{hash:016x}")
+/// and an item only letters, digits, `_`, `.` and `-`.
+fn name(bookmark: &Bookmark) -> String {
+    format!("b{}", bookmark.id)
 }
 
 /// The host of an address, without its port.
@@ -66,7 +60,7 @@ fn all(manifest: &Manifest, items: &[Bookmark], caller: &Caller) -> Result<Vec<B
             Ok(Card {
                 title: item.title.clone(),
                 subtitle: Some(site(&item.url).to_string()),
-                target: Some(place_of(manifest, "one", name(&item.title))?),
+                target: Some(place_of(manifest, "one", name(item))?),
                 ..Card::default()
             })
         };
@@ -120,7 +114,7 @@ fn one(
     caller: &Caller,
     item: Option<&str>,
 ) -> Result<Vec<Block>, AppError> {
-    let found = item.and_then(|item| items.iter().find(|one| name(&one.title) == item));
+    let found = item.and_then(|item| items.iter().find(|one| name(one) == item));
     let Some(found) = found else {
         // Listed under the section without one, or removed since.
         return Ok(vec![Block::Notice {
@@ -164,13 +158,23 @@ mod tests {
     use super::*;
 
     #[test]
-    fn a_title_of_any_character_has_a_name_a_target_takes() {
-        for title in ["", "Docs", "a/b ? é", &"x".repeat(500)] {
-            let name = name(title);
-            assert_eq!(name.len(), 17);
-            assert!(name.bytes().all(|byte| byte.is_ascii_alphanumeric()));
-        }
-        assert_ne!(name("Docs"), name("docs"));
+    fn a_bookmark_keeps_its_name_when_another_goes() {
+        let kept = |title: &str, id| Bookmark {
+            id,
+            title: title.into(),
+            url: String::new(),
+            added: None,
+        };
+        // Two of a list written before they had a number.
+        let mut items = vec![kept("a/b ? é", 0), kept("Docs", 7), kept("Maps", 0)];
+        crate::number(&mut items);
+        let names: Vec<String> = items.iter().map(name).collect();
+        assert_eq!(names, ["b8", "b7", "b9"]);
+        items.remove(0);
+        items.push(kept("Wiki", 0));
+        crate::number(&mut items);
+        let names: Vec<String> = items.iter().map(name).collect();
+        assert_eq!(names, ["b7", "b9", "b10"]);
     }
 
     #[test]

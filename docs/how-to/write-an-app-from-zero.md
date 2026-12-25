@@ -156,7 +156,7 @@ lists two in `places`, and a third, the detail of one bookmark, is opened by a r
 ```rust
 Card {
     title: item.title.clone(),
-    target: Some(place_of(&self.manifest, "one", name(&item.title))?),
+    target: Some(place_of(&self.manifest, "one", name(item))?),
     ..Card::default()
 }
 
