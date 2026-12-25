@@ -1190,7 +1190,7 @@
 "tui.key.theme" = "themes"
 "tui.themes.title" = "Themes"
 "tui.themes.keys" = "enter use · esc back"
-"cli.outcome.succeeded" = "Restarted"
+"cli.outcome.succeeded" = "Done"
 "cli.outcome.refused" = "Refused"
 "cli.outcome.failed" = "Failed"
 "cli.outcome.requested" = "Requested"
