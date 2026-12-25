@@ -35,6 +35,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - On Android, going back from the home leaves the application. It showed **Connecting**, with nothing connecting, until the application was closed and opened again.
 - On Android 15 and later, the upper bar of the shell is no longer behind the telephone's own, and the keyboard no longer covers the field and its button where the telephone's web view is older than version 139.
+- In Portuguese, the page that installs the server's certificate names the button of Android's warning as Android does.
 - **Whoever waits in vain is offered their name and password first**, on the page that nobody answered and on the one of a request that expired, with the name kept. Signing in withdraws the request, so that nobody is asked to approve a device that is in. A new server asks for a password too, once `paaped password` gave somebody one.
 - **Create password** is offered also when the installed home was opened, which begins at `/shell`: it was skipped there.
 - **The page with the server's command no longer ends after five minutes**: it shows a new code and stays while somebody goes to run the line.
