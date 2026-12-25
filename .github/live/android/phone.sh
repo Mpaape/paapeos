@@ -212,6 +212,13 @@ booted() {
   [ "$(adb shell getprop sys.boot_completed | tr -d '\r')" = 1 ] &&
     adb shell pm path android && adb shell pidof com.google.android.apps.nexuslauncher
 }
+# Less than half of its processors are busy.
+calm() {
+  adb shell top -b -d 2 -n 2 -m 1 | awk '
+    /%cpu/ { split($1, all, "%"); for (n = 2; n <= NF; n++) if ($n ~ /%idle/) { split($n, idle, "%"); left = idle[1] / all[1] } }
+    END { exit !(left > 0.5) }'
+}
+
 # What reads its screen, for _phone.py.
 eyes() (
   library=$sdk/platforms/android-36/android.jar
@@ -231,6 +238,13 @@ telephone_is_ready() {
   # A camera in the screen, as telephones have: the upper bar is as tall as it.
   adb shell cmd overlay enable com.android.internal.display.cutout.emulation.hole
   adb push "$LIVE_DIR/eyes.jar" /data/local/tmp/eyes.jar
+  # A telephone that was just started spends minutes on what nobody opens here.
+  for application in apps.messaging googlequicksearchbox youtube apps.youtube.music apps.photos apps.maps apps.docs gm as as.oss; do
+    adb shell pm disable-user --user 0 "com.google.android.$application" > /dev/null 2>&1 || true
+  done
+  # It goes on after two minutes in any case: slower, and still right.
+  for _ in $(seq 30); do if calm; then break; fi; sleep 1; done
+  said "the telephone is calm"
   said "it speaks $(adb shell getprop persist.sys.locale), Android $(adb shell getprop ro.build.version.release)," \
     "web view$(adb shell dumpsys package com.google.android.webview | sed -n 's/.*versionName=/ /p' | head -n 1)"
   adb logcat -b main,system,crash -v threadtime -v uid >> "$LIVE_DIR/log/logcat" 2>&1 &

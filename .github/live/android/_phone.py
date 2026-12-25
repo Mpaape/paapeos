@@ -189,16 +189,37 @@ def write(text):
 
 
 def fill(find_field, text):
-    """Touches a field, waits for the keyboard and types, as the hand does. The field stays in sight."""
-    tap(until("the field", find_field))
-    until("the keyboard", keyboard, 20)
-    field = until("the field over the keyboard", lambda: seen(find_field()), 20)
-    for _ in field.text if not field.password else "":
-        shell("input keyevent KEYCODE_DEL")
-    write(text)
-    if not field.password:
-        until(f"{text!r} in the field", lambda: (now := find_field()) and now.text == text, 20)
-    return find_field()
+    """Touches a field, waits for the keyboard and types, as the hand does. The field stays in sight.
+
+    A keyboard that is opened for the first time takes seconds to answer, and letters typed
+    meanwhile are lost: what stands in the field is read, and what is missing is typed.
+    """
+    tap(until("the field", still(find_field)))
+    until("the keyboard", keyboard, 40)
+    until("the field over the keyboard", still(lambda: seen(find_field())), 40)
+    ends = time.monotonic() + 60
+    while time.monotonic() < ends:
+        stands = settled(lambda: (now := find_field()) and now.text)
+        # A password that is not told is counted.
+        if stands == text or (stands and set(stands) <= {"•"} and len(stands) == len(text)):
+            return find_field()
+        if text.startswith(stands):
+            write(text[len(stands) :])
+        else:
+            shell("; ".join(["input keyevent KEYCODE_MOVE_END"] + ["input keyevent KEYCODE_DEL"] * len(stands)))
+    raise Failed(f"{text!r} is not in the field after a minute: {stands!r}")
+
+
+def settled(test):
+    """What `test` gives once it no longer changes."""
+    last = test()
+    same = time.monotonic()
+    while time.monotonic() - same < 1:
+        now = test()
+        if now != last:
+            last, same = now, time.monotonic()
+        time.sleep(0.2)
+    return last or ""
 
 
 def seen(node):
@@ -323,6 +344,7 @@ class Walk:
             asks = named(nodes, "signin_fre_dismiss_button") or named(nodes, "negative_button")
             if asks:
                 tap(asks)
+                time.sleep(3)
                 return None
             return find(nodes, wanted)
 
@@ -489,6 +511,7 @@ def authority(w):
         # Of a file that came over http the browser asks whether to keep it.
         if keep := find(look(), "Manter", kind="Button"):
             tap(keep)
+            time.sleep(3)
         return "paapeos-ca.crt" in shell("ls /sdcard/Download")
 
     until("the certificate among the downloads", kept, 60)
