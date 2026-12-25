@@ -41,8 +41,9 @@
   });
 
   // A computer has its keyboard out already: the cursor waits in the first
-  // field still to be filled. A phone would raise its keyboard over the page.
-  if (window.matchMedia && window.matchMedia("(hover: hover) and (pointer: fine)").matches) {
+  // field still to be filled. Where a finger points, the keyboard would rise
+  // over the page: there the field waits for it.
+  if (window.matchMedia && !window.matchMedia("(pointer: coarse)").matches) {
     var empty = all("main form input").filter(function (field) {
       return (field.type === "text" || field.type === "password") && !field.hidden && !field.value;
     })[0];

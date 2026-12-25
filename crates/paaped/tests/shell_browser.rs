@@ -3989,7 +3989,9 @@ fn an_android_phone_installs_the_application_before_signing_in() {
     browser.open(&format!("{}/login?with=device", lab.url));
     browser.wait_for(
         "the offer in the page's own letters",
-        "document.querySelector('a.offer b') && document.fonts.status === 'loaded'",
+        "document.querySelector('a.offer b') && document.readyState === 'complete' \
+         && document.fonts.status === 'loaded' \
+         && getComputedStyle(document.querySelector('a.offer b')).display === 'block'",
     );
     for width in [360, 390] {
         browser.emulate(width, 740, true, false);
