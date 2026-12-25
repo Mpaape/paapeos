@@ -4183,6 +4183,12 @@ fn walk_a_request(
         assert!(line.contains(said), "{said}: {line}");
     }
     home.shot(&format!("{}-approved", size.0));
+    // Whoever has no password is offered one before their home (ADR 89).
+    other.wait_for(
+        "the offer of a password",
+        "location.pathname === '/password' && document.querySelector('.acts a.button')",
+    );
+    other.eval("document.querySelector('.acts a.button').click()");
     other.wait_for(
         "the home of the other device",
         "location.pathname === '/shell' && window.paapeosShell && paapeosShell.look",
