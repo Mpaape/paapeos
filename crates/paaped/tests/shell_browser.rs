@@ -3373,7 +3373,9 @@ fn walk_home(browser: &mut Browser, base: &str) {
 
     // A telephone: back goes from the app to its group, and to the home.
     browser.eval("localStorage.removeItem('paapeos.shell.hint')");
-    // A tab holds 50 steps: it starts with none, as in `walk_back`.
+    // A tab holds 50 steps: it starts with none, as in `walk_back`. The same
+    // address opened again would keep the step the window above took.
+    browser.open("about:blank");
     browser.call("Page.resetNavigationHistory", serde_json::json!({}));
     browser.emulate(393, 852, true, true);
     fresh(browser);
@@ -3586,6 +3588,13 @@ fn walk_figure(browser: &mut Browser, base: &str) {
     ]);
     open_figure(browser, base, &pair);
     browser.shot("1440-figure");
+    holds(
+        browser,
+        "the wordmark at the left opens the menu, and the dock holds the way to every app alone",
+        "((shown, brand) => shown.length === 1 && shown[0].dataset.sys === 'launcher' && getComputedStyle(brand, '::after').content === '\"paapeOS\"' \
+         && brand.getBoundingClientRect().left + parseFloat(getComputedStyle(brand).paddingLeft) === 24 && !document.querySelector('#appname').offsetParent)\
+         ([...document.querySelectorAll('#dock>*')].filter(e => e.offsetParent), document.querySelector('#b-brand'))",
+    );
     let about = |a: &str, b: u32| format!("Math.abs({a} - {b}) < 1");
     holds(
         browser,

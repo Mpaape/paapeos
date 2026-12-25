@@ -1136,6 +1136,8 @@ input[type=color]{width:52px;height:44px;border-radius:calc(10px*var(--r,1));bac
   background: rgb(var(--surf)/.72);
   box-shadow: inset 0 -1px color-mix(in srgb,var(--acc) 35%,transparent);
 }
+/* on a telephone the ring is whole under the hour and the bell */
+#os[data-moon].mobile:not(:has(.mapp)) #bar {background:none;box-shadow:none}
 #os[data-motion="glitch"] #b-brand { color: var(--acc-hi); }
 #os[data-motion="glitch"].desktop #appname:empty::after {
   content: "paapeOS";
@@ -1217,6 +1219,10 @@ input[type=color]{width:52px;height:44px;border-radius:calc(10px*var(--r,1));bac
 .fw{--v:8 7 15;color:var(--ink);background:linear-gradient(180deg,rgb(var(--v)/.62) 0,rgb(var(--v)/.34) 9%,rgb(var(--v)/.4) 44%,rgb(var(--v)/.8) 62%,rgb(var(--v)/.93) 78%,rgb(var(--v)/.97)),var(--wall) 39.6% 0/auto 100% no-repeat,var(--bg)}
 #os:has(.fw.on) #bar{background:none;box-shadow:none}
 #os.desktop:has(.fw.on) #bar{background:rgb(8 7 15/.6)}
+/* on a computer: the wordmark, which opens the system's menu, and the way to every app */
+#os.desktop:has(.fw.on) :is(#b-brand svg,#appname,#dock>:not([data-sys="launcher"])){display:none}
+#os.desktop:has(.fw.on) #b-brand{width:auto;padding:0 16px;color:var(--ink)}
+#os.desktop:has(.fw.on) #b-brand::after{content:"paapeOS";font-size:15px;font-weight:750;letter-spacing:-.02em}
 #os .fw>.wb{padding:0}
 .fw>.foot:not(.lost){display:none}
 .mapp>.lost{position:static;padding:0 var(--edge) 8px;line-height:20px;text-align:left}.win.fw>.lost{position:absolute;right:24px;bottom:8px}
