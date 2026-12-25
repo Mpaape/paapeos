@@ -205,8 +205,26 @@ impl ActionAnswer {
     }
 }
 
-/// One event of an app.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+/// One event of an app, built with [`AppEvent::new`]. What it does not say is
+/// absent.
+///
+/// # Examples
+///
+/// ```
+/// use paapeos_app_sdk::AppEvent;
+///
+/// // For everybody who follows the app.
+/// let added = AppEvent::new("added", "docs", "A bookmark was added: Docs.");
+/// assert_eq!(added.person, None);
+///
+/// // For one person, by the key their call carried (`Caller::person`).
+/// let due = AppEvent::new("due", "docs", "Docs is still to be read.")
+///     .for_person("4f1c")
+///     .opens("one", Some("docs"));
+/// assert_eq!(due.person.as_deref(), Some("4f1c"));
+/// assert_eq!(due.screen.as_deref(), Some("one"));
+/// ```
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct AppEvent {
     /// The event's id, as the manifest declares it under `[[events]]`.
     pub id: String,
@@ -221,6 +239,48 @@ pub struct AppEvent {
     /// Whether this ends an earlier event with the same key.
     #[serde(default)]
     pub resolved: bool,
+    /// The one person it is for, by the key the app was given for them
+    /// ([`Caller::person`]). They read it, and nobody else does, when they
+    /// said yes to this app's notices; the app is never told whether they
+    /// did. Only a server of 0.17.0 or newer is sent one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub person: Option<String>,
+    /// The widget with `placement = "screen"` it leads to; read when it is
+    /// for one person.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub screen: Option<String>,
+    /// Which thing of that screen.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub item: Option<String>,
+}
+
+impl AppEvent {
+    /// An event of the declaration `id`, about `key`, that says `text`: for
+    /// everybody who follows the app.
+    #[must_use]
+    pub fn new(id: impl Into<String>, key: impl Into<String>, text: impl Into<String>) -> AppEvent {
+        AppEvent {
+            id: id.into(),
+            key: key.into(),
+            text: text.into(),
+            ..AppEvent::default()
+        }
+    }
+
+    /// The same, for the person whose key is `person` and for nobody else.
+    #[must_use]
+    pub fn for_person(mut self, person: impl Into<String>) -> AppEvent {
+        self.person = Some(person.into());
+        self
+    }
+
+    /// The same, leading to the app's screen `screen`, and to `item` of it.
+    #[must_use]
+    pub fn opens(mut self, screen: impl Into<String>, item: Option<&str>) -> AppEvent {
+        self.screen = Some(screen.into());
+        self.item = item.map(ToString::to_string);
+        self
+    }
 }
 
 /// The answer to `GET /paapeos/v1/events?after=`.
@@ -298,13 +358,7 @@ mod tests {
             json!({ "outcome": "failed", "message": "No.", "param": "url" })
         );
         let events = EventsAnswer {
-            events: vec![AppEvent {
-                id: "added".into(),
-                key: "1".into(),
-                text: "A bookmark was added.".into(),
-                url: None,
-                resolved: false,
-            }],
+            events: vec![AppEvent::new("added", "1", "A bookmark was added.")],
             next: "1".into(),
         };
         assert_eq!(

@@ -438,6 +438,7 @@ template{display:none}
 .facts dt{color:var(--ink2s);font-size:13px}
 .facts dd{margin:0;font-size:22px;font-weight:700;font-variant-numeric:tabular-nums}
 .blk{margin:18px 0 6px}
+.cq{container-type:inline-size}
 .bh{font-size:15px;font-weight:700;margin-bottom:8px}
 .note{color:var(--ink2s);margin-bottom:8px}
 .tw{overflow-x:auto;border-radius:calc(12px*var(--r,1))}
@@ -621,6 +622,52 @@ button.card:hover,a.card:hover{background:var(--sel)}
 .c-row .cmt>span:first-child{grid-column:2;grid-row:2;justify-self:end;font-size:13px;color:var(--ink2s)}
 .c-row .cmt .bar{grid-column:2/-1;grid-row:3;width:100%;height:6px}
 .c-row button.card::after{content:"";grid-column:3;grid-row:1/span 6;align-self:center;width:8px;height:8px;border:solid var(--link);border-width:2px 2px 0 0;transform:rotate(45deg);margin-right:4px}
+/* The rows of an app (ADR 87): no box around one, a line under it; its sign,
+   its value at the end, and how far it is as a line the width of the row. */
+.c-line{display:flex;flex-direction:column;gap:0}
+.c-line .card{display:grid;grid-template-columns:auto minmax(0,1fr) auto auto;align-items:center;gap:2px 12px;padding:12px 0;min-height:56px;border-radius:0;background:none;box-shadow:inset 0 -1px 0 var(--fill2)}
+.c-line .cw{display:block}
+.c-line .card>*{grid-column:2/-1;min-width:0;max-width:100%;overflow-wrap:anywhere}
+.c-line .card>.sg{grid-column:1;grid-row:1}
+.c-line .card>.ct{grid-column:2;grid-row:1;font-size:17px;font-weight:680;line-height:22px}
+.c-line .card:not(:has(>.sg))>.ct{grid-column:1/3}
+.c-line .card:not(:has(>.sg))>:not(.ct,.cv){grid-column:1/-1}
+.c-line .card>.cv{grid-column:3;grid-row:1;font-size:15px;color:var(--ink2s);text-align:right;max-width:44cqi;font-variant-numeric:tabular-nums}
+.c-line .card:not(button)>.cv{grid-column:3/-1}
+.c-line .card>.vh{position:absolute}
+.c-line .cs,.c-line .cl,.c-line .cf{font-size:14px}
+.c-line .card>.bar{grid-column:1/-1;width:100%;height:5px;margin-top:8px;border-radius:0;background:linear-gradient(var(--fill2),var(--fill2)) 0 50%/100% 1px no-repeat}
+.c-line .card:has(>.bar){padding-bottom:6px;box-shadow:none}
+.c-line .card>.bar i{border-radius:0;background:var(--moon,var(--acc-hi))}
+.c-line button.card::after{content:"";grid-column:4;grid-row:1;width:8px;height:8px;border:solid var(--ink2s);border-width:2px 2px 0 0;transform:rotate(45deg);margin:0 4px 0 -4px}
+.c-line button.card:hover,.c-line a.card:hover{background:var(--fill)}
+.c-line .ic{--s:32px}
+.c-line svg.sg{width:26px;height:26px;margin:3px;fill:none;stroke:var(--ink2s);stroke-width:2;stroke-linecap:round;stroke-linejoin:round}
+.c-line svg.mk-done{stroke:var(--ink)}
+.c-line svg.mk-done path+path{stroke-width:2.6}
+.c-line svg.mk-active{stroke:var(--ink)}
+.c-line svg.mk-active path+path{stroke:var(--now,var(--acc-hi));stroke-width:8}
+.g-calendar{--g1:#8fc7ff;--g2:#2f6fc4}.g-language{--g1:#b79bff;--g2:#6a45d0}.g-meal{--g1:#ffc06b;--g2:#c8741a}.g-pulse{--g1:#ff8fa3;--g2:#cc3358}
+.g-ruler{--g1:#ffd36b;--g2:#b9820e}.g-scale{--g1:#8ad7d0;--g2:#22857d}.g-sleep{--g1:#9aa4ff;--g2:#4149b8}.g-target{--g1:#ff9a8a;--g2:#c93f35}
+.g-tool{--g1:#a7b4c0;--g2:#55626e}.g-training{--g1:#7bd88f;--g2:#23874a}
+/* A board of days: done is full, rest has a line through it, and a day
+   without a record is only an outline. */
+.dg{display:grid;grid-template-columns:repeat(7,28px);gap:8px 12px;justify-items:center;align-items:center;font-size:12px;color:var(--ink2s);margin:4px 0 14px}
+.dg.several{grid-template-columns:minmax(0,max-content) repeat(7,24px);column-gap:8px}
+.dg b{justify-self:start;max-width:28cqi;hyphens:auto;font-size:13px;font-weight:650;color:var(--ink);overflow-wrap:anywhere}
+.dy{display:block;width:24px;height:24px;flex:none;border-radius:50%}
+.d-done{background:var(--moon,var(--acc-hi))}
+.d-rest{background:linear-gradient(var(--ink2s),var(--ink2s)) 50%/100% 2.5px no-repeat,var(--fill2)}
+.d-none{border:1.5px dashed var(--ink2s)}
+.dk{display:flex;flex-wrap:wrap;gap:6px 18px;margin:0 0 8px;padding:0;list-style:none;font-size:13.5px}
+.dk li{display:flex;align-items:center;gap:8px}.dk .dy{width:16px;height:16px}
+/* The calendar periods of a chart, each under its point. */
+.chart-times.each{gap:0}
+.chart-times.each span{flex:0 0 0;display:flex;justify-content:center;white-space:nowrap}
+.chart-times.each span:first-child{justify-content:flex-start}.chart-times.each span:last-child{justify-content:flex-end}
+.bars~.chart-times.each span{flex:1 1 0;justify-content:center;min-width:0}
+@container (min-width:481px) and (max-width:760px){.chart-times.many span:nth-child(even){visibility:hidden}}
+@container (max-width:480px){.chart-times.many span:not(:nth-child(3n+1)){visibility:hidden}}
 /* The news of one person (ADR 63): a line each, marked when it is new, as in
    the bell. What is new is marked as read by being shown. */
 .c-news{display:flex;flex-direction:column;gap:0}

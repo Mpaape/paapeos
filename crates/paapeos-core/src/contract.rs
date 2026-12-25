@@ -34,6 +34,9 @@ pub const MIN_CLIENT: &str = "0.10.0";
 
 /// What a server can do, as words a client checks before using it.
 pub mod feature {
+    /// The marks of an app's rows, its boards of days, charts by calendar
+    /// periods and notices for one person (ADR 87).
+    pub const APP_MARKS: &str = "app_marks";
     /// Installed apps, `/api/v1/apps/...`.
     pub const APPS: &str = "apps";
     /// The communications layer, `/api/v1/comms/...`.
@@ -58,7 +61,8 @@ pub mod feature {
 }
 
 /// Every feature a server of this build always announces, sorted.
-pub const FEATURES: [&str; 9] = [
+pub const FEATURES: [&str; 10] = [
+    feature::APP_MARKS,
     feature::APP_PLACES,
     feature::APPS,
     feature::COMMS,

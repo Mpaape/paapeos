@@ -288,6 +288,8 @@ pub enum BlockKind {
     Chart,
     /// Values a person is asked for, for one of the app's actions (ADR 65).
     Form,
+    /// Days, each done, of rest or without a record (ADR 87).
+    Days,
     /// One this build does not know, read from a newer server; refused in
     /// a manifest.
     #[serde(other)]

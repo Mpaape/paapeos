@@ -94,6 +94,8 @@ pub const STUDY_DELETE_CARD: &str = "study_delete_card";
 pub const NOTIFICATIONS_READ: &str = "notifications_read";
 /// What the caller chooses to be told of.
 pub const NOTIFICATIONS_CHOOSE: &str = "notifications_choose";
+/// What the caller chooses to be told of one installed app.
+pub const NOTIFICATIONS_CHOOSE_APP: &str = "notifications_choose_app";
 /// Keep a program of an index for the house's devices (ADR 59).
 pub const UPDATES_KEEP: &str = "updates_keep";
 /// Stop keeping a program.
@@ -1174,6 +1176,19 @@ pub fn native() -> Vec<ActionSpec> {
                 NOTIFICATIONS_CHOOSE,
                 "Choose what to be told of",
                 "Turn on or off what the caller is told of, topic by topic; one left out stays as it is, and so do the topics of apps. Refused for a topic whose events the caller may not read. Use it only when the person asked.",
+            )
+        }
+        .spec(),
+        Native {
+            params: vec![
+                text("app", 64, "The installed app's id"),
+                choice("news", &["yes", "no"], "What the app tells everybody who may see it").optional(),
+                choice("mine", &["yes", "no"], "What the app tells the caller alone; it needs the app's notify grant").optional(),
+            ],
+            ..Native::own(
+                NOTIFICATIONS_CHOOSE_APP,
+                "Choose what an app may tell you",
+                "Turn on or off what the caller is told of one installed app: its news, and its notices for the caller alone, which nobody else can read. One left out stays as it is. Refused for what the app does not offer the caller. Use it only when the person asked.",
             )
         }
         .spec(),

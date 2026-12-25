@@ -66,10 +66,11 @@ paapeos notifications subscribe       # subscribe to nothing again
 | `tasks` | a task of the pool finished |
 | `media` | a film or a series was asked for through paapeOS, arrived, in part or whole, got stuck, was declined or failed; it never says who asked. For who may read that request manager |
 | `app:<id>` | that app's events, when it was granted `notify` and declares the event `opt_in` |
+| `mine:<id>` | what that app tells you alone |
 
 A topic whose events you could not read is refused by name: `health`,
 `attention`, `actions`, `apps` and `tasks` are for who reads the lab (viewers
-and operators), `app:<id>` for who reads that app.
+and operators), `app:<id>` and `mine:<id>` for who reads that app.
 
 Services and what needs attention are sampled only while `[state] history_days`
 is above `0`, the app platform is on, or a rule of `[[comms.events]]` sends
@@ -82,6 +83,25 @@ is above `0`, the app platform is on, or a rule of `[[comms.events]]` sends
 - A service that is down is told as `health`, not as `attention` as well.
 - With a `[state] path`, a restart repeats nothing and tells what changed while
   the server was off.
+
+### What an app tells you
+
+Your notifications screen has, under the topics, each installed app that tells of
+something:
+
+- **News of this app**: what it tells everybody who may see it.
+- **Notices for me**: what it tells you alone, such as a payment of yours that
+  is due. It is there when an operator let the app notify, and off until you
+  turn it on.
+
+A notice for you is in your notifications and in nobody else's. No operator can
+read it, in the event log, the audit log or the outbox. When a route of
+`[comms]` takes it to your telephone or your mail, that message says the app's
+name and what kind of notice it is, and to open paapeOS to read it. An app may
+give you 20 a day.
+
+A device approved with a code has notifications of its own: turn this on where
+you are signed in as yourself. Quiet hours are the server's, not yours.
 
 ## What the rules of access leave out
 
@@ -116,4 +136,5 @@ the messages of `[[comms.events]]`:
 
 Each person keeps their 500 newest notifications. An AI agent reads them
 with the MCP tools `notifications` and `notifications_read`, and changes what
-you are told of with `notifications_choose`, when you ask it to.
+you are told of with `notifications_choose` and `notifications_choose_app`, when
+you ask it to.

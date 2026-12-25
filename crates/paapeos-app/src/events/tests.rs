@@ -676,3 +676,17 @@ async fn whoever_was_let_in_today_stays_among_the_notices() {
     let there = |one: &Notification| matches!(one.event.kind, EventKind::DeviceAdmitted { .. });
     assert!(kept.iter().any(there), "{} others", kept.len());
 }
+
+/// What leaves the server for a user goes to them, and never to somebody whose
+/// name is the first half of theirs.
+#[test]
+fn the_name_of_a_centre_loses_its_generation_and_nothing_else() {
+    for (key, name) in [
+        ("ana", "ana"),
+        ("ana#7", "ana"),
+        ("ana#ext", "ana#ext"),
+        ("ana#ext#7", "ana#ext"),
+    ] {
+        assert_eq!(owner_name(key), name, "{key}");
+    }
+}
