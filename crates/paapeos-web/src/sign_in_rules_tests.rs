@@ -768,10 +768,12 @@ async fn what_an_undone_device_gave_and_nobody_used_lets_nobody_in() {
 }
 
 /// Sessions of which one step stops, once, until it is let go: a look at one
-/// of them, by its number, or the opening of the next one.
+/// of them, by its number, or the opening of the next one. While it `fails`,
+/// none can be ended.
 #[derive(Default)]
 struct Stops {
     inner: Arc<MemoryStore>,
+    fails: AtomicBool,
     of: std::sync::Mutex<String>,
     looks: AtomicUsize,
     at_look: AtomicUsize,
@@ -809,6 +811,9 @@ impl SessionStore for Stops {
         self.inner.save(record, expected).await
     }
     async fn remove(&self, id: &str) -> ProviderResult<bool> {
+        if self.fails.load(Ordering::SeqCst) {
+            return Err(ProviderError::Unreachable("disk gone".into()));
+        }
         self.inner.remove(id).await
     }
     async fn prune(&self, now: u64) -> ProviderResult<usize> {
@@ -913,6 +918,30 @@ async fn nobody_is_let_in_while_an_approval_is_undone() {
         }
     }
     assert!(left.is_empty(), "still let in: {left:?}");
+}
+
+/// A store that fails is no undoing: it is told, and the approval is still
+/// there to be undone.
+#[tokio::test]
+async fn an_undoing_that_failed_is_told_and_can_be_done_again() {
+    let stops = Arc::new(Stops::default());
+    let lab = lab_over(&stops.inner, stops.inner.clone(), stops.clone()).await;
+    let (phone, _) = sign_in(&lab.server, OPERATOR, PHONE, true).await;
+    let home = Home::of(&lab.server, &phone).await;
+    let (first, undo) = lab.lets_ana_in(&home).await;
+    lab.chooses(&first, OTHER).await;
+    let second = lab.ana_with(OTHER).await.expect("ana is in");
+    stops.fails.store(true, Ordering::SeqCst);
+    let failed = home.ask("POST", &undo, json!({})).await;
+    assert!(failed.status.is_server_error(), "{}", failed.body);
+    assert!(is_in(&lab.server, &first).await, "as it was told");
+    stops.fails.store(false, Ordering::SeqCst);
+    let undone = home.ask("POST", &undo, json!({})).await;
+    assert_eq!(undone.status, StatusCode::OK, "{}", undone.body);
+    for cookie in [&first, &second] {
+        assert!(!is_in(&lab.server, cookie).await);
+    }
+    assert_eq!(lab.ana_with(OTHER).await, None);
 }
 
 /// A browser that signed out is kept, and comes back with one button: not once
