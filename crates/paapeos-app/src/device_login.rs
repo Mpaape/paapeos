@@ -896,6 +896,10 @@ struct Invitation {
     person: Option<Invited>,
 }
 
+/// An invitation that was just redeemed, to give back when no session could
+/// be opened for it.
+pub struct Spent(Invitation);
+
 struct Invited {
     person: InvitedPerson,
     /// The inviter's device, by its rough name.
@@ -1069,7 +1073,7 @@ impl DeviceLogins {
     /// Consume once under the same lock for browser and native callers,
     /// for `by`, who is recorded with the invitation's id: what holds the
     /// session, its rough name and its address. If opening a session
-    /// subsequently fails a new invitation is needed.
+    /// subsequently fails it is given back ([`unspend`](Self::unspend)).
     ///
     /// An invitation for a person is checked against `check`: it is spent,
     /// and refused, when they are gone or their role changed since; and
@@ -1087,7 +1091,7 @@ impl DeviceLogins {
         by: &Redeemer,
         check: &Redeeming<'_>,
         now: u64,
-    ) -> Result<Grant, DeviceError> {
+    ) -> Result<(Grant, Spent), DeviceError> {
         let mut invitations = self.invitations.lock().await;
         self.expire_invitations(&mut invitations, now).await?;
         let index = invitations
@@ -1130,13 +1134,19 @@ impl DeviceLogins {
         )
         .await?;
         let invitation = invitations.swap_remove(index);
-        let mut grant = invitation.grant;
+        let mut grant = invitation.grant.clone();
         grant.kind = by.kind;
         // Their own list names the device that redeemed it.
         if invitation.person.is_some() && !by.device.is_empty() {
             grant.device = by.device.chars().take(60).collect();
         }
-        Ok(grant)
+        Ok((grant, Spent(invitation)))
+    }
+
+    /// Gives back an invitation that opened no session: whoever holds its
+    /// ticket may try again while it lasts.
+    pub async fn unspend(&self, spent: Spent) {
+        self.invitations.lock().await.push(spent.0);
     }
 
     /// Whether `secret` is of an invitation [`DeviceLogins::redeem`] would
@@ -2640,15 +2650,21 @@ mod tests {
             .redeem(&digest(11), &browser(), &alone(), 4 + INVITATION_TTL)
             .await
             .is_err());
-        let granted = logins
+        let (granted, spent) = logins
             .redeem(&digest(10), &browser(), &alone(), 4 + INVITATION_TTL)
             .await
             .unwrap();
         assert_eq!(granted.principal.role, Role::Viewer);
-        assert!(logins
-            .redeem(&digest(10), &browser(), &alone(), 4 + INVITATION_TTL)
-            .await
-            .is_err());
+        let again = || async {
+            logins
+                .redeem(&digest(10), &browser(), &alone(), 4 + INVITATION_TTL)
+                .await
+                .is_ok()
+        };
+        assert!(!again().await);
+        // No session could be opened: it is good for one more.
+        logins.unspend(spent).await;
+        assert!(again().await && !again().await);
     }
 
     #[tokio::test]
@@ -2711,7 +2727,7 @@ mod tests {
             device: "paapeos 0.13 · linux".to_string(),
             from: "192.0.2.30 (via 192.0.2.1)".to_string(),
         };
-        let grant = logins
+        let (grant, _) = logins
             .redeem(&digest(1), &program, &alone(), 20)
             .await
             .unwrap();
@@ -2745,7 +2761,7 @@ mod tests {
             .invite(&issuer, invitation("i1", 1), 10)
             .await
             .unwrap();
-        let grant = logins
+        let (grant, _) = logins
             .redeem(&digest(1), &browser(), &alone(), 11)
             .await
             .unwrap();
@@ -3760,7 +3776,7 @@ mod tests {
             standing: &unchanged,
             notice: Some(&notice),
         };
-        let grant = lab
+        let (grant, _) = lab
             .logins
             .redeem(&digest(1), &browser(), &told, 3)
             .await

@@ -1942,18 +1942,22 @@ impl Auth {
                 devices.inviter_gone(&secret, now).await;
             }
         }
-        let grant = devices
+        let (grant, spent) = devices
             .redeem(&secret, by, &check, now)
             .await
             .map_err(DeviceLoginError::Refused)?;
-        let (record, secret) = self
-            .open_grant(grant, now)
-            .await
-            .map_err(|error| match error {
-                OpenError::Unavailable => DeviceLoginError::Unavailable,
-                OpenError::NoRandomness => DeviceLoginError::NoRandomness,
-                OpenError::Sessions(error) => DeviceLoginError::Sessions(error),
-            })?;
+        let (record, secret) = match self.open_grant(grant, now).await {
+            Ok(opened) => opened,
+            Err(error) => {
+                // Nobody came in with it: it may be used again.
+                devices.unspend(spent).await;
+                return Err(match error {
+                    OpenError::Unavailable => DeviceLoginError::Unavailable,
+                    OpenError::NoRandomness => DeviceLoginError::NoRandomness,
+                    OpenError::Sessions(error) => DeviceLoginError::Sessions(error),
+                });
+            }
+        };
         let let_in = LetIn::of(record.clone());
         Ok((Self::collected(record, secret, now), let_in))
     }
@@ -2074,7 +2078,9 @@ impl Auth {
     }
 
     /// Opens the session `make` describes, given a fresh id and the digest
-    /// of a fresh secret. Returns the session and the secret.
+    /// of a fresh secret. Returns the session and the secret. One that an
+    /// approval opens is opened only once that approval is noted: it could
+    /// not be undone later.
     async fn open(
         &self,
         make: impl FnOnce(String, SecretDigest) -> NewSession,
@@ -2089,14 +2095,29 @@ impl Auth {
         if let Some(id) = under.or(new.password_of.as_ref()) {
             new.first_day = self.first_day_under(id, now).await;
         }
-        let record = sessions.open(new, now).await.map_err(OpenError::Sessions)?;
+        let given = self.approvals().zip(Given::opening(&new, now));
+        if let Some((approvals, given)) = &given {
+            approvals.note(given).await.map_err(|error| {
+                let why = format!("a device was not let in, since it could not be noted: {error}");
+                OpenError::Sessions(SessionError::Store(why))
+            })?;
+        }
+        let record = match sessions.open(new, now).await {
+            Ok(record) => record,
+            Err(error) => {
+                // Nobody was let in: there is nothing to undo.
+                if let Some((approvals, given)) = &given {
+                    if let Err(error) = approvals.forget(&given.approval.id).await {
+                        eprintln!(
+                            "paapeos-web: an approval that let nobody in is still noted: {error}"
+                        );
+                    }
+                }
+                return Err(OpenError::Sessions(error));
+            }
+        };
         if record.principal.role == Role::Operator {
             self.administrator_entered().await;
-        }
-        if let Some(approvals) = self.approvals() {
-            if let Err(error) = approvals.note(&record).await {
-                eprintln!("paapeos-web: that a device was let in could not be kept: {error}");
-            }
         }
         Ok((record, secret))
     }
