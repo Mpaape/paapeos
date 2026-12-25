@@ -270,7 +270,6 @@ async fn an_agent_unlinks_no_account_unless_the_settings_name_it() {
 }
 
 #[tokio::test]
-#[ignore = "does not hold yet: unlinking does not ask about the first day"]
 async fn a_device_let_in_today_unlinks_no_account() {
     let lab = with_settings(PEOPLE).await;
     let browser = lab.ana().await;
