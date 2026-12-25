@@ -3927,6 +3927,7 @@ dependencies = [
  "ed25519-dalek",
  "futures",
  "getrandom 0.4.4",
+ "lru",
  "maud",
  "paapeos-app",
  "paapeos-core",

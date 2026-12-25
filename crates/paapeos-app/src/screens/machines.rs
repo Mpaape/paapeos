@@ -48,6 +48,7 @@ const KINDS: [Kind; 3] = [
         kept: Measure::Disk,
     },
 ];
+const PROCESSOR: usize = 0;
 const MEMORY: usize = 1;
 const DISK: usize = 2;
 
@@ -594,22 +595,29 @@ pub fn machine(
         percent: values[at],
         limit: Some(kind.limit),
         before: day.first().copied().flatten().filter(|_| machine.up),
-        parts: if at == MEMORY && machine.up {
+        parts: if !machine.up {
+            // The whole of it stopped.
+            vec![Part {
+                name: machine.name.clone(),
+                share: 1.0,
+                value: None,
+                state: Some(Health::Down),
+                target: None,
+            }]
+        } else if at == MEMORY {
             parts(tx, machine, &held)
         } else {
             Vec::new()
         },
         history: history.clone(),
-        others: KINDS
-            .iter()
-            .zip(values)
-            .map(|(kind, percent)| Choice {
-                id: kind.id.to_string(),
-                name: tx.t(kind.text),
-                percent,
-                limit: Some(kind.limit),
+        others: [MEMORY, PROCESSOR, DISK]
+            .map(|at| Choice {
+                id: KINDS[at].id.to_string(),
+                name: tx.t(KINDS[at].text),
+                percent: values[at],
+                limit: Some(KINDS[at].limit),
             })
-            .collect(),
+            .into(),
     };
     let limit = format::percent(kind.limit);
     let (health, facts, headline, note) = match values[at] {

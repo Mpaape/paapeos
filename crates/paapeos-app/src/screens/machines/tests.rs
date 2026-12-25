@@ -335,8 +335,8 @@ fn a_machine_is_told_by_what_fills_its_memory() {
     assert_eq!(
         ids,
         [
-            ("processor", Some(57.0)),
             ("memory", Some(94.0)),
+            ("processor", Some(57.0)),
             ("disk", Some(63.0))
         ]
     );

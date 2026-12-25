@@ -1409,7 +1409,11 @@ async fn a_screen_with_a_figure_is_answered_with_its_drawing() {
         title: "t".into(),
         blocks: vec![figure.block("Nothing is due.")],
     };
-    let answer = crate::shell::drawn(&screen, crate::shell::figures::Frame::Phone);
+    let answer = crate::shell::drawn(
+        &screen,
+        crate::shell::figures::Frame::Phone,
+        &crate::shell::figures::tests::words(),
+    );
     assert_eq!(answer.status(), StatusCode::OK);
     let header = |name| answer.headers()[name].to_str().unwrap();
     assert_eq!(header(header::CONTENT_TYPE), "image/svg+xml");
