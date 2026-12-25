@@ -968,13 +968,160 @@ fn a_board_of_days_is_for_a_section_or_a_screen_and_never_for_the_overview() {
 #[test]
 fn an_app_cannot_declare_a_structured_parameter() {
     // `object` is for the native actions of the catalog only (ADR 23): an
-    // app's parameter is one of the four kinds a form can draw.
+    // app's parameter is one of the kinds a form can draw.
     let text = edit(
         HTTP,
         "type = \"string\"\nlabel = \"Bill\"",
         "type = \"object\"\nlabel = \"Bill\"",
     );
     assert_eq!(refused(&text).field, "actions[0].params[0].type");
+}
+
+/// The fixture with one more action, whose parameter `it` has `keys`.
+fn with_param(action: &str, keys: &str) -> String {
+    format!(
+        "{HTTP}\n[[actions]]\nid = \"plan\"\nlabel = \"Plan\"\nrole = \"member\"\n{action}\naudit = {{ verb = \"plan\" }}\n\n[[actions.params]]\nname = \"it\"\n{keys}\n"
+    )
+}
+
+#[test]
+fn a_day_a_number_an_amount_and_a_file_are_declared_with_their_own_keys() {
+    let asks = "confirm = \"Sure?\"";
+    for keys in [
+        "type = \"choice\"\noptions = \"app\"",
+        "type = \"date\"",
+        "type = \"date\"\nfrom = \"2027-01-01\"\nto = \"2027-01-01\"",
+        "type = \"decimal\"",
+        "type = \"decimal\"\nfrom = \"30.0\"\nto = \"250.0\"\nplaces = 1\nstep = \"0.1\"\nunit = \"kg\"",
+        "type = \"decimal\"\nfrom = \"-5\"\nto = \"5.00\"\nplaces = 6",
+        "type = \"amount\"\ncurrency = \"EUR\"\nfrom = \"0\"",
+        "type = \"photo\"",
+        "type = \"photo\"\nmax_megabytes = 16",
+        "type = \"file\"\nkinds = [\"pdf\", \"text\", \"image\"]\nmax_megabytes = 1",
+    ] {
+        let read = Manifest::from_toml(&with_param(asks, keys));
+        assert!(read.is_ok(), "{keys}: {read:?}");
+        // It reads the same from the app's own JSON.
+        let read = read.unwrap();
+        let json = serde_json::to_vec(&read).unwrap();
+        assert_eq!(Manifest::from_json(&json).unwrap(), read, "{keys}");
+    }
+    let param = |keys: &str| {
+        let read = Manifest::from_toml(&with_param(asks, keys)).unwrap();
+        read.action("plan").unwrap().params[0].clone()
+    };
+    assert_eq!(param("type = \"decimal\"").places(), 2);
+    let photo = param("type = \"photo\"");
+    assert_eq!(photo.max_bytes(), 8 * 1024 * 1024);
+    assert_eq!(photo.takes(), [FileKind::Image]);
+    assert!(photo.audited && !photo.is_audited());
+
+    for (keys, field) in [
+        // A key on a type it is not for.
+        ("type = \"string\"\noptions = \"app\"", "options"),
+        ("type = \"integer\"\nfrom = \"1\"", "from"),
+        ("type = \"integer\"\nto = \"1\"", "to"),
+        ("type = \"photo\"\nto = \"1\"", "to"),
+        ("type = \"date\"\nplaces = 1", "places"),
+        (
+            "type = \"amount\"\ncurrency = \"EUR\"\nstep = \"1\"",
+            "step",
+        ),
+        (
+            "type = \"amount\"\ncurrency = \"EUR\"\nunit = \"kg\"",
+            "unit",
+        ),
+        ("type = \"decimal\"\ncurrency = \"EUR\"", "currency"),
+        ("type = \"photo\"\nkinds = [\"image\"]", "kinds"),
+        ("type = \"string\"\nmax_megabytes = 1", "max_megabytes"),
+        ("type = \"date\"\nchoices = [\"a\"]", "choices"),
+        ("type = \"decimal\"\nminimum = 1", "minimum"),
+        ("type = \"decimal\"\nmaximum = 1", "maximum"),
+        // A value the key does not take.
+        (
+            "type = \"choice\"\noptions = \"app\"\nchoices = [\"a\"]",
+            "choices",
+        ),
+        ("type = \"choice\"\noptions = \"user\"", "options"),
+        ("type = \"choice\"", "choices"),
+        ("type = \"date\"\nfrom = \"2027-02-30\"", "from"),
+        ("type = \"date\"\nto = \"12\"", "to"),
+        (
+            "type = \"date\"\nfrom = \"2027-02-02\"\nto = \"2027-02-01\"",
+            "to",
+        ),
+        ("type = \"decimal\"\nfrom = \"1,5\"", "from"),
+        ("type = \"decimal\"\nfrom = \"10\"\nto = \"9.5\"", "to"),
+        ("type = \"decimal\"\nto = \"0.125\"", "to"),
+        ("type = \"decimal\"\nplaces = 7", "places"),
+        ("type = \"decimal\"\nplaces = 0\nstep = \"0.5\"", "step"),
+        ("type = \"decimal\"\nstep = \"0\"", "step"),
+        ("type = \"decimal\"\nstep = \"-1\"", "step"),
+        ("type = \"decimal\"\nunit = \"\"", "unit"),
+        ("type = \"decimal\"\nunit = \"12345678901234567\"", "unit"),
+        ("type = \"amount\"", "currency"),
+        ("type = \"amount\"\ncurrency = \"eur\"", "currency"),
+        ("type = \"file\"", "kinds"),
+        ("type = \"file\"\nkinds = [\"pdf\", \"pdf\"]", "kinds[1]"),
+        ("type = \"file\"\nkinds = [\"zip\"]", "kinds[0]"),
+        ("type = \"photo\"\nmax_megabytes = 0", "max_megabytes"),
+        ("type = \"photo\"\nmax_megabytes = 17", "max_megabytes"),
+    ] {
+        let error = refused(&with_param(asks, keys));
+        assert_eq!(
+            error.field,
+            format!("actions[2].params[0].{field}"),
+            "{keys}"
+        );
+    }
+    let wrong = refused(&with_param(asks, "type = \"integer\"\nfrom = \"1\""));
+    assert_eq!(wrong.rule, ManifestRule::NotForType);
+}
+
+#[test]
+fn an_action_receives_one_file_and_no_sentence_names_it() {
+    let asks = "confirm = \"Sure?\"";
+    let photo = "type = \"photo\"";
+    let two = format!(
+        "{photo}\n\n[[actions.params]]\nname = \"other\"\ntype = \"file\"\nkinds = [\"pdf\"]"
+    );
+    let error = refused(&with_param(asks, &two));
+    assert_eq!(error.field, "actions[2].params[1].type");
+    let dangerous = format!("{asks}\ndanger = true");
+    let error = refused(&with_param(&dangerous, photo));
+    assert_eq!(error.field, "actions[2].params[0].type");
+
+    for keys in [photo, "type = \"choice\"\noptions = \"app\""] {
+        let error = refused(&with_param("confirm = \"Send {it}?\"", keys));
+        assert_eq!(error.field, "actions[2].confirm", "{keys}");
+        let other = "confirm = \"Send?\"\nconfirms = { pt = \"Enviar {it}?\" }";
+        let error = refused(&with_param(other, keys));
+        assert_eq!(error.field, "actions[2].confirms.pt", "{keys}");
+        let target = with_param(asks, keys).replace(
+            "audit = { verb = \"plan\" }",
+            "audit = { verb = \"plan\", target = \"{it}\" }",
+        );
+        assert_eq!(refused(&target).field, "actions[2].audit.target", "{keys}");
+    }
+    // A day is words.
+    let day = with_param("confirm = \"Plan it for {it}?\"", "type = \"date\"");
+    assert!(Manifest::from_toml(&day).is_ok());
+}
+
+#[test]
+fn an_update_that_changes_what_a_file_may_be_asks_for_the_grant_again() {
+    let read = |keys: &str| Manifest::from_toml(&with_param("confirm = \"Sure?\"", keys)).unwrap();
+    let before = read("type = \"file\"\nkinds = [\"pdf\"]");
+    let mut grants = Grants::default();
+    grants.actions.push(LocalId::new("plan").unwrap());
+    let same = read("type = \"file\"\nkinds = [\"pdf\"]");
+    assert!(grants.kept_for(&before, &same).may_run("plan"));
+    for changed in [
+        "type = \"file\"\nkinds = [\"pdf\", \"image\"]",
+        "type = \"file\"\nkinds = [\"pdf\"]\nmax_megabytes = 16",
+    ] {
+        assert!(!grants.kept_for(&before, &read(changed)).may_run("plan"));
+    }
 }
 
 /// The places of an app (ADR 87) are from one to four screens of its own.

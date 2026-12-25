@@ -2,7 +2,9 @@ use super::*;
 use axum::extract::State;
 use axum::http::{HeaderMap, StatusCode, Uri};
 use axum::response::{IntoResponse, Response};
+use paapeos_core::exposure::reach::SignInBy;
 use paapeos_core::exposure::House;
+use paapeos_core::forward_auth::AskedAt;
 use std::sync::{Arc, Mutex};
 
 /// What a real Caddy 2.11 runs with the owner's Caddyfile of
@@ -106,6 +108,86 @@ fn sites_become_routes_with_what_is_in_front_of_them() {
     assert!(named("srv0/files.home.example.org").backends.is_empty());
     // The proxy's own machine, with its address.
     assert_eq!(named("srv1/:8081").backends, ["192.0.2.10:3000"]);
+}
+
+/// The address the lines of the settings page had Caddy ask.
+const ASKED: &str = "http://paapeos.internal:18090/forward-auth";
+
+/// Recorded by the same script, with a site that asks as those lines say.
+fn asking() -> Value {
+    serde_json::from_str(include_str!(
+        "../../../tests/fixtures/caddy/forward-auth.json"
+    ))
+    .unwrap()
+}
+
+fn site_of<'a>(routes: &'a [Route], host: &str) -> &'a Route {
+    let of = |r: &&Route| r.hosts.iter().any(|h| h == host);
+    routes.iter().find(of).unwrap_or_else(|| panic!("{host}"))
+}
+
+#[test]
+fn a_route_says_which_forward_authentication_it_asks() {
+    let own = AskedAt::new(&[ASKED.into()], None);
+    let read = routes(&asking());
+    let diary = site_of(&read, "diary.home.example.org");
+    assert_eq!(diary.asks, [vec![ASKED.to_string()]]);
+    assert_eq!(own.judge(diary), Some(SignInBy::ThisServer));
+    assert_eq!(diary.tls, Some(false));
+    let tasks = site_of(&read, "tasks.home.example.org");
+    assert_eq!(
+        tasks.asks,
+        [vec!["http://192.0.2.24:80/verify".to_string()]]
+    );
+    assert_eq!(own.judge(tasks), Some(SignInBy::Other));
+    let photos = site_of(&read, "photos.home.example.org");
+    assert_eq!(own.judge(photos), Some(SignInBy::Other));
+    assert_eq!(own.judge(site_of(&read, WIKI)), None);
+}
+
+/// A site without a host answers before the sites written after it, and only
+/// before those.
+#[test]
+fn a_site_without_a_host_may_take_what_comes_after_it() {
+    let paths = json!({ "match": [{ "path": ["/outpost/*"] }], "handle": [proxy_to("192.0.2.26:80")], "terminal": true });
+    let wiki = site(WIKI, json!([proxy_to("192.0.2.21:80")]));
+    let taken = |config: Value| -> Vec<String> {
+        let read = routes(&config);
+        let open = read.iter().find(|route| route.hosts.is_empty());
+        open.expect("the site without a host").may_take.clone()
+    };
+    assert_eq!(taken(server(json!([paths, wiki]))), [WIKI]);
+    assert!(taken(server(json!([wiki, paths]))).is_empty());
+    // The rest of a site, after what it says of one host.
+    let rest = json!([{ "handle": [{ "handler": "subroute", "routes": [
+        wiki, { "handle": [proxy_to("192.0.2.26:80")] }
+    ] }] }]);
+    assert!(taken(server(rest)).is_empty());
+}
+
+/// Unless Caddy tells the other server the method, the path, the host and
+/// the scheme it has itself, a browser can say what the question is about.
+#[test]
+fn what_is_asked_without_what_caddy_holds_does_not_count() {
+    let text = asking().to_string();
+    let own = AskedAt::new(&[ASKED.into()], None);
+    for (held, told) in [
+        (
+            r#""X-Forwarded-Method":["{http.request.method}"]"#,
+            r#""X-Other":["x"]"#,
+        ),
+        (
+            r#""X-Forwarded-Uri":["{http.request.uri}"]"#,
+            r#""X-Forwarded-Uri":["/"]"#,
+        ),
+    ] {
+        assert!(text.contains(held), "{held}");
+        let changed: Value = serde_json::from_str(&text.replace(held, told)).unwrap();
+        let read = routes(&changed);
+        let diary = site_of(&read, "diary.home.example.org");
+        assert!(diary.asks.iter().all(Vec::is_empty), "{held}: {diary:?}");
+        assert_ne!(own.judge(diary), Some(SignInBy::ThisServer), "{held}");
+    }
 }
 
 #[test]

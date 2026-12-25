@@ -1258,13 +1258,14 @@ async fn login(
     })?;
     let name = me.name.clone().unwrap_or_default();
     let role = me.role.clone().unwrap_or_default();
+    let shown = ctx.t(&format!("role.{role}"));
     let path = settings.path.display().to_string();
     if ctx.json {
         ctx.json_value(&json!({ "saved": path, "name": name, "role": role, "warning": warning }))
     } else {
         let text = ctx.texts.fill(
             "cli.login.saved",
-            &[("name", &name), ("role", &role), ("path", &path)],
+            &[("name", &name), ("role", &shown), ("path", &path)],
         );
         let mut lines = vec![Line::of(format!("● {}", clean(&text)), Role::Good)];
         lines.extend(warning.map(|warning| Line::of(clean(&warning), Role::Bad)));
@@ -1470,6 +1471,7 @@ async fn keep_credential(
     })?;
     let path = settings.path.display().to_string();
     let role = credential.role.slug();
+    let shown = ctx.t(&format!("role.{role}"));
     if ctx.json {
         ctx.json_value(&json!({
             "saved": path,
@@ -1481,7 +1483,11 @@ async fn keep_credential(
     } else {
         let text = ctx.texts.fill(
             "cli.login.device_saved",
-            &[("name", &credential.name), ("role", role), ("path", &path)],
+            &[
+                ("name", &credential.name),
+                ("role", &shown),
+                ("path", &path),
+            ],
         );
         let mut lines = vec![Line::of(format!("● {}", clean(&text)), Role::Good)];
         lines.extend(warning.map(|warning| Line::of(clean(&warning), Role::Bad)));

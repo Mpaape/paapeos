@@ -8,13 +8,13 @@
 use crate::auth::Caller;
 use crate::controllers::pool::person;
 use crate::{lang_from, render, Shared};
-use axum::body::Bytes;
+use axum::body::{Body, BodyDataStream, Bytes};
 use axum::extract::{Path, Query, State};
-use axum::http::{HeaderMap, StatusCode, Uri};
+use axum::http::{header, HeaderMap, HeaderName, HeaderValue, StatusCode, Uri};
 use axum::response::sse::{Event as SseEvent, KeepAlive, Sse};
 use axum::response::{IntoResponse, Response};
 use axum::{Extension, Json};
-use paapeos_app::apps::{AppError, Apps};
+use paapeos_app::apps::{AppError, Apps, FileFor};
 use paapeos_app::events::{Notifier, StreamsFull, STREAMS_MAX, STREAMS_PER_HOLDER};
 use paapeos_app::updates::told_app;
 use paapeos_core::access::Subject;
@@ -22,8 +22,10 @@ use paapeos_core::api::apps::{
     ActionRequest, AppList, AppRefusal, AppRefusalKind, InstallRequest, MarkRead, Marked,
     NotificationList, Sections, Subscriptions, UpdateRequest,
 };
+use paapeos_core::apps::FILE_MEGABYTES_MAX;
 use paapeos_core::events::EventPage;
 use paapeos_core::model::Principal;
+use paapeos_core::ports::{Pieces, ProviderError, ProviderResult};
 use paapeos_core::presentation::ui::{Block, Screen, Tone};
 use paapeos_core::service::Capability;
 use serde::de::DeserializeOwned;
@@ -49,6 +51,8 @@ pub(crate) fn status_of(kind: AppRefusalKind) -> StatusCode {
         AppRefusalKind::Conflict | AppRefusalKind::Disabled => StatusCode::CONFLICT,
         AppRefusalKind::Unreachable => StatusCode::BAD_GATEWAY,
         AppRefusalKind::TooMany => StatusCode::TOO_MANY_REQUESTS,
+        AppRefusalKind::TooLarge => StatusCode::PAYLOAD_TOO_LARGE,
+        AppRefusalKind::NotAccepted => StatusCode::UNSUPPORTED_MEDIA_TYPE,
         _ => StatusCode::BAD_REQUEST,
     }
 }
@@ -376,6 +380,123 @@ pub(crate) async fn screen(
         .map_err(failure)
 }
 
+/// The longest the rest of a refused file is read, to be dropped.
+const REST_TIME: Duration = Duration::from_secs(10);
+
+/// What a device sends, a piece at a time.
+struct Sending(BodyDataStream);
+
+#[paapeos_core::async_trait]
+impl Pieces for Sending {
+    async fn next(&mut self) -> ProviderResult<Option<Vec<u8>>> {
+        let piece = futures::StreamExt::next(&mut self.0).await.transpose();
+        piece
+            .map(|piece| piece.map(|piece| piece.to_vec()))
+            .map_err(|_| ProviderError::Unreachable("the file ended early".into()))
+    }
+}
+
+impl Sending {
+    /// Reads what a device still sends of a refused file and drops it, within
+    /// the size of the largest file and [`REST_TIME`]: a device that is cut
+    /// while it sends seldom reads the answer, which says what is wrong.
+    async fn read_off(mut self) {
+        let mut left = u64::from(FILE_MEGABYTES_MAX) * 1024 * 1024;
+        let reading = async {
+            while let Ok(Some(piece)) = self.next().await {
+                match left.checked_sub(piece.len() as u64) {
+                    Some(rest) => left = rest,
+                    None => return,
+                }
+            }
+        };
+        // Past its time the connection closes with the rest unread.
+        let _ = tokio::time::timeout(REST_TIME, reading).await;
+    }
+}
+
+/// `?action=&field=` of a file: the field of a form it is for.
+#[derive(Deserialize)]
+pub(crate) struct FileQuery {
+    #[serde(default)]
+    action: String,
+    #[serde(default)]
+    field: String,
+}
+
+/// `PUT /api/v1/files/sent?action=&field=`: a file on its way to an app, as
+/// the raw body, for one field of a form of one of its actions. It answers
+/// the app's handle for it, which the form is then sent with. Nothing of it
+/// stays here (ADR 87).
+pub(crate) async fn send_file(
+    State(state): State<Shared>,
+    Extension(caller): Extension<Caller>,
+    headers: HeaderMap,
+    Query(query): Query<FileQuery>,
+    body: Body,
+) -> Answer {
+    person(&caller, &headers)?;
+    let length = headers
+        .get(header::CONTENT_LENGTH)
+        .and_then(|length| length.to_str().ok())
+        .and_then(|length| length.parse().ok());
+    let Some(to) = FileFor::field(&query.action, &query.field) else {
+        return Err(refusal(AppRefusal::new(
+            AppRefusalKind::NotFound,
+            "no form of an app has such a field",
+        )));
+    };
+    let lang = lang_from(&headers, state.server.default_lang);
+    let asker = caller.asker();
+    let texts = state.texts_as(lang, &asker);
+    let apps = apps(&state)?;
+    let mut sending = Sending(body.into_data_stream());
+    match apps.send_file(to, length, &mut sending, &texts).await {
+        Ok(file) => Ok(ok(json!({ "file": file }))),
+        Err(error) => {
+            sending.read_off().await;
+            Err(failure(error))
+        }
+    }
+}
+
+/// `GET /api/v1/apps/installed/{id}/pictures/{picture}`: a picture an app
+/// shows, asked of it for who looks. No cache keeps it, no other site shows
+/// it, and nothing in it runs: its type is what its bytes say.
+pub(crate) async fn picture(
+    State(state): State<Shared>,
+    Extension(caller): Extension<Caller>,
+    headers: HeaderMap,
+    Path((id, picture)): Path<(String, String)>,
+) -> Answer {
+    let lang = lang_from(&headers, state.server.default_lang);
+    let asker = caller.asker();
+    let texts = state.texts_as(lang, &asker);
+    let found = apps(&state)?
+        .picture(&id, &picture, &texts)
+        .await
+        .map_err(failure)?;
+    let mut response = found.bytes.into_response();
+    for (name, value) in [
+        (header::CONTENT_TYPE, found.content_type),
+        (header::CACHE_CONTROL, "no-store"),
+        (header::X_CONTENT_TYPE_OPTIONS, "nosniff"),
+        (
+            header::CONTENT_SECURITY_POLICY,
+            "default-src 'none'; sandbox",
+        ),
+        (
+            HeaderName::from_static("cross-origin-resource-policy"),
+            "same-origin",
+        ),
+    ] {
+        response
+            .headers_mut()
+            .insert(name, HeaderValue::from_static(value));
+    }
+    Ok(response)
+}
+
 /// `POST /api/v1/apps/installed/{id}/actions/{action}`.
 pub(crate) async fn action(
     State(state): State<Shared>,
@@ -647,7 +768,7 @@ pub(crate) async fn notifications(
 ) -> Answer {
     let who = principal(&caller, &headers)?;
     let owner = paapeos_core::roster::state_key(&who.name, caller.generation);
-    let (notifications, unread) = notifier(&state)?
+    let (mut notifications, unread) = notifier(&state)?
         .list_for(
             &reader(&caller),
             &owner,
@@ -656,6 +777,13 @@ pub(crate) async fn notifications(
         )
         .await
         .map_err(|error| failure(AppError::Unavailable(error.to_string())))?;
+    paapeos_app::device_notices::tell(
+        &mut notifications,
+        &state.auth.waiting_for(Some(&who)).await,
+        paapeos_core::model::time::now_unix(),
+        &state.i18n,
+        crate::lang_from(&headers, state.server.default_lang),
+    );
     Ok(ok(NotificationList {
         notifications,
         unread,

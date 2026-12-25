@@ -12,10 +12,10 @@ use paapeos_core::exposure::enforce::{
     ApplyAnswer, ApplyOutcome, ApplyRequest, Plan, ReachEnforcer, Refusal, Target,
 };
 use paapeos_core::exposure::reach::{
-    compare, signs_in, Declaration, DeclareRequest, Observations, Published, Reach, Route,
-    ServiceReach, Subject, Unknown,
+    compare, signs_in, Declaration, DeclareRequest, Finding, Observations, Published, Reach, Route,
+    ServiceReach, SignInState, Subject, Unknown,
 };
-use paapeos_core::exposure::{concerns, Certificates, IssuerSource, Settings, View};
+use paapeos_core::exposure::{concerns, Certificates, Concern, IssuerSource, Settings, View};
 use paapeos_core::model::{time, AuditEvent, AuditOutcome, Principal};
 use paapeos_core::network::Source;
 use paapeos_core::ports::StateStore;
@@ -238,7 +238,7 @@ impl Service {
 
     /// What each source of routes publishes, and the ones that could not be
     /// read, with their error.
-    async fn read_routes(&self) -> (Published, Vec<(String, String)>) {
+    pub(crate) async fn read_routes(&self) -> (Published, Vec<(String, String)>) {
         let routes = futures::future::join_all(self.providers.routes.iter().map(|source| async {
             let read = tokio::time::timeout(self.limit, source.port.published()).await;
             (source.id.clone(), read)
@@ -251,6 +251,7 @@ impl Service {
                 Ok(Ok(mut found)) => {
                     for route in &mut found.routes {
                         route.source.clone_from(&id);
+                        route.sign_in_by = self.sign_in.asked.judge(route);
                     }
                     for listener in &mut found.listeners {
                         listener.source.clone_from(&id);
@@ -405,7 +406,27 @@ impl Service {
                 service.unknown.push(Unknown::DeclarationsUnreadable);
             }
         }
-        let concerns = concerns(&reach, &certificates, now);
+        // An application open without the sign-in it is to require comes
+        // before everything else.
+        let mut all: Vec<Concern> = self
+            .sign_ins()
+            .await
+            .into_iter()
+            .filter(|seen| seen.to_act_on && seen.state == SignInState::Beside)
+            .filter_map(|seen| {
+                let address = seen.address?;
+                Some(Concern::SignIn {
+                    name: seen.name,
+                    host: seen.host,
+                    asked: seen.asked,
+                    by_route: seen.by_route,
+                    direct: seen.direct,
+                    finding: Finding::SignInBeside { address },
+                })
+            })
+            .collect();
+        all.extend(concerns(&reach, &certificates, now));
+        let concerns = all;
         View {
             house,
             apply: self.security.settings.apply,

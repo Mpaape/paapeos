@@ -97,7 +97,7 @@ async fn a_person_is_added_let_in_given_their_things_and_removed_from_settings_a
             let ana = ana.clone();
             async move {
                 let (_, notes) = get_as(lab, "api/v1/notifications", &ana).await;
-                notes.contains("let a device in as you").then_some(notes)
+                notes.contains("approved a device as you").then_some(notes)
             }
         })
         .await;
@@ -395,7 +395,7 @@ async fn a_person_is_invited_by_qr_code_from_the_screens_alone() {
         .unwrap();
     assert_eq!(response.status().as_u16(), 200);
     let notes = response.text().await.unwrap();
-    assert!(notes.contains("let a device in as you"), "{notes}");
+    assert!(notes.contains("approved a device as you"), "{notes}");
     assert!(!notes.contains(&ticket));
 
     // ---- Removed from her page: her device is signed out.

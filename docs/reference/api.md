@@ -424,7 +424,8 @@ only the `app` route, and the use case decides what the app may read (see
 
 | Method | Path | Kind | Access | Summary |
 |---|---|---|---|---|
-| `GET` | `/` | page | read | Overview: overall health and what needs attention |
+| `GET` | `/` | page | read | The home of whoever is signed in: the visual shell where it is on, else the overview |
+| `GET` | `/overview` | page | read | Overview: overall health and what needs attention |
 | `GET` | `/apps` | page | read | Every web app, with whether it answers |
 | `GET` | `/media` | page | read | Media libraries and what is playing |
 | `GET` | `/code` | page | read | Repositories on the code host |
@@ -494,6 +495,7 @@ only the `app` route, and the use case decides what the app may read (see
 | `POST` | `/credentials` | page | act | Issue form of the Programs page (name, kind, role, expires_in_days, reads_messages, reads_photos, reads_study, reads_files, reads_apps, csrf): shows the token once; audited |
 | `POST` | `/credentials/revoke` | page | act | Revoke button of the Programs page (id, csrf); audited |
 | `POST` | `/login/sso` | page | public | Sign in with the identity provider (next, remember, fresh: prove at the provider again that it is you, choose: let the person choose another account there): a page that moves on there by itself (a `Refresh` header and a link, not a redirect), with PKCE, state and nonce; same site only |
+| `GET` | `/login/provider/{file}` | system | public | What a page of signing in draws the provider's own button with, when it prescribes one: button.css, mark.png, font.woff2 and its licence, font-OFL.txt |
 | `GET` | `/login/sso/callback` | page | public | Where the identity provider sends the browser back (state, code, iss, error): checks the ID token and opens a session |
 | `POST` | `/login/sso/logout` | api | public | Back-channel logout from the identity provider (form: logout_token): ends the sessions it names |
 | `GET` | `/login/continue` | page | public | Go on to an [application behind the reverse proxy](#applications-behind-the-reverse-proxy) (`to`, `try`): a page that moves on there with a ticket for whoever is signed in and granted it, else to sign in first |
@@ -510,7 +512,7 @@ only the `app` route, and the use case decides what the app may read (see
 | `GET` | `/device` | page | act | Approve a device: what asks to sign in, the request `code` names or the newest one (`for`, an operator letting it in for a person of the roster, ADR 44); changes nothing |
 | `POST` | `/device` | page | act | Answer a request (code, csrf; `choice` or `typed` with the verification code; who: `me`, `new` or `person:<name>`; role; `term=today`; name for a program and reads_messages, reads_photos, reads_study, reads_files, reads_apps for what it reads of one's own), or `decision=deny`; one answer each, audited |
 | `POST` | `/actions/restart` | page | act | Restart button of the Infra page (source, scope, kind, name, csrf); audited |
-| `POST` | `/actions/command` | page | act | Any command or form of a screen (csrf, command as JSON, the form's fields); the use case checks the role and audits |
+| `POST` | `/actions/command` | page | act | Any command or form of a screen (csrf, command as JSON, the form's fields; one with a file as multipart/form-data); the use case checks the role and audits |
 
 ### JSON API (clients, scripts and agents)
 
@@ -559,7 +561,7 @@ only the `app` route, and the use case decides what the app may read (see
 | `GET` | `/api/v1/workloads/{source}/{scope}/{name}` | api | read | Why a workload is or is not running: instances with phase, reason, restarts and last end, and recent events; outside text |
 | `GET` | `/api/v1/workloads/{source}/{scope}/{name}/logs` | api | act | A workload's last lines (?tail=, at most 1000), bounded in bytes and time, secrets redacted; operator only, audited; outside text |
 | `GET` | `/api/v1/overview` | api | read | Overall health and the list of what needs attention |
-| `GET` | `/api/v1/apps` | api | read | Apps with URL, source and health |
+| `GET` | `/api/v1/apps` | api | read | Apps with URL, source and health; one that `[forward_auth.apps]` names also with [`sign_in`](#how-the-sign-in-of-an-application-stands) |
 | `GET` | `/api/v1/media` | api | read | Media servers: libraries and current playback |
 | `GET` | `/api/v1/media/requests/search` | api | act | Find films and series that may be requested |
 | `GET` | `/api/v1/media/requests` | api | act | The newest media requests, each followed to where it is now |
@@ -648,6 +650,7 @@ only the `app` route, and the use case decides what the app may read (see
 | `POST` | `/api/v1/apps/installed/{id}/enable` | api | act | Enable an app; operators; audited |
 | `POST` | `/api/v1/apps/installed/{id}/disable` | api | act | Disable an app: kept, but never contacted nor shown; operators; audited |
 | `GET` | `/api/v1/apps/installed/{id}/screens/{widget}` | api | read | One widget of an app as blocks (?item= names one thing of a list), read from the app as untrusted data |
+| `GET` | `/api/v1/apps/installed/{id}/pictures/{picture}` | api | read | A picture an app shows in a card, asked of the app for the person who looks and kept nowhere: JPEG, PNG or WebP of at most 2 MiB, by its bytes; 404 otherwise |
 | `POST` | `/api/v1/apps/installed/{id}/actions/{action}` | api | act | Run an app's action it was granted (params): an operator, whom a rule lets operate the app, or a viewer when the app declares it for members (a member runs it with `/api/v1/actions/{id}`); audited |
 | `GET` | `/api/v1/apps/search` | api | read | Ask every app that offers search (q) |
 | `GET` | `/api/v1/apps/self/capabilities/{capability}` | api | app | An app reads back a capability it was granted, with its own secret |
@@ -808,6 +811,7 @@ A person's own folders and the folders shared with them ([ADR 36](../adr/0036-fi
 | `GET` | `/api/v1/files` | api | act | The caller's roots of files: their own folders, then the ones shared with them, each with whether it answered (ADR 36) |
 | `GET` | `/api/v1/files/ui` | api | act | The caller's roots of files as a screen of generic blocks, translated |
 | `GET` | `/api/v1/files/search` | api | act | Search the caller's folders by name (q=...; source= for one of them; view=ui for a screen), within depth, entries, results and time |
+| `PUT` | `/api/v1/files/sent` | api | act | A photograph or a file for a field of an app's form (action=, field=; the raw body), passed to the app as it comes and kept nowhere here; answers the app's handle for it; audited |
 | `GET` | `/api/v1/files/{source}` | api | act | One page of a folder of the caller's source (path=, offset=, limit=; view=ui for a screen); someone else's is 404 |
 | `GET` | `/api/v1/files/{source}/item` | api | act | One entry of the caller's source (path=), and for a file how it is served, read from its bytes (view=ui for a screen) |
 | `GET` | `/api/v1/files/{source}/content` | api | act | A file of the caller's source (path=), streamed with one Range; shown only for a short list of types, else downloaded (download=1 always) |
@@ -987,7 +991,13 @@ A page being opened is a `GET` that opens no web socket, with `Sec-Fetch-Mode: n
 
 `/.paapeos/` is reserved on the host of every application: the proxy answers it from `/forward-auth`, and the application never sees it.
 
+`GET /forward-auth?style=status` is for a proxy that reads only `2xx`, `401` and `403` of the answer, as the `auth_request` of nginx does. The two rows above that answer `302` about a request (what came by `http`, and a page being opened) answer `401` instead, with the address in `X-Forward-Auth-Location` and the same `Set-Cookie`, and the proxy's configuration sends the redirect. The other rows do not change.
+
 `GET /login/continue?to=<address>&try=<challenge>` is a page for people. `to` is an `https` address whose host an entry names; any other answers `404`. Who is signed in and granted `open` is sent on with a ticket, good for 60 seconds, once, and only in the browser that asked. Who is signed in and not granted gets `403`. A bearer token gets `403 {"error":"browser_session_required"}`: only a person's browser session opens an application.
+
+### How the sign-in of an application stands
+
+`GET /api/v1/apps` gives `sign_in` for the apps an entry of [`[forward_auth.apps]`](configuration.md#forward_auth) names: `state` is `required`, `beside` or `unknown` ([what each means](../adr/0085-forward-authentication.md#what-is-seen)). With `beside`, `address` is the one that answers without the sign-in, for whom may open the application, and `direct` is `true` when that address asks for a sign-in of its own and the application, told who asks, is open there all the same. What a caller is not granted is not in the answer. The overview's list of what needs attention has an item of kind `sign_in` for each one open beside.
 
 ## Machine pool
 
@@ -1251,6 +1261,36 @@ use case with the status its kind has in the pool's API, or `403` when the
 session or its CSRF token is missing. Clients with a token use the JSON
 routes of the pool instead; the use cases, their checks and their audit are
 the same.
+
+A form with a file is `multipart/form-data`. `csrf` and `command` are its first two
+parts, or it is refused unread; the file goes to the app as it comes, and the name the
+app gives it becomes the value of its field. An empty file part is a field that was not
+given.
+
+### `PUT /api/v1/files/sent`
+
+A photograph or a file for one field of an app's form
+([bytes](app-manifest.md#bytes)): the raw body, with `?action=` the action's id in the
+catalog (`app.bookmarks.cover`) and `&field=` the field's name in the form
+(`p.picture`). It takes a bearer token, or a browser session with its CSRF token in
+`X-CSRF-Token`. What the file is comes from its bytes, never from `Content-Type`.
+
+```json
+{"file": "picture-12"}
+```
+
+The form is then sent with that as the value of the field. A refusal is
+`{"error", "kind", "message", "field"}`, in the language of `Accept-Language`:
+
+| Status | `kind` | Why |
+|---|---|---|
+| `403` | `forbidden`, `not_granted` | The caller may not run the action, or is no person. |
+| `404` | `not_found` | No such app, action or field for the caller. |
+| `409` | `disabled` | The app is disabled. |
+| `413` | `too_large` | Larger than the parameter's `max_megabytes`. |
+| `415` | `not_accepted` | Of a kind the parameter does not take. |
+| `429` | `too_many` | Another file is on its way, or 30 were sent in the last hour. |
+| `502` | `unreachable` | The app did not take it. |
 
 ### `GET /api/v1/networking`
 

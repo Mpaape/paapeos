@@ -10,9 +10,12 @@ use axum::http::Request;
 use paapeos_app::forward_auth::{challenge_of, Handover, TICKET_FOR};
 use paapeos_app::kept_sessions::KeptSessions;
 use paapeos_app::Providers;
+use paapeos_core::exposure::reach::{Published, PublishedRoutes, Route, RouteKind};
 use paapeos_core::model::AuditOutcome;
+use paapeos_core::network::Source;
 use paapeos_core::ports::AuditLog;
 use paapeos_core::roster::Roster;
+use paapeos_core::service::ServiceInfo;
 use paapeos_store::MemoryStore;
 use serde_json::Value;
 use std::net::SocketAddr;
@@ -21,6 +24,7 @@ use std::time::Duration;
 use tower::ServiceExt;
 
 const PROXY: &str = "192.0.2.10:4711";
+const WAIT: Duration = Duration::from_millis(200);
 const WIKI: &str = "wiki.home.example.org";
 const NOTES: &str = "notes.home.example.org";
 const BASE: &str = "https://paapeos.home.example.org";
@@ -96,15 +100,59 @@ impl Lab {
     }
 
     fn router_of(&self, file: &str) -> Router {
+        self.router_reading(file, Vec::new())
+    }
+
+    /// The same server, whose reverse proxy is read to publish `routes`,
+    /// with `rules` of `[access]`.
+    fn reading(&self, rules: &str, routes: Vec<Route>) -> Router {
+        self.router_reading(&format!("{rules}\n{FILE}"), routes)
+    }
+
+    fn router_reading(&self, file: &str, routes: Vec<Route>) -> Router {
+        self.router_in_time(file, routes, Duration::ZERO, WAIT)
+    }
+
+    /// The same, whose reverse proxy answers after `slow`, where a call may
+    /// take `limit`, and a page a second.
+    fn router_in_time(
+        &self,
+        file: &str,
+        routes: Vec<Route>,
+        slow: Duration,
+        limit: Duration,
+    ) -> Router {
         let config = Config::from_toml(file).unwrap();
-        let service = Service::new(Providers::default(), Vec::new(), Duration::from_millis(200))
+        let mut providers = Providers::default();
+        if !routes.is_empty() {
+            let routes = Arc::new(Routes(routes, slow));
+            providers.routes.push(Source::new("proxy", "Proxy", routes));
+        }
+        let lines = vec![("Traefik (file)".to_string(), TRAEFIK_LINES.to_string())];
+        let registered = config.services.iter().map(|one| ServiceInfo {
+            id: one.id.clone(),
+            name: one.id.clone(),
+            adapter: one.adapter.clone(),
+            capabilities: Vec::new(),
+            modules: Vec::new(),
+            url: None,
+            runs_on: None,
+            health_url: None,
+        });
+        let mut service = Service::new(providers, config.apps.clone(), limit)
+            .with_services(registered.collect())
             .with_access(config.access.clone())
             .with_audit(self.store.clone());
+        if let Some(forward_auth) = &config.forward_auth {
+            service = service.with_sign_in(forward_auth, Some(BASE), lines);
+        }
         router(AppState {
             service: Arc::new(service),
             adapters: Vec::new(),
             config,
             server: ServerSettings {
+                shell: slow > Duration::ZERO,
+                deadline_seconds: 1,
                 public_url: Some(BASE.into()),
                 trusted_proxies: vec![
                     paapeos_core::exposure::Network::parse("192.0.2.0/28").unwrap()
@@ -596,6 +644,46 @@ async fn a_page_is_sent_to_sign_in_with_a_try_that_is_kept() {
     assert_eq!(answer.status, StatusCode::FOUND);
 }
 
+/// nginx reads no redirect of the answer it asks for, so `style=status`
+/// says it with 401: the same address and the same cookie.
+#[tokio::test]
+async fn a_redirect_is_said_with_a_status_when_the_proxy_asks_so() {
+    let lab = Lab::new();
+    let router = lab.router();
+    let styled = |changed: &[(&str, &str)], uri: &str| {
+        question(WIKI, uri, changed).uri("/forward-auth?style=status")
+    };
+    // A page being opened.
+    let cookie = "__Host-paapeos_try=";
+    let plain = ask(&router, WIKI, "/page", &[]).await;
+    assert_eq!(plain.status, StatusCode::FOUND);
+    let attempt = plain.cookie(TRY).unwrap().split(';').next().unwrap();
+    assert!(attempt.starts_with(cookie), "{attempt}");
+    let kept = [("cookie", attempt)];
+    let said = call(&router, PROXY, styled(&kept, "/page")).await;
+    assert_eq!(said.status, StatusCode::UNAUTHORIZED);
+    assert_eq!(said.location(), "");
+    assert_eq!(said.header("x-forward-auth-location"), plain.location());
+    assert_eq!(said.cookie(TRY), plain.cookie(TRY));
+    assert_eq!(said.header("cache-control"), "no-store");
+    // What came by http.
+    let http = [("x-forwarded-proto", "http")];
+    let said = call(&router, PROXY, styled(&http, "/x?y=1")).await;
+    assert_eq!(said.status, StatusCode::UNAUTHORIZED);
+    let https = format!("https://{WIKI}/x?y=1");
+    assert_eq!(said.header("x-forward-auth-location"), https);
+    // The rest is answered as before: a script is told to sign in with no
+    // address to follow, a skipped path passes, a stranger is refused.
+    let said = call(&router, PROXY, styled(&SCRIPT, "/page")).await;
+    assert_eq!(said.status, StatusCode::UNAUTHORIZED);
+    assert_eq!(said.header("x-forward-auth-location"), "");
+    let said = call(&router, PROXY, styled(&[], "/api/x")).await;
+    assert_eq!(said.status, StatusCode::OK);
+    let said = call(&router, "198.51.100.9:4000", styled(&[], "/page")).await;
+    assert_eq!(said.status, StatusCode::FORBIDDEN);
+    assert_eq!(said.header("x-forward-auth-location"), "");
+}
+
 #[tokio::test]
 async fn whatever_is_not_a_page_is_told_to_sign_in_and_never_shown_one() {
     let lab = Lab::new();
@@ -694,7 +782,7 @@ async fn without_the_section_there_is_nothing() {
     let answer = browser.open(&router, &to, true).await;
     assert_eq!(answer.status, StatusCode::NOT_FOUND);
     assert!(!answer.body.contains("Unknown application"));
-    let login = browser.open(&router, "/login", true).await;
+    let login = browser.open(&router, "/login?as=other", true).await;
     assert!(login.body.contains("<h1>Sign in</h1>"), "{}", login.body);
 }
 
@@ -1157,4 +1245,179 @@ async fn a_long_address_still_comes_back_after_another_device_approved() {
     let asked = send(&router, "198.51.100.7:1", request, body).await;
     let cookie = asked.cookie(auth::DEVICE_LOGIN_COOKIE).unwrap();
     assert!(cookie.contains("wiki.home.example.org"), "{cookie}");
+}
+
+/// The lines for Traefik, as the tree has them and the live test runs them.
+const TRAEFIK_LINES: &str = include_str!("../../paapeos-providers/src/exposure/lines/traefik.toml");
+
+/// What a reverse proxy is read to publish, and how long it takes to say.
+struct Routes(Vec<Route>, Duration);
+
+#[paapeos_core::async_trait]
+impl PublishedRoutes for Routes {
+    async fn published(&self) -> paapeos_core::ports::ProviderResult<Published> {
+        tokio::time::sleep(self.1).await;
+        Ok(Published {
+            routes: self.0.clone(),
+            listeners: Vec::new(),
+        })
+    }
+}
+
+/// A route of `host` over TLS, asking this server or nobody.
+fn published(host: &str, asks: bool) -> Route {
+    let asked = format!("{BASE}/forward-auth");
+    Route {
+        source: String::new(),
+        kind: RouteKind::Proxy,
+        name: host.into(),
+        hosts: vec![host.into()],
+        service: None,
+        addresses: Vec::new(),
+        backends: Vec::new(),
+        public: None,
+        sign_in: Some(asks),
+        allow_list: Vec::new(),
+        client_address: None,
+        asks: if asks { vec![vec![asked]] } else { Vec::new() },
+        sign_in_by: None,
+        tls: Some(true),
+        may_take: Vec::new(),
+    }
+}
+
+/// What `who`, signed in, is answered at `path`.
+async fn page_of(router: &Router, who: &str, path: &str) -> Answer {
+    let browser = signed_in(router, who).await;
+    browser.open(router, path, true).await
+}
+
+/// The sign-in mark of the app `name` in what `/api/v1/apps` answered:
+/// `None` when the app is not there.
+fn mark_of(answer: &Answer, name: &str) -> Option<Value> {
+    let apps: Value = serde_json::from_str(&answer.body).unwrap();
+    let list = apps["data"].as_array()?;
+    let app = list.iter().find(|app| app["name"] == name)?;
+    Some(app["sign_in"].clone())
+}
+
+#[tokio::test]
+async fn how_each_application_stands_is_said_where_it_is_listed() {
+    let lab = Lab::new();
+    // The wiki asks this server; the notes ask nobody.
+    let routes = vec![published(WIKI, true), published(NOTES, false)];
+    let router = lab.reading("", routes);
+    let apps = page_of(&router, "ops", "/api/v1/apps").await;
+    assert_eq!(
+        mark_of(&apps, "Wiki"),
+        Some(serde_json::json!({ "state": "required" }))
+    );
+
+    let open = format!("https://{NOTES} answers without sign-in.");
+    // The wiki is a link: its tile on the Apps page says it too.
+    let page = page_of(&router, "ops", "/apps").await;
+    assert!(page.body.contains("Sign-in required"), "{}", page.body);
+
+    let settings = page_of(&router, "ops", "/settings/sign_in").await;
+    assert_eq!(settings.status, StatusCode::OK, "{}", settings.body);
+    for said in [
+        "Wiki",
+        NOTES,
+        "Sign-in required",
+        "Open on the network",
+        &open,
+        "/assets/sign-in-required.svg",
+        "/assets/sign-in-beside.svg",
+    ] {
+        assert!(settings.body.contains(said), "{said}: {}", settings.body);
+    }
+    // The lines are, byte for byte, those of the tree, which the live
+    // script gives the real proxy.
+    let read = settings
+        .body
+        .replace("&quot;", "\"")
+        .replace("&#39;", "'")
+        .replace("&lt;", "<")
+        .replace("&gt;", ">")
+        .replace("&amp;", "&");
+    assert!(read.contains(TRAEFIK_LINES), "{read}");
+    for state in ["required", "beside", "unknown"] {
+        let drawing = format!("/assets/sign-in-{state}.svg");
+        let drawing = page_of(&router, "ops", &drawing).await;
+        assert_eq!(drawing.status, StatusCode::OK, "{state}");
+        assert!(drawing.body.starts_with("<svg "), "{state}");
+    }
+
+    let overview = page_of(&router, "ops", "/api/v1/overview").await;
+    let overview: Value = serde_json::from_str(&overview.body).unwrap();
+    let told: Vec<&Value> = overview["attention"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|item| item["kind"] == "sign_in")
+        .collect();
+    assert_eq!(told.len(), 1, "{overview}");
+    assert_eq!(told[0]["detail"], format!("https://{NOTES}"));
+    let security = page_of(&router, "ops", "/security").await;
+    let finding = format!("https://{NOTES} answers without sign-in. {NOTES} is configured");
+    assert!(security.body.contains(&finding), "{}", security.body);
+}
+
+/// A proxy that is slow to say what it publishes, as an address closed to the
+/// server is slow to be told shut, keeps no application off the home page; and
+/// what was seen in the end is there for the next page.
+#[tokio::test]
+async fn a_slow_proxy_hides_no_application_from_the_home_page() {
+    let lab = Lab::new();
+    let routes = vec![published(WIKI, true)];
+    let (slow, limit) = (Duration::from_millis(1500), Duration::from_secs(5));
+    let router = lab.router_in_time(FILE, routes, slow, limit);
+    let first = page_of(&router, "ops", "/shell").await;
+    assert_eq!(first.status, StatusCode::OK, "{}", first.body);
+    let tile = "href=\"https://wiki.home.example.org\"";
+    assert!(first.body.contains(tile), "{}", first.body);
+    assert!(!first.body.contains("Sign-in required"), "{}", first.body);
+    tokio::time::sleep(slow).await;
+    let next = page_of(&router, "ops", "/shell").await;
+    assert!(next.body.contains(tile), "{}", next.body);
+    assert!(next.body.contains("Sign-in required"), "{}", next.body);
+}
+
+/// Nothing of an application is told to whom it is not granted, and no
+/// address to whom only knows that it is there (ADR 49).
+#[tokio::test]
+async fn what_somebody_is_not_granted_has_no_mark_and_no_finding() {
+    let lab = Lab::new();
+    let routes = vec![published(WIKI, false), published(NOTES, false)];
+    // A viewer who is kept from the notes.
+    let kept = lab.reading(
+        "[access.services.notes]\npeople = { eva = \"none\" }",
+        routes.clone(),
+    );
+    let settings = page_of(&kept, "eva", "/settings/sign_in").await;
+    assert!(settings.body.contains(WIKI), "{}", settings.body);
+    assert!(!settings.body.contains(NOTES), "{}", settings.body);
+    let security = page_of(&kept, "eva", "/security").await;
+    assert!(!security.body.contains(NOTES), "{}", security.body);
+    let overview = page_of(&kept, "eva", "/api/v1/overview").await;
+    assert!(!overview.body.contains(NOTES), "{}", overview.body);
+
+    // A member who only knows that the wiki is there.
+    let discovers = lab.reading(
+        "[access.links.wiki]\npeople = { bo = \"discover\" }",
+        routes.clone(),
+    );
+    let apps = page_of(&discovers, "bo", "/api/v1/apps").await;
+    assert_eq!(
+        mark_of(&apps, "Wiki"),
+        Some(serde_json::json!({ "state": "beside" }))
+    );
+    assert!(!apps.body.contains(WIKI), "{}", apps.body);
+
+    // And one who is granted nothing.
+    let nothing = lab.reading("", routes);
+    let apps = page_of(&nothing, "bo", "/api/v1/apps").await;
+    assert_eq!(mark_of(&apps, "Wiki"), None);
+    let settings = page_of(&nothing, "bo", "/settings/sign_in").await;
+    assert_eq!(settings.status, StatusCode::FORBIDDEN);
 }

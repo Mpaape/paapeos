@@ -17,6 +17,30 @@
     "provider": "internal"
   },
   {
+    "loadBalancer": {
+      "servers": [
+        {
+          "url": "http://192.0.2.25:80"
+        }
+      ],
+      "strategy": "wrr",
+      "passHostHeader": true,
+      "responseForwarding": {
+        "flushInterval": "100ms"
+      }
+    },
+    "status": "enabled",
+    "usedBy": [
+      "diary@file"
+    ],
+    "name": "diary@file",
+    "provider": "file",
+    "type": "loadbalancer",
+    "serverStatus": {
+      "http://192.0.2.25:80": "UP"
+    }
+  },
+  {
     "weighted": {
       "services": [
         {
@@ -107,6 +131,31 @@
     "type": "loadbalancer",
     "serverStatus": {
       "http://localhost:3000": "UP"
+    }
+  },
+  {
+    "loadBalancer": {
+      "servers": [
+        {
+          "url": "http://192.0.2.26:80"
+        }
+      ],
+      "strategy": "wrr",
+      "passHostHeader": true,
+      "responseForwarding": {
+        "flushInterval": "100ms"
+      }
+    },
+    "status": "enabled",
+    "usedBy": [
+      "paths@file",
+      "tasks@file"
+    ],
+    "name": "tasks@file",
+    "provider": "file",
+    "type": "loadbalancer",
+    "serverStatus": {
+      "http://192.0.2.26:80": "UP"
     }
   },
   {

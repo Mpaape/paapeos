@@ -64,6 +64,19 @@ impl Service {
         if part == Some(SettingsPart::Reports) {
             return self.reports_place(tx).await;
         }
+        // Read from the configuration and from what is seen: no setting is
+        // changed here.
+        if part == Some(SettingsPart::SignIn) {
+            let entries = self.sign_ins().await;
+            let screen = screens::sign_in(
+                tx,
+                &entries,
+                &self.granted(&entries),
+                self.proxy_lines(),
+                self.proxy_address_told(),
+            );
+            return (200, screen);
+        }
         let Some(settings) = self.settings() else {
             return (404, screens::refused(tx, "settings.not_here"));
         };

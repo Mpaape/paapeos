@@ -204,7 +204,7 @@ const fn route(
 /// the kernel, which only knows modules by their slug.
 pub fn page_path(module: Module) -> &'static str {
     match module {
-        Module::Overview => "/",
+        Module::Overview => "/overview",
         Module::Apps => "/apps",
         Module::Media => "/media",
         Module::Code => "/code",
@@ -608,6 +608,13 @@ fn core_catalog() -> Vec<Route> {
         route(
             "GET",
             "/",
+            Page,
+            "The home of whoever is signed in: the visual shell where it is on, else the overview",
+            || get(pages::front),
+        ),
+        route(
+            "GET",
+            "/overview",
             Page,
             "Overview: overall health and what needs attention",
             || get(pages::overview),
@@ -1157,6 +1164,14 @@ fn core_catalog() -> Vec<Route> {
         .with(Access::Public),
         route(
             "GET",
+            "/login/provider/{file}",
+            System,
+            "What a page of signing in draws the provider's own button with, when it prescribes one: button.css, mark.png, font.woff2 and its licence, font-OFL.txt",
+            || get(sso::button_file),
+        )
+        .with(Access::Public),
+        route(
+            "GET",
             "/login/sso/callback",
             Page,
             "Where the identity provider sends the browser back (state, code, iss, error): checks the ID token and opens a session",
@@ -1289,7 +1304,7 @@ fn core_catalog() -> Vec<Route> {
             "POST",
             "/actions/command",
             Page,
-            "Any command or form of a screen (csrf, command as JSON, the form's fields); the use case checks the role and audits",
+            "Any command or form of a screen (csrf, command as JSON, the form's fields; one with a file as multipart/form-data); the use case checks the role and audits",
             || post(actions::form_command),
         )
         .with(Access::Act)
@@ -1902,6 +1917,14 @@ fn core_catalog() -> Vec<Route> {
         )
         .for_members(),
         route(
+            "GET",
+            "/api/v1/apps/installed/{id}/pictures/{picture}",
+            Api,
+            "A picture an app shows in a card, asked of the app for the person who looks and kept nowhere: JPEG, PNG or WebP of at most 2 MiB, by its bytes; 404 otherwise",
+            || get(apps::picture),
+        )
+        .for_members(),
+        route(
             "POST",
             "/api/v1/apps/installed/{id}/actions/{action}",
             Api,
@@ -2301,6 +2324,15 @@ fn core_catalog() -> Vec<Route> {
             Api,
             "Search the caller's folders by name (q=...; source= for one of them; view=ui for a screen), within depth, entries, results and time",
             || get(files::search),
+        )
+        .with(Access::Act)
+        .for_members(),
+        route(
+            "PUT",
+            "/api/v1/files/sent",
+            Api,
+            "A photograph or a file for a field of an app's form (action=, field=; the raw body), passed to the app as it comes and kept nowhere here; answers the app's handle for it; audited",
+            || put(apps::send_file),
         )
         .with(Access::Act)
         .for_members(),

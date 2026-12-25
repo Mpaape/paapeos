@@ -35,6 +35,7 @@ Pages (`/`, `/apps`...) and their JSON (`/api/v1/overview`, `/api/v1/apps`...) m
 | Method | Path | Command | TUI | How |
 |---|---|---|---|---|
 | `GET` | `/` | `paapeos status` | TUI | module **overview** |
+| `GET` | `/overview` | `paapeos status` | TUI | module **overview** |
 | `GET` | `/apps` | `paapeos apps` | TUI | module **apps** |
 | `GET` | `/media` | `paapeos media` | TUI | module **media** |
 | `GET` | `/code` | `paapeos code` | TUI | module **code** |
@@ -105,6 +106,7 @@ Pages (`/`, `/apps`...) and their JSON (`/api/v1/overview`, `/api/v1/apps`...) m
 | `POST` | `/credentials` | `paapeos agents new` | Gap | a token is shown once; paapeos agents |
 | `POST` | `/credentials/revoke` | `paapeos agents revoke` | Gap | a token is shown once; paapeos agents |
 | `POST` | `/login/sso` | `paapeos login` | Gap | a browser signs in at the identity provider; paapeos login is approved from such a session |
+| `GET` | `/login/provider/{file}` | none | Gap | what the browser's sign-in page draws a provider's own button with |
 | `GET` | `/login/sso/callback` | `paapeos login` | Gap | a browser signs in at the identity provider; paapeos login is approved from such a session |
 | `POST` | `/login/sso/logout` | none | Gap | the identity provider calls it, never a person |
 | `GET` | `/login/continue` | — | Gap | a browser on its way to an application behind the reverse proxy |
@@ -201,6 +203,7 @@ Pages (`/`, `/apps`...) and their JSON (`/api/v1/overview`, `/api/v1/apps`...) m
 | `POST` | `/api/v1/apps/installed/{id}/enable` | `paapeos app enable` | Gap | the interface draws the modules; apps are managed with the command, which asks first where it is destructive |
 | `POST` | `/api/v1/apps/installed/{id}/disable` | `paapeos app disable` | Gap | the interface draws the modules; apps are managed with the command, which asks first where it is destructive |
 | `GET` | `/api/v1/apps/installed/{id}/screens/{widget}` | `paapeos app screen` | Gap | the interface draws the modules; apps are managed with the command, which asks first where it is destructive |
+| `GET` | `/api/v1/apps/installed/{id}/pictures/{picture}` | — | Gap | a terminal draws no images and says their words; paapeos actions run --file sends an app a file |
 | `POST` | `/api/v1/apps/installed/{id}/actions/{action}` | `paapeos app run` | Gap | the interface draws the modules; apps are managed with the command, which asks first where it is destructive |
 | `GET` | `/api/v1/apps/search` | `paapeos app search` | Gap | no global search in the interface yet; its line filter (/) searches the open screen |
 | `GET` | `/api/v1/apps/self/capabilities/{capability}` | none | Gap | called by an installed app, with its own secret |
@@ -243,6 +246,7 @@ Pages (`/`, `/apps`...) and their JSON (`/api/v1/overview`, `/api/v1/apps`...) m
 | `GET` | `/api/v1/files` | `paapeos files` | TUI | tab **files** |
 | `GET` | `/api/v1/files/ui` | `paapeos files` | TUI | tab **files** |
 | `GET` | `/api/v1/files/search` | `paapeos files find` | Gap | the files tab shows your roots; paapeos files ls opens a folder, find searches and get downloads |
+| `PUT` | `/api/v1/files/sent` | `paapeos actions run` | Gap | a terminal draws no images and says their words; paapeos actions run --file sends an app a file |
 | `GET` | `/api/v1/files/{source}` | `paapeos files ls` | Gap | the files tab shows your roots; paapeos files ls opens a folder, find searches and get downloads |
 | `GET` | `/api/v1/files/{source}/item` | `paapeos files ls` | Gap | the files tab shows your roots; paapeos files ls opens a folder, find searches and get downloads |
 | `GET` | `/api/v1/files/{source}/content` | `paapeos files get` | Gap | the files tab shows your roots; paapeos files ls opens a folder, find searches and get downloads |

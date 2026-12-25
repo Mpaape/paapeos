@@ -58,6 +58,8 @@ pub enum SettingsPart {
     Certificates,
     /// Who signs in: sessions, devices, credentials.
     People,
+    /// The applications a reverse proxy asks this server about (ADR 85).
+    SignIn,
     /// The routes of communications, and a test of each channel.
     Comms,
     /// What every interface starts from.
@@ -73,11 +75,12 @@ pub enum SettingsPart {
 
 impl SettingsPart {
     /// Every part, in the order the screens list them.
-    pub const ALL: [SettingsPart; 8] = [
+    pub const ALL: [SettingsPart; 9] = [
         SettingsPart::Services,
         SettingsPart::Network,
         SettingsPart::Certificates,
         SettingsPart::People,
+        SettingsPart::SignIn,
         SettingsPart::Comms,
         SettingsPart::Interface,
         SettingsPart::Reports,
@@ -92,6 +95,7 @@ impl SettingsPart {
             SettingsPart::Network => "network",
             SettingsPart::Certificates => "certificates",
             SettingsPart::People => "people",
+            SettingsPart::SignIn => "sign_in",
             SettingsPart::Comms => "comms",
             SettingsPart::Interface => "interface",
             SettingsPart::Reports => "reports",

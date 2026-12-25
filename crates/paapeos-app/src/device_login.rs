@@ -1205,6 +1205,7 @@ impl DeviceLogins {
                     device,
                     from: invited.from.clone(),
                     approval: None,
+                    person: None,
                 },
                 now,
             )
@@ -1736,6 +1737,25 @@ impl DeviceLogins {
             })
     }
 
+    /// The name typed for the request `id` of a device presenting the secret
+    /// whose digest is `presented`, and whether it asked for the server's own
+    /// command. Also once it expired, until it is forgotten: its page then
+    /// asks again without the name typed twice.
+    pub async fn asked_as(&self, id: &str, presented: &SecretDigest) -> Option<(String, bool)> {
+        let requests = self.requests.lock().await;
+        requests
+            .iter()
+            .find(|pending| pending.id == id && pending.secret.matches(presented))
+            .map(|pending| {
+                // Whose it is was not typed there, and is not told.
+                let name = match pending.offered {
+                    Some(_) => String::new(),
+                    None => pending.name.clone(),
+                };
+                (name, pending.by_server)
+            })
+    }
+
     /// Whether the approvers may be told again now of the request `id`, whose
     /// device presents `presented`: at most once in [`QUIET_AFTER`] seconds.
     /// Its code stays.
@@ -2067,6 +2087,7 @@ impl DeviceLogins {
                     device: admitted.device.clone(),
                     from: admitted.from.clone(),
                     approval: None,
+                    person: None,
                 },
                 now,
             )

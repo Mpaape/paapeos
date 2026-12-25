@@ -2064,6 +2064,31 @@ pub enum AppRequest<'a> {
     },
 }
 
+/// A file on its way to an app, as far as the app is told of it (ADR 87):
+/// never a name.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct FileGoing<'a> {
+    /// The action it is for.
+    pub action: &'a str,
+    /// The parameter of that action it is for.
+    pub param: &'a str,
+    /// The media type the core found in its bytes.
+    pub content_type: &'static str,
+    /// How many bytes it has, when that is known.
+    pub length: Option<u64>,
+}
+
+/// Bytes that come a piece at a time, so that nobody holds a whole file.
+#[async_trait]
+pub trait Pieces: Send {
+    /// The next piece; `None` when there are no more.
+    ///
+    /// # Errors
+    ///
+    /// Any, when the rest will not come: what was read is not the whole.
+    async fn next(&mut self) -> ProviderResult<Option<Vec<u8>>>;
+}
+
 /// What reaches apps outside the binary (ADR 14): the transport of the app
 /// protocol, with its limits. A **read and write** port: an action changes
 /// something in the app.
@@ -2085,6 +2110,40 @@ pub trait AppClient: Send + Sync {
     /// [`ProviderError::Invalid`] for an answer that is not data, is too
     /// large, or comes from elsewhere.
     async fn ask(&self, call: AppCall<'_>, request: AppRequest<'_>) -> ProviderResult<Vec<u8>>;
+
+    /// Sends a file to the app and returns its answer, unread. The pieces
+    /// are asked for as the app takes them; when one fails, the app is not
+    /// left with a file that looks whole.
+    ///
+    /// # Errors
+    ///
+    /// As [`ask`](Self::ask), and the error of a piece;
+    /// [`ProviderError::Unsupported`] where no file can be sent.
+    async fn send_file(
+        &self,
+        call: AppCall<'_>,
+        file: FileGoing<'_>,
+        pieces: &mut dyn Pieces,
+    ) -> ProviderResult<Vec<u8>> {
+        let _ = (call, file, pieces);
+        Err(ProviderError::Unsupported(
+            "no file can be sent to an app here".into(),
+        ))
+    }
+
+    /// The bytes of the picture `id` of the app, at most `most` of them,
+    /// unread: whatever type the app says they are is not told.
+    ///
+    /// # Errors
+    ///
+    /// As [`ask`](Self::ask); [`ProviderError::Unsupported`] where an app
+    /// has no pictures.
+    async fn picture(&self, call: AppCall<'_>, id: &str, most: usize) -> ProviderResult<Vec<u8>> {
+        let _ = (call, id, most);
+        Err(ProviderError::Unsupported(
+            "an app has no pictures here".into(),
+        ))
+    }
 
     /// Whether the app at `address` answers as its health `check` says it
     /// should, within the check's time limit.

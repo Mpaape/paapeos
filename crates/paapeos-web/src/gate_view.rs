@@ -12,7 +12,7 @@
 pub(crate) mod known;
 pub(crate) mod password;
 
-use crate::auth::{CommandLine, Door, Installation, ProviderSession, DEVICE_LOGIN_PATH};
+use crate::auth::{CommandLine, Door, Installation, ProviderSession, Ways, DEVICE_LOGIN_PATH};
 use crate::controllers::device::{ADMINISTRATOR_PATH, APPROVE_PATH};
 use crate::icons::icon;
 use crate::percent_encode;
@@ -238,16 +238,59 @@ pub(crate) fn applications(cx: &Ctx) -> Html {
     }
 }
 
-fn with_token(cx: &Ctx, next: &str) -> Html {
-    html! { a href=(onward("/login?with=token", next)) { (cx.t("auth.with_token")) } }
+/// Offered where the configuration has a token, and nowhere else.
+fn with_token(cx: &Ctx, ways: Ways, next: &str) -> Html {
+    html! {
+        @if ways.token { a href=(onward("/login?with=token", next)) { (cx.t("auth.with_token")) } }
+    }
 }
 
-/// The other ways: the applications, a token, and the server's certificate
-/// where devices do not know it.
+/// The name and the password, offered to whoever waits for others in vain:
+/// they need nobody (ADR 89). `name` is the one typed before.
+fn with_name_and_password(cx: &Ctx, name: &str, next: &str) -> Html {
+    let path = match name {
+        "" => "/login".to_string(),
+        name => format!("/login?name={}", percent_encode(name)),
+    };
+    link(&onward(&path, next), cx.t("auth.with_password"), true)
+}
+
+/// The page that asks for the server's own command.
+fn server_way(next: &str) -> String {
+    onward("/login?with=server", next)
+}
+
+/// The applications, once: a phone that is offered its own above the page
+/// reads no second link to it.
+fn applications_beside(cx: &Ctx, page: &SignIn) -> Html {
+    if page.offers_application {
+        html! { a class="on-computer" href="/get" { (cx.t("auth.applications")) } }
+    } else {
+        applications(cx)
+    }
+}
+
+/// The server's own command, in the last line. A new server shows it already,
+/// and the page that says that nobody is there to approve has it as a button.
+/// The page of a name and a password leads to it by way of another device.
+fn by_server(cx: &Ctx, page: &SignIn) -> Html {
+    let shown = match page.door {
+        Door::Setup { .. } => true,
+        Door::NoApprover => page.with == With::Any,
+        Door::Ordinary => page.with == With::Any && page.ways.password,
+    };
+    html! {
+        @if page.ways.server && !shown { a href=(server_way(page.next)) { (cx.t("none.server")) } }
+    }
+}
+
+/// The other ways: the applications, a token, the server's own command, and
+/// the server's certificate where devices do not know it.
 fn ways(cx: &Ctx, page: &SignIn) -> Html {
     html! {
-        (applications(cx))
-        (with_token(cx, page.next))
+        (applications_beside(cx, page))
+        (with_token(cx, page.ways, page.next))
+        (by_server(cx, page))
         @if page.own_authority { a href="/trust" { (cx.t("auth.certificate")) } }
     }
 }
@@ -257,8 +300,8 @@ fn back(cx: &Ctx, href: &str) -> Html {
 }
 
 /// The identity provider's button; after a refused account, the one that has
-/// the provider offer the others.
-fn provider_button(cx: &Ctx, provider: &str, page: &SignIn) -> Html {
+/// the provider offer the others. `primary` where nothing stands above it.
+fn provider_button(cx: &Ctx, provider: &str, page: &SignIn, primary: bool) -> Html {
     let label = match page.other_account {
         true => cx.t("auth.sso_other_account").to_string(),
         false => cx.t("auth.with_provider").replace("{provider}", provider),
@@ -268,7 +311,16 @@ fn provider_button(cx: &Ctx, provider: &str, page: &SignIn) -> Html {
             input type="hidden" name="next" value=(page.next);
             @if page.other_account { input type="hidden" name="choose" value="on"; }
             @if page.remembers { input type="hidden" name="remember" value="on"; }
-            button type="submit" class="button primary" { (label) }
+            @match (page.branded, page.other_account) {
+                (Some(name), false) => {
+                    link rel="stylesheet" href="/login/provider/button.css";
+                    button type="submit" class="button branded" {
+                        img src="/login/provider/mark.png" alt="" width="24" height="24";
+                        span { (cx.t("auth.with_branded").replace("{provider}", name)) }
+                    }
+                },
+                _ => { button type="submit" class=(if primary { "button primary" } else { "button" }) { (label) } },
+            }
         }
     }
 }
@@ -300,13 +352,14 @@ pub(crate) struct SignIn<'a> {
     pub(crate) next: &'a str,
     /// The identity provider's name, when single sign-on is on.
     pub(crate) provider: Option<&'a str>,
+    /// The name on the button the provider prescribes, when it does.
+    pub(crate) branded: Option<&'a str>,
     /// Whether a device may be remembered: users can be kept too.
     pub(crate) remembers: bool,
     /// Whether a browser may be let in from another device.
     pub(crate) by_device: bool,
-    /// Whether some user has a password: a name and a password are asked
-    /// first (ADR 89).
-    pub(crate) by_password: bool,
+    /// The ways in beside the one the page is about.
+    pub(crate) ways: Ways,
     /// Seconds to wait, when the problem is too many attempts.
     pub(crate) wait: Option<u64>,
     /// The way the reader chose.
@@ -399,7 +452,7 @@ pub(crate) fn sign_in(cx: &Ctx, page: &SignIn) -> Html {
         };
         return gate(cx, &page.moon(), None, &panel);
     }
-    if page.by_password && page.with == With::Any && !matches!(page.door, Door::Setup { .. }) {
+    if page.ways.password && page.with == With::Any {
         return with_password(cx, page);
     }
     match page.door {
@@ -409,17 +462,18 @@ pub(crate) fn sign_in(cx: &Ctx, page: &SignIn) -> Html {
                 (send_button(cx, page.address, "none.tell", "share", None))
                 p class="note" data-unscripted="" { (page.address) }
             };
+            let (title, at) = heading(cx, page.next);
             let panel = Panel {
-                title: cx.t("auth.title"),
+                title: &title,
                 close: None,
                 frame: Frame::Base,
-                zone: said(sentence(cx.t("none.lead"))),
+                zone: html! { (at.unwrap_or_default()) (said(sentence(cx.t("none.lead")))) },
                 acts: html! {
                     @match page.provider {
-                        Some(provider) => { (provider_button(cx, provider, page)) },
+                        Some(provider) => { (provider_button(cx, provider, page, true)) },
                         None => { (tell) },
                     }
-                    (link(&onward("/login?with=server", page.next), cx.t("none.server"), false))
+                    (link(&server_way(page.next), cx.t("none.server"), false))
                 },
                 last: Some(ways(cx, page)),
             };
@@ -429,24 +483,36 @@ pub(crate) fn sign_in(cx: &Ctx, page: &SignIn) -> Html {
     }
 }
 
+/// The title of signing in to go on to `next`, and where that is: for an
+/// application behind the reverse proxy it says which (ADR 85), also when
+/// nobody is there to approve.
+fn heading(cx: &Ctx, next: &str) -> (String, Option<Html>) {
+    match crate::controllers::forward_auth::application_of(cx.forward_auth, next) {
+        Some(app) => (
+            cx.t("auth.continue_to").replace("{app}", app.shown()),
+            Some(html! { p class="fact" { span { (cx.t("auth.address")) } b { (app.host) } } }),
+        ),
+        None => (cx.t("auth.title").to_string(), None),
+    }
+}
+
 /// A name and a password, and below them the ways of who has none or forgot
 /// it (ADR 89).
 fn with_password(cx: &Ctx, page: &SignIn) -> Html {
-    let application = crate::controllers::forward_auth::application_of(cx.forward_auth, page.next);
-    let title = match application {
-        Some(app) => cx.t("auth.continue_to").replace("{app}", app.shown()),
-        None => cx.t("auth.title").to_string(),
-    };
+    let (title, at) = heading(cx, page.next);
     let form = "by-password";
+    let alone = match page.door {
+        Door::Setup { .. } => true,
+        Door::NoApprover => page.ways.server,
+        Door::Ordinary => false,
+    };
     let wrong = page.problem == Some("auth.wrong_password");
     let panel = Panel {
         title: &title,
         close: None,
         frame: Frame::Fields,
         zone: html! {
-            @if let Some(app) = application {
-                p class="fact" { span { (cx.t("auth.address")) } b { (app.host) } }
-            }
+            (at.unwrap_or_default())
             @match (page.problem, page.notice) {
                 (Some(key), _) => { (problem(&page.wrong(cx, key))) },
                 (None, Some(key)) => { p role="status" { (lines(cx.t(key))) } },
@@ -464,16 +530,14 @@ fn with_password(cx: &Ctx, page: &SignIn) -> Html {
         },
         acts: html! {
             button type="submit" form=(form) class="button primary" { (cx.t("auth.title")) }
-            @if let Some(provider) = page.provider {
-                form method="post" action="/login/sso" {
-                    input type="hidden" name="next" value=(page.next);
-                    @if page.other_account { input type="hidden" name="choose" value="on"; }
-                    @if page.remembers { input type="hidden" name="remember" value="on"; }
-                    button type="submit" class="button" { (cx.t("auth.with_provider").replace("{provider}", provider)) }
-                }
-            }
+            @if let Some(provider) = page.provider { (provider_button(cx, provider, page, false)) }
             @if page.by_device {
-                (link(&onward("/login?with=device", page.next), cx.t("auth.with_device"), false))
+                // No administrator is there: only the server lets a device in.
+                @if alone {
+                    (link(&server_way(page.next), cx.t("none.server"), false))
+                } @else {
+                    (link(&onward("/login?with=device", page.next), cx.t("auth.with_device"), false))
+                }
             }
         },
         last: Some(ways(cx, page)),
@@ -482,17 +546,8 @@ fn with_password(cx: &Ctx, page: &SignIn) -> Html {
 }
 
 fn ordinary(cx: &Ctx, page: &SignIn, said: &dyn Fn(Html) -> Html) -> Html {
-    // Signing in for an application behind the reverse proxy says which, and
-    // where it is (ADR 85).
-    let application = crate::controllers::forward_auth::application_of(cx.forward_auth, page.next);
-    let title = match application {
-        Some(app) => cx.t("auth.continue_to").replace("{app}", app.shown()),
-        None => cx.t("auth.title").to_string(),
-    };
+    let (title, at) = heading(cx, page.next);
     let title = title.as_str();
-    let at = application.map(|app| {
-        html! { p class="fact" { span { (cx.t("auth.address")) } b { (app.host) } } }
-    });
     if let (Some(provider), With::Any) = (page.provider, page.with) {
         let panel = Panel {
             title,
@@ -505,7 +560,7 @@ fn ordinary(cx: &Ctx, page: &SignIn, said: &dyn Fn(Html) -> Html) -> Html {
                 )
             })),
             acts: html! {
-                (provider_button(cx, provider, page))
+                (provider_button(cx, provider, page, true))
                 (link(&onward("/login?with=device", page.next), cx.t("auth.with_device"), false))
             },
             last: Some(ways(cx, page)),
@@ -534,9 +589,11 @@ fn ordinary(cx: &Ctx, page: &SignIn, said: &dyn Fn(Html) -> Html) -> Html {
             }
         },
         last: Some(html! {
-            @if page.provider.is_some() || page.by_password {
+            @if page.provider.is_some() || page.ways.password {
                 (back(cx, &onward("/login", page.next)))
-                (with_token(cx, page.next))
+                (by_server(cx, page))
+                // One step back, where the line holds no more than two.
+                @if !page.ways.server { (with_token(cx, page.ways, page.next)) }
             } @else {
                 (ways(cx, page))
             }
@@ -553,7 +610,7 @@ fn setup(cx: &Ctx, page: &SignIn, registered: bool) -> Html {
         "setup.none"
     });
     let provider = html! {
-        @if let Some(provider) = page.provider { (provider_button(cx, provider, page)) }
+        @if let Some(provider) = page.provider { (provider_button(cx, provider, page, true)) }
     };
     let panel = if page.remembers {
         let ask = html! {
@@ -565,7 +622,10 @@ fn setup(cx: &Ctx, page: &SignIn, registered: bool) -> Html {
             frame: Frame::Line,
             zone: html! {
                 (sentence(none))
-                @if let Some(key) = page.problem { (problem(&page.wrong(cx, key))) }
+                // Its first sentence: there is no administrator to turn to.
+                @if let Some(key) = page.problem {
+                    (problem(page.wrong(cx, key).split_inclusive(". ").next().unwrap_or_default().trim_end()))
+                }
             },
             acts: html! {
                 (provider)
@@ -603,7 +663,7 @@ pub(crate) fn prove(
 ) -> Html {
     let form = "by-token";
     let confirms = provider.and_then(|(name, session)| Some((name, session, session.proof?)));
-    let by_server = onward("/login?with=server", next);
+    let by_server = server_way(next);
     let panel = match confirms {
         Some((name, session, proof)) => Panel {
             title: cx.t("auth.prove"),
@@ -679,7 +739,7 @@ fn token(cx: &Ctx, page: &SignIn) -> Html {
             button type="submit" form=(form) class="button primary" { (cx.t("auth.title")) }
             @if page.by_device { (link(&onward("/login", page.next), cx.t("auth.back"), false)) }
         },
-        last: Some(applications(cx)),
+        last: Some(applications_beside(cx, page)),
     };
     gate(cx, &page.moon(), None, &panel)
 }
@@ -692,7 +752,7 @@ fn send_button(cx: &Ctx, text: &str, label: &str, how: &str, size: Option<&str>)
         None => "button primary".to_string(),
     };
     html! {
-        button type="button" class=(class) hidden data-send=(text) data-how=(how) data-done=(cx.t("copy.done")) {
+        button type="button" class=(class) hidden data-send=(text) data-how=(how) data-done=(cx.t("copy.done")) data-refused=(cx.t("copy.refused")) {
             (icon(how)) span { (cx.t(label)) }
         }
     }
@@ -749,6 +809,10 @@ pub(crate) struct Wait<'a> {
     pub(crate) qr: Option<&'a str>,
     /// Seconds before a browser without a script looks again.
     pub(crate) refresh: u64,
+    /// The ways in beside this one.
+    pub(crate) ways: Ways,
+    /// The page to go on to.
+    pub(crate) next: &'a str,
 }
 
 impl Wait<'_> {
@@ -793,7 +857,7 @@ pub(crate) fn waiting(cx: &Ctx, wait: &Wait) -> Html {
     let cancel = |class: &str| {
         html! {
             form method="post" action=(DEVICE_LOGIN_PATH) {
-                button type="submit" name="cancel" value="on" class=(class) { (cx.t("wait.cancel")) }
+                button type="submit" name="cancel" value="on" class=[Some(class).filter(|class| !class.is_empty())] { (cx.t("wait.cancel")) }
             }
         }
     };
@@ -815,7 +879,15 @@ pub(crate) fn waiting(cx: &Ctx, wait: &Wait) -> Html {
                 (take_line(cx, own))
                 p class="note waits" data-waits=(state) { span { i {} (cx.t("setup.waiting").replace("{code}", &spaced(code))) } }
             },
-            last: Some(html! { (others) (applications(cx)) }),
+            last: Some(html! {
+                (others)
+                @if wait.ways.password {
+                    a href=(onward("/login", wait.next)) { (cx.t("auth.with_password")) }
+                } @else {
+                    (applications(cx))
+                }
+                (with_token(cx, wait.ways, wait.next))
+            }),
         };
         return gate(cx, &moon, refresh, &panel);
     }
@@ -842,14 +914,20 @@ pub(crate) fn waiting(cx: &Ctx, wait: &Wait) -> Html {
     let expires = cx
         .i18n
         .count(cx.lang, "wait.expires", left.div_ceil(60).max(1));
-    let again = html! {
-        form method="post" action=(DEVICE_LOGIN_PATH) {
-            button type="submit" name="again" value="on" class="button primary" { (cx.t("wait.again")) }
+    let again = |class: &str| {
+        html! {
+            form method="post" action=(DEVICE_LOGIN_PATH) {
+                button type="submit" name="again" value="on" class=(class) { (cx.t("wait.again")) }
+            }
         }
     };
     // A code a phone may read: on a computer, and of who is inside. A code
     // of six digits is said by phone.
     let qr = wait.qr.filter(|_| asking.inside && !asking.quiet);
+    // Nobody answers: whoever has a password, or runs the server, needs
+    // nobody to.
+    let own_way = asking.quiet && wait.ways.server;
+    let by_password = asking.quiet && wait.ways.password;
     let panel = Panel {
         title: cx.t("wait.title"),
         close: None,
@@ -867,9 +945,16 @@ pub(crate) fn waiting(cx: &Ctx, wait: &Wait) -> Html {
             progress class="time" data-left="" max=(REQUEST_TTL) value=(left) aria-label=(expires) {}
         },
         acts: html! {
-            @if asking.quiet {
-                (again)
-                (cancel("button"))
+            @if by_password {
+                (with_name_and_password(cx, &asking.name, wait.next))
+                (again("button"))
+            } @else if asking.quiet {
+                (again("button primary"))
+                @if own_way {
+                    (link(&server_way(wait.next), cx.t("none.server"), false))
+                } @else {
+                    (cancel("button"))
+                }
             } @else {
                 @if let Some(qr) = qr {
                     div class="with-code on-computer" {
@@ -888,7 +973,9 @@ pub(crate) fn waiting(cx: &Ctx, wait: &Wait) -> Html {
                 }
                 a class="on-phone" href="/get?now=1" { (cx.t("auth.get_app")) }
             } @else {
-                (applications(cx))
+                @if by_password && own_way { a href=(server_way(wait.next)) { (cx.t("none.server")) } }
+                @if by_password || own_way { (cancel("")) }
+                @if !(by_password && own_way) { (applications(cx)) }
             }
         }),
     };
@@ -932,8 +1019,26 @@ pub(crate) enum Ended {
     Taken,
 }
 
+/// A request that let nobody in, for its page.
+pub(crate) struct Over<'a> {
+    pub(crate) how: Ended,
+    /// The name typed, which is kept.
+    pub(crate) name: &'a str,
+    pub(crate) next: &'a str,
+    /// Whether it asked for the server's own command.
+    pub(crate) by_server: bool,
+    pub(crate) ways: Ways,
+}
+
 /// One sentence, and the button that asks again with the name kept.
-pub(crate) fn ended(cx: &Ctx, how: Ended, name: &str, next: &str, by_server: bool) -> Html {
+pub(crate) fn ended(cx: &Ctx, over: &Over) -> Html {
+    let Over {
+        how,
+        name,
+        next,
+        by_server,
+        ways,
+    } = *over;
     let (title, text) = match how {
         Ended::Refused => ("end.refused.title", cx.t("end.refused").to_string()),
         Ended::Mismatch => ("end.refused.title", cx.t("end.mismatch").to_string()),
@@ -951,13 +1056,32 @@ pub(crate) fn ended(cx: &Ctx, how: Ended, name: &str, next: &str, by_server: boo
         Ended::Removed => ("undo.removed", cx.t("end.removed").to_string()),
         Ended::Taken => ("end.refused.title", cx.t("add.taken").to_string()),
     };
+    // Pressed before its time it would say the same: the script keeps the
+    // button still until then.
+    let wait = match how {
+        Ended::TooMany(wait) => Some(wait.as_secs().max(1)),
+        _ => None,
+    };
+    // Nobody answered: a name and a password, or the server's own command,
+    // need nobody to.
+    let by_password = how == Ended::Expired && ways.password;
+    let own_way = how == Ended::Expired && ways.server && !by_server;
+    let look = if by_password {
+        "button"
+    } else {
+        "button primary"
+    };
     let again = html! {
         @if !name.is_empty() { input type="hidden" name="name" value=(name); }
-        button type="submit" class="button primary" { (cx.t("end.again")) }
+        button type="submit" class=(look) data-after=[wait] { (cx.t("end.again")) }
     };
     // Without a name there is one to give first.
     let again = if name.is_empty() && !by_server {
-        link(&onward("/login?with=device", next), cx.t("end.again"), true)
+        link(
+            &onward("/login?with=device", next),
+            cx.t("end.again"),
+            !by_password,
+        )
     } else {
         ask_form(next, by_server, false, &again)
     };
@@ -967,10 +1091,26 @@ pub(crate) fn ended(cx: &Ctx, how: Ended, name: &str, next: &str, by_server: boo
         frame: Frame::Base,
         zone: html! { div role="alert" { (sentence(&text)) } },
         acts: html! {
-            (again)
-            (link(&onward("/login", next), cx.t("auth.back"), false))
+            @if by_password {
+                (with_name_and_password(cx, name, next))
+                (again)
+            } @else {
+                (again)
+                @if own_way {
+                    (link(&server_way(next), cx.t("none.server"), false))
+                } @else {
+                    (link(&onward("/login", next), cx.t("auth.back"), false))
+                }
+            }
         },
-        last: Some(html! { (applications(cx)) (with_token(cx, next)) }),
+        last: Some(html! {
+            @if by_password && own_way {
+                a href=(server_way(next)) { (cx.t("none.server")) }
+            } @else {
+                (applications(cx))
+            }
+            (with_token(cx, ways, next))
+        }),
     };
     gate(cx, &Moon::Hour, None, &panel)
 }
@@ -1128,29 +1268,12 @@ fn shown_of(request: &Request, whom: &For) -> String {
 pub(crate) fn request(cx: &Ctx, request: &Request) -> Html {
     let waiting = request.waiting;
     let access = request.access;
-    let device = match waiting.device.as_str() {
-        "" => cx.t("approve.unknown"),
-        PHONE_CLIENT => cx.t("client.app"),
-        device => device,
-    };
-    // The client alone, as [`crate::controllers::device::place_of`] writes it:
-    // through which proxy it came is in the audit log.
-    let from = match waiting.from.split_once(" (via ") {
-        Some((client, _)) => client,
-        None if waiting.from.starts_with("unknown, through ") => cx.t("approve.no_origin"),
-        None => waiting.from.as_str(),
-    };
     let shown = shown_of(request, &access.whom);
     let whom = match &access.whom {
         For::Me => cx.t("approve.you").replace("{name}", &shown),
         For::New => cx.t("approve.new_user").replace("{name}", &shown),
         For::Person(_) => shown,
     };
-    let role = cx.t(match access.role {
-        Role::Operator => "approve.role.operator",
-        Role::Viewer => "approve.role.viewer",
-        _ => "approve.role.member",
-    });
     let phone = ["Android", "iPhone", "iPad"]
         .iter()
         .any(|name| waiting.device.contains(name));
@@ -1162,13 +1285,13 @@ pub(crate) fn request(cx: &Ctx, request: &Request) -> Html {
         frame: Frame::Asks,
         zone: html! {
             p class="meta" {
-                (device) " · "
-                @if !from.is_empty() { (from) " · " }
+                (known::device_kind(cx, &waiting.device)) " · "
+                @if let Some(from) = known::origin(cx, &waiting.from) { (from) " · " }
                 (cx.t(if waiting.inside { "approve.local" } else { "approve.outside" }))
             }
             div class="row" {
                 (icon(if phone { "phone" } else { "screen" }))
-                span { (whom) small { (role) } }
+                span { (whom) small { (known::access_line(cx, access)) } }
                 @if request.may_answer { a href=(change_path(request)) { (cx.t("approve.change")) } }
             }
             @if request.may_answer {

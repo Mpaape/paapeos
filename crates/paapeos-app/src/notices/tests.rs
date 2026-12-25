@@ -48,7 +48,8 @@ impl Person {
             site: "paapeOS",
         };
         let subject = Subject::person(self.asker.principal().unwrap());
-        self.view.notifications_screen(&tx, &subject).await.unwrap()
+        let screen = self.view.notifications_screen(&tx, &subject, &[]).await;
+        screen.unwrap()
     }
 }
 

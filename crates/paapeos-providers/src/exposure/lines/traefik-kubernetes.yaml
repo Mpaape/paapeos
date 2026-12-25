@@ -1,0 +1,56 @@
+# Nobody outside says who they are.
+apiVersion: traefik.io/v1alpha1
+kind: Middleware
+metadata:
+  name: paapeos-no-names
+spec:
+  headers:
+    customRequestHeaders:
+      Remote-User: ""
+      Remote-Name: ""
+      Remote-Groups: ""
+      Remote-Email: ""
+      Remote_User: ""
+      Remote_Name: ""
+      Remote_Groups: ""
+      Remote_Email: ""
+      Remote.User: ""
+      Remote.Name: ""
+      Remote.Groups: ""
+      Remote.Email: ""
+---
+# Never set trustForwardHeader to true: a browser could then say which
+# application it is asking about.
+apiVersion: traefik.io/v1alpha1
+kind: Middleware
+metadata:
+  name: paapeos-asks
+spec:
+  forwardAuth:
+    address: "{{ask}}"
+    trustForwardHeader: false
+    authRequestHeaders:
+      - Cookie
+      - Accept
+      - Sec-Fetch-Mode
+      - Sec-Fetch-Dest
+      - Sec-WebSocket-Key
+    authResponseHeaders:
+      - Remote-User
+      - Remote-Name
+      - Remote-Groups
+      - Remote-Email
+---
+apiVersion: traefik.io/v1alpha1
+kind: Middleware
+metadata:
+  name: paapeos-sign-in
+spec:
+  chain:
+    middlewares:
+      - name: paapeos-no-names
+      - name: paapeos-asks
+# On the Ingress of each application, where NAMESPACE is that of the three:
+#   metadata:
+#     annotations:
+#       traefik.ingress.kubernetes.io/router.middlewares: NAMESPACE-paapeos-sign-in@kubernetescrd

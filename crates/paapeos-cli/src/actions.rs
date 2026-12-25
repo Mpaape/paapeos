@@ -9,7 +9,8 @@ use crate::text::clean;
 use crate::CliError;
 use paapeos_client::{Called, Client};
 use paapeos_core::api::actions::{ActionSpec, CallRequest, Operation, OperationState};
-use paapeos_core::apps::ParamKind;
+use paapeos_core::apps::exact::written;
+use paapeos_core::apps::{ParamKind, FILE_MEGABYTES_MAX};
 use paapeos_core::presentation::ui::Cell;
 use serde_json::{Map, Value};
 use std::io::IsTerminal;
@@ -34,6 +35,7 @@ pub(crate) async fn run(
         Some(ActionsCommand::Run {
             id,
             values,
+            file,
             arguments,
             dry_run,
             idempotency_key,
@@ -41,6 +43,7 @@ pub(crate) async fn run(
             wait,
         }) => {
             let options = RunOptions {
+                files: file,
                 dry_run: *dry_run,
                 key: idempotency_key.as_deref(),
                 yes: *yes,
@@ -112,6 +115,8 @@ async fn list(client: &Client, ctx: &mut Ctx<'_>) -> Result<(), CliError> {
 }
 
 pub(crate) struct RunOptions<'a> {
+    /// `NAME=PATH` of each file to send first.
+    pub(crate) files: &'a [String],
     pub(crate) dry_run: bool,
     pub(crate) key: Option<&'a str>,
     pub(crate) yes: bool,
@@ -130,6 +135,8 @@ fn value_of(spec: Option<&ActionSpec>, name: &str, text: &str) -> Result<Value, 
             .parse::<i64>()
             .map(Value::from)
             .map_err(|_| format!("{name} takes a whole number")),
+        Some(kind) if kind.is_exact() => exact(name, text),
+        Some(ParamKind::Date) => Ok(Value::from(text.trim())),
         Some(ParamKind::Boolean) => match text {
             "true" | "yes" => Ok(Value::Bool(true)),
             "false" | "no" => Ok(Value::Bool(false)),
@@ -140,6 +147,34 @@ fn value_of(spec: Option<&ActionSpec>, name: &str, text: &str) -> Result<Value, 
         }
         _ => Ok(Value::from(text)),
     }
+}
+
+/// A number typed, as it is sent: a comma or a dot is the decimal mark.
+pub(crate) fn exact(name: &str, text: &str) -> Result<Value, String> {
+    written(text)
+        .map(Value::from)
+        .map_err(|_| format!("{name} takes a number without a thousands mark"))
+}
+
+/// The files of `--file`, each with the parameter it is for, read before
+/// anything is sent.
+fn files_of(files: &[String]) -> Result<Vec<(&str, Vec<u8>)>, String> {
+    let most = u64::from(FILE_MEGABYTES_MAX) * 1024 * 1024;
+    let read = |pair: &'_ String| {
+        let (name, path) = pair
+            .split_once('=')
+            .ok_or_else(|| format!("{pair}: write NAME=PATH"))?;
+        let size = std::fs::metadata(path).map(|file| file.len());
+        match size.map_err(|error| format!("{path}: {error}"))? {
+            size if size > most => Err(format!("{path} is larger than {FILE_MEGABYTES_MAX} MB")),
+            _ => std::fs::read(path).map_err(|error| format!("{path}: {error}")),
+        }
+        .map(|bytes| (name.len(), bytes))
+    };
+    files
+        .iter()
+        .map(|pair| read(pair).map(|(end, bytes)| (&pair[..end], bytes)))
+        .collect()
 }
 
 /// The arguments typed: `--arguments` first, then each `NAME=VALUE`.
@@ -187,7 +222,8 @@ pub(crate) async fn call(
 ) -> Result<(), CliError> {
     let catalog = client.actions().await?;
     let spec = catalog.actions.iter().find(|spec| spec.id == id);
-    let arguments = arguments_of(spec, values, json).map_err(CliError::Usage)?;
+    let mut arguments = arguments_of(spec, values, json).map_err(CliError::Usage)?;
+    let files = files_of(options.files).map_err(CliError::Usage)?;
     if let Some(confirm_text) = spec.and_then(|spec| spec.confirm.as_deref()) {
         if !options.yes && !options.dry_run {
             if !std::io::stdin().is_terminal() {
@@ -197,6 +233,10 @@ pub(crate) async fn call(
                 return Err(CliError::Cancelled(ctx.t("cli.cancelled")));
             }
         }
+    }
+    for (name, bytes) in files {
+        let handle = client.send_file(id, name, bytes).await?;
+        arguments.insert(name.to_string(), Value::from(handle));
     }
     let request = CallRequest {
         arguments,
@@ -282,6 +322,8 @@ mod tests {
                 ActionParam::new("machine", ParamKind::Integer, ""),
                 ActionParam::new("drain", ParamKind::Boolean, ""),
                 ActionParam::new("spec", ParamKind::Object, ""),
+                ActionParam::new("weight", ParamKind::Decimal, ""),
+                ActionParam::new("day", ParamKind::Date, ""),
             ],
             role: Role::Operator,
             confirm: Some("Drain {machine}?".into()),
@@ -290,6 +332,23 @@ mod tests {
             follows: false,
             source: ActionSource::Native,
         }
+    }
+
+    #[test]
+    fn a_file_is_read_before_anything_is_sent() {
+        let folder = tempfile::tempdir().unwrap();
+        let path = folder.path().join("a=b.png");
+        std::fs::write(&path, b"png").unwrap();
+        let pair = format!("cover={}", path.display());
+        let files = [pair];
+        assert_eq!(files_of(&files).unwrap(), [("cover", b"png".to_vec())]);
+        assert!(files_of(&["cover".into()]).is_err());
+        let gone = format!("cover={}", folder.path().join("none").display());
+        assert!(files_of(&[gone]).is_err());
+        let large = std::fs::File::create(folder.path().join("large")).unwrap();
+        large.set_len(16 * 1024 * 1024 + 1).unwrap();
+        let large = format!("cover={}", folder.path().join("large").display());
+        assert!(files_of(&[large]).unwrap_err().contains("16 MB"));
     }
 
     #[test]
@@ -307,6 +366,12 @@ mod tests {
         assert_eq!(arguments["spec"]["a"], 1);
         assert_eq!(arguments["note"], "x=y");
         assert!(arguments_of(Some(&spec), &["machine=three".into()], None).is_err());
+        let typed = |text: &str| arguments_of(Some(&spec), &[text.to_string()], None);
+        for weight in ["weight=70,5", "weight=70.5", "weight= 70.5 "] {
+            assert_eq!(typed(weight).unwrap()["weight"], "70.5", "{weight}");
+        }
+        assert!(typed("weight=1.070,5").is_err());
+        assert_eq!(typed("day=2027-01-31").unwrap()["day"], "2027-01-31");
         assert!(arguments_of(Some(&spec), &["machine".into()], None).is_err());
         let merged =
             arguments_of(Some(&spec), &["machine=4".into()], Some("{\"machine\":1}")).unwrap();

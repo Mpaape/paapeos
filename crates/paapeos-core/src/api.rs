@@ -57,6 +57,9 @@ pub enum AttentionKind {
     Workload,
     /// A certificate of the house that ended, or ends soon.
     Certificate,
+    /// An application that is to ask for this server's sign-in and can be
+    /// reached without it (ADR 85).
+    SignIn,
     /// A kind this build does not know, sent by a newer server. The kernel
     /// never uses it.
     #[serde(other)]
@@ -78,6 +81,7 @@ impl AttentionKind {
             AttentionKind::Storage => "attention.storage",
             AttentionKind::Workload => "attention.workload",
             AttentionKind::Certificate => "attention.certificate",
+            AttentionKind::SignIn => "attention.sign_in",
             AttentionKind::Other => "attention.other",
         }
     }

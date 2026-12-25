@@ -2,6 +2,7 @@
 //! The core reads every answer as untrusted data; these types write what it
 //! reads (see `docs/reference/app-manifest.md`).
 
+use paapeos_core::apps::exact::{self, Date, Decimal};
 use paapeos_core::presentation::i18n::Lang;
 use paapeos_core::presentation::ui::Block;
 use serde::{Deserialize, Serialize};
@@ -29,6 +30,10 @@ pub mod paths {
     pub const SCREEN: &str = "/paapeos/v1/screens/{screen}";
     /// An action; `{id}` is an action's `id`.
     pub const ACTION: &str = "/paapeos/v1/actions/{id}";
+    /// A file a person sends for a parameter of an action, as the body.
+    pub const FILE: &str = "/paapeos/v1/files/{action}/{param}";
+    /// A picture the app shows; `{id}` is what a card calls it.
+    pub const PICTURE: &str = "/paapeos/v1/pictures/{id}";
     /// The events after a cursor (`?after=`).
     pub const EVENTS: &str = "/paapeos/v1/events";
     /// Search (`?q=&limit=`).
@@ -137,6 +142,41 @@ impl ActionRequest {
     #[must_use]
     pub fn flag(&self, name: &str) -> Option<bool> {
         self.params.get(name).and_then(Value::as_bool)
+    }
+
+    /// A `date` parameter: a day of the calendar, without an hour or a zone.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use paapeos_app_sdk::{serde_json, ActionRequest};
+    ///
+    /// let request: ActionRequest = serde_json::from_str(
+    ///     r#"{"request_id": "r", "params": {"read_by": "2027-01-31", "price": "12.50"}}"#,
+    /// )?;
+    /// assert_eq!(request.date("read_by").unwrap().to_string(), "2027-01-31");
+    /// assert_eq!(request.decimal("price").unwrap().as_str(), "12.50");
+    /// # Ok::<(), serde_json::Error>(())
+    /// ```
+    #[must_use]
+    pub fn date(&self, name: &str) -> Option<Date> {
+        self.text(name).and_then(exact::date)
+    }
+
+    /// A `decimal` or an `amount` parameter, exact. The core checked it
+    /// against its declaration.
+    #[must_use]
+    pub fn decimal(&self, name: &str) -> Option<Decimal> {
+        self.text(name)
+            .and_then(|text| Decimal::read(text, exact::PLACES_MAX))
+    }
+
+    /// The app's own name for what it was sent for a `photo` or a `file`
+    /// parameter. Its form was checked and nothing else: that it is there,
+    /// and the caller's, is for the app to say.
+    #[must_use]
+    pub fn file(&self, name: &str) -> Option<&str> {
+        self.text(name)
     }
 }
 

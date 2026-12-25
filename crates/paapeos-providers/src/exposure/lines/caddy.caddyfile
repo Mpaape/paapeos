@@ -1,0 +1,30 @@
+# Once, at the top of the Caddyfile. Each application is then a site with
+# one line, "import paapeos_sign_in" and where it listens:
+#   wiki.home.example.org {
+#   	import paapeos_sign_in 192.0.2.21:80
+#   }
+# Add no other handler to that site: it would not be asked about.
+(paapeos_sign_in) {
+	route {
+		# Nobody outside says who they are. Some applications read "_" and
+		# "." in the name of a header as "-".
+		request_header -Remote-User
+		request_header -Remote-Name
+		request_header -Remote-Groups
+		request_header -Remote-Email
+		request_header -Remote_User
+		request_header -Remote_Name
+		request_header -Remote_Groups
+		request_header -Remote_Email
+		request_header -Remote.User
+		request_header -Remote.Name
+		request_header -Remote.Groups
+		request_header -Remote.Email
+		forward_auth {{upstream}} {
+			uri {{path}}
+			header_up Host {upstream_hostport}
+			copy_headers Remote-User Remote-Name Remote-Groups Remote-Email
+		}
+		reverse_proxy {args[0]}
+	}
+}

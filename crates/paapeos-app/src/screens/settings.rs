@@ -25,11 +25,13 @@ mod access;
 mod comms;
 mod people;
 mod reports;
+mod sign_in;
 
 pub use access::{access, who_may_use, Thing, ACCESS_ITEM};
 pub use comms::{comms, comms_route};
 pub use people::{people, person, People};
 pub use reports::reports;
+pub use sign_in::sign_in;
 
 /// What every settings screen is built from.
 pub struct Basis<'a> {

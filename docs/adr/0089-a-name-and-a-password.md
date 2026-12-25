@@ -26,6 +26,14 @@ The name is the one people read, the one everything records, or the address of a
 
 The session of a device let in for that user: with their role, listed under Devices, ended when it is revoked, when the role changes or when the user is taken out. A program sends the same to `POST /api/v1/session/password` and gets a credential of its own, as an approved device does. `GET /api/v1/version` announces the feature `password`, so that a client asks for one only where it works.
 
+Whoever asked another device and waits in vain is offered the name and the
+password before anything else, on the page that nobody answered for a minute
+and on the one of a request that expired; the request is withdrawn when they
+come in. Where no administrator is signed in, the way beside the password is
+the server's own command and not another device. A new server, where no administrator signed in yet, asks for them too
+once `paaped password` gave somebody one, with the initial setup one step
+behind.
+
 ### How a user comes to have one
 
 - **After being let in** by an invitation, by another device or by the server, a browser of a user without a password shows **Create password** before the home. It may be left for later.

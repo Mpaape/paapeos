@@ -16,6 +16,7 @@ use paapeos_core::service::ServiceStatus;
 use paapeos_core::shell::prefs::SERVER_THEME;
 use paapeos_core::shell::theme::{self, Motion, Role, Theme, WallpaperName};
 use serde_json::json;
+use std::collections::BTreeMap;
 
 /// The most apps a group shows before "See all".
 const GROUP_SHOWN: usize = 8;
@@ -168,10 +169,22 @@ fn state_label(tx: &Tx<'_>, mark: Option<Health>) -> String {
 fn app(tx: &Tx<'_>, item: &Item, class: &str) -> Html {
     let (link, outside) = href(&item.open);
     let mark = super::home::worst(item.health.into_iter());
+    let signed = item.sign_in.as_ref().map(|seen| {
+        (
+            seen.state,
+            paapeos_app::sign_in::words(tx.i18n, tx.lang, seen),
+        )
+    });
     let label = format!(
-        "{}{}{}",
+        "{}{}{}{}",
         item.name,
         state_label(tx, mark),
+        signed
+            .as_ref()
+            .map_or_else(String::new, |(_, (state, sentence))| match sentence {
+                Some(sentence) => format!(", {state}. {sentence}"),
+                None => format!(", {state}"),
+            }),
         if outside {
             format!(", {}", tx.t("shell.opens_outside"))
         } else {
@@ -184,6 +197,9 @@ fn app(tx: &Tx<'_>, item: &Item, class: &str) -> Html {
             target=[outside.then_some("_blank")] rel=[outside.then_some("noopener noreferrer")] {
             (tile(&item.icon)) (badge(mark)) i class="rm" aria-hidden="true" {}
             span class="nm" { (item.name) }
+            @if let Some((state, (words, sentence))) = &signed {
+                span class={ "si si-" (state.slug()) } title=[sentence.as_deref()] { (words) }
+            }
         }
     }
 }
@@ -211,7 +227,8 @@ fn group_entry(tx: &Tx<'_>, home: &Home, group: &super::home::Group) -> Html {
         .collect::<Vec<_>>()
         .join(" \u{b7} ");
     html! {
-        div class="group-entry" {
+        // A short name leaves room for the arrow on a phone.
+        div class={ "group-entry" @if group.name.chars().count() <= 9 { " short" } } {
             button class="hi mv" data-group=(group.id) aria-haspopup="dialog"
                 aria-label=(format!("{}, {}{}", group.name, tx.t("shell.group"), state_label(tx, mark))) {
                 (pile(&group.icon)) (badge(mark)) i class="rm" aria-hidden="true" {}
@@ -347,6 +364,20 @@ pub(crate) fn render(input: &PageInput<'_>) -> Html {
         ("secret_leave", "shell.secret.leave"),
         ("secret_stay", "shell.secret.stay"),
         ("secret_go", "shell.secret.go"),
+        ("mark", "number.mark"),
+        ("type_value", "form.type_value"),
+        ("file_camera", "form.file_camera"),
+        ("file_picture", "form.file_picture"),
+        ("file_choose", "form.file_choose"),
+        ("file_remove", "form.file_remove"),
+        ("file_sending", "form.file_sending"),
+        ("file_received", "form.file_received"),
+        ("file_failed", "form.file_failed"),
+        ("file_too_large", "form.file_too_large"),
+        ("pic_covered", "picture.covered"),
+        ("pic_show", "picture.show"),
+        ("pic_cover", "picture.cover"),
+        ("pic_failed", "picture.failed"),
         ("mark_todo", "mark.todo"),
         ("mark_done", "mark.done"),
         ("mark_active", "mark.active"),
@@ -391,6 +422,8 @@ pub(crate) fn render(input: &PageInput<'_>) -> Html {
     ] {
         texts.insert(name.to_string(), serde_json::Value::String(tx.t(key)));
     }
+    let signs = crate::render::CURRENCIES.map(|code| (code, tx.t(&format!("currency.{code}"))));
+    texts.insert("currency".into(), json!(BTreeMap::from(signs)));
     let ask = |q: &str, hint: &str, yes: &str| json!([tx.t(q), tx.t(hint), tx.t(yes)]);
     texts.insert(
         "ask".into(),
@@ -672,7 +705,11 @@ pub(crate) fn render(input: &PageInput<'_>) -> Html {
                                 }
                                 section class="fg" {
                                     h2 { (tx.t("shell.system")) }
-                                    div class="grid" { @for item in &system { (app(&tx, item, "gi")) } }
+                                    div class="grid" {
+                                        @for item in &system { (app(&tx, item, "gi")) }
+                                        // The system's menu has no button on a phone.
+                                        (sign_out(&tx, input.csrf))
+                                    }
                                 }
                             }
                             div class="fgs az" data-view="az" hidden {
@@ -702,7 +739,7 @@ pub(crate) fn render(input: &PageInput<'_>) -> Html {
                             button role="menuitem" data-act="edit" { span { (tx.t("shell.edit_home")) } (line("pen")) }
                             button role="menuitem" data-act="settings" { span { (tx.t("shell.settings")) } (line("chev")) }
                             button role="menuitem" data-act="place:programs" data-key="place:programs" data-name=(tx.t("programs.title")) { span { (tx.t("programs.title")) } (line("chev")) }
-                            a role="menuitem" href="/" { span { (tx.t("shell.classic")) } (line("arrow")) }
+                            a role="menuitem" href="/overview" { span { (tx.t("shell.classic")) } (line("arrow")) }
                             a role="menuitem" href="/sessions" { span { (tx.t("sessions.title")) } (line("arrow")) }
                             a role="menuitem" href="/device" { span { (tx.t("device.approve_title")) } (line("arrow")) }
                             @if input.csrf.is_some() {
@@ -725,6 +762,19 @@ pub(crate) fn render(input: &PageInput<'_>) -> Html {
                     }
                     script type="application/json" id="shell-data" { (Html::from_already_escaped(data)) }
                 }
+            }
+        }
+    }
+}
+
+/// Signing out, as one of the system's in "All apps". Nothing where nobody
+/// holds a session.
+fn sign_out(tx: &Tx<'_>, csrf: Option<&str>) -> Html {
+    html! {
+        @if let Some(csrf) = csrf {
+            form method="post" action="/logout" {
+                input type="hidden" name="csrf" value=(csrf);
+                button class="gi" type="submit" { (tile(&icons::Icon::Glyph("sign-out".into()))) span class="nm" { (tx.t("shell.sign_out")) } }
             }
         }
     }
@@ -1071,7 +1121,7 @@ fn settings(tx: &Tx<'_>, input: &PageInput<'_>) -> Html {
                         dl class="facts" { div { dt { (tx.t("shell.version")) } dd { (input.version) } } }
                         p class="note" { (tx.t("shell.logos")) }
                         div class="acts" {
-                            a class="lnk" href="/" { (tx.t("shell.classic")) }
+                            a class="lnk" href="/overview" { (tx.t("shell.classic")) }
                         }
                     }
                     section data-pane="themes" hidden {
