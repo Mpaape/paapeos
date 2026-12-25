@@ -214,6 +214,12 @@ pub async fn execute(cli: &Cli, settings: &Settings, out: &mut dyn Write) -> Res
     }
     let client = client(settings, &texts)?;
     let command = &cli.command;
+    if matches!(command, Command::Status) && settings.terminal && !settings.json {
+        let palette = crate::themes::current_palette(settings);
+        let text =
+            crate::tui::status::status(&client, &texts, palette.as_ref(), ctx.paint).await?;
+        return ctx.write(&text);
+    }
     if let Some(module) = command.module() {
         return module_view(&client, module, &module_api_path(module), &mut ctx).await;
     }
@@ -431,6 +437,7 @@ pub async fn execute(cli: &Cli, settings: &Settings, out: &mut dyn Write) -> Res
                     && settings.file.color.unwrap_or(true),
                 first: module.unwrap_or(crate::tui::app::Tab::Module(Module::Overview)),
                 theme: crate::themes::current(settings).to_string(),
+                motion: settings.file.motion.unwrap_or(true),
                 config: settings.path.clone(),
                 state: settings.state_dir.clone(),
             };

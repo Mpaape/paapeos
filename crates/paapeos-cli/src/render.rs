@@ -429,7 +429,7 @@ fn table(
 }
 
 /// The shape of a row's mark; `None` for one this build does not know.
-fn mark_sign(mark: Mark) -> Option<(&'static str, Role)> {
+pub(crate) fn mark_sign(mark: Mark) -> Option<(&'static str, Role)> {
     Some(match mark {
         Mark::Todo => ("○", Role::Muted),
         Mark::Done => ("●", Role::Plain),

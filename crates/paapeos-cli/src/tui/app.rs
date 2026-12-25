@@ -20,6 +20,13 @@ use ratatui::layout::{Position, Rect};
 use std::collections::HashMap;
 use std::time::Instant;
 
+mod panes;
+
+pub use panes::{Found, Loaded, Search, AREAS};
+
+use super::figures::Answer;
+use paapeos_core::presentation::figure::Figure;
+
 /// How many chunks of a task's output its view keeps: its end.
 pub const OUTPUT_CHUNKS: usize = 200;
 
@@ -272,9 +279,9 @@ impl View {
 /// Which pane the arrow keys move in.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Focus {
-    /// The list of modules.
-    Sidebar,
-    /// The open module's blocks.
+    /// The figure of the open screen, or the areas of the overview.
+    Figure,
+    /// The list: the open screen's blocks.
     Panel,
 }
 
@@ -283,8 +290,15 @@ pub enum Focus {
 pub struct Page {
     /// The title.
     pub title: String,
-    /// Its blocks, as lines.
+    /// Its blocks, as lines: the list.
     pub lines: Vec<Line>,
+    /// Its answer in words, drawn over the list.
+    pub answer: Option<Answer>,
+    /// Its figure.
+    pub figure: Option<Figure>,
+    /// The figure it had before, while the measures move from it, and which
+    /// frame of the way this is.
+    before: Option<(Figure, u8)>,
     /// When it was loaded.
     pub loaded_at: Option<Instant>,
     /// What the last attempt says, when it failed.
@@ -330,6 +344,8 @@ pub struct Opened {
     pub target: Target,
     /// The highlight, the scroll and the filter of what it was opened from.
     back: (usize, usize, String),
+    /// The pane and the thing that were chosen there.
+    pane: (Focus, Option<usize>),
 }
 
 /// The command line that shows a place. Its ids come from a provider, so
@@ -460,8 +476,12 @@ pub enum Msg {
     Mouse(MouseEvent),
     /// A second went by, or the terminal was resized: draw again.
     Tick,
+    /// A frame of what moves ([`App::moving`]).
+    Frame,
     /// Time to refresh what the panel shows.
     Refresh,
+    /// The screen of the thing chosen in a figure arrived, or failed.
+    Beside(Target, Result<Screen, ClientError>),
     /// A module's screen arrived, or failed.
     Screen(Module, Result<Screen, ClientError>),
     /// A place's screen arrived, or failed.
@@ -481,7 +501,8 @@ pub enum Msg {
     Who(Result<WhoAmI, String>),
     /// A restart ended.
     Restarted(Dialog, Result<RestartOutcome, String>),
-    /// The declared sections the server lets us see, as id and name.
+    /// The sections the server lets us see, in the order of the home's
+    /// groups, as id and name.
     Sections(Result<Vec<(String, String)>, String>),
     /// A section's screen arrived, or failed.
     SectionScreen(u8, Result<Screen, ClientError>),
@@ -499,6 +520,11 @@ pub enum Effect {
     Quit,
     /// Load what a view shows.
     Load(View),
+    /// The same for a view that is not open, whose figure the overview
+    /// draws: a few at a time.
+    Glance(View),
+    /// Load the screen of the thing chosen in a figure.
+    Beside(Target),
     /// Ask who we are.
     Who,
     /// Ask which declared sections there are.
@@ -517,11 +543,11 @@ pub enum Effect {
 /// Where things were drawn last, for the mouse.
 #[derive(Debug, Clone, Default)]
 pub struct HitAreas {
-    /// The tab list, inside its border; one row per tab.
-    pub sidebar: Option<Rect>,
-    /// Each tab and its index.
-    pub tabs: Vec<(Rect, usize)>,
-    /// The panel, inside its border.
+    /// The areas of the overview, in order.
+    pub areas: Vec<Rect>,
+    /// The things of the figure, in order.
+    pub things: Vec<Rect>,
+    /// The list.
     pub panel: Rect,
 }
 
@@ -532,8 +558,10 @@ pub struct App {
     pub texts: Texts,
     /// The server's address, for the header.
     pub server: String,
-    /// Every tab, in sidebar order.
+    /// Every tab, in the order of `paapeos tui --module`.
     pub tabs: Vec<Tab>,
+    /// The same in the order of the home's groups, as indices of `tabs`.
+    order: Vec<usize>,
     /// The open tab, as an index of `tabs`.
     pub selected: usize,
     /// A task or a machine opened from the Pool tab, or the last of
@@ -549,6 +577,27 @@ pub struct App {
     pub cursor: usize,
     /// The first visible line of the panel; kept by the view.
     pub offset: usize,
+    /// The chosen area of the overview, as an index of [`App::areas`].
+    pub area: Option<usize>,
+    /// The thing of the figure the person chose.
+    thing: Option<usize>,
+    /// What was read of the things chosen last.
+    besides: Vec<(Target, Page)>,
+    /// The thing asked for last, and for which reading of the figure.
+    asked: Option<(Target, Option<Instant>)>,
+    /// The search, while it is open.
+    pub search: Option<Search>,
+    /// The chosen row of the actions, while they are open.
+    pub acting: Option<usize>,
+    /// Whether a meter moves to its new value.
+    pub motion: bool,
+    /// The present, seconds since 1970, UTC; kept by the runner.
+    pub now: u64,
+    /// Where the reader's hours are.
+    pub zone: jiff::tz::TimeZone,
+    /// Whether the terminal takes pictures, so that the overview leaves
+    /// their place.
+    pub pictures: bool,
     /// The filter: only lines holding it show.
     pub filter: String,
     /// Whether keys type into the filter.
@@ -594,14 +643,25 @@ impl App {
         App {
             texts,
             server,
+            order: (0..tabs.len()).collect(),
             tabs,
             selected,
             detail: None,
             opened: Vec::new(),
-            focus: Focus::Sidebar,
+            focus: Focus::Figure,
             pages: HashMap::new(),
             cursor: 0,
             offset: 0,
+            area: None,
+            thing: None,
+            besides: Vec::new(),
+            asked: None,
+            search: None,
+            acting: None,
+            motion: true,
+            now: paapeos_core::model::time::now_unix(),
+            zone: jiff::tz::TimeZone::UTC,
+            pictures: false,
             filter: String::new(),
             editing_filter: false,
             help: false,
@@ -761,6 +821,7 @@ impl App {
     fn reset_panel(&mut self) {
         self.cursor = 0;
         self.offset = 0;
+        self.thing = None;
         self.filter.clear();
     }
 
@@ -770,6 +831,8 @@ impl App {
         }
         self.selected = index;
         self.detail = None;
+        self.focus = Focus::Figure;
+        self.status = None;
         self.drop_places(0);
         self.reset_panel();
         if self.page().is_none() {
@@ -782,7 +845,7 @@ impl App {
     /// Opens a task or a machine over the Pool tab, and loads it afresh.
     fn open_detail(&mut self, view: View) -> Vec<Effect> {
         self.detail = Some(view);
-        self.focus = Focus::Panel;
+        self.focus = Focus::Figure;
         self.reset_panel();
         self.load(view)
     }
@@ -828,6 +891,7 @@ impl App {
     /// goes on top.
     fn go_to(&mut self, target: Target) -> Vec<Effect> {
         let here = (self.cursor, self.offset, self.filter.clone());
+        let pane = (self.focus, self.thing);
         let found = self.opened.iter().position(|o| o.target == target);
         let next_card = self
             .opened
@@ -854,7 +918,11 @@ impl App {
             return Vec::new();
         };
         if index == self.opened.len() {
-            self.opened.push(Opened { target, back: here });
+            self.opened.push(Opened {
+                target,
+                back: here,
+                pane,
+            });
         }
         let view = View::Opened(number);
         self.loading.retain(|v| *v != view);
@@ -904,14 +972,16 @@ impl App {
             .map_or(self.columns, |wrapped| wrapped.columns);
         let mut wrapped = None;
         let mut places = Vec::new();
-        let result = result.map(|screen| {
+        let result = result.map(|mut screen| {
             if let Some(Block::Places { places: links, .. }) = screen.blocks.first() {
                 places.extend(links.iter().map(|link| link.target.clone()));
             }
-            let blocks = render::one_button_a_line(screen.blocks);
-            let (rows, how) = Wrapped::new(render::blocks_said(&blocks, &self.texts), columns);
+            screen.blocks = render::one_button_a_line(screen.blocks);
+            let mut loaded = Loaded::of(&screen, Some(&self.texts));
+            let (rows, how) = Wrapped::new(loaded.lines, columns);
+            loaded.lines = rows;
             wrapped = Some(how);
-            (clean(&screen.title), rows)
+            loaded
         });
         self.loaded(view, result);
         if let Some(page) = self.pages.get_mut(&view).filter(|_| wrapped.is_some()) {
@@ -931,10 +1001,14 @@ impl App {
     /// place to the one under it, the highlight where it was.
     fn close_detail(&mut self) -> Vec<Effect> {
         if let Some(View::Opened(index)) = self.detail {
+            let pane = self.opened.get(usize::from(index)).map(|one| one.pane);
             let back = self.drop_places(usize::from(index));
             self.detail = index.checked_sub(1).map(View::Opened);
             if let Some(back) = back {
                 self.restore(back);
+            }
+            if let Some(pane) = pane {
+                (self.focus, self.thing) = pane;
             }
             // What was done above may have changed it.
             return self.load(self.view());
@@ -973,14 +1047,19 @@ impl App {
     }
 
     /// Keeps what a view loaded, or why it failed (the old lines stay).
-    fn loaded(&mut self, view: View, result: Result<(String, Vec<Line>), ClientError>) {
+    fn loaded(&mut self, view: View, result: Result<Loaded, ClientError>) {
         self.loading.retain(|v| *v != view);
         let shown = self.view() == view;
+        // One the overview only looked at is asked for again when it is
+        // opened, and says then what is wrong.
+        if !shown && result.is_err() && !self.pages.contains_key(&view) {
+            return;
+        }
+        let motion = self.motion;
         let page = self.pages.entry(view).or_default();
         match result {
-            Ok((title, lines)) => {
-                page.title = title;
-                page.lines = lines;
+            Ok(loaded) => {
+                page.take(loaded, motion);
                 page.loaded_at = Some(Instant::now());
                 // It came back by itself: nothing is wrong any more.
                 if page.error.take().is_some() && shown {
@@ -993,7 +1072,9 @@ impl App {
                 let keys = self.texts.t("tui.failure.enter");
                 let text = format!("✖ {} · {keys}", told.short());
                 page.error = Some(told);
-                self.status = Some((text, Role::Bad));
+                if shown {
+                    self.status = Some((text, Role::Bad));
+                }
             }
         }
         let last = self.visible().len().saturating_sub(1);
@@ -1022,72 +1103,108 @@ impl App {
 
     /// Changes the state for one message, and says what to do.
     pub fn update(&mut self, msg: Msg) -> Vec<Effect> {
+        let mut effects = self.change(msg);
+        effects.extend(self.ask_beside());
+        effects
+    }
+
+    fn change(&mut self, msg: Msg) -> Vec<Effect> {
         match msg {
             Msg::Key(key) => self.key(key),
             Msg::Mouse(mouse) => self.mouse(mouse),
             Msg::Tick => Vec::new(),
-            Msg::Refresh => self.load(self.view()),
-            Msg::Screen(module, result) => {
-                let result =
-                    result.map(|screen| (clean(&screen.title), render::blocks(&screen.blocks)));
-                self.loaded(View::Module(module), result);
+            Msg::Frame => {
+                self.step();
                 Vec::new()
             }
+            Msg::Refresh => {
+                let mut effects = self.load(self.view());
+                if self.on_overview() {
+                    effects.extend(self.glances(true));
+                }
+                effects
+            }
+            Msg::Beside(target, result) => {
+                self.beside_arrived(&target, result);
+                Vec::new()
+            }
+            Msg::Screen(module, result) => {
+                let read = result.is_ok();
+                self.loaded(
+                    View::Module(module),
+                    result.map(|screen| Loaded::of(&screen, None)),
+                );
+                if read && module == Module::Overview && self.on_overview() {
+                    self.glances(false)
+                } else {
+                    Vec::new()
+                }
+            }
             Msg::Sections(Ok(sections)) => {
-                // A section with a tab of its own (the home, the Studio) does
-                // not get a second one.
-                let others = sections
-                    .into_iter()
-                    .filter(|(id, _)| Tab::from_slug(id).is_none());
-                for (id, name) in others.take(usize::from(u8::MAX)) {
-                    if let Ok(index) = u8::try_from(self.sections.len()) {
+                let mut order = Vec::new();
+                for (id, name) in sections {
+                    // One with a tab of its own (a module, the home, the
+                    // Studio) does not get a second one.
+                    if let Some(own) = Tab::from_slug(&id) {
+                        order.extend(self.tabs.iter().position(|tab| *tab == own));
+                    } else if let Ok(index) = u8::try_from(self.sections.len()) {
                         self.sections.push((id, name));
+                        order.push(self.tabs.len());
                         self.tabs.push(Tab::Section(index));
                     }
                 }
-                Vec::new()
+                // What is no group of the home comes after them.
+                let rest: Vec<usize> = (0..self.tabs.len())
+                    .filter(|index| !order.contains(index))
+                    .collect();
+                order.extend(rest);
+                self.order = order;
+                if self.on_overview() && self.page().is_some() {
+                    self.glances(false)
+                } else {
+                    Vec::new()
+                }
             }
             // An older server, or one that cannot be asked now: the tabs of
             // the modules are still there.
             Msg::Sections(Err(_)) => Vec::new(),
             Msg::SectionScreen(index, result) => {
-                let result =
-                    result.map(|screen| (clean(&screen.title), render::blocks(&screen.blocks)));
+                let result = result.map(|screen| Loaded::of(&screen, None));
                 self.loaded(View::Section(index), result);
                 Vec::new()
             }
             Msg::Place(place, result) => {
-                let result =
-                    result.map(|screen| (clean(&screen.title), render::blocks(&screen.blocks)));
+                let result = result.map(|screen| Loaded::of(&screen, None));
                 self.loaded(View::Place(place), result);
                 Vec::new()
             }
             Msg::Studio(result) => {
-                let result =
-                    result.map(|screen| (clean(&screen.title), render::blocks(&screen.blocks)));
+                let result = result.map(|screen| Loaded::of(&screen, None));
                 self.loaded(View::Studio, result);
                 Vec::new()
             }
             Msg::Settings(result) => {
-                let result =
-                    result.map(|screen| (clean(&screen.title), render::blocks(&screen.blocks)));
+                let result = result.map(|screen| Loaded::of(&screen, None));
                 self.loaded(View::Settings, result);
                 Vec::new()
             }
             Msg::Pool(result) => {
-                let result = result.map(|data| {
-                    (
-                        self.texts.t("tui.pool"),
-                        pool::view::overview_lines(&self.texts, &data),
-                    )
+                let result = result.map(|data| Loaded {
+                    title: self.texts.t("tui.pool"),
+                    lines: pool::view::overview_lines(&self.texts, &data),
+                    answer: Answer::of(&data.screen),
+                    figure: super::figures::of(&data.screen),
                 });
                 self.loaded(View::Pool, result);
                 Vec::new()
             }
             Msg::Task(id, result) => {
                 let result = result.map(|data| {
-                    let title = clean(&format!("#{id} {}", data.detail.task.name));
-                    (title, self.task_lines(&data))
+                    Loaded {
+                        title: clean(&format!("#{id} {}", data.detail.task.name)),
+                        lines: self.task_lines(&data),
+                        ..Loaded::default()
+                    }
                 });
                 self.loaded(View::Task(id), result);
                 Vec::new()
@@ -1095,7 +1212,11 @@ impl App {
             Msg::Machine(id, result) => {
                 let result = result.map(|(machine, now)| {
                     let blocks = pool::view::machine_blocks(&self.texts, &machine, now);
-                    (clean(&machine.machine.name), render::blocks(&blocks))
+                    Loaded {
+                        title: clean(&machine.machine.name),
+                        lines: render::blocks(&blocks),
+                        ..Loaded::default()
+                    }
                 });
                 self.loaded(View::Machine(id), result);
                 Vec::new()
@@ -1244,6 +1365,26 @@ impl App {
             }
             return Vec::new();
         }
+        if self.search.is_some() {
+            return self.search_key(key);
+        }
+        if let Some(at) = self.acting {
+            let actions = self.actions();
+            let last = actions.len().saturating_sub(1);
+            match key.code {
+                KeyCode::Up | KeyCode::Char('k') => self.acting = Some(at.saturating_sub(1)),
+                KeyCode::Down | KeyCode::Char('j') => self.acting = Some((at + 1).min(last)),
+                KeyCode::Enter => {
+                    self.acting = None;
+                    if let Some((_, action)) = actions.into_iter().nth(at) {
+                        return self.act(action);
+                    }
+                }
+                KeyCode::Esc | KeyCode::Char('q' | 'x') => self.acting = None,
+                _ => {}
+            }
+            return Vec::new();
+        }
         if self.editing_filter {
             match key.code {
                 KeyCode::Esc => {
@@ -1268,9 +1409,15 @@ impl App {
                     self.filter.clear();
                     self.cursor = 0;
                 } else if self.detail.is_some() {
+                    if self.focus == Focus::Panel {
+                        self.focus = Focus::Figure;
+                        if !self.listing() {
+                            return Vec::new();
+                        }
+                    }
                     return self.close_detail();
                 } else {
-                    return vec![Effect::Quit];
+                    return self.up().unwrap_or_else(|| vec![Effect::Quit]);
                 }
             }
             KeyCode::Backspace if self.detail.is_some() => return self.close_detail(),
@@ -1278,10 +1425,20 @@ impl App {
             KeyCode::Char('t') if !self.themes.is_empty() => {
                 self.choosing_theme = Some(self.theme);
             }
-            KeyCode::Char('/') => {
+            KeyCode::Char('/') => self.search = Some(Search::default()),
+            KeyCode::Char('f') => {
                 self.editing_filter = true;
                 self.focus = Focus::Panel;
             }
+            KeyCode::Char('x') => {
+                if self.actions().is_empty() {
+                    self.status = Some((self.texts.t("tui.actions.none"), Role::Muted));
+                } else {
+                    self.acting = Some(0);
+                }
+            }
+            KeyCode::Char('[') => return self.next(false),
+            KeyCode::Char(']') => return self.next(true),
             KeyCode::Char('r') => return self.load(self.view()),
             KeyCode::Char('R') => {
                 let mut effects = vec![Effect::Who];
@@ -1295,25 +1452,30 @@ impl App {
                 return effects;
             }
             KeyCode::Char('y') => return vec![Effect::Copy(self.equivalent_command())],
-            KeyCode::Tab => return self.step_tab(true),
-            KeyCode::BackTab => return self.step_tab(false),
-            KeyCode::Left | KeyCode::Char('h') => self.focus = Focus::Sidebar,
+            KeyCode::Tab | KeyCode::BackTab => {
+                self.focus = match self.focus {
+                    Focus::Figure => Focus::Panel,
+                    Focus::Panel => Focus::Figure,
+                };
+            }
+            KeyCode::Left | KeyCode::Char('h') => self.focus = Focus::Figure,
             KeyCode::Right | KeyCode::Char('l') => self.focus = Focus::Panel,
-            KeyCode::Up | KeyCode::Char('k') => match self.focus {
-                Focus::Sidebar => return self.step_tab(false),
-                Focus::Panel => self.move_cursor(-1),
-            },
-            KeyCode::Down | KeyCode::Char('j') => match self.focus {
-                Focus::Sidebar => return self.step_tab(true),
-                Focus::Panel => self.move_cursor(1),
-            },
+            KeyCode::Up | KeyCode::Char('k') if self.listing() => self.move_cursor(-1),
+            KeyCode::Down | KeyCode::Char('j') if self.listing() => self.move_cursor(1),
+            KeyCode::Up | KeyCode::Char('k') => self.choose(-1),
+            KeyCode::Down | KeyCode::Char('j') => self.choose(1),
             KeyCode::PageUp => self.move_cursor(-10),
             KeyCode::PageDown => self.move_cursor(10),
             KeyCode::Home | KeyCode::Char('g') => self.cursor = 0,
             KeyCode::End | KeyCode::Char('G') => self.move_cursor(isize::MAX),
             KeyCode::Enter => return self.enter(),
-            KeyCode::Char(digit @ '1'..='4') => {
-                return self.turn_to(usize::from(digit as u8 - b'1'));
+            // The screens of an app have their numbers; elsewhere the areas.
+            KeyCode::Char(digit @ '0'..='9') => {
+                if self.page().is_some_and(|page| !page.places.is_empty()) {
+                    let nth = usize::from(digit as u8 - b'0').checked_sub(1);
+                    return nth.map_or_else(Vec::new, |nth| self.turn_to(nth));
+                }
+                return self.open_number(digit);
             }
             _ => {}
         }
@@ -1323,7 +1485,7 @@ impl App {
     /// What failed, when what is shown could not be loaded and the
     /// highlighted line does nothing of its own.
     fn failed_here(&self) -> bool {
-        let acts = self.focus == Focus::Panel
+        let acts = self.listing()
             && self
                 .visible()
                 .get(self.cursor)
@@ -1343,40 +1505,44 @@ impl App {
             self.failure = true;
             return Vec::new();
         }
-        if self.focus == Focus::Sidebar {
-            self.focus = Focus::Panel;
-            return Vec::new();
+        if !self.listing() {
+            return self.enter_figure();
         }
-        let action = self
-            .visible()
-            .get(self.cursor)
-            .and_then(|line| line.action.clone());
+        let line = self.visible().get(self.cursor).copied().cloned();
+        match line.and_then(|line| line.action) {
+            Some(action) => self.act(action),
+            None => Vec::new(),
+        }
+    }
+
+    /// Does what a line leads to.
+    fn act(&mut self, action: LineAction) -> Vec<Effect> {
         match action {
             // The status line says what is on its way: a second press is of
             // the same button, before the screen could change under it.
-            Some(LineAction::Restart { .. } | LineAction::Call { .. }) if self.sending => {
+            LineAction::Restart { .. } | LineAction::Call { .. } if self.sending => {
                 Vec::new()
             }
-            Some(LineAction::Restart { kind, workload }) => {
+            LineAction::Restart { kind, workload } => {
                 self.dialog = Some(Dialog { kind, workload });
                 Vec::new()
             }
-            Some(LineAction::Open(module)) => {
+            LineAction::Open(module) => {
                 let index = self
                     .tabs
                     .iter()
-                    .position(|tab| *tab == Tab::Module(module))
+                    .position(|tab| *tab == Tab::of(module))
                     .unwrap_or(0);
                 self.select(index)
             }
-            Some(LineAction::Task(id)) => self.open_detail(View::Task(id)),
-            Some(LineAction::Machine(id)) => self.open_detail(View::Machine(id)),
-            Some(LineAction::Place(target)) => self.go_to(target),
-            Some(LineAction::Call {
+            LineAction::Task(id) => self.open_detail(View::Task(id)),
+            LineAction::Machine(id) => self.open_detail(View::Machine(id)),
+            LineAction::Place(target) => self.go_to(target),
+            LineAction::Call {
                 label,
                 command,
                 confirm,
-            }) => {
+            } => {
                 let call = Call {
                     label,
                     command,
@@ -1390,29 +1556,54 @@ impl App {
                     self.send(call)
                 }
             }
-            None => Vec::new(),
         }
+    }
+
+    /// A key while the search is open.
+    fn search_key(&mut self, key: KeyEvent) -> Vec<Effect> {
+        let found = self.found();
+        let Some(search) = &mut self.search else {
+            return Vec::new();
+        };
+        let last = found.len().saturating_sub(1);
+        match key.code {
+            KeyCode::Esc => self.search = None,
+            KeyCode::Up | KeyCode::BackTab => search.at = search.at.saturating_sub(1),
+            KeyCode::Down | KeyCode::Tab => search.at = (search.at + 1).min(last),
+            KeyCode::PageUp => search.at = search.at.saturating_sub(10),
+            KeyCode::PageDown => search.at = (search.at + 10).min(last),
+            KeyCode::Backspace => {
+                search.text.pop();
+                search.at = 0;
+            }
+            KeyCode::Enter => {
+                let one = found.into_iter().nth(search.at);
+                self.search = None;
+                return one.map_or_else(Vec::new, |one| self.open_found(one));
+            }
+            KeyCode::Char(c) if !c.is_control() && !key.modifiers.contains(KeyModifiers::CONTROL) => {
+                search.text.push(c);
+                search.at = 0;
+            }
+            _ => {}
+        }
+        Vec::new()
     }
 
     fn mouse(&mut self, mouse: MouseEvent) -> Vec<Effect> {
         let at = Position::new(mouse.column, mouse.row);
         match mouse.kind {
             MouseEventKind::Down(MouseButton::Left) => {
-                if let Some(sidebar) = self.hits.sidebar.filter(|r| r.contains(at)) {
-                    let index = usize::from(at.y - sidebar.y);
-                    if index < self.tabs.len() {
-                        self.focus = Focus::Sidebar;
+                let hit = |all: &[Rect]| all.iter().position(|rect| rect.contains(at));
+                if let Some(area) = hit(&self.hits.areas) {
+                    if let Some(index) = self.areas().get(area).copied() {
                         return self.select(index);
                     }
                 }
-                if let Some(index) = self
-                    .hits
-                    .tabs
-                    .iter()
-                    .find(|(rect, _)| rect.contains(at))
-                    .map(|(_, index)| *index)
-                {
-                    return self.select(index);
+                if let Some(thing) = hit(&self.hits.things) {
+                    self.focus = Focus::Figure;
+                    self.thing = Some(thing);
+                    return Vec::new();
                 }
                 if self.hits.panel.contains(at) {
                     self.focus = Focus::Panel;
@@ -1421,8 +1612,8 @@ impl App {
                     self.cursor = (self.offset + row).min(last);
                 }
             }
-            MouseEventKind::ScrollDown => self.move_cursor(3),
-            MouseEventKind::ScrollUp => self.move_cursor(-3),
+            MouseEventKind::ScrollDown if self.listing() => self.move_cursor(3),
+            MouseEventKind::ScrollUp if self.listing() => self.move_cursor(-3),
             _ => {}
         }
         Vec::new()

@@ -24,6 +24,8 @@ crossterm = { version = "0.29", features = ["osc52"] }
 dirs = "7"
 # The television package (`paapeos tv pack`) is a Zip archive, deflated.
 flate2.workspace = true
+# The hours of a day in the reader's own zone.
+jiff = { version = "1", default-features = false, features = ["std", "tz-system", "tzdb-zoneinfo", "tzdb-bundle-platform"] }
 x509-parser = "0.18"
 paapeos-client.workspace = true
 paapeos-core.workspace = true
