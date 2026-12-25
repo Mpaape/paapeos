@@ -1236,13 +1236,12 @@ impl Sessions {
             // One undone is over already, and waits only to say so.
             .filter(|record| !record.undone && matches(record))
             .collect();
-        let mut ended = 0;
+        let mut ended = Vec::new();
         let mut unrecorded = None;
         for record in chosen {
             if !self.store.remove(&record.id).await.map_err(store_error)? {
                 continue;
             }
-            ended += 1;
             let target = format!(
                 "{} of {}: {reason}",
                 describe(&record),
@@ -1252,11 +1251,16 @@ impl Sessions {
             if let Err(error) = self.audit.record(event).await {
                 unrecorded = Some(error.to_string());
             }
-            match self.end_approved_by(&record.id, now).await {
+            ended.push(record.id);
+        }
+        // Once they are all gone: some had approved others of them.
+        for id in &ended {
+            match self.end_approved_by(id, now).await {
                 Err(SessionError::NotAudited(error)) => unrecorded = Some(error),
-                ended => ended?,
+                done => done?,
             }
         }
+        let ended = ended.len();
         match unrecorded {
             Some(error) => Err(SessionError::NotAudited(format!(
                 "{ended} sessions were ended, but not every ending could be recorded: {error}"
