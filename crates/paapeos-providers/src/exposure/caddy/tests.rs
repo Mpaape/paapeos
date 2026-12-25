@@ -145,6 +145,26 @@ fn a_route_says_which_forward_authentication_it_asks() {
     assert_eq!(own.judge(site_of(&read, WIKI)), None);
 }
 
+/// A site without a host answers before the sites written after it, and only
+/// before those.
+#[test]
+fn a_site_without_a_host_may_take_what_comes_after_it() {
+    let paths = json!({ "match": [{ "path": ["/outpost/*"] }], "handle": [proxy_to("192.0.2.26:80")], "terminal": true });
+    let wiki = site(WIKI, json!([proxy_to("192.0.2.21:80")]));
+    let taken = |config: Value| -> Vec<String> {
+        let read = routes(&config);
+        let open = read.iter().find(|route| route.hosts.is_empty());
+        open.expect("the site without a host").may_take.clone()
+    };
+    assert_eq!(taken(server(json!([paths, wiki]))), [WIKI]);
+    assert!(taken(server(json!([wiki, paths]))).is_empty());
+    // The rest of a site, after what it says of one host.
+    let rest = json!([{ "handle": [{ "handler": "subroute", "routes": [
+        wiki, { "handle": [proxy_to("192.0.2.26:80")] }
+    ] }] }]);
+    assert!(taken(server(rest)).is_empty());
+}
+
 /// Unless Caddy tells the other server the method, the path, the host and
 /// the scheme it has itself, a browser can say what the question is about.
 #[test]

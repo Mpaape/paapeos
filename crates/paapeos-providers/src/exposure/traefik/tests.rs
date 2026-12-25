@@ -198,6 +198,36 @@ fn what_is_asked_with_the_browsers_own_headers_does_not_count() {
     assert_eq!(own.judge(diary), Some(SignInBy::Other));
 }
 
+/// A rule that names its host in one alternative and not in another may take
+/// what is meant for any host.
+#[test]
+fn a_rule_is_held_to_its_hosts_only_when_every_alternative_names_one() {
+    for (rule, takes) in [
+        ("Host(`a.example.org`)", false),
+        ("Host(`a.example.org`) || Host(`b.example.org`)", false),
+        (
+            "Host(`a.example.org`) && (PathPrefix(`/x`) || PathPrefix(`/y`))",
+            false,
+        ),
+        ("(Host(`a.example.org`) && !PathPrefix(`/x`))", false),
+        ("Host(`a.example.org`) && PathRegexp(`^/(a||b)$`)", false),
+        ("Host(`a.example.org`) || PathPrefix(`/x`)", true),
+        ("(PathPrefix(`/x`)) || (Host(`a.example.org`))", true),
+        ("(Host(`a.example.org`) || PathPrefix(`/x`))", true),
+        (
+            "Host(`a.example.org`) || HostRegexp(`^.+\\.example\\.org$`)",
+            true,
+        ),
+        ("HostRegexp(`^.+$`) && PathPrefix(`/x`)", true),
+        ("!Host(`a.example.org`)", true),
+        ("!(Host(`a.example.org`) || Host(`b.example.org`))", true),
+        ("PathPrefix(`/x`)", true),
+        ("", true),
+    ] {
+        assert_eq!(takes_unnamed(rule), takes, "{rule}");
+    }
+}
+
 #[test]
 fn a_rule_names_the_hosts_it_answers_for() {
     assert_eq!(

@@ -90,6 +90,11 @@ struct Site {
     unknown: bool,
     /// Whether it answers over TLS, when the server's listeners say.
     tls: Option<bool>,
+    /// How many sites its server had when it first answered: a later one is
+    /// only asked after it.
+    before: Option<usize>,
+    /// Of one without a host, the hosts of the sites after it.
+    may_take: Vec<String>,
 }
 
 impl Site {
@@ -160,7 +165,7 @@ impl Site {
                 .collect(),
             sign_in_by: None,
             tls: self.tls,
-            may_take: Vec::new(),
+            may_take: self.may_take.clone(),
         }
     }
 }
@@ -421,6 +426,8 @@ impl Walk<'_> {
                         contents: Vec::new(),
                         unknown: false,
                         tls: server_tls(self.config),
+                        before: None,
+                        may_take: Vec::new(),
                     });
                     self.sites.len() - 1
                 }
@@ -486,6 +493,7 @@ impl Walk<'_> {
                     state.asks.extend(asked_address(handler));
                 }
                 "reverse_proxy" => {
+                    self.answers(site);
                     self.sites[site].contents.push(Content {
                         upstreams: json!({
                             "upstreams": handler.get("upstreams"),
@@ -500,6 +508,7 @@ impl Walk<'_> {
                     state.perhaps_signed_in();
                 }
                 "file_server" => {
+                    self.answers(site);
                     self.sites[site].contents.push(Content {
                         upstreams: Value::Null,
                         passed: state.clone(),
@@ -523,12 +532,19 @@ impl Walk<'_> {
                 | "tracing"
                 | "vars" => {}
                 _ => {
+                    self.answers(site);
                     self.sites[site].unknown = true;
                     state.perhaps_signed_in();
                 }
             }
         }
         state
+    }
+
+    /// `site` may answer from here on.
+    fn answers(&mut self, site: usize) {
+        let now = self.sites.len();
+        self.sites[site].before.get_or_insert(now);
     }
 }
 
@@ -545,6 +561,19 @@ fn sites(config: &Value) -> Vec<Site> {
         };
         let path = format!("{SERVERS}/{server}/routes");
         walk.routes(list(own, "routes"), &path, Passed::nothing(), None, 0);
+        for at in 0..walk.sites.len() {
+            let Some(before) = walk.sites[at]
+                .before
+                .filter(|_| walk.sites[at].hosts.is_empty())
+            else {
+                continue;
+            };
+            let after = walk.sites[before..].iter().flat_map(|site| &site.hosts);
+            let mut after: Vec<String> = after.cloned().collect();
+            after.sort();
+            after.dedup();
+            walk.sites[at].may_take = after;
+        }
         let listen = list(own, "listen").first().and_then(Value::as_str);
         for mut site in walk.sites {
             if site.contents.is_empty() {

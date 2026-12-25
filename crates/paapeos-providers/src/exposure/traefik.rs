@@ -165,10 +165,66 @@ fn secure(router: &Value) -> bool {
     router.get("tls").is_some_and(|tls| !tls.is_null())
 }
 
-/// Whether a rule answers for names it does not write: a pattern of names,
-/// or no name at all.
+/// Whether a rule may take a request for a host it does not write: one of its
+/// alternatives is a pattern of names, a path alone or a name denied.
 fn takes_unnamed(rule: &str) -> bool {
-    hosts(rule).is_empty() || rule.to_ascii_lowercase().contains("hostregexp(")
+    let rule = bare(rule);
+    let either = split(rule, "||");
+    if either.len() > 1 {
+        return either.into_iter().any(takes_unnamed);
+    }
+    let all = split(rule, "&&");
+    if all.len() > 1 {
+        return all.into_iter().all(takes_unnamed);
+    }
+    rule.starts_with('!') || hosts(rule).is_empty()
+}
+
+/// Where each character of a rule outside quotes is, and how many
+/// parentheses it is inside.
+fn unquoted(rule: &str) -> Vec<(usize, usize)> {
+    let (mut out, mut depth, mut quoted) = (Vec::new(), 0_usize, None);
+    for (at, c) in rule.char_indices() {
+        if quoted.is_some() {
+            quoted = quoted.filter(|quote| *quote != c);
+            continue;
+        }
+        match c {
+            '`' | '"' => quoted = Some(c),
+            ')' => depth = depth.saturating_sub(1),
+            _ => {}
+        }
+        out.push((at, depth));
+        depth += usize::from(c == '(');
+    }
+    out
+}
+
+/// The parts of a rule between each `operator` that is in no parentheses.
+fn split<'a>(rule: &'a str, operator: &str) -> Vec<&'a str> {
+    let (mut parts, mut start) = (Vec::new(), 0);
+    for (at, depth) in unquoted(rule) {
+        if depth == 0 && at >= start && rule[at..].starts_with(operator) {
+            parts.push(&rule[start..at]);
+            start = at + operator.len();
+        }
+    }
+    parts.push(&rule[start..]);
+    parts
+}
+
+/// A rule without the parentheses around the whole of it.
+fn bare(rule: &str) -> &str {
+    let mut rule = rule.trim();
+    while let Some(inner) = rule.strip_prefix('(').and_then(|r| r.strip_suffix(')')) {
+        // `(a) || (b)` opens and closes too, and not around the whole.
+        let within = |(at, depth): (usize, usize)| at == 0 || at + 1 == rule.len() || depth > 0;
+        if !unquoted(rule).into_iter().all(within) {
+            break;
+        }
+        rule = inner.trim();
+    }
+    rule
 }
 
 /// The host names of every `Host(...)` of a rule that is not negated.
