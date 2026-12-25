@@ -477,7 +477,7 @@ def authority(w):
 
     # "Go back to the app and press Try again. It needs no restart."
     w.open_from_the_launcher()
-    tap(see(w.t("desktop.problem.retry")))
+    w.reach(w.t("desktop.problem.retry"))
     until("the name and the password", w.sign_in)
     w.picture("sign-in")
 
