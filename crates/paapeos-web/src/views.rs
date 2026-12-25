@@ -475,6 +475,9 @@ pub(crate) fn page_head(title: &str, module: Option<Module>) -> Html {
 pub(crate) enum LoginProblem {
     /// The token is not one of the configured tokens.
     WrongToken,
+    /// It is no token, and users have passwords here: it may be theirs, typed
+    /// on the wrong page.
+    NotAToken,
     /// Too many sign-ins with this token in a short time.
     TooMany,
     /// No session could be opened (no store, the store failed, or the
@@ -509,6 +512,7 @@ impl LoginProblem {
     pub(crate) fn text_key(self) -> Option<&'static str> {
         match self {
             LoginProblem::WrongToken => Some("auth.login_failed"),
+            LoginProblem::NotAToken => Some("auth.not_a_token"),
             LoginProblem::TooMany => Some("auth.login_too_many"),
             LoginProblem::Unavailable => Some("auth.login_unavailable"),
             LoginProblem::SsoUnavailable => Some("auth.sso_unavailable"),
@@ -548,7 +552,10 @@ impl LoginProblem {
     pub(crate) fn of_the_token(self) -> bool {
         matches!(
             self,
-            LoginProblem::WrongToken | LoginProblem::TooMany | LoginProblem::Unavailable
+            LoginProblem::WrongToken
+                | LoginProblem::NotAToken
+                | LoginProblem::TooMany
+                | LoginProblem::Unavailable
         )
     }
 }

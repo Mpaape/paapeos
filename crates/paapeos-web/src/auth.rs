@@ -2580,6 +2580,13 @@ impl Auth {
         }
     }
 
+    /// The same of a name and a password (ADR 89).
+    pub(crate) async fn refused_password(&self, place: &str) {
+        if let Some(sessions) = &self.sessions {
+            sessions.refused_password(place, time::now_unix()).await;
+        }
+    }
+
     /// For the browser session `id` opened with the provider: whether it is
     /// fresh at `now` (may grant operator), and whether it is remembered.
     /// `None` for any other session.

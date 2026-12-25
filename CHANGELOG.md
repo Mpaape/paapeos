@@ -25,6 +25,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Fixed
 
 - The sign-in page no longer asks for a password once the last user who had one was removed.
+- **Your password opens as a telephone's keyboard writes it** ([ADR 89](docs/adr/0089-a-name-and-a-password.md)): with a space left at its end, or with its first letter in the other case. It was refused, and the person saw only dots.
+- A password typed on the page of the token is told where it belongs, and the audit log says that a name or a password was refused, not a token.
+- **A wrong password leaves the sign-in page as it was.** After one mistake its second button turned into **Sign in with another device** where no administrator was signed in, and **Approve from the server** was gone. The name typed goes along to the page of another device.
+- **Create password** says which name goes with it and that it takes at least 8 characters before anything is typed, and a password that is too short is told by the page, in its language, not by the browser. **Change password** is in the system's menu and in the search of the home.
+- **On a phone, the home cuts no group's name inside a word** ("Armazenamen-to", "Infraestrutur-a"), the line "Single device" is read whole, **Sign out** stands in line with the tiles beside it in All apps, and the names there take two lines. On the Devices page the switch stands in the column and the two ways out are two buttons apart. The application offered above the sign-in page keeps its name on one line on a narrow phone.
+- On a computer the cursor waits in the first field of the sign-in pages.
 
 ### Security
 
@@ -56,10 +62,6 @@ address opens the home.
 
 ### Fixed
 
-- **A wrong password leaves the sign-in page as it was.** After one mistake its second button turned into **Sign in with another device** where no administrator was signed in, and **Approve from the server** was gone. The name typed goes along to the page of another device.
-- **Create password** says which name goes with it and that it takes at least 8 characters before anything is typed, and a password that is too short is told by the page, in its language, not by the browser. **Change password** is in the system's menu and in the search of the home.
-- **On a phone, the home cuts no group's name inside a word** ("Armazenamen-to", "Infraestrutur-a"), the line "Single device" is read whole, **Sign out** stands in line with the tiles beside it in All apps, and the names there take two lines. On the Devices page the switch stands in the column and the two ways out are two buttons apart. The application offered above the sign-in page keeps its name on one line on a narrow phone.
-- On a computer the cursor waits in the first field of the sign-in pages.
 - On Android, going back from the home leaves the application. It showed **Connecting**, with nothing connecting, until the application was closed and opened again.
 - On Android 15 and later, the upper bar of the shell is no longer behind the telephone's own, and the keyboard no longer covers the field and its button where the telephone's web view is older than version 139.
 - In Portuguese, the page that installs the server's certificate names the button of Android's warning as Android does.

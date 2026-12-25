@@ -172,7 +172,58 @@ async fn a_wrong_password_and_a_name_of_nobody_are_told_the_same() {
     // Recorded, without what was typed.
     let audit = format!("{:?}", store.recent(50).await.unwrap());
     assert!(audit.contains("sign-in from"), "{audit}");
+    assert!(audit.contains("the name or the password is not right"));
+    assert!(!audit.contains("the token is not valid"), "{audit}");
     assert!(!audit.contains("not this one") && !audit.contains("zed"));
+}
+
+/// A telephone's keyboard leaves a space after a word it completed or a text
+/// that was pasted, and writes the first letter in the other case.
+#[tokio::test]
+async fn a_password_opens_as_a_telephone_s_keyboard_writes_it() {
+    let store = Arc::new(MemoryStore::default());
+    let server = lab(&store).await;
+    sign_in(&server, OPERATOR, TV, true).await;
+    give(&server, "ana", GOOD).await;
+    let (first, rest) = GOOD.split_at(1);
+    let other = match first == first.to_uppercase() {
+        true => first.to_lowercase(),
+        false => first.to_uppercase(),
+    };
+    for typed in [
+        format!("{GOOD} "),
+        format!("{other}{rest}"),
+        format!(" {other}{rest} "),
+    ] {
+        let entered = types(&server, NEAR, "Ana ", &typed).await;
+        assert_eq!(entered.status, StatusCode::SEE_OTHER, "{typed:?}");
+        assert!(entered.cookie(auth::SESSION_COOKIE).is_some());
+        assert_eq!(program(&server, "ana", &typed).await.status, StatusCode::OK);
+    }
+}
+
+/// A password typed where a token goes: the page says where it belongs, and
+/// only where somebody has one.
+#[tokio::test]
+async fn a_password_typed_as_a_token_is_told_where_it_goes() {
+    let store = Arc::new(MemoryStore::default());
+    let server = lab(&store).await;
+    sign_in(&server, OPERATOR, TV, true).await;
+    let as_a_token = || async {
+        let body = format!("token={}&next=/", crate::percent_encode(GOOD));
+        let headers = [FORM, SECURE_PAGE, ("user-agent", PHONE)];
+        call_from(&server, NEAR, "POST", "/login", &headers, &body).await
+    };
+    let before = as_a_token().await;
+    assert!(before.body.contains("Invalid token."), "{}", before.body);
+    give(&server, "ana", GOOD).await;
+    let refused = as_a_token().await;
+    assert_eq!(refused.status, StatusCode::UNAUTHORIZED);
+    assert!(refused
+        .body
+        .contains("If it is your password, sign in with your name"));
+    assert!(refused.body.contains("href=\"/login\""), "{}", refused.body);
+    assert!(!refused.body.contains(GOOD));
 }
 
 #[tokio::test]
