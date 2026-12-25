@@ -3190,7 +3190,8 @@ fn walk_places(browser: &mut Browser, base: &str) {
 
 /// A screen that holds a figure, its answer, a table and a main button, and
 /// its drawing with two parts that lead somewhere: no module has one yet.
-fn screen_with_a_figure() -> serde_json::Value {
+/// `facts` are those of its hero.
+fn screen_with_a_figure(facts: &serde_json::Value) -> serde_json::Value {
     let place = serde_json::json!({ "kind": "app_screen", "app": "checks", "screen": "today", "item": null });
     let machines: Vec<_> = (1..=10)
         .map(|n| serde_json::json!([{ "type": "text", "text": format!("maq-{n:02}") }]))
@@ -3201,7 +3202,7 @@ fn screen_with_a_figure() -> serde_json::Value {
         { "type": "figure", "summary": "Fotos não responde há 3 horas e 40 minutos.",
           "figure": { "kind": "day", "now": 1, "spans": [] } },
         { "type": "hero", "eyebrow": "Sem resposta desde 18:36. As outras 21 respondem.",
-          "headline": "Fotos não responde", "health": "down", "facts": [{ "value": "3h40", "label": "" }] },
+          "headline": "Fotos não responde", "health": "down", "facts": facts },
         { "type": "table", "title": "Máquinas", "note": null,
           "columns": [{ "label": "Máquina", "numeric": false }], "rows": machines },
         { "type": "main" },
@@ -3213,14 +3214,14 @@ fn screen_with_a_figure() -> serde_json::Value {
 const DRAWING: &str = r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 390 476"><defs><clipPath id="k1"><path d="M55 94h280v280h-280z"/></clipPath></defs><g class="desenho" aria-hidden="true"><path d="M55 234a140 140 0 1 1 280 0a140 140 0 1 1 -280 0z" fill="#ff3d63" clip-path="url(#k1)"/></g><g class="alvos"><path role="button" aria-label="fotos" data-open="services" d="M55 234h140v140z"/><path role="button" aria-label="painel" data-open="services" d="M195 234h140v140z"/></g></svg>"##;
 
 /// Opens that screen in the window of a module, the server answering all else.
-fn open_figure(browser: &mut Browser, base: &str) {
+fn open_figure(browser: &mut Browser, base: &str, facts: &serde_json::Value) {
     browser.open(&format!("{base}/shell"));
     home(browser);
     browser.eval(&format!(
         "(() => {{ const ask = window.fetch, screen = {}, drawing = {}; \
          window.fetch = (path, how) => path === '/api/v1/ui/infra' ? Promise.resolve(new Response(JSON.stringify(screen))) \
          : String(path).startsWith('/shell/figure?') ? Promise.resolve(new Response(drawing)) : ask(path, how); }})()",
-        screen_with_a_figure(),
+        screen_with_a_figure(facts),
         serde_json::json!(DRAWING),
     ));
     open_window(browser, "module:infra");
@@ -3247,9 +3248,10 @@ fn walk_figure(browser: &mut Browser, base: &str) {
     let at = "(s => { const r = document.querySelector('.fr ' + s).getBoundingClientRect(); return { l: r.left, t: r.top, r: r.right, b: r.bottom }; })";
     let near = |a: &str, b: u32| format!("Math.abs({a} - {b}) <= 2");
     let sheet = "document.querySelector('.fr>.tray.open')";
+    let one = serde_json::json!([{ "value": "3h40", "label": "" }]);
 
     browser.emulate(390, 844, true, true);
-    open_figure(browser, base);
+    open_figure(browser, base, &one);
     browser.shot("390-figure");
     holds(
         browser,
@@ -3340,7 +3342,7 @@ fn walk_figure(browser: &mut Browser, base: &str) {
 
     // A narrow telephone: the action in short, and nothing cut.
     browser.emulate(360, 640, true, true);
-    open_figure(browser, base);
+    open_figure(browser, base, &one);
     browser.shot("360-figure");
     holds(browser, "three controls on one line", controls);
     holds(
@@ -3355,9 +3357,27 @@ fn walk_figure(browser: &mut Browser, base: &str) {
     );
 
     // A computer: the list is open at the right, the action under the answer.
+    // Its answer is a pair, placed as the drawing of the network has it.
     browser.emulate(1440, 900, false, true);
-    open_figure(browser, base);
+    let pair = serde_json::json!([
+        { "value": "57 MB/s", "label": "recebidos" },
+        { "value": "6,4 MB/s", "label": "enviados" },
+    ]);
+    open_figure(browser, base, &pair);
     browser.shot("1440-figure");
+    let about = |a: &str, b: u32| format!("Math.abs({a} - {b}) < 1");
+    holds(
+        browser,
+        "a unit 6 from its value, the second value 32 from it, a label of 26 and the sentence 12 under it",
+        &[
+            about(&format!("({at}('.par2 small').l - {at}('.par2 span').r)"), 6),
+            about(&format!("({at}('.par2>div+div .val').l - {at}('.par2 small').r)"), 32),
+            about(&format!("({at}('.par2 .nt').b - {at}('.par2 .nt').t)"), 26),
+            about(&format!("({at}('.resp .s').t - {at}('.par2 .nt').b)"), 12),
+            format!("{at}('.par2 small').t < {at}('.par2 span').b"),
+        ]
+        .join(" && "),
+    );
     holds(
         browser,
         "the list open at the right",
@@ -3377,8 +3397,17 @@ fn walk_figure(browser: &mut Browser, base: &str) {
 
     // Narrower: the list is a button, and opens as a panel at the right.
     browser.emulate(1100, 800, false, true);
-    open_figure(browser, base);
+    open_figure(
+        browser,
+        base,
+        &serde_json::json!([{ "value": "94", "label": "%" }]),
+    );
     browser.shot("1100-figure");
+    holds(
+        browser,
+        "the unit is 4 from its value",
+        &about(&format!("({at}('.val small').l - {at}('.val span').r)"), 4),
+    );
     holds(
         browser,
         "the list is a button",
