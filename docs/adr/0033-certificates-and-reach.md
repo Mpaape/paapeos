@@ -2,7 +2,9 @@
 
 Date: 2026-12-17. Status: proposed, amended by
 [ADR 55](0055-certificates-and-proxies-outside-a-cluster.md): an ACME
-client of paapeOS's own, and proxies outside a cluster.
+client of paapeOS's own, and proxies outside a cluster, and by
+[ADR 86](0086-signing-in-without-a-token.md): the page that precedes the
+browser's warning is served over http, without a fingerprint.
 
 ## Context
 

@@ -31,6 +31,7 @@ use std::collections::HashMap;
 pub mod comms;
 pub mod files;
 pub mod games;
+pub mod history;
 pub mod home;
 pub mod messages;
 pub mod network;

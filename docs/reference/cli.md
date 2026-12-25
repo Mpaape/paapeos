@@ -302,7 +302,7 @@ before `settings`, in the environment or in the configuration.
   `paapeos people access` lets others.
 - `remove` and `restore` ask first; `--yes` skips it.
 
-### `paapeos people [list|show|add|rename|role|sees|remove|invite|sign-out|link|access|programs]`
+### `paapeos people [list|show|add|rename|role|sees|accounts|remove|invite|sign-out|link|access|programs]`
 
 The people of the house, their devices and accounts, and the programs
 ([ADR 44](../adr/0044-people-in-settings.md),
@@ -318,6 +318,9 @@ paapeos people                                     # name, role, devices, origin
 paapeos people show ana                            # what ana sees, her devices, her accounts
 paapeos people add ana --role member --display "Ana" --test
 paapeos people add ana --role member --display "Ana"
+paapeos people add bo --role member --account bo@example.org   # signs in with the identity provider; repeat --account
+paapeos people accounts ana ana@example.org        # exactly these addresses; none takes every one away
+paapeos people accounts ana --unlink ana@example.org   # the next sign-in links it anew; asks first, --yes skips it
 paapeos people invite ana                          # a single-use link and QR code for ana's device
 paapeos people invite ana BCDF-GHJK                # the code ana's new device shows; --yes skips the question
 paapeos people sees ana games files                # exactly these sections (of those that name their readers)
@@ -395,7 +398,7 @@ Saves the server's address and a credential in the configuration file (mode 600)
 $ paapeos login --url https://paapeos.homelab.example
 On a device where you are signed in, open https://paapeos.homelab.example/device and enter the code BCDF-GHJK
 Or open this link there: https://paapeos.homelab.example/device?code=BCDF-GHJK
-Waiting for approval; the code expires in 10 min…
+Waiting for approval; the code expires in 5 min…
 ● Signed in as phone (viewer) with a credential of this device. Saved to ~/.config/paapeos/config.toml.
 ```
 
@@ -760,6 +763,43 @@ paapeos completions powershell >> $PROFILE
 Writes the manual pages into a directory, one per command
 (`paapeos.1`, `paapeos-pool-enroll.1`). The Debian package installs them:
 `man paapeos`. `paaped man <dir>` and `paapeos-agent man <dir>` do the same.
+
+## The server's own command
+
+`paaped` is the server's program; [installing](install.md) and
+[the configuration](configuration.md) say how it runs. One of its commands
+is for people.
+
+### `paaped approve [CODE] [--user NAME]`
+
+Lets a device in from the server itself: the first administrator of a new
+server, or a user when no device is signed in to approve
+([how to](../how-to/sign-in-for-the-first-time.md), [ADR 86](../adr/0086-signing-in-without-a-token.md)).
+Run it where the server runs, as the server's account or as root. It reads the
+server's configuration (`--config`, `PAAPEOS_CONFIG`) and speaks only to the
+server on this machine.
+
+In a terminal it shows at most three requests, the newest first, each with the
+device, its origin and since when, and asks for the verification code that the
+device shows. With nothing waiting it waits five minutes for a request. **There
+is one try**: a code that matches none ends every request it listed.
+
+- On a new server the device becomes administrator, and its page asks for
+  the name.
+- On a server with users it asks which user the device belongs to, or takes
+  `--user`. The role is the user's own.
+
+Without a terminal it neither waits nor asks: give the code
+(`paaped approve 47 --user ana`).
+
+| Exit code | Meaning |
+|---|---|
+| 0 | the device was let in |
+| 1 | it was not: a wrong code, no server, no key it may read, no `[state] path` |
+| 2 | something is missing: no code, no user, nothing waits |
+
+Every approval is audited as `device.approve_local` and told to every
+administrator. Undo it under **Settings**, **Devices**.
 
 ## See also
 

@@ -234,6 +234,9 @@ async fn send(
     }
 }
 
+/// What the proxy says of a request of paapeOS's own that came over https.
+const HTTPS: (&str, &str) = ("x-forwarded-proto", "https");
+
 /// What the proxy asks about a page of `host` being opened, with `changed`
 /// over it: a header without a value is left out.
 fn question(host: &str, uri: &str, changed: &[(&str, &str)]) -> axum::http::request::Builder {
@@ -313,7 +316,10 @@ impl Browser {
     /// so that the session cookie comes along.
     async fn open(&self, router: &Router, path: &str, from_here: bool) -> Answer {
         let path = path.strip_prefix(BASE).unwrap_or(path);
-        let mut request = Request::builder().uri(path).header("accept", "text/html");
+        let mut request = Request::builder()
+            .uri(path)
+            .header(HTTPS.0, HTTPS.1)
+            .header("accept", "text/html");
         let cookies = self.cookies("paapeos");
         if from_here && !cookies.is_empty() {
             request = request.header("cookie", cookies);
@@ -324,10 +330,12 @@ impl Browser {
     }
 
     async fn sign_in(&self, router: &Router, name: &str, next: &str) -> Answer {
-        let body = format!("token={}&next={}", token(name), percent_encode(next));
+        let next = percent_encode(next);
+        let body = format!("token={}&next={next}&remember=on", token(name));
         let mut request = Request::builder()
             .method("POST")
             .uri("/login")
+            .header(HTTPS.0, HTTPS.1)
             .header("content-type", "application/x-www-form-urlencoded");
         let cookies = self.cookies("paapeos");
         if !cookies.is_empty() {
@@ -756,6 +764,8 @@ async fn without_the_section_there_is_nothing() {
 async fn somebody_signs_in_once_and_opens_two_applications() {
     let lab = Lab::new();
     let router = lab.router();
+    // The server is set up: an administrator has signed in (ADR 86).
+    signed_in(&router, "ops").await;
     let browser = Browser::default();
     let sent = browser.visit(&router, WIKI, "/page?x=1").await;
     let first = browser.open(&router, sent.location(), false).await;
@@ -791,8 +801,11 @@ async fn somebody_signs_in_once_and_opens_two_applications() {
 
     let signed = browser.sign_in(&router, "eva", &next).await;
     assert_eq!(signed.status, StatusCode::SEE_OTHER);
-    assert_eq!(signed.location(), next);
-    let ready = browser.open(&router, signed.location(), true).await;
+    // Its cookie is looked for first, and the mark of that taken away.
+    assert_eq!(signed.location(), format!("{next}&sent=1"));
+    let kept = browser.open(&router, signed.location(), true).await;
+    assert_eq!(kept.location(), next);
+    let ready = browser.open(&router, kept.location(), true).await;
     assert_eq!(ready.status, StatusCode::OK);
     let enter = ready
         .moves_on()
@@ -1040,6 +1053,13 @@ async fn a_pass_ends_at_the_next_request_after_its_session_or_its_person() {
     let page = out.visit(&router, WIKI, "/").await;
     assert_eq!(page.status, StatusCode::FOUND, "sent to sign in again");
 
+    // Signed out and kept on a remembered device (ADR 86): nobody either.
+    let kept = signed_in(&router, "eva").await;
+    kept.enter(&router, WIKI, "/").await;
+    let locked = lab.auth.sign_out(&kept.session()).await;
+    assert!(locked.is_some(), "it waits to be opened again");
+    assert_eq!(checked(&kept).await, StatusCode::UNAUTHORIZED);
+
     // A change of role, and a person taken out.
     for roster in [
         "[[auth.tokens]]\nname = \"eva\"\nrole = \"viewer\"\n[people.eva]\nrole = \"member\"\n",
@@ -1115,6 +1135,7 @@ async fn a_programs_credential_gets_no_ticket() {
     );
     let request = Request::builder()
         .uri(&path)
+        .header(HTTPS.0, HTTPS.1)
         .header("authorization", format!("Bearer {}", token("ops")));
     let answer = call(&router, PROXY, request).await;
     assert_eq!(answer.status, StatusCode::FORBIDDEN);
@@ -1157,8 +1178,10 @@ async fn a_long_address_still_comes_back_after_another_device_approved() {
     let request = Request::builder()
         .method("POST")
         .uri("/login/device")
+        .header(HTTPS.0, HTTPS.1)
         .header("content-type", "application/x-www-form-urlencoded");
-    let asked = send(&router, "198.51.100.7:1", request, format!("next={next}")).await;
+    let body = format!("name=Bo&next={next}");
+    let asked = send(&router, "198.51.100.7:1", request, body).await;
     let cookie = asked.cookie(auth::DEVICE_LOGIN_COOKIE).unwrap();
     assert!(cookie.contains("wiki.home.example.org"), "{cookie}");
 }

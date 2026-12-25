@@ -32,6 +32,7 @@ pub mod operations;
 pub(crate) mod resource;
 mod security_calls;
 mod settings_calls;
+pub use settings_calls::PROOF;
 mod tagging;
 #[cfg(test)]
 mod tests;
@@ -1066,7 +1067,7 @@ impl Service {
                 Ok(done(json!({ "topics": topics })))
             }
             id if is_settings(id) => self.run_settings_call(asker, actor, id, &arguments).await,
-            PEOPLE_END_SESSION | PEOPLE_REVOKE => {
+            PEOPLE_END_SESSION | PEOPLE_REVOKE | PEOPLE_UNLINK_ACCOUNT => {
                 self.run_people(actor, &spec.id, &arguments).await
             }
             other => Err(ErrorBody::new(

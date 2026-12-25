@@ -3,16 +3,16 @@
 //! callback, which opens the same kind of session a token opens, and the
 //! provider may end sessions with a back-channel logout.
 
-use crate::auth::{fresh_secret, Caller, OpenError, SessionCookie, Via};
+use crate::auth::{fresh_secret, Caller, Known, OpenError, SessionCookie, Via};
 use crate::controllers::device::place_of;
-use crate::views::{self, LoginProblem};
-use crate::{cookie_value, page, safe_local_path, same_origin, Shared};
+use crate::views::LoginProblem;
+use crate::{cookie_value, gate_view, page, safe_local_path, same_origin, Shared};
 use axum::extract::{ConnectInfo, Query, State};
 use axum::http::{header, HeaderMap, HeaderValue, StatusCode};
 use axum::response::{AppendHeaders, IntoResponse, Response};
 use axum::{Extension, Form, Json};
 use paapeos_app::sessions::SessionError;
-use paapeos_app::sso::{Callback, Secrets, SsoError};
+use paapeos_app::sso::{Callback, Confirm, Secrets, SsoError};
 use paapeos_core::model::time;
 use serde::Deserialize;
 use serde_json::json;
@@ -22,12 +22,11 @@ use std::net::SocketAddr;
 pub(super) type Peer = Option<Extension<ConnectInfo<SocketAddr>>>;
 
 pub(super) fn place(state: &Shared, headers: &HeaderMap, peer: Peer) -> String {
-    place_of(
-        state,
-        headers,
-        peer.map(|Extension(ConnectInfo(peer))| peer),
-    )
-    .1
+    place_of(state, headers, peer_of(peer)).1
+}
+
+pub(super) fn peer_of(peer: Peer) -> Option<SocketAddr> {
+    peer.map(|Extension(ConnectInfo(peer))| peer)
 }
 
 /// The cookie that ties the provider's answer to the browser that started
@@ -75,9 +74,12 @@ async fn problem(
     status: StatusCode,
     problem: LoginProblem,
 ) -> Response {
-    let cx = state.ctx(headers, caller, None);
-    let own = super::device::own_authority(state).await;
-    let markup = views::login(&cx, &state.auth, next, problem, own);
+    let entrance = super::session::Entrance {
+        next,
+        problem: Some(problem),
+        ..Default::default()
+    };
+    let markup = super::session::entrance(state, caller, headers, false, entrance).await;
     let mut response = (status, page(markup)).into_response();
     if let Ok(clear) = clear_state_cookie().parse() {
         response.headers_mut().append(header::SET_COOKIE, clear);
@@ -92,10 +94,46 @@ pub(crate) struct StartForm {
     /// Present when "Remember this device" is ticked.
     #[serde(default)]
     remember: Option<String>,
-    /// Present to authenticate at the provider again, even with a session
-    /// open there: a fresh sign-in, which may then grant operator.
+    /// Present to prove at the provider that it is them, even with a session
+    /// open there ([`Confirm`]): a fresh sign-in, which may then grant
+    /// operator.
     #[serde(default)]
     fresh: Option<String>,
+    /// Present to choose the account at the provider, after one was refused.
+    #[serde(default)]
+    choose: Option<String>,
+}
+
+/// Where a page of this server is, at the host the provider sends browsers
+/// back to: `None` when the request came to that host already, says no
+/// host, or single sign-on is off. The cookie that ties the provider's
+/// answer to the browser stays on the host that set it, so a sign-in
+/// started at another name of the server could not end. Ports are not
+/// compared: cookies do not tell them apart.
+///
+/// Whoever opens the page on the server itself, or through a tunnel to it,
+/// stays: with a token that is the way in while that other address is what
+/// does not work.
+pub(super) fn at_the_provider_s_host(
+    state: &Shared,
+    headers: &HeaderMap,
+    path: &str,
+) -> Option<String> {
+    let base = &state.auth.sso()?.config().post_logout_redirect_uri;
+    let base = base.strip_suffix("/login").unwrap_or(base);
+    let here = headers.get(header::HOST)?.to_str().ok()?;
+    let there = base.split_once("://")?.1.split('/').next()?;
+    let here = host_of(here);
+    let itself = ["localhost", "127.0.0.1", "[::1]"].contains(&here);
+    (!itself && !here.eq_ignore_ascii_case(host_of(there))).then(|| format!("{base}{path}"))
+}
+
+/// The host of `host[:port]`.
+fn host_of(authority: &str) -> &str {
+    match authority.rsplit_once(':') {
+        Some((host, port)) if port.bytes().all(|b| b.is_ascii_digit()) => host,
+        _ => authority,
+    }
 }
 
 /// `POST /login/sso`: sends the browser to the provider.
@@ -134,17 +172,40 @@ pub(crate) async fn start(
     let remember = form.remember.is_some() && state.auth.remembers();
     let from = place(&state, &headers, peer);
     let now = time::now_unix();
-    let started = if form.fresh.is_some() {
-        sso.begin_fresh(&secrets, next.clone(), remember, &from, now)
-            .await
-    } else {
-        sso.begin(&secrets, next.clone(), remember, &from, now)
-            .await
+    // What a confirmation is held against: the session they have. Without
+    // one there is nobody to confirm, and it is an ordinary sign-in.
+    let confirms = form.fresh.is_some() && sso.config().confirm == Confirm::Session;
+    let session = match (&caller.session, caller.via) {
+        (Some(id), Via::Session) if confirms => state.auth.sso_origin(id).await,
+        _ => None,
+    };
+    let started = match &session {
+        Some(origin) => {
+            sso.begin_confirm(&secrets, next.clone(), remember, &from, origin, now)
+                .await
+        }
+        None if form.fresh.is_some() && !confirms => {
+            sso.begin_fresh(&secrets, next.clone(), remember, &from, now)
+                .await
+        }
+        None if form.choose.is_some() => {
+            sso.begin_choosing(&secrets, next.clone(), remember, &from, now)
+                .await
+        }
+        None => {
+            sso.begin(&secrets, next.clone(), remember, &from, now)
+                .await
+        }
     };
     match started {
         Ok(started) => {
             if let (Via::Session, Some(old)) = (caller.via, &caller.session) {
                 sso.replacing(&secrets.state, old);
+            } else if let Some(cookie) = crate::session_cookie(&headers) {
+                // Signed out and kept: somebody signs in anew in its place.
+                if let Known::Locked(known) = state.auth.known(cookie).await {
+                    sso.replacing(&secrets.state, &known.id);
+                }
             }
             // A page and not a redirect: the form's submission ends here, on
             // this site, and the way to the provider is a new navigation,
@@ -155,11 +216,16 @@ pub(crate) async fn start(
             moving_on(
                 (
                     [(header::SET_COOKIE, state_cookie(&secrets.state))],
-                    page(views::sso_leaving(&cx, provider, url)),
+                    page(gate_view::sso_leaving(&cx, provider, url)),
                 )
                     .into_response(),
                 url,
             )
+        }
+        // The pages do not offer it: a form drawn before the provider
+        // changed, or written by hand.
+        Err(SsoError::NoProof) => {
+            not_confirmed(&state, &caller, &headers, "device.sso_no_proof", &next)
         }
         Err(error) => {
             eprintln!("paapeos-web: single sign-on: {}", error.brief());
@@ -174,6 +240,26 @@ pub(crate) async fn start(
             .await
         }
     }
+}
+
+/// Why somebody's confirmation at the provider was not taken, with the way
+/// back to the page that asked for it. The session they have is as it was.
+fn not_confirmed(
+    state: &Shared,
+    caller: &Caller,
+    headers: &HeaderMap,
+    why: &str,
+    next: &str,
+) -> Response {
+    let cx = state.ctx(headers, caller, None);
+    let provider = state.auth.sso_name().unwrap_or_default();
+    let next = safe_local_path(next);
+    let markup = gate_view::sso_not_confirmed(&cx, provider, why, &next);
+    let mut response = (StatusCode::FORBIDDEN, page(markup)).into_response();
+    if let Ok(clear) = clear_state_cookie().parse() {
+        response.headers_mut().append(header::SET_COOKIE, clear);
+    }
+    response
 }
 
 #[derive(Deserialize, Default)]
@@ -216,19 +302,26 @@ pub(crate) async fn callback(
         Err(error) => {
             eprintln!("paapeos-web: single sign-on: {}", error.brief());
             let (status, why) = match error {
+                SsoError::OtherAccount { next } => {
+                    let why = "device.sso_other_account";
+                    return not_confirmed(&state, &caller, &headers, why, &next);
+                }
                 SsoError::State(_) => (StatusCode::BAD_REQUEST, LoginProblem::SsoExpired),
                 SsoError::NotAllowed(_) => (StatusCode::FORBIDDEN, LoginProblem::SsoNotAllowed),
+                SsoError::NotVerified(_) => (StatusCode::FORBIDDEN, LoginProblem::SsoNotVerified),
+                SsoError::AccountTaken(_) => (StatusCode::FORBIDDEN, LoginProblem::SsoAccountTaken),
                 SsoError::Provider(_) | SsoError::Config(_) => {
                     (StatusCode::BAD_GATEWAY, LoginProblem::SsoUnavailable)
                 }
-                SsoError::Refused(_) | SsoError::Token(_) => {
+                SsoError::Refused(_) | SsoError::Token(_) | SsoError::NoProof => {
                     (StatusCode::UNAUTHORIZED, LoginProblem::SsoFailed)
                 }
             };
             return problem(&state, &caller, &headers, "/", status, why).await;
         }
     };
-    if state.auth.is_token_name(&signed_in.principal.name) {
+    // Not a person of the roster: the operator said whose account it is.
+    if !signed_in.of_roster && state.auth.is_token_name(&signed_in.principal.name) {
         let name = &signed_in.principal.name;
         let error = sso
             .refuse(
@@ -296,6 +389,7 @@ pub(crate) async fn callback(
     // same-site navigation, which carries it.
     let next = safe_local_path(&signed_in.next);
     let next = crate::landing(&state, signed_in.principal.clone(), &next);
+    let next = crate::reach::sent(&next);
     let cx = state.ctx(&headers, &caller, None);
     moving_on(
         (
@@ -303,7 +397,7 @@ pub(crate) async fn callback(
                 (header::SET_COOKIE, cookie.header()),
                 (header::SET_COOKIE, clear_state_cookie()),
             ]),
-            page(views::sso_continue(&cx, &next)),
+            page(gate_view::sso_continue(&cx, &next)),
         )
             .into_response(),
         &next,
@@ -365,7 +459,7 @@ pub(crate) async fn signed_out_page(
     Some(
         (
             [(header::SET_COOKIE, SessionCookie::clear())],
-            page(views::signed_out_sso(&cx, name, &url)),
+            page(gate_view::signed_out_sso(&cx, name, &url)),
         )
             .into_response(),
     )

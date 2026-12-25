@@ -103,6 +103,21 @@ impl Default for Clocks {
     }
 }
 
+/// `extra` for a server that does not take the project's Android client from
+/// its releases by itself, unless `extra` says something of it.
+fn keeping_no_client(extra: &str) -> String {
+    if extra.contains("keep_clients") {
+        return extra.to_string();
+    }
+    let section = "[updates]\n";
+    let off = format!("{section}keep_clients = false\n");
+    if extra.contains(section) {
+        extra.replacen(section, &off, 1)
+    } else {
+        format!("{extra}\n{off}")
+    }
+}
+
 /// How a [`Lab`] is configured.
 #[derive(Debug, Clone, Default)]
 pub struct LabOptions {
@@ -120,6 +135,9 @@ pub struct LabOptions {
     /// Keep a day of history, with the health of every service sampled as
     /// often as the server allows: every ten seconds.
     pub history: bool,
+    /// Single sign-on: an `[auth.oidc]` section. The lab then has its own
+    /// address as `public_url`, which the provider comes back to.
+    pub oidc: Option<String>,
 }
 
 /// A directory removed when dropped.
@@ -149,7 +167,7 @@ pub fn toml_string(text: &str) -> String {
 /// given to another test in between, and one lab would then talk to
 /// another's server, which takes the same tokens. These are counted up
 /// instead, below the ranges systems pick ports from.
-fn free_port() -> u16 {
+pub fn free_port() -> u16 {
     const FIRST: u32 = 20_000;
     const COUNT: u32 = 10_000;
     static NEXT: AtomicU64 = AtomicU64::new(0);
@@ -226,7 +244,7 @@ listen = "{listen}"
 {server}
 
 [auth]
-mode = "token"
+mode = "{mode}"
 
 [[auth.tokens]]
 name = "operator"
@@ -237,6 +255,8 @@ sha256 = "{operator}"
 name = "viewer"
 role = "viewer"
 sha256 = "{viewer}"
+
+{oidc}
 
 [state]
 path = {state}
@@ -264,7 +284,12 @@ max_disk_bytes = 1099511627776
 
 {extra}
 "#,
-            public_url = if options.public_url {
+            mode = if options.oidc.is_some() {
+                "oidc"
+            } else {
+                "token"
+            },
+            public_url = if options.public_url || options.oidc.is_some() {
                 format!("public_url = \"http://127.0.0.1:{port}\"")
             } else {
                 String::new()
@@ -277,6 +302,7 @@ max_disk_bytes = 1099511627776
             },
             operator = paapeos_web::auth::hash_token(OPERATOR_TOKEN),
             viewer = paapeos_web::auth::hash_token(VIEWER_TOKEN),
+            oidc = options.oidc.unwrap_or_default(),
             state = toml_string(&dir.path().join("state.redb").display().to_string()),
             heartbeat = c.heartbeat,
             lease = c.lease,
@@ -289,7 +315,7 @@ max_disk_bytes = 1099511627776
             aging = c.aging,
             hold_after = c.hold_after,
             program = toml_string(&program_path()),
-            extra = options.extra,
+            extra = keeping_no_client(&options.extra),
         );
         std::fs::write(&config, text).unwrap();
         let url = format!("http://127.0.0.1:{port}");
@@ -386,6 +412,12 @@ max_disk_bytes = 1099511627776
     pub async fn restart(&mut self) {
         self.kill().await;
         self.boot().await;
+    }
+
+    /// Changes the text of the configuration file, for the next start.
+    pub fn configure(&self, change: impl FnOnce(String) -> String) {
+        let text = std::fs::read_to_string(&self.config).unwrap();
+        std::fs::write(&self.config, change(text)).unwrap();
     }
 
     /// What every start of the server wrote to its log, for a failing

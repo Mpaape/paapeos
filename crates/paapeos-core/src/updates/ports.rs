@@ -230,6 +230,12 @@ pub trait ChangeProposer: Send + Sync {
 pub enum IndexPlace {
     /// The project's own, at the release source the configuration names.
     Project,
+    /// The project's own, as one release published it: signed by that very
+    /// release, and at the same address as [`Project`](Self::Project).
+    Release {
+        /// The release's version.
+        version: String,
+    },
     /// Somebody else's.
     Other {
         /// Where its file is.

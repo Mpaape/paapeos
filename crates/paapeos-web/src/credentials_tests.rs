@@ -186,12 +186,16 @@ async fn two_programs_approved_by_one_person_are_two_actors_and_the_log_filters_
     assert!(second_name.starts_with("phone/program-"), "{second_name}");
     assert_ne!(first.json()["name"], second.json()["name"]);
 
-    // Each does something audited: each is its own actor.
+    // Each does something audited: each is its own actor. They were let in
+    // today, so what they add reads no more than a member (ADR 86).
+    let full = issue(&server, &hermes, r#"{"name":"c","kind":"agent"}"#).await;
+    assert_eq!(full.status, StatusCode::FORBIDDEN, "{}", full.body);
+    assert!(full.body.contains("added today"), "{}", full.body);
     for (who, name) in [(&hermes, "a"), (&other, "b")] {
         let issued = issue(
             &server,
             who,
-            &format!(r#"{{"name":"{name}","kind":"agent"}}"#),
+            &format!(r#"{{"name":"{name}","kind":"agent","role":"member"}}"#),
         )
         .await;
         assert_eq!(issued.status, StatusCode::CREATED, "{}", issued.body);

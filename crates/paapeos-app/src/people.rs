@@ -4,6 +4,7 @@
 //! web's authentication over as a [`Directory`]; nothing here signs anyone
 //! in.
 
+use crate::sso::Link;
 use paapeos_core::async_trait;
 use paapeos_core::credentials::{ActorKind, CredentialRecord};
 use paapeos_core::model::{time, AuditEvent, Principal, Role};
@@ -25,8 +26,11 @@ pub struct WaysIn {
     pub tokens: Vec<FileToken>,
     /// The identity provider's name, when single sign-on is on.
     pub provider: Option<String>,
-    /// Whether some group of the provider makes an operator.
+    /// Whether the provider lets an operator in: some group of it makes
+    /// one, or an operator of the roster signed in with an account there.
     pub provider_operators: bool,
+    /// The accounts at the provider the people signed in with (ADR 84).
+    pub links: Vec<Link>,
 }
 
 /// The sessions and credentials, kept by authentication.
@@ -80,6 +84,19 @@ pub trait Directory: Send + Sync {
         &self,
         by: &Principal,
         id: &str,
+    ) -> Result<Option<AuditEvent>, String>;
+    /// Unlinks the account `address` of the person `name`: the sessions
+    /// opened with it end, the address stays theirs, and the next verified
+    /// sign-in with it links anew. `None` when it was not linked.
+    ///
+    /// # Errors
+    ///
+    /// When it cannot be unlinked or recorded.
+    async fn unlink_account(
+        &self,
+        by: &Principal,
+        name: &str,
+        address: &str,
     ) -> Result<Option<AuditEvent>, String>;
 }
 

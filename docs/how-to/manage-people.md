@@ -32,25 +32,63 @@ paapeos people add ana --role member --display "Ana" --test
 paapeos people add ana --role member --display "Ana"
 ```
 
-The person holds no token. They get in by a device you let in for them.
+The person holds no token. They sign in with their account at the identity
+provider, or by a device you let in for them.
+
+## Let them sign in with the identity provider
+
+With [single sign-on](../reference/configuration.md#authoidc) on, the form has
+**Accounts at** the provider: the addresses of this person's accounts there, one
+per line. Signing in at the provider with one of them is signing in as this
+person, with the role you gave them
+([ADR 84](../adr/0084-provider-accounts-belong-to-people.md)).
+
+```sh
+paapeos people add bo --role member --account bo@example.org
+paapeos people accounts ana ana@example.org        # exactly these
+```
+
+- Adding an address asks you to confirm that it is you, when you signed in more
+  than five minutes ago. **Confirm that it is you** leads to the page that asks
+  for your token, or for a proof at the provider; with neither, choose **Approve
+  from the server** there and run the line it shows. Then send the form again.
+  The command asks for nothing more.
+- The provider must say that it verified the address. The first sign-in links
+  the account; the person's page then says **Linked on** and the date, and
+  until then **Not used yet**.
+- From then on that account signs in by this address and no other does. When it
+  was replaced at the provider, press **Unlink**: the address stays, and the
+  next sign-in links the new account.
+
+  ```sh
+  paapeos people accounts ana --unlink ana@example.org
+  ```
+
+- Taking an address out, or unlinking it, ends the sessions opened with it and
+  the devices they approved.
 
 ## Let their device in
 
-### With a QR code
+### With an invitation
 
-1. Open the person in **Settings → People** and follow **Show a QR code for
-   their device** (`/device/invite?for=<name>`).
-2. Type your own token again (or sign in freshly with the provider) and
-   choose **Show the QR code**.
-3. They scan it with their phone's camera, or open the link on the new
-   device, and press **Sign in with the browser**. The browser stays signed in
-   across restarts.
+1. On the home, choose the person with a plus sign in the top bar and then
+   **Invite user** (or search for "invite"). Give a name and a role, and press
+   **Create invitation**. A name nobody has yet creates the user; somebody who
+   exists keeps their role. From **Settings → People**, **Show a QR code for
+   their device** (`/device/invite?for=<name>`) does the same for that person.
+2. For a **member**, send the link, or show its QR code. It works once, for 24
+   hours. For a **viewer** or an **administrator** there is only the QR code, on
+   your screen, for ten minutes.
+3. They open it, read their own name and press **Sign in**. The browser stays
+   signed in across restarts. On Android the same page downloads the
+   application, or opens it.
 
-The link and its code are shown once. They work once, for ten minutes, and
-**whoever opens the link first signs in as that person**: do not send it in a
-chat. A restart of the server, or a change of their role, voids it. It needs
-`[state] path`, and `[server] public_url` with HTTPS unless you open it on
-the server itself.
+**Whoever opens it first signs in as that user.** Every administrator is told
+when it is used, with **Undo** for a day. While it waits it is listed in the
+notifications, with **Cancel invitation**. A restart of the server, or a change
+of their role, voids it; so does, for a viewer or an administrator, the end of
+the session that made it. It needs `[state] path`, and `[server] public_url` with
+HTTPS unless you open it on the server itself.
 
 ```sh
 paapeos people invite ana            # prints the link and its QR code
@@ -58,21 +96,24 @@ paapeos people invite ana            # prints the link and its QR code
 
 ### With the code their device shows
 
-1. On their phone or computer, open paapeOS and choose **Sign in from
-   another device**. It shows a short code (`BCDF-GHJK`).
-2. On your device, open the person in **Settings → People**, follow **Type
-   the code their device shows** (`/device?for=<name>`), type the code and
-   enter your token again or sign in freshly with the provider. Or, from the
-   command line using your personal API token:
+1. On their phone or computer, open paapeOS, type their name and choose
+   **Sign in with another device**. It shows a verification code.
+2. On your device, open `/device`: it shows the request, for that person and
+   with their role. Type the code their device shows. A name nobody has yet
+   creates the person, as a member. Or, for a program that shows a code such as
+   `BCDF-GHJK`, from the command line using your personal API token:
 
    ```sh
    paapeos people invite ana BCDF-GHJK
    ```
 
-3. Their device signs in as them, with their role. In a browser, it stays
-   signed in across restarts when you ticked **remember**.
+3. Their device signs in as them, with their role. A browser stays signed in
+   across restarts unless you chose **Today only**.
 
-Every admission requires your own proof, whichever role the person holds.
+A person who exists is let in only by an administrator who types the code.
+
+A device that another device let in less than 24 hours ago invites and approves
+members only, and changes no other user: use an older one, or wait.
 
 The person receives a notice in their notification centre naming the device
 and who admitted it. Their devices are listed on their page, each with **End**; ending one signs
@@ -174,8 +215,9 @@ current version is read just before acting.
 
 The server is never left without an operator: removing, or taking the role
 from, the last operator is refused, and so is removing yourself while no
-other operator with a live device or file token exists. An operator group
-from the configured provider also gives a way in.
+other operator with a live device or file token exists. An operator who signed
+in with an account at the identity provider, and an operator group there, also
+give a way in.
 
 ## Programs
 
@@ -194,6 +236,6 @@ Its token is shown once, when it is created, and never again.
 ## What stays in the file
 
 The way people sign in (`[auth] mode`, the tokens themselves, single sign-on)
-stays in the file. People who sign in with the identity provider get their
-role from its groups and are not added to the list; their sessions are
-shown. See [the configuration reference](../reference/configuration.md#people).
+stays in the file. People who sign in with the identity provider and have no
+account in the list get their role from its groups and are not added to it;
+their sessions are shown. See [the configuration reference](../reference/configuration.md#people).

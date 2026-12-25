@@ -236,7 +236,7 @@ pub struct Probe {
 /// ```
 /// use paapeos_core::network::access::{probe, Endpoint, ProbeIssue};
 ///
-/// let inside = Endpoint { host: "vpn.example.org".into(), addresses: vec!["192.168.1.2".parse().unwrap()] };
+/// let inside = Endpoint { host: "vpn.example.org".into(), addresses: vec!["192.168.77.2".parse().unwrap()] };
 /// let found = probe(Some(&inside));
 /// assert!(!found.works);
 /// assert!(matches!(found.issues[0], ProbeIssue::PrivateAddress { .. }));

@@ -1,6 +1,6 @@
 # 40. A single-use invitation for the first device
 
-Date: 2026-12-18. Status: proposed. Amends [ADR 12](0012-remembered-devices.md).
+Date: 2026-12-18. Status: proposed. Amended by [ADR 86](0086-signing-in-without-a-token.md) (a new server needs no invitation; a member's may be sent and lasts a day; its page says whom it is for). Amends [ADR 12](0012-remembered-devices.md).
 
 ## Context
 

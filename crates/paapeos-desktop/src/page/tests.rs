@@ -7,6 +7,7 @@ fn i18n() -> I18n {
 fn sign_in(code: &str, uri: &str, qr: Option<&str>) -> Screen {
     Screen::SignIn {
         user_code: code.into(),
+        verification: None,
         verification_uri: uri.into(),
         qr_svg: qr.map(Into::into),
         expires_in: 600,
@@ -24,6 +25,24 @@ fn a_server_that_began_to_ask_for_a_sign_in_says_so_with_the_code() {
     }
     let html = render(&screen, &i18n(), Lang::En);
     assert!(html.contains(said) && html.contains("BCDF-GHJK"), "{html}");
+}
+
+#[test]
+fn the_verification_code_stands_beside_the_code_when_the_server_sends_one() {
+    let mut screen = sign_in("BCDF-GHJK", "https://paapeos.homelab.example/device", None);
+    assert!(!render(&screen, &i18n(), Lang::En).contains("Verification code"));
+    if let Screen::SignIn { verification, .. } = &mut screen {
+        *verification = Some("482 913".into());
+    }
+    for (lang, name) in [
+        (Lang::En, "Verification code"),
+        (Lang::Pt, "Código de verificação"),
+        (Lang::Es, "Código de verificación"),
+    ] {
+        let html = render(&screen, &i18n(), lang);
+        assert!(html.contains(">482 913<") && html.contains(name), "{html}");
+        assert!(html.contains(">BCDF-GHJK<"), "{html}");
+    }
 }
 
 #[test]

@@ -116,9 +116,13 @@ impl SettingsPart {
 /// How many earlier versions the history keeps.
 pub const HISTORY_KEPT: usize = 100;
 
-/// The theme every interface starts from when `[interface] theme` is not
-/// set: the reader's system decides between light and dark.
+/// The value of `[interface] theme` that lets the reader's device decide
+/// between light and dark.
 pub const AUTO_THEME: &str = "auto";
+
+/// The theme every interface starts from when `[interface] theme` is not
+/// set (ADR 86).
+pub const DEFAULT_THEME: &str = "cyberpunk";
 
 /// Section ids that cannot be hidden: the overview is where everyone lands.
 const ALWAYS_SHOWN: [&str; 1] = ["overview"];
@@ -129,7 +133,8 @@ const ALWAYS_SHOWN: [&str; 1] = ["overview"];
 #[serde(deny_unknown_fields)]
 pub struct Interface {
     /// The default theme: `auto` or the id of a built-in theme of the shell
-    /// (`light`, `dark`, `cyberpunk`...).
+    /// (`light`, `dark`, `cyberpunk`...). [`Interface::default_theme`]
+    /// answers the one in force.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub theme: Option<String>,
     /// The order and visibility of sections, by section id.
@@ -157,6 +162,13 @@ pub fn valid_theme(theme: &str) -> bool {
 }
 
 impl Interface {
+    /// The id of the theme every page starts from: the one set, else
+    /// [`DEFAULT_THEME`].
+    #[must_use]
+    pub fn default_theme(&self) -> &str {
+        self.theme.as_deref().unwrap_or(DEFAULT_THEME)
+    }
+
     /// Checks the theme and that every section named is a built-in or a
     /// declared one.
     ///
@@ -307,8 +319,9 @@ pub struct Overlay {
     pub access: BTreeMap<String, Rule>,
 }
 
-/// What the overlay says about one person (ADR 44). Never a token, a hash
-/// or anything else that lets someone in.
+/// What the overlay says about one person (ADR 44). Never a token or a
+/// hash. Their accounts let in only who the identity provider says holds
+/// one of them (ADR 84).
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct PersonChange {
@@ -322,6 +335,10 @@ pub struct PersonChange {
     /// readers name them; `None` leaves the file's lists.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub sees: Option<Vec<String>>,
+    /// Exactly their accounts at the identity provider (ADR 84); `None`
+    /// leaves the file's.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub accounts: Option<Vec<String>>,
     /// Taken out of the roster, their token, their sections and their
     /// accounts with them.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
@@ -703,6 +720,13 @@ fn merge_person(
         if let Some(display) = &change.display {
             entry.insert("display".into(), to_value(display)?);
         }
+        if let Some(accounts) = &change.accounts {
+            entry.insert("accounts".into(), to_value(accounts)?);
+        } else if change.generation.is_some_and(|generation| generation != 0) {
+            // The accounts the file gives are those of the person who had
+            // this name before: they never let that one in as this one.
+            entry.remove("accounts");
+        }
         if let Some(generation) = change.generation {
             entry.insert("generation".into(), to_value(&generation)?);
         }
@@ -854,6 +878,19 @@ pub fn view(table: &toml::Table) -> BTreeMap<String, String> {
             );
             if let Some(display) = &person.display {
                 line.insert("display".into(), toml::Value::String(display.clone()));
+            }
+            if !person.accounts.is_empty() {
+                line.insert(
+                    "accounts".into(),
+                    toml::Value::Array(
+                        person
+                            .accounts
+                            .iter()
+                            .cloned()
+                            .map(toml::Value::String)
+                            .collect(),
+                    ),
+                );
             }
             if !person.sees.is_empty() {
                 line.insert(

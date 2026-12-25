@@ -21,7 +21,7 @@ use paapeos_app::settings::{Apply, Prepared, Probe};
 use paapeos_app::Service;
 use paapeos_core::async_trait;
 use paapeos_core::model::Health;
-use paapeos_core::ports::{AuditLog, HealthHistory, StateStore};
+use paapeos_core::ports::{AuditLog, HealthHistory, MeasureHistory, StateStore};
 use paapeos_core::presentation::i18n::I18n;
 use paapeos_core::presentation::ui::Target;
 use paapeos_core::sections::SectionCatalog;
@@ -47,6 +47,8 @@ pub(crate) struct Runtime {
     pub audit: Arc<dyn AuditLog>,
     /// The health history.
     pub history: Arc<dyn HealthHistory>,
+    /// A day and a month of a few numbers.
+    pub measures: Arc<dyn MeasureHistory>,
     /// Study decks and cards.
     pub study: Arc<dyn paapeos_core::study::StudyStore>,
     /// Coordination between the speed test action and its worker.
@@ -63,6 +65,8 @@ pub(crate) struct Runtime {
     pub comms: Option<Arc<Comms>>,
     /// The machine pool, when on.
     pub pool: Option<Arc<Pool>>,
+    /// The programs kept for devices, also while updates are off (ADR 59).
+    pub programs: Option<Arc<paapeos_app::updates::Programs>>,
     /// Updates, when on (ADR 34).
     pub updates: Option<Arc<paapeos_app::updates::Updates>>,
     /// Whether installed apps are on: they learn of services at start.
@@ -122,6 +126,7 @@ impl Runtime {
             .with_study(self.study.clone())
             .with_audit(self.audit.clone())
             .with_history(self.history.clone(), self.state_settings.retention())
+            .with_measures(self.measures.clone())
             .with_shell(Arc::new(paapeos_app::shell::Shell::new(self.state.clone())))
             .with_studio(studio)
             .with_notifier(self.notifier.clone())
@@ -170,6 +175,9 @@ impl Runtime {
         }
         if let Some(pool) = &self.pool {
             service = service.with_pool(pool.clone());
+        }
+        if let Some(programs) = &self.programs {
+            service = service.with_programs(programs.clone());
         }
         if let Some(updates) = &self.updates {
             service = service.with_updates(updates.clone());
@@ -266,6 +274,9 @@ impl Apply for Applier {
         use paapeos_core::model::{Principal, Role};
         let auth = &self.0.auth;
         let current = auth.roster();
+        // Who signs in with an account at the identity provider gets in
+        // again by it, not by a session: that one may end with this change.
+        let linked = auth.operators_linked(roster);
         auth.sessions(&Principal {
             name: String::new(),
             role: Role::Operator,
@@ -275,11 +286,13 @@ impl Apply for Applier {
         .into_iter()
         .filter_map(|session| {
             let name = session.principal.name;
-            (session.principal.role == Role::Operator
+            (!session.origin.starts_with("oidc:")
+                && session.principal.role == Role::Operator
                 && roster.role(&name) == Some(Role::Operator)
                 && current.access_generation(&name) == roster.access_generation(&name))
             .then_some(name)
         })
+        .chain(linked)
         .collect()
     }
 

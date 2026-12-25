@@ -9,7 +9,7 @@
 use super::sso::{moving_on, place, Peer};
 use crate::auth::{Caller, Via};
 use crate::controllers::pages::not_found;
-use crate::{cookie_value, page, percent_encode, views, Shared};
+use crate::{cookie_value, gate_view, page, percent_encode, Shared};
 use axum::extract::{ConnectInfo, Query, RawQuery, Request, State};
 use axum::http::{header, HeaderMap, HeaderName, HeaderValue, StatusCode, Uri};
 use axum::middleware::Next;
@@ -413,15 +413,15 @@ pub(crate) async fn go_on(
     };
     let cx = state.ctx(&headers, &caller, None);
     let Some(to) = apps.destination(&query.to) else {
-        return (StatusCode::NOT_FOUND, page(views::forward_unknown(&cx))).into_response();
+        return (StatusCode::NOT_FOUND, page(gate_view::forward_unknown(&cx))).into_response();
     };
     if query.problem.is_some() {
-        let markup = views::forward_cookie(&cx, &to.entry.host, &to.address());
+        let markup = gate_view::forward_cookie(&cx, &to.entry.host, &to.address());
         return (StatusCode::BAD_REQUEST, page(markup)).into_response();
     }
     let go_on_to = |url: &str| {
         moving_on(
-            page(views::forward_continuing(&cx, to.entry.shown(), url)),
+            page(gate_view::forward_continuing(&cx, to.entry.shown(), url)),
             url,
         )
     };
@@ -441,7 +441,7 @@ pub(crate) async fn go_on(
     };
     if !granted(&state, who, to.entry) {
         let again = format!("/login?next={}", percent_encode(&own));
-        let markup = views::forward_denied(&cx, to.entry.shown(), &shown(&state, who), &again);
+        let markup = gate_view::forward_denied(&cx, to.entry.shown(), &shown(&state, who), &again);
         return (StatusCode::FORBIDDEN, page(markup)).into_response();
     }
     if !is_random(&query.attempt) {

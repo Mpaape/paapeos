@@ -1,6 +1,7 @@
 #![doc = include_str!("../README.md")]
 
 mod compose;
+mod local;
 mod service;
 mod settings;
 
@@ -39,7 +40,7 @@ struct Cli {
         long,
         short,
         env = "PAAPEOS_CONFIG",
-        default_value = "/etc/paapeos/config.toml"
+        default_value = local::DEFAULT_CONFIG
     )]
     config: PathBuf,
     /// Validate the configuration file and exit.
@@ -62,6 +63,19 @@ enum Command {
     Token {
         #[command(subcommand)]
         action: TokenAction,
+    },
+    /// Let a device in from the server itself. On a server whose
+    /// administrator never signed in, the device becomes one; otherwise it
+    /// is for a user who exists, with their own role. The device shows a
+    /// verification code. Run it on the server, as its account or as root.
+    Approve {
+        /// The verification code shown on the device; asked for when absent
+        /// and there is a terminal. A wrong one ends the requests that wait.
+        #[arg(value_name = "CODE")]
+        code: Option<String>,
+        /// The user the device is for.
+        #[arg(long, value_name = "NAME")]
+        user: Option<String>,
     },
     /// Install paapeOS as a service of this system (systemd or `OpenRC` on
     /// Linux, launchd on macOS, a Windows service) and start it. A new
@@ -214,6 +228,16 @@ async fn serve(
     let file: toml::Table = toml::from_str(&raw)
         .map_err(|error| paapeos_core::config::ConfigError::Parse(error.to_string()))?;
     let file_settings = Settings::from_table(file.clone())?;
+    if let Some(Command::Approve { code, user }) = &cli.command {
+        let end = local::approve(
+            &file_settings.state,
+            &file_settings.server,
+            code.as_deref(),
+            user.as_deref(),
+        )
+        .await?;
+        std::process::exit(end);
+    }
     if let Some(Command::Settings { action }) = &cli.command {
         return settings_command(action, &file_settings).await;
     }
@@ -226,13 +250,21 @@ async fn serve(
         pool_kubernetes,
         uses_legacy_providers,
         policy,
-        people: _,
+        people,
     } = file_settings.clone();
     if uses_legacy_providers {
         tracing::warn!("{}: {}", cli.config.display(), legacy::DEPRECATION);
     }
     let (_, services) = registry::build(&config.services, &http).map_err(anyhow::Error::msg)?;
     let auth = Auth::from_settings(&auth_settings).map_err(anyhow::Error::msg)?;
+    // Without a token the first administrator is let in by `paaped approve`
+    // and kept in the state (ADR 86).
+    anyhow::ensure!(
+        auth.mode() != AuthMode::Token
+            || auth.token_count() > 0
+            || state_settings.path.is_some(),
+        "auth.mode is \"token\" with no [[auth.tokens]] and no [state] path: nobody could sign in. Set [state] path"
+    );
     let public_base = server.public_base().map_err(anyhow::Error::msg)?;
     // Single sign-on: checked here, secret file included, so `--check`
     // catches a mistake; the provider itself is only reached when someone
@@ -280,7 +312,17 @@ async fn serve(
         &http,
     )
     .map_err(|error| anyhow::anyhow!("[updates]: {error}"))?;
-    let warnings = config_warnings(&config, &services, state_settings.path.is_some());
+    let mut warnings = config_warnings(&config, &services, state_settings.path.is_some());
+    if cli.check {
+        // Only a warning: people may have accounts given in Settings, which
+        // this does not read. The server itself refuses to start.
+        warnings.extend(
+            auth_settings
+                .oidc
+                .as_ref()
+                .and_then(|oidc| oidc.lets_somebody_in(&people).err()),
+        );
+    }
     for warning in &warnings {
         tracing::warn!("{}: {warning}", cli.config.display());
     }
@@ -334,7 +376,20 @@ async fn serve(
     if ignored.is_some() && !people_only.is_empty() {
         effective = merged_settings(&file, &people_only, &http).map_err(anyhow::Error::msg)?;
     }
+    let (command, key_file) = local::prepare(&state_settings, &server, &cli.config);
+    let line = command.lines.first().map(|line| line.line.clone());
+    if let Some(oidc) = &auth_settings.oidc {
+        let empty = oidc.lets_somebody_in(&effective.people);
+        // Accounts may have been given, and taken out again, in Settings:
+        // what was changed there never keeps the server from starting.
+        match (empty, loaded.overlay.people.is_empty()) {
+            (Err(error), true) => anyhow::bail!("{error}"),
+            (Err(error), false) => tracing::warn!("{error}"),
+            (Ok(()), _) => {}
+        }
+    }
     let mut auth = auth
+        .with_command(command)
         .with_sessions(
             // Answered from memory: a reverse proxy asks for the session at
             // every request to an application (ADR 85).
@@ -347,18 +402,25 @@ async fn serve(
     // The people of the house: the file's, with the settings changed here
     // over them (ADR 44). Replaced at every save that applies.
     auth.set_roster(effective.people.clone());
-    // What a person removed or changed while the server was down held is
-    // ended now, not only refused.
-    auth.reconcile_roster_access("settings").await;
     if let Some((config, provider)) = sso {
         tracing::info!(issuer = %config.issuer, "[auth.oidc] single sign-on is on");
-        auth = auth.with_sso(Sso::new(
+        let sso = Sso::new(
             config,
             Arc::new(provider),
             stores.audit.clone(),
             stores.state.clone(),
-        ));
+        );
+        sso.recall_accounts().await.map_err(|error| {
+            anyhow::anyhow!("[auth.oidc]: the accounts people signed in with: {error}")
+        })?;
+        auth = auth.with_sso(sso);
     }
+    // What a person removed or changed while the server was down held is
+    // ended now, not only refused. After single sign-on is known, so that an
+    // account taken out of the file is forgotten too, and does not sign in
+    // again if its address is ever listed for somebody else (ADR 84).
+    auth.reconcile_roster_access("settings").await;
+    auth.remember_setup().await;
     match auth.mode() {
         AuthMode::Open => tracing::warn!(
             tokens = auth.token_count(),
@@ -572,8 +634,35 @@ async fn serve(
         tokio::spawn(schedule(pool.clone()));
         pool_built = Some(pool);
     }
+    // What the server keeps for its devices is beside the state file; what a
+    // stopped server left there is removed before a run it left is finished
+    // or undone (ADR 59).
+    let keeps_clients = config.updates.keep_clients && state_settings.path.is_some();
+    let mut programs_built = None;
+    if config.updates.enabled || keeps_clients {
+        let programs = Arc::new(paapeos_app::updates::Programs::new(
+            stores.state.clone(),
+            paapeos_app::updates::Looks::new(stores.state.clone(), env!("CARGO_PKG_VERSION")),
+            updates_indexes.clone(),
+            state_settings.path.as_ref().map(|path| {
+                let mut directory = path.clone().into_os_string();
+                directory.push(".programs");
+                directory.into()
+            }),
+        ));
+        if let Err(error) = programs.sweep().await {
+            tracing::warn!(%error, "[updates]: what was left of the programs kept was not removed");
+        }
+        if keeps_clients {
+            tokio::spawn(keep_the_client(
+                programs.clone(),
+                Duration::from_secs(config.updates.index_hours.max(1) * 3600),
+            ));
+        }
+        programs_built = Some(programs);
+    }
     let mut updates_running = None;
-    if config.updates.enabled {
+    if let (true, Some(programs)) = (config.updates.enabled, &programs_built) {
         if !stores.persistent {
             tracing::warn!(
                 "[updates] is on but [state] has no path: the journal of runs is lost on restart, so a run the server stopped in the middle cannot be finished or undone"
@@ -606,22 +695,6 @@ async fn serve(
                 "apps".to_string(),
                 Arc::new(paapeos_app::updates::AppsInventory::new(apps.clone())),
             ));
-        }
-        // What the server keeps for the house's devices is beside the state
-        // file; what a stopped server left there is removed before a run it
-        // left is finished or undone (ADR 59).
-        let programs = Arc::new(paapeos_app::updates::Programs::new(
-            stores.state.clone(),
-            paapeos_app::updates::Looks::new(stores.state.clone(), env!("CARGO_PKG_VERSION")),
-            updates_indexes.clone(),
-            state_settings.path.as_ref().map(|path| {
-                let mut directory = path.clone().into_os_string();
-                directory.push(".programs");
-                directory.into()
-            }),
-        ));
-        if let Err(error) = programs.sweep().await {
-            tracing::warn!(%error, "[updates]: what was left of the programs kept was not removed");
         }
         inventories.push((
             "programs".to_string(),
@@ -666,7 +739,7 @@ async fn serve(
             Arc::new(SystemClock),
         )
         .with_version(env!("CARGO_PKG_VERSION"))
-        .with_programs(programs);
+        .with_programs(programs.clone());
         if let Some(comms) = &comms_built {
             updates = updates.with_comms(comms.clone());
         }
@@ -696,6 +769,7 @@ async fn serve(
         state: stores.state.clone(),
         audit: stores.audit.clone(),
         history: stores.history.clone(),
+        measures: stores.measures.clone(),
         study: stores.study.clone(),
         speedtest: Arc::new(paapeos_app::speedtest::SpeedTestHandle::new()),
         renewals: Arc::default(),
@@ -704,6 +778,7 @@ async fn serve(
         apps,
         comms: comms_built,
         pool: pool_built,
+        programs: programs_built,
         updates: updates_running,
         app_platform: config.app_platform.enabled,
         settings: std::sync::OnceLock::new(),
@@ -751,6 +826,10 @@ async fn serve(
         .await
         .with_context(|| format!("cannot listen on {listen}"))?;
     tracing::info!(%listen, version = env!("CARGO_PKG_VERSION"), "paapeOS is serving");
+    if let Some(line) = line.filter(|_| runtime.auth.in_setup()) {
+        let address = public_base.unwrap_or_else(|| format!("http://{listen}"));
+        tracing::info!(%address, %line, "no administrator has signed in yet: open the address, then run the line on the server");
+    }
     if let Ok(mut current) = runtime.current.write() {
         *current = Some(state.service.clone());
     }
@@ -764,6 +843,7 @@ async fn serve(
     axum::serve(listener, app)
         .with_graceful_shutdown(stop)
         .await?;
+    drop(key_file);
     Ok(())
 }
 
@@ -1018,6 +1098,35 @@ async fn look_for_updates(updates: Arc<paapeos_app::updates::Updates>) {
     loop {
         ticker.tick().await;
         updates.tick().await;
+    }
+}
+
+/// After how long a client that could not be kept is tried again.
+const CLIENT_RETRY: Duration = Duration::from_secs(3600);
+
+/// Keeps the project's Android client at this server's version (ADR 86): at
+/// start, then every `every`, and sooner while it could not be.
+async fn keep_the_client(programs: Arc<paapeos_app::updates::Programs>, every: Duration) {
+    let mut told = false;
+    loop {
+        let key = paapeos_app::screens::programs::ANDROID_KEY;
+        let wait = match programs.keep_own(key).await {
+            Ok(downloaded) => {
+                if downloaded {
+                    tracing::info!("the Android application of this version is kept for devices");
+                }
+                told = false;
+                every
+            }
+            Err(error) => {
+                // Once: a server with no way out would say it every hour.
+                if !std::mem::replace(&mut told, true) {
+                    tracing::warn!(%error, "[updates] keep_clients: the Android application is not kept here yet; /get leads to the project's release");
+                }
+                every.min(CLIENT_RETRY)
+            }
+        };
+        tokio::time::sleep(wait).await;
     }
 }
 

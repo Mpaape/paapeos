@@ -3,7 +3,7 @@
 use crate::comms as outbox;
 use crate::platform;
 use crate::pool::{self as records, inverted, within, Entry, Table, Tables, TablesMut};
-use crate::{health_code, health_from};
+use crate::{health_code, health_from, series};
 use paapeos_core::apps::{AppId, AppRecord, ManifestRevision};
 use paapeos_core::async_trait;
 use paapeos_core::comms::{
@@ -19,7 +19,8 @@ use paapeos_core::pool::{
 use paapeos_core::ports::OutboxStore;
 use paapeos_core::ports::{AppStore, EventLog, NotificationStore};
 use paapeos_core::ports::{
-    AuditLog, HealthHistory, MachineRegistry, ProviderResult, SessionStore, StateStore, TaskStore,
+    AuditLog, HealthHistory, MachineRegistry, MeasureKey, ProviderResult, Resolution, SessionStore,
+    StateStore, TaskStore, MEASURE_KEYS,
 };
 use paapeos_core::session::SessionRecord;
 use std::collections::{BTreeMap, VecDeque};
@@ -41,6 +42,8 @@ struct Inner {
     audit_seq: u64,
     /// (service id, unix seconds) → health code.
     history: BTreeMap<(String, u64), u8>,
+    /// (thing, measure, resolution) → a ring of means.
+    measures: BTreeMap<(String, u8, u8), Vec<u8>>,
     /// Session id → session.
     sessions: BTreeMap<String, SessionRecord>,
     /// The pool's tables.
@@ -170,6 +173,12 @@ impl MemoryStore {
         self.inner
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+
+    /// The bytes the series of numbers take.
+    #[cfg(test)]
+    pub(crate) fn measure_bytes(&self) -> usize {
+        self.lock().measures.values().map(Vec::len).sum()
     }
 
     /// Reads the pool's tables.
@@ -331,6 +340,67 @@ impl HealthHistory for MemoryStore {
         let count = inner.history.len();
         inner.history.retain(|(_, unix), _| *unix >= before);
         Ok(count - inner.history.len())
+    }
+}
+
+#[async_trait]
+// By its path: in scope, its `record` and `recent` clash with the others'.
+impl paapeos_core::ports::MeasureHistory for MemoryStore {
+    async fn record(&self, samples: &[(MeasureKey, f32)], at: u64) -> ProviderResult<()> {
+        let mut inner = self.lock();
+        for (key, value) in samples {
+            let measure = series::measure_code(key.measure);
+            for resolution in [Resolution::Quarter, Resolution::Day] {
+                let code = series::resolution_code(resolution);
+                let row = (key.thing.clone(), measure, code);
+                let old = inner.measures.get(&row).map(Vec::as_slice);
+                let new = old.is_none();
+                let Some(ring) = series::add(old, resolution, at, *value) else {
+                    continue;
+                };
+                // A series is a row of each resolution.
+                let full = inner.measures.len() / 2 >= MEASURE_KEYS;
+                if new && full && resolution == Resolution::Quarter {
+                    break;
+                }
+                inner.measures.insert(row, ring);
+            }
+        }
+        Ok(())
+    }
+
+    async fn recent(
+        &self,
+        key: &MeasureKey,
+        resolution: Resolution,
+        at: u64,
+    ) -> ProviderResult<Vec<Option<f32>>> {
+        let row = (
+            key.thing.clone(),
+            series::measure_code(key.measure),
+            series::resolution_code(resolution),
+        );
+        let inner = self.lock();
+        let ring = inner.measures.get(&row).map(Vec::as_slice);
+        Ok(series::read(ring, resolution, at))
+    }
+
+    async fn forget_older(&self, now: u64) -> ProviderResult<usize> {
+        let mut inner = self.lock();
+        let days = series::resolution_code(Resolution::Day);
+        let old: Vec<(String, u8)> = inner
+            .measures
+            .iter()
+            .filter(|((_, _, resolution), ring)| *resolution == days && series::stale(ring, now))
+            .map(|((thing, measure, _), _)| (thing.clone(), *measure))
+            .collect();
+        for (thing, measure) in &old {
+            for resolution in [Resolution::Quarter, Resolution::Day] {
+                let code = series::resolution_code(resolution);
+                inner.measures.remove(&(thing.clone(), *measure, code));
+            }
+        }
+        Ok(old.len())
     }
 }
 

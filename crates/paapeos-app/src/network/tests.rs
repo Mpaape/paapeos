@@ -310,7 +310,7 @@ impl AccessPath for Mesh {
     async fn endpoint(&self) -> ProviderResult<Option<paapeos_core::network::access::Endpoint>> {
         Ok(Some(paapeos_core::network::access::Endpoint {
             host: "vpn.example.org".into(),
-            addresses: vec!["192.168.1.9".parse().unwrap()],
+            addresses: vec!["192.168.77.9".parse().unwrap()],
         }))
     }
     async fn enrol(&self, device: &str) -> ProviderResult<Enrolment> {

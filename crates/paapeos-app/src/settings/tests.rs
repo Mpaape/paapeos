@@ -400,6 +400,7 @@ fn add(name: &str, role: Role) -> Edit {
         display: None,
         role: Some(role),
         sees: None,
+        accounts: None,
         new: true,
     }
 }
@@ -410,6 +411,7 @@ fn set_role(name: &str, role: Role) -> Edit {
         display: None,
         role: Some(role),
         sees: None,
+        accounts: None,
         new: false,
     }
 }
@@ -463,6 +465,106 @@ async fn a_name_given_again_or_brought_back_is_never_a_generation_of_before() {
     assert!(![0, first, second].contains(&third), "{third}");
 }
 
+fn accounts(name: &str, listed: &[&str]) -> Edit {
+    Edit::Person {
+        name: name.into(),
+        display: None,
+        role: None,
+        sees: None,
+        accounts: Some(listed.iter().map(|one| (*one).to_string()).collect()),
+        new: false,
+    }
+}
+
+#[tokio::test]
+async fn the_accounts_of_a_person_are_theirs_alone_also_when_history_goes_back() {
+    let (settings, _store) = house();
+    let ops = operator();
+    let of = |settings: &Settings| roster(settings).get("ana").unwrap().accounts.clone();
+    let save = |version: u64, edit: Edit| settings.save(&ops, version, edit, false);
+    save(0, add("ana", Role::Member)).await.unwrap();
+    let saved = save(1, accounts("ana", &[" Ana@Example.com "]))
+        .await
+        .unwrap();
+    assert_eq!(saved.changes[0].key, "people.ana");
+    assert_eq!(of(&settings), ["ana@example.com"]);
+    for wrong in ["ana", "ana@example.com bo@example.com"] {
+        match save(2, accounts("ana", &[wrong])).await {
+            Err(SettingsError::Refused(refusal)) => assert_eq!(refusal.field, "accounts"),
+            other => panic!("{wrong}: {other:?}"),
+        }
+    }
+    // One of another person's is refused, whoever asks.
+    match save(2, accounts("ops", &["ANA@example.com"])).await {
+        Err(SettingsError::Invalid(why)) => {
+            assert!(why.contains("people.ana.accounts"), "{why}");
+        }
+        other => panic!("{other:?}"),
+    }
+    // Removed, and somebody else is given the name.
+    save(2, Edit::RemovePerson { name: "ana".into() })
+        .await
+        .unwrap();
+    save(3, add("ana", Role::Viewer)).await.unwrap();
+    assert!(of(&settings).is_empty());
+    save(4, accounts("ana", &["other.ana@example.com"]))
+        .await
+        .unwrap();
+    // Going back to when the first ana had her account does not open the
+    // name to her.
+    save(5, Edit::Restore { version: 2 }).await.unwrap();
+    assert_eq!(of(&settings), ["other.ana@example.com"]);
+    save(6, accounts("ana", &[])).await.unwrap();
+    assert!(of(&settings).is_empty());
+}
+
+#[tokio::test]
+async fn a_cookie_alone_lets_no_account_in_however_it_asks() {
+    let (settings, _store) = house();
+    let ops = operator();
+    save_as(&settings, 0, add("ana", Role::Member)).await;
+    save_as(&settings, 1, accounts("ana", &["ana@example.com"])).await;
+    save_as(&settings, 2, accounts("ana", &[])).await;
+    let alone = || AuditContext::new(AuditVia::Web, None).with_cookie_alone(true);
+    let mut new = add("bo", Role::Member);
+    if let Edit::Person { accounts, .. } = &mut new {
+        *accounts = Some(vec!["bo@example.com".into()]);
+    }
+    for edit in [
+        accounts("ana", &["other@example.com"]),
+        new,
+        Edit::Restore { version: 2 },
+    ] {
+        for dry_run in [true, false] {
+            let asked = settings.save(&ops, 3, edit.clone(), dry_run);
+            // Also from inside another context, as MCP makes one.
+            let inner = async { within(AuditContext::new(AuditVia::Mcp, None), asked).await };
+            let refused = within(alone(), inner).await;
+            assert_eq!(refused.unwrap_err(), SettingsError::Unproven, "{edit:?}");
+        }
+    }
+    assert_eq!(settings.current().version, 3);
+    // What lets nobody in asks for nothing: a person with no account, and
+    // an account taken out or kept.
+    let ana = accounts("ana", &["ana@example.com"]);
+    save_as(&settings, 3, ana).await;
+    let mut renamed = accounts("ana", &["ana@example.com"]);
+    if let Edit::Person { display, .. } = &mut renamed {
+        *display = Some("Ana".into());
+    }
+    let allowed = [renamed, add("bo", Role::Member), accounts("ana", &[])];
+    for (version, edit) in (4..).zip(allowed) {
+        let asked = settings.save(&ops, version, edit.clone(), false);
+        let saved = within(alone(), asked).await;
+        assert!(saved.is_ok(), "{edit:?}: {saved:?}");
+    }
+}
+
+async fn save_as(settings: &Settings, version: u64, edit: Edit) {
+    let saved = settings.save(&operator(), version, edit, false).await;
+    saved.unwrap();
+}
+
 #[tokio::test]
 async fn a_person_is_added_renamed_given_a_role_and_removed_and_each_step_is_audited() {
     let (settings, store) = house();
@@ -495,6 +597,7 @@ async fn a_person_is_added_renamed_given_a_role_and_removed_and_each_step_is_aud
                 display: Some("Ana Souza".into()),
                 role: None,
                 sees: Some(vec!["money".into()]),
+                accounts: None,
                 new: false,
             },
             false,
@@ -1348,7 +1451,26 @@ async fn the_text_of_a_rule_is_told_to_an_operator_person_alone() {
         assert!(!told.to_string().contains("ana"), "{told}");
     }
 
-    // The same entries of the audit log.
+    // The same entries of the audit log, and those with the address somebody
+    // signed in with (ADR 84).
+    for (action, actor, target) in [
+        ("sso_account_bound", "ana", "ana@example.com from 192.0.2.7"),
+        ("sso_account_unlinked", "ops", "ana@example.com of ana"),
+        ("sso.sign_in", "eve@example.net", "https://id.example.com"),
+    ] {
+        let event = AuditEvent {
+            id: String::new(),
+            at: time::rfc3339(1),
+            actor: actor.into(),
+            action: action.into(),
+            target: target.into(),
+            outcome: AuditOutcome::Succeeded,
+            operation: None,
+            via: None,
+            reason: None,
+        };
+        store.record(event).await.unwrap();
+    }
     let whole = Arc::into_inner(serving(&settings)).unwrap();
     let whole = Arc::new(whole.with_audit(store.clone()));
     let read = |name: &str, role, kind, target: Option<&str>| {
@@ -1378,6 +1500,8 @@ async fn the_text_of_a_rule_is_told_to_an_operator_person_alone() {
     assert!(all.iter().any(|event| event.actor == "helper"
         && event.target.starts_with("access.services.wiki: ")
         && event.target.contains("ana")));
+    let addresses = format!("{all:?}").matches("@example.").count();
+    assert_eq!(addresses, 3, "{all:?}");
     for (name, role, kind) in [
         ("helper", Role::Operator, ActorKind::Agent),
         ("ops/phone", Role::Operator, ActorKind::Client),
@@ -1387,6 +1511,7 @@ async fn the_text_of_a_rule_is_told_to_an_operator_person_alone() {
         let text = format!("{events:?}");
         assert!(!text.contains("access."), "{name}: {text}");
         assert!(!text.contains("operate"), "{name}: {text}");
+        assert!(!text.contains('@'), "{name}: {text}");
         // Nor does asking for the key find it.
         let found = read(name, role, kind, Some("access.services")).await;
         assert!(found.is_empty(), "{name}: {found:?}");
@@ -1396,4 +1521,110 @@ async fn the_text_of_a_rule_is_told_to_an_operator_person_alone() {
                 .any(|event| event.actor == "helper" && event.target == "access"));
         }
     }
+}
+
+#[tokio::test]
+async fn the_first_administrator_is_added_where_there_was_none() {
+    let server = Principal {
+        name: "server".into(),
+        role: Role::Operator,
+    };
+    let (settings, store, _) = setup_with("[auth]\nmode = \"token\"\n", Policy::default());
+    // Without a way in for an operator nobody is added from Settings.
+    let from_settings = settings
+        .admit_person(&server, "Ana Lúcia", Role::Operator, false)
+        .await;
+    assert!(matches!(from_settings, Err(SettingsError::Refused(_))));
+    let name = settings
+        .admit_person(&server, "Ana Lúcia", Role::Operator, true)
+        .await
+        .unwrap();
+    assert_eq!(name, "ana-lucia");
+    let roster = Roster::from_table(&settings.merged()).unwrap();
+    let ana = roster.get(&name).unwrap();
+    assert_eq!((ana.shown(), ana.role), ("Ana Lúcia", Role::Operator));
+    assert_eq!(ana.generation, 1, "nobody before them held what is theirs");
+    let events = store.recent(10).await.unwrap();
+    assert!(events
+        .iter()
+        .any(|e| e.actor == "server" && e.target.contains("people.ana-lucia")));
+    // Another of the name, and one whose letters no name may hold.
+    // Nobody is recorded as the audit log records the server.
+    for (shown, expected) in [
+        ("ana lucia", "ana-lucia-2"),
+        ("\u{5c71}", "user"),
+        ("Server", "server-2"),
+        ("anonymous", "anonymous-2"),
+    ] {
+        let name = settings
+            .admit_person(&server, shown, Role::Member, true)
+            .await
+            .unwrap();
+        assert_eq!(name, expected);
+    }
+}
+
+/// ADR 86: a device let in today could otherwise make, as a person of the
+/// roster, the administrator it may not admit, or take the owner out.
+#[tokio::test]
+async fn a_device_let_in_today_changes_nobodys_authority_and_still_adds_a_member() {
+    let (settings, store) = house();
+    let person = |name: &str, role: Option<Role>, new: bool| Edit::Person {
+        name: name.into(),
+        display: None,
+        role,
+        sees: None,
+        accounts: None,
+        new,
+    };
+    for (before, name, role) in [(0, "kim", Role::Operator), (1, "eva", Role::Viewer)] {
+        let added = person(name, Some(role), true);
+        settings
+            .save(&operator(), before, added, false)
+            .await
+            .unwrap();
+    }
+    let today = crate::sessions::FirstDay {
+        since: time::now_unix(),
+    };
+    let context = AuditContext::new(AuditVia::Web, None).with_first_day(Some(today));
+    let member = person("ana", Some(Role::Member), true);
+    let version = within(
+        context.clone(),
+        settings.save(&operator(), 2, member, false),
+    )
+    .await
+    .unwrap()
+    .version;
+    for edit in [
+        person("bo", Some(Role::Operator), true),
+        person("bo", Some(Role::Viewer), true),
+        person("ana", Some(Role::Operator), false),
+        person("eva", Some(Role::Member), false),
+        Edit::RemovePerson { name: "eva".into() },
+        Edit::Reset {
+            key: "people.eva".into(),
+        },
+        Edit::Restore { version: 1 },
+    ] {
+        let told = format!("{edit:?}");
+        let refused = within(
+            context.clone(),
+            settings.save(&operator(), version, edit, false),
+        )
+        .await;
+        assert!(
+            matches!(&refused, Err(SettingsError::Forbidden(why)) if why.contains("added today")),
+            "{told}: {refused:?}"
+        );
+    }
+    let eva = operator();
+    let as_reader = settings.admit_person(&eva, "Bo", Role::Viewer, false);
+    let as_reader = within(context, as_reader).await;
+    assert!(matches!(as_reader, Err(SettingsError::Forbidden(_))));
+    assert_eq!(load(store.as_ref()).await.unwrap().version, version);
+    // Another device of theirs does it, and undoing takes out who was added.
+    settings.remove_admitted(&operator(), "ana").await.unwrap();
+    let roster = Roster::from_table(&settings.merged()).unwrap();
+    assert!(roster.get("ana").is_none() && roster.get("eva").is_some());
 }

@@ -14,7 +14,7 @@ use std::collections::BTreeMap;
 use std::net::SocketAddr;
 use std::sync::Mutex;
 use std::time::Duration;
-use support::house::{browser_of, hidden};
+use support::house::{browser, browser_of, hidden};
 use support::{Lab, LabOptions};
 use tokio_tungstenite::tungstenite::protocol::Role;
 use tokio_tungstenite::tungstenite::Message;
@@ -316,6 +316,9 @@ async fn proofs(product: &str) {
     assert_eq!(api.status, 200);
     assert!(!api.body.contains("mallory"), "{}", api.body);
     assert!(api.told("remote-").is_empty(), "{}", api.body);
+
+    // The server is set up: an administrator is signed in (ADR 86).
+    browser(&lab, support::OPERATOR_TOKEN).await;
 
     // ---- Signed in at the server, through the proxy.
     let eva = Browser::new();

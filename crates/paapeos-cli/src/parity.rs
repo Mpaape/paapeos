@@ -88,9 +88,15 @@ const FILES: &str = "the files tab shows your roots; paapeos files ls opens a fo
 
 /// Why writing decks and cards is a command only.
 const STUDY: &str = "the interface opens, reviews and deletes a deck, but has no text box; paapeos study new, add and delete-card";
+/// Why the home's answers about other devices have no place in the terminal.
+const HOME: &str = "a person answers on the home of a browser they signed in with, never a program";
+
 /// Why the programs kept for devices are a command only.
 const PROGRAMS: &str =
     "the Updates tab lists the programs kept; paapeos updates programs gives each file's address, for a device to download";
+/// Why the steps that install an application are not in the interface.
+const INSTALLS: &str =
+    "the steps a person follows on the device itself; paapeos updates programs lists what is kept";
 /// Why acting on updates is a command only.
 const UPDATES: &str =
     "the Updates tab shows what is available and when; paapeos updates acts, and any action runs with paapeos actions run";
@@ -261,6 +267,13 @@ pub const ROUTES: &[Entry] = &[
         Tui::Gap("a list to act on once; paapeos devices"),
     ),
     entry("GET", "/get", "updates programs", Tui::Gap(PROGRAMS)),
+    entry("GET", "/get/{device}", "updates programs", Tui::Gap(INSTALLS)),
+    entry(
+        "GET",
+        "/get/{key}/{platform}",
+        "updates programs",
+        Tui::Gap(PROGRAMS),
+    ),
     entry(
         "POST",
         "/sessions/revoke",
@@ -323,6 +336,30 @@ pub const ROUTES: &[Entry] = &[
     ),
     entry(
         "GET",
+        "/login/device/state",
+        "login",
+        Tui::Gap("paapeos login shows the code and waits"),
+    ),
+    entry(
+        "POST",
+        "/login/administrator",
+        "--",
+        Tui::Gap("the first administrator gives a name in the browser that paaped approve let in"),
+    ),
+    entry(
+        "POST",
+        "/login/known",
+        "--",
+        Tui::Gap("a browser that signed out comes back; a program's credential is revoked"),
+    ),
+    entry(
+        "POST",
+        "/sessions/approves",
+        "--",
+        Tui::Gap("a choice of one browser, on its Devices page"),
+    ),
+    entry(
+        "GET",
         "/device/enrol",
         "--",
         Tui::Gap("open the invitation on the new device"),
@@ -330,6 +367,12 @@ pub const ROUTES: &[Entry] = &[
     entry(
         "POST",
         "/device/enrol",
+        "--",
+        Tui::Gap("open the invitation on the new device"),
+    ),
+    entry(
+        "POST",
+        "/device/enrol/name",
         "--",
         Tui::Gap("open the invitation on the new device"),
     ),
@@ -444,6 +487,44 @@ pub const ROUTES: &[Entry] = &[
         "/api/v1/device/approve",
         "devices approve",
         Tui::Gap("approve a waiting device once with paapeos devices approve"),
+    ),
+    entry(
+        "GET",
+        "/api/v1/device/requests",
+        "--",
+        Tui::Gap(HOME),
+    ),
+    entry(
+        "GET",
+        "/api/v1/device/requests/{id}",
+        "--",
+        Tui::Gap(HOME),
+    ),
+    entry(
+        "POST",
+        "/api/v1/device/requests/{id}",
+        "devices approve",
+        Tui::Gap(HOME),
+    ),
+    entry(
+        "POST",
+        "/api/v1/device/approvals/{id}/undo",
+        "devices revoke",
+        Tui::Gap(HOME),
+    ),
+    entry("POST", "/api/v1/device/offer", "--", Tui::Gap(HOME)),
+    entry("DELETE", "/api/v1/device/offer", "--", Tui::Gap(HOME)),
+    entry(
+        "POST",
+        "/api/v1/device/invitations",
+        "people invite",
+        Tui::Gap(HOME),
+    ),
+    entry(
+        "DELETE",
+        "/api/v1/device/invitations/{id}",
+        "--",
+        Tui::Gap(HOME),
     ),
     entry(
         "POST",
@@ -1158,7 +1239,14 @@ pub const ROUTES: &[Entry] = &[
     entry("GET", "/tv/{file}", "--", Tui::Gap("the optional television client assets")),
     entry("GET", "/shell", "--", Tui::Gap(SHELL)),
     entry("GET", "/shell/theme.css", "--", Tui::Gap(SHELL)),
+    entry("GET", "/theme.css", "--", Tui::Gap("the colours of the web pages; the terminal has themes of its own")),
     entry("GET", "/shell/wallpapers/{file}", "--", Tui::Gap(SHELL)),
+    entry(
+        "GET",
+        "/shell/wallpapers/night-city.webp",
+        "--",
+        Tui::Gap(SHELL),
+    ),
     entry("GET", "/shell/assets/{file}", "--", Tui::Gap(SHELL)),
     entry("GET", "/shell/logos/{file}", "--", Tui::Gap(SHELL)),
     entry("GET", "/api/v1/shell/prefs", "--", Tui::Gap(SHELL)),

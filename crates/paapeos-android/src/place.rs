@@ -1,8 +1,9 @@
 //! The server's address, remembered between runs in a file of the
 //! application's private directory, beside the vault's records. It holds no
-//! secret: the credential stays in the vault. Beside it, the digest of the
-//! last invitation this device used up: Android hands the address that
-//! opened the application over again when it recreates it.
+//! secret: the credential stays in the vault. Beside it, the name the person
+//! asks to be let in with, and the digest of the last invitation this device
+//! used up: Android hands the address that opened the application over again
+//! when it recreates it.
 
 use crate::entry;
 use paapeos_client::Url;
@@ -15,6 +16,10 @@ use std::path::Path;
 const FILE: &str = "server";
 /// The file of the last used invitation's digest.
 const USED: &str = "invitation";
+/// The file of the person's name.
+const NAME: &str = "name";
+/// The longest name, in characters: what the server takes.
+const NAME_MAX: usize = 40;
 /// The longest address [`entry::parse`] accepts.
 const MAX_BYTES: usize = 8192;
 
@@ -54,6 +59,42 @@ pub fn save(directory: &Path, server: &Url) -> std::io::Result<()> {
         return Err(Error::new(ErrorKind::InvalidInput, "not a server address"));
     }
     replace(directory, FILE, server.as_str().as_bytes())
+}
+
+/// The name a person typed, trimmed; `None` when no server would take it:
+/// nothing, more than 40 characters, or a character that cannot be read.
+///
+/// ```
+/// use paapeos_android::place::usable_name;
+///
+/// assert_eq!(usable_name(" Bo ").as_deref(), Some("Bo"));
+/// assert_eq!(usable_name("  "), None);
+/// assert_eq!(usable_name("a\nb"), None);
+/// ```
+#[must_use]
+pub fn usable_name(text: &str) -> Option<String> {
+    let name = text.trim();
+    (name.chars().count() <= NAME_MAX && paapeos_core::roster::valid_display(name))
+        .then(|| name.to_owned())
+}
+
+/// The name kept in `directory`; `None` when there is none or the file is
+/// damaged: the client asks again.
+#[must_use]
+pub fn load_name(directory: &Path) -> Option<String> {
+    let kept = read(directory, NAME, NAME_MAX * 4)?;
+    usable_name(&kept).filter(|name| *name == kept)
+}
+
+/// Keeps `name` in `directory` for the next time this device asks.
+///
+/// # Errors
+///
+/// A name the server would not take, or a file that cannot be written.
+pub fn save_name(directory: &Path, name: &str) -> std::io::Result<()> {
+    let name =
+        usable_name(name).ok_or_else(|| Error::new(ErrorKind::InvalidInput, "not a name"))?;
+    replace(directory, NAME, name.as_bytes())
 }
 
 /// Remembers that this device used up the invitation of `ticket`.
@@ -167,5 +208,18 @@ mod tests {
         fs::create_dir_all(&scratch.0).unwrap();
         fs::write(scratch.0.join(FILE), server.as_str()).unwrap();
         assert_eq!(load(&scratch.0), None);
+    }
+
+    #[test]
+    fn the_name_is_kept_as_it_was_given_and_a_damaged_one_is_asked_again() {
+        let scratch = Scratch::new("name");
+        assert_eq!(load_name(&scratch.0), None);
+        save_name(&scratch.0, " José da Silva ").unwrap();
+        assert_eq!(load_name(&scratch.0).as_deref(), Some("José da Silva"));
+        for wrong in ["", "a\nb", &"a".repeat(41)] {
+            assert!(save_name(&scratch.0, wrong).is_err(), "{wrong}");
+            fs::write(scratch.0.join(NAME), wrong).unwrap();
+            assert_eq!(load_name(&scratch.0), None, "{wrong}");
+        }
     }
 }

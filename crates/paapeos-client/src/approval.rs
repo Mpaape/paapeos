@@ -18,6 +18,10 @@ pub enum SignInError {
     /// A person denied the request.
     #[error("the request was denied")]
     Denied,
+    /// Whoever approves gave another verification code, which ends the
+    /// request.
+    #[error("the verification code given does not match")]
+    Mismatch,
     /// The code expired before anyone approved it, or the server no longer
     /// knows it: a restart cancels the codes that wait.
     #[error("the code expired before it was approved")]
@@ -40,6 +44,21 @@ pub enum SignInError {
 pub async fn ask(client: &Client, device_name: &str) -> Result<DeviceAuthorization, ClientError> {
     fits(client).await?;
     client.device_code(device_name).await
+}
+
+/// [`ask`] for the person who calls themselves `person`: whoever approves
+/// sees the name, and the device is let in for them.
+///
+/// # Errors
+///
+/// As [`ask`].
+pub async fn ask_as(
+    client: &Client,
+    device_name: &str,
+    person: &str,
+) -> Result<DeviceAuthorization, ClientError> {
+    fits(client).await?;
+    client.device_code_for(device_name, person).await
 }
 
 /// Whether this program and `client`'s server fit (ADR 21). A server that
@@ -109,6 +128,7 @@ where
             Ok(DevicePoll::Refused(body)) => match body.error {
                 DeviceRefusal::AuthorizationPending => {}
                 DeviceRefusal::SlowDown => interval += SLOW_DOWN,
+                DeviceRefusal::AccessDenied if body.mismatch => return Err(SignInError::Mismatch),
                 DeviceRefusal::AccessDenied => return Err(SignInError::Denied),
                 DeviceRefusal::ExpiredToken | DeviceRefusal::InvalidGrant => {
                     return Err(SignInError::Expired)
@@ -139,6 +159,7 @@ mod tests {
         Ok(DevicePoll::Refused(DeviceRefusalBody {
             error,
             error_description: String::new(),
+            mismatch: false,
         }))
     }
 
@@ -248,5 +269,25 @@ mod tests {
         .await;
         assert_eq!(result.unwrap().access_token, "paapeos_device_a_b");
         assert_eq!(slept, vec![5; 5]);
+    }
+
+    #[tokio::test]
+    async fn a_wrong_verification_code_is_told_from_a_refusal() {
+        for (mismatch, said) in [
+            (true, "the verification code given does not match"),
+            (false, "the request was denied"),
+        ] {
+            let body = DeviceRefusalBody {
+                error: DeviceRefusal::AccessDenied,
+                error_description: String::new(),
+                mismatch,
+            };
+            let poll = || {
+                let body = body.clone();
+                async move { Ok(DevicePoll::Refused(body)) }
+            };
+            let ended = wait_with(1, 60, poll, |_| async {}).await.unwrap_err();
+            assert_eq!(ended.to_string(), said);
+        }
     }
 }

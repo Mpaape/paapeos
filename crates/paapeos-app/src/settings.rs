@@ -29,7 +29,7 @@ use paapeos_core::credentials::{holder, ActorKind};
 use paapeos_core::model::{time, Audience, AuditEvent, AuditOutcome, Health, Principal, Role};
 use paapeos_core::ports::{AuditLog, StateStore};
 use paapeos_core::presentation::i18n::Lang;
-use paapeos_core::roster::Roster;
+use paapeos_core::roster::{account_address, Roster, ACCOUNTS_MAX};
 use paapeos_core::service::Capability;
 use paapeos_core::settings::{
     self, access_key, changes, check_files, merge, rule_in, service_key, Change, Overlay, Policy,
@@ -98,6 +98,9 @@ pub struct Probe {
 pub enum SettingsError {
     /// The caller may not change settings.
     Forbidden(String),
+    /// The change lets an account sign in that could not before, and all
+    /// that says who asks is a cookie, which may be a copy (ADR 84).
+    Unproven,
     /// `[settings] enabled = false`.
     Off,
     /// A field of the request is refused.
@@ -121,6 +124,9 @@ impl std::fmt::Display for SettingsError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             SettingsError::Forbidden(why) => f.write_str(why),
+            SettingsError::Unproven => f.write_str(
+                "nothing was changed: an account that may sign in is added only within five minutes of proving who you are (/login?why=prove), or with a token",
+            ),
             SettingsError::Off => {
                 f.write_str("settings are read only here: [settings] enabled = false")
             }
@@ -208,6 +214,8 @@ pub enum Edit {
         /// Exactly the sections, among those that name their readers, they
         /// read.
         sees: Option<Vec<String>>,
+        /// Exactly their accounts at the identity provider (ADR 84).
+        accounts: Option<Vec<String>>,
         /// A new person: refused when the name is taken.
         new: bool,
     },
@@ -523,6 +531,29 @@ fn person_refusal(field: &str, message: impl Into<String>) -> SettingsError {
     })
 }
 
+/// The addresses `listed` for a person, as the roster keeps them.
+fn account_addresses(listed: &[String]) -> Result<Vec<String>, SettingsError> {
+    let mut addresses: Vec<String> = Vec::new();
+    for text in listed {
+        let address = account_address(text.trim()).ok_or_else(|| {
+            person_refusal(
+                "accounts",
+                "one e-mail address per line, each with one @ and no space",
+            )
+        })?;
+        if !addresses.contains(&address) {
+            addresses.push(address);
+        }
+    }
+    if addresses.len() > ACCOUNTS_MAX {
+        return Err(person_refusal(
+            "accounts",
+            format!("at most {ACCOUNTS_MAX} addresses"),
+        ));
+    }
+    Ok(addresses)
+}
+
 /// Whether the request running now is of a program that is not a person's
 /// client: it changes settings only when `[settings] agents` names it, and
 /// does not administer what is hidden from it.
@@ -565,6 +596,22 @@ fn first_user(
         )),
     }
 }
+
+/// Whether `edit` changes who may do what: a person made anything but a new
+/// member, changed or taken out, or an earlier version put back. A device let
+/// in today does none of it (ADR 86): it could make the administrator it may
+/// not admit, or take out the one who would remove it.
+fn gives_or_takes_authority(edit: &Edit) -> bool {
+    match edit {
+        Edit::Person { role, new, .. } => !new || role.is_some_and(Role::may_read),
+        Edit::RemovePerson { .. } | Edit::Restore { .. } => true,
+        Edit::Reset { key } => key.starts_with("people."),
+        _ => false,
+    }
+}
+
+/// How many names [`Settings::admit_person`] tries.
+const ADMITTED_NAMES: usize = 20;
 
 /// Resolves a path as the system does; `None` when it does not exist.
 fn resolve(path: &Path) -> Option<PathBuf> {
@@ -667,13 +714,20 @@ impl Settings {
                 "only an operator changes settings".to_string(),
             ));
         }
+        self.trusts(actor)?;
+        if !self.policy.enabled {
+            return Err(SettingsError::Off);
+        }
+        Ok(())
+    }
+
+    /// Whether `actor` is a person, a client of theirs, or a program
+    /// `[settings] agents` names: who may change anything about people.
+    pub(crate) fn trusts(&self, actor: &Principal) -> Result<(), SettingsError> {
         if asked_by_a_program() && !self.policy.agents.contains(&actor.name) {
             return Err(SettingsError::Forbidden(
                 "an agent's or an app's credential reads settings but changes them only when [settings] agents names it".to_string(),
             ));
-        }
-        if !self.policy.enabled {
-            return Err(SettingsError::Off);
         }
         Ok(())
     }
@@ -690,6 +744,87 @@ impl Settings {
         let whole = Service::new(Default::default(), Vec::new(), std::time::Duration::ZERO);
         self.save_seeing(actor, expected, edit, dry_run, &whole)
             .await
+    }
+
+    /// Adds the person a device was approved for (ADR 86), shown as `shown`
+    /// and with `role`, for `by`, and returns the name they are recorded with
+    /// ([`paapeos_core::roster::name_for`]), numbered when it is taken. `first`
+    /// is the first administrator of the server, whom its own command let in:
+    /// until then there is no operator to keep.
+    ///
+    /// # Errors
+    ///
+    /// As a person added from Settings.
+    pub async fn admit_person(
+        &self,
+        by: &Principal,
+        shown: &str,
+        role: Role,
+        first: bool,
+    ) -> Result<String, SettingsError> {
+        if role.may_read() && !first {
+            crate::sessions::FirstDay::over()
+                .map_err(|day| SettingsError::Forbidden(day.to_string()))?;
+        }
+        let base = paapeos_core::roster::name_for(shown).unwrap_or_else(|| "user".to_string());
+        let whole = Service::new(Default::default(), Vec::new(), std::time::Duration::ZERO);
+        let mut refused = SettingsError::Invalid("no name is free for this person".to_string());
+        // The audit log calls the server and who is not signed in by these.
+        let theirs = [crate::device_login::SERVER, crate::device_login::ANONYMOUS];
+        let from = if theirs.contains(&base.as_str()) {
+            2
+        } else {
+            1
+        };
+        for number in from..=ADMITTED_NAMES {
+            let name = match number {
+                1 => base.clone(),
+                _ => format!("{base}-{number}"),
+            };
+            let edit = Edit::Person {
+                name: name.clone(),
+                display: Some(shown.to_string()),
+                role: Some(role),
+                sees: None,
+                accounts: None,
+                new: true,
+            };
+            let expected = self.current().version;
+            match self.save_as(by, expected, edit, false, &whole, first).await {
+                Ok(_) => return Ok(name),
+                // Taken by a person, a program or an account of the provider;
+                // or somebody saved something meanwhile.
+                Err(
+                    error @ (SettingsError::Refused(Refusal { .. })
+                    | SettingsError::Conflict { .. }),
+                ) => refused = error,
+                Err(error) => return Err(error),
+            }
+        }
+        Err(refused)
+    }
+
+    /// Removes the person `name`, whom an approval created, because `by`
+    /// undid it (ADR 86). The caller says that nothing else is theirs.
+    ///
+    /// # Errors
+    ///
+    /// As a person removed from Settings.
+    pub async fn remove_admitted(&self, by: &Principal, name: &str) -> Result<(), SettingsError> {
+        let whole = Service::new(Default::default(), Vec::new(), std::time::Duration::ZERO);
+        for _ in 0..ADMITTED_NAMES {
+            let edit = Edit::RemovePerson {
+                name: name.to_string(),
+            };
+            let expected = self.current().version;
+            match self.save_as(by, expected, edit, false, &whole, false).await {
+                Err(SettingsError::Conflict { .. }) => {}
+                done => return done.map(|_| ()),
+            }
+        }
+        Err(SettingsError::Invalid(
+            "the settings are being changed: try again".to_string(),
+        ))
     }
 
     /// Makes the change `edit` for `actor`, on top of `expected`, the
@@ -710,6 +845,24 @@ impl Settings {
         edit: Edit,
         dry_run: bool,
         seen: &Service,
+    ) -> Result<Saved, SettingsError> {
+        self.may_change(actor)?;
+        if gives_or_takes_authority(&edit) {
+            crate::sessions::FirstDay::over()
+                .map_err(|day| SettingsError::Forbidden(day.to_string()))?;
+        }
+        // Apart: whoever saves is deep in a request already.
+        Box::pin(self.save_as(actor, expected, edit, dry_run, seen, false)).await
+    }
+
+    async fn save_as(
+        &self,
+        actor: &Principal,
+        expected: u64,
+        edit: Edit,
+        dry_run: bool,
+        seen: &Service,
+        first: bool,
     ) -> Result<Saved, SettingsError> {
         self.may_change(actor)?;
         let _saving = self.saving.lock().await;
@@ -739,11 +892,21 @@ impl Settings {
         if changed.is_empty() && !dry_run {
             return Err(SettingsError::Invalid("this changes nothing".to_string()));
         }
-        if changed
-            .iter()
-            .any(|change| change.key.starts_with("people."))
+        if !first
+            && changed
+                .iter()
+                .any(|change| change.key.starts_with("people."))
         {
             let roster = Roster::from_table(&after).map_err(SettingsError::Invalid)?;
+            // However it comes, a version of before included: a copied cookie
+            // must not become a way in that outlives it.
+            if crate::audit::current().is_some_and(|context| context.cookie_alone)
+                && roster.lets_in_more_than(
+                    &Roster::from_table(&before).map_err(SettingsError::Invalid)?,
+                )
+            {
+                return Err(SettingsError::Unproven);
+            }
             let devices = self.apply.operator_devices(&roster).await;
             if let Err(error) = keeps_an_operator(actor, &before, &after, &devices) {
                 let _ = self
@@ -1041,6 +1204,7 @@ impl Settings {
                 display,
                 role,
                 sees,
+                accounts,
                 new,
             } => {
                 let roster = Roster::from_table(merged).map_err(SettingsError::Invalid)?;
@@ -1089,6 +1253,14 @@ impl Settings {
                 if new {
                     next.forget_grants(&name);
                 }
+                let accounts = accounts
+                    .map(|listed| account_addresses(&listed))
+                    .transpose()?
+                    // Those they have already, wherever they are listed, are
+                    // not a change.
+                    .filter(|listed| {
+                        roster.get(&name).map(|person| &person.accounts) != Some(listed)
+                    });
                 let previous_role = roster.role(&name);
                 let change = next.people.entry(name).or_default();
                 if new {
@@ -1124,6 +1296,9 @@ impl Settings {
                     sees.sort();
                     sees.dedup();
                     change.sees = Some(sees);
+                }
+                if accounts.is_some() {
+                    change.accounts = accounts;
                 }
             }
             Edit::RemovePerson { name } => {
@@ -1261,8 +1436,15 @@ impl Settings {
                 let then = Roster::from_table(&then).map_err(SettingsError::Invalid)?;
                 let now = Roster::from_table(merged).map_err(SettingsError::Invalid)?;
                 for person in now.people() {
-                    if then.generation(&person.name) != Some(person.generation) {
+                    let was = then.generation(&person.name);
+                    if was != Some(person.generation) {
                         next.forget_grants(&person.name);
+                    }
+                    // Nor are the accounts of then: whoever has the name now
+                    // keeps their own.
+                    if was.is_some_and(|was| was != person.generation) {
+                        next.people.entry(person.name.clone()).or_default().accounts =
+                            Some(person.accounts.clone());
                     }
                 }
                 self.keep_generations(&mut next, merged, version)?;

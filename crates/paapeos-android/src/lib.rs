@@ -4,6 +4,7 @@ pub mod auth;
 pub mod authorities;
 pub mod bridge;
 pub mod entry;
+pub mod gate;
 pub mod intent;
 pub mod links;
 pub mod page;
