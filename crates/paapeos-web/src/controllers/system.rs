@@ -59,6 +59,23 @@ const ASSETS: &[Asset] = &[
         content_type: "image/svg+xml",
         bytes: crate::icons::LOGO.as_bytes(),
     },
+    // How the sign-in of an application stands (ADR 85): the ring is the
+    // sign-in, the disc the application, the line the way in.
+    Asset {
+        name: "sign-in-required.svg",
+        content_type: "image/svg+xml",
+        bytes: include_bytes!("../../assets/sign-in-required.svg"),
+    },
+    Asset {
+        name: "sign-in-beside.svg",
+        content_type: "image/svg+xml",
+        bytes: include_bytes!("../../assets/sign-in-beside.svg"),
+    },
+    Asset {
+        name: "sign-in-unknown.svg",
+        content_type: "image/svg+xml",
+        bytes: include_bytes!("../../assets/sign-in-unknown.svg"),
+    },
     Asset {
         name: "icon-maskable.svg",
         content_type: "image/svg+xml",

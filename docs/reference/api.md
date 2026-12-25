@@ -559,7 +559,7 @@ only the `app` route, and the use case decides what the app may read (see
 | `GET` | `/api/v1/workloads/{source}/{scope}/{name}` | api | read | Why a workload is or is not running: instances with phase, reason, restarts and last end, and recent events; outside text |
 | `GET` | `/api/v1/workloads/{source}/{scope}/{name}/logs` | api | act | A workload's last lines (?tail=, at most 1000), bounded in bytes and time, secrets redacted; operator only, audited; outside text |
 | `GET` | `/api/v1/overview` | api | read | Overall health and the list of what needs attention |
-| `GET` | `/api/v1/apps` | api | read | Apps with URL, source and health |
+| `GET` | `/api/v1/apps` | api | read | Apps with URL, source and health; one that `[forward_auth.apps]` names also with [`sign_in`](#how-the-sign-in-of-an-application-stands) |
 | `GET` | `/api/v1/media` | api | read | Media servers: libraries and current playback |
 | `GET` | `/api/v1/media/requests/search` | api | act | Find films and series that may be requested |
 | `GET` | `/api/v1/media/requests` | api | act | The newest media requests, each followed to where it is now |
@@ -989,7 +989,13 @@ A page being opened is a `GET` that opens no web socket, with `Sec-Fetch-Mode: n
 
 `/.paapeos/` is reserved on the host of every application: the proxy answers it from `/forward-auth`, and the application never sees it.
 
+`GET /forward-auth?style=status` is for a proxy that reads only `2xx`, `401` and `403` of the answer, as the `auth_request` of nginx does. The two rows above that answer `302` about a request (what came by `http`, and a page being opened) answer `401` instead, with the address in `X-Forward-Auth-Location` and the same `Set-Cookie`, and the proxy's configuration sends the redirect. The other rows do not change.
+
 `GET /login/continue?to=<address>&try=<challenge>` is a page for people. `to` is an `https` address whose host an entry names; any other answers `404`. Who is signed in and granted `open` is sent on with a ticket, good for 60 seconds, once, and only in the browser that asked. Who is signed in and not granted gets `403`. A bearer token gets `403 {"error":"browser_session_required"}`: only a person's browser session opens an application.
+
+### How the sign-in of an application stands
+
+`GET /api/v1/apps` gives `sign_in` for the apps an entry of [`[forward_auth.apps]`](configuration.md#forward_auth) names: `state` is `required`, `beside` or `unknown` ([what each means](../adr/0085-forward-authentication.md#what-is-seen)). With `beside`, `address` is the one that answers without the sign-in, for whom may open the application, and `direct` is `true` when that address asks for a sign-in of its own and the application, told who asks, is open there all the same. What a caller is not granted is not in the answer. The overview's list of what needs attention has an item of kind `sign_in` for each one open beside.
 
 ## Machine pool
 

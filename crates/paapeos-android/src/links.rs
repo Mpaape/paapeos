@@ -326,6 +326,7 @@ mod tests {
                 category: "Media".into(),
                 source: AppSource::Declared,
                 health: Health::Up,
+                sign_in: None,
             }],
         }
     }

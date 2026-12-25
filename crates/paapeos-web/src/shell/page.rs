@@ -169,10 +169,22 @@ fn state_label(tx: &Tx<'_>, mark: Option<Health>) -> String {
 fn app(tx: &Tx<'_>, item: &Item, class: &str) -> Html {
     let (link, outside) = href(&item.open);
     let mark = super::home::worst(item.health.into_iter());
+    let signed = item.sign_in.as_ref().map(|seen| {
+        (
+            seen.state,
+            paapeos_app::sign_in::words(tx.i18n, tx.lang, seen),
+        )
+    });
     let label = format!(
-        "{}{}{}",
+        "{}{}{}{}",
         item.name,
         state_label(tx, mark),
+        signed
+            .as_ref()
+            .map_or_else(String::new, |(_, (state, sentence))| match sentence {
+                Some(sentence) => format!(", {state}. {sentence}"),
+                None => format!(", {state}"),
+            }),
         if outside {
             format!(", {}", tx.t("shell.opens_outside"))
         } else {
@@ -185,6 +197,9 @@ fn app(tx: &Tx<'_>, item: &Item, class: &str) -> Html {
             target=[outside.then_some("_blank")] rel=[outside.then_some("noopener noreferrer")] {
             (tile(&item.icon)) (badge(mark)) i class="rm" aria-hidden="true" {}
             span class="nm" { (item.name) }
+            @if let Some((state, (words, sentence))) = &signed {
+                span class={ "si si-" (state.slug()) } title=[sentence.as_deref()] { (words) }
+            }
         }
     }
 }

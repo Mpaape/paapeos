@@ -153,7 +153,10 @@ public, whether sign-in is in front, an address allow-list, whether the
 client's address is preserved), the ways in and peers of ADR 28, the
 firewall's openings of ADR 28, and a probe of each service's address
 (answers without sign-in, looks like an administration page, a password
-field over plain `http`). The cluster adapter reads `Ingress` objects and
+field over plain `http`). A route also says which forward authentication
+it asks, whether it answers over TLS and whose requests it may take
+without naming them, so that the sign-in of an application can be told
+([ADR 85](0085-forward-authentication.md#what-is-seen)). The cluster adapter reads `Ingress` objects and
 their annotations, and the `Service` of the ingress controller for its
 `externalTrafficPolicy`.
 

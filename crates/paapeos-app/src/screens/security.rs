@@ -92,6 +92,47 @@ fn concern_row(tx: &Texts<'_>, view: &View, concern: &Concern) -> Vec<Cell> {
                 Cell::text(fix_text(tx, finding)),
             ]
         }
+        Concern::SignIn {
+            name,
+            host,
+            asked,
+            by_route,
+            direct,
+            finding,
+        } => {
+            let Finding::SignInBeside { address } = finding else {
+                return vec![Cell::Empty, Cell::Empty, Cell::Empty];
+            };
+            // "Asks for sign-in at the host" is said only of a route that
+            // does.
+            let sentence = match (direct, asked) {
+                (true, _) => "security.finding.sign_in_direct",
+                (false, true) => "security.finding.sign_in_beside",
+                (false, false) => "security.finding.sign_in_none",
+            };
+            let fix = if *by_route || (!asked && !direct) {
+                "security.fix.sign_in_route"
+            } else {
+                "security.fix.sign_in_beside"
+            };
+            let filled = |key: &str| {
+                tx.t(key)
+                    .replace("{name}", name)
+                    .replace("{host}", host)
+                    .replace("{address}", address)
+            };
+            vec![
+                Cell::Open {
+                    text: name.clone(),
+                    target: Target::Settings {
+                        part: SettingsPart::SignIn,
+                        item: None,
+                    },
+                },
+                Cell::text(filled(sentence)),
+                Cell::text(filled(fix)),
+            ]
+        }
         Concern::Authority { constraint } => vec![
             certificates(),
             Cell::text(constraint_text(tx, constraint)),

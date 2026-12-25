@@ -186,6 +186,11 @@ template{display:none}
 .hi .pile {--s:clamp(38px,5vh,46px);transition:transform .2s var(--ease)}
 .hi .bdg {left:8px;top:6px}
 .nm{font-size:12.5px;font-weight:600;color:var(--on-wall);max-width:92px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;text-shadow:var(--wall-glow)}
+/* How the sign-in of an application stands (ADR 85): words under its name,
+   and what is open beside stands out. */
+.si{display:block;max-width:92px;margin-top:2px;font-size:10.5px;line-height:1.2;font-weight:600;text-align:center;color:var(--on-wall);opacity:.85;text-shadow:var(--wall-glow);overflow-wrap:anywhere;hyphens:auto}
+.si-beside{opacity:1;background:var(--warn);color:var(--on-warn);text-shadow:none;border-radius:6px;padding:1px 4px}
+.di .si{display:none}
 .group-name {min-width:0}
 .group-name .nm {
   display:block;
@@ -314,6 +319,7 @@ template{display:none}
 .gi{display:flex;flex-direction:column;align-items:center;gap:7px;padding:9px 0 7px;border-radius:calc(18px*var(--r,1));position:relative;min-height:44px}
 .gi .ic{--s:58px}
 .gi .nm{color:var(--ink);text-shadow:none;max-width:88px}
+.gi .si:not(.si-beside){color:var(--ink);text-shadow:none}
 #os.desktop .gi:hover{background:var(--hover)}
 .gi .bdg{right:13px;top:5px}
 .pop .gi.more{display:none}

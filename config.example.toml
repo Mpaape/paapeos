@@ -935,6 +935,7 @@ machine_labels = { trust = "builds" }
 # is refused. See docs/how-to/put-apps-behind-the-same-provider.md.
 # [forward_auth]
 # pass_hours = 12
+# asked_at = ["http://paapeos.internal.example:8080/forward-auth"]  # when the proxy does not ask at public_url
 # [forward_auth.apps.wiki]
 # host = "wiki.home.example.org"
 # name = "Wiki"                     # read by who has not signed in yet

@@ -415,6 +415,7 @@ fn poster(card: &Card) -> Html {
         span class="poster-name" { (card.title) }
         @if let Some(subtitle) = &card.subtitle { span class="poster-host" { (subtitle) } }
         @if let Some(status) = &card.status { (status_pill(status.health, &status.label)) }
+        @for line in &card.lines { span class="poster-line" { (line) } }
     };
     let art = if card.own_image().is_some() {
         " has-art"

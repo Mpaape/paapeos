@@ -8,3 +8,9 @@ deploy/install/install.ps1 text eol=lf
 crates/paapeos-provenance/src/fixtures/* -text
 # Run by bash on every runner, Windows ones too.
 .github/live/** text eol=lf
+# The lines for a reverse proxy: shown by the server and run by the live tests,
+# the same bytes in both.
+crates/paapeos-providers/src/exposure/lines/*.toml text eol=lf
+crates/paapeos-providers/src/exposure/lines/*.yaml text eol=lf
+crates/paapeos-providers/src/exposure/lines/*.caddyfile text eol=lf
+crates/paapeos-providers/src/exposure/lines/*.conf text eol=lf
