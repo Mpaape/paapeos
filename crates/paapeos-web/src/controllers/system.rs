@@ -127,13 +127,21 @@ pub(crate) async fn healthz() -> &'static str {
 }
 
 /// A file of the interface. Pages ask for them with `?v=<version>`, so they
-/// can be kept for a day.
+/// can be kept for a day. The type is kept for a year: a new one gets a new
+/// name.
 pub(crate) async fn asset(Path(name): Path<String>) -> Response {
     match ASSETS.iter().find(|asset| asset.name == name) {
         Some(asset) => (
             [
                 (header::CONTENT_TYPE, asset.content_type),
-                (header::CACHE_CONTROL, "public, max-age=86400"),
+                (
+                    header::CACHE_CONTROL,
+                    if asset.content_type == "font/woff2" {
+                        "public, max-age=31536000, immutable"
+                    } else {
+                        "public, max-age=86400"
+                    },
+                ),
             ],
             asset.bytes,
         )

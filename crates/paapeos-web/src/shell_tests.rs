@@ -1420,4 +1420,10 @@ async fn a_screen_with_a_figure_is_answered_with_its_drawing() {
     let texture = call(&lab, "GET", "/assets/moon.webp", &[], "").await;
     assert_eq!(texture.status, StatusCode::OK);
     assert_eq!(texture.headers[header::CONTENT_TYPE], "image/webp");
+    // The type is asked for once.
+    let letters = call(&lab, "GET", "/assets/archivo.woff2", &[], "").await;
+    assert_eq!(
+        letters.headers[header::CACHE_CONTROL],
+        "public, max-age=31536000, immutable"
+    );
 }
