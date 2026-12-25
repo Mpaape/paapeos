@@ -715,3 +715,60 @@ fn a_restart_is_sent_once_too() {
     app.update(key(KeyCode::Enter));
     assert!(app.dialog.is_some());
 }
+
+#[test]
+fn the_places_of_an_app_open_by_number_and_a_row_opens_its_detail() {
+    let target = |screen: &str, item: Option<&str>| Target::AppScreen {
+        app: "bookmarks".into(),
+        screen: screen.into(),
+        item: item.map(str::to_string),
+    };
+    let row = Cell::Open {
+        text: "Bookmarks".into(),
+        target: target("all", None),
+    };
+    let mut app = list_app(Place::Files, vec![vec![row]]);
+    let screen = |title: &str| Screen {
+        module: Module::Apps,
+        title: title.into(),
+        blocks: render::tests::place(render::tests::sends(Vec::new())),
+    };
+    highlight(&mut app, "Bookmarks");
+    // A number is nothing where no app is open.
+    assert!(app.update(key(KeyCode::Char('2'))).is_empty());
+    let open = |index: u8| vec![Effect::Load(View::Opened(index))];
+    assert_eq!(app.update(key(KeyCode::Enter)), open(0));
+    app.update(Msg::Opened(0, target("all", None), Ok(screen("All"))));
+    assert_eq!(
+        app.equivalent_command(),
+        r#"paapeos open '{"kind":"app_screen","app":"bookmarks","screen":"all","item":null}'"#
+    );
+    // A row opens its detail over the list, and Esc goes back to the row.
+    highlight(&mut app, "Docs");
+    let at = app.cursor;
+    assert_eq!(app.update(key(KeyCode::Enter)), open(1));
+    let one = target("one", Some("b1"));
+    assert_eq!(app.opened_target(app.view()), Some(one.clone()));
+    app.update(Msg::Opened(1, one, Ok(screen("Bookmark"))));
+    app.update(key(KeyCode::Esc));
+    assert_eq!((app.view(), app.cursor), (View::Opened(0), at));
+    // A place of the bar takes the place of all that is open of the app.
+    app.update(Msg::Opened(0, target("all", None), Ok(screen("All"))));
+    highlight(&mut app, "Docs");
+    app.update(key(KeyCode::Enter));
+    app.update(Msg::Opened(1, target("one", Some("b1")), Ok(screen("One"))));
+    assert_eq!(app.update(key(KeyCode::Char('2'))), open(0));
+    assert_eq!(app.opened.len(), 1);
+    assert_eq!(app.opened_target(app.view()), Some(target("by_site", None)));
+    app.update(Msg::Opened(
+        0,
+        target("by_site", None),
+        Ok(screen("By site")),
+    ));
+    // The third is none, and the main button asks what the manifest asks.
+    assert!(app.update(key(KeyCode::Char('3'))).is_empty());
+    highlight(&mut app, "▶ Add");
+    assert_eq!(app.update(key(KeyCode::Enter)).len(), 1);
+    app.update(key(KeyCode::Esc));
+    assert_eq!(app.view(), View::Place(Place::Files));
+}

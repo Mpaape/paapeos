@@ -367,7 +367,7 @@ closed to members until it says otherwise. Those routes are: `POST /logout`,
 `GET /credentials`, `POST /credentials`, `POST /credentials/revoke`,
 `/api/v1/credentials` (`GET`, `POST`) and `DELETE /api/v1/credentials/{id}`
 (a person's own programs, [ADR 52](../adr/0052-what-a-program-of-ones-own-reads.md)),
-`GET /sections/{id}`, `GET /api/v1/whoami`, `POST /api/v1/device/approve`, `POST /api/v1/device/lookup`,
+`GET /sections/{id}`, `GET /apps/{id}/screens/{widget}`, `GET /api/v1/whoami`, `POST /api/v1/device/approve`, `POST /api/v1/device/lookup`,
 `/api/v1/device/requests` (`GET`), `/api/v1/device/requests/{id}` (`GET`, `POST`),
 `POST /api/v1/device/approvals/{id}/undo`, `/api/v1/device/offer` (`POST`, `DELETE`),
 `POST /sessions/approves`, `GET /api/v1/sessions`,
@@ -474,6 +474,7 @@ only the `app` route, and the use case decides what the app may read (see
 | `GET` | `/notifications` | page | act | The caller's own notifications, and the form that chooses what they are told of (ADR 63) |
 | `GET` | `/outbox` | page | read | The outbox of communications (?state=): each delivery's state and why it failed; subjects and sending again for operators (ADR 32) |
 | `GET` | `/sections/{id}` | page | read | A section: the apps installed in it and the widgets they place there |
+| `GET` | `/apps/{id}/screens/{widget}` | page | read | A screen of an app's own (?item= names one thing of a list); 404 for an app the caller does not see (ADR 87) |
 | `GET` | `/lang/{code}` | page | public | Choose the interface language (en, es, pt) and go back |
 | `GET` | `/theme/{mode}` | page | public | Choose the theme (auto, light, dark) and go back |
 | `GET` | `/refresh/{state}` | page | public | Turn the automatic refresh of pages on or off for this browser, and go back |
@@ -643,7 +644,7 @@ only the `app` route, and the use case decides what the app may read (see
 | `DELETE` | `/api/v1/apps/installed/{id}` | api | act | Remove an app; operators; audited |
 | `POST` | `/api/v1/apps/installed/{id}/enable` | api | act | Enable an app; operators; audited |
 | `POST` | `/api/v1/apps/installed/{id}/disable` | api | act | Disable an app: kept, but never contacted nor shown; operators; audited |
-| `GET` | `/api/v1/apps/installed/{id}/screens/{widget}` | api | read | One widget of an app as blocks, read from the app as untrusted data |
+| `GET` | `/api/v1/apps/installed/{id}/screens/{widget}` | api | read | One widget of an app as blocks (?item= names one thing of a list), read from the app as untrusted data |
 | `POST` | `/api/v1/apps/installed/{id}/actions/{action}` | api | act | Run an app's action it was granted (params): an operator, whom a rule lets operate the app, or a viewer when the app declares it for members (a member runs it with `/api/v1/actions/{id}`); audited |
 | `GET` | `/api/v1/apps/search` | api | read | Ask every app that offers search (q) |
 | `GET` | `/api/v1/apps/self/capabilities/{capability}` | api | app | An app reads back a capability it was granted, with its own secret |

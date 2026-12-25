@@ -70,7 +70,7 @@ minor versions.
   "version": "0.12.0",
   "api": 1,
   "min_client": "0.10.0",
-  "features": ["apps", "comms", "docs", "events", "mcp", "pool", "schema", "sections"]
+  "features": ["app_places", "apps", "comms", "docs", "events", "mcp", "pool", "schema", "sections"]
 }
 ```
 

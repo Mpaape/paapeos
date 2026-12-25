@@ -277,7 +277,13 @@ fn encode(text: &str) -> String {
 fn route<'a>(request: AppRequest<'a>) -> (String, Option<&'a [u8]>) {
     match request {
         AppRequest::Manifest => ("/.well-known/paapeos/manifest".to_string(), None),
-        AppRequest::Screen { screen } => (format!("/paapeos/v1/screens/{}", encode(screen)), None),
+        AppRequest::Screen { screen, item } => {
+            let mut path = format!("/paapeos/v1/screens/{}", encode(screen));
+            if let Some(item) = item {
+                path.push_str(&format!("?item={}", encode(item)));
+            }
+            (path, None)
+        }
         AppRequest::Action { action, body } => (
             format!("/paapeos/v1/actions/{}", encode(action)),
             Some(body),

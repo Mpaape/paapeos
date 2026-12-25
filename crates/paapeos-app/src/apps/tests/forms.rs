@@ -85,7 +85,8 @@ fn field(name: &str, kind: Value, value: &str, hint: Value) -> Value {
 async fn shown(w: &World, tx: &Texts<'_>, blocks: Vec<Value>) -> Vec<Block> {
     lock(&w.apps.screens).clear();
     w.app.json(BILLS, json!({ "blocks": blocks }));
-    w.apps.screen(GOALS, "bills", tx).await.unwrap().blocks
+    let screen = w.apps.screen(GOALS, "bills", None, tx).await.unwrap();
+    unframed(screen.blocks)
 }
 
 fn fields_of(block: &Block) -> &[Field] {
@@ -152,7 +153,7 @@ async fn the_fields_are_the_declared_ones_whatever_the_app_sent() {
     else {
         panic!("a form: {blocks:?}")
     };
-    assert_eq!(title, "Personal finance: New");
+    assert_eq!(title, "New", "the screen says whose it is");
     assert_eq!(note.as_deref(), Some("Once "));
     assert_eq!(submit, "Plan a chore");
     assert_eq!(*error, None, "the core writes the errors");
@@ -395,13 +396,7 @@ async fn a_form_that_comes_back_keeps_the_apps_words() {
             .cloned()
             .collect()
     };
-    let own = [
-        "Personal finance: New",
-        "Once ",
-        "One thing only",
-        "Where we cook",
-        "Outside",
-    ];
+    let own = ["New", "Once ", "One thing only", "Where we cook", "Outside"];
     let asked = w.app.seen(BILLS).len();
     let screen = w.apps.form_again(refused, &tx).await.expect("the form");
     assert_eq!(words(&screen), own);

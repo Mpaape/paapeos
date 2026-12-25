@@ -1,7 +1,9 @@
 # 14. The app protocol over HTTP, and its threat model
 
 Date: 2026-12-15. Status: proposed; amended by
-[ADR 65](0065-what-an-apps-screen-may-hold.md) (buttons on an app's screen).
+[ADR 65](0065-what-an-apps-screen-may-hold.md) (buttons on an app's screen) and
+[ADR 87](0087-the-screen-language-of-an-app.md) (two routes that carry bytes, a
+query, three members of an event).
 
 ## Context
 

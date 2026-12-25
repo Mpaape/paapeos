@@ -42,11 +42,37 @@ version = "1.0.0"
 name = "Quests"
 section = "house"
 icon = "apps"
-levels = ["shortcut", "actions"]
+levels = ["shortcut", "screen", "actions"]
 audience = "member"
+places = ["week", "all"]
 [entry]
 kind = "http"
 protocol = "paapeos-app/1"
+[[widgets]]
+id = "week"
+placement = "screen"
+title = "This week"
+titles = { es = "Esta semana" }
+screen = "week"
+blocks = ["cards", "table", "form"]
+[[widgets]]
+id = "all"
+placement = "screen"
+title = "Every quest"
+screen = "all"
+blocks = ["cards"]
+[[widgets]]
+id = "one"
+placement = "screen"
+title = "Quest"
+screen = "one"
+blocks = ["notice"]
+[[widgets]]
+id = "aside"
+placement = "section"
+title = "Aside"
+screen = "aside"
+blocks = ["notice"]
 [[actions]]
 id = "tick"
 label = "Done"
@@ -96,6 +122,28 @@ impl AppClient for Quests {
                 return Err(ProviderError::Timeout("slow".into()))
             }
             AppRequest::Action { .. } => json!({ "outcome": "succeeded" }),
+            AppRequest::Screen { screen: "week", .. } => {
+                let one = json!({ "kind": "app_screen", "app": "quests", "screen": "one", "item": "run" });
+                json!({ "blocks": [
+                    { "type": "cards", "title": "", "style": "row", "cards": [
+                        { "title": "Run", "lines": [], "meters": [], "target": one }] },
+                    { "type": "table", "title": "Due", "note": null,
+                      "columns": [{ "label": "", "numeric": false }],
+                      "rows": [[{ "type": "command", "label": "", "command": {
+                          "action": "call", "id": "app.quests.plan", "arguments": {} } }]] },
+                    { "type": "main" },
+                    { "type": "form", "title": "One more", "note": null, "submit": "", "error": null,
+                      "command": { "action": "call", "id": "app.quests.tick", "arguments": {} },
+                      "fields": [] }
+                ] })
+            }
+            AppRequest::Screen {
+                screen: "one",
+                item,
+            } => json!({ "blocks": [
+                { "type": "notice", "title": "", "tone": "good", "text": format!("about {item:?}"),
+                  "detail": null, "code": null }
+            ] }),
             _ => return Err(ProviderError::NotFound("nothing there".into())),
         };
         Ok(answer.to_string().into_bytes())
@@ -188,7 +236,10 @@ async fn lab_ruled(
         service: Arc::new(service),
         adapters: Vec::new(),
         config: Config::default(),
-        server: ServerSettings::default(),
+        server: ServerSettings {
+            shell: true,
+            ..ServerSettings::default()
+        },
         auth: Auth::from_settings(&auth_settings)
             .unwrap()
             .with_sessions(store.clone(), store.clone(), false)
@@ -1151,5 +1202,116 @@ async fn a_viewer_finds_nothing_of_another_persons_personal_action() {
     let text = audit.to_string();
     for word in ["tick", "river", "lost", "cold"] {
         assert!(!text.contains(word), "{word} in {text}");
+    }
+}
+
+/// What a page holds besides its navigation.
+fn main_of(html: &str) -> &str {
+    let after = html.split("<main").nth(1).unwrap();
+    after.split("</main>").next().unwrap()
+}
+
+/// A screen of an app's own as a page (ADR 87), with no script: whose it is
+/// and the way back, the bar, a row that opens a detail, and the main button.
+#[tokio::test]
+async fn a_place_of_an_app_is_a_page_in_a_frame() {
+    let lab = lab().await;
+    lab.install_quests(&[]).await;
+    let (cookie, _) = signed_in(&lab).await;
+    let read = async |path: &str, lang: &str| {
+        let request = Request::builder()
+            .uri(path)
+            .header("cookie", format!("{cookie}; {LANG_COOKIE}={lang}"))
+            .body(Body::empty())
+            .unwrap();
+        let response = lab.router.clone().oneshot(request).await.unwrap();
+        let status = response.status();
+        let bytes = axum::body::to_bytes(response.into_body(), usize::MAX)
+            .await
+            .unwrap();
+        (status, String::from_utf8_lossy(&bytes).to_string())
+    };
+    let (status, html) = read("/apps/quests/screens/week", "en").await;
+    assert_eq!(status, StatusCode::OK, "{html}");
+    let main = main_of(&html);
+    for held in [
+        r#"<p class="place-app"><a href="/sections/house">"#,
+        "<h1>This week</h1>",
+        r#"aria-label="Screens of Quests""#,
+        r#"<a href="/apps/quests/screens/week" aria-current="page">This week</a>"#,
+        r#"<a href="/apps/quests/screens/all">Every quest</a>"#,
+        r#"href="/apps/quests/screens/one?item=run""#,
+        // A table and a form of the app under its name keep their titles.
+        "<h2>Due</h2>",
+        "<h2>One more</h2>",
+        // The fields stand where the form does, and its button in reach.
+        r#"<form id="main-form""#,
+        r#"name="p.quest""#,
+        r#"<div class="place-act">"#,
+        r#"form="main-form""#,
+    ] {
+        assert!(main.contains(held), "{held}: {main}");
+    }
+    // The reader's theme comes after the page's own style, and the page does
+    // not load itself again over what is being typed.
+    let (own, theme) = (html.find("/assets/app.css"), html.find("/theme.css"));
+    assert!(own.is_some() && own < theme, "{html}");
+    assert!(!html.contains("http-equiv=\"refresh\""), "{html}");
+    let (_, html) = read("/apps/quests/screens/week", "es").await;
+    assert!(html.contains("Pantallas de Quests"), "{html}");
+    assert!(html.contains("<h1>Esta semana</h1>"), "{html}");
+
+    // A detail is none of the places, and goes back to the first one.
+    let (status, html) = read("/apps/quests/screens/one?item=run", "en").await;
+    assert_eq!(status, StatusCode::OK);
+    let main = main_of(&html);
+    assert!(main.contains("about Some(&quot;run&quot;)"), "{main}");
+    assert!(!main.contains("aria-current"), "{main}");
+    let back = r#"<p class="place-app"><a href="/apps/quests/screens/week">"#;
+    assert!(main.contains(back), "{main}");
+    let (_, html) = read("/apps/quests/screens/one?item=a%2Fb", "en").await;
+    assert!(html.contains("about None"), "an item that is none is none");
+
+    // One the app does not answer says so, and is not a page that is missing.
+    let (status, html) = read("/apps/quests/screens/all", "en").await;
+    assert_eq!(status, StatusCode::BAD_GATEWAY);
+    assert!(html.contains("This application did not answer."), "{html}");
+
+    // Another widget, another app and no app at all are one and the same.
+    let missing = read("/apps/nothing/screens/week", "en").await;
+    assert_eq!(missing.0, StatusCode::NOT_FOUND);
+    for path in ["/apps/quests/screens/aside", "/apps/quests/screens/none"] {
+        assert_eq!(read(path, "en").await, missing, "{path}");
+    }
+}
+
+/// `POST /api/v1/ui/open` answers the same screen, and one answer for what the
+/// caller does not see.
+#[tokio::test]
+async fn a_place_of_an_app_opens_for_whom_the_app_is_for() {
+    let lab = lab_ruled(
+        "token",
+        true,
+        None,
+        "[apps.quests.people]\ntv = \"none\"\nkid = \"read\"\n",
+    )
+    .await;
+    lab.install_quests(&[]).await;
+    let open = |token: &'static str, app: &'static str, screen: &'static str| {
+        let place = json!({ "kind": "app_screen", "app": app, "screen": screen });
+        lab.call("POST", "/api/v1/ui/open", Some(token), Some(place))
+    };
+    let (status, body) = open(MEMBER, "quests", "week").await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["blocks"][0]["type"], "places");
+    assert_eq!(body["blocks"][0]["places"][0]["current"], true);
+    let missing = open(VIEWER, "nothing", "week").await;
+    assert_eq!(missing.0, StatusCode::NOT_FOUND);
+    for (token, app, screen) in [
+        (VIEWER, "quests", "week"),
+        (MEMBER, "quests", "aside"),
+        (MEMBER, "quests", "none"),
+    ] {
+        assert_eq!(open(token, app, screen).await, missing, "{app} {screen}");
     }
 }

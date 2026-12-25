@@ -45,6 +45,8 @@ const FOR_MEMBERS: &[(&str, &str)] = &[
     ("GET", "/study/decks/{deck}/review"),
     ("GET", "/notifications"),
     ("GET", "/sections/{id}"),
+    // A screen of an app's own (ADR 87): an app they do not see is not there.
+    ("GET", "/apps/{id}/screens/{widget}"),
     ("POST", "/logout"),
     ("GET", "/sessions"),
     // Whether this device answers requests (ADR 86): its holder's choice.
