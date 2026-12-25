@@ -622,8 +622,6 @@ button.card:hover,a.card:hover{background:var(--sel)}
 .c-row .cmt>span:first-child{grid-column:2;grid-row:2;justify-self:end;font-size:13px;color:var(--ink2s)}
 .c-row .cmt .bar{grid-column:2/-1;grid-row:3;width:100%;height:6px}
 .c-row button.card::after{content:"";grid-column:3;grid-row:1/span 6;align-self:center;width:8px;height:8px;border:solid var(--link);border-width:2px 2px 0 0;transform:rotate(45deg);margin-right:4px}
-/* The news of one person (ADR 63): a line each, marked when it is new, as in
-   the bell. What is new is marked as read by being shown. */
 /* The rows of an app (ADR 87): no box around one, a line under it; its sign,
    its value at the end, and how far it is as a line the width of the row. */
 .c-line{display:flex;flex-direction:column;gap:0}
@@ -670,6 +668,8 @@ button.card:hover,a.card:hover{background:var(--sel)}
 .bars~.chart-times.each span{flex:1 1 0;justify-content:center;min-width:0}
 @container (min-width:481px) and (max-width:760px){.chart-times.many span:nth-child(even){visibility:hidden}}
 @container (max-width:480px){.chart-times.many span:not(:nth-child(3n+1)){visibility:hidden}}
+/* The news of one person (ADR 63): a line each, marked when it is new, as in
+   the bell. What is new is marked as read by being shown. */
 .c-news{display:flex;flex-direction:column;gap:0}
 .c-news .card{display:grid;grid-template-columns:18px minmax(0,1fr) auto;align-content:center;column-gap:14px;row-gap:2px;min-height:64px;padding:12px 4px;border-radius:0;background:none;box-shadow:none;border-bottom:1px solid var(--fill)}
 .c-news .card>*{grid-column:2;min-width:0;overflow-wrap:anywhere}
