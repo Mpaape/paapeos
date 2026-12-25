@@ -100,16 +100,19 @@ cat > "$LIVE_DIR/Caddyfile" <<CADDY
 	admin off
 	auto_https off
 }
-https://$name {
+https://$name:18443 {
 	tls /tls/server.pem /tls/server.key
 	reverse_proxy 127.0.0.1:18751
 }
-http://$name {
+http://$name:18080 {
 	reverse_proxy 127.0.0.1:18751
 }
 CADDY
 docker run -d --name caddy --network host -v "$LIVE_DIR/Caddyfile:/etc/caddy/Caddyfile:ro" -v "$tls:/tls:ro" \
   caddy:2.11.9@sha256:ba5419d52b77fc3e52d78418342ed27f009d9d36dbae790d12a5dfbbde1b4ab7
+sudo ss -ltnp || true
+sudo iptables -t nat -I OUTPUT -p tcp -d 127.0.0.1 --dport 443 -j REDIRECT --to-ports 18443
+sudo iptables -t nat -I OUTPUT -p tcp -d 127.0.0.1 --dport 80 -j REDIRECT --to-ports 18080
 live_until 60 "the server over https" curl --fail --silent --cacert "$tls/ca.pem" --resolve "$name:443:127.0.0.1" "https://$name/healthz"
 said "the server answers over https"
 
