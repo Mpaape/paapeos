@@ -106,7 +106,7 @@ Pages (`/`, `/apps`...) and their JSON (`/api/v1/overview`, `/api/v1/apps`...) m
 | `POST` | `/credentials` | `paapeos agents new` | Gap | a token is shown once; paapeos agents |
 | `POST` | `/credentials/revoke` | `paapeos agents revoke` | Gap | a token is shown once; paapeos agents |
 | `POST` | `/login/sso` | `paapeos login` | Gap | a browser signs in at the identity provider; paapeos login is approved from such a session |
-| `GET` | `/login/provider/{file}` | none | Gap | a picture and a font of the browser's sign-in page |
+| `GET` | `/login/provider/{file}` | none | Gap | what the browser's sign-in page draws a provider's own button with |
 | `GET` | `/login/sso/callback` | `paapeos login` | Gap | a browser signs in at the identity provider; paapeos login is approved from such a session |
 | `POST` | `/login/sso/logout` | none | Gap | the identity provider calls it, never a person |
 | `GET` | `/login/continue` | — | Gap | a browser on its way to an application behind the reverse proxy |

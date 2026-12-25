@@ -352,7 +352,7 @@ async fn whoever_waits_in_vain_is_offered_the_name_and_the_password_first() {
     let (server, auth) = lab_and_its_requests(&store).await;
     sign_in(&server, OPERATOR, TV, true).await;
     give(&server, "ana", GOOD).await;
-    let first = "class=\"button primary\" href=\"/login?name=Ana&amp;next=%2Fapps\"";
+    let first = "class=\"button primary\" href=\"/login?name=Ana&amp;next=/apps\"";
     // Nobody answered for a minute, and then for five.
     for (ago, title, again) in [
         (70, "Waiting for approval", "Notify again"),
@@ -429,7 +429,7 @@ async fn a_new_server_asks_for_a_password_that_somebody_has() {
     assert!(!asks.body.contains("with=device"), "{}", asks.body);
     let setup = page(&server, "/login/device", &waits).await.body;
     assert!(setup.contains("sudo paaped approve"), "{setup}");
-    assert!(setup.contains("href=\"/login?next=%2Fapps\""), "{setup}");
+    assert!(setup.contains("href=\"/login?next=/apps\""), "{setup}");
     let entered = types(&server, NEAR, "bo", GOOD).await;
     assert_eq!(entered.status, StatusCode::SEE_OTHER, "{}", entered.body);
     assert!(!auth.in_setup(), "an administrator came");

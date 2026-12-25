@@ -635,7 +635,7 @@ async fn signed_in(lab: &Lab) -> (String, String) {
         .unwrap()
         .to_string();
     let request = Request::builder()
-        .uri("/")
+        .uri("/overview")
         .header("cookie", &cookie)
         .body(Body::empty())
         .unwrap();

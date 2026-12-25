@@ -66,7 +66,7 @@ async fn whoever_waits_in_vain_is_shown_the_servers_own_command() {
     let first = page(&server, LOCAL, "/login", "").await.body;
     assert!(first.contains("name=\"name\"") && first.contains(BY_SERVER));
     // Nobody answered for a minute, and then for five.
-    let onward = "href=\"/login?with=server&amp;next=%2Fapps\"";
+    let onward = "href=\"/login?with=server&amp;next=/apps\"";
     let quiet = asked(&auth, "Ana", false, 70).await;
     let shown = page(&server, LOCAL, "/login/device", &quiet).await.body;
     assert!(shown.contains("No answer so far.") && shown.contains(onward));
@@ -97,7 +97,7 @@ async fn a_token_is_offered_where_the_configuration_has_one_and_nowhere_else() {
     assert!(setup.contains("Initial setup") && setup.contains(BY_TOKEN));
     let waits = asked(&auth, "", false, 0).await;
     let setup = page(&with, LOCAL, "/login/device", &waits).await.body;
-    let link = "href=\"/login?with=token&amp;next=%2Fapps\"";
+    let link = "href=\"/login?with=token&amp;next=/apps\"";
     assert!(
         setup.contains("sudo paaped approve") && setup.contains(link),
         "{setup}"
@@ -136,7 +136,7 @@ async fn the_page_of_a_command_stays_while_somebody_goes_to_run_it() {
         assert!(shown.contains("sudo paaped approve"), "{shown}");
         assert_eq!(verification_in(&shown).len(), 2);
         // Where the person was going is kept, and nobody is told again.
-        assert!(cookie.ends_with(".%2Fapps"), "{cookie}");
+        assert!(cookie.ends_with("./apps"), "{cookie}");
         assert_eq!(told().await, before);
     }
     // What was approved by a person ends as before.
@@ -183,6 +183,9 @@ async fn a_button_that_must_wait_says_for_how_long() {
     let seconds: u64 = after.split('"').next().unwrap().parse().unwrap();
     assert!((1..=60).contains(&seconds), "{seconds}");
     // An answer that came is no wait.
+    let store = Arc::new(MemoryStore::default());
+    let (server, auth) = gate(&store, &both_tokens()).await;
+    sign_in(&server, OPERATOR, PHONE, true).await;
     let over = asked(&auth, "Ana", false, 301).await;
     let shown = page(&server, LOCAL, "/login/device", &over).await.body;
     assert!(!shown.contains("data-after"));

@@ -1047,8 +1047,9 @@ async fn an_unknown_certificate_is_dealt_with_before_the_browser_warns() {
         let refused = call_from(&server, DEVICE_AT, "GET", path, &with, "").await;
         assert_eq!(refused.status, StatusCode::BAD_REQUEST, "{path}");
     }
-    // The theme is the server's: a person's is not drawn in clear.
-    let (cookie, _) = sign_in(&server, OPERATOR, PHONE, true).await;
+    // The theme is the server's: a person's is not drawn in clear, where only
+    // a cookie of the former name can come from.
+    let cookie = format!("{}=a-session", auth::OLD_SESSION_COOKIE);
     let held = [("cookie", cookie.as_str())];
     let theirs = call_from(&server, DEVICE_AT, "GET", "/theme.css", &held, "").await;
     assert_eq!(theirs.status, StatusCode::BAD_REQUEST);

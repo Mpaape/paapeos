@@ -857,7 +857,7 @@ pub(crate) fn waiting(cx: &Ctx, wait: &Wait) -> Html {
     let cancel = |class: &str| {
         html! {
             form method="post" action=(DEVICE_LOGIN_PATH) {
-                button type="submit" name="cancel" value="on" class=(class) { (cx.t("wait.cancel")) }
+                button type="submit" name="cancel" value="on" class=[Some(class).filter(|class| !class.is_empty())] { (cx.t("wait.cancel")) }
             }
         }
     };

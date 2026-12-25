@@ -694,7 +694,7 @@ async fn without_the_section_there_is_nothing() {
     let answer = browser.open(&router, &to, true).await;
     assert_eq!(answer.status, StatusCode::NOT_FOUND);
     assert!(!answer.body.contains("Unknown application"));
-    let login = browser.open(&router, "/login", true).await;
+    let login = browser.open(&router, "/login?as=other", true).await;
     assert!(login.body.contains("<h1>Sign in</h1>"), "{}", login.body);
 }
 

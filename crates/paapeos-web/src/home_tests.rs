@@ -304,7 +304,11 @@ async fn a_notice_of_a_request_is_in_the_readers_words_and_ends_with_it() {
         .unwrap()
         .to_string();
     let read = || async {
-        let headers = [("cookie", phone.as_str()), ("accept-language", "pt-BR")];
+        let headers = [
+            ("cookie", phone.as_str()),
+            ("x-csrf-token", home.csrf.as_str()),
+            ("accept-language", "pt-BR"),
+        ];
         let read = call(&server, "GET", "/api/v1/notifications", &headers, "").await;
         let read = read.json()["notifications"].as_array().unwrap().clone();
         let page = call(&server, "GET", "/notifications", &headers, "").await;

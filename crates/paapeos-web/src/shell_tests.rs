@@ -454,7 +454,9 @@ async fn the_theme_of_the_server_reaches_every_page() {
         // home before its page does.
         let mark = format!("name=\"theme-color\" content=\"{}\"", ground(theme));
         for path in ["/login", "/offline", "/sessions", "/shell", "/nowhere"] {
-            let page = call(&lab, "GET", path, headers[1], "").await;
+            // Whoever is in is sent home from there.
+            let whom = if path == "/login" { 0 } else { 1 };
+            let page = call(&lab, "GET", path, headers[whom], "").await;
             assert!(page.body.contains(&mark), "{theme} {path}: {}", page.body);
             assert!(!page.body.contains("prefers-color-scheme"), "{path}");
         }
