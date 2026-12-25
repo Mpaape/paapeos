@@ -48,6 +48,7 @@ use crate::model::Audience;
 use crate::sections::check_text;
 use serde::Deserialize;
 use std::collections::BTreeMap;
+use url::Url;
 
 /// The paths of an application's host that paapeOS answers itself. They
 /// never reach the application.
@@ -211,48 +212,30 @@ fn host_of(authority: &str, default_port: &str) -> String {
 /// Where a proxy asks, below the server's address.
 pub const CHECK: &str = "/forward-auth";
 
-/// An `http` or `https` address, to tell whether two are one.
-#[derive(Debug, Clone, PartialEq, Eq)]
-struct Place {
-    scheme: &'static str,
-    host: String,
-    port: u16,
-    path: String,
-}
-
-impl Place {
-    /// `None` for anything else, and for an address with a user in it.
-    fn of(address: &str) -> Option<Place> {
-        let (scheme, rest) = address.split_once("://")?;
-        let (scheme, usual) = match scheme.to_ascii_lowercase().as_str() {
-            "http" => ("http", 80),
-            "https" => ("https", 443),
-            _ => return None,
-        };
-        let rest = rest.split(['?', '#']).next().unwrap_or_default();
-        let (authority, path) = match rest.find('/') {
-            Some(at) => rest.split_at(at),
-            None => (rest, "/"),
-        };
-        let (host, port) = match authority.rsplit_once(':') {
-            // The colons of an IPv6 address are inside its brackets.
-            Some((host, port)) if !port.contains(']') => (host, port.parse().ok()?),
-            _ => (authority, usual),
-        };
-        let host = host.trim_end_matches('.').to_ascii_lowercase();
-        (!host.is_empty() && !host.contains('@')).then(|| Place {
-            scheme,
-            host,
-            port,
-            path: path.to_string(),
-        })
+/// An `http` or `https` address as it is compared with another: without its
+/// query, and `None` for anything else and for one with a user in it.
+fn place(address: &str) -> Option<Url> {
+    let mut url = Url::parse(address).ok()?;
+    if !matches!(url.scheme(), "http" | "https")
+        || !url.username().is_empty()
+        || url.password().is_some()
+    {
+        return None;
     }
+    // A name written with the root's dot is the same name.
+    if let Some(host) = url.host_str().and_then(|host| host.strip_suffix('.')) {
+        let host = host.to_string();
+        url.set_host(Some(&host)).ok()?;
+    }
+    url.set_query(None);
+    url.set_fragment(None);
+    Some(url)
 }
 
 /// The addresses at which a proxy asks this server: what tells whose
 /// sign-in a route asks for.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub struct AskedAt(Vec<Place>);
+pub struct AskedAt(Vec<Url>);
 
 impl AskedAt {
     /// `asked_at` and, with `public_url`, the forward authentication under
@@ -266,7 +249,7 @@ impl AskedAt {
     ///     Some("https://paapeos.home.example.org/"),
     /// );
     /// assert!(asked.is_this_server("https://paapeos.home.example.org:443/forward-auth"));
-    /// assert!(asked.is_this_server("http://PAAPEOS.internal.example:8080/forward-auth"));
+    /// assert!(asked.is_this_server("http://PAAPEOS.internal.example.:8080/forward-auth"));
     /// assert!(!asked.is_this_server("http://paapeos.internal.example:8081/forward-auth"));
     /// assert!(!asked.is_this_server("http://paapeos.home.example.org/forward-auth"));
     /// ```
@@ -277,7 +260,7 @@ impl AskedAt {
             asked_at
                 .iter()
                 .chain(&own)
-                .filter_map(|address| Place::of(address))
+                .filter_map(|address| place(address))
                 .collect(),
         )
     }
@@ -285,7 +268,7 @@ impl AskedAt {
     /// Whether `address` is one at which this server is asked.
     #[must_use]
     pub fn is_this_server(&self, address: &str) -> bool {
-        Place::of(address).is_some_and(|place| self.0.contains(&place))
+        place(address).is_some_and(|asked| self.0.contains(&asked))
     }
 
     /// Whose sign-in `route` asks for: this server's only when every way in
@@ -513,8 +496,10 @@ impl ForwardAuth {
             ));
         }
         for address in &self.asked_at {
-            let asks = Place::of(address).is_some_and(|place| place.path.ends_with(CHECK));
-            if !asks || address.contains(['?', '#']) {
+            let asks = place(address).is_some_and(|url| url.path().ends_with(CHECK));
+            // The lines for the proxies carry it as it is written.
+            let plain = !address.contains(|c: char| matches!(c, '?' | '#') || c.is_whitespace());
+            if !asks || !plain {
                 return Err(format!(
                     "forward_auth.asked_at: \"{}\" is not an address of this server's forward authentication, such as \"http://paapeos.internal.example:8080/forward-auth\"",
                     address.escape_debug()

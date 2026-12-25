@@ -110,12 +110,17 @@ impl Lab {
     }
 
     fn router_reading(&self, file: &str, routes: Vec<Route>) -> Router {
-        let config = Config::from_toml(file).unwrap();
         let mut providers = Providers::default();
         if !routes.is_empty() {
             let routes = Arc::new(Routes(routes));
             providers.routes.push(Source::new("proxy", "Proxy", routes));
         }
+        self.router_with(file, providers, WAIT)
+    }
+
+    /// The same server, that asks `providers` and gives each up to `limit`.
+    fn router_with(&self, file: &str, providers: Providers, limit: Duration) -> Router {
+        let config = Config::from_toml(file).unwrap();
         let lines = vec![("Traefik (file)".to_string(), TRAEFIK_LINES.to_string())];
         let registered = config.services.iter().map(|one| ServiceInfo {
             id: one.id.clone(),
@@ -127,7 +132,7 @@ impl Lab {
             runs_on: None,
             health_url: None,
         });
-        let mut service = Service::new(providers, config.apps.clone(), WAIT)
+        let mut service = Service::new(providers, config.apps.clone(), limit)
             .with_services(registered.collect())
             .with_access(config.access.clone())
             .with_audit(self.store.clone());
@@ -1249,6 +1254,16 @@ impl PublishedRoutes for Routes {
     }
 }
 
+/// A reverse proxy that does not answer.
+struct Silent;
+
+#[paapeos_core::async_trait]
+impl PublishedRoutes for Silent {
+    async fn published(&self) -> paapeos_core::ports::ProviderResult<Published> {
+        std::future::pending().await
+    }
+}
+
 /// A route of `host` over TLS, asking this server or nobody.
 fn published(host: &str, asks: bool) -> Route {
     let asked = format!("{BASE}/forward-auth");
@@ -1379,10 +1394,44 @@ async fn what_somebody_is_not_granted_has_no_mark_and_no_finding() {
     );
     assert!(!apps.body.contains(WIKI), "{}", apps.body);
 
+    // The settings page tells a viewer who only knows them no address
+    // either, also of the one without a name of its own.
+    let discovers = lab.reading(
+        "[access.links.wiki]\npeople = { eva = \"discover\" }\n\
+         [access.services.notes]\npeople = { eva = \"discover\" }",
+        routes.clone(),
+    );
+    let settings = page_of(&discovers, "eva", "/settings/sign_in").await;
+    assert!(settings.body.contains("Wiki"), "{}", settings.body);
+    assert!(
+        settings.body.contains("Open on the network"),
+        "{}",
+        settings.body
+    );
+    for kept in [WIKI, NOTES, "/api/"] {
+        assert!(!settings.body.contains(kept), "{kept}: {}", settings.body);
+    }
+
     // And one who is granted nothing.
     let nothing = lab.reading("", routes);
     let apps = page_of(&nothing, "bo", "/api/v1/apps").await;
     assert_eq!(mark_of(&apps, "Wiki"), None);
     let settings = page_of(&nothing, "bo", "/settings/sign_in").await;
     assert_eq!(settings.status, StatusCode::FORBIDDEN);
+}
+
+/// The marks take as long as the slowest of what is asked for them. The
+/// applications are drawn without them, never left out.
+#[tokio::test]
+async fn the_home_has_its_applications_while_the_proxy_does_not_answer() {
+    let lab = Lab::new();
+    let mut providers = Providers::default();
+    let silent = Source::new("proxy", "Proxy", Arc::new(Silent) as _);
+    providers.routes.push(silent);
+    let router = lab.router_with(FILE, providers, Duration::from_secs(60));
+    let home = page_of(&router, "ops", "/shell").await;
+    assert_eq!(home.status, StatusCode::OK);
+    let wiki = format!("https://{WIKI}");
+    assert!(home.body.contains(&wiki), "{}", home.body);
+    assert!(!home.body.contains("Sign-in required"), "{}", home.body);
 }

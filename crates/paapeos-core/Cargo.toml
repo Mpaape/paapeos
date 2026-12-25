@@ -27,6 +27,8 @@ schemars.workspace = true
 serde_json.workspace = true
 thiserror.workspace = true
 toml.workspace = true
+# Whether two addresses of the forward authentication are one (ADR 85).
+url = "2"
 
 [dev-dependencies]
 serde_json.workspace = true
