@@ -27,6 +27,10 @@ struct Known {
     password: bool,
     /// Somebody approved the request that waits.
     approved: bool,
+    /// The version of this client it hands out.
+    android: Option<String>,
+    /// The oldest client it serves.
+    min_client: Option<&'static str>,
     /// The requests to be let in, as they came.
     asked: Vec<String>,
     /// The passwords that came.
@@ -55,12 +59,16 @@ async fn whoami(headers: HeaderMap) -> (StatusCode, Json<Value>) {
 }
 
 async fn version(State(server): State<Server>) -> Json<Value> {
-    let features = if server.lock().unwrap().password {
+    let server = server.lock().unwrap();
+    let features = if server.password {
         json!(["password", "pool"])
     } else {
         json!(["pool"])
     };
-    Json(json!({ "name": "paapeos", "version": "0.17.0", "api": 1, "features": features }))
+    Json(json!({
+        "name": "paapeos", "version": "0.17.0", "api": 1, "features": features,
+        "min_client": server.min_client, "android": server.android,
+    }))
 }
 
 async fn password_sent(
@@ -148,8 +156,34 @@ impl Lab {
 
     async fn sign_in(&self, attempt: Attempt) -> Result<Came, Problem> {
         let wake = Wake::default();
-        let came = sign_in(attempt, &self.vault, self.directory.path(), &wake, |_| {});
+        let (show, tell) = (|_| {}, |_| {});
+        let came = sign_in(
+            attempt,
+            &self.vault,
+            self.directory.path(),
+            &wake,
+            show,
+            tell,
+        );
         tokio::time::timeout(AT_ONCE, came).await.expect("at once")
+    }
+
+    /// The same, with what the client heard on the way, in its order: the
+    /// newer versions, and the places of the pages shown.
+    async fn heard(&self, attempt: Attempt) -> (Result<Came, Problem>, Vec<String>) {
+        let heard = Mutex::new(Vec::new());
+        let say = |what: String| heard.lock().unwrap().push(what);
+        let wake = Wake::default();
+        let came = sign_in(
+            attempt,
+            &self.vault,
+            self.directory.path(),
+            &wake,
+            |screen| say(screen.place().to_owned()),
+            |newer| say(newer.version.to_string()),
+        );
+        let came = tokio::time::timeout(AT_ONCE, came).await.expect("at once");
+        (came, heard.into_inner().unwrap())
     }
 
     /// Asks for approval as Bo, and ends the application as Android does:
@@ -167,6 +201,7 @@ impl Lab {
                 assert!(matches!(screen, Screen::Approval { .. }), "{screen:?}");
                 shown.notify_one();
             },
+            |_| {},
         );
         tokio::select! {
             ended = waits => panic!("{ended:?}"),
@@ -267,6 +302,7 @@ async fn a_server_where_nobody_has_a_password_is_signed_in_to_as_before() {
             // The person comes back to the application.
             wake.now();
         },
+        |_| {},
     );
     let came = tokio::time::timeout(AT_ONCE, came).await.expect("at once");
     assert_eq!(came.unwrap(), Came::In(Some(CREDENTIAL.into())));
@@ -347,4 +383,52 @@ async fn a_link_leads_to_the_address_before_a_password_is_asked_for() {
     assert_eq!(place::load(lab.directory.path()), None);
     let server = lab.server.lock().unwrap();
     assert!(server.asked.is_empty() && server.typed.is_empty());
+}
+
+#[tokio::test]
+async fn a_newer_client_is_told_before_anybody_is_asked_who_they_are() {
+    let lab = Lab::new(true).await;
+    let hands_out = |version: &str| {
+        lab.server.lock().unwrap().android = Some(version.to_owned());
+    };
+    let known = || lab.attempt(Way::Known, None);
+    // Nothing newer: an older server says nothing at all.
+    assert_eq!(lab.heard(known()).await.1, [""; 0]);
+    let own = crate::update::own_version().to_string();
+    for same_or_older in [own.as_str(), "0.0.1", "not a version"] {
+        hands_out(same_or_older);
+        assert_eq!(lab.heard(known()).await.1, [""; 0], "{same_or_older}");
+    }
+    hands_out("99.1.0");
+    let (came, heard) = lab.heard(known()).await;
+    assert_eq!(came.unwrap(), lab.page("", None));
+    assert_eq!(heard, ["99.1.0"]);
+    // Any page may hold a link to a server: that one's word is not taken.
+    let mut linked = known();
+    linked.given = Given::Linked;
+    assert_eq!(lab.heard(linked).await.1, [""; 0]);
+    // Before the page that waits, too.
+    lab.server.lock().unwrap().approved = true;
+    let (came, heard) = lab.heard(lab.attempt(Way::Device("Bo".into()), None)).await;
+    assert_eq!(came.unwrap(), Came::In(Some(CREDENTIAL.into())));
+    assert_eq!(heard, ["99.1.0", "sign_in"]);
+    // Whoever is signed in is offered it by the shell.
+    assert_eq!(lab.heard(known()).await.1, [""; 0]);
+}
+
+#[tokio::test]
+async fn a_server_that_no_longer_serves_this_client_says_which_one_it_hands_out() {
+    let lab = Lab::new(false).await;
+    {
+        let mut server = lab.server.lock().unwrap();
+        server.min_client = Some("99.0.0");
+        server.android = Some("99.1.0".into());
+    }
+    let (came, heard) = lab.heard(lab.attempt(Way::Device("Bo".into()), None)).await;
+    let problem = came.unwrap_err();
+    assert!(
+        matches!(problem, Problem::Failed(_) | Problem::Server { .. }),
+        "{problem:?}"
+    );
+    assert_eq!(heard, ["99.1.0"]);
 }
