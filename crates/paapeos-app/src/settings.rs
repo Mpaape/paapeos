@@ -29,7 +29,7 @@ use paapeos_core::credentials::{holder, ActorKind};
 use paapeos_core::model::{time, Audience, AuditEvent, AuditOutcome, Health, Principal, Role};
 use paapeos_core::ports::{AuditLog, StateStore};
 use paapeos_core::presentation::i18n::Lang;
-use paapeos_core::roster::{account_address, Roster, ACCOUNTS_MAX};
+use paapeos_core::roster::{account_address, Person, Roster, ACCOUNTS_MAX};
 use paapeos_core::service::Capability;
 use paapeos_core::settings::{
     self, access_key, changes, check_files, merge, rule_in, service_key, Change, Overlay, Policy,
@@ -66,6 +66,12 @@ pub trait Apply: Send + Sync {
         Vec::new()
     }
 
+    /// Whether `person` signs in by themselves with what the settings do not
+    /// say: a password kept here (ADR 89).
+    fn signs_in_alone(&self, _person: &Person) -> bool {
+        false
+    }
+
     /// Reads and checks `merged` as `paaped --check` reads the file, and
     /// builds every adapter, channel and workflow.
     ///
@@ -98,8 +104,9 @@ pub struct Probe {
 pub enum SettingsError {
     /// The caller may not change settings.
     Forbidden(String),
-    /// The change lets an account sign in that could not before, and all
-    /// that says who asks is a cookie, which may be a copy (ADR 84).
+    /// The change lets an account sign in that could not before, or gives
+    /// more to a user who signs in by themselves, and all that says who asks
+    /// is a cookie, which may be a copy (ADR 84).
     Unproven,
     /// `[settings] enabled = false`.
     Off,
@@ -125,7 +132,7 @@ impl std::fmt::Display for SettingsError {
         match self {
             SettingsError::Forbidden(why) => f.write_str(why),
             SettingsError::Unproven => f.write_str(
-                "nothing was changed: an account that may sign in is added only within five minutes of proving who you are (/login?why=prove), or with a token",
+                "nothing was changed: giving an account, or a higher role to a user who signs in alone, is done only within five minutes of proving who you are (/login?why=prove), or with a token",
             ),
             SettingsError::Off => {
                 f.write_str("settings are read only here: [settings] enabled = false")
@@ -912,6 +919,7 @@ impl Settings {
             if crate::audit::current().is_some_and(|context| context.cookie_alone)
                 && roster.lets_in_more_than(
                     &Roster::from_table(&before).map_err(SettingsError::Invalid)?,
+                    |person| self.apply.signs_in_alone(person),
                 )
             {
                 return Err(SettingsError::Unproven);
