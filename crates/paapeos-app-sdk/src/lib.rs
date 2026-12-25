@@ -7,7 +7,7 @@
 //! |---|---|
 //! | `GET /.well-known/paapeos/manifest` | its manifest, without the secret |
 //! | `GET <health.path>` | a status |
-//! | `GET /paapeos/v1/screens/{screen}` | a [`ScreenAnswer`] |
+//! | `GET /paapeos/v1/screens/{screen}[?item=]` | a [`ScreenAnswer`] |
 //! | `POST /paapeos/v1/actions/{id}` | an [`ActionAnswer`] to an [`ActionRequest`] |
 //! | `POST /paapeos/v1/files/{action}/{param}` | a [`FileAnswer`] to a [`FileSent`] |
 //! | `GET /paapeos/v1/pictures/{id}` | the bytes of a [`picture()`] |
@@ -22,7 +22,8 @@
 //! A table's row may hold a [`button()`] of one of the app's own actions, and
 //! a [`form()`] asks a person for the values of one: text, a choice, a day, an
 //! exact number, an amount, a photograph or a file. A card may show a
-//! [`picture()`].
+//! [`picture()`]. A row, a cell or a button leads to another screen of the app
+//! by a [`place()`], and one form of a screen may be its [`main_button()`].
 //!
 //! An app built on it depends on this crate alone: the screen blocks, the
 //! manifest, `serde` and `serde_json` are re-exported.
@@ -61,6 +62,7 @@ mod button;
 mod bytes;
 mod events;
 mod form;
+mod place;
 mod protocol;
 #[cfg(feature = "router")]
 mod router;
@@ -70,6 +72,7 @@ pub use button::{button, UndeclaredAction};
 pub use bytes::{picture, FileAnswer, FileSent};
 pub use events::{EventLog, EVENTS_PER_PAGE};
 pub use form::form;
+pub use place::{main_button, main_opens, place, place_of, UndeclaredScreen};
 pub use protocol::{
     paths, ActionAnswer, ActionRequest, AppError, AppEvent, Caller, EventsAnswer, Outcome,
     ScreenAnswer, SearchAnswer, SearchResult, HEADER_ACTOR, HEADER_PERSON, HEADER_REQUEST,

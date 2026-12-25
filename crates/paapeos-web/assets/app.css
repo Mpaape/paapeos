@@ -436,6 +436,43 @@ main.bare { min-height: 100vh; display: flex; flex-direction: column; align-item
 .decide { display: flex; gap: var(--sp-3); flex-wrap: wrap; }
 td .sub, th .sub { display: block; color: var(--soft); font-size: var(--fs-sm); font-weight: 400; }
 
+/* ---- A screen of an app (ADR 87) -------------------------------------- */
+.place-head { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: end; gap: 0 var(--sp-5); padding: var(--sp-5) var(--gutter) 0; }
+.place-head > * { grid-column: 1; }
+.place-app a { display: inline-flex; align-items: center; min-height: var(--touch); gap: 4px; color: var(--soft); font-weight: 650; text-decoration: none; }
+.place-app a:hover { color: var(--ink); }
+.place-head h1 { font-size: var(--fs-2xl); font-weight: 760; letter-spacing: -.015em; line-height: var(--lh-tight); overflow-wrap: anywhere; }
+.place-bar { grid-column: 2; grid-row: 2; }
+.place-bar ul { display: flex; flex-wrap: wrap; gap: 0 var(--sp-5); }
+.place-bar a { display: inline-flex; align-items: center; min-height: var(--touch); border-bottom: 3px solid transparent; color: var(--soft); font-weight: 650; text-decoration: none; }
+.place-bar a:hover { color: var(--ink); }
+.place-bar a[aria-current] { border-bottom-color: var(--accent); color: var(--ink); }
+/* A row is a line, and what is filled in stands on the page: no boxes. */
+.place-blocks .rows { gap: 0; }
+.place-blocks .rows .card { position: relative; gap: 2px; padding: var(--sp-3) var(--sp-5) var(--sp-3) 0; border: 0; border-bottom: 1px solid var(--line); border-radius: 0; background: none; box-shadow: none; }
+.place-blocks .rows .card-head h3 a { text-decoration: none; }
+.place-blocks .rows .card-head h3 a::after { content: ""; position: absolute; inset: 0; }
+.place-blocks .rows .card:has(h3 a):hover { background: var(--surface-2); }
+.place-blocks .rows .card:has(h3 a)::after { content: ""; position: absolute; right: 6px; top: calc(50% - 4px); width: 8px; height: 8px; border: solid var(--accent); border-width: 2px 2px 0 0; transform: rotate(45deg); }
+.place-blocks .rows .card p { color: var(--soft); }
+.place-blocks .form { padding: 0; border: 0; background: none; box-shadow: none; }
+/* The main button stays at the foot of the window until the page ends, where it rests after the last block. */
+.place-act { position: sticky; z-index: 20; bottom: 0; padding: var(--sp-3) var(--gutter); background: var(--bg); }
+.place-act .form { margin: 0; padding: 0; border: 0; }
+.place-act .button.primary { width: 100%; min-height: 56px; justify-content: center; border-radius: var(--r-sm); font-size: 17px; }
+.place-act .confirm { width: 100%; }
+.place-act .confirm-pop { top: auto; bottom: calc(100% + var(--sp-2)); }
+@media (min-width: 900px) {
+  .place-blocks.two { column-count: 2; column-gap: 0; }
+  .place-blocks.two > * { break-inside: avoid; }
+  .place-blocks.two > .hero { column-span: all; }
+  .place-act { max-width: calc(428px + 2 * var(--gutter)); }
+}
+@media (max-width: 899px) {
+  .place-head { display: block; }
+  .place-act { bottom: calc(var(--tabbar) + env(safe-area-inset-bottom)); }
+}
+
 /* ---- Phones and narrow windows ---------------------------------------- */
 @media (max-width: 899px) {
   .shell { display: block; background: none; }
@@ -446,9 +483,9 @@ td .sub, th .sub { display: block; color: var(--soft); font-size: var(--fs-sm); 
   .tabbar { position: fixed; z-index: 40; left: 0; right: 0; bottom: 0; display: block; padding-bottom: env(safe-area-inset-bottom); background: var(--glass); border-top: 1px solid var(--line); }
   /* The blur is of a layer of its own: on the bar itself it would hold the sheet inside it. */
   .tabbar::before { content: ""; position: absolute; inset: 0; z-index: -1; backdrop-filter: blur(var(--glass-blur)); }
-  .tabbar > ul { display: grid; grid-template-columns: repeat(5, 1fr); height: var(--tabbar); }
+  .tabbar > ul { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); height: var(--tabbar); }
   .tabbar > ul > li { display: flex; }
-  .tabbar .nav-link, .tabbar summary.nav-link { flex: 1; flex-direction: column; justify-content: center; gap: 2px; min-height: var(--tabbar); padding: 4px 2px; border-radius: 0; font-size: var(--fs-xs); font-weight: 600; text-align: center; }
+  .tabbar .nav-link, .tabbar summary.nav-link { flex: 1; min-width: 0; flex-direction: column; justify-content: center; gap: 2px; min-height: var(--tabbar); padding: 4px 2px; border-radius: 0; font-size: var(--fs-xs); font-weight: 600; text-align: center; }
   .tabbar .nav-link span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 100%; }
   .tabbar .nav-link[aria-current="page"], .tabbar .nav-link.current { background: transparent; box-shadow: none; color: var(--link); }
   .tabbar .icon { width: 24px; height: 24px; }

@@ -8,7 +8,7 @@ members = [
 ]
 
 [workspace.package]
-version = "0.15.0"
+version = "0.16.0"
 edition = "2021"
 license = "Apache-2.0"
 repository = "https://github.com/Mpaape/paapeos"
@@ -105,6 +105,11 @@ strip = true
 [profile.dev.package.crypto-bigint]
 opt-level = 3
 [profile.dev.package.rsa]
+opt-level = 3
+# So is hashing a password, whose slowness is the point of it.
+[profile.dev.package.argon2]
+opt-level = 3
+[profile.dev.package.blake2]
 opt-level = 3
 
 # The television's module (paapeos-tv, for wasm32-unknown-unknown): a release

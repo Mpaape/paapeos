@@ -2040,6 +2040,8 @@ pub enum AppRequest<'a> {
     Screen {
         /// The screen's id, as a widget declares it.
         screen: &'a str,
+        /// Which thing of a list it is about, in the app's own words for it.
+        item: Option<&'a str>,
     },
     /// To carry out one of its actions, already checked and audited.
     Action {

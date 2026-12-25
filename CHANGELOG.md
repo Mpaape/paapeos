@@ -7,8 +7,38 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.16.0] - 2026-12-25
+
+Signing in, made again from end to end. A user signs in with their name and a
+password, on any device and with no other one; a new server gets its first
+administrator without a token; a television, a terminal or a device without a
+password is let in from one that is in already; a user may have an account at
+Google or another provider; and one sign-in opens the applications behind the
+reverse proxy. The night city is the look of every
+page, before the sign-in and after it, and a phone is offered the application
+on the first page it opens.
+
+**Before you upgrade**
+
+- **The server first, then the applications.** Those of 0.15.0 go on working;
+  their requests are answered by typing the code.
+- **Set `X-Forwarded-Proto` in your reverse proxy**, and name it in
+  `[server] trusted_proxies`. With a `public_url` that is https, plain http is
+  redirected or refused; from a proxy that is not named, every code to sign in
+  has six digits and is typed.
+- **Your proxy should pass on the client's address.** Without it nobody counts
+  as being on the local network.
+- **A token in the configuration file is not an administrator who signed in**:
+  until one does, `/login` shows the initial setup. It asks for `[state] path`.
+- **The default theme is Cyberpunk.** `[interface] theme = "auto"` is the
+  former one. Who chose a theme keeps it.
+- **Expect Android to update by itself**: the server now keeps its own Android
+  application. `[updates] keep_clients = false` leaves it out.
+
 ### Added
 
+- **Sign in with your name and a password** ([how to](docs/how-to/sign-in-on-a-new-device.md), [ADR 89](docs/adr/0089-a-name-and-a-password.md)), with no other device: in the browser, in the applications, and for programs at `POST /api/v1/session/password`. Whoever is let in without one is offered **Create password**; `/password` changes it, and `paaped password --user NAME` sets it on the server. It is kept as an Argon2id hash, and attempts are limited by address and by user.
+- **The Android and desktop applications ask for your name and your password** ([Android](docs/how-to/install-android-client.md#sign-in-and-open-a-service), [desktop](docs/how-to/run-the-desktop-client.md#the-first-time)) where a user of the server has a password. A phone's password manager can fill them in and keep them, and **Sign in with another device** is one button below.
 - On a phone with Android, the sign-in page offers the paapeOS application at the top: one tap downloads it and shows the steps to install it.
 - **Sign in from the applications with the verification code** ([ADR 86](docs/adr/0086-signing-in-without-a-token.md), [Android](docs/how-to/install-android-client.md#sign-in-and-open-a-service), [television](docs/how-to/try-the-tv-prototype.md#signing-in)). The Android application asks your name once, shows the code large, and **Continue in the browser** opens its request in the phone's browser, where you sign in as your server offers and approve it, a member on the local network by choosing the code among three; **Back to the application** returns. The television asks for access by itself when it opens, shows the code beside the QR code, and asks again when nobody answered, for an hour. The desktop application and `paapeos login` show the code beside the one they had. All of them still sign in on an older server.
 - The Android application opens with a server's address from a link of that server's page (`paapeos://<server>/`). It shows the address, and sends your name only when you press the button.
@@ -28,6 +58,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Give a gaming computer back** ([#120](https://github.com/Mpaape/paapeos/issues/120), [how to](docs/how-to/play-games.md#give-the-computer-back)): **Give it back** ends what the computer streams, so that it is free for the next. It is for who started it from paapeOS, and for an operator, who is asked first. It needs Sunshine's user and password on the service (`username`, `token_file`, `certificate_file`); without them nothing changes. Also the action `gaming_release`.
 - **Choose the seasons, ask for the subtitle with the title, and take a request back** ([#121](https://github.com/Mpaape/paapeos/issues/121), [ADR 64](docs/adr/0064-films-and-series-in-the-browser.md#asking-and-following)): on the television, in the shell and on the pages, a series shows the seasons that are missing, and only those chosen are asked for; other seasons of a series the house has in part can be asked for too. A subtitle in a language of the house can be asked for in the same request: it is searched for once, when the title arrives, unless it came with it. Whoever asked can cancel until something arrived, and so can an operator; nothing downloaded is deleted. A request says its seasons, its subtitle, and the day of the release or of the next episode when the request manager gives one. For programs: `seasons` and `subtitle` in `media_request`, the action `media_request_cancel`, the tool `media_wanted` and [two routes](docs/reference/api.md#media-requests). For front ends: the place `media_wanted`, a field of kind `many`, and a command on a card. Not yet tried with a real request manager.
 - **Correct the television a film started on** ([#121](https://github.com/Mpaape/paapeos/issues/121), [how to](docs/how-to/try-the-tv-prototype.md#watch-a-title)): the screen of a film that plays names the television it plays on, and **It is not this television** forgets it and asks again. Among the televisions to choose from there is **None of these**, and a film that did not start has a button that opens the media server's application again.
+- **An app has screens of its own** ([#130](https://github.com/Mpaape/paapeos/issues/130), [reference](docs/reference/app-manifest.md#places), [ADR 87](docs/adr/0087-the-screen-language-of-an-app.md)): the manifest lists up to four in `app.places`, and the app's icon opens the first. A row opens a detail, over the list on a phone and beside it on a computer, and one form may be the screen's main button, which stays in reach. In the shell, on the pages and in the terminal, in the reader's theme. For programs: the target `app_screen`, the blocks `places` and `main`, `?item=` on an app's screens, `target` in a search result and the feature `app_places`. For the kit: `place`, `place_of`, `main_button`, `main_opens` and `App::screen_item`. `paapeos app check` says which of them would be dropped. Not yet tried on a real telephone.
 - `paapeos app install --grant-all` works for an app served over HTTP: what it asks for is listed, each action with its label, and after a yes exactly that is granted. Until then the app is installed disabled and granted nothing, and a no removes it. `--yes` skips the question.
 - The app that `paapeos app new` writes shows which person asks, and has a button with the one that takes it back.
 - **An app says which field is wrong** ([#130](https://github.com/Mpaape/paapeos/issues/130), [reference](docs/reference/app-manifest.md#forms)): an action that fails may name the parameter it is about, in `param` (`ActionAnswer::failed_at` in the kit), and its sentence is read under that field. Apps that do not send it need no change.
@@ -40,7 +71,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - **A short choice is a group of buttons in every form**: up to eight options of up to 24 characters are all in sight, one pressed at a time. A longer choice stays a list.
 - **Breaking (Rust API):** `ParamKind` has the variants `Date`, `Decimal`, `Amount`, `Photo` and `File`, `Param` their keys, `AppRefusalKind` the variants `TooLarge` and `NotAccepted`, and `Filled` of `paapeos_app` the field `unsent`.
+- **A screen of an app's own is a page**, `/apps/{id}/screens/{widget}`: a widget with `placement = "screen"` is listed under the app's section, where only the API reached it, and its tables and forms no longer have the app's name before their titles.
+- **Breaking (Rust API):** `Card` has the fields `icon`, `mark`, `value` and `picture`, and the block `Chart` the field `axis`: build a card from `Card::default()`, and write `axis: None` in a chart. `AppInfo` has `places`, `SearchHit` has `target`, `AppRequest::Screen` has `item`, and `Apps::screen` takes it.
+- **Breaking (Rust API):** in `paapeos_desktop`, `Start::SignIn` and `Screen::SignIn` have the field `password`, and `signin::wait` takes a `Wake`. In `paapeos_client`, `approval::wait_with` takes the time that passed.
 - Giving a role above member to somebody who signs in by themselves, with an account at the provider or with a token of the file, asks for the same proof as giving the account: a copied cookie of an administrator cannot do it.
+- The application's icon belongs to the look of the rest: the letter of the wordmark, with its cyan and magenta edges, in front of the red moon, on the dark ground. It is the same in the browser's tab, the installed web application, the desktop program and its installers, the site, and the pictures of the television's packages. The Android client, which had no icon of its own, has it too: cut to the launcher's shape, in one colour where the launcher paints icons so, and on the screen shown while it starts.
 - The Android application's own pages have the look of the server's page of signing in, and say in one sentence that a request was refused, expired or answered with another code. A device whose access was removed is told so.
 - **Breaking (Rust API):** `DeviceRefusalBody` has the field `mismatch`. In `paapeos_desktop`, `Pending` and `Screen::SignIn` have `verification`. `SignInError` has the variant `Mismatch`.
 - **Signing out on a remembered browser keeps the device known** ([how to](docs/how-to/stay-signed-in.md)): its sign-in page shows who and which device, with one button to come back, until the same limit as before. **Sign out and forget this device** is beside it.
@@ -69,6 +104,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **An approval given while the application was away is collected** ([Android](docs/how-to/install-android-client.md#with-another-device)). Android takes the network from an application you leave, and that ended the wait: the approval was lost and another code was asked for. The wait now lasts as long as the code, asks the server as soon as you come back, and goes on with the same request after Android ended the application. The desktop application and `paapeos login` no longer give up either when the network is away.
+- The Android application stays where it was when its window is split or made small, or when the dark theme begins: it went back to its first page, and the code or the shell was gone.
 - **Signing in over plain http no longer fails in silence**: a server without https says so in the place of the form, with the lines to configure, and a browser that refused the cookie is told which address to allow. The page came back the same before.
 - `paapeos app show` lists what the app asks for, with each action's id and label. It listed only what was granted, so nobody could read from it what to grant.
 - **The first tag of a new app is not refused for an empty changelog**: the `CHANGELOG.md` that `paapeos app new` writes has a line under `[Unreleased]` to move under the version. It had none, and the release refuses a version of which the changelog says nothing.
@@ -991,7 +1028,8 @@ Fixes from a review of the sessions and device sign-in before the release:
 - The kind of a provider's error was lost at the edge of the use cases: a failed section held only text. `Section::Failed` now carries a `Failure` (`kind`, `message`), and the JSON of a failed section gains a `kind` field (`timeout`, `unauthorized`, `not_found`, `unreachable`, `invalid`, `unsupported`, `other`) next to `data`, which keeps the message, so existing clients read it as before. `FailureKind::is_transient` tells what may pass if asked again.
 - ZFS pools are counted once, with the space of their datasets; app titles; texts that read well in the singular and the plural.
 
-[Unreleased]: https://github.com/Mpaape/paapeos/compare/v0.15.0...HEAD
+[Unreleased]: https://github.com/Mpaape/paapeos/compare/v0.16.0...HEAD
+[0.16.0]: https://github.com/Mpaape/paapeos/compare/v0.15.0...v0.16.0
 [0.15.0]: https://github.com/Mpaape/paapeos/compare/v0.14.0...v0.15.0
 [0.14.0]: https://github.com/Mpaape/paapeos/compare/v0.13.0...v0.14.0
 [0.13.0]: https://github.com/Mpaape/paapeos/compare/v0.12.0...v0.13.0

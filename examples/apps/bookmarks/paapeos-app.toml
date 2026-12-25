@@ -5,7 +5,7 @@ manifest_version = 1
 
 [app]
 id = "bookmarks"
-version = "0.3.0"
+version = "0.4.0"
 name = "Bookmarks"
 names = { es = "Marcadores", pt = "Favoritos" }
 summary = "Web addresses shared by all users."
@@ -13,6 +13,9 @@ summaries = { es = "Direcciones web compartidas entre todos los usuarios.", pt =
 section = "apps"
 icon = "apps"
 levels = ["shortcut", "health", "screen", "actions", "notifications", "search"]
+places = ["all", "by_site"]
+# `places` needs 0.16.0, the version this tree becomes: an app outside it says
+# paapeos = ">=0.16.0".
 paapeos = ">=0.15.0"
 license = "Apache-2.0"
 
@@ -82,6 +85,33 @@ notify = "opt_in"
 kinds = ["bookmark"]
 
 # ADR 87, places
+
+[[widgets]]
+id = "all"
+placement = "screen"
+title = "All"
+titles = { es = "Todos", pt = "Todos" }
+screen = "all"
+blocks = ["cards", "notice", "form"]
+refresh_seconds = 10
+
+[[widgets]]
+id = "by_site"
+placement = "screen"
+title = "By site"
+titles = { es = "Por sitio", pt = "Por site" }
+screen = "by_site"
+blocks = ["cards", "notice"]
+refresh_seconds = 10
+
+[[widgets]]
+id = "one"
+placement = "screen"
+title = "Bookmark"
+titles = { es = "Marcador", pt = "Favorito" }
+screen = "one"
+blocks = ["table", "notice"]
+refresh_seconds = 10
 
 # ADR 87, fields
 # What a person gives: a choice the app offers, a day, a measure, an amount, a

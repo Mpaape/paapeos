@@ -5,8 +5,9 @@
 use crate::controllers::{
     actions, api, applications, apps, catalog, comms, contract, credentials, device, files,
     forward_auth, games, gaming, home, install, mcp, media_catalog, media_requests,
-    media_subtitles, media_titles, media_watch, messages, network, pages, personal, pool, projects,
-    reports, security, session, settings_pages, sso, study, system, topology, updates, workloads,
+    media_subtitles, media_titles, media_watch, messages, network, pages, password, personal, pool,
+    projects, reports, security, session, settings_pages, sso, study, system, topology, updates,
+    workloads,
 };
 use crate::shell;
 use crate::Shared;
@@ -342,6 +343,16 @@ pub fn target_path(target: &Target) -> Option<String> {
                 pairs.push(format!("offset={offset}"));
             }
             Some(with_query("/games/library", &pairs))
+        }
+        Target::AppScreen { app, screen, item } => {
+            let app = paapeos_core::apps::AppId::new(app).ok()?;
+            let screen = paapeos_core::apps::LocalId::new(screen).ok()?;
+            let item = item.as_deref().and_then(paapeos_core::apps::item);
+            let pairs: Vec<String> = item
+                .map(|item| format!("item={item}"))
+                .into_iter()
+                .collect();
+            Some(with_query(&format!("/apps/{app}/screens/{screen}"), &pairs))
         }
         Target::Converter { converter } => {
             service_id(converter).then(|| format!("/games/converters/{converter}"))
@@ -977,6 +988,14 @@ fn core_catalog() -> Vec<Route> {
         .for_members(),
         route(
             "GET",
+            "/apps/{id}/screens/{widget}",
+            Page,
+            "A screen of an app's own (?item= names one thing of a list); 404 for an app the caller does not see (ADR 87)",
+            || get(pages::app_screen),
+        )
+        .for_members(),
+        route(
+            "GET",
             "/lang/{code}",
             Page,
             "Choose the interface language (en, es, pt) and go back",
@@ -1011,10 +1030,28 @@ fn core_catalog() -> Vec<Route> {
             "POST",
             "/login",
             Page,
-            "Sign in form (token, next, remember): sets an HttpOnly session cookie",
+            "Sign in form (name and password, or token; next, remember): sets an HttpOnly session cookie",
             || post(session::login),
         )
         .with(Access::Public),
+        route(
+            "GET",
+            "/password",
+            Page,
+            "Where a signed-in user chooses their password (ADR 89)",
+            || get(password::password_page),
+        )
+        .with(Access::Act)
+        .for_members(),
+        route(
+            "POST",
+            "/password",
+            Page,
+            "Keeps the new password of the signed-in user (form: csrf, current, password, next); same site only",
+            || post(password::choose_password),
+        )
+        .with(Access::Act)
+        .for_members(),
         route(
             "POST",
             "/login/known",
@@ -1484,6 +1521,14 @@ fn core_catalog() -> Vec<Route> {
         )
         .with(Access::Act),
         route(
+            "POST",
+            "/api/v1/session/password",
+            Api,
+            "Sign in on a program with a name and a password ({name, password, device}): a credential of its own, as an approved device collects (ADR 89)",
+            || post(password::api_sign_in),
+        )
+        .with(Access::Public),
+        route(
             "GET",
             "/api/v1/sessions",
             Api,
@@ -1852,7 +1897,7 @@ fn core_catalog() -> Vec<Route> {
             "GET",
             "/api/v1/apps/installed/{id}/screens/{widget}",
             Api,
-            "One widget of an app as blocks, read from the app as untrusted data",
+            "One widget of an app as blocks (?item= names one thing of a list), read from the app as untrusted data",
             || get(apps::screen),
         )
         .for_members(),

@@ -684,7 +684,7 @@
   /* back: each layer, window or sheet opened is one step of the browser's history */
   let depth = 0, own = 0;
   SHELL.pushStep = () => { depth++; history.pushState({ shell: depth }, ''); };
-  SHELL.dropStep = () => { if (depth > 0) { depth--; own++; history.back(); } };
+  SHELL.dropStep = (n = 1) => { n = Math.min(n, depth); if (n > 0) { depth -= n; own++; history.go(-n); } };
   addEventListener('popstate', () => {
     if (own > 0) { own--; return; }
     if (depth > 0) depth--;
@@ -1004,6 +1004,7 @@
     const box = h('div', { id, class: 'fbox', role: 'group', 'aria-labelledby': id + '-l', 'aria-describedby': id + '-w' }, ways.flatMap(w => [w.b, w.file]), remove, bar, said, why, held);
     return { box, held, input: ways[ways.length - 1].b, pick: () => ways[ways.length - 1].file.click(), only: () => { for (const w of ways) w.b.remove(); } };
   }
+  /* `foot`: what holds the button when the form is the main button of a place */
   function form(b, ctx, foot) {
     const f = h('form', { class: 'frm', novalidate: true });
     /* what is said of the whole form is read where it is sent; that some
@@ -1064,13 +1065,17 @@
     const submit = h('button', { class: 'btn acc', type: 'submit' }, b.submit);
     submit.what = JSON.stringify(b.command);
     if (why && !wrongs) f.append(why);
-    f.append(h('div', { class: 'acts' }, submit));
+    if (foot) { f.id = 'main-' + Math.random().toString(36).slice(2); submit.setAttribute('form', f.id); submit.classList.add('mainb'); foot.append(submit); }
+    else f.append(h('div', { class: 'acts' }, submit));
     /* a form somebody is filling in is never replaced by a new reading */
     const touch = () => { f.dataset.touched = '1'; };
     f.addEventListener('input', touch);
     f.addEventListener('change', touch);
     f.addEventListener('submit', e => {
       e.preventDefault();
+      /* the button is always at hand, the fields may not be: the first one left empty is shown */
+      const empty = foot && [...f.elements].find(x => x.required && !x.value.trim());
+      if (empty) { empty.scrollIntoView({ block: 'center' }); empty.focus({ preventScroll: true }); return; }
       const read = () => {
         const fields = {};
         new FormData(f).forEach((v, k) => { fields[k] = String(v); });
@@ -1090,11 +1095,11 @@
       }
       /* what is in it when the question is answered, not when it was asked */
       const send = () => run(b.command, read(), ctx, submit);
-      if (b.command.action === 'call' && b.command.confirm) question(ask(b.command, b.submit), f, submit, send, ctx);
+      if (b.command.action === 'call' && b.command.confirm) question(ask(b.command, b.submit), foot || f, submit, send, ctx);
       else send();
     });
     if (b.command.action !== 'open') submit.addEventListener('click', e => { if (strayed(ctx, submit, submit.what, e)) e.preventDefault(); });
-    return h('section', { class: 'blk' }, heading(b.title), b.note ? h('p', { class: 'note' }, b.note) : null, f);
+    return h('section', { class: 'blk' + (foot && !f.querySelector('.fl,.many,.err') ? ' bare' : '') }, heading(b.title), b.note ? h('p', { class: 'note' }, b.note) : null, f);
   }
   /* ---------- a secret: shown once, read by a camera or copied, never read again ---------- */
   const copy = (text, then) => navigator.clipboard && navigator.clipboard.writeText(text).then(() => { S.toast(T.copied); if (then) then(); }, () => S.toast(T.failed));
@@ -1181,7 +1186,52 @@
       default: return null;
     }
   }
-  function screen(sc, ctx) {
+  /* ---------- a place of an app (ADR 87) ---------- */
+  /* where the rows of `b`, drawn as `el`, lead, in the order they are drawn */
+  function leading(b, el) {
+    const own = [...(b.cards || []).map(c => c.target), ...(b.rows || []).flat().map(c => c && c.type === 'open' && c.target)].filter(t => t && t.kind === 'app_screen');
+    el.querySelectorAll('[data-kind=app_screen]').forEach((row, i) => { row.place = own[i]; });
+  }
+  const samePlace = (a, b) => !!a && !!b && a.app === b.app && a.screen === b.screen && (a.item || null) === (b.item || null);
+  /* a screen of an app, whose first block, `frame`, says whose it is. A place
+     has the bar of the app: at the foot of a phone, on the line of its heading
+     on a computer. A detail (`over`) stands over its list and has none. */
+  function appScreen(frame, sc, ctx, over) {
+    const mine = ctx && ctx.key === 'app:' + frame.app, places = frame.places || [];
+    if (mine) { ctx.name = frame.name; ctx.places = places.map(p => p.target); }
+    const out = h('div', { class: 'scr place' }), flow = h('div', { class: 'pflow' });
+    const foot = h('div', { class: 'pf' }), act = h('div', { class: 'pact' });
+    const blocks = (sc.blocks || []).slice(1);
+    let bar = null;
+    if (!over && places.length > 1) {
+      bar = h('nav', { class: 'pbar', 'aria-label': T.places.replace('{app}', frame.name) }, places.map(p => {
+        const b = h('button', { type: 'button', 'aria-current': p.current ? 'page' : null }, p.title);
+        b.addEventListener('click', () => openPlace(p.target, ctx));
+        return b;
+      }));
+    }
+    const lead = blocks[0] && blocks[0].type === 'hero';
+    out.append(h('div', { class: 'ph' }, lead ? null : h('h2', { class: 'h1' }, sc.title), bar && !S.phone() ? bar : null), flow);
+    let main = false, drawn = 0;
+    for (const b of blocks) {
+      if (b && b.type === 'main') { main = !act.childNodes.length; continue; }
+      const el = main && b.type === 'form' ? form(b, ctx, act) : block(b, ctx);
+      main = false;
+      if (!el) continue;
+      leading(b, el);
+      if (b.type !== 'hero' && !el.classList.contains('bare')) drawn++;
+      flow.append(el);
+    }
+    if (drawn > 1) flow.classList.add('pcols');
+    if (!blocks.length && S.failures()) flow.append(h('p', { class: 'note' }, S.failures().empty));
+    if (act.childNodes.length) foot.append(act);
+    if (bar && S.phone()) foot.append(bar);
+    if (foot.childNodes.length) out.append(foot);
+    return out;
+  }
+  function screen(sc, ctx, over) {
+    const frame = (sc.blocks || [])[0];
+    if (frame && frame.type === 'places') return appScreen(frame, sc, ctx, over);
     const out = h('div', { class: 'scr' });
     const first = (sc.blocks || [])[0];
     const alone = (sc.blocks || []).length === 1 && first.type === 'secret';
@@ -1278,14 +1328,19 @@
      the view stays: false when it is not there any more */
   function formAgain(sc, from, ctx) {
     const b = (sc.blocks || []).length === 1 && sc.blocks[0];
-    const old = from && from.isConnected && from.closest('form');
+    const old = from && from.isConnected && (from.form || from.closest('form'));
     if (!old || !b || b.type !== 'form') return false;
-    const next = form(b, ctx), f = next.querySelector('form');
+    const foot = from.closest('.pact');
+    if (foot) foot.replaceChildren();
+    /* under the heading it stands under: only the screen knows whose it is */
+    const head = old.closest('.blk').querySelector('.bh');
+    if (old.closest('.scr.place')) b.title = head ? head.textContent : '';
+    const next = form(b, ctx, foot), f = next.querySelector('form');
     // Nothing is read over it.
     f.dataset.touched = '1';
     old.closest('.blk').replaceWith(next);
     // A yes or no is a group: what takes the focus is the one chosen.
-    (f.querySelector('[aria-invalid]:not(.seg),.seg[aria-invalid] :checked') || f.querySelector('[type=submit]')).focus();
+    (f.querySelector('[aria-invalid]:not(.seg),.seg[aria-invalid] :checked') || f.querySelector('[type=submit]') || foot.querySelector('[type=submit]')).focus();
     redrawn(ctx);
     return true;
   }
@@ -1296,14 +1351,19 @@
     // What the server took and has not finished is looked at again soon.
     if (r.status === 202 && ctx) ctx.soon = Date.now() + SOON;
     /* what was typed was sent */
-    const sent = () => { const f = from && from.closest && from.closest('form'); if (f) delete f.dataset.touched; };
+    const sent = () => { const f = from && from.closest && (from.form || from.closest('form')); if (f) delete f.dataset.touched; };
     if (r.body.outcome === 'done') { sent(); S.toast(r.body.message || T.done); openPlace(r.body.target, ctx, true); return; }
     const said = r.body.outcome === 'screen' && r.body.screen && stayed(cmd, fields, r);
-    if (said) { sent(); S.toast(said); if (ctx) reread(ctx); return; }
+    if (said) {
+      sent(); S.toast(said);
+      // The views under this one may show what changed: old, whenever they come back.
+      if (ctx) { ctx.views.forEach(v => { if (v !== topView(ctx)) v.at = 0; }); reread(ctx); }
+      return;
+    }
     if (r.body.outcome === 'screen' && r.body.screen) {
       const again = r.status === 422, call = cmd.action === 'call';
       if (again && call && formAgain(r.body.screen, from, ctx)) return;
-      show(ctx, r.body.screen.title, screen(r.body.screen, ctx), again && !call);
+      show(ctx, r.body.screen.title, screen(r.body.screen, ctx, !!(ctx && ctx.box)), again && !call);
       redrawn(ctx);
       return;
     }
@@ -1313,9 +1373,130 @@
   async function openPlace(target, ctx, replace) {
     if (!target) return;
     if (target.kind === 'module' && target.module && !replace) { S.open('module:' + target.module, null, null); return; }
+    if (target.kind === 'app_screen') { appPlace(target, ctx, replace); return; }
     if (!ctx) return;
     await fill(ctx, () => read('POST', '/api/v1/ui/open', target), replace);
     if (target.kind === 'notifications') S.seen();
+  }
+
+  /* A screen of an app opens in the window of that app. A place of its bar
+     takes the place of all that is shown; any other is a detail, over the list
+     it was opened from: a sheet, or in a wide window a panel beside it. */
+  const DEEP = 4;
+  async function appPlace(target, ctx, replace) {
+    if (!ctx || ctx.key !== 'app:' + target.app) { S.go(target, document.activeElement); return; }
+    const win = ctx, bar = win.places || [];
+    if (!win.views.length || bar.some(p => p.screen === target.screen)) {
+      const over = win.views.length - 1;
+      unbox(win);
+      if (over > 0) { win.views.length = 1; if (S.phone() && S.dropStep) S.dropStep(over); }
+      markBar(win, target);
+      const was = topView(win);
+      await place(win, target, true);
+      const v = topView(win);
+      // Another place was asked for before this one was here: nothing of it is drawn.
+      if (v === was || !samePlace(v && v.target, target)) return;
+      win.body.scrollTop = 0;
+      const first = !v.over && !win.broken && wide(win) && detailIn(win, v.node);
+      if (first) await detail(win, first.place, true);
+      return;
+    }
+    await detail(win, target, false, replace);
+  }
+  /* the place of the bar that is shown, or asked for */
+  function markBar(win, target) {
+    win.body.querySelectorAll('.pbar button').forEach((b, i) => { const p = (win.places || [])[i]; if (p && target && p.screen === target.screen) b.setAttribute('aria-current', 'page'); else b.removeAttribute('aria-current'); });
+  }
+  const wide = win => !S.phone() && win.el.clientWidth >= 900;
+  /* the first row of `node` that opens a detail */
+  const detailIn = (win, node) => [...node.querySelectorAll('[data-kind=app_screen]')].find(row => row.place && row.place.app === win.key.slice(4) && !(win.places || []).some(p => p.screen === row.place.screen));
+  /* what is shown stays until the answer is here, unless the window is empty;
+     `quiet`: nobody asked for it, so nobody's focus is taken */
+  async function place(win, target, replace, quiet) {
+    win.going = target; win.quiet = quiet; win.keep = !win.box && win.views.length > 0;
+    await fill(win, () => read('POST', '/api/v1/ui/open', target), replace);
+    win.quiet = win.keep = false;
+  }
+  async function detail(win, target, quiet, replace) {
+    const top = topView(win);
+    const beside = win.box && win.box.panel && !win.box.el.contains(document.activeElement);
+    // Another row of the list takes the place of what is beside it.
+    if (beside) win.views = win.views.filter(v => !v.over);
+    standBox(win, target);
+    await place(win, target, !beside && top && top.over && (replace || win.views.length >= DEEP), quiet);
+  }
+  /* what stands over the list, or beside it, with its close button */
+  function standBox(win, target) {
+    const panel = wide(win);
+    if (!win.box) {
+      const close = h('button', { class: 'wc', type: 'button', 'aria-label': T.close }, xIcon());
+      const body = h('div', { class: 'pb' });
+      const el = h('section', panel ? { class: 'panel-in', role: 'region', 'aria-label': win.name } : { class: 'psheet', role: 'dialog', 'aria-modal': 'true', 'aria-label': win.name, tabindex: '-1' },
+        h('div', { class: 'pgrab' }, close), body);
+      close.addEventListener('click', () => up(win));
+      win.box = { el: panel ? el : h('div', { class: 'pveil' }, el), box: el, body, panel };
+      if (panel) { win.body.classList.add('duo'); win.body.append(el); }
+      else {
+        for (const kid of win.el.children) kid.inert = true;
+        win.el.append(win.box.el);
+        pull(el.querySelector('.pgrab'), () => up(win));
+        win.box.el.addEventListener('pointerdown', e => { if (e.target === win.box.el) { e.preventDefault(); up(win); } });
+        el.addEventListener('keydown', e => hold(e, el));
+        el.focus({ preventScroll: true });
+      }
+    }
+    if (panel) markRow(win, target);
+  }
+  function unbox(win) {
+    if (!win.box) return;
+    win.box.el.remove(); win.box = null;
+    win.body.classList.remove('duo');
+    for (const kid of win.el.children) kid.inert = false;
+    markRow(win, null);
+  }
+  /* where the window draws now, and the view under what stands over it */
+  const area = win => win.box ? win.box.body : win.body;
+  const under = win => win.views.filter(v => !v.over).pop();
+  const rowTo = (win, target) => [...win.body.querySelectorAll('[data-kind=app_screen]')].find(row => samePlace(row.place, target));
+  function markRow(win, target) {
+    win.body.querySelectorAll('[data-kind=app_screen][aria-current]').forEach(row => row.removeAttribute('aria-current'));
+    const row = target && rowTo(win, target);
+    if (row) row.setAttribute('aria-current', 'true');
+  }
+  /* Tab stays inside a sheet */
+  function hold(e, el) {
+    if (e.key !== 'Tab') return;
+    const all = [...el.querySelectorAll('a[href],button:not([disabled]),input:not([type=hidden]),select,textarea,[tabindex="0"]')].filter(x => x.offsetParent !== null);
+    if (!all.length) return;
+    const at = document.activeElement, first = all[0], last = all[all.length - 1];
+    if (e.shiftKey && (at === first || !all.includes(at))) { e.preventDefault(); last.focus(); }
+    else if (!e.shiftKey && at === last) { e.preventDefault(); first.focus(); }
+  }
+  /* pulled down by its top edge, a sheet goes away */
+  function pull(edge, close) {
+    edge.addEventListener('touchstart', e => {
+      const y = e.touches[0].clientY;
+      edge.addEventListener('touchend', ev => { if (ev.changedTouches[0].clientY - y > 60) close(); }, { once: true, passive: true });
+    }, { passive: true });
+  }
+  /* one level up by a button or a key: on a phone the step it took goes with it */
+  function up(win) {
+    const took = S.phone() && !win.broken && topView(win) && topView(win).over;
+    if (backIn(win) && took && S.dropStep) S.dropStep();
+  }
+  /* what is asked for over the list and is not here yet */
+  const coming = win => !!win.box && !win.broken && !(topView(win) || {}).over;
+  /* While a keyboard is open the window of a place ends above it: its main
+     button stands there, and its bar is away. */
+  if (window.visualViewport) {
+    const fitKeys = () => {
+      const keys = Math.round(innerHeight - visualViewport.height - visualViewport.offsetTop);
+      const open = keys > 120 && visualViewport.scale === 1;
+      os.classList.toggle('keys', open);
+      if (open) os.style.setProperty('--keys', keys + 'px'); else os.style.removeProperty('--keys');
+    };
+    visualViewport.addEventListener('resize', fitKeys);
+    visualViewport.addEventListener('scroll', fitKeys);
   }
 
   /* ---------- a window: a stack of views, back goes up one ---------- */
@@ -1325,7 +1506,8 @@
     // A secret is left behind for good: nothing is drawn over it and kept.
     const top = win.views[win.views.length - 1];
     if (top && (replace || top.node.dataset.secret)) win.views.pop();
-    win.views.push({ title, node });
+    win.views.push({ title, node, over: !!win.box, target: win.going });
+    win.going = null;
     // A failure drawn over a view took a step of the phone's history
     // already: the view that comes in its place keeps it, or gives it back.
     const stepped = win.stepped; win.stepped = false;
@@ -1340,7 +1522,8 @@
   function dress(win, v) {
     // A window of a place is called by what it shows, not by its key.
     if (win.key.startsWith('place:') && v.title) win.name = v.title;
-    win.title.textContent = v.title || win.name;
+    // So is the window of an app, by its own name.
+    win.title.textContent = win.key.startsWith('app:') ? win.name : v.title || win.name;
     const head = v.node.querySelector('h1,h2,.lead');
     if (head) {
       head.setAttribute('tabindex', '-1');
@@ -1359,13 +1542,22 @@
     const v = win.views[win.views.length - 1];
     settle(win); win.broken = null;
     // A window that came back by itself takes nobody out of another one.
-    const focus = !unasked || holds(win);
-    win.body.replaceChildren(v.node);
+    const focus = !win.quiet && (!unasked || holds(win));
+    if (!v.over) unbox(win);
+    const base = v.over && under(win);
+    if (base && !base.node.isConnected) win.body.prepend(base.node);
+    if (v.over || win.body.firstChild !== v.node || win.body.childNodes.length > 1) area(win).replaceChildren(v.node);
+    // A place that did not come leaves the bar at the one still shown.
+    markBar(win, (under(win) || v).target);
     const head = dress(win, v);
+    if (v.over) {
+      if (head) { head.id = head.id || 'd-' + Math.random().toString(36).slice(2); win.box.box.removeAttribute('aria-label'); win.box.box.setAttribute('aria-labelledby', head.id); }
+      if (win.box.panel) markRow(win, v.target);
+    }
     foot(win);
     // On a phone the app fills the screen: back is always there, and at
     // the first view it closes the app.
-    win.back.hidden = !S.phone() && win.views.length < 2;
+    win.back.hidden = !S.phone() && (win.views.length < 2 || v.over);
     win.el.setAttribute('aria-label', win.name);
     if (win.el.classList.contains('on')) $('#appname').textContent = win.name;
     if (head && focus) head.focus({ preventScroll: true });
@@ -1378,13 +1570,15 @@
   const STALE = 15000, EVERY = 30000, OFTEN = 3000, SOON = 180000;
   function still(win, v) {
     const at = document.activeElement;
+    // A list is still read with a panel beside it, and not under a sheet.
+    const seen = topView(win) === v || (win.box && win.box.panel && under(win) === v);
     return W.get(win.key) === win && !win.el.hidden && !win.broken && document.visibilityState === 'visible'
-      && topView(win) === v && win.body.firstChild === v.node && !v.node.dataset.secret
+      && seen && win.el.contains(v.node) && !v.node.dataset.secret
       && !v.node.querySelector('form[data-touched],.confirm')
       && !(at && v.node.contains(at) && /^(input|textarea|select)$/i.test(at.tagName));
   }
-  async function reread(win, age = 0) {
-    const v = topView(win);
+  async function reread(win, age = 0, v = topView(win)) {
+    if (v && v.over && win.box && win.box.panel) reread(win, age, under(win));
     if (!v || !v.ask || Date.now() - v.at < age || !still(win, v)) return;
     // What is being read may be from before the command that asks for this.
     if (v.reading) { if (!age) v.again = true; return; }
@@ -1395,7 +1589,7 @@
     const again = v.again;
     v.reading = v.again = false;
     if (win.turn !== turn || !still(win, v)) return;
-    if (again) { reread(win); return; }
+    if (again) { reread(win, 0, v); return; }
     // What is shown stays when the reading fails, and the foot says so.
     v.lost = !r.body || !Array.isArray(r.body.blocks);
     if (!v.lost) {
@@ -1413,19 +1607,20 @@
     const old = v.node, at = document.activeElement;
     const inside = old.contains(at);
     const place = inside ? [...old.querySelectorAll(FOCUSABLE)].indexOf(at) : -1;
-    const scroll = win.body.scrollTop;
+    const area = v.over ? win.box.body : win.body, scroll = area.scrollTop;
     // And what scrolls inside it: a wide table on a phone, a log.
     const inner = [...old.querySelectorAll('.tw,.log')].map(el => [el.scrollLeft, el.scrollTop]);
     const held = win.held && old.contains(win.held) ? win.held : null;
-    const spot = held && rowOf(held).getBoundingClientRect(), box = win.body.getBoundingClientRect();
-    v.node = screen(sc, win);
+    const spot = held && rowOf(held).getBoundingClientRect(), box = area.getBoundingClientRect();
+    v.node = screen(sc, win, v.over);
     v.title = sc.title || v.title;
-    win.body.replaceChildren(v.node);
+    old.replaceWith(v.node);
     const head = dress(win, v);
-    win.body.scrollTop = scroll;
+    if (win.box && win.box.panel) markRow(win, topView(win).target);
+    area.scrollTop = scroll;
     v.node.querySelectorAll('.tw,.log').forEach((el, i) => { if (inner[i]) [el.scrollLeft, el.scrollTop] = inner[i]; });
     const found = held && foundAgain(held, old, v.node);
-    if (found && spot.bottom > box.top && spot.top < box.bottom) win.body.scrollTop += found.row.getBoundingClientRect().top - spot.top;
+    if (found && spot.bottom > box.top && spot.top < box.bottom) area.scrollTop += found.row.getBoundingClientRect().top - spot.top;
     win.held = (found && found.button) || null;
     if (!inside) return;
     const next = (at === held && win.held) || [...v.node.querySelectorAll(FOCUSABLE)][place] || head;
@@ -1444,12 +1639,12 @@
   const read = (method, path, body) => api(method, path, body, PATIENCE).catch(e => ({ status: 0, body: null, lost: e.name === 'TimeoutError' ? 'slow' : 'unreachable', said: String(e.message || e) }));
   /* nothing asked before may draw in the window any more */
   function settle(win) { clearTimeout(win.again); win.turn = (win.turn || 0) + 1; return win.turn; }
-  function quietLine(win, text) { win.body.replaceChildren(h('p', { class: 'note', role: 'status' }, text)); }
+  function quietLine(win, text) { area(win).replaceChildren(h('p', { class: 'note', role: 'status' }, text)); }
   /* asks, and draws the screen or the failure; `unasked` when the window asks
      again by itself, and what is drawn stays until there is an answer */
   async function fill(win, ask, replace, tries = 0, unasked = false) {
     const turn = settle(win);
-    if (!unasked) quietLine(win, T.loading);
+    if (!unasked && !win.keep) quietLine(win, T.loading);
     const late = unasked ? 0 : setTimeout(() => { if (win.turn === turn && S.failures()) quietLine(win, S.failures().slow); }, SLOW);
     const r = await ask();
     clearTimeout(late);
@@ -1460,7 +1655,7 @@
     if (!drawn && r.status && !S.failures()) { await S.readFailures(); if (gone()) return; }
     if (drawn) {
       const was = win.broken;
-      show(win, r.body.title, screen(r.body, win), replace, unasked);
+      show(win, r.body.title, screen(r.body, win, !!win.box), replace, unasked);
       if (!unasked) redrawn(win);
       // How it was read, to read it again.
       Object.assign(topView(win), { ask, at: Date.now(), tried: 0, sig: JSON.stringify(r.body) });
@@ -1481,7 +1676,7 @@
     win.broken = mark;
     win.back.hidden = !S.phone() && !under;
     if (!r.status) S.poll();
-    if (!f) { if (!r.status) S.readFailures(); win.body.replaceChildren(h('p', { class: 'note', role: 'alert' }, T.failed)); return; }
+    if (!f) { if (!r.status) S.readFailures(); area(win).replaceChildren(h('p', { class: 'note', role: 'alert' }, T.failed)); return; }
     const words = S.failures().do;
     const at = new Date().toISOString();
     const does = {
@@ -1511,9 +1706,9 @@
       keys[(at + by + keys.length) % keys.length].focus();
     });
     foot(win);
-    win.body.replaceChildren(h('div', { class: 'fail', role: 'alert', 'data-kind': f.kind },
+    area(win).replaceChildren(h('div', { class: 'fail', role: 'alert', 'data-kind': f.kind },
       h('h2', { class: 'h1' }, f.title), h('p', {}, f.text), acts, h('p', { class: 'fcode' }, S.failures().code + ' ', h('code', {}, f.code)), said));
-    if (held) keys[0].focus({ preventScroll: true });
+    if (held && !win.quiet) keys[0].focus({ preventScroll: true });
   }
   /* ---------- reporting a failure (ADR 60): the person sees all that would be
      sent, may add a line, and sends it to their own server ---------- */
@@ -1566,10 +1761,13 @@
     paint(win); return true;
   }
   function backIn(win) {
-    if (win && backOut(win)) return true;
+    const to = win && win.box && ((topView(win) || {}).over ? topView(win).target : win.going);
+    const row = () => { const one = to && rowTo(win, to); if (one && !win.box) one.focus({ preventScroll: true }); };
+    if (win && coming(win)) { win.going = null; paint(win); row(); return true; }
+    if (win && backOut(win)) { row(); return true; }
     if (!win || win.views.length < 2) return false;
     if (!mayLeave(win, () => backIn(win))) return true;
-    win.views.pop(); paint(win); came(win); return true;
+    win.views.pop(); paint(win); row(); came(win); return true;
   }
 
   function dockMark() {
@@ -1628,7 +1826,7 @@
     const tb = h('div', { class: 'tb' }, close, min, back, title);
     const body = h('div', { class: 'wb' });
     const read = h('p', { class: 'foot', 'aria-live': 'off', hidden: true });
-    const el = h('section', { class: S.phone() ? 'mapp' : 'win glass', role: 'dialog', 'aria-label': name, tabindex: '-1' }, tb, body, read);
+    const el = h('section', { class: (S.phone() ? 'mapp' : 'win glass') + (key.startsWith('app:') ? ' appw' : ''), role: 'dialog', 'aria-label': name, tabindex: '-1' }, tb, body, read);
     const win = { key, name, el, body, title, back, tile, from, foot: read, views: [] };
     close.addEventListener('click', () => closeWin(win));
     min.addEventListener('click', () => minimize(win));
@@ -1640,7 +1838,8 @@
     $('#wins').append(el);
     if (!S.phone()) {
       const o = os.getBoundingClientRect();
-      const w = Math.min(820, o.width - 60);
+      // An app has room for its list and a detail beside it.
+      const w = Math.min(key.startsWith('app:') ? 960 : 820, o.width - 60);
       el.style.width = w + 'px';
       el.style.left = Math.max(20, (o.width - w) / 2 + (cascade % 5) * 28 - 56) + 'px';
       const top = 70 + (cascade % 5) * 26;
@@ -1728,7 +1927,7 @@
   S.open = (open, el, from) => {
     if (!open || open === 'url') return false;
     if (open === 'settings' && !S.settings) return false;
-    const key = open.startsWith('service:') || open === 'services' ? 'sys:services' : open === 'settings' ? 'sys:settings' : (el && el.dataset.key) || open.replace('module:', 'm:').replace('section:', 's:');
+    const key = open.startsWith('service:') || open === 'services' ? 'sys:services' : open === 'settings' ? 'sys:settings' : (el && el.dataset.key) || open.replace('module:', 'm:').replace('section:', 's:').replace(/^(app:[^/]+)\/.*/, '$1');
     if (S.phone()) for (const w of W.values()) if (w.key !== key) closeWin(w);
     steps.push(placeOf(key));
     if (steps.length > 10) steps.shift();
@@ -1740,17 +1939,18 @@
     else if (open === 'services' || open.startsWith('service:')) services(win, open.startsWith('service:') ? open.slice(8) : null);
     else if (open === 'settings') S.settings(win);
     else if (open.startsWith('place:')) openPlace({ kind: open.slice(6) }, win, true);
+    else if (open.startsWith('app:')) { const [app, first] = open.slice(4).split('/'); openPlace({ kind: 'app_screen', app, screen: first, item: null }, win, true); }
     return true;
   };
   S.services = from => S.open('services', null, from);
   /* a place a notice names, in a window of its own */
   S.go = (target, from) => {
     if (target.kind === 'module' && target.module) { S.open('module:' + target.module, tileOf(null, 'm:' + target.module), from); return; }
-    const key = 'place:' + target.kind;
+    const own = target.kind === 'app_screen', key = own ? 'app:' + target.app : 'place:' + target.kind;
     if (S.phone()) for (const w of W.values()) if (w.key !== key) closeWin(w);
     let win = W.get(key);
     if (win) restore(win);
-    else win = makeWin(key, T.notice, h('span', { class: 'ic sys g-app' }), from);
+    else win = makeWin(key, own ? nameOf(null, key) : T.notice, own ? tileOf(null, key) : h('span', { class: 'ic sys g-app' }), from);
     openPlace(target, win, true);
   };
   const fromHash = () => { if (location.hash === '#settings') S.open('settings', null, $('#b-brand')); };
@@ -1768,6 +1968,8 @@
   S.back = () => {
     const win = [...W.values()].sort((a, b) => b.el.style.zIndex - a.el.style.zIndex)[0];
     if (!win) return;
+    // Closed before it was here, a detail gives its window the step back.
+    if (coming(win)) { if (S.phone() && S.pushStep) S.pushStep(); backIn(win); return; }
     win.stepped = false; // the browser took the step back itself
     if (unread(win)) {
       // Asked first: the step stays until the person says to leave.
@@ -1780,7 +1982,8 @@
   S.escape = () => {
     const win = [...W.values()].filter(w => !w.el.hidden && w.el.classList.contains('on'))[0];
     if (!win) return;
-    if (document.activeElement && win.el.contains(document.activeElement) && !backIn(win)) closeWin(win);
+    if (!document.activeElement || !win.el.contains(document.activeElement)) return;
+    if (win.box) up(win); else if (!backIn(win)) closeWin(win);
   };
 })();
 

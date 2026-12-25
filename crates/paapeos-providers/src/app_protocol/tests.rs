@@ -105,7 +105,10 @@ fn client() -> HttpAppClient {
 }
 
 fn screen(name: &str) -> AppRequest<'_> {
-    AppRequest::Screen { screen: name }
+    AppRequest::Screen {
+        screen: name,
+        item: None,
+    }
 }
 
 fn actor() -> Principal {
@@ -262,10 +265,12 @@ async fn names_and_addresses_cannot_be_bent() {
         limit: 5,
     };
     assert_eq!(route(search).0, "/paapeos/v1/search?q=a%20b%26c&limit=5");
-    assert_eq!(
-        route(AppRequest::Screen { screen: "../x" }).0,
-        "/paapeos/v1/screens/..%2Fx"
-    );
+    assert_eq!(route(screen("../x")).0, "/paapeos/v1/screens/..%2Fx");
+    let one = AppRequest::Screen {
+        screen: "one",
+        item: Some("a&b=c"),
+    };
+    assert_eq!(route(one).0, "/paapeos/v1/screens/one?item=a%26b%3Dc");
 }
 
 #[tokio::test]

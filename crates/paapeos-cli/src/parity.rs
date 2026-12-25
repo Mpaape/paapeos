@@ -257,6 +257,18 @@ pub const ROUTES: &[Entry] = &[
         Tui::Gap("sign in with paapeos login"),
     ),
     entry(
+        "GET",
+        "/password",
+        "--",
+        Tui::Gap("a user chooses their password in a browser; paaped password does on the server"),
+    ),
+    entry(
+        "POST",
+        "/password",
+        "--",
+        Tui::Gap("a user chooses their password in a browser; paaped password does on the server"),
+    ),
+    entry(
         "POST",
         "/logout",
         "logout",
@@ -546,6 +558,12 @@ pub const ROUTES: &[Entry] = &[
         "login",
         Tui::Gap("paapeos login shows the code and waits"),
     ),
+    entry(
+        "POST",
+        "/api/v1/session/password",
+        "login",
+        Tui::Gap("sign in with paapeos login --user"),
+    ),
     entry("GET", "/api/v1/settings", "settings show", Tui::Module("settings")),
     entry(
         "GET",
@@ -677,6 +695,12 @@ pub const ROUTES: &[Entry] = &[
         "/sections/{id}",
         "sections",
         Tui::Section,
+    ),
+    entry(
+        "GET",
+        "/apps/{id}/screens/{widget}",
+        "open",
+        Tui::Opened,
     ),
     entry(
         "GET",

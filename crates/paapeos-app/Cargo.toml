@@ -34,6 +34,8 @@ p384 = { version = "0.14", default-features = false, features = ["ecdsa", "std"]
 rsa = { version = "0.10", default-features = false, features = ["std", "pkcs1v15"] }
 # The passes to the applications behind the reverse proxy (ADR 85).
 hmac = { version = "0.13", default-features = false }
+# The passwords of users, as hashes only (ADR 89).
+argon2 = { version = "0.6", default-features = false, features = ["alloc", "getrandom", "password-hash"] }
 
 [dev-dependencies]
 tempfile.workspace = true

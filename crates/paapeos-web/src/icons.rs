@@ -7,7 +7,9 @@
 use maud::{html, Html};
 use paapeos_core::model::Module;
 
-/// The paapeOS mark: a rounded square with a `p` and a status light.
+/// The paapeOS mark: the letter of the wordmark, with its split, in front of
+/// the moon. Every other file of the icon is made from it by `paapeos-icons`
+/// (`crates/paapeos-release`).
 pub(crate) const LOGO: &str = include_str!("../assets/icon.svg");
 /// The same mark with a full-bleed background, for launchers that crop icons.
 pub(crate) const LOGO_MASKABLE: &str = include_str!("../assets/icon-maskable.svg");
@@ -95,6 +97,9 @@ fn shape(name: &str) -> &'static str {
         "user" => r#"<circle cx="12" cy="8" r="4"/><path d="M4 21c.8-4 4-6 8-6s7.2 2 8 6"/>"#,
         "key" => {
             r#"<circle cx="8" cy="15" r="4.5"/><path d="m11.2 11.8 8.3-8.3M16.5 6.5l2.5 2.5M14 9l2 2"/>"#
+        }
+        "eye" => {
+            r#"<path d="M2.5 12S6 5.5 12 5.5 21.5 12 21.5 12 18 18.5 12 18.5 2.5 12 2.5 12z"/><circle cx="12" cy="12" r="3"/>"#
         }
         "alert" => {
             r#"<path d="M10.3 4.2 2.6 17.6A2 2 0 0 0 4.3 20.6h15.4a2 2 0 0 0 1.7-3L13.7 4.2a2 2 0 0 0-3.4 0z"/><path d="M12 9.5v4M12 17h.01"/>"#

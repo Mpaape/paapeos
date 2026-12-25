@@ -1,0 +1,350 @@
+//! Whole attempts, against a server of the test's own that asks for a
+//! sign-in.
+
+use super::*;
+use axum::extract::{RawForm, State};
+use axum::http::header::AUTHORIZATION;
+use axum::http::{HeaderMap, StatusCode};
+use axum::routing::{get, post};
+use axum::{Json, Router};
+use paapeos_desktop::signin::Refused;
+use paapeos_desktop::vault::MemoryVault;
+use serde_json::{json, Value};
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+use tokio::sync::Notify;
+
+const SECRET: &str = "a long walk home";
+const CREDENTIAL: &str = "paapeos_device_a_b";
+/// How long what happens at once may take here, on a busy computer. The
+/// server's rule of polling is ten minutes, so nothing else is in time.
+const AT_ONCE: Duration = Duration::from_secs(30);
+
+/// What the server knows, and what it was asked.
+#[derive(Default)]
+struct Known {
+    /// Its user Bo has a password.
+    password: bool,
+    /// Somebody approved the request that waits.
+    approved: bool,
+    /// The requests to be let in, as they came.
+    asked: Vec<String>,
+    /// The passwords that came.
+    typed: Vec<PasswordSignIn>,
+}
+
+type Server = Arc<Mutex<Known>>;
+
+fn credential() -> Json<Value> {
+    Json(json!({
+        "access_token": CREDENTIAL, "token_type": "Bearer", "expires_in": 3600,
+        "session": "s1", "name": "bo", "role": "member"
+    }))
+}
+
+async fn whoami(headers: HeaderMap) -> (StatusCode, Json<Value>) {
+    let token = headers.get(AUTHORIZATION).and_then(|v| v.to_str().ok());
+    if token == Some(&format!("Bearer {CREDENTIAL}")) {
+        let me = json!({ "mode": "token", "signed_in": true, "name": "bo", "role": "member" });
+        return (StatusCode::OK, Json(me));
+    }
+    (
+        StatusCode::UNAUTHORIZED,
+        Json(json!({ "error": "sign in" })),
+    )
+}
+
+async fn version(State(server): State<Server>) -> Json<Value> {
+    let features = if server.lock().unwrap().password {
+        json!(["password", "pool"])
+    } else {
+        json!(["pool"])
+    };
+    Json(json!({ "name": "paapeos", "version": "0.17.0", "api": 1, "features": features }))
+}
+
+async fn password_sent(
+    State(server): State<Server>,
+    Json(ask): Json<PasswordSignIn>,
+) -> (StatusCode, Json<Value>) {
+    let mut server = server.lock().unwrap();
+    server.typed.push(ask.clone());
+    if !server.password {
+        return (
+            StatusCode::NOT_FOUND,
+            Json(json!({ "error": "not_offered" })),
+        );
+    }
+    if (ask.name.as_str(), ask.password.as_str()) == ("Bo", SECRET) {
+        return (StatusCode::OK, credential());
+    }
+    let wrong = json!({ "error": "wrong_password" });
+    (StatusCode::UNAUTHORIZED, Json(wrong))
+}
+
+async fn code(State(server): State<Server>, RawForm(form): RawForm) -> Json<Value> {
+    let mut server = server.lock().unwrap();
+    server.asked.push(String::from_utf8(form.to_vec()).unwrap());
+    Json(json!({
+        "device_code": format!("r{}.secret", server.asked.len()),
+        "user_code": "BCDF-GHJK", "verification_code": "47",
+        "verification_uri": "https://paapeos.example.org/device",
+        "verification_uri_complete": "https://paapeos.example.org/device?code=BCDF-GHJK",
+        "expires_in": 900, "interval": 600
+    }))
+}
+
+async fn token(State(server): State<Server>) -> (StatusCode, Json<Value>) {
+    if server.lock().unwrap().approved {
+        return (StatusCode::OK, credential());
+    }
+    let waits = json!({ "error": "authorization_pending" });
+    (StatusCode::BAD_REQUEST, Json(waits))
+}
+
+/// A phone and the server it signs in to.
+struct Lab {
+    server: Server,
+    entry: Entry,
+    vault: MemoryVault,
+    directory: tempfile::TempDir,
+}
+
+impl Lab {
+    async fn new(password: bool) -> Lab {
+        let server = Server::default();
+        server.lock().unwrap().password = password;
+        let app = Router::new()
+            .route("/api/v1/whoami", get(whoami))
+            .route("/api/v1/version", get(version))
+            .route("/api/v1/session/password", post(password_sent))
+            .route("/api/v1/device/code", post(code))
+            .route("/api/v1/device/token", post(token))
+            .with_state(server.clone());
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = format!("http://{}/", listener.local_addr().unwrap());
+        tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+        Lab {
+            server,
+            entry: crate::entry::parse(&address).unwrap(),
+            vault: MemoryVault::default(),
+            directory: tempfile::TempDir::with_prefix("paapeos-android-attempt-").unwrap(),
+        }
+    }
+
+    fn url(&self) -> String {
+        self.entry.server.to_string()
+    }
+
+    fn attempt(&self, way: Way, kept: Option<&str>) -> Attempt {
+        Attempt {
+            entry: self.entry.clone(),
+            given: Given::Asked,
+            way,
+            kept: kept.map(Into::into),
+            now: false,
+        }
+    }
+
+    async fn sign_in(&self, attempt: Attempt) -> Result<Came, Problem> {
+        let wake = Wake::default();
+        let came = sign_in(attempt, &self.vault, self.directory.path(), &wake, |_| {});
+        tokio::time::timeout(AT_ONCE, came).await.expect("at once")
+    }
+
+    /// Asks for approval as Bo, and ends the application as Android does:
+    /// with no word to it, while the code is on the screen.
+    async fn ended_while_it_waits(&self) {
+        let shown = Notify::new();
+        let wake = Wake::default();
+        let attempt = self.attempt(Way::Device("Bo".into()), None);
+        let waits = sign_in(
+            attempt,
+            &self.vault,
+            self.directory.path(),
+            &wake,
+            |screen| {
+                assert!(matches!(screen, Screen::Approval { .. }), "{screen:?}");
+                shown.notify_one();
+            },
+        );
+        tokio::select! {
+            ended = waits => panic!("{ended:?}"),
+            shown = tokio::time::timeout(AT_ONCE, shown.notified()) => shown.expect("the code"),
+        }
+    }
+
+    /// The page that asks for a password with this name in it.
+    fn page(&self, name: &str, refused: Option<Refused>) -> Came {
+        Came::To(Box::new(Screen::Password {
+            url: self.url(),
+            name: name.into(),
+            refused,
+            now: false,
+        }))
+    }
+}
+
+fn typed(name: &str, password: &str) -> Way {
+    Way::Password(PasswordSignIn {
+        name: name.into(),
+        password: password.into(),
+        device: "paapeOS Android".into(),
+    })
+}
+
+#[tokio::test]
+async fn a_name_and_a_password_open_the_shell_with_no_other_device() {
+    let lab = Lab::new(true).await;
+    // The name of the last time waits in its field, and is sent to nobody.
+    let asked = lab.sign_in(lab.attempt(Way::Known, Some("Bo"))).await;
+    assert_eq!(asked.unwrap(), lab.page("Bo", None));
+    assert!(lab.server.lock().unwrap().asked.is_empty());
+    // From here on the address needs no typing again.
+    let remembered = || place::load(lab.directory.path());
+    assert_eq!(remembered(), Some(lab.entry.server.clone()));
+
+    let wrong = lab
+        .sign_in(lab.attempt(typed("Bo", "a short one"), None))
+        .await;
+    assert_eq!(wrong.unwrap(), lab.page("Bo", Some(Refused::Wrong)));
+    assert_eq!(lab.vault.load(&lab.url()).unwrap(), None);
+
+    let right = lab.sign_in(lab.attempt(typed("Bo", SECRET), None)).await;
+    assert_eq!(right.unwrap(), Came::In(Some(CREDENTIAL.into())));
+    assert_eq!(
+        lab.vault.load(&lab.url()).unwrap().as_deref(),
+        Some(CREDENTIAL)
+    );
+    let next = lab.sign_in(lab.attempt(Way::Known, None)).await;
+    assert_eq!(next.unwrap(), Came::In(Some(CREDENTIAL.into())));
+
+    // Sent once each time, and kept nowhere: the name is.
+    assert_eq!(lab.server.lock().unwrap().typed.len(), 2);
+    assert_eq!(
+        place::load_name(lab.directory.path()).as_deref(),
+        Some("Bo")
+    );
+    for file in std::fs::read_dir(lab.directory.path()).unwrap() {
+        let path = file.unwrap().path();
+        let kept = String::from_utf8_lossy(&std::fs::read(&path).unwrap()).into_owned();
+        assert!(
+            !kept.contains("walk") && !kept.contains("short"),
+            "{path:?}"
+        );
+    }
+}
+
+#[tokio::test]
+async fn a_server_where_nobody_has_a_password_is_signed_in_to_as_before() {
+    let lab = Lab::new(false).await;
+    let name = |name: &str| {
+        Came::To(Box::new(Screen::Name {
+            url: lab.url(),
+            name: name.into(),
+            wrong: false,
+        }))
+    };
+    let asked = lab.sign_in(lab.attempt(Way::Known, None)).await;
+    assert_eq!(asked.unwrap(), name(""));
+    let asked = lab.sign_in(lab.attempt(Way::Asked, Some("Bo"))).await;
+    assert_eq!(asked.unwrap(), name("Bo"));
+    // The last one was taken back while the page was open.
+    let asked = lab.sign_in(lab.attempt(typed("Bo", SECRET), None)).await;
+    assert_eq!(asked.unwrap(), name("Bo"));
+    assert!(lab.server.lock().unwrap().asked.is_empty());
+    // With the name of the last time it asks to be let in by itself.
+    lab.server.lock().unwrap().approved = true;
+    let wake = Wake::default();
+    let shown = Mutex::new(Vec::new());
+    let came = sign_in(
+        lab.attempt(Way::Known, Some("Bo")),
+        &lab.vault,
+        lab.directory.path(),
+        &wake,
+        |screen| {
+            shown.lock().unwrap().push(screen);
+            // The person comes back to the application.
+            wake.now();
+        },
+    );
+    let came = tokio::time::timeout(AT_ONCE, came).await.expect("at once");
+    assert_eq!(came.unwrap(), Came::In(Some(CREDENTIAL.into())));
+    let shown = shown.into_inner().unwrap();
+    assert!(
+        matches!(&shown[..], [Screen::Approval { verification: Some(code), .. }] if code == "47"),
+        "{shown:?}"
+    );
+    let asked = lab.server.lock().unwrap().asked.clone();
+    assert!(
+        asked.len() == 1 && asked[0].contains("name=Bo"),
+        "{asked:?}"
+    );
+}
+
+#[tokio::test]
+async fn a_request_is_not_lost_when_android_ends_the_application() {
+    for password in [false, true] {
+        let lab = Lab::new(password).await;
+        lab.ended_while_it_waits().await;
+        assert_eq!(
+            place::load(lab.directory.path()).as_ref(),
+            Some(&lab.entry.server)
+        );
+        // Approved while the application is not there. Its next start goes to
+        // the same server, and collects what was approved.
+        lab.server.lock().unwrap().approved = true;
+        let start = Attempt {
+            given: Given::Remembered,
+            ..lab.attempt(Way::Known, Some("Bo"))
+        };
+        let came = lab.sign_in(start).await.unwrap();
+        assert_eq!(came, Came::In(Some(CREDENTIAL.into())));
+        assert_eq!(
+            lab.vault.load(&lab.url()).unwrap().as_deref(),
+            Some(CREDENTIAL)
+        );
+        assert_eq!(lab.server.lock().unwrap().asked.len(), 1, "no other code");
+        assert_eq!(auth::waiting(&lab.url(), &lab.vault), None);
+    }
+}
+
+#[tokio::test]
+async fn a_request_the_person_gave_up_does_not_come_back() {
+    let lab = Lab::new(true).await;
+    lab.ended_while_it_waits().await;
+    assert!(auth::waiting(&lab.url(), &lab.vault).is_some());
+    // Cancel: it is forgotten, and the page asks who signs in.
+    auth::give_up(&lab.url(), &lab.vault);
+    for way in [Way::Asked, Way::Known] {
+        let asked = lab.sign_in(lab.attempt(way, Some("Bo"))).await;
+        assert_eq!(asked.unwrap(), lab.page("Bo", None));
+    }
+    // Nor does it after another way in.
+    lab.ended_while_it_waits().await;
+    lab.sign_in(lab.attempt(typed("Bo", SECRET), None))
+        .await
+        .unwrap();
+    assert_eq!(auth::waiting(&lab.url(), &lab.vault), None);
+}
+
+/// Any page may hold a link of a server. Whoever follows one sees the address
+/// before anything asks for a password.
+#[tokio::test]
+async fn a_link_leads_to_the_address_before_a_password_is_asked_for() {
+    let lab = Lab::new(true).await;
+    let linked = Attempt {
+        given: Given::Linked,
+        ..lab.attempt(Way::Known, Some("Bo"))
+    };
+    assert_eq!(
+        lab.sign_in(linked).await.unwrap(),
+        Came::To(Box::new(Screen::Address {
+            value: lab.url(),
+            problem: None,
+        }))
+    );
+    assert_eq!(place::load(lab.directory.path()), None);
+    let server = lab.server.lock().unwrap();
+    assert!(server.asked.is_empty() && server.typed.is_empty());
+}

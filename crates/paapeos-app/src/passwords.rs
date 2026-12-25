@@ -1,0 +1,538 @@
+//! The passwords of users (ADR 89).
+//!
+//! A password is kept only as an Argon2id hash, in the state store, under
+//! the name of its user and the generation of that user in the roster:
+//! somebody added again under a freed name does not inherit it. Wrong
+//! attempts are counted by where they come from and by whom they name, and
+//! a name that nobody has, or that has no password, takes as long to refuse
+//! as a wrong password does.
+
+use crate::sso::place_name;
+use argon2::password_hash::{PasswordHasher, PasswordVerifier};
+use argon2::Argon2;
+use paapeos_core::model::{time, AuditEvent, AuditOutcome};
+use paapeos_core::ports::{AuditLog, ProviderError, StateStore};
+use serde::{Deserialize, Serialize};
+use std::collections::{BTreeMap, HashMap};
+use std::sync::{Arc, Mutex, PoisonError, RwLock};
+use std::time::Duration;
+use tokio::sync::{OnceCell, Semaphore};
+
+/// The fewest characters of a password.
+pub const SHORTEST: usize = 8;
+/// The most of them.
+pub const LONGEST: usize = 128;
+/// The attempts of one address in [`WINDOW`] seconds.
+pub const TRIES_PER_PLACE: u32 = 10;
+/// The attempts for one user in that time, wherever they come from: more
+/// than one address has, so that a neighbour cannot shut a user out alone.
+pub const TRIES_PER_USER: u32 = 60;
+/// Seconds.
+pub const WINDOW: u64 = 600;
+/// The audit name of a password that was set.
+pub const SET_ACTION: &str = "password.set";
+/// How many hashes are made at once: each takes 19 MiB and a tenth of a
+/// second of a small server.
+const AT_ONCE: usize = 2;
+/// How long somebody waits for their turn.
+const TURN: Duration = Duration::from_secs(10);
+/// The most addresses and names counted at once.
+const COUNTED: usize = 4096;
+/// Where they are kept.
+const PREFIX: &str = "password/";
+
+/// Among the most used passwords, those that [`SHORTEST`] lets through.
+const COMMON: [&str; 20] = [
+    "12345678",
+    "123456789",
+    "1234567890",
+    "87654321",
+    "11111111",
+    "00000000",
+    "abcd1234",
+    "abc12345",
+    "password",
+    "password1",
+    "password123",
+    "passw0rd",
+    "qwertyui",
+    "qwerty123",
+    "iloveyou",
+    "senha123",
+    "senha1234",
+    "contrasena",
+    "contraseña",
+    "administrator",
+];
+
+/// Why a password was not taken, or not looked at.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum PasswordError {
+    /// Fewer than [`SHORTEST`] characters.
+    Short,
+    /// More than [`LONGEST`].
+    Long,
+    /// Among the first that anybody tries.
+    Common,
+    /// Too many attempts.
+    TooMany {
+        /// Seconds until the next one is looked at.
+        wait: u64,
+    },
+    /// Too many people at once, or the store or the audit log failed.
+    Unavailable(String),
+}
+
+impl std::fmt::Display for PasswordError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            PasswordError::Short => write!(f, "a password has at least {SHORTEST} characters"),
+            PasswordError::Long => write!(f, "a password has at most {LONGEST} characters"),
+            PasswordError::Common => f.write_str("that password is among the first anybody tries"),
+            PasswordError::TooMany { wait } => {
+                write!(f, "too many attempts: try again in {wait} seconds")
+            }
+            PasswordError::Unavailable(why) => write!(f, "passwords are not available now: {why}"),
+        }
+    }
+}
+
+impl From<ProviderError> for PasswordError {
+    fn from(error: ProviderError) -> PasswordError {
+        PasswordError::Unavailable(error.to_string())
+    }
+}
+
+/// A user, as passwords know them.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Holder<'a> {
+    /// Their name in the roster.
+    pub name: &'a str,
+    /// Which user of that name they are.
+    pub generation: u64,
+}
+
+/// What is kept of one password.
+#[derive(Serialize, Deserialize)]
+struct Kept {
+    /// The hash with its parameters and salt, as a PHC string.
+    hash: String,
+    #[serde(default)]
+    generation: u64,
+    set_at: u64,
+}
+
+/// The passwords of the users of this server.
+pub struct Passwords {
+    state: Arc<dyn StateStore>,
+    audit: Arc<dyn AuditLog>,
+    /// Who has one, by name, with the generation it is of.
+    holders: RwLock<BTreeMap<String, u64>>,
+    /// Attempts by address and by name: when the window began, and how many.
+    tries: Mutex<HashMap<String, (u64, u32)>>,
+    turns: Semaphore,
+    /// What an attempt for nobody is compared with.
+    nobody: OnceCell<String>,
+}
+
+impl Passwords {
+    /// Passwords kept in `state`; whoever sets one is recorded in `audit`.
+    #[must_use]
+    pub fn new(state: Arc<dyn StateStore>, audit: Arc<dyn AuditLog>) -> Passwords {
+        Passwords {
+            state,
+            audit,
+            holders: RwLock::default(),
+            tries: Mutex::default(),
+            turns: Semaphore::new(AT_ONCE),
+            nobody: OnceCell::new(),
+        }
+    }
+
+    /// Reads who has a password. Called at start.
+    ///
+    /// # Errors
+    ///
+    /// When the store cannot be read.
+    pub async fn load(&self) -> Result<(), PasswordError> {
+        let mut found = BTreeMap::new();
+        for key in self.state.keys(PREFIX).await? {
+            let Some(name) = key.strip_prefix(PREFIX) else {
+                continue;
+            };
+            if let Some(kept) = self.kept(name).await? {
+                found.insert(name.to_string(), kept.generation);
+            }
+        }
+        *self.holders.write().unwrap_or_else(PoisonError::into_inner) = found;
+        Ok(())
+    }
+
+    /// Whether some user has a password: nobody is asked for one before.
+    #[must_use]
+    pub fn any(&self) -> bool {
+        let holders = self.holders.read().unwrap_or_else(PoisonError::into_inner);
+        !holders.is_empty()
+    }
+
+    /// Whether `who` has one.
+    #[must_use]
+    pub fn has(&self, who: Holder<'_>) -> bool {
+        let holders = self.holders.read().unwrap_or_else(PoisonError::into_inner);
+        holders.get(who.name) == Some(&who.generation)
+    }
+
+    async fn kept(&self, name: &str) -> Result<Option<Kept>, PasswordError> {
+        let Some(bytes) = self.state.get(&format!("{PREFIX}{name}")).await? else {
+            return Ok(None);
+        };
+        serde_json::from_slice(&bytes)
+            .map(Some)
+            .map_err(|error| PasswordError::Unavailable(format!("what is kept: {error}")))
+    }
+
+    /// Whether `password` is the one of `who`, tried from `place` at `now`.
+    /// `None` for `who` is a name that nobody has: refused, no sooner than a
+    /// wrong password.
+    ///
+    /// # Errors
+    ///
+    /// [`PasswordError::TooMany`] before anything is looked at, and
+    /// [`PasswordError::Unavailable`].
+    pub async fn right(
+        &self,
+        who: Option<Holder<'_>>,
+        password: &str,
+        place: &str,
+        now: u64,
+    ) -> Result<bool, PasswordError> {
+        let place = format!("place {}", place_name(place));
+        let user = who.map(|who| format!("user {}", who.name));
+        self.count(&place, user.as_deref(), now)?;
+        let kept = match who {
+            Some(who) if self.has(who) => self.kept(who.name).await?,
+            _ => None,
+        };
+        let known = kept.is_some();
+        let hash = match kept {
+            Some(kept) => kept.hash,
+            None => self.nobody().await?,
+        };
+        // Whoever sends a book is wrong without the work of it.
+        let password = match password.chars().count() > LONGEST {
+            true => String::new(),
+            false => password.to_string(),
+        };
+        let matches = self
+            .work(move || {
+                Argon2::default()
+                    .verify_password(password.as_bytes(), hash.as_str())
+                    .is_ok()
+            })
+            .await?;
+        if matches && known {
+            self.forget(&place, user.as_deref());
+        }
+        Ok(matches && known)
+    }
+
+    /// The hash that an attempt for nobody is compared with.
+    async fn nobody(&self) -> Result<String, PasswordError> {
+        self.nobody
+            .get_or_try_init(|| async {
+                let random = crate::forward_auth::random()
+                    .ok_or_else(|| PasswordError::Unavailable("no randomness".into()))?;
+                self.hash(&random).await
+            })
+            .await
+            .cloned()
+    }
+
+    async fn hash(&self, password: &str) -> Result<String, PasswordError> {
+        let password = password.to_string();
+        self.work(move || {
+            Argon2::default()
+                .hash_password(password.as_bytes())
+                .map(|hash| hash.to_string())
+        })
+        .await?
+        .map_err(|error| PasswordError::Unavailable(error.to_string()))
+    }
+
+    /// Runs one hash, in its turn and off the threads that answer requests.
+    async fn work<T: Send + 'static>(
+        &self,
+        work: impl FnOnce() -> T + Send + 'static,
+    ) -> Result<T, PasswordError> {
+        let turn = tokio::time::timeout(TURN, self.turns.acquire()).await;
+        let Ok(Ok(_turn)) = turn else {
+            return Err(PasswordError::Unavailable("too many at once".into()));
+        };
+        tokio::task::spawn_blocking(work)
+            .await
+            .map_err(|error| PasswordError::Unavailable(error.to_string()))
+    }
+
+    /// Counts an attempt before it is looked at, so that many at once are
+    /// counted too.
+    fn count(&self, place: &str, user: Option<&str>, now: u64) -> Result<(), PasswordError> {
+        let mut tries = self.tries.lock().unwrap_or_else(PoisonError::into_inner);
+        tries.retain(|_, (since, _)| now.saturating_sub(*since) < WINDOW);
+        let limits = [(Some(place), TRIES_PER_PLACE), (user, TRIES_PER_USER)];
+        for (key, most) in limits {
+            if let Some((since, count)) = key.and_then(|key| tries.get(key)) {
+                if *count >= most {
+                    return Err(PasswordError::TooMany {
+                        wait: WINDOW.saturating_sub(now.saturating_sub(*since)).max(1),
+                    });
+                }
+            }
+        }
+        if tries.len() >= COUNTED {
+            return Err(PasswordError::TooMany { wait: WINDOW });
+        }
+        for key in [Some(place), user].into_iter().flatten() {
+            let (_, count) = tries.entry(key.to_string()).or_insert((now, 0));
+            *count = count.saturating_add(1);
+        }
+        Ok(())
+    }
+
+    /// The right password: what was tried from there before is forgotten.
+    fn forget(&self, place: &str, user: Option<&str>) {
+        let mut tries = self.tries.lock().unwrap_or_else(PoisonError::into_inner);
+        tries.remove(place);
+        if let Some((_, count)) = user.and_then(|user| tries.get_mut(user)) {
+            *count = count.saturating_sub(1);
+        }
+    }
+
+    /// Whether `password` may be the one of `who`, by its length and by what
+    /// anybody would try first.
+    ///
+    /// # Errors
+    ///
+    /// Why it may not.
+    pub fn may_be(who: Holder<'_>, password: &str) -> Result<(), PasswordError> {
+        let length = password.chars().count();
+        if length < SHORTEST {
+            return Err(PasswordError::Short);
+        }
+        if length > LONGEST {
+            return Err(PasswordError::Long);
+        }
+        let plain = password.to_lowercase();
+        let mut letters = plain.chars();
+        let first = letters.next();
+        let one_letter = letters.all(|letter| Some(letter) == first);
+        if one_letter || plain == who.name.to_lowercase() || COMMON.contains(&plain.as_str()) {
+            return Err(PasswordError::Common);
+        }
+        Ok(())
+    }
+
+    /// Makes `password` the one of `who`, by the word of `by`, at `now`.
+    ///
+    /// # Errors
+    ///
+    /// As [`Passwords::may_be`]; [`PasswordError::Unavailable`] when it
+    /// cannot be kept or recorded, and then the one before goes on.
+    pub async fn set(
+        &self,
+        by: &str,
+        who: Holder<'_>,
+        password: &str,
+        now: u64,
+    ) -> Result<(), PasswordError> {
+        Self::may_be(who, password)?;
+        let kept = Kept {
+            hash: self.hash(password).await?,
+            generation: who.generation,
+            set_at: now,
+        };
+        let bytes = serde_json::to_vec(&kept)
+            .map_err(|error| PasswordError::Unavailable(error.to_string()))?;
+        let key = format!("{PREFIX}{}", who.name);
+        let before = self.state.get(&key).await?;
+        self.state.put(&key, bytes).await?;
+        let recorded = self
+            .audit
+            .record(AuditEvent {
+                id: String::new(),
+                via: None,
+                reason: None,
+                at: time::rfc3339(now),
+                actor: by.to_string(),
+                action: SET_ACTION.to_string(),
+                target: format!("password of \"{}\"", who.name),
+                outcome: AuditOutcome::Succeeded,
+                operation: None,
+            })
+            .await;
+        if let Err(error) = recorded {
+            match before {
+                Some(before) => self.state.put(&key, before).await?,
+                None => self.state.delete(&key).await?,
+            }
+            return Err(error.into());
+        }
+        self.holders
+            .write()
+            .unwrap_or_else(PoisonError::into_inner)
+            .insert(who.name.to_string(), who.generation);
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use paapeos_store::MemoryStore;
+
+    const ANA: Holder<'static> = Holder {
+        name: "ana",
+        generation: 0,
+    };
+    const GOOD: &str = "a long walk home";
+
+    fn passwords(store: &Arc<MemoryStore>) -> Passwords {
+        Passwords::new(store.clone(), store.clone())
+    }
+
+    #[tokio::test]
+    async fn the_password_that_was_set_is_the_one_that_is_right() {
+        let store = Arc::<MemoryStore>::default();
+        let passwords = passwords(&store);
+        assert!(!passwords.any());
+        assert!(!passwords.right(Some(ANA), GOOD, "p", 1).await.unwrap());
+        passwords.set("ana", ANA, GOOD, 1).await.unwrap();
+        assert!(passwords.any() && passwords.has(ANA));
+        assert!(passwords.right(Some(ANA), GOOD, "p", 1).await.unwrap());
+        for wrong in ["", "a long walk", "A long walk home", "a long walk home "] {
+            assert!(!passwords.right(Some(ANA), wrong, "p", 1).await.unwrap());
+        }
+        assert!(!passwords.right(None, GOOD, "p", 1).await.unwrap());
+        // Kept as a hash, and read again after a restart.
+        let kept = store.get("password/ana").await.unwrap().unwrap();
+        let kept = String::from_utf8(kept).unwrap();
+        assert!(
+            kept.contains("$argon2id$") && !kept.contains("walk"),
+            "{kept}"
+        );
+        let after = super::Passwords::new(store.clone(), store.clone());
+        assert!(!after.has(ANA));
+        after.load().await.unwrap();
+        assert!(after.has(ANA));
+        assert!(after.right(Some(ANA), GOOD, "p", 2).await.unwrap());
+        // Changed: the one before opens nothing.
+        after.set("ana", ANA, "another long walk", 3).await.unwrap();
+        assert!(!after.right(Some(ANA), GOOD, "p", 3).await.unwrap());
+    }
+
+    #[tokio::test]
+    async fn another_user_of_a_freed_name_does_not_inherit_it() {
+        let store = Arc::<MemoryStore>::default();
+        let passwords = passwords(&store);
+        passwords.set("ana", ANA, GOOD, 1).await.unwrap();
+        let another = Holder {
+            generation: 4,
+            ..ANA
+        };
+        assert!(!passwords.has(another));
+        assert!(!passwords.right(Some(another), GOOD, "p", 1).await.unwrap());
+    }
+
+    #[tokio::test]
+    async fn an_attempt_too_many_is_refused_before_it_is_looked_at() {
+        let store = Arc::<MemoryStore>::default();
+        let passwords = passwords(&store);
+        passwords.set("ana", ANA, GOOD, 0).await.unwrap();
+        for _ in 1..TRIES_PER_PLACE {
+            passwords
+                .count("place a", Some("user ana"), 100)
+                .expect("within the limit");
+        }
+        assert!(!passwords.right(Some(ANA), "wrong", "a", 100).await.unwrap());
+        // Not even the right one, and it is said for how long.
+        let refused = passwords.right(Some(ANA), GOOD, "a", 160).await;
+        assert_eq!(refused, Err(PasswordError::TooMany { wait: 540 }));
+        // Somewhere else goes on, and so does this address later.
+        assert!(passwords.right(Some(ANA), GOOD, "b", 160).await.unwrap());
+        assert!(passwords.right(Some(ANA), GOOD, "a", 700).await.unwrap());
+    }
+
+    #[test]
+    fn attempts_are_counted_by_address_and_by_name() {
+        let passwords = passwords(&Arc::default());
+        let count = |place: usize, user: Option<&str>| {
+            passwords.count(&format!("place {place}"), user, 100)
+        };
+        // For one user from everywhere at once, the name is what ends.
+        for place in 0..TRIES_PER_USER as usize {
+            assert_eq!(count(place, Some("user ana")), Ok(()));
+        }
+        assert_eq!(
+            count(100, Some("user ana")),
+            Err(PasswordError::TooMany { wait: WINDOW })
+        );
+        assert_eq!(count(100, Some("user bo")), Ok(()));
+        // A name that nobody has counts for its address alone.
+        for _ in 0..TRIES_PER_PLACE {
+            assert_eq!(count(200, None), Ok(()));
+        }
+        assert!(count(200, None).is_err());
+        // The right password takes the address's attempts away, not those
+        // of the name: whoever guesses goes on being counted.
+        for _ in 0..TRIES_PER_PLACE {
+            assert_eq!(count(300, Some("user bo")), Ok(()));
+        }
+        passwords.forget("place 300", Some("user bo"));
+        assert_eq!(count(300, Some("user bo")), Ok(()));
+        let tries = passwords.tries.lock().unwrap();
+        assert_eq!(tries["user bo"].1, TRIES_PER_PLACE + 1);
+    }
+
+    #[test]
+    fn what_is_counted_has_an_end() {
+        let passwords = passwords(&Arc::default());
+        for place in 0..COUNTED {
+            assert_eq!(passwords.count(&format!("place {place}"), None, 5), Ok(()));
+        }
+        assert!(passwords.count("place new", None, 5).is_err());
+        assert_eq!(passwords.count("place new", None, 5 + WINDOW), Ok(()));
+    }
+
+    #[test]
+    fn what_anybody_would_try_first_is_not_taken() {
+        let of = |password: &str| Passwords::may_be(ANA, password);
+        assert_eq!(of("short"), Err(PasswordError::Short));
+        assert_eq!(of(&"a b".repeat(60)), Err(PasswordError::Long));
+        for common in ["12345678", "Password123", "senha123", "aaaaaaaaaa"] {
+            assert_eq!(of(common), Err(PasswordError::Common), "{common}");
+        }
+        let long_name = Holder {
+            name: "ana-beatriz",
+            generation: 0,
+        };
+        assert_eq!(
+            Passwords::may_be(long_name, "Ana-Beatriz"),
+            Err(PasswordError::Common)
+        );
+        assert_eq!(of(GOOD), Ok(()));
+        assert_eq!(of("çãoçãoçã"), Ok(()), "characters, not bytes");
+    }
+
+    #[tokio::test]
+    async fn who_set_it_is_recorded_and_never_what() {
+        let store = Arc::<MemoryStore>::default();
+        let passwords = passwords(&store);
+        passwords.set("server", ANA, GOOD, 1).await.unwrap();
+        let events = AuditLog::recent(&*store, 10).await.unwrap();
+        assert_eq!(events.len(), 1);
+        assert_eq!(
+            (events[0].actor.as_str(), events[0].action.as_str()),
+            ("server", SET_ACTION)
+        );
+        assert!(!format!("{events:?}").contains("walk"));
+    }
+}

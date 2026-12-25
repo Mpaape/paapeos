@@ -13,7 +13,7 @@ use paapeos_core::apps::{
     FIELD_PREFIX, OPTIONS_MAX, OPTION_MAX,
 };
 use paapeos_core::presentation::forms::Values;
-use paapeos_core::presentation::ui::{Block, Choice, Command, Field, FieldKind, Screen};
+use paapeos_core::presentation::ui::{Block, Choice, Command, Field, FieldKind, Screen, Target};
 use serde_json::{Map, Value};
 
 /// The most bytes of a field's hint.
@@ -67,6 +67,24 @@ pub(super) fn form(sent: &Sent<'_>, reader: &Reader<'_>) -> Option<Block> {
         command,
         fields: named(fields),
         submit: label_of(declared, reader),
+        error: None,
+    })
+}
+
+/// The main button that opens `target`, a screen of the app: a form without
+/// fields, which says that screen's title (ADR 87), and whose it is among the
+/// core's own blocks. `None` for any other place.
+pub(super) fn opens(target: &Target, reader: &Reader<'_>) -> Option<Block> {
+    let (widget, target) = reader.app.manifest.own_place(target).ok()?;
+    let lang = reader.tx.lang.code();
+    Some(Block::Form {
+        title: marked("", reader),
+        note: None,
+        command: Command::Open {
+            target: Box::new(target),
+        },
+        fields: Vec::new(),
+        submit: widget.titles.pick(&widget.title, lang).to_string(),
         error: None,
     })
 }
@@ -339,7 +357,9 @@ fn sends(block: &Block, command: &Command) -> bool {
 impl Apps {
     /// The form of `command` as the reader was last shown it, with the app's
     /// own words. The app is not asked: a press may forget what is kept of
-    /// it, so this is read before the action runs.
+    /// it, so this is read before the action runs. Of one that is both among
+    /// the core's blocks and on a screen of the app's own, the one that says
+    /// whose it is.
     #[must_use]
     pub fn form_kept(&self, command: &Command, tx: &Texts<'_>) -> Option<Block> {
         let Command::Call { action, .. } = command else {
@@ -349,11 +369,15 @@ impl Apps {
         let (reader, ruled) = (AskedFor::of(tx), self.visible.app(app));
         lock(&self.screens)
             .iter()
-            .filter(|((of, _, lang, who, rule), _)| {
+            .filter(|((of, _, _, lang, who, rule), _)| {
                 of.as_str() == app && lang == tx.lang.code() && *who == reader && *rule == ruled
             })
             .flat_map(|(_, (_, blocks))| blocks)
-            .find(|block| sends(block, command))
+            .filter(|block| sends(block, command))
+            .max_by_key(|block| match block {
+                Block::Form { title, .. } => title.len(),
+                _ => 0,
+            })
             .cloned()
     }
 
@@ -373,7 +397,7 @@ impl Apps {
                 continue;
             }
             // One that does not answer is not asked for its other screens.
-            let blocks = self.widget_blocks(record, widget, tx).await.ok()?;
+            let blocks = self.widget_blocks(record, widget, None, tx).await.ok()?;
             if let Some(form) = blocks.into_iter().find(|block| sends(block, command)) {
                 return Some(form);
             }
@@ -401,6 +425,8 @@ impl Apps {
             app: &record.app,
             tx,
             may_run: &may_run,
+            // Where it was sent from is only known from the form as drawn.
+            own_screen: false,
         };
         let (declared, command) = own_call(sent.command, Given::Fixed, &reader)?;
         let fields = named(asked(declared, &command, tx)?);

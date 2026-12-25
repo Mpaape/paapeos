@@ -297,14 +297,19 @@ pub enum Command {
     },
     /// Save the server address and a credential in the configuration file.
     ///
-    /// In a terminal, with no token given, this device is approved from
-    /// another one where you are signed in: it shows a code and a link, and
-    /// waits (`--device` does so anywhere). A token from `--token`,
+    /// With `--user`, it asks for that user's password. Otherwise, in a
+    /// terminal with no token given, this device is approved from another
+    /// one where you are signed in: it shows a code and a link, and waits
+    /// (`--device` does so anywhere). A token from `--token`,
     /// `PAAPEOS_TOKEN`, `--token-file` or standard input is used as before,
     /// and `--prompt` asks for one. With `--token-cmd`, the command is saved
     /// instead of the token. It is checked against the server before
     /// anything is written.
     Login {
+        /// Sign in as this user, with their password: asked for at a hidden
+        /// prompt, or the first line of the standard input.
+        #[arg(long, value_name = "NAME", conflicts_with_all = ["device", "prompt"])]
+        user: Option<String>,
         /// Approve this device from another one where you are signed in,
         /// even when a token is given or nobody is at a terminal.
         #[arg(long, conflicts_with = "prompt")]
@@ -3012,6 +3017,7 @@ mod tests {
         assert!(matches!(
             parse(&["login"]).command,
             Command::Login {
+                user: None,
                 device: false,
                 prompt: false
             }
@@ -3025,6 +3031,11 @@ mod tests {
             Command::Login { prompt: true, .. }
         ));
         assert!(Cli::try_parse_from(["paapeos", "login", "--device", "--prompt"]).is_err());
+        assert!(matches!(
+            parse(&["login", "--user", "ana"]).command,
+            Command::Login { user: Some(user), .. } if user == "ana"
+        ));
+        assert!(Cli::try_parse_from(["paapeos", "login", "--user", "ana", "--device"]).is_err());
     }
 
     #[test]

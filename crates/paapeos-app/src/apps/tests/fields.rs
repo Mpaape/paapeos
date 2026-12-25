@@ -246,7 +246,7 @@ async fn a_card_shows_a_picture_of_the_app_by_its_id_alone() {
     w.app.json("/paapeos/v1/screens/", screen);
     let tx = w.tx_for(&kid);
     // The widget of the fixture that lists cards.
-    let screen = w.apps.screen(GOALS, "budget", &tx).await.unwrap();
+    let screen = w.apps.screen(GOALS, "budget", None, &tx).await.unwrap();
     let Block::Cards { cards, .. } = &screen.blocks[0] else {
         panic!("cards: {screen:?}")
     };
