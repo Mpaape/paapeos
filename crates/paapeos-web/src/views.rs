@@ -650,7 +650,9 @@ pub(crate) fn sessions(cx: &Ctx, auth: &Auth, list: &SessionList) -> Html {
                                 th scope="col" { span class="sr-only" { (cx.t("sessions.actions")) } }
                             } }
                             tbody {
-                                @for session in sessions {
+                                // The device that reads the page stands first: it is the one they leave from.
+                                @let here = sessions.iter().filter(|session| session.current);
+                                @for session in here.chain(sessions.iter().filter(|session| !session.current)) {
                                     tr {
                                         th scope="row" {
                                             @if session.device.is_empty() { (cx.t("sessions.unknown_device")) } @else { (session.device) }

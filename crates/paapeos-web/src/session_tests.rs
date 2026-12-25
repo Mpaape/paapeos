@@ -1299,6 +1299,13 @@ async fn a_remembered_device_stays_signed_in_when_the_server_restarts() {
     assert!(page.body.contains("Firefox · Android"));
     assert_eq!(page.body.matches(">This device<").count(), 1);
     assert!(page.body.contains("Remembered"));
+    // Whichever came in last, the device that reads the page stands first.
+    for reader in [&cookie, &short] {
+        let page = call(&server, "GET", "/sessions", &[("cookie", reader)], "").await;
+        let first = page.body.split("<th scope=\"row\">").nth(1).unwrap();
+        let first = first.split("</th>").next().unwrap();
+        assert!(first.contains(">This device<"), "{first}");
+    }
     // The secrets are kept as digests only.
     let secret = cookie.split('.').nth(1).unwrap();
     let stored = serde_json::to_string(&store.sessions().await.unwrap()).unwrap();

@@ -2667,7 +2667,8 @@
     const change = link(T.change, () => { if (request.change) location.assign(request.change); else changing(request, set); });
     row.append(change);
     const what = Object.assign({}, set.user ? { user: set.user } : {}, set.role ? { role: set.role } : {}, set.today ? { today: true } : {});
-    const zone = [h('p', { class: 'dv-meta' }, request.meta), row];
+    /* each part whole, and the dot between two never at the beginning or the end of a line */
+    const zone = [h('p', { class: 'dv-meta' }, ...String(request.meta).split(' \u00b7 ').map(part => h('span', {}, part))), row];
     let acts, box;
     if (request.prove) {
       /* a program that may act: who approves confirms who they are first, on a page of its own */
