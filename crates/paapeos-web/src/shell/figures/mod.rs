@@ -16,18 +16,61 @@ mod tasks;
 mod trace;
 mod workers;
 
+// What the painters draw with: the first of them to use a part of these two
+// needs it here already.
+#[allow(dead_code)]
+mod mark;
+#[allow(dead_code)]
+mod svg;
+
 use paapeos_core::presentation::figure::Figure;
+use paapeos_core::presentation::ui::{Block, Screen};
+use serde::Deserialize;
 
 /// The box a figure is drawn in.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "snake_case")]
 pub(crate) enum Frame {
-    /// 390 by 476 units: the telephone, the classic pages, and the middle
-    /// column of a computer.
+    /// The telephone, the classic pages, and the middle column of a computer.
+    #[default]
     Phone,
-    /// 824 by 680 units: a computer, for the kinds with a wide form.
+    /// A computer, for the kinds with a wide form.
     Wide,
-    /// 40 by 40 units: the small one of an app's icon.
+    /// The small one of an app's icon.
     Mini,
+}
+
+impl Frame {
+    /// The width and the height of the box, in the units of the drawing.
+    fn size(self) -> (u32, u32) {
+        match self {
+            Frame::Phone => (390, 476),
+            Frame::Wide => (824, 680),
+            Frame::Mini => (40, 40),
+        }
+    }
+
+    /// Where a whole one stands in it: its middle and its radius.
+    fn place(self) -> (f64, f64, f64) {
+        match self {
+            Frame::Phone => (195.0, 234.0, 140.0),
+            Frame::Wide => (412.0, 340.0, 200.0),
+            Frame::Mini => (20.0, 20.0, 17.0),
+        }
+    }
+}
+
+/// The figure of `screen` as an SVG document; `None` when it has none, or one
+/// of a kind this build does not know.
+pub(crate) fn of(screen: &Screen, frame: Frame) -> Option<String> {
+    screen.blocks.iter().find_map(|block| match block {
+        Block::Figure {
+            figure: Figure::Unknown,
+            ..
+        } => None,
+        Block::Figure { figure, .. } => Some(paint(figure, frame)),
+        _ => None,
+    })
 }
 
 /// `figure` as an SVG document. The same data gives the same text.
@@ -51,14 +94,159 @@ pub(crate) fn paint(figure: &Figure, frame: Frame) -> String {
     }
 }
 
-/// Nothing yet: the hollow, dashed place of the figure.
+/// Nothing yet: the place of the figure, hollow and dashed.
 fn blank(frame: Frame) -> String {
-    let (width, height, x, y, r) = match frame {
-        Frame::Phone => (390, 476, 195, 234, 140),
-        Frame::Wide => (824, 680, 412, 340, 200),
-        Frame::Mini => (40, 40, 20, 20, 17),
-    };
-    format!(
-        r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {width} {height}"><circle cx="{x}" cy="{y}" r="{r}" fill="none" stroke="#b4bfe6" stroke-width="1.5" stroke-dasharray="6 6"/></svg>"##
-    )
+    let (x, y, r) = frame.place();
+    let place = svg::area(
+        &svg::circle(x, y, r),
+        "none",
+        &format!(
+            r#"stroke="{}" stroke-width="1.5" stroke-dasharray="6 6""#,
+            svg::SOFT
+        ),
+    );
+    svg::document(frame, &place, "")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use paapeos_core::model::Module;
+    use serde_json::json;
+
+    const FRAMES: [Frame; 3] = [Frame::Phone, Frame::Wide, Frame::Mini];
+
+    /// The least of each kind.
+    fn every_kind() -> Vec<Figure> {
+        [
+            json!({ "kind": "gauges", "measures": [], "things": [] }),
+            json!({ "kind": "load", "measure": "Memory" }),
+            json!({ "kind": "links", "nodes": [], "links": [] }),
+            json!({ "kind": "store", "pools": [] }),
+            json!({ "kind": "day", "now": 1, "spans": [] }),
+            json!({ "kind": "reach", "things": [] }),
+            json!({ "kind": "playing" }),
+            json!({ "kind": "phase", "total": 0, "behind": 0, "urgent": 0 }),
+            json!({ "kind": "tasks", "tasks": [] }),
+            json!({ "kind": "trace", "points": [] }),
+            json!({ "kind": "workers", "workers": [] }),
+            json!({ "kind": "queue", "capacity": 0.0, "running": [], "waiting": 0, "done": 0,
+                    "failed": 0 }),
+            json!({ "kind": "decks", "decks": [] }),
+        ]
+        .into_iter()
+        .map(|kind| serde_json::from_value(kind).unwrap())
+        .collect()
+    }
+
+    /// Everything the painters draw with, once.
+    fn every_part() -> String {
+        use mark::{glyph, hatch, hatch_line, mark, Measure, State};
+        use svg::{arc, dark, halo, lit, ray, sector, text, Anchor, Ids, Type};
+        let mut ids = Ids::default();
+        let whole = (195.0, 234.0, 126.0);
+        let piece = sector(195.0, 234.0, 30.0, 126.0, 10.0, 80.0);
+        let mut out = halo(195.0, 234.0, 126.0, 0.8);
+        out += &dark(&mut ids, whole, 0.2);
+        out += &lit(&mut ids, whole, Some(&piece), 1.0);
+        out += &svg::line(&arc(195.0, 234.0, 126.0, 0.0, 90.0), svg::NOW, 2.0, "");
+        out += &svg::line(&ray(195.0, 234.0, 0.0, 9.0, 45.0), svg::RIM, 1.0, "");
+        out += &(hatch(&piece) + &hatch_line(&piece, 5.0));
+        for state in [
+            State::Attention,
+            State::Stopped,
+            State::NoReading,
+            State::Solved,
+        ] {
+            out += &mark(20.0, 20.0, state, 10.0);
+        }
+        for measure in [
+            Measure::Processor,
+            Measure::Memory,
+            Measure::Disk,
+            Measure::Temperature,
+        ] {
+            out += &glyph(measure, 9.0, 9.0, 9.0, svg::SOFT);
+        }
+        let how = Type {
+            anchor: Anchor::End,
+            name: true,
+            outlined: true,
+            ..Type::default()
+        };
+        out += &text(
+            1.0,
+            1.0,
+            "\" style=\"x\"><script src=\"//example.org\">",
+            how,
+        );
+        svg::document(Frame::Phone, &out, "")
+    }
+
+    #[test]
+    fn a_drawing_has_no_style_script_or_outside_address() {
+        let mut drawn = vec![every_part()];
+        for figure in every_kind() {
+            drawn.extend(FRAMES.map(|frame| paint(&figure, frame)));
+        }
+        for svg in drawn {
+            // Tags only: what a person reads is text, and is escaped.
+            for tag in svg.split('<').skip(1).filter_map(|t| t.split('>').next()) {
+                let tag = tag.replace("xmlns=\"http://www.w3.org/2000/svg\"", "");
+                for refused in [
+                    "style",
+                    "script",
+                    "foreignObject",
+                    "://",
+                    "\"//",
+                    "data:",
+                    "javascript",
+                ] {
+                    assert!(!tag.contains(refused), "{refused}: <{tag}>");
+                }
+                assert!(!tag.contains(" on"), "<{tag}>");
+                assert_eq!(tag.matches("url(").count(), tag.matches("url(#").count());
+                for address in tag.split("href=\"").skip(1) {
+                    assert!(
+                        address.starts_with('#') || address.starts_with("/assets/"),
+                        "<{tag}>"
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn the_same_data_is_the_same_text() {
+        assert_eq!(every_part(), every_part());
+        for figure in every_kind() {
+            for frame in FRAMES {
+                let drawn = paint(&figure, frame);
+                assert_eq!(drawn, paint(&figure.clone(), frame));
+                let (width, height) = frame.size();
+                assert!(drawn.contains(&format!("viewBox=\"0 0 {width} {height}\"")));
+            }
+        }
+    }
+
+    #[test]
+    fn a_screen_has_a_drawing_only_with_a_figure() {
+        let screen = |blocks| Screen {
+            module: Module::Infra,
+            title: "t".into(),
+            blocks,
+        };
+        let main = || Block::Main;
+        assert_eq!(of(&screen(vec![main()]), Frame::Phone), None);
+        let figure = every_kind().remove(0);
+        let drawn = of(&screen(vec![main(), figure.block("s")]), Frame::Phone).unwrap();
+        // Nothing yet: hollow and dashed, in the middle of the box.
+        assert!(drawn.contains(r#"<path d="M55 234a140 140 "#), "{drawn}");
+        assert!(drawn.contains(r##"fill="none" stroke="#b4bfe6""##), "{drawn}");
+        let unknown = Block::Figure {
+            summary: String::new(),
+            figure: Figure::Unknown,
+        };
+        assert_eq!(of(&screen(vec![unknown]), Frame::Phone), None);
+    }
 }

@@ -13,8 +13,6 @@
 //! (their theme and the arrangement of their home screen), checked by the
 //! core and kept by the server.
 
-// The route that serves a figure comes with the painters' ground.
-#[allow(dead_code)]
 pub(crate) mod figures;
 pub(crate) mod home;
 pub(crate) mod icons;
@@ -29,8 +27,9 @@ use axum::http::{header, HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
 use axum::{Extension, Json};
 use maud::{html, Html};
-use paapeos_core::model::Principal;
+use paapeos_core::model::{Module, Principal};
 use paapeos_core::presentation::palette::Rgb;
+use paapeos_core::presentation::ui::{Screen, Target};
 use paapeos_core::shell::prefs::{Prefs, PrefsError, SERVER_THEME};
 use paapeos_core::shell::theme::{self, Base, Role, Theme, ThemeError, WallpaperName};
 use serde::Deserialize;
@@ -534,6 +533,9 @@ pub(crate) async fn asset(State(state): State<Shared>, Path(file): Path<String>)
         .into_response()
 }
 
+/// The policy of an SVG served as a file: its own styles, and nothing else.
+const SVG_POLICY: &str = "default-src 'none'; style-src 'unsafe-inline'";
+
 /// `GET /shell/logos/{file}`: a logo of the dashboard-icons collection.
 /// An SVG drawn as an image runs no script; its own styles are allowed.
 pub(crate) async fn logo(State(state): State<Shared>, Path(file): Path<String>) -> Response {
@@ -545,16 +547,99 @@ pub(crate) async fn logo(State(state): State<Shared>, Path(file): Path<String>) 
             [
                 (header::CONTENT_TYPE, "image/svg+xml"),
                 (header::CACHE_CONTROL, "public, max-age=86400"),
-                (
-                    header::CONTENT_SECURITY_POLICY,
-                    "default-src 'none'; style-src 'unsafe-inline'",
-                ),
+                (header::CONTENT_SECURITY_POLICY, SVG_POLICY),
             ],
             svg,
         )
             .into_response(),
         None => StatusCode::NOT_FOUND.into_response(),
     }
+}
+
+/// Whose figure is asked for: a module's, or that of a screen of an app.
+#[derive(Deserialize)]
+pub(crate) struct FigureQuery {
+    module: Option<String>,
+    app: Option<String>,
+    screen: Option<String>,
+    item: Option<String>,
+    #[serde(default)]
+    frame: figures::Frame,
+}
+
+impl FigureQuery {
+    fn target(self) -> Option<Target> {
+        match (self.module, self.app, self.screen) {
+            (Some(module), None, None) => Some(Target::Module {
+                module: Module::from_slug(&module)?,
+            }),
+            (None, Some(app), Some(screen)) => Some(Target::AppScreen {
+                app,
+                screen,
+                item: self.item,
+            }),
+            _ => None,
+        }
+    }
+}
+
+/// `GET /shell/figure?module=` or `?app=&screen=&item=`, with `&frame=`: the
+/// figure of that screen (ADR 88), built for whoever asks and refused as the
+/// screen is.
+pub(crate) async fn figure(
+    State(state): State<Shared>,
+    Extension(caller): Extension<Caller>,
+    headers: HeaderMap,
+    Query(asked): Query<FigureQuery>,
+) -> Response {
+    if !enabled(&state) {
+        return off();
+    }
+    let frame = asked.frame;
+    let Some(target) = asked.target() else {
+        return no_figure();
+    };
+    let who = caller.principal.as_ref();
+    let shown = match &target {
+        Target::Module { module } => state.service.shows(*module, who),
+        other => other.audience().admits(who),
+    };
+    if !shown {
+        return crate::controllers::api::not_shown();
+    }
+    let lang = crate::lang_from(&headers, state.server.default_lang);
+    let asker = caller.asker();
+    let texts = state.texts_as(lang, &asker);
+    let place = crate::controllers::pages::place_screen(&state, &caller, &texts, &target);
+    match Box::pin(place).await {
+        Some((_, screen)) => drawn(&screen, frame),
+        None => no_figure(),
+    }
+}
+
+/// The figure of `screen` as the answer to a request.
+pub(crate) fn drawn(screen: &Screen, frame: figures::Frame) -> Response {
+    let Some(svg) = figures::of(screen, frame) else {
+        return no_figure();
+    };
+    (
+        [
+            (header::CONTENT_TYPE, "image/svg+xml"),
+            (header::CACHE_CONTROL, "no-store"),
+            (header::CONTENT_SECURITY_POLICY, SVG_POLICY),
+        ],
+        svg,
+    )
+        .into_response()
+}
+
+/// One answer for a screen without a figure and for one that is not there.
+fn no_figure() -> Response {
+    (
+        StatusCode::NOT_FOUND,
+        Json(json!({ "error": "this screen has no figure" })),
+    )
+        .into_response()
 }
 
 /// What the shell does about other devices and people, for the holder of a

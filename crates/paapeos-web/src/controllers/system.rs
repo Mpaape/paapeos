@@ -54,6 +54,12 @@ const ASSETS: &[Asset] = &[
         content_type: "text/plain; charset=utf-8",
         bytes: include_bytes!("../../../paapeos-tv/app/archivo-OFL.txt"),
     },
+    // What is lit in a figure (ADR 88), cut from the approved picture.
+    Asset {
+        name: "moon.webp",
+        content_type: "image/webp",
+        bytes: include_bytes!("../../assets/shell/moon.webp"),
+    },
     Asset {
         name: "icon.svg",
         content_type: "image/svg+xml",
