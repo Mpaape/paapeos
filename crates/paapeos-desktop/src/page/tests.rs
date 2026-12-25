@@ -12,6 +12,118 @@ fn sign_in(code: &str, uri: &str, qr: Option<&str>) -> Screen {
         qr_svg: qr.map(Into::into),
         expires_in: 600,
         now: false,
+        password: false,
+    }
+}
+
+/// The page that asks `name` for a password.
+fn password(name: &str, refused: Option<Refused>) -> Screen {
+    Screen::Password {
+        url: "https://paapeos.homelab.example/".into(),
+        name: name.into(),
+        refused,
+        now: false,
+    }
+}
+
+#[test]
+fn a_name_and_a_password_are_asked_as_a_password_manager_expects() {
+    for (lang, name, secret, enter, other) in [
+        (
+            Lang::En,
+            "Name",
+            "Password",
+            "Sign in",
+            "Sign in with another device",
+        ),
+        (
+            Lang::Pt,
+            "Nome",
+            "Senha",
+            "Entrar",
+            "Entrar com outro dispositivo",
+        ),
+        (
+            Lang::Es,
+            "Nombre",
+            "Contraseña",
+            "Entrar",
+            "Entrar con otro dispositivo",
+        ),
+    ] {
+        let html = render(&password("", None), &i18n(), lang);
+        for part in [
+            &format!("<label for=\"name\">{name}</label>"),
+            &format!("<label for=\"password\">{secret}</label>"),
+            &format!(">{enter}</button></form>"),
+            &format!("data-send=\"with_device\">{other}</button>"),
+            "autocomplete=\"username\" autocapitalize=\"none\"",
+            "enterkeyhint=\"next\"",
+            "type=\"password\" required autocomplete=\"current-password\"",
+            "enterkeyhint=\"go\"",
+            "data-show=\"password\" aria-pressed=\"false\"",
+            "https://paapeos.homelab.example/",
+        ] {
+            assert!(html.contains(part), "{lang:?} {part}: {html}");
+        }
+        assert!(!html.contains("role=\"alert\""), "{html}");
+    }
+}
+
+#[test]
+fn what_the_server_did_not_take_is_said_and_only_the_name_is_kept() {
+    for (refused, said) in [
+        (Refused::Wrong, "Nome ou senha incorretos."),
+        (
+            Refused::TooMany { wait: 100 },
+            "Muitas tentativas. Tente de novo em 2 min.",
+        ),
+    ] {
+        let html = render(&password("bo", Some(refused)), &i18n(), Lang::Pt);
+        assert!(
+            html.contains(&format!("role=\"alert\">{said}</p>")),
+            "{html}"
+        );
+        assert!(html.contains("value=\"bo\""), "{html}");
+        // The field of the password begins empty, with the cursor in it.
+        assert_eq!(html.matches("value=\"").count(), 1, "{html}");
+        assert!(html.contains("enterkeyhint=\"go\" autofocus>"), "{html}");
+    }
+}
+
+#[test]
+fn the_code_leads_back_to_the_password_only_where_there_is_one() {
+    let mut screen = sign_in("BCDF-GHJK", "https://paapeos.homelab.example/device", None);
+    assert!(!render(&screen, &i18n(), Lang::En).contains("data-send=\""));
+    if let Screen::SignIn { password, .. } = &mut screen {
+        *password = true;
+    }
+    let html = render(&screen, &i18n(), Lang::En);
+    assert!(html.contains("data-send=\"with_password\">Back<"), "{html}");
+}
+
+#[test]
+fn a_password_leaves_the_page_in_one_message_and_shows_nowhere() {
+    let sent = r#"{"kind":"password","name":" bo ","password":" two words "}"#;
+    let Some(Message::Password(ask)) = read_message(sent) else {
+        panic!("{sent}")
+    };
+    // A keyboard's own space is not the person's; one in a password is.
+    assert_eq!((&*ask.name, &*ask.password), ("bo", " two words "));
+    let shown = format!("{:?}", Message::Password(ask));
+    assert!(shown.contains("bo") && !shown.contains("two"), "{shown}");
+    for (kind, message) in [
+        ("with_device", Message::WithDevice),
+        ("with_password", Message::WithPassword),
+    ] {
+        let text = format!("{{\"kind\":\"{kind}\"}}");
+        assert_eq!(read_message(&text), Some(message));
+    }
+    for odd in [
+        r#"{"kind":"password","name":"bo"}"#,
+        r#"{"kind":"password","name":"bo","password":"x","remember":true}"#,
+    ] {
+        assert_eq!(read_message(odd), None, "{odd}");
     }
 }
 
@@ -83,6 +195,12 @@ fn what_the_server_sent_is_text_never_markup() {
     assert!(!html.contains("<script>y()"), "{html}");
     // The QR code is an image: its markup never enters the page.
     assert!(!html.contains("onload"), "{html}");
+    let typed = render(
+        &password("\"><script>n()</script>", None),
+        &i18n(),
+        Lang::En,
+    );
+    assert!(!typed.contains("<script>n()"), "{typed}");
     let problem = render(
         &Screen::Problem {
             message: "<img src=x onerror=alert(1)>".into(),
@@ -107,6 +225,8 @@ fn every_screen_is_translated() {
             url: "https://paapeos.homelab.example/".into(),
         },
         sign_in("BCDF-GHJK", "https://paapeos.homelab.example/device", None),
+        password("bo", Some(Refused::Wrong)),
+        password("bo", Some(Refused::TooMany { wait: 90 })),
         Screen::Kept { run_only: true },
         Screen::Problem {
             message: "down".into(),
@@ -133,8 +253,11 @@ fn every_screen_is_translated() {
                 "desktop.download",
                 "android.",
                 "shell.",
+                "auth.",
+                "client.",
                 "{name}",
                 "{folder}",
+                "{wait}",
             ] {
                 assert!(!html.contains(key), "{lang:?}: {key} in {html}");
             }

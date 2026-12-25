@@ -1,20 +1,32 @@
 //! Signing in against a real paapeOS router on a loopback port: the
-//! program asks for a code, a person approves it from a browser, the
-//! credential lands in the vault, and a revoked credential is forgotten.
+//! program sends a name and a password, or asks for a code that a person
+//! approves from a browser; the credential lands in the vault, and a revoked
+//! credential is forgotten. What such a router does not answer at will, a
+//! server of the test's own does ([`answers`]).
 
+use axum::routing::{get, post};
+use axum::{http::StatusCode, Json, Router};
 use paapeos_app::Service;
-use paapeos_client::{Client, ClientConfig};
+use paapeos_client::{Client, ClientConfig, ClientError};
 use paapeos_core::config::Config;
 use paapeos_core::presentation::i18n::I18n;
-use paapeos_desktop::signin::{self, Credential, Standing, Start};
+use paapeos_core::roster::Roster;
+use paapeos_core::session::PasswordSignIn;
+use paapeos_desktop::signin::{self, Credential, PasswordError, Refused, Standing, Start, Wake};
 use paapeos_desktop::vault::{Keeper, Kept, MemoryVault, Vault};
 use paapeos_store::MemoryStore;
-use paapeos_web::auth::{hash_token, Auth, AuthSettings};
+use paapeos_web::auth::{hash_token, Auth, AuthSettings, ServerCommand};
 use paapeos_web::{router, AppState, ServerSettings};
-use std::sync::Arc;
+use serde_json::{json, Value};
+use std::net::SocketAddr;
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 const OPERATOR: &str = "paapeos_operator-token-0123456789abcdef";
+/// What the server's own command shows to be answered.
+const KEY: &str = "fedcba9876543210fedcba9876543210fedcba9876543210fedcba9876543210";
+/// The password of the user `ana`.
+const PASSWORD: &str = "a long walk home";
 
 /// Serves a lab on a loopback port, in token mode or open, and returns its
 /// address.
@@ -31,22 +43,65 @@ async fn serve(open: bool) -> String {
     let store = Arc::new(MemoryStore::default());
     let service = Service::new(Default::default(), Vec::new(), Duration::from_millis(500))
         .with_audit(store.clone());
+    let auth = Auth::from_settings(&settings)
+        .unwrap()
+        .with_sessions(store.clone(), store.clone(), true)
+        .with_credentials(store.clone(), store.clone())
+        .with_passwords(store.clone(), store)
+        .with_command(ServerCommand {
+            key: Some(KEY.to_string()),
+            ..ServerCommand::default()
+        });
+    let people = "[people.ana]\nrole = \"member\"\n".parse().unwrap();
+    auth.set_roster(Roster::from_table(&people).unwrap());
     let app = router(AppState {
         service: Arc::new(service),
         adapters: Vec::new(),
         config: Config::default(),
         server: ServerSettings::default(),
-        auth: Auth::from_settings(&settings)
-            .unwrap()
-            .with_sessions(store.clone(), store, true),
+        auth,
         i18n: I18n::load().unwrap(),
         sections: paapeos_core::sections::SectionCatalog::default(),
         version: "test",
     });
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let address = listener.local_addr().unwrap();
+    // The server's own command is known by where it asks from.
+    let app = app.into_make_service_with_connect_info::<SocketAddr>();
     tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
     format!("http://{address}")
+}
+
+/// The server's own command gives the user `ana` her password.
+async fn give_a_password(url: &str) {
+    let given = reqwest::Client::builder()
+        .no_proxy()
+        .build()
+        .unwrap()
+        .post(format!("{url}/local/v1/password"))
+        .header("authorization", format!("Local {KEY}"))
+        .json(&json!({ "user": "ana", "password": PASSWORD }))
+        .send()
+        .await
+        .unwrap();
+    assert!(given.status().is_success(), "{given:?}");
+}
+
+/// A server of the test's own, with these routes.
+async fn answers(routes: Router) -> ClientConfig {
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let url = format!("http://{}", listener.local_addr().unwrap());
+    tokio::spawn(async move { axum::serve(listener, routes).await.unwrap() });
+    config(&url)
+}
+
+/// What the page sends: this name with this password.
+fn typed(name: &str, password: &str) -> PasswordSignIn {
+    PasswordSignIn {
+        name: name.into(),
+        password: password.into(),
+        device: signin::device_name(),
+    }
 }
 
 fn config(url: &str) -> ClientConfig {
@@ -125,7 +180,7 @@ async fn a_new_desktop_signs_in_by_approval_and_stays_signed_in() {
 
     assert_eq!(
         signin::start(&config, &keeper).await.unwrap(),
-        Start::SignIn
+        Start::SignIn { password: false }
     );
 
     let client = Client::new(config.clone()).unwrap();
@@ -140,7 +195,9 @@ async fn a_new_desktop_signs_in_by_approval_and_stays_signed_in() {
         .is_some_and(|svg| svg.contains("<svg")));
 
     approve(&url, &pending, "desktop").await;
-    let credential = signin::wait(&client, &pending).await.unwrap();
+    let credential = signin::wait(&client, &pending, &Wake::default())
+        .await
+        .unwrap();
     assert!(credential.expose().starts_with("paapeos_device_"));
     assert_eq!(
         signin::finish(&config, &keeper, &credential),
@@ -177,7 +234,7 @@ async fn a_new_desktop_signs_in_by_approval_and_stays_signed_in() {
     owner.revoke_session(&device.id).await.unwrap();
     assert_eq!(
         signin::start(&config, &keeper).await.unwrap(),
-        Start::SignIn
+        Start::SignIn { password: false }
     );
     assert_eq!(vault.load(server).unwrap(), None);
 }
@@ -238,7 +295,9 @@ async fn a_refusal_forgets_the_credential_only_once_the_server_confirms_it() {
     let client = Client::new(config.clone()).unwrap();
     let pending = signin::ask(&client, &signin::device_name()).await.unwrap();
     approve(&url, &pending, "desktop").await;
-    let credential = signin::wait(&client, &pending).await.unwrap();
+    let credential = signin::wait(&client, &pending, &Wake::default())
+        .await
+        .unwrap();
     let _ = signin::finish(&config, &keeper, &credential);
     let server = config.base().as_str().to_string();
 
@@ -313,4 +372,207 @@ async fn a_server_that_let_everybody_in_is_left_only_when_it_asks_for_a_sign_in(
             standing
         );
     }
+}
+
+#[tokio::test]
+async fn a_user_with_a_password_signs_in_with_no_other_device() {
+    let url = serve(false).await;
+    let config = config(&url);
+    let vault = Arc::new(MemoryVault::default());
+    let keeper = Keeper::new(Box::new(SharedVault(vault.clone())));
+    // Nobody has one: the page of before.
+    assert_eq!(
+        signin::start(&config, &keeper).await.unwrap(),
+        Start::SignIn { password: false }
+    );
+    let nobody = signin::with_password(&config, typed("ana", PASSWORD)).await;
+    assert!(
+        matches!(nobody, Err(PasswordError::NotOffered)),
+        "{nobody:?}"
+    );
+
+    give_a_password(&url).await;
+    assert_eq!(
+        signin::start(&config, &keeper).await.unwrap(),
+        Start::SignIn { password: true }
+    );
+    for (name, password) in [("ana", "another walk home"), ("zed", PASSWORD)] {
+        let refused = signin::with_password(&config, typed(name, password)).await;
+        assert!(
+            matches!(refused, Err(PasswordError::Refused(Refused::Wrong))),
+            "{refused:?}"
+        );
+    }
+    assert_eq!(vault.load(config.base().as_str()).unwrap(), None);
+
+    let credential = signin::with_password(&config, typed("ana", PASSWORD))
+        .await
+        .unwrap();
+    assert!(credential.expose().starts_with("paapeos_device_"));
+    assert_eq!(
+        signin::finish(&config, &keeper, &credential),
+        Kept::InTheVault
+    );
+    match signin::start(&config, &keeper).await.unwrap() {
+        Start::SignedIn {
+            credential: kept,
+            name,
+        } => assert_eq!((kept, name.as_str()), (credential, "ana")),
+        other => panic!("expected to be signed in, got {other:?}"),
+    }
+}
+
+/// The server sends the credential only to who sent the password in the body
+/// of the request: never in its address.
+#[tokio::test]
+async fn each_answer_to_a_password_is_told_apart() {
+    let sent = Arc::new(Mutex::new(Vec::new()));
+    let refusal = |status: u16, body: Value| {
+        let sent = sent.clone();
+        Router::new().route(
+            "/api/v1/session/password",
+            post(move |uri: axum::http::Uri, body_: String| async move {
+                sent.lock().unwrap().push((uri.to_string(), body_));
+                (StatusCode::from_u16(status).unwrap(), Json(body))
+            }),
+        )
+    };
+    let ask = |routes: Router| async {
+        signin::with_password(&answers(routes).await, typed("ana", PASSWORD))
+            .await
+            .unwrap_err()
+    };
+    let wait =
+        |retry_after: Value| json!({ "error": "too_many_attempts", "retry_after": retry_after });
+    for (told, said) in [(json!(90), 90), (Value::Null, 60)] {
+        let error = ask(refusal(429, wait(told))).await;
+        assert!(
+            matches!(error, PasswordError::Refused(Refused::TooMany { wait }) if wait == said),
+            "{error:?}"
+        );
+    }
+    let error = ask(refusal(404, json!({ "error": "not_offered" }))).await;
+    assert!(matches!(error, PasswordError::NotOffered), "{error:?}");
+    // The server is there and cannot now: as one that does not answer, which
+    // is asked again.
+    let error = ask(refusal(503, json!({ "error": "unavailable" }))).await;
+    let PasswordError::Client(error) = error else {
+        panic!("{error:?}")
+    };
+    assert!(error.failure().unwrap().0.recovers(), "{error:?}");
+    // What stands before the server, and a word of a newer one.
+    let error = ask(refusal(502, json!("<html>"))).await;
+    assert!(
+        matches!(&error, PasswordError::Client(error) if error.failure().unwrap().0.recovers()),
+        "{error:?}"
+    );
+    let error = ask(refusal(400, json!({ "error": "something_new" }))).await;
+    assert!(
+        matches!(&error, PasswordError::Client(ClientError::Decode { .. })),
+        "{error:?}"
+    );
+    assert!(!format!("{error:?} {error}").contains(PASSWORD));
+
+    let sent = sent.lock().unwrap();
+    assert_eq!(sent.len(), 6);
+    for (address, body) in sent.iter() {
+        assert_eq!(address, "/api/v1/session/password");
+        let body: PasswordSignIn = serde_json::from_str(body).unwrap();
+        assert_eq!(body, typed("ana", PASSWORD));
+        assert!(body.device.starts_with("paapeOS desktop"));
+    }
+}
+
+#[tokio::test]
+async fn only_a_server_that_announces_it_is_asked_with_a_password() {
+    let version = |body: Value| {
+        Router::new().route("/api/v1/version", get(move || async move { Json(body) }))
+    };
+    let takes = |routes: Router| async {
+        let client = Client::new(answers(routes).await).unwrap();
+        signin::takes_password(&client).await
+    };
+    let of = |features: Value| json!({ "name": "paapeos", "version": "0.17.0", "api": 1, "features": features });
+    assert!(takes(version(of(json!(["pool", "password"]))))
+        .await
+        .unwrap());
+    assert!(!takes(version(of(json!(["pool"])))).await.unwrap());
+    // Older than the features, or than the question.
+    let older = json!({ "name": "paapeos", "version": "0.9.0" });
+    assert!(!takes(version(older)).await.unwrap());
+    assert!(!takes(Router::new()).await.unwrap());
+    // One that serves only newer programs says so when a code is asked for.
+    let newer = json!({
+        "name": "paapeos", "version": "9.1.0", "api": 1, "min_client": "9.0.0",
+        "features": ["password"]
+    });
+    assert!(!takes(version(newer)).await.unwrap());
+    // A server that is away is no older server.
+    let away = Router::new().fallback(|| async { StatusCode::BAD_GATEWAY });
+    assert!(takes(away).await.is_err());
+}
+
+/// The server's rule of polling is five seconds; here it is ten minutes, so
+/// that only being asked at once ends the wait in time.
+#[tokio::test]
+async fn whoever_comes_back_has_the_server_asked_at_once() {
+    let approved = Arc::new(Mutex::new(false));
+    let polls = Arc::new(Mutex::new(0));
+    let (answer, polled) = (approved.clone(), polls.clone());
+    let routes = Router::new()
+        .route(
+            "/api/v1/device/code",
+            post(|| async {
+                Json(json!({
+                    "device_code": "r1.secret", "user_code": "BCDF-GHJK",
+                    "verification_uri": "https://paapeos.homelab.example/device",
+                    "verification_uri_complete": "https://paapeos.homelab.example/device?code=BCDF-GHJK",
+                    "expires_in": 900, "interval": 600
+                }))
+            }),
+        )
+        .route(
+            "/api/v1/device/token",
+            post(move || async move {
+                *polled.lock().unwrap() += 1;
+                if *answer.lock().unwrap() {
+                    let credential = json!({
+                        "access_token": "paapeos_device_a_b", "token_type": "Bearer",
+                        "expires_in": 3600, "session": "s1", "name": "ana", "role": "member"
+                    });
+                    (StatusCode::OK, Json(credential))
+                } else {
+                    let waits = json!({ "error": "authorization_pending" });
+                    (StatusCode::BAD_REQUEST, Json(waits))
+                }
+            }),
+        );
+    let client = Client::new(answers(routes).await).unwrap();
+    let pending = signin::ask(&client, "a phone").await.unwrap();
+    let wake = Wake::default();
+    let waits = tokio::spawn({
+        let wake = wake.clone();
+        async move { signin::wait(&client, &pending, &wake).await }
+    });
+    // They come back too early: the server is asked, and the wait goes on.
+    wake.now();
+    let asked = async {
+        while *polls.lock().unwrap() == 0 {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    };
+    tokio::time::timeout(Duration::from_secs(20), asked)
+        .await
+        .expect("the server was asked");
+    assert!(!waits.is_finished());
+    // Approved while they were away.
+    *approved.lock().unwrap() = true;
+    wake.now();
+    let credential = tokio::time::timeout(Duration::from_secs(20), waits)
+        .await
+        .expect("asked at once")
+        .unwrap()
+        .unwrap();
+    assert_eq!(credential.expose(), "paapeos_device_a_b");
+    assert_eq!(*polls.lock().unwrap(), 2);
 }
