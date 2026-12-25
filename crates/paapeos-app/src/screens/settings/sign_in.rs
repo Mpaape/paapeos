@@ -92,7 +92,7 @@ fn standing(tx: &Texts<'_>, entries: &[SignIn]) -> Block {
         .unwrap_or((SignInState::Unknown, entries.len()));
     let headline = format!("settings.forward.count.{}", worst.slug());
     Block::Hero {
-        eyebrow: tx.t("settings.forward.lead"),
+        eyebrow: tx.t("settings.forward.title"),
         headline: tx.count(&headline, u64::try_from(count).unwrap_or(u64::MAX)),
         health: sign_in_health(worst),
         facts: counted

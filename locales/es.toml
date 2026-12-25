@@ -3911,7 +3911,6 @@
 "settings.part.sign_in" = "Inicio de sesión para aplicaciones"
 "settings.part_about.sign_in" = "Aplicaciones detrás de un proxy inverso, el estado de cada una y las líneas para el proxy."
 "settings.forward.title" = "Inicio de sesión para aplicaciones"
-"settings.forward.lead" = "Aplicaciones cuyo proxy inverso consulta este servidor antes de abrir."
 "settings.forward.empty" = "Ninguna aplicación configurada. Añade `[forward_auth.apps]` al archivo de configuración."
 "settings.forward.granted.one" = "{count} usuario puede abrirla"
 "settings.forward.granted.other" = "{count} usuarios pueden abrirla"

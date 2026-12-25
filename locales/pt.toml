@@ -3911,7 +3911,6 @@
 "settings.part.sign_in" = "Login para aplicativos"
 "settings.part_about.sign_in" = "Aplicativos atrás de um proxy reverso, a situação de cada um e as linhas para o proxy."
 "settings.forward.title" = "Login para aplicativos"
-"settings.forward.lead" = "Aplicativos cujo proxy reverso consulta este servidor antes de abrir."
 "settings.forward.empty" = "Nenhum aplicativo configurado. Adicione `[forward_auth.apps]` ao arquivo de configuração."
 "settings.forward.granted.one" = "{count} usuário pode abrir"
 "settings.forward.granted.other" = "{count} usuários podem abrir"

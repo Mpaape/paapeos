@@ -3911,7 +3911,6 @@
 "settings.part.sign_in" = "Sign-in for applications"
 "settings.part_about.sign_in" = "Applications behind a reverse proxy, how each stands, and the lines for the proxy."
 "settings.forward.title" = "Sign-in for applications"
-"settings.forward.lead" = "Applications whose reverse proxy asks this server before opening."
 "settings.forward.empty" = "No application is configured. Add `[forward_auth.apps]` to the configuration file."
 "settings.forward.granted.one" = "{count} user may open it"
 "settings.forward.granted.other" = "{count} users may open it"

@@ -71,11 +71,9 @@ Every service takes the common keys `id`, `adapter`, `name`, `url`, `token_file`
 
 Some products with accounts of their own can take the name of who asks from a header the reverse proxy sends, so that a person [signed in to paapeOS](../how-to/put-apps-behind-the-same-provider.md#way-2-forward-authentication-at-the-reverse-proxy) is not asked again (`identity_headers`, `Remote-User`). Only these were read in the product's own documentation; of the others nothing is said:
 
-| Adapter | What the product is told | Its documentation |
-|---|---|---|
-| `firefly-iii` | `AUTHENTICATION_GUARD=remote_user_guard`, with the header in `AUTHENTICATION_GUARD_HEADER`. It checks nothing about it | [authentication](https://docs.firefly-iii.org/how-to/firefly-iii/advanced/authentication/) |
-| `forgejo` | `ENABLE_REVERSE_PROXY_AUTHENTICATION`, with the header in `REVERSE_PROXY_AUTHENTICATION_USER` (by itself `X-WEBAUTH-USER`) | [configuration](https://forgejo.org/docs/latest/admin/config-cheat-sheet/) |
-| `miniflux` | `AUTH_PROXY_HEADER`, with the proxy's network in `TRUSTED_REVERSE_PROXY_NETWORKS` | [configuration](https://github.com/miniflux/v2/blob/main/docs/configuration.md) |
+- `firefly-iii`: `AUTHENTICATION_GUARD=remote_user_guard`, with the header in `AUTHENTICATION_GUARD_HEADER`. It checks nothing about it ([authentication](https://docs.firefly-iii.org/how-to/firefly-iii/advanced/authentication/)).
+- `forgejo`: `ENABLE_REVERSE_PROXY_AUTHENTICATION`, with the header in `REVERSE_PROXY_AUTHENTICATION_USER`, by itself `X-WEBAUTH-USER` ([configuration](https://forgejo.org/docs/latest/admin/config-cheat-sheet/)).
+- `miniflux`: `AUTH_PROXY_HEADER`, with the proxy's network in `TRUSTED_REVERSE_PROXY_NETWORKS` ([configuration](https://github.com/miniflux/v2/blob/main/docs/configuration.md)).
 
 A product told to believe such a header believes whoever reaches it: the proxy alone must.
 
