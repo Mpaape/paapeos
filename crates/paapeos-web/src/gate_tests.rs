@@ -211,12 +211,12 @@ fn a_proxy_that_is_ours_says_who_is_near() {
     };
     let proxy = "10.0.0.1:5000";
     let for_ = |address: &'static str| ("x-forwarded-for", address);
-    assert!(inside(proxy, &[for_("192.168.1.9")]));
+    assert!(inside(proxy, &[for_("192.168.77.9")]));
     assert!(!inside(proxy, &[for_("203.0.113.9")]));
     // The proxy names nobody: it cannot be told who asks.
     assert!(!inside(proxy, &[]) && !inside(proxy, &[for_("unknown")]));
     // What the client wrote itself only makes its own code longer.
-    assert!(!inside(proxy, &[for_("203.0.113.9, 192.168.1.9")]));
+    assert!(!inside(proxy, &[for_("203.0.113.9, 192.168.77.9")]));
     // An inner proxy that saw only the outer one, whose own header is kept.
     let kept = [for_("10.42.0.3"), ("edge-connecting-ip", "2001:db8::9")];
     assert!(!inside(proxy, &kept));

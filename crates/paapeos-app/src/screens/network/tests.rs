@@ -230,12 +230,12 @@ fn with_only_a_way_in_the_main_thing_is_how_many_devices_are_in() {
         let refused = Probe {
             works: false,
             issues: vec![paapeos_core::network::access::ProbeIssue::PrivateAddress {
-                address: "192.168.1.2".into(),
+                address: "192.168.77.2".into(),
             }],
         };
         let place = access::place(tx, &mesh(0, refused), true, false);
         let json = serde_json::to_string(&place).unwrap();
-        assert!(json.contains("192.168.1.2 is a private address"), "{json}");
+        assert!(json.contains("192.168.77.2 is a private address"), "{json}");
         assert!(
             json.contains("remote_access = true"),
             "the form is replaced by how to turn it on"
