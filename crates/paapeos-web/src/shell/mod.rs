@@ -13,6 +13,9 @@
 //! (their theme and the arrangement of their home screen), checked by the
 //! core and kept by the server.
 
+// The route that serves a figure comes with the painters' ground.
+#[allow(dead_code)]
+pub(crate) mod figures;
 pub(crate) mod home;
 pub(crate) mod icons;
 pub(crate) mod page;

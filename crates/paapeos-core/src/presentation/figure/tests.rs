@@ -1,5 +1,5 @@
 use super::*;
-use crate::presentation::ui::{Meter, Series, SeriesKind};
+use crate::presentation::ui::{Cell, Meter, Series, SeriesKind};
 use serde_json::{json, Value};
 
 /// One figure of each kind, in the JSON of ADR 88.
@@ -29,8 +29,8 @@ fn every_kind() -> Vec<Value> {
             "devices": [{ "machine": "gama",
                           "devices": [{ "life": 0.7 }, { "state": "degraded", "life": 0.12 }] }] }),
         json!({ "kind": "day", "now": 1_800_000_000, "slots": [14.0, null], "spans": [
-            { "name": "Photos", "from": 1_799_986_800, "solved": false, "target": infra },
-            { "name": "Panel", "from": 1_799_950_000, "to": 1_799_951_620, "solved": true }] }),
+            { "name": "Panel", "from": 1_799_950_000, "to": 1_799_951_620, "solved": true },
+            { "name": "Photos", "from": 1_799_986_800, "solved": false, "target": infra }] }),
         json!({ "kind": "reach", "refused": [3, 0, 9], "things": [
             { "name": "panel", "reach": "outside", "declared": false, "measured": true,
               "target": infra },
@@ -90,6 +90,9 @@ fn figure_round_trips_and_is_additive() {
     let read: Meter = serde_json::from_value(meter.clone()).unwrap();
     assert_eq!((read.limit, read.usual), (None, None));
     assert_eq!(serde_json::to_value(read).unwrap(), meter);
+    let cell = json!({ "type": "meter", "percent": 40.0, "label": "CPU" });
+    let read: Cell = serde_json::from_value(cell.clone()).unwrap();
+    assert_eq!(serde_json::to_value(read).unwrap(), cell);
     let series = json!({ "label": "a", "points": [1.0] });
     let read: Series = serde_json::from_value(series.clone()).unwrap();
     assert_eq!(read.kind, SeriesKind::Measured);

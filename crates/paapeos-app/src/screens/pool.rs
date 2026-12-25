@@ -513,6 +513,8 @@ fn meter(tx: &Texts, key: &str, percent: Option<f64>) -> Cell {
         Some(percent) => Cell::Meter {
             percent,
             label: format!("{} {}", tx.t(key), format::percent(percent)),
+            limit: None,
+            usual: None,
         },
         None => Cell::Empty,
     }

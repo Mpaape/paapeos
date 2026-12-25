@@ -275,6 +275,8 @@ fn roadmap_block(tx: &Texts, project: &Project) -> Option<Block> {
                         #[allow(clippy::cast_precision_loss)]
                         percent: progress.done as f64 * 100.0 / progress.total as f64,
                         label: tx.t("projects.col.progress"),
+                        limit: None,
+                        usual: None,
                     },
                     Cell::text(
                         tx.t("projects.of")

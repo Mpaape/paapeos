@@ -100,6 +100,18 @@ fn clamp_percent(percent: f64) -> f64 {
     }
 }
 
+/// The limit of a meter; absent when it is not one of [`LIMITS`].
+fn limit_of(limit: Option<f64>) -> Option<f64> {
+    limit.filter(|limit| LIMITS.contains(limit))
+}
+
+/// Where a meter usually is, the lower first.
+fn usual_of(usual: Option<[f64; 2]>) -> Option<[f64; 2]> {
+    usual
+        .filter(|ends| ends.iter().all(|end| end.is_finite()))
+        .map(|[a, b]| [a.min(b), a.max(b)].map(clamp_percent))
+}
+
 fn kind_of(block: &Block) -> Option<BlockKind> {
     match block {
         Block::Hero { .. } => Some(BlockKind::Hero),
@@ -252,9 +264,16 @@ fn cell(cell: Cell, reader: &Reader<'_>, buttons: &mut usize) -> Cell {
             health,
             label: clean(&label),
         },
-        Cell::Meter { percent, label } => Cell::Meter {
+        Cell::Meter {
+            percent,
+            label,
+            limit,
+            usual,
+        } => Cell::Meter {
             percent: clamp_percent(percent),
             label: clean(&label),
+            limit: limit_of(limit),
+            usual: usual_of(usual),
         },
         Cell::Tags { tags } => Cell::Tags {
             tags: tags
@@ -307,11 +326,8 @@ fn card(card: Card, reader: &Reader<'_>) -> Card {
             .map(|meter| Meter {
                 label: clean(&meter.label),
                 percent: meter.percent.map(clamp_percent),
-                limit: meter.limit.filter(|limit| LIMITS.contains(limit)),
-                usual: meter
-                    .usual
-                    .filter(|ends| ends.iter().all(|end| end.is_finite()))
-                    .map(|[a, b]| [a.min(b), a.max(b)].map(clamp_percent)),
+                limit: limit_of(meter.limit),
+                usual: usual_of(meter.usual),
             })
             .collect(),
         footer: card.footer.as_deref().map(clean),
@@ -838,7 +854,10 @@ mod tests {
         let meters = &cards[0].meters;
         assert_eq!(meters[0].limit, Some(85.0));
         assert_eq!(meters[0].usual, Some([30.0, 70.0]));
-        assert_eq!((meters[1].limit, meters[1].usual), (None, Some([20.0, 100.0])));
+        assert_eq!(
+            (meters[1].limit, meters[1].usual),
+            (None, Some([20.0, 100.0]))
+        );
         assert_eq!(series[0].kind, SeriesKind::Plan);
         assert_eq!(series[1].kind, SeriesKind::Measured);
         assert_eq!(*range, Some([1.0, 3.0]));

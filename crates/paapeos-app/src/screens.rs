@@ -614,6 +614,8 @@ fn downloads_block(tx: &Texts, source: &MediaSource<Downloads>) -> Block {
                                 Some(percent) => Cell::Meter {
                                     percent,
                                     label: tx.t("media.progress"),
+                                    limit: None,
+                                    usual: None,
                                 },
                                 None => Cell::Empty,
                             },
@@ -1433,6 +1435,8 @@ pub fn storage(tx: &Texts, data: &Storage) -> Screen {
                                 Some(percent) => Cell::Meter {
                                     percent,
                                     label: tx.t("storage.used"),
+                                    limit: None,
+                                    usual: None,
                                 },
                                 None => Cell::Empty,
                             },
@@ -1879,6 +1883,8 @@ fn transfer_row(tx: &Texts, item: &ModelTransfer) -> Vec<Cell> {
             Some(percent) if !waiting => Cell::Meter {
                 percent,
                 label: tx.t("media.progress"),
+                limit: None,
+                usual: None,
             },
             _ => Cell::Empty,
         },

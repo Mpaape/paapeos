@@ -463,6 +463,12 @@ pub enum Cell {
         percent: f64,
         /// What the bar measures, for people who cannot see it.
         label: String,
+        /// The percent from which it asks for attention (ADR 88).
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        limit: Option<f64>,
+        /// Where it usually is: two percents, the lower first (ADR 88).
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        usual: Option<[f64; 2]>,
     },
     /// A few short words.
     Tags {
@@ -1538,6 +1544,8 @@ mod tests {
                         Cell::Meter {
                             percent: 42.5,
                             label: "CPU".to_string(),
+                            limit: None,
+                            usual: None,
                         },
                         Cell::Tags {
                             tags: vec!["x".to_string()],

@@ -214,6 +214,8 @@ fn meter_cell(texts: &Texts, label: &str, percent: Option<f64>) -> Cell {
         Some(percent) if percent.is_finite() => Cell::Meter {
             percent: percent.clamp(0.0, 100.0),
             label: texts.t(label),
+            limit: None,
+            usual: None,
         },
         _ => Cell::Empty,
     }

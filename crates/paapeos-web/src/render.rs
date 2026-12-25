@@ -1470,6 +1470,8 @@ mod tests {
                         Cell::Meter {
                             percent: 91.0,
                             label: "Use".to_string(),
+                            limit: None,
+                            usual: None,
                         },
                     ]],
                 },
