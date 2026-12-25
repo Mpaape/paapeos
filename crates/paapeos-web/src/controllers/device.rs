@@ -230,6 +230,13 @@ fn user_agent(headers: &HeaderMap) -> &str {
         .unwrap_or_default()
 }
 
+/// Whether the page is read in the browser of a phone with Android, and not in
+/// a window that an application there holds (`wv`).
+pub(crate) fn phone_browser(headers: &HeaderMap) -> bool {
+    let agent = user_agent(headers);
+    reader(headers) == Some(Reader::Android) && agent.contains("Mobile") && !agent.contains("; wv")
+}
+
 /// What a page is read on, as far as its browser says: `None` when that is
 /// no device an application is made for. A new iPad says it is a Mac.
 pub(crate) fn reader(headers: &HeaderMap) -> Option<Reader> {

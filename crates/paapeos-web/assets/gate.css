@@ -50,6 +50,14 @@ svg { display: block; flex: none; }
 .moon, .day { position: absolute; z-index: 1; left: var(--moon-x); transform: translateX(-50%); color: var(--on-wall); text-align: center; white-space: nowrap; }
 /* The padding is what the spacing after the last digit, and the blank inside
    the digits, take from the right: with it the ink stands on the centre. */
+/* The application, offered to a phone where the hour would be. */
+.offer { position: absolute; z-index: 2; top: calc(var(--g4) + env(safe-area-inset-top)); left: var(--g4); right: var(--g4); display: flex; align-items: center; gap: var(--g3); min-height: 64px; padding: var(--g2) var(--g3); border-radius: var(--radius-panel); background: var(--glass); -webkit-backdrop-filter: blur(18px) saturate(1.4); backdrop-filter: blur(18px) saturate(1.4); color: var(--ink); text-decoration: none; }
+.offer img { flex: none; width: 40px; height: 40px; border-radius: 10px; }
+.offer span { flex: 1; min-width: 0; }
+.offer b { display: block; font-size: 16px; line-height: 20px; font-weight: 700; }
+.offer small { display: block; color: var(--soft); font-size: 14px; line-height: 18px; }
+.offer i { flex: none; display: flex; align-items: center; min-height: 44px; padding: 0 var(--g4); border-radius: var(--radius); background: var(--link); color: var(--bg); font-size: 16px; font-style: normal; font-weight: 700; }
+@media (display-mode: standalone), (min-width: 900px) { .offer { display: none; } }
 .moon { height: .686em; line-height: .686em; font-weight: 800; font-variant-numeric: tabular-nums lining-nums; }
 .moon.hour { top: calc(99 * var(--s) - .686em); padding-right: .055em; font-size: calc(64 * var(--s)); font-stretch: 112%; letter-spacing: -.04em; }
 .moon.code { top: calc(118 * var(--s) - .686em); padding-right: .057em; font-size: calc(102 * var(--s)); font-weight: 900; font-stretch: 125%; letter-spacing: -.045em; --by: calc(2px * var(--split)); text-shadow: calc(-1 * var(--by)) var(--by) var(--link), var(--by) calc(-1 * var(--by)) var(--bg); animation: glitch .28s steps(1, end); }

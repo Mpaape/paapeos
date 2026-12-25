@@ -586,3 +586,49 @@ fn the_sentences_are_short_and_name_no_mechanism() {
         }
     }
 }
+
+/// The application is offered to the browser of a phone with Android, on the
+/// page of signing in and in every state of it; to nobody else, and not where a
+/// code has to be read.
+#[tokio::test]
+async fn the_application_is_offered_to_a_phone_before_it_looks_for_it() {
+    const OFFER: &str = "class=\"offer\" href=\"/get?now=1\"";
+    let android = "Mozilla/5.0 (Linux; Android 16; K) Chrome/143.0.0.0 Mobile Safari/537.36";
+    let read = |server: Router, agent: &'static str, path: &'static str| async move {
+        let headers = [SECURE_PAGE, ("user-agent", agent)];
+        call_from(&server, LOCAL, "GET", path, &headers, "")
+            .await
+            .body
+    };
+    let new = gate(&Arc::new(MemoryStore::default()), NEW, "").await;
+    let set_up = gate(&Arc::new(MemoryStore::default()), &both_tokens(), "").await;
+    sign_in(&set_up, OPERATOR, PHONE, true).await;
+    for (server, path) in [
+        (&new, "/login"),
+        (&set_up, "/login"),
+        (&set_up, "/login?with=token"),
+        (&set_up, "/login?with=device"),
+    ] {
+        let shown = read(server.clone(), android, path).await;
+        assert_eq!(shown.matches(OFFER).count(), 1, "{path}: {shown}");
+        assert!(!shown.contains("data-hour"), "one thing there: {path}");
+    }
+    for agent in [
+        // The window an application on the phone holds.
+        "Mozilla/5.0 (Linux; Android 16; K; wv) Version/4.0 Chrome/143.0.0.0 Mobile Safari/537.36",
+        // A television, and a computer.
+        "Mozilla/5.0 (Linux; Android 14; TV) Chrome/143.0.0.0 Safari/537.36",
+        "Mozilla/5.0 (X11; Linux x86_64; rv:143.0) Gecko/20100101 Firefox/143.0",
+        "Mozilla/5.0 (iPhone; CPU iPhone OS 26_0 like Mac OS X) Mobile Safari/604.1",
+    ] {
+        let shown = read(set_up.clone(), agent, "/login").await;
+        assert!(
+            !shown.contains(OFFER) && shown.contains("data-hour"),
+            "{agent}"
+        );
+    }
+    // Waiting, the place is the code's.
+    let asked = asks(&set_up, LOCAL, "name=Bo", &[("user-agent", android)]).await;
+    let waits = page(&set_up, LOCAL, "/login/device", &waiting(&asked)).await;
+    assert!(!waits.body.contains(OFFER), "{}", waits.body);
+}

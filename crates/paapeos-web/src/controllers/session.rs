@@ -5,7 +5,7 @@
 use crate::auth::{equal, AuthMode, Caller, Known, OpenError, SessionCookie, Via};
 use crate::controllers::actions::CSRF_HEADER;
 use crate::controllers::device::{
-    base_url, from_this_site, inside_of, own_authority, provider_of, waits_with,
+    base_url, from_this_site, inside_of, own_authority, phone_browser, provider_of, waits_with,
 };
 use crate::controllers::pages::expired;
 use crate::controllers::sso;
@@ -93,6 +93,7 @@ pub(crate) async fn entrance(
             add: page_of.add,
             address: &base_url(state, headers),
             other_account: page_of.problem.is_some_and(LoginProblem::of_the_account),
+            offers_application: phone_browser(headers),
         },
     )
 }

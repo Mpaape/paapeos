@@ -3023,7 +3023,7 @@ fn wears_before_the_sign_in(browser: &mut Browser, base: &str, worn: &Worn) {
         for (path, shown) in [
             ("/login", "input[name=name]"),
             ("/login?with=token", "#token"),
-            ("/trust", ".code-box code"),
+            ("/trust", ".line code"),
             ("/offline", "a[href='/'].button"),
             ("/nowhere", "a[href='/login']"),
         ] {

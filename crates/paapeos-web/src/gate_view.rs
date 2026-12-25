@@ -28,6 +28,8 @@ use std::time::Duration;
 pub(crate) enum Moon<'a> {
     /// The hour of the reader's device, which the script writes.
     Hour,
+    /// Nothing: the application for the phone that reads is offered there.
+    Application,
     /// The verification code.
     Code(&'a str),
 }
@@ -82,12 +84,15 @@ pub(crate) fn gate(cx: &Ctx, moon: &Moon, refresh: Option<u64>, panel: &Panel) -
                     p class="day" data-day="" {}
                     p class="moon hour" data-hour="" aria-hidden="true" {}
                 },
+                // Above the sky: it is a link.
+                Moon::Application => {},
                 Moon::Code(code) => {
                     p class=(if code.len() > 2 { "moon code long" } else { "moon code" })
                         role="img" aria-label=(cx.t("wait.code").replace("{code}", &spaced(code))) { (spaced(code)) }
                 },
             }
         }
+        @if matches!(moon, Moon::Application) { (offer(cx)) }
         main id="main" class="gate" {
             div class="column" {
                 a class="wordmark" href="/" { "paapeOS" }
@@ -111,6 +116,19 @@ pub(crate) fn gate(cx: &Ctx, moon: &Moon, refresh: Option<u64>, panel: &Panel) -
         }
     };
     document(cx, panel.title, refresh, panel.frame.class(), &body)
+}
+
+/// The application, offered to the phone that reads the page before it has to
+/// look for it: one tap starts the download and shows the steps.
+fn offer(cx: &Ctx) -> Html {
+    let icon = format!("/assets/icon.svg?v={}", cx.version);
+    html! {
+        a class="offer" href="/get?now=1" {
+            img src=(icon) alt="" width="40" height="40";
+            span { b { (cx.t("client.app")) } small { (cx.t("offer.phone")) } }
+            i { (cx.t("offer.get")) }
+        }
+    }
 }
 
 /// A page of the city, `class` being what its style needs to know of it.
@@ -298,9 +316,21 @@ pub(crate) struct SignIn<'a> {
     pub(crate) address: &'a str,
     /// Whether the account at the provider was refused: another is offered.
     pub(crate) other_account: bool,
+    /// Whether the reader is the browser of a phone with Android: it is
+    /// offered the application. Not the one an application holds itself.
+    pub(crate) offers_application: bool,
 }
 
 impl SignIn<'_> {
+    /// What the moon of the sign-in page says.
+    fn moon(&self) -> Moon<'static> {
+        if self.offers_application {
+            Moon::Application
+        } else {
+            Moon::Hour
+        }
+    }
+
     /// The sentence of the problem `key`.
     fn wrong(&self, cx: &Ctx, key: &str) -> String {
         cx.t(key)
@@ -345,7 +375,7 @@ pub(crate) fn sign_in(cx: &Ctx, page: &SignIn) -> Html {
             acts: ask_form(page.next, false, page.problem.is_none(), &ask),
             last: Some(ways(cx, page)),
         };
-        return gate(cx, &Moon::Hour, None, &panel);
+        return gate(cx, &page.moon(), None, &panel);
     }
     if page.with == With::Server && !matches!(page.door, Door::Setup { .. }) {
         let ask = html! { button type="submit" class="button primary" { (cx.t("wait.ask")) } };
@@ -357,7 +387,7 @@ pub(crate) fn sign_in(cx: &Ctx, page: &SignIn) -> Html {
             acts: ask_form(page.next, true, page.problem.is_none(), &ask),
             last: Some(back(cx, &onward("/login", page.next))),
         };
-        return gate(cx, &Moon::Hour, None, &panel);
+        return gate(cx, &page.moon(), None, &panel);
     }
     match page.door {
         Door::Setup { registered } => setup(cx, page, registered),
@@ -380,7 +410,7 @@ pub(crate) fn sign_in(cx: &Ctx, page: &SignIn) -> Html {
                 },
                 last: Some(ways(cx, page)),
             };
-            gate(cx, &Moon::Hour, None, &panel)
+            gate(cx, &page.moon(), None, &panel)
         }
         Door::NoApprover | Door::Ordinary => ordinary(cx, page, &said),
     }
@@ -415,7 +445,7 @@ fn ordinary(cx: &Ctx, page: &SignIn, said: &dyn Fn(Html) -> Html) -> Html {
             },
             last: Some(ways(cx, page)),
         };
-        return gate(cx, &Moon::Hour, None, &panel);
+        return gate(cx, &page.moon(), None, &panel);
     }
     // The field is in the zone and its button below it: one form holds both.
     let form = "ask";
@@ -447,7 +477,7 @@ fn ordinary(cx: &Ctx, page: &SignIn, said: &dyn Fn(Html) -> Html) -> Html {
             }
         }),
     };
-    gate(cx, &Moon::Hour, None, &panel)
+    gate(cx, &page.moon(), None, &panel)
 }
 
 /// A new server, before this browser asked: it does by itself.
@@ -493,7 +523,7 @@ fn setup(cx: &Ctx, page: &SignIn, registered: bool) -> Html {
             last: Some(ways(cx, page)),
         }
     };
-    gate(cx, &Moon::Hour, None, &panel)
+    gate(cx, &page.moon(), None, &panel)
 }
 
 /// `/login?why=prove`: whoever is signed in confirms who they are, at the
@@ -586,7 +616,7 @@ fn token(cx: &Ctx, page: &SignIn) -> Html {
         },
         last: Some(applications(cx)),
     };
-    gate(cx, &Moon::Hour, None, &panel)
+    gate(cx, &page.moon(), None, &panel)
 }
 
 /// The button that hands `text` to another person or another computer: a

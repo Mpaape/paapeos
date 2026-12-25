@@ -3407,6 +3407,8 @@
 "projects.col.published" = "Publicada"
 "client.server" = "Servidor"
 "client.app" = "Aplicativo paapeOS"
+"offer.phone" = "Para este celular"
+"offer.get" = "Baixar"
 "client.address" = "Endereço"
 "client.address_lead" = "Endereço informado pelo administrador."
 "client.continue" = "Continuar"
