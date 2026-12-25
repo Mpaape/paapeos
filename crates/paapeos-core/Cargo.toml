@@ -16,6 +16,8 @@ workspace = true
 async-trait.workspace = true
 # The path of a request a reverse proxy asks about (ADR 85).
 percent-encoding = "2"
+# An exact number of an app's form (ADR 87).
+rust_decimal = { version = "1", default-features = false }
 # The accents of a game's name taken off, to find it on another computer; the
 # tables are the ones `url` already brings.
 icu_normalizer = { version = "2", default-features = false, features = ["compiled_data"] }

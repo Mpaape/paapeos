@@ -352,6 +352,22 @@ tbody tr:nth-last-child(-n+2):not(:first-child) .confirm-pop { top: auto; bottom
 .field textarea { min-height: 96px; padding: var(--sp-2) var(--sp-3); font-family: var(--mono); resize: vertical; }
 .field input:focus-visible, .field select:focus-visible, .field textarea:focus-visible { border-color: var(--focus); }
 .field.invalid input, .field.invalid select, .field.invalid textarea { border-color: var(--bad); }
+.form fieldset.pick { display: flex; flex-direction: column; gap: 6px; grid-column: 1 / -1; padding: 0; border: 0; }
+.form .pick legend { padding: 0 0 6px; font-size: var(--fs-sm); font-weight: 700; }
+.picks { display: grid; grid-template-columns: repeat(auto-fit, minmax(132px, 1fr)); gap: var(--sp-2); }
+.picks label { position: relative; display: grid; place-items: center; min-height: 48px; padding: var(--sp-2) var(--sp-3); border: 1px solid var(--line); border-radius: var(--r-md); background: var(--bg); text-align: center; overflow-wrap: anywhere; cursor: pointer; }
+.picks input { position: absolute; inset: 0; width: 100%; height: 100%; min-height: 0; margin: 0; padding: 0; opacity: 0; cursor: pointer; }
+.picks label:has(:checked) { border-color: var(--focus); box-shadow: inset 0 0 0 1px var(--focus); }
+.picks label:has(:checked)::after { content: ""; position: absolute; top: 8px; right: 10px; width: 5px; height: 9px; border: solid var(--focus); border-width: 0 2px 2px 0; transform: rotate(45deg); }
+.picks label:has(:focus-visible) { outline: 3px solid var(--focus); outline-offset: 2px; }
+.pick.invalid .picks label { border-color: var(--bad); }
+.exact { display: flex; align-items: center; gap: var(--sp-3); }
+.exact input { flex: 1; min-width: 0; font-variant-numeric: tabular-nums; }
+.exact .unit { color: var(--soft); font-weight: 700; }
+.field input[type="file"] { padding: var(--sp-2) var(--sp-3); }
+.cover { display: grid; place-content: center; justify-items: center; gap: var(--sp-2); min-height: 120px; border-radius: var(--r-lg); background: var(--line); color: var(--ink); font-weight: 700; }
+.cover .icon { width: 28px; height: 28px; color: var(--soft); }
+.covered { display: grid; gap: var(--sp-2); justify-items: start; }
 .field-error { display: flex; align-items: center; gap: 6px; color: var(--bad); font-size: var(--fs-sm); font-weight: 700; }
 .field-error .icon { flex: none; width: 16px; height: 16px; }
 .form-actions { display: flex; justify-content: flex-end; gap: var(--sp-3); padding-top: var(--sp-2); }

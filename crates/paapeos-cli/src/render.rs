@@ -597,6 +597,11 @@ fn card_details(card: &Card, out: &mut Vec<Line>) {
     for line in &card.lines {
         out.push(Line::of(format!("  {}", clean(line)), Role::Plain));
     }
+    // A picture is its words here, a private one too.
+    let shows = card.picture.as_ref().map(|picture| clean(&picture.alt));
+    if let Some(shows) = shows.filter(|alt| !alt.is_empty()) {
+        out.push(Line::of(format!("  ▣ {shows}"), Role::Muted));
+    }
     let label_width = card
         .meters
         .iter()
@@ -822,6 +827,21 @@ fn search_command(target: &Target) -> String {
     }
 }
 
+/// How the value of a field is written; `None` for a file, which is sent.
+fn shape(kind: &FieldKind) -> Option<String> {
+    match kind {
+        FieldKind::Date { .. } => Some("YYYY-MM-DD".into()),
+        FieldKind::Decimal { places: 0, .. } | FieldKind::Amount { places: 0, .. } => {
+            Some("0".into())
+        }
+        FieldKind::Decimal { places, .. } | FieldKind::Amount { places, .. } => {
+            Some(format!("0.{}", "0".repeat(usize::from(*places).min(6))))
+        }
+        FieldKind::File { .. } => None,
+        _ => Some("…".into()),
+    }
+}
+
 /// The command that shows `target`, any place the server knows.
 #[must_use]
 pub fn open_command(target: &Target) -> String {
@@ -850,7 +870,10 @@ fn action_command(action: &str, fixed: &Map<String, Value>, fields: &[Field]) ->
     }
     for field in fields {
         let name = field.name.strip_prefix(FIELD_PREFIX).unwrap_or(&field.name);
-        line.push_str(&format!(" {}=…", clean(name)));
+        line.push_str(&match shape(&field.kind) {
+            Some(shape) => format!(" {}={shape}", clean(name)),
+            None => format!(" --file {}=…", clean(name)),
+        });
     }
     line
 }

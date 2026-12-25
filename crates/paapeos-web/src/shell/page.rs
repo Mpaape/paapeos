@@ -16,6 +16,7 @@ use paapeos_core::service::ServiceStatus;
 use paapeos_core::shell::prefs::SERVER_THEME;
 use paapeos_core::shell::theme::{self, Motion, Role, Theme, WallpaperName};
 use serde_json::json;
+use std::collections::BTreeMap;
 
 /// The most apps a group shows before "See all".
 const GROUP_SHOWN: usize = 8;
@@ -347,6 +348,20 @@ pub(crate) fn render(input: &PageInput<'_>) -> Html {
         ("secret_leave", "shell.secret.leave"),
         ("secret_stay", "shell.secret.stay"),
         ("secret_go", "shell.secret.go"),
+        ("mark", "number.mark"),
+        ("type_value", "form.type_value"),
+        ("file_camera", "form.file_camera"),
+        ("file_picture", "form.file_picture"),
+        ("file_choose", "form.file_choose"),
+        ("file_remove", "form.file_remove"),
+        ("file_sending", "form.file_sending"),
+        ("file_received", "form.file_received"),
+        ("file_failed", "form.file_failed"),
+        ("file_too_large", "form.file_too_large"),
+        ("pic_covered", "picture.covered"),
+        ("pic_show", "picture.show"),
+        ("pic_cover", "picture.cover"),
+        ("pic_failed", "picture.failed"),
         ("mark_todo", "mark.todo"),
         ("mark_done", "mark.done"),
         ("mark_active", "mark.active"),
@@ -391,6 +406,8 @@ pub(crate) fn render(input: &PageInput<'_>) -> Html {
     ] {
         texts.insert(name.to_string(), serde_json::Value::String(tx.t(key)));
     }
+    let signs = crate::render::CURRENCIES.map(|code| (code, tx.t(&format!("currency.{code}"))));
+    texts.insert("currency".into(), json!(BTreeMap::from(signs)));
     let ask = |q: &str, hint: &str, yes: &str| json!([tx.t(q), tx.t(hint), tx.t(yes)]);
     texts.insert(
         "ask".into(),

@@ -5,8 +5,12 @@
 
 use crate::{decode, describe, Client, ClientError};
 use paapeos_core::api::actions::{ActionList, CallAnswer, CallRequest, DryRun, Operation};
+use paapeos_core::apps::FIELD_PREFIX;
 use reqwest::Method;
 use std::time::Duration;
+
+/// The longest a file may take to reach the server and its app.
+const FILE_TIME: Duration = Duration::from_secs(130);
 
 /// What `POST /api/v1/actions/{id}` answered.
 #[derive(Debug, Clone, PartialEq)]
@@ -79,6 +83,49 @@ impl Client {
         } else {
             decode(&path, &text).map(Called::Ran)
         }
+    }
+
+    /// `PUT /api/v1/files/sent`: sends a photograph or a file for the
+    /// parameter `param` of an app's action, whose catalog id is `action`, and
+    /// returns the app's handle for it: the value of that parameter when the
+    /// action is called. It may take two minutes.
+    ///
+    /// # Errors
+    ///
+    /// Any [`ClientError`]: the server says when the file is of a kind or a
+    /// size the action does not take.
+    pub async fn send_file(
+        &self,
+        action: &str,
+        param: &str,
+        bytes: Vec<u8>,
+    ) -> Result<String, ClientError> {
+        #[derive(serde::Deserialize)]
+        struct Received {
+            file: String,
+        }
+        let path = format!(
+            "api/v1/files/sent?action={}&field={}",
+            crate::apps::encode(action),
+            crate::apps::encode(&format!("{FIELD_PREFIX}{param}"))
+        );
+        let response = self
+            .http
+            .put(self.url(&path)?)
+            .timeout(FILE_TIME)
+            .body(bytes)
+            .send()
+            .await
+            .map_err(|error| describe(&error, &path))?;
+        let status = response.status();
+        let text = response
+            .text()
+            .await
+            .map_err(|error| describe(&error, &path))?;
+        if !status.is_success() {
+            return Err(ClientError::from_status(status.as_u16(), &path, &text));
+        }
+        decode::<Received>(&path, &text).map(|received| received.file)
     }
 
     /// `GET /api/v1/operations/{id}`: where one of the caller's operations

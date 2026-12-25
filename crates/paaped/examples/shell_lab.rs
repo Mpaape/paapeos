@@ -1112,6 +1112,8 @@ fn bookmarks(asked: &Asked) -> Option<Reply> {
                   "submit": "Add a bookmark", "error": null, "command": {
                       "action": "call", "id": "app.bookmarks.add", "arguments": {} } }] })
         }
+        // What the real app draws there is walked with the app itself.
+        ("GET", "/paapeos/v1/screens/filing") => json!({ "blocks": [] }),
         ("POST", "/paapeos/v1/actions/add") => {
             let request: Value = serde_json::from_slice(asked.body).ok()?;
             let title = request["params"]["title"].as_str()?;

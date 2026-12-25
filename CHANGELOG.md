@@ -9,6 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **An app asks for a day, an exact number, an amount, a photograph or a file, and shows a picture** ([#130](https://github.com/Mpaape/paapeos/issues/130), [reference](docs/reference/app-manifest.md#what-a-person-gives), [ADR 87](docs/adr/0087-the-screen-language-of-an-app.md)): a form has the date control of the device, a number that takes a comma or a dot, a ruler that starts at the last value, and a choice among the person's own things. A photograph or a file goes to the app when it is chosen, also from a page without scripts and with `paapeos actions run --file`; paapeOS keeps nothing of it. A private picture stays covered until the person asks for it.
 - **An app's list is read at a glance** ([#130](https://github.com/Mpaape/paapeos/issues/130), [reference](docs/reference/blocks.md#cards), [ADR 87](docs/adr/0087-the-screen-language-of-an-app.md)): a row has an icon or a mark (to do, done, active, waiting), a value at its end and how far it is, in the shell, on the pages and in the terminal. The kit builds one with `row`.
 - **A board of days, and charts by days, weeks and months** ([#130](https://github.com/Mpaape/paapeos/issues/130), [reference](docs/reference/blocks.md#days)): an app shows which days were done, of rest or without a record, and a chart whose points have the names of the person's days in their language, with no UTC. An app that lists `days` in its manifest needs this version.
 - **An app may tell one user something that nobody else can read** ([#130](https://github.com/Mpaape/paapeos/issues/130), [how to](docs/how-to/follow-events-and-notifications.md#what-an-app-tells-you)): each user turns **Notices for me** on for the app on their notifications screen, or with `paapeos notifications subscribe mine:<app>`. No operator reads the text, and a message outside paapeOS says only the app's name and the kind of notice.
@@ -16,6 +17,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- **A short choice is a group of buttons in every form**: up to eight options of up to 24 characters are all in sight, one pressed at a time. A longer choice stays a list.
+- **Breaking (Rust API):** `ParamKind` has the variants `Date`, `Decimal`, `Amount`, `Photo` and `File`, `Param` their keys, `AppRefusalKind` the variants `TooLarge` and `NotAccepted`, and `Filled` of `paapeos_app` the field `unsent`.
 - **Breaking (Rust API):** `AppEvent` of the app kit has three new members, `person`, `screen` and `item`: build it with `AppEvent::new`. `Topic` has the variant `Mine`, and `AppsTick` the fields `told` and `dropped`.
 
 ### Fixed
