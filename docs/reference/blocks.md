@@ -387,9 +387,13 @@ Values over time, drawn as lines or bars, with the same content in words.
 | `step` | `u32` | Seconds between two points, at least 1. |
 | `series` | `Vec<Series>` | 1 to 4 series of the same times. |
 | `summary` | `String` | The same content in words. |
+| `range` | two numbers | Where the values usually are, the lower first. Left out when absent ([ADR 88](../adr/0088-one-figure-a-screen.md)). |
+| `named` | `Vec<Named>` | `{ "at": index of a point, "text": String }`: what happened there, at most three, each of at most 16 characters. Left out when empty (ADR 88). |
 
 `Series` is `{ "label": String, "points": [number or null] }`: the values,
-oldest first, `null` where nothing is known.
+oldest first, `null` where nothing is known. Its `kind` says what it is:
+`"measured"`, left out of the JSON, `"plan"` or `"estimate"` (ADR 88). This
+version keeps `kind`, `range` and `named` and draws none of them.
 
 ```json
 {
@@ -473,6 +477,52 @@ that does not know the mark draws the form where it stands.
 | Web | The fields where the form stands, and its button held at the foot of the window until the page ends. |
 | Visual shell | The same: on a phone the button is above the bar, or above the keyboard while one is open; in a window, at the end of the first column. Pressed with a required field empty, it goes to that field. |
 | Text and TUI | The first line under the places, `▶ Add a bookmark`: Enter presses it, or, when it has fields, it says the `paapeos actions run` that asks the same. |
+
+### `figure`
+
+The one picture that answers the screen's question, said as data
+([ADR 88](../adr/0088-one-figure-a-screen.md)): at most one a screen, directly
+after `places` when there is one, else first. Only the core writes it; one an
+app sends is dropped. It says a kind of thing and its numbers, never a colour, a
+size or a place, and the blocks after it hold the same content as a list.
+
+| Field | Type | Meaning |
+|---|---|---|
+| `summary` | `String` | The figure in words, in the reader's language, for who cannot see it; at most 240 bytes. |
+| `figure` | `Figure` | What it shows, by its `kind`. |
+
+| `kind` | What it is | Members |
+|---|---|---|
+| `gauges` | Things, each with the same few measures against a limit | `measures` (1 to 4 names); `things`: `name`, `state`, `target`, `values` (`percent`, `limit`; `null` where not read), at most 60 |
+| `load` | One measure of one thing, and what fills it or how it went | `measure`, `unit`, `percent`, `limit`, `before`; `parts` (`name`, `share`, `value`, `state`, `target`), 12 and the rest as one without a name; or `history` (`every` in seconds, `points`, at most 96, `full_in`); `others` (`id`, `name`, `percent`, `limit`) |
+| `links` | Things joined by paths that carry something | `nodes` (`id`, `name`, `role`: `outside`, `router`, `resolver`, `machine` or `service`; `count`, `state`), at most 12; `links` (`from`, `to`, `rate`, `state`); `received`, `sent` (the last hour, a point a minute); `disagree` (ids) |
+| `store` | Pools of room, and the devices under them | `pools` (`name`, `capacity`, `parts`: `name`, `bytes`; `limit`, `before`, `state`), at most 4; `devices` (`machine`, `devices`: `state`, `life` from 0 to 1), at most 64 devices |
+| `day` | The last 24 hours, and what failed in them | `now`; `slots`, one a quarter of an hour, or `null`; `spans` (`name`, `from`, `to`, absent while it lasts, `solved`, `target`), at most 24 |
+| `reach` | Things by how far they can be reached from | `things` (`name`, `reach`: `server`, `network` or `outside`; `declared`, `measured`, `target`), at most 60; `refused` |
+| `playing` | A title in play, and what arrives | `title`, `picture`, `where`, `position` from 0 to 1, `left` in minutes; `arriving` (`title`, `picture`, `share`, `target`), at most 4 |
+| `phase` | How much of a set is behind | `total`, `behind`, `urgent`; `job` (`name`, `steps`, `at`, `failed`) |
+| `tasks` | Things a person does today | `tasks` (`name`, `share`, `value`, `mark`), at most 8; `week` (seven days, each the shares of that day, or `null`) |
+| `trace` | A value over days, against a plan or within a range | `points`, `plan`, `range`, `target`, `days`, `whole`, `axis`, `named`, `over`; at most 92 points |
+| `workers` | Agents, and the job each has in hand | `workers` (`name`, `state`, `step`, `steps`, `waits`), at most 6 |
+| `queue` | What a pool is committed to | `capacity`, `running` (`name`, `amount`), `waiting`, `done`, `failed`, `providers` (`name`, `amount`, `accepting`) |
+| `decks` | Sets of things due today, and how far each was done | `decks` (`name`, `due`, `done`), `ahead` (counts of the next days) |
+
+A `state` is a [`Health`](#health), left out when in order. Every optional member
+is left out when it is not known: never a zero. The server cleans each figure
+(`Figure::clean`) and refuses none: lists are cut to the numbers above, a
+`share` is within 0 to 1, a percent within 0 to 999, a name has at most 128
+bytes, and a picture is a path on this server.
+
+```json
+{ "type": "figure", "summary": "1 of 2 machines out of its limits: gama.",
+  "figure": { "kind": "gauges", "measures": ["Processor", "Memory"], "things": [
+    { "name": "alfa", "values": [{ "percent": 38, "limit": 90 }, { "percent": 52, "limit": 85 }] },
+    { "name": "gama", "state": "degraded", "values": [{ "percent": 57, "limit": 90 }, { "percent": 94, "limit": 85 }] } ] } }
+```
+
+No screen of this version has one yet, and no front end shows it: each draws the
+other blocks, as one that does not know the kind does. The server draws it as SVG
+at [`GET /shell/figure`](api.md), today as the empty place of the figure.
 
 ### `days`
 
@@ -597,7 +647,10 @@ present (use `[]`); the `Option` fields may be `null` or left out.
 ### `Meter`
 
 `{ "label": String, "percent": Option<f64> }`: a bar from 0 to 100; `null`
-when the provider did not say. The web draws the label with a percentage and
+when the provider did not say. Two members may follow (ADR 88), each left out
+when absent and drawn by no front end yet: `limit`, the percent from 1 to 999
+from which it asks for attention, and `usual`, the two percents it usually is
+between. The web draws the label with a percentage and
 a band word (such as "high") above a bar, and `–` without a bar for `null`;
 the terminal draws `–`.
 
@@ -617,7 +670,7 @@ One cell of a table. Every cell has a `type`.
 | `code` | `text: String` | A path, an address, an identifier. | `<code>` | Code colour |
 | `link` | `text: String`, `url: String` | Text that leads somewhere. | `<a href rel="noopener noreferrer">` | The text only, accent colour; the URL is not printed |
 | `status` | `health: Health`, `label: String` | A state as a coloured label. | Pill | `● label`, `▲ label`, ... |
-| `meter` | `percent: f64`, `label: String` | How full, as a bar. Always finite, 0 to 100. | Usage bar and percentage (the column heading names it) | `███░░░░░░░  30%`; amber from 75, red from 90 |
+| `meter` | `percent: f64`, `label: String`; `limit`, `usual` as a [`Meter`](#meter) | How full, as a bar. Always finite, 0 to 100. | Usage bar and percentage (the column heading names it) | `███░░░░░░░  30%`; amber from 75, red from 90 |
 | `tags` | `tags: Vec<String>` | A few short words. | One `span.tag` each | Joined with `, `, muted |
 | `warning` | `text: String` | Something missing or wrong in this cell. | Alert icon and text | `▲ text`, warning colour |
 | `command` | `label: String`, `command: Command` | A button that asks the server to carry out an action. | A confirmation (`<details>`) with a form that posts with the session's CSRF token; `–` without a session | `↻ label`; the TUI asks to confirm, then calls the API |
