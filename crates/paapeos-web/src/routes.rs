@@ -1330,7 +1330,7 @@ fn core_catalog() -> Vec<Route> {
             "GET",
             "/api/v1/version",
             Api,
-            "Server name and version, the contract's major version (api), the oldest client served in full (min_client) and the features",
+            "Server name and version, the contract's major version (api), the oldest client served in full (min_client), the features and the Android client it hands out (android)",
             || get(contract::version),
         )
         .with(Access::Public),

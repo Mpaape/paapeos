@@ -70,7 +70,8 @@ minor versions.
   "version": "0.12.0",
   "api": 1,
   "min_client": "0.10.0",
-  "features": ["app_fields", "app_marks", "app_places", "apps", "comms", "docs", "events", "mcp", "pool", "schema", "sections"]
+  "features": ["app_fields", "app_marks", "app_places", "apps", "comms", "docs", "events", "mcp", "pool", "schema", "sections"],
+  "android": "0.12.0"
 }
 ```
 
@@ -80,6 +81,7 @@ minor versions.
 | `api` | the major version of the contract; `1` while routes live under `/api/v1/` |
 | `min_client` | the oldest `paapeos-client` (and CLI) this server serves in full |
 | `features` | words for what this server can do; a client checks the one it needs |
+| `android` | the version of the Android client that `/get/android` hands out, which an older one tells its user before anybody signs in; absent when the server hands none out |
 
 | Feature | Means |
 |---|---|

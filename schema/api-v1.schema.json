@@ -21,6 +21,13 @@
     "ApiVersion": {
       "description": "`GET /api/v1/version`: who the server is and what it can do.\n\nA server older than the contract answers only `name` and `version`; it\nis read as `api: 1` with no features and no `min_client`.",
       "properties": {
+        "android": {
+          "description": "The version of the project's Android client that `/get/android` hands\nto whoever asks; absent when it hands none. An older client says so\nbefore anybody signs in on it.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "api": {
           "default": 1,
           "description": "The major version of the contract.",
