@@ -161,7 +161,7 @@ At most 16.
 | `id` | yes | Local id. |
 | `placement` | yes | `overview` (one block, `cards` or `notice`), `section` (after the section's own blocks) or `screen` (a [screen of its own](#places)). |
 | `title`, `titles` | yes, no | 1 to 120 characters. |
-| `blocks` | yes | The block types it may send: `hero`, `table`, `cards`, `notice`, `chart` ([cleaned and limited](blocks.md#chart) as the core's own) and, for `section` and `screen`, [`form`](#forms) and [`days`](blocks.md#days). Not empty, no repeats. Any other block is dropped. A paapeOS older than 0.15.1 refuses a manifest that lists `form`, and one older than 0.16.0 a manifest that lists `days`: say so in `app.paapeos`. |
+| `blocks` | yes | The block types it may send: `hero`, `table`, `cards`, `notice`, `chart` ([cleaned and limited](blocks.md#chart) as the core's own) and, for `section` and `screen`, [`form`](#forms) and [`days`](blocks.md#days). Not empty, no repeats. Any other block is dropped. A paapeOS older than 0.15.1 refuses a manifest that lists `form`, and one older than 0.17.0 a manifest that lists `days`: say so in `app.paapeos`. |
 | `screen` | yes | The local id the app serves at `GET /paapeos/v1/screens/{screen}`. |
 | `refresh_seconds` | no | 10 to 86 400; 30 by default. How long the core reuses the answer, for the person it was given to: another person, or the same one with another role, makes the core ask again. |
 
@@ -445,8 +445,8 @@ An event may be for one person
 - At most 20 a day (UTC) for one person and one app. The rest are dropped, and
   the operators are told once that day that the app sent too many, without its
   words or the person's name.
-- **A paapeOS older than 0.16.0 would publish it to every subscriber.** Send one
-  only to a server whose `X-Paapeos-Version` is 0.16.0 or newer. The router of
+- **A paapeOS older than 0.17.0 would publish it to every subscriber.** Send one
+  only to a server whose `X-Paapeos-Version` is 0.17.0 or newer. The router of
   the kit leaves them out for an older one, and moves the cursor past them.
 
 ### Buttons

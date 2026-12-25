@@ -139,7 +139,7 @@ pub fn days<L: Into<String>>(
 /// A chart whose points are calendar periods, one after another from the one
 /// that holds `first` (`YYYY-MM-DD`): the days, weeks or months of the person,
 /// not instants. paapeOS names the points and writes the summary in the
-/// reader's language; a paapeOS older than 0.16.0 draws the same points by
+/// reader's language; a paapeOS older than 0.17.0 draws the same points by
 /// their dates.
 ///
 /// # Examples

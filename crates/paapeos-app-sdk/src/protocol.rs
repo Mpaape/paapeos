@@ -242,7 +242,7 @@ pub struct AppEvent {
     /// The one person it is for, by the key the app was given for them
     /// ([`Caller::person`]). They read it, and nobody else does, when they
     /// said yes to this app's notices; the app is never told whether they
-    /// did. Only a server of 0.16.0 or newer is sent one.
+    /// did. Only a server of 0.17.0 or newer is sent one.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub person: Option<String>,
     /// The widget with `placement = "screen"` it leads to; read when it is

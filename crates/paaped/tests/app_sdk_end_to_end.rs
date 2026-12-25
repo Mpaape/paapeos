@@ -606,9 +606,9 @@ async fn an_app_on_the_sdk_alone_is_built_checked_installed_and_used() {
 const ANA_TOKEN: &str = "pe_test_ana_0123456789abcdef0123456789abcdef";
 const BO_TOKEN: &str = "pe_test_bo_0123456789abcdef0123456789abcdef";
 
-/// Passes every call on to the app at `to`, as a server of 0.16.0. The kit
+/// Passes every call on to the app at `to`, as a server of 0.17.0. The kit
 /// gives an event for one person to no older server, and this tree says it is
-/// 0.15.0 until its next release: from then on this may go.
+/// 0.16.0 until its next release: from then on this may go.
 async fn as_the_next_release(to: String) -> String {
     let http = reqwest::Client::new();
     let pass = move |request: axum::extract::Request| {
@@ -618,7 +618,7 @@ async fn as_the_next_release(to: String) -> String {
             let path = parts.uri.path_and_query().map_or("/", |path| path.as_str());
             let mut headers = parts.headers;
             headers.remove("host");
-            headers.insert("x-paapeos-version", "0.16.0".parse().unwrap());
+            headers.insert("x-paapeos-version", "0.17.0".parse().unwrap());
             let body = axum::body::to_bytes(body, 1 << 20).await.unwrap();
             let answer = http
                 .request(parts.method, format!("http://{to}{path}"))

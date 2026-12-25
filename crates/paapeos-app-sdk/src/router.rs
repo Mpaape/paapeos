@@ -359,10 +359,11 @@ fn remember<A>(shared: &Shared<A>, key: String, answer: ActionAnswer) {
     }
 }
 
-/// Whether the server that asks keeps an event for one person to that person.
+/// Whether the server that asks keeps an event for one person to that person:
+/// 0.16.0 and those before it publish it.
 fn tells_one_person(caller: &Caller) -> bool {
     let version = caller.core_version.as_deref().map(str::parse::<Version>);
-    matches!(version, Some(Ok(version)) if (version.major, version.minor) >= (0, 16))
+    matches!(version, Some(Ok(version)) if (version.major, version.minor) >= (0, 17))
 }
 
 #[derive(Deserialize)]
@@ -556,11 +557,18 @@ kinds = ["greeting"]
             let body = axum::body::to_bytes(answer.into_body(), 10_000).await;
             serde_json::from_slice::<EventsAnswer>(&body.unwrap()).unwrap()
         };
-        let whole = asked(Some("0.16.0")).await;
+        let whole = asked(Some("0.17.0")).await;
         assert_eq!(whole.events.len(), 2);
         assert_eq!(whole.events[1].person.as_deref(), Some("4f1c"));
         assert_eq!(asked(Some("1.0.0")).await, whole);
-        for older in [Some("0.15.0"), Some("0.9.12"), Some("new"), None] {
+        for older in [
+            Some("0.16.0"),
+            Some("0.16.9"),
+            Some("0.15.0"),
+            Some("0.9.12"),
+            Some("new"),
+            None,
+        ] {
             let page = asked(older).await;
             assert_eq!(page.events, whole.events[..1], "{older:?}");
             assert_eq!(page.next, whole.next, "the cursor moves past it");

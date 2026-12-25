@@ -14,9 +14,9 @@ section = "apps"
 icon = "apps"
 levels = ["shortcut", "health", "screen", "actions", "notifications", "search"]
 places = ["all", "by_site"]
-# `places` and the block "days" need 0.16.0, the version this tree becomes: an
-# app outside it says paapeos = ">=0.16.0".
-paapeos = ">=0.15.0"
+# The block "days" needs 0.17.0, the version this tree becomes: an app outside
+# it says paapeos = ">=0.17.0". `places` needs 0.16.0.
+paapeos = ">=0.16.0"
 license = "Apache-2.0"
 
 [entry]

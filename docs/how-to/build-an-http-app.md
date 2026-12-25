@@ -167,7 +167,7 @@ They read it when they turned **Notices for me** on for your app, and nobody
 else does; you are not told whether they did. Its text stays inside paapeOS: a
 message to their telephone says only your app's name and the event's `title`, so
 write a title that says what kind of thing it is and nothing of the person. Send
-it only when `X-Paapeos-Version` is 0.16.0 or newer, since an older server
+it only when `X-Paapeos-Version` is 0.17.0 or newer, since an older server
 publishes it to everybody
 ([the rules](../reference/app-manifest.md#a-notice-for-one-user)).
 
