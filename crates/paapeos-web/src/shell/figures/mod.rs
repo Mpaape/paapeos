@@ -242,7 +242,10 @@ mod tests {
         let drawn = of(&screen(vec![main(), figure.block("s")]), Frame::Phone).unwrap();
         // Nothing yet: hollow and dashed, in the middle of the box.
         assert!(drawn.contains(r#"<path d="M55 234a140 140 "#), "{drawn}");
-        assert!(drawn.contains(r##"fill="none" stroke="#b4bfe6""##), "{drawn}");
+        assert!(
+            drawn.contains(r##"fill="none" stroke="#b4bfe6""##),
+            "{drawn}"
+        );
         let unknown = Block::Figure {
             summary: String::new(),
             figure: Figure::Unknown,
