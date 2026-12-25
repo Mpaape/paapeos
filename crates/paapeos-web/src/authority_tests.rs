@@ -410,6 +410,37 @@ async fn a_user_an_approval_made_goes_with_it_whatever_they_issued() {
     assert_eq!(lab.auth.roster().role("new"), None);
 }
 
+/// Nor do those stay whom an undone device added: here one that it let in, and
+/// one whose invitation nobody used yet. Whoever its user had added stays.
+#[tokio::test]
+async fn the_users_that_an_undone_device_added_go_with_it() {
+    let lab = with_settings(PEOPLE).await;
+    let browser = lab.ana().await;
+    lab.browser(&browser, "new", "member").await;
+    let today = lab.browser(&browser, "me", "operator").await;
+    let sessions = lab.sessions().await;
+    let its = |one: &&SessionRecord| one.principal.name == "ana" && one.approval.is_some();
+    let its = sessions.iter().find(its).unwrap();
+    let undo = its.approval.as_ref().unwrap().id.clone();
+    let added = lab.browser(&today, "new", "member").await;
+    let added = lab.name(&added).await.as_str().unwrap().to_string();
+    let invite = json!({ "name": "Bo", "role": "member" }).to_string();
+    let invited = lab
+        .sends(&today, "/api/v1/device/invitations", &invite)
+        .await;
+    assert_eq!(invited.status, StatusCode::OK, "{}", invited.body);
+    for who in ["new", &added, "bo"] {
+        assert_eq!(lab.auth.roster().role(who), Some(Role::Member), "{who}");
+    }
+    let path = format!("/api/v1/device/approvals/{undo}/undo");
+    let undone = lab.sends(&browser, &path, "{}").await;
+    assert_eq!(undone.status, StatusCode::OK, "{}", undone.body);
+    for who in [added.as_str(), "bo"] {
+        assert_eq!(lab.auth.roster().role(who), None, "{who}");
+    }
+    assert_eq!(lab.auth.roster().role("new"), Some(Role::Member));
+}
+
 /// The person who names themselves presses twice: one administrator is made.
 #[tokio::test]
 #[ignore = "does not hold yet: two requests at once make two, without the script of the page"]

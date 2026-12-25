@@ -2055,23 +2055,24 @@ async fn take_out(state: &Shared, by: &Principal, name: &str, role: Role) {
     }
 }
 
-/// Undoes the approval `id` for `by` (ADR 86): the device is out, and the
-/// person too when the approval created them and nothing else is theirs.
-/// Returns what it was, with the name people read.
+/// Undoes the approval `id` for `by` (ADR 86), with what came of it: the
+/// device is out, and so is every person that one of these approvals created,
+/// unless something else here is theirs. Returns what it was, with the name
+/// people read.
 async fn undo(
     state: &Shared,
     by: &Principal,
     id: &str,
 ) -> Result<Option<(LetIn, String)>, SessionError> {
-    let Some(one) = state.auth.undo(by, id).await? else {
+    let Some(undone) = state.auth.undo(by, id).await? else {
         return Ok(None);
     };
     // Read before they may be gone.
-    let shown = state.auth.shown_name(&one.name);
-    if one.approval.made {
-        take_out(state, by, &one.name, one.role).await;
+    let shown = state.auth.shown_name(&undone.one.name);
+    for (name, role) in &undone.made {
+        take_out(state, by, name, *role).await;
     }
-    Ok(Some((one, shown)))
+    Ok(Some((undone.one, shown)))
 }
 
 /// `POST /device`: the one answer to a request, for a browser session that

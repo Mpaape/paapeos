@@ -669,6 +669,15 @@ pub(crate) struct LetIn {
     pub(crate) at: u64,
 }
 
+/// What undoing an approval took back.
+pub(crate) struct Undone {
+    /// The device it had let in.
+    pub(crate) one: LetIn,
+    /// The users created by it or by what came of it, each with the role
+    /// they were given.
+    pub(crate) made: Vec<(String, Role)>,
+}
+
 impl LetIn {
     fn given(one: &Given) -> LetIn {
         LetIn {
@@ -2802,14 +2811,15 @@ impl Auth {
     /// Takes back one approval and what came of it, by the word of `by`: the
     /// password chosen under it, its session with those that the password
     /// opened, and what was given from one of those and nobody used yet. What
-    /// could not be recorded is put in `wrong`, and stops nothing.
+    /// could not be recorded is put in `wrong`, and stops nothing. Returns the
+    /// users that these approvals and invitations created.
     async fn undo_one(
         &self,
         by: &str,
         one: &Given,
         now: u64,
         wrong: &mut Option<SessionError>,
-    ) -> Result<(), SessionError> {
+    ) -> Result<Vec<(String, Role)>, SessionError> {
         let sessions = self
             .sessions
             .as_ref()
@@ -2846,13 +2856,19 @@ impl Auth {
                 }
             }
         }
+        let mut made = Vec::new();
+        if one.approval.made {
+            made.push((one.name.clone(), one.role));
+        }
         if let Some(devices) = &self.devices {
-            let (_, recorded) = devices.take_back(by, id, now).await;
+            let (taken, recorded) = devices.take_back(by, id, now).await;
+            let created = taken.into_iter().filter(|grant| grant.approval.made);
+            made.extend(created.map(|grant| (grant.principal.name, grant.principal.role)));
             if let Err(error) = recorded {
                 note(wrong, SessionError::NotAudited(error.to_string()))?;
             }
         }
-        Ok(())
+        Ok(made)
     }
 
     /// Takes back the password chosen under the approval `one`: whether there
@@ -2881,13 +2897,13 @@ impl Auth {
     /// its device is out, with the password chosen on it and whatever that
     /// opened (ADR 89), and so is every device let in from one of those, with
     /// what came of it in turn, whoever it is of. Whatever else its user did
-    /// stays. Returns what it was; `None` when there is nothing to undo. An
-    /// undoing that failed can be done again.
+    /// stays. `None` when there is nothing to undo. An undoing that failed can
+    /// be done again.
     pub(crate) async fn undo(
         &self,
         by: &Principal,
         id: &str,
-    ) -> Result<Option<LetIn>, SessionError> {
+    ) -> Result<Option<Undone>, SessionError> {
         let Some(devices) = &self.devices else {
             return Ok(None);
         };
@@ -2899,13 +2915,16 @@ impl Auth {
             .await
             .map_err(|error| SessionError::NotAudited(error.to_string()))?
         {
-            return Ok(Some(LetIn {
+            let one = LetIn {
                 approval: grant.approval,
                 name: grant.principal.name,
                 role: grant.principal.role,
                 device: grant.device,
                 at: now,
-            }));
+            };
+            let made = one.approval.made.then_some((one.name.clone(), one.role));
+            let made = made.into_iter().collect();
+            return Ok(Some(Undone { one, made }));
         }
         let given = self.given(now).await?;
         let theirs = |one: &&Given| one.approval.id == id && one.may_be_undone_by(by);
@@ -2917,10 +2936,11 @@ impl Auth {
             return Err(SessionError::FirstDay(day));
         }
         let mut wrong = None;
+        let mut made = Vec::new();
         let mut undone = vec![first];
         let mut at = 0;
         while let Some(&one) = undone.get(at) {
-            self.undo_one(&by.name, one, now, &mut wrong).await?;
+            made.extend(self.undo_one(&by.name, one, now, &mut wrong).await?);
             let its = |next: &&Given| next.approval.came_of.as_ref() == Some(&one.approval.id);
             let new = |next: &&Given| !undone.contains(next);
             let more: Vec<&Given> = given.iter().filter(its).filter(new).collect();
@@ -2937,7 +2957,8 @@ impl Auth {
                 forgotten.map_err(|error| SessionError::Store(error.to_string()))?;
             }
         }
-        Ok(Some(LetIn::given(first)))
+        let one = LetIn::given(first);
+        Ok(Some(Undone { one, made }))
     }
 
     /// Whether the person `name`, let in with `role`, has nothing here but
