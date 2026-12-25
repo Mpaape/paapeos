@@ -22,6 +22,7 @@ use paapeos_core::api::apps::{
     ActionRequest, AppList, AppRefusal, AppRefusalKind, InstallRequest, MarkRead, Marked,
     NotificationList, Sections, Subscriptions, UpdateRequest,
 };
+use paapeos_core::apps::FILE_MEGABYTES_MAX;
 use paapeos_core::events::EventPage;
 use paapeos_core::model::Principal;
 use paapeos_core::ports::{Pieces, ProviderError, ProviderResult};
@@ -371,6 +372,9 @@ pub(crate) async fn screen(
         .map_err(failure)
 }
 
+/// The longest the rest of a refused file is read, to be dropped.
+const REST_TIME: Duration = Duration::from_secs(10);
+
 /// What a device sends, a piece at a time.
 struct Sending(BodyDataStream);
 
@@ -381,6 +385,25 @@ impl Pieces for Sending {
         piece
             .map(|piece| piece.map(|piece| piece.to_vec()))
             .map_err(|_| ProviderError::Unreachable("the file ended early".into()))
+    }
+}
+
+impl Sending {
+    /// Reads what a device still sends of a refused file and drops it, within
+    /// the size of the largest file and [`REST_TIME`]: a device that is cut
+    /// while it sends seldom reads the answer, which says what is wrong.
+    async fn read_off(mut self) {
+        let mut left = u64::from(FILE_MEGABYTES_MAX) * 1024 * 1024;
+        let reading = async {
+            while let Ok(Some(piece)) = self.next().await {
+                match left.checked_sub(piece.len() as u64) {
+                    Some(rest) => left = rest,
+                    None => return,
+                }
+            }
+        };
+        // Past its time the connection closes with the rest unread.
+        let _ = tokio::time::timeout(REST_TIME, reading).await;
     }
 }
 
@@ -418,11 +441,15 @@ pub(crate) async fn send_file(
     let lang = lang_from(&headers, state.server.default_lang);
     let asker = caller.asker();
     let texts = state.texts_as(lang, &asker);
-    apps(&state)?
-        .send_file(to, length, &mut Sending(body.into_data_stream()), &texts)
-        .await
-        .map(|file| ok(json!({ "file": file })))
-        .map_err(failure)
+    let apps = apps(&state)?;
+    let mut sending = Sending(body.into_data_stream());
+    match apps.send_file(to, length, &mut sending, &texts).await {
+        Ok(file) => Ok(ok(json!({ "file": file }))),
+        Err(error) => {
+            sending.read_off().await;
+            Err(failure(error))
+        }
+    }
 }
 
 /// `GET /api/v1/apps/installed/{id}/pictures/{picture}`: a picture an app

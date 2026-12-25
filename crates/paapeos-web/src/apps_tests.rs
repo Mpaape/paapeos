@@ -17,6 +17,7 @@ use paapeos_core::ports::{
 };
 use paapeos_store::MemoryStore;
 use serde_json::{json, Value};
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Duration;
 use tower::ServiceExt;
 
@@ -1278,6 +1279,26 @@ async fn a_file_for_an_app_is_sent_raw_and_refused_with_its_field() {
         let sent = answer(&lab, request.body(Body::from(PNG)).unwrap()).await;
         assert_eq!(sent.0, status);
     }
+}
+
+/// A device that is still sending when it is refused reads why.
+#[tokio::test]
+async fn the_rest_of_a_refused_file_is_read_and_dropped() {
+    let lab = lab().await;
+    lab.install_quests(&[]).await;
+    let taken = Arc::new(AtomicUsize::new(0));
+    let count = taken.clone();
+    let pieces = (0..40).map(move |_| {
+        count.fetch_add(1, Ordering::Relaxed);
+        Ok::<_, std::io::Error>([&b"PK\x03\x04"[..], &[0; 1000]].concat())
+    });
+    let request = Request::put("/api/v1/files/sent?action=app.quests.badge&field=p.picture")
+        .header("authorization", format!("Bearer {MEMBER}"))
+        .body(Body::from_stream(futures::stream::iter(pieces)))
+        .unwrap();
+    let (status, _, _) = answer(&lab, request).await;
+    assert_eq!(status, StatusCode::UNSUPPORTED_MEDIA_TYPE);
+    assert_eq!(taken.load(Ordering::Relaxed), 40);
 }
 
 #[tokio::test]

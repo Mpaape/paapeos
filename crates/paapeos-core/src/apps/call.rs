@@ -134,7 +134,8 @@ pub enum ExactProblem {
 }
 
 /// Whether `text` has the form of a name an app gives a thing of its own:
-/// one to `max` letters, digits, `_`, `.` and `-`.
+/// one to `max` letters, digits, `_`, `.` and `-`, and not `.` or `..`, which
+/// are steps in a path and name nothing.
 ///
 /// # Examples
 ///
@@ -143,11 +144,13 @@ pub enum ExactProblem {
 ///
 /// assert!(is_own_id("cover-7", 64));
 /// assert!(!is_own_id("../etc", 64));
+/// assert!(!is_own_id("..", 64));
 /// assert!(!is_own_id("", 64));
 /// ```
 #[must_use]
 pub fn is_own_id(text: &str, max: usize) -> bool {
     (1..=max).contains(&text.len())
+        && !matches!(text, "." | "..")
         && text
             .bytes()
             .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'.' | b'-'))
@@ -530,6 +533,8 @@ mod tests {
             for bad in [
                 "",
                 "a/b",
+                ".",
+                "..",
                 "a b",
                 "\u{e9}",
                 "a\u{202e}b",
