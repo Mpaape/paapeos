@@ -75,9 +75,28 @@ class Eyes:
 
     def __init__(self):
         self.reader = None
+        self.blank = None
 
     def look(self):
         """The package in front, and what is in sight. Nothing, when the reader has to be started again."""
+        front, nodes = self.read()
+        # A web view of 2025 tells an old reader nothing of a page that came since:
+        # one that is connected anew is told all.
+        if any(node.kind != "WebView" and (node.text or node.name) for node in nodes):
+            self.blank = None
+        elif self.blank is None:
+            self.blank = time.monotonic()
+        elif time.monotonic() - self.blank > 1.5:
+            self.close()
+        return front, nodes
+
+    def close(self):
+        if self.reader:
+            self.reader.kill()
+            self.reader.wait()
+        self.reader = self.blank = None
+
+    def read(self):
         if self.reader is None or self.reader.poll() is not None:
             self.reader = subprocess.Popen(
                 ["adb", "shell", "-T", self.COMMAND], stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL
@@ -94,8 +113,7 @@ class Eyes:
                     return seen["front"], [Node(node) for node in seen["nodes"]]
         except (BrokenPipeError, json.JSONDecodeError):
             pass
-        self.reader.kill()
-        self.reader = None
+        self.close()
         return "", []
 
 
