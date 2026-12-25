@@ -4,7 +4,8 @@
 //! [`paapeos_desktop::failure`]'s.
 
 use super::updates::Source;
-use super::{connect, ShellEvent, State};
+use super::{ShellEvent, State};
+use crate::attempt::Way;
 use crate::auth::Given;
 use crate::page::{Problem, Screen};
 use crate::vault::AndroidVault;
@@ -57,8 +58,7 @@ impl State {
         if let Some(entry) = self.entry.clone() {
             self.trying = true;
             let given = Given::again(&entry);
-            let attempt = self.attempt(entry, given, None);
-            connect(self.attempt, attempt, self.proxy.clone());
+            self.begin(entry, given, Way::Known);
         }
     }
 
