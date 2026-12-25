@@ -3851,6 +3851,8 @@
 "password.wrong" = "A senha atual está incorreta."
 "password.unavailable" = "A senha não foi salva. Consulte o log do servidor."
 "password.later" = "Agora não"
+"cli.login.password" = "Senha: "
+"cli.login.no_password" = "Nenhum usuário deste servidor tem senha."
 "cli.password.new" = "Nova senha: "
 "cli.password.again" = "De novo: "
 "cli.password.differ" = "As duas não são iguais. Nada foi alterado."

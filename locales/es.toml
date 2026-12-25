@@ -3851,6 +3851,8 @@
 "password.wrong" = "La contraseña actual es incorrecta."
 "password.unavailable" = "La contraseña no se guardó. Consulta el registro del servidor."
 "password.later" = "Ahora no"
+"cli.login.password" = "Contraseña: "
+"cli.login.no_password" = "Ningún usuario de este servidor tiene contraseña."
 "cli.password.new" = "Contraseña nueva: "
 "cli.password.again" = "Otra vez: "
 "cli.password.differ" = "Las dos no son iguales. No se cambió nada."

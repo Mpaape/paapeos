@@ -3851,6 +3851,8 @@
 "password.wrong" = "The current password is wrong."
 "password.unavailable" = "The password was not saved. See the server log."
 "password.later" = "Not now"
+"cli.login.password" = "Password: "
+"cli.login.no_password" = "No user of this server has a password."
 "cli.password.new" = "New password: "
 "cli.password.again" = "Again: "
 "cli.password.differ" = "The two are not the same. Nothing was changed."

@@ -216,7 +216,7 @@ async fn whoever_was_let_in_chooses_a_password_and_needs_nobody_after() {
         ("content-type", "application/json"),
         ("authorization", bearer.as_str()),
     ];
-    let whom = serde_json::json!({"name": "bo", "role": "operator"}).to_string();
+    let whom = serde_json::json!({"person": "bo"}).to_string();
     let invited = call_from(&server, OPERATOR_AT, "POST", INVITE, &headers, &whom).await;
     let url = invited.json()["url"].as_str().unwrap().to_string();
     let pressed = press(&server, url.split_once('#').unwrap().1).await;

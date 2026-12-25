@@ -479,8 +479,8 @@ only the `app` route, and the use case decides what the app may read (see
 | `GET` | `/refresh/{state}` | page | public | Turn the automatic refresh of pages on or off for this browser, and go back |
 | `GET` | `/login` | page | public | Sign in (next, why; with: `device`, `server` or `token`), or the initial setup of a new server. In `oidc` mode it answers `302` at a host other than the one the provider comes back to, to the same page there. `why=prove` asks who is signed in to prove who they are, before an account is added |
 | `POST` | `/login` | page | public | Sign in form (name and password, or token; next, remember): sets an HttpOnly session cookie |
-| `GET` | `/password` | page | public | Where a signed-in user chooses their password (ADR 89) |
-| `POST` | `/password` | page | public | Keeps the new password of the signed-in user (form: csrf, current, password, next); same site only |
+| `GET` | `/password` | page | act | Where a signed-in user chooses their password (ADR 89) |
+| `POST` | `/password` | page | act | Keeps the new password of the signed-in user (form: csrf, current, password, next); same site only |
 | `POST` | `/login/known` | page | public | The browser of a signed-out, remembered session opens it again or forgets it (form: csrf, next, forget); same site only |
 | `POST` | `/logout` | page | act | Sign out form (csrf, forget): a remembered browser is signed out and kept, to come back with one button; `forget`, or any other session, ends it |
 | `GET` | `/sessions` | page | act | Devices: the signed-in sessions the caller may see, to sign out or revoke |

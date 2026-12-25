@@ -1023,7 +1023,8 @@ fn core_catalog() -> Vec<Route> {
             "Where a signed-in user chooses their password (ADR 89)",
             || get(password::password_page),
         )
-        .with(Access::Public),
+        .with(Access::Act)
+        .for_members(),
         route(
             "POST",
             "/password",
@@ -1031,7 +1032,8 @@ fn core_catalog() -> Vec<Route> {
             "Keeps the new password of the signed-in user (form: csrf, current, password, next); same site only",
             || post(password::choose_password),
         )
-        .with(Access::Public),
+        .with(Access::Act)
+        .for_members(),
         route(
             "POST",
             "/login/known",

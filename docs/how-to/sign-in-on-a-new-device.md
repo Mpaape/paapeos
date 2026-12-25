@@ -30,6 +30,9 @@ asks for the password twice and shows neither.
 After ten wrong attempts in ten minutes from one address, that address waits;
 the page says how long.
 
+At a terminal, `paapeos login --url https://paapeos.homelab.example --user ana`
+asks for the password and saves a credential of this computer's own.
+
 The page asks for a name and a password once some user of the server has one.
 Before that it asks for the name alone.
 
