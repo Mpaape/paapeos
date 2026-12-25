@@ -1592,10 +1592,18 @@ impl Service {
 
     /// The apps and whether each answers, probed at most once every `PROBE_TTL`.
     pub async fn apps(&self) -> Section<Vec<App>> {
-        match self.apps_cache.get(|| self.probe_apps()).await.apps {
-            Section::Ready(apps) => Section::Ready(self.marked(apps).await),
+        let (apps, seen) = tokio::join!(self.listed_apps(), self.sign_ins());
+        match apps {
+            Section::Ready(apps) => Section::Ready(self.marked(apps, &seen)),
             other => other,
         }
+    }
+
+    /// The same apps without how their sign-in stands, which waits for the
+    /// reverse proxies and for the applications' own addresses: for a page
+    /// that has a deadline and marks them itself ([`Service::marked`]).
+    pub async fn listed_apps(&self) -> Section<Vec<App>> {
+        self.apps_cache.get(|| self.probe_apps()).await.apps
     }
 
     /// The declared agents, each with its workload and whether its URL answers.

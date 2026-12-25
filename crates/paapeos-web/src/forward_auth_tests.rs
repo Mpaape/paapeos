@@ -110,10 +110,22 @@ impl Lab {
     }
 
     fn router_reading(&self, file: &str, routes: Vec<Route>) -> Router {
+        self.router_in_time(file, routes, Duration::ZERO, WAIT)
+    }
+
+    /// The same, whose reverse proxy answers after `slow`, where a call may
+    /// take `limit`, and a page a second.
+    fn router_in_time(
+        &self,
+        file: &str,
+        routes: Vec<Route>,
+        slow: Duration,
+        limit: Duration,
+    ) -> Router {
         let config = Config::from_toml(file).unwrap();
         let mut providers = Providers::default();
         if !routes.is_empty() {
-            let routes = Arc::new(Routes(routes));
+            let routes = Arc::new(Routes(routes, slow));
             providers.routes.push(Source::new("proxy", "Proxy", routes));
         }
         let lines = vec![("Traefik (file)".to_string(), TRAEFIK_LINES.to_string())];
@@ -127,7 +139,7 @@ impl Lab {
             runs_on: None,
             health_url: None,
         });
-        let mut service = Service::new(providers, config.apps.clone(), WAIT)
+        let mut service = Service::new(providers, config.apps.clone(), limit)
             .with_services(registered.collect())
             .with_access(config.access.clone())
             .with_audit(self.store.clone());
@@ -139,6 +151,8 @@ impl Lab {
             adapters: Vec::new(),
             config,
             server: ServerSettings {
+                shell: slow > Duration::ZERO,
+                deadline_seconds: 1,
                 public_url: Some(BASE.into()),
                 trusted_proxies: vec![
                     paapeos_core::exposure::Network::parse("192.0.2.0/28").unwrap()
@@ -1236,12 +1250,13 @@ async fn a_long_address_still_comes_back_after_another_device_approved() {
 /// The lines for Traefik, as the tree has them and the live test runs them.
 const TRAEFIK_LINES: &str = include_str!("../../paapeos-providers/src/exposure/lines/traefik.toml");
 
-/// What a reverse proxy is read to publish.
-struct Routes(Vec<Route>);
+/// What a reverse proxy is read to publish, and how long it takes to say.
+struct Routes(Vec<Route>, Duration);
 
 #[paapeos_core::async_trait]
 impl PublishedRoutes for Routes {
     async fn published(&self) -> paapeos_core::ports::ProviderResult<Published> {
+        tokio::time::sleep(self.1).await;
         Ok(Published {
             routes: self.0.clone(),
             listeners: Vec::new(),
@@ -1346,6 +1361,26 @@ async fn how_each_application_stands_is_said_where_it_is_listed() {
     let security = page_of(&router, "ops", "/security").await;
     let finding = format!("https://{NOTES} answers without sign-in. {NOTES} is configured");
     assert!(security.body.contains(&finding), "{}", security.body);
+}
+
+/// A proxy that is slow to say what it publishes, as an address closed to the
+/// server is slow to be told shut, keeps no application off the home page; and
+/// what was seen in the end is there for the next page.
+#[tokio::test]
+async fn a_slow_proxy_hides_no_application_from_the_home_page() {
+    let lab = Lab::new();
+    let routes = vec![published(WIKI, true)];
+    let (slow, limit) = (Duration::from_millis(1500), Duration::from_secs(5));
+    let router = lab.router_in_time(FILE, routes, slow, limit);
+    let first = page_of(&router, "ops", "/shell").await;
+    assert_eq!(first.status, StatusCode::OK, "{}", first.body);
+    let tile = "href=\"https://wiki.home.example.org\"";
+    assert!(first.body.contains(tile), "{}", first.body);
+    assert!(!first.body.contains("Sign-in required"), "{}", first.body);
+    tokio::time::sleep(slow).await;
+    let next = page_of(&router, "ops", "/shell").await;
+    assert!(next.body.contains(tile), "{}", next.body);
+    assert!(next.body.contains("Sign-in required"), "{}", next.body);
 }
 
 /// Nothing of an application is told to whom it is not granted, and no

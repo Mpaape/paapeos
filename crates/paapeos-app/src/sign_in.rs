@@ -332,9 +332,10 @@ impl Service {
         }
     }
 
-    /// The apps with the sign-in mark of those an entry names.
-    pub(crate) async fn marked(&self, mut apps: Vec<App>) -> Vec<App> {
-        let entries = self.sign_ins().await;
+    /// The apps with the sign-in mark of those one of `entries` names, which
+    /// are what [`Service::sign_ins`] gave this caller.
+    #[must_use]
+    pub fn marked(&self, mut apps: Vec<App>, entries: &[SignIn]) -> Vec<App> {
         if entries.is_empty() {
             return apps;
         }
