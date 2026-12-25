@@ -14,6 +14,7 @@ use crate::{CliError, Texts};
 use paapeos_client::Client;
 use paapeos_core::model::Module;
 use paapeos_core::presentation::palette::Palette;
+use paapeos_core::presentation::ui::Screen;
 use ratatui::backend::IntoCrossterm;
 use ratatui::buffer::Buffer;
 use ratatui::crossterm::style::{Attribute, ContentStyle, PrintStyledContent, SetAttribute};
@@ -33,13 +34,14 @@ pub fn is_drawn(settings: &Settings) -> bool {
     settings.terminal && !settings.json
 }
 
-/// Everything the overview shows, read once.
+/// Everything the overview shows, read once, and the overview's own screen
+/// as the server sent it.
 ///
 /// # Errors
 ///
 /// [`CliError::Client`] when the overview itself cannot be read; what else
 /// cannot be is only not there.
-pub async fn read(client: &Client, texts: &Texts) -> Result<App, CliError> {
+pub async fn read(client: &Client, texts: &Texts) -> Result<(App, Screen), CliError> {
     let first = Tab::Module(Module::Overview);
     let mut app = App::new(texts.clone(), client.base().to_string(), first);
     app.motion = false;
@@ -48,10 +50,11 @@ pub async fn read(client: &Client, texts: &Texts) -> Result<App, CliError> {
         client.screen(Module::Overview),
         super::sections(client, texts.lang())
     );
+    let screen = screen?;
     app.update(Msg::Sections(sections));
     let turns = Turns::default();
     let mut tasks = JoinSet::new();
-    for effect in app.update(Msg::Screen(Module::Overview, Ok(screen?))) {
+    for effect in app.update(Msg::Screen(Module::Overview, Ok(screen.clone()))) {
         if let Effect::Glance(view) = effect {
             let (client, turns) = (client.clone(), turns.clone());
             let section = app.section_id(view);
@@ -63,7 +66,7 @@ pub async fn read(client: &Client, texts: &Texts) -> Result<App, CliError> {
             app.update(message);
         }
     }
-    Ok(app)
+    Ok((app, screen))
 }
 
 /// The overview as the bytes a terminal of so many columns and rows reads;
@@ -114,6 +117,13 @@ pub(super) fn bytes(buffer: &Buffer, rows: u16) -> String {
     String::from_utf8_lossy(&out).into_owned()
 }
 
+/// What the command prints: the drawing, or the lines of the overview's own
+/// screen, already read, when nothing can be drawn.
+fn printed(app: &App, screen: &Screen, theme: &Theme, size: (u16, u16), paint: Paint) -> String {
+    drawing(app, theme, size)
+        .unwrap_or_else(|| paint.lines(&crate::render::screen_said(screen, &app.texts)))
+}
+
 /// The whole command: the drawing, or the lines of the screen when nothing
 /// in it can be drawn.
 ///
@@ -126,7 +136,7 @@ pub async fn status(
     palette: Option<&Palette>,
     paint: Paint,
 ) -> Result<String, CliError> {
-    let app = read(client, texts).await?;
+    let (app, screen) = read(client, texts).await?;
     let depth = Depth::detect();
     let theme = match (paint.color, palette) {
         (false, _) => Theme::new(false).on(depth),
@@ -137,11 +147,7 @@ pub async fn status(
         (true, None) => Theme::of(None, Depth::Basic),
     };
     let size = ratatui::crossterm::terminal::size().unwrap_or((80, 24));
-    if let Some(drawing) = drawing(&app, &theme, size) {
-        return Ok(drawing);
-    }
-    let screen = client.screen(Module::Overview).await?;
-    Ok(paint.lines(&crate::render::screen_said(&screen, texts)))
+    Ok(printed(&app, &screen, &theme, size, paint))
 }
 
 #[cfg(test)]
@@ -206,5 +212,15 @@ mod tests {
         let empty = App::new(Texts::new(app.texts.lang()), String::new(), first);
         assert_eq!(drawing(&empty, &plain, (80, 24)), None);
         assert_eq!(drawing(&app, &plain, (40, 24)), None, "too narrow");
+        // Those of the screen that was read, as a pipe gets them.
+        let screen = fixtures::machines(false);
+        let paint = Paint { color: false };
+        let said = printed(&empty, &screen, &plain, (80, 24), paint);
+        assert!(said.starts_with("Máquinas\n"), "{said}");
+        assert_eq!(
+            said,
+            paint.lines(&crate::render::screen_said(&screen, &app.texts))
+        );
+        assert_eq!(printed(&app, &screen, &plain, (80, 24), paint), text);
     }
 }
