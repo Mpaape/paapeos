@@ -7,7 +7,7 @@ use axum::http::header::AUTHORIZATION;
 use axum::http::{HeaderMap, StatusCode};
 use axum::routing::{get, post};
 use axum::{Json, Router};
-use paapeos_desktop::signin::Refused;
+use paapeos_core::session::CodeSignIn;
 use paapeos_desktop::vault::MemoryVault;
 use serde_json::{json, Value};
 use std::sync::{Arc, Mutex};
@@ -25,6 +25,8 @@ const AT_ONCE: Duration = Duration::from_secs(30);
 struct Known {
     /// Its user Bo has a password.
     password: bool,
+    /// And a second factor.
+    second: bool,
     /// Somebody approved the request that waits.
     approved: bool,
     /// The requests to be let in, as they came.
@@ -75,11 +77,25 @@ async fn password_sent(
             Json(json!({ "error": "not_offered" })),
         );
     }
+    if (ask.name.as_str(), ask.password.as_str()) == ("Bo", SECRET) && server.second {
+        let asks = json!({ "error": "second_factor", "ticket": "the ticket" });
+        return (StatusCode::UNAUTHORIZED, Json(asks));
+    }
     if (ask.name.as_str(), ask.password.as_str()) == ("Bo", SECRET) {
         return (StatusCode::OK, credential());
     }
     let wrong = json!({ "error": "wrong_password" });
     (StatusCode::UNAUTHORIZED, Json(wrong))
+}
+
+async fn code_sent(Json(ask): Json<CodeSignIn>) -> (StatusCode, Json<Value>) {
+    assert_eq!(ask.ticket, "the ticket");
+    let error = match ask.code.as_str() {
+        "123456" => return (StatusCode::OK, credential()),
+        "late" => "sign_in_over",
+        _ => "wrong_code",
+    };
+    (StatusCode::UNAUTHORIZED, Json(json!({ "error": error })))
 }
 
 async fn code(State(server): State<Server>, RawForm(form): RawForm) -> Json<Value> {
@@ -118,6 +134,7 @@ impl Lab {
             .route("/api/v1/whoami", get(whoami))
             .route("/api/v1/version", get(version))
             .route("/api/v1/session/password", post(password_sent))
+            .route("/api/v1/session/code", post(code_sent))
             .route("/api/v1/device/code", post(code))
             .route("/api/v1/device/token", post(token))
             .with_state(server.clone());
@@ -347,4 +364,68 @@ async fn a_link_leads_to_the_address_before_a_password_is_asked_for() {
     assert_eq!(place::load(lab.directory.path()), None);
     let server = lab.server.lock().unwrap();
     assert!(server.asked.is_empty() && server.typed.is_empty());
+}
+
+/// The authenticator app is on the same telephone: the person leaves for it,
+/// and Android may end the application meanwhile.
+#[tokio::test]
+async fn a_code_after_the_password_is_not_lost_when_android_ends_the_application() {
+    let lab = Lab::new(true).await;
+    lab.server.lock().unwrap().second = true;
+    let asked = lab
+        .sign_in(lab.attempt(typed("Bo", SECRET), None))
+        .await
+        .unwrap();
+    let Came::To(screen) = &asked else {
+        panic!("{asked:?}")
+    };
+    let Screen::Code { asks, refused, .. } = &**screen else {
+        panic!("{screen:?}")
+    };
+    assert_eq!((asks.name.as_str(), refused), ("Bo", &None));
+    assert_eq!(lab.vault.load(&lab.url()).unwrap(), None);
+    // The next start has the same page, and the password is asked by none.
+    let start = || Attempt {
+        given: Given::Remembered,
+        ..lab.attempt(Way::Known, Some("Bo"))
+    };
+    assert_eq!(lab.sign_in(start()).await.unwrap(), asked);
+    let with = |code: &str, recovery| {
+        let way = Way::Code {
+            asks: asks.clone(),
+            typed: TypedCode(code.into()),
+            recovery,
+        };
+        lab.attempt(way, None)
+    };
+    let wrong = lab.sign_in(with("BCDF-GHJK", true)).await.unwrap();
+    let again = Screen::Code {
+        url: lab.url(),
+        asks: asks.clone(),
+        recovery: true,
+        refused: Some(CodeRefused::Wrong),
+    };
+    assert_eq!(wrong, Came::To(Box::new(again)));
+    let right = lab.sign_in(with("123456", false)).await.unwrap();
+    assert_eq!(right, Came::In(Some(CREDENTIAL.into())));
+    assert_eq!(auth::asks_code(&lab.url(), &lab.vault), None);
+    assert_eq!(lab.server.lock().unwrap().typed.len(), 1);
+
+    // Over at the server: the password is typed again, now and at the next
+    // start. Whoever went back is asked too.
+    logout(&lab);
+    lab.sign_in(lab.attempt(typed("Bo", SECRET), None))
+        .await
+        .unwrap();
+    let over = lab.sign_in(with("late", false)).await.unwrap();
+    assert_eq!(over, lab.page("Bo", Some(Refused::Over)));
+    assert_eq!(
+        lab.sign_in(start()).await.unwrap(),
+        lab.page("Bo", None),
+        "nothing waits any more"
+    );
+}
+
+fn logout(lab: &Lab) {
+    auth::logout(&lab.url(), &lab.vault).unwrap();
 }

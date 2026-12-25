@@ -18,9 +18,12 @@ use paapeos_core::presentation::format::bytes;
 use paapeos_core::presentation::i18n::{I18n, Lang};
 use paapeos_desktop::failure::{self, Failure as Failed, Sheet};
 use paapeos_desktop::page::{
-    download, escape, show_password, sign_out, Download, NAME_FIELD, PASSWORD_FIELD, PROGRESS,
+    code_field, code_words, download, escape, show_password, sign_out, Download, NAME_FIELD,
+    PASSWORD_FIELD, PROGRESS,
 };
-use paapeos_desktop::signin::{PasswordError, Refused, SignInError, SignedOut};
+use paapeos_desktop::signin::{
+    AsksCode, CodeError, CodeRefused, PasswordError, Refused, SignInError, SignedOut,
+};
 
 /// Why the address page is shown again.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -103,16 +106,19 @@ impl Problem {
         match error {
             FinishError::Client(error)
             | FinishError::Password(PasswordError::Client(error))
+            | FinishError::Code(CodeError::Client(error))
             | FinishError::Approval(SignInError::Client(error)) => Problem::client(url, error),
             FinishError::Approval(SignInError::Denied) => Problem::Denied,
             FinishError::Approval(SignInError::Mismatch) => Problem::Mismatch,
             FinishError::Approval(SignInError::Expired) => Problem::Expired {
                 minutes: lasts.div_ceil(60),
             },
-            FinishError::Password(_) | FinishError::Approval(_) => Problem::Server {
-                url: url.to_owned(),
-                reason: error.to_string(),
-            },
+            FinishError::Password(_) | FinishError::Code(_) | FinishError::Approval(_) => {
+                Problem::Server {
+                    url: url.to_owned(),
+                    reason: error.to_string(),
+                }
+            }
             FinishError::Vault(error) => Problem::Vault {
                 reason: error.to_string(),
             },
@@ -195,6 +201,18 @@ pub enum Screen {
         /// The server let everybody in until now: the page says that it no
         /// longer does.
         now: bool,
+    },
+    /// The code of the authenticator app, or a recovery code, after the right
+    /// password of a user who has a second factor (ADR 90).
+    Code {
+        /// The server's address.
+        url: String,
+        /// The sign-in that waits for it.
+        asks: AsksCode,
+        /// A recovery code is typed.
+        recovery: bool,
+        /// Why it is asked for again, if it is.
+        refused: Option<CodeRefused>,
     },
     /// Waiting for a person to approve this device.
     Approval {
@@ -284,7 +302,10 @@ impl Screen {
         match self {
             Screen::Address { .. } => "address",
             Screen::Connecting { .. } => "connecting",
-            Screen::Name { .. } | Screen::Password { .. } | Screen::Approval { .. } => "sign_in",
+            Screen::Name { .. }
+            | Screen::Password { .. }
+            | Screen::Code { .. }
+            | Screen::Approval { .. } => "sign_in",
             Screen::Report(_) => "report",
             Screen::Update(_) => "update",
             Screen::SignOut { .. } => "sign_out",
@@ -607,6 +628,47 @@ fn with_password(
     )
 }
 
+/// The page of a code after the password: the server's own, beside the address
+/// of the server.
+fn with_code(
+    url: &str,
+    recovery: bool,
+    refused: Option<CodeRefused>,
+    i18n: &I18n,
+    lang: Lang,
+) -> String {
+    let t = |key: &str| escape(i18n.t(lang, key));
+    let (name, other, way) = code_words(recovery);
+    let said = match refused {
+        Some(refused) => format!(
+            "<p class=\"problem\" role=\"alert\">{}</p>",
+            escape(&refused.text(recovery, i18n, lang))
+        ),
+        None => String::new(),
+    };
+    gate::panel(
+        lang,
+        Moon::Hour,
+        &Panel {
+            title: &t("second.title"),
+            zone: &format!(
+                "{}{said}<form id=\"by-code\"><label class=\"field\"><span>{}</span>\
+                 <input {}></label></form>",
+                server(url, i18n, lang),
+                t(name),
+                code_field(recovery),
+            ),
+            acts: &format!(
+                "<button type=\"submit\" form=\"by-code\" class=\"button primary\" data-busy=\"{}\">{}</button>{}",
+                t("client.connecting"),
+                t("auth.title"),
+                control(other, false, &t(way)),
+            ),
+            last: &format!("<button data-send=\"name_again\">{}</button>", t("auth.back")),
+        },
+    )
+}
+
 /// What the page of a request that waits shows.
 struct Request<'a> {
     url: &'a str,
@@ -756,6 +818,12 @@ fn draw(screen: &Screen, i18n: &I18n, lang: Lang, remembering: bool) -> String {
             refused,
             now,
         } => return with_password(url, name, *refused, *now, i18n, lang),
+        Screen::Code {
+            url,
+            asks: _,
+            recovery,
+            refused,
+        } => return with_code(url, *recovery, *refused, i18n, lang),
         Screen::Approval {
             url,
             verification,
@@ -808,6 +876,16 @@ mod tests {
             name: "Bo".into(),
             refused,
             now,
+        }
+    }
+
+    /// The page that asks Bo for a code.
+    fn code(recovery: bool, refused: Option<CodeRefused>) -> Screen {
+        Screen::Code {
+            url: "https://paapeos.example.org/".into(),
+            asks: AsksCode::new("Bo", "the ticket", 1_800_000_000),
+            recovery,
+            refused,
         }
     }
 
@@ -865,6 +943,12 @@ mod tests {
         screens.push(password(None, true));
         screens.push(password(Some(Refused::Wrong), false));
         screens.push(password(Some(Refused::TooMany { wait: 100 }), false));
+        screens.push(password(Some(Refused::Over), false));
+        screens.push(code(false, None));
+        screens.push(code(false, Some(CodeRefused::Wrong)));
+        screens.push(code(true, None));
+        screens.push(code(true, Some(CodeRefused::Wrong)));
+        screens.push(code(true, Some(CodeRefused::TooMany { wait: 100 })));
         screens.extend([false, true].map(|now| waiting(Some("47"), now)));
         screens.push(waiting(None, false));
         let newer = || "1.3.0".parse().unwrap();
@@ -1089,6 +1173,39 @@ mod tests {
             "example.org:8443/paapeos"
         );
         assert_eq!(shown("http://127.0.0.1:8480/"), "http://127.0.0.1:8480");
+    }
+
+    /// The server's page, with the way back that a browser has of its own; and
+    /// what names the sign-in is never on it.
+    #[test]
+    fn the_code_of_the_app_is_asked_as_the_server_asks_it() {
+        let i18n = I18n::load().unwrap();
+        let page = render(&code(false, None), &i18n, Lang::Pt);
+        for part in [
+            "<h1>Verificação em duas etapas</h1>",
+            "<b>paapeos.example.org</b>",
+            "<span>Código do aplicativo de autenticação</span>",
+            "autocomplete=\"one-time-code\" inputmode=\"numeric\"",
+            "data-sends=\"6\"",
+            "data-send=\"with_recovery\">Usar um código de recuperação</button>",
+            "data-send=\"name_again\">Voltar</button>",
+        ] {
+            assert!(page.contains(part), "{part}");
+        }
+        assert!(!page.contains("role=\"alert\""));
+        let page = render(&code(true, Some(CodeRefused::Wrong)), &i18n, Lang::Pt);
+        for part in [
+            "<span>Código de recuperação</span>",
+            "Código incorreto ou já usado.",
+            "data-send=\"with_app\">Usar o aplicativo de autenticação</button>",
+        ] {
+            assert!(page.contains(part), "{part}");
+        }
+        assert!(!page.contains("inputmode=\"numeric\""));
+        for screen in every_screen() {
+            let page = render(&screen, &i18n, Lang::Pt);
+            assert!(!page.contains("the ticket") && !format!("{screen:?}").contains("the ticket"));
+        }
     }
 
     #[test]

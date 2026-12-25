@@ -9,7 +9,7 @@
 //! a page: it is typed on one, and leaves it in one message.
 
 use crate::failure::{self, Failure, Sheet};
-use crate::signin::Refused;
+use crate::signin::{AsksCode, CodeRefused, Refused, TypedCode};
 use paapeos_core::presentation::i18n::{I18n, Lang};
 use paapeos_core::session::PasswordSignIn;
 use serde::Deserialize;
@@ -40,6 +40,18 @@ pub enum Screen {
         /// The server let everybody in until now: the page says that it no
         /// longer does.
         now: bool,
+    },
+    /// The code of the authenticator app, or a recovery code, after the right
+    /// password of a user who has a second factor (ADR 90).
+    Code {
+        /// The server's address.
+        url: String,
+        /// The sign-in that waits for it.
+        asks: AsksCode,
+        /// A recovery code is typed.
+        recovery: bool,
+        /// Why it is asked for again, if it is.
+        refused: Option<CodeRefused>,
     },
     /// Waiting for a person to approve the code.
     SignIn {
@@ -173,9 +185,15 @@ pub enum Message {
     /// Sign in with this name and this password. Which device it is, the
     /// program adds.
     Password(PasswordSignIn),
+    /// The code typed after the password: the app's, or a recovery code.
+    Code(TypedCode),
+    /// Type a recovery code in its place.
+    WithRecovery,
+    /// Type the code of the app after all.
+    WithApp,
     /// Sign in with another device.
     WithDevice,
-    /// Back from the code to the name and the password.
+    /// Back from a code to the name and the password.
     WithPassword,
     /// Go on to the shell.
     Continue,
@@ -209,6 +227,9 @@ enum Wire {
     ReportDiscard,
     ChangeAddress,
     Password { name: String, password: String },
+    Code { code: String },
+    WithRecovery,
+    WithApp,
     WithDevice,
     WithPassword,
     Continue,
@@ -240,6 +261,9 @@ pub fn read_message(text: &str) -> Option<Message> {
             password,
             device: String::new(),
         }),
+        Wire::Code { code } => Message::Code(TypedCode(code)),
+        Wire::WithRecovery => Message::WithRecovery,
+        Wire::WithApp => Message::WithApp,
         Wire::WithDevice => Message::WithDevice,
         Wire::WithPassword => Message::WithPassword,
         Wire::Continue => Message::Continue,
@@ -339,6 +363,12 @@ pub fn render(screen: &Screen, i18n: &I18n, lang: Lang) -> String {
             refused,
             now,
         } => with_password(url, name, *refused, *now, i18n, lang),
+        Screen::Code {
+            url,
+            asks: _,
+            recovery,
+            refused,
+        } => with_code(url, *recovery, *refused, i18n, lang),
         Screen::SignIn {
             user_code,
             verification,
@@ -569,6 +599,62 @@ fn with_password(
     )
 }
 
+/// What the field of a code, `#code`, says to a phone's keyboard: the numbers
+/// for the code of an app, whose sixth digit sends it; the letters for a
+/// `recovery` code.
+#[must_use]
+pub fn code_field(recovery: bool) -> &'static str {
+    if recovery {
+        "id=\"code\" name=\"code\" type=\"text\" required maxlength=\"32\" autocomplete=\"off\" \
+         autocapitalize=\"none\" autocorrect=\"off\" spellcheck=\"false\" enterkeyhint=\"go\""
+    } else {
+        "id=\"code\" name=\"code\" type=\"text\" required maxlength=\"32\" \
+         autocomplete=\"one-time-code\" inputmode=\"numeric\" enterkeyhint=\"go\" data-sends=\"6\""
+    }
+}
+
+/// The texts of the page of a code: the name of its field, and the message
+/// and the words of the way to the other kind.
+#[must_use]
+pub fn code_words(recovery: bool) -> (&'static str, &'static str, &'static str) {
+    if recovery {
+        ("second.recovery_code", "with_app", "second.use_app")
+    } else {
+        ("second.code", "with_recovery", "second.use_recovery")
+    }
+}
+
+/// What the page that asks for a code after the password shows.
+fn with_code(
+    url: &str,
+    recovery: bool,
+    refused: Option<CodeRefused>,
+    i18n: &I18n,
+    lang: Lang,
+) -> String {
+    let t = |key: &str| escape(i18n.t(lang, key));
+    let (name, other, way) = code_words(recovery);
+    format!(
+        "<h1>{}</h1><p class=\"quiet\">{}</p>\
+         <form id=\"by-code\"><label for=\"code\">{}</label><input {} autofocus>{}\
+         <button type=\"submit\" data-busy=\"{}\">{}</button></form>{}{}{SENDS}",
+        t("second.title"),
+        escape(url),
+        t(name),
+        code_field(recovery),
+        refused
+            .map(|refused| format!(
+                "<p class=\"problem\" role=\"alert\">{}</p>",
+                escape(&refused.text(recovery, i18n, lang))
+            ))
+            .unwrap_or_default(),
+        t("client.connecting"),
+        t("auth.title"),
+        button(other, true, i18n.t(lang, way)),
+        button("with_password", true, i18n.t(lang, "auth.back")),
+    )
+}
+
 /// What the page that asks whether to sign the device out shows, on a desktop
 /// and on a phone. `doing` is once it was confirmed.
 #[must_use]
@@ -676,10 +762,17 @@ b.setAttribute('aria-label',on?b.getAttribute('data-hides'):shows);};b.hidden=fa
 b.addEventListener('click',function(){show(f.type==='password');f.focus();});\
 f.form.addEventListener('submit',function(){show(false);});})();</script>";
 
+/// What sends the code of an app at its last digit. The server's own script
+/// does it on a phone.
+const SENDS: &str = "<script>(function(){var f=document.querySelector('[data-sends]');if(f){\
+f.addEventListener('input',function(){if(f.value.replace(/[\\s-]/g,'').length===\
+Number(f.getAttribute('data-sends'))){f.form.requestSubmit();}});}})();</script>";
+
 /// What makes a page's form (`#address` with its field `#url`, `#sign-in`
-/// with its `#name` and `#password`, or `#report` with its `#note`) and its
-/// `data-send` buttons post a [`Message`]. The button of `#sign-in` rests
-/// until the program answers with another page: a second press sends nothing.
+/// with its `#name` and `#password`, `#by-code` with its `#code`, or
+/// `#report` with its `#note`) and its `data-send` buttons post a [`Message`].
+/// The button of `#sign-in` and of `#by-code` rests until the program answers
+/// with another page: a second press sends nothing.
 pub const SCRIPT: &str = "\
 (function(){var send=function(m){window.ipc.postMessage(JSON.stringify(m));};\
 var f=document.getElementById('address');if(f){f.addEventListener('submit',function(e){e.preventDefault();\
@@ -690,6 +783,11 @@ s.addEventListener('submit',function(e){e.preventDefault();if(b.disabled){return
 send({kind:'password',name:document.getElementById('name').value,password:p.value});\
 b.disabled=true;b.textContent=b.getAttribute('data-busy');});\
 window.addEventListener('pageshow',function(e){if(e.persisted){p.value='';b.disabled=false;b.textContent=said;}});}\
+var c=document.getElementById('by-code');if(c){var g=document.querySelector('button[type=submit]'),\
+says=g.textContent,k=document.getElementById('code');\
+c.addEventListener('submit',function(e){e.preventDefault();if(g.disabled){return;}\
+send({kind:'code',code:k.value});g.disabled=true;g.textContent=g.getAttribute('data-busy');});\
+window.addEventListener('pageshow',function(e){if(e.persisted){k.value='';g.disabled=false;g.textContent=says;}});}\
 var r=document.getElementById('report');if(r){r.addEventListener('submit',function(e){e.preventDefault();\
 send({kind:'report_send',note:document.getElementById('note').value});});}\
 document.querySelectorAll('[data-send]').forEach(function(b){b.addEventListener('click',function(){\

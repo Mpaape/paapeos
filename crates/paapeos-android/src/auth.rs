@@ -9,7 +9,9 @@ use paapeos_core::gaming::ComputersView;
 use paapeos_core::model::time::now_unix;
 use paapeos_core::session::{PasswordSignIn, PHONE_CLIENT};
 use paapeos_core::Section;
-use paapeos_desktop::signin::{SignInError, SignedOut, Standing, Wake};
+use paapeos_desktop::signin::{
+    AsksCode, CodeError, PasswordError, SignInError, SignedOut, Standing, TypedCode, Wake,
+};
 use paapeos_desktop::{proxy, signin, vault::Vault};
 
 /// An authorization request ready to display in the Android shell.
@@ -175,7 +177,10 @@ async fn takes_password(server: &str) -> Result<bool, AuthError> {
 }
 
 /// Signs in to `server` with the name and the password in `ask`, and keeps
-/// the credential in the vault, as an approval does.
+/// the credential in the vault, as an approval does. Where a code is asked
+/// too, the vault keeps what waits for it: the authenticator app may be on
+/// this very telephone, and Android ends an application that was left when it
+/// needs the memory ([`asks_code`]).
 ///
 /// # Errors
 /// Returns an error when the server does not take them or cannot be asked,
@@ -186,10 +191,51 @@ pub async fn with_password(
     vault: &impl Vault,
 ) -> Result<String, FinishError> {
     let config = authorities::config(server)?;
-    let credential = signin::with_password(&config, ask).await?;
-    vault.store(config.base().as_str(), credential.expose())?;
+    let answer = signin::with_password(&config, ask).await;
+    if let Err(PasswordError::AsksCode(asks)) = &answer {
+        // Not keeping it only means typing the password again.
+        let _ = vault.store(&code_at(server), &asks.stored());
+    }
+    keep(server, answer?.expose(), vault)
+}
+
+/// Signs in to `server` with the `code` typed for the sign-in `asks`, as
+/// [`with_password`] does (ADR 90).
+///
+/// # Errors
+/// As [`with_password`]; what waits is forgotten once it is over.
+pub async fn with_code(
+    server: &str,
+    asks: &AsksCode,
+    code: TypedCode,
+    vault: &impl Vault,
+) -> Result<String, FinishError> {
+    let config = authorities::config(server)?;
+    let answer = signin::with_code(&config, asks, code).await;
+    if matches!(answer, Err(CodeError::Over)) {
+        let _ = vault.forget(&code_at(server));
+    }
+    keep(server, answer?.expose(), vault)
+}
+
+/// Keeps the credential of this device for `server`, and nothing that waited
+/// there any more.
+fn keep(server: &str, credential: &str, vault: &impl Vault) -> Result<String, FinishError> {
+    vault.store(authorities::config(server)?.base().as_str(), credential)?;
     give_up(server, vault);
-    Ok(credential.expose().to_owned())
+    Ok(credential.to_owned())
+}
+
+/// Where the vault keeps the sign-in that waits for a code at `server`.
+fn code_at(server: &str) -> String {
+    format!("{}/#code", server.trim_end_matches('/'))
+}
+
+/// The sign-in at `server` that still waits for a code, if one does.
+#[must_use]
+pub fn asks_code(server: &str, vault: &impl Vault) -> Option<AsksCode> {
+    let kept = vault.load(&code_at(server)).ok()??;
+    AsksCode::restore(&kept, now_unix())
 }
 
 /// After the server refused a request of a shell opened with `credential`,
@@ -264,9 +310,10 @@ pub fn waiting(server: &str, vault: &impl Vault) -> Option<Approval> {
     Approval::restore(&kept, now_unix())
 }
 
-/// Forgets the request that waits at `server`: it has its answer, or the
-/// person gave it up.
+/// Forgets the request, and the sign-in without its code, that wait at
+/// `server`: it has its answer, or the person gave it up.
 pub fn give_up(server: &str, vault: &impl Vault) {
+    let _ = vault.forget(&code_at(server));
     let _ = vault.forget(&waiting_at(server));
 }
 
@@ -376,6 +423,9 @@ pub enum FinishError {
     /// The name and the password brought none.
     #[error(transparent)]
     Password(#[from] signin::PasswordError),
+    /// The code after them brought none.
+    #[error(transparent)]
+    Code(#[from] signin::CodeError),
     /// Approval failed or expired.
     #[error(transparent)]
     Approval(#[from] signin::SignInError),
