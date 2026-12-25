@@ -2810,9 +2810,10 @@ impl Auth {
 
     /// Takes back one approval and what came of it, by the word of `by`: the
     /// password chosen under it, its session with those that the password
-    /// opened, and what was given from one of those and nobody used yet. What
-    /// could not be recorded is put in `wrong`, and stops nothing. Returns the
-    /// users that these approvals and invitations created.
+    /// opened, the credentials issued from one of those, and what was given
+    /// from one and nobody used yet. What could not be recorded is put in
+    /// `wrong`, and stops nothing. Returns the users that these approvals and
+    /// invitations created.
     async fn undo_one(
         &self,
         by: &str,
@@ -2854,6 +2855,16 @@ impl Auth {
                     Ok(None) => {}
                     Err(error) => note(wrong, error)?,
                 }
+            }
+        }
+        // One that is being issued looks again whether its session lives.
+        if let Some(credentials) = &self.credentials {
+            match credentials.take_back(by, id, now).await {
+                Ok(_) => {}
+                Err(CredentialError::NotAudited(error)) => {
+                    note(wrong, SessionError::NotAudited(error))?;
+                }
+                Err(error) => return Err(SessionError::Store(error.to_string())),
             }
         }
         let mut made = Vec::new();

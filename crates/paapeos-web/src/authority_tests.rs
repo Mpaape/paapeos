@@ -393,7 +393,6 @@ async fn a_user_an_approval_made_goes_with_it_whatever_password_they_chose() {
 
 /// Nor does a credential of theirs keep them.
 #[tokio::test]
-#[ignore = "holds once undoing an approval calls Credentials::take_back"]
 async fn a_user_an_approval_made_goes_with_it_whatever_they_issued() {
     let lab = with_settings(PEOPLE).await;
     let browser = lab.ana().await;

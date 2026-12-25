@@ -655,7 +655,6 @@ async fn a_request_on_its_way_does_not_outlive_the_undoing() {
 /// What an undone device gave a program goes with it, and what was given on one
 /// that it let in: a credential is no device, and is not listed as one.
 #[tokio::test]
-#[ignore = "holds once undoing an approval calls Credentials::take_back"]
 async fn a_credential_issued_on_a_device_that_is_undone_ends_with_it() {
     let lab = lab().await;
     let (phone, _) = sign_in(&lab.server, OPERATOR, PHONE, true).await;
