@@ -153,7 +153,10 @@ fn a_digit_opens_an_area_and_the_overview_reads_them_all_once() {
     app.update(Msg::Screen(Module::Infra, late()));
     assert!(app.status.is_none());
     app.update(Msg::Screen(Module::Media, Ok(infra())));
-    let digit = app.ordered().iter().position(|at| app.tabs[*at] == Tab::Module(Module::Infra));
+    let digit = app
+        .ordered()
+        .iter()
+        .position(|at| app.tabs[*at] == Tab::Module(Module::Infra));
     let digit = char::from_digit(u32::try_from(digit.unwrap() + 1).unwrap(), 10).unwrap();
     // Without a figure anywhere, the digits are the first tabs.
     let effects = app.update(key(KeyCode::Char(digit)));

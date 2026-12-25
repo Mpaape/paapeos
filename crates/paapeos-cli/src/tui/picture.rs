@@ -28,7 +28,9 @@ const NIGHT: [f64; 3] = [8.0, 7.0, 15.0];
 /// Whether what the environment says is a terminal that may take pictures.
 /// Inside tmux or screen, which pass few of them on, none does.
 fn may_take(term: &str, program: &str, windows_terminal: bool, inside: bool) -> bool {
-    let known = ["kitty", "ghostty", "foot"].iter().any(|name| term.contains(name));
+    let known = ["kitty", "ghostty", "foot"]
+        .iter()
+        .any(|name| term.contains(name));
     !inside && (known || windows_terminal || matches!(program, "WezTerm" | "ghostty"))
 }
 

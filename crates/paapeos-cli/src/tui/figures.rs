@@ -6,6 +6,7 @@
 //! `docs/explanation/tui-design.md`.
 
 pub mod cells;
+mod day;
 mod whole;
 
 use crate::render::Role;
@@ -19,6 +20,9 @@ use paapeos_core::presentation::format;
 use paapeos_core::presentation::ui::{Block, Target};
 use ratatui::style::Style;
 
+use day::{day_cells, DAY};
+
+pub use day::strip;
 pub use whole::paint;
 
 /// What a drawing needs besides its data.
@@ -53,7 +57,11 @@ impl Look<'_> {
         i64::try_from(unix)
             .ok()
             .and_then(|unix| Timestamp::from_second(unix).ok())
-            .map(|at| at.to_zoned_datetime(self.zone.clone()).strftime(format).to_string())
+            .map(|at| {
+                at.to_zoned_datetime(self.zone.clone())
+                    .strftime(format)
+                    .to_string()
+            })
             .unwrap_or_default()
     }
 }
@@ -190,11 +198,11 @@ pub fn sign(figure: &Figure) -> Sign {
         Figure::Reach { things, .. } => attention(things.iter().any(open)),
         Figure::Phase { job, .. } if job.as_ref().is_some_and(|job| job.failed) => Sign::Stopped,
         Figure::Trace { over, .. } => attention(over.is_some()),
-        Figure::Workers { workers } => {
-            worst(&mut workers.iter().map(|worker| {
-                Sign::of(worker.state).max(attention(worker.waits))
-            }))
-        }
+        Figure::Workers { workers } => worst(
+            &mut workers
+                .iter()
+                .map(|worker| Sign::of(worker.state).max(attention(worker.waits))),
+        ),
         Figure::Queue { failed, .. } => attention(*failed > 0),
         _ => Sign::Fine,
     }
@@ -268,7 +276,9 @@ fn columns_fit(things: &[Gauged], w: u16) -> bool {
 pub fn row_size(figure: &Figure, wide: bool, w: u16) -> (u16, u16) {
     match figure {
         Figure::Gauges { things, .. } if wide && columns_fit(things, w) => (4, 2),
-        Figure::Links { received, sent, .. } if wide && !(received.is_empty() && sent.is_empty()) => {
+        Figure::Links { received, sent, .. }
+            if wide && !(received.is_empty() && sent.is_empty()) =>
+        {
             (3, 1)
         }
         Figure::Store { pools, .. } if wide => {
@@ -318,13 +328,18 @@ fn word(figure: &Figure, answer: Option<&Answer>, wide: bool, look: Look<'_>) ->
             percent: Some(percent),
             ..
         } => Some(Word(format::percent(*percent), sign(figure))),
-        Figure::Links { nodes, disagree, .. } => {
+        Figure::Links {
+            nodes, disagree, ..
+        } => {
             let wrong = nodes
                 .iter()
                 .find(|node| Sign::of(node.state) >= Sign::Attention)
                 .or_else(|| nodes.iter().find(|node| disagree.contains(&node.id)))?;
             let sign = Sign::of(wrong.state).max(Sign::Attention);
-            Some(Word(format!("{} {}", clean(&wrong.name), sign.mark()?), sign))
+            Some(Word(
+                format!("{} {}", clean(&wrong.name), sign.mark()?),
+                sign,
+            ))
         }
         Figure::Store { pools, .. } if !wide => {
             fine(texts.fill("tui.figure.free", &[("size", &free(pools.first()?, look))]))
@@ -332,7 +347,10 @@ fn word(figure: &Figure, answer: Option<&Answer>, wide: bool, look: Look<'_>) ->
         Figure::Day { spans, now, .. } => {
             let span = spans.iter().find(|span| lasts(span))?;
             let since = lasted(now.saturating_sub(span.from));
-            Some(Word(format!("{}, {since}", clean(&span.name)), Sign::Stopped))
+            Some(Word(
+                format!("{}, {since}", clean(&span.name)),
+                Sign::Stopped,
+            ))
         }
         Figure::Reach { things, .. } => {
             let name = clean(&things.iter().find(|thing| open(thing))?.name);
@@ -356,7 +374,9 @@ fn word(figure: &Figure, answer: Option<&Answer>, wide: bool, look: Look<'_>) ->
                 ("done", done.to_string()),
                 ("total", tasks.len().to_string()),
             ];
-            let values = values.each_ref().map(|(name, value)| (*name, value.as_str()));
+            let values = values
+                .each_ref()
+                .map(|(name, value)| (*name, value.as_str()));
             fine(texts.fill("tui.figure.done", &values))
         }
         Figure::Trace { points, .. } => value().or_else(|| {
@@ -411,7 +431,13 @@ fn reach_cell(thing: &Reached, pen: &Pen<'_>) -> (char, Style) {
 
 /// One cell an item of a phase: what is urgent, what is behind, and the
 /// rest; past `most` items, their shares of as many cells.
-fn phase_cells(pen: &Pen<'_>, total: u32, behind: u32, urgent: u32, most: u16) -> Vec<(char, Style)> {
+fn phase_cells(
+    pen: &Pen<'_>,
+    total: u32,
+    behind: u32,
+    urgent: u32,
+    most: u16,
+) -> Vec<(char, Style)> {
     let shown = total.min(u32::from(most));
     // Some of a kind is never none of it.
     let scaled = |count: u32| {
@@ -420,7 +446,9 @@ fn phase_cells(pen: &Pen<'_>, total: u32, behind: u32, urgent: u32, most: u16) -
         } else {
             let many = u64::from(count) * u64::from(shown);
             let near = (many * 2 + u64::from(total)) / (u64::from(total) * 2);
-            u32::try_from(near).unwrap_or(shown).max(u32::from(count > 0))
+            u32::try_from(near)
+                .unwrap_or(shown)
+                .max(u32::from(count > 0))
         }
     };
     let urgent = scaled(urgent);
@@ -436,114 +464,6 @@ fn phase_cells(pen: &Pen<'_>, total: u32, behind: u32, urgent: u32, most: u16) -
             }
         })
         .collect()
-}
-
-/// One cell an hour of a day: `×` while something was stopped, `✓` when it
-/// was solved in it, `·` where nothing is known.
-fn day_cells(pen: &Pen<'_>, now: u64, slots: &[Option<f64>], spans: &[Span], n: u16) -> Vec<(char, Style)> {
-    let known = resample(slots, usize::from(n));
-    strip_states(now, spans, n)
-        .into_iter()
-        .zip(known.into_iter().map(Some).chain(std::iter::repeat(None)))
-        .map(|(state, known)| match state {
-            DayState::Failed => Sign::Stopped.cell(pen.theme),
-            DayState::Solved => ('✓', pen.theme.role(Role::Muted)),
-            DayState::Fine if !slots.is_empty() && known == Some(None) => {
-                Sign::Unread.cell(pen.theme)
-            }
-            DayState::Fine => ('■', pen.theme.role(Role::Plain)),
-        })
-        .collect()
-}
-
-/// How one part of a day was.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum DayState {
-    Fine,
-    Solved,
-    Failed,
-}
-
-/// The seconds of the day a [`Figure::Day`] shows.
-const DAY: u64 = 24 * 3600;
-
-/// The state of each of `n` equal parts of the day that ends `now`. What
-/// failed for less than a part still shows in one.
-fn strip_states(now: u64, spans: &[Span], n: u16) -> Vec<DayState> {
-    let start = now.saturating_sub(DAY);
-    let mut states = vec![DayState::Fine; usize::from(n)];
-    // The nearest cell; the last one at most.
-    let cell = |at: u64| {
-        let into = at.clamp(start, now) - start;
-        usize::try_from((into * u64::from(n) + DAY / 2) / DAY).unwrap_or(0)
-    };
-    for span in spans {
-        let state = if span.solved || span.to.is_some() {
-            DayState::Solved
-        } else {
-            DayState::Failed
-        };
-        let to = span.to.unwrap_or(now);
-        if to < start || n == 0 {
-            continue;
-        }
-        let from = cell(span.from).min(states.len() - 1);
-        let to = cell(to).clamp(from + 1, states.len());
-        for one in &mut states[from..to] {
-            if *one != DayState::Failed {
-                *one = state;
-            }
-        }
-    }
-    states
-}
-
-/// A day as a strip of `w` cells in two rows, its hours under it: what
-/// failed is two rows tall, what was solved one and a half.
-pub fn strip(
-    pen: &mut Pen<'_>,
-    (x, y, w): (u16, u16, u16),
-    now: u64,
-    slots: &[Option<f64>],
-    spans: &[Span],
-    look: Look<'_>,
-) {
-    let known = resample(slots, usize::from(w));
-    let most = largest(&known);
-    let states = strip_states(now, spans, w);
-    for (at, (state, known)) in (0u16..).zip(states.into_iter().zip(known)) {
-        match state {
-            DayState::Failed => {
-                let bad = pen.theme.role(Role::Bad);
-                pen.set(x + at, y, '█', bad);
-                pen.set(x + at, y + 1, '█', bad);
-            }
-            DayState::Solved => {
-                let warn = pen.theme.role(Role::Warn);
-                pen.set(x + at, y, '▄', warn);
-                pen.set(x + at, y + 1, '█', warn);
-            }
-            DayState::Fine => match known {
-                None if !slots.is_empty() => {
-                    pen.set(x + at, y + 1, '·', pen.theme.role(Role::Muted));
-                }
-                known => {
-                    let level = known.map_or(0.0, |value| share(value, most) * 3.0);
-                    let c = ['▁', '▂', '▃', '▄'][usize::from(cells::cells(level).min(3))];
-                    // On a console the lowest would be nothing at all.
-                    let c = if pen.theme.console() { '▄' } else { c };
-                    pen.set(x + at, y + 1, c, pen.theme.role(Role::Plain));
-                }
-            },
-        }
-    }
-    let muted = pen.theme.role(Role::Muted);
-    for quarter in 0..4u16 {
-        let at = now.saturating_sub(DAY) + DAY / 4 * u64::from(quarter);
-        pen.text(x + w / 4 * quarter, y + 2, &look.hour(at), muted, 6);
-    }
-    let word = look.texts.t("tui.now");
-    pen.right(x + w, y + 2, &word, pen.theme.now());
 }
 
 /// Draws a figure in the few rows of one area of the overview, from the
@@ -570,7 +490,11 @@ pub fn row(
                     gauge_column(pen, left + nth * 2, y, 3, value.as_ref());
                 }
                 let sign = gauged(thing);
-                let style = if sign == Sign::Fine { muted } else { sign.style(pen.theme) };
+                let style = if sign == Sign::Fine {
+                    muted
+                } else {
+                    sign.style(pen.theme)
+                };
                 let name = match sign.mark() {
                     Some(mark) => format!("{} {mark}", clean(&thing.name)),
                     None => clean(&thing.name),
@@ -617,19 +541,40 @@ pub fn row(
             ..
         } => {
             if received.is_empty() && sent.is_empty() {
-                let all: Vec<_> = nodes.iter().map(|n| Sign::of(n.state).cell(pen.theme)).collect();
+                let all: Vec<_> = nodes
+                    .iter()
+                    .map(|n| Sign::of(n.state).cell(pen.theme))
+                    .collect();
                 words = cells_words;
-                pen.things(x, y, NARROW * step, step, &all[..all.len().min(usize::from(NARROW))]);
+                pen.things(
+                    x,
+                    y,
+                    NARROW * step,
+                    step,
+                    &all[..all.len().min(usize::from(NARROW))],
+                );
             } else if wide {
                 whole::mirrored(pen, (x, y, 36, 3), received, sent);
                 whole::rates(pen, x + 38, y, 2, received, sent, look);
                 if let Some(Word(text, sign)) = word(figure, answer, wide, look) {
-                    pen.text(x + 52, y + 1, &text, sign.style(pen.theme), w.saturating_sub(52));
+                    pen.text(
+                        x + 52,
+                        y + 1,
+                        &text,
+                        sign.style(pen.theme),
+                        w.saturating_sub(52),
+                    );
                 }
                 return;
             } else {
                 let values = resample(received, usize::from(NARROW));
-                pen.spark(x, y, &values, (0.0, largest(&values)), pen.theme.measure(0.0));
+                pen.spark(
+                    x,
+                    y,
+                    &values,
+                    (0.0, largest(&values)),
+                    pen.theme.measure(0.0),
+                );
             }
         }
         Figure::Store { pools, devices } => {
@@ -656,7 +601,13 @@ pub fn row(
                     let text = look.texts.count("tui.figure.disks", worn as u64);
                     let row = if pools.len() > 1 { y + 1 } else { y };
                     let left = if pools.len() > 1 { x + 55 } else { x + 65 };
-                    pen.text(left, row, &format!("{text} ▲"), Sign::Attention.style(pen.theme), 14);
+                    pen.text(
+                        left,
+                        row,
+                        &format!("{text} ▲"),
+                        Sign::Attention.style(pen.theme),
+                        14,
+                    );
                 }
                 return;
             }
@@ -671,7 +622,13 @@ pub fn row(
             words = cells_words;
             let all: Vec<_> = things.iter().map(|thing| reach_cell(thing, pen)).collect();
             let most = if wide { 22 } else { NARROW };
-            pen.things(x, y, most * step, step, &all[..all.len().min(usize::from(most))]);
+            pen.things(
+                x,
+                y,
+                most * step,
+                step,
+                &all[..all.len().min(usize::from(most))],
+            );
         }
         Figure::Playing { position, .. } => match position {
             Some(position) => pen.bar(x, y, NARROW, *position, Ink::Along),
@@ -714,14 +671,21 @@ pub fn row(
         Figure::Trace { points, .. } => {
             let n = usize::from(NARROW).min(points.len());
             let values = resample(points, n);
-            let low = values.iter().flatten().copied().fold(f64::INFINITY, f64::min);
+            let low = values
+                .iter()
+                .flatten()
+                .copied()
+                .fold(f64::INFINITY, f64::min);
             let high = largest(&values);
             // A little under the least, so that it is not nothing.
             let low = low - (high - low) * 0.3;
             pen.spark(x, y, &values, (low, high), pen.theme.measure(1.0));
         }
         Figure::Workers { workers } => {
-            let all: Vec<_> = workers.iter().map(|one| whole::worker_cell(pen, one)).collect();
+            let all: Vec<_> = workers
+                .iter()
+                .map(|one| whole::worker_cell(pen, one))
+                .collect();
             pen.things(x, y, NARROW, 2, &all);
         }
         Figure::Queue {

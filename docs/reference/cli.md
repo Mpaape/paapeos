@@ -47,6 +47,7 @@ lang = "en"
 color = true
 refresh_seconds = 15   # paapeos tui
 mouse = false          # paapeos tui
+motion = true          # paapeos tui
 ```
 
 `paapeos login` writes this file. On Unix it is created readable only by its owner (mode 600, in a folder of mode 700), and any command warns when a file that holds a token can be read by others.
@@ -92,7 +93,7 @@ paapeos: The server is not answering.
 
 ### `paapeos status`
 
-The overview: overall health, a few numbers and what needs attention. Alias: `overview`. `--json` prints `/api/v1/overview`.
+The overview: overall health, a few numbers and what needs attention. Alias: `overview`. `--json` prints `/api/v1/overview`. On a terminal, when the server's screens have [figures](blocks.md#figure), it draws what is worst, the last 24 hours and one area a module, as [`paapeos tui`](../explanation/tui-design.md#the-overview) does. Into a pipe or a file it is always lines of text.
 
 ### `paapeos apps`
 
@@ -674,7 +675,7 @@ Shows the reports of failures that wait on this computer, with everything each o
 
 ### `paapeos tui [--interval SECONDS] [--mouse] [--module MODULE]`
 
-The interactive terminal interface: a sidebar of modules (tabs on terminals narrower than 96 columns), the open module's screen, and a footer of keys. The Pool tab (`--module pool`) shows the machines with their CPU and memory meters and the newest tasks; `Enter` on a machine or a task opens it (a task with the end of its output), `Esc` or `Backspace` comes back. It only reads the pool: every change is a `paapeos pool` or `paapeos tasks` command. It refreshes the open module every `--interval` seconds (15; or `refresh_seconds`) without blocking the keys. `--mouse` (or `mouse = true`) lets a click select a module or a line, and the wheel scroll. It refuses to start when `TERM=dumb` or the input or output is not a terminal, and suggests `paapeos ui <module>`. See [the terminal interface design](../explanation/tui-design.md) for its keys and rules.
+The interactive terminal interface: one figure a screen, with the list one key behind it (`Tab`). It opens on the overview, where `0` to `9` open an area, `/` searches and `?` shows every key. The Pool tab (`--module pool`) shows the machines with their CPU and memory meters and the newest tasks; `Enter` on a machine or a task opens it (a task with the end of its output), `Esc` or `Backspace` comes back. It only reads the pool: every change is a `paapeos pool` or `paapeos tasks` command. It refreshes the open module every `--interval` seconds (15; or `refresh_seconds`) without blocking the keys. `--mouse` (or `mouse = true`) lets a click open an area or choose a line, and the wheel scroll. `motion = false` in the configuration stops what moves ([reference](terminal-theme.md#motion)). It refuses to start when `TERM=dumb` or the input or output is not a terminal, and suggests `paapeos ui <module>`. See [the terminal interface design](../explanation/tui-design.md) for its keys and rules.
 
 The theme is the one `paapeos theme` has in use; `t` opens the list of themes, which shows each one as you move, keeps it with `Enter` and goes back with `Esc`.
 

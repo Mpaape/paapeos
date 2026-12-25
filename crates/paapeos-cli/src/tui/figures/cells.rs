@@ -251,9 +251,7 @@ impl Pen<'_> {
         for at in 0..w {
             let filled = usize::from(eighths.saturating_sub(at * 8).min(8));
             let style = match ink {
-                Ink::Along => self
-                    .theme
-                    .measure(f64::from(at) / f64::from(w.max(2) - 1)),
+                Ink::Along => self.theme.measure(f64::from(at) / f64::from(w.max(2) - 1)),
                 Ink::Whole => self.theme.measure(1.0),
                 Ink::Warn => self.theme.role(Role::Warn),
             };
@@ -261,7 +259,11 @@ impl Pen<'_> {
                 let style = style.patch(self.theme.track_ground());
                 self.set(x + at, y, ALONG[filled], style);
             } else if filled >= 4 || (!track && filled > 0) {
-                let c = if track { ['▌', '█'][filled / 8] } else { ALONG[filled] };
+                let c = if track {
+                    ['▌', '█'][filled / 8]
+                } else {
+                    ALONG[filled]
+                };
                 self.set(x + at, y, c, style);
             } else if track {
                 self.set(x + at, y, '─', self.theme.track());
@@ -314,7 +316,7 @@ impl Pen<'_> {
     /// One cell a thing, `step` columns apart, in as many rows as it takes
     /// of `w` columns. Returns how many rows.
     pub fn things(&mut self, x: u16, y: u16, w: u16, step: u16, all: &[(char, Style)]) -> u16 {
-        let a_row = ((w + step - 1) / step).max(1);
+        let a_row = w.div_ceil(step).max(1);
         let mut rows = 0;
         for (at, (c, style)) in (0u16..).zip(all) {
             rows = at / a_row + 1;
@@ -325,7 +327,15 @@ impl Pen<'_> {
 
     /// The steps of a job: done `●`, now `◉`, to come `○`; a failure is a
     /// break at its step with `×`. Returns the column of each step.
-    pub fn steps(&mut self, x: u16, y: u16, gap: u16, steps: u16, at: u16, failed: bool) -> Vec<u16> {
+    pub fn steps(
+        &mut self,
+        x: u16,
+        y: u16,
+        gap: u16,
+        steps: u16,
+        at: u16,
+        failed: bool,
+    ) -> Vec<u16> {
         let muted = self.theme.role(Role::Muted);
         let plain = self.theme.role(Role::Plain);
         let mut columns = Vec::new();
@@ -344,7 +354,11 @@ impl Pen<'_> {
             self.set(here, y, c, style);
             if step + 1 < steps {
                 for between in 1..=gap {
-                    let (c, style) = if step < at { ('─', plain) } else { ('┄', muted) };
+                    let (c, style) = if step < at {
+                        ('─', plain)
+                    } else {
+                        ('┄', muted)
+                    };
                     self.set(here + between, y, c, style);
                 }
             }
@@ -375,7 +389,10 @@ impl Pen<'_> {
             let Some((from, to)) = columns.get(at).copied().flatten() else {
                 continue;
             };
-            let (from, to) = (cells(from.clamp(0.0, 1.0) * top), cells(to.clamp(0.0, 1.0) * top));
+            let (from, to) = (
+                cells(from.clamp(0.0, 1.0) * top),
+                cells(to.clamp(0.0, 1.0) * top),
+            );
             coords.extend((from..=to).map(|py| (px, py)));
         }
         if self.theme.console() {
@@ -551,10 +568,7 @@ impl Pen<'_> {
 
     /// A word in bold.
     pub fn strong(&mut self, x: u16, y: u16, text: &str, room: u16) -> u16 {
-        let style = self
-            .theme
-            .role(Role::Plain)
-            .add_modifier(Modifier::BOLD);
+        let style = self.theme.role(Role::Plain).add_modifier(Modifier::BOLD);
         self.text(x, y, text, style, room)
     }
 }

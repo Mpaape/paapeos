@@ -65,7 +65,14 @@ pub fn gauges(calm: bool) -> Figure {
     let all: [(&str, [f64; 3]); 5] = [
         ("alfa", [38.0, 61.0, 44.0]),
         ("beta", [22.0, 47.0, 71.0]),
-        ("gama", if calm { [41.0, 62.0, 63.0] } else { [57.0, 94.0, 63.0] }),
+        (
+            "gama",
+            if calm {
+                [41.0, 62.0, 63.0]
+            } else {
+                [57.0, 94.0, 63.0]
+            },
+        ),
         ("delta", [71.0, 52.0, 35.0]),
         ("eco", [12.0, 33.0, 58.0]),
     ];
@@ -160,7 +167,12 @@ pub fn links(calm: bool) -> Figure {
             node("internet", "Internet", Role::Outside, None),
             node("roteador", "Roteador", Role::Router, None),
             node("dns1", "DNS 1", Role::Resolver, None),
-            node("dns2", "DNS 2", Role::Resolver, (!calm).then_some(Health::Down)),
+            node(
+                "dns2",
+                "DNS 2",
+                Role::Resolver,
+                (!calm).then_some(Health::Down),
+            ),
             node("alfa", "alfa", Role::Machine, None),
             node("gama", "gama", Role::Machine, None),
         ],
@@ -189,7 +201,12 @@ pub fn store(calm: bool) -> Figure {
             Pool {
                 name: "principal".into(),
                 capacity: 29 * TB,
-                parts: stored(&[("Mídia", 124), ("Cópias", 42), ("Arquivos", 31), ("Outros", 12)]),
+                parts: stored(&[
+                    ("Mídia", 124),
+                    ("Cópias", 42),
+                    ("Arquivos", 31),
+                    ("Outros", 12),
+                ]),
                 limit: Some(85.0),
                 before: Some(66.0),
                 state: None,
@@ -210,7 +227,11 @@ pub fn store(calm: bool) -> Figure {
             },
             DeviceGroup {
                 machine: "gama".into(),
-                devices: vec![device(0.74, false), device(0.12, !calm), device(0.71, false)],
+                devices: vec![
+                    device(0.74, false),
+                    device(0.12, !calm),
+                    device(0.71, false),
+                ],
             },
         ],
     }
@@ -231,7 +252,10 @@ pub fn day(calm: bool) -> Figure {
         spans: if calm {
             Vec::new()
         } else {
-            vec![span("Painel", 13.2, Some(12.75)), span("Fotos", 11.0 / 3.0, None)]
+            vec![
+                span("Painel", 13.2, Some(12.75)),
+                span("Fotos", 11.0 / 3.0, None),
+            ]
         },
     }
 }
@@ -355,7 +379,9 @@ pub fn money() -> Figure {
     points.resize(31, None);
     Figure::Trace {
         points,
-        plan: (1..=31).map(|day| Some(4000.0 - 129.0 * f64::from(day))).collect(),
+        plan: (1..=31)
+            .map(|day| Some(4000.0 - 129.0 * f64::from(day)))
+            .collect(),
         range: None,
         target: None,
         days: spent.iter().map(|day| Some(f64::from(*day))).collect(),
@@ -457,7 +483,12 @@ pub fn every_kind() -> Vec<Figure> {
 /// The machines' screen: its answer, its figure and its list.
 pub fn machines(calm: bool) -> Screen {
     let answer = if calm {
-        hero("71%", "Todas dentro dos limites", "A mais ocupada é delta.", Health::Up)
+        hero(
+            "71%",
+            "Todas dentro dos limites",
+            "A mais ocupada é delta.",
+            Health::Up,
+        )
     } else {
         hero(
             "94%",
@@ -481,7 +512,10 @@ pub fn machines(calm: bool) -> Screen {
         title: "Máquinas".into(),
         note: None,
         columns: vec![Column::text("Nome"), Column::text("Memória")],
-        rows: vec![row("alfa", 61.0), row("gama", if calm { 62.0 } else { 94.0 })],
+        rows: vec![
+            row("alfa", 61.0),
+            row("gama", if calm { 62.0 } else { 94.0 }),
+        ],
     };
     screen(
         Module::Infra,
@@ -518,7 +552,11 @@ pub fn gama() -> Screen {
 
 /// The interface on `first`, with the whole day read.
 pub fn app(first: Tab, calm: bool) -> App {
-    let mut app = App::new(Texts::new(Lang::Pt), "https://paapeos.example.org".into(), first);
+    let mut app = App::new(
+        Texts::new(Lang::Pt),
+        "https://paapeos.example.org".into(),
+        first,
+    );
     app.motion = false;
     app.now = NOW;
     let names = [
@@ -538,7 +576,12 @@ pub fn app(first: Tab, calm: bool) -> App {
     let overview = screen(
         Module::Overview,
         "Visão geral",
-        vec![hero("34", "Tudo em ordem", "Itens acompanhados", Health::Up)],
+        vec![hero(
+            "34",
+            "Tudo em ordem",
+            "Itens acompanhados",
+            Health::Up,
+        )],
     );
     app.update(Msg::Screen(Module::Overview, Ok(overview)));
     app.update(Msg::Screen(Module::Infra, Ok(machines(calm))));
@@ -547,17 +590,32 @@ pub fn app(first: Tab, calm: bool) -> App {
         (
             Module::Network,
             links(calm),
-            hero("57", "DNS 2 não responde", "Sem resposta desde 21:11. DNS 1 atende.", bad(Health::Down)),
+            hero(
+                "57",
+                "DNS 2 não responde",
+                "Sem resposta desde 21:11. DNS 1 atende.",
+                bad(Health::Down),
+            ),
         ),
         (
             Module::Storage,
             store(calm),
-            hero("8,1 TB", "Livres no conjunto principal", "", bad(Health::Degraded)),
+            hero(
+                "8,1 TB",
+                "Livres no conjunto principal",
+                "",
+                bad(Health::Degraded),
+            ),
         ),
         (
             Module::Monitoring,
             day(calm),
-            hero("3h40", "Fotos não responde", "desde 18:36", bad(Health::Down)),
+            hero(
+                "3h40",
+                "Fotos não responde",
+                "desde 18:36",
+                bad(Health::Down),
+            ),
         ),
         (
             Module::Security,
@@ -567,7 +625,10 @@ pub fn app(first: Tab, calm: bool) -> App {
     ];
     for (module, figure, answer) in modules {
         let blocks = vec![answer, figure.block("")];
-        app.update(Msg::Screen(module, Ok(screen(module, module.slug(), blocks))));
+        app.update(Msg::Screen(
+            module,
+            Ok(screen(module, module.slug(), blocks)),
+        ));
     }
     let updates = vec![phase(calm).block("")];
     app.update(Msg::Place(

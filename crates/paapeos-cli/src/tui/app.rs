@@ -1208,12 +1208,10 @@ impl App {
                 Vec::new()
             }
             Msg::Task(id, result) => {
-                let result = result.map(|data| {
-                    Loaded {
-                        title: clean(&format!("#{id} {}", data.detail.task.name)),
-                        lines: self.task_lines(&data),
-                        ..Loaded::default()
-                    }
+                let result = result.map(|data| Loaded {
+                    title: clean(&format!("#{id} {}", data.detail.task.name)),
+                    lines: self.task_lines(&data),
+                    ..Loaded::default()
                 });
                 self.loaded(View::Task(id), result);
                 Vec::new()
@@ -1529,9 +1527,7 @@ impl App {
         match action {
             // The status line says what is on its way: a second press is of
             // the same button, before the screen could change under it.
-            LineAction::Restart { .. } | LineAction::Call { .. } if self.sending => {
-                Vec::new()
-            }
+            LineAction::Restart { .. } | LineAction::Call { .. } if self.sending => Vec::new(),
             LineAction::Restart { kind, workload } => {
                 self.dialog = Some(Dialog { kind, workload });
                 Vec::new()
@@ -1590,7 +1586,9 @@ impl App {
                 self.search = None;
                 return one.map_or_else(Vec::new, |one| self.open_found(one));
             }
-            KeyCode::Char(c) if !c.is_control() && !key.modifiers.contains(KeyModifiers::CONTROL) => {
+            KeyCode::Char(c)
+                if !c.is_control() && !key.modifiers.contains(KeyModifiers::CONTROL) =>
+            {
                 search.text.push(c);
                 search.at = 0;
             }

@@ -61,7 +61,10 @@ impl Loaded {
     /// and what the answer has no place for, as a line.
     pub(super) fn list_of(blocks: &[Block]) -> (Option<Line>, Vec<Block>) {
         let mut rest = blocks.to_vec();
-        let Some(at) = rest.iter().position(|one| matches!(one, Block::Hero { .. })) else {
+        let Some(at) = rest
+            .iter()
+            .position(|one| matches!(one, Block::Hero { .. }))
+        else {
             return (None, rest);
         };
         let Block::Hero { facts, .. } = rest.remove(at) else {
@@ -196,11 +199,9 @@ impl Page {
     pub fn drawn(&self) -> Option<Cow<'_, Figure>> {
         let figure = self.figure.as_ref()?;
         Some(match &self.before {
-            Some((before, step)) => Cow::Owned(eased(
-                before,
-                figure,
-                f64::from(*step) / f64::from(EASE),
-            )),
+            Some((before, step)) => {
+                Cow::Owned(eased(before, figure, f64::from(*step) / f64::from(EASE)))
+            }
             None => Cow::Borrowed(figure),
         })
     }
@@ -271,7 +272,12 @@ impl App {
             let page = self.pages.get(&self.tabs[**index].view());
             page.is_some_and(|page| page.figure.is_some())
         };
-        self.order.iter().filter(drawn).take(AREAS).copied().collect()
+        self.order
+            .iter()
+            .filter(drawn)
+            .take(AREAS)
+            .copied()
+            .collect()
     }
 
     /// The tab a digit opens: an area; without any, the first tabs.
@@ -369,7 +375,7 @@ impl App {
         }
         let chosen = self.chosen_thing();
         let target = chosen.and_then(|at| self.things().swap_remove(at).1);
-        let Some(target) = target.filter(|target| Self::leads(target)) else {
+        let Some(target) = target.filter(Self::leads) else {
             return Vec::new();
         };
         let read = self.page().and_then(|page| page.loaded_at);

@@ -6,13 +6,13 @@
 /// How the terminal interface reaches a route.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Tui {
-    /// A tab of the sidebar, by its slug: a module's, or `pool`; `*` for
+    /// A tab, by its slug: a module's, or `pool`; `*` for
     /// every module.
     Module(&'static str),
     /// The confirmation dialog of a restart (Enter on a row with ↻).
     RestartDialog,
-    /// The header (who is signed in, the server).
-    Header,
+    /// The help of `?` (who is signed in, the server).
+    Help,
     /// A tab per declared section, after the modules' tabs: what the
     /// section shows first, then its apps.
     Section,
@@ -452,7 +452,7 @@ pub const ROUTES: &[Entry] = &[
         "routes",
         Tui::Gap("a reference, not a state"),
     ),
-    entry("GET", "/api/v1/version", "version", Tui::Header),
+    entry("GET", "/api/v1/version", "version", Tui::Help),
     entry(
         "GET",
         "/api/v1/schema",
@@ -490,7 +490,7 @@ pub const ROUTES: &[Entry] = &[
         "actions run",
         Tui::Gap("the settings tab only shows; the command runs the action"),
     ),
-    entry("GET", "/api/v1/whoami", "whoami", Tui::Header),
+    entry("GET", "/api/v1/whoami", "whoami", Tui::Help),
     entry(
         "POST",
         "/api/v1/device/invite",
@@ -792,7 +792,7 @@ pub const ROUTES: &[Entry] = &[
         "GET",
         "/api/v1/apps/search",
         "app search",
-        Tui::Gap("no global search in the interface yet; its line filter (/) searches the open screen"),
+        Tui::Gap("the search of the interface (/) finds tabs, things and actions; the global search is the command"),
     ),
     entry(
         "GET",
@@ -1176,7 +1176,7 @@ pub const ROUTES: &[Entry] = &[
         Tui::Gap(STUDIO_ACTS),
     ),
     entry("POST", "/mcp", "call", Tui::Gap("a bridge for agents")),
-    entry("GET", "/healthz", "ping", Tui::Header),
+    entry("GET", "/healthz", "ping", Tui::Help),
     entry(
         "GET",
         "/forward-auth",

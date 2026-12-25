@@ -2,9 +2,9 @@
 //! own drawing. `paapeos status` draws the same on a terminal.
 
 use crate::render::{wrap, Line, Role};
+use crate::text::width;
 use crate::tui::figures::cells::{split_value, Pen, Sign, NUMERAL_ROWS};
 use crate::tui::figures::{self, Answer, Look};
-use crate::text::width;
 use paapeos_core::presentation::figure::Figure;
 use ratatui::layout::Rect;
 use std::borrow::Cow;

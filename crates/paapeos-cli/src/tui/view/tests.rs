@@ -1,6 +1,6 @@
 use super::*;
-use crate::tui::fixtures;
 use crate::tui::app::{Dialog, Msg, Tab, View};
+use crate::tui::fixtures;
 use crate::Texts;
 use paapeos_core::model::{Health, Module, WorkloadKind, WorkloadRef};
 use paapeos_core::presentation::i18n::Lang;
@@ -152,12 +152,20 @@ fn the_search_opens_with_the_groups_of_the_home() {
     use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
     let key = |code| Msg::Key(KeyEvent::new(code, KeyModifiers::NONE));
     let mut app = app();
-    let groups = [("storage", "Disks"), ("money", "Money"), ("infra", "Machines")];
+    let groups = [
+        ("storage", "Disks"),
+        ("money", "Money"),
+        ("infra", "Machines"),
+    ];
     let groups = groups.map(|(id, name)| (id.to_string(), name.to_string()));
     app.update(Msg::Sections(Ok(groups.to_vec())));
     app.update(key(KeyCode::Char('/')));
     let screen = render(&mut app, 100, 24);
-    let at = |text: &str| screen.find(text).unwrap_or_else(|| panic!("{text}: {screen}"));
+    let at = |text: &str| {
+        screen
+            .find(text)
+            .unwrap_or_else(|| panic!("{text}: {screen}"))
+    };
     // In the order and with the names of the server; then the rest.
     assert!(at("Disks") < at("Money"), "{screen}");
     assert!(at("Money") < at("Machines"), "{screen}");
@@ -350,7 +358,10 @@ fn a_long_message_is_read_whole_and_the_highlight_stays_on_its_line() {
     // A panel of 40 columns, as beside the list of modules.
     app.fit(40);
     let rows: Vec<String> = app.visible().iter().map(|line| line.plain()).collect();
-    assert!(rows.iter().all(|row| crate::text::width(row) <= 40), "{rows:?}");
+    assert!(
+        rows.iter().all(|row| crate::text::width(row) <= 40),
+        "{rows:?}"
+    );
     let text = rows.join(" ");
     let there: Vec<&str> = text.split_whitespace().collect();
     assert!(words.iter().all(|word| there.contains(&word.as_str())));
@@ -460,7 +471,10 @@ fn the_machines_without_colour() {
 fn the_overview_on_the_linux_console() {
     let mut app = fixtures::app(OVERVIEW, false);
     let theme = Theme::of(None, crate::themes::Depth::Console);
-    snapshot("overview-80x24-console", &draw_with(&mut app, &theme, 80, 24));
+    snapshot(
+        "overview-80x24-console",
+        &draw_with(&mut app, &theme, 80, 24),
+    );
 }
 
 #[test]
@@ -481,7 +495,10 @@ fn a_calm_day_has_no_state_colour() {
         }
     }
     let mut app = fixtures::app(OVERVIEW, true);
-    snapshot("overview-132x40-calm", &draw_with(&mut app, &theme, 132, 40));
+    snapshot(
+        "overview-132x40-calm",
+        &draw_with(&mut app, &theme, 132, 40),
+    );
 }
 
 #[test]
@@ -518,7 +535,9 @@ fn the_overview_is_drawn_in_two_milliseconds() {
     let best = (0..40)
         .map(|_| {
             let start = std::time::Instant::now();
-            terminal.draw(|frame| draw(frame, &mut app, &theme)).unwrap();
+            terminal
+                .draw(|frame| draw(frame, &mut app, &theme))
+                .unwrap();
             start.elapsed()
         })
         .min()

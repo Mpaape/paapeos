@@ -340,10 +340,7 @@ impl Theme {
     /// A key in the footer.
     #[must_use]
     pub fn key(&self) -> Style {
-        self.pick(
-            self.keys,
-            Style::new().add_modifier(Modifier::BOLD),
-        )
+        self.pick(self.keys, Style::new().add_modifier(Modifier::BOLD))
     }
 
     /// A key's description in the footer.

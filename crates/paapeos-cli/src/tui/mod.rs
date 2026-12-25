@@ -25,6 +25,7 @@ use crate::{failure, CliError, Texts};
 use app::{App, Effect, Msg, Tab, View};
 use paapeos_client::reports::{watch, Shelf, Trail, Why};
 use paapeos_client::{Client, ClientError};
+use paapeos_core::presentation::i18n::Lang;
 use picture::{Made, Picture};
 use ratatui::crossterm::event::{self, Event, KeyEventKind};
 use ratatui::crossterm::execute;
@@ -34,7 +35,6 @@ use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use std::time::Duration;
-use paapeos_core::presentation::i18n::Lang;
 use tokio::sync::mpsc::{unbounded_channel, UnboundedSender};
 use tokio::sync::Semaphore;
 

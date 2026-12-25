@@ -240,9 +240,12 @@ pub fn tone_mark(tone: Tone) -> (&'static str, Role) {
     }
 }
 
-/// A bar such as `███░░░░░░░  30%`, from 0 to 100; `None` draws `–`.
+/// A bar such as `███░░░░░░░  30%`, from 0 to 100; `None` draws `–`. With the
+/// percent from which it asks for attention, that is a `│` on the bar until
+/// it is reached, and what is past it is `▓`; without one, three quarters
+/// and nine tenths are.
 #[must_use]
-pub fn meter(percent: Option<f64>) -> (String, Role) {
+pub fn meter(percent: Option<f64>, limit: Option<f64>) -> (String, Role) {
     let Some(percent) = percent.filter(|p| p.is_finite()) else {
         return ("–".to_string(), Role::Muted);
     };
@@ -250,6 +253,21 @@ pub fn meter(percent: Option<f64>) -> (String, Role) {
     // Rounded to whole tenths of the bar; the value is between 0 and 10.
     #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
     let filled = ((percent / 100.0) * BAR as f64).round() as usize;
+    if let Some(limit) = limit.filter(|limit| limit.is_finite()) {
+        #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+        let mark = ((limit.clamp(0.0, 100.0) / 100.0 * BAR as f64).round() as usize).min(BAR - 1);
+        let over = percent >= limit;
+        let bar: String = (0..BAR)
+            .map(|at| match (over, at) {
+                (true, at) if at == mark || (at > mark && at < filled) => '▓',
+                (false, at) if at == mark => '│',
+                (_, at) if at < filled => '█',
+                _ => '░',
+            })
+            .collect();
+        let role = if over { Role::Warn } else { Role::Plain };
+        return (format!("{bar} {percent:>3.0}%"), role);
+    }
     let role = if percent >= 90.0 {
         Role::Bad
     } else if percent >= 75.0 {
@@ -306,8 +324,8 @@ fn cell(cell: &Cell) -> (Vec<Span>, Option<LineAction>) {
             let (symbol, role) = health_mark(*health);
             one(format!("{symbol} {}", clean(label)), role)
         }
-        Cell::Meter { percent, .. } => {
-            let (bar, role) = meter(Some(*percent));
+        Cell::Meter { percent, limit, .. } => {
+            let (bar, role) = meter(Some(*percent), *limit);
             one(bar, role)
         }
         Cell::Tags { tags } => one(
@@ -609,7 +627,7 @@ fn card_details(card: &Card, out: &mut Vec<Line>) {
         .max()
         .unwrap_or(0);
     for m in &card.meters {
-        let (bar, role) = meter(m.percent);
+        let (bar, role) = meter(m.percent, m.limit);
         out.push(Line {
             spans: vec![
                 Span::new(
@@ -1666,10 +1684,15 @@ Vault
 
     #[test]
     fn meters_are_clamped_and_coloured_by_level() {
-        assert_eq!(meter(Some(150.0)).0, "██████████ 100%");
-        assert_eq!(meter(Some(80.0)).1, Role::Warn);
-        assert_eq!(meter(None).0, "–");
-        assert_eq!(meter(Some(f64::NAN)).0, "–");
+        assert_eq!(meter(Some(150.0), None).0, "██████████ 100%");
+        assert_eq!(meter(Some(80.0), None).1, Role::Warn);
+        assert_eq!(meter(None, Some(85.0)).0, "–");
+        assert_eq!(meter(Some(f64::NAN), None).0, "–");
+        // Its own limit says when it asks for attention, in the bar too.
+        let said = |percent, limit| meter(Some(percent), Some(limit));
+        assert_eq!(said(76.0, 90.0), ("████████░│  76%".into(), Role::Plain));
+        assert_eq!(said(94.0, 80.0), ("████████▓░  94%".into(), Role::Warn));
+        assert_eq!(said(30.0, 25.0), ("███▓░░░░░░  30%".into(), Role::Warn));
     }
 
     #[test]

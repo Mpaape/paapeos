@@ -214,10 +214,9 @@ pub async fn execute(cli: &Cli, settings: &Settings, out: &mut dyn Write) -> Res
     }
     let client = client(settings, &texts)?;
     let command = &cli.command;
-    if matches!(command, Command::Status) && settings.terminal && !settings.json {
+    if matches!(command, Command::Status) && crate::tui::status::is_drawn(settings) {
         let palette = crate::themes::current_palette(settings);
-        let text =
-            crate::tui::status::status(&client, &texts, palette.as_ref(), ctx.paint).await?;
+        let text = crate::tui::status::status(&client, &texts, palette.as_ref(), ctx.paint).await?;
         return ctx.write(&text);
     }
     if let Some(module) = command.module() {

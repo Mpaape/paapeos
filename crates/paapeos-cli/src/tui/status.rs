@@ -7,6 +7,7 @@ use super::figures::Look;
 use super::theme::Theme;
 use super::view::overview::{self, WIDE_WIDTH};
 use super::{fetch, Turns};
+use crate::config::Settings;
 use crate::render::Paint;
 use crate::themes::Depth;
 use crate::{CliError, Texts};
@@ -21,10 +22,16 @@ use ratatui::layout::Rect;
 use std::io::Write;
 use tokio::task::JoinSet;
 
-/// The most rows a drawing takes before it is cut to its own.
-const ROWS: u16 = 60;
+/// The rows it is drawn for: those of the terminal, within these.
+const ROWS: (u16, u16) = (24, 60);
 /// The widest it grows.
 const COLUMNS: u16 = 132;
+
+/// Whether the overview is drawn: only on a terminal, and not as JSON.
+#[must_use]
+pub fn is_drawn(settings: &Settings) -> bool {
+    settings.terminal && !settings.json
+}
 
 /// Everything the overview shows, read once.
 ///
@@ -59,15 +66,18 @@ pub async fn read(client: &Client, texts: &Texts) -> Result<App, CliError> {
     Ok(app)
 }
 
-/// The overview as the bytes a terminal `columns` wide reads; `None` when
-/// no screen has a figure, and there is nothing to draw but its words.
+/// The overview as the bytes a terminal of so many columns and rows reads;
+/// `None` when no screen has a figure, and there is nothing to draw but its
+/// words.
 #[must_use]
-pub fn drawing(app: &App, theme: &Theme, columns: u16) -> Option<String> {
+pub fn drawing(app: &App, theme: &Theme, (columns, rows): (u16, u16)) -> Option<String> {
+    // The line the shell writes next is on the screen too.
+    let rows = rows.saturating_sub(1).clamp(ROWS.0, ROWS.1);
     let columns = columns.min(COLUMNS);
     if app.areas().is_empty() || columns < super::view::MIN_WIDTH {
         return None;
     }
-    let area = Rect::new(0, 0, columns, ROWS);
+    let area = Rect::new(0, 0, columns, rows);
     let mut buffer = Buffer::empty(area);
     buffer.set_style(area, theme.base());
     let look = Look {
@@ -80,7 +90,7 @@ pub fn drawing(app: &App, theme: &Theme, columns: u16) -> Option<String> {
     let mut pen = Pen {
         buf: &mut buffer,
         theme,
-        area: Rect::new(2, 1, columns - 3, ROWS - 1),
+        area: Rect::new(2, 1, columns - 3, rows - 3),
     };
     let data = super::view::read_overview(app);
     let (rows, _) = overview::draw(&mut pen, &data, area, None, true, look);
@@ -126,10 +136,75 @@ pub async fn status(
         (true, None) if depth == Depth::Console => Theme::of(None, depth),
         (true, None) => Theme::of(None, Depth::Basic),
     };
-    let columns = ratatui::crossterm::terminal::size().map_or(80, |(columns, _)| columns);
-    if let Some(drawing) = drawing(&app, &theme, columns) {
+    let size = ratatui::crossterm::terminal::size().unwrap_or((80, 24));
+    if let Some(drawing) = drawing(&app, &theme, size) {
         return Ok(drawing);
     }
     let screen = client.screen(Module::Overview).await?;
     Ok(paint.lines(&crate::render::screen_said(&screen, texts)))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::args::Cli;
+    use crate::config::{Environment, UserConfig};
+    use crate::tui::fixtures;
+    use clap::Parser;
+
+    fn settings(arguments: &[&str], terminal: bool, dumb: bool) -> Settings {
+        let cli = Cli::try_parse_from([&["paapeos"], arguments].concat()).unwrap();
+        let environment = Environment {
+            stdout_is_terminal: terminal,
+            dumb_terminal: dumb,
+            ..Environment::default()
+        };
+        let file = UserConfig::default();
+        Settings::combine(&cli.global, file, "config.toml".into(), &environment)
+    }
+
+    #[test]
+    fn a_pipe_gets_no_drawing() {
+        assert!(is_drawn(&settings(&["status"], true, false)));
+        assert!(!is_drawn(&settings(&["status"], false, false)), "a pipe");
+        assert!(!is_drawn(&settings(&["status"], true, true)), "TERM=dumb");
+        assert!(!is_drawn(&settings(&["status", "--json"], true, false)));
+        // Colour turned off is still a terminal.
+        assert!(is_drawn(&settings(&["status", "--no-color"], true, false)));
+    }
+
+    #[test]
+    fn the_status_is_the_overview_once() {
+        let app = fixtures::app(Tab::Module(Module::Overview), false);
+        let plain = Theme::new(false);
+        let text = drawing(&app, &plain, (80, 24)).unwrap();
+        // Without colour the only codes are those of weight.
+        assert!(!text.contains("\x1b[38"), "{text:?}");
+        let bare = |text: &str| {
+            let mut out = String::new();
+            let mut code = false;
+            for c in text.chars() {
+                match c {
+                    '\x1b' => code = true,
+                    'm' if code => code = false,
+                    c if !code => out.push(c),
+                    _ => {}
+                }
+            }
+            out
+        };
+        let lines: Vec<String> = bare(&text)
+            .lines()
+            .map(|line| line.trim_end().to_string())
+            .collect();
+        assert!(lines[2].contains("Fotos não responde"), "{lines:#?}");
+        let last = lines.iter().rev().find(|line| !line.is_empty()).unwrap();
+        assert!(last.starts_with("  0 Saúde"), "{lines:#?}");
+        assert!(lines.len() < 24, "{}", lines.len());
+        // With nothing to draw it is the words of the screen.
+        let first = Tab::Module(Module::Overview);
+        let empty = App::new(Texts::new(app.texts.lang()), String::new(), first);
+        assert_eq!(drawing(&empty, &plain, (80, 24)), None);
+        assert_eq!(drawing(&app, &plain, (40, 24)), None, "too narrow");
+    }
 }

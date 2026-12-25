@@ -10,8 +10,8 @@ there is enough.
 ```toml
 background = "#08070f"     # required
 foreground = "#f0f4ff"     # required
-accent = "#ff2f92"         # titles, keys, the border in focus
-selection = "#2a1640"      # behind the highlighted line
+accent = "#ff2f92"         # titles, and where a meter ends
+selection = "#2a1640"      # behind the highlighted line, the track of a bar
 muted = "#7d86b5"          # text of less importance, borders
 
 red = "#ff4d5e"            # failures
@@ -19,7 +19,7 @@ green = "#5dfc8b"          # what works
 yellow = "#ffb52e"         # what needs attention
 blue = "#4d8dff"
 magenta = "#ff2f92"
-cyan = "#27e3ff"
+cyan = "#27e3ff"           # keys, now, and where a meter begins
 # also black, white, and bright_ before each of the eight
 ```
 
@@ -37,13 +37,32 @@ not colours of this list are ignored: this is the `colors.toml` of
   a symbol.
 - `--no-color` and `NO_COLOR` turn every theme off.
 
+## What a figure takes from it
+
+A meter goes from `cyan` to `accent` along its length, on a track of
+`selection`. `yellow` and `red` are only for what is wrong: past a limit, and
+stopped. The bar at the top and the chosen row are `background` with some of
+`selection` in it. See [the terminal interface](../explanation/tui-design.md).
+
+## Motion
+
+A meter moves to its new value in a few frames when a reading changes, and
+nothing moves at rest. To stop that too, in `config.toml`, beside `theme`:
+
+```toml
+theme = "tokyo-night"
+motion = false        # true when absent
+```
+
+It is no key of a theme file: a theme changes colours and nothing else.
+
 ## Terminals with fewer colours
 
 | Terminal | What it shows |
 |---|---|
 | `COLORTERM=truecolor`, Windows Terminal, kitty, Ghostty | the theme |
 | `TERM` with `256color` | the closest of the 256 |
-| the Linux console (`TERM=linux`), a screen without a graphical system | its sixteen colours, redefined to the theme's; they go back on leaving |
+| the Linux console (`TERM=linux`), a screen without a graphical system | its sixteen colours, redefined to the theme's; they go back on leaving. Figures in half cells, with square corners |
 | any other | its own sixteen |
 
 ## Built in

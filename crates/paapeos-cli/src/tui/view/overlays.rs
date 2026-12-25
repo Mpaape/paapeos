@@ -101,7 +101,11 @@ fn draw_menu(
 fn draw_search(frame: &mut Frame, app: &App, theme: &Theme, area: Rect) {
     let Some(search) = &app.search else { return };
     let areas = app.areas();
-    let numbered = if areas.is_empty() { app.ordered() } else { &areas };
+    let numbered = if areas.is_empty() {
+        app.ordered()
+    } else {
+        &areas
+    };
     let key = |tab: usize| {
         let nth = numbered.iter().take(10).position(|one| *one == tab)?;
         Some(((nth + 1) % 10).to_string())
@@ -141,7 +145,14 @@ fn draw_search(frame: &mut Frame, app: &App, theme: &Theme, area: Rect) {
     } else {
         rows
     };
-    draw_menu(frame, theme, area, "", Some(Line::from(head)), (&rows, search.at));
+    draw_menu(
+        frame,
+        theme,
+        area,
+        "",
+        Some(Line::from(head)),
+        (&rows, search.at),
+    );
 }
 
 /// What the open screen may do.

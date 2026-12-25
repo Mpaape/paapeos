@@ -105,7 +105,7 @@ Everything one module shows, in one language.
 |---|---|
 | Web | The page layout. When the first block is not a `hero`, the title is drawn as the page heading. |
 | Text | The title as a heading line, a blank line, then the blocks, with one blank line between blocks. |
-| TUI | The module is selected in the sidebar; the blocks fill the panel as the same lines as the text output. |
+| TUI | The title is in the bar. The first `hero` is the answer at the top, the [`figure`](#figure) is drawn under it, and the other blocks are the list, one key behind, as the same lines as the text output. |
 
 ## `Block`
 
@@ -556,9 +556,10 @@ bytes, and a picture is a path on this server.
     { "name": "gama", "state": "degraded", "values": [{ "percent": 57, "limit": 90 }, { "percent": 94, "limit": 85 }] } ] } }
 ```
 
-No screen of this version has one yet, and no front end shows it: each draws the
-other blocks, as one that does not know the kind does. The server draws it as SVG
-at [`GET /shell/figure`](api.md), today as the empty place of the figure.
+No screen of this version has one yet. A front end that does not show it, or does
+not know the kind, draws the other blocks. The terminal draws every kind in cells
+([design](../explanation/tui-design.md#a-screen)). The server draws it as SVG at
+[`GET /shell/figure`](api.md), today as the empty place of the figure.
 
 ### `days`
 

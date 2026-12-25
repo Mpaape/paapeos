@@ -133,7 +133,10 @@ pub fn draw(frame: &mut Frame, app: &mut App, theme: &Theme) {
         frame.buffer_mut().set_style(row, theme.base());
         frame.render_widget(Paragraph::new(line), row);
     }
-    let keys = match (app.on_overview() && app.focus == Focus::Figure, app.listing()) {
+    let keys = match (
+        app.on_overview() && app.focus == Focus::Figure,
+        app.listing(),
+    ) {
         (true, _) => OVERVIEW_KEYS,
         (_, false) => FIGURE_KEYS,
         _ if app.page().is_some_and(|page| page.figure.is_some()) => LIST_KEYS,
@@ -161,7 +164,10 @@ pub(crate) fn read_overview(app: &App) -> Overview<'_> {
     let overview = super::app::View::Module(paapeos_core::model::Module::Overview);
     Overview {
         areas: areas.collect(),
-        answer: app.pages.get(&overview).and_then(|page| page.answer.as_ref()),
+        answer: app
+            .pages
+            .get(&overview)
+            .and_then(|page| page.answer.as_ref()),
     }
 }
 
@@ -169,7 +175,10 @@ pub(crate) fn read_overview(app: &App) -> Overview<'_> {
 #[must_use]
 pub fn area_signs(app: &App) -> Vec<Sign> {
     let data = read_overview(app);
-    data.areas.iter().map(|area| figures::sign(&area.figure)).collect()
+    data.areas
+        .iter()
+        .map(|area| figures::sign(&area.figure))
+        .collect()
 }
 
 /// The bar: the system, the screen, how many areas ask for something, and
@@ -234,8 +243,7 @@ fn bar(frame: &mut Frame, app: &App, theme: &Theme, area: Rect) {
 #[must_use]
 pub fn picture_place(app: &App, area: Rect) -> Option<Rect> {
     let room = area.width >= WIDE_WIDTH && area.height >= 24;
-    (app.pictures && room && app.on_overview())
-        .then(|| Rect::new(0, 1, PICTURE, area.height - 3))
+    (app.pictures && room && app.on_overview()).then(|| Rect::new(0, 1, PICTURE, area.height - 3))
 }
 
 fn draw_overview(frame: &mut Frame, app: &mut App, theme: &Theme, area: Rect, look: Look<'_>) {
@@ -298,7 +306,12 @@ fn draw_screen(frame: &mut Frame, app: &mut App, theme: &Theme, area: Rect, look
     app.hits.things = things;
     if look.wide {
         let top = y.saturating_sub(1).max(2);
-        let room = Rect::new(PANE + 2, top, area.width - PANE - 4, foot.saturating_sub(top));
+        let room = Rect::new(
+            PANE + 2,
+            top,
+            area.width - PANE - 4,
+            foot.saturating_sub(top),
+        );
         if listing || !draw_beside(frame, app, theme, room, look) {
             let keys = app.texts.t("tui.key.list");
             let mut pen = Pen {
@@ -346,13 +359,7 @@ fn beside_title(name: &str, page: &Page) -> (String, String) {
 
 /// The chosen thing in a frame: its figure, or its list when it has none.
 /// `false` when nothing was read of it.
-fn draw_beside(
-    frame: &mut Frame,
-    app: &App,
-    theme: &Theme,
-    room: Rect,
-    look: Look<'_>,
-) -> bool {
+fn draw_beside(frame: &mut Frame, app: &App, theme: &Theme, room: Rect, look: Look<'_>) -> bool {
     let Some((name, page)) = app.beside() else {
         return false;
     };
@@ -437,15 +444,20 @@ fn beside_line(pen: &mut Pen<'_>, app: &App, y: u16, look: Look<'_>) {
     pen.spark(left, y + 1, &points, (30.0, 100.0), style);
     let worst = parts.iter().max_by(|a: &&Part, b: &&Part| {
         let key = |part: &Part| (Sign::of(part.state), part.share);
-        key(a).partial_cmp(&key(b)).unwrap_or(std::cmp::Ordering::Equal)
+        key(a)
+            .partial_cmp(&key(b))
+            .unwrap_or(std::cmp::Ordering::Equal)
     });
     if let Some(part) = worst {
         let sign = Sign::of(part.state);
-        let value = part.value.as_deref().map_or_else(
-            || format::percent(part.share * 100.0),
-            clean,
-        );
-        let mark = sign.mark().map(|mark| format!(" {mark}")).unwrap_or_default();
+        let value = part
+            .value
+            .as_deref()
+            .map_or_else(|| format::percent(part.share * 100.0), clean);
+        let mark = sign
+            .mark()
+            .map(|mark| format!(" {mark}"))
+            .unwrap_or_default();
         let text = format!("{} {value}{mark}", clean(&part.name));
         pen.text(left + 26, y + 1, &text, sign.style(pen.theme), 40);
     }
