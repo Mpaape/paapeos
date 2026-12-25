@@ -707,7 +707,7 @@ async fn a_program_that_may_act_shows_the_way_to_the_proof_first() {
         percent_encode(&format!("/device?code={id}&who=person%3Aleo&role=operator"))
     );
     assert_eq!(now["prove"]["url"], way.as_str());
-    assert!(now["how"].as_str().unwrap().starts_with("Confirm first"));
+    assert_eq!(now["how"], "Full access: confirm first that it is you.");
     let early = home.answer(id, json!({ "answer": code })).await;
     assert_eq!(early.status, StatusCode::FORBIDDEN, "{}", early.body);
     assert_eq!(early.json()["code"], "proof");

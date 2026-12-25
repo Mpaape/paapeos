@@ -365,7 +365,7 @@ async fn a_password_confirms_who_is_there_as_a_token_does() {
         !asked.contains("name=\"typed\""),
         "no code before it: {asked}"
     );
-    assert!(asked.contains("the program gets full access"), "{asked}");
+    assert!(asked.contains("Full access: confirm first"), "{asked}");
     let way = asked.split("href=\"/login?why=prove").nth(1).expect(&asked);
     let way = way.split('"').next().unwrap().replace("&amp;", "&");
     let asked = page(browser.clone(), format!("/login?why=prove{way}"))

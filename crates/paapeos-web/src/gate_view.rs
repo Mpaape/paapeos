@@ -735,7 +735,10 @@ pub(crate) fn prove(cx: &Ctx, page: &Prove) -> Html {
             (password::secret_field(cx, "password", cx.t("auth.password"), false, false, true))
         };
         if confirms.is_some() {
-            let last = html! { (with_token(cx, page.ways, next)) (server) };
+            // The last line holds two on a phone.
+            let last = html! {
+                @if page.ways.token { (with_token(cx, page.ways, next)) } @else { (server) }
+            };
             with_a_field("by-password", field, at_the_provider(false), last)
         } else {
             with_a_field(

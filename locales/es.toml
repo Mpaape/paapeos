@@ -3899,7 +3899,7 @@
 "approve.choose.app" = "Seleccione el código que muestra la aplicación"
 "approve.type" = "Escriba el código que muestra el dispositivo"
 "approve.type_outside" = "Confirme por teléfono y escriba el código"
-"approve.needs_proof" = "Confirma antes que eres tú: el programa tendrá acceso total."
+"approve.needs_proof" = "Acceso total: confirma antes que eres tú."
 "approve.yes" = "Aprobar"
 "approve.no" = "Rechazar"
 "approve.change" = "Cambiar"
