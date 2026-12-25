@@ -22,19 +22,15 @@ private fun own(address: String?) = address == null || address == "about:blank"
  * longer makes its window smaller: a field and its button stay behind it, unless
  * the web view is as recent as version 139. So the space is left here, the same
  * for every version, in the colour of the window (`page_ground`). Only the
- * client's own pages have a picture that goes on behind the upper bar: they are
- * told how tall it is, as the variable `--bar` of their style (gate.rs).
+ * client's own pages have a picture that goes on behind the upper bar: they keep
+ * the rest below it themselves (gate.rs).
  */
 internal fun WryActivity.fit(webView: WebView) {
     ViewCompat.setOnApplyWindowInsetsListener(findViewById(android.R.id.content)) { ground: View, insets ->
         val bars = insets.getInsets(Type.systemBars() or Type.displayCutout())
         val keyboard = insets.getInsets(Type.ime())
-        val behind = own(webView.url)
-        ground.setPadding(bars.left, if (behind) 0 else bars.top, bars.right, maxOf(bars.bottom, keyboard.bottom))
-        if (behind) {
-            val height = bars.top / resources.displayMetrics.density
-            webView.evaluateJavascript("document.documentElement.style.setProperty('--bar','${height}px')", null)
-        }
+        val top = if (own(webView.url)) 0 else bars.top
+        ground.setPadding(bars.left, top, bars.right, maxOf(bars.bottom, keyboard.bottom))
         WindowInsetsCompat.CONSUMED
     }
 
