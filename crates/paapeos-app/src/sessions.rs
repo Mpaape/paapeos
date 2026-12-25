@@ -1196,8 +1196,9 @@ impl Sessions {
 
     /// Ends every session `matches` selects, because `by` said so (an
     /// identity provider that signed the person out, for example), and
-    /// records each one as ended by `by` with the `reason`. Returns how many
-    /// were ended.
+    /// records each one as ended by `by` with the `reason`. What each of them
+    /// had approved ends with it, as when it is revoked. Returns how many
+    /// were selected and ended.
     ///
     /// # Errors
     ///
@@ -1234,7 +1235,11 @@ impl Sessions {
             );
             let event = self.event(by, END_ACTION, target, AuditOutcome::Succeeded, now);
             if let Err(error) = self.audit.record(event).await {
-                unrecorded = Some(error);
+                unrecorded = Some(error.to_string());
+            }
+            match self.end_approved_by(&record.id, now).await {
+                Err(SessionError::NotAudited(error)) => unrecorded = Some(error),
+                ended => ended?,
             }
         }
         match unrecorded {

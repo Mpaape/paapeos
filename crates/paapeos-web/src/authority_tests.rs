@@ -290,7 +290,6 @@ async fn a_device_let_in_today_unlinks_no_account() {
 /// ADR 17, 84: what ends the session of somebody who signs in by an account
 /// ends every device it let in, another viewer's too.
 #[tokio::test]
-#[ignore = "does not hold yet: the sessions end alone"]
 async fn whatever_ends_the_session_of_an_account_ends_whom_it_let_in() {
     let mut stayed = Vec::new();
     for how in ["unlinked", "taken out", "signed out at the provider"] {
