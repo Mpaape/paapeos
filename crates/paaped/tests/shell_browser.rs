@@ -3370,6 +3370,8 @@ fn walk_home(browser: &mut Browser, base: &str) {
 
     // A telephone: back goes from the app to its group, and to the home.
     browser.eval("localStorage.removeItem('paapeos.shell.hint')");
+    // A tab holds 50 steps: it starts with none, as in `walk_back`.
+    browser.call("Page.resetNavigationHistory", serde_json::json!({}));
     browser.emulate(393, 852, true, true);
     fresh(browser);
     browser.shot("home-393");
