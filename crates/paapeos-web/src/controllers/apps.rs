@@ -351,18 +351,26 @@ pub(crate) async fn disable(
     set_enabled(&state, &caller, &headers, &id, false).await
 }
 
-/// `GET /api/v1/apps/installed/{id}/screens/{widget}`.
+/// Which thing of a list a screen of an app is about.
+#[derive(Deserialize)]
+pub(crate) struct ItemQuery {
+    #[serde(default)]
+    pub(crate) item: Option<String>,
+}
+
+/// `GET /api/v1/apps/installed/{id}/screens/{widget}?item=`.
 pub(crate) async fn screen(
     State(state): State<Shared>,
     Extension(caller): Extension<Caller>,
     headers: HeaderMap,
     Path((id, widget)): Path<(String, String)>,
+    Query(query): Query<ItemQuery>,
 ) -> Answer {
     let lang = lang_from(&headers, state.server.default_lang);
     let asker = caller.asker();
     let texts = state.texts_as(lang, &asker);
     apps(&state)?
-        .screen(&id, &widget, &texts)
+        .screen(&id, &widget, query.item.as_deref(), &texts)
         .await
         .map(ok)
         .map_err(failure)

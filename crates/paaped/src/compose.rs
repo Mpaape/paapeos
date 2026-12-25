@@ -21,7 +21,7 @@ use paapeos_app::settings::{Apply, Prepared, Probe};
 use paapeos_app::Service;
 use paapeos_core::async_trait;
 use paapeos_core::model::Health;
-use paapeos_core::ports::{AuditLog, HealthHistory, StateStore};
+use paapeos_core::ports::{AuditLog, HealthHistory, MeasureHistory, StateStore};
 use paapeos_core::presentation::i18n::I18n;
 use paapeos_core::presentation::ui::Target;
 use paapeos_core::sections::SectionCatalog;
@@ -47,6 +47,8 @@ pub(crate) struct Runtime {
     pub audit: Arc<dyn AuditLog>,
     /// The health history.
     pub history: Arc<dyn HealthHistory>,
+    /// A day and a month of a few numbers.
+    pub measures: Arc<dyn MeasureHistory>,
     /// Study decks and cards.
     pub study: Arc<dyn paapeos_core::study::StudyStore>,
     /// Coordination between the speed test action and its worker.
@@ -124,6 +126,7 @@ impl Runtime {
             .with_study(self.study.clone())
             .with_audit(self.audit.clone())
             .with_history(self.history.clone(), self.state_settings.retention())
+            .with_measures(self.measures.clone())
             .with_shell(Arc::new(paapeos_app::shell::Shell::new(self.state.clone())))
             .with_studio(studio)
             .with_notifier(self.notifier.clone())

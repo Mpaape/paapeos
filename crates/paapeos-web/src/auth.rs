@@ -42,6 +42,7 @@ use paapeos_app::device_login::{
     Poll, Redeemer, Redeeming, Waiting, Whom,
 };
 use paapeos_app::forward_auth::Passes;
+use paapeos_app::passwords::{Holder, PasswordError, Passwords};
 use paapeos_app::sessions::{
     Checked, FirstDay, NewSession, Policy, Renewal, SessionError, Sessions, SignedOut, Unlocked,
 };
@@ -760,6 +761,8 @@ pub struct Auth {
     /// The tickets and passes to the applications behind the reverse proxy
     /// (ADR 85), once the composition root adds them.
     pub(crate) passes: Option<Arc<Passes>>,
+    /// The passwords of users (ADR 89), once the composition root adds them.
+    passwords: Option<Arc<Passwords>>,
 }
 
 impl Default for Auth {
@@ -782,6 +785,7 @@ impl Default for Auth {
             state: None,
             command: Arc::default(),
             passes: None,
+            passwords: None,
         }
     }
 }
@@ -900,6 +904,7 @@ impl Auth {
             roster: Arc::new(RwLock::new(roster)),
             media_playback: Arc::default(),
             passes: None,
+            passwords: None,
             mode: settings.mode,
             policy,
             tokens,
@@ -1078,6 +1083,128 @@ impl Auth {
         self.state = Some(store.clone());
         self.credentials = Some(Arc::new(Credentials::new(store, audit)));
         self
+    }
+
+    /// Lets users sign in with their name and a password (ADR 89), kept in
+    /// `store`. Who has one is read by [`Auth::remember_passwords`].
+    #[must_use]
+    pub fn with_passwords(mut self, store: Arc<dyn StateStore>, audit: Arc<dyn AuditLog>) -> Auth {
+        self.passwords = Some(Arc::new(Passwords::new(store, audit)));
+        self
+    }
+
+    /// Reads who has a password. Called at start; a store that cannot say
+    /// leaves the other ways in.
+    pub async fn remember_passwords(&self) {
+        if let Some(passwords) = &self.passwords {
+            if let Err(error) = passwords.load().await {
+                eprintln!("paapeos-web: who has a password could not be read: {error}");
+            }
+        }
+    }
+
+    /// Whether the sign-in page asks for a name and a password: some user
+    /// has one, and a session can be opened.
+    pub(crate) fn takes_passwords(&self) -> bool {
+        self.mode != AuthMode::Open
+            && self.sessions.is_some()
+            && self.passwords.as_ref().is_some_and(|kept| kept.any())
+    }
+
+    /// Whether the user `name` may have a password: `Some(true)` when they
+    /// do; `None` for who is not in the roster, and where none are kept.
+    pub(crate) fn has_password(&self, name: &str) -> Option<bool> {
+        let passwords = self.passwords.as_ref()?;
+        let roster = self.roster.read().ok()?;
+        Some(passwords.has(holder_in(&roster, name)?))
+    }
+
+    /// Whether `password` is the one of the user a typed name means: by the
+    /// name, or by an account's address. The user, when it is.
+    pub(crate) async fn by_password(
+        &self,
+        typed: &str,
+        password: &str,
+        place: &str,
+        now: u64,
+    ) -> Result<Option<Person>, PasswordError> {
+        let passwords = self
+            .passwords
+            .as_ref()
+            .ok_or_else(|| PasswordError::Unavailable("none are kept here".into()))?;
+        let roster = self.roster();
+        let person = roster.called(typed).or_else(|| roster.account(typed));
+        let holder = person.and_then(|person| holder_in(&roster, &person.name));
+        let right = passwords.right(holder, password, place, now).await?;
+        Ok(person.filter(|_| right).cloned())
+    }
+
+    /// Makes `password` the one of the user `name`, by the word of `by`.
+    /// `false` when nobody has that name.
+    pub(crate) async fn set_password(
+        &self,
+        by: &str,
+        name: &str,
+        password: &str,
+    ) -> Result<bool, PasswordError> {
+        let passwords = self
+            .passwords
+            .as_ref()
+            .ok_or_else(|| PasswordError::Unavailable("none are kept here".into()))?;
+        let roster = self.roster();
+        let Some(holder) = holder_in(&roster, name) else {
+            return Ok(false);
+        };
+        passwords
+            .set(by, holder, password, time::now_unix())
+            .await
+            .map(|()| true)
+    }
+
+    /// Opens a session for `person`, who proved who they are with a
+    /// password: a browser's, or the credential of a program. It lives as
+    /// one of a device let in for them does.
+    pub(crate) async fn open_for(
+        &self,
+        person: &Person,
+        kind: SessionKind,
+        device: String,
+        remember: bool,
+    ) -> Result<Collected, OpenError> {
+        let now = time::now_unix();
+        let (record, secret) = self
+            .open(
+                |id, secret| NewSession {
+                    id,
+                    secret,
+                    principal: Principal {
+                        name: person.name.clone(),
+                        role: person.role,
+                    },
+                    origin: paapeos_core::roster::person_origin(
+                        &person.name,
+                        person.access_generation,
+                    ),
+                    origin_role: person.role,
+                    kind,
+                    device,
+                    approved_from: None,
+                    approved_by: None,
+                    reads: Vec::new(),
+                    owner_generation: None,
+                    approval: None,
+                    remember,
+                },
+                now,
+            )
+            .await?;
+        Ok(Self::collected(record, secret, now))
+    }
+
+    /// How many seconds ago the session `id` was opened.
+    pub(crate) async fn age_of(&self, id: &str) -> Option<u64> {
+        let record = self.sessions.as_ref()?.session(id).await.ok()??;
+        Some(time::now_unix().saturating_sub(record.created_at))
     }
 
     /// Lets browsers that signed in through to the applications of
@@ -1964,8 +2091,9 @@ impl Auth {
     /// Who the browser session `id` is of, when it lives at `now`, for a
     /// pass to an application (ADR 85): the checks of [`resume`](Self::resume)
     /// without the secret, which is neither presented nor replaced. It
-    /// counts as a use of the session.
-    pub(crate) async fn behind_a_pass(&self, id: &str, now: u64) -> Option<Principal> {
+    /// counts as a use of the session. With them, whether the browser is
+    /// remembered: what it is given then outlives its closing.
+    pub(crate) async fn behind_a_pass(&self, id: &str, now: u64) -> Option<(Principal, bool)> {
         let sessions = self.sessions.as_ref()?;
         let record = match sessions.live(id, now).await {
             Ok(record) => record?,
@@ -1978,7 +2106,7 @@ impl Auth {
         if let Err(error) = sessions.touch(&record, now).await {
             report(&error);
         }
-        Some(principal)
+        Some((principal, record.remember))
     }
 
     /// Whether the session `id`, which a request already proved it holds,
@@ -3289,6 +3417,15 @@ impl Auth {
         hasher.update(key);
         Some(hex(&hasher.finalize()))
     }
+}
+
+/// The user `name` of `roster`, as passwords know them.
+fn holder_in<'a>(roster: &'a Roster, name: &str) -> Option<Holder<'a>> {
+    let person = roster.get(name)?;
+    Some(Holder {
+        name: &person.name,
+        generation: person.generation,
+    })
 }
 
 /// Who the session `record`, of the person `name` of the roster, is now:

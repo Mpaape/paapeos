@@ -1,0 +1,48 @@
+# 89. A user signs in with a name and a password
+
+Date: 2026-12-25. Status: accepted. Amends [ADR 17](0017-single-sign-on.md) (paapeOS is still no identity provider for others, and now keeps the passwords of its own users) and [ADR 86](0086-signing-in-without-a-token.md) (another signed-in device is one way in, no longer the first).
+
+## Context
+
+ADR 86 took the token out of signing in and put another signed-in device in its place. For somebody alone with one telephone that is a circle: to enter the first device one needs a device that is in. The server's own command breaks it, for who is at a computer with access to the server; an identity provider breaks it, for who has set one up. On the night the first person used the new application on a telephone, the approval was given on the server within seventy seconds, and still they did not get in: the telephone had paused the application, and the code expired.
+
+What a person expects is a name and a password.
+
+## Decision
+
+**A user of the server may have a password. While at least one does, the sign-in page and the applications ask for a name and a password first**; another device, the identity provider, a token and the server's certificate are one step behind.
+
+### How it is kept and checked
+
+- As an **Argon2id** hash (the `argon2` crate, its defaults: 19 MiB, two passes) in the state store, under the user's name and their generation in the roster: somebody added again under a freed name does not inherit it. Never in the configuration, a log, the audit log or an answer.
+- At least 8 characters and at most 128, none of the few that anybody tries first, and not the user's name. No other rule: rules about digits and signs make passwords worse.
+- A name that nobody has, a user without a password and a wrong password get the same answer after the same work.
+- At most 10 attempts in 10 minutes from one address, and 60 for one user from everywhere. The page says how long to wait. The right password forgets the attempts of its address. The larger number for the user is on purpose: a neighbour cannot shut somebody out from one address.
+- Two hashes at once; who waits ten seconds for a turn is told to come back.
+
+The name is the one people read, the one everything records, or the address of an account of theirs.
+
+### What it opens
+
+The session of a device let in for that user: with their role, listed under Devices, ended when it is revoked, when the role changes or when the user is taken out. A program sends the same to `POST /api/v1/session/password` and gets a credential of its own, as an approved device does. `GET /api/v1/version` announces the feature `password`, so that a client asks for one only where it works.
+
+### How a user comes to have one
+
+- **After being let in** by an invitation, by another device or by the server, a browser of a user without a password shows **Create password** before the home. It may be left for later.
+- **At `/password`**, at any time, from a session of their own. Another password asks for the one they have, unless they signed in within the last 15 minutes: that is how somebody who forgot it, and came in some other way, chooses a new one.
+- **`paaped password --user NAME`**, on the server, for who has no other way.
+
+Setting a password is recorded with who did it.
+
+## Consequences
+
+- A person needs one device, and nothing else, to sign in.
+- A live session can give its user a first password, so a copied cookie could. It could let another device in already (ADR 86); both are recorded.
+- A server reached from the internet is now open to guessing, slowly. Its owner may leave passwords unused, or put the server behind the provider; a second factor is not here yet.
+- The sessions opened with the former password stay. Whoever changes it because somebody else knew it also revokes those devices.
+
+## Alternatives
+
+- **Passkeys first.** Nothing to guess and nothing to type, but they need a name that the browser takes for a domain and a certificate it trusts, which is what a server at home gets last. They can stand beside the password later.
+- **Only the identity provider.** It asks each owner to register an application with a company before the first telephone enters.
+- **A one-time link in place of a password.** That is the invitation: somebody has to send it.
