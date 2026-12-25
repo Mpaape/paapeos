@@ -510,6 +510,13 @@ impl Browser {
         }
     }
 
+    /// Leaves for a page of no server: one whose server goes first would ask
+    /// it in vain.
+    fn leave(&mut self) {
+        self.open("about:blank");
+        self.wait_for("a blank page", "location.href === 'about:blank'");
+    }
+
     /// Clicks the element `selector` finds, as a person would.
     fn click(&mut self, what: &str, selector: &str) {
         let selector = serde_json::to_string(selector).expect("a string");
@@ -1425,8 +1432,7 @@ fn walk_phone_enrolment(browser: &mut Browser, base: &str) {
     let shown = "[document.querySelector('[data-phone] code').textContent.includes('{token}'), !document.querySelector('[data-phone] button').disabled, document.querySelector('[data-phone-missing]').hidden, location.href]"
         .replace("{token}", &token);
     let page = format!("{base}/pool/phone");
-    browser.open("about:blank");
-    browser.wait_for("a blank page", "location.href === 'about:blank'");
+    browser.leave();
     browser.requests.clear();
 
     browser.open(&format!("{page}#paapeos_enrol_short"));
@@ -3772,6 +3778,7 @@ fn the_machines_are_drawn_against_their_limits() {
         browser.speak("pt");
         if day == "busy" {
             walk_machines(&mut browser, &lab.url);
+            browser.leave();
             continue;
         }
         browser.emulate(390, 844, true, true);
@@ -3792,6 +3799,7 @@ fn the_machines_are_drawn_against_their_limits() {
         one_machine(&mut browser, one, if day == "calm" { 8 } else { 0 });
         browser.shot(&format!("390-machine-{day}"));
         browser.nothing_went_wrong(day);
+        browser.leave();
     }
 }
 
@@ -4783,8 +4791,7 @@ fn an_invitation_offers_the_application_on_android_and_no_request_holds_its_secr
             "Emulation.setUserAgentOverride",
             serde_json::json!({"userAgent": agent}),
         );
-        browser.open("about:blank");
-        browser.wait_for("a blank page", "location.href === 'about:blank'");
+        browser.leave();
         browser.open(&format!("{base}/device/enrol#{ticket}"));
         browser.wait_for("the usual button", READY);
         assert_eq!(browser.eval(OFFERED), offered, "{agent} at {base}");
@@ -5348,8 +5355,7 @@ fn walk_an_invitation(home: &mut Browser, other: &mut Browser, size: (u32, u32))
     // It stays there until somebody uses it.
     let link = given(home);
     other.call("Network.clearBrowserCookies", serde_json::json!({}));
-    other.open("about:blank");
-    other.wait_for("a blank page", "location.href === 'about:blank'");
+    other.leave();
     other.open(&link);
     other.wait_for(
         "their own name",
