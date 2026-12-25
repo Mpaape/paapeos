@@ -9,19 +9,46 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **You are told when your password is created, changed or taken back**, in your notifications and in nobody else's, with the device and the address it was done from, also when the server's command did it.
+
+### Changed
+
+- **A program is approved as an administrator only after you confirm that it is you** ([how to](docs/how-to/sign-in-on-a-new-device.md#a-program-or-a-television), [ADR 89](docs/adr/0089-a-name-and-a-password.md#what-it-confirms)), when you signed in more than five minutes ago. **Confirm that it is you** stands in the place of the code and leads back to the same request. A program with less, and a browser, are approved as before.
+- **Your password confirms who you are**, wherever a token or the identity provider did: before an account or a higher role is given, a credential that acts is issued, or a program is approved as an administrator. The page asks for it first. A password chosen on a device that was already signed in does not until it is chosen again after another proof.
+- **Breaking (API):** `POST /api/v1/session/password` answers `415` to a body that is not sent as `application/json`.
+- **Breaking (Rust API):** `EventKind` has the variant `PasswordChanged`, `SessionRecord`, `NewSession` and `Grant` the field `unproven`, `Approver` the field `proved`, and `DeviceError` the variant `NeedsProof`; `DeviceLogins::redeem` also returns what gives the invitation back; `Passwords::set` takes where the password was chosen from, and `Passwords::any` the users; `Approvals::note` takes the approval.
+- **Breaking (Rust API):** `Roster::lets_in_more_than` takes who signs in by what the roster does not say, and `paapeos_app::settings::Apply` has `signs_in_alone`, which says nobody unless it is written.
+
+### Fixed
+
+- The sign-in page no longer asks for a password once the last user who had one was removed.
+
+### Security
+
+- **A browser that did not confirm who you are no longer raises the role of a user who has a password** ([ADR 84](docs/adr/0084-provider-accounts-belong-to-people.md)): it asks for the confirmation, as it did for whoever signs in with an account or a token.
+- **A copied cookie of an administrator no longer comes to more by way of a program or a password.** It let a program in that, a day later, gave accounts, raised roles and issued credentials that act; and it could choose the first password of its user. Such a program, or one that came in by its invitation, is refused what asks for a proof, and such a password confirms nothing.
+- Attempts with names of nobody, from a few hundred addresses, no longer shut everybody out for ten minutes, and never take away the count of a user.
+- A page of another site can no longer spend a visitor's attempts at a password.
+- A device is not let in when its approval cannot be noted, since it could not be undone later. It is told to try again, and an invitation is not spent.
+- The first attempt with a name of nobody after a start no longer takes longer than the others.
+
+## [0.18.0] - 2026-12-25
+
+The Android application behaves on a telephone as its other applications do: it
+was opened and walked on an emulated one before this version, for the first
+time. Whoever waits in vain to sign in finds the way on, and the server's
+address opens the home.
+
+### Added
+
 - **Approve from the server** stands wherever somebody may wait in vain, on the local network: on the sign-in page, on the page that nobody answered and on the one that expired. Whoever lost every signed-in device finds there the line to run.
 - `paaped --check` notes what a right configuration does more than before: that plain http is refused, and that the server keeps its Android application. `paaped approve` says how many users there are and whether a device of theirs is signed in.
-- **You are told when your password is created, changed or taken back**, in your notifications and in nobody else's, with the device and the address it was done from, also when the server's command did it.
 
 ### Changed
 
 - **The server's address opens the home** while the visual shell is on: `/`, the wordmark and **Close** lead there, where a request of another device appears. The overview is at `/overview`.
 - **The home on a phone has the measures and the letter of the sign-in pages**, and **All apps** has **Sign out**. The health mark is on the bar only when something needs attention.
 - The notices of requests and approvals are in the reader's language, and a request that was answered or ended no longer "needs you".
-- **A program is approved as an administrator only after you confirm that it is you** ([how to](docs/how-to/sign-in-on-a-new-device.md#a-program-or-a-television), [ADR 89](docs/adr/0089-a-name-and-a-password.md#what-it-confirms)), when you signed in more than five minutes ago. **Confirm that it is you** stands in the place of the code and leads back to the same request. A program with less, and a browser, are approved as before.
-- **Your password confirms who you are**, wherever a token or the identity provider did: before an account or a higher role is given, a credential that acts is issued, or a program is approved as an administrator. The page asks for it first. A password chosen on a device that was already signed in does not until it is chosen again after another proof.
-- **Breaking (API):** `POST /api/v1/session/password` answers `415` to a body that is not sent as `application/json`.
-- **Breaking (Rust API):** `EventKind` has the variant `PasswordChanged`, `SessionRecord`, `NewSession` and `Grant` the field `unproven`, `Approver` the field `proved`, and `DeviceError` the variant `NeedsProof`; `DeviceLogins::redeem` also returns what gives the invitation back; `Passwords::set` takes where the password was chosen from, and `Passwords::any` the users; `Approvals::note` takes the approval.
 - **Breaking (Rust API):** `EventKind::DeviceAdmitted` has the field `person`, `DeviceAsking` has `request` and `over`, `IdentityProvider` has `button`, `Standing` of `paapeos_web::local` has `connected`, and `Service::notifications_screen` takes the requests that wait.
 
 ### Fixed
@@ -39,15 +66,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **A server whose administrator had signed out no longer opens on "Initial setup"** after the update: what they did before is found in the audit log.
 - **An old browser behind a proxy that says http no longer goes round for ever**, a proxy of `trusted_proxies` that says nothing is let through, and the log names the one to correct.
 - **Going back to 0.15.0 signs nobody in again** who had signed out or whose approval was undone, and accounts taken out in Settings no longer keep it from starting.
-- The sign-in page no longer asks for a password once the last user who had one was removed.
-
-### Security
-
-- **A copied cookie of an administrator no longer comes to more by way of a program or a password.** It let a program in that, a day later, gave accounts, raised roles and issued credentials that act; and it could choose the first password of its user. Such a program, or one that came in by its invitation, is refused what asks for a proof, and such a password confirms nothing.
-- Attempts with names of nobody, from a few hundred addresses, no longer shut everybody out for ten minutes, and never take away the count of a user.
-- A page of another site can no longer spend a visitor's attempts at a password.
-- A device is not let in when its approval cannot be noted, since it could not be undone later. It is told to try again, and an invitation is not spent.
-- The first attempt with a name of nobody after a start no longer takes longer than the others.
 
 ## [0.17.0] - 2026-12-25
 
@@ -1113,7 +1131,8 @@ Fixes from a review of the sessions and device sign-in before the release:
 - The kind of a provider's error was lost at the edge of the use cases: a failed section held only text. `Section::Failed` now carries a `Failure` (`kind`, `message`), and the JSON of a failed section gains a `kind` field (`timeout`, `unauthorized`, `not_found`, `unreachable`, `invalid`, `unsupported`, `other`) next to `data`, which keeps the message, so existing clients read it as before. `FailureKind::is_transient` tells what may pass if asked again.
 - ZFS pools are counted once, with the space of their datasets; app titles; texts that read well in the singular and the plural.
 
-[Unreleased]: https://github.com/Mpaape/paapeos/compare/v0.17.0...HEAD
+[Unreleased]: https://github.com/Mpaape/paapeos/compare/v0.18.0...HEAD
+[0.18.0]: https://github.com/Mpaape/paapeos/compare/v0.17.0...v0.18.0
 [0.17.0]: https://github.com/Mpaape/paapeos/compare/v0.16.0...v0.17.0
 [0.16.0]: https://github.com/Mpaape/paapeos/compare/v0.15.0...v0.16.0
 [0.15.0]: https://github.com/Mpaape/paapeos/compare/v0.14.0...v0.15.0
