@@ -2407,9 +2407,10 @@ fn walk_marks(browser: &mut Browser, base: &str) {
     let opens = "[...document.querySelectorAll('#wins .wb [data-kind=app_screen]')].find(b => b.textContent.includes('Para ler'))";
     browser.wait_for("the row of the screen", opens);
     browser.eval(&format!("{opens}.click()"));
+    // The seven it began with, and the two the walk of the form added.
     let marked = |list: &str| {
         format!(
-            "[...document.querySelectorAll('{list}')].length === 7 && document.querySelector('{list}').textContent.startsWith('A fazer')"
+            "[...document.querySelectorAll('{list}')].length === 9 && document.querySelector('{list}').textContent.startsWith('A fazer')"
         )
     };
     browser.wait_for(
