@@ -1462,3 +1462,16 @@ fn the_corners_of_a_screen_with_a_figure_are_8_and_16_in_the_approved_theme() {
     let r = f64::from(approved.corners) / 100.0;
     assert!(10.0 * r + 4.0 >= 8.0, "{r}");
 }
+
+#[test]
+fn no_rule_of_the_shell_asks_the_whole_page_what_it_holds() {
+    // With `#os:has(...)` a browser styles every element of the page again at
+    // each change in a window, and a figure stops while it does. The bar and
+    // the home ask what stands beside them: `#bar:has(~#wins>.fw.on)`.
+    let sheet = include_str!("../assets/shell/shell.css");
+    for (at, _) in sheet.match_indices("#os") {
+        let rule = &sheet[at..];
+        let compound = &rule[..rule.find([' ', '>', '~', '+', '{']).unwrap_or(rule.len())];
+        assert!(!compound.contains(":has("), "{compound}");
+    }
+}

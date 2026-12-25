@@ -321,7 +321,7 @@ template{display:none}
 #os.mobile .group-entry.short .open-section svg {width:12px;height:12px}
 #os.mobile.edit .group-entry.short .open-section {display:none}
 /* The health of the lab is on the bar when it asks for somebody. */
-#os.mobile:is([data-health="up"],[data-health="unknown"]):not(:has(.mapp)) #b-health {display:none}
+#os.mobile:is([data-health="up"],[data-health="unknown"]) #bar:not(:has(~#wins>.mapp)) #b-health {display:none}
 #os.mobile #hint {font-size:12px;top:calc(100% + 6px)}
 #os.mobile .pop .grid {grid-template-columns:repeat(3,minmax(0,92px))}
 #os.mobile .pop .gi {min-width:0}
@@ -1174,10 +1174,10 @@ input[type=color]{width:52px;height:44px;border-radius:calc(10px*var(--r,1));bac
 /* the figure is the night's: a light theme keeps its action's colour here, and nothing else */
 #os[data-base="light"] .fw{color-scheme:dark;--bg:#08070f;--surf:11 10 24;--ink:#f0f4ff;--ink2:#b4bfe6;--ink2s:#b4bfe6;--link:#27e3ff;--focus:#27e3ff;--acc-hi:#27e3ff;--acc-text:#ff8dc2;--fill:rgb(255 255 255/.09);--fill2:rgb(255 255 255/.4);--hover:rgb(255 255 255/.08);
   --card:rgb(11 10 24/.9);--glass:rgb(11 10 24/.94);--line:rgb(180 191 230/.14);--wall:url(/shell/wallpapers/night-city.png)}
-#os[data-base="light"]:has(.fw.on) #bar{color:#f0f4ff}
+#os[data-base="light"] #bar:has(~#wins>.fw.on){color:#f0f4ff}
 .fw{--v:8 7 15;color:var(--ink);background:linear-gradient(180deg,rgb(var(--v)/.62) 0,rgb(var(--v)/.34) 9%,rgb(var(--v)/.4) 44%,rgb(var(--v)/.8) 62%,rgb(var(--v)/.93) 78%,rgb(var(--v)/.97)),var(--wall) 39.6% 0/auto 100% no-repeat,var(--bg)}
-#os:has(.fw.on) #bar{background:none;box-shadow:none}
-#os.desktop:has(.fw.on) #bar{background:rgb(8 7 15/.6)}
+#os #bar:has(~#wins>.fw.on){background:none;box-shadow:none}
+#os.desktop #bar:has(~#wins>.fw.on){background:rgb(8 7 15/.6)}
 #os .fw>.wb{padding:0}
 .fw>.foot:not(.lost){display:none}
 .mapp>.lost{position:static;padding:0 var(--edge) 8px;line-height:20px;text-align:left}.win.fw>.lost{position:absolute;right:24px;bottom:8px}
@@ -1253,7 +1253,7 @@ input[type=color]{width:52px;height:44px;border-radius:calc(10px*var(--r,1));bac
 #bar,#workspace,#dock,#layers,#notice{font-family:Archivo,"Segoe UI",system-ui,sans-serif}
 .ly.still{pointer-events:none;animation:none}
 .ly.still .dv-card,#os.mobile .ly.still{pointer-events:auto}
-#os:has(.dv) #workspace,#os:has(.dv) #notice{visibility:hidden}
+#os :is(#workspace,#notice):has(~#layers .dv){visibility:hidden}
 .dv{--dv-soft:var(--ink2s);--dv-ctl:56px;--dv-pair:124px;--dv-zone:80px;--dv-r:min(8px,calc(8px*var(--r,1) + 4px));position:absolute;left:96px;top:0;bottom:0;width:432px;max-width:calc(100% - 112px);display:flex;flex-direction:column;pointer-events:none;font-size:16px;line-height:24px}
 .dv:focus-visible{outline:none}
 .dv-col{display:flex;flex-direction:column;min-height:0;margin:auto 0;padding:52px 0;pointer-events:none}
@@ -1369,8 +1369,8 @@ input[type=color]{width:52px;height:44px;border-radius:calc(10px*var(--r,1));bac
 #os.mobile #notice{left:24px;right:24px;bottom:108px;width:auto}
 /* with an X beside its action the sentence still fits a phone's width whole */
 #os.mobile #notice:has(.x){gap:8px}
-#os.mobile:has(#notice:not([hidden])) #workspace{bottom:204px}
-#os:has(#notice:not([hidden])) #hint{display:none}
-@media (max-height:800px){#os.mobile:has(#notice:not([hidden])) #workspace .wordmark{display:none}#os.mobile:has(#notice:not([hidden])) #workspace::before{top:0}}
+#os.mobile.told #workspace{bottom:204px}
+#os.told #hint{display:none}
+@media (max-height:800px){#os.mobile.told #workspace .wordmark{display:none}#os.mobile.told #workspace::before{top:0}}
 .n .dv-in{flex:none;padding:0 6px}
 @media (forced-colors:active){.dv-card,.dv-row,.dv-b,.dv-codes button,.dv-code,.dv-field input,.dv-chip,#notice{border:1px solid}}

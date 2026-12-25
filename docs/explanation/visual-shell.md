@@ -275,6 +275,11 @@ With **Motion** at none, on a device that asks for less motion, in a page nobody
 and in a browser without `document.startViewTransition` for what opens and goes back, every
 change is its last state at once.
 
+No rule of `shell.css` has `:has()` on `#os`: with one, a browser styles the whole page
+again at each change in a window, and a movement stops for two or three frames. The bar
+and the home ask what stands beside them (`#bar:has(~#wins>.fw.on)`), or the script sets a
+class on `#os`, as `told` while a line stands under the home.
+
 What a finger does has a button too:
 
 | On a phone | Does | Its button |

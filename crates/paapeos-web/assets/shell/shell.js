@@ -3066,10 +3066,12 @@
     if (act) { const b = h(act.href ? 'a' : 'button', { class: 'dv-in', type: act.href ? null : 'button', href: act.href || null }, act.text); b.addEventListener('click', () => { if (act.go) act.go(b); else { hush(); if (close) close(); } }); el.append(b); }
     if (shut) el.append(shut);
     el.dataset.kind = kind;
-    el.hidden = false;
+    shown(true);
     if (lasts) ends = setTimeout(hush, lasts);
   }
-  function hush() { clearTimeout(ends); line = null; $('#notice').hidden = true; standing(); }
+  /* the home makes room for it by the class `told`: a `#os:has()` would style the whole page anew at each change in a window */
+  function shown(on) { $('#notice').hidden = !on; $('#os').classList.toggle('told', on); }
+  function hush() { clearTimeout(ends); line = null; shown(false); standing(); }
   function approved(one) {
     said.add(one.id);
     notice('approved', 'check', T.approved, one.line, { text: T.undo, go: b => undo(one.id, b) }, 20000);
