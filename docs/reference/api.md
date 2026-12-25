@@ -479,7 +479,7 @@ only the `app` route, and the use case decides what the app may read (see
 | `GET` | `/lang/{code}` | page | public | Choose the interface language (en, es, pt) and go back |
 | `GET` | `/theme/{mode}` | page | public | Choose the theme (auto, light, dark) and go back |
 | `GET` | `/refresh/{state}` | page | public | Turn the automatic refresh of pages on or off for this browser, and go back |
-| `GET` | `/login` | page | public | Sign in (next, why; with: `device`, `server` or `token`), or the initial setup of a new server. In `oidc` mode it answers `302` at a host other than the one the provider comes back to, to the same page there. `why=prove` asks who is signed in to prove who they are, before an account is added |
+| `GET` | `/login` | page | public | Sign in (next, why; with: `device`, `server` or `token`), or the initial setup of a new server. In `oidc` mode it answers `302` at a host other than the one the provider comes back to, to the same page there. `why=prove` asks who is signed in to prove who they are, before an account is added or a program is approved as an administrator |
 | `POST` | `/login` | page | public | Sign in form (name and password, or token; next, remember): sets an HttpOnly session cookie |
 | `GET` | `/password` | page | act | Where a signed-in user chooses their password (ADR 89) |
 | `POST` | `/password` | page | act | Keeps the new password of the signed-in user (form: csrf, current, password, next); same site only |
