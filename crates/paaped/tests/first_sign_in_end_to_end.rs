@@ -793,3 +793,22 @@ async fn a_browser_that_signed_out_is_nobody_until_it_comes_back() {
     copy.cookies = before;
     assert_eq!(copy.open("/api/v1/whoami").await.0, 401);
 }
+
+/// With no token in the file, whoever is let in is kept in the state: without
+/// one nobody could sign in, and the server says so instead of starting.
+#[test]
+fn a_server_with_neither_a_token_nor_a_state_does_not_start() {
+    let dir = TempDir::new("no-way-in");
+    let config = dir.path().join("config.toml");
+    std::fs::write(&config, "[auth]\nmode = \"token\"\n").unwrap();
+    let checked = Command::new(env!("CARGO_BIN_EXE_paaped"))
+        .arg("--config")
+        .arg(&config)
+        .arg("--check")
+        .stdin(Stdio::null())
+        .output()
+        .unwrap();
+    let said = String::from_utf8_lossy(&checked.stderr).into_owned();
+    assert!(!checked.status.success(), "{said}");
+    assert!(said.contains("Set [state] path"), "{said}");
+}
