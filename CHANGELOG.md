@@ -37,6 +37,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- Giving a role above member to somebody who signs in by themselves, with an account at the provider or with a token of the file, asks for the same proof as giving the account: a copied cookie of an administrator cannot do it.
 - The Android application's own pages have the look of the server's page of signing in, and say in one sentence that a request was refused, expired or answered with another code. A device whose access was removed is told so.
 - **Breaking (Rust API):** `DeviceRefusalBody` has the field `mismatch`. In `paapeos_desktop`, `Pending` and `Screen::SignIn` have `verification`. `SignInError` has the variant `Mismatch`.
 - **Signing out on a remembered browser keeps the device known** ([how to](docs/how-to/stay-signed-in.md)): its sign-in page shows who and which device, with one button to come back, until the same limit as before. **Sign out and forget this device** is beside it.
