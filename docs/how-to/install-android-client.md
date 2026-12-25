@@ -1,7 +1,7 @@
 # Install the Android client
 
 The Android client opens the paapeOS shell in the phone's system WebView.
-It uses the same server and device sign-in as the other clients. The app
+You sign in with your name and your password, as in the browser. The app
 requires Android 9 (API 28) or later and a 64-bit ARM or x86-64 processor.
 
 The server must serve that shell, which is off by default: set `shell = true`
@@ -32,7 +32,7 @@ in `[server]`.
 
 **If you have a debug build, remove it first.** It is signed with another
 key, so Android refuses to install the release over it. Removing it forgets
-the sign-in: the phone has to be approved once more.
+the sign-in: you sign in once more.
 
 To check a package before installing it, see
 [Verify a release](verify-a-release.md#check-an-android-package).
@@ -61,17 +61,26 @@ When multiple devices are connected, use `adb -s <serial>` for each command.
 
 ## Sign in and open a service
 
-Open paapeOS on the phone and give the app the HTTPS address of your server.
-To sign in with a single-use invitation, make an invitation from an already
-signed-in device and scan its QR code with the phone's camera or QR reader.
-The link opens in the phone's browser: press **Open in the
-application** there. The app shows the invitation; confirm the sign-in in
-it. Nothing is used up until you do. There is no API token to type.
+1. Open paapeOS on the phone and give the app the HTTPS address of your
+   server.
+2. Type your name and your password, and press **Sign in**. No other device is
+   needed. The page says which server they go to.
 
-Without an invitation:
+The shell opens. The eye in the field shows the password you typed. The app
+keeps the name for the next time, and never the password: the phone's password
+manager can keep both and fill them in.
 
-1. Give your name. It is asked once and kept for the next time. The page says
-   which server it goes to: check it when a link brought you there.
+A wrong name or password is said on the page, without which of the two. After
+ten wrong attempts in ten minutes the page says how long to wait.
+
+The app asks for a password once some user of the server has one. If you have
+none yet, or forgot it, come in one of the ways below and [choose
+one](sign-in-on-a-new-device.md#with-your-name-and-your-password).
+
+### With another device
+
+1. Type your name and press **Sign in with another device**. Where no user has
+   a password, the page asks for the name alone.
 2. The application shows a verification code: two digits on the local network,
    six from anywhere else. Give it to the administrator, who approves the
    request on a device that is already signed in
@@ -85,13 +94,20 @@ The application goes on by itself once the request is approved. A request
 lasts five minutes and takes one answer: refused, expired or answered with
 another code, the page says which, and **Request again** makes a new one.
 
-A link of the server's own page can open the application with its address
-(`paapeos://<server>/`). Any page can hold such a link, so the application
-treats the address as one a stranger typed: it shows it, and sends your name
-only when you press the button.
+You may leave the application while the request waits. It asks the server as
+soon as you come back, and goes on with the same request if Android ended it
+meanwhile. Come back within the five minutes: an approval that nobody collects
+expires with its request.
 
-The page offers the app only on Android and at an HTTPS address, the only
-kind the app accepts. The browser cannot tell the page whether the app is
+### With an invitation
+
+Make an invitation from an already signed-in device and scan its QR code with
+the phone's camera or QR reader. The link opens in the phone's browser: press
+**Open in the application** there. The app shows the invitation; confirm the
+sign-in in it. Nothing is used up until you do. There is no API token to type.
+
+The page of the invitation offers the app only on Android and at an HTTPS
+address, the only kind the app accepts. The browser cannot tell the page whether the app is
 installed: without it, the phone may open its app store, so go back and
 press **Get the application** to download it from the server, when it keeps
 it, or **Sign in with the browser** instead. The page keeps
@@ -100,16 +116,23 @@ lasts. Sharing the
 link to paapeOS, or pasting it into the app, works too, as long as it is
 the whole link: the page takes the secret off the browser's address bar.
 
-The application's own pages are in the system's language (English, Spanish
-or Portuguese; English otherwise).
+### The server's address
 
-The shell opens after sign-in. The application remembers the server's
-address: the next time it goes straight there. When the server does not
+A link of the server's own page can open the application with its address
+(`paapeos://<server>/`). Any page can hold such a link, so the application
+treats the address as one a stranger typed: it shows it, and asks for your
+password, or sends your name, only after you press the button.
+
+The application remembers the address of the server you sign in to: the next
+time it goes straight there. When the server does not
 answer, the application says so with a short code, asks again by itself and
 opens the shell when the server is back; **Change the server** leads to the
 form. When something else fails, or after the application ended by itself, it
 offers a [report](read-reports.md#from-the-other-applications) for your own
 server.
+
+The application's own pages are in the system's language (English, Spanish
+or Portuguese; English otherwise).
 
 If the app says that the visual shell is off, the sign-in worked, and the
 server does not serve the pages the app shows. Set `shell = true` in

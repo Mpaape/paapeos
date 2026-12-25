@@ -10,6 +10,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Added
 
 - **Sign in with your name and a password** ([how to](docs/how-to/sign-in-on-a-new-device.md), [ADR 89](docs/adr/0089-a-name-and-a-password.md)), with no other device: in the browser, in the applications, and for programs at `POST /api/v1/session/password`. Whoever is let in without one is offered **Create password**; `/password` changes it, and `paaped password --user NAME` sets it on the server. It is kept as an Argon2id hash, and attempts are limited by address and by user.
+- **The Android and desktop applications ask for your name and your password** ([Android](docs/how-to/install-android-client.md#sign-in-and-open-a-service), [desktop](docs/how-to/run-the-desktop-client.md#the-first-time)) where a user of the server has a password. A phone's password manager can fill them in and keep them, and **Sign in with another device** is one button below.
 - On a phone with Android, the sign-in page offers the paapeOS application at the top: one tap downloads it and shows the steps to install it.
 - **Sign in from the applications with the verification code** ([ADR 86](docs/adr/0086-signing-in-without-a-token.md), [Android](docs/how-to/install-android-client.md#sign-in-and-open-a-service), [television](docs/how-to/try-the-tv-prototype.md#signing-in)). The Android application asks your name once, shows the code large, and **Continue in the browser** opens its request in the phone's browser, where you sign in as your server offers and approve it, a member on the local network by choosing the code among three; **Back to the application** returns. The television asks for access by itself when it opens, shows the code beside the QR code, and asks again when nobody answered, for an hour. The desktop application and `paapeos login` show the code beside the one they had. All of them still sign in on an older server.
 - The Android application opens with a server's address from a link of that server's page (`paapeos://<server>/`). It shows the address, and sends your name only when you press the button.
@@ -38,6 +39,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- **Breaking (Rust API):** in `paapeos_desktop`, `Start::SignIn` and `Screen::SignIn` have the field `password`, and `signin::wait` takes a `Wake`. In `paapeos_client`, `approval::wait_with` takes the time that passed.
 - Giving a role above member to somebody who signs in by themselves, with an account at the provider or with a token of the file, asks for the same proof as giving the account: a copied cookie of an administrator cannot do it.
 - The application's icon belongs to the look of the rest: the letter of the wordmark, with its cyan and magenta edges, in front of the red moon, on the dark ground. It is the same in the browser's tab, the installed web application, the desktop program and its installers, the site, and the pictures of the television's packages. The Android client, which had no icon of its own, has it too: cut to the launcher's shape, in one colour where the launcher paints icons so, and on the screen shown while it starts.
 - The Android application's own pages have the look of the server's page of signing in, and say in one sentence that a request was refused, expired or answered with another code. A device whose access was removed is told so.
@@ -68,6 +70,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **An approval given while the application was away is collected** ([Android](docs/how-to/install-android-client.md#with-another-device)). Android takes the network from an application you leave, and that ended the wait: the approval was lost and another code was asked for. The wait now lasts as long as the code, asks the server as soon as you come back, and goes on with the same request after Android ended the application. The desktop application and `paapeos login` no longer give up either when the network is away.
+- The Android application stays where it was when its window is split or made small, or when the dark theme begins: it went back to its first page, and the code or the shell was gone.
 - **Signing in over plain http no longer fails in silence**: a server without https says so in the place of the form, with the lines to configure, and a browser that refused the cookie is told which address to allow. The page came back the same before.
 - `paapeos app show` lists what the app asks for, with each action's id and label. It listed only what was granted, so nobody could read from it what to grant.
 - **The first tag of a new app is not refused for an empty changelog**: the `CHANGELOG.md` that `paapeos app new` writes has a line under `[Unreleased]` to move under the version. It had none, and the release refuses a version of which the changelog says nothing.

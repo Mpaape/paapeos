@@ -3432,7 +3432,7 @@
 "desktop.signin.check" = "Apruébalo solo si esta ventana muestra el mismo código, y dale un nombre que reconozcas, como desktop."
 "desktop.signin.waiting" = "Esperando la aprobación; el código caduca en {minutes} min…"
 "desktop.kept.title" = "Has entrado"
-"desktop.kept.run_only" = "Este sistema no tiene una bóveda donde guardar la credencial, así que vale solo hasta que se cierre esta ventana: la próxima vez habrá que aprobarla otra vez."
+"desktop.kept.run_only" = "Este sistema no tiene una bóveda donde guardar la credencial, así que vale solo hasta que se cierre esta ventana: la próxima vez habrá que entrar otra vez."
 "desktop.continue" = "Continuar"
 "desktop.problem.title" = "paapeOS no se abrió"
 "desktop.problem.retry" = "Reintentar"

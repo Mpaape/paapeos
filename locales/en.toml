@@ -3432,7 +3432,7 @@
 "desktop.signin.check" = "Approve it only if this window shows the same code, and give it a name you will recognise, such as desktop."
 "desktop.signin.waiting" = "Waiting for approval; the code expires in {minutes} min…"
 "desktop.kept.title" = "Signed in"
-"desktop.kept.run_only" = "This system has no vault to keep the credential in, so it is kept only until this window closes: you will be asked to approve it again next time."
+"desktop.kept.run_only" = "This system has no vault to keep the credential in, so it is kept only until this window closes: you will be asked to sign in again next time."
 "desktop.continue" = "Continue"
 "desktop.problem.title" = "paapeOS cannot open"
 "desktop.problem.retry" = "Try again"
