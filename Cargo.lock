@@ -3470,7 +3470,7 @@ dependencies = [
 
 [[package]]
 name = "paaped"
-version = "0.15.0"
+version = "0.16.0"
 dependencies = [
  "anyhow",
  "axum",
@@ -3506,7 +3506,7 @@ dependencies = [
 
 [[package]]
 name = "paapeos-agent"
-version = "0.15.0"
+version = "0.16.0"
 dependencies = [
  "anyhow",
  "axum",
@@ -3537,7 +3537,7 @@ dependencies = [
 
 [[package]]
 name = "paapeos-android"
-version = "0.15.0"
+version = "0.16.0"
 dependencies = [
  "axum",
  "getrandom 0.4.4",
@@ -3564,7 +3564,7 @@ dependencies = [
 
 [[package]]
 name = "paapeos-app"
-version = "0.15.0"
+version = "0.16.0"
 dependencies = [
  "argon2",
  "async-trait",
@@ -3590,7 +3590,7 @@ dependencies = [
 
 [[package]]
 name = "paapeos-app-sdk"
-version = "0.15.0"
+version = "0.16.0"
 dependencies = [
  "axum",
  "paapeos-core",
@@ -3604,7 +3604,7 @@ dependencies = [
 
 [[package]]
 name = "paapeos-cli"
-version = "0.15.0"
+version = "0.16.0"
 dependencies = [
  "axum",
  "clap",
@@ -3646,7 +3646,7 @@ dependencies = [
 
 [[package]]
 name = "paapeos-client"
-version = "0.15.0"
+version = "0.16.0"
 dependencies = [
  "axum",
  "paapeos-app",
@@ -3664,7 +3664,7 @@ dependencies = [
 
 [[package]]
 name = "paapeos-core"
-version = "0.15.0"
+version = "0.16.0"
 dependencies = [
  "async-trait",
  "icu_normalizer",
@@ -3680,7 +3680,7 @@ dependencies = [
 
 [[package]]
 name = "paapeos-desktop"
-version = "0.15.0"
+version = "0.16.0"
 dependencies = [
  "axum",
  "clap",
@@ -3714,11 +3714,11 @@ dependencies = [
 
 [[package]]
 name = "paapeos-docs"
-version = "0.15.0"
+version = "0.16.0"
 
 [[package]]
 name = "paapeos-example-rss-kernel"
-version = "0.15.0"
+version = "0.16.0"
 dependencies = [
  "async-trait",
  "paapeos-core",
@@ -3727,7 +3727,7 @@ dependencies = [
 
 [[package]]
 name = "paapeos-example-rss-reader"
-version = "0.15.0"
+version = "0.16.0"
 dependencies = [
  "async-trait",
  "axum",
@@ -3741,7 +3741,7 @@ dependencies = [
 
 [[package]]
 name = "paapeos-provenance"
-version = "0.15.0"
+version = "0.16.0"
 dependencies = [
  "base64 0.23.1",
  "p256",
@@ -3757,7 +3757,7 @@ dependencies = [
 
 [[package]]
 name = "paapeos-providers"
-version = "0.15.0"
+version = "0.16.0"
 dependencies = [
  "async-trait",
  "auditable-info",
@@ -3803,7 +3803,7 @@ dependencies = [
 
 [[package]]
 name = "paapeos-release"
-version = "0.15.0"
+version = "0.16.0"
 dependencies = [
  "clap",
  "paapeos-core",
@@ -3816,7 +3816,7 @@ dependencies = [
 
 [[package]]
 name = "paapeos-service"
-version = "0.15.0"
+version = "0.16.0"
 dependencies = [
  "tempfile",
  "thiserror 2.0.21",
@@ -3825,7 +3825,7 @@ dependencies = [
 
 [[package]]
 name = "paapeos-store"
-version = "0.15.0"
+version = "0.16.0"
 dependencies = [
  "paapeos-core",
  "redb",
@@ -3839,7 +3839,7 @@ dependencies = [
 
 [[package]]
 name = "paapeos-tv"
-version = "0.15.0"
+version = "0.16.0"
 dependencies = [
  "base64 0.23.1",
  "js-sys",
@@ -3854,7 +3854,7 @@ dependencies = [
 
 [[package]]
 name = "paapeos-tv-tls"
-version = "0.15.0"
+version = "0.16.0"
 dependencies = [
  "httparse",
  "ring",
@@ -3868,7 +3868,7 @@ dependencies = [
 
 [[package]]
 name = "paapeos-web"
-version = "0.15.0"
+version = "0.16.0"
 dependencies = [
  "axum",
  "base64 0.23.1",
