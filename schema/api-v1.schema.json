@@ -122,6 +122,11 @@
           "type": "string"
         },
         {
+          "const": "sign_in",
+          "description": "An application that is to ask for this server's sign-in and can be\nreached without it (ADR 85).",
+          "type": "string"
+        },
+        {
           "const": "other",
           "description": "A kind this build does not know, sent by a newer server. The kernel\nnever uses it.",
           "type": "string"
@@ -2155,6 +2160,13 @@
         {
           "description": "A device was let in for a person. This private notification is\nwritten only to that person's centre, never to the event log.",
           "properties": {
+            "approval": {
+              "description": "What names the approval, to undo it with (ADR 86); absent from a\nnotice that offers nothing.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
             "by": {
               "description": "The operator who admitted the device.",
               "type": "string"
@@ -2170,6 +2182,13 @@
             "kind": {
               "const": "device_admitted",
               "type": "string"
+            },
+            "person": {
+              "description": "Whom it was let in for, as people read the name; absent from the\nnotice to that person. The sentence is written from these parts\nwhen it is read, in the reader's language.",
+              "type": [
+                "string",
+                "null"
+              ]
             },
             "subject": {
               "description": "The notice's title, in the server's language.",
@@ -2187,6 +2206,89 @@
             "by",
             "device",
             "from"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "A device asks to be let in (ADR 86). Written only to the centres of\nwho may answer, never to the event log. It is answered on `/device`.",
+          "properties": {
+            "device": {
+              "description": "The device that asks, by its rough name.",
+              "type": "string"
+            },
+            "from": {
+              "description": "Where it asks from.",
+              "type": "string"
+            },
+            "kind": {
+              "const": "device_asking",
+              "type": "string"
+            },
+            "over": {
+              "default": false,
+              "description": "Whether it waits for nobody any more: it was answered, or it\nended. Said when the notice is read, never stored.",
+              "type": "boolean"
+            },
+            "request": {
+              "description": "Which request it is; absent from a notice stored before it was\ntold.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "text": {
+              "description": "The notice, in the server's language.",
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind",
+            "text",
+            "device",
+            "from"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "The password of a user was chosen, changed or taken back (ADR 89).\nWritten only to that user's centre, never to the event log.",
+          "properties": {
+            "by": {
+              "description": "Who did it, when it was not its user: `server` for the server's\nown command, or who took it back. Empty for its user.",
+              "type": "string"
+            },
+            "device": {
+              "description": "The device it was done on, by its rough name; of one that was\ntaken back, the device it was chosen on. Empty for the server's\nown command.",
+              "type": "string"
+            },
+            "from": {
+              "description": "Where that device was; empty for the server's own command, and\nfor one that was taken back.",
+              "type": "string"
+            },
+            "kind": {
+              "const": "password_changed",
+              "type": "string"
+            },
+            "subject": {
+              "description": "The notice's title, in the server's language.",
+              "type": "string"
+            },
+            "text": {
+              "description": "What was done to it, by whom and from where, in the server's\nlanguage. Both are written from the parts when they are read, in\nthe reader's.",
+              "type": "string"
+            },
+            "what": {
+              "$ref": "#/$defs/PasswordChange",
+              "description": "What was done to it."
+            }
+          },
+          "required": [
+            "kind",
+            "subject",
+            "text",
+            "what",
+            "device",
+            "from",
+            "by"
           ],
           "type": "object"
         },
@@ -3173,6 +3275,31 @@
       ],
       "type": "object"
     },
+    "PasswordChange": {
+      "description": "What was done to a user's password.",
+      "oneOf": [
+        {
+          "const": "created",
+          "description": "They had none.",
+          "type": "string"
+        },
+        {
+          "const": "changed",
+          "description": "Another one took the place of the one they had.",
+          "type": "string"
+        },
+        {
+          "const": "removed",
+          "description": "It was taken back with the approval of the device it was chosen on.",
+          "type": "string"
+        },
+        {
+          "const": "unknown",
+          "description": "A word of a newer server.",
+          "type": "string"
+        }
+      ]
+    },
     "Picture": {
       "description": "A picture an app shows on a [`Card`] (ADR 87). The app names it by `id`;\nthe kernel writes `path`, which is the only address a front end reads.",
       "properties": {
@@ -3389,6 +3516,11 @@
         {
           "const": "people",
           "description": "Who signs in: sessions, devices, credentials.",
+          "type": "string"
+        },
+        {
+          "const": "sign_in",
+          "description": "The applications a reverse proxy asks this server about (ADR 85).",
           "type": "string"
         },
         {
