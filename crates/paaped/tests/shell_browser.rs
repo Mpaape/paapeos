@@ -3618,7 +3618,7 @@ fn an_android_phone_installs_the_application_before_signing_in() {
     browser.held = (204, "");
     browser.hold(&["https://github.com/*"]);
     browser.open(&format!("{}/login?with=device", lab.url));
-    browser.click("the application", ".last a.on-phone[href^='/get']");
+    browser.click("the application", "a.offer[href^='/get']");
     let title = "Instalar o aplicativo";
     arrives(&mut browser, title, ".acts .button.primary");
     browser.wait_for(
@@ -4062,10 +4062,33 @@ fn a_home_lets_devices_and_users_in_and_comes_back_with_one_gesture() {
             );
             home.click("its X", ".dv-add .x");
         }
+        if phone {
+            stands_on_its_measures(&mut home);
+        }
         walk_a_request(&mut home, &mut other, &lab.url, (width, height), phone);
         walk_another_device(&mut home, &mut other, (width, height));
         walk_an_invitation(&mut home, &mut other, (width, height));
         walk_out_and_back(&mut home, (width, height));
+    }
+}
+
+/// The home on a phone has the measures of the pages before it: 24 on each
+/// side, 56 for the search, 64 for a group and 72 for the dock; and the
+/// wordmark, where it stands, is below the whole head of the figure.
+fn stands_on_its_measures(home: &mut Browser) {
+    let measured = "(() => { const r = q => document.querySelector(q).getBoundingClientRect(); \
+        const mark = r('#workspace .wordmark'), w = innerWidth; \
+        return JSON.stringify([ \
+          ...['.finder', '#pages', '#dock'].flatMap(q => [r(q).left, w - r(q).right]), \
+          r('.finder').height, r('.group-entry').height, r('#dock').height, \
+          mark.height === 0 || mark.top >= innerHeight * .847 * 290 / 941 - 1, \
+          getComputedStyle(document.querySelector('.finder')).fontFamily.startsWith('Archivo')]); })()";
+    for (width, height, group) in [(390, 844, 64), (360, 640, 52), (360, 740, 64)] {
+        home.emulate(width, height, true, false);
+        home.wait_for("the phone's home", "document.querySelector('#os.mobile')");
+        let wanted = format!("[24,24,24,24,24,24,56,{group},72,true,true]");
+        assert_eq!(home.eval(measured), wanted.as_str(), "{width} by {height}");
+        home.shot(&format!("{width}x{height}-home"));
     }
 }
 
@@ -4262,8 +4285,8 @@ fn walk_an_invitation(home: &mut Browser, other: &mut Browser, size: (u32, u32))
         "document.querySelector('.dv-made .dv-qr')",
     );
     panel_in_sight(home, "invited", size);
+    // It stays there until somebody uses it.
     let link = given(home);
-    home.click("its X", ".dv-made .x");
     other.call("Network.clearBrowserCookies", serde_json::json!({}));
     other.open("about:blank");
     other.wait_for("a blank page", "location.href === 'about:blank'");
@@ -4283,18 +4306,20 @@ fn walk_an_invitation(home: &mut Browser, other: &mut Browser, size: (u32, u32))
         "the home of who was invited",
         "location.pathname === '/shell'",
     );
+    home.wait_for(
+        "the line in the place of a used invitation",
+        &format!(
+            "!document.querySelector('.dv-made') \
+             && document.querySelector('#notice[data-kind=approved]:not([hidden])')?.innerText.includes('{name} · Membro')"
+        ),
+    );
 }
 
 fn walk_out_and_back(home: &mut Browser, size: (u32, u32)) {
     if size.0 < 721 {
-        // A phone's bar has no menu: it is in Settings.
-        home.eval("paapeosShell.open('settings')");
-        home.click("the account", "#wins .sb[data-cat='account']");
-        home.wait_for(
-            "the account",
-            "document.querySelector('#wins [data-pane=\"account\"]:not([hidden])')",
-        );
-        home.click("Sign out", "#wins [data-pane='account'] form button");
+        // A phone's bar has no menu: it is in "All apps", under the system's.
+        home.click("All apps", "#dock [data-sys='launcher']");
+        home.click("Sign out", ".lp form[action='/logout'] button");
     } else {
         home.click("the menu", "#b-brand");
         home.click("Sign out", ".menu form[action='/logout'] button");
