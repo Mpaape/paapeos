@@ -1118,7 +1118,7 @@ table names is refused:
 | `name` | string | the host | Its name on the sign-in page, 1 to 60 characters. People who have not signed in read it. |
 | `link`, `service`, `app` | string | exactly one | Whose rule of [`[access]`](#access) decides: the slug of an `[[apps]]` entry, the id of a service, or the id of an installed app. Whoever is granted `open` or more gets in. An `app` must have its rule, `[access.apps.<id>]`, written. |
 | `skip` | list of strings | `[]` | Paths the application checks by itself, such as `["/api/"]`: each starts and ends with `/`. **They are let through for anybody.** `"/"` alone is refused. |
-| `identity_headers` | boolean | `false` | Tell the application who asks: `Remote-User` (the name), `Remote-Name` (the name people read) and `Remote-Groups` (`operator`, `viewer` or `member`). What is not ASCII is percent-encoded. |
+| `identity_headers` | boolean | `false` | Tell the application who asks: `Remote-User` (the name), `Remote-Name` (the name people read) and `Remote-Groups` (`operator`, `viewer` or `member`), and `Remote-Email` for who has an account at the identity provider. What is not ASCII is percent-encoded. |
 
 The server refuses to start, and `--check` fails, when:
 

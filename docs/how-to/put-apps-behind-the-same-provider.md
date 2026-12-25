@@ -375,6 +375,7 @@ auth_request_set $paapeos_cookie $upstream_http_set_cookie;
 auth_request_set $paapeos_user $upstream_http_remote_user;
 auth_request_set $paapeos_name $upstream_http_remote_name;
 auth_request_set $paapeos_groups $upstream_http_remote_groups;
+auth_request_set $paapeos_email $upstream_http_remote_email;
 error_page 401 = @paapeos_sign_in;
 
 location @paapeos_sign_in {
@@ -398,7 +399,7 @@ In each location that passes requests to the application:
 proxy_set_header Remote-User $paapeos_user;
 proxy_set_header Remote-Name $paapeos_name;
 proxy_set_header Remote-Groups $paapeos_groups;
-proxy_set_header Remote-Email "";
+proxy_set_header Remote-Email $paapeos_email;
 proxy_set_header Remote_User "";
 proxy_set_header Remote_Name "";
 proxy_set_header Remote_Groups "";

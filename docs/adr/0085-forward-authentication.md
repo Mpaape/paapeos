@@ -80,7 +80,8 @@ device, and what each person may open.
    then would be simpler and would let a revoked session in for a while.
 
 9. **The application is told a name only when asked to be.** With
-   `identity_headers`, `Remote-User`, `Remote-Name` and `Remote-Groups` go with
+   `identity_headers`, `Remote-User`, `Remote-Name`, `Remote-Groups` and, for who
+   has an account at the identity provider, `Remote-Email` go with
    a `200`. The proxy must remove them from what the browser sent.
 
 ## What is seen
