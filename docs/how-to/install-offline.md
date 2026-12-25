@@ -16,8 +16,8 @@ Each release carries the image as an archive per architecture,
 2. Load it where the container runtime can see it:
 
    ```sh
-   docker load -i paapeos-image-0.18.0-amd64.tar          # Docker
-   k3s ctr images import paapeos-image-0.18.0-amd64.tar   # k3s, on every node
+   docker load -i paapeos-image-0.18.1-amd64.tar          # Docker
+   k3s ctr images import paapeos-image-0.18.1-amd64.tar   # k3s, on every node
    ```
 
    On other Kubernetes distributions, import it with the node's runtime
