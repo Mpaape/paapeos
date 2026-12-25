@@ -367,14 +367,10 @@ closed to members until it says otherwise. Those routes are: `POST /logout`,
 `GET /credentials`, `POST /credentials`, `POST /credentials/revoke`,
 `/api/v1/credentials` (`GET`, `POST`) and `DELETE /api/v1/credentials/{id}`
 (a person's own programs, [ADR 52](../adr/0052-what-a-program-of-ones-own-reads.md)),
-<<<<<<< HEAD
-`GET /sections/{id}`, `GET /apps/{id}/screens/{widget}`, `GET /api/v1/whoami`, `POST /api/v1/device/approve`, `POST /api/v1/device/lookup`, `GET /api/v1/sessions`,
-=======
-`GET /sections/{id}`, `GET /api/v1/whoami`, `POST /api/v1/device/approve`, `POST /api/v1/device/lookup`,
+`GET /sections/{id}`, `GET /apps/{id}/screens/{widget}`, `GET /api/v1/whoami`, `POST /api/v1/device/approve`, `POST /api/v1/device/lookup`,
 `/api/v1/device/requests` (`GET`), `/api/v1/device/requests/{id}` (`GET`, `POST`),
 `POST /api/v1/device/approvals/{id}/undo`, `/api/v1/device/offer` (`POST`, `DELETE`),
 `POST /sessions/approves`, `GET /api/v1/sessions`,
->>>>>>> origin/feat/next
 `DELETE /api/v1/sessions/{id}`, `GET /api/v1/ui/{module}`,
 `GET /api/v1/sections`, `GET /api/v1/sections/{id}/apps`, `GET /api/v1/sections/{id}/data`, `GET /api/v1/sections/{id}/screen`,
 `GET /api/v1/apps/installed/{id}/screens/{widget}`, `GET /api/v1/apps/search`,

@@ -76,11 +76,8 @@ a new status.
 | [67](0067-apps-live-in-repositories-of-their-own.md) | Apps live in repositories of their own | 2026-12-23 | Proposed |
 | [84](0084-provider-accounts-belong-to-people.md) | An account of the identity provider belongs to a person | 2026-12-23 | Proposed |
 | [85](0085-forward-authentication.md) | One sign-in for the applications behind the reverse proxy | 2026-12-23 | Proposed |
-<<<<<<< HEAD
-| [87](0087-the-screen-language-of-an-app.md) | One screen language for apps: places, fields and marks | 2026-12-23 | Proposed |
-=======
 | [86](0086-signing-in-without-a-token.md) | Signing in without a token: the verification code, the server's own approval, and what a device may be given | 2026-12-24 | Accepted |
->>>>>>> origin/feat/next
+| [87](0087-the-screen-language-of-an-app.md) | One screen language for apps: places, fields and marks | 2026-12-23 | Proposed |
 
 ## Writing a new record
 
