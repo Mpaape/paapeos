@@ -2,8 +2,9 @@
 //! everybody else is told, and how a user comes to have one.
 
 use super::gate_ways_tests::asked;
+use super::home_tests::{asks, Home};
 use super::*;
-use paapeos_app::passwords::TRIES_PER_PLACE;
+use paapeos_app::passwords::{TRIES_PER_PLACE, TRIES_PER_USER};
 use paapeos_core::ports::SessionStore;
 
 const NEAR: &str = "10.0.0.7:4000";
@@ -230,12 +231,12 @@ async fn whoever_was_let_in_chooses_a_password_and_needs_nobody_after() {
         ("content-type", "application/json"),
         ("authorization", bearer.as_str()),
     ];
-    let whom = serde_json::json!({"person": "bo"}).to_string();
+    let whom = serde_json::json!({"person": "ana"}).to_string();
     let invited = call_from(&server, OPERATOR_AT, "POST", INVITE, &headers, &whom).await;
     let url = invited.json()["url"].as_str().unwrap().to_string();
     let pressed = press(&server, url.split_once('#').unwrap().1).await;
     assert_eq!(pressed.status, StatusCode::SEE_OTHER, "{}", pressed.body);
-    assert_eq!(pressed.location(), "/password?next=/&sent=1");
+    assert_eq!(pressed.location(), "/password?next=/sessions&sent=1");
     let (cookie, _) = pressed.cookie(auth::SESSION_COOKIE).unwrap();
     let asked = page(&server, "/password?next=/", &cookie).await.body;
     assert!(asked.contains("Create password"), "{asked}");
@@ -266,14 +267,14 @@ async fn whoever_was_let_in_chooses_a_password_and_needs_nobody_after() {
     }
     let saved = save(GOOD, csrf).await;
     assert_eq!(saved.status, StatusCode::SEE_OTHER, "{}", saved.body);
-    assert_eq!(saved.location(), "/");
+    assert_eq!(saved.location(), "/sessions");
     // On another device, alone.
-    let entered = types(&server, "10.0.0.9:4000", "bo", GOOD).await;
+    let entered = types(&server, "10.0.0.9:4000", "ana", GOOD).await;
     assert_eq!(entered.status, StatusCode::SEE_OTHER, "{}", entered.body);
     let audit = store.recent(50).await.unwrap();
     assert!(audit
         .iter()
-        .any(|event| event.action == "password.set" && event.actor == "bo"));
+        .any(|event| event.action == "password.set" && event.actor == "ana"));
     assert!(!format!("{audit:?}").contains(GOOD));
 }
 
@@ -471,4 +472,228 @@ async fn the_offer_of_a_password_comes_before_the_home_by_any_of_its_addresses()
         let enters = page(&server, "/login/device", &waits).await;
         assert!(enters.location().starts_with(to), "{}", enters.location());
     }
+}
+
+/// A browser that asked as `name` is let in by `home` with `how`: its
+/// session, where it was sent, and the id that undoes it.
+async fn let_in(server: &Router, home: &Home<'_>, name: &str, how: Value) -> [String; 3] {
+    let (waiting, code) = asks(server, &format!("name={name}")).await;
+    let id = home.look().await["requests"][0]["id"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    let mut body = how;
+    body["answer"] = code.into();
+    let given = home.answer(&id, body).await;
+    assert_eq!(given.status, StatusCode::OK, "{}", given.body);
+    let entered = page(server, "/login/device", &waiting).await;
+    let (cookie, _) = entered.cookie(auth::SESSION_COOKIE).expect("signed in");
+    [cookie, entered.location().to_string(), id]
+}
+
+/// What the page of the password and its form answer to `cookie`.
+async fn chooses(server: &Router, cookie: &str, fields: &str) -> (Answer, Answer) {
+    let shown = page(server, "/password", cookie).await;
+    let csrf = csrf_in(&page(server, "/sessions", cookie).await.body);
+    let headers = [("cookie", cookie), FORM, SECURE_PAGE];
+    let body = format!("csrf={csrf}&{fields}");
+    let sent = call_from(server, NEAR, "POST", "/password", &headers, &body).await;
+    (shown, sent)
+}
+
+/// A password signs in with all that its user may do. A device that was let
+/// in with less, or that another one let in today to read the whole system,
+/// would make itself more with one.
+#[tokio::test]
+async fn a_device_with_less_than_its_user_never_chooses_their_password() {
+    let as_a_member = serde_json::json!({"user": "me", "role": "member"});
+    let today = serde_json::json!({});
+    for (why, how) in [("as a member", as_a_member), ("on its first day", today)] {
+        // Neither the first one, nor another in the place of one they have.
+        for has in [false, true] {
+            let store = Arc::new(MemoryStore::default());
+            let server = lab(&store).await;
+            let (phone, _) = sign_in(&server, OPERATOR, PHONE, true).await;
+            let home = Home::of(&server, &phone).await;
+            if has {
+                give(&server, "phone", "the one they have").await;
+            }
+            let [cookie, sent_to, _] = let_in(&server, &home, "phone", how.clone()).await;
+            assert!(!sent_to.contains("/password"), "{why}: {sent_to}");
+            let devices = page(&server, "/sessions", &cookie).await.body;
+            assert!(!devices.contains("href=\"/password\""), "{why}");
+            let new = "password=a+long+walk+home&current=a+long+walk+home";
+            let (shown, sent) = chooses(&server, &cookie, new).await;
+            assert_eq!(shown.status, StatusCode::SEE_OTHER, "{why}");
+            assert_eq!(sent.status, StatusCode::SEE_OTHER, "{why}");
+            let tried = types(&server, NEAR, "phone", GOOD).await;
+            assert_eq!(tried.status, StatusCode::UNAUTHORIZED, "{why}");
+            let kept = types(&server, NEAR, "phone", "the one they have").await;
+            assert_eq!(kept.status == StatusCode::SEE_OTHER, has, "{why}");
+        }
+    }
+}
+
+/// Undoing an approval undoes the way in that its device made for itself.
+#[tokio::test]
+async fn an_undone_device_keeps_no_password_and_nothing_opened_with_it() {
+    let store = Arc::new(MemoryStore::default());
+    let server = lab(&store).await;
+    let (phone, _) = sign_in(&server, OPERATOR, PHONE, true).await;
+    let home = Home::of(&server, &phone).await;
+    give(&server, "bo", "the one of bo").await;
+    let [ana, sent_to, id] = let_in(&server, &home, "ana", serde_json::json!({})).await;
+    // A member is offered one on the first day: it is no more than they are.
+    assert!(sent_to.starts_with("/password?next="), "{sent_to}");
+    let (_, sent) = chooses(&server, &ana, "password=a+long+walk+home&next=/").await;
+    assert_eq!(sent.status, StatusCode::SEE_OTHER, "{}", sent.body);
+    // On that day another one asks for the one they have, however fresh.
+    let (shown, sent) = chooses(&server, &ana, "password=another+long+walk").await;
+    assert!(shown.body.contains("name=\"current\""), "{}", shown.body);
+    assert_eq!(sent.status, StatusCode::UNPROCESSABLE_ENTITY);
+    let elsewhere = types(&server, "10.0.0.9:4000", "ana", GOOD).await;
+    let (elsewhere, _) = elsewhere.cookie(auth::SESSION_COOKIE).expect("in");
+    let of_bo = types(&server, "10.0.0.9:4000", "bo", "the one of bo").await;
+    let (of_bo, _) = of_bo.cookie(auth::SESSION_COOKIE).expect("in");
+
+    let undo = format!("/api/v1/device/approvals/{id}/undo");
+    let undone = home.ask("POST", &undo, serde_json::json!({})).await;
+    assert_eq!(undone.status, StatusCode::OK, "{}", undone.body);
+    for (cookie, status) in [
+        (&ana, StatusCode::UNAUTHORIZED),
+        (&elsewhere, StatusCode::UNAUTHORIZED),
+        (&of_bo, StatusCode::OK),
+        (&phone, StatusCode::OK),
+    ] {
+        assert_eq!(whoami(&server, ("cookie", cookie)).await.status, status);
+    }
+    let again = types(&server, NEAR, "ana", GOOD).await;
+    assert_eq!(again.status, StatusCode::UNAUTHORIZED);
+    let bo = types(&server, NEAR, "bo", "the one of bo").await;
+    assert_eq!(bo.status, StatusCode::SEE_OTHER);
+}
+
+/// Ten attempts from one address: the one of the connection, whatever a header
+/// says, and the network of an IPv6 one.
+#[tokio::test]
+async fn an_address_is_the_connections_and_no_header_makes_it_another() {
+    let store = Arc::new(MemoryStore::default());
+    let server = lab(&store).await;
+    give(&server, "ana", GOOD).await;
+    for at in 0..TRIES_PER_PLACE {
+        let peer = format!("[2001:db8:0:1::{at}]:4000");
+        let written = format!("198.51.100.{at}");
+        let headers = [FORM, SECURE_PAGE, ("x-forwarded-for", written.as_str())];
+        let sent = "name=ana&password=not+this+one";
+        let refused = call_from(&server, &peer, "POST", "/login", &headers, sent).await;
+        assert_eq!(refused.status, StatusCode::UNAUTHORIZED);
+    }
+    let more = types(&server, "[2001:db8:0:1::ff]:4000", "ana", GOOD).await;
+    assert_eq!(more.status, StatusCode::TOO_MANY_REQUESTS);
+    let elsewhere = types(&server, "[2001:db8:0:2::1]:4000", "ana", GOOD).await;
+    assert_eq!(elsewhere.status, StatusCode::SEE_OTHER);
+}
+
+/// The answer is the same to the end: the limit of a user does not tell that
+/// the name is somebody's.
+#[tokio::test]
+async fn the_limit_of_a_name_does_not_say_that_it_is_somebodys() {
+    let store = Arc::new(MemoryStore::default());
+    let server = lab(&store).await;
+    give(&server, "ana", GOOD).await;
+    let mut said = Vec::new();
+    for (net, name) in ["ana", "zed"].into_iter().enumerate() {
+        for at in 0..TRIES_PER_USER {
+            let peer = format!("10.1.{net}.{at}:4000");
+            types(&server, &peer, name, "not this one").await;
+        }
+        let peer = format!("10.2.{net}.1:4000");
+        said.push(types(&server, &peer, name, "not this one").await.status);
+    }
+    assert_eq!(said[0], said[1]);
+}
+
+/// Fifteen minutes after signing in, the password they have is asked: by the
+/// page, and of whatever is sent without it.
+#[tokio::test]
+async fn the_current_password_is_asked_a_quarter_of_an_hour_after_signing_in() {
+    let store = Arc::new(MemoryStore::default());
+    let server = lab(&store).await;
+    give(&server, "ana", GOOD).await;
+    let entered = types(&server, NEAR, "ana", GOOD).await;
+    let (cookie, _) = entered.cookie(auth::SESSION_COOKIE).unwrap();
+    let send = |csrf: String, password: &'static str| {
+        let (server, cookie) = (server.clone(), cookie.clone());
+        async move {
+            let headers = [("cookie", cookie.as_str()), FORM, SECURE_PAGE];
+            let password = crate::percent_encode(password);
+            let sent = format!("csrf={csrf}&password={password}&next=//elsewhere.example/");
+            call_from(&server, NEAR, "POST", "/password", &headers, &sent).await
+        }
+    };
+    for (age, status, now) in [
+        (14 * 60, StatusCode::SEE_OTHER, "another long walk"),
+        (
+            16 * 60,
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "another long walk",
+        ),
+    ] {
+        let mut record = store.sessions().await.unwrap().remove(0);
+        record.created_at = paapeos_core::model::time::now_unix() - age;
+        let at = record.version;
+        assert!(store.save(&record, Some(at)).await.unwrap());
+        let shown = page(&server, "/password", &cookie).await.body;
+        let asked = status != StatusCode::SEE_OTHER;
+        assert_eq!(shown.contains("name=\"current\""), asked, "{age}: {shown}");
+        let password = if asked { "a third long walk" } else { now };
+        let sent = send(csrf_in(&shown), password).await;
+        assert_eq!(sent.status, status, "{age}: {}", sent.body);
+        assert!(
+            !sent.location().contains("elsewhere"),
+            "{}",
+            sent.location()
+        );
+        let entered = types(&server, NEAR, "ana", now).await;
+        assert_eq!(entered.status, StatusCode::SEE_OTHER, "{age}");
+        // Only the first session is looked at.
+        for other in store.sessions().await.unwrap() {
+            if other.id != record.id {
+                store.remove(&other.id).await.unwrap();
+            }
+        }
+    }
+}
+
+/// A program of hers, the token of an administrator and whoever is not at the
+/// server set nobody's password.
+#[tokio::test]
+async fn only_the_user_and_the_servers_command_set_a_password() {
+    const OTHER: &str = "another long walk";
+    let store = Arc::new(MemoryStore::default());
+    let server = lab(&store).await;
+    give(&server, "ana", GOOD).await;
+    let hers = program(&server, "ana", GOOD).await.json();
+    let hers = format!("Bearer {}", hers["access_token"].as_str().unwrap());
+    let owner = format!("Bearer {OPERATOR}");
+    let typed = format!(
+        "csrf=&current={}&password={}",
+        crate::percent_encode(GOOD),
+        crate::percent_encode(OTHER)
+    );
+    for bearer in [&hers, &owner] {
+        let headers = [("authorization", bearer.as_str()), FORM];
+        let refused = call_from(&server, NEAR, "POST", "/password", &headers, &typed).await;
+        assert_eq!(refused.status, StatusCode::FORBIDDEN, "{}", refused.body);
+    }
+    let key = format!("Local {KEY}");
+    let body = serde_json::json!({ "user": "ana", "password": OTHER }).to_string();
+    for (peer, by) in [(NEAR, &key), ("127.0.0.1:5000", &owner)] {
+        let headers = [("authorization", by.as_str())];
+        let path = "/local/v1/password";
+        let refused = call_from(&server, peer, "POST", path, &headers, &body).await;
+        assert_eq!(refused.status, StatusCode::NOT_FOUND, "{peer}");
+    }
+    let kept = types(&server, NEAR, "ana", GOOD).await;
+    assert_eq!(kept.status, StatusCode::SEE_OTHER, "the one she has");
 }

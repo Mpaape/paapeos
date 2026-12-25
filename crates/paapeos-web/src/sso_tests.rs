@@ -1275,6 +1275,39 @@ async fn signing_out_offers_signing_out_at_the_provider_too() {
     assert_ne!(whoami(&server, &browser).await["signed_in"], true);
 }
 
+/// A browser that is not remembered is the one of a shared computer: there
+/// the provider's own session matters most.
+#[tokio::test]
+async fn signing_out_where_nothing_is_remembered_offers_the_provider_too() {
+    let store = Arc::new(MemoryStore::default());
+    let fake = Arc::new(Fake::new());
+    let server = server(&store, &fake, true);
+    let headers = [FORM, ("user-agent", PHONE)];
+    let pressed = call(&server, "POST", "/login/sso", &headers, "next=/infra").await;
+    let url = pressed.header("refresh").replace("0;url=", "");
+    let state = pair(&pressed.set_cookie(controllers::sso::SSO_COOKIE).unwrap());
+    let token = fake.id_token(&param(&url, "nonce"), json!(["family"]), "alex");
+    let back = come_back(&server, &fake, &url, &state, token).await;
+    let browser = pair(&back.set_cookie(auth::SESSION_COOKIE).unwrap());
+    let page = call(&server, "GET", "/sessions", &[("cookie", &browser)], "").await;
+    // The page offers one way out, and it sends only this.
+    assert!(!page.body.contains("name=\"forget\""), "{}", page.body);
+    let start = page.body.find("name=\"csrf\" value=\"").unwrap() + 19;
+    let sent = format!("csrf={}", &page.body[start..start + 64]);
+    let headers = [("cookie", browser.as_str()), FORM];
+    let out = call(&server, "POST", "/logout", &headers, &sent).await;
+    assert!(out
+        .set_cookie(auth::SESSION_COOKIE)
+        .unwrap()
+        .contains("Max-Age=0"));
+    assert!(
+        out.body.contains("href=\"https://id.example.com/logout?"),
+        "{} {}",
+        out.status,
+        out.header("location")
+    );
+}
+
 #[test]
 fn the_mode_and_the_section_go_together() {
     let parse =

@@ -238,6 +238,7 @@ mod tests {
             secrets: SessionSecrets::new(SecretDigest([1; 32]), 0),
             locked_at: None,
             approval: None,
+            password_of: None,
             undone: false,
             never_approves: false,
             version: 0,

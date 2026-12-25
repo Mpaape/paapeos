@@ -144,6 +144,9 @@ pub struct Issue {
     /// through single sign-on and are not a person of the roster (ADR 52):
     /// the credential then lasts [`SSO_LASTS`] at most.
     pub sso: Option<String>,
+    /// The approval that the session it is issued from came of (see
+    /// [`CredentialRecord::came_of`]).
+    pub came_of: Option<String>,
 }
 
 /// The credentials use case.
@@ -422,6 +425,7 @@ impl Credentials {
             last_used_at: None,
             owner_generation: issue.owner_generation,
             sso,
+            came_of: issue.came_of,
         };
         let target = describe(&record);
         self.audit
@@ -607,6 +611,36 @@ impl Credentials {
             Some(error) => Err(error),
             None => Ok(revoked),
         }
+    }
+
+    /// Revokes, for `by`, the credentials that came of the `approval` that is
+    /// undone (ADR 86), and whatever those issued in turn. Returns how many.
+    ///
+    /// # Errors
+    ///
+    /// The first [`CredentialError`]; the others are still tried.
+    pub async fn take_back(
+        &self,
+        by: &str,
+        approval: &str,
+        now: u64,
+    ) -> Result<usize, CredentialError> {
+        let mut left = self.all().await?;
+        let mut gone: Vec<String> = Vec::new();
+        loop {
+            let goes = |record: &CredentialRecord| {
+                record.came_of.as_deref() == Some(approval) || gone.contains(&record.owner)
+            };
+            let (more, stay): (Vec<_>, Vec<_>) = left.into_iter().partition(goes);
+            if more.is_empty() {
+                break;
+            }
+            gone.extend(more.into_iter().map(|record| record.name));
+            left = stay;
+        }
+        let why = "the approval of the device it was issued from was undone";
+        self.revoke_where(|record| gone.contains(&record.name), by, why, now)
+            .await
     }
 
     /// Extends the live credentials that rest on `person`, who just signed
@@ -889,7 +923,35 @@ mod tests {
             by_person: true,
             owner_generation: None,
             sso: None,
+            came_of: None,
         }
+    }
+
+    #[tokio::test]
+    async fn what_came_of_an_approval_is_revoked_with_whatever_it_issued() {
+        let (credentials, _) = use_case();
+        let who = |name: &str| Principal {
+            name: name.into(),
+            role: Role::Operator,
+        };
+        let (phone, ana) = (who("phone"), who("ana"));
+        for (id, by, name, came_of) in [
+            (1, &ana, "with-a-token", None),
+            (2, &ana, "of-another-device", Some("a2")),
+            (3, &ana, "helper", Some("a1")),
+            (4, &who("helper"), "in-turn", None),
+            (5, &who("in-turn"), "in-turn-again", None),
+        ] {
+            let mut asked = issue(name, id);
+            asked.came_of = came_of.map(str::to_string);
+            let made = credentials.issue(by, asked, |_| false, 200).await;
+            assert_eq!(made.unwrap().came_of.as_deref(), came_of);
+        }
+        assert_eq!(credentials.take_back("phone", "a1", 300).await, Ok(3));
+        let left = credentials.list(&phone, None).await.unwrap();
+        let mut left: Vec<String> = left.into_iter().map(|record| record.name).collect();
+        left.sort();
+        assert_eq!(left, ["of-another-device", "with-a-token"]);
     }
 
     #[tokio::test]

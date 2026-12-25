@@ -2409,6 +2409,8 @@ async fn server_of(
         .await
         .unwrap(),
     );
+    // It knows the people, as the real server's does, and tells the
+    // administrators of who is let in.
     let notifier = paapeos_app::events::Notifier::new(bus, store.clone(), None);
     let notifier = Arc::new(notifier.with_roster(auth.roster_handle()));
     let service = Service::new(providers, Vec::new(), Duration::from_millis(200))

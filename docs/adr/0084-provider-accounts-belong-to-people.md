@@ -120,8 +120,10 @@ not give itself a lasting way in, and ADR 12 and 44 ask for the approver's
 proof before a device is let in. An address is such a way in. A change of
 settings after which an account signs somebody in that could not before
 (added, moved to another person, or brought back by an earlier version) is
-refused when all that says who asks is a browser's cookie. It is taken from a
-session opened less than five minutes before by a token typed in that browser,
+refused when all that says who asks is a browser's cookie. So is one that gives
+a higher role to somebody who signs in by themselves, by an account or by a
+token of the file: the next sign-in has it. It is taken from a session
+opened less than five minutes before by a token typed in that browser,
 by a proof at the provider or by the server's own command
 ([ADR 86](0086-signing-in-without-a-token.md)), and from what is no cookie: a token, or a
 program's credential within its own rules. The refusal leads to

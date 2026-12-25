@@ -11,14 +11,14 @@ const LOCAL: &str = "10.0.0.7:4000";
 const PEOPLE: &str = "[people.phone]\nrole = \"operator\"\ndisplay = \"Eva\"\n\n[people.ana]\nrole = \"member\"\ndisplay = \"Ana Lima\"\n";
 
 /// A browser of somebody signed in, as its script asks.
-struct Home<'a> {
+pub(super) struct Home<'a> {
     server: &'a Router,
     cookie: String,
     csrf: String,
 }
 
 impl<'a> Home<'a> {
-    async fn of(server: &'a Router, cookie: &str) -> Home<'a> {
+    pub(super) async fn of(server: &'a Router, cookie: &str) -> Home<'a> {
         let page = open(server, cookie, "/sessions").await;
         Home {
             server,
@@ -27,7 +27,7 @@ impl<'a> Home<'a> {
         }
     }
 
-    async fn ask(&self, method: &str, path: &str, body: Value) -> Answer {
+    pub(super) async fn ask(&self, method: &str, path: &str, body: Value) -> Answer {
         let headers = [
             ("cookie", self.cookie.as_str()),
             ("x-csrf-token", self.csrf.as_str()),
@@ -41,20 +41,20 @@ impl<'a> Home<'a> {
         call(self.server, method, path, &headers, &body).await
     }
 
-    async fn look(&self) -> Value {
+    pub(super) async fn look(&self) -> Value {
         let now = self.ask("GET", REQUESTS, Value::Null).await;
         assert_eq!(now.status, StatusCode::OK, "{}", now.body);
         now.json()
     }
 
-    async fn answer(&self, id: &str, body: Value) -> Answer {
+    pub(super) async fn answer(&self, id: &str, body: Value) -> Answer {
         self.ask("POST", &format!("{REQUESTS}/{id}"), body).await
     }
 }
 
 /// A browser that asks from the local network; its cookie and the code its
 /// page shows.
-async fn asks(server: &Router, body: &str) -> (String, String) {
+pub(super) async fn asks(server: &Router, body: &str) -> (String, String) {
     let headers = [FORM, SECURE_PAGE, ("user-agent", TV)];
     let asked = call_from(server, LOCAL, "POST", "/login/device", &headers, body).await;
     let (cookie, _) = asked
@@ -819,3 +819,6 @@ async fn a_device_that_does_not_approve_is_shown_nothing_and_answers_nothing() {
     let given = home.answer(&id, json!({ "answer": code })).await;
     assert_eq!(given.status, StatusCode::OK, "{}", given.body);
 }
+
+#[path = "sign_in_rules_tests.rs"]
+mod rules;

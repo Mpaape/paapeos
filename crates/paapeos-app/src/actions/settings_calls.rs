@@ -3,6 +3,7 @@
 
 use super::{done, json_of, off, read, Ran, Refused};
 use crate::people::last_way_in;
+use crate::sessions::FirstDay;
 use crate::settings::{Edit, GrantChange, LinkKind, Settings, SettingsError};
 use crate::Service;
 use paapeos_core::access::{link_slug, Level};
@@ -449,6 +450,8 @@ impl Service {
                 .map_err(unavailable)?
         } else if id == PEOPLE_UNLINK_ACCOUNT {
             // It decides who signs in as whom, as the accounts themselves do.
+            FirstDay::over()
+                .map_err(|day| settings_error(SettingsError::Forbidden(day.to_string())))?;
             if let Some(settings) = self.settings() {
                 settings.trusts(actor).map_err(settings_error)?;
             }

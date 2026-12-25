@@ -3669,6 +3669,7 @@ version = "0.16.0"
 dependencies = [
  "async-trait",
  "icu_normalizer",
+ "icu_properties",
  "jiff",
  "percent-encoding",
  "schemars",

@@ -606,3 +606,6 @@ async fn only_a_proof_just_given_makes_a_cookie_more_than_a_copy() {
     let nobody = call(&lab.server, "GET", &asked, &[], "").await;
     assert!(!nobody.body.contains("Confirm that it is you"));
 }
+
+#[path = "authority_tests.rs"]
+mod authority;

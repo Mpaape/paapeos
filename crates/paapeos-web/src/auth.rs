@@ -35,6 +35,7 @@
 //!
 //! Tokens, session secrets and CSRF tokens are compared in constant time.
 
+use paapeos_app::approvals::{Approvals, Given};
 use paapeos_app::credentials::{CredentialError, Credentials, Issue};
 use paapeos_app::device_login::{
     self, AdmissionNotice, Admitted, Answer, Approver, Asking, Decision, DeviceAdmission,
@@ -42,16 +43,17 @@ use paapeos_app::device_login::{
     Poll, Redeemer, Redeeming, Waiting, Whom,
 };
 use paapeos_app::forward_auth::Passes;
-use paapeos_app::passwords::{Holder, PasswordError, Passwords};
+use paapeos_app::passwords::{Checked as CheckedPassword, Holder, PasswordError, Passwords};
 use paapeos_app::sessions::{
     Checked, FirstDay, NewSession, Policy, Renewal, SessionError, Sessions, SignedOut, Unlocked,
+    FIRST_DAY,
 };
 use paapeos_app::sso::{Confirm, LogoutTarget, SignedIn, Sso, FRESH_FOR};
 use paapeos_core::access::Subject;
 use paapeos_core::credentials::{
     split_token, ActorKind, CredentialRecord, IssuedCredential, NewCredential, CREDENTIAL_PREFIX,
 };
-use paapeos_core::model::{time, AuditEvent, Principal, Role};
+use paapeos_core::model::{time, AuditEvent, AuditOutcome, Principal, Role};
 use paapeos_core::people::{Asker, Own, OwnGrant};
 use paapeos_core::pool::MachineId;
 use paapeos_core::ports::{AuditLog, SessionStore, StateStore};
@@ -687,7 +689,27 @@ pub(crate) struct LetIn {
     pub(crate) session: Option<String>,
 }
 
+/// What undoing an approval took back.
+pub(crate) struct Undone {
+    /// The device it had let in.
+    pub(crate) one: LetIn,
+    /// The users created by it or by what came of it, each with the role
+    /// they were given.
+    pub(crate) made: Vec<(String, Role)>,
+}
+
 impl LetIn {
+    fn given(one: &Given) -> LetIn {
+        LetIn {
+            approval: one.approval.clone(),
+            name: one.name.clone(),
+            role: one.role,
+            device: one.device.clone(),
+            at: one.at,
+            session: Some(one.session.clone()),
+        }
+    }
+
     fn of(record: SessionRecord) -> Option<LetIn> {
         Some(LetIn {
             approval: record.approval?,
@@ -785,6 +807,15 @@ pub struct Auth {
     pub(crate) passes: Option<Arc<Passes>>,
     /// The passwords of users (ADR 89), once the composition root adds them.
     passwords: Option<Arc<Passwords>>,
+    /// Shared by whoever lets a device in, from the look at the session that
+    /// gives its word to the writing; held alone while an approval is undone
+    /// or a session is revoked. Nothing is on its way then: what was done
+    /// before is found and ends too, and what comes after finds its session
+    /// ended.
+    letting_in: Arc<tokio::sync::RwLock<()>>,
+    /// Held by whoever makes the first administrator, from the look at whether
+    /// there is one to the opening of their session.
+    founding: Arc<tokio::sync::Mutex<()>>,
 }
 
 impl Default for Auth {
@@ -809,6 +840,8 @@ impl Default for Auth {
             command: Arc::default(),
             passes: None,
             passwords: None,
+            letting_in: Arc::default(),
+            founding: Arc::default(),
         }
     }
 }
@@ -928,6 +961,8 @@ impl Auth {
             media_playback: Arc::default(),
             passes: None,
             passwords: None,
+            letting_in: Arc::default(),
+            founding: Arc::default(),
             mode: settings.mode,
             policy,
             tokens,
@@ -1192,15 +1227,30 @@ impl Auth {
         Some(passwords.has(holder_in(&roster, name)?))
     }
 
+    /// Whether a session of `principal` may choose the password of that
+    /// user. A password signs in with all a user may do, and outlives the
+    /// session it was chosen from: so only a session that has all of it, and
+    /// not one another device let in within a day when it reads the whole
+    /// system (ADR 86, 89).
+    pub(crate) fn may_choose_password(
+        &self,
+        principal: &Principal,
+        first_day: Option<FirstDay>,
+    ) -> bool {
+        let whole = self.roster().role(&principal.name) == Some(principal.role);
+        whole && !(first_day.is_some() && principal.role.may_read())
+    }
+
     /// Whether `password` is the one of the user a typed name means: by the
-    /// name, or by an account's address. The user, when it is.
+    /// name, or by an account's address. The user, when it is, and which
+    /// password it was.
     pub(crate) async fn by_password(
         &self,
         typed: &str,
         password: &str,
         place: &str,
         now: u64,
-    ) -> Result<Option<Person>, PasswordError> {
+    ) -> Result<Option<(Person, CheckedPassword)>, PasswordError> {
         let passwords = self
             .passwords
             .as_ref()
@@ -1208,17 +1258,19 @@ impl Auth {
         let roster = self.roster();
         let person = roster.called(typed).or_else(|| roster.account(typed));
         let holder = person.and_then(|person| holder_in(&roster, &person.name));
-        let right = passwords.right(holder, password, place, now).await?;
-        Ok(person.filter(|_| right).cloned())
+        let right = passwords.right(holder, typed, password, place, now).await?;
+        Ok(person.cloned().zip(right))
     }
 
-    /// Makes `password` the one of the user `name`, by the word of `by`.
-    /// `false` when nobody has that name.
+    /// Makes `password` the one of the user `name`, by the word of `by`, from
+    /// the session `session` when one chose it. `false` when nobody has that
+    /// name.
     pub(crate) async fn set_password(
         &self,
         by: &str,
         name: &str,
         password: &str,
+        session: Option<&str>,
     ) -> Result<bool, PasswordError> {
         let passwords = self
             .passwords
@@ -1228,22 +1280,37 @@ impl Auth {
         let Some(holder) = holder_in(&roster, name) else {
             return Ok(false);
         };
-        passwords
-            .set(by, holder, password, time::now_unix())
-            .await
-            .map(|()| true)
+        let ended = || PasswordError::Unavailable("the session has ended".into());
+        let from = match session {
+            Some(id) => Some(self.record_of(id).await.ok_or_else(ended)?),
+            None => None,
+        };
+        let came_of = from.as_ref().and_then(SessionRecord::came_of);
+        let now = time::now_unix();
+        let set = passwords.set(by, holder, password, came_of, now).await?;
+        // It took a moment to keep: the session may have been undone
+        // meanwhile, and then so is what was chosen from it.
+        if let Some(id) = session {
+            if !self.session_live(id, now).await {
+                passwords.withdraw(name, &set, now).await?;
+                return Err(ended());
+            }
+        }
+        Ok(true)
     }
 
-    /// Opens a session for `person`, who proved who they are with a
-    /// password: a browser's, or the credential of a program. It lives as
-    /// one of a device let in for them does.
+    /// Opens a session for `person`, who proved who they are with the
+    /// password `checked`: a browser's, or the credential of a program. It
+    /// lives as one of a device let in for them does. `None` when that
+    /// password was changed or taken back meanwhile.
     pub(crate) async fn open_for(
         &self,
         person: &Person,
+        checked: &CheckedPassword,
         kind: SessionKind,
         device: String,
         remember: bool,
-    ) -> Result<Collected, OpenError> {
+    ) -> Result<Option<Collected>, OpenError> {
         let now = time::now_unix();
         let (record, secret) = self
             .open(
@@ -1266,17 +1333,32 @@ impl Auth {
                     reads: Vec::new(),
                     owner_generation: None,
                     approval: None,
+                    password_of: checked.came_of.clone(),
+                    first_day: None,
                     remember,
                 },
                 now,
             )
             .await?;
-        Ok(Self::collected(record, secret, now))
+        let still = match &self.passwords {
+            Some(passwords) => passwords.still(&person.name, checked).await,
+            None => Ok(false),
+        };
+        if !still.unwrap_or(false) {
+            self.end_session(&record.id).await;
+            return Ok(None);
+        }
+        Ok(Some(Self::collected(record, secret, now)))
+    }
+
+    /// The session `id`, live or not.
+    async fn record_of(&self, id: &str) -> Option<SessionRecord> {
+        self.sessions.as_ref()?.session(id).await.ok()?
     }
 
     /// How many seconds ago the session `id` was opened.
     pub(crate) async fn age_of(&self, id: &str) -> Option<u64> {
-        let record = self.sessions.as_ref()?.session(id).await.ok()??;
+        let record = self.record_of(id).await?;
         Some(time::now_unix().saturating_sub(record.created_at))
     }
 
@@ -1461,6 +1543,14 @@ impl Auth {
             return Err(CredentialError::NeedsProof);
         }
         let sso = self.known_only_through_sso(by, session).await?;
+        let came_of = match (&self.sessions, session) {
+            (Some(sessions), Some(id)) => sessions
+                .session(id)
+                .await
+                .map_err(|error| CredentialError::Store(error.to_string()))?
+                .and_then(|record| record.came_of().map(str::to_string)),
+            _ => None,
+        };
         let randomness = || CredentialError::Store("no randomness to make a token".into());
         let id = random_hex::<16>().map_err(|_| randomness())?;
         let secret = random_hex::<32>().map_err(|_| randomness())?;
@@ -1473,10 +1563,21 @@ impl Auth {
                 .roster()
                 .access_generation(paapeos_core::credentials::holder(&by.name)),
             sso,
+            came_of,
         };
         let record = credentials
             .issue(by, issue, |name| self.is_token_name(name), time::now_unix())
             .await?;
+        // Its device may have been put out while it asked.
+        if let Some(session) = session {
+            let now = time::now_unix();
+            if !self.session_live(session, now).await {
+                let why = "the device it was issued from was signed out meanwhile";
+                let this = |one: &CredentialRecord| one.id == record.id;
+                credentials.revoke_where(this, &by.name, why, now).await?;
+                return Err(CredentialError::NotAllowed(why.into()));
+            }
+        }
         Ok(IssuedCredential {
             token: format!("{CREDENTIAL_PREFIX}{}_{secret}", record.id),
             credential: record.info(),
@@ -1634,6 +1735,7 @@ impl Auth {
         let from: String = from.chars().take(80).collect();
         Ok(Approver {
             session: None,
+            came_of: None,
             principal: holder.clone(),
             origin: self.token_origin(token),
             origin_role: holder.role,
@@ -1665,7 +1767,7 @@ impl Auth {
         from: &str,
         code: &str,
         asked: Asked<'_>,
-    ) -> Result<(), DeviceLoginError> {
+    ) -> Result<Option<Admitted>, DeviceLoginError> {
         let Asked {
             role,
             remember,
@@ -1729,24 +1831,8 @@ impl Auth {
         name: &str,
         made: bool,
     ) -> Result<(String, String, u64), DeviceLoginError> {
-        let sessions = self
-            .sessions
-            .as_ref()
-            .ok_or(DeviceLoginError::Unavailable)?;
-        let record = sessions
-            .session(session)
-            .await
-            .map_err(DeviceLoginError::Sessions)?
-            .ok_or(DeviceLoginError::Unavailable)?;
-        let by = Approver {
-            session: Some(record.id),
-            principal: principal.clone(),
-            origin: record.origin,
-            origin_role: record.origin_role,
-            device: record.device,
-            by_person: record.kind == SessionKind::Browser,
-            owner_generation: self.roster().access_generation(&principal.name),
-        };
+        let _letting_in = self.letting_in.read().await;
+        let by = self.approver(principal, session).await?;
         self.invite_person(&by, name, made).await
     }
 
@@ -1912,6 +1998,7 @@ impl Auth {
             notice,
         };
         let secret = SecretDigest(digest(ticket));
+        let _letting_in = self.letting_in.read().await;
         if let Some(inviter) = devices.invited_on(&secret).await {
             let sessions = self
                 .sessions
@@ -1994,6 +2081,8 @@ impl Auth {
                     reads: grant.reads,
                     owner_generation: grant.owner_generation,
                     approval: Some(grant.approval),
+                    password_of: None,
+                    first_day: None,
                     remember: grant.remember,
                 }
             },
@@ -2064,14 +2153,39 @@ impl Auth {
         let sessions = self.sessions.as_ref().ok_or(OpenError::Unavailable)?;
         let id = random_hex::<16>().map_err(|_| OpenError::NoRandomness)?;
         let secret = random_hex::<32>().map_err(|_| OpenError::NoRandomness)?;
-        let record = sessions
-            .open(make(id, SecretDigest(digest(&secret))), now)
-            .await
-            .map_err(OpenError::Sessions)?;
+        let mut new = make(id, SecretDigest(digest(&secret)));
+        let let_in = new.approval.as_ref();
+        let under = let_in.and_then(|given| given.came_of.as_ref());
+        if let Some(id) = under.or(new.password_of.as_ref()) {
+            new.first_day = self.first_day_under(id, now).await;
+        }
+        let record = sessions.open(new, now).await.map_err(OpenError::Sessions)?;
         if record.principal.role == Role::Operator {
             self.administrator_entered().await;
         }
+        if let Some(approvals) = self.approvals() {
+            if let Err(error) = approvals.note(&record).await {
+                eprintln!("paapeos-web: that a device was let in could not be kept: {error}");
+            }
+        }
         Ok((record, secret))
+    }
+
+    /// The first day of the device that the approval `id` let in, while it
+    /// lasts at `now`: of what came of it, as of the device itself.
+    async fn first_day_under(&self, id: &str, now: u64) -> Option<FirstDay> {
+        let one = match self.approvals()?.given(id, now).await {
+            Ok(given) => given?,
+            Err(error) => {
+                eprintln!("paapeos-web: whose device this is could not be read: {error}");
+                return Some(FirstDay { since: now });
+            }
+        };
+        match self.record_of(&one.session).await {
+            Some(record) => FirstDay::of(&record, now),
+            // Signed out for good since: nothing says that it had none.
+            None => Some(FirstDay { since: one.at }),
+        }
     }
 
     /// The live browser session a cookie value names, at `now`, with the
@@ -2115,7 +2229,13 @@ impl Auth {
         // origin too, but is a program all the same.
         let for_person =
             record.origin.starts_with(PERSON_ORIGIN) && !record.principal.name.contains('/');
-        let first_day = FirstDay::of(&record, now);
+        let mut first_day = FirstDay::of(&record, now);
+        // A password that was chosen on such a device does not end its day.
+        // Whatever it opened is no older than the device: a day on, both are over.
+        let young = now < record.created_at.saturating_add(FIRST_DAY);
+        if let Some(id) = record.password_of.as_ref().filter(|_| young) {
+            first_day = self.first_day_under(id, now).await;
+        }
         let grant =
             (kind == SessionKind::Device && !for_person && !record.reads.is_empty()).then(|| {
                 OwnGrant {
@@ -2192,6 +2312,21 @@ impl Auth {
         match sessions.live(id, now).await {
             Ok(Some(record)) => self.still_valid(&record, now).is_ok(),
             Ok(None) => false,
+            Err(error) => {
+                report(&error);
+                false
+            }
+        }
+    }
+
+    /// The same for the session `id` that let a device in: one that signed
+    /// out, and that its browser may open again, still stands for it.
+    async fn session_kept(&self, id: &str, now: u64) -> bool {
+        let Some(sessions) = self.sessions.as_ref() else {
+            return false;
+        };
+        match sessions.kept(id, now).await {
+            Ok(kept) => kept.is_some_and(|record| self.still_valid(&record, now).is_ok()),
             Err(error) => {
                 report(&error);
                 false
@@ -2338,15 +2473,10 @@ impl Auth {
         }
     }
 
-    /// Ends the session `id`: its holder signed out. Returns whether it was
-    /// opened through single sign-on.
-    pub(crate) async fn end_session(&self, id: &str) -> bool {
+    /// Ends the session `id`: its holder signed out.
+    pub(crate) async fn end_session(&self, id: &str) {
         let Some(sessions) = &self.sessions else {
-            return false;
-        };
-        let by_sso = match sessions.session(id).await {
-            Ok(Some(record)) => record.origin.starts_with(SSO_ORIGIN),
-            _ => false,
+            return;
         };
         if let Some(devices) = &self.devices {
             devices.signed_out(id).await;
@@ -2354,7 +2484,6 @@ impl Auth {
         if let Err(error) = sessions.end(id, time::now_unix()).await {
             report(&error);
         }
-        by_sso
     }
 
     /// Records that a token, session or credential sent from `place` was
@@ -2523,12 +2652,10 @@ impl Auth {
 
     /// Signs the holder of the session `id` out of this browser. A remembered
     /// one is locked, and the cookie to send holds the only secret that opens
-    /// it again; any other ends, and there is none.
+    /// it again: it is kept, and what it approved still ends with it when it
+    /// is revoked. Any other ends, and there is none.
     pub(crate) async fn sign_out(&self, id: &str) -> Option<SessionCookie> {
         let sessions = self.sessions.as_ref()?;
-        if let Some(devices) = &self.devices {
-            devices.signed_out(id).await;
-        }
         let now = time::now_unix();
         let Ok(fresh) = random_hex::<32>() else {
             // Nothing to lock it with: it ends.
@@ -2544,7 +2671,12 @@ impl Auth {
                 max_age: expires_at.saturating_sub(now),
                 persistent: true,
             }),
-            Ok(SignedOut::Ended) => None,
+            Ok(SignedOut::Ended) => {
+                if let Some(devices) = &self.devices {
+                    devices.signed_out(id).await;
+                }
+                None
+            }
             Err(error) => {
                 report(&error);
                 None
@@ -2669,6 +2801,7 @@ impl Auth {
         by: &Principal,
         id: &str,
     ) -> Result<Option<AuditEvent>, SessionError> {
+        let _alone = self.letting_in.write().await;
         match &self.sessions {
             Some(sessions) => sessions.revoke(by, id, time::now_unix()).await,
             None => Ok(None),
@@ -2770,50 +2903,202 @@ impl Auth {
                 });
             }
         }
-        if let Some(sessions) = &self.sessions {
-            match sessions.let_in(viewer, now).await {
-                Ok(records) => all.extend(records.into_iter().filter_map(LetIn::of)),
-                Err(error) => report(&error),
+        match self.given(now).await {
+            Ok(mut given) => {
+                given.sort_by_key(|one| std::cmp::Reverse(one.at));
+                let theirs = given.iter().filter(|one| one.may_be_undone_by(viewer));
+                all.extend(theirs.map(LetIn::given));
             }
+            Err(error) => report(&error),
         }
         all
     }
 
-    /// Takes back the approval `id` for `by` (ADR 86): its device is out, and
-    /// what it approved in turn. Returns what it was; `None` when there is
-    /// nothing left to undo.
+    fn approvals(&self) -> Option<Approvals> {
+        self.state.clone().map(Approvals::new)
+    }
+
+    /// The approvals that can be undone at `now`: those that were noted, and
+    /// those that only their sessions tell of, from before they were.
+    async fn given(&self, now: u64) -> Result<Vec<Given>, SessionError> {
+        let failed =
+            |error: paapeos_core::ports::ProviderError| SessionError::Store(error.to_string());
+        let mut given = match self.approvals() {
+            Some(approvals) => approvals.standing(now).await.map_err(failed)?,
+            None => Vec::new(),
+        };
+        if let Some(sessions) = &self.sessions {
+            for record in sessions.let_in(&everyone(), now).await? {
+                let known = given.iter().any(|one| one.session == record.id);
+                given.extend(Given::of(&record).filter(|_| !known));
+            }
+        }
+        Ok(given)
+    }
+
+    /// Takes back one approval and what came of it, by the word of `by`: the
+    /// password chosen under it, its session with those that the password
+    /// opened, the credentials issued from one of those, and what was given
+    /// from one and nobody used yet. What could not be recorded is put in
+    /// `wrong`, and stops nothing. Returns the users that these approvals and
+    /// invitations created.
+    async fn undo_one(
+        &self,
+        by: &str,
+        one: &Given,
+        now: u64,
+        wrong: &mut Option<SessionError>,
+    ) -> Result<Vec<(String, Role)>, SessionError> {
+        let sessions = self
+            .sessions
+            .as_ref()
+            .ok_or_else(|| SessionError::Store("no sessions are kept".into()))?;
+        // The word is theirs, and the server carries it out.
+        let acting = Principal {
+            name: by.to_string(),
+            role: Role::Operator,
+        };
+        let id = one.approval.id.as_str();
+        // Until a look finds nothing: what was on its way during one is found
+        // by the next.
+        let mut more = true;
+        while more {
+            // The password before what it opened: a sign-in looks at it again
+            // once its session is open.
+            more = self.take_back_password(by, one, now, wrong).await?;
+            match sessions.undo(&acting, id, now).await {
+                Ok(ended) => more |= ended.is_some(),
+                Err(error) => note(wrong, error)?,
+            }
+            // Also those signed out, which their device may open again.
+            for record in sessions.list(&everyone(), now).await? {
+                if record.came_of() != Some(id) {
+                    continue;
+                }
+                match sessions.revoke(&acting, &record.id, now).await {
+                    Ok(Some(done)) => match done.outcome {
+                        AuditOutcome::Failed(why) => return Err(SessionError::Store(why)),
+                        _ => more = true,
+                    },
+                    Ok(None) => {}
+                    Err(error) => note(wrong, error)?,
+                }
+            }
+        }
+        // One that is being issued looks again whether its session lives.
+        if let Some(credentials) = &self.credentials {
+            match credentials.take_back(by, id, now).await {
+                Ok(_) => {}
+                Err(CredentialError::NotAudited(error)) => {
+                    note(wrong, SessionError::NotAudited(error))?;
+                }
+                Err(error) => return Err(SessionError::Store(error.to_string())),
+            }
+        }
+        let mut made = Vec::new();
+        if one.approval.made {
+            made.push((one.name.clone(), one.role));
+        }
+        if let Some(devices) = &self.devices {
+            let (taken, recorded) = devices.take_back(by, id, now).await;
+            let created = taken.into_iter().filter(|grant| grant.approval.made);
+            made.extend(created.map(|grant| (grant.principal.name, grant.principal.role)));
+            if let Err(error) = recorded {
+                note(wrong, SessionError::NotAudited(error.to_string()))?;
+            }
+        }
+        Ok(made)
+    }
+
+    /// Takes back the password chosen under the approval `one`: whether there
+    /// was one.
+    async fn take_back_password(
+        &self,
+        by: &str,
+        one: &Given,
+        now: u64,
+        wrong: &mut Option<SessionError>,
+    ) -> Result<bool, SessionError> {
+        let Some(passwords) = &self.passwords else {
+            return Ok(false);
+        };
+        let (taken, recorded) = passwords
+            .take_back(by, one.user(), &one.approval.id, now)
+            .await
+            .map_err(|error| SessionError::Store(error.to_string()))?;
+        if let Err(error) = recorded {
+            note(wrong, SessionError::NotAudited(error.to_string()))?;
+        }
+        Ok(taken)
+    }
+
+    /// Takes back the approval `id` for `by` (ADR 86), and what came of it:
+    /// its device is out, with the password chosen on it and whatever that
+    /// opened (ADR 89), and so is every device let in from one of those, with
+    /// what came of it in turn, whoever it is of. Whatever else its user did
+    /// stays. `None` when there is nothing to undo. An undoing that failed can
+    /// be done again.
     pub(crate) async fn undo(
         &self,
         by: &Principal,
         id: &str,
-    ) -> Result<Option<LetIn>, SessionError> {
-        let (Some(devices), Some(sessions)) = (&self.devices, &self.sessions) else {
+    ) -> Result<Option<Undone>, SessionError> {
+        let Some(devices) = &self.devices else {
             return Ok(None);
         };
-        // While its device is collecting it, the session is about to be.
-        for _ in 0..20 {
-            let now = time::now_unix();
-            if let Some(grant) = devices
-                .undo(by, id, now)
-                .await
-                .map_err(|error| SessionError::NotAudited(error.to_string()))?
-            {
-                return Ok(Some(LetIn {
-                    approval: grant.approval,
-                    name: grant.principal.name,
-                    role: grant.principal.role,
-                    device: grant.device,
-                    at: now,
-                    session: None,
-                }));
-            }
-            if !devices.collecting(id).await {
-                break;
-            }
-            tokio::time::sleep(Duration::from_millis(50)).await;
+        let _alone = self.letting_in.write().await;
+        let now = time::now_unix();
+        // Its device did not collect it yet: nothing came of it.
+        if let Some(grant) = devices
+            .undo(by, id, now)
+            .await
+            .map_err(|error| SessionError::NotAudited(error.to_string()))?
+        {
+            let one = LetIn {
+                approval: grant.approval,
+                name: grant.principal.name,
+                role: grant.principal.role,
+                device: grant.device,
+                at: now,
+                session: None,
+            };
+            let made = one.approval.made.then_some((one.name.clone(), one.role));
+            let made = made.into_iter().collect();
+            return Ok(Some(Undone { one, made }));
         }
-        let ended = sessions.undo(by, id, time::now_unix()).await?;
-        Ok(ended.and_then(LetIn::of))
+        let given = self.given(now).await?;
+        let theirs = |one: &&Given| one.approval.id == id && one.may_be_undone_by(by);
+        let Some(first) = given.iter().find(theirs) else {
+            return Ok(None);
+        };
+        // Refused before anything is taken.
+        if let Some(day) = FirstDay::of_caller().filter(|day| first.at < day.since) {
+            return Err(SessionError::FirstDay(day));
+        }
+        let mut wrong = None;
+        let mut made = Vec::new();
+        let mut undone = vec![first];
+        let mut at = 0;
+        while let Some(&one) = undone.get(at) {
+            made.extend(self.undo_one(&by.name, one, now, &mut wrong).await?);
+            let its = |next: &&Given| next.approval.came_of.as_ref() == Some(&one.approval.id);
+            let new = |next: &&Given| !undone.contains(next);
+            let more: Vec<&Given> = given.iter().filter(its).filter(new).collect();
+            undone.extend(more);
+            at += 1;
+        }
+        if let Some(error) = wrong {
+            return Err(error);
+        }
+        if let Some(approvals) = self.approvals() {
+            // The one that names them all last.
+            for one in undone.iter().rev() {
+                let forgotten = approvals.forget(&one.approval.id).await;
+                forgotten.map_err(|error| SessionError::Store(error.to_string()))?;
+            }
+        }
+        let one = LetIn::given(first);
+        Ok(Some(Undone { one, made }))
     }
 
     /// Whether the person `name`, let in with `role`, has nothing here but
@@ -3092,21 +3377,26 @@ impl Auth {
             .map_err(DeviceLoginError::Refused)
     }
 
-    /// The holder of the browser session `session`, as an approver.
+    /// The holder of the browser session `session`, as an approver, while it
+    /// lives: a request may be on its way when it ends.
     async fn approver(
         &self,
         principal: &Principal,
         session: &str,
     ) -> Result<Approver, DeviceLoginError> {
+        let ended = || DeviceError::NotAllowed("the session that answers has ended".to_string());
+        let now = time::now_unix();
         let record = self
             .sessions
             .as_ref()
             .ok_or(DeviceLoginError::Unavailable)?
-            .session(session)
+            .live(session, now)
             .await
             .map_err(DeviceLoginError::Sessions)?
-            .ok_or(DeviceLoginError::Unavailable)?;
+            .filter(|record| self.still_valid(record, now).is_ok())
+            .ok_or_else(|| DeviceLoginError::Refused(ended()))?;
         Ok(Approver {
+            came_of: record.came_of().map(str::to_string),
             session: Some(record.id),
             principal: principal.clone(),
             origin: record.origin,
@@ -3167,6 +3457,7 @@ impl Auth {
             made,
         } = named;
         let devices = self.devices.as_ref().ok_or(DeviceLoginError::Unavailable)?;
+        let _letting_in = self.letting_in.read().await;
         let approver = self.approver(principal, session).await?;
         let person = person.map(str::trim).filter(|name| !name.is_empty());
         if let (
@@ -3216,7 +3507,6 @@ impl Auth {
         devices
             .decide_named(&approver, code, decision, name, time::now_unix())
             .await
-            .map(|()| None)
             .map_err(DeviceLoginError::Refused)
     }
 
@@ -3294,6 +3584,12 @@ impl Auth {
             }
             _ => false,
         }
+    }
+
+    /// The turn of whoever makes the first administrator: a button pressed
+    /// twice finds, the second time, that there is one.
+    pub(crate) async fn turn_to_found(&self) -> tokio::sync::MutexGuard<'_, ()> {
+        self.founding.lock().await
     }
 
     /// The first administrator is the person `name` of the roster now: opens
@@ -3412,6 +3708,7 @@ impl Auth {
         let Some((id, secret)) = split_cookie(device_code) else {
             return Ok(Collected::Invalid);
         };
+        let _letting_in = self.letting_in.read().await;
         let polled = devices
             .poll(id, &SecretDigest(digest(secret)), kind, now)
             .await
@@ -3429,11 +3726,11 @@ impl Auth {
             Poll::Approved(grant) => grant,
         };
         // What a session approved ends with it when it is revoked, found
-        // copied or ended by the provider, collected or not. A signed-out
-        // approver is not named any more, and a token's origin is checked
+        // copied or ended by the provider, collected or not. One that signed
+        // out for good is not named any more, and a token's origin is checked
         // when the session is used.
         if let Some(session) = grant.approved_by.as_deref().filter(|by| !by.contains(':')) {
-            if !self.session_live(session, now).await {
+            if !self.session_kept(session, now).await {
                 devices.approver_gone(&collecting, now).await;
                 return Ok(Collected::Denied);
             }
@@ -3457,6 +3754,8 @@ impl Auth {
                     reads: grant.reads.clone(),
                     owner_generation: grant.owner_generation,
                     approval: Some(grant.approval.clone()),
+                    password_of: None,
+                    first_day: None,
                     remember: grant.remember,
                 },
                 now,
@@ -3519,6 +3818,26 @@ impl Auth {
         hasher.update(id.as_bytes());
         hasher.update(key);
         Some(hex(&hasher.finalize()))
+    }
+}
+
+/// Whoever may see every session.
+fn everyone() -> Principal {
+    Principal {
+        name: String::new(),
+        role: Role::Operator,
+    }
+}
+
+/// Keeps `error` in `wrong` when what it tells of was carried out, and only
+/// not recorded; any other stops the work.
+fn note(wrong: &mut Option<SessionError>, error: SessionError) -> Result<(), SessionError> {
+    match error {
+        SessionError::NotAudited(_) => {
+            wrong.get_or_insert(error);
+            Ok(())
+        }
+        other => Err(other),
     }
 }
 
@@ -3933,6 +4252,7 @@ mod tests {
             expires_at: u64::MAX,
             locked_at: None,
             approval: None,
+            password_of: None,
             undone: false,
             never_approves: false,
             secrets: paapeos_core::session::SessionSecrets::new(SecretDigest([1; 32]), 0),
@@ -4320,6 +4640,7 @@ mod tests {
             last_used_at: None,
             owner_generation: None,
             sso: None,
+            came_of: None,
         };
         assert!(auth.still_owned(&record));
         auth.set_roster(roster(&format!(

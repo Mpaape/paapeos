@@ -56,6 +56,36 @@ mod tests {
         }
     }
 
+    /// Every `.rs` file under `dir`, one after the other.
+    fn sources(dir: &std::path::Path, into: &mut String) {
+        for entry in std::fs::read_dir(dir).unwrap() {
+            let path = entry.unwrap().path();
+            if path.is_dir() {
+                sources(&path, into);
+            } else if path.extension().is_some_and(|ext| ext == "rs") {
+                into.push_str(&std::fs::read_to_string(&path).unwrap());
+            }
+        }
+    }
+
+    #[test]
+    fn every_test_the_security_page_names_exists() {
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+        let page = std::fs::read_to_string(root.join("docs/explanation/security.md")).unwrap();
+        let (_, table) = page.split_once("### Signing in, rule by rule").unwrap();
+        let mut code = String::new();
+        sources(&root.join("crates"), &mut code);
+        let mut named = 0;
+        for row in table.lines().filter(|line| line.starts_with("| ")).skip(1) {
+            let tests = row.rsplit(" | ").next().unwrap();
+            for test in tests.split('`').skip(1).step_by(2) {
+                assert!(code.contains(&format!("fn {test}(")), "no test {test}");
+                named += 1;
+            }
+        }
+        assert!(named > 60, "{named}");
+    }
+
     #[test]
     fn pages_are_sorted_and_titled() {
         assert!(PAGES.windows(2).all(|pair| pair[0].slug < pair[1].slug));
