@@ -1755,6 +1755,9 @@ fn make(id: &str) -> Option<Theme> {
         "dark" => default_of(Base::Dark),
         "cyberpunk" => {
             let mut t = from_terminal("cyberpunk", "Cyberpunk")?;
+            // The amber the figures are drawn with (ADR 88): a mark, a hatch
+            // and a bar of the page are one colour.
+            t.colors.set(Role::Attention, hex(0xffc24b));
             t.transparency = 45;
             t.corners = 40;
             t.glow = Glow {
@@ -1852,7 +1855,8 @@ mod tests {
         let terminal = Palette::parse(palette::built_in("cyberpunk").unwrap()).unwrap();
         assert_eq!(cyberpunk.colors.get(Role::Accent), terminal.accent);
         assert_eq!(cyberpunk.colors.get(Role::Background), terminal.background);
-        assert_eq!(cyberpunk.colors.get(Role::Attention), terminal.ansi[3]);
+        // But for the amber, which is the one of the figures.
+        assert_eq!(cyberpunk.colors.get(Role::Attention), hex(0xffc24b));
         let tokyo = builtin("tokyo-night").unwrap();
         let terminal = Palette::parse(palette::built_in("tokyo-night").unwrap()).unwrap();
         assert_eq!(tokyo.colors.get(Role::Accent), terminal.accent);

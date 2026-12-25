@@ -1,6 +1,7 @@
 //! Nodes, workloads (`Deployment`, `StatefulSet`, `DaemonSet`), scheduled and
 //! failed jobs, storage claims, load balancers, ingresses, exposed apps and
-//! Longhorn volumes from the Kubernetes API, rolling restarts of workloads,
+//! Longhorn volumes from the Kubernetes API, the memory of each workload on
+//! each node where the cluster has a metrics server, rolling restarts of workloads,
 //! and their diagnosis: pods, why each is not running, recent events and
 //! bounded logs ([`diagnostics`]).
 //!
@@ -20,7 +21,8 @@ use crate::http::{self, base, expect, json, secret, text, HttpSettings};
 use async_trait::async_trait;
 use paapeos_core::model::{
     time, App, AppSource, ClusterNode, FailedJob, Health, IngressRoute, Jobs, LoadBalancer,
-    ScheduledJob, Volume, VolumeClaim, Workload, WorkloadKind, WorkloadRef, WorkloadVerb,
+    ScheduledJob, Volume, VolumeClaim, Workload, WorkloadKind, WorkloadMemory, WorkloadRef,
+    WorkloadVerb,
 };
 use paapeos_core::ports::{
     ClusterProvider, ProviderError, ProviderResult, VolumeProvider, WorkloadControl,
@@ -30,6 +32,7 @@ use serde_json::Value;
 use std::path::PathBuf;
 
 pub mod diagnostics;
+mod memory;
 mod topology;
 
 const IN_CLUSTER_URL: &str = "https://kubernetes.default.svc";
@@ -188,6 +191,10 @@ impl ClusterProvider for Kubernetes {
         workloads.extend(parse_daemonsets(&daemonsets));
         workloads.sort_by(|a, b| a.scope.cmp(&b.scope).then(a.name.cmp(&b.name)));
         Ok(workloads)
+    }
+
+    async fn memory(&self) -> ProviderResult<Vec<WorkloadMemory>> {
+        memory::read(self).await
     }
 
     async fn jobs(&self) -> ProviderResult<Jobs> {

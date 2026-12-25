@@ -33,6 +33,7 @@ pub mod files;
 pub mod games;
 pub mod history;
 pub mod home;
+pub mod machines;
 pub mod messages;
 pub mod network;
 pub mod networking;
@@ -1203,10 +1204,16 @@ fn ingresses_block(tx: &Texts, data: &Section<Vec<IngressRoute>>) -> Option<Bloc
     })
 }
 
-/// The infrastructure screen. `restartable` says which workloads get a
-/// restart button; it is false for every workload when the caller may not
-/// restart any.
-pub fn infra(tx: &Texts, data: &Infra, restartable: &dyn Fn(&Workload) -> bool) -> Screen {
+/// The infrastructure screen: the machines against their limits (ADR 88),
+/// then the cluster. `kept` is the last day of each machine. `restartable`
+/// says which workloads get a restart button; it is false for every workload
+/// when the caller may not restart any.
+pub fn infra(
+    tx: &Texts,
+    data: &Infra,
+    kept: &machines::Kept,
+    restartable: &dyn Fn(&Workload) -> bool,
+) -> Screen {
     let nodes = tx.section(
         tx.t("infra.cluster_nodes"),
         &data.nodes,
@@ -1302,8 +1309,13 @@ pub fn infra(tx: &Texts, data: &Infra, restartable: &dyn Fn(&Workload) -> bool) 
             ..Card::default()
         }],
     };
-    let mut blocks = vec![map, machines_block(tx, &data.machines), nodes, workloads];
+    let mut blocks = match &data.machines {
+        Section::Ready(machines) => machines::overview(tx, machines, kept),
+        _ => vec![machines_block(tx, &data.machines)],
+    };
+    blocks.extend([nodes, workloads]);
     blocks.extend(jobs_blocks(tx, &data.jobs));
+    blocks.push(map);
     blocks.extend(source_failures(tx, &data.sources));
     tx.screen(Module::Infra, blocks)
 }
@@ -2215,6 +2227,7 @@ mod tests {
                         jobs: Section::NotConfigured,
                         sources: Vec::new(),
                     },
+                    &machines::Kept::default(),
                     &|_| false,
                 ),
                 storage(
@@ -2563,6 +2576,7 @@ mod tests {
                     jobs: Section::Ready(jobs),
                     sources: Vec::new(),
                 },
+                &machines::Kept::default(),
                 &|_| false,
             )
         });

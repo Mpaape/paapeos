@@ -258,7 +258,8 @@ pub struct ClusterNode {
 }
 
 pub use crate::workload::{
-    Workload, WorkloadKind, WorkloadKindError, WorkloadRef, WorkloadRefError, WorkloadVerb,
+    Workload, WorkloadKind, WorkloadKindError, WorkloadMemory, WorkloadRef, WorkloadRefError,
+    WorkloadVerb,
 };
 
 /// A job the cluster runs on a schedule, such as a backup (a Kubernetes

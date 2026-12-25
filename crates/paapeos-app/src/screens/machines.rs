@@ -1,0 +1,813 @@
+//! The machines against their limits, and what fills one of them (ADR 88):
+//! the figure of the Infra screen with its answer and its rows, and the
+//! screen of one machine.
+
+use super::history::full_in;
+use super::Texts;
+use paapeos_core::model::{
+    Health, Machine, Module, Workload, WorkloadKind, WorkloadMemory, WorkloadVerb,
+};
+use paapeos_core::ports::Measure;
+use paapeos_core::presentation::figure::{
+    Figure, Gauged, History, Measure as Choice, Part, Reading, PARTS_MAX,
+};
+use paapeos_core::presentation::format;
+use paapeos_core::presentation::ui::{
+    Action, Block, Card, CardCommand, CardStyle, Cell, Column, Command, Fact, Meter, Screen,
+    Status, Target, Tone,
+};
+use paapeos_core::Section;
+use std::cmp::Reverse;
+use std::collections::HashMap;
+
+/// A measure of a machine, and the percent from which it asks for attention.
+struct Kind {
+    id: &'static str,
+    text: &'static str,
+    limit: f64,
+    kept: Measure,
+}
+
+const KINDS: [Kind; 3] = [
+    Kind {
+        id: "processor",
+        text: "figure.processor",
+        limit: 90.0,
+        kept: Measure::Processor,
+    },
+    Kind {
+        id: "memory",
+        text: "figure.memory",
+        limit: 85.0,
+        kept: Measure::Memory,
+    },
+    Kind {
+        id: "disk",
+        text: "figure.disk",
+        limit: 90.0,
+        kept: Measure::Disk,
+    },
+];
+const MEMORY: usize = 1;
+const DISK: usize = 2;
+
+/// The seconds of one slot of a day that is kept.
+const QUARTER: u64 = 900;
+/// The least readings of a day that say where a measure usually is.
+const USUAL_MIN: usize = 8;
+/// The share of the memory's limit past which one service is what fills it.
+const LARGE: f64 = 0.3;
+
+/// The last day of a machine: the quarters of an hour of each measure, oldest
+/// first, empty where nothing is kept.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Day([Vec<Option<f32>>; 3]);
+
+/// What is kept of the machines, by name, and when it was read.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Kept {
+    /// The last day of each machine.
+    pub days: HashMap<String, Day>,
+    /// The reading's time, seconds since 1970, UTC.
+    pub now: u64,
+}
+
+impl Day {
+    /// Reads it with `read`, one measure after another.
+    pub(crate) async fn read<F, Fut>(read: F) -> Day
+    where
+        F: Fn(Measure) -> Fut,
+        Fut: std::future::Future<Output = Option<Vec<Option<f32>>>>,
+    {
+        let (processor, memory, disk) = tokio::join!(
+            read(KINDS[0].kept),
+            read(KINDS[1].kept),
+            read(KINDS[2].kept)
+        );
+        Day([processor, memory, disk].map(Option::unwrap_or_default))
+    }
+
+    fn of(&self, kind: usize) -> Vec<Option<f64>> {
+        self.0[kind]
+            .iter()
+            .map(|slot| slot.map(f64::from))
+            .collect()
+    }
+
+    /// Where the measure usually is: the middle eight tenths of the day.
+    fn usual(&self, kind: usize) -> Option<[f64; 2]> {
+        let mut known: Vec<f64> = self.of(kind).into_iter().flatten().collect();
+        if known.len() < USUAL_MIN {
+            return None;
+        }
+        known.sort_by(f64::total_cmp);
+        let last = known.len() - 1;
+        Some([known[last / 10], known[last - last / 10]])
+    }
+
+    /// For how many seconds up to `now` the measure is past `limit`; `None`
+    /// when that began before the day did, or is not known.
+    fn over_for(&self, kind: usize, limit: f64, now: u64) -> Option<u64> {
+        let slots = self.of(kind);
+        let over = slots
+            .iter()
+            .rev()
+            .take_while(|slot| slot.is_some_and(|value| value > limit))
+            .count();
+        (over > 0 && over < slots.len()).then(|| (over as u64 - 1) * QUARTER + now % QUARTER)
+    }
+
+    /// For how many seconds up to `now` nothing was read; `None` when that
+    /// began before the day did, or in the quarter of an hour that runs.
+    fn silent_for(&self, now: u64) -> Option<u64> {
+        let since = |slots: &Vec<Option<f32>>| {
+            slots
+                .iter()
+                .rev()
+                .position(Option::is_some)
+                .filter(|at| *at > 0)
+        };
+        let slots = self.0.iter().filter_map(since).min()?;
+        Some((slots as u64 - 1) * QUARTER + now % QUARTER)
+    }
+}
+
+/// The measures of `machine`, in the order of [`KINDS`]; none for one that
+/// did not answer.
+fn values(machine: &Machine) -> [Option<f64>; 3] {
+    if !machine.up {
+        return [None; 3];
+    }
+    [
+        machine.cpu_percent,
+        machine.memory_percent,
+        disk_used(machine).map(|(used, size)| share(used, size) * 100.0),
+    ]
+    .map(|value| value.filter(|value| value.is_finite()))
+}
+
+/// What is used of the disk of `machine`, and its size.
+fn disk_used(machine: &Machine) -> Option<(u64, u64)> {
+    let size = machine.root_size_bytes.filter(|size| *size > 0)?;
+    Some((size.saturating_sub(machine.root_avail_bytes?), size))
+}
+
+/// `part` of `whole`, from 0 to 1.
+fn share(part: u64, whole: u64) -> f64 {
+    // The precision lost above 2^53 bytes does not show in a share.
+    #[allow(clippy::cast_precision_loss)]
+    let share = part as f64 / whole.max(1) as f64;
+    share.min(1.0)
+}
+
+/// The measure of `values` nearest to its limit, or furthest past it.
+fn worst(values: &[Option<f64>; 3]) -> Option<(usize, f64)> {
+    let near = |(kind, value): &(usize, f64)| value / KINDS[*kind].limit;
+    let known = values.iter().enumerate();
+    known
+        .filter_map(|(kind, value)| Some((kind, (*value)?)))
+        .max_by(|a, b| near(a).total_cmp(&near(b)))
+}
+
+fn state(machine: &Machine) -> Option<Health> {
+    if !machine.up {
+        return Some(Health::Down);
+    }
+    match worst(&values(machine)) {
+        None => Some(Health::Unknown),
+        Some((kind, value)) => (value > KINDS[kind].limit).then_some(Health::Degraded),
+    }
+}
+
+/// `94 %`: a value, then its unit, which a front end may write smaller.
+fn large(value: f64) -> String {
+    format::percent(value).replace('%', " %")
+}
+
+impl Texts<'_> {
+    /// `seconds` in the largest unit that says enough.
+    fn lasting(&self, seconds: u64) -> String {
+        let minutes = seconds / 60;
+        match minutes {
+            0..=89 => self.with("figure.minutes", &[("count", &minutes.max(1).to_string())]),
+            90..=2879 => self.with(
+                "figure.hours",
+                &[("count", &((minutes + 30) / 60).to_string())],
+            ),
+            _ => self.count("figure.days", (minutes + 720) / 1440),
+        }
+    }
+
+    /// `Memory 94%, limit 85%`.
+    fn measured(&self, kind: &Kind, value: f64) -> String {
+        self.with(
+            "figure.reading_limit",
+            &[
+                ("measure", &self.t(kind.text)),
+                ("value", &format::percent(value)),
+                ("limit", &format::percent(kind.limit)),
+            ],
+        )
+    }
+
+    /// The label of a state that is said, for a mark.
+    fn marked(&self, health: Health) -> String {
+        self.t(match health {
+            Health::Down => "figure.stopped",
+            Health::Unknown => "figure.no_reading",
+            _ => "figure.attention",
+        })
+    }
+}
+
+/// The figure of `machines`, its answer and the rows that hold the same.
+pub(super) fn overview(tx: &Texts, machines: &[Machine], kept: &Kept) -> Vec<Block> {
+    let things = machines.iter().map(|machine| Gauged {
+        name: machine.name.clone(),
+        state: state(machine),
+        target: Some(leads(machine)),
+        values: KINDS
+            .iter()
+            .zip(values(machine))
+            .map(|(kind, value)| {
+                value.map(|percent| Reading {
+                    percent,
+                    limit: Some(kind.limit),
+                })
+            })
+            .collect(),
+    });
+    let figure = Figure::Gauges {
+        measures: KINDS.iter().map(|kind| tx.t(kind.text)).collect(),
+        things: things.collect(),
+    };
+    let mut blocks = vec![
+        figure.block(&summary(tx, machines)),
+        answer(tx, machines, kept),
+    ];
+    if !machines.is_empty() {
+        blocks.push(rows(tx, machines, kept));
+    }
+    blocks
+}
+
+fn leads(machine: &Machine) -> Target {
+    Target::Machine {
+        machine: machine.name.clone(),
+        measure: None,
+    }
+}
+
+fn summary(tx: &Texts, machines: &[Machine]) -> String {
+    let out: Vec<&str> = machines
+        .iter()
+        .filter(|machine| state(machine).is_some())
+        .map(|machine| machine.name.as_str())
+        .collect();
+    if machines.is_empty() {
+        return tx.t("figure.none");
+    }
+    if out.is_empty() {
+        return tx.count("figure.within_all", machines.len() as u64);
+    }
+    tx.with(
+        "figure.outside",
+        &[
+            ("n", &out.len().to_string()),
+            ("total", &machines.len().to_string()),
+            ("names", &out.join(", ")),
+        ],
+    )
+}
+
+/// What is worst of all: one that stopped, then one past a limit, then one
+/// without a reading.
+fn answer(tx: &Texts, machines: &[Machine], kept: &Kept) -> Block {
+    let count = machines.len() as u64;
+    let of = |health| {
+        machines
+            .iter()
+            .filter(move |machine| state(machine) == Some(health))
+    };
+    let hero = |health, facts: Vec<(String, String)>, headline, note| Block::Hero {
+        eyebrow: note,
+        headline,
+        health,
+        facts: facts
+            .into_iter()
+            .map(|(value, label)| Fact { value, label })
+            .collect(),
+    };
+    let silent = |health| {
+        let many = of(health).count() as u64;
+        let first = of(health).next()?;
+        let day = kept.days.get(&first.name);
+        let since = day.and_then(|day| day.silent_for(kept.now));
+        let note = match (since, count - many) {
+            (Some(since), _) => tx.with("figure.no_reading_for", &[("time", &tx.lasting(since))]),
+            (None, 0) => tx.t("figure.no_reading_now"),
+            (None, others) => tx.count("figure.others_answer", others),
+        };
+        Some((first, many, note))
+    };
+    if let Some((first, many, note)) = silent(Health::Down) {
+        let headline = tx.with(
+            if many > 1 {
+                "figure.silent_more"
+            } else {
+                "figure.silent"
+            },
+            &[("name", &first.name), ("n", &(many - 1).to_string())],
+        );
+        let facts = vec![(many.to_string(), tx.count("figure.down", many))];
+        return hero(Health::Down, facts, headline, note);
+    }
+    let over = of(Health::Degraded).filter_map(|machine| {
+        let (kind, value) = worst(&values(machine))?;
+        Some((machine, kind, value))
+    });
+    let far = |(_, kind, value): &(&Machine, usize, f64)| value / KINDS[*kind].limit;
+    if let Some((machine, at, value)) = over.max_by(|a, b| far(a).total_cmp(&far(b))) {
+        let kind = &KINDS[at];
+        let headline = tx.with(
+            "figure.over",
+            &[
+                ("name", &machine.name),
+                ("measure", &tx.t(kind.text).to_lowercase()),
+            ],
+        );
+        let note = [
+            Some(tx.with(
+                "figure.limit_is",
+                &[("limit", &format::percent(kind.limit))],
+            )),
+            over_for(tx, kept.days.get(&machine.name), at, kept.now),
+        ];
+        let facts = vec![(large(value), String::new())];
+        let note = note.into_iter().flatten().collect::<Vec<_>>().join(" ");
+        return hero(Health::Degraded, facts, headline, note);
+    }
+    if let Some((first, many, note)) = silent(Health::Unknown) {
+        let facts = vec![(many.to_string(), tx.t("figure.part_unread"))];
+        let headline = tx.with("figure.unread", &[("name", &first.name)]);
+        return hero(Health::Unknown, facts, headline, note);
+    }
+    if count == 0 {
+        let (headline, note) = (tx.t("figure.none"), tx.t("figure.none_note"));
+        return hero(Health::Unknown, Vec::new(), headline, note);
+    }
+    hero(
+        Health::Up,
+        vec![(count.to_string(), tx.count("figure.machines", count))],
+        tx.t("figure.within"),
+        tx.count("figure.answer", count),
+    )
+}
+
+/// Since when the measure is past its limit, as a sentence.
+fn over_for(tx: &Texts, day: Option<&Day>, kind: usize, now: u64) -> Option<String> {
+    let seconds = day?.over_for(kind, KINDS[kind].limit, now)?;
+    Some(tx.with("figure.over_for", &[("time", &tx.lasting(seconds))]))
+}
+
+/// A row a machine: its bars against their limits, over where they usually
+/// are, and its memory over the last day.
+fn rows(tx: &Texts, machines: &[Machine], kept: &Kept) -> Block {
+    let nothing = Day::default();
+    let day = |machine: &Machine| kept.days.get(&machine.name).unwrap_or(&nothing);
+    let past = machines
+        .iter()
+        .any(|machine| !day(machine).0[MEMORY].is_empty());
+    let mut columns = vec![
+        Column::text(tx.t("infra.name")),
+        Column::text(tx.t("infra.state")),
+    ];
+    columns.extend(KINDS.iter().map(|kind| Column::text(tx.t(kind.text))));
+    let memory = tx.with("figure.day_of", &[("measure", &tx.t(KINDS[MEMORY].text))]);
+    if past {
+        columns.push(Column::text(memory.as_str()));
+    }
+    columns.push(Column::number(tx.t("figure.free")));
+    columns.push(Column::number(tx.t("figure.peak")));
+    let row =
+        |machine: &Machine| {
+            let (day, values) = (day(machine), values(machine));
+            let mut row = vec![
+                Cell::Open {
+                    text: machine.name.clone(),
+                    target: leads(machine),
+                },
+                match state(machine) {
+                    None => tx.status_cell(Health::Up),
+                    Some(health) => Cell::Status {
+                        health,
+                        label: tx.marked(health),
+                    },
+                },
+            ];
+            row.extend(KINDS.iter().zip(values).enumerate().map(
+                |(at, (kind, value))| match value {
+                    None => Cell::Empty,
+                    Some(percent) => Cell::Meter {
+                        percent: percent.clamp(0.0, 100.0),
+                        label: tx.measured(kind, percent),
+                        limit: Some(kind.limit),
+                        usual: day.usual(at),
+                    },
+                },
+            ));
+            if past {
+                let points = day.of(MEMORY);
+                row.push(if points.is_empty() {
+                    Cell::Empty
+                } else {
+                    Cell::Trend {
+                        points: points
+                            .into_iter()
+                            .map(|slot| slot.map(|percent| (percent / 100.0).clamp(0.0, 1.0)))
+                            .collect(),
+                        label: memory.clone(),
+                    }
+                });
+            }
+            row.push(match machine.root_avail_bytes.filter(|_| machine.up) {
+                Some(free) => Cell::text(format::bytes(tx.lang, free)),
+                None => Cell::Empty,
+            });
+            // The highest as it is: what one reads at the end of the row.
+            let peak = values.into_iter().flatten().max_by(f64::total_cmp);
+            row.push(Cell::text(
+                peak.map_or_else(|| tx.t("figure.part_unread"), format::percent),
+            ));
+            row
+        };
+    Block::Table {
+        title: tx.t("infra.machines"),
+        note: None,
+        columns,
+        rows: machines.iter().map(row).collect(),
+    }
+}
+
+/// What the screen of one machine is made of.
+#[derive(Debug, Clone, Copy)]
+pub struct One<'a> {
+    /// The machine.
+    pub machine: &'a Machine,
+    /// Its last day.
+    pub day: &'a Day,
+    /// The use of its disk, a value a day, today last; empty when none is
+    /// kept.
+    pub month: &'a [Option<f32>],
+    /// What each workload has in use of the memory of every machine.
+    pub memory: &'a Section<Vec<WorkloadMemory>>,
+    /// The workloads, for their state and what can be done to them.
+    pub workloads: &'a [Workload],
+    /// When all of it was read, seconds since 1970, UTC.
+    pub now: u64,
+}
+
+/// One service on the machine.
+struct Held<'a> {
+    name: &'a str,
+    scope: &'a str,
+    bytes: u64,
+    share: f64,
+    state: Option<Health>,
+    workload: Option<&'a Workload>,
+}
+
+/// What runs on the machine by the memory it has, the largest first.
+fn held<'a>(one: &One<'a>) -> Vec<Held<'a>> {
+    let machine = one.machine;
+    let all = one.memory.ready().map_or(&[][..], Vec::as_slice);
+    // Of what is said twice, by two sources of one cluster, the first.
+    let here: Vec<&WorkloadMemory> = all
+        .iter()
+        .filter(|one| one.bytes > 0 && one.machine.eq_ignore_ascii_case(&machine.name))
+        .collect();
+    let sum = here.iter().map(|one| one.bytes).sum();
+    let whole = machine.memory_total_bytes.unwrap_or(sum);
+    let memory = &KINDS[MEMORY];
+    let full = values(machine)[MEMORY].is_some_and(|percent| percent > memory.limit);
+    let mut held: Vec<Held> = here
+        .into_iter()
+        .map(|memory_of| {
+            let of = &memory_of.workload;
+            let workload = one.workloads.iter().find(|workload| {
+                workload.source == of.source
+                    && workload.scope == of.scope
+                    && workload.name == of.name
+            });
+            let share = share(memory_of.bytes, whole);
+            let large = full && share * 100.0 > LARGE * memory.limit;
+            Held {
+                name: &of.name,
+                scope: &of.scope,
+                bytes: memory_of.bytes,
+                share,
+                state: match workload.map(Workload::health) {
+                    Some(Health::Down) => Some(Health::Down),
+                    Some(Health::Degraded) => Some(Health::Degraded),
+                    _ => large.then_some(Health::Degraded),
+                },
+                workload,
+            }
+        })
+        .collect();
+    held.sort_by_key(|one| (Reverse(one.bytes), one.scope, one.name));
+    held
+}
+
+/// The services as parts of the memory: each is the row of its place in the
+/// list. What is past the room of the figure is one part, which leads nowhere.
+fn parts(tx: &Texts, machine: &Machine, held: &[Held]) -> Vec<Part> {
+    let fit = if held.len() > PARTS_MAX {
+        PARTS_MAX - 1
+    } else {
+        held.len()
+    };
+    let (alone, rest) = held.split_at(fit);
+    let mut parts: Vec<Part> = alone
+        .iter()
+        .map(|one| Part {
+            name: one.name.to_string(),
+            share: one.share,
+            value: Some(format::bytes(tx.lang, one.bytes)),
+            state: one.state,
+            target: Some(Target::Machine {
+                machine: machine.name.clone(),
+                measure: Some(KINDS[MEMORY].id.to_string()),
+            }),
+        })
+        .collect();
+    if !rest.is_empty() {
+        let bytes = rest.iter().map(|one| one.bytes).sum();
+        parts.push(Part {
+            name: tx.t("figure.others"),
+            share: rest.iter().map(|one| one.share).sum(),
+            value: Some(format::bytes(tx.lang, bytes)),
+            state: None,
+            target: None,
+        });
+    }
+    parts
+}
+
+/// The screen of one machine, with `measure` shown, or its memory.
+/// `restartable` says which workloads get a restart button.
+pub fn machine(
+    tx: &Texts,
+    one: &One<'_>,
+    measure: Option<&str>,
+    restartable: &dyn Fn(&Workload) -> bool,
+) -> Screen {
+    let machine = one.machine;
+    let at = KINDS
+        .iter()
+        .position(|kind| Some(kind.id) == measure)
+        .unwrap_or(MEMORY);
+    let (kind, values) = (&KINDS[at], values(machine));
+    let held = held(one);
+    let day = one.day.of(at);
+    let full = (at == DISK).then(|| full_in(one.month)).flatten();
+    let history = if at == DISK {
+        let points: Vec<_> = one.month.iter().map(|day| day.map(f64::from)).collect();
+        (points.len() > 1).then_some(History {
+            every: 86_400,
+            points,
+            full_in: full,
+        })
+    } else {
+        (!day.is_empty()).then(|| History {
+            every: 900,
+            points: day.clone(),
+            full_in: None,
+        })
+    };
+    let history = history.filter(|_| machine.up);
+    let services = held.len() as u64;
+    let name = tx.t(kind.text);
+    let figure = Figure::Load {
+        measure: name.clone(),
+        unit: "%".into(),
+        percent: values[at],
+        limit: Some(kind.limit),
+        before: day.first().copied().flatten().filter(|_| machine.up),
+        parts: if at == MEMORY && machine.up {
+            parts(tx, machine, &held)
+        } else {
+            Vec::new()
+        },
+        history: history.clone(),
+        others: KINDS
+            .iter()
+            .zip(values)
+            .map(|(kind, percent)| Choice {
+                id: kind.id.to_string(),
+                name: tx.t(kind.text),
+                percent,
+                limit: Some(kind.limit),
+            })
+            .collect(),
+    };
+    let limit = format::percent(kind.limit);
+    let (health, facts, headline, note) = match values[at] {
+        _ if !machine.up => (
+            Health::Down,
+            Vec::new(),
+            tx.with("figure.silent", &[("name", &machine.name)]),
+            match one.day.silent_for(one.now) {
+                Some(since) => tx.with("figure.no_reading_for", &[("time", &tx.lasting(since))]),
+                None => tx.t("figure.no_reading_now"),
+            },
+        ),
+        None => (
+            Health::Unknown,
+            Vec::new(),
+            tx.with("figure.measure_unread", &[("measure", &name)]),
+            String::new(),
+        ),
+        Some(value) => {
+            let over = value > kind.limit;
+            let (health, key) = if over {
+                (Health::Degraded, "figure.measure_over")
+            } else {
+                (Health::Up, "figure.measure_within")
+            };
+            let fact = Fact {
+                value: large(value),
+                label: String::new(),
+            };
+            let note = note(tx, one, at, &held, (over, full, history.is_some()));
+            let headline = tx.with(key, &[("measure", &name)]);
+            (health, vec![fact], headline, note)
+        }
+    };
+    let summary = match values[at] {
+        None => headline.clone(),
+        Some(value) => {
+            let said = tx.with(
+                "figure.load",
+                &[
+                    ("measure", &name),
+                    ("value", &format::percent(value)),
+                    ("limit", &limit),
+                ],
+            );
+            if at == MEMORY && services > 0 {
+                format!("{said} {}", tx.count("figure.load_services", services))
+            } else {
+                said
+            }
+        }
+    };
+    let mut blocks = vec![
+        figure.block(&summary),
+        Block::Hero {
+            eyebrow: note,
+            headline,
+            health,
+            facts,
+        },
+    ];
+    match one.memory {
+        Section::Failed(error) => blocks.push(tx.failed(tx.t("figure.services"), error)),
+        _ if held.is_empty() => {}
+        _ => blocks.push(Block::Cards {
+            title: tx.t("figure.services"),
+            style: CardStyle::Row,
+            cards: held
+                .iter()
+                .map(|service| card(tx, machine, service, restartable))
+                .collect(),
+        }),
+    }
+    Screen {
+        module: Module::Infra,
+        title: machine.name.clone(),
+        blocks,
+    }
+}
+
+/// What follows from the value: who fills it, what it is of, or when it is
+/// full.
+fn note(
+    tx: &Texts,
+    one: &One<'_>,
+    at: usize,
+    held: &[Held],
+    (over, full, past): (bool, Option<u32>, bool),
+) -> String {
+    let limit = || {
+        tx.with(
+            "figure.limit",
+            &[("limit", &format::percent(KINDS[at].limit))],
+        )
+    };
+    let bytes = |value| format::bytes(tx.lang, value);
+    let machine = one.machine;
+    let used = |used: u64, total: u64| {
+        let values = [("used", &*bytes(used)), ("total", &*bytes(total))];
+        tx.with("figure.used", &values)
+    };
+    match at {
+        MEMORY => {
+            let Some(total) = machine.memory_total_bytes else {
+                return limit();
+            };
+            if let Some(first) = held.first().filter(|_| over) {
+                let values = [
+                    ("name", first.name),
+                    ("used", &*bytes(first.bytes)),
+                    ("total", &*bytes(total)),
+                ];
+                return tx.with("figure.uses", &values);
+            }
+            let percent = machine.memory_percent.unwrap_or_default().clamp(0.0, 100.0);
+            // Whole bytes, to be written with one decimal.
+            #[allow(
+                clippy::cast_possible_truncation,
+                clippy::cast_precision_loss,
+                clippy::cast_sign_loss
+            )]
+            let in_use = (total as f64 * percent / 100.0) as u64;
+            format!("{} {}", used(in_use, total), limit())
+        }
+        DISK => match (full, disk_used(machine)) {
+            (Some(days), _) => tx.count("figure.full_in", days.into()),
+            (None, Some((in_use, size))) => format!("{} {}", used(in_use, size), limit()),
+            (None, None) => limit(),
+        },
+        _ if past => format!("{} {}", limit(), tx.t("figure.last_day")),
+        _ => limit(),
+    }
+}
+
+/// One service as a row, with what a restart does when the reader may ask
+/// for one.
+fn card(
+    tx: &Texts,
+    machine: &Machine,
+    service: &Held,
+    restartable: &dyn Fn(&Workload) -> bool,
+) -> Card {
+    let value = format::bytes(tx.lang, service.bytes);
+    let mut said = match machine.memory_total_bytes {
+        Some(total) => tx.with(
+            "figure.used_memory",
+            &[("used", &value), ("total", &format::bytes(tx.lang, total))],
+        ),
+        None => String::new(),
+    };
+    let named = [("name", service.name)];
+    let command = service
+        .workload
+        .filter(|workload| WorkloadKind::ALL.contains(&workload.kind) && restartable(workload))
+        .map(|workload| CardCommand {
+            label: tx.with("figure.restart", &named),
+            command: Command::restart(workload.kind, &workload.reference()),
+        });
+    if command.is_some() {
+        said = format!("{said} {}", tx.with("figure.restart_cost", &named));
+    }
+    Card {
+        title: service.name.to_string(),
+        subtitle: Some(service.scope.to_string()).filter(|scope| !scope.is_empty()),
+        lines: Some(said.trim().to_string())
+            .filter(|said| !said.is_empty())
+            .into_iter()
+            .collect(),
+        status: service.state.map(|health| Status {
+            health,
+            label: tx.marked(health),
+        }),
+        meters: vec![Meter {
+            label: tx.t(KINDS[MEMORY].text),
+            percent: Some(service.share * 100.0),
+            ..Meter::default()
+        }],
+        value: Some(value),
+        action: service
+            .workload
+            .filter(|workload| workload.can(WorkloadVerb::Diagnose))
+            .map(|workload| Action {
+                label: tx.t("figure.details"),
+                url: workload.reference().page_path(),
+            }),
+        command,
+        ..Card::default()
+    }
+}
+
+/// The screen of a machine that no source reports, or that could not be read.
+pub fn not_found(tx: &Texts, name: &str) -> Screen {
+    Screen {
+        module: Module::Infra,
+        title: format::shortened(name, 64),
+        blocks: vec![tx.note(String::new(), Tone::Failed, "figure.machine_unknown")],
+    }
+}
+
+#[cfg(test)]
+mod tests;

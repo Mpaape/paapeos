@@ -212,6 +212,18 @@ pub struct WorkloadRef {
     pub name: String,
 }
 
+/// The memory that what runs on one machine for a workload has in use.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct WorkloadMemory {
+    /// The machine, by the name the source gives it.
+    pub machine: String,
+    /// The workload. What belongs to none, such as a single run, is named by
+    /// itself.
+    pub workload: WorkloadRef,
+    /// What it has in use there, all its instances on that machine together.
+    pub bytes: u64,
+}
+
 /// The text is not `source/scope/name`. Holds the text.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 #[error("\"{0}\" must be source/scope/name")]
