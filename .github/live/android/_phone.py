@@ -147,7 +147,7 @@ def tap(node, covered=False):
 def inside(*nodes):
     top, bottom = edges()
     for node in nodes:
-        if node.top < top or node.bottom > bottom or node.bottom - node.top < 8:
+        if node.top < top or node.bottom > bottom or min(node.bottom - node.top, node.right - node.left) < 8:
             raise Failed(f"{node} is not whole between the bars and the keyboard ({top} to {bottom})")
 
 
@@ -317,7 +317,20 @@ class Walk:
         """The settings of the shell, the person's own page, Sign out of this device."""
         tap(until("the list of applications", lambda: find(look(), self.t("shell.all_apps")), 20))
         self.reach(self.t("shell.settings"))
-        self.reach("Ana", "Bo", self.t("shell.account"))
+        self.way_out_from_the_settings()
+
+    def way_out_from_the_settings(self):
+        def person():
+            nodes = look()
+            own = seen(find(nodes, "Ana", "Bo", kind="Button"))
+            beside = find(nodes, self.t("shell.appearance"), kind="Button")
+            if not own and beside:
+                # The first of a row that goes sideways.
+                height = (beside.top + beside.bottom) // 2
+                drag(300, height, 900, height)
+            return own
+
+        tap(until("the person's own page in the settings", person, 45))
         self.reach(self.t("shell.client.sign_out"))
 
     def reach(self, *texts, seconds=45):
