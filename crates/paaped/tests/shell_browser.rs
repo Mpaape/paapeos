@@ -3323,6 +3323,8 @@ fn each_application_says_how_its_sign_in_stands() {
             }
             assert_eq!(sticking_out(&mut browser), "", "{path} at {width}");
         }
+        browser.eval("document.querySelector('.code-box').scrollIntoView({block: 'start'})");
+        browser.shot(&format!("{width}-sign-in-lines"));
         // What is open says where.
         let said = browser.eval("document.body.textContent");
         let said = said.as_str().expect("a text");
