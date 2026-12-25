@@ -1854,7 +1854,8 @@ mod tests {
         let terminal = Palette::parse(palette::built_in("cyberpunk").unwrap()).unwrap();
         assert_eq!(cyberpunk.colors.get(Role::Accent), terminal.accent);
         assert_eq!(cyberpunk.colors.get(Role::Background), terminal.background);
-        assert_eq!(cyberpunk.colors.get(Role::Attention), terminal.ansi[3]);
+        // The one colour of its own: the amber of the marks of a figure (ADR 88).
+        assert_eq!(cyberpunk.colors.get(Role::Attention), hex(0x00ff_c24b));
         let tokyo = builtin("tokyo-night").unwrap();
         let terminal = Palette::parse(palette::built_in("tokyo-night").unwrap()).unwrap();
         assert_eq!(tokyo.colors.get(Role::Accent), terminal.accent);
