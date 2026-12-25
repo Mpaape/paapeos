@@ -774,6 +774,11 @@ pub struct Auth {
     pub(crate) passes: Option<Arc<Passes>>,
     /// The passwords of users (ADR 89), once the composition root adds them.
     passwords: Option<Arc<Passwords>>,
+    /// Shared by whoever lets a device in, from the look at the session that
+    /// gives its word to the writing; held alone while an approval is undone.
+    /// Nothing is on its way then: what was done before is found and undone,
+    /// and what comes after finds its session ended.
+    letting_in: Arc<tokio::sync::RwLock<()>>,
 }
 
 impl Default for Auth {
@@ -797,6 +802,7 @@ impl Default for Auth {
             command: Arc::default(),
             passes: None,
             passwords: None,
+            letting_in: Arc::default(),
         }
     }
 }
@@ -916,6 +922,7 @@ impl Auth {
             media_playback: Arc::default(),
             passes: None,
             passwords: None,
+            letting_in: Arc::default(),
             mode: settings.mode,
             policy,
             tokens,
@@ -1733,25 +1740,8 @@ impl Auth {
         name: &str,
         made: bool,
     ) -> Result<(String, String, u64), DeviceLoginError> {
-        let sessions = self
-            .sessions
-            .as_ref()
-            .ok_or(DeviceLoginError::Unavailable)?;
-        let record = sessions
-            .session(session)
-            .await
-            .map_err(DeviceLoginError::Sessions)?
-            .ok_or(DeviceLoginError::Unavailable)?;
-        let by = Approver {
-            came_of: record.came_of().map(str::to_string),
-            session: Some(record.id),
-            principal: principal.clone(),
-            origin: record.origin,
-            origin_role: record.origin_role,
-            device: record.device,
-            by_person: record.kind == SessionKind::Browser,
-            owner_generation: self.roster().access_generation(&principal.name),
-        };
+        let _letting_in = self.letting_in.read().await;
+        let by = self.approver(principal, session).await?;
         self.invite_person(&by, name, made).await
     }
 
@@ -1917,6 +1907,7 @@ impl Auth {
             notice,
         };
         let secret = SecretDigest(digest(ticket));
+        let _letting_in = self.letting_in.read().await;
         if let Some(inviter) = devices.invited_on(&secret).await {
             let sessions = self
                 .sessions
@@ -2809,9 +2800,9 @@ impl Auth {
     }
 
     /// Takes back one approval and what came of it, by the word of `by`: the
-    /// password chosen under it, and its session with those that the password
-    /// opened. What could not be recorded is put in `wrong`, and stops
-    /// nothing.
+    /// password chosen under it, its session with those that the password
+    /// opened, and what was given from one of those and nobody used yet. What
+    /// could not be recorded is put in `wrong`, and stops nothing.
     async fn undo_one(
         &self,
         by: &str,
@@ -2855,6 +2846,12 @@ impl Auth {
                 }
             }
         }
+        if let Some(devices) = &self.devices {
+            let (_, recorded) = devices.take_back(by, id, now).await;
+            if let Err(error) = recorded {
+                note(wrong, SessionError::NotAudited(error.to_string()))?;
+            }
+        }
         Ok(())
     }
 
@@ -2894,28 +2891,22 @@ impl Auth {
         let Some(devices) = &self.devices else {
             return Ok(None);
         };
-        // While its device is collecting it, the session is about to be.
-        for _ in 0..20 {
-            let now = time::now_unix();
-            if let Some(grant) = devices
-                .undo(by, id, now)
-                .await
-                .map_err(|error| SessionError::NotAudited(error.to_string()))?
-            {
-                return Ok(Some(LetIn {
-                    approval: grant.approval,
-                    name: grant.principal.name,
-                    role: grant.principal.role,
-                    device: grant.device,
-                    at: now,
-                }));
-            }
-            if !devices.collecting(id).await {
-                break;
-            }
-            tokio::time::sleep(Duration::from_millis(50)).await;
-        }
+        let _alone = self.letting_in.write().await;
         let now = time::now_unix();
+        // Its device did not collect it yet: nothing came of it.
+        if let Some(grant) = devices
+            .undo(by, id, now)
+            .await
+            .map_err(|error| SessionError::NotAudited(error.to_string()))?
+        {
+            return Ok(Some(LetIn {
+                approval: grant.approval,
+                name: grant.principal.name,
+                role: grant.principal.role,
+                device: grant.device,
+                at: now,
+            }));
+        }
         let given = self.given(now).await?;
         let theirs = |one: &&Given| one.approval.id == id && one.may_be_undone_by(by);
         let Some(first) = given.iter().find(theirs) else {
@@ -3202,20 +3193,24 @@ impl Auth {
             .map_err(DeviceLoginError::Refused)
     }
 
-    /// The holder of the browser session `session`, as an approver.
+    /// The holder of the browser session `session`, as an approver, while it
+    /// lives: a request may be on its way when it ends.
     async fn approver(
         &self,
         principal: &Principal,
         session: &str,
     ) -> Result<Approver, DeviceLoginError> {
+        let ended = || DeviceError::NotAllowed("the session that answers has ended".to_string());
+        let now = time::now_unix();
         let record = self
             .sessions
             .as_ref()
             .ok_or(DeviceLoginError::Unavailable)?
-            .session(session)
+            .live(session, now)
             .await
             .map_err(DeviceLoginError::Sessions)?
-            .ok_or(DeviceLoginError::Unavailable)?;
+            .filter(|record| self.still_valid(record, now).is_ok())
+            .ok_or_else(|| DeviceLoginError::Refused(ended()))?;
         Ok(Approver {
             came_of: record.came_of().map(str::to_string),
             session: Some(record.id),
@@ -3278,6 +3273,7 @@ impl Auth {
             made,
         } = named;
         let devices = self.devices.as_ref().ok_or(DeviceLoginError::Unavailable)?;
+        let _letting_in = self.letting_in.read().await;
         let approver = self.approver(principal, session).await?;
         let person = person.map(str::trim).filter(|name| !name.is_empty());
         if let (
@@ -3523,6 +3519,7 @@ impl Auth {
         let Some((id, secret)) = split_cookie(device_code) else {
             return Ok(Collected::Invalid);
         };
+        let _letting_in = self.letting_in.read().await;
         let polled = devices
             .poll(id, &SecretDigest(digest(secret)), kind, now)
             .await

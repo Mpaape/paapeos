@@ -132,7 +132,7 @@ impl DeviceLogins {
         let Some(pending) = requests.iter_mut().find(|pending| pending.id == approval) else {
             return Ok(None);
         };
-        // While it is being collected its session opens: it is undone there.
+        // One that is being collected has a session, which is undone.
         let State::Approved(grant) = &pending.state else {
             return Ok(None);
         };
@@ -156,14 +156,46 @@ impl DeviceLogins {
         Ok(Some(grant))
     }
 
-    /// Whether the approval `approval` is being collected right now: its
-    /// session is about to exist.
-    pub async fn collecting(&self, approval: &str) -> bool {
-        self.requests
-            .lock()
-            .await
-            .iter()
-            .any(|pending| pending.id == approval && matches!(pending.state, State::Collecting(_)))
+    /// Takes back, by the word of `by`, what came of the `approval` that is
+    /// undone and nobody used yet: the approvals that no device collected and
+    /// the invitations that wait. Returns what they granted, and whether it
+    /// could all be recorded: nobody uses them in either case.
+    pub async fn take_back(
+        &self,
+        by: &str,
+        approval: &str,
+        now: u64,
+    ) -> (Vec<Grant>, Result<(), DeviceError>) {
+        let its = |grant: &Grant| grant.approval.came_of.as_deref() == Some(approval);
+        let mut taken = Vec::new();
+        let mut events = Vec::new();
+        for pending in self.requests.lock().await.iter_mut() {
+            let grant = match &pending.state {
+                State::Approved(grant) | State::Collecting(grant) if its(grant) => {
+                    (**grant).clone()
+                }
+                _ => continue,
+            };
+            events.push((
+                UNDO_ACTION,
+                format!("{} for {}", pending.describe(), grant.principal.name),
+            ));
+            pending.state = State::Undone;
+            taken.push(grant);
+        }
+        let mut invitations = self.invitations.lock().await;
+        for invitation in invitations.extract_if(.., |one| its(&one.grant)) {
+            events.push((CANCEL_ACTION, invitation.describe()));
+            taken.push(invitation.grant);
+        }
+        drop(invitations);
+        let mut recorded = Ok(());
+        for (action, what) in events {
+            let event = event(by, action, what, AuditOutcome::Succeeded, now);
+            let failure = "what that device gave was taken back, but it could not be recorded";
+            recorded = recorded.and(self.record(event, failure).await);
+        }
+        (taken, recorded)
     }
 
     /// The approvals `viewer` gave, or every one for an operator, that no

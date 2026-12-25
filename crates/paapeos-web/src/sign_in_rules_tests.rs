@@ -6,7 +6,7 @@
 use super::*;
 use paapeos_core::events::EventKind;
 use paapeos_core::ports::{NotificationStore, ProviderError, StateStore};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 
 const KEY: &str = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
 const OWN: &str = "192.0.2.10";
@@ -26,14 +26,20 @@ struct Lab {
 /// and answers its own command, listening on [`OWN`] alone.
 async fn lab() -> Lab {
     let store = Arc::new(MemoryStore::default());
-    lab_over(&store, store.clone()).await
+    lab_over(&store, store.clone(), store.clone()).await
 }
 
-/// The same, whose passwords are kept in `notes`.
-async fn lab_over(store: &Arc<MemoryStore>, notes: Arc<dyn StateStore>) -> Lab {
+/// The same, whose passwords are kept in `notes`, and its sessions in
+/// `sessions`.
+async fn lab_over(
+    store: &Arc<MemoryStore>,
+    notes: Arc<dyn StateStore>,
+    sessions: Arc<dyn SessionStore>,
+) -> Lab {
     let store = store.clone();
     let whole = |auth: Auth| {
         let auth = auth
+            .with_sessions(sessions, store.clone(), true)
             .with_credentials(store.clone(), store.clone())
             .with_passwords(notes, store.clone());
         auth.with_command(auth::ServerCommand {
@@ -128,6 +134,30 @@ impl Lab {
         let id = self.lets_in(home, &code, json!({})).await;
         let device = collects(&self.server, &waiting).await;
         (device, format!("/api/v1/device/approvals/{id}/undo"))
+    }
+
+    /// What sends the browser that uses an invitation of `home` for Ana.
+    async fn invites_ana(&self, home: &Home<'_>) -> String {
+        let invite = json!({ "name": "Ana Lima", "role": "member" });
+        let path = "/api/v1/device/invitations";
+        let made = home.ask("POST", path, invite).await;
+        assert_eq!(made.status, StatusCode::OK, "{}", made.body);
+        let url = made.json()["url"].as_str().unwrap().to_string();
+        format!("ticket={}", url.split('#').nth(1).unwrap())
+    }
+
+    /// Whoever uses it: their session, when it lets them in.
+    async fn uses(&self, invitation: &str) -> Option<String> {
+        let headers = [FORM, ("user-agent", PHONE)];
+        let path = "/device/enrol";
+        let entered = call(&self.server, "POST", path, &headers, invitation).await;
+        Some(entered.cookie(auth::SESSION_COOKIE)?.0)
+    }
+
+    /// The same for the browser that waits with the cookie `waiting`.
+    async fn comes(&self, waiting: &str) -> Option<String> {
+        let answer = open(&self.server, waiting, "/login/device").await;
+        Some(answer.cookie(auth::SESSION_COOKIE)?.0)
     }
 
     /// Whether Ana comes in with `password`: her session then.
@@ -587,7 +617,7 @@ async fn a_request_on_its_way_does_not_outlive_the_undoing() {
             reached: tokio::sync::Notify::new(),
             go: tokio::sync::Notify::new(),
         });
-        let lab = lab_over(&store, held.clone()).await;
+        let lab = lab_over(&store, held.clone(), store.clone()).await;
         let (phone, _) = sign_in(&lab.server, OPERATOR, PHONE, true).await;
         let home = Home::of(&lab.server, &phone).await;
         let (first, undo) = lab.lets_ana_in(&home).await;
@@ -707,6 +737,183 @@ async fn whom_an_undone_administrators_device_let_in_goes_with_it() {
         left.push("their password");
     }
     assert!(left.is_empty(), "{left:?}");
+}
+
+/// Nor does what it gave and nobody used yet let anybody in: an invitation
+/// that waits, and an approval whose device did not come for it.
+#[tokio::test]
+async fn what_an_undone_device_gave_and_nobody_used_lets_nobody_in() {
+    let lab = lab().await;
+    let (phone, _) = sign_in(&lab.server, OPERATOR, PHONE, true).await;
+    let home = Home::of(&lab.server, &phone).await;
+    let (waiting, code) = asks(&lab.server, "name=Eva").await;
+    let id = lab.lets_in(&home, &code, json!({})).await;
+    let today = collects(&lab.server, &waiting).await;
+    let today = Home::of(&lab.server, &today).await;
+    let gone = lab.invites_ana(&today).await;
+    let kept = lab.invites_ana(&home).await;
+    let (coming, code) = asks(&lab.server, "name=Ana+Lima").await;
+    lab.lets_in(&today, &code, json!({})).await;
+    let undo = format!("/api/v1/device/approvals/{id}/undo");
+    let undone = home.ask("POST", &undo, json!({})).await;
+    assert_eq!(undone.status, StatusCode::OK, "{}", undone.body);
+    let mut left = Vec::new();
+    if lab.uses(&gone).await.is_some() {
+        left.push("an invitation");
+    }
+    if lab.comes(&coming).await.is_some() {
+        left.push("an approval");
+    }
+    assert!(left.is_empty(), "{left:?}");
+    assert!(lab.uses(&kept).await.is_some(), "of whoever undid it");
+}
+
+/// Sessions of which one step stops, once, until it is let go: a look at one
+/// of them, by its number, or the opening of the next one.
+#[derive(Default)]
+struct Stops {
+    inner: Arc<MemoryStore>,
+    of: std::sync::Mutex<String>,
+    looks: AtomicUsize,
+    at_look: AtomicUsize,
+    at_opening: AtomicBool,
+    reached: tokio::sync::Notify,
+    go: tokio::sync::Notify,
+}
+
+impl Stops {
+    async fn stop(&self) {
+        self.reached.notify_one();
+        self.go.notified().await;
+    }
+}
+
+#[paapeos_core::async_trait]
+impl SessionStore for Stops {
+    async fn session(&self, id: &str) -> ProviderResult<Option<SessionRecord>> {
+        let read = self.inner.session(id).await;
+        let its = *self.of.lock().unwrap() == id;
+        if its
+            && self.looks.fetch_add(1, Ordering::SeqCst) + 1 == self.at_look.load(Ordering::SeqCst)
+        {
+            self.stop().await;
+        }
+        read
+    }
+    async fn sessions(&self) -> ProviderResult<Vec<SessionRecord>> {
+        self.inner.sessions().await
+    }
+    async fn save(&self, record: &SessionRecord, expected: Option<u64>) -> ProviderResult<bool> {
+        if expected.is_none() && self.at_opening.swap(false, Ordering::SeqCst) {
+            self.stop().await;
+        }
+        self.inner.save(record, expected).await
+    }
+    async fn remove(&self, id: &str) -> ProviderResult<bool> {
+        self.inner.remove(id).await
+    }
+    async fn prune(&self, now: u64) -> ProviderResult<usize> {
+        SessionStore::prune(self.inner.as_ref(), now).await
+    }
+}
+
+/// Nobody is let in by a request that was on its way when the approval was
+/// undone: the undone device answering or inviting, stopped after the last
+/// look at its session, or whoever it let in, stopped before theirs is kept.
+#[tokio::test]
+async fn nobody_is_let_in_while_an_approval_is_undone() {
+    let mut left = Vec::new();
+    for what in ["an answer", "an invitation", "a collection", "a redemption"] {
+        let stops = Arc::new(Stops::default());
+        let lab = lab_over(&stops.inner, stops.inner.clone(), stops.clone()).await;
+        let (phone, _) = sign_in(&lab.server, OPERATOR, PHONE, true).await;
+        let home = Home::of(&lab.server, &phone).await;
+        let (waiting, code) = asks(&lab.server, "name=Eva").await;
+        let id = lab.lets_in(&home, &code, json!({})).await;
+        let undo = format!("/api/v1/device/approvals/{id}/undo");
+        let today = collects(&lab.server, &waiting).await;
+        *stops.of.lock().unwrap() = session_id(&lab.server, &today).await;
+        let today = Home::of(&lab.server, &today).await;
+
+        // Once whole, to know how many looks such a request takes.
+        let newest = || async {
+            let now = today.look().await;
+            now["requests"][0]["id"].as_str().unwrap().to_string()
+        };
+        let looks = |stops: &Stops| stops.looks.swap(0, Ordering::SeqCst);
+        if what == "an answer" {
+            let (_, code) = asks(&lab.server, "name=Ana+Lima").await;
+            let request = newest().await;
+            looks(&stops);
+            today.answer(&request, json!({ "answer": code })).await;
+        } else {
+            looks(&stops);
+            lab.invites_ana(&today).await;
+        }
+        let last = looks(&stops);
+        let (coming, code) = asks(&lab.server, "name=Ana+Lima").await;
+        let request = newest().await;
+        let ticket = lab.invites_ana(&today).await;
+        if what == "a collection" {
+            today.answer(&request, json!({ "answer": code })).await;
+        }
+        looks(&stops);
+        if ["an answer", "an invitation"].contains(&what) {
+            stops.at_look.store(last, Ordering::SeqCst);
+        } else {
+            stops.at_opening.store(true, Ordering::SeqCst);
+        }
+
+        let on_its_way = async {
+            match what {
+                "an answer" => {
+                    today.answer(&request, json!({ "answer": code })).await;
+                    None
+                }
+                "an invitation" => {
+                    let invite = json!({ "name": "Ana Lima", "role": "member" });
+                    let path = "/api/v1/device/invitations";
+                    let made = today.ask("POST", path, invite).await.json();
+                    let url = made["url"].as_str().unwrap_or_default().to_string();
+                    url.split('#')
+                        .nth(1)
+                        .map(|ticket| format!("ticket={ticket}"))
+                }
+                "a collection" => lab.comes(&coming).await,
+                _ => lab.uses(&ticket).await,
+            }
+        };
+        let undoing = async {
+            let reached = stops.reached.notified();
+            let reached = tokio::time::timeout(Duration::from_secs(5), reached).await;
+            assert!(reached.is_ok(), "{what} never stopped");
+            let undo = home.ask("POST", &undo, json!({}));
+            tokio::pin!(undo);
+            // It waits for what is on its way, or is done before it.
+            let done = tokio::time::timeout(Duration::from_millis(300), &mut undo).await;
+            stops.go.notify_one();
+            match done {
+                Ok(undone) => undone,
+                Err(_) => undo.await,
+            }
+        };
+        let (got, undone) = tokio::join!(on_its_way, undoing);
+        assert_eq!(undone.status, StatusCode::OK, "{what}: {}", undone.body);
+        let session = match what {
+            "an answer" => lab.comes(&coming).await,
+            "an invitation" => match got {
+                Some(invitation) => lab.uses(&invitation).await,
+                None => None,
+            },
+            _ => got,
+        };
+        if let Some(session) = session {
+            if is_in(&lab.server, &session).await {
+                left.push(what);
+            }
+        }
+    }
+    assert!(left.is_empty(), "still let in: {left:?}");
 }
 
 /// A browser that signed out is kept, and comes back with one button: not once
