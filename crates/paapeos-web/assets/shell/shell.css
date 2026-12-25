@@ -1170,7 +1170,7 @@ input[type=color]{width:52px;height:44px;border-radius:calc(10px*var(--r,1));bac
 .dv-form.dv-tall .dv-zone{display:block;padding-bottom:24px}
 .dv-zone .dv-meta{font-size:14px;line-height:24px;overflow:hidden}
 /* The dot stands in the room before each part, which the edge of the line cuts off. */
-.dv-zone .dv-meta span{display:inline-block;position:relative;max-width:100%;margin:0 0 0 -1em;padding-left:1em;overflow-wrap:anywhere;vertical-align:top}
+.dv-zone .dv-meta span{display:inline-block;position:relative;max-width:100%;margin:0 1em 0 -1em;padding-left:1em;overflow-wrap:anywhere;vertical-align:top}
 .dv-zone .dv-meta span::before{content:"\00b7";position:absolute;left:0;width:1em;text-align:center}
 .dv-zone .dv-how{display:block;margin-top:16px;color:var(--ink);font-size:16px;line-height:24px;font-weight:650}
 .dv-label{margin-top:16px;color:var(--dv-soft);font-size:14px;line-height:20px;font-weight:600}

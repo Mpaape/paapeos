@@ -4605,18 +4605,24 @@ fn walk_a_request(
         "a tap of the first second"
     );
     panel_in_sight(home, "request", size);
-    // Where it asks from, on a line too short for it: each part whole, and the
-    // dot between two parts neither begins a line nor ends one.
-    let lines = home.eval(
-        "(() => { const meta = document.querySelector('.dv-meta'); meta.style.width = '150px'; \
-           const edge = meta.getBoundingClientRect().left; let top = null, begun = 0, wrong = []; \
-           for (const part of meta.children) { const box = part.getBoundingClientRect(); \
-             if (box.top !== top) { top = box.top; begun += 1; \
-               if (Math.abs(box.left + parseFloat(getComputedStyle(part).paddingLeft) - edge) > 1) wrong.push(part.textContent); } } \
-           const cut = getComputedStyle(meta).overflow; meta.style.width = ''; \
-           return [meta.children.length > 2, begun > 1, cut, wrong.join()].join(); })()",
-    );
-    assert_eq!(lines, "true,true,hidden,", "the line of where it asks from");
+    // Where it asks from, on its line and on one too short for it: no part
+    // stands over another, and the dot between two neither begins a line nor
+    // ends one.
+    for (width, broken) in [("", false), ("150px", true)] {
+        let lines = home.eval(&format!(
+            "(() => {{ const meta = document.querySelector('.dv-meta'); meta.style.width = '{width}'; \
+               const edge = meta.getBoundingClientRect().left; let top = null, end = 0, begun = 0, wrong = []; \
+               for (const part of meta.children) {{ const box = part.getBoundingClientRect(); \
+                 if (box.top !== top) {{ top = box.top; begun += 1; \
+                   if (Math.abs(box.left + parseFloat(getComputedStyle(part).paddingLeft) - edge) > 1) wrong.push(part.textContent); }} \
+                 else if (box.left < end - 1) wrong.push('over ' + part.textContent); \
+                 end = box.right; }} \
+               const cut = getComputedStyle(meta).overflow; meta.style.width = ''; \
+               return [meta.children.length > 1, begun > 1, cut, wrong.join()].join(); }})()"
+        ));
+        let wanted = format!("true,{broken},hidden,");
+        assert_eq!(lines, wanted.as_str(), "where it asks from, at '{width}'");
+    }
     if phone {
         tap_on(home, &right);
     } else {
