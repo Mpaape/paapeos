@@ -190,6 +190,7 @@ cat > "$LIVE_DIR/Caddyfile" <<CADDY
 https://$name:18443 {
 	log
 	tls /tls/server.pem /tls/server.key
+	reverse_proxy /shell/wallpapers/* 127.0.0.1:18752
 	reverse_proxy 127.0.0.1:18751
 }
 http://$name:18080 {
@@ -197,6 +198,7 @@ http://$name:18080 {
 	reverse_proxy 127.0.0.1:18751
 }
 CADDY
+python3 "$here/_phone.py" far 18752 18751 "$LIVE_DIR/far" > "$LIVE_DIR/log/far" 2>&1 &
 docker run -d --name phone-proxy --network host -v "$LIVE_DIR/Caddyfile:/etc/caddy/Caddyfile:ro" -v "$tls:/tls:ro" \
   caddy:2.11.9@sha256:ba5419d52b77fc3e52d78418342ed27f009d9d36dbae790d12a5dfbbde1b4ab7 > /dev/null
 sudo iptables -t nat -I OUTPUT -p tcp -d 127.0.0.1 --dport 443 -j REDIRECT --to-ports 18443

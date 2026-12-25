@@ -8,7 +8,9 @@ whoever hears the screen. Touches and letters go in with `adb shell input`, and
 nothing under the keyboard or under a bar is touched: a step that needs it fails.
 
 `walk` takes the steps below in their order. `log FILE` prints of a logcat what
-the client said, and what the system said of it.
+the client said, and what the system said of it. `far PORT SERVER FLAG` stands
+before the pictures of the shell: while the file FLAG is there they take as long
+as on a slow network.
 """
 
 import json
@@ -20,11 +22,15 @@ import subprocess
 import sys
 import time
 import tomllib
+import urllib.request
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
 PACKAGE = "org.paapeos.android"
 LAUNCHER = "com.google.android.apps.nexuslauncher"
 BROWSER = "com.android.chrome"
+# Seconds that a picture takes on a slow network (`far`).
+FAR = 6
 # How the walk ends when there is no telephone any more (phone.sh).
 GONE = 3
 
@@ -257,6 +263,7 @@ class Walk:
         self.out = Path(os.environ["PHONE_OUT"])
         self.server = os.environ["PHONE_SERVER"]
         self.packages = Path(os.environ["PHONE_PACKAGES"])
+        self.far = Path(os.environ["PHONE_SECRETS"]) / "far"
         self.version, self.before = os.environ["PHONE_VERSION"], os.environ["PHONE_BEFORE"]
         with open(os.environ["PHONE_TEXTS"], "rb") as texts:
             self.texts = tomllib.load(texts)
@@ -402,8 +409,8 @@ class Walk:
     def back(self):
         """The gesture of going back, from the left edge."""
         height = 1200 if self.upright() else 500
-        swipe(1, height, 600, height, 120)
-        time.sleep(2)
+        drag(1, height, 700, height, steps=5)
+        time.sleep(1)
 
     @staticmethod
     def upright():
@@ -584,6 +591,23 @@ def going_back(w):
     w.home(20)
 
 
+@step("a list opened while the home is still arriving")
+def early(w):
+    """Its picture is the last to come. Back undoes what was opened before it, and leaves nothing else."""
+    w.far.touch()
+    shell(f"am force-stop {PACKAGE}")
+    w.open_from_the_launcher()
+    tap(until("the list of applications", lambda: seen(find(look(), w.t("shell.all_apps"))), 60, every=0))
+    see(w.t("shell.by_function"))
+    time.sleep(FAR + 3)
+    w.back()
+    until("the list to close", lambda: (nodes := look()) and not find(nodes, w.t("shell.by_function")), 20)
+    if front() != PACKAGE:
+        raise Failed("Back left the application, and not the list alone")
+    w.home(20)
+    w.far.unlink()
+
+
 @step("the gesture of the home")
 def going_home(w):
     swipe(540, 2338, 540, 1100, 120)
@@ -751,6 +775,25 @@ def walk():
         print(f"   {time.monotonic() - began:.0f} s", flush=True)
 
 
+def far(port, server, flag):
+    class Pictures(BaseHTTPRequestHandler):
+        def do_GET(self):
+            if Path(flag).exists():
+                time.sleep(FAR)
+            asked = urllib.request.Request(f"http://127.0.0.1:{server}{self.path}", headers=dict(self.headers))
+            with urllib.request.urlopen(asked, timeout=30) as answer:
+                body = answer.read()
+                self.send_response(answer.status)
+                for name in ("content-type", "cache-control", "etag"):
+                    if name in answer.headers:
+                        self.send_header(name, answer.headers[name])
+            self.send_header("content-length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+
+    ThreadingHTTPServer(("127.0.0.1", int(port)), Pictures).serve_forever()
+
+
 def log(path):
     """The lines of the client's own account, and those of the system that name it."""
     uids = set()
@@ -766,7 +809,4 @@ def log(path):
 
 
 if __name__ == "__main__":
-    if sys.argv[1] == "walk":
-        walk()
-    else:
-        log(sys.argv[2])
+    {"walk": walk, "log": log, "far": far}[sys.argv[1]](*sys.argv[2:])
