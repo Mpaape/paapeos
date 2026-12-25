@@ -4007,6 +4007,8 @@
 "cli.second.off" = "Two-step verification of {name} is off."
 "cli.second.none" = "{name} does not use two-step verification."
 "cli.login.code" = "Code from the authenticator app, or a recovery code: "
+"cli.login.wrong_code" = "Wrong code, or one already used."
+"cli.login.over" = "The sign-in was not completed. Run the command again."
 "setup.copy" = "Copy the command"
 "setup.kind.cluster" = "Kubernetes"
 "setup.no_state_lead" = "The server has nowhere to keep users."

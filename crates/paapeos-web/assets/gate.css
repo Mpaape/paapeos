@@ -145,6 +145,19 @@ b { color: var(--ink); font-weight: 650; }
 .time::-moz-progress-bar { background: var(--link); }
 .line { margin-top: var(--g2); border-radius: var(--radius); background: #04040a; box-shadow: inset 0 0 0 1px var(--edge); }
 .line code { display: block; padding: 14px var(--g4); color: #d8fbff; font: 500 13px/20px "Cascadia Code", Consolas, "Roboto Mono", monospace; font-variant-ligatures: none; white-space: pre-wrap; overflow-wrap: anywhere; user-select: all; }
+/* The key of an authenticator app, its groups apart, and what copies it. */
+.named-line { display: flex; align-items: flex-end; justify-content: space-between; gap: var(--g3); margin-top: var(--g1); }
+.zone > .button { margin-top: var(--g3); }
+.named-line button { display: inline-flex; align-items: center; gap: var(--g2); min-height: 44px; margin-bottom: calc(-1 * var(--g3)); color: var(--link); font-size: 14px; line-height: 20px; font-weight: 650; }
+.named-line button:hover { color: var(--ink); }
+.named-line button svg { width: 18px; height: 18px; }
+.named-line + .line { margin-top: var(--g2); }
+.groups code { padding: 14px var(--g3); }
+.groups span + wbr + span { margin-left: .5em; }
+/* Ten recovery codes, five beside five, to be read and written down. */
+.recovery code { columns: 2; padding: var(--g3) var(--g4); font-size: 16px; line-height: 28px; text-align: center; white-space: pre-line; }
+.halves { display: grid; grid-template-columns: 1fr 1fr; gap: var(--g3); }
+.halves:not(:has(> :not([hidden]))) { display: none; }
 .problem { display: flex; gap: var(--g2); margin-top: var(--g2); padding: 10px var(--g3); border-radius: var(--radius); background: var(--bad-soft); color: var(--ink); font-size: 14px; line-height: 20px; font-weight: 600; }
 .problem svg { width: 18px; height: 18px; margin-top: 1px; color: var(--bad); }
 .row { display: flex; align-items: center; gap: var(--g3); width: 100%; min-height: var(--control); padding: var(--g2) var(--g4); border-radius: var(--radius); background: var(--fill); }

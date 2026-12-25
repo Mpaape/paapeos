@@ -1,7 +1,9 @@
 //! Signing in with a name and a password (ADR 89): the form of the sign-in
 //! page, the same for a program, and the page where a user chooses theirs.
 
-use crate::auth::{device_hint, device_label, Caller, Collected, OpenError, SessionCookie, PASSWORD_FRESH};
+use crate::auth::{
+    device_hint, device_label, Caller, Collected, OpenError, SessionCookie, PASSWORD_FRESH,
+};
 use crate::controllers::device::{from_this_site, inside_of, no_longer_waits, origin_of, place_of};
 use crate::controllers::pages::expired;
 use crate::controllers::second_factor;
@@ -472,7 +474,7 @@ pub(crate) async fn password_page(
     Query(query): Query<PageQuery>,
 ) -> Response {
     let Some((how, principal)) = choose(&state, &caller).await else {
-        return none_here(&state, &caller);
+        return none_here(&state, &caller, PASSWORD_PATH);
     };
     let cx = state.ctx(&headers, &caller, None);
     let next = query.next.as_deref().map(safe_local_path);
@@ -491,11 +493,11 @@ pub(crate) async fn password_page(
 }
 
 /// Somebody who cannot have a password here goes home; who is not signed in
-/// signs in first.
-fn none_here(state: &Shared, caller: &Caller) -> Response {
+/// signs in first, and comes back to `path`.
+pub(crate) fn none_here(state: &Shared, caller: &Caller, path: &str) -> Response {
     match &caller.principal {
         Some(_) => Redirect::to(&crate::home_of(state, caller)).into_response(),
-        None => Redirect::to(&format!("/login?next={PASSWORD_PATH}")).into_response(),
+        None => Redirect::to(&format!("/login?next={path}")).into_response(),
     }
 }
 
@@ -524,7 +526,7 @@ pub(crate) async fn choose_password(
         return expired(&state, &caller, &headers, PASSWORD_PATH);
     }
     let Some((how, principal)) = choose(&state, &caller).await else {
-        return none_here(&state, &caller);
+        return none_here(&state, &caller, PASSWORD_PATH);
     };
     let next = form.next.as_deref().map(safe_local_path);
     let mut wrong = None;
@@ -571,7 +573,7 @@ pub(crate) async fn choose_password(
                 let to = next.filter(|next| next != "/").unwrap_or(home);
                 return Redirect::to(&to).into_response();
             }
-            Ok(false) => return none_here(&state, &caller),
+            Ok(false) => return none_here(&state, &caller, PASSWORD_PATH),
             Err(error) => wrong = Some((view::Field::New, error)),
         }
     }

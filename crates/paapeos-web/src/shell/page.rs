@@ -548,6 +548,10 @@ pub(crate) fn render(input: &PageInput<'_>) -> Html {
     }
     if let Some(has) = input.password {
         actions.push(json!({ "id": "password", "icon": "arrow", "name": tx.t(password_key(has)), "words": "password change create senha alterar criar contraseña cambiar crear" }));
+        // It is asked after the password: whoever has none has nothing here.
+        if has {
+            actions.push(json!({ "id": "second-factor", "icon": "arrow", "name": tx.t("second.title"), "words": "two factor step verification authenticator 2fa duas etapas fator autenticação autenticador dos pasos verificación" }));
+        }
     }
     if input.csrf.is_some() {
         actions.push(json!({ "id": "sign-out", "icon": "arrow", "name": tx.t("shell.sign_out"), "words": "sign out log out leave" }));
@@ -778,6 +782,9 @@ pub(crate) fn render(input: &PageInput<'_>) -> Html {
                             a role="menuitem" href="/device" { span { (tx.t("device.approve_title")) } (line("arrow")) }
                             @if let Some(has) = input.password {
                                 a role="menuitem" href="/password" { span { (tx.t(password_key(has))) } (line("arrow")) }
+                                @if has {
+                                    a role="menuitem" href="/second-factor" { span { (tx.t("second.title")) } (line("arrow")) }
+                                }
                             }
                             @if input.csrf.is_some() {
                                 a role="menuitem" href="/credentials" { span { (tx.t("credentials.title")) } (line("arrow")) }

@@ -7,18 +7,18 @@ use super::*;
 use paapeos_app::passwords::{TRIES_PER_PLACE, TRIES_PER_USER};
 use paapeos_core::ports::SessionStore;
 
-const NEAR: &str = "10.0.0.7:4000";
-const KEY: &str = "fedcba9876543210fedcba9876543210fedcba9876543210fedcba9876543210";
+pub(super) const NEAR: &str = "10.0.0.7:4000";
+pub(super) const KEY: &str = "fedcba9876543210fedcba9876543210fedcba9876543210fedcba9876543210";
 const PEOPLE: &str = "[people.ana]\nrole = \"member\"\ndisplay = \"Ana Souza\"\n\
                       [people.bo]\nrole = \"operator\"\n";
-const GOOD: &str = "a long walk home";
+pub(super) const GOOD: &str = "a long walk home";
 
-async fn lab(store: &Arc<MemoryStore>) -> Router {
+pub(super) async fn lab(store: &Arc<MemoryStore>) -> Router {
     lab_and_its_requests(store).await.0
 }
 
 /// The same, with what holds the requests that wait.
-async fn lab_and_its_requests(store: &Arc<MemoryStore>) -> (Router, Auth) {
+pub(super) async fn lab_and_its_requests(store: &Arc<MemoryStore>) -> (Router, Auth) {
     let mut held = None;
     let with = |auth: Auth| {
         let auth = auth
@@ -40,7 +40,7 @@ async fn lab_and_its_requests(store: &Arc<MemoryStore>) -> (Router, Auth) {
 }
 
 /// The server's own command gives `user` the password `password`.
-async fn give(server: &Router, user: &str, password: &str) -> Answer {
+pub(super) async fn give(server: &Router, user: &str, password: &str) -> Answer {
     let key = format!("Local {KEY}");
     let headers = [("authorization", key.as_str())];
     let body = serde_json::json!({"user": user, "password": password}).to_string();
@@ -49,7 +49,7 @@ async fn give(server: &Router, user: &str, password: &str) -> Answer {
 }
 
 /// The form of the sign-in page, sent from `peer`.
-async fn types(server: &Router, peer: &str, name: &str, password: &str) -> Answer {
+pub(super) async fn types(server: &Router, peer: &str, name: &str, password: &str) -> Answer {
     let body = format!(
         "name={}&password={}&next=/&remember=on",
         crate::percent_encode(name),
@@ -59,12 +59,12 @@ async fn types(server: &Router, peer: &str, name: &str, password: &str) -> Answe
     call_from(server, peer, "POST", "/login", &headers, &body).await
 }
 
-async fn page(server: &Router, path: &str, cookie: &str) -> Answer {
+pub(super) async fn page(server: &Router, path: &str, cookie: &str) -> Answer {
     let headers = [("cookie", cookie), SECURE_PAGE];
     call_from(server, NEAR, "GET", path, &headers, "").await
 }
 
-async fn program(server: &Router, name: &str, password: &str) -> Answer {
+pub(super) async fn program(server: &Router, name: &str, password: &str) -> Answer {
     let body = serde_json::json!({
         "name": name, "password": password, "device": "paapeOS Android",
     });
@@ -598,7 +598,12 @@ async fn the_offer_of_a_password_comes_before_the_home_by_any_of_its_addresses()
 
 /// A browser that asked as `name` is let in by `home` with `how`: its
 /// session, where it was sent, and the id that undoes it.
-async fn let_in(server: &Router, home: &Home<'_>, name: &str, how: Value) -> [String; 3] {
+pub(super) async fn let_in(
+    server: &Router,
+    home: &Home<'_>,
+    name: &str,
+    how: Value,
+) -> [String; 3] {
     let (waiting, code) = asks(server, &format!("name={name}")).await;
     let id = home.look().await["requests"][0]["id"]
         .as_str()
@@ -614,7 +619,7 @@ async fn let_in(server: &Router, home: &Home<'_>, name: &str, how: Value) -> [St
 }
 
 /// What the page of the password and its form answer to `cookie`.
-async fn chooses(server: &Router, cookie: &str, fields: &str) -> (Answer, Answer) {
+pub(super) async fn chooses(server: &Router, cookie: &str, fields: &str) -> (Answer, Answer) {
     let shown = page(server, "/password", cookie).await;
     let csrf = csrf_in(&page(server, "/sessions", cookie).await.body);
     let headers = [("cookie", cookie), FORM, SECURE_PAGE];

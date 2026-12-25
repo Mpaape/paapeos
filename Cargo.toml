@@ -42,6 +42,8 @@ schemars = { version = "1", default-features = false, features = ["derive", "std
 # The agent checks the digest of a task's inputs before running it.
 sha2 = "0.11"
 hmac = { version = "0.13", default-features = false }
+# The codes of an authenticator app, RFC 6238 (ADR 90).
+totp-rs = { version = "6", default-features = false, features = ["otpauth"] }
 # Capacity and live load of the machine the agent runs on (and the free space
 # of its scratch disk). 0.38 is the newest release whose minimum Rust is not
 # above `rust-version`.

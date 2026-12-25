@@ -249,8 +249,7 @@ impl Auth {
     /// The applications of the user `name` that do not know how to ask for a
     /// code, each with its version: they came by since the server started.
     pub(crate) async fn applications_without_codes(&self, name: &str) -> Vec<String> {
-        let (Some(sessions), Ok(first)) =
-            (&self.sessions, SECOND_FACTOR_CLIENT.parse::<Version>())
+        let (Some(sessions), Ok(first)) = (&self.sessions, SECOND_FACTOR_CLIENT.parse::<Version>())
         else {
             return Vec::new();
         };
@@ -266,9 +265,13 @@ impl Auth {
         let mut older: Vec<String> = listed
             .iter()
             .filter(|record| record.kind == SessionKind::Device)
-            .filter(|record| record.principal.name == name && record.principal.role != Role::Machine)
+            .filter(|record| {
+                record.principal.name == name && record.principal.role != Role::Machine
+            })
             .filter_map(|record| {
-                let version = programs.get(&record.id).filter(|version| **version < first)?;
+                let version = programs
+                    .get(&record.id)
+                    .filter(|version| **version < first)?;
                 Some(format!("{} ({version})", record.device))
             })
             .collect();

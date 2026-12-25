@@ -16,8 +16,8 @@
 pub(crate) mod home;
 
 use crate::auth::{
-    device_hint, device_label, Caller, Collected, DeviceCode, DeviceLoginError, LetIn, LostWhat, NewAsk,
-    ProviderSession, SessionCookie, Via, DEVICE_LOGIN_COOKIE,
+    device_hint, device_label, Caller, Collected, DeviceCode, DeviceLoginError, LetIn, LostWhat,
+    NewAsk, ProviderSession, SessionCookie, Via, DEVICE_LOGIN_COOKIE,
 };
 use crate::controllers::password::{tell_of_password, Changed};
 use crate::controllers::second_factor::{tell_of_second_factor, Done};
@@ -1152,7 +1152,7 @@ impl WaitingCookie {
     }
 }
 
-fn with_cookie(mut response: Response, cookie: &str) -> Response {
+pub(crate) fn with_cookie(mut response: Response, cookie: &str) -> Response {
     if let Ok(value) = HeaderValue::from_str(cookie) {
         response.headers_mut().append(header::SET_COOKIE, value);
     }

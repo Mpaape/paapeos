@@ -4007,6 +4007,8 @@
 "cli.second.off" = "A verificação em duas etapas de {name} está desativada."
 "cli.second.none" = "{name} não usa a verificação em duas etapas."
 "cli.login.code" = "Código do aplicativo de autenticação, ou um de recuperação: "
+"cli.login.wrong_code" = "Código incorreto ou já usado."
+"cli.login.over" = "O acesso não foi concluído. Execute o comando de novo."
 "setup.copy" = "Copiar o comando"
 "setup.kind.cluster" = "Kubernetes"
 "setup.no_state_lead" = "O servidor não tem onde registrar usuários."

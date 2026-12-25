@@ -327,6 +327,7 @@
     if (id === 'theme-toggle') return setTheme(getComputedStyle(document.documentElement).getPropertyValue('--base').trim() === 'dark' ? 'light' : 'dark');
     if (id === 'classic') { location.href = '/overview'; return; }
     if (id === 'password') { location.href = '/password'; return; }
+    if (id === 'second-factor') { location.href = '/second-factor'; return; }
     if (id === 'sign-out') {
       const form = $('#menu').content.querySelector('form[action="/logout"]');
       if (form) { const sent = form.cloneNode(true); sent.hidden = true; document.body.append(sent); sent.submit(); }

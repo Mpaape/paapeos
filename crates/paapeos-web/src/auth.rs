@@ -37,6 +37,8 @@
 
 mod second_factor;
 
+pub(crate) use second_factor::CodeError;
+
 use paapeos_app::approvals::{Approvals, Given};
 use paapeos_app::credentials::{CredentialError, Credentials, Issue};
 use paapeos_app::device_login::{

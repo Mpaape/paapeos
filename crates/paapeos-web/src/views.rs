@@ -620,6 +620,9 @@ pub(crate) fn sessions(cx: &Ctx, auth: &Auth, list: &SessionList) -> Html {
             .and_then(|who| auth.has_password(&who.name))
         {
             p { a class="button" href="/password" { (icon("key")) span { (cx.t(if has { "password.change" } else { "password.create" })) } } }
+            @if has {
+                p { a class="button" href="/second-factor" { (icon("phone")) span { (cx.t("second.title")) } } }
+            }
         }
         @if let (Some(csrf), Some(here)) = (cx.csrf(), this_browser(list)) {
             form method="post" action="/sessions/approves" {
