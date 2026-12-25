@@ -692,9 +692,9 @@ def log(path):
     uids = set()
     lines = Path(path).read_text(errors="replace").splitlines()
     for line in lines:
-        found = re.search(rf"Start proc \d+:{re.escape(PACKAGE)}/(u\d+a\d+)", line)
+        found = re.search(rf"Start proc \d+:{re.escape(PACKAGE)}/u0a(\d+)", line)
         if found:
-            uids.add(found.group(1).replace("a", "_a"))
+            uids.add(str(10000 + int(found.group(1))))
     for line in lines:
         columns = line.split(maxsplit=3)
         if PACKAGE in line or (len(columns) > 2 and columns[2] in uids):
