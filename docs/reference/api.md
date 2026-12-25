@@ -1802,7 +1802,11 @@ is in no event log. A topic whose events the caller could not read is refused by
 asked for a title is told how it ends without subscribing, by a notification of
 kind `message`
 ([ADR 63](../adr/0063-what-is-told-without-being-looked-at.md#what-a-person-is-told-of-their-own-doing)).
-Its `place`, when it has one, is the [place](blocks.md#target) it leads to. An app's events notify only while it is
+Its `place`, when it has one, is the [place](blocks.md#target) it leads to. So is a
+user whose password was chosen, changed or taken back, by one of kind
+`password_changed`: `subject` and `text` are in the reader's language, `what` is
+`created`, `changed` or `removed`, `device` and `from` say where it was done, and
+`by` who did it when that was not the user (`server` for the server's command). An app's events notify only while it is
 enabled, granted `notify`, and the event is declared `notify = "opt_in"`.
 
 ## Errors

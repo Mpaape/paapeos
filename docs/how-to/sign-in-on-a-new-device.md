@@ -29,6 +29,11 @@ In a container, `docker exec -it paapeos paaped password --user ana`; in
 Kubernetes, `kubectl exec -it deploy/paapeos -- paaped password --user ana`. It
 asks for the password twice and shows neither.
 
+You are told among your notifications when your password is created, changed or
+taken back, with the device and the address, or that the server's command did it.
+If it was not you, revoke that device under **Devices** and choose another one on
+the server.
+
 **Undo** of an approval also takes back a password that was chosen on the device
 it let in, and ends whatever was signed in to with it. **Revoke** ends one device
 and leaves the password: change it too if somebody else knows it.
@@ -105,6 +110,15 @@ QR code.
 The Android application asks for a name first, and its request is answered as
 a browser's is: a member on the local network is approved by choosing the
 code.
+
+**As an administrator**, a program is approved only after you confirm that it is
+you: when you signed in more than five minutes ago, **Confirm that it is you**
+stands in the place of the code, and leads back to the same request. Type your
+password there; the provider, a token and the server's command do as well.
+
+If the page says that your password does not confirm this yet, it was chosen on
+a device that was already signed in. Confirm in another way and open `/password`
+within 15 minutes: the one you choose then does.
 
 You can also approve from a terminal configured with your own API token:
 `paapeos devices approve BCDF-GHJK --role viewer --remember`. It shows what
