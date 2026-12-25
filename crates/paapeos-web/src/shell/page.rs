@@ -121,6 +121,19 @@ fn href(open: &Open) -> (String, bool) {
     }
 }
 
+/// What a button at the foot of a screen says on a narrow telephone, by what
+/// it says elsewhere: the texts that have a `<key>.short`. Any other button is
+/// cut at its first word.
+fn short_forms(i18n: &I18n, lang: Lang) -> BTreeMap<&str, &str> {
+    i18n.keys(lang)
+        .into_iter()
+        .filter_map(|short| Some((short.strip_suffix(".short")?, short)))
+        .filter(|(whole, _)| i18n.has(lang, whole))
+        .map(|(whole, short)| (i18n.t(lang, whole), i18n.t(lang, short)))
+        .filter(|(whole, _)| !whole.contains('{'))
+        .collect()
+}
+
 fn opens(open: &Open) -> String {
     match open {
         Open::Module(module) => format!("module:{}", module.slug()),
@@ -346,6 +359,9 @@ pub(crate) fn render(input: &PageInput<'_>) -> Html {
         ("call_yes", "action.confirm_call_yes"),
         ("read_at", "shell.read_at"),
         ("places", "apps.places"),
+        ("list", "figure.list"),
+        ("open_list", "figure.open_list"),
+        ("see_all", "figure.see_all"),
         ("read_failed", "shell.read_failed"),
         ("notice", "shell.notice"),
         ("choose_notices", "notices.open"),
@@ -533,6 +549,8 @@ pub(crate) fn render(input: &PageInput<'_>) -> Html {
     let data = json!({
         "lang": input.lang.code(),
         "texts": texts,
+        "short": short_forms(input.i18n, input.lang),
+        "wide": super::figures::WIDE,
         "actions": actions,
         "kept": input.kept,
         "centre": input.centre,

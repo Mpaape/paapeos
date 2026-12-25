@@ -5,6 +5,7 @@ pub mod auth;
 mod context;
 mod controllers;
 mod diagram;
+mod figure_view;
 mod gate_view;
 mod icons;
 pub mod local;
