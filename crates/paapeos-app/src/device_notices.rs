@@ -32,7 +32,7 @@ pub fn client_of(from: &str) -> Option<&str> {
 /// Writes the notices about devices among `listed` for a reader of `lang` at
 /// `now`; `waiting` are the requests that still wait for an answer.
 pub fn tell(listed: &mut [Notification], waiting: &[String], now: u64, i18n: &I18n, lang: Lang) {
-    let t = |key: &str| i18n.t(lang, key);
+    let t = |key: &'static str| i18n.t(lang, key);
     let shown = |device: &str| match device {
         "" => t("approve.unknown").to_string(),
         device => device.to_string(),
