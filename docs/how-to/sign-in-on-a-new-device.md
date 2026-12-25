@@ -40,7 +40,9 @@ At a terminal, `paapeos login --url https://paapeos.homelab.example --user ana`
 asks for the password and saves a credential of this computer's own.
 
 The page asks for a name and a password once some user of the server has one.
-Before that it asks for the name alone.
+Before that it asks for the name alone. **Sign in with a password** is also the
+first button of a request that nobody answered: signing in withdraws the
+request.
 
 ## With another device
 
@@ -110,9 +112,13 @@ asks and asks before approving; approve only what you started yourself. A
 program that approves passes `--yes`, and off a terminal the command refuses
 without it.
 
-## When nobody is signed in
+## When nobody is signed in, or nobody answers
 
-On the server, run `paaped approve`
+On the local network, choose **Approve from the server** on the page of signing
+in (below **Sign in with another device** where users have passwords), on the one
+that waits, or on the one that expired. It shows the line to run
+on the server and stays until you ran it. You can also run `paaped approve`
+there at any time
 ([how](sign-in-for-the-first-time.md#when-no-administrator-is-signed-in-any-more)).
 
 ## The command line
@@ -251,8 +257,9 @@ See [ADR 40](../adr/0040-device-enrolment.md).
 |---|---|
 | Request expired | A request lasts 5 minutes and works once. Ask again: the name is kept. |
 | Access refused | An administrator refused it, or the code given was another. Ask again if that was a mistake. |
-| Too many requests | After a refusal or a wrong code an address waits a minute; after three in ten minutes, an hour. Each address may ask 5 times a minute (an IPv6 client counts by its /64 network), at most 3 devices wait from one address and 16 in all: one more takes the place of the oldest. |
-| The browser did not keep the request. | Browsers keep it only over HTTPS, or on the server's own computer. |
+| Too many requests | The button works again when the time is over. After a refusal or a wrong code an address waits a minute; after three in ten minutes, an hour. Each address may ask 5 times a minute (an IPv6 client counts by its /64 network), at most 3 devices wait from one address and 16 in all: one more takes the place of the oldest. |
+| Cookies blocked | The browser refused the cookie of the access. Allow cookies for the address the page names, then **Try again**. |
+| Connection without HTTPS | Browsers keep the access only over HTTPS, or on the server's own computer. The page has the lines to configure. |
 
 | The approving device says | Why, and what to do |
 |---|---|

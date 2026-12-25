@@ -21,6 +21,8 @@ With two digits go two others, drawn once and kept with the request: none is of 
 
 The eight-letter user code, the device code, the approval link and its QR code of ADR 12 stay as they are: programs, televisions and the clients use them. The verification code alone collects nothing.
 
+Whoever waits is never left without a way on. On the local networks the page of signing in, the one that nobody answered for a minute and the one of a request that expired lead to the server's own approval: somebody whose signed-in devices are lost is told nothing of that by a request that waits. A page that shows the command stays while somebody goes to run it: when its request ends by time it asks again by itself, with a new code, and nobody is told a second time. A token is offered where the configuration has one.
+
 A request lasts five minutes and gets **one answer**. Sixteen wait at once, three from one place; before the first administrator, three in all and one from a place. A place that was refused, or whose code was given wrong, waits a minute; after three times in ten minutes, an hour.
 
 ### The applications, the television and the terminal
@@ -57,7 +59,7 @@ Approving a new user creates them, through the use case that Settings uses, and 
 
 The command shows what asks, from where and since when, and takes the code once: a code that matches no request ends every request it had listed. Without a terminal the code is an argument, and it never takes the first request to come.
 
-**While no administrator ever signed in**, the sign-in page is the initial setup: it asks by itself and shows the line to run, written for how this server is installed. The device let in then gives a name and becomes the first administrator. A note in the state store says that an administrator came, by any way, and ends the setup for good; a token in the configuration does not count. A store that cannot be read is taken for a server that was set up.
+**While no administrator ever signed in**, the sign-in page is the initial setup: it asks by itself and shows the line to run, written for how this server is installed. The device let in then gives a name and becomes the first administrator. A note in the state store says that an administrator came, by any way, and ends the setup for good; a server from before that note finds it in its sessions, or in what an administrator did, which the audit log keeps; a token in the configuration does not count. A store that cannot be read is taken for a server that was set up.
 
 **On a server that has users**, the command asks whose the device is. It promotes nobody: the role is that user's own.
 
@@ -65,7 +67,7 @@ The command shows what asks, from where and since when, and takes the code once:
 
 ### Where the person already is
 
-`/device` stays, and works without a script. On the home the same request rises as a panel, answered by the same rules in the server: it takes no focus, answers nothing in its first second, and one of these panels is on the screen at a time. The home asks for what waits every three seconds, only while its page is visible. **Devices** has a choice for one device alone: "This device does not approve requests". Only a browser's session answers there; a program's credential goes on answering as before.
+`/device` stays, and works without a script. On the home, which is where the server's address, the wordmark and **Close** lead while the shell is on (the overview is at `/overview`), the same request rises as a panel, answered by the same rules in the server: it takes no focus, answers nothing in its first second, and one of these panels is on the screen at a time. The home asks for what waits every three seconds, only while its page is visible. **Devices** has a choice for one device alone: "This device does not approve requests". Only a browser's session answers there; a program's credential goes on answering as before.
 
 **An approval can be undone** for a day, by whoever gave it, whoever it is for, or an administrator: the device is out, with what came of it ([ADR 89](0089-a-name-and-a-password.md)): what it approved in turn, used or not, the credentials it issued and the password chosen on it. A user that one of these approvals created goes too, when nothing else here is theirs. The device's own page says so once.
 
@@ -77,12 +79,13 @@ The command shows what asks, from where and since when, and takes the code once:
 
 ### How a device reaches the server
 
-The server tells how a request arrived: over https or http as `X-Forwarded-Proto` says; over http when nobody forwarded it; from this machine itself, which a browser counts as secure; or **unknown**, when a proxy forwarded it and does not say, or when what it says cannot be (a browser sends `Sec-Fetch-*` and `__Host-` cookies to secure addresses only).
+The server tells how a request arrived: over https or http as `X-Forwarded-Proto` says; over http when nobody forwarded it; from this machine itself, which a browser counts as secure; or **unknown**, when a proxy forwarded it or is one of `trusted_proxies` and does not say, or when what it says cannot be (a browser sends `Sec-Fetch-*` and `__Host-` cookies to secure addresses only).
 
 **Over http, when `[server] public_url` is https:**
 
 - a page being opened is redirected there (`308`, the same path). Not when the server has a certificate authority of its own: a device that does not know it would land on the browser's warning, so it gets the page below;
-- everything else (a form, the API, a program) is refused with `400` and the kind `https_required`, its body unread. It is never redirected, which would send the same secret in clear again;
+- the redirect sets a mark for ten seconds. Whoever comes back over http with it was at https, and a proxy says otherwise: the page is served, and the log names the proxy. A form on it is still refused;
+- everything else (a form, the API, a program) is refused with `400` and the kind `https_required`, its body unread. It is never redirected, which would send the same secret in clear again. When it was forwarded, the message says what the proxy has to send: a program may show nothing else of the answer;
 - unknown is let through and never redirected, or a proxy that ends TLS and does not say so would go round for ever. The log names the proxy once, and the header to set.
 
 **A server with no https** says so in the place of any page whose cookie a browser would drop. **A browser that kept no cookie** is found out by a mark (`sent=1`) in the address it is sent to with one, and is told so.

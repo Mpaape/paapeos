@@ -1271,7 +1271,7 @@ impl Settings {
                         roster.get(&name).map(|person| &person.accounts) != Some(listed)
                     });
                 let previous_role = roster.role(&name);
-                let change = next.people.entry(name).or_default();
+                let change = next.people.entry(name.clone()).or_default();
                 if new {
                     // A name taken out before and given again starts anew,
                     // as another generation: the devices and credentials of
@@ -1307,7 +1307,15 @@ impl Settings {
                     change.sees = Some(sees);
                 }
                 if accounts.is_some() {
-                    change.accounts = accounts;
+                    // None left, where the file gives none either, is as if
+                    // none had been given: nothing of it is saved, and a
+                    // server that knows no accounts opens the settings.
+                    let from_file = self
+                        .file
+                        .get("people")
+                        .and_then(|people| people.get(&name)?.get("accounts"));
+                    change.accounts =
+                        accounts.filter(|listed| !listed.is_empty() || from_file.is_some());
                 }
             }
             Edit::RemovePerson { name } => {

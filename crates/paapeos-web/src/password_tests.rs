@@ -1,6 +1,7 @@
 //! Signing in with a name and a password (ADR 89): who gets in, what
 //! everybody else is told, and how a user comes to have one.
 
+use super::gate_ways_tests::asked;
 use super::home_tests::{asks, Home};
 use super::*;
 use paapeos_app::passwords::{TRIES_PER_PLACE, TRIES_PER_USER};
@@ -13,16 +14,29 @@ const PEOPLE: &str = "[people.ana]\nrole = \"member\"\ndisplay = \"Ana Souza\"\n
 const GOOD: &str = "a long walk home";
 
 async fn lab(store: &Arc<MemoryStore>) -> Router {
+    lab_and_its_requests(store).await.0
+}
+
+/// The same, with what holds the requests that wait.
+async fn lab_and_its_requests(store: &Arc<MemoryStore>) -> (Router, Auth) {
+    let mut held = None;
     let with = |auth: Auth| {
-        auth.with_credentials(store.clone(), store.clone())
+        let auth = auth
+            .with_credentials(store.clone(), store.clone())
             .with_passwords(store.clone(), store.clone())
             .with_command(auth::ServerCommand {
                 key: Some(KEY.to_string()),
                 own_address: None,
-                lines: Vec::new(),
-            })
+                lines: vec![auth::CommandLine {
+                    on: auth::Installation::Service,
+                    line: "sudo paaped approve".to_string(),
+                }],
+            });
+        held = Some(auth.clone());
+        auth
     };
-    server_of(store, &both_tokens(), with, PEOPLE, Providers::default()).await
+    let server = server_of(store, &both_tokens(), with, PEOPLE, Providers::default()).await;
+    (server, held.unwrap())
 }
 
 /// The server's own command gives `user` the password `password`.
@@ -330,6 +344,134 @@ async fn only_a_user_signed_in_themselves_chooses_one() {
     let short = give(&server, "ana", "short").await;
     assert_eq!(short.status, StatusCode::UNPROCESSABLE_ENTITY);
     assert_eq!(short.body, "a password has at least 8 characters");
+}
+
+/// Another device may be out of reach; the password never is.
+#[tokio::test]
+async fn whoever_waits_in_vain_is_offered_the_name_and_the_password_first() {
+    let store = Arc::new(MemoryStore::default());
+    let (server, auth) = lab_and_its_requests(&store).await;
+    sign_in(&server, OPERATOR, TV, true).await;
+    give(&server, "ana", GOOD).await;
+    let first = "class=\"button primary\" href=\"/login?name=Ana&amp;next=/apps\"";
+    // Nobody answered for a minute, and then for five.
+    for (ago, title, again) in [
+        (70, "Waiting for approval", "Notify again"),
+        (301, "Request expired", "Request again"),
+    ] {
+        let waits = asked(&auth, "Ana", false, ago).await;
+        let shown = page(&server, "/login/device", &waits).await.body;
+        for part in [title, again, first, "href=\"/login?with=server&amp;next"] {
+            assert!(shown.contains(part), "{part}: {shown}");
+        }
+        assert_eq!(shown.matches("button primary").count(), 1, "{shown}");
+        assert!(shown.find(first) < shown.find(again), "{shown}");
+    }
+    // Loaded again, as a phone does with a tab it had put away, the page of
+    // the one that ended asks for them.
+    let again = page(&server, "/login/device", "").await.body;
+    assert!(again.contains("name=\"password\""), "{again}");
+    // Somebody is there to approve, and then nobody is: only the server is
+    // offered then.
+    let (device, by_server) = ("href=\"/login?with=device\"", "href=\"/login?with=server\"");
+    let shown = page(&server, "/login", "").await.body;
+    assert!(shown.contains(device) && !shown.contains(by_server));
+    for record in store.sessions().await.unwrap() {
+        assert!(SessionStore::remove(&*store, &record.id).await.is_ok());
+    }
+    let shown = page(&server, "/login", "").await.body;
+    assert!(shown.contains(by_server) && !shown.contains(device));
+    // The name goes along, and where the person was going.
+    let asks = page(&server, "/login?name=Ana&next=%2Fapps", "").await.body;
+    for part in ["name=\"password\"", "value=\"Ana\"", "value=\"/apps\""] {
+        assert!(asks.contains(part), "{part}: {asks}");
+    }
+}
+
+#[tokio::test]
+async fn a_request_is_withdrawn_when_its_browser_came_in_by_itself() {
+    let store = Arc::new(MemoryStore::default());
+    let (server, auth) = lab_and_its_requests(&store).await;
+    sign_in(&server, OPERATOR, TV, true).await;
+    give(&server, "bo", GOOD).await;
+    let bo = Principal {
+        name: "bo".into(),
+        role: Role::Operator,
+    };
+    let password = format!("name=bo&password={}", crate::percent_encode(GOOD));
+    for body in [password, format!("token={OPERATOR}")] {
+        let waits = asked(&auth, "bo", false, 70).await;
+        assert_eq!(auth.waiting_for(Some(&bo)).await.len(), 1);
+        let headers = [("cookie", waits.as_str()), FORM, SECURE_PAGE];
+        let entered = call_from(&server, NEAR, "POST", "/login", &headers, &body).await;
+        assert_eq!(entered.status, StatusCode::SEE_OTHER, "{}", entered.body);
+        assert!(entered.cookie(auth::SESSION_COOKIE).is_some());
+        // Or the home it opens would ask them to approve themselves.
+        assert!(auth.waiting_for(Some(&bo)).await.is_empty(), "{body}");
+        let (_, gone) = entered.cookie(auth::DEVICE_LOGIN_COOKIE).unwrap();
+        assert!(gone.contains("Max-Age=0"), "{gone}");
+    }
+}
+
+/// `paaped password` on a server where no administrator ever came.
+#[tokio::test]
+async fn a_new_server_asks_for_a_password_that_somebody_has() {
+    let store = Arc::new(MemoryStore::default());
+    let (server, auth) = lab_and_its_requests(&store).await;
+    let setup = page(&server, "/login", "").await.body;
+    assert!(setup.contains("Initial setup"), "{setup}");
+    give(&server, "bo", GOOD).await;
+    let waits = asked(&auth, "", false, 0).await;
+    let asks = page(&server, "/login", &waits).await;
+    assert_eq!(asks.status, StatusCode::OK, "{}", asks.location());
+    assert!(asks.body.contains("name=\"password\""), "{}", asks.body);
+    // Nobody is there to approve: the server's command is, and leads back.
+    assert!(asks.body.contains("href=\"/login?with=server\""));
+    assert!(!asks.body.contains("with=device"), "{}", asks.body);
+    let setup = page(&server, "/login/device", &waits).await.body;
+    assert!(setup.contains("sudo paaped approve"), "{setup}");
+    assert!(setup.contains("href=\"/login?next=/apps\""), "{setup}");
+    let entered = types(&server, NEAR, "bo", GOOD).await;
+    assert_eq!(entered.status, StatusCode::SEE_OTHER, "{}", entered.body);
+    assert!(!auth.in_setup(), "an administrator came");
+}
+
+/// The installed home opens on the home's own address, and not on `/`.
+#[tokio::test]
+async fn the_offer_of_a_password_comes_before_the_home_by_any_of_its_addresses() {
+    let store = Arc::new(MemoryStore::default());
+    let server = lab(&store).await;
+    sign_in(&server, OPERATOR, TV, true).await;
+    // Ana has no section here: her devices are her home.
+    for (next, to) in [
+        ("/", "/password?next=/sessions"),
+        ("/sessions", "/password?next=/sessions"),
+        ("/apps", "/apps"),
+    ] {
+        let headers = [FORM, SECURE_PAGE];
+        let body = format!("name=Ana&next={next}");
+        let asks = call_from(&server, NEAR, "POST", "/login/device", &headers, &body).await;
+        let (waits, _) = asks.cookie(auth::DEVICE_LOGIN_COOKIE).unwrap();
+        let shown = page(&server, "/login/device", &waits).await.body;
+        let key = format!("Local {KEY}");
+        let run = |route: &'static str, body: serde_json::Value| {
+            let (server, key) = (server.clone(), key.clone());
+            async move {
+                let headers = [("authorization", key.as_str())];
+                let path = format!("/local/v1/{route}");
+                let body = body.to_string();
+                call_from(&server, "127.0.0.1:5000", "POST", &path, &headers, &body).await
+            }
+        };
+        let code = verification_in(&shown);
+        let given = run("answer", serde_json::json!({ "code": code })).await;
+        assert_eq!(given.status, StatusCode::OK, "{}", given.body);
+        let id = given.json()["id"].clone();
+        let let_in = run("approve", serde_json::json!({ "id": id, "user": "ana" })).await;
+        assert!(let_in.status.is_success(), "{}", let_in.body);
+        let enters = page(&server, "/login/device", &waits).await;
+        assert!(enters.location().starts_with(to), "{}", enters.location());
+    }
 }
 
 /// A browser that asked as `name` is let in by `home` with `how`: its

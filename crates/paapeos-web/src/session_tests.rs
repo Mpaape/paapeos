@@ -2389,19 +2389,6 @@ async fn server_of(
     roster: &str,
     providers: Providers,
 ) -> Router {
-    server_that(store, raw, with, roster, providers, false).await
-}
-
-/// The same; with `tells`, its centre knows the people, as the real server's
-/// does, and tells the administrators of who is let in.
-async fn server_that(
-    store: &Arc<MemoryStore>,
-    raw: &str,
-    with: impl FnOnce(Auth) -> Auth,
-    roster: &str,
-    providers: Providers,
-    tells: bool,
-) -> Router {
     let settings: auth::AuthSettings = toml::from_str(raw).unwrap();
     let auth =
         Auth::from_settings(&settings)
@@ -2422,11 +2409,10 @@ async fn server_that(
         .await
         .unwrap(),
     );
-    let mut notifier = paapeos_app::events::Notifier::new(bus, store.clone(), None);
-    if tells {
-        notifier = notifier.with_roster(auth.roster_handle());
-    }
-    let notifier = Arc::new(notifier);
+    // It knows the people, as the real server's does, and tells the
+    // administrators of who is let in.
+    let notifier = paapeos_app::events::Notifier::new(bus, store.clone(), None);
+    let notifier = Arc::new(notifier.with_roster(auth.roster_handle()));
     let service = Service::new(providers, Vec::new(), Duration::from_millis(200))
         .with_audit(store.clone())
         .with_notifier(notifier);
@@ -2523,7 +2509,12 @@ async fn an_operator_lets_a_device_in_for_a_person_with_their_role() {
     )
     .await;
     assert_eq!(other.status, StatusCode::OK, "{}", other.body);
-    assert!(other.json()["notifications"].as_array().unwrap().is_empty());
+    // An administrator is told that it asked and whom it was let in for, and
+    // never what is said to that person.
+    let theirs = other.json()["notifications"].as_array().unwrap().clone();
+    assert_eq!(theirs.len(), 2, "{theirs:?}");
+    assert_eq!(theirs[0]["event"]["person"], "ana");
+    assert_eq!(theirs[1]["event"]["kind"], "device_asking");
     let events = paapeos_core::ports::EventLog::read(store.as_ref(), 0, 100)
         .await
         .unwrap();
@@ -3201,6 +3192,8 @@ mod clients_tests;
 mod connecting_tests;
 #[path = "gate_tests.rs"]
 mod gate_tests;
+#[path = "gate_ways_tests.rs"]
+mod gate_ways_tests;
 #[path = "home_tests.rs"]
 mod home_tests;
 #[path = "known_tests.rs"]

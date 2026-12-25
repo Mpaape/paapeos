@@ -49,7 +49,7 @@ async fn lab_over(
         })
     };
     let raw = both_tokens();
-    let server = server_that(&store, &raw, whole, MORE, Providers::default(), true).await;
+    let server = server_of(&store, &raw, whole, MORE, Providers::default()).await;
     Lab { server, store }
 }
 

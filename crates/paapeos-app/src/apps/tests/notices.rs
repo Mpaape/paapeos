@@ -335,7 +335,7 @@ async fn form_of(lab: &Lab, asker: &Asker) -> Vec<(String, String)> {
     let subject = Subject::person(asker.principal().unwrap());
     let screen = lab
         .service
-        .notifications_screen(&tx, &subject)
+        .notifications_screen(&tx, &subject, &[])
         .await
         .unwrap();
     let mut forms = screen.blocks.iter().filter_map(|block| match block {

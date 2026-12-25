@@ -226,14 +226,19 @@ impl Service {
 
     /// The place of the reader's own notifications, with what they may choose
     /// to be told of. `None` for who has no notifications here: nobody signed
-    /// in, or events are off.
+    /// in, or events are off. `waiting` are the devices' requests that still
+    /// wait for the reader's answer.
     pub async fn notifications_screen(
         &self,
         tx: &Texts<'_>,
         subject: &Subject<'_>,
+        waiting: &[String],
     ) -> Option<Screen> {
         let (notifier, owner) = self.own_centre(tx.asker).ok()?;
-        let listed = notifier.list_for(subject, &owner, false, SHOWN).await;
+        let mut listed = notifier.list_for(subject, &owner, false, SHOWN).await;
+        if let Ok((listed, _)) = &mut listed {
+            crate::device_notices::tell(listed, waiting, time::now_unix(), tx.i18n, tx.lang);
+        }
         let mut choices = Vec::new();
         let mut apps = Vec::new();
         if let Ok(told) = notifier.subscriptions(&owner).await {
