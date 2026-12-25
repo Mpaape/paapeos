@@ -75,7 +75,10 @@ async fn with_settings(people: &str) -> Lab {
     let fake = Arc::new(provider());
     let nothing = Service::new(Providers::default(), Vec::new(), Duration::from_millis(200));
     let mut state = state_from(OIDC, &store, &fake, true, nothing);
-    state.auth = state.auth.with_credentials(store.clone(), store.clone());
+    state.auth = state
+        .auth
+        .with_credentials(store.clone(), store.clone())
+        .with_passwords(store.clone(), store.clone());
     let auth = state.auth.clone();
     let file = format!("[[auth.tokens]]\nname = \"owner\"\nrole = \"operator\"\n{people}");
     let file: toml::Table = toml::from_str(&file).unwrap();
@@ -349,6 +352,44 @@ async fn a_device_let_in_today_takes_out_no_administrator() {
         undone.status,
         undone.body
     );
+}
+
+/// Undoing the approval that made a user takes them out, also when their device
+/// chose a password and they came in with it somewhere else.
+#[tokio::test]
+#[ignore = "does not hold yet: the session that the password opened keeps them"]
+async fn a_user_an_approval_made_goes_with_it_whatever_password_they_chose() {
+    const CHOSEN: &str = "a long walk home";
+    let lab = with_settings(PEOPLE).await;
+    let browser = lab.ana().await;
+    let made = lab.browser(&browser, "new", "member").await;
+    let page = [("cookie", made.as_str())];
+    let page = call(&lab.server, "GET", "/sessions", &page, "").await;
+    let csrf = page.body.split("name=\"csrf\" value=\"").nth(1).unwrap()[..64].to_string();
+    let headers = [FORM, ("cookie", made.as_str())];
+    let sent = format!("csrf={csrf}&password={}", encode(CHOSEN));
+    call(&lab.server, "POST", "/password", &headers, &sent).await;
+    let typed = format!("name=New&password={}", encode(CHOSEN));
+    let elsewhere = [FORM, ("user-agent", PHONE)];
+    let entered = call(&lab.server, "POST", "/login", &elsewhere, &typed).await;
+    let second = pair(&entered.set_cookie(auth::SESSION_COOKIE).expect("new is in"));
+    assert_eq!(lab.name(&second).await, "new");
+    let sessions = lab.sessions().await;
+    let approval = sessions.iter().find_map(|one| {
+        let theirs = one.principal.name == "new";
+        one.approval
+            .as_ref()
+            .filter(|_| theirs)
+            .map(|one| one.id.clone())
+    });
+    let path = format!("/api/v1/device/approvals/{}/undo", approval.unwrap());
+    let undone = lab.sends(&browser, &path, "{}").await;
+    assert_eq!(undone.status, StatusCode::OK, "{}", undone.body);
+    assert!(
+        lab.name(&second).await.is_null(),
+        "their other device is out"
+    );
+    assert_eq!(lab.auth.roster().role("new"), None, "and so are they");
 }
 
 /// The person who names themselves presses twice: one administrator is made.
