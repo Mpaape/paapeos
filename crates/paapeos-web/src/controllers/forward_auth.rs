@@ -36,10 +36,12 @@ const TRY_FOR: u64 = 600;
 
 /// `Set-Cookie` of a cookie of the application's own host. `Lax`, because
 /// the browser comes back from paapeOS, another site.
-fn cookie(name: &str, value: &str, seconds: u64) -> (HeaderName, String) {
+/// Without `seconds` it goes when the browser closes.
+fn cookie(name: &str, value: &str, seconds: Option<u64>) -> (HeaderName, String) {
+    let lasts = seconds.map_or_else(String::new, |seconds| format!(" Max-Age={seconds};"));
     (
         header::SET_COOKIE,
-        format!("{name}={value}; Path=/; Max-Age={seconds}; HttpOnly; Secure; SameSite=Lax"),
+        format!("{name}={value}; Path=/;{lasts} HttpOnly; Secure; SameSite=Lax"),
     )
 }
 
@@ -103,16 +105,27 @@ fn sign_in_required(base: &str, entry: &Entry) -> Response {
         .into_response()
 }
 
+/// What an application is told of who asks.
+struct Told<'a> {
+    who: &'a Principal,
+    /// The name people read.
+    shown: String,
+    /// The first address of their accounts at the provider, when they have one.
+    email: Option<String>,
+}
+
 /// The request may go on to the application, which is told who asks when
-/// `who` is given.
-fn yes(who: Option<(&Principal, String)>) -> Response {
+/// `told` is given.
+fn yes(told: Option<Told<'_>>) -> Response {
     let mut response = StatusCode::OK.into_response();
-    if let Some((who, shown)) = who {
-        for (name, value) in [
+    if let Some(Told { who, shown, email }) = told {
+        let named = [
             ("remote-user", who.name.as_str()),
             ("remote-name", shown.as_str()),
             ("remote-groups", who.role.slug()),
-        ] {
+        ];
+        let email = email.as_deref().map(|email| ("remote-email", email));
+        for (name, value) in named.into_iter().chain(email) {
             let value = if value.bytes().all(|c| c.is_ascii_graphic() || c == b' ') {
                 HeaderValue::from_str(value)
             } else {
@@ -197,7 +210,9 @@ impl<'a> Desk<'a> {
             return Ok(None);
         };
         let who = self.state.auth.behind_a_pass(&pass.session, self.now).await;
-        Ok(who.filter(|who| granted(self.state, who, entry)))
+        Ok(who
+            .map(|(who, _)| who)
+            .filter(|who| granted(self.state, who, entry)))
     }
 
     /// Where a browser goes to sign in for `to`.
@@ -232,9 +247,11 @@ impl<'a> Desk<'a> {
             About::Guarded { entry, page, back } => {
                 match self.let_through(entry, headers, page).await? {
                     Some(who) => {
-                        let told = entry
-                            .identity_headers
-                            .then(|| (&who, shown(self.state, &who)));
+                        let told = entry.identity_headers.then(|| Told {
+                            who: &who,
+                            shown: shown(self.state, &who),
+                            email: email(self.state, &who),
+                        });
                         yes(told)
                     }
                     None if page => {
@@ -259,7 +276,7 @@ impl<'a> Desk<'a> {
         };
         let sign_in = self.sign_in(&to.address(), &format!("try={}", challenge_of(&attempt)));
         (
-            AppendHeaders([cookie(TRY_COOKIE, &attempt, TRY_FOR)]),
+            AppendHeaders([cookie(TRY_COOKIE, &attempt, Some(TRY_FOR))]),
             found(sign_in),
         )
             .into_response()
@@ -286,7 +303,8 @@ impl<'a> Desk<'a> {
             .filter(|handover| fits(handover, &entry.host, attempt))
         {
             let session = &handover.session;
-            if let Some(who) = self.state.auth.behind_a_pass(session, self.now).await {
+            if let Some((who, remembered)) = self.state.auth.behind_a_pass(session, self.now).await
+            {
                 let from = place(self.state, headers, peer);
                 self.passes
                     .entered(&who.name, entry, &from, self.now)
@@ -294,8 +312,8 @@ impl<'a> Desk<'a> {
                 let pass = self.passes.pass(session, &entry.host, self.now).await?;
                 return Ok((
                     AppendHeaders([
-                        cookie(PASS_COOKIE, &pass, self.pass_seconds),
-                        cookie(TRY_COOKIE, "", 0),
+                        cookie(PASS_COOKIE, &pass, remembered.then_some(self.pass_seconds)),
+                        cookie(TRY_COOKIE, "", Some(0)),
                     ]),
                     found(to),
                 )
@@ -318,6 +336,13 @@ fn granted(state: &Shared, who: &Principal, entry: &Entry) -> bool {
     entry
         .resource()
         .is_some_and(|resource| state.service.may_open(&Subject::person(who), &resource))
+}
+
+/// The first address of an account of theirs at the identity provider.
+fn email(state: &Shared, who: &Principal) -> Option<String> {
+    let roster = state.auth.roster_handle();
+    let roster = roster.read().ok()?;
+    roster.get(&who.name)?.accounts.first().cloned()
 }
 
 /// The name people read.

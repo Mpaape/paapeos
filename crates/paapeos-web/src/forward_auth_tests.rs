@@ -330,8 +330,13 @@ impl Browser {
     }
 
     async fn sign_in(&self, router: &Router, name: &str, next: &str) -> Answer {
+        self.signs_in(router, name, next, "&remember=on").await
+    }
+
+    /// As [`Self::sign_in`], with the box of remembering as `remember` says.
+    async fn signs_in(&self, router: &Router, name: &str, next: &str, remember: &str) -> Answer {
         let next = percent_encode(next);
-        let body = format!("token={}&next={next}&remember=on", token(name));
+        let body = format!("token={}&next={next}{remember}", token(name));
         let mut request = Request::builder()
             .method("POST")
             .uri("/login")
@@ -574,10 +579,19 @@ async fn a_pass_lets_through_with_the_name_only_where_it_was_asked_for() {
     assert_eq!(answer.header("remote-user"), "eva");
     assert_eq!(answer.header("remote-name"), "Eva%20A%C3%A7%C3%A3o");
 
+    // An address only for who has an account at the provider.
+    assert!(answer.headers.get("remote-email").is_none());
+    let with_account = format!("{shown}accounts = [\"Eva@example.com\", \"eva@example.net\"]\n");
+    let roster = Roster::from_table(&toml::from_str(&with_account).unwrap()).unwrap();
+    lab.auth.set_roster(roster);
+    let answer = ask(&router, WIKI, "/x", &[("cookie", &wiki)]).await;
+    assert_eq!(answer.header("remote-email"), "eva@example.com");
+
     let notes = lab.pass(&browser, NOTES, 0).await;
     let answer = ask(&router, NOTES, "/x", &[("cookie", &notes)]).await;
     assert_eq!(answer.status, StatusCode::OK);
     assert!(answer.headers.get("remote-user").is_none());
+    assert!(answer.headers.get("remote-email").is_none());
 }
 
 #[tokio::test]
@@ -759,6 +773,39 @@ async fn without_the_section_there_is_nothing() {
 }
 
 // ---- The handover.
+
+/// On a computer that others use, closing the browser is enough: a sign-in
+/// that is not remembered gives passes that go with it.
+#[tokio::test]
+async fn a_pass_goes_with_the_browser_when_the_sign_in_does() {
+    let lab = Lab::new();
+    let router = lab.router();
+    signed_in(&router, "ops").await;
+    for (remember, lasts) in [("&remember=on", " Max-Age=43200;"), ("", "")] {
+        let browser = Browser::default();
+        let sent = browser.visit(&router, WIKI, "/page").await;
+        let first = browser.open(&router, sent.location(), false).await;
+        let login = browser.open(&router, first.moves_on(), true).await;
+        let next =
+            percent_encoding::percent_decode_str(login.location().split_once("next=").unwrap().1)
+                .decode_utf8()
+                .unwrap()
+                .into_owned();
+        let signed = browser.signs_in(&router, "eva", &next, remember).await;
+        let kept = browser.open(&router, signed.location(), true).await;
+        let ready = browser.open(&router, kept.location(), true).await;
+        let enter = ready
+            .moves_on()
+            .strip_prefix(&format!("https://{WIKI}"))
+            .unwrap();
+        let entered = browser.visit(&router, WIKI, enter).await;
+        let pass = entered.cookie(PASS).unwrap();
+        assert!(
+            pass.ends_with(&format!("; Path=/;{lasts} HttpOnly; Secure; SameSite=Lax")),
+            "{pass}"
+        );
+    }
+}
 
 #[tokio::test]
 async fn somebody_signs_in_once_and_opens_two_applications() {

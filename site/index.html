@@ -142,15 +142,15 @@
 </div><p class="note">Every piece of data on a screen is in one of these states. There is no default value, so no interface can show a number no service supplied.</p></div>
 </div></section>
 <section class="sec alt" id="modules" aria-labelledby="modules-h"><div class="wrap">
-<div class="head"><p class="kicker">Modules</p><h2 id="modules-h">The lab, the house and the system. One way of looking.</h2><p class="intro">Each one is a screen of blocks and JSON under <code>/api/v1</code>, drawn by every interface. Configure only the services you have: the rest say “not configured” and stay out of the way. Under each, the adapters that exist for it today.</p></div>
-<div class="mgroup"><h3 class="sub">The lab</h3><p>What runs, whether it answers, and what needs you.</p><ul class="mods">
+<div class="head"><p class="kicker">Modules</p><h2 id="modules-h">Infrastructure, daily life and the system</h2><p class="intro">Each one is a screen of blocks and JSON under <code>/api/v1</code>, drawn by every interface. Configure only the services you have: the rest say “not configured” and stay out of the way. Under each, the adapters that exist for it today.</p></div>
+<div class="mgroup"><h3 class="sub">Infrastructure</h3><p>What runs, whether it answers, and what needs you.</p><ul class="mods">
 <li class="mod"><h4>Overview</h4><p>Overall health and what needs attention.</p><small>every module below</small></li>
 <li class="mod"><h4>Apps</h4><p>Every web app, and whether it answers.</p><small>configuration · Kubernetes ingresses · web</small></li>
 <li class="mod"><h4>Infrastructure</h4><p>Machines, cluster nodes, workloads with why one is not running and its logs, scheduled jobs, and the lab's topology, also as SVG.</p><small>Prometheus · Kubernetes · Docker · paapeos-agent</small></li>
 <li class="mod"><h4>Storage</h4><p>Filesystems, ZFS pools, the SMART health of disks, storage claims and replicated volumes.</p><small>Prometheus · Kubernetes · Longhorn</small></li>
 <li class="mod"><h4>Monitoring</h4><p>Firing alerts and health checks.</p><small>Alertmanager · Gatus</small></li>
 <li class="mod"><h4>Network</h4><p>DNS filters and their lists, ways in from outside (VPN, mesh) and their devices, what a firewall leaves open, and every name as each DNS server resolves it.</p><small>AdGuard Home · Pi-hole · Headscale · wg-easy · Tailscale · OPNsense · built-in DNS client</small></li>
-<li class="mod"><h4>Security</h4><p>Who can reach each service, compared with what publishes it, and the certificates the house trusts.</p><small>cert-manager · certificate files · Kubernetes</small></li>
+<li class="mod"><h4>Security</h4><p>Who can reach each service, compared with what publishes it, and the trusted certificates.</p><small>cert-manager · certificate files · Kubernetes</small></li>
 <li class="mod"><h4>Media</h4><p>Libraries, what is playing, downloads, what is missing and pending requests.</p><small>Plex · Sonarr · Radarr · qBittorrent · Seerr</small></li>
 <li class="mod"><h4>Code</h4><p>Repositories on your code hosts.</p><small>Forgejo · Gitea</small></li>
 <li class="mod"><h4>Projects</h4><p>Milestones, issues, pull requests with their checks, and releases, read from the code host and never stored. What waits for you comes first.</p><small>GitHub · Forgejo</small></li>
@@ -159,7 +159,7 @@
 <li class="mod"><h4>Agents</h4><p>Your AI agents, and the workload behind each one.</p><small>configuration · Kubernetes</small></li>
 <li class="mod"><h4>Services</h4><p>The service map: every service, what it feeds and whether it answers, with its history.</p><small>configuration</small></li>
 </ul></div>
-<div class="mgroup"><h3 class="sub">The house</h3><p>Sections the owner declares for the household. A person reads only their own messages, photos, decks and files, whatever their role; finance and health only the people their section names.</p><ul class="mods">
+<div class="mgroup"><h3 class="sub">Daily life</h3><p>Sections the administrator configures. A person reads only their own messages, photos, decks and files, whatever their role; finance and health only the people their section names.</p><ul class="mods">
 <li class="mod"><h4>Finance</h4><p>Accounts and balances.</p><small>Firefly III</small></li>
 <li class="mod"><h4>Health</h4><p>Body weight and workouts.</p><small>wger</small></li>
 <li class="mod"><h4>Reading</h4><p>The books, comics and manga being read.</p><small>Kavita</small></li>

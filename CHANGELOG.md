@@ -41,6 +41,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - **Breaking (Rust API):** `Route` has the fields `asks`, `sign_in_by`, `tls` and `may_take`, `App` the field `sign_in`, `ForwardAuth` the field `asked_at`, `screens::services` takes the sign-ins, and `people::Directory` has `principals`.
 - **paapeOS speaks as an operating system**: the texts of the screens, the television and the command line are shorter and plainer in the three languages, and name the server, the network, the library and the administrator instead of the house. The pages before the sign-in and the one that trusts the certificate keep their words for now.
+- Giving a role above member to somebody who signs in by themselves, with an account at the provider or with a token of the file, asks for the same proof as giving the account: a copied cookie of an administrator cannot do it.
 - The Android application's own pages have the look of the server's page of signing in, and say in one sentence that a request was refused, expired or answered with another code. A device whose access was removed is told so.
 - **Breaking (Rust API):** `DeviceRefusalBody` has the field `mismatch`. In `paapeos_desktop`, `Pending` and `Screen::SignIn` have `verification`. `SignInError` has the variant `Mismatch`.
 - **Signing out on a remembered browser keeps the device known** ([how to](docs/how-to/stay-signed-in.md)): its sign-in page shows who and which device, with one button to come back, until the same limit as before. **Sign out and forget this device** is beside it.
