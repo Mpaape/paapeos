@@ -20,6 +20,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Your password confirms who you are**, wherever a token or the identity provider did: before an account or a higher role is given, a credential that acts is issued, or a program is approved as an administrator. The page asks for it first. A password chosen on a device that was already signed in does not until it is chosen again after another proof.
 - **Breaking (API):** `POST /api/v1/session/password` answers `415` to a body that is not sent as `application/json`.
 - **Breaking (Rust API):** `EventKind` has the variant `PasswordChanged`, `SessionRecord`, `NewSession` and `Grant` the field `unproven`, `Approver` the field `proved`, and `DeviceError` the variant `NeedsProof`; `DeviceLogins::redeem` also returns what gives the invitation back; `Passwords::set` takes where the password was chosen from, and `Passwords::any` the users; `Approvals::note` takes the approval.
+- **Breaking (Rust API):** `Roster::lets_in_more_than` takes who signs in by what the roster does not say, and `paapeos_app::settings::Apply` has `signs_in_alone`, which says nobody unless it is written.
 
 ### Fixed
 
@@ -27,6 +28,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Security
 
+- **A browser that did not confirm who you are no longer raises the role of a user who has a password** ([ADR 84](docs/adr/0084-provider-accounts-belong-to-people.md)): it asks for the confirmation, as it did for whoever signs in with an account or a token.
 - **A copied cookie of an administrator no longer comes to more by way of a program or a password.** It let a program in that, a day later, gave accounts, raised roles and issued credentials that act; and it could choose the first password of its user. Such a program, or one that came in by its invitation, is refused what asks for a proof, and such a password confirms nothing.
 - Attempts with names of nobody, from a few hundred addresses, no longer shut everybody out for ten minutes, and never take away the count of a user.
 - A page of another site can no longer spend a visitor's attempts at a password.

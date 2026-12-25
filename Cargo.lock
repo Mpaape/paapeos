@@ -3819,6 +3819,7 @@ dependencies = [
  "flate2",
  "futures",
  "hickory-proto",
+ "hmac",
  "http",
  "instant-acme",
  "libvirt-xdr",
