@@ -270,6 +270,30 @@ pub const ROUTES: &[Entry] = &[
         Tui::Gap("a user chooses their password in a browser; paaped password does on the server"),
     ),
     entry(
+        "GET",
+        "/login/code",
+        "login",
+        Tui::Gap("paapeos login --user asks for the code"),
+    ),
+    entry(
+        "POST",
+        "/login/code",
+        "login",
+        Tui::Gap("paapeos login --user asks for the code"),
+    ),
+    entry(
+        "GET",
+        "/second-factor",
+        "--",
+        Tui::Gap("a user turns it on and off in a browser; paaped second-factor turns it off on the server"),
+    ),
+    entry(
+        "POST",
+        "/second-factor",
+        "--",
+        Tui::Gap("a user turns it on and off in a browser; paaped second-factor turns it off on the server"),
+    ),
+    entry(
         "POST",
         "/logout",
         "logout",
@@ -570,6 +594,12 @@ pub const ROUTES: &[Entry] = &[
         "/api/v1/session/password",
         "login",
         Tui::Gap("sign in with paapeos login --user"),
+    ),
+    entry(
+        "POST",
+        "/api/v1/session/code",
+        "login",
+        Tui::Gap("paapeos login --user asks for the code"),
     ),
     entry("GET", "/api/v1/settings", "settings show", Tui::Module("settings")),
     entry(
