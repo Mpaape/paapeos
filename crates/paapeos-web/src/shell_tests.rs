@@ -142,6 +142,7 @@ async fn the_shell_is_off_by_default() {
         ("GET", "/api/v1/shell/prefs"),
         ("GET", "/api/v1/shell/themes"),
         ("GET", "/shell/theme.css"),
+        ("GET", "/shell/figure?module=infra"),
     ] {
         let answer = call(&lab, method, path, &[("authorization", &auth)], "").await;
         assert_eq!(answer.status, StatusCode::NOT_FOUND, "{path}");
@@ -1339,4 +1340,125 @@ async fn what_can_go_wrong_is_told_to_anyone_in_their_language_as_the_core_has_i
         assert_eq!(table["reports"], true);
         assert_eq!(table["version"], "test");
     }
+}
+
+#[tokio::test]
+async fn figure_route_asks_who_reads() {
+    let lab = shell_lab(true, false);
+    let asked = |token: Option<&'static str>, query: &'static str| {
+        let (lab, auth) = (lab.clone(), token.map(bearer));
+        async move {
+            let headers: Vec<(&str, &str)> = auth
+                .as_deref()
+                .map(|auth| ("authorization", auth))
+                .into_iter()
+                .collect();
+            let path = format!("/shell/figure?{query}");
+            call(&lab, "GET", &path, &headers, "").await
+        }
+    };
+    // Nobody is sent to sign in, and a screen refuses its figure as itself.
+    let nobody = asked(None, "module=infra").await;
+    assert!(
+        nobody.status.is_redirection() || nobody.status == StatusCode::UNAUTHORIZED,
+        "{}",
+        nobody.status
+    );
+    let screen = call(
+        &lab,
+        "GET",
+        "/api/v1/ui/infra",
+        &[("authorization", &bearer(MEMBER))],
+        "",
+    )
+    .await;
+    let figure = asked(Some(MEMBER), "module=infra").await;
+    assert_eq!(figure.status, StatusCode::FORBIDDEN);
+    assert_eq!((figure.status, figure.body), (screen.status, screen.body));
+    // Without a figure, not there, or not told apart: the same words.
+    let none = asked(Some(VIEWER), "module=vault").await;
+    assert_eq!(none.status, StatusCode::NOT_FOUND);
+    for query in [
+        "",
+        "module=nonsense",
+        "app=nobodys&screen=secret",
+        "app=nobodys",
+        "module=vault&app=nobodys&screen=secret",
+    ] {
+        let answer = asked(Some(VIEWER), query).await;
+        assert_eq!(
+            (answer.status, &answer.body),
+            (StatusCode::NOT_FOUND, &none.body),
+            "{query}"
+        );
+    }
+    let odd = asked(Some(VIEWER), "module=vault&frame=odd").await;
+    assert_eq!(odd.status, StatusCode::BAD_REQUEST);
+}
+
+#[tokio::test]
+async fn a_screen_with_a_figure_is_answered_with_its_drawing() {
+    use paapeos_core::presentation::figure::Figure;
+    use paapeos_core::presentation::ui::Screen;
+    let figure = Figure::Decks {
+        decks: Vec::new(),
+        ahead: Vec::new(),
+    };
+    let screen = Screen {
+        module: Module::Infra,
+        title: "t".into(),
+        blocks: vec![figure.block("Nothing is due.")],
+    };
+    let answer = crate::shell::drawn(&screen, crate::shell::figures::Frame::Phone);
+    assert_eq!(answer.status(), StatusCode::OK);
+    let header = |name| answer.headers()[name].to_str().unwrap();
+    assert_eq!(header(header::CONTENT_TYPE), "image/svg+xml");
+    assert_eq!(header(header::CACHE_CONTROL), "no-store");
+    assert!(header(header::CONTENT_SECURITY_POLICY).starts_with("default-src 'none'"));
+    // What it refers to is served by this server, whether or not the shell is on.
+    let lab = shell_lab(false, false);
+    let texture = call(&lab, "GET", "/assets/moon.webp", &[], "").await;
+    assert_eq!(texture.status, StatusCode::OK);
+    assert_eq!(texture.headers[header::CONTENT_TYPE], "image/webp");
+    // The type is asked for once.
+    let letters = call(&lab, "GET", "/assets/archivo.woff2", &[], "").await;
+    assert_eq!(
+        letters.headers[header::CACHE_CONTROL],
+        "public, max-age=31536000, immutable"
+    );
+}
+
+#[tokio::test]
+async fn the_shell_is_told_how_a_list_is_called_and_what_is_wide() {
+    let lab = shell_lab(true, false);
+    let auth = bearer(OPERATOR);
+    for (lang, list, all) in [
+        ("en", "{n} {things}, open the list", "See all {count}"),
+        ("es", "{n} {things}, abrir la lista", "Ver los {count}"),
+        ("pt", "{n} {things}, abrir a lista", "Ver todos os {count}"),
+    ] {
+        let asked = [("authorization", auth.as_str()), ("accept-language", lang)];
+        let page = call(&lab, "GET", "/shell", &asked, "").await.body;
+        let data = page.split_once("id=\"shell-data\">").unwrap().1;
+        let data: Value = serde_json::from_str(data.split_once("</script>").unwrap().0).unwrap();
+        assert_eq!(data["texts"]["open_list"], list);
+        assert_eq!(data["texts"]["see_all"], all);
+        assert_eq!(data["wide"], serde_json::json!(crate::shell::figures::WIDE));
+        // What a narrow telephone writes is no longer than what it stands for.
+        for (whole, short) in data["short"].as_object().unwrap() {
+            assert!(short.as_str().unwrap().chars().count() <= whole.chars().count());
+        }
+    }
+}
+
+#[test]
+fn the_corners_of_a_screen_with_a_figure_are_8_and_16_in_the_approved_theme() {
+    // A control's corner is the least of 8 and what the theme's corners give,
+    // a panel's twice that: 8 and 16 in the approved theme.
+    let sheet = include_str!("../assets/shell/shell.css");
+    let rule = "--r1:min(8px,calc(10px*var(--r,1) + 4px));--r2:calc(2*var(--r1));";
+    assert!(sheet.contains(rule));
+    let approved = paapeos_core::shell::theme::builtin("cyberpunk").unwrap();
+    let r = f64::from(approved.corners) / 100.0;
+    assert!(10.0 * r + 4.0 >= 8.0, "{r}");
 }

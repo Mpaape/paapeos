@@ -1,29 +1,30 @@
 //! Signing in with a name and a password (ADR 89): the form of the sign-in
 //! page, the same for a program, and the page where a user chooses theirs.
 
-use crate::auth::{device_hint, device_label, Caller, Collected, OpenError};
-use crate::controllers::device::{from_this_site, no_longer_waits, origin_of};
+use crate::auth::{device_hint, device_label, Caller, Collected, OpenError, PASSWORD_FRESH};
+use crate::controllers::device::{from_this_site, inside_of, no_longer_waits, origin_of, place_of};
 use crate::controllers::pages::expired;
 use crate::controllers::session::{entrance, Entrance};
 use crate::controllers::sso;
 use crate::gate_view::password::{self as view, Choose};
 use crate::{landing, page, percent_encode, safe_local_path, Shared};
-use axum::extract::{Query, Request, State};
+use axum::extract::rejection::JsonRejection;
+use axum::extract::{DefaultBodyLimit, FromRequest as _, Query, Request, State};
 use axum::http::{header, HeaderMap, HeaderValue, StatusCode};
 use axum::response::{IntoResponse, Redirect, Response};
 use axum::{Extension, Form, Json};
+use paapeos_app::device_login::SERVER;
+use paapeos_app::device_notices::password_words;
 use paapeos_app::passwords::PasswordError;
+use paapeos_app::people::Directory;
 use paapeos_app::sessions::{FirstDay, SessionError};
+use paapeos_core::events::{EventKind, PasswordChange};
 use paapeos_core::model::{time, Principal};
 use paapeos_core::session::{PasswordRefusal, PasswordRefusalBody, PasswordSignIn, SessionKind};
 use serde::Deserialize;
 
 /// Where a user chooses their password.
 pub(crate) const PASSWORD_PATH: &str = "/password";
-/// For how long after signing in a user may choose another password without
-/// typing the one they have: long enough for who forgot it and came in some
-/// other way.
-const FRESH: u64 = 15 * 60;
 /// The largest body a program signs in with.
 const BODY: usize = 4096;
 
@@ -123,7 +124,8 @@ pub(crate) async fn sign_in(
         .get(header::USER_AGENT)
         .and_then(|value| value.to_str().ok())
         .unwrap_or_default();
-    let place = sso::place(state, headers, peer);
+    let peer = sso::peer_of(peer);
+    let place = place_of(state, headers, peer).1;
     let typed = Typed {
         name: form.name,
         password: form.password,
@@ -156,13 +158,15 @@ pub(crate) async fn sign_in(
         name: form.name,
         ..Entrance::default()
     };
-    let markup = entrance(state, caller, headers, false, entrance_).await;
+    // The same page as before the mistake, with the same ways beside it.
+    let inside = inside_of(state, headers, peer);
+    let markup = entrance(state, caller, headers, inside, entrance_).await;
     refused.on((refused.status(), page(markup)).into_response())
 }
 
 /// `POST /api/v1/session/password`: a program signs in for whoever typed
 /// their name and password into it, and gets a credential of its own.
-pub(crate) async fn api_sign_in(State(state): State<Shared>, request: Request) -> Response {
+pub(crate) async fn api_sign_in(State(state): State<Shared>, mut request: Request) -> Response {
     if !state.auth.takes_passwords() {
         return refusal(
             StatusCode::NOT_FOUND,
@@ -172,17 +176,23 @@ pub(crate) async fn api_sign_in(State(state): State<Shared>, request: Request) -
         );
     }
     let place = origin_of(&state, &request).1;
-    let body = axum::body::to_bytes(request.into_body(), BODY).await;
-    let ask = body
-        .ok()
-        .and_then(|bytes| serde_json::from_slice::<PasswordSignIn>(&bytes).ok());
-    let Some(ask) = ask else {
-        return refusal(
-            StatusCode::BAD_REQUEST,
-            PasswordRefusal::Unknown,
-            "send {\"name\", \"password\", \"device\"} as JSON",
-            None,
-        );
+    DefaultBodyLimit::max(BODY).apply(&mut request);
+    let ask = match Json::<PasswordSignIn>::from_request(request, &state).await {
+        Ok(Json(ask)) => ask,
+        Err(rejection) => {
+            // What a page of another site may send without asking is a form,
+            // and would spend the attempts of whoever reads that page.
+            let status = match rejection {
+                JsonRejection::MissingJsonContentType(_) => StatusCode::UNSUPPORTED_MEDIA_TYPE,
+                _ => StatusCode::BAD_REQUEST,
+            };
+            return refusal(
+                status,
+                PasswordRefusal::Unknown,
+                "send {\"name\", \"password\", \"device\"} as application/json",
+                None,
+            );
+        }
     };
     let typed = Typed {
         name: &ask.name,
@@ -237,6 +247,60 @@ fn refusal(
     (status, Json(body)).into_response()
 }
 
+/// How a password came to be another one, or none.
+pub(crate) enum Changed<'a> {
+    /// Its user chose it on `device`, which is at `from`.
+    Here {
+        first: bool,
+        device: &'a str,
+        from: &'a str,
+    },
+    /// The server's own command set it.
+    ByTheServer { first: bool },
+    /// It went with the approval of the `device` it was chosen on, which `by`
+    /// undid.
+    Undone { by: &'a str, device: &'a str },
+}
+
+/// Tells the user `name` what was done to their password: among their own
+/// notices, and nobody else's. One that cannot be kept stops nothing, since
+/// the audit log has it too.
+pub(crate) async fn tell_of_password(state: &Shared, name: &str, how: Changed<'_>) {
+    let set = |first| match first {
+        true => PasswordChange::Created,
+        false => PasswordChange::Changed,
+    };
+    let (what, device, from, by) = match how {
+        Changed::Here {
+            first,
+            device,
+            from,
+        } => (set(first), device, from, ""),
+        Changed::ByTheServer { first } => (set(first), "", "", SERVER),
+        Changed::Undone { by, device } => (PasswordChange::Removed, device, "", by),
+    };
+    let roster = state.auth.roster();
+    let (Some(notifier), Some(person)) = (state.service.notifier(), roster.get(name)) else {
+        return;
+    };
+    // For a client that reads the event as it is stored: everybody else is
+    // told in their own language, from the parts.
+    let lang = state.server.default_lang;
+    let (subject, text) = password_words(what, device, from, by, &state.i18n, lang);
+    let notice = EventKind::PasswordChanged {
+        subject,
+        text,
+        what,
+        device: device.to_string(),
+        from: from.to_string(),
+        by: by.to_string(),
+    };
+    let told = notifier.device_admitted(&person.name, person.generation, notice, time::now_unix());
+    if told.await.is_err() {
+        eprintln!("paapeos-web: a password that changed could not be put among the notifications");
+    }
+}
+
 /// Where a browser that was just let in goes: first to choose a password,
 /// when its user has none, it may, and it goes to their `home`, by any of its
 /// addresses. From then on they need no other device to sign in.
@@ -283,7 +347,7 @@ async fn choose<'a>(state: &Shared, caller: &'a Caller) -> Option<(Choose, &'a P
             .auth
             .age_of(session)
             .await
-            .is_some_and(|age| age <= FRESH);
+            .is_some_and(|age| age < PASSWORD_FRESH);
     let how = match (has, fresh) {
         (false, _) => Choose::First,
         (true, true) => Choose::Another,
@@ -304,9 +368,13 @@ pub(crate) async fn password_page(
     };
     let cx = state.ctx(&headers, &caller, None);
     let next = query.next.as_deref().map(safe_local_path);
+    let shown = state.auth.shown_name(&principal.name);
     page(view::choose(
         &cx,
-        &principal.name,
+        &view::Whose {
+            name: &principal.name,
+            shown: &shown,
+        },
         caller.csrf.as_deref().unwrap_or_default(),
         how,
         next.as_deref(),
@@ -352,6 +420,7 @@ pub(crate) async fn choose_password(
     };
     let next = form.next.as_deref().map(safe_local_path);
     let mut wrong = None;
+    let mut current = None;
     if how == Choose::Change {
         let place = sso::place(&state, &headers, peer);
         let right = state
@@ -359,7 +428,10 @@ pub(crate) async fn choose_password(
             .by_password(&principal.name, &form.current, &place, time::now_unix())
             .await;
         wrong = match right {
-            Ok(Some(_)) => None,
+            Ok(Some((_, checked))) => {
+                current = Some(checked);
+                None
+            }
             Ok(None) => Some((view::Field::Current, PasswordError::Common)),
             Err(error) => Some((view::Field::Current, error)),
         };
@@ -372,10 +444,21 @@ pub(crate) async fn choose_password(
                 &principal.name,
                 &form.password,
                 caller.session.as_deref(),
+                current.as_ref(),
             )
             .await;
         match set {
             Ok(true) => {
+                let user_agent = headers
+                    .get(header::USER_AGENT)
+                    .and_then(|value| value.to_str().ok())
+                    .unwrap_or_default();
+                let how = Changed::Here {
+                    first: how == Choose::First,
+                    device: &device_label(user_agent),
+                    from: &place_of(&state, &headers, sso::peer_of(peer)).0,
+                };
+                tell_of_password(&state, &principal.name, how).await;
                 let home = crate::home_of(&state, &caller);
                 let to = next.filter(|next| next != "/").unwrap_or(home);
                 return Redirect::to(&to).into_response();
@@ -390,9 +473,13 @@ pub(crate) async fn choose_password(
         _ => StatusCode::UNPROCESSABLE_ENTITY,
     };
     let cx = state.ctx(&headers, &caller, None);
+    let shown = state.auth.shown_name(&principal.name);
     let markup = view::choose(
         &cx,
-        &principal.name,
+        &view::Whose {
+            name: &principal.name,
+            shown: &shown,
+        },
         caller.csrf.as_deref().unwrap_or_default(),
         how,
         next.as_deref(),

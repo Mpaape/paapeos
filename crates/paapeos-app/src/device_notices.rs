@@ -1,10 +1,10 @@
-//! The notices about devices, as whoever reads them is told (ADR 86): the
-//! store keeps the parts, and the sentence is written when it is read, in the
-//! reader's language. A request that was answered, or that ended, waits for
-//! nobody any more.
+//! The notices about devices, and about the reader's own password, as whoever
+//! reads them is told (ADR 86, 89): the store keeps the parts, and the
+//! sentence is written when it is read, in the reader's language. A request
+//! that was answered, or that ended, waits for nobody any more.
 
-use crate::device_login::REQUEST_TTL;
-use paapeos_core::events::{EventKind, Notification};
+use crate::device_login::{REQUEST_TTL, SERVER};
+use paapeos_core::events::{EventKind, Notification, PasswordChange};
 use paapeos_core::model::time;
 use paapeos_core::presentation::i18n::{I18n, Lang};
 
@@ -29,8 +29,43 @@ pub fn client_of(from: &str) -> Option<&str> {
     }
 }
 
-/// Writes the notices about devices among `listed` for a reader of `lang` at
-/// `now`; `waiting` are the requests that still wait for an answer.
+/// The title and the sentence of a password that was chosen, changed or taken
+/// back: with the server's own command when there is no `device`.
+#[must_use]
+pub fn password_words(
+    what: PasswordChange,
+    device: &str,
+    from: &str,
+    by: &str,
+    i18n: &I18n,
+    lang: Lang,
+) -> (String, String) {
+    let t = |key: &'static str| i18n.t(lang, key);
+    let subject = t(match what {
+        PasswordChange::Created => "password.told.created",
+        PasswordChange::Removed => "password.told.removed",
+        PasswordChange::Changed | PasswordChange::Unknown => "password.told.changed",
+    });
+    let text = match (what, by) {
+        (PasswordChange::Removed, _) => "password.told.undone",
+        (_, SERVER) => "password.told.by_server",
+        _ => "password.told.where",
+    };
+    let device = match device {
+        "" => t("approve.unknown"),
+        device => device,
+    };
+    let from = client_of(from).filter(|from| !from.is_empty());
+    let text = t(text)
+        .replace("{device}", device)
+        .replace("{from}", from.unwrap_or(t("approve.no_origin")))
+        .replace("{by}", by);
+    (subject.to_string(), text)
+}
+
+/// Writes the notices about devices and passwords among `listed` for a reader
+/// of `lang` at `now`; `waiting` are the requests that still wait for an
+/// answer.
 pub fn tell(listed: &mut [Notification], waiting: &[String], now: u64, i18n: &I18n, lang: Lang) {
     let t = |key: &'static str| i18n.t(lang, key);
     let shown = |device: &str| match device {
@@ -83,6 +118,14 @@ pub fn tell(listed: &mut [Notification], waiting: &[String], now: u64, i18n: &I1
                         .replace("{by}", by);
                 }
             },
+            EventKind::PasswordChanged {
+                subject,
+                text,
+                what,
+                device,
+                from,
+                by,
+            } => (*subject, *text) = password_words(*what, device, from, by, i18n, lang),
             _ => {}
         }
     }
@@ -160,6 +203,53 @@ mod tests {
             text.contains(": Chrome, em ") && !text.contains(", de "),
             "{text}"
         );
+    }
+
+    #[test]
+    fn a_password_that_changed_is_told_with_where_from() {
+        let i18n = I18n::load().unwrap();
+        let read = |what, device: &str, from: &str, by: &str, lang| {
+            let mut one = notice(
+                1000,
+                EventKind::PasswordChanged {
+                    subject: "Password changed".into(),
+                    text: "Chrome, from 192.0.2.7.".into(),
+                    what,
+                    device: device.into(),
+                    from: from.into(),
+                    by: by.into(),
+                },
+            );
+            tell(std::slice::from_mut(&mut one), &[], 1001, &i18n, lang);
+            let EventKind::PasswordChanged { subject, text, .. } = one.event.kind else {
+                unreachable!()
+            };
+            assert!(
+                !format!("{subject}{text}").contains('{'),
+                "{subject}: {text}"
+            );
+            [subject, text]
+        };
+        let (device, from) = ("Chrome \u{b7} Android", "192.0.2.7 (via 192.0.2.1)");
+        let words = read(PasswordChange::Changed, device, from, "", Lang::Pt);
+        assert_eq!(
+            words,
+            ["Senha alterada", "Em Chrome \u{b7} Android, de 192.0.2.7."]
+        );
+        let words = read(PasswordChange::Created, "", "", SERVER, Lang::Pt);
+        assert_eq!(words, ["Senha criada", "Pelo comando do servidor."]);
+        let words = read(PasswordChange::Removed, "Chrome", "", "Eva", Lang::En);
+        let undone = "Eva undid the access of the device it was created on: Chrome.";
+        assert_eq!(words, ["Password removed", undone]);
+        for what in [
+            PasswordChange::Created,
+            PasswordChange::Changed,
+            PasswordChange::Removed,
+        ] {
+            for lang in [Lang::En, Lang::Es, Lang::Pt] {
+                read(what, "", "unknown, through 192.0.2.1", "Eva", lang);
+            }
+        }
     }
 
     #[test]

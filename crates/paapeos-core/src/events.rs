@@ -208,8 +208,48 @@ pub enum EventKind {
         #[serde(default)]
         over: bool,
     },
+    /// The password of a user was chosen, changed or taken back (ADR 89).
+    /// Written only to that user's centre, never to the event log.
+    PasswordChanged {
+        /// The notice's title, in the server's language.
+        subject: String,
+        /// What was done to it, by whom and from where, in the server's
+        /// language. Both are written from the parts when they are read, in
+        /// the reader's.
+        text: String,
+        /// What was done to it.
+        what: PasswordChange,
+        /// The device it was done on, by its rough name; of one that was
+        /// taken back, the device it was chosen on. Empty for the server's
+        /// own command.
+        device: String,
+        /// Where that device was; empty for the server's own command, and
+        /// for one that was taken back.
+        from: String,
+        /// Who did it, when it was not its user: `server` for the server's
+        /// own command, or who took it back. Empty for its user.
+        by: String,
+    },
     /// A kind this build does not know, read from a newer server or state
     /// file. It is never published, and notifies nobody.
+    #[serde(other)]
+    Unknown,
+}
+
+/// What was done to a user's password.
+#[derive(
+    Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema,
+)]
+#[serde(rename_all = "snake_case")]
+pub enum PasswordChange {
+    /// They had none.
+    Created,
+    /// Another one took the place of the one they had.
+    Changed,
+    /// It was taken back with the approval of the device it was chosen on.
+    Removed,
+    /// A word of a newer server.
+    #[default]
     #[serde(other)]
     Unknown,
 }
@@ -233,6 +273,7 @@ impl EventKind {
             EventKind::Message { .. }
             | EventKind::DeviceAdmitted { .. }
             | EventKind::DeviceAsking { .. }
+            | EventKind::PasswordChanged { .. }
             | EventKind::Unknown => return None,
         })
     }
@@ -255,6 +296,7 @@ impl EventKind {
             EventKind::Message { .. } => "message",
             EventKind::DeviceAdmitted { .. } => "device_admitted",
             EventKind::DeviceAsking { .. } => "device_asking",
+            EventKind::PasswordChanged { .. } => "password_changed",
             EventKind::Unknown => "unknown",
         }
     }

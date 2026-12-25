@@ -10,6 +10,39 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Changed
 
 - **A release does not wait for the macOS programs**, nor fail with them: it has those that are ready in time, and its notes say when some or all are missing.
+### Added
+
+- **A screen with a figure has a frame of its own** ([ADR 88](docs/adr/0088-one-figure-a-screen.md), [the measures](docs/explanation/visual-shell.md#the-frame)): the title, the figure and its answer, with the list one step behind. On a phone, back, the list and the action are in one row at the foot; on a computer the answer is at the left and the list is open at the right. The classic pages draw it too. No screen has its figure yet.
+- **The figure of a screen, as data** ([ADR 88](docs/adr/0088-one-figure-a-screen.md), [reference](docs/reference/blocks.md#figure)): a screen may carry one block `figure`, of thirteen kinds, that says in numbers what the screen is about, and only the server writes it. `GET /shell/figure` draws it as SVG for whoever may see that screen. A meter may say its `limit` and where it `usual`ly is, a chart its `range` and up to three `named` points, and a series whether it is a plan or an estimate; an app may send all of these. No screen has a figure yet.
+- **You are told when your password is created, changed or taken back**, in your notifications and in nobody else's, with the device and the address it was done from, also when the server's command did it.
+
+### Changed
+
+- **On a phone the way back is at the foot of every window**, under the thumb, and the name of the window stands alone at the top. The health indicator is on the bar of every window: a triangle with "!" for attention, "×" on a dark disc for what stopped.
+- **Breaking (Rust API):** the block `Chart` has the fields `range` and `named`, `Series` has `kind`, and `Meter` and the cell `Meter` have `limit` and `usual` ([ADR 88](docs/adr/0088-one-figure-a-screen.md)): write `range: None` and `named: Vec::new()` in a chart, `..Series::default()` and `..Meter::default()` in the others, and `limit: None` and `usual: None` in a cell. The JSON of a screen without them is as before.
+- In the visual shell, **the done days of a board and the bar under a row are red in every theme**, the red of the approved picture; up to 0.18.0 they had a colour of the theme ([ADR 88](docs/adr/0088-one-figure-a-screen.md)).
+- **A program is approved as an administrator only after you confirm that it is you** ([how to](docs/how-to/sign-in-on-a-new-device.md#a-program-or-a-television), [ADR 89](docs/adr/0089-a-name-and-a-password.md#what-it-confirms)), when you signed in more than five minutes ago. **Confirm that it is you** stands in the place of the code and leads back to the same request. A program with less, and a browser, are approved as before.
+- **Your password confirms who you are**, wherever a token or the identity provider did: before an account or a higher role is given, a credential that acts is issued, or a program is approved as an administrator. The page asks for it first. A password chosen on a device that was already signed in does not until it is chosen again after another proof.
+- **Breaking (API):** `POST /api/v1/session/password` answers `415` to a body that is not sent as `application/json`.
+- **Breaking (Rust API):** `EventKind` has the variant `PasswordChanged`, `SessionRecord`, `NewSession` and `Grant` the field `unproven`, `Approver` the field `proved`, and `DeviceError` the variant `NeedsProof`; `DeviceLogins::redeem` also returns what gives the invitation back; `Passwords::set` takes where the password was chosen from, and `Passwords::any` the users; `Approvals::note` takes the approval.
+- **Breaking (Rust API):** `Roster::lets_in_more_than` takes who signs in by what the roster does not say, and `paapeos_app::settings::Apply` has `signs_in_alone`, which says nobody unless it is written.
+
+### Fixed
+
+- The sign-in page no longer asks for a password once the last user who had one was removed.
+- **A wrong password leaves the sign-in page as it was.** After one mistake its second button turned into **Sign in with another device** where no administrator was signed in, and **Approve from the server** was gone. The name typed goes along to the page of another device.
+- **Create password** says which name goes with it and that it takes at least 8 characters before anything is typed, and a password that is too short is told by the page, in its language, not by the browser. **Change password** is in the system's menu and in the search of the home.
+- **On a phone, the home cuts no group's name inside a word** ("Armazenamen-to", "Infraestrutur-a"), the line "Single device" is read whole, **Sign out** stands in line with the tiles beside it in All apps, and the names there take two lines. On the Devices page the switch stands in the column and the two ways out are two buttons apart. The application offered above the sign-in page keeps its name on one line on a narrow phone.
+- On a computer the cursor waits in the first field of the sign-in pages.
+
+### Security
+
+- **A browser that did not confirm who you are no longer raises the role of a user who has a password** ([ADR 84](docs/adr/0084-provider-accounts-belong-to-people.md)): it asks for the confirmation, as it did for whoever signs in with an account or a token.
+- **A copied cookie of an administrator no longer comes to more by way of a program or a password.** It let a program in that, a day later, gave accounts, raised roles and issued credentials that act; and it could choose the first password of its user. Such a program, or one that came in by its invitation, is refused what asks for a proof, and such a password confirms nothing.
+- Attempts with names of nobody, from a few hundred addresses, no longer shut everybody out for ten minutes, and never take away the count of a user.
+- A page of another site can no longer spend a visitor's attempts at a password.
+- A device is not let in when its approval cannot be noted, since it could not be undone later. It is told to try again, and an invitation is not spent.
+- The first attempt with a name of nobody after a start no longer takes longer than the others.
 
 ## [0.18.1] - 2026-12-25
 

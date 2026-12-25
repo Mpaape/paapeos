@@ -223,7 +223,7 @@ pub(crate) async fn api_open(
 }
 
 /// `403`: the caller is not in the audience of what was asked (ADR 22).
-fn not_shown() -> Response {
+pub(crate) fn not_shown() -> Response {
     (
         StatusCode::FORBIDDEN,
         Json(serde_json::json!({ "error": "this is not shown to the caller's role" })),

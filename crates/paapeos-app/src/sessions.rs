@@ -197,6 +197,9 @@ pub struct NewSession {
     /// The approval that the password it is opened with came of (see
     /// [`SessionRecord::password_of`]).
     pub password_of: Option<String>,
+    /// Whether all that said whose it is was a cookie (see
+    /// [`SessionRecord::unproven`]).
+    pub unproven: bool,
     /// The first day of the device that let this one in, or on which its
     /// password was chosen: no session older than that one ends to make room.
     pub first_day: Option<FirstDay>,
@@ -232,6 +235,7 @@ impl NewSession {
             owner_generation: None,
             approval: None,
             password_of: None,
+            unproven: false,
             first_day: None,
             remember,
         }
@@ -698,6 +702,7 @@ impl Sessions {
             locked_at: None,
             approval: new.approval,
             password_of: new.password_of,
+            unproven: new.unproven,
             undone: false,
             never_approves: false,
             secrets: SessionSecrets::new(new.secret, now),
@@ -1634,6 +1639,7 @@ mod tests {
             locked_at: None,
             approval: None,
             password_of: None,
+            unproven: false,
             undone: false,
             never_approves: false,
             secrets: SessionSecrets::new(digest(1), 0),
