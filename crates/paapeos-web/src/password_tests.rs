@@ -603,6 +603,62 @@ async fn an_undone_device_keeps_no_password_and_nothing_opened_with_it() {
     assert_eq!(bo.status, StatusCode::SEE_OTHER);
 }
 
+/// What was done to a user's password is told to them, in their language and
+/// with where from, whoever did it; and to nobody else.
+#[tokio::test]
+async fn whoevers_password_changed_is_told_and_nobody_else() {
+    let store = Arc::new(MemoryStore::default());
+    let server = lab(&store).await;
+    let (phone, _) = sign_in(&server, OPERATOR, PHONE, true).await;
+    let home = Home::of(&server, &phone).await;
+    let told = |cookie: String, language: &'static str| {
+        let server = server.clone();
+        async move {
+            let csrf = csrf_in(&page(&server, "/sessions", &cookie).await.body);
+            let headers = [
+                ("cookie", cookie.as_str()),
+                ("x-csrf-token", csrf.as_str()),
+                ("accept-language", language),
+            ];
+            let path = "/api/v1/notifications";
+            let list = call(&server, "GET", path, &headers, "").await.json();
+            let list = list["notifications"].as_array().unwrap().clone();
+            let mine = list.iter().map(|one| &one["event"]);
+            let mine = mine.filter(|event| event["kind"] == "password_changed");
+            mine.map(|event| {
+                let part = |key: &str| event[key].as_str().unwrap().to_string();
+                format!("{}. {}", part("subject"), part("text"))
+            })
+            .collect::<Vec<_>>()
+        }
+    };
+    let [ana, _, id] = let_in(&server, &home, "ana", serde_json::json!({})).await;
+    let (_, sent) = chooses(&server, &ana, "password=a+long+walk+home").await;
+    assert_eq!(sent.status, StatusCode::SEE_OTHER, "{}", sent.body);
+    let here = "Senha criada. Em Dispositivo não identificado, de 10.0.0.7.";
+    assert_eq!(told(ana.clone(), "pt-BR").await, [here]);
+    // Another one, by the server's own command.
+    give(&server, "ana", "another long walk").await;
+    let there = "Password changed. With the server's command.";
+    assert_eq!(told(ana.clone(), "en").await[0], there);
+
+    // One that is taken back with the approval it came of.
+    let sent = "current=another+long+walk&password=a+long+walk+home";
+    let (_, sent) = chooses(&server, &ana, sent).await;
+    assert_eq!(sent.status, StatusCode::SEE_OTHER, "{}", sent.body);
+    let undo = format!("/api/v1/device/approvals/{id}/undo");
+    let undone = home.ask("POST", &undo, serde_json::json!({})).await;
+    assert_eq!(undone.status, StatusCode::OK, "{}", undone.body);
+    let [again, _, _] = let_in(&server, &home, "ana", serde_json::json!({})).await;
+    let said = told(again, "es").await;
+    assert!(
+        said[0].starts_with("Contraseña eliminada. phone deshizo el acceso"),
+        "{said:?}"
+    );
+    assert_eq!(said.len(), 4);
+    assert!(told(phone, "en").await.is_empty(), "hers alone");
+}
+
 /// Ten attempts from one address: the one of the connection, whatever a header
 /// says, and the network of an IPv6 one.
 #[tokio::test]

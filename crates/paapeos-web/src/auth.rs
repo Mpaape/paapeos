@@ -698,6 +698,14 @@ pub(crate) struct LetIn {
     pub(crate) session: Option<String>,
 }
 
+/// A password that was taken back with the approval of a device.
+pub(crate) struct LostPassword {
+    /// Whose it was.
+    pub(crate) user: String,
+    /// The rough name of the device it was chosen on.
+    pub(crate) device: String,
+}
+
 /// What undoing an approval took back.
 pub(crate) struct Undone {
     /// The device it had let in.
@@ -3010,14 +3018,15 @@ impl Auth {
     /// password chosen under it, its session with those that the password
     /// opened, the credentials issued from one of those, and what was given
     /// from one and nobody used yet. What could not be recorded is put in
-    /// `wrong`, and stops nothing. Returns the users that these approvals and
-    /// invitations created.
+    /// `wrong`, and stops nothing; whose password was taken, in `lost`.
+    /// Returns the users that these approvals and invitations created.
     async fn undo_one(
         &self,
         by: &str,
         one: &Given,
         now: u64,
         wrong: &mut Option<SessionError>,
+        lost: &mut Vec<LostPassword>,
     ) -> Result<Vec<(String, Role)>, SessionError> {
         let sessions = self
             .sessions
@@ -3036,6 +3045,12 @@ impl Auth {
             // The password before what it opened: a sign-in looks at it again
             // once its session is open.
             more = self.take_back_password(by, one, now, wrong).await?;
+            if more {
+                lost.push(LostPassword {
+                    user: one.user().to_string(),
+                    device: one.device.clone(),
+                });
+            }
             match sessions.undo(&acting, id, now).await {
                 Ok(ended) => more |= ended.is_some(),
                 Err(error) => note(wrong, error)?,
@@ -3107,11 +3122,13 @@ impl Auth {
     /// opened (ADR 89), and so is every device let in from one of those, with
     /// what came of it in turn, whoever it is of. Whatever else its user did
     /// stays. `None` when there is nothing to undo. An undoing that failed can
-    /// be done again.
+    /// be done again. Whose password was taken is put in `lost`, also when it
+    /// failed after that: they are told.
     pub(crate) async fn undo(
         &self,
         by: &Principal,
         id: &str,
+        lost: &mut Vec<LostPassword>,
     ) -> Result<Option<Undone>, SessionError> {
         let Some(devices) = &self.devices else {
             return Ok(None);
@@ -3150,7 +3167,8 @@ impl Auth {
         let mut undone = vec![first];
         let mut at = 0;
         while let Some(&one) = undone.get(at) {
-            made.extend(self.undo_one(&by.name, one, now, &mut wrong).await?);
+            let created = self.undo_one(&by.name, one, now, &mut wrong, lost);
+            made.extend(created.await?);
             let its = |next: &&Given| next.approval.came_of.as_ref() == Some(&one.approval.id);
             let new = |next: &&Given| !undone.contains(next);
             let more: Vec<&Given> = given.iter().filter(its).filter(new).collect();

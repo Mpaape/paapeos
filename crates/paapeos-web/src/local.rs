@@ -10,6 +10,7 @@
 
 use crate::auth::DeviceLoginError;
 use crate::controllers::device::tell_of_admission;
+use crate::controllers::password::{tell_of_password, Changed};
 use crate::Shared;
 use axum::extract::{ConnectInfo, Request};
 use axum::http::{header, Method, StatusCode};
@@ -243,12 +244,16 @@ async fn approved(state: &Shared, body: ApproveBody) -> Response {
 }
 
 async fn password(state: &Shared, body: PasswordBody) -> Response {
+    let first = state.auth.has_password(&body.user) != Some(true);
     let set = state
         .auth
         .set_password(SERVER, &body.user, &body.password, None, None)
         .await;
     match set {
-        Ok(true) => StatusCode::NO_CONTENT.into_response(),
+        Ok(true) => {
+            tell_of_password(state, &body.user, Changed::ByTheServer { first }).await;
+            StatusCode::NO_CONTENT.into_response()
+        }
         Ok(false) => StatusCode::GONE.into_response(),
         Err(error) => {
             let status = match error {

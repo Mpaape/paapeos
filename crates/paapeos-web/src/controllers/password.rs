@@ -13,8 +13,11 @@ use axum::extract::{DefaultBodyLimit, FromRequest as _, Query, Request, State};
 use axum::http::{header, HeaderMap, HeaderValue, StatusCode};
 use axum::response::{IntoResponse, Redirect, Response};
 use axum::{Extension, Form, Json};
+use paapeos_app::device_login::SERVER;
+use paapeos_app::device_notices::password_words;
 use paapeos_app::passwords::PasswordError;
 use paapeos_app::sessions::{FirstDay, SessionError};
+use paapeos_core::events::{EventKind, PasswordChange};
 use paapeos_core::model::{time, Principal};
 use paapeos_core::session::{PasswordRefusal, PasswordRefusalBody, PasswordSignIn, SessionKind};
 use serde::Deserialize;
@@ -240,6 +243,60 @@ fn refusal(
     (status, Json(body)).into_response()
 }
 
+/// How a password came to be another one, or none.
+pub(crate) enum Changed<'a> {
+    /// Its user chose it on `device`, which is at `from`.
+    Here {
+        first: bool,
+        device: &'a str,
+        from: &'a str,
+    },
+    /// The server's own command set it.
+    ByTheServer { first: bool },
+    /// It went with the approval of the `device` it was chosen on, which `by`
+    /// undid.
+    Undone { by: &'a str, device: &'a str },
+}
+
+/// Tells the user `name` what was done to their password: among their own
+/// notices, and nobody else's. One that cannot be kept stops nothing, since
+/// the audit log has it too.
+pub(crate) async fn tell_of_password(state: &Shared, name: &str, how: Changed<'_>) {
+    let set = |first| match first {
+        true => PasswordChange::Created,
+        false => PasswordChange::Changed,
+    };
+    let (what, device, from, by) = match how {
+        Changed::Here {
+            first,
+            device,
+            from,
+        } => (set(first), device, from, ""),
+        Changed::ByTheServer { first } => (set(first), "", "", SERVER),
+        Changed::Undone { by, device } => (PasswordChange::Removed, device, "", by),
+    };
+    let roster = state.auth.roster();
+    let (Some(notifier), Some(person)) = (state.service.notifier(), roster.get(name)) else {
+        return;
+    };
+    // For a client that reads the event as it is stored: everybody else is
+    // told in their own language, from the parts.
+    let lang = state.server.default_lang;
+    let (subject, text) = password_words(what, device, from, by, &state.i18n, lang);
+    let notice = EventKind::PasswordChanged {
+        subject,
+        text,
+        what,
+        device: device.to_string(),
+        from: from.to_string(),
+        by: by.to_string(),
+    };
+    let told = notifier.device_admitted(&person.name, person.generation, notice, time::now_unix());
+    if told.await.is_err() {
+        eprintln!("paapeos-web: a password that changed could not be put among the notifications");
+    }
+}
+
 /// Where a browser that was just let in goes: first to choose a password,
 /// when its user has none, it may, and it goes to their `home`, by any of its
 /// addresses. From then on they need no other device to sign in.
@@ -384,6 +441,16 @@ pub(crate) async fn choose_password(
             .await;
         match set {
             Ok(true) => {
+                let user_agent = headers
+                    .get(header::USER_AGENT)
+                    .and_then(|value| value.to_str().ok())
+                    .unwrap_or_default();
+                let how = Changed::Here {
+                    first: how == Choose::First,
+                    device: &device_label(user_agent),
+                    from: &place_of(&state, &headers, sso::peer_of(peer)).0,
+                };
+                tell_of_password(&state, &principal.name, how).await;
                 let home = crate::home_of(&state, &caller);
                 let to = next.filter(|next| next != "/").unwrap_or(home);
                 return Redirect::to(&to).into_response();

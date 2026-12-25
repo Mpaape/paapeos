@@ -433,6 +433,7 @@
       case 'request_changed': return ((T.requests || {})[e.state] || '{title} · ' + e.state).replace('{title}', e.title);
       case 'message': return e.subject || e.text || '';
       case 'device_admitted': case 'device_asking': return e.text || e.subject || '';
+      case 'password_changed': return `${e.subject}. ${e.text}`;
       default: return e.kind || '';
     }
   }
