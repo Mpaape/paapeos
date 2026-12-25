@@ -949,7 +949,7 @@ async fn an_operator_restarts_and_the_audit_log_shows_it() {
         .await
         .unwrap();
     assert!(audit.contains("service cluster/web/site"), "{audit}");
-    assert!(audit.contains("● Restarted"), "{audit}");
+    assert!(audit.contains("● Done"), "{audit}");
 }
 
 #[tokio::test]

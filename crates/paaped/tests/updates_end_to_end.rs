@@ -1493,9 +1493,9 @@ async fn the_index_an_app_writes_of_itself_is_accepted_and_the_app_installs_from
     assert!(installed.contains("Installed bookmarks"), "{installed}");
 
     // The next version, written over the first index, is offered.
-    let newer = text.replace("version = \"0.3.0\"", "version = \"0.4.0\"");
+    let newer = text.replace("version = \"0.4.0\"", "version = \"0.5.0\"");
     write(newer, true).await;
     let overview = scan(&lab).await;
     let found = item(&overview, "app:apps/home/bookmarks");
-    assert_eq!(found.candidate.as_ref().unwrap().version, "0.4.0");
+    assert_eq!(found.candidate.as_ref().unwrap().version, "0.5.0");
 }

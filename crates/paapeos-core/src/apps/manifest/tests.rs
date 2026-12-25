@@ -1,4 +1,5 @@
 use super::*;
+use crate::apps::Grants;
 use crate::sections::SectionDeclaration;
 
 const HTTP: &str = include_str!("fixtures/http.toml");
@@ -966,4 +967,62 @@ fn an_app_cannot_declare_a_structured_parameter() {
         "type = \"object\"\nlabel = \"Bill\"",
     );
     assert_eq!(refused(&text).field, "actions[0].params[0].type");
+}
+
+/// The places of an app (ADR 87) are from one to four screens of its own.
+#[test]
+fn places_are_screens_of_the_app_each_once_and_four_at_most() {
+    let with = |places: &str, more: usize| {
+        let mut text = edit(
+            HTTP,
+            "icon = \"wallet\"",
+            &format!("icon = \"wallet\"\nplaces = {places}"),
+        );
+        for n in 1..=more {
+            text.push_str(&format!(
+                "\n[[widgets]]\nid = \"s{n}\"\nplacement = \"screen\"\ntitle = \"S\"\nscreen = \"s{n}\"\nblocks = [\"cards\"]\n"
+            ));
+        }
+        Manifest::from_toml(&text)
+    };
+    let read = with("[\"s1\", \"bills\"]", 1).unwrap();
+    assert_eq!(read.app.places[0].as_str(), "s1");
+    let kept = serde_json::to_vec(&read).unwrap();
+    assert_eq!(Manifest::from_json(&kept).unwrap(), read);
+    let refused = |places: &str| {
+        let error = with(places, 4).unwrap_err();
+        (error.field, error.rule)
+    };
+    assert_eq!(
+        refused("[\"bills\", \"s1\", \"s2\", \"s3\", \"s4\"]"),
+        ("app.places".into(), ManifestRule::TooMany { max: 4 })
+    );
+    assert_eq!(
+        refused("[\"bills\", \"bills\"]"),
+        ("app.places[1]".into(), ManifestRule::Duplicate)
+    );
+    // A widget of a section, and one that is not declared.
+    for other in ["budget", "nowhere"] {
+        let (field, rule) = refused(&format!("[\"bills\", \"{other}\"]"));
+        assert_eq!(field, "app.places[1]", "{other}");
+        assert!(matches!(rule, ManifestRule::OneOf(_)), "{other}");
+    }
+    // Without the key there is none, and nothing says so.
+    let before = Manifest::from_toml(HTTP).unwrap();
+    assert!(before.app.places.is_empty());
+    let written = serde_json::to_value(&before).unwrap();
+    assert!(written["app"].get("places").is_none());
+    // Editors know the key, and changing it takes no grant away.
+    let schema: serde_json::Value = serde_json::from_str(include_str!(
+        "../../../../../schema/app-manifest.schema.json"
+    ))
+    .unwrap();
+    let known = &schema["properties"]["app"]["properties"]["places"];
+    assert_eq!(known["maxItems"], crate::apps::PLACES_MAX);
+    let all = Grants {
+        actions: before.actions.iter().map(|a| a.id.clone()).collect(),
+        notify: true,
+        ..Grants::default()
+    };
+    assert_eq!(all.kept_for(&before, &with("[\"bills\"]", 0).unwrap()), all);
 }
