@@ -93,7 +93,13 @@ fn a_screen_without_a_figure_is_its_answer_and_its_list() {
 /// The keys of the foot, five at most, on every screen.
 #[test]
 fn the_foot_has_five_keys_at_most() {
-    for keys in [OVERVIEW_KEYS, FIGURE_KEYS, LIST_KEYS, ONLY_LIST_KEYS] {
+    for keys in [
+        OVERVIEW_KEYS,
+        FIGURE_KEYS,
+        STILL_KEYS,
+        LIST_KEYS,
+        ONLY_LIST_KEYS,
+    ] {
         assert!(keys.len() <= 5);
         for (_, text) in keys {
             assert!(ALL_KEYS.len() > 5 && text.starts_with("tui.key."));

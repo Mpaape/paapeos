@@ -209,3 +209,28 @@ fn a_value_is_large_as_far_as_its_unit() {
     assert_eq!(lasted(59), "0 min");
     assert_eq!(lasted(5 * 24 * 3600), "5 d");
 }
+
+/// A disk that stopped is not one that only wears out.
+#[test]
+fn an_area_says_the_worst_of_its_disks() {
+    let mut store = fixtures::store(false);
+    with_state(&mut store, Health::Down);
+    let mut buffer = Buffer::empty(Rect::new(0, 0, 90, 4));
+    let area = buffer.area;
+    let texts = Texts::new(Lang::Pt);
+    let look = Look {
+        texts: &texts,
+        zone: &TimeZone::UTC,
+        now: NOW,
+        wide: true,
+        chosen: None,
+    };
+    let mut pen = Pen {
+        buf: &mut buffer,
+        theme: &Theme::new(false),
+        area,
+    };
+    row(&mut pen, &store, None, (0, 0, 90), true, look);
+    let text: String = area.positions().map(|at| buffer[at].symbol()).collect();
+    assert!(text.contains("2 discos ×"), "{text}");
+}

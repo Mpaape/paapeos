@@ -592,20 +592,21 @@ pub fn row(
                 if let Some(pool) = pools.first() {
                     pen.strong(x + 55, y, &free(pool, look), 10);
                 }
-                let worn = devices
+                let worn: Vec<Sign> = devices
                     .iter()
                     .flat_map(|group| &group.devices)
-                    .filter(|device| Sign::of(device.state) >= Sign::Attention)
-                    .count();
-                if worn > 0 {
-                    let text = look.texts.count("tui.figure.disks", worn as u64);
+                    .map(|device| Sign::of(device.state))
+                    .filter(|sign| *sign >= Sign::Attention)
+                    .collect();
+                if let Some((sign, mark)) = worn.iter().max().and_then(|s| Some((s, s.mark()?))) {
+                    let text = look.texts.count("tui.figure.disks", worn.len() as u64);
                     let row = if pools.len() > 1 { y + 1 } else { y };
                     let left = if pools.len() > 1 { x + 55 } else { x + 65 };
                     pen.text(
                         left,
                         row,
-                        &format!("{text} ▲"),
-                        Sign::Attention.style(pen.theme),
+                        &format!("{text} {mark}"),
+                        sign.style(pen.theme),
                         14,
                     );
                 }

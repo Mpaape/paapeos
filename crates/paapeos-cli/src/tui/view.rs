@@ -44,6 +44,13 @@ const FIGURE_KEYS: &[(&str, &str)] = &[
     ("x", "tui.key.actions"),
     ("esc", "tui.key.up"),
 ];
+/// The same in a figure that has nothing to choose.
+const STILL_KEYS: &[(&str, &str)] = &[
+    ("tab", "tui.key.list"),
+    ("/", "tui.key.search"),
+    ("x", "tui.key.actions"),
+    ("esc", "tui.key.up"),
+];
 /// The keys of the foot in the list behind a figure.
 const LIST_KEYS: &[(&str, &str)] = &[
     ("↑↓", "tui.key.choose"),
@@ -138,7 +145,8 @@ pub fn draw(frame: &mut Frame, app: &mut App, theme: &Theme) {
         app.listing(),
     ) {
         (true, _) => OVERVIEW_KEYS,
-        (_, false) => FIGURE_KEYS,
+        (_, false) if app.chosen_thing().is_some() => FIGURE_KEYS,
+        (_, false) => STILL_KEYS,
         _ if app.page().is_some_and(|page| page.figure.is_some()) => LIST_KEYS,
         _ => ONLY_LIST_KEYS,
     };

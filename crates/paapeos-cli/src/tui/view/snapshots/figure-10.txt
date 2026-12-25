@@ -21,4 +21,4 @@
 
 
 
-  ↑↓ escolher   enter abrir   tab lista   x ações   esc voltar
+  tab lista   / buscar   x ações   esc voltar
