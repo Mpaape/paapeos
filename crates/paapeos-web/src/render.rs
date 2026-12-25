@@ -2,6 +2,7 @@
 //! already translated. It names no module and no service, so a new service,
 //! adapter or module needs no change here.
 
+use crate::figure_view::figured;
 use crate::icons::icon;
 use crate::routes::target_path;
 use crate::views::{
@@ -1276,7 +1277,11 @@ fn framed(cx: &Ctx, title: &str, frame: &Frame<'_>, blocks: &[Block]) -> Html {
     let mut main = html! {};
     let mut marked = false;
     let mut drawn = Vec::new();
-    for item in blocks {
+    let (head, blocks) = match figured(blocks) {
+        Some((head, rest)) => (Some(head), rest),
+        None => (None, blocks.iter().collect()),
+    };
+    for &item in &blocks {
         let was = std::mem::replace(&mut marked, matches!(item, Block::Main));
         if let Some((stands, button)) = was.then(|| main_button(cx, item)).flatten() {
             drawn.extend(stands);
@@ -1307,6 +1312,7 @@ fn framed(cx: &Ctx, title: &str, frame: &Frame<'_>, blocks: &[Block]) -> Html {
                 }
             }
         }
+        @if let Some(head) = head { (head) }
         div class=(if two { "place-blocks two" } else { "place-blocks" }) {
             @for item in drawn { (item) }
         }
@@ -1420,6 +1426,13 @@ fn log(title: &str, note: Option<&str>, lines: &[LogLine]) -> Html {
 }
 
 fn body(cx: &Ctx, screen: &Screen) -> Html {
+    if let Some((head, rest)) = figured(&screen.blocks) {
+        return html! {
+            (page_head(&screen.title, Some(screen.module)))
+            (head)
+            @for item in rest { (block(cx, item)) }
+        };
+    }
     let has_hero = matches!(screen.blocks.first(), Some(Block::Hero { .. }));
     html! {
         @if !has_hero { (page_head(&screen.title, Some(screen.module))) }
@@ -1791,6 +1804,53 @@ mod tests {
             forward_auth: None,
         };
         run(&cx)
+    }
+
+    #[test]
+    fn a_screen_with_a_figure_is_framed() {
+        let screen = |first: Vec<Block>| {
+            let blocks = serde_json::json!([
+                { "type": "figure", "summary": "Photos does not answer.",
+                  "figure": { "kind": "day", "now": 1, "spans": [] } },
+                { "type": "hero", "eyebrow": "Since 18:36.", "headline": "Photos is down",
+                  "health": "down", "facts": [{ "value": "3h40", "label": "" }] },
+                { "type": "table", "title": "Checks", "note": null, "columns": [], "rows": [] },
+                { "type": "main" },
+                { "type": "form", "title": "", "note": null, "fields": [], "submit": "Check now",
+                  "error": null, "command": { "action": "call", "id": "checks", "params": {} } },
+            ]);
+            let blocks: Vec<Block> = serde_json::from_value(blocks).unwrap();
+            let screen = Screen {
+                module: Module::Monitoring,
+                title: "Monitoring".into(),
+                blocks: first.into_iter().chain(blocks).collect(),
+            };
+            with_cx(Some("token"), |cx| super::screen(cx, &screen).into_string())
+        };
+        let places = serde_json::json!({ "type": "places", "app": "checks", "name": "Checks",
+            "icon": "apps", "section": "apps", "places": [] });
+        // A module's screen, and that of an app in its own frame.
+        for html in [
+            screen(Vec::new()),
+            screen(vec![serde_json::from_value(places).unwrap()]),
+        ] {
+            let at = |what: &str| {
+                assert_eq!(html.matches(what).count(), 1, "{what} in {html}");
+                html.find(what).unwrap()
+            };
+            let order = [
+                at(">Monitoring</h1>"),
+                at("<svg xmlns="),
+                at("<figcaption>Photos does not answer.</figcaption>"),
+                at("<strong>3h40</strong>"),
+                at("<h2>Photos is down</h2>"),
+                at(">Checks</h2>"),
+                at(">Check now</button>"),
+            ];
+            assert!(order.is_sorted(), "{order:?}");
+            // The way in of the figure's parts needs a script: it is not here.
+            assert!(!html.contains("alvos") && !html.contains("class=\"hero"));
+        }
     }
 
     #[test]

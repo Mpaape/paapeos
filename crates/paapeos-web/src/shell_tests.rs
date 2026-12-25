@@ -1428,6 +1428,29 @@ async fn a_screen_with_a_figure_is_answered_with_its_drawing() {
     );
 }
 
+#[tokio::test]
+async fn the_shell_is_told_how_a_list_is_called_and_what_is_wide() {
+    let lab = shell_lab(true, false);
+    let auth = bearer(OPERATOR);
+    for (lang, list, all) in [
+        ("en", "{n} {things}, open the list", "See all {count}"),
+        ("es", "{n} {things}, abrir la lista", "Ver los {count}"),
+        ("pt", "{n} {things}, abrir a lista", "Ver todos os {count}"),
+    ] {
+        let asked = [("authorization", auth.as_str()), ("accept-language", lang)];
+        let page = call(&lab, "GET", "/shell", &asked, "").await.body;
+        let data = page.split_once("id=\"shell-data\">").unwrap().1;
+        let data: Value = serde_json::from_str(data.split_once("</script>").unwrap().0).unwrap();
+        assert_eq!(data["texts"]["open_list"], list);
+        assert_eq!(data["texts"]["see_all"], all);
+        assert_eq!(data["wide"], serde_json::json!(crate::shell::figures::WIDE));
+        // What a narrow telephone writes is no longer than what it stands for.
+        for (whole, short) in data["short"].as_object().unwrap() {
+            assert!(short.as_str().unwrap().chars().count() <= whole.chars().count());
+        }
+    }
+}
+
 #[test]
 fn the_corners_of_a_screen_with_a_figure_are_8_and_16_in_the_approved_theme() {
     // A control's corner is the least of 8 and what the theme's corners give,

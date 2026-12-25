@@ -53,11 +53,10 @@ template{display:none}
 #os.mobile #clock{order:-1;padding:0}
 .hg{width:18px;height:18px}
 .hg .ho{fill:none;stroke:currentColor;stroke-width:2.2;stroke-linecap:round;stroke-linejoin:round;opacity:.75}
-.hg .hw{fill:var(--warn)}.hg .hx{fill:#d6334a}
+.hg .hw{fill:var(--warn);stroke:var(--warn);stroke-width:2;stroke-linejoin:round}.hg .hx{fill:#1b0a14;stroke:#f0f4ff;stroke-width:1.6}
 .hg .hi{fill:none;stroke:var(--on-warn);stroke-width:2.8;stroke-linecap:round}
-.hg .hx + .hi{stroke:#fff}
-.hg .hd{fill:var(--on-warn)}
-.hg .hn{fill:none;stroke:var(--mute);stroke-width:2.8}
+.hg .hx + .hi{stroke:var(--stop)}
+.hg .hn{fill:none;stroke:var(--mute);stroke-width:2.4;stroke-dasharray:4.4 2.8}
 #offline{position:absolute;top:50px;left:50%;transform:translateX(-50%);z-index:59;padding:8px 16px;border-radius:calc(18px*var(--r,1));font-weight:650;font-size:13.5px;background:rgb(var(--surf)/.92);color:var(--ink);box-shadow:var(--sh)}
 
 /* ---------- type of a screen with a figure (ADR 88): the value by its length, a name as the value, title, sentence, note ---------- */
@@ -320,7 +319,7 @@ template{display:none}
 #os.mobile .group-entry.short .open-section svg {width:12px;height:12px}
 #os.mobile.edit .group-entry.short .open-section {display:none}
 /* The health of the lab is on the bar when it asks for somebody. */
-#os.mobile:is([data-health="up"],[data-health="unknown"]) #b-health {display:none}
+#os.mobile:is([data-health="up"],[data-health="unknown"]):not(:has(.mapp)) #b-health {display:none}
 #os.mobile #hint {font-size:12px;top:calc(100% + 6px)}
 #os.mobile .pop .grid {grid-template-columns:repeat(3,minmax(0,92px))}
 #os.mobile .pop .gi {min-width:0}
@@ -478,11 +477,12 @@ template{display:none}
 .wb{flex:1;min-height:0;overflow:auto;padding:6px 32px 30px;position:relative;user-select:text;-webkit-user-select:text}
 /* full-screen app (phone) */
 .mapp{position:absolute;inset:0;background:var(--bg);display:flex;flex-direction:column;padding-top:48px;pointer-events:auto;animation:rise .26s var(--ease)}
-.mapp .tb{cursor:default;height:48px}
-.mapp .tt{position:static;text-align:left;font-size:17px;font-weight:700}
+.mapp .tb{cursor:default;height:52px;padding:0 120px 0 24px}
+.mapp .tt{position:static;text-align:left;color:var(--ink);font:760 24px/32px var(--sans);font-stretch:102%;letter-spacing:-.022em}
 /* when the view was read, quietly, under what it shows */
 .foot{flex:none;margin:0;padding:2px 20px 6px;text-align:right;font-size:13px;color:var(--ink2s)}
-.mapp .wb{padding:8px 20px 30px}
+.mapp .foot{position:absolute;top:48px;right:24px;padding:0;line-height:52px}
+.mapp .wb{padding:8px 24px 24px}
 
 /* ---------- screens drawn from blocks ---------- */
 .h1{font-size:26px;font-weight:750;letter-spacing:-.02em;line-height:1.15;margin:6px 0 14px}
@@ -540,9 +540,8 @@ button.card:hover,a.card:hover{background:var(--sel)}
 .ct{font-size:15px}.cs,.cl,.cf{color:var(--ink2s);font-size:13.5px}
 /* ---------- films and series (ADR 64): one thing large, and rows that slide.
    Chosen by the style of the cards and the place each leads to. ---------- */
-.wb{--side:32px;--lap:56px}.mapp .wb{--side:20px;--lap:8px}
-/* the place's name stands in the window's bar already */
-.mapp .tt{font-size:17px}
+.wb{--side:32px;--lap:56px}.mapp .wb{--side:24px;--lap:8px}
+/* the place's name stands at the head of the window already */
 .mapp .scr>.h1,.scr:has(>.blk>.c-feature)>.h1,.c-shelf .card:has(.ci) .ct,.c-poster .card[data-kind=media_title]:has(.ci) .ct,.c-still .card:has(.ci) .cmt span:not(.bar){position:absolute;width:1px;height:1px;margin:0;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
 .win:has(.c-feature){background:rgb(var(--surf)/.97)}
 .win:has(.c-feature) .tb{position:absolute;inset:0 0 auto;z-index:2;background:linear-gradient(rgb(var(--surf)/.86),rgb(var(--surf)/.5) 60%,transparent)}
@@ -891,8 +890,6 @@ button.card:hover,a.card:hover{background:var(--sel)}
 .mainb{width:100%;min-height:56px;border-radius:calc(8px*var(--r,1));font-size:17px;font-weight:700}
 .pact:has(.confirm){display:flex;flex-direction:column-reverse;gap:12px}
 .pact .confirm{margin:0;max-width:none}
-.mapp.appw>.foot{position:absolute;top:48px;right:24px;padding:0;line-height:48px}
-.mapp.appw>.tb{padding:0 120px 0 12px}
 .mapp.appw .wb{padding:0 24px}
 .mapp .ph .h1{font-size:24px;line-height:32px;font-weight:760}
 .mapp .pf{margin-inline:-24px;background:var(--bg)}
@@ -981,7 +978,7 @@ button.card:hover,a.card:hover{background:var(--sel)}
 #os.mobile .set{flex-direction:column}
 /* On a phone the parts of Settings and the filters of Services are a row
    of chips above what they show, not a list that fills the first screen. */
-#os.mobile .side{width:auto;padding:2px 2px 8px;flex-direction:row;gap:6px;overflow-x:auto;scrollbar-width:none;margin:0 -20px;padding-left:20px;padding-right:20px}
+#os.mobile .side{width:auto;padding:2px 2px 8px;flex-direction:row;gap:6px;overflow-x:auto;scrollbar-width:none;margin:0 -24px;padding-left:24px;padding-right:24px}
 #os.mobile .side::-webkit-scrollbar{display:none}
 #os.mobile .side .sdh{display:none}
 #os.mobile .side .sb{flex:none;width:auto;min-height:44px;padding:0 14px 0 8px;border-radius:999px;background:var(--fill);gap:8px;white-space:nowrap}
@@ -1150,6 +1147,81 @@ input[type=color]{width:52px;height:44px;border-radius:calc(10px*var(--r,1));bac
 .own-apps{justify-content:start}
 .own-none{color:var(--on-wall);text-shadow:var(--wall-glow);max-width:44ch}
 #offline a{color:inherit;text-decoration:underline;font-weight:800}
+
+/* ---------- one figure a screen (ADR 88) ----------
+   A telephone: the title, the figure, the answer and the foot. A computer from 1280: the answer at the left with the
+   action under it, the figure in the middle, the list open at the right. Under it the list is a button. */
+.pe{position:relative;z-index:2;flex:none;display:flex;gap:var(--gap);padding:12px var(--edge) calc(24px + env(safe-area-inset-bottom))}
+.pe .bk{width:var(--ctl);height:var(--ctl);flex:none;border-radius:var(--r1);background:var(--card);box-shadow:inset 0 0 0 1px var(--line);color:var(--ink)}
+.bk::before{content:none}.bk svg{width:26px;height:26px}
+.brief,.fr>.bare,.fw>:is(.tb,.pe){display:none}
+/* over the bar of an app's places, or beside its main button */
+.mapp:has(>.wb>.place>.pf)>.pe{position:absolute;left:0;bottom:0;padding-right:0}
+.mapp .place>.pf>.pact:last-child{padding:12px 24px 24px 92px}
+.mapp:has(>.wb>.place>.pf>.pbar)>.pe{padding:0 0 calc(8px + env(safe-area-inset-bottom)) 12px}
+.mapp .pf>.pbar{padding-left:72px}
+#os.keys .mapp>.pe{display:none}
+/* the figure is the night's: a light theme keeps its action's colour here, and nothing else */
+#os[data-base="light"] .fw{color-scheme:dark;--bg:#08070f;--surf:11 10 24;--ink:#f0f4ff;--ink2:#b4bfe6;--ink2s:#b4bfe6;--link:#27e3ff;--focus:#27e3ff;--acc-hi:#27e3ff;--acc-text:#ff8dc2;--fill:rgb(255 255 255/.09);--fill2:rgb(255 255 255/.4);--hover:rgb(255 255 255/.08);
+  --card:rgb(11 10 24/.9);--glass:rgb(11 10 24/.94);--line:rgb(180 191 230/.14);--wall:url(/shell/wallpapers/night-city.png)}
+#os[data-base="light"]:has(.fw.on) #bar{color:#f0f4ff}
+.fw{--v:8 7 15;color:var(--ink);background:linear-gradient(180deg,rgb(var(--v)/.62) 0,rgb(var(--v)/.34) 9%,rgb(var(--v)/.4) 44%,rgb(var(--v)/.8) 62%,rgb(var(--v)/.93) 78%,rgb(var(--v)/.97)),var(--wall) 39.6% 0/auto 100% no-repeat,var(--bg)}
+#os:has(.fw.on) #bar{background:none;box-shadow:none}
+#os.desktop:has(.fw.on) #bar{background:rgb(8 7 15/.6)}
+#os .fw>.wb{padding:0}
+.fw>.foot:not(.lost){display:none}
+.mapp>.lost{position:static;padding:0 var(--edge) 8px;line-height:20px;text-align:left}.win.fw>.lost{position:absolute;right:24px;bottom:8px}
+#os.keys .mapp.fw{padding-bottom:var(--keys)}
+.fr{display:flex;flex-direction:column;min-height:100%;font-family:var(--sans)}
+.cab{flex:none;display:flex;align-items:center;height:52px;padding:0 var(--edge)}
+.cab .long{font-stretch:76%}
+.cab .h{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+#os .cab .pbar{height:auto;gap:16px;align-items:baseline;overflow-x:auto;scrollbar-width:none;background:none;box-shadow:none}
+#os .cab .pbar button{flex:none;padding:0;font-size:16px;line-height:44px;white-space:nowrap}
+#os .cab .pbar [aria-current]{font-size:24px;font-weight:760;letter-spacing:-.022em;box-shadow:none}
+.fig{position:relative;flex:1 1 0;min-height:200px;margin:0}
+.fig>svg{position:absolute;inset:0;width:100%;height:100%;overflow:visible}
+.fig>.nt{padding:0 var(--edge)}
+/* in a detail, among its blocks */
+.scr:not(.fr) .fig{max-width:390px;aspect-ratio:390/476;margin-inline:auto}
+.alvos [role]{fill:transparent;cursor:pointer;outline:none;touch-action:manipulation}
+#os .alvos [role]:focus-visible{outline:none;stroke:var(--acc-hi);stroke-width:3}
+.resp{position:relative;z-index:1;flex:none;padding:0 var(--edge) 8px;pointer-events:none}
+.val{display:flex;flex-wrap:wrap;align-items:baseline;gap:10px 14px;margin-left:-.05em;padding-bottom:16px;overflow-wrap:anywhere}
+.val small{line-height:1}.vn small{font-size:20px;font-weight:650}.val small:first-child{margin:0 -6px 0 4px}
+.par2{display:flex;gap:28px;padding-bottom:12px}#os .par2 .val{column-gap:6px;padding-bottom:8px;font-size:56px}#os .par2 small{font-size:15px}#os .par2 .nt{font-size:14px;line-height:18px}
+.lst{height:var(--ctl);flex:1;min-width:0;display:flex;align-items:center;justify-content:space-between;gap:6px;padding:0 16px;border-radius:var(--r1);background:var(--card);box-shadow:inset 0 2px var(--acc-hi);font-size:16px;font-weight:650}
+.lst span{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.lst svg{width:22px;height:22px;flex:none;color:var(--acc-hi)}
+.lst:not(:last-child){flex:none;width:var(--ctl);justify-content:center;padding:0}.lst:not(:last-child) svg{display:none}
+.lst:not(:last-child) span{width:20px;height:14px;font-size:0;background:linear-gradient(var(--ink),var(--ink)) 0 0/20px 2px,linear-gradient(var(--ink),var(--ink)) 0 6px/14px 2px,linear-gradient(var(--ink),var(--ink)) 0 12px/17px 2px;background-repeat:no-repeat}
+.pe .pact{flex:1;min-width:0;padding:0}
+.pe .mainb{flex:1;min-width:0;padding:0 16px;border-radius:var(--r1);font-stretch:96%;white-space:nowrap}
+.pe .confirm{position:absolute;left:var(--edge);right:var(--edge);bottom:calc(100% - 4px);background:rgb(var(--surf));box-shadow:inset 0 2px var(--acc-hi)}
+/* laid out before it opens, so that it opens at once */
+.tray{z-index:4}.tray:not(.open){visibility:hidden;animation:none}#os .tray .h{flex:1;padding:6px 0 0 12px;font-size:22px;line-height:32px}.fr>.pveil{z-index:3}
+.tray .pgrab{height:60px;padding-top:12px}.tray .pb>.blk:first-child{margin-top:0}.tray .all{min-height:44px}
+.tray:not(.open) .own{display:none}
+@media (max-height:759px){.mapp .cab{height:44px}.mapp .resp{padding-bottom:0}.mapp .val{padding-bottom:10px}.mapp .fr>.pe{padding-bottom:calc(12px + env(safe-area-inset-bottom))}.mapp .vn{font-size:36px}#os .par2 .val{font-size:44px}}
+@media (max-width:379px){#os .par2 .val{font-size:40px}.mapp .fr .s{font-size:18px;line-height:24px}.pe .brief{display:inline}.pe .full{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}}
+/* a computer */
+#os .win.fw{inset:0!important;width:auto!important;max-height:none!important;border-radius:0;box-shadow:none;-webkit-backdrop-filter:none;backdrop-filter:none;
+  background:linear-gradient(90deg,rgb(var(--v)/.5),rgb(var(--v)/.42) 30%,rgb(var(--v)/.62) 62%,rgb(var(--v)/.9)),var(--wall) 0 46%/171% auto no-repeat,var(--bg)}
+.win .fr{display:grid;height:100%;min-height:560px;grid-template:48px 104px auto minmax(0,1fr) 56px 120px/48px 360px 24px minmax(0,1fr) 48px}
+.win .cab{grid-area:2/2;align-self:end;height:64px;padding:0}.win .cab .bk{flex:none;margin-left:-14px}#os .win .cab .pbar [aria-current]{font-size:40px;line-height:48px}
+.win .fig{grid-area:2/4/6;margin:16px 0 0;min-height:0}
+.win .resp{grid-area:3/2;padding:40px 0 0}.win .val{padding-bottom:24px}#os .win .par2 .val{font-size:64px}#os .win .par2 small{font-size:20px}#os .win .par2 .nt{font-size:16px}
+.win .pe{grid-area:4/2;align-self:start;margin-top:32px;padding:0}.win .pe .mainb{flex:none;width:auto;min-width:200px}.win .lst:last-child{flex:none;width:200px}
+.win .pe .confirm{left:0;right:0;bottom:auto;top:calc(100% + 12px)}
+.win.fw .psheet{position:fixed;inset:64px 24px 24px auto;width:420px;min-height:0;max-height:none;border-radius:var(--r2);animation-name:pside}.win .psheet .pgrab::before{content:none}
+@keyframes pside{from{transform:translateX(110%)}}
+@media (min-width:1280px){
+  #os .win .par2 .val{font-size:80px}
+  .win .fr{grid-template-columns:96px 400px 24px minmax(0,1fr) 24px 320px 96px}
+  .win .fig{margin-inline:-44px}.win .fig.wide{grid-column:4/7;margin-inline:0}
+  .win .fr:not(:has(.wide)) .lst{display:none}
+  .win .fr:not(:has(.wide))>.tray[data-tray="list"]:not(.open){visibility:visible;grid-area:2/6/6;position:relative;inset:auto;width:auto;align-self:start;max-height:calc(100% - 40px);margin-top:40px;background:var(--glass)}
+  #os .tray:not(.open) .h{padding:0 0 0 12px;font-size:17px;line-height:24px}.tray:not(.open) .wc{display:none}.tray:not(.open) .pgrab{height:auto;padding:16px 12px 8px}
+}
 
 /* ---------- other devices and people (ADR 86): one panel over the home, with the measures of the
    pages before the sign-in (assets/gate.css): a title, a zone, two places of 56 and a last line ---------- */
