@@ -24,7 +24,8 @@ template{display:none}
   --edge:24px;--gap:12px;--ctl:56px;--r1:min(8px,calc(10px*var(--r,1) + 4px));--r2:calc(2*var(--r1));
   --abre:cubic-bezier(.3,.7,.2,1);--folha:cubic-bezier(.2,.8,.2,1);
   --sans:Archivo,"Segoe UI",system-ui,sans-serif;
-  position:relative;width:100%;height:100%;overflow:hidden;isolation:isolate;user-select:none;-webkit-user-select:none;
+  /* clipped, not only hidden: the picture is wider than the screen, and nothing that takes the focus may move it */
+  position:relative;width:100%;height:100%;overflow:hidden;overflow:clip;isolation:isolate;user-select:none;-webkit-user-select:none;
   color:var(--ink);font-size:15px;line-height:1.35;
 }
 #os :focus-visible{outline:3px solid var(--focus);outline-offset:2px}
@@ -40,6 +41,8 @@ template{display:none}
    same rule. Its lines keep their width on the screen. */
 #ring{display:none;position:absolute;inset:0;width:100%;height:100%;overflow:visible;pointer-events:none}
 #os[data-moon] #ring{display:block}
+/* another theme measures in its own accent */
+#os:not([data-moon]){--moon:var(--acc)}
 #ring .hit{pointer-events:all;cursor:pointer}
 #ring .l{vector-effect:non-scaling-stroke}
 #os #ring:focus-visible{outline:none}
@@ -330,6 +333,8 @@ template{display:none}
   white-space:normal;overflow-wrap:anywhere;hyphens:auto;
   display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;
 }
+/* A long word is narrowed before it is cut. */
+#os.mobile .group-name .long {font-stretch:76%;white-space:nowrap;display:block;text-overflow:ellipsis}
 #os.mobile .group-name small {display:none}
 #os.mobile .hi {--in:12px;--pile:36px}
 #os.mobile .hi:has(.dl) {--pile:42px}
@@ -385,7 +390,7 @@ template{display:none}
 .ly:has(>.pop){animation:none}
 #os.opened #pages>*{opacity:0}
 .pop h2{flex:none;height:28px;font-size:15px;line-height:20px;font-weight:750;text-align:center}
-.grid{display:grid;grid-template-columns:repeat(var(--c,4),minmax(0,92px));gap:8px 4px;justify-content:center}
+.grid{display:grid;grid-template-columns:repeat(var(--c,4),minmax(0,92px));grid-auto-rows:max-content;gap:8px 4px;justify-content:center}
 .pop .grid{grid-template-columns:repeat(5,minmax(0,1fr))}
 #os.mobile :is(.pop,.lpw) .grid{grid-template-columns:repeat(4,minmax(0,1fr))}
 .gi{display:flex;flex-direction:column;align-items:center;gap:6px;min-width:0;width:100%;min-height:44px;padding:8px 0 4px;border-radius:var(--r1);position:relative}
@@ -409,9 +414,10 @@ template{display:none}
 .lay-h{flex:none;display:flex;align-items:center;justify-content:space-between;height:48px;padding:0 12px 6px 24px}
 .lay-h h2{font-size:22px;line-height:28px;font-weight:760;letter-spacing:-.02em}
 .lay-x{flex:none;display:grid;place-items:center;width:44px;height:44px;border-radius:var(--r1)}.lay-x svg{width:22px;height:22px}
-.lay>:last-child{min-height:0;overflow:auto;padding:0 24px;scrollbar-width:thin}
+.lay>:last-child{min-height:0;overflow:auto;padding:0 24px 8px;scrollbar-width:thin}
 .lay .none{padding:14px 0}
-.lay .lnk{justify-content:flex-start;padding:0;font-size:17px;color:var(--ink)}
+#os .lay :is(a,button):focus-visible{outline-offset:-3px}
+.lay .lnk{justify-content:flex-start;width:100%;padding:0;font-size:17px;color:var(--ink)}
 .grab{display:none}.grab i{width:40px;height:4px;border-radius:2px;background:color-mix(in srgb,var(--ink2) 50%,transparent)}
 #os.mobile .grab{flex:none;display:grid;place-items:center;width:100%;height:24px;margin:-8px 0 0}
 #os.mobile .lay{left:0;right:0;top:auto;bottom:0;width:auto;max-width:none;max-height:88%;padding:10px 0 calc(16px + env(safe-area-inset-bottom));border-radius:var(--r2) var(--r2) 0 0;animation-name:lay-foot}

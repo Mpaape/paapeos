@@ -310,7 +310,8 @@ fn group_entry(tx: &Tx<'_>, home: &Home, group: &super::home::Group) -> Html {
                 aria-label=(format!("{}, {}{}", group.name, tx.t("shell.group"), state_label(tx, mark))) {
                 (pile(home, group)) (badge(mark)) i class="rm" aria-hidden="true" {}
                 span class="group-name" {
-                    span class="nm" { (group.name) }
+                    @let long = group.name.split_whitespace().any(|word| word.chars().count() > 10);
+                    span class={ "nm" @if long { " long" } } { (group.name) }
                     @if !preview.is_empty() { small { (preview) } }
                 }
             }

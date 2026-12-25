@@ -57,7 +57,7 @@ pub(crate) fn ring(states: &[Health], name: &str) -> String {
             Health::Unknown => unread += &piece,
             Health::Down => {
                 let (cx, cy) = polar(x, y, RING, from + step / 2.0);
-                stopped += &mark(cx, cy, State::Stopped, 11.0);
+                stopped += &mark(cx, cy, State::Stopped, 10.0);
             }
         }
         from += step;

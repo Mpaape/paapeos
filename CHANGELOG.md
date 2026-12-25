@@ -12,10 +12,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **The figure of a screen, as data** ([ADR 88](docs/adr/0088-one-figure-a-screen.md), [reference](docs/reference/blocks.md#figure)): a screen may carry one block `figure`, of thirteen kinds, that says in numbers what the screen is about, and only the server writes it. `GET /shell/figure` draws it as SVG for whoever may see that screen. A meter may say its `limit` and where it `usual`ly is, a chart its `range` and up to three `named` points, and a series whether it is a plan or an estimate; an app may send these four. No screen has a figure yet, and nothing is drawn differently.
 - **A screen with a figure has a frame of its own** ([ADR 88](docs/adr/0088-one-figure-a-screen.md), [the measures](docs/explanation/visual-shell.md#the-frame)): the title, the figure and its answer, with the list one step behind. On a phone, back, the list and the action are in one row at the foot; on a computer the answer is at the left and the list is open at the right. The classic pages draw it too. No screen has its figure yet.
 - **The figure of a screen, as data** ([ADR 88](docs/adr/0088-one-figure-a-screen.md), [reference](docs/reference/blocks.md#figure)): a screen may carry one block `figure`, of thirteen kinds, that says in numbers what the screen is about, and only the server writes it. `GET /shell/figure` draws it as SVG for whoever may see that screen. A meter may say its `limit` and where it `usual`ly is, a chart its `range` and up to three `named` points, and a series whether it is a plan or an estimate; an app may send all of these. No screen has a figure yet.
+- **The home says the state of the system round its moon** ([ADR 88](docs/adr/0088-one-figure-a-screen.md), [the home](docs/explanation/visual-shell.md#the-home-screen)): one piece of a ring for each thing it watches, whole and light when all is in order, thick and amber where something needs attention, cut with "×" where something stopped. It opens the state in sentences. An app whose screen has a figure will have that figure, small, as its icon. The search finds machines and storage pools, each with its bar and its limit.
 - **You are told when your password is created, changed or taken back**, in your notifications and in nobody else's, with the device and the address it was done from, also when the server's command did it.
 
 ### Changed
 
+- **A group opens in the place of the groups**, grows from its tile, and is where the way back from its apps leads; a group of one app opens the app. **All apps** is one list in alphabetical order: its view by function and its filter are gone, the search does both. The notices come from the top on a phone, each with a line of the last 24 hours that shows since when, and what began and ended is one row. A phone up to 700 high shows four whole groups to a page.
+- The amber of the Cyberpunk theme is `#ffc24b`, the one of the marks of a figure.
 - **On a phone the way back is at the foot of every window**, under the thumb, and the name of the window stands alone at the top. The health indicator is on the bar of every window: a triangle with "!" for attention, "×" on a dark disc for what stopped.
 - **Breaking (Rust API):** the block `Chart` has the fields `range` and `named`, `Series` has `kind`, and `Meter` and the cell `Meter` have `limit` and `usual` ([ADR 88](docs/adr/0088-one-figure-a-screen.md)): write `range: None` and `named: Vec::new()` in a chart, `..Series::default()` and `..Meter::default()` in the others, and `limit: None` and `usual: None` in a cell. The JSON of a screen without them is as before.
 - In the visual shell, **the done days of a board and the bar under a row are red in every theme**, the red of the approved picture; up to 0.18.0 they had a colour of the theme ([ADR 88](docs/adr/0088-one-figure-a-screen.md)).
@@ -26,6 +29,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- On a phone the first hint of the home is no longer cut by the dock.
+- With reduced motion, the Cyberpunk theme keeps the moon in its place on a phone.
 - The sign-in page no longer asks for a password once the last user who had one was removed.
 
 ### Security

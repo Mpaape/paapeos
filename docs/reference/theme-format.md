@@ -111,7 +111,7 @@ before it is drawn there, and every text reaches 4.5:1 on every surface.
 |---|---|---|---|
 | `light` | Light | paapeOS | Tide |
 | `dark` | Dark | paapeOS | Tide |
-| `cyberpunk` | Cyberpunk | the terminal's `cyberpunk` palette | City |
+| `cyberpunk` | Cyberpunk | the terminal's `cyberpunk` palette, with the amber of a figure's marks (`#ffc24b`) | City |
 | `synthwave` | Synthwave | Synthwave '84 (MIT) | Horizon |
 | `cyberdream` | Cyberdream | Cyberdream (MIT) | Circuit |
 | `tokyo-night` | Tokyo Night | the terminal's `tokyo-night` palette (Omarchy, MIT) | Pane |

@@ -52,26 +52,53 @@ Little information per screen, more one layer at a time:
   On a desktop the wheel or the dots turn the pages. The bell is drawn only
   for a person who has a notification centre (a person signed
   in, with events on); nobody else's shell asks for notifications.
-- **A group** is one icon, the symbol of its subject; it is never fanned
-  into its apps nor drawn over another. Clicking it opens a glass balloon
-  with its apps in a grid: at most eight, then "See all".
+- **The ring** goes round the moon of the approved wallpaper and is the state of
+  the home. It has one piece for each thing the home watches, in the order of
+  its groups and apps, which changes only when you move something; past sixty
+  things, one a group. In order, a piece is a thin light line; one that needs
+  attention is thick and amber; one that stopped is missing, with "×" in its
+  place; one without a reading is grey and dashed. A module is watched when a
+  service feeds it, and has the worst state of what needs attention in it,
+  unless the service's own app says it already. With another wallpaper there is
+  no moon, and the indicator of the bar says the state. While the page is open
+  the ring is asked for again (`GET /shell/figure?home=ring`), and when a state
+  changed the tiles are drawn again with it.
+- **A small dial** is the icon of an app whose screen has a figure: that figure
+  in 40 units, from the same readings
+  (`crates/paapeos-web/src/shell/figures/mini.rs`). An app without a figure, or
+  one whose screen takes more than a second, keeps its icon, and another
+  program its logo.
+- **A group** shows the small dial of its first app, or of the first one in the
+  worst state, with the mark of that state at its corner; without a dial, the
+  symbol of its subject. Clicking it opens a panel in the place of the groups,
+  that grows from its tile, with its apps: at most eight, then "See all". A
+  group of one app opens the app. Back, or Esc, goes from the app to its group,
+  and from the group to the home.
 - **Groups are the sections** the server announces. A section holds its own
   screen (the module, or a declared section's apps), the services of the
   registry that feed it, the web apps of that category and the apps
   installed into it. The overview, the apps and the services sections are
-  parts of the shell instead: the health indicator, "All apps" and the
+  parts of the shell instead: the state of the system, "All apps" and the
   Services explorer.
-- **"All apps"** lists everything by function, or A to Z, with a field that
-  filters.
-- **Search** (the magnifier, Ctrl K or `/`) finds apps, groups and actions,
-  grouped by kind, at most eight rows, the best already chosen. Empty, it
-  shows what you opened last and a few suggestions.
-- **Health** is one indicator: a neutral ring with a check when all is well,
-  an amber triangle with `!` when something needs attention, `×` on a dark
-  disc when something stopped, a dashed grey ring when nothing is known. A click shows at most
-  three sentences, each leading to where to look. When the server stops
-  answering, the shell says "No data since HH:MM" instead of showing old
-  data as current.
+- **"All apps"** is every app in alphabetical order, each with its mark. The
+  search finds one by name.
+- **Search** (the magnifier, Ctrl K or `/`) finds apps, machines, storage
+  pools, groups and actions: three of a kind, at most eight rows, the best
+  already chosen. A row has its small dial or its sign, its name and where it
+  is; a machine and a pool have a bar with their limit. Empty, it shows what you
+  opened last and a few suggestions.
+- **The state in sentences** opens from the ring, or from the indicator of the
+  bar: a check in a neutral ring when all is well, an amber triangle with `!`
+  when something needs attention, `×` on a dark disc when something stopped, a
+  dashed grey ring when nothing is known. Three sentences at first, what
+  stopped before the rest, each with the hour it began when you were told of it,
+  and each leading to where to look; then how many more. When the server stops
+  answering, the shell says "No data since HH:MM", and the whole ring is grey.
+- **The notices** are five at first, a panel at the right. Under each, a line of
+  the last 24 hours ends now: a red line from when something stopped until now,
+  an amber hatch for what needs attention, a short grey stretch for what is
+  over. What began, got worse and ended is one row, with the newest of its
+  notices.
 - **Real apps keep their logos** (the dashboard-icons collection,
   Apache-2.0); sections and paapeOS's own apps have glyphs of their own.
   A service whose logo is not in the collection wears the glyph of what it
@@ -81,12 +108,14 @@ Little information per screen, more one layer at a time:
 
 ## On a phone
 
-The same page, drawn for a narrow screen: the bar keeps the time, the health
-indicator (on the home only when something needs attention, over an app always)
+The same page, drawn for a narrow screen: the bar keeps the time, the state of
+the system (over an app always; on the home the ring says it, or without the ring
+the bar when something needs attention)
 and the bell (the system menu is not there: Settings holds what it
-offers, Sign out included, in About); the groups sit on pages of at most six, with dots to
-turn them; the dock holds search, the apps you pinned and All apps. A swipe
-up opens the drawer of All apps, a pull of the bar shows notifications, a
+offers, Sign out included, in About); the groups sit on pages of at most six, with their numbers to
+turn them; a screen up to 700 high has the same groups on pages of four, and no
+wordmark; the dock holds search, the apps you pinned and All apps. A swipe
+up opens All apps, a pull of the bar brings the notices from the top, a
 pull of the wallpaper opens search, and the phone's back gesture closes
 whatever is on top, one step at a time.
 
@@ -182,8 +211,8 @@ an operator who signed in.
 ## One figure a screen
 
 Decided in [ADR 88](../adr/0088-one-figure-a-screen.md) and being built: the data,
-the marks, the server's drawing and the frame are in place, and no screen has its
-figure yet.
+the marks, the server's drawing, the frame and the home are in place, and no
+screen has its figure yet.
 
 1. One figure answers the screen's question before a word is read. It is drawn
    from readings and moves only when a reading moves.
@@ -262,7 +291,7 @@ sign in with. CI walks the shell in Chrome on the same lab, at a desktop's
 and a phone's size, in light and dark (`crates/paaped/tests/shell_browser.rs`):
 the home screen and the dock's tooltip, a group, search, edit mode, every
 part of Settings, the window of every module and section All apps lists,
-the lab topology, All apps, health, notifications, the system menu, the
+the lab topology, All apps, the ring and the state, notifications, the system menu, the
 Services explorer and a service's sheet; the code that enrols a phone, a
 form's headings, a window read again and a form left alone, a network
 action's question, a finished task's notice, and the page as the desktop

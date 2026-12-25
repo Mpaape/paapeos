@@ -157,11 +157,11 @@
     if (refocus && opener && opener.isConnected) opener.focus({ preventScroll: true });
     if (gone) gone(false);
   }
-  /* `still`: it came by itself. It takes no focus and no step of the history, and lets the rest of
+  /* `carried`: it takes the step of the history that what it follows leaves. `still`: it came by itself. It takes no focus and no step of the history, and lets the rest of
      the home be used; `gone(replaced)` is told when it leaves */
   function layer(cls, content, opener, opts = {}) {
-    let reuse = false;
-    if (LY) { const { gone } = LY; reuse = LY.step; LY.el.remove(); LY = null; if (gone) gone(true); $$('[aria-expanded="true"]').forEach(b => b.setAttribute('aria-expanded', 'false')); }
+    let reuse = !!opts.carried;
+    if (LY) { const { gone } = LY; reuse = reuse || LY.step; LY.el.remove(); LY = null; if (gone) gone(true); $$('[aria-expanded="true"]').forEach(b => b.setAttribute('aria-expanded', 'false')); }
     const veil = h('div', { class: 'ly' + (opts.dim ? ' dim' : '') + (opts.still ? ' still' : '') });
     const box = h('div', { class: cls, role: opts.role || 'dialog', 'aria-modal': opts.modal ? 'true' : null, 'aria-label': opts.label || null });
     box.append(content);
@@ -196,13 +196,13 @@
   }
 
   /* ---------- groups: a panel in the place of the groups, that grows from its tile ---------- */
-  function openGroup(id, from) {
+  function openGroup(id, from, carried) {
     const tpl = document.getElementById('group-' + id);
     if (!tpl) return;
     const content = tpl.content.cloneNode(true), apps = content.querySelectorAll('.gi');
     if (apps.length === 1 && !(SHELL.editing && SHELL.editing())) { activate(apps[0], from); return; }
     const name = (content.querySelector('h2') || {}).textContent || '';
-    const pop = layer('pop', content, from, { label: name, gone: () => { os.classList.remove('opened'); pages.style.minHeight = ''; } });
+    const pop = layer('pop', content, from, { label: name, carried, gone: () => { os.classList.remove('opened'); pages.style.minHeight = ''; } });
     LY.group = id;
     os.classList.add('opened');
     /* the home makes room for a group that needs more than the place of the groups has */
@@ -294,7 +294,9 @@
       sel = (i + rows.length) % rows.length;
       rows.forEach((r, k) => r.setAttribute('aria-selected', String(k === sel)));
       input.setAttribute('aria-activedescendant', rows[sel].id);
-      rows[sel].scrollIntoView({ block: 'nearest' });
+      /* only the list moves: the sheet may still be on its way in */
+      const one = rows[sel].getBoundingClientRect(), all = res.getBoundingClientRect();
+      if (one.top < all.top) res.scrollTop -= all.top - one.top; else if (one.bottom > all.bottom) res.scrollTop += one.bottom - all.bottom;
     };
     const row = (entry, n) => {
       const own = entry.el && entry.el.querySelector('.ic');
@@ -337,7 +339,7 @@
       else if (e.key === 'Enter' && rows[sel]) { e.preventDefault(); rows[sel].click(); }
     });
     draw();
-    input.focus();
+    input.focus({ preventScroll: true });
     function run(entry) {
       remember(entry.key);
       closeLayer(false);
@@ -563,7 +565,7 @@
     const choose = h('button', { class: 'lnk' }, T.choose_notices);
     choose.addEventListener('click', () => { closeLayer(false); action('place:notifications', from); });
     const box = sheet('nts', $('#b-bell').getAttribute('aria-label'), h('div', {}, list, T.its_own ? h('p', { class: 'none' }, T.its_own) : null, choose), from, true);
-    box.focus();
+    box.focus({ preventScroll: true });
     let limit = 5;
     async function load() {
       const r = await api('GET', '/api/v1/notifications?limit=50').catch(() => null);
@@ -2118,22 +2120,27 @@
     $('#appname').textContent = win.name;
   }
   function restore(win) { win.el.hidden = false; focusWin(win); win.el.focus(); came(win); }
-  function closeWin(win, sure) {
-    if (sure !== true && !mayLeave(win, () => closeWin(win, true))) return;
+  /* out of an app that a group opened, back is that group: `up` says so */
+  function closeWin(win, sure, up) {
+    if (sure !== true && !mayLeave(win, () => closeWin(win, true, up))) return;
     W.delete(win.key);
     win.el.remove();
     dockMark();
     const top = [...W.values()].filter(w => !w.el.hidden).sort((a, b) => b.el.style.zIndex - a.el.style.zIndex)[0];
     if (top) focusWin(top); else $('#appname').textContent = '';
-    if (S.phone() && S.dropStep) S.dropStep(win.views.length && trayOf(topView(win).node) ? 2 : 1);
+    const group = up === true && toGroup(win), steps = (win.views.length && trayOf(topView(win).node) ? 2 : 1) - (group ? 1 : 0);
+    if (S.phone() && S.dropStep) S.dropStep(steps);
     if (win.from && win.from.isConnected) win.from.focus({ preventScroll: true });
+    if (group) group(S.phone());
   }
-  /* out of an app that a group opened, back is that group */
-  function toGroup(win) { if (win.within && !W.size && document.getElementById('group-' + win.within)) S.openGroup(win.within, $(`#pages [data-group="${CSS.escape(win.within)}"]`) || $('#pages')); }
+  function toGroup(win) {
+    if (!win.within || W.size || !document.getElementById('group-' + win.within)) return null;
+    return carried => S.openGroup(win.within, $(`#pages [data-group="${CSS.escape(win.within)}"]`) || $('#pages'), carried);
+  }
   /* one level up by a button or a key, or out of the window: the step it took goes with it */
   function level(win) {
     const views = win.views.length;
-    if (!backIn(win)) { closeWin(win); if (!W.has(win.key)) toGroup(win); }
+    if (!backIn(win)) closeWin(win, false, true);
     else if (win.views.length < views && S.phone() && S.dropStep) S.dropStep();
   }
   function backButton(win) {
@@ -2321,7 +2328,7 @@
       mayLeave(win, () => { if (!backIn(win)) closeWin(win, true); else if (S.phone() && S.dropStep) S.dropStep(); });
       return;
     }
-    if (!backIn(win)) { W.delete(win.key); win.el.remove(); dockMark(); $('#appname').textContent = ''; if (win.from && win.from.isConnected) win.from.focus(); toGroup(win); }
+    if (!backIn(win)) { W.delete(win.key); win.el.remove(); dockMark(); $('#appname').textContent = ''; if (win.from && win.from.isConnected) win.from.focus(); const group = toGroup(win); if (group) group(); }
   };
   S.escape = () => {
     const win = [...W.values()].filter(w => !w.el.hidden && w.el.classList.contains('on'))[0];
@@ -2812,9 +2819,9 @@
   });
   /* renaming in place: the title of an open group is a field in edit mode */
   const prevOpen = S.openGroup;
-  S.openGroup = (id, from) => {
+  S.openGroup = (id, from, carried) => {
     S.openGroupId = id;
-    prevOpen(id, from);
+    prevOpen(id, from, carried);
     if (!ED) return;
     mark();
     const title = $('#layers .pop h2');

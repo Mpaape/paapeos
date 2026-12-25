@@ -761,8 +761,11 @@ fn walk(browser: &mut Browser, base: &str, size: &str, phone: bool) {
     );
     assert_eq!(named, true, "{size}: the first Tab stop has no name");
 
-    // A group: one icon, its apps in a balloon.
-    browser.click("a group", "#pages [data-group]");
+    // A group: one icon, its apps in a panel; one of one app opens the app.
+    browser.click(
+        "a group",
+        "#pages [data-group='infra'][aria-haspopup='dialog']",
+    );
     browser.wait_for(
         "the group's apps",
         "document.querySelector('#layers .pop .gi')",
@@ -2983,6 +2986,7 @@ fn the_shell_walks_without_an_error_at_a_desktops_and_a_phones_size() {
     walk_marks(&mut browser, &lab.url);
     walk_places(&mut browser, &lab.url);
     walk_figure(&mut browser, &lab.url);
+    walk_home(&mut browser, &lab.url);
 }
 
 /// Opens the bookmarks app by its own icon, among all the apps, and waits for
@@ -3232,6 +3236,200 @@ fn open_figure(browser: &mut Browser, base: &str) {
         "document.querySelector('#wins .fr .fig>svg')",
     );
     browser.wait_for("the window at rest", AT_REST);
+}
+
+/// The home in the approved theme (ADR 88): the ring round the moon, the
+/// group that opens in the place of the groups, the state in sentences and
+/// the search, by the keyboard; then the way back and the small telephones.
+fn walk_home(browser: &mut Browser, base: &str) {
+    let fresh = |browser: &mut Browser| {
+        // Looked at once the page before it is gone.
+        browser.eval("window.before = true");
+        browser.open(&format!("{base}/shell"));
+        browser.wait_for("another page", "!window.before && window.paapeosShell");
+        home(browser);
+        browser.wait_for("the home at rest", AT_REST);
+    };
+    let holds = |browser: &mut Browser, what: &str, condition: &str| {
+        assert_eq!(
+            browser.eval(&format!("!!({condition})")),
+            true,
+            "{what}: {condition}"
+        );
+    };
+    browser.emulate(1440, 900, false, true);
+    fresh(browser);
+    browser.eval(
+        "localStorage.setItem('paapeos.shell.single', '1'); localStorage.removeItem('paapeos.shell.hint'); \
+         window.paapeosShell.savePrefs(prefs => { prefs.theme = 'cyberpunk'; })",
+    );
+    fresh(browser);
+    browser.shot("home-1440");
+    holds(
+        browser,
+        "the ring is the home's one indicator",
+        "document.querySelector('#ring').getClientRects().length && !document.querySelector('#b-health').offsetParent",
+    );
+    // The ring's middle is the moon's: the picture covers the screen.
+    let round_the_moon = "(r => { const s = Math.max(innerWidth / 1672, innerHeight / 941); \
+         return Math.abs(r.left + r.width / 2 - (innerWidth / 2 + 386 * s)) < 2 && Math.abs(r.top + r.height / 2 - (innerHeight / 2 - 229.5 * s)) < 2; })\
+         (document.querySelector('#ring .hit').getBoundingClientRect())";
+    holds(browser, "the ring goes round the moon", round_the_moon);
+
+    // From the bell on: the ring, the search, the pages, the groups.
+    browser.eval("document.querySelector('#b-bell').focus()");
+    let stop = "(a => a.id || (a.matches('.finder') ? 'search' : a.closest('#dots') ? 'page' : a.dataset.group ? 'group' : a.className))(document.activeElement)";
+    let mut stops = Vec::new();
+    for _ in 0..12 {
+        browser.key("Tab", 9, 0);
+        let stop = browser.eval(stop);
+        let stop = stop.as_str().expect("a stop").to_string();
+        if stops.last() != Some(&stop) {
+            stops.push(stop);
+        }
+        if stops.last().is_some_and(|stop| stop == "group") {
+            break;
+        }
+    }
+    assert_eq!(stops, ["ring", "search", "page", "group"]);
+
+    // Enter on the ring: up to three sentences, each to its screen.
+    browser.eval("document.querySelector('#ring').focus()");
+    browser.key("Enter", 13, 0);
+    browser.wait_for(
+        "the state in sentences",
+        "document.querySelector('#layers .hb .hl')",
+    );
+    holds(
+        browser,
+        "three sentences, and how many more",
+        "(rows => rows.filter(r => r.offsetParent).length === Math.min(3, rows.length) && rows.every(r => r.querySelector('svg') && r.dataset.open))([...document.querySelectorAll('#layers .hb .hl')])",
+    );
+    browser.key("Escape", 27, 0);
+    holds(
+        browser,
+        "Escape goes back to the ring",
+        "!document.querySelector('#layers > *') && document.activeElement.id === 'ring'",
+    );
+
+    // A group opens in the place of the groups, and Escape closes it.
+    let group = "[...document.querySelectorAll('#pages [data-group]')].find(g => document.getElementById('group-' + g.dataset.group).content.querySelectorAll('.gi').length > 1 && g.getBoundingClientRect().right < innerWidth / 2)";
+    browser.eval(&format!("window.tile = {group}; window.tile.focus()"));
+    browser.enter();
+    browser.wait_for("the group", "document.querySelector('#layers .pop .gi')");
+    browser.wait_for("the group at rest", AT_REST);
+    browser.shot("home-1440-group");
+    holds(
+        browser,
+        "the group stands where the groups stood",
+        "((p, g) => ['left', 'top', 'width'].every(k => Math.abs(p[k] - g[k]) < 2))(document.querySelector('.pop').getBoundingClientRect(), document.querySelector('#pages').getBoundingClientRect())",
+    );
+    browser.key("Escape", 27, 0);
+    holds(
+        browser,
+        "Escape goes back to its tile",
+        "!document.querySelector('#layers > *') && document.activeElement === window.tile && !document.querySelector('#os').classList.contains('opened')",
+    );
+
+    // The search by its key: what a person calls the storage.
+    browser.key("/", 191, 0);
+    browser.wait_for("the search", "document.querySelector('#search-res')");
+    browser.type_text("disco");
+    browser.wait_for(
+        "the storage app, first",
+        "(r => r && r.getAttribute('aria-selected') === 'true')([...document.querySelectorAll('#search-res .r')][0])",
+    );
+    browser.shot("home-1440-search");
+    browser.key("Enter", 13, 0);
+    browser.wait_for(
+        "its window",
+        "window.paapeosShell.window.W.has('m:storage') && document.querySelector('#wins .wb .scr')",
+    );
+    holds(
+        browser,
+        "over a window the bar says the state",
+        "document.querySelector('#b-health').offsetParent",
+    );
+    browser.nothing_went_wrong("the home by the keyboard");
+
+    // A telephone: back goes from the app to its group, and to the home.
+    browser.eval("localStorage.removeItem('paapeos.shell.hint')");
+    browser.emulate(393, 852, true, true);
+    fresh(browser);
+    browser.shot("home-393");
+    holds(
+        browser,
+        "the first hint is whole over the dock",
+        "(h => h.offsetParent && h.getBoundingClientRect().bottom <= document.querySelector('#dock').getBoundingClientRect().top)(document.querySelector('#hint'))",
+    );
+    holds(
+        browser,
+        "the ring goes round the moon of the telephone",
+        "(r => { const s = innerHeight / 941 * .847; return Math.abs(r.left + r.width / 2 - innerWidth / 2) < 2 && Math.abs(r.top + r.height / 2 - 241 * s) < 2; })\
+         (document.querySelector('#ring .hit').getBoundingClientRect())",
+    );
+    let first = "document.querySelector('#layers .pop .gi[data-open^=\"module:\"], #layers .pop .gi[data-open^=\"section:\"]')";
+    for way in ["the button at the foot", "the browser"] {
+        browser.eval(
+            "window.paapeosShell.openGroup('infra', document.querySelector('#pages [data-group=\"infra\"]'))",
+        );
+        browser.wait_for("the group", first);
+        browser.eval(&format!("{first}.click()"));
+        browser.wait_for("the app", "document.querySelector('#wins .wb .scr')");
+        if way == "the browser" {
+            browser.eval("history.back()");
+        } else {
+            browser.click("back", "#wins .bk");
+        }
+        browser.wait_for(
+            &format!("the group again, by {way}"),
+            &format!("!document.querySelector('#wins > *') && {first}"),
+        );
+        browser.key("Escape", 27, 0);
+        browser.wait_for(
+            &format!("the home, by {way}"),
+            "!document.querySelector('#layers > *') && history.state === null",
+        );
+    }
+    // The notices come from the top, and go when their grip is pulled up.
+    browser.click("the bell", "#b-bell");
+    browser.wait_for(
+        "the notices",
+        "document.querySelector('#layers .nts.from-top .n')",
+    );
+    browser.wait_for("the notices at rest", AT_REST);
+    browser.shot("home-393-notices");
+    holds(
+        browser,
+        "the notices are as wide as the screen, which did not move",
+        "(r => r.left === 0 && r.top === 0 && r.right === innerWidth)(document.querySelector('.nts').getBoundingClientRect())",
+    );
+    holds(
+        browser,
+        "every notice of the last day has its line",
+        "[...document.querySelectorAll('.nts .n')].some(n => n.querySelector('.day24 i'))",
+    );
+    browser.key("Escape", 27, 0);
+
+    // A short one: four groups to a page, each 64 high, and the same groups.
+    let groups =
+        "[...document.querySelectorAll('#pages [data-group]')].map(g => g.dataset.group).join()";
+    let all = browser.eval(groups);
+    browser.emulate(360, 640, true, true);
+    fresh(browser);
+    browser.shot("home-360");
+    holds(
+        browser,
+        "four groups to a page, 64 high with 8 between",
+        "(pages => pages.length > 1 && pages.slice(0, -1).every(p => p.children.length === 4) && (([a, , b]) => a.height === 64 && b.top - a.bottom === 8)([...pages[0].children].map(g => g.getBoundingClientRect())))([...document.querySelectorAll('#pages .pg')])",
+    );
+    holds(
+        browser,
+        "the wordmark leaves",
+        "!document.querySelector('#workspace .wordmark').offsetParent",
+    );
+    assert_eq!(browser.eval(groups), all, "no group is lost");
+    browser.nothing_went_wrong("the home on a telephone");
 }
 
 /// Nothing on the page moves.
@@ -4660,7 +4858,7 @@ fn stands_on_its_measures(home: &mut Browser) {
           r('.finder').height, r('.group-entry').height, r('#dock').height, \
           mark.height === 0 || mark.top >= innerHeight * .847 * 290 / 941 - 1, \
           getComputedStyle(document.querySelector('.finder')).fontFamily.startsWith('Archivo')]); })()";
-    for (width, height, group) in [(390, 844, 64), (360, 640, 52), (360, 740, 64)] {
+    for (width, height, group) in [(390, 844, 64), (360, 640, 64), (360, 740, 64)] {
         home.emulate(width, height, true, false);
         home.wait_for("the phone's home", "document.querySelector('#os.mobile')");
         let wanted = format!("[24,24,24,24,24,24,56,{group},72,true,true]");
