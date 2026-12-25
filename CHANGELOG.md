@@ -46,6 +46,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **A server whose administrator had signed out no longer opens on "Initial setup"** after the update: what they did before is found in the audit log.
 - **An old browser behind a proxy that says http no longer goes round for ever**, a proxy of `trusted_proxies` that says nothing is let through, and the log names the one to correct.
 - **Going back to 0.15.0 signs nobody in again** who had signed out or whose approval was undone, and accounts taken out in Settings no longer keep it from starting.
+- The sign-in page no longer asks for a password once the last user who had one was removed.
+
+### Security
+
+- **A copied cookie of an administrator no longer comes to more by way of a program or a password.** It let a program in that, a day later, gave accounts, raised roles and issued credentials that act; and it could choose the first password of its user. Such a program, or one that came in by its invitation, is refused what asks for a proof, and such a password confirms nothing.
+- Attempts with names of nobody, from a few hundred addresses, no longer shut everybody out for ten minutes, and never take away the count of a user.
+- A page of another site can no longer spend a visitor's attempts at a password.
+- A device is not let in when its approval cannot be noted, since it could not be undone later. It is told to try again, and an invitation is not spent.
+- The first attempt with a name of nobody after a start no longer takes longer than the others.
 
 ## [0.17.0] - 2026-12-25
 
@@ -81,7 +90,6 @@ amount or a photograph, and marks that say at a glance how each row stands.
 - The button that names the first administrator makes one, however often it is pressed.
 - Giving somebody a lower role no longer asks for a proof of who you are. A higher one does.
 - When the server could not end a device whose approval was undone, it says so, and the approval can be undone again.
-- The sign-in page no longer asks for a password once the last user who had one was removed.
 
 ### Security
 
@@ -92,11 +100,6 @@ amount or a photograph, and marks that say at a glance how each row stands.
 - The notification of who was let in stays while it can be undone, however many devices ask for access meanwhile.
 - A name typed to ask for access holds no character that does not show: it looked like the name of another user.
 - The limit of attempts no longer tells whether a name is a user's.
-- **A copied cookie of an administrator no longer comes to more by way of a program or a password.** It let a program in that, a day later, gave accounts, raised roles and issued credentials that act; and it could choose the first password of its user. Such a program, or one that came in by its invitation, is refused what asks for a proof, and such a password confirms nothing.
-- Attempts with names of nobody, from a few hundred addresses, no longer shut everybody out for ten minutes, and never take away the count of a user.
-- A page of another site can no longer spend a visitor's attempts at a password.
-- A device is not let in when its approval cannot be noted, since it could not be undone later. It is told to try again, and an invitation is not spent.
-- The first attempt with a name of nobody after a start no longer takes longer than the others.
 
 ## [0.16.0] - 2026-12-25
 

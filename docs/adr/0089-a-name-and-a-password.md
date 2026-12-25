@@ -45,7 +45,7 @@ behind.
 - a password chosen in a session of which only the cookie is known signs its user in and confirms nothing. One confirms that was set by the server's command, chosen by typing one that confirms, or chosen within fifteen minutes of signing in with a proof: a token, an authentication that the provider confirms, the server's command, or a password that confirms. Where the user's does not, the page says so and asks for another proof; the password chosen after it confirms from then on;
 - a program that comes in by an invitation from such a session, or with such a password, is let in, and is refused what asks for a proof.
 
-A password kept by 0.16.0 or 0.17.0 confirms: nothing tells how it was chosen. So does a program let in before.
+A password that an older version kept confirms: nothing tells how it was chosen. A program that one let in goes on doing what it did.
 
 ### How a user comes to have one
 
