@@ -208,6 +208,27 @@ the image is pushed, `id-token: write` only where something is signed,
 `contents: write` only where the release is created. How users check all of this is in
 [Verify a release](verify-a-release.md).
 
+### macOS may be missing
+
+The programs of macOS, the `x86_64`/`aarch64-apple-darwin` archives above, are
+built by a workflow of their own (`.github/workflows/macos-programs.yml`),
+called by the release as the job `macOS`. No job waits for it, and a failure
+of it is not one of the release. The release takes the archives that are
+ready when the job `winget and Homebrew files` gathers them; one that ends
+later is left out, and cannot be added to a release already published: the
+next release has it. Then:
+
+- the release notes say that the version has no macOS programs, or only some
+  of them;
+- `index.json` lists no platform without a file;
+- `paapeos.rb` and `paapeos-agent.rb` cover macOS only when the program has
+  both of its archives, and `paapeos-desktop.rb`, for macOS alone, is written
+  only then;
+- the one-line installer says on a Mac that the release has no archive for it,
+  and changes nothing.
+
+To see why one is missing, open the job `macOS` in the run of the tag.
+
 To try the desktop client's installer before a release:
 `gh workflow run live.yml --ref <branch> -f only=desktop/msi`.
 
@@ -215,7 +236,7 @@ To try the desktop client's installer before a release:
    once, for the image and for `SHA256SUMS`.
 
 7. **Check the package repositories**, when the release has them. The
-   `pages` workflow runs after `release`, from `main`: it verifies
+   release starts the `pages` workflow on `main` once it is published: it verifies
    `SHA256SUMS`, puts the packages of the newest release beside their signed
    indexes and deploys them with the site (`gh run list --workflow pages`).
    If it did not start, run it by hand: `gh workflow run pages.yml`. To try
@@ -312,6 +333,11 @@ git commit -m "chore(release): Homebrew formulas of X.Y.Z"
 git push -u origin HEAD
 gh pr create --fill
 ```
+
+When the release [lacks macOS programs](#macos-may-be-missing), a formula
+without `on_macos` would take macOS out of the tap: leave that file of
+`Formula/` as it is, on the version before (for Linux too), and the check
+below passes.
 
 The pull request is checked like any other. `gh workflow run live.yml --ref
 chore/formulas-X.Y.Z -f only=packages/tap` installs the formulas on macOS
