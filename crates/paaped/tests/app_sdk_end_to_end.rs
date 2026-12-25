@@ -152,6 +152,83 @@ async fn grant_all_asks_and_the_new_app_knows_who_asks(notes: &Path, work: &Path
     assert_eq!(shown(&lab.viewer).await.1, "Wave");
 }
 
+/// The screens of the example's own (ADR 87): the first place, a row that
+/// opens its detail, and the main button, which only an operator is shown.
+async fn its_places_open_through_a_real_server(lab: &Lab) {
+    let place = |screen: &str, item: Option<String>| Target::AppScreen {
+        app: "bookmarks".into(),
+        screen: screen.into(),
+        item,
+    };
+    let read = async |client: &paapeos_client::Client, target: Target| {
+        let opened = client.open(&target).await.unwrap();
+        assert_eq!(opened.status, 200, "{opened:?}");
+        opened.screen
+    };
+    let first = read(&lab.viewer, place("all", None)).await;
+    let Block::Places { name, places, .. } = &first.blocks[0] else {
+        panic!("whose screen it is: {first:?}")
+    };
+    assert_eq!(name, "Bookmarks");
+    let bar: Vec<_> = places
+        .iter()
+        .map(|p| (p.title.as_str(), p.current))
+        .collect();
+    assert_eq!(bar, [("All", true), ("By site", false)]);
+    assert!(
+        !first.blocks.contains(&Block::Main),
+        "a viewer adds nothing: {first:?}"
+    );
+    let rows = |screen: &Screen| -> Vec<(String, Option<Target>)> {
+        let Block::Cards { cards, .. } = &screen.blocks[1] else {
+            panic!("rows: {screen:?}")
+        };
+        cards
+            .iter()
+            .map(|card| (card.title.clone(), card.target.clone()))
+            .collect()
+    };
+    let [(title, Some(detail))] = &rows(&first)[..] else {
+        panic!("one row that opens: {first:?}")
+    };
+    assert_eq!(title, "Maps");
+    let one = read(&lab.viewer, detail.clone()).await;
+    assert!(
+        matches!(&one.blocks[1], Block::Table { title, rows, .. }
+            if title == "Maps" && rows[0][0] == Cell::link("https://maps.example.org/", Some("https://maps.example.org/"))),
+        "{one:?}"
+    );
+
+    let shown = read(&lab.operator, place("all", None)).await;
+    let at = shown.blocks.iter().position(|b| *b == Block::Main).unwrap();
+    let Block::Form { command, title, .. } = &shown.blocks[at + 1] else {
+        panic!("the main button: {shown:?}")
+    };
+    assert_eq!(title, "New bookmark", "the screen says whose it is");
+    let fields = [("p.title", "Wiki"), ("p.url", "https://wiki.example.org/")]
+        .map(|(name, value)| (name.to_string(), value.to_string()))
+        .into_iter()
+        .collect();
+    let sent = lab.operator.run_command(command, &fields).await.unwrap();
+    assert_eq!(sent.status, 200, "{sent:?}");
+    let shown = read(&lab.operator, place("all", None)).await;
+    let titles: Vec<_> = rows(&shown).into_iter().map(|(title, _)| title).collect();
+    assert_eq!(titles, ["Maps", "Wiki"]);
+    // Whatever is no screen of the app's own is one that is not there.
+    for (screen, app) in [("bookmarks", "bookmarks"), ("all", "wiki")] {
+        let target = Target::AppScreen {
+            app: app.into(),
+            screen: screen.into(),
+            item: None,
+        };
+        let missing = lab.viewer.open(&target).await.unwrap_err();
+        assert!(
+            matches!(missing, paapeos_client::ClientError::NotFound(_)),
+            "{missing:?}"
+        );
+    }
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn an_app_on_the_sdk_alone_is_built_checked_installed_and_used() {
     let work = TempDir::new("sdk");
@@ -517,6 +594,8 @@ async fn an_app_on_the_sdk_alone_is_built_checked_installed_and_used() {
         panic!("a table: {screen:?}")
     };
     assert_eq!(rows[0][0], Cell::text("Maps"));
+
+    its_places_open_through_a_real_server(&lab).await;
 
     if let Some(author) = author {
         app_repository::follow_the_first_guide(author, &lab, &url, &secret_file).await;

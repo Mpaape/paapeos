@@ -49,6 +49,8 @@ pub mod feature {
     pub const MCP: &str = "mcp";
     /// The machine pool and the agent protocol.
     pub const POOL: &str = "pool";
+    /// The screens of an app as places (ADR 87).
+    pub const APP_PLACES: &str = "app_places";
     /// The JSON Schema at `/api/v1/schema`.
     pub const SCHEMA: &str = "schema";
     /// Sections as data, `/api/v1/sections`.
@@ -58,6 +60,7 @@ pub mod feature {
 /// Every feature a server of this build announces, sorted.
 pub const FEATURES: [&str; 9] = [
     feature::APP_MARKS,
+    feature::APP_PLACES,
     feature::APPS,
     feature::COMMS,
     feature::DOCS,

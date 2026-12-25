@@ -467,6 +467,49 @@ A front end always shows the summary, and draws no picture without it.
 | Visual shell | The same drawing as SVG nodes, the full width of the window and 150 pixels high. |
 | Text and TUI | Heading, note (muted), the summary, then one line per series of block characters (`▁` to `█`, a space where nothing is known) on the common scale, as wide as the terminal allows and at most 60 characters (fewer beside a long label): longer series are averaged into that many. `--json` prints the block as it is. |
 
+### `places`
+
+Whose screen this is and the places of its app
+([ADR 87](../adr/0087-the-screen-language-of-an-app.md)): the first block of
+every screen of an app's own. Only the core writes it; one an app sends is
+dropped. A front end takes it out of the flow and draws it as the frame of the
+screen.
+
+| Field | Type | Meaning |
+|---|---|---|
+| `app` | `String` | The app's id. |
+| `name` | `String` | Its name, in the reader's language. |
+| `icon` | `String` | Its icon, a name of the front end's set. |
+| `section` | `String` | The section it is listed in: where the way back leads. |
+| `places` | `Vec<PlaceLink>` | `{ "title", "target", "current" }` of each place, from none to four. The title has at most 16 characters. On a detail none is `current`. |
+
+```json
+{ "type": "places", "app": "bookmarks", "name": "Bookmarks", "icon": "apps", "section": "apps",
+  "places": [ { "title": "All", "target": { "kind": "app_screen", "app": "bookmarks", "screen": "all", "item": null }, "current": true } ] }
+```
+
+A bar is drawn for two places or more. A screen that `places` does not list is a
+**detail**: a row leads to it, and back goes up exactly one level, to that row.
+
+| Front end | Drawing |
+|---|---|
+| Web | The app's name over the title, a link to its section's page (from a detail, to the first place); the bar as a `<nav>` named "Screens of {app}" with `aria-current="page"`; the blocks in two balanced columns from 900 pixels. A detail is a page of its own. The page does not load itself again. |
+| Visual shell | A window with the app's name. On a phone the bar is at the foot and a detail is a sheet over the list. In a window of 900 pixels or more the bar is on the heading's line and a detail stands beside the list, whose first row is opened with the place. |
+| Text and TUI | The app's name, then the places on one line with the current one in brackets (`[All]  By site`). In the TUI `1` to `4` open them, Enter opens a detail and Esc goes back to its row. |
+| Television | Opens no screen of an app. |
+
+### `main`
+
+`{"type": "main"}` and nothing more: the `form` directly after it is the
+screen's main button, at most one a screen. A front end keeps it in reach; one
+that does not know the mark draws the form where it stands.
+
+| Front end | Drawing |
+|---|---|
+| Web | The fields where the form stands, and its button held at the foot of the window until the page ends. |
+| Visual shell | The same: on a phone the button is above the bar, or above the keyboard while one is open; in a window, at the end of the first column. Pressed with a required field empty, it goes to that field. |
+| Text and TUI | The first line under the places, `▶ Add a bookmark`: Enter presses it, or, when it has fields, it says the `paapeos actions run` that asks the same. |
+
 ### `days`
 
 Days one after another, each done, of rest, or without a record
@@ -773,6 +816,7 @@ never writes a route.
 | `task_form` | none | The form that submits a task. | `/pool/tasks/new` |
 | `enrolment_form` | none | The form that creates an enrolment token. | `/pool/enrol` |
 | `studio` | `part`: `photos`, `images`, `videos` or `games` | One part of the Studio, with its details ([ADR 29](../adr/0029-studio.md)). | `/studio/{part}` |
+| `app_screen` | `app: String`, `screen: String`, `item: String?` | A screen of an installed app's own ([ADR 87](../adr/0087-the-screen-language-of-an-app.md)): `screen` is the id of a widget with `placement = "screen"`, `item` one thing of a list, 1 to 64 of `A-Z a-z 0-9 _ . -`. Whoever may see the app; to anybody else it is a place that is not there. | `/apps/{app}/screens/{screen}[?item=]` |
 | `network_filter` | `source: String` | One DNS filter: what it blocks most, its local records, its lists, its leases, and forms for operators. | `/network/filters/{source}` |
 | `network_access` | `source: String` | One way in from outside: whether it can work, its devices, and the enrol form for operators. | `/network/access/{source}` |
 | `network_firewall` | `source: String` | One firewall, read only: what is open to the outside, its certificates, zones, rules, forwards and leases. | `/network/firewalls/{source}` |

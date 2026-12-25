@@ -12,7 +12,9 @@ use crate::comms::{clean, fill, Comms, CommsError};
 use crate::events::Notifier;
 use data_encoding::HEXLOWER;
 use paapeos_core::access::Level as Reach;
-use paapeos_core::apps::{AppId, AppRecord, EventDeclaration, NotifyMode, Placement, Severity};
+use paapeos_core::apps::{
+    item, AppId, AppRecord, EventDeclaration, NotifyMode, Placement, Severity,
+};
 use paapeos_core::comms::{Message, MessageKind, Priority, Recipient, SUBJECT_MAX};
 use paapeos_core::events::EventKind;
 use paapeos_core::model::Principal;
@@ -315,16 +317,13 @@ fn place(telling: &Telling<'_>) -> Option<Target> {
     (widget.placement == Placement::Screen).then(|| Target::AppScreen {
         app: app.id().to_string(),
         screen: screen.to_owned(),
-        item: telling.event.item.clone().filter(|item| is_item(item)),
+        item: telling
+            .event
+            .item
+            .as_deref()
+            .and_then(item)
+            .map(str::to_owned),
     })
-}
-
-/// Whether `item` may name a thing of an app's screen (ADR 87, 1.1).
-fn is_item(item: &str) -> bool {
-    (1..=64).contains(&item.len())
-        && item
-            .bytes()
-            .all(|b| b.is_ascii_alphanumeric() || b"_.-".contains(&b))
 }
 
 /// An app a person may be told of, and what they said yes to.

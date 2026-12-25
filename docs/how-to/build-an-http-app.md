@@ -103,6 +103,32 @@ names under the points. In Rust: `row("Walk").mark(Mark::Active)`, `days(..)` an
 `chart_by(Every::Day, "2027-01-17", ..)`. `paapeos app check` says which icon,
 value, board or axis would be cut or dropped.
 
+### Places
+
+An app with more than one screen lists them in the manifest, from one to four, and
+its icon opens the first:
+
+```toml
+[app]
+places = ["all", "by_site"]
+paapeos = ">=0.16.0"
+```
+
+Each is a widget with `placement = "screen"`. A row opens a detail when its card has
+a `target` that names another such widget and, in `item`, which thing it is about:
+
+```json
+{"title": "Docs", "lines": [], "meters": [],
+ "target": {"kind": "app_screen", "app": "bookmarks", "screen": "one", "item": "b1"}}
+```
+
+You are then asked `GET /paapeos/v1/screens/one?item=b1`. Answer without `item` as
+well: the detail is listed in the app's section. Put `{"type": "main"}` directly
+before the form of what the screen is for, and its button stays in reach. paapeOS
+draws the bar, the way back and where a detail stands on each device
+([the rules](../reference/app-manifest.md#places)); `paapeos app check` says which
+target or main button it would drop, and why.
+
 ## 4. Carry out actions
 
 For each action, accept `POST /paapeos/v1/actions/{id}` with

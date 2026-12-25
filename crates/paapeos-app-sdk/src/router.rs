@@ -43,6 +43,51 @@ pub trait App: Send + Sync + 'static {
         async { Err(AppError::NotFound) }
     }
 
+    /// A screen about one thing of a list, by the `item` a row's target named
+    /// ([`place_of`](crate::place_of)). By default it is
+    /// [`screen`](App::screen), whatever the item: an app with a detail
+    /// implements this, and answers a `None` or an unknown item too.
+    ///
+    /// # Errors
+    ///
+    /// As [`screen`](App::screen).
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use paapeos_app_sdk::{App, AppError, Caller, Manifest, ScreenAnswer};
+    ///
+    /// struct Plants(Manifest);
+    ///
+    /// impl App for Plants {
+    ///     fn manifest(&self) -> &Manifest {
+    ///         &self.0
+    ///     }
+    ///
+    ///     async fn screen_item(
+    ///         &self,
+    ///         caller: &Caller,
+    ///         screen: &str,
+    ///         item: Option<&str>,
+    ///     ) -> Result<ScreenAnswer, AppError> {
+    ///         match (screen, item) {
+    ///             ("one", Some("fern")) => Ok(ScreenAnswer::new(Vec::new())),
+    ///             ("one", _) => Err(AppError::NotFound),
+    ///             _ => self.screen(caller, screen).await,
+    ///         }
+    ///     }
+    /// }
+    /// ```
+    fn screen_item(
+        &self,
+        caller: &Caller,
+        screen: &str,
+        item: Option<&str>,
+    ) -> impl Future<Output = Result<ScreenAnswer, AppError>> + Send {
+        let _ = item;
+        self.screen(caller, screen)
+    }
+
     /// Carries out an action the core already checked and audited. A
     /// retry carries the same `request_id`; the router answers a retry it
     /// has seen with the first answer, without calling this again.
@@ -238,16 +283,24 @@ async fn healthy<A: App>(State(shared): State<Arc<Shared<A>>>) -> Response {
     }
 }
 
+#[derive(Deserialize)]
+struct Item {
+    #[serde(default)]
+    item: Option<String>,
+}
+
 async fn screen<A: App>(
     State(shared): State<Arc<Shared<A>>>,
     Path(screen): Path<String>,
+    Query(query): Query<Item>,
     headers: HeaderMap,
 ) -> Response {
     let caller = match admit(&shared, &headers) {
         Ok(caller) => caller,
         Err(refused) => return refused,
     };
-    match shared.app.screen(&caller, &screen).await {
+    let item = query.item.as_deref().and_then(paapeos_core::apps::item);
+    match shared.app.screen_item(&caller, &screen, item).await {
         Ok(answer) => Json(answer).into_response(),
         Err(error) => failure(&error),
     }
@@ -436,6 +489,21 @@ kinds = ["greeting"]
             }]))
         }
 
+        async fn screen_item(
+            &self,
+            caller: &Caller,
+            screen: &str,
+            item: Option<&str>,
+        ) -> Result<ScreenAnswer, AppError> {
+            let mut answer = self.screen(caller, screen).await?;
+            if let (Some(Block::Notice { title, .. }), Some(item)) =
+                (answer.blocks.first_mut(), item)
+            {
+                *title = item.to_string();
+            }
+            Ok(answer)
+        }
+
         async fn action(
             &self,
             _: &Caller,
@@ -581,6 +649,14 @@ kinds = ["greeting"]
         assert_eq!(status, StatusCode::OK);
         assert_eq!(screen["blocks"][0]["text"], "Hello, ana.");
         assert_eq!(screen["blocks"][0]["detail"], "4f1c", "the person's key");
+        for (item, read) in [("a-1", "a-1"), ("a%2Fb", "")] {
+            let path = format!("/paapeos/v1/screens/hello?item={item}");
+            let (_, about) = call(&router, "GET", &path, secret, "").await;
+            assert_eq!(
+                about["blocks"][0]["title"], read,
+                "one that is none is none"
+            );
+        }
         let (status, _) = call(&router, "GET", "/paapeos/v1/screens/nope", secret, "").await;
         assert_eq!(status, StatusCode::NOT_FOUND);
 

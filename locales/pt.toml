@@ -1440,6 +1440,7 @@
 "cli.tasks.none_active" = "Nenhuma tarefa rodando ou esperando."
 "tui.pool" = "Pool"
 "tui.key.back" = "voltar"
+"tui.key.places" = "telas do aplicativo"
 "tui.call.done" = "Feito"
 
 # The machine pool: its page, its task pages and its forms.
@@ -1732,6 +1733,8 @@
 "apps.block_broken" = "O aplicativo enviou um bloco que não pôde ser lido."
 
 # ADR 87, places
+"apps.places" = "Telas de {app}"
+"apps.place_failed" = "Este aplicativo não respondeu."
 
 # ADR 87, fields
 

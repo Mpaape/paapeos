@@ -19,8 +19,8 @@ use paapeos_core::presentation::chart::{height, scale};
 use paapeos_core::presentation::days::{state_key, weeks};
 use paapeos_core::presentation::icons::mark_key;
 use paapeos_core::presentation::ui::{
-    Axis, Block, Card, CardStyle, Cell, ChartStyle, Command, DaySeries, DayState, Field, Mark,
-    Screen, Series, Target, Tone,
+    Axis, Block, Card, CardStyle, Cell, ChartStyle, Command, DaySeries, DayState, Field, FieldKind,
+    Mark, PlaceLink, Screen, Series, Target, Tone,
 };
 use serde_json::{Map, Value};
 
@@ -118,6 +118,7 @@ pub fn opens(target: &Target) -> bool {
             | Target::MediaAsk { .. }
             | Target::MediaWanted { .. }
             | Target::Programs
+            | Target::AppScreen { .. }
     )
 }
 
@@ -817,11 +818,17 @@ fn search_command(target: &Target) -> String {
         Target::GameLibrary { .. } => "paapeos games --search TEXT".to_string(),
         Target::FileSearch { .. } => "paapeos files find TEXT".to_string(),
         Target::MediaAsk { .. } => r#"paapeos open '{"kind":"media_ask","q":"TEXT"}'"#.to_string(),
-        _ => format!(
-            "paapeos open '{}'",
-            clean(&serde_json::to_string(target).unwrap_or_default())
-        ),
+        _ => open_command(target),
     }
+}
+
+/// The command that shows `target`, any place the server knows.
+#[must_use]
+pub fn open_command(target: &Target) -> String {
+    format!(
+        "paapeos open '{}'",
+        clean(&serde_json::to_string(target).unwrap_or_default())
+    )
 }
 
 /// The command that runs `action` with what a form of an app fixes, and what
@@ -848,6 +855,69 @@ fn action_command(action: &str, fixed: &Map<String, Value>, fields: &[Field]) ->
     line
 }
 
+/// Whose screen it is and the places of its app (ADR 87), on a line each:
+/// the one shown is in brackets, so that no colour is needed to tell it.
+fn places(name: &str, places: &[PlaceLink], out: &mut Vec<Line>) {
+    out.push(Line::of(clean(name), Role::Muted));
+    if places.len() < 2 {
+        return;
+    }
+    let mut line = Line::default();
+    for (index, place) in places.iter().enumerate() {
+        if index > 0 {
+            line.spans.push(Span::new("  ", Role::Plain));
+        }
+        let title = clean(&place.title);
+        line.spans.push(if place.current {
+            Span::new(format!("[{title}]"), Role::Strong)
+        } else {
+            Span::new(title, Role::Accent)
+        });
+    }
+    out.push(line);
+}
+
+/// The main button of a screen (ADR 87), on a line of its own: Enter presses
+/// it, or it says the command that asks for what it needs. Nothing for a form
+/// this build does not send.
+fn main_button(form: &Block) -> Option<Line> {
+    let Block::Form {
+        command,
+        fields,
+        submit,
+        ..
+    } = form
+    else {
+        return None;
+    };
+    let label = clean(submit);
+    let asks = fields.iter().any(|field| field.kind != FieldKind::Hidden);
+    let pressed = |action| Line {
+        spans: vec![Span::new(format!("▶ {label}"), Role::Accent)],
+        action: Some(action),
+    };
+    match command {
+        Command::Open { target } => {
+            opens(target).then(|| pressed(LineAction::Place((**target).clone())))
+        }
+        Command::Call { confirm, .. } if !asks => Some(pressed(LineAction::Call {
+            label: label.clone(),
+            command: serde_json::to_value(command).ok()?,
+            confirm: confirm.as_deref().map(clean),
+        })),
+        Command::Call {
+            action, arguments, ..
+        } => Some(Line {
+            spans: vec![
+                Span::new(format!("▶ {label}: "), Role::Accent),
+                Span::new(action_command(action, arguments, fields), Role::Code),
+            ],
+            action: None,
+        }),
+        _ => None,
+    }
+}
+
 /// The lines of some blocks, with a blank line between blocks.
 #[must_use]
 pub fn blocks(blocks: &[Block]) -> Vec<Line> {
@@ -870,13 +940,36 @@ pub fn blocks_said(blocks: &[Block], texts: &Texts) -> Vec<Line> {
 
 fn drawn(blocks: &[Block], columns: usize, texts: Option<&Texts>) -> Vec<Line> {
     let mut out: Vec<Line> = Vec::new();
-    for block in blocks {
+    // On a screen of an app the main button stands first, whatever place its
+    // form has. Among the core's own blocks the form stays where it is, under
+    // the title that says whose it is.
+    let framed = matches!(blocks.first(), Some(Block::Places { .. }));
+    let main = blocks
+        .windows(2)
+        .position(|two| framed && matches!(two, [Block::Main, Block::Form { .. }]))
+        .and_then(|at| Some((at + 1, main_button(&blocks[at + 1])?)));
+    let (form, mut button) = main.map_or((None, None), |(at, line)| (Some(at), Some(line)));
+    for (nth, block) in blocks.iter().enumerate() {
+        if form == Some(nth) {
+            continue;
+        }
         let separated = !out.is_empty();
         if separated {
             out.push(Line::blank());
         }
         let before = out.len();
         match block {
+            Block::Places {
+                name,
+                places: links,
+                ..
+            } => {
+                places(name, links, &mut out);
+                if let Some(button) = button.take() {
+                    out.push(Line::blank());
+                    out.push(button);
+                }
+            }
             Block::Hero {
                 eyebrow,
                 headline,
@@ -1117,7 +1210,7 @@ impl Paint {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use paapeos_core::presentation::ui::{Column, Fact, Meter, Status};
 
@@ -1145,6 +1238,85 @@ mod tests {
              '{\"kind\":\"it\\u0027s \\u0024(due)\",\"month\":3}' bill=… sum=…\n"
         );
         assert!(blocks(&[form("study_add")]).is_empty());
+    }
+
+    /// A screen of an app: its frame, a row that opens a detail, and `form`
+    /// as its main button.
+    pub(crate) fn place(form: Block) -> Vec<Block> {
+        let target = |screen: &str, item: Option<&str>| Target::AppScreen {
+            app: "bookmarks".into(),
+            screen: screen.into(),
+            item: item.map(str::to_string),
+        };
+        let link = |title: &str, screen: &str, current| PlaceLink {
+            title: title.into(),
+            target: target(screen, None),
+            current,
+        };
+        vec![
+            Block::Places {
+                app: "bookmarks".into(),
+                name: "Bookmarks".into(),
+                icon: "apps".into(),
+                section: "apps".into(),
+                places: vec![link("All", "all", true), link("By site", "by_site", false)],
+            },
+            Block::Cards {
+                title: String::new(),
+                style: CardStyle::Row,
+                cards: vec![Card {
+                    title: "Docs".into(),
+                    target: Some(target("one", Some("b1"))),
+                    ..Card::default()
+                }],
+            },
+            Block::Main,
+            form,
+        ]
+    }
+
+    pub(crate) fn sends(fields: Vec<Field>) -> Block {
+        Block::Form {
+            title: "New".into(),
+            note: None,
+            command: Command::call("app.bookmarks.add", serde_json::json!({})),
+            fields,
+            submit: "Add".into(),
+            error: None,
+        }
+    }
+
+    #[test]
+    fn a_screen_of_an_app_says_its_places_and_its_main_button_first() {
+        let text = |blocks: &[Block]| Paint { color: false }.lines(&super::blocks(blocks));
+        let asks = sends(vec![Field::new("p.url", "Address", FieldKind::Text)]);
+        assert_eq!(
+            text(&place(asks)),
+            "Bookmarks\n[All]  By site\n\n\
+             ▶ Add: paapeos actions run app.bookmarks.add url=…\n\n• Docs\n"
+        );
+        let lines = super::blocks(&place(sends(Vec::new())));
+        assert_eq!(lines[3].plain(), "▶ Add");
+        assert!(matches!(lines[3].action, Some(LineAction::Call { .. })));
+        let row = lines.last().unwrap();
+        assert!(matches!(row.action, Some(LineAction::Place(_))), "{row:?}");
+        // Among the core's own blocks the form stays, under whose it is.
+        let mut section = place(sends(Vec::new()));
+        section.remove(0);
+        assert_eq!(
+            text(&section),
+            "• Docs\n\nNew\nAdd: paapeos actions run app.bookmarks.add\n"
+        );
+        // One place is no choice, and a form the mark does not know stays.
+        let mut one = place(sends(Vec::new()));
+        if let Block::Places { places, .. } = &mut one[0] {
+            places.truncate(1);
+        }
+        one.remove(2);
+        assert_eq!(
+            text(&one),
+            "Bookmarks\n\n• Docs\n\nNew\nAdd: paapeos actions run app.bookmarks.add\n"
+        );
     }
 
     #[test]

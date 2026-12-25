@@ -11,7 +11,7 @@
 //! What depends on the installation (the core's version, the sections, the
 //! adapters of this build) is checked by [`Manifest::check_against`].
 
-use super::{AppId, LocalId, Requirement, Version};
+use super::{AppId, LocalId, Requirement, Version, PLACES_MAX};
 use crate::model::Audience;
 use crate::sections::{check_text, IconName, SectionCatalog, SectionId, SectionRule};
 use crate::service::{AdapterInfo, Capability};
@@ -162,6 +162,11 @@ pub struct AppInfo {
     /// section, no search and no screen.
     #[serde(default)]
     pub audience: Audience,
+    /// Its places, in the order of its bar, the first where it opens
+    /// (ADR 87): the ids of widgets with `placement = "screen"`, from one to
+    /// four; none when absent.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub places: Vec<LocalId>,
 }
 
 /// `[entry]`: how the core reaches the app — the service it talks to.
@@ -1302,7 +1307,24 @@ impl Manifest {
                 ));
             }
         }
-        Ok(())
+        self.validate_places()
+    }
+
+    /// The places are screens of the app's own, each once.
+    fn validate_places(&self) -> Result<(), ManifestError> {
+        let places = &self.app.places;
+        count_rule("app.places", places, PLACES_MAX)?;
+        unique("app.places", places)?;
+        match places
+            .iter()
+            .position(|id| self.place(id.as_str()).is_none())
+        {
+            Some(index) => Err(ManifestError::new(
+                format!("app.places[{index}]"),
+                ManifestRule::OneOf("the ids of the widgets with placement = \"screen\""),
+            )),
+            None => Ok(()),
+        }
     }
 
     fn validate_actions(&self) -> Result<(), ManifestError> {

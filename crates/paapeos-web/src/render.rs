@@ -928,6 +928,26 @@ fn form(
             }
         };
     };
+    html! {
+        section class="shelf" {
+            (heading(title))
+            @if let Some(note) = note { p class="note" { (note) } }
+            form class="form" method="post" action=(COMMAND_PATH) {
+                (form_body((csrf, &json), command, fields, error))
+                (form_actions(cx, command, submit, None))
+            }
+        }
+    }
+}
+
+/// What a form holds before its button: the command and the session's token,
+/// its fields, and what is wrong.
+fn form_body(
+    (csrf, json): (&str, &str),
+    command: &Command,
+    fields: &[Field],
+    error: Option<&str>,
+) -> Html {
     // What is said of the whole form is read where it is sent; that some
     // fields are wrong, before them.
     let marked = fields.iter().any(|field| field.error.is_some());
@@ -937,37 +957,147 @@ fn form(
         }
     };
     html! {
+        @if marked { (why) }
+        input type="hidden" name="csrf" value=(csrf);
+        input type="hidden" name="command" value=(json);
+        (back(command))
+        (field_groups(fields))
+        @if !marked { (why) }
+    }
+}
+
+/// The button that sends a form, behind its question when it has one. `of` is
+/// the id of the form when the button does not stand inside it.
+fn form_actions(cx: &Ctx, command: &Command, submit: &str, of: Option<&str>) -> Html {
+    html! {
+        div class="form-actions" {
+            @if let Some(confirm) = confirmation(cx, submit, None, command) {
+                // Asked first: the button that sends is behind it. Enter
+                // in a field presses a form's first button, even one that
+                // is not shown: this one, which does nothing.
+                button type="submit" form=[of] disabled hidden {}
+                details class="confirm" {
+                    summary class="button primary" { (submit) }
+                    div class="confirm-pop" role="group" aria-label=(confirm.question) {
+                        p class="confirm-title" { (confirm.question) }
+                        @if !confirm.hint.is_empty() { p class="hint" { (confirm.hint) } }
+                        button type="submit" form=[of] class=(confirm.yes_class()) { (confirm.yes) }
+                    }
+                }
+            } @else {
+                button type="submit" form=[of] class="button primary" { (submit) }
+            }
+        }
+    }
+}
+
+/// The id of the form that is the main button of its page.
+const MAIN_FORM: &str = "main-form";
+
+/// The main button of a screen of an app (ADR 87): what a person fills in,
+/// which stands where the form does, and the button, which the page keeps at
+/// the foot of the window. `None` for a block that is no form, or without a
+/// session.
+fn main_button(cx: &Ctx, item: &Block) -> Option<(Option<Html>, Html)> {
+    let Block::Form {
+        title,
+        note,
+        command,
+        fields,
+        submit,
+        error,
+    } = item
+    else {
+        return None;
+    };
+    if let Command::Open { target } = command {
+        let path = target_path(target)?;
+        let link = html! { a class="button primary" href=(path) { (submit) } };
+        return Some((None, link));
+    }
+    let (csrf, json) = (cx.csrf()?, serde_json::to_string(command).ok()?);
+    let body = form_body((csrf, &json), command, fields, error.as_deref());
+    let button = form_actions(cx, command, submit, Some(MAIN_FORM));
+    let shown = fields.iter().any(|field| field.kind != FieldKind::Hidden) || error.is_some();
+    let form = html! {
+        form id=(MAIN_FORM) class="form" method="post" action=(COMMAND_PATH) { (body) }
+    };
+    if !shown {
+        return Some((None, html! { (form) (button) }));
+    }
+    let stands = html! {
         section class="shelf" {
             (heading(title))
             @if let Some(note) = note { p class="note" { (note) } }
-            form class="form" method="post" action=(COMMAND_PATH) {
-                @if marked { (why) }
-                input type="hidden" name="csrf" value=(csrf);
-                input type="hidden" name="command" value=(json);
-                (back(command))
-                (field_groups(fields))
-                @if !marked { (why) }
-                div class="form-actions" {
-                    @if let Some(confirm) = confirmation(cx, submit, None, command) {
-                        // Asked first: the button that sends is behind it. Enter
-                        // in a field presses a form's first button, even one that
-                        // is not shown: this one, which does nothing.
-                        button type="submit" disabled hidden {}
-                        details class="confirm" {
-                            summary class="button primary" { (submit) }
-                            div class="confirm-pop" role="group" aria-label=(confirm.question) {
-                                p class="confirm-title" { (confirm.question) }
-                                @if !confirm.hint.is_empty() { p class="hint" { (confirm.hint) } }
-                                button type="submit" class=(confirm.yes_class()) { (confirm.yes) }
+            (form)
+        }
+    };
+    Some((Some(stands), button))
+}
+
+/// A screen of an app (ADR 87) in its frame: the app's name, which leads back
+/// (to its section, or from a detail to its first place), the bar of its
+/// places when it has two or more, its blocks, and its main button.
+fn framed(cx: &Ctx, title: &str, frame: &Frame<'_>, blocks: &[Block]) -> Html {
+    let detail = !frame.places.iter().any(|place| place.current);
+    let back = frame
+        .places
+        .first()
+        .filter(|_| detail)
+        .and_then(|place| target_path(&place.target))
+        .unwrap_or_else(|| {
+            let module = cx.sections.get(frame.section).and_then(|s| s.module);
+            module.map_or_else(
+                || format!("/sections/{}", frame.section),
+                |module| crate::routes::page_path(module).to_string(),
+            )
+        });
+    let mut main = html! {};
+    let mut marked = false;
+    let mut drawn = Vec::new();
+    for item in blocks {
+        let was = std::mem::replace(&mut marked, matches!(item, Block::Main));
+        if let Some((stands, button)) = was.then(|| main_button(cx, item)).flatten() {
+            drawn.extend(stands);
+            main = html! { div class="place-act" { (button) } };
+        } else if !matches!(item, Block::Main) {
+            drawn.push(block(cx, item));
+        }
+    }
+    let heroes = blocks
+        .iter()
+        .filter(|item| matches!(item, Block::Hero { .. }))
+        .count();
+    let two = drawn.len() > heroes + 1;
+    let name = cx.t("apps.places").replace("{app}", frame.name);
+    html! {
+        header class="place-head" {
+            p class="place-app" { a href=(back) { span aria-hidden="true" { "‹ " } (frame.name) } }
+            @if !matches!(blocks.first(), Some(Block::Hero { .. })) { h1 { (title) } }
+            @if frame.places.len() > 1 {
+                nav class="place-bar" aria-label=(name) {
+                    ul {
+                        @for place in frame.places {
+                            @if let Some(path) = target_path(&place.target) {
+                                li { a href=(path) aria-current=[place.current.then_some("page")] { (place.title) } }
                             }
                         }
-                    } @else {
-                        button type="submit" class="button primary" { (submit) }
                     }
                 }
             }
         }
+        div class=(if two { "place-blocks two" } else { "place-blocks" }) {
+            @for item in drawn { (item) }
+        }
+        (main)
     }
+}
+
+/// Whose screen it is, of the block that says so.
+struct Frame<'a> {
+    name: &'a str,
+    section: &'a str,
+    places: &'a [paapeos_core::presentation::ui::PlaceLink],
 }
 
 /// The fields of a form, those of one group together, with the focus on the
@@ -1077,8 +1207,27 @@ fn body(cx: &Ctx, screen: &Screen) -> Html {
 
 /// Draws any screen. A screen that opens with a hero needs no page heading.
 /// One that holds a form never reloads by itself: it would lose what is
-/// being typed.
+/// being typed. Nor does a screen of an app, which stands in a frame of its
+/// own.
 pub fn screen(cx: &Ctx, screen: &Screen) -> Html {
+    if let Some((
+        Block::Places {
+            name,
+            section,
+            places,
+            ..
+        },
+        blocks,
+    )) = screen.blocks.split_first()
+    {
+        let frame = Frame {
+            name,
+            section,
+            places,
+        };
+        // It may hold a form: it does not reload by itself.
+        return still(cx, &screen.title, framed(cx, &screen.title, &frame, blocks));
+    }
     let has_form = screen
         .blocks
         .iter()

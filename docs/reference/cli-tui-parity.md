@@ -185,6 +185,7 @@ Pages (`/`, `/apps`...) and their JSON (`/api/v1/overview`, `/api/v1/apps`...) m
 | `GET` | `/api/v1/adapters` | `paapeos adapters` | Gap | a reference, not a state |
 | `GET` | `/api/v1/ui/{module}` | `paapeos ui` | TUI | module list (all modules) |
 | `GET` | `/sections/{id}` | `paapeos sections` | TUI | a tab per declared section, after the modules |
+| `GET` | `/apps/{id}/screens/{widget}` | `paapeos open` | TUI | Enter on the app in its section; `1` to `4` for its places, Enter on a row for a detail |
 | `GET` | `/api/v1/sections` | `paapeos sections` | Gap | a reference, not a state |
 | `GET` | `/api/v1/sections/{id}/apps` | `paapeos sections` | TUI | a tab per declared section, after the modules |
 | `GET` | `/api/v1/sections/{id}/data` | `paapeos sections` | Gap | JSON for programs: `paapeos sections <id> --data`; the section's tab draws its screen |
