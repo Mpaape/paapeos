@@ -57,6 +57,7 @@ gh workflow run live.yml --ref <branch> -f latest=true              # the produc
 git push origin HEAD:check/linux/<task>                             # compile and lint a branch on Linux
 git push origin HEAD:live/check/android/<task>                      # the agent, for Android
 git push origin HEAD:live/personal/miniflux                         # the same as `only`, while live.yml is not on main
+git push origin HEAD:live/android/phone/<task>                      # the Android client, walked on a telephone
 ```
 
 It also runs every Monday, with the moving tags, and on a pull request, for

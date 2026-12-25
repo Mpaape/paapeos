@@ -84,9 +84,15 @@ The public key is exported from it by each release and served as
 
 1. **Make sure `main` is green**: the `ci` workflow passed on the commit you
    will tag (format, lint, tests, doc-tests, documentation, cargo-deny,
-   minimum Rust, the builds on Linux and Windows; macOS is tried once a week). The release
+   minimum Rust, the builds on Linux and Windows, the Android client on a
+   telephone; macOS is tried once a week). The release
    workflow runs the same checks again (it calls `ci.yml`) and builds
    nothing until they pass.
+
+   **No release goes out before its Android client was opened on an Android.**
+   Look at the pictures of the job `Android client on a telephone` before you
+   tag: the artifacts `telephone-android-36` and `telephone-android-37.2`. See
+   [what is walked](#the-android-client-on-a-telephone).
 
 2. **Choose the version** by [semantic versioning](https://semver.org): a
    configuration file that worked keeps working within a major version, so
@@ -273,6 +279,37 @@ for Android X.Y.Z" with the two packages, `index.json` and the signed
 `SHA256SUMS`. Without [the key](#the-key-of-the-android-packages) it fails.
 An app of `examples/` that changed waits for the next full release. The site's
 package repositories stay those of the newest full release.
+
+## The Android client on a telephone
+
+The script [`android/phone`](https://github.com/Mpaape/paapeos/blob/main/.github/live/android/phone.sh)
+opens the release package on an emulated telephone, in Portuguese, and does
+what its owner does, by touch and keyboard: the first start, the server's
+address, the certificate of an authority of the house's own by the steps of the
+guide, a wrong password and the right one, closing it and opening it again,
+going back, turning it on its side, the dark theme, no network and the network
+again, signing out, the link of the server's page, another device, the keyboard
+on the smallest screen, and the update over the release before. The server is
+the one of the same commit, over https. A step that does not come to what a
+person expects fails, and says which.
+
+It is a job of `ci.yml` on two Androids: 16, with the web view it came with
+(133), and 17 (149). It runs on `main`, before every release, and on a pull
+request or a branch `check/all/<name>` that changes the client
+(`crates/paapeos-android`, `crates/paapeos-desktop`, `packaging/android`) or the
+pages of signing in. By hand:
+
+```sh
+gh workflow run live.yml --ref <branch> -f only=android/phone
+git push origin HEAD:live/android/phone/<task>
+```
+
+It leaves a picture of each step, what the client wrote to the log and the
+server's own. It signs with a key made up for the run, so what it cannot say is
+that the release's own key is the one of the package people have: `sign.sh`
+reads the certificate, and the notes name it. It is x86-64: the package for ARM
+is built from the same code and is not opened. A telephone's maker may change
+Android: what depends on that is seen on that telephone alone.
 
 ## When the update index is refused
 

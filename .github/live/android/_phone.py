@@ -177,7 +177,15 @@ def key(name):
 
 
 def swipe(x0, y0, x1, y1, milliseconds):
+    """A flick."""
     shell(f"input swipe {x0} {y0} {x1} {y1} {milliseconds}")
+
+
+def drag(x0, y0, x1, y1, steps=8):
+    """A finger that goes and is lifted. Each step is sent by itself: the launcher misses most of what `swipe` sends."""
+    along = [(x0 + (x1 - x0) * n // steps, y0 + (y1 - y0) * n // steps) for n in range(steps + 1)]
+    moves = [("DOWN", along[0]), *(("MOVE", point) for point in along[1:]), ("UP", along[-1])]
+    shell("; ".join(f"input motionevent {kind} {x} {y}" for kind, (x, y) in moves))
 
 
 # ------------------------------------------------------- the client, by hand
@@ -244,21 +252,11 @@ class Walk:
 
     @staticmethod
     def icon():
-        """On the launcher's first page once it was used, else in the list that a swipe brings up."""
-
-        def there():
-            nodes = look()
-            return next((n for n in nodes if n.package == LAUNCHER and n.kind == "TextView" and n.says("paapeOS")), None)
-
-        found = there()
+        """On the launcher's first page once it was used, else in the list that a finger draws up."""
+        found = next((n for n in look() if n.package == LAUNCHER and n.kind == "TextView" and n.says("paapeOS")), None)
         if not found:
             width, height = map(int, re.findall(r"(\d+)x(\d+)", shell("wm size"))[-1])
-            swipe(width // 2, height * 7 // 10, width // 2, height // 10, 700)
-            time.sleep(1)
-            found = there()
-        if not found:
-            # The same list, asked for by the key that a keyboard has for it.
-            key("KEYCODE_ALL_APPS")
+            drag(width // 2, height * 7 // 10, width // 2, height // 8)
             time.sleep(1)
         return found
 
@@ -288,7 +286,7 @@ class Walk:
         card = next((n for n in look() if n.id.endswith("/snapshot") and n.says("paapeOS")), None)
         if card:
             middle, height = (card.left + card.right) // 2, card.bottom - card.top
-            swipe(middle, card.top + height // 2, middle, 0, 120)
+            drag(middle, card.top + height // 2, middle, 1)
             time.sleep(1)
         return not shell(f"pidof {PACKAGE}").strip()
 
