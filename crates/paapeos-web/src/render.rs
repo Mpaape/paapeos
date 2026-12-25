@@ -1389,6 +1389,7 @@ mod tests {
                 meters: vec![paapeos_core::presentation::ui::Meter {
                     label: "How far".into(),
                     percent: Some(60.0),
+                    ..Default::default()
                 }],
                 ..Card::default()
             }];
