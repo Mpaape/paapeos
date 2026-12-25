@@ -1,8 +1,8 @@
 //! Signing in with a name and a password (ADR 89): the form of the sign-in
 //! page, the same for a program, and the page where a user chooses theirs.
 
-use crate::auth::{device_hint, device_label, Caller, Collected, OpenError};
-use crate::controllers::device::{from_this_site, no_longer_waits, origin_of};
+use crate::auth::{device_hint, device_label, Caller, Collected, OpenError, PASSWORD_FRESH};
+use crate::controllers::device::{from_this_site, no_longer_waits, origin_of, place_of};
 use crate::controllers::pages::expired;
 use crate::controllers::session::{entrance, Entrance};
 use crate::controllers::sso;
@@ -21,10 +21,6 @@ use serde::Deserialize;
 
 /// Where a user chooses their password.
 pub(crate) const PASSWORD_PATH: &str = "/password";
-/// For how long after signing in a user may choose another password without
-/// typing the one they have: long enough for who forgot it and came in some
-/// other way.
-const FRESH: u64 = 15 * 60;
 /// The largest body a program signs in with.
 const BODY: usize = 4096;
 
@@ -290,7 +286,7 @@ async fn choose<'a>(state: &Shared, caller: &'a Caller) -> Option<(Choose, &'a P
             .auth
             .age_of(session)
             .await
-            .is_some_and(|age| age <= FRESH);
+            .is_some_and(|age| age < PASSWORD_FRESH);
     let how = match (has, fresh) {
         (false, _) => Choose::First,
         (true, true) => Choose::Another,
@@ -359,6 +355,7 @@ pub(crate) async fn choose_password(
     };
     let next = form.next.as_deref().map(safe_local_path);
     let mut wrong = None;
+    let mut current = None;
     if how == Choose::Change {
         let place = sso::place(&state, &headers, peer);
         let right = state
@@ -366,7 +363,10 @@ pub(crate) async fn choose_password(
             .by_password(&principal.name, &form.current, &place, time::now_unix())
             .await;
         wrong = match right {
-            Ok(Some(_)) => None,
+            Ok(Some((_, checked))) => {
+                current = Some(checked);
+                None
+            }
             Ok(None) => Some((view::Field::Current, PasswordError::Common)),
             Err(error) => Some((view::Field::Current, error)),
         };
@@ -379,6 +379,7 @@ pub(crate) async fn choose_password(
                 &principal.name,
                 &form.password,
                 caller.session.as_deref(),
+                current.as_ref(),
             )
             .await;
         match set {

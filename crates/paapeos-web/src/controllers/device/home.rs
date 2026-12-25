@@ -83,6 +83,9 @@ fn told(cx: &views::Ctx<'_>, error: &DeviceLoginError) -> Response {
             "first_day",
             &first_day_words(cx, *day),
         ),
+        DeviceLoginError::Refused(DeviceError::NeedsProof) => {
+            refused(StatusCode::FORBIDDEN, "proof", cx.t("approve.needs_proof"))
+        }
         DeviceLoginError::Refused(DeviceError::TooMany { retry_after }) => refused(
             StatusCode::TOO_MANY_REQUESTS,
             "too_many",
@@ -174,6 +177,9 @@ fn drawn(
         "digits": waiting.digits,
         // A program shows eight letters where it shows no digits.
         "letters": program,
+        // Where the approver confirms who they are first, and comes back.
+        "prove": gate_view::proof_first(cx, &request)
+            .map(|url| json!({ "url": url, "text": cx.t("auth.prove") })),
         // It opened the address this very session shows.
         "added": waiting.offered_by.as_deref() == Some(session),
         // A program is changed on its page, with what it may read.

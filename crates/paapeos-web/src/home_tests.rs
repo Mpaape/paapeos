@@ -672,6 +672,51 @@ async fn a_device_let_in_today_neither_makes_administrators_nor_removes_older_de
     assert_eq!(offered.status, StatusCode::OK);
 }
 
+/// Five minutes after who answers proved who they are, a program that may act
+/// has the way to the proof in the place of its code, and an answer without it
+/// spends nothing.
+#[tokio::test]
+async fn a_program_that_may_act_shows_the_way_to_the_proof_first() {
+    use paapeos_core::ports::SessionStore;
+    let roster = format!("{PEOPLE}\n[people.leo]\nrole = \"operator\"\n");
+    let (server, phone, store) = house(&roster).await;
+    let home = Home::of(&server, &phone).await;
+    let asked = "client_id=paapeos&device_name=laptop&name=leo";
+    let asked = call(&server, "POST", "/api/v1/device/code", &[FORM], asked).await;
+    let code = asked.json()["user_code"].as_str().unwrap().to_string();
+    let signed_in = |ago: u64| {
+        let store = store.clone();
+        async move {
+            let mut record = store.sessions().await.unwrap().remove(0);
+            record.created_at = paapeos_core::model::time::now_unix() - ago;
+            let at = record.version;
+            assert!(store.save(&record, Some(at)).await.unwrap());
+        }
+    };
+    let request = || async { home.look().await["requests"][0].clone() };
+    let now = request().await;
+    assert_eq!(
+        (&now["role"], &now["prove"]),
+        (&json!("operator"), &Value::Null)
+    );
+    signed_in(301).await;
+    let now = request().await;
+    let id = now["id"].as_str().unwrap();
+    let way = format!(
+        "/login?why=prove&next={}",
+        percent_encode(&format!("/device?code={id}&who=person%3Aleo&role=operator"))
+    );
+    assert_eq!(now["prove"]["url"], way.as_str());
+    assert!(now["how"].as_str().unwrap().starts_with("Confirm first"));
+    let early = home.answer(id, json!({ "answer": code })).await;
+    assert_eq!(early.status, StatusCode::FORBIDDEN, "{}", early.body);
+    assert_eq!(early.json()["code"], "proof");
+    signed_in(0).await;
+    assert_eq!(request().await["prove"], Value::Null);
+    let given = home.answer(id, json!({ "answer": code })).await;
+    assert_eq!(given.status, StatusCode::OK, "{}", given.body);
+}
+
 /// The device an administrator's or a viewer's invitation lets in ends with the
 /// session that made it: one redeemed after that session is gone would have
 /// nothing left to end with.

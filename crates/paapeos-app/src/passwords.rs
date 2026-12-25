@@ -139,6 +139,21 @@ struct Kept {
     /// server's own command. Undoing that one takes it back.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     came_of: Option<String>,
+    /// Whether all that said who chose it was a cookie ([`Chosen::unproven`]).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    unproven: bool,
+}
+
+/// Where a password is chosen from.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct Chosen<'a> {
+    /// The approval that its session came of; none for the server's own
+    /// command.
+    pub came_of: Option<&'a str>,
+    /// Whether whoever chose it had not proved who they are: such a password
+    /// signs its user in, and confirms nothing. Else a copy of a cookie would
+    /// choose the proof it is asked for.
+    pub unproven: bool,
 }
 
 /// The password that was looked at and was right, or was just set. It says
@@ -149,6 +164,9 @@ pub struct Checked {
     hash: String,
     /// The approval it came of, and so does the session it opens.
     pub came_of: Option<String>,
+    /// Whether it confirms nothing ([`Chosen::unproven`]), nor does the
+    /// session it opens.
+    pub unproven: bool,
 }
 
 impl std::fmt::Debug for Checked {
@@ -170,8 +188,9 @@ struct Tries {
 pub struct Passwords {
     state: Arc<dyn StateStore>,
     audit: Arc<dyn AuditLog>,
-    /// Who has one, by name, with the generation it is of.
-    holders: RwLock<BTreeMap<String, u64>>,
+    /// Who has one, by name, with the generation it is of, and whether it
+    /// confirms who they are.
+    holders: RwLock<BTreeMap<String, (u64, bool)>>,
     /// Attempts by address and by name.
     tries: Mutex<HashMap<String, Tries>>,
     turns: Semaphore,
@@ -207,7 +226,7 @@ impl Passwords {
                 continue;
             };
             if let Some(kept) = self.kept(name).await? {
-                found.insert(name.to_string(), kept.generation);
+                found.insert(name.to_string(), (kept.generation, !kept.unproven));
             }
         }
         *self.holders.write().unwrap_or_else(PoisonError::into_inner) = found;
@@ -223,8 +242,16 @@ impl Passwords {
     /// Whether `who` has one.
     #[must_use]
     pub fn has(&self, who: Holder<'_>) -> bool {
+        self.confirms(who).is_some()
+    }
+
+    /// Whether the one of `who` confirms who they are; `None` when they have
+    /// none.
+    #[must_use]
+    pub fn confirms(&self, who: Holder<'_>) -> Option<bool> {
         let holders = self.holders.read().unwrap_or_else(PoisonError::into_inner);
-        holders.get(who.name) == Some(&who.generation)
+        let (generation, confirms) = holders.get(who.name)?;
+        (*generation == who.generation).then_some(*confirms)
     }
 
     async fn kept(&self, name: &str) -> Result<Option<Kept>, PasswordError> {
@@ -265,6 +292,7 @@ impl Passwords {
         let checked = kept.map(|kept| Checked {
             hash: kept.hash,
             came_of: kept.came_of,
+            unproven: kept.unproven,
         });
         let hash = match &checked {
             Some(checked) => checked.hash.clone(),
@@ -413,8 +441,8 @@ impl Passwords {
         Ok(())
     }
 
-    /// Makes `password` the one of `who`, by the word of `by`, at `now`.
-    /// `came_of` is the approval that the session it is chosen from came of.
+    /// Makes `password` the one of `who`, by the word of `by`, chosen `from`
+    /// there, at `now`.
     ///
     /// # Errors
     ///
@@ -425,9 +453,10 @@ impl Passwords {
         by: &str,
         who: Holder<'_>,
         password: &str,
-        came_of: Option<&str>,
+        from: Chosen<'_>,
         now: u64,
     ) -> Result<Checked, PasswordError> {
+        let Chosen { came_of, unproven } = from;
         Self::may_be(who, password)?;
         let hash = self.hash(password).await?;
         let kept = Kept {
@@ -435,6 +464,7 @@ impl Passwords {
             generation: who.generation,
             set_at: now,
             came_of: came_of.map(str::to_string),
+            unproven,
         };
         let bytes = serde_json::to_vec(&kept)
             .map_err(|error| PasswordError::Unavailable(error.to_string()))?;
@@ -452,10 +482,11 @@ impl Passwords {
         self.holders
             .write()
             .unwrap_or_else(PoisonError::into_inner)
-            .insert(who.name.to_string(), who.generation);
+            .insert(who.name.to_string(), (who.generation, !unproven));
         Ok(Checked {
             hash,
             came_of: came_of.map(str::to_string),
+            unproven,
         })
     }
 
@@ -544,6 +575,18 @@ mod tests {
         generation: 0,
     };
     const GOOD: &str = "a long walk home";
+    /// By somebody who proved who they are, under no approval.
+    const CHOSEN: Chosen<'static> = Chosen {
+        came_of: None,
+        unproven: false,
+    };
+
+    fn of(approval: &str) -> Chosen<'_> {
+        Chosen {
+            came_of: Some(approval),
+            ..CHOSEN
+        }
+    }
 
     fn passwords(store: &Arc<MemoryStore>) -> Passwords {
         Passwords::new(store.clone(), store.clone())
@@ -559,7 +602,7 @@ mod tests {
             .await
             .unwrap()
             .is_none());
-        passwords.set("ana", ANA, GOOD, None, 1).await.unwrap();
+        passwords.set("ana", ANA, GOOD, CHOSEN, 1).await.unwrap();
         assert!(passwords.any([ANA]) && passwords.has(ANA));
         assert!(passwords
             .right(Some(ANA), "ana", GOOD, "p", 1)
@@ -596,7 +639,7 @@ mod tests {
             .is_some());
         // Changed: the one before opens nothing.
         after
-            .set("ana", ANA, "another long walk", None, 3)
+            .set("ana", ANA, "another long walk", CHOSEN, 3)
             .await
             .unwrap();
         assert!(after
@@ -611,7 +654,7 @@ mod tests {
     async fn who_has_none_and_nobody_take_the_work_of_a_wrong_password() {
         let store = Arc::<MemoryStore>::default();
         let passwords = passwords(&store);
-        passwords.set("ana", ANA, GOOD, None, 1).await.unwrap();
+        passwords.set("ana", ANA, GOOD, CHOSEN, 1).await.unwrap();
         let kept = passwords.kept("ana").await.unwrap().unwrap().hash;
         let nobody = passwords.nobody().await.unwrap();
         // `$argon2id$v=19$m=19456,t=2,p=1$` is what it costs.
@@ -636,7 +679,7 @@ mod tests {
     async fn another_user_of_a_freed_name_does_not_inherit_it() {
         let store = Arc::<MemoryStore>::default();
         let passwords = passwords(&store);
-        passwords.set("ana", ANA, GOOD, None, 1).await.unwrap();
+        passwords.set("ana", ANA, GOOD, CHOSEN, 1).await.unwrap();
         let another = Holder {
             generation: 4,
             ..ANA
@@ -653,7 +696,7 @@ mod tests {
     async fn an_attempt_too_many_is_refused_before_it_is_looked_at() {
         let store = Arc::<MemoryStore>::default();
         let passwords = passwords(&store);
-        passwords.set("ana", ANA, GOOD, None, 0).await.unwrap();
+        passwords.set("ana", ANA, GOOD, CHOSEN, 0).await.unwrap();
         for _ in 1..TRIES_PER_PLACE {
             passwords
                 .count("place a", "user ana", true, 100)
@@ -718,7 +761,7 @@ mod tests {
         let store = Arc::<MemoryStore>::default();
         let passwords = passwords(&store);
         let bo = Holder { name: "bo", ..ANA };
-        passwords.set("ana", ANA, GOOD, None, 0).await.unwrap();
+        passwords.set("ana", ANA, GOOD, CHOSEN, 0).await.unwrap();
         for place in 0..TRIES_PER_USER {
             let place = format!("place near {place}");
             passwords.count(&place, "user bo", true, 100).unwrap();
@@ -782,7 +825,7 @@ mod tests {
         let store = Arc::<MemoryStore>::default();
         let passwords = passwords(&store);
         let take = || passwords.take_back("ops", "ana", "a1", 90);
-        let set = passwords.set("ana", ANA, GOOD, Some("a1"), 60).await;
+        let set = passwords.set("ana", ANA, GOOD, of("a1"), 60).await;
         assert_eq!(set.unwrap().came_of.as_deref(), Some("a1"));
         // The session it opens is told of it, also after a restart.
         let after = Passwords::new(store.clone(), store.clone());
@@ -795,8 +838,8 @@ mod tests {
         assert!(right.unwrap().is_none() && store.get("password/ana").await.unwrap().is_none());
         assert_eq!(take().await.unwrap(), (false, Ok(())), "once");
         // One that came of another approval, or of none, stays.
-        for came_of in [Some("a2"), None] {
-            passwords.set("x", ANA, GOOD, came_of, 60).await.unwrap();
+        for from in [of("a2"), CHOSEN] {
+            passwords.set("x", ANA, GOOD, from, 60).await.unwrap();
             assert_eq!(take().await.unwrap(), (false, Ok(())));
             assert!(passwords.has(ANA));
         }
@@ -806,12 +849,37 @@ mod tests {
             .any(|event| event.action == TAKEN_BACK_ACTION && event.actor == "ops"));
     }
 
+    /// It is remembered with the password, and across a restart; one kept
+    /// before that was asked goes on confirming who its user is.
+    #[tokio::test]
+    async fn a_password_that_a_cookie_chose_confirms_nothing() {
+        let store = Arc::<MemoryStore>::default();
+        let passwords = passwords(&store);
+        assert_eq!(passwords.confirms(ANA), None);
+        let by_cookie = Chosen {
+            unproven: true,
+            ..CHOSEN
+        };
+        for (from, confirms) in [(by_cookie, false), (CHOSEN, true)] {
+            passwords.set("ana", ANA, GOOD, from, 1).await.unwrap();
+            let after = Passwords::new(store.clone(), store.clone());
+            after.load().await.unwrap();
+            for passwords in [&passwords, &after] {
+                assert_eq!(passwords.confirms(ANA), Some(confirms));
+                let right = passwords.right(Some(ANA), "ana", GOOD, "p", 2).await;
+                assert_eq!(right.unwrap().unwrap().unproven, !confirms);
+            }
+        }
+        let kept = store.get("password/ana").await.unwrap().unwrap();
+        assert!(!String::from_utf8(kept).unwrap().contains("unproven"));
+    }
+
     #[tokio::test]
     async fn a_password_withdrawn_is_the_one_that_was_set_and_no_other() {
         let store = Arc::<MemoryStore>::default();
         let passwords = passwords(&store);
-        let first = passwords.set("ana", ANA, GOOD, None, 1).await.unwrap();
-        let second = passwords.set("ana", ANA, GOOD, None, 2).await.unwrap();
+        let first = passwords.set("ana", ANA, GOOD, CHOSEN, 1).await.unwrap();
+        let second = passwords.set("ana", ANA, GOOD, CHOSEN, 2).await.unwrap();
         passwords.withdraw("ana", &first, 3).await.unwrap();
         assert!(passwords.has(ANA), "another was set meanwhile");
         passwords.withdraw("ana", &second, 3).await.unwrap();
@@ -822,7 +890,7 @@ mod tests {
     async fn who_set_it_is_recorded_and_never_what() {
         let store = Arc::<MemoryStore>::default();
         let passwords = passwords(&store);
-        passwords.set("server", ANA, GOOD, None, 1).await.unwrap();
+        passwords.set("server", ANA, GOOD, CHOSEN, 1).await.unwrap();
         let events = AuditLog::recent(&*store, 10).await.unwrap();
         assert_eq!(events.len(), 1);
         assert_eq!(

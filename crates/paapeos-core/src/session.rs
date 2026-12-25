@@ -352,6 +352,12 @@ pub struct SessionRecord {
     /// one was chosen on a device that somebody let in (ADR 89).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub password_of: Option<String>,
+    /// Whether all that ever said whose it is was a browser's cookie, which
+    /// may be a copy: it was opened with a password that such a browser
+    /// chose, or let in by one (ADR 89). It confirms who its holder is no
+    /// more than that cookie does.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub unproven: bool,
     /// Whether its approval was undone: it is kept for a day, identifies
     /// nobody and is in no list, so that its device can be told.
     #[serde(default)]
@@ -805,6 +811,7 @@ mod tests {
             locked_at: None,
             approval: None,
             password_of: None,
+            unproven: false,
             undone: false,
             never_approves: false,
             secrets: SessionSecrets::new(digest(9), 0),

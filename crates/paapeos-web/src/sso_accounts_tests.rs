@@ -48,7 +48,10 @@ fn lab(people: &str, more: &str) -> Lab {
     let service = Service::new(Providers::default(), Vec::new(), Duration::from_millis(200))
         .with_audit(store.clone());
     let mut state = state_from(&format!("{OIDC}{more}"), &store, &fake, true, service);
-    state.auth = state.auth.with_credentials(store.clone(), store.clone());
+    state.auth = state
+        .auth
+        .with_credentials(store.clone(), store.clone())
+        .with_passwords(store.clone(), store.clone());
     let auth = state.auth.clone();
     let lab = Lab {
         server: router(state),
@@ -410,12 +413,17 @@ async fn a_provider_that_cannot_confirm_is_not_said_to() {
     assert_eq!(pressed.status, StatusCode::FORBIDDEN);
     assert!(pressed.header("refresh").is_empty());
     assert!(pressed.body.contains(sentence));
-    // Letting a device in asks for its code, not for a proof (ADR 86).
+    // Letting a program in asks for its code, and for a proof only when it may
+    // act (ADR 86, 89).
     let (user_code, _) = ask_device(&lab.server).await;
     let (page, csrf) = approval_page(&lab.server, &browser, &user_code).await;
     assert!(!page.body.contains(sentence), "{}", page.body);
     assert!(page.body.contains("name=\"typed\""));
-    let approved = approve_operator(&lab.server, &browser, &user_code, &csrf).await;
+    let refused = approve_operator(&lab.server, &browser, &user_code, &csrf).await;
+    assert_eq!(refused.status, StatusCode::FORBIDDEN, "{}", refused.body);
+    let asked = format!("code={user_code}&typed={user_code}&role=viewer&csrf={csrf}");
+    let headers = [("cookie", browser.as_str()), FORM];
+    let approved = call(&lab.server, "POST", "/device", &headers, &asked).await;
     assert_eq!(approved.status, StatusCode::OK, "{}", approved.body);
 }
 
@@ -552,6 +560,17 @@ async fn only_a_proof_just_given_makes_a_cookie_more_than_a_copy() {
     assert!(!alone(there.clone(), 0).await);
     assert!(!alone(there.clone(), 290).await);
     assert!(alone(there.clone(), 301).await);
+    // Their password, for five minutes: the one the server gave them.
+    let set = lab
+        .auth
+        .set_password("server", "ana", "a long walk home", None, None);
+    assert!(set.await.unwrap());
+    let typed = "name=ana&password=a+long+walk+home&next=/";
+    let typed = call(&lab.server, "POST", "/login", &[FORM], typed).await;
+    let typed = pair(&typed.set_cookie(auth::SESSION_COOKIE).unwrap());
+    assert!(!alone(typed.clone(), 0).await);
+    assert!(!alone(typed.clone(), 290).await);
+    assert!(alone(typed, 301).await);
     // A browser approved from another one is a cookie and nothing more, also
     // when that one had just proved who it is.
     let headers = [FORM, ("user-agent", PHONE)];

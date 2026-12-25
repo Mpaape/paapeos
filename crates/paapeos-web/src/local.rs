@@ -245,7 +245,7 @@ async fn approved(state: &Shared, body: ApproveBody) -> Response {
 async fn password(state: &Shared, body: PasswordBody) -> Response {
     let set = state
         .auth
-        .set_password(SERVER, &body.user, &body.password, None)
+        .set_password(SERVER, &body.user, &body.password, None, None)
         .await;
     match set {
         Ok(true) => StatusCode::NO_CONTENT.into_response(),

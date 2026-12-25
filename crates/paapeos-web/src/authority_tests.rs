@@ -11,6 +11,7 @@ use paapeos_core::settings::{Policy, Version};
 
 const DAY: u64 = 86_400;
 const VIC: &str = "[people.vic]\nrole = \"viewer\"\n";
+const GOOD: &str = "a long walk home";
 
 /// Puts the people of a saved change in place, as the composition root does.
 struct Applies(Auth);
@@ -144,12 +145,28 @@ impl Lab {
         }
     }
 
-    /// The bearer token of a program `cookie`'s holder lets in as an
-    /// operator: the code typed is all it asks for.
+    /// The bearer token of a program `cookie`'s holder, who proved just now
+    /// who they are, lets in as an operator.
     async fn operator_program(&self, cookie: &str) -> String {
         let collected = approve_device(&self.server, cookie).await;
-        let token = collected.json()["access_token"].clone();
-        format!("Bearer {}", token.as_str().expect(&collected.body))
+        bearer(&collected)
+    }
+
+    /// The server's own command gives `name` a password, which confirms who
+    /// they are, and they sign in with it.
+    async fn proves(&self, name: &str) -> String {
+        let set = self.auth.set_password("server", name, GOOD, None, None);
+        assert!(set.await.unwrap());
+        self.types(name, GOOD).await
+    }
+
+    /// A browser that signs in as `name` with `password`.
+    async fn types(&self, name: &str, password: &str) -> String {
+        let headers = [FORM, ("user-agent", PHONE)];
+        let typed = format!("name={name}&password={}&next=/", encode(password));
+        let entered = call(&self.server, "POST", "/login", &headers, &typed).await;
+        let session = entered.set_cookie(auth::SESSION_COOKIE);
+        pair(&session.unwrap_or_else(|| panic!("in: {}", entered.body)))
     }
 
     /// A browser that `cookie`'s holder lets in, for `who` as `role`.
@@ -207,6 +224,12 @@ impl Lab {
     }
 }
 
+/// The bearer token in `collected`.
+fn bearer(collected: &Answer) -> String {
+    let token = collected.json()["access_token"].clone();
+    format!("Bearer {}", token.as_str().expect(&collected.body))
+}
+
 /// An account is a way in that nothing done to a device takes back (ADR 84):
 /// one that was let in today gives none, to a new member either.
 #[tokio::test]
@@ -222,25 +245,215 @@ async fn a_device_let_in_today_gives_nobody_an_account() {
         .await;
     assert_eq!(refused.status, StatusCode::FORBIDDEN, "{}", refused.body);
     assert!(refused.body.contains("why=prove"), "{}", refused.body);
-    let program = lab.operator_program(&browser).await;
+    let program = lab.operator_program(&lab.proves("ana").await).await;
     let given = lab.act(By::Program(&program), "people_add", eve).await;
     assert_eq!(given.status, StatusCode::FORBIDDEN, "{}", given.body);
 }
 
 /// Nor does a program later, when all that ever said whose it is was the
-/// cookie of whoever approved it.
+/// cookie of a browser, which may be a copy: not let in by an approval as an
+/// administrator, and worth no more than that cookie when it came in by an
+/// invitation, or with a password that the cookie chose.
 #[tokio::test]
-#[ignore = "to be decided: a program is not asked for the proof its approver was not asked for"]
 async fn a_program_a_cookie_let_in_gives_nobody_an_account() {
     let lab = with_settings(PEOPLE).await;
     let browser = lab.ana().await;
-    let program = lab.operator_program(&browser).await;
-    lab.ages(DAY + 1).await;
+    let json_type = ("content-type", "application/json");
+    let mut programs = Vec::new();
+
+    let (user_code, device_code) = ask_device(&lab.server).await;
+    let (_, csrf) = approval_page(&lab.server, &browser, &user_code).await;
+    let refused = approve_operator(&lab.server, &browser, &user_code, &csrf).await;
+    assert_eq!(refused.status, StatusCode::FORBIDDEN, "{}", refused.body);
+    assert!(refused.body.contains("why=prove"), "{}", refused.body);
+    // As a viewer it is let in: it changes nothing.
+    let asked = format!("code={user_code}&typed={user_code}&role=viewer&csrf={csrf}");
+    let headers = [("cookie", browser.as_str()), FORM];
+    let approved = call(&lab.server, "POST", "/device", &headers, &asked).await;
+    assert_eq!(approved.status, StatusCode::OK, "{}", approved.body);
+    programs.push((
+        "approved",
+        bearer(&collect(&lab.server, &device_code).await),
+    ));
+
+    let ana = Principal {
+        name: "ana".into(),
+        role: Role::Operator,
+    };
+    let session = browser
+        .split_once('=')
+        .unwrap()
+        .1
+        .split_once('.')
+        .unwrap()
+        .0;
+    let invited = lab
+        .auth
+        .invite_person_with_session(&ana, session, "ana", false);
+    let ticket = json!({ "ticket": invited.await.unwrap().0 }).to_string();
+    let path = "/api/v1/device/enrol";
+    let entered = call(&lab.server, "POST", path, &[json_type], &ticket).await;
+    programs.push(("invited", bearer(&entered)));
+
+    let headers = [("cookie", browser.as_str()), FORM];
+    let chosen = format!("csrf={csrf}&password={}", encode(GOOD));
+    let chosen = call(&lab.server, "POST", "/password", &headers, &chosen).await;
+    assert_eq!(chosen.status, StatusCode::SEE_OTHER, "{}", chosen.body);
+    let typed = json!({ "name": "ana", "password": GOOD }).to_string();
+    let path = "/api/v1/session/password";
+    let entered = call(&lab.server, "POST", path, &[json_type], &typed).await;
+    programs.push(("with that password", bearer(&entered)));
+    // Nor is a browser that comes in with it more than that cookie.
+    let copy = lab.types("ana", GOOD).await;
+    let (_, csrf) = approval_page(&lab.server, &copy, &ask_device(&lab.server).await.0).await;
+    let user_code = ask_device(&lab.server).await.0;
+    let refused = approve_operator(&lab.server, &copy, &user_code, &csrf).await;
+    assert_eq!(refused.status, StatusCode::FORBIDDEN, "{}", refused.body);
+
     let more = json!({
         "name": "ana", "accounts": ["ana@example.com", "eve@example.net"], "version": 0,
     });
-    let given = lab.act(By::Program(&program), "people_set", more).await;
+    let helper = json!({ "name": "helper", "kind": "agent", "role": "operator" }).to_string();
+    let given = lab
+        .act(By::Browser(&copy), "people_set", more.clone())
+        .await;
     assert_eq!(given.status, StatusCode::FORBIDDEN, "{}", given.body);
+    lab.ages(DAY + 1).await;
+    for (how, program) in programs {
+        let given = lab
+            .act(By::Program(&program), "people_set", more.clone())
+            .await;
+        assert_eq!(given.status, StatusCode::FORBIDDEN, "{how}: {}", given.body);
+        let headers = [("authorization", program.as_str()), json_type];
+        let issued = call(
+            &lab.server,
+            "POST",
+            "/api/v1/credentials",
+            &headers,
+            &helper,
+        )
+        .await;
+        assert_eq!(
+            issued.status,
+            StatusCode::FORBIDDEN,
+            "{how}: {}",
+            issued.body
+        );
+    }
+    // One let in by who had proved who they are does, after its first day.
+    let program = lab.operator_program(&lab.proves("ana").await).await;
+    lab.ages(DAY + 1).await;
+    let given = lab.act(By::Program(&program), "people_set", more).await;
+    assert_eq!(given.status, StatusCode::OK, "{}", given.body);
+}
+
+/// The password that the page asks first, and that is typed there, is a proof
+/// for five minutes, as a token is.
+#[tokio::test]
+async fn a_password_confirms_who_is_there_as_a_token_does() {
+    let lab = with_settings(PEOPLE).await;
+    let browser = lab.proves("ana").await;
+    lab.ages(301).await;
+    let page = |cookie: String, path: String| {
+        let server = lab.server.clone();
+        async move { call(&server, "GET", &path, &[("cookie", cookie.as_str())], "").await }
+    };
+    let (user_code, _) = ask_device(&lab.server).await;
+    let request = format!("/device?code={user_code}&who=me&role=operator&name=laptop");
+    let asked = page(browser.clone(), request).await.body;
+    assert!(
+        !asked.contains("name=\"typed\""),
+        "no code before it: {asked}"
+    );
+    assert!(asked.contains("the program gets full access"), "{asked}");
+    let way = asked.split("href=\"/login?why=prove").nth(1).expect(&asked);
+    let way = way.split('"').next().unwrap().replace("&amp;", "&");
+    let asked = page(browser.clone(), format!("/login?why=prove{way}"))
+        .await
+        .body;
+    let field = asked.find("name=\"password\"").expect(&asked);
+    for other in ["/login/sso", "with=token", "with=server"] {
+        assert!(
+            asked.find(other).is_none_or(|at| at > field),
+            "{other}: {asked}"
+        );
+    }
+    assert!(asked.contains("name=\"name\" value=\"ana\""), "{asked}");
+    let next = asked.split("name=\"next\" value=\"").nth(1).unwrap();
+    let next = next.split('"').next().unwrap().replace("&amp;", "&");
+    assert!(
+        next.contains("role=operator&name=laptop"),
+        "as it was set: {next}"
+    );
+
+    let typed = format!("name=ana&password={}&next={}", encode(GOOD), encode(&next));
+    let headers = [FORM, ("cookie", browser.as_str())];
+    let entered = call(&lab.server, "POST", "/login", &headers, &typed).await;
+    assert_eq!(entered.status, StatusCode::SEE_OTHER, "{}", entered.body);
+    assert!(entered.header("location").starts_with(&next));
+    let proved = pair(&entered.set_cookie(auth::SESSION_COOKIE).unwrap());
+    // A copy of the cookie of before is worth nothing.
+    assert!(lab.name(&browser).await.is_null());
+    let (shown, csrf) = approval_page(&lab.server, &proved, &user_code).await;
+    assert!(shown.body.contains("name=\"typed\""), "{}", shown.body);
+    let issue = || lab.issue(&proved, "");
+    assert_eq!(issue().await.status, StatusCode::CREATED);
+    let approved = approve_operator(&lab.server, &proved, &user_code, &csrf).await;
+    assert_eq!(approved.status, StatusCode::OK, "{}", approved.body);
+
+    lab.ages(301).await;
+    let (user_code, _) = ask_device(&lab.server).await;
+    let refused = approve_operator(&lab.server, &proved, &user_code, &csrf).await;
+    assert_eq!(refused.status, StatusCode::FORBIDDEN, "{}", refused.body);
+    assert_eq!(issue().await.status, StatusCode::FORBIDDEN);
+    // It was no answer: the request waits, and is approved after the proof.
+    let again = lab.types("ana", GOOD).await;
+    let (_, csrf) = approval_page(&lab.server, &again, &user_code).await;
+    let approved = approve_operator(&lab.server, &again, &user_code, &csrf).await;
+    assert_eq!(approved.status, StatusCode::OK, "{}", approved.body);
+}
+
+/// A password is the proof it was chosen with: with none, the page asks for
+/// another way, and it confirms from the one chosen after that on.
+#[tokio::test]
+async fn a_password_that_a_cookie_chose_is_asked_as_no_proof() {
+    const OTHER: &str = "another long walk";
+    let lab = with_settings(PEOPLE).await;
+    let browser = lab.ana().await;
+    let chooses = |cookie: String, sent: String| {
+        let server = lab.server.clone();
+        async move {
+            let page = [("cookie", cookie.as_str())];
+            let page = call(&server, "GET", "/sessions", &page, "").await;
+            let csrf = page.body.split("name=\"csrf\" value=\"").nth(1).unwrap();
+            let headers = [FORM, ("cookie", cookie.as_str())];
+            let sent = format!("csrf={}&{sent}", &csrf[..64]);
+            let set = call(&server, "POST", "/password", &headers, &sent).await;
+            assert_eq!(set.status, StatusCode::SEE_OTHER, "{}", set.body);
+        }
+    };
+    let asked = |cookie: String| {
+        let server = lab.server.clone();
+        async move {
+            let headers = [("cookie", cookie.as_str())];
+            let page = call(&server, "GET", "/login?why=prove", &headers, "").await;
+            page.body.contains("name=\"password\"")
+        }
+    };
+    chooses(browser.clone(), format!("password={}", encode(GOOD))).await;
+    assert!(!asked(browser.clone()).await, "it confirms nothing");
+    // Nor does another one in its place, by whoever knows only that one.
+    let copy = lab.types("ana", GOOD).await;
+    lab.ages(16 * 60).await;
+    let sent = format!("current={}&password={}", encode(GOOD), encode(OTHER));
+    chooses(copy.clone(), sent).await;
+    assert!(!asked(copy).await);
+    // The one chosen a moment after a token was typed does.
+    let owner = format!("token={OPERATOR}&next=/");
+    let owner = call(&lab.server, "POST", "/login", &[FORM], &owner).await;
+    let owner = pair(&owner.set_cookie(auth::SESSION_COOKIE).unwrap());
+    chooses(owner.clone(), format!("password={}", encode(GOOD))).await;
+    assert!(asked(owner).await);
 }
 
 #[tokio::test]

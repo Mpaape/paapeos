@@ -302,7 +302,7 @@ async fn an_approval_that_cannot_be_noted_lets_nobody_in_until_it_can() {
         auth
     };
     let raw = both_tokens();
-    let server = server_that(&store, &raw, whole, MORE, Providers::default(), true).await;
+    let server = server_of(&store, &raw, whole, MORE, Providers::default()).await;
     let within = within.unwrap();
     let lab = Lab {
         server,

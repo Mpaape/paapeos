@@ -43,7 +43,9 @@ use paapeos_app::device_login::{
     Poll, Redeemer, Redeeming, Waiting, Whom,
 };
 use paapeos_app::forward_auth::Passes;
-use paapeos_app::passwords::{Checked as CheckedPassword, Holder, PasswordError, Passwords};
+use paapeos_app::passwords::{
+    Checked as CheckedPassword, Chosen, Holder, PasswordError, Passwords,
+};
 use paapeos_app::sessions::{
     Checked, FirstDay, NewSession, Policy, Renewal, SessionError, Sessions, SignedOut, Unlocked,
     FIRST_DAY,
@@ -93,6 +95,11 @@ const DEVICE_LOGIN_GRACE: u64 = 15 * 60;
 /// How many events of the audit log are read, once, to find an administrator
 /// who came before that was noted.
 const AUDIT_READ: usize = 100_000;
+
+/// For how long after signing in a user may choose another password without
+/// typing the one they have: long enough for who forgot it and came in some
+/// other way.
+pub(crate) const PASSWORD_FRESH: u64 = 15 * 60;
 
 /// The state store's note that an administrator has signed in once: the
 /// server is set up from then on.
@@ -331,7 +338,8 @@ pub struct Caller {
     /// do yet (ADR 86).
     pub first_day: Option<FirstDay>,
     /// Whether all that is known of the caller is the cookie of a session
-    /// whose holder did not prove who they are in the last five minutes.
+    /// whose holder did not prove who they are in the last five minutes, or
+    /// the credential of a program that such a cookie let in.
     pub cookie_alone: bool,
 }
 
@@ -1266,15 +1274,24 @@ impl Auth {
         Ok(person.cloned().zip(right))
     }
 
+    /// Whether the password of the user `name` confirms who they are; `None`
+    /// when they have none, or none is asked for here.
+    pub(crate) fn password_confirms(&self, name: &str) -> Option<bool> {
+        let passwords = self.passwords.as_ref().filter(|_| self.takes_passwords())?;
+        let roster = self.roster.read().ok()?;
+        passwords.confirms(holder_in(&roster, name)?)
+    }
+
     /// Makes `password` the one of the user `name`, by the word of `by`, from
-    /// the session `session` when one chose it. `false` when nobody has that
-    /// name.
+    /// the session `session` when one chose it, whose holder gave the
+    /// `current` one when it was asked. `false` when nobody has that name.
     pub(crate) async fn set_password(
         &self,
         by: &str,
         name: &str,
         password: &str,
         session: Option<&str>,
+        current: Option<&CheckedPassword>,
     ) -> Result<bool, PasswordError> {
         let passwords = self
             .passwords
@@ -1289,9 +1306,19 @@ impl Auth {
             Some(id) => Some(self.record_of(id).await.ok_or_else(ended)?),
             None => None,
         };
-        let came_of = from.as_ref().and_then(SessionRecord::came_of);
         let now = time::now_unix();
-        let set = passwords.set(by, holder, password, came_of, now).await?;
+        // The one they had says who chooses another, and so does a proof
+        // with which this session was opened a moment ago. A cookie does not.
+        let proved = current.is_some_and(|current| !current.unproven)
+            || from.as_ref().is_none_or(|record| {
+                now < record.created_at.saturating_add(PASSWORD_FRESH)
+                    && self.just_proved(record, record.created_at)
+            });
+        let chosen = Chosen {
+            came_of: from.as_ref().and_then(SessionRecord::came_of),
+            unproven: !proved,
+        };
+        let set = passwords.set(by, holder, password, chosen, now).await?;
         // It took a moment to keep: the session may have been undone
         // meanwhile, and then so is what was chosen from it.
         if let Some(id) = session {
@@ -1338,6 +1365,7 @@ impl Auth {
                     owner_generation: None,
                     approval: None,
                     password_of: checked.came_of.clone(),
+                    unproven: checked.unproven,
                     first_day: None,
                     remember,
                 },
@@ -1589,9 +1617,10 @@ impl Auth {
     }
 
     /// Whether what `by` asks with the session `session` is not only a
-    /// cookie's word. Anything but a browser's session proves itself: its
-    /// token came with the request. A failed proof is counted with the
-    /// codes looked up, so a token cannot be guessed here.
+    /// cookie's word. Anything but a browser's session proves itself, since
+    /// its token came with the request, unless a cookie let it in. A failed
+    /// proof is counted with the codes looked up, so a token cannot be
+    /// guessed here.
     async fn proved(
         &self,
         by: &Principal,
@@ -1611,7 +1640,7 @@ impl Auth {
             return Ok(false);
         };
         if record.kind != SessionKind::Browser {
-            return Ok(true);
+            return Ok(!record.unproven);
         }
         self.proof_holds(by, &record, proof)
             .await
@@ -1743,8 +1772,10 @@ impl Auth {
             principal: holder.clone(),
             origin: self.token_origin(token),
             origin_role: holder.role,
-            // A configured token is a person signing in as themselves.
+            // A configured token is a person signing in as themselves, and
+            // came with the request.
             by_person: true,
+            proved: true,
             owner_generation: self.roster().access_generation(&holder.name),
             device: if from.is_empty() {
                 "API".to_string()
@@ -1949,24 +1980,34 @@ impl Auth {
     }
 
     /// Whether the holder of the browser session `record` proved who they
-    /// are just now, in this browser itself: at the identity provider, or by
-    /// the server's own command, which let this browser in (ADR 86). An
-    /// administrator may have no other proof than that one.
+    /// are just now, in this browser itself: at the identity provider, with
+    /// their password (ADR 89), or by the server's own command, which let
+    /// this browser in (ADR 86). An administrator may have one proof alone.
     fn proved_there(&self, record: &SessionRecord, now: u64) -> bool {
-        let there = record.approved_from.is_none()
+        let itself = record.approved_from.is_none();
+        let there = itself
             && self
                 .sso
                 .as_ref()
                 .is_some_and(|sso| sso.fresh(&record.origin, now));
-        let here = device_login::let_in_by_the_server(record)
+        // Nothing else opens a session of a user that nobody approved.
+        let by_password = itself && record.origin.starts_with(PERSON_ORIGIN) && !record.unproven;
+        let here = (by_password || device_login::let_in_by_the_server(record))
             && now < record.created_at.saturating_add(FRESH_FOR);
         record.kind == SessionKind::Browser && (there || here)
     }
 
+    /// Whether the holder of the browser session `id` proved just now who they
+    /// are, so that nothing is typed again to issue a program that may act.
+    pub(crate) async fn proved_now(&self, id: &str) -> bool {
+        let record = self.record_of(id).await;
+        record.is_some_and(|record| self.proved_there(&record, time::now_unix()))
+    }
+
     /// Whether the browser session `record` was opened less than five
-    /// minutes ago by a token typed in it, or by a proof at the provider or
-    /// on the server itself. A copy of an older cookie is none of them, and
-    /// signing in again replaces it.
+    /// minutes ago by a token typed in it, or by one of the proofs of
+    /// [`proved_there`](Self::proved_there). A copy of an older cookie is none
+    /// of them, and signing in again replaces it.
     fn just_proved(&self, record: &SessionRecord, now: u64) -> bool {
         self.proved_there(record, now)
             || (record.kind == SessionKind::Browser
@@ -2090,6 +2131,7 @@ impl Auth {
                     owner_generation: grant.owner_generation,
                     approval: Some(grant.approval),
                     password_of: None,
+                    unproven: grant.unproven,
                     first_day: None,
                     remember: grant.remember,
                 }
@@ -2249,7 +2291,10 @@ impl Auth {
         };
         let principal = self.standing(&record, kind, now).await?;
         let csrf = self.csrf_for(&record.id)?;
-        let cookie_alone = kind == SessionKind::Browser && !self.just_proved(&record, now);
+        let cookie_alone = match kind {
+            SessionKind::Browser => !self.just_proved(&record, now),
+            _ => record.unproven,
+        };
         // A program such a device approved (`ana/laptop`) has a person's
         // origin too, but is a program all the same.
         let for_person =
@@ -3420,6 +3465,7 @@ impl Auth {
             .map_err(DeviceLoginError::Sessions)?
             .filter(|record| self.still_valid(record, now).is_ok())
             .ok_or_else(|| DeviceLoginError::Refused(ended()))?;
+        let proved = self.just_proved(&record, now);
         Ok(Approver {
             came_of: record.came_of().map(str::to_string),
             session: Some(record.id),
@@ -3429,6 +3475,7 @@ impl Auth {
             device: record.device,
             by_person: record.kind == SessionKind::Browser,
             owner_generation: self.roster().access_generation(&principal.name),
+            proved,
         })
     }
 
@@ -3780,6 +3827,7 @@ impl Auth {
                     owner_generation: grant.owner_generation,
                     approval: Some(grant.approval.clone()),
                     password_of: None,
+                    unproven: grant.unproven,
                     first_day: None,
                     remember: grant.remember,
                 },
@@ -4278,6 +4326,7 @@ mod tests {
             locked_at: None,
             approval: None,
             password_of: None,
+            unproven: false,
             undone: false,
             never_approves: false,
             secrets: paapeos_core::session::SessionSecrets::new(SecretDigest([1; 32]), 0),

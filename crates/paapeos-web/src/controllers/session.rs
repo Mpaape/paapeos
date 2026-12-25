@@ -11,7 +11,7 @@ use crate::controllers::device::{
 use crate::controllers::pages::expired;
 use crate::controllers::password;
 use crate::controllers::sso;
-use crate::gate_view::{self, Ended, Over, SignIn, With};
+use crate::gate_view::{self, Ended, Over, Prove, SignIn, With};
 use crate::views::{self, LoginProblem};
 use crate::{home_of, landing, page, safe_local_path, same_origin, Shared};
 use axum::extract::{Path, Query, State};
@@ -230,12 +230,22 @@ pub(crate) async fn login_page(
     if query.why == "prove" && caller.via == Via::Session {
         let cx = state.ctx(&headers, &caller, None);
         let provider = provider_of(&state, &caller).await;
-        return page(gate_view::prove(
+        let name = caller
+            .principal
+            .as_ref()
+            .map_or("", |who| who.name.as_str());
+        let markup = gate_view::prove(
             &cx,
-            provider.as_ref(),
-            &next,
-            state.auth.remembers(),
-        ));
+            &Prove {
+                name,
+                password: state.auth.password_confirms(name),
+                provider: provider.as_ref(),
+                ways: state.auth.ways(false),
+                next: &next,
+                remembers: state.auth.remembers(),
+            },
+        );
+        return page(markup);
     }
     let problem = match query.why.as_str() {
         "ended" => Some(LoginProblem::Ended),

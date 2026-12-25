@@ -2263,6 +2263,20 @@ pub(crate) async fn decide(
         Err(Unanswered::Never) => said(StatusCode::FORBIDDEN, "devices.no_approve"),
         Err(Unanswered::Cannot(status, key)) => said(status, key),
         Err(Unanswered::NotAdded) => said(StatusCode::SERVICE_UNAVAILABLE, "approve.not_added"),
+        Err(Unanswered::Refused(DeviceLoginError::Refused(DeviceError::NeedsProof))) => {
+            // The same page, which asks for the proof in the code's place.
+            let query = CodeQuery {
+                code: Some(form.code),
+                person: None,
+                change: None,
+                set: form.set,
+            };
+            let state = State(state.clone());
+            let caller = Extension(caller.clone());
+            let mut asked = approve_page(state, caller, headers.clone(), Query(query)).await;
+            *asked.status_mut() = StatusCode::FORBIDDEN;
+            asked
+        }
         Err(Unanswered::Refused(error)) => approval_problem(&cx, &error, &back),
     }
 }
