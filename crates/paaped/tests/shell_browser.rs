@@ -2841,6 +2841,25 @@ fn walk_places(browser: &mut Browser, base: &str) {
         &format!("!{panel} && document.activeElement === {}", row(2)),
     );
 
+    // Two places asked for at once: the last one is drawn, and stays.
+    browser.eval("document.querySelectorAll('.appw .pbar button').forEach((b, i, all) => all[1 - i].click())");
+    browser.wait_for(
+        "the last place asked for, with its first detail",
+        &format!("{panel}?.querySelector('.tw') && document.querySelector('.appw .pbar [aria-current=page]')?.textContent === 'Todos' && document.querySelector('.appw .ph .h1').textContent === 'Todos'"),
+    );
+    browser.eval("document.querySelectorAll('.appw .pbar button').forEach(b => b.click())");
+    browser.wait_for(
+        "the other one, which has no detail",
+        &format!("!{panel} && document.querySelector('.appw .pbar [aria-current=page]')?.textContent === 'Por site' && document.querySelector('.appw .ph .h1').textContent === 'Por site'"),
+    );
+    browser.eval("document.querySelectorAll('.appw .pbar button')[0].click()");
+    browser.wait_for(
+        "the first place again",
+        &format!("{panel}?.querySelector('.tw')"),
+    );
+    browser.eval(&format!("{panel}.querySelector('.wc').click()"));
+    browser.wait_for("the panel closed", &format!("!{panel}"));
+
     // With the keyboard alone, every place and the main button.
     browser.eval("document.querySelector('.appw').focus()");
     let mut reached = Vec::new();

@@ -1205,14 +1205,22 @@
       const over = win.views.length - 1;
       unbox(win);
       if (over > 0) { win.views.length = 1; if (S.phone() && S.dropStep) S.dropStep(over); }
-      win.body.querySelectorAll('.pbar button').forEach((b, i) => { if (samePlace(bar[i], target)) b.setAttribute('aria-current', 'page'); else b.removeAttribute('aria-current'); });
+      markBar(win, target);
+      const was = topView(win);
       await place(win, target, true);
+      const v = topView(win);
+      // Another place was asked for before this one was here: nothing of it is drawn.
+      if (v === was || !samePlace(v && v.target, target)) return;
       win.body.scrollTop = 0;
-      const v = topView(win), first = v && !v.over && !win.broken && wide(win) && detailIn(win, v.node);
+      const first = !v.over && !win.broken && wide(win) && detailIn(win, v.node);
       if (first) await detail(win, first.place, true);
       return;
     }
     await detail(win, target, false, replace);
+  }
+  /* the place of the bar that is shown, or asked for */
+  function markBar(win, target) {
+    win.body.querySelectorAll('.pbar button').forEach((b, i) => { const p = (win.places || [])[i]; if (p && target && p.screen === target.screen) b.setAttribute('aria-current', 'page'); else b.removeAttribute('aria-current'); });
   }
   const wide = win => !S.phone() && win.el.clientWidth >= 900;
   /* the first row of `node` that opens a detail */
@@ -1354,6 +1362,8 @@
     const base = v.over && under(win);
     if (base && !base.node.isConnected) win.body.prepend(base.node);
     if (v.over || win.body.firstChild !== v.node || win.body.childNodes.length > 1) area(win).replaceChildren(v.node);
+    // A place that did not come leaves the bar at the one still shown.
+    markBar(win, (under(win) || v).target);
     const head = dress(win, v);
     if (v.over) {
       if (head) { head.id = head.id || 'd-' + Math.random().toString(36).slice(2); win.box.box.removeAttribute('aria-label'); win.box.box.setAttribute('aria-labelledby', head.id); }
