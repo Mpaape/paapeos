@@ -1450,3 +1450,15 @@ async fn the_shell_is_told_how_a_list_is_called_and_what_is_wide() {
         }
     }
 }
+
+#[test]
+fn the_corners_of_a_screen_with_a_figure_are_8_and_16_in_the_approved_theme() {
+    // A control's corner is the least of 8 and what the theme's corners give,
+    // a panel's twice that: 8 and 16 in the approved theme.
+    let sheet = include_str!("../assets/shell/shell.css");
+    let rule = "--r1:min(8px,calc(10px*var(--r,1) + 4px));--r2:calc(2*var(--r1));";
+    assert!(sheet.contains(rule));
+    let approved = paapeos_core::shell::theme::builtin("cyberpunk").unwrap();
+    let r = f64::from(approved.corners) / 100.0;
+    assert!(10.0 * r + 4.0 >= 8.0, "{r}");
+}

@@ -100,14 +100,16 @@ fn line(tx: &Texts, event: &Event) -> Option<String> {
         EventKind::DeviceAdmitted { text, .. } | EventKind::DeviceAsking { text, .. } => {
             Some(text.clone())
         }
+        EventKind::PasswordChanged { subject, .. } => Some(subject.clone()),
         _ => describe(event, tx.i18n, tx.lang).map(|(subject, _)| subject),
     }
 }
 
 /// What an app wrote to this reader: its subject is the event's title, and
-/// the words are here and nowhere else.
-fn told_by_app(event: &EventKind) -> Vec<String> {
+/// the words are here and nowhere else. So is what was done to their password.
+fn told(event: &EventKind) -> Vec<String> {
     match event {
+        EventKind::PasswordChanged { text, .. } => vec![text.clone()],
         EventKind::Message { source, text, .. }
             if source.starts_with("app:") && !text.is_empty() =>
         {
@@ -135,7 +137,7 @@ fn card(tx: &Texts, now: u64, one: &Notification) -> Option<Card> {
     });
     Some(Card {
         title: line(tx, &one.event)?,
-        lines: told_by_app(&one.event.kind),
+        lines: told(&one.event.kind),
         subtitle: ago,
         status,
         target: place(tx, &one.event.kind),

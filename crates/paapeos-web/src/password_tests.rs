@@ -127,9 +127,17 @@ async fn a_name_and_a_password_open_a_session_with_no_other_device() {
         .unwrap()
         .with_sessions(store.clone(), store.clone(), true)
         .with_passwords(store.clone(), store.clone());
+    let people = |raw: &str| {
+        let table = toml::from_str(raw).unwrap();
+        after.set_roster(paapeos_core::roster::Roster::from_table(&table).unwrap());
+    };
+    people(PEOPLE);
     assert!(!after.takes_passwords());
     after.remember_passwords().await;
     assert!(after.takes_passwords());
+    // Whose password it was is gone: nobody is asked for one.
+    people("[people.bo]\nrole = \"operator\"\n");
+    assert!(!after.takes_passwords());
 }
 
 #[tokio::test]
@@ -218,8 +226,30 @@ async fn a_program_gets_a_credential_of_its_own() {
     )
     .await;
     assert!(listed.body.contains("paapeOS Android"), "{}", listed.body);
-    let bad = call(&server, "POST", "/api/v1/session/password", &[HTTPS], "{}").await;
+    let json = [HTTPS, ("content-type", "application/json")];
+    let bad = call(&server, "POST", "/api/v1/session/password", &json, "{}").await;
     assert_eq!(bad.status, StatusCode::BAD_REQUEST);
+}
+
+/// A page of another site sends a form without asking first, from the address
+/// of whoever reads it: it is no attempt of theirs.
+#[tokio::test]
+async fn a_form_of_another_site_spends_no_attempt() {
+    let store = Arc::new(MemoryStore::default());
+    let server = lab(&store).await;
+    give(&server, "ana", GOOD).await;
+    let body = serde_json::json!({"name": "ana", "password": "not this one"}).to_string();
+    for sent_as in [Some("text/plain"), Some(FORM.1), None] {
+        for _ in 0..TRIES_PER_PLACE {
+            let mut headers = vec![HTTPS, ("origin", "https://elsewhere.example")];
+            headers.extend(sent_as.map(|kind| ("content-type", kind)));
+            let path = "/api/v1/session/password";
+            let refused = call_from(&server, NEAR, "POST", path, &headers, &body).await;
+            assert_eq!(refused.status, StatusCode::UNSUPPORTED_MEDIA_TYPE);
+        }
+    }
+    let hers = program(&server, "ana", GOOD).await;
+    assert_eq!(hers.status, StatusCode::OK, "{}", hers.body);
 }
 
 #[tokio::test]
@@ -571,6 +601,62 @@ async fn an_undone_device_keeps_no_password_and_nothing_opened_with_it() {
     assert_eq!(again.status, StatusCode::UNAUTHORIZED);
     let bo = types(&server, NEAR, "bo", "the one of bo").await;
     assert_eq!(bo.status, StatusCode::SEE_OTHER);
+}
+
+/// What was done to a user's password is told to them, in their language and
+/// with where from, whoever did it; and to nobody else.
+#[tokio::test]
+async fn whoevers_password_changed_is_told_and_nobody_else() {
+    let store = Arc::new(MemoryStore::default());
+    let server = lab(&store).await;
+    let (phone, _) = sign_in(&server, OPERATOR, PHONE, true).await;
+    let home = Home::of(&server, &phone).await;
+    let told = |cookie: String, language: &'static str| {
+        let server = server.clone();
+        async move {
+            let csrf = csrf_in(&page(&server, "/sessions", &cookie).await.body);
+            let headers = [
+                ("cookie", cookie.as_str()),
+                ("x-csrf-token", csrf.as_str()),
+                ("accept-language", language),
+            ];
+            let path = "/api/v1/notifications";
+            let list = call(&server, "GET", path, &headers, "").await.json();
+            let list = list["notifications"].as_array().unwrap().clone();
+            let mine = list.iter().map(|one| &one["event"]);
+            let mine = mine.filter(|event| event["kind"] == "password_changed");
+            mine.map(|event| {
+                let part = |key: &str| event[key].as_str().unwrap().to_string();
+                format!("{}. {}", part("subject"), part("text"))
+            })
+            .collect::<Vec<_>>()
+        }
+    };
+    let [ana, _, id] = let_in(&server, &home, "ana", serde_json::json!({})).await;
+    let (_, sent) = chooses(&server, &ana, "password=a+long+walk+home").await;
+    assert_eq!(sent.status, StatusCode::SEE_OTHER, "{}", sent.body);
+    let here = "Senha criada. Em Dispositivo não identificado, de 10.0.0.7.";
+    assert_eq!(told(ana.clone(), "pt-BR").await, [here]);
+    // Another one, by the server's own command.
+    give(&server, "ana", "another long walk").await;
+    let there = "Password changed. With the server's command.";
+    assert_eq!(told(ana.clone(), "en").await[0], there);
+
+    // One that is taken back with the approval it came of.
+    let sent = "current=another+long+walk&password=a+long+walk+home";
+    let (_, sent) = chooses(&server, &ana, sent).await;
+    assert_eq!(sent.status, StatusCode::SEE_OTHER, "{}", sent.body);
+    let undo = format!("/api/v1/device/approvals/{id}/undo");
+    let undone = home.ask("POST", &undo, serde_json::json!({})).await;
+    assert_eq!(undone.status, StatusCode::OK, "{}", undone.body);
+    let [again, _, _] = let_in(&server, &home, "ana", serde_json::json!({})).await;
+    let said = told(again, "es").await;
+    assert!(
+        said[0].starts_with("Contraseña eliminada. phone deshizo el acceso"),
+        "{said:?}"
+    );
+    assert_eq!(said.len(), 4);
+    assert!(told(phone, "en").await.is_empty(), "hers alone");
 }
 
 /// Ten attempts from one address: the one of the connection, whatever a header

@@ -479,7 +479,7 @@ only the `app` route, and the use case decides what the app may read (see
 | `GET` | `/lang/{code}` | page | public | Choose the interface language (en, es, pt) and go back |
 | `GET` | `/theme/{mode}` | page | public | Choose the theme (auto, light, dark) and go back |
 | `GET` | `/refresh/{state}` | page | public | Turn the automatic refresh of pages on or off for this browser, and go back |
-| `GET` | `/login` | page | public | Sign in (next, why; with: `device`, `server` or `token`), or the initial setup of a new server. In `oidc` mode it answers `302` at a host other than the one the provider comes back to, to the same page there. `why=prove` asks who is signed in to prove who they are, before an account is added |
+| `GET` | `/login` | page | public | Sign in (next, why; with: `device`, `server` or `token`), or the initial setup of a new server. In `oidc` mode it answers `302` at a host other than the one the provider comes back to, to the same page there. `why=prove` asks who is signed in to prove who they are, before an account is added or a program is approved as an administrator |
 | `POST` | `/login` | page | public | Sign in form (name and password, or token; next, remember): sets an HttpOnly session cookie |
 | `GET` | `/password` | page | act | Where a signed-in user chooses their password (ADR 89) |
 | `POST` | `/password` | page | act | Keeps the new password of the signed-in user (form: csrf, current, password, next); same site only |
@@ -1647,8 +1647,8 @@ announces the feature `password` in `GET /api/v1/version`.
 { "name": "ana", "password": "...", "device": "My program 1.2" }
 ```
 
-The answer is the credential that an approved device collects
-([below](#post-apiv1devicetoken)). A refusal is
+Send it as `application/json`. The answer is the credential that an approved
+device collects ([below](#post-apiv1devicetoken)). A refusal is
 `{ "error", "error_description", "retry_after" }`:
 
 | Status | `error` | Meaning |
@@ -1656,6 +1656,8 @@ The answer is the credential that an approved device collects
 | `401` | `wrong_password` | The name and the password are not those of a user. Which one is wrong is not said |
 | `429` | `too_many_attempts` | Wait `retry_after` seconds, also in `Retry-After` |
 | `404` | `not_offered` | No user of this server has a password |
+| `415` | `unknown` | The body is not said to be `application/json`: a page of another site can send any other kind without asking. It is not counted as an attempt |
+| `400` | `unknown` | The body is not the one above |
 | `503` | `unavailable` | The server cannot sign anybody in now |
 
 ### `POST /api/v1/device/token`
@@ -1803,7 +1805,11 @@ is in no event log. A topic whose events the caller could not read is refused by
 asked for a title is told how it ends without subscribing, by a notification of
 kind `message`
 ([ADR 63](../adr/0063-what-is-told-without-being-looked-at.md#what-a-person-is-told-of-their-own-doing)).
-Its `place`, when it has one, is the [place](blocks.md#target) it leads to. An app's events notify only while it is
+Its `place`, when it has one, is the [place](blocks.md#target) it leads to. So is a
+user whose password was chosen, changed or taken back, by one of kind
+`password_changed`: `subject` and `text` are in the reader's language, `what` is
+`created`, `changed` or `removed`, `device` and `from` say where it was done, and
+`by` who did it when that was not the user (`server` for the server's command). An app's events notify only while it is
 enabled, granted `notify`, and the event is declared `notify = "opt_in"`.
 
 ## Errors

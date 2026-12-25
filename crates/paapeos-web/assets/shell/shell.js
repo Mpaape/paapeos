@@ -434,6 +434,7 @@
       case 'request_changed': return ((T.requests || {})[e.state] || '{title} · ' + e.state).replace('{title}', e.title);
       case 'message': return e.subject || e.text || '';
       case 'device_admitted': case 'device_asking': return e.text || e.subject || '';
+      case 'password_changed': return `${e.subject}. ${e.text}`;
       default: return e.kind || '';
     }
   }
@@ -2815,6 +2816,9 @@
       later.add(request.id);
       S.closeLayer(false);
       S.toast(failed(r));
+    } else if (code === 'proof') {
+      /* the proof is over since the panel was drawn: its page asks for it */
+      location.assign('/device?code=' + encodeURIComponent(request.id));
     } else if (box.isConnected) {
       $$('button, input', box).forEach(b => { b.disabled = false; });
       problem(box, failed(r));
@@ -2838,7 +2842,12 @@
     const what = Object.assign({}, set.user ? { user: set.user } : {}, set.role ? { role: set.role } : {}, set.today ? { today: true } : {});
     const zone = [h('p', { class: 'dv-meta' }, request.meta), row];
     let acts, box;
-    if (request.answer === 'choose' && request.choices) {
+    if (request.prove) {
+      /* a program that may act: who approves confirms who they are first, on a page of its own */
+      zone.push(h('p', { class: 'dv-how' }, request.how));
+      acts = button(request.prove.text, null, true);
+      acts.addEventListener('click', () => location.assign(request.prove.url));
+    } else if (request.answer === 'choose' && request.choices) {
       zone.push(h('p', { class: 'dv-how', id: 'dv-how' }, request.how));
       acts = h('div', { class: 'dv-codes', role: 'group', 'aria-labelledby': 'dv-how' }, request.choices.map(code => {
         const b = h('button', { type: 'button', 'aria-label': code }, code);
