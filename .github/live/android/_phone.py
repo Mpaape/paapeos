@@ -1,32 +1,30 @@
 """What a person does with the Android client, by touch and keyboard (phone.sh).
 
-The screen is read from the accessibility tree that uiautomator gives. It says
-where each text, field and button is, in the telephone's own pixels, for the
-client, the browser, the settings and the system's dialogs alike, and of a
-package that nobody changed; a button without a name is not found there, as it
-is not by whoever hears the screen. Touches and letters go in with `adb shell
-input`, and nothing under the keyboard or under a bar is touched: a step that
-needs it fails.
+The screen is read from the accessibility tree (_Eyes.java). It says where each
+text, field and button is, in the telephone's own pixels, for the client, the
+browser, the settings and the system's dialogs alike, and of a package that
+nobody changed; a button without a name is not found there, as it is not by
+whoever hears the screen. Touches and letters go in with `adb shell input`, and
+nothing under the keyboard or under a bar is touched: a step that needs it fails.
 
 `walk` takes the steps below in their order. `log FILE` prints of a logcat what
 the client said, and what the system said of it.
 """
 
+import json
 import os
 import re
+import select
 import shlex
 import subprocess
 import sys
 import time
 import tomllib
-import xml.etree.ElementTree as ET
 from pathlib import Path
 
 PACKAGE = "org.paapeos.android"
 LAUNCHER = "com.google.android.apps.nexuslauncher"
 BROWSER = "com.android.chrome"
-# What is around an application: the bars and the keyboard.
-AROUND = ("com.android.systemui", "com.google.android.inputmethod.latin")
 # How the walk ends when there is no telephone any more (phone.sh).
 GONE = 3
 
@@ -50,16 +48,11 @@ def shell(command, timeout=60):
 class Node:
     """Something on the screen."""
 
-    def __init__(self, node):
-        self.text = node.get("text", "")
-        self.name = node.get("content-desc", "")
-        self.kind = node.get("class", "").rsplit(".", 1)[-1]
-        self.id = node.get("resource-id", "")
-        self.package = node.get("package", "")
-        self.password = node.get("password") == "true"
-        self.focused = node.get("focused") == "true"
-        self.enabled = node.get("enabled") == "true"
-        self.left, self.top, self.right, self.bottom = map(int, re.findall(r"-?\d+", node.get("bounds")))
+    def __init__(self, told):
+        self.text, self.name = told["text"], told["name"]
+        self.kind = told["kind"].rsplit(".", 1)[-1]
+        self.id, self.package, self.password = told["id"], told["package"], told["password"]
+        self.left, self.top, self.right, self.bottom = told["box"]
 
     def says(self, text):
         """In any case: the system writes some of its buttons in capitals."""
@@ -69,25 +62,48 @@ class Node:
         return f"{self.kind} [{self.left},{self.top}][{self.right},{self.bottom}] {self.text or self.name!r}"
 
 
-# What uiautomator said the last time it gave no tree.
-UNREAD = ""
+class Eyes:
+    """The reader that stays on the telephone (_Eyes.java): a line for a look, a line for what is seen."""
+
+    COMMAND = "CLASSPATH=/system/framework/uiautomator.jar:/data/local/tmp/eyes.jar exec app_process /data/local/tmp Eyes"
+
+    def __init__(self):
+        self.reader = None
+
+    def look(self):
+        """The package in front, and what is in sight. Nothing, when the reader has to be started again."""
+        if self.reader is None or self.reader.poll() is not None:
+            self.reader = subprocess.Popen(
+                ["adb", "shell", "-T", self.COMMAND], stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL
+            )
+        try:
+            self.reader.stdin.write(b"\n")
+            self.reader.stdin.flush()
+            while select.select([self.reader.stdout], [], [], 30)[0]:
+                line = self.reader.stdout.readline()
+                if not line:
+                    break
+                if line.startswith(b"{"):
+                    seen = json.loads(line)
+                    return seen["front"], [Node(node) for node in seen["nodes"]]
+        except (BrokenPipeError, json.JSONDecodeError):
+            pass
+        self.reader.kill()
+        self.reader = None
+        return "", []
+
+
+EYES = Eyes()
 
 
 def look():
     """What is on the screen now; empty while one page gives way to another."""
-    global UNREAD
-    # The window a person has before them; when the system names none, as
-    # Android 16 does once the keyboard closed, every window of an application.
-    for windows, end in (("", "</hierarchy>"), ("--windows ", "</displays>")):
-        said = adb("exec-out", f"uiautomator dump {windows}/dev/tty")
-        begins, ends = said.find("<?xml"), said.rfind(end)
-        if begins >= 0 and ends >= 0:
-            nodes = [Node(node) for node in ET.fromstring(said[begins : ends + len(end)]).iter("node")]
-            return [node for node in nodes if not windows or node.package not in AROUND]
-        UNREAD = said.strip()[:300]
-        if "null root node" not in said:
-            break
-    return []
+    return EYES.look()[1]
+
+
+def front():
+    """The package that the person has before them."""
+    return EYES.look()[0]
 
 
 def edges():
@@ -106,12 +122,6 @@ def edges():
 
 def keyboard():
     return "mInputShown=true" in shell("dumpsys input_method")
-
-
-def front():
-    """The package whose window has the person's attention."""
-    found = re.search(r"mCurrentFocus=Window\{\S+ \S+ ([\w.]+)", shell("dumpsys window"))
-    return found.group(1) if found else ""
 
 
 def until(what, test, seconds=60, every=0.3):
@@ -707,13 +717,13 @@ def walk():
         print(f"-- {number} of {len(STEPS)}: {name}", flush=True)
         try:
             run(w)
-        except (Failed, subprocess.TimeoutExpired, ET.ParseError) as error:
+        except (Failed, subprocess.TimeoutExpired) as error:
             if adb("get-state").strip() != "device":
                 print(f"::warning::phone: step {number}, {name}: the emulator itself ended")
                 sys.exit(GONE)
             w.picture("FAILED")
             screen = "\n".join(f"      {node}" for node in look() if node.text or node.name or node.kind == "EditText")
-            print(f"   in front: {front()}; on the screen:\n{screen or UNREAD}", flush=True)
+            print(f"   in front: {front()}; on the screen:\n{screen}", flush=True)
             sys.exit(f"::error::phone: step {number}, {name}: {error}")
         print(f"   {time.monotonic() - began:.0f} s", flush=True)
 

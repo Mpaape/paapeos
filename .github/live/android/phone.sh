@@ -43,7 +43,7 @@ phone_install() {
   local sdkmanager
   sdkmanager=$(find "$sdk/cmdline-tools" -type f -name sdkmanager -print -quit)
   [ -n "$sdkmanager" ] || live_die "no sdkmanager under $sdk/cmdline-tools"
-  "$sdkmanager" --sdk_root="$sdk" --install emulator platform-tools 'build-tools;36.0.0' "$image" < <(yes)
+  "$sdkmanager" --sdk_root="$sdk" --install emulator platform-tools 'platforms;android-36' 'build-tools;36.0.0' "$image" < <(yes)
   mkdir -p "$ANDROID_AVD_HOME"
   echo no | "$(dirname "$sdkmanager")/avdmanager" create avd --force -n phone -k "$image"
   cat >> "$ANDROID_AVD_HOME/phone.avd/config.ini" <<CONF
@@ -212,6 +212,14 @@ booted() {
   [ "$(adb shell getprop sys.boot_completed | tr -d '\r')" = 1 ] &&
     adb shell pm path android && adb shell pidof com.google.android.apps.nexuslauncher
 }
+# What reads its screen, for _phone.py.
+eyes() (
+  library=$sdk/platforms/android-36/android.jar
+  mkdir -p "$LIVE_DIR/eyes"
+  javac --release 11 -classpath "$library" -d "$LIVE_DIR/eyes" "$here/_Eyes.java"
+  "$sdk/build-tools/36.0.0/d8" --min-api 28 --lib "$library" --output "$LIVE_DIR/eyes.jar" "$LIVE_DIR/eyes/Eyes.class"
+)
+eyes
 telephone_is_ready() {
   live_until 300 "the telephone" booted
   said "the telephone started"
@@ -222,6 +230,7 @@ telephone_is_ready() {
   live_until 180 "the telephone in Portuguese" booted
   # A camera in the screen, as telephones have: the upper bar is as tall as it.
   adb shell cmd overlay enable com.android.internal.display.cutout.emulation.hole
+  adb push "$LIVE_DIR/eyes.jar" /data/local/tmp/eyes.jar
   said "it speaks $(adb shell getprop persist.sys.locale), Android $(adb shell getprop ro.build.version.release)," \
     "web view$(adb shell dumpsys package com.google.android.webview | sed -n 's/.*versionName=/ /p' | head -n 1)"
   adb logcat -b main,system,crash -v threadtime -v uid >> "$LIVE_DIR/log/logcat" 2>&1 &
