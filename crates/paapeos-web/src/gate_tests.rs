@@ -39,12 +39,12 @@ async fn gate(store: &Arc<MemoryStore>, raw: &str, roster: &str) -> Router {
 const NEW: &str = "mode = \"token\"\n";
 
 async fn page(server: &Router, peer: &str, path: &str, cookie: &str) -> Answer {
-    let headers = [("cookie", cookie), HTTPS];
+    let headers = [("cookie", cookie), SECURE_PAGE];
     call_from(server, peer, "GET", path, &headers, "").await
 }
 
 async fn asks(server: &Router, peer: &str, body: &str, more: &[(&str, &str)]) -> Answer {
-    let mut headers = vec![FORM, HTTPS, ("user-agent", PHONE)];
+    let mut headers = vec![FORM, SECURE_PAGE, ("user-agent", PHONE)];
     headers.extend_from_slice(more);
     call_from(server, peer, "POST", "/login/device", &headers, body).await
 }
@@ -271,7 +271,7 @@ async fn a_new_member_from_near_is_let_in_with_one_tap_and_nobody_else() {
                 assert!(!shown.body.contains(&told), "never told: {case}");
             }
         }
-        let headers = [("cookie", cookie.as_str()), FORM, HTTPS];
+        let headers = [("cookie", cookie.as_str()), FORM, SECURE_PAGE];
         call_from(
             &server,
             LOCAL,
@@ -505,7 +505,7 @@ async fn whoever_comes_second_is_not_made_the_first_administrator() {
     assert!(names.contains("Create the administrator"), "{names}");
     // Another one came in with a token meanwhile.
     sign_in(&server, OPERATOR, PHONE, true).await;
-    let headers = [("cookie", cookie.as_str()), FORM];
+    let headers = [("cookie", cookie.as_str()), FORM, SECURE_PAGE];
     let late = call_from(
         &server,
         LOCAL,

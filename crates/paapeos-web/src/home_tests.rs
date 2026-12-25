@@ -55,7 +55,7 @@ impl<'a> Home<'a> {
 /// A browser that asks from the local network; its cookie and the code its
 /// page shows.
 async fn asks(server: &Router, body: &str) -> (String, String) {
-    let headers = [FORM, ("user-agent", TV)];
+    let headers = [FORM, SECURE_PAGE, ("user-agent", TV)];
     let asked = call_from(server, LOCAL, "POST", "/login/device", &headers, body).await;
     let (cookie, _) = asked
         .cookie(auth::DEVICE_LOGIN_COOKIE)
@@ -396,7 +396,7 @@ async fn the_address_of_add_device_gives_nothing_but_whose_it_is() {
     assert_eq!(less["request"]["answer"], "type");
 
     // A second device with the same address is refused, and its owner told.
-    let headers = [FORM, ("user-agent", PHONE)];
+    let headers = [FORM, SECURE_PAGE, ("user-agent", PHONE)];
     let peer = "10.0.0.8:4000";
     let second = call_from(&server, peer, "POST", "/login/device", &headers, &sent).await;
     assert_eq!(second.status, StatusCode::CONFLICT);

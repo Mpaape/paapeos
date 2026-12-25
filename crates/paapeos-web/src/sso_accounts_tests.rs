@@ -491,7 +491,7 @@ async fn choosing_the_same_account_again_confirms_where_the_owner_allows_it() {
         .fake
         .account(&param(&url, "nonce"), ANA, "ana@example.com", true);
     let back = come_back(&lab.server, &lab.fake, &url, &state, token).await;
-    assert_eq!(back.header("refresh"), format!("0;url={next}&sent=1"));
+    assert_eq!(back.header("refresh"), format!("0;url={next}?sent=1"));
     let fresh = pair(&back.set_cookie(auth::SESSION_COOKIE).unwrap());
     let id = fresh.split_once('=').unwrap().1.split_once('.').unwrap().0;
     let now = time::now_unix();

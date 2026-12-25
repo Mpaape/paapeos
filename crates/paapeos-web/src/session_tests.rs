@@ -20,6 +20,10 @@ const TV: &str = "Mozilla/5.0 (X11; Linux x86_64; rv:133.0) Gecko/20100101 Firef
 const FORM: (&str, &str) = ("content-type", "application/x-www-form-urlencoded");
 /// What the proxy in front says of a request that came over https.
 const HTTPS: (&str, &str) = ("x-forwarded-proto", "https");
+/// What a browser sends only to an address it counts as secure. A request with
+/// it and nothing of a proxy's came over https through something that says
+/// nothing of itself: its sender is the peer.
+const SECURE_PAGE: (&str, &str) = ("sec-fetch-site", "same-origin");
 const DAY: u64 = 86_400;
 
 fn auth_toml(tokens: &[(&str, &str, &str)]) -> String {
