@@ -33,6 +33,8 @@ const MORE: &str = "\
 .zone:has(.time){padding-bottom:24px}\
 .acts .problem{align-items:center;min-height:56px;margin-top:0;padding-block:8px;overflow-wrap:anywhere}\
 .note .wrong{color:#ffd9e0;font-weight:600}\
+.fields{--zone:180px}\
+@media (max-width:899px) and (max-height:731px){.fields .wordmark,.fields .column::before{display:none}}\
 .labelled{display:flex;gap:12px;margin-top:8px;line-height:24px}\
 .note .labelled{margin:0;font-size:14px;line-height:20px}\
 .zone p+.labelled{margin-top:0}\
@@ -52,13 +54,25 @@ const MORE: &str = "\
 .shared .small,.shared details{font-size:14px;line-height:20px}\
 .shared progress{width:100%;margin-top:16px;accent-color:var(--focus)}";
 
-/// What makes the pages of signing in send a [`Message`].
+/// What makes the pages of signing in send a [`Message`]. Beside a password,
+/// the name goes with the button of the other device.
 const SENDS: &str = "\
 (function(){var send=function(m){window.ipc.postMessage(JSON.stringify(m));};\
-var n=document.getElementById('name');if(n){n.form.addEventListener('submit',function(e){e.preventDefault();\
-send({kind:'name',value:n.value});});}\
+var n=document.getElementById('name'),who=document.getElementById('who'),\
+d=document.querySelector('[data-device]'),name=function(){send({kind:'name',value:n.value});};\
+if(who){who.addEventListener('submit',function(e){e.preventDefault();name();});}\
+if(d){d.addEventListener('click',function(){if(n.reportValidity()){name();}});}\
 var c=document.querySelector('[data-certificate]');if(c){c.addEventListener('click',function(){\
 send({kind:'certificate',value:document.getElementById('url').value});});}})();";
+
+/// What keeps the phone's keyboard from covering what is needed: while a
+/// field is written in, the button that sends it is on the screen too.
+const KEYBOARD: &str = "\
+(function(){var main=document.querySelector('.button.primary'),shows=function(){\
+var at=document.activeElement;if(!main||!at||at.tagName!=='INPUT'){return;}\
+main.scrollIntoView({block:'nearest'});at.scrollIntoView({block:'nearest'});};\
+document.addEventListener('focusin',shows);\
+if(window.visualViewport){window.visualViewport.addEventListener('resize',shows);}})();";
 
 /// The stylesheet with the picture and the type in it.
 static DRESSED: LazyLock<String> = LazyLock::new(|| {
@@ -136,6 +150,12 @@ pub fn panel(lang: Lang, moon: Moon<'_>, panel: &Panel<'_>) -> String {
     page(lang, "base", moon, &panel.html())
 }
 
+/// The whole page of a `panel` with two fields under a line.
+#[must_use]
+pub fn fields(lang: Lang, moon: Moon<'_>, panel: &Panel<'_>) -> String {
+    page(lang, "fields", moon, &panel.html())
+}
+
 /// The whole page of a body shared with the desktop client.
 #[must_use]
 pub fn shared(lang: Lang, body: &str) -> String {
@@ -173,7 +193,8 @@ fn page(lang: Lang, frame: &str, moon: Moon<'_>, column: &str) -> String {
          <title>paapeOS</title><style>{}</style></head>\
          <body class=\"{frame}\"><div class=\"sky\">{moon}</div><main class=\"gate\"><div class=\"column\">\
          <p class=\"wordmark\">paapeOS</p>{column}</div></main>\
-         <script>{SCRIPT}</script><script>{SENDS}</script><script>{GATE}</script></body></html>",
+         <script>{SCRIPT}</script><script>{SENDS}</script><script>{KEYBOARD}</script>\
+         <script>{GATE}</script></body></html>",
         lang.code(),
         *DRESSED
     );
