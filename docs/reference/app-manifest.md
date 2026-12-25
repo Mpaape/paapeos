@@ -97,6 +97,7 @@ notify = "opt_in"
 | `summaries` | translations | no | Same rule. |
 | `section` | slug | yes | A section of the installation (`GET /api/v1/sections`): a built-in one or one in `[[sections]]`. In a built-in section the app's card and section widgets follow the module's own blocks on its page (`/media` for `media`); in a declared one they make the page `/sections/{id}`. |
 | `icon` | slug | yes | A name of the front end's icon set; an unknown name is drawn as a neutral shape. |
+| `places` | list of local ids | no | The app's [places](#places): 1 to 4 widgets with `placement = "screen"`, no repeats, in the order of the bar. The first is where the app opens. A paapeOS older than 0.16.0 refuses a manifest with this key: say so in `paapeos`. |
 | `levels` | list | yes | Not empty, no repeats; see [levels](#levels). |
 | `paapeos` | text | no | The core versions it works with: comparators `>=`, `>`, `<=`, `<`, `=` separated by commas (`>=0.10.0, <0.11`). |
 | `homepage` | address | no | |
@@ -158,7 +159,7 @@ At most 16.
 | Key | Required | Rule |
 |---|---|---|
 | `id` | yes | Local id. |
-| `placement` | yes | `overview` (one block, `cards` or `notice`), `section` (after the section's own blocks) or `screen` (a screen of its own). |
+| `placement` | yes | `overview` (one block, `cards` or `notice`), `section` (after the section's own blocks) or `screen` (a [screen of its own](#places)). |
 | `title`, `titles` | yes, no | 1 to 120 characters. |
 | `blocks` | yes | The block types it may send: `hero`, `table`, `cards`, `notice`, `chart` ([cleaned and limited](blocks.md#chart) as the core's own) and, for `section` and `screen`, [`form`](#forms). Not empty, no repeats. Any other block is dropped. A paapeOS older than 0.15.1 refuses a manifest that lists `form`: say so in `app.paapeos`. |
 | `screen` | yes | The local id the app serves at `GET /paapeos/v1/screens/{screen}`. |
@@ -320,10 +321,10 @@ devices of one person share it, and nobody else does.
 |---|---|---|
 | `GET /.well-known/paapeos/manifest` | always | The manifest as JSON: the same keys as the TOML file. |
 | `GET <health.path>` | `health` | A status in `expect_status`; the body is not read. |
-| `GET /paapeos/v1/screens/{screen}` | `overview`, `screen` | `{"blocks": [...]}`: [screen blocks](blocks.md). Anything else in the object (`module`, `title`) is ignored. |
+| `GET /paapeos/v1/screens/{screen}[?item={item}]` | `overview`, `screen` | `{"blocks": [...]}`: [screen blocks](blocks.md). `item` is [which thing of a list](#places) it is about; answer without one too. Anything else in the object (`module`, `title`) is ignored. |
 | `POST /paapeos/v1/actions/{id}` | `actions` | Body `{"request_id", "params"}`; answer `{"outcome": "succeeded" \| "failed", "message", "param"?}`; `param` is [the parameter a failure is about](#forms). Carry out one `request_id` at most once; [two presses have two](#buttons). |
 | `GET /paapeos/v1/events?after={cursor}` | `notifications` | `{"events": [{"id", "key", "text", "url"?, "resolved"?}], "next": "<cursor>"}`. Honour `after`: what was sent before it is not sent again. `next` is printable text of at most 512 bytes and, with events, differs from `after`: a page of events without such a cursor is not published. |
-| `GET /paapeos/v1/search?q={query}&limit={n}` | `search` | `{"results": [{"kind", "title", "subtitle"?, "url"?, "screen"?}]}`. |
+| `GET /paapeos/v1/search?q={query}&limit={n}` | `search` | `{"results": [{"kind", "title", "subtitle"?, "url"?, "screen"?, "item"?}]}`. One whose `screen` is a [screen of the app's own](#places) opens it, about `item`. |
 
 ### What the core does with an answer
 
@@ -337,9 +338,10 @@ Everything is untrusted data:
   per text, control characters removed. A link, a card's
   address or a card's action is kept only when `http` or `https`. Of the
   commands only [the app's own buttons](#buttons) are kept, and of the forms
-  only [the ones for its own actions](#forms), written again. Logs,
-  internal targets (`open` cells, `target`) and module links are dropped. An
-  overview widget keeps one block.
+  only [the ones for its own actions](#forms), written again. An internal
+  target (an `open` cell, a card's `target`) is kept when it is
+  [a screen of the app's own](#places); any other becomes text. Logs, module
+  links and a `places` block are dropped. An overview widget keeps one block.
 - **Actions.** The core checks the grant, who asks and every parameter
   against its declaration (no unknown name, every required one, its type and
   bounds), writes `requested` to the audit log, calls the app, and writes the
@@ -352,6 +354,58 @@ Everything is untrusted data:
   cursor is kept before the events are published.
 - **Search.** Only declared kinds, at most `max_results`; an address only
   when `http` or `https`; a screen only when the app declares it.
+
+### Places
+
+A widget with `placement = "screen"` is a screen of the app's own
+([ADR 87](../adr/0087-the-screen-language-of-an-app.md)): a page, a window of the
+shell or a place of the terminal, under the app's name. The ones listed in
+`app.places` are its **places**: the bar of the app, whose first one its icon
+opens. Any other is a **detail**, which a row opens. Whoever may see the app may
+open them all.
+
+```toml
+[app]
+places = ["all", "by_site"]
+
+[[widgets]]
+id = "all"
+placement = "screen"
+title = "All"
+screen = "all"
+blocks = ["cards", "form"]
+```
+
+A place is named by a [target](blocks.md#target), in a card's `target`, an `open`
+cell, or the `then` of a button or a form, which is where to go once it is done:
+
+```json
+{"kind": "app_screen", "app": "bookmarks", "screen": "one", "item": "b1"}
+```
+
+`item` says which thing of a list is meant, in the app's own words for it: 1 to 64
+of `A-Z a-z 0-9 _ . -`. The app is asked with `?item=`, and each answer is kept per
+person, screen, item and language. An app names its own screens and nothing else:
+a target of another app, of paapeOS or of a widget placed elsewhere becomes text,
+and an `item` that is not well formed is left out.
+
+**The main button** is the form directly after a `{"type": "main"}` block, at most
+one a screen, kept wherever `form` is. It is a [form](#forms) of the app or, only
+here, one without fields that opens a screen of the app and says its title:
+
+```json
+[{"type": "main"},
+ {"type": "form", "title": "", "note": null, "fields": [], "submit": "", "error": null,
+  "command": {"action": "open", "target": {"kind": "app_screen", "app": "bookmarks", "screen": "one"}}}]
+```
+
+paapeOS draws the frame: the app's name with the way back, the bar when there are
+two places or more, and where a detail stands on each device. A place's name in the
+bar is its widget's title, cut at 16 characters. Inside the frame a table and a form
+keep the title the app gave them, without the app's name before it.
+
+In the app's section, its card opens the first place, and a screen that is not in
+`app.places` is a row after the cards of the apps.
 
 ### Buttons
 
@@ -375,18 +429,19 @@ It is kept when all of this holds, and is an empty cell otherwise:
   without characters that cannot be seen, and no required one is missing;
 - it is one of the first 64 kept on the screen.
 
-What a person reads is the core's, whatever the app sent as `label`, `confirm`
-or `then`:
+What a person reads is the core's, whatever the app sent as `label` or `confirm`:
 
 - the label is the action's declared `label`. What the button is about belongs
   in the row's other cells;
 - the question starts with the app's name: "Bookmarks: Remove Docs?". It is
   the declared `confirm`, with its placeholders filled, or one made from the
   label. An action that [runs at one tap](#actions-of-the-household) has none;
-- the title of its table starts with the app's name: "Bookmarks: Addresses".
+- the title of its table starts with the app's name, "Bookmarks: Addresses",
+  except on [a screen of the app's own](#places), which says whose it is.
 
 After a press the person reads the `message` of the answer (500 characters)
-and the screen is asked for again. The classic pages say only whether it was
+and the screen is asked for again, or the screen of the app that `then` names is
+opened. The classic pages say only whether it was
 done, and show the screen again.
 
 Every press is a call of its own with its own `request_id`: somebody who
@@ -430,7 +485,7 @@ name it takes:
 
 There is no hidden field: what the person must not change goes in the command's
 `arguments`. The button says the action's `label`, the title starts with the
-app's name, and the [question](#buttons) is asked when the button is pressed. A
+app's name (except on [a screen of the app's own](#places)), and the [question](#buttons) is asked when the button is pressed. A
 `confirm` that names a parameter the person writes is replaced by a question made
 from the label.
 

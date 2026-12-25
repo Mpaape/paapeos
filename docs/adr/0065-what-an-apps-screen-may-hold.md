@@ -1,7 +1,9 @@
 # 65. What an app's screen may hold
 
 Date: 2026-12-23. Status: proposed. Amends [ADR 14](0014-app-protocol.md)
-(an app's screen holds no command).
+(an app's screen holds no command); amended by
+[ADR 87](0087-the-screen-language-of-an-app.md) (its point 5, its forms, and
+the places it left open).
 
 ## Context
 

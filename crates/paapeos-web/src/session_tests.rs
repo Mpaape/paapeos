@@ -3205,3 +3205,5 @@ mod gate_tests;
 mod home_tests;
 #[path = "known_tests.rs"]
 mod known_tests;
+#[path = "password_tests.rs"]
+mod password_tests;

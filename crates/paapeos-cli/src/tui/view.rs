@@ -39,6 +39,7 @@ pub const ALL_KEYS: &[(&str, &str)] = &[
     ("tab  shift-tab", "tui.key.module"),
     ("enter", "tui.key.open"),
     ("esc  backspace", "tui.key.back"),
+    ("1 2 3 4", "tui.key.places"),
     ("pgup pgdn  g G", "tui.key.scroll"),
     ("r", "tui.key.refresh"),
     ("R", "tui.key.refresh_all"),

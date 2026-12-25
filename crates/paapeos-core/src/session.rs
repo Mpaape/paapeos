@@ -517,6 +517,64 @@ pub struct DeviceAsking {
     pub expires_at: String,
 }
 
+/// `POST /api/v1/session/password`: a person signs in on a program with
+/// their name and their password (ADR 89). The answer is the
+/// [`DeviceCredential`] an approved device collects, or a
+/// [`PasswordRefusalBody`].
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PasswordSignIn {
+    /// The name, as it was typed.
+    pub name: String,
+    /// The password, as it was typed.
+    pub password: String,
+    /// The program and its system, as the Devices page lists it, such as
+    /// `paapeOS Android`.
+    #[serde(default)]
+    pub device: String,
+}
+
+impl std::fmt::Debug for PasswordSignIn {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("PasswordSignIn")
+            .field("name", &self.name)
+            .field("password", &"<redacted>")
+            .field("device", &self.device)
+            .finish()
+    }
+}
+
+/// Why a name and a password opened nothing.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum PasswordRefusal {
+    /// They are not those of a user. Which of the two is wrong, or whether
+    /// that user has a password at all, is not said.
+    WrongPassword,
+    /// Too many attempts: [`PasswordRefusalBody::retry_after`] says when to
+    /// try again.
+    TooManyAttempts,
+    /// Nobody signs in to this server with a password.
+    NotOffered,
+    /// The server cannot answer now.
+    Unavailable,
+    /// A word of a newer server.
+    #[serde(other)]
+    Unknown,
+}
+
+/// The body of a refused [`PasswordSignIn`].
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PasswordRefusalBody {
+    /// Why.
+    pub error: PasswordRefusal,
+    /// The same in a sentence, for whoever writes a program.
+    #[serde(default)]
+    pub error_description: String,
+    /// Seconds to wait before the next attempt.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub retry_after: Option<u64>,
+}
+
 /// What an approved device collects: a credential of its own, sent as a
 /// bearer token like an API token, and revocable like any session.
 #[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]

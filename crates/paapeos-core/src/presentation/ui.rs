@@ -17,7 +17,8 @@
 //! kind of link, so the kernel never writes a route.
 //!
 //! [`Block`], [`Cell`], [`Command`], [`Target`], [`FieldKind`],
-//! [`Stream`], [`CardStyle`], [`ChartStyle`] and [`Tone`] are
+//! [`Stream`], [`CardStyle`], [`ChartStyle`], [`Tone`], [`Mark`],
+//! [`DayState`], [`Every`] and [`FileKind`] are
 //! `#[non_exhaustive]`, and each has an `Unknown` variant that a kind this build does not know is read
 //! into (`#[serde(other)]`). A client built
 //! against an older core therefore still reads a screen from a newer server:
@@ -184,6 +185,48 @@ pub enum Block {
         series: Vec<Series>,
         /// The same content in words: newest, average, peak.
         summary: String,
+        /// The calendar periods its points are, when they are not instants
+        /// (ADR 87). `start` and `step` still say when, for a front end that
+        /// does not know it.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        axis: Option<Axis>,
+    },
+    /// Whose screen this is, and its places (ADR 87): the first block of a
+    /// screen of an app. Only the kernel builds one. A front end takes it
+    /// out of the flow and draws it as the frame of the screen: the app's
+    /// name with the way back to its section, and a bar of its places when
+    /// there are two or more.
+    Places {
+        /// The app's id.
+        app: String,
+        /// The app's name, in the reader's language.
+        name: String,
+        /// The name of its icon, of the front end's own set.
+        icon: String,
+        /// The section it is listed in, which the way back leads to.
+        section: String,
+        /// The places of its bar, in order; none for an app without one.
+        places: Vec<PlaceLink>,
+    },
+    /// The [`Block::Form`] directly after this one is the screen's main
+    /// button (ADR 87), at most one a screen: a front end keeps it in reach.
+    /// One that does not know the mark draws the form where it stands.
+    Main,
+    /// Days one after another, each done, of rest or without a record
+    /// (ADR 87): one series as weeks, Monday first, or up to eight as a line
+    /// each. They are the person's calendar days, not instants. A front end
+    /// tells the three apart by shape and always shows the summary.
+    Days {
+        /// The heading.
+        title: String,
+        /// A sentence that explains how to read it.
+        note: Option<String>,
+        /// The first day, `YYYY-MM-DD`.
+        first: String,
+        /// The series, all from the same first day.
+        series: Vec<DaySeries>,
+        /// The same content in words.
+        summary: String,
     },
     /// A kind of block this build does not know, sent by a newer server.
     /// Its fields are dropped when it is read; a front end draws it as
@@ -203,6 +246,76 @@ pub enum ChartStyle {
     Bars,
     /// A style this build does not know, sent by a newer server; drawn as
     /// [`ChartStyle::Line`]. The kernel never uses it.
+    #[serde(other)]
+    Unknown,
+}
+
+/// One place in the bar of a [`Block::Places`].
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+pub struct PlaceLink {
+    /// Its name, already translated and cut to fit a bar.
+    pub title: String,
+    /// Where it leads.
+    pub target: Target,
+    /// Whether it is the screen being read.
+    pub current: bool,
+}
+
+/// One series of a [`Block::Days`].
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+pub struct DaySeries {
+    /// What it is about.
+    pub label: String,
+    /// The state of each day, from the block's first day on.
+    pub days: Vec<DayState>,
+}
+
+/// The state of one day of a [`DaySeries`]. There is none for a day missed:
+/// what was not said was not said.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(rename_all = "snake_case")]
+#[non_exhaustive]
+pub enum DayState {
+    /// It was done.
+    Done,
+    /// A day of rest.
+    Rest,
+    /// Nothing was said of it.
+    #[serde(rename = "none")]
+    Unsaid,
+    /// A state this build does not know, sent by a newer server; drawn as
+    /// [`DayState::Unsaid`]. The kernel never uses it.
+    #[serde(other)]
+    Unknown,
+}
+
+/// The axis of a [`Block::Chart`] whose points are calendar periods, one
+/// after another: no instant and no zone is in it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+pub struct Axis {
+    /// How long each period is.
+    pub every: Every,
+    /// The first day of the first period, `YYYY-MM-DD`.
+    pub first: String,
+    /// The names of the points, already translated: one for each when there
+    /// is room for all, else the first's and the last's.
+    #[serde(default)]
+    pub labels: Vec<String>,
+}
+
+/// How long each period of an [`Axis`] is.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(rename_all = "snake_case")]
+#[non_exhaustive]
+pub enum Every {
+    /// A day.
+    Day,
+    /// Seven days.
+    Week,
+    /// A calendar month.
+    Month,
+    /// A period this build does not know, sent by a newer server: the chart
+    /// is drawn by its `start` and `step`. The kernel never uses it.
     #[serde(other)]
     Unknown,
 }
@@ -643,6 +756,59 @@ pub struct Card {
     /// [`Card::own_image`], and a card without one as it always did.
     #[serde(default)]
     pub image: Option<String>,
+    /// The name of an icon of the front end's own set, drawn before the
+    /// title; a name it does not know is its neutral shape (ADR 87).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub icon: Option<String>,
+    /// The state of something a person does, drawn before the title in place
+    /// of the icon (ADR 87).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mark: Option<Mark>,
+    /// The number or the word of a row, drawn at its end (ADR 87).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub value: Option<String>,
+    /// A picture an app shows (ADR 87).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub picture: Option<Picture>,
+}
+
+/// The state of something a person does, on a [`Card`]. Its name is the
+/// front end's to write, and it is told apart by shape as well as by tone.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(rename_all = "snake_case")]
+#[non_exhaustive]
+pub enum Mark {
+    /// Still to do.
+    Todo,
+    /// Done.
+    Done,
+    /// Being done now.
+    Active,
+    /// Waiting for something or somebody.
+    Waiting,
+    /// A state this build does not know, sent by a newer server; drawn as
+    /// nothing. The kernel never uses it.
+    #[serde(other)]
+    Unknown,
+}
+
+/// A picture an app shows on a [`Card`] (ADR 87). The app names it by `id`;
+/// the kernel writes `path`, which is the only address a front end reads.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+pub struct Picture {
+    /// The app's own name for it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub id: Option<String>,
+    /// Where this server serves it: a path, written by the kernel.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub path: Option<String>,
+    /// What it shows, in words.
+    #[serde(default)]
+    pub alt: String,
+    /// Whether others in the room should not see it: it is drawn covered
+    /// until the person asks.
+    #[serde(default)]
+    pub private: bool,
 }
 
 impl Card {
@@ -734,6 +900,17 @@ pub enum Target {
     Studio {
         /// The part.
         part: crate::studio::StudioPart,
+    },
+    /// A screen of an installed app (ADR 87): a place of its bar, or the
+    /// detail a row of it opens.
+    AppScreen {
+        /// The app's id.
+        app: String,
+        /// The id of its widget, one with `placement = "screen"`.
+        screen: String,
+        /// Which thing of a list is meant, in the app's own words for it.
+        #[serde(default)]
+        item: Option<String>,
     },
     /// One DNS filter in detail, with its lists and forms (ADR 28).
     NetworkFilter {
@@ -949,8 +1126,8 @@ impl Target {
     /// Who may open it (ADR 22): a module's audience; members for a
     /// person's own conversation, decks (ADR 31) and notifications, whose use
     /// cases show each person only theirs, for the applications, which are every
-    /// device's of the house, and for trusting a device, which is public
-    /// data; viewers for the pool's task and forms, the
+    /// device's of the house, for trusting a device, which is public
+    /// data, and for a screen of an app, which has its own audience; viewers for the pool's task and forms, the
     /// outbox, and a place this build does not know.
     #[must_use]
     pub fn audience(&self) -> crate::model::Audience {
@@ -972,6 +1149,8 @@ impl Target {
             // `/trust` tells even to who is not signed in (ADR 33).
             | Target::Programs
             | Target::Trust
+            // The use case shows an app only to whom it is for (ADR 87).
+            | Target::AppScreen { .. }
             // Each person reads and chooses only their own (ADR 63).
             | Target::Notifications => crate::model::Audience::Member,
             // The use case shows a project to a member only through its
@@ -1058,8 +1237,75 @@ pub enum FieldKind {
     },
     /// A value the front end sends back as it is, without showing it.
     Hidden,
+    /// A calendar day, `YYYY-MM-DD`: no hour and no zone (ADR 87).
+    Date {
+        /// The first day it takes.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        min: Option<String>,
+        /// The last day it takes.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        max: Option<String>,
+    },
+    /// An exact number, held and sent as text with a dot (ADR 87).
+    Decimal {
+        /// The smallest value it takes.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        min: Option<String>,
+        /// The largest value it takes.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        max: Option<String>,
+        /// The most digits after the decimal mark.
+        places: u8,
+        /// The distance between two values it takes. With `min`, `max` and a
+        /// value it may be set by sliding a ruler.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        step: Option<String>,
+        /// What it is counted in, shown beside it.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        unit: Option<String>,
+    },
+    /// An exact amount of money, held and sent as text with a dot (ADR 87).
+    Amount {
+        /// The currency, three capital letters.
+        currency: String,
+        /// The smallest value it takes.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        min: Option<String>,
+        /// The largest value it takes.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        max: Option<String>,
+        /// The most digits after the decimal mark.
+        places: u8,
+    },
+    /// A file sent to an app before the form is (ADR 87): what the field
+    /// holds is the app's own name for it.
+    File {
+        /// The kinds it takes.
+        kinds: Vec<FileKind>,
+        /// The most bytes it takes.
+        max_bytes: u64,
+        /// Whether it asks for a photograph.
+        camera: bool,
+    },
     /// A kind this build does not know, sent by a newer server; drawn as
     /// [`FieldKind::Text`].
+    #[serde(other)]
+    Unknown,
+}
+
+/// A kind of file a [`FieldKind::File`] takes, told by its first bytes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(rename_all = "snake_case")]
+#[non_exhaustive]
+pub enum FileKind {
+    /// JPEG, PNG or WebP.
+    Image,
+    /// PDF.
+    Pdf,
+    /// Plain text.
+    Text,
+    /// A kind this build does not know, sent by a newer server. The kernel
+    /// never uses it.
     #[serde(other)]
     Unknown,
 }
@@ -1271,6 +1517,14 @@ mod tests {
                             command: Command::call("media_request_cancel", serde_json::json!({})),
                         }),
                         image: Some("/api/v1/games/games/7/cover".to_string()),
+                        icon: Some("wallet".to_string()),
+                        mark: Some(Mark::Todo),
+                        value: Some("3 of 4".to_string()),
+                        picture: Some(Picture {
+                            path: Some("/api/v1/x".to_string()),
+                            alt: "The cover".to_string(),
+                            ..Picture::default()
+                        }),
                     }],
                 },
                 Block::Notice {
@@ -1290,6 +1544,60 @@ mod tests {
         let json = serde_json::to_string(&screen).expect("serializes");
         let back: Screen = serde_json::from_str(&json).expect("deserializes");
         assert_eq!(back, screen);
+    }
+
+    /// The pieces of ADR 87, in the JSON the record shows.
+    #[test]
+    fn the_pieces_of_an_app_s_screen_read_as_they_are_written() {
+        let place = |screen: &str| {
+            serde_json::json!({
+                "kind": "app_screen", "app": "bookmarks", "screen": screen, "item": null
+            })
+        };
+        let field = |kind: serde_json::Value| {
+            serde_json::json!({ "name": "x", "label": "X", "kind": kind, "required": false,
+                "value": "", "hint": null, "error": null, "group": null })
+        };
+        let written = serde_json::json!({ "module": "apps", "title": "All", "blocks": [
+            { "type": "places", "app": "bookmarks", "name": "Bookmarks", "icon": "apps",
+              "section": "apps", "places": [
+                { "title": "All", "target": place("all"), "current": true },
+                { "title": "By site", "target": place("by_site"), "current": false }
+            ] },
+            { "type": "main" },
+            { "type": "form", "title": "", "note": null,
+              "command": { "action": "open", "target": place("one") },
+              "fields": [
+                field(serde_json::json!({ "type": "date", "min": "2027-01-01" })),
+                field(serde_json::json!({ "type": "decimal", "places": 1, "step": "0.1", "unit": "kg" })),
+                field(serde_json::json!({ "type": "amount", "currency": "BRL", "places": 2 })),
+                field(serde_json::json!({ "type": "file", "kinds": ["image", "pdf", "text"],
+                    "max_bytes": 1024, "camera": true }))
+              ], "submit": "Open", "error": null },
+            { "type": "days", "title": "Last weeks", "note": null, "first": "2027-04-12",
+              "series": [ { "label": "Walk", "days": ["done", "rest", "none"] } ], "summary": "s" },
+            { "type": "chart", "title": "Weight", "note": null, "unit": "kg", "style": "line",
+              "start": 0, "step": 86400, "series": [], "summary": "s",
+              "axis": { "every": "day", "first": "2027-01-01", "labels": [] } }
+        ] });
+        let screen: Screen = serde_json::from_value(written.clone()).unwrap();
+        assert!(!screen.blocks.contains(&Block::Unknown));
+        assert_eq!(serde_json::to_value(&screen).unwrap(), written);
+        // What is not said is not in the JSON: no screen of before changes.
+        let card = serde_json::to_value(Card::default()).unwrap();
+        for new in ["icon", "mark", "value", "picture"] {
+            assert!(card.get(new).is_none(), "{new}");
+        }
+        // What an app sends of a picture, and a place without its item.
+        let sent: Picture = serde_json::from_str(r#"{ "id": "cover-7" }"#).unwrap();
+        assert_eq!(sent.id.as_deref(), Some("cover-7"));
+        let bare = r#"{ "kind": "app_screen", "app": "a", "screen": "b" }"#;
+        let bare: Target = serde_json::from_str(bare).unwrap();
+        assert!(matches!(bare, Target::AppScreen { item: None, .. }));
+        assert_eq!(bare.audience(), crate::model::Audience::Member);
+        // A word of a newer server is one this build does not know.
+        let newer: DayState = serde_json::from_str("\"moved\"").unwrap();
+        assert_eq!(newer, DayState::Unknown);
     }
 
     /// A screen with the pieces a screen of the machine pool uses.

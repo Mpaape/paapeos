@@ -161,7 +161,10 @@ impl Service {
                 serde_json::json!({"key": args.key})
             }
             UPDATES_SCAN => {
-                let scan = self.cut_scan(updates.scan_now(actor).await.map_err(updates_error)?);
+                // On the heap: a scan asks every source, and whoever calls an
+                // action would carry the room for it on the stack.
+                let scan = Box::pin(updates.scan_now(actor)).await;
+                let scan = self.cut_scan(scan.map_err(updates_error)?);
                 serde_json::json!({"at": scan.at, "items": scan.items.len(), "sources": scan.sources})
             }
             UPDATES_APPLY | UPDATES_RESTORE => {

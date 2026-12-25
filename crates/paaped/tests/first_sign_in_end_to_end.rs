@@ -313,7 +313,19 @@ async fn a_new_server_lets_its_first_administrator_in_with_its_own_command() {
     let (status, to) = phone
         .send("/login/administrator", &[("name", "Ana Lima")])
         .await;
+    let first = "/password?next=/&sent=1";
+    assert_eq!((status, to.as_str()), (303, first), "{}", server.log());
+    // They choose a password (ADR 89): another device needs nobody then.
+    let (_, page) = phone.open("/password?next=/").await;
+    let csrf = page.split("name=\"csrf\" value=\"").nth(1).unwrap()[..64].to_string();
+    let chosen = [("csrf", csrf.as_str()), ("password", "a long walk home")];
+    let (status, to) = phone.send("/password", &chosen).await;
+    assert_eq!((status, to.as_str()), (303, "/"), "{}", server.log());
+    let mut tablet = Browser::at(&server, NEARER);
+    let typed = [("name", "Ana Lima"), ("password", "a long walk home")];
+    let (status, to) = tablet.send("/login", &typed).await;
     assert_eq!((status, to.as_str()), (303, "/?sent=1"), "{}", server.log());
+    assert_eq!(tablet.who().await, ("ana-lima".into(), "operator".into()));
     let (status, home) = phone.open("/").await;
     assert_eq!(status, 200, "{home}");
     assert_eq!(phone.who().await, ("ana-lima".into(), "operator".into()));

@@ -129,8 +129,13 @@ fn what_is_wrong_with_the_way_there_is_said_as_it_is() {
         let failure = Failure::met(Client::Phone, "connecting", URL, &error).unwrap();
         page(&failure, &i18n, Lang::Pt)
     };
-    assert!(text("NotValidForName").contains("para outro nome"));
-    assert!(text("Expired").contains("venceu"));
+    let says = |key: &str| i18n.t(Lang::Pt, key).replace("{url}", URL);
+    for (why, key) in [
+        ("NotValidForName", "connect.wrong_name"),
+        ("Expired", "connect.expired"),
+    ] {
+        assert!(text(why).contains(&says(key)), "{why}: {}", text(why));
+    }
     let old = ClientError::Incompatible {
         server: "9.0.0".into(),
         reason: "the server serves clients from 9.0.0".into(),

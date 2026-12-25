@@ -1,14 +1,17 @@
 //! The program's own pages, before the shell opens: the server's address
-//! on the first run, the code to approve, and what went wrong. They are
-//! drawn here, in the person's language, and talk back to the program only
-//! through [`Message`].
+//! on the first run, the name and the password, the code to approve, and
+//! what went wrong. They are drawn here, in the person's language, and talk
+//! back to the program only through [`Message`].
 //!
 //! Everything the server sent (the code, the address, a reason) is written
 //! as text, never as markup, and the QR code the server drew is shown as an
-//! image, so its markup never enters the page.
+//! image, so its markup never enters the page. A password is never written on
+//! a page: it is typed on one, and leaves it in one message.
 
 use crate::failure::{self, Failure, Sheet};
+use crate::signin::Refused;
 use paapeos_core::presentation::i18n::{I18n, Lang};
+use paapeos_core::session::PasswordSignIn;
 use serde::Deserialize;
 
 /// A page of the program.
@@ -26,6 +29,18 @@ pub enum Screen {
         /// The server's address.
         url: String,
     },
+    /// A name and a password, for a server that takes them (ADR 89).
+    Password {
+        /// The server's address.
+        url: String,
+        /// What is in the field of the name.
+        name: String,
+        /// Why they are asked for again, if they are.
+        refused: Option<Refused>,
+        /// The server let everybody in until now: the page says that it no
+        /// longer does.
+        now: bool,
+    },
     /// Waiting for a person to approve the code.
     SignIn {
         /// The code.
@@ -41,6 +56,9 @@ pub enum Screen {
         /// The server let everybody in until now: the page says that it no
         /// longer does.
         now: bool,
+        /// The server also takes a name and a password: the page leads back
+        /// to them.
+        password: bool,
     },
     /// Signed in.
     Kept {
@@ -152,6 +170,13 @@ pub enum Message {
     ReportDiscard,
     /// Show the address page.
     ChangeAddress,
+    /// Sign in with this name and this password. Which device it is, the
+    /// program adds.
+    Password(PasswordSignIn),
+    /// Sign in with another device.
+    WithDevice,
+    /// Back from the code to the name and the password.
+    WithPassword,
     /// Go on to the shell.
     Continue,
     /// Trust the house's authority: the person compared its fingerprint.
@@ -183,6 +208,9 @@ enum Wire {
     ReportClose,
     ReportDiscard,
     ChangeAddress,
+    Password { name: String, password: String },
+    WithDevice,
+    WithPassword,
     Continue,
     Trust,
     Back,
@@ -206,6 +234,14 @@ pub fn read_message(text: &str) -> Option<Message> {
         Wire::ReportClose => Message::ReportClose,
         Wire::ReportDiscard => Message::ReportDiscard,
         Wire::ChangeAddress => Message::ChangeAddress,
+        // A phone's keyboard leaves a space after the name it completes.
+        Wire::Password { name, password } => Message::Password(PasswordSignIn {
+            name: name.trim().to_owned(),
+            password,
+            device: String::new(),
+        }),
+        Wire::WithDevice => Message::WithDevice,
+        Wire::WithPassword => Message::WithPassword,
         Wire::Continue => Message::Continue,
         Wire::Trust => Message::Trust,
         Wire::Back => Message::Back,
@@ -297,6 +333,12 @@ pub fn render(screen: &Screen, i18n: &I18n, lang: Lang) -> String {
             "<p class=\"quiet\">{}</p>",
             escape(&i18n.t(lang, "desktop.connecting").replace("{url}", url))
         ),
+        Screen::Password {
+            url,
+            name,
+            refused,
+            now,
+        } => with_password(url, name, *refused, *now, i18n, lang),
         Screen::SignIn {
             user_code,
             verification,
@@ -304,15 +346,12 @@ pub fn render(screen: &Screen, i18n: &I18n, lang: Lang) -> String {
             qr_svg,
             expires_in,
             now,
+            password,
         } => {
             format!(
-                "<h1>{}</h1>{}<p>{}</p>{}<p class=\"code\">{}</p>{}<p>{}</p><p class=\"quiet\">{}</p>",
+                "<h1>{}</h1>{}<p>{}</p>{}<p class=\"code\">{}</p>{}<p>{}</p><p class=\"quiet\">{}</p>{}",
                 t("desktop.signin.title"),
-                if *now {
-                    format!("<p role=\"status\">{}</p>", t("desktop.signin.now"))
-                } else {
-                    String::new()
-                },
+                asks_now(*now, i18n, lang),
                 escape(
                     &i18n
                         .t(lang, "desktop.signin.lead")
@@ -340,6 +379,11 @@ pub fn render(screen: &Screen, i18n: &I18n, lang: Lang) -> String {
                         .t(lang, "desktop.signin.waiting")
                         .replace("{minutes}", &expires_in.div_ceil(60).to_string())
                 ),
+                if *password {
+                    button("with_password", true, i18n.t(lang, "auth.back"))
+                } else {
+                    String::new()
+                },
             )
         }
         Screen::Kept { run_only } => format!(
@@ -444,6 +488,87 @@ pub(crate) fn button(kind: &str, plain: bool, text: &str) -> String {
     )
 }
 
+/// That the server let everybody in until `now`.
+fn asks_now(now: bool, i18n: &I18n, lang: Lang) -> String {
+    if !now {
+        return String::new();
+    }
+    let said = escape(i18n.t(lang, "desktop.signin.now"));
+    format!("<p role=\"status\">{said}</p>")
+}
+
+/// What the field of the name of a user, `#name`, says to a phone's keyboard
+/// and to whatever keeps passwords. The name may be the address of an
+/// account.
+pub const NAME_FIELD: &str = "id=\"name\" name=\"name\" type=\"text\" required maxlength=\"254\" \
+autocomplete=\"username\" autocapitalize=\"none\" spellcheck=\"false\" enterkeyhint=\"next\"";
+/// The same of the field of their password, `#password`.
+pub const PASSWORD_FIELD: &str = "id=\"password\" name=\"password\" type=\"password\" required \
+autocomplete=\"current-password\" enterkeyhint=\"go\"";
+
+/// The button inside the field `#password`, which shows what was typed there
+/// while it is on. The script that turns it draws it: `SHOW` here, the
+/// server's own on a phone.
+#[must_use]
+pub fn show_password(i18n: &I18n, lang: Lang) -> String {
+    format!(
+        "<button type=\"button\" class=\"show\" hidden data-show=\"password\" aria-pressed=\"false\" \
+         aria-label=\"{}\" data-hides=\"{}\"><svg viewBox=\"0 0 24 24\" width=\"24\" height=\"24\" \
+         aria-hidden=\"true\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.8\">\
+         <path d=\"M2.5 12S6 5.5 12 5.5 21.5 12 21.5 12 18 18.5 12 18.5 2.5 12 2.5 12z\"/>\
+         <circle cx=\"12\" cy=\"12\" r=\"3\"/></svg></button>",
+        escape(i18n.t(lang, "auth.password_show")),
+        escape(i18n.t(lang, "auth.password_hide")),
+    )
+}
+
+/// What the page that asks for a name and a password shows.
+fn with_password(
+    url: &str,
+    name: &str,
+    refused: Option<Refused>,
+    now: bool,
+    i18n: &I18n,
+    lang: Lang,
+) -> String {
+    let t = |key: &str| escape(i18n.t(lang, key));
+    // The cursor stands where something is missing.
+    let (first, second) = if name.is_empty() {
+        (" autofocus", "")
+    } else {
+        ("", " autofocus")
+    };
+    format!(
+        "<h1>{}</h1>{}<p class=\"quiet\">{}</p>\
+         <form id=\"sign-in\"><label for=\"name\">{}</label>\
+         <input {NAME_FIELD}{first} value=\"{}\">\
+         <label for=\"password\">{}</label>\
+         <span class=\"secret\"><input {PASSWORD_FIELD}{second}>{}</span>{}\
+         <button type=\"submit\" data-busy=\"{}\">{}</button></form>{}{}{SHOW}",
+        t("auth.title"),
+        asks_now(now, i18n, lang),
+        escape(url),
+        t("auth.name"),
+        escape(name),
+        t("auth.password"),
+        show_password(i18n, lang),
+        refused
+            .map(|refused| format!(
+                "<p class=\"problem\" role=\"alert\">{}</p>",
+                escape(&refused.text(i18n, lang))
+            ))
+            .unwrap_or_default(),
+        t("client.connecting"),
+        t("auth.title"),
+        button("with_device", true, i18n.t(lang, "auth.with_device")),
+        button(
+            "change_address",
+            true,
+            i18n.t(lang, "desktop.problem.address")
+        ),
+    )
+}
+
 /// What the page that asks whether to sign the device out shows, on a desktop
 /// and on a phone. `doing` is once it was confirmed.
 #[must_use]
@@ -534,17 +659,37 @@ h1{font-size:1.5rem;margin:0 0 .75rem}p{margin:.5rem 0}.quiet{color:var(--muted)
 form{display:flex;flex-direction:column;gap:.5rem;text-align:left;margin-top:1.5rem}\
 input,textarea{font:inherit;padding:.6rem .75rem;border:1px solid var(--muted);border-radius:.5rem;background:transparent;color:inherit}\
 button{font:inherit;padding:.6rem 1.25rem;border:0;border-radius:.5rem;background:var(--accent);color:#fff;cursor:pointer;margin-top:1rem}\
-button.plain{background:transparent;color:var(--accent)}\
+button.plain{background:transparent;color:var(--accent)}button:disabled{opacity:.55;cursor:default}\
+.secret{position:relative}.secret input{box-sizing:border-box;width:100%;padding-right:3.25rem}\
+.show{position:absolute;right:0;top:0;width:2.75rem;height:100%;margin:0;padding:0;background:none;color:var(--muted)}\
+.show[aria-pressed=true]{color:var(--accent)}.show svg{display:block;margin:auto}\
 .small{font-size:.875rem;margin-top:1.5rem}details{color:var(--muted);overflow-wrap:anywhere}summary{cursor:pointer}\
 dl{display:grid;grid-template-columns:auto 1fr;gap:.25rem 1rem;text-align:left}\
 dt{color:var(--muted)}dd{margin:0;overflow-wrap:anywhere}";
 
-/// What makes a page's form (`#address` with its field `#url`, or `#report`
-/// with its `#note`) and its `data-send` buttons post a [`Message`].
+/// What turns the button of [`show_password`] on and off. The password is
+/// sent as one again, or nothing would offer to keep it.
+const SHOW: &str = "<script>(function(){var b=document.querySelector('[data-show]'),\
+f=document.getElementById('password'),shows=b.getAttribute('aria-label');\
+var show=function(on){f.type=on?'text':'password';b.setAttribute('aria-pressed',String(on));\
+b.setAttribute('aria-label',on?b.getAttribute('data-hides'):shows);};b.hidden=false;\
+b.addEventListener('click',function(){show(f.type==='password');f.focus();});\
+f.form.addEventListener('submit',function(){show(false);});})();</script>";
+
+/// What makes a page's form (`#address` with its field `#url`, `#sign-in`
+/// with its `#name` and `#password`, or `#report` with its `#note`) and its
+/// `data-send` buttons post a [`Message`]. The button of `#sign-in` rests
+/// until the program answers with another page: a second press sends nothing.
 pub const SCRIPT: &str = "\
 (function(){var send=function(m){window.ipc.postMessage(JSON.stringify(m));};\
 var f=document.getElementById('address');if(f){f.addEventListener('submit',function(e){e.preventDefault();\
 send({kind:'address',value:document.getElementById('url').value});});}\
+var s=document.getElementById('sign-in');if(s){var b=document.querySelector('button[type=submit]'),\
+said=b.textContent,p=document.getElementById('password');\
+s.addEventListener('submit',function(e){e.preventDefault();if(b.disabled){return;}\
+send({kind:'password',name:document.getElementById('name').value,password:p.value});\
+b.disabled=true;b.textContent=b.getAttribute('data-busy');});\
+window.addEventListener('pageshow',function(e){if(e.persisted){p.value='';b.disabled=false;b.textContent=said;}});}\
 var r=document.getElementById('report');if(r){r.addEventListener('submit',function(e){e.preventDefault();\
 send({kind:'report_send',note:document.getElementById('note').value});});}\
 document.querySelectorAll('[data-send]').forEach(function(b){b.addEventListener('click',function(){\

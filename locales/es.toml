@@ -1190,7 +1190,7 @@
 "tui.key.theme" = "temas"
 "tui.themes.title" = "Temas"
 "tui.themes.keys" = "enter usar · esc volver"
-"cli.outcome.succeeded" = "Reiniciado"
+"cli.outcome.succeeded" = "Hecho"
 "cli.outcome.refused" = "Rechazado"
 "cli.outcome.failed" = "Falló"
 "cli.outcome.requested" = "Solicitado"
@@ -1440,6 +1440,7 @@
 "cli.tasks.none_active" = "Ninguna tarea se ejecuta ni espera."
 "tui.pool" = "Pool"
 "tui.key.back" = "volver"
+"tui.key.places" = "pantallas de la aplicación"
 "tui.call.done" = "Hecho"
 
 # The machine pool: its page, its task pages and its forms.
@@ -1730,6 +1731,14 @@
 "apps.ask_label" = '¿Ejecutar "{label}"?'
 "apps.widget_failed" = "No se pudo cargar el widget de esta aplicación."
 "apps.block_broken" = "La aplicación envió un bloque que no se pudo leer."
+
+# ADR 87, places
+"apps.places" = "Pantallas de {app}"
+"apps.place_failed" = "Esta aplicación no respondió."
+
+# ADR 87, fields
+
+# ADR 87, marks
 "cli.app.title" = "Aplicaciones instaladas"
 "cli.app.id" = "Id"
 "cli.app.name" = "Nombre"
@@ -3432,7 +3441,7 @@
 "desktop.signin.check" = "Apruébalo solo si esta ventana muestra el mismo código, y dale un nombre que reconozcas, como desktop."
 "desktop.signin.waiting" = "Esperando la aprobación; el código caduca en {minutes} min…"
 "desktop.kept.title" = "Has entrado"
-"desktop.kept.run_only" = "Este sistema no tiene una bóveda donde guardar la credencial, así que vale solo hasta que se cierre esta ventana: la próxima vez habrá que aprobarla otra vez."
+"desktop.kept.run_only" = "Este sistema no tiene una bóveda donde guardar la credencial, así que vale solo hasta que se cierre esta ventana: la próxima vez habrá que entrar otra vez."
 "desktop.continue" = "Continuar"
 "desktop.problem.title" = "paapeOS no se abrió"
 "desktop.problem.retry" = "Reintentar"
@@ -3835,6 +3844,29 @@
 "auth.with_provider_lead" = "Use {provider} o un dispositivo conectado."
 "auth.applications" = "Aplicaciones"
 "auth.token_label" = "Token"
+"auth.password" = "Contraseña"
+"auth.password_show" = "Mostrar contraseña"
+"auth.password_hide" = "Ocultar contraseña"
+"auth.wrong_password" = "Nombre o contraseña incorrectos."
+"auth.too_many_attempts" = "Demasiados intentos. Vuelve a intentarlo en {wait}."
+"password.create" = "Crear contraseña"
+"password.change" = "Cambiar contraseña"
+"password.lead" = "Usa tu nombre y esta contraseña para entrar en cualquier dispositivo."
+"password.new" = "Contraseña nueva"
+"password.current" = "Contraseña actual"
+"password.short" = "Al menos {count} caracteres."
+"password.long" = "Como máximo 128 caracteres."
+"password.common" = "Esta contraseña es demasiado común. Elige otra."
+"password.wrong" = "La contraseña actual es incorrecta."
+"password.unavailable" = "La contraseña no se guardó. Consulta el registro del servidor."
+"password.later" = "Ahora no"
+"cli.login.password" = "Contraseña: "
+"cli.login.no_password" = "Ningún usuario de este servidor tiene contraseña."
+"cli.password.new" = "Contraseña nueva: "
+"cli.password.again" = "Otra vez: "
+"cli.password.differ" = "Las dos no son iguales. No se cambió nada."
+"cli.password.set" = "Contraseña de {name} guardada."
+"cli.password.no_user" = "No hay ningún usuario llamado {name}."
 "setup.copy" = "Copiar el comando"
 "setup.kind.cluster" = "Kubernetes"
 "setup.no_state_lead" = "El servidor no tiene dónde guardar usuarios."

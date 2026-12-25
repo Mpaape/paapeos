@@ -76,6 +76,7 @@ impl Chart {
             step,
             series,
             summary,
+            axis: None,
         }
     }
 }

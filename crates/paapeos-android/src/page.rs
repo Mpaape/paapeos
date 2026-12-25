@@ -1,11 +1,11 @@
 //! The client's own pages, before the shell opens: the server's address, the
-//! person's name, the code to approve and what went wrong, in the person's
-//! language. They look like the server's own page of signing in ([`gate`]),
-//! share what they can with the desktop client's, and talk back only through
-//! [`paapeos_desktop::page::Message`] and [`gate::Message`].
+//! person's name and their password, the code to approve and what went wrong,
+//! in the person's language. They look like the server's own page of signing
+//! in ([`gate`]), share what they can with the desktop client's, and talk back
+//! only through [`paapeos_desktop::page::Message`] and [`gate::Message`].
 //!
 //! Everything typed or sent by the server is written as text, never as
-//! markup.
+//! markup. A password is not written on a page at all.
 
 use crate::auth::FinishError;
 use crate::entry::Refusal;
@@ -17,8 +17,10 @@ use paapeos_core::failure::Client;
 use paapeos_core::presentation::format::bytes;
 use paapeos_core::presentation::i18n::{I18n, Lang};
 use paapeos_desktop::failure::{self, Failure as Failed, Sheet};
-use paapeos_desktop::page::{download, escape, sign_out, Download, PROGRESS};
-use paapeos_desktop::signin::{SignInError, SignedOut};
+use paapeos_desktop::page::{
+    download, escape, show_password, sign_out, Download, NAME_FIELD, PASSWORD_FIELD, PROGRESS,
+};
+use paapeos_desktop::signin::{PasswordError, Refused, SignInError, SignedOut};
 
 /// Why the address page is shown again.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -99,15 +101,15 @@ impl Problem {
     #[must_use]
     pub fn finish(url: &str, error: &FinishError, lasts: u64) -> Problem {
         match error {
-            FinishError::Client(error) | FinishError::Approval(SignInError::Client(error)) => {
-                Problem::client(url, error)
-            }
+            FinishError::Client(error)
+            | FinishError::Password(PasswordError::Client(error))
+            | FinishError::Approval(SignInError::Client(error)) => Problem::client(url, error),
             FinishError::Approval(SignInError::Denied) => Problem::Denied,
             FinishError::Approval(SignInError::Mismatch) => Problem::Mismatch,
             FinishError::Approval(SignInError::Expired) => Problem::Expired {
                 minutes: lasts.div_ceil(60),
             },
-            FinishError::Approval(error) => Problem::Server {
+            FinishError::Password(_) | FinishError::Approval(_) => Problem::Server {
                 url: url.to_owned(),
                 reason: error.to_string(),
             },
@@ -181,6 +183,19 @@ pub enum Screen {
         /// The name given cannot be used.
         wrong: bool,
     },
+    /// Who signs in, with their password, on a server that takes them (ADR
+    /// 89). The page says to which server they go.
+    Password {
+        /// The server's address.
+        url: String,
+        /// The name in the field.
+        name: String,
+        /// Why they are asked for again, if they are.
+        refused: Option<Refused>,
+        /// The server let everybody in until now: the page says that it no
+        /// longer does.
+        now: bool,
+    },
     /// Waiting for a person to approve this device.
     Approval {
         /// The server's address.
@@ -252,11 +267,15 @@ pub enum UpdatePage {
 
 impl Screen {
     /// Whether the link of a server may take the place of this page: it only
-    /// asks for an address or a name. Behind any other something is open, is
-    /// being asked or waits for an answer, and any page may hold such a link.
+    /// asks for an address or for who signs in. Behind any other something is
+    /// open, is being asked or waits for an answer, and any page may hold such
+    /// a link.
     #[must_use]
     pub fn gives_way(&self) -> bool {
-        matches!(self, Screen::Address { .. } | Screen::Name { .. })
+        matches!(
+            self,
+            Screen::Address { .. } | Screen::Name { .. } | Screen::Password { .. }
+        )
     }
 
     /// The name of the page in a report: never what is on it.
@@ -265,7 +284,7 @@ impl Screen {
         match self {
             Screen::Address { .. } => "address",
             Screen::Connecting { .. } => "connecting",
-            Screen::Name { .. } | Screen::Approval { .. } => "sign_in",
+            Screen::Name { .. } | Screen::Password { .. } | Screen::Approval { .. } => "sign_in",
             Screen::Report(_) => "report",
             Screen::Update(_) => "update",
             Screen::SignOut { .. } => "sign_out",
@@ -538,6 +557,56 @@ fn name(url: &str, value: &str, wrong: bool, i18n: &I18n, lang: Lang) -> String 
     )
 }
 
+/// The page of a name and a password. The way of who has none is the button
+/// below: another device, for the name in the field.
+fn with_password(
+    url: &str,
+    value: &str,
+    refused: Option<Refused>,
+    now: bool,
+    i18n: &I18n,
+    lang: Lang,
+) -> String {
+    let t = |key: &str| escape(i18n.t(lang, key));
+    let said = match refused {
+        Some(refused) => format!(
+            "<p class=\"problem\" role=\"alert\">{}</p>",
+            escape(&refused.text(i18n, lang))
+        ),
+        None if now => format!("<p role=\"status\">{}</p>", t("desktop.signin.now")),
+        None => String::new(),
+    };
+    gate::fields(
+        lang,
+        Moon::Hour,
+        &Panel {
+            title: &t("auth.title"),
+            zone: &format!(
+                "{}{said}<form id=\"sign-in\">\
+                 <label class=\"field\"><span>{}</span><input {NAME_FIELD} value=\"{}\"></label>\
+                 <div class=\"field secret\"><input {PASSWORD_FIELD}>\
+                 <label for=\"password\">{}</label>{}</div></form>",
+                server(url, i18n, lang),
+                t("auth.name"),
+                escape(value),
+                t("auth.password"),
+                show_password(i18n, lang),
+            ),
+            acts: &format!(
+                "<button type=\"submit\" form=\"sign-in\" class=\"button primary\" data-busy=\"{}\">{}</button>\
+                 <button type=\"button\" class=\"button\" data-device>{}</button>",
+                t("client.connecting"),
+                t("auth.title"),
+                t("auth.with_device"),
+            ),
+            last: &format!(
+                "<button data-send=\"change_address\">{}</button>",
+                t("client.other_server")
+            ),
+        },
+    )
+}
+
 /// What the page of a request that waits shows.
 struct Request<'a> {
     url: &'a str,
@@ -681,6 +750,12 @@ fn draw(screen: &Screen, i18n: &I18n, lang: Lang, remembering: bool) -> String {
             name: value,
             wrong,
         } => return name(url, value, *wrong, i18n, lang),
+        Screen::Password {
+            url,
+            name,
+            refused,
+            now,
+        } => return with_password(url, name, *refused, *now, i18n, lang),
         Screen::Approval {
             url,
             verification,
@@ -722,6 +797,16 @@ mod tests {
             verification_uri: "https://paapeos.example.org/device".into(),
             link: "https://paapeos.example.org/device?code=BCDF-GHJK".into(),
             expires_in: 300,
+            now,
+        }
+    }
+
+    /// The page that asks Bo for a password.
+    fn password(refused: Option<Refused>, now: bool) -> Screen {
+        Screen::Password {
+            url: "https://paapeos.example.org/".into(),
+            name: "Bo".into(),
+            refused,
             now,
         }
     }
@@ -776,6 +861,10 @@ mod tests {
             name: "Bo".into(),
             wrong,
         }));
+        screens.push(password(None, false));
+        screens.push(password(None, true));
+        screens.push(password(Some(Refused::Wrong), false));
+        screens.push(password(Some(Refused::TooMany { wait: 100 }), false));
         screens.extend([false, true].map(|now| waiting(Some("47"), now)));
         screens.push(waiting(None, false));
         let newer = || "1.3.0".parse().unwrap();
@@ -839,7 +928,10 @@ mod tests {
                 for missing in [
                     "android.",
                     "desktop.",
+                    "auth.",
+                    "client.",
                     "{url}",
+                    "{wait}",
                     "{reason}",
                     "{page}",
                     "{minutes}",
@@ -874,6 +966,12 @@ mod tests {
                 url: hostile.clone(),
                 name: hostile.clone(),
                 wrong: false,
+            },
+            Screen::Password {
+                url: hostile.clone(),
+                name: hostile.clone(),
+                refused: None,
+                now: false,
             },
             Screen::Approval {
                 url: hostile.clone(),
@@ -959,7 +1057,8 @@ mod tests {
     #[test]
     fn a_link_takes_the_place_only_of_a_page_that_asks_for_an_address_or_a_name() {
         for screen in every_screen() {
-            let asks = matches!(screen.place(), "address") || matches!(screen, Screen::Name { .. });
+            let asks = matches!(screen.place(), "address")
+                || matches!(screen, Screen::Name { .. } | Screen::Password { .. });
             assert_eq!(screen.gives_way(), asks, "{}", screen.place());
         }
         // The first start signs in by itself: until it is answered, a link
@@ -990,6 +1089,68 @@ mod tests {
             "example.org:8443/paapeos"
         );
         assert_eq!(shown("http://127.0.0.1:8480/"), "http://127.0.0.1:8480");
+    }
+
+    #[test]
+    fn a_name_and_a_password_are_asked_beside_the_address_of_the_server() {
+        let i18n = I18n::load().unwrap();
+        let page = render(&password(None, false), &i18n, Lang::Pt);
+        for part in [
+            "<h1>Entrar</h1>",
+            "<span>Servidor</span><b>paapeos.example.org</b>",
+            "<span>Nome</span>",
+            "autocomplete=\"username\" autocapitalize=\"none\"",
+            "enterkeyhint=\"next\" value=\"Bo\">",
+            "<label for=\"password\">Senha</label>",
+            "type=\"password\" required autocomplete=\"current-password\" enterkeyhint=\"go\">",
+            "aria-pressed=\"false\" aria-label=\"Mostrar senha\" data-hides=\"Ocultar senha\"",
+            "form=\"sign-in\" class=\"button primary\" data-busy=\"Conectando\">Entrar</button>",
+            "class=\"button\" data-device>Entrar com outro dispositivo</button>",
+            "data-send=\"change_address\">Outro servidor</button>",
+        ] {
+            assert!(page.contains(part), "{part}");
+        }
+        // One field below the other, then the button that sends and the way
+        // of who has no password.
+        let places = [
+            "id=\"name\"",
+            "id=\"password\"",
+            ">Entrar</button>",
+            ">Entrar com outro dispositivo<",
+            ">Outro servidor<",
+        ]
+        .map(|part| page.find(part).expect(part));
+        assert!(places.is_sorted(), "{places:?}");
+        assert!(!page.contains("role=\"alert\""));
+        // The stylesheet and the script of the server's page are what draws
+        // the button that shows the password: 56 by 56.
+        for part in [".show {", ".secret input {", "all(\"[data-show]\")"] {
+            assert!(page.contains(part), "{part}");
+        }
+        let now = render(&password(None, true), &i18n, Lang::Pt);
+        assert!(now.contains("role=\"status\">Este servidor agora pede que você entre.</p>"));
+    }
+
+    #[test]
+    fn a_password_that_was_not_taken_is_said_and_only_the_name_is_kept() {
+        let i18n = I18n::load().unwrap();
+        for (refused, said) in [
+            (Refused::Wrong, "Nome ou senha incorretos."),
+            (
+                Refused::TooMany { wait: 100 },
+                "Muitas tentativas. Tente de novo em 2 min.",
+            ),
+        ] {
+            let page = render(&password(Some(refused), false), &i18n, Lang::Pt);
+            assert!(
+                page.contains(&format!("role=\"alert\">{said}</p>")),
+                "{said}"
+            );
+            let form = page.split("<form").nth(1).unwrap();
+            let form = form.split("</form>").next().unwrap();
+            assert_eq!(form.matches("value=").count(), 1, "{form}");
+            assert!(form.contains("value=\"Bo\""), "{form}");
+        }
     }
 
     #[test]
