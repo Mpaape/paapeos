@@ -326,6 +326,15 @@ async fn serve(
     for warning in &warnings {
         tracing::warn!("{}: {warning}", cli.config.display());
     }
+    if cli.check {
+        let written = file
+            .get("updates")
+            .is_some_and(|updates| updates.get("keep_clients").is_some());
+        let keeps = config.updates.keep_clients && state_settings.path.is_some();
+        for note in notes(public_base.as_deref(), keeps && !written) {
+            eprintln!("note: {}: {note}", cli.config.display());
+        }
+    }
     // The Studio's workflow files are read and checked now, so a typo in a
     // pointer stops `--check` and the start, not someone's first job.
     studio_settings(&config, &services).map_err(anyhow::Error::msg)?;
@@ -1230,6 +1239,23 @@ fn config_warnings(
     warnings
 }
 
+/// What `--check` says of a configuration that is right and does more than it
+/// did in an earlier version: nothing to repair here, but maybe elsewhere.
+fn notes(public_base: Option<&str>, keeps_clients_unasked: bool) -> Vec<&'static str> {
+    let mut notes = Vec::new();
+    if public_base.is_some_and(|base| base.starts_with("https://")) {
+        notes.push(
+            "[server] public_url is https: programs and machine agents that call an http:// address are refused, and the reverse proxy must send X-Forwarded-Proto: https (since 0.16)",
+        );
+    }
+    if keeps_clients_unasked {
+        notes.push(
+            "[updates] keep_clients is not set: the server downloads its own Android application from the project's release and keeps it (since 0.16); false turns it off",
+        );
+    }
+    notes
+}
+
 /// Whether a service takes requests for films and series.
 fn takes_requests(services: &[paapeos_core::service::ServiceInfo]) -> bool {
     services.iter().any(|service| {
@@ -1394,6 +1420,15 @@ mod tests {
         )
         .unwrap();
         assert!(config_warnings(&clean, &services, true).is_empty());
+    }
+
+    #[test]
+    fn check_says_what_means_more_than_it_did() {
+        assert!(notes(None, false).is_empty());
+        assert!(notes(Some("http://192.0.2.10:8080"), false).is_empty());
+        let both = notes(Some("https://paapeos.homelab.example"), true);
+        assert!(both[0].contains("X-Forwarded-Proto: https"));
+        assert!(both[1].contains("keep_clients"));
     }
 
     #[test]
