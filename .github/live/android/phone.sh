@@ -44,7 +44,7 @@ skin.name=1080x2340
 CONF
 echo "10.0.2.2 $name" | sudo tee -a /etc/hosts
 emulator -avd phone -no-window -no-audio -no-boot-anim -no-snapshot -no-metrics -gpu swiftshader_indirect \
-  -camera-back none -camera-front none -change-locale pt-BR -verbose > "$out/emulator.log" 2>&1 &
+  -camera-back none -camera-front none -verbose > "$out/emulator.log" 2>&1 &
 said "the phone starts"
 
 mkdir -p "$LIVE_DIR/ci"
@@ -116,17 +116,24 @@ live_until 60 "the server over https" curl --fail --silent --cacert "$tls/ca.pem
 said "the server answers over https"
 
 adb wait-for-device
-live_until 300 "the phone" sh -c '[ "$(adb shell getprop sys.boot_completed | tr -d "\r")" = 1 ]'
+booted() { [ "$(adb shell getprop sys.boot_completed | tr -d '\r')" = 1 ] && adb shell pm path android && [ -n "$(adb shell pidof com.google.android.apps.nexuslauncher)" ]; }
+live_until 300 "the phone" booted
 said "the phone started"
 adb root
-sleep 3
+sleep 2
 adb wait-for-device
+adb shell 'setprop sys.boot_completed 0; setprop persist.sys.locale pt-BR; setprop ctl.restart zygote'
+live_until 120 "the phone in Portuguese" booted
+said "the phone speaks Portuguese"
+sleep 5
 hash=$(openssl x509 -in "$tls/ca.pem" -noout -subject_hash_old)
 adb shell mkdir -p /data/misc/user/0/cacerts-added
 adb push "$tls/ca.pem" "/data/misc/user/0/cacerts-added/$hash.0"
 adb shell "chown -R system:system /data/misc/user/0/cacerts-added; chmod 755 /data/misc/user/0/cacerts-added; chmod 644 /data/misc/user/0/cacerts-added/*; restorecon -R /data/misc/user/0/cacerts-added; ls -lZ /data/misc/user/0/cacerts-added"
 adb shell "getprop persist.sys.locale; getprop ro.build.version.release; getprop ro.build.type; wm size; wm density; dumpsys package com.google.android.webview | grep versionName; dumpsys package com.android.chrome | grep versionName; settings get secure default_input_method"
 adb shell ping -c 1 "$name" || true
+adb shell dumpsys connectivity | grep -i dns | head -n 5 || true
+resolvectl query "$name" || true
 
 adb logcat -c || true
 adb logcat -v threadtime > "$out/logcat.txt" 2>&1 &

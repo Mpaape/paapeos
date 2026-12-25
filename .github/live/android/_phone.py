@@ -94,7 +94,12 @@ def write(text):
     adb("shell", "input", "text", text)
 
 
-print(adb("install", APK, timeout=180))
+for n in range(5):
+    answer = adb("install", APK, timeout=180)
+    print(answer)
+    if "Success" in answer:
+        break
+    time.sleep(5)
 adb("shell", "settings", "put", "secure", "show_ime_with_hard_keyboard", "1")
 said("installed")
 adb("shell", "am", "start", "-W", "-a", "android.intent.action.MAIN", "-c", "android.intent.category.LAUNCHER", "-n", f"{PACKAGE}/.WryActivity")
