@@ -318,7 +318,9 @@ pub fn sign_in(
                 };
                 vec![
                     Cell::text(entry.name.clone()),
-                    Cell::code(entry.host.clone()),
+                    // Not as code, which breaks anywhere: a narrow column
+                    // of it read three letters a line.
+                    Cell::text(entry.host.clone()),
                     Cell::text(tx.t(key).replace("{id}", id)),
                     granted.get(&entry.id).map_or(Cell::Empty, |count| {
                         Cell::text(tx.count("settings.forward.granted", *count))

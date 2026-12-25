@@ -2845,6 +2845,72 @@ fn signing_in_for_an_application_names_it_on_a_phone() {
     }
 }
 
+/// How the sign-in of each application stands (ADR 85) is said where the
+/// application is and in Settings, in Portuguese, without a page wider than
+/// the phone.
+#[test]
+fn each_application_says_how_its_sign_in_stands() {
+    let Ok(chromium) = std::env::var("PAAPEOS_SHELL_CHROMIUM") else {
+        eprintln!("skipped: PAAPEOS_SHELL_CHROMIUM is not set");
+        return;
+    };
+    let lab = Lab::behind_a_proxy();
+    let mut browser = Browser::start(&chromium);
+    let base = &lab.url;
+    let portuguese = serde_json::json!({"headers": {"Accept-Language": "pt-BR"}});
+    browser.call("Network.setExtraHTTPHeaders", portuguese);
+    browser.emulate(360, 740, true, false);
+    sign_in(&mut browser, base, &lab.token);
+
+    let marks = [
+        ("wiki", "Exige login"),
+        ("handbook", "Aberto na rede"),
+        ("journal", "Não verificado"),
+    ];
+    for (width, height) in [(360, 740), (390, 844), (1280, 800)] {
+        let phone = width < 1000;
+        browser.emulate(width, height, phone, false);
+        for (path, name) in [
+            ("/shell", "home"),
+            ("/apps", "apps"),
+            ("/settings/sign_in", "settings"),
+        ] {
+            browser.open(&format!("{base}{path}"));
+            browser.wait_for(path, "document.readyState === 'complete'");
+            // The tiles are in the list of all applications.
+            if path == "/shell" {
+                home(&mut browser);
+                browser.click("All apps in the dock", "#dock [data-sys='launcher']");
+                browser.wait_for(
+                    "all the applications",
+                    "document.querySelector('#layers .si-beside')",
+                );
+                browser.eval("document.querySelector('#layers .si-beside').scrollIntoView({block: 'center'})");
+            }
+            browser.shot(&format!("{width}-sign-in-{name}"));
+            let said = browser.eval("document.body.innerText + document.body.textContent");
+            let said = said.as_str().expect("a text");
+            for (application, words) in marks {
+                assert!(
+                    said.contains(words),
+                    "{path} at {width} says nothing of {application}: {words}"
+                );
+            }
+            assert_eq!(sticking_out(&mut browser), "", "{path} at {width}");
+        }
+        // What is open says where.
+        let said = browser.eval("document.body.textContent");
+        let said = said.as_str().expect("a text");
+        assert!(
+            said.contains("https://handbook.homelab.example"),
+            "at {width}"
+        );
+        for line in ["paapeos-sign-in", "forward_auth", "auth_request"] {
+            assert!(said.contains(line), "the lines of {line} at {width}");
+        }
+    }
+}
+
 /// A home that stays open after its session ended, as a screen on a wall
 /// does, says so and leads back in.
 #[test]

@@ -266,6 +266,7 @@ async fn answer(method: Method, uri: Uri, body: Bytes) -> Response {
         "alertmanager" => alertmanager(&asked),
         "gatus" => gatus(&asked),
         "kubernetes" => kubernetes(&asked),
+        "traefik" => traefik(&asked),
         "sonarr" => arr(&asked, fixtures::SONARR_QUEUE, fixtures::SONARR_MISSING),
         "radarr" => arr(&asked, fixtures::RADARR_QUEUE, fixtures::RADARR_MISSING),
         "qbittorrent" => qbittorrent(&asked),
@@ -302,6 +303,29 @@ async fn answer(method: Method, uri: Uri, body: Bytes) -> Response {
     reply
         .unwrap_or_else(|| Reply::status(StatusCode::NOT_FOUND))
         .into_response()
+}
+
+/// The proxy in front, as its API says it (ADR 85): one route asks paapeOS
+/// about each request, and one lets everything by.
+fn traefik(asked: &Asked) -> Option<Reply> {
+    let route = |id: &str, middlewares: &[&str]| {
+        json!({
+            "name": format!("{id}@file"), "provider": "file", "status": "enabled",
+            "rule": format!("Host(`{id}.homelab.example`)"), "entryPoints": ["websecure"],
+            "tls": {}, "service": id, "middlewares": middlewares,
+        })
+    };
+    let list = match asked.path {
+        "/api/http/routers" => json!([route("wiki", &["sign-in@file"]), route("handbook", &[])]),
+        "/api/http/middlewares" => json!([{
+            "name": "sign-in@file", "provider": "file", "status": "enabled", "type": "forwardauth",
+            "forwardAuth": { "address": "https://paapeos.homelab.example/forward-auth" },
+        }]),
+        "/api/http/services" => json!([]),
+        "/api/entrypoints" => json!([{ "name": "websecure", "address": ":443" }]),
+        _ => return None,
+    };
+    Some(Reply::json(&list))
 }
 
 // --- Monitoring ------------------------------------------------------------
@@ -1949,10 +1973,24 @@ person = "{OPERATOR}"
         ));
     }
     if behind.is_some() {
-        text.push_str(
-            "[[apps]]\nname = \"Wiki\"\nurl = \"https://wiki.homelab.example\"\n\n\
-             [forward_auth.apps.wiki]\nhost = \"wiki.homelab.example\"\nname = \"Wiki\"\nlink = \"wiki\"\n\n",
-        );
+        // Three applications the proxy in front knows differently: it asks
+        // about the wiki, lets the handbook by, and has no route for the
+        // journal.
+        for (id, name) in [
+            ("wiki", "Wiki"),
+            ("handbook", "Handbook"),
+            ("journal", "Journal"),
+        ] {
+            let host = format!("{id}.homelab.example");
+            text.push_str(&format!(
+                "[[apps]]\nname = \"{name}\"\nurl = \"https://{host}\"\n\n\
+                 [forward_auth.apps.{id}]\nhost = \"{host}\"\nname = \"{name}\"\nlink = \"{id}\"\n\n"
+            ));
+        }
+        text.push_str(&format!(
+            "[[services]]\nid = \"proxy\"\nname = \"Proxy\"\nadapter = \"traefik\"\nurl = {url}\n\n",
+            url = at("traefik")
+        ));
     }
     text.push_str(&format!(
         r#"[[agents]]
