@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 # Traefik with the file provider and TLS, on 127.0.0.1 only, in front of two
 # applications and of paapeOS itself, which the test starts on this machine:
-# the middleware of docs/how-to/put-apps-behind-the-same-provider.md asks it
-# about every request to an application.
+# the middlewares of the settings page, word for word, ask it about every
+# request to an application.
 # test: paaped live_forward_auth traefik
 . "$(dirname "$0")/../_lib/common.sh"
 
@@ -49,32 +49,12 @@ service = "notes"
 middlewares = ["paapeos-sign-in"]
 [http.services.notes.loadBalancer]
 servers = [{ url = "http://192.0.2.22:80" }]
-
-[http.middlewares.paapeos-sign-in.chain]
-middlewares = ["no-names", "paapeos-asks"]
-
-# Nobody outside says who they are. Some applications read "_" and "." in
-# the name of a header as "-".
-[http.middlewares.no-names.headers.customRequestHeaders]
-"Remote-User" = ""
-"Remote-Name" = ""
-"Remote-Groups" = ""
-"Remote-Email" = ""
-"Remote_User" = ""
-"Remote_Name" = ""
-"Remote_Groups" = ""
-"Remote_Email" = ""
-"Remote.User" = ""
-"Remote.Name" = ""
-"Remote.Groups" = ""
-"Remote.Email" = ""
-
-[http.middlewares.paapeos-asks.forwardAuth]
-address = "http://paapeos.internal:18090/forward-auth"
-trustForwardHeader = false
-authRequestHeaders = ["Cookie", "Accept", "Sec-Fetch-Mode", "Sec-Fetch-Dest", "Sec-WebSocket-Key"]
-authResponseHeaders = ["Remote-User", "Remote-Name", "Remote-Groups", "Remote-Email"]
 TOML
+
+# The lines of the settings page, word for word.
+lines=$(dirname "$0")/../../../crates/paapeos-providers/src/exposure/lines
+sed "s#{{ask}}#http://paapeos.internal:$port/forward-auth#g" "$lines/traefik.toml" \
+  > "$dynamic/paapeos.toml"
 
 docker run -d --name traefik --network house --ip 192.0.2.10 \
   --add-host paapeos.internal:host-gateway \
