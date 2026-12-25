@@ -260,6 +260,10 @@ pub struct Approval {
     /// Whether it created the person who signed in.
     #[serde(default)]
     pub made: bool,
+    /// The approval that the session it was given from came of
+    /// ([`SessionRecord::came_of`]): undoing that one undoes this one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub came_of: Option<String>,
 }
 
 /// What paapeOS keeps about one session.
@@ -330,6 +334,10 @@ pub struct SessionRecord {
     /// How it was let in, when somebody approved or invited it (ADR 86).
     #[serde(default)]
     pub approval: Option<Approval>,
+    /// The approval that the password it was opened with came of, when that
+    /// one was chosen on a device that somebody let in (ADR 89).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub password_of: Option<String>,
     /// Whether its approval was undone: it is kept for a day, identifies
     /// nobody and is in no list, so that its device can be told.
     #[serde(default)]
@@ -346,6 +354,16 @@ pub struct SessionRecord {
 }
 
 impl SessionRecord {
+    /// The approval it came of, by its id: the one that let its device in, or
+    /// the one that its password was chosen under. Whatever is made from the
+    /// session carries it too, so that undoing that approval finds it
+    /// (ADR 86). `None` when its holder came in by a proof of their own.
+    #[must_use]
+    pub fn came_of(&self) -> Option<&str> {
+        let let_in = self.approval.as_ref().map(|given| &given.id);
+        let_in.or(self.password_of.as_ref()).map(String::as_str)
+    }
+
     /// The session as the JSON API shows it. `current` says whether it is
     /// the caller's own.
     #[must_use]
@@ -772,6 +790,7 @@ mod tests {
             expires_at: 86_400,
             locked_at: None,
             approval: None,
+            password_of: None,
             undone: false,
             never_approves: false,
             secrets: SessionSecrets::new(digest(9), 0),

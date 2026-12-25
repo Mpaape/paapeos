@@ -419,7 +419,6 @@ async fn a_device_let_in_today_makes_no_room_at_the_cost_of_an_older_one() {
 /// A device let in with less than its user's role stays with less: it does not
 /// choose the password that opens all of it (ADR 86, 89).
 #[tokio::test]
-#[ignore = "does not hold yet: the page asks whose session it is, not with which role"]
 async fn a_device_let_in_with_less_does_not_choose_its_users_password() {
     let lab = lab().await;
     let (phone, _) = sign_in(&lab.server, OPERATOR, PHONE, true).await;
@@ -442,7 +441,6 @@ async fn a_device_let_in_with_less_does_not_choose_its_users_password() {
 /// An approval that is undone leaves no way in behind it (ADR 86): of an
 /// administrator who had a password, and of a member who had none.
 #[tokio::test]
-#[ignore = "does not hold yet: the password that the device chose stays"]
 async fn a_password_chosen_on_a_device_that_is_undone_opens_nothing() {
     let mut left = Vec::new();
     for (name, own) in [("Eva", Some(GOOD)), ("Ana Lima", None)] {
@@ -472,7 +470,6 @@ async fn a_password_chosen_on_a_device_that_is_undone_opens_nothing() {
 
 /// Nor does changing it again, from the session that the password opened.
 #[tokio::test]
-#[ignore = "does not hold yet: a password is not known by the approval it began with"]
 async fn a_password_changed_again_goes_with_the_approval_that_began_it() {
     let lab = lab().await;
     let (phone, _) = sign_in(&lab.server, OPERATOR, PHONE, true).await;
@@ -490,7 +487,6 @@ async fn a_password_changed_again_goes_with_the_approval_that_began_it() {
 /// In the same browser, signing in ends the session it had, which the approval
 /// was of. The approval is undone all the same.
 #[tokio::test]
-#[ignore = "does not hold yet: the approval ends with the session that had it"]
 async fn an_approval_is_undone_after_its_browser_signed_in_with_a_password() {
     let lab = lab().await;
     let (phone, _) = sign_in(&lab.server, OPERATOR, PHONE, true).await;
@@ -510,7 +506,6 @@ async fn an_approval_is_undone_after_its_browser_signed_in_with_a_password() {
 /// Every session that a password of that device opened ends, also one from
 /// before it was changed, and whatever such a session let in.
 #[tokio::test]
-#[ignore = "does not hold yet: only what the last password opened ends, and alone"]
 async fn undoing_an_approval_ends_all_that_its_passwords_opened() {
     let lab = lab().await;
     let (phone, _) = sign_in(&lab.server, OPERATOR, PHONE, true).await;
@@ -582,7 +577,6 @@ impl StateStore for Held {
 /// A request that was on its way when the approval was undone changes
 /// nothing: neither a password being kept nor one being looked at.
 #[tokio::test]
-#[ignore = "does not hold yet: nobody looks again after the work of the hash"]
 async fn a_request_on_its_way_does_not_outlive_the_undoing() {
     let mut left = Vec::new();
     for what in ["put", "get"] {
@@ -628,29 +622,190 @@ async fn a_request_on_its_way_does_not_outlive_the_undoing() {
     assert!(left.is_empty(), "still in: {left:?}");
 }
 
-/// What an undone device gave a program goes with it: a credential is no
-/// device, and is not listed as one.
+/// What an undone device gave a program goes with it, and what was given on one
+/// that it let in: a credential is no device, and is not listed as one.
 #[tokio::test]
-#[ignore = "does not hold yet: a credential says who issued it, not from which session"]
+#[ignore = "holds once undoing an approval calls Credentials::take_back"]
 async fn a_credential_issued_on_a_device_that_is_undone_ends_with_it() {
     let lab = lab().await;
     let (phone, _) = sign_in(&lab.server, OPERATOR, PHONE, true).await;
     let home = Home::of(&lab.server, &phone).await;
     let (first, undo) = lab.lets_ana_in(&home).await;
     let first = Home::of(&lab.server, &first).await;
-    let helper = json!({ "name": "helper", "kind": "agent", "role": "member" });
-    let issued = first.ask("POST", "/api/v1/credentials", helper).await;
-    assert_eq!(issued.status, StatusCode::CREATED, "{}", issued.body);
-    let bearer = format!("Bearer {}", issued.json()["token"].as_str().unwrap());
+    let (second, _) = lab.lets_ana_in(&first).await;
+    let second = Home::of(&lab.server, &second).await;
+    let mut issued = Vec::new();
+    for (by, name) in [(&first, "helper"), (&second, "other"), (&home, "kept")] {
+        let helper = json!({ "name": name, "kind": "agent", "role": "member" });
+        let made = by.ask("POST", "/api/v1/credentials", helper).await;
+        assert_eq!(made.status, StatusCode::CREATED, "{}", made.body);
+        let token = made.json()["token"].as_str().unwrap().to_string();
+        issued.push((name, format!("Bearer {token}")));
+    }
     let undone = home.ask("POST", &undo, json!({})).await;
     assert_eq!(undone.status, StatusCode::OK, "{}", undone.body);
-    let left = whoami(&lab.server, ("authorization", &bearer)).await;
-    assert_eq!(left.status, StatusCode::UNAUTHORIZED, "{}", left.body);
+    let mut left = Vec::new();
+    for (name, bearer) in &issued {
+        let me = whoami(&lab.server, ("authorization", bearer)).await;
+        if me.status == StatusCode::OK {
+            left.push(*name);
+        }
+    }
+    assert_eq!(left, ["kept"], "of the device that stays");
+}
+
+/// The second device chose the password, under an approval of its own, and
+/// signed in again with it: it goes with the approval of the first all the same.
+#[tokio::test]
+async fn what_the_second_device_did_goes_with_the_approval_of_the_first() {
+    let lab = lab().await;
+    let (phone, _) = sign_in(&lab.server, OPERATOR, PHONE, true).await;
+    let home = Home::of(&lab.server, &phone).await;
+    let (first, undo) = lab.lets_ana_in(&home).await;
+    let first = Home::of(&lab.server, &first).await;
+    let (second, _) = lab.lets_ana_in(&first).await;
+    lab.chooses(&second, OTHER).await;
+    let headers = [("cookie", second.as_str()), FORM, SECURE_PAGE];
+    let sent = format!("name=ana&password={}", percent_encode(OTHER));
+    let entered = call_from(&lab.server, LOCAL, "POST", "/login", &headers, &sent).await;
+    let (now, _) = entered.cookie(auth::SESSION_COOKIE).expect("ana is in");
+    let undone = home.ask("POST", &undo, json!({})).await;
+    assert_eq!(undone.status, StatusCode::OK, "{}", undone.body);
+    assert!(!is_in(&lab.server, &now).await);
+    assert_eq!(lab.ana_with(OTHER).await, None);
+}
+
+/// Whoever an administrator's undone device let in goes too, also when that one
+/// has signed out: here a member, who used its invitation and chose a password.
+#[tokio::test]
+async fn whom_an_undone_administrators_device_let_in_goes_with_it() {
+    let lab = lab().await;
+    let (phone, _) = sign_in(&lab.server, OPERATOR, PHONE, true).await;
+    let home = Home::of(&lab.server, &phone).await;
+    let (waiting, code) = asks(&lab.server, "name=Eva").await;
+    let id = lab.lets_in(&home, &code, json!({})).await;
+    let today = collects(&lab.server, &waiting).await;
+    let member = redeemed(
+        &lab.server,
+        &Home::of(&lab.server, &today).await,
+        "Ana Lima",
+    )
+    .await;
+    lab.chooses(&member, OTHER).await;
+    let second = lab.ana_with(OTHER).await.expect("ana is in");
+    signs_out(&lab.server, &today).await;
+    let undo = format!("/api/v1/device/approvals/{id}/undo");
+    let undone = home.ask("POST", &undo, json!({})).await;
+    assert_eq!(undone.status, StatusCode::OK, "{}", undone.body);
+    let mut left = Vec::new();
+    for (which, cookie) in [("their device", &member), ("signed in since", &second)] {
+        if is_in(&lab.server, cookie).await {
+            left.push(which);
+        }
+    }
+    if lab.ana_with(OTHER).await.is_some() {
+        left.push("their password");
+    }
+    assert!(left.is_empty(), "{left:?}");
+}
+
+/// A browser that signed out is kept, and comes back with one button: not once
+/// the approval that its password came of was undone.
+#[tokio::test]
+async fn a_signed_out_browser_does_not_come_back_from_an_undone_approval() {
+    let lab = lab().await;
+    let (phone, _) = sign_in(&lab.server, OPERATOR, PHONE, true).await;
+    let home = Home::of(&lab.server, &phone).await;
+    let (first, undo) = lab.lets_ana_in(&home).await;
+    lab.chooses(&first, OTHER).await;
+    let headers = [FORM, SECURE_PAGE, ("user-agent", PHONE)];
+    let sent = format!("name=ana&password={}&remember=on", percent_encode(OTHER));
+    let entered = call_from(&lab.server, LOCAL, "POST", "/login", &headers, &sent).await;
+    let (second, _) = entered.cookie(auth::SESSION_COOKIE).expect("ana is in");
+    let out = signs_out(&lab.server, &second).await;
+    let (kept, _) = out.cookie(auth::SESSION_COOKIE).expect("kept");
+    let page = open(&lab.server, &kept, "/login").await;
+    let back = "/login/known";
+    let sent = drawn(&page.body, back, "", "");
+    let undone = home.ask("POST", &undo, json!({})).await;
+    assert_eq!(undone.status, StatusCode::OK, "{}", undone.body);
+    let headers = [("cookie", kept.as_str()), FORM];
+    let back = call(&lab.server, "POST", back, &headers, &sent).await;
+    if let Some((again, _)) = back.cookie(auth::SESSION_COOKIE) {
+        assert!(!is_in(&lab.server, &again).await);
+    }
+}
+
+/// What it did not bring stays: a device from before with the password chosen
+/// on it and what it issued and let in, and one that somebody else let in since.
+#[tokio::test]
+async fn undoing_an_approval_leaves_what_it_did_not_bring() {
+    let lab = lab().await;
+    let (phone, _) = sign_in(&lab.server, OPERATOR, PHONE, true).await;
+    let home = Home::of(&lab.server, &phone).await;
+    let (old, _) = lab.lets_ana_in(&home).await;
+    lab.chooses(&old, OTHER).await;
+    let old_home = Home::of(&lab.server, &old).await;
+    // Sessions tell their age in seconds: what follows is later by one.
+    tokio::time::sleep(Duration::from_millis(1100)).await;
+    let (_, undo) = lab.lets_ana_in(&home).await;
+    let helper = json!({ "name": "helper", "kind": "agent", "role": "member" });
+    let issued = old_home.ask("POST", "/api/v1/credentials", helper).await;
+    let bearer = format!("Bearer {}", issued.json()["token"].as_str().unwrap());
+    let (by_old, _) = lab.lets_ana_in(&old_home).await;
+    let (by_phone, _) = lab.lets_ana_in(&home).await;
+    let undone = home.ask("POST", &undo, json!({})).await;
+    assert_eq!(undone.status, StatusCode::OK, "{}", undone.body);
+    for (which, cookie) in [
+        ("the device from before", &old),
+        ("one it let in", &by_old),
+        ("one somebody else let in", &by_phone),
+        ("whoever undid it", &phone),
+    ] {
+        assert!(is_in(&lab.server, cookie).await, "{which}");
+    }
+    let me = whoami(&lab.server, ("authorization", &bearer)).await;
+    assert_eq!(me.status, StatusCode::OK, "{}", me.body);
+    assert!(lab.ana_with(OTHER).await.is_some(), "her password");
+}
+
+/// Nor does anything go that came since by another word: a sign-in with the
+/// password she had, and whatever was done on a device that somebody else let
+/// in after the one that is undone.
+#[tokio::test]
+async fn undoing_an_approval_leaves_what_came_since_by_another_word() {
+    let lab = lab().await;
+    let (phone, _) = sign_in(&lab.server, OPERATOR, PHONE, true).await;
+    let home = Home::of(&lab.server, &phone).await;
+    let given = json!({ "user": "ana", "password": GOOD });
+    let given = lab.command("password", given).await;
+    assert_eq!(given.status, StatusCode::NO_CONTENT, "{}", given.body);
+    let (undone, undo) = lab.lets_ana_in(&home).await;
+    let own = lab.ana_with(GOOD).await.expect("ana is in");
+    let (later, _) = lab.lets_ana_in(&home).await;
+    let on_it = Home::of(&lab.server, &later).await;
+    let (by_later, _) = lab.lets_ana_in(&on_it).await;
+    let helper = json!({ "name": "helper", "kind": "agent", "role": "member" });
+    let issued = on_it.ask("POST", "/api/v1/credentials", helper).await;
+    let bearer = format!("Bearer {}", issued.json()["token"].as_str().unwrap());
+    lab.changes(&later, GOOD, OTHER).await;
+    let answer = home.ask("POST", &undo, json!({})).await;
+    assert_eq!(answer.status, StatusCode::OK, "{}", answer.body);
+    assert!(!is_in(&lab.server, &undone).await);
+    for (which, cookie) in [
+        ("signed in with her own", &own),
+        ("let in later by somebody else", &later),
+        ("let in by that one", &by_later),
+    ] {
+        assert!(is_in(&lab.server, cookie).await, "{which}");
+    }
+    let me = whoami(&lab.server, ("authorization", &bearer)).await;
+    assert_eq!(me.status, StatusCode::OK, "{}", me.body);
+    assert!(lab.ana_with(OTHER).await.is_some(), "chosen on that one");
 }
 
 /// Nor does a password shorten the first day of the device that chose it.
 #[tokio::test]
-#[ignore = "does not hold yet: whoever signs in with a password has no first day"]
 async fn a_password_does_not_end_the_first_day_of_a_device() {
     let lab = lab().await;
     let (phone, _) = sign_in(&lab.server, OPERATOR, PHONE, true).await;
@@ -672,12 +827,13 @@ async fn a_password_does_not_end_the_first_day_of_a_device() {
 }
 
 /// Signs `cookie` out from its own page, kept as a remembered browser is.
-async fn signs_out(server: &Router, cookie: &str) {
+async fn signs_out(server: &Router, cookie: &str) -> Answer {
     let page = open(server, cookie, "/sessions").await;
     let sent = format!("csrf={}", csrf_in(&page.body));
     let headers = [("cookie", cookie), FORM];
     let out = call(server, "POST", "/logout", &headers, &sent).await;
     assert_eq!(out.location(), "/login", "{}", out.body);
+    out
 }
 
 /// An approver that only signed out is still known, and may still be found

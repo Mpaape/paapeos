@@ -194,6 +194,9 @@ pub struct NewSession {
     pub owner_generation: Option<u64>,
     /// How it was let in, when somebody approved or invited it.
     pub approval: Option<Approval>,
+    /// The approval that the password it is opened with came of (see
+    /// [`SessionRecord::password_of`]).
+    pub password_of: Option<String>,
     /// Whether they asked to stay signed in on this device; a program's
     /// credential always is. Ignored when sessions do not survive a
     /// restart.
@@ -225,6 +228,7 @@ impl NewSession {
             reads: Vec::new(),
             owner_generation: None,
             approval: None,
+            password_of: None,
             remember,
         }
     }
@@ -669,6 +673,7 @@ impl Sessions {
             expires_at: 0,
             locked_at: None,
             approval: new.approval,
+            password_of: new.password_of,
             undone: false,
             never_approves: false,
             secrets: SessionSecrets::new(new.secret, now),
@@ -984,8 +989,14 @@ impl Sessions {
             return Ok(None);
         };
         // Ended as a revocation is, with its audit and what it approved.
-        if self.revoke(by, &record.id, now).await?.is_none() {
-            return Ok(None);
+        match self
+            .revoke(by, &record.id, now)
+            .await?
+            .map(|done| done.outcome)
+        {
+            None => return Ok(None),
+            Some(AuditOutcome::Failed(why)) => return Err(SessionError::Store(why)),
+            Some(_) => {}
         }
         if record.kind == SessionKind::Browser {
             let mut kept = record.clone();
@@ -1586,6 +1597,7 @@ mod tests {
             expires_at,
             locked_at: None,
             approval: None,
+            password_of: None,
             undone: false,
             never_approves: false,
             secrets: SessionSecrets::new(digest(1), 0),

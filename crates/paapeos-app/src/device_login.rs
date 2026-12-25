@@ -475,6 +475,9 @@ pub struct Approver {
     /// The id of their session: what it approves ends with it when it is
     /// found copied or is revoked.
     pub session: Option<String>,
+    /// The approval that session came of
+    /// ([`paapeos_core::session::SessionRecord::came_of`]).
+    pub came_of: Option<String>,
     /// Who, with the role their session acts with.
     pub principal: Principal,
     /// The credential their session was opened with.
@@ -835,6 +838,7 @@ impl Pending {
 /// }, 1_000).await.unwrap();
 /// let phone = Approver {
 ///     session: Some("s1".into()),
+///     came_of: None,
 ///     principal: Principal { name: "phone".into(), role: Role::Operator },
 ///     origin: "token:0011".into(),
 ///     origin_role: Role::Operator,
@@ -990,6 +994,7 @@ impl DeviceLogins {
             id: id.clone(),
             by: by.principal.name.clone(),
             made,
+            came_of: by.came_of.clone(),
         };
         let lifetime = if person.is_some() && role == Role::Member {
             MEMBER_INVITATION_TTL
@@ -1906,6 +1911,7 @@ impl DeviceLogins {
                         id: pending.id.clone(),
                         by: by.principal.name.clone(),
                         made: false,
+                        came_of: by.came_of.clone(),
                     },
                 })),
             ),
@@ -2015,6 +2021,7 @@ impl DeviceLogins {
                 id: pending.id.clone(),
                 by: by.principal.name.clone(),
                 made,
+                came_of: by.came_of.clone(),
             },
         }));
         let admitted = Admitted {
@@ -2387,6 +2394,7 @@ fn local_grant(pending: &Pending, person: &Principal, generation: u64) -> Grant 
             id: pending.id.clone(),
             by: SERVER.to_string(),
             made: false,
+            came_of: None,
         },
     }
 }
@@ -2511,6 +2519,7 @@ mod tests {
     fn approver(role: Role) -> Approver {
         Approver {
             session: Some("s1".to_string()),
+            came_of: Some("first".to_string()),
             principal: Principal {
                 name: "phone".to_string(),
                 role,
@@ -2575,6 +2584,7 @@ mod tests {
     fn issuer() -> Approver {
         Approver {
             session: None,
+            came_of: None,
             device: "API (192.0.2.5)".to_string(),
             ..approver(Role::Operator)
         }

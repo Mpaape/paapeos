@@ -17,13 +17,10 @@ const PREFIX: &str = "approvals/";
 /// One device that was let in.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Given {
-    /// The approval, by whose id it is undone.
+    /// The approval, by whose id it is undone, with the one it came of.
     pub approval: Approval,
     /// The session it opened.
     pub session: String,
-    /// The session that approved it, when one did.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub approved_by: Option<String>,
     /// Whom it signed in as.
     pub name: String,
     /// As what.
@@ -43,7 +40,6 @@ impl Given {
         Some(Given {
             approval: record.approval.clone()?,
             session: record.id.clone(),
-            approved_by: record.approved_by.clone(),
             name: record.principal.name.clone(),
             role: record.principal.role,
             device: record.device.clone(),

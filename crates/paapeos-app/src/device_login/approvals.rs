@@ -340,6 +340,7 @@ mod tests {
         let logins = logins();
         let by = Approver {
             session: Some("s1".to_string()),
+            came_of: None,
             principal: Principal {
                 name: "eva".to_string(),
                 role: Role::Operator,

@@ -123,11 +123,11 @@ struct Kept {
     #[serde(default)]
     generation: u64,
     set_at: u64,
-    /// When the session it was chosen from was opened, in unix seconds; none
-    /// for the server's own command. Undoing an approval takes back what was
-    /// chosen from any session opened since.
+    /// The approval that the session it was chosen from came of
+    /// ([`paapeos_core::session::SessionRecord::came_of`]); none for the
+    /// server's own command. Undoing that one takes it back.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    from: Option<u64>,
+    came_of: Option<String>,
 }
 
 /// The password that was looked at and was right, or was just set. It says
@@ -136,6 +136,8 @@ struct Kept {
 pub struct Checked {
     /// Which one it is: another one has another salt, even of the same word.
     hash: String,
+    /// The approval it came of, and so does the session it opens.
+    pub came_of: Option<String>,
 }
 
 impl std::fmt::Debug for Checked {
@@ -239,7 +241,10 @@ impl Passwords {
             Some(who) if self.has(who) => self.kept(who.name).await?,
             _ => None,
         };
-        let checked = kept.map(|kept| Checked { hash: kept.hash });
+        let checked = kept.map(|kept| Checked {
+            hash: kept.hash,
+            came_of: kept.came_of,
+        });
         let hash = match &checked {
             Some(checked) => checked.hash.clone(),
             None => self.nobody().await?,
@@ -370,7 +375,7 @@ impl Passwords {
     }
 
     /// Makes `password` the one of `who`, by the word of `by`, at `now`.
-    /// `from` is when the session it is chosen from was opened.
+    /// `came_of` is the approval that the session it is chosen from came of.
     ///
     /// # Errors
     ///
@@ -381,7 +386,7 @@ impl Passwords {
         by: &str,
         who: Holder<'_>,
         password: &str,
-        from: Option<u64>,
+        came_of: Option<&str>,
         now: u64,
     ) -> Result<Checked, PasswordError> {
         Self::may_be(who, password)?;
@@ -390,7 +395,7 @@ impl Passwords {
             hash: hash.clone(),
             generation: who.generation,
             set_at: now,
-            from,
+            came_of: came_of.map(str::to_string),
         };
         let bytes = serde_json::to_vec(&kept)
             .map_err(|error| PasswordError::Unavailable(error.to_string()))?;
@@ -409,7 +414,10 @@ impl Passwords {
             .write()
             .unwrap_or_else(PoisonError::into_inner)
             .insert(who.name.to_string(), who.generation);
-        Ok(Checked { hash })
+        Ok(Checked {
+            hash,
+            came_of: came_of.map(str::to_string),
+        })
     }
 
     /// Takes the password of `name` back when it is still the one that was
@@ -431,10 +439,10 @@ impl Passwords {
         Ok(())
     }
 
-    /// Takes the password of `name` back, by the word of `by`, when it was
-    /// chosen from a session opened at `since` or later: whoever holds the
-    /// device that is undone keeps no way in. Whether there was one to take,
-    /// and whether that could be recorded; it is gone in either case.
+    /// Takes the password of `name` back, by the word of `by`, when it came of
+    /// the `approval` that is undone: whoever holds that device keeps no way
+    /// in. Whether there was one to take, and whether that could be recorded;
+    /// it is gone in either case.
     ///
     /// # Errors
     ///
@@ -443,11 +451,11 @@ impl Passwords {
         &self,
         by: &str,
         name: &str,
-        since: u64,
+        approval: &str,
         now: u64,
     ) -> Result<(bool, Result<(), PasswordError>), PasswordError> {
-        let from = self.kept(name).await?.and_then(|kept| kept.from);
-        if !from.is_some_and(|from| from >= since) {
+        let came_of = self.kept(name).await?.and_then(|kept| kept.came_of);
+        if came_of.as_deref() != Some(approval) {
             return Ok((false, Ok(())));
         }
         self.drop_one(name).await?;
@@ -700,29 +708,26 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn what_was_chosen_since_is_taken_back_and_nothing_older() {
+    async fn what_came_of_an_approval_is_taken_back_and_nothing_else() {
         let store = Arc::<MemoryStore>::default();
         let passwords = passwords(&store);
-        let take = |since| passwords.take_back("ops", "ana", since, 90);
-        // From a session as old as the approval, or younger.
-        for from in [50, 51] {
-            passwords
-                .set("ana", ANA, GOOD, Some(from), 60)
-                .await
-                .unwrap();
-            assert_eq!(take(50).await.unwrap(), (true, Ok(())));
-            assert!(!passwords.has(ANA));
-            let right = passwords
-                .right(Some(ANA), "ana", GOOD, "p", 91)
-                .await
-                .unwrap();
-            assert!(right.is_none() && store.get("password/ana").await.unwrap().is_none());
-            assert_eq!(take(50).await.unwrap(), (false, Ok(())), "once");
-        }
-        // From an older one, or by the server's own command: it stays.
-        for from in [Some(49), None] {
-            passwords.set("x", ANA, GOOD, from, 60).await.unwrap();
-            assert_eq!(take(50).await.unwrap(), (false, Ok(())));
+        let take = || passwords.take_back("ops", "ana", "a1", 90);
+        let set = passwords.set("ana", ANA, GOOD, Some("a1"), 60).await;
+        assert_eq!(set.unwrap().came_of.as_deref(), Some("a1"));
+        // The session it opens is told of it, also after a restart.
+        let after = Passwords::new(store.clone(), store.clone());
+        after.load().await.unwrap();
+        let right = after.right(Some(ANA), "ana", GOOD, "p", 61).await;
+        assert_eq!(right.unwrap().unwrap().came_of.as_deref(), Some("a1"));
+        assert_eq!(take().await.unwrap(), (true, Ok(())));
+        assert!(!passwords.has(ANA));
+        let right = passwords.right(Some(ANA), "ana", GOOD, "p", 91).await;
+        assert!(right.unwrap().is_none() && store.get("password/ana").await.unwrap().is_none());
+        assert_eq!(take().await.unwrap(), (false, Ok(())), "once");
+        // One that came of another approval, or of none, stays.
+        for came_of in [Some("a2"), None] {
+            passwords.set("x", ANA, GOOD, came_of, 60).await.unwrap();
+            assert_eq!(take().await.unwrap(), (false, Ok(())));
             assert!(passwords.has(ANA));
         }
         let events = AuditLog::recent(&*store, 10).await.unwrap();
