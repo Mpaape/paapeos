@@ -234,3 +234,43 @@ fn an_area_says_the_worst_of_its_disks() {
     let text: String = area.positions().map(|at| buffer[at].symbol()).collect();
     assert!(text.contains("2 discos ×"), "{text}");
 }
+
+/// Among the parts of a load only the one that is not in order is heavy,
+/// and its value is not dimmed: without colour the weight says which.
+#[test]
+fn only_the_part_that_is_wrong_is_heavy() {
+    use ratatui::style::Modifier;
+    let area = Rect::new(0, 0, 66, 30);
+    let mut buffer = Buffer::empty(area);
+    let texts = Texts::new(Lang::Pt);
+    let look = Look {
+        texts: &texts,
+        zone: &TimeZone::UTC,
+        now: NOW,
+        wide: false,
+        chosen: None,
+    };
+    let mut pen = Pen {
+        buf: &mut buffer,
+        theme: &Theme::new(false),
+        area,
+    };
+    paint(&mut pen, &fixtures::load(), look);
+    // The weight of a part's name and of its value.
+    let weights = |name: &str, value: &str| {
+        let at = |y: u16, word: &str| {
+            let row: Vec<&str> = (0..area.width).map(|x| buffer[(x, y)].symbol()).collect();
+            let word: Vec<String> = word.chars().map(String::from).collect();
+            let x = row.windows(word.len()).position(|cells| cells == word)?;
+            Some(buffer[(u16::try_from(x).ok()?, y)].modifier)
+        };
+        let found = area
+            .rows()
+            .find_map(|row| Some((at(row.y, name)?, at(row.y, value)?)));
+        found.unwrap_or_else(|| panic!("{name} {value}"))
+    };
+    let (name, value) = weights("indexador", "5,9 GB");
+    assert!(name.contains(Modifier::BOLD) && !value.contains(Modifier::DIM));
+    let (name, value) = weights("banco", "3,1 GB");
+    assert!(!name.contains(Modifier::BOLD) && value.contains(Modifier::DIM));
+}

@@ -310,11 +310,23 @@ impl Whole<'_, '_, '_> {
         self.thing(1);
         let sign = Sign::of(part.state);
         // Past a dozen the smallest are one, which has no name.
-        if part.name.is_empty() {
-            let rest = self.look.texts.t("tui.figure.rest");
-            self.name(&rest, 10, sign);
+        let name = if part.name.is_empty() {
+            self.look.texts.t("tui.figure.rest")
         } else {
-            self.name(&part.name, 10, sign);
+            clean(&part.name)
+        };
+        // Among the parts only the one that is not in order is heavy, and
+        // its value with it.
+        let wrong = sign >= Sign::Attention;
+        if wrong {
+            self.name(&name, 10, sign);
+        } else {
+            let plain = self.role(Role::Plain);
+            self.pen.text(self.x, self.y, &name, plain, 9);
+            if let Some(mark) = sign.mark() {
+                self.pen
+                    .set(self.x + 10, self.y, mark, sign.style(self.pen.theme));
+            }
         }
         let ink = if sign == Sign::Attention {
             Ink::Warn
@@ -328,7 +340,7 @@ impl Whole<'_, '_, '_> {
             .value
             .as_deref()
             .map_or_else(|| format::percent(part.share * 100.0), clean);
-        let style = self.role(Role::Muted);
+        let style = self.role(if wrong { Role::Plain } else { Role::Muted });
         self.pen.right(self.x + self.w - 1, self.y, &value, style);
         self.y += 1;
     }
