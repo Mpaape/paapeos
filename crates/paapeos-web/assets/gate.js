@@ -101,8 +101,9 @@
     look();
   }
 
-  // The rain.
+  // The rain, over the city; another theme's picture has none.
   var sky = document.querySelector(".sky");
+  if (window.getComputedStyle(root).getPropertyValue("--city").trim() !== "1") { return; }
   if (!sky || !window.matchMedia || window.matchMedia("(prefers-reduced-motion: reduce)").matches) { return; }
   var canvas = document.createElement("canvas");
   var pen = canvas.getContext("2d");

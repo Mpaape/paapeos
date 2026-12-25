@@ -2738,6 +2738,13 @@ fn core_catalog() -> Vec<Route> {
         .for_members(),
         route(
             "GET",
+            "/theme.css",
+            System,
+            "The theme of every page outside the shell as style variables: the caller's, or the server's for nobody (?base=light or dark: the plain ones)",
+            || get(shell::page_stylesheet),
+        ),
+        route(
+            "GET",
             "/shell/wallpapers/night-city.webp",
             System,
             "The city behind the pages of signing in, served whether or not the shell is on",

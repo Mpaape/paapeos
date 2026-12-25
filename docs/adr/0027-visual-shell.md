@@ -1,6 +1,6 @@
 # 27. The visual shell draws the API, keeps only each person's preferences
 
-Date: 2026-12-17. Status: proposed.
+Date: 2026-12-17. Status: proposed. Amended by [ADR 86](0086-signing-in-without-a-token.md): the default theme is the approved one, and the pages outside the shell take the same theme.
 
 ## Context
 

@@ -674,7 +674,7 @@ A `secret` block holds text shown once. `POST /api/v1/qr` with `{"text": "..."}`
 
 ### Visual shell
 
-Only while `[server] shell = true` (off by default); otherwise every route here answers `404`. The shell draws everything else from the routes above; these are what it keeps of its own: each person's preferences, read strictly by the core. See [the visual shell](../explanation/visual-shell.md) and [ADR 27](../adr/0027-visual-shell.md).
+Only while `[server] shell = true` (off by default); otherwise every route here answers `404`, but for `/theme.css` and the wallpapers, which every page uses. The shell draws everything else from the routes above; these are what it keeps of its own: each person's preferences, read strictly by the core. See [the visual shell](../explanation/visual-shell.md) and [ADR 27](../adr/0027-visual-shell.md).
 
 | Method | Path | Kind | Access | Summary |
 |---|---|---|---|---|
@@ -684,12 +684,13 @@ Only while `[server] shell = true` (off by default); otherwise every route here 
 | `POST` | `/api/v1/shell/themes/check` | api | read | Read a theme document, apply an accent or base, fix it if asked, and answer its contrast |
 | `GET` | `/shell` | page | read | The visual shell: desktop and phone, drawn from the API (ADR 27) |
 | `GET` | `/shell/theme.css` | page | read | The caller's shell theme as style variables |
+| `GET` | `/theme.css` | system | public | The theme of every page outside the shell as style variables: the caller's, or the server's for nobody (?base=light or dark: the plain ones) |
 | `GET` | `/shell/wallpapers/night-city.webp` | system | public | The city behind the pages of signing in, served whether or not the shell is on |
 | `GET` | `/shell/wallpapers/{file}` | system | public | A built-in wallpaper of the shell, drawn as SVG |
 | `GET` | `/shell/assets/{file}` | system | public | The shell's script and stylesheet |
 | `GET` | `/shell/logos/{file}` | system | public | A logo of the dashboard-icons collection (Apache-2.0), for the shell |
 
-`PUT /api/v1/shell/prefs` takes the whole document (see [the theme format](theme-format.md)) with a browser session's `X-CSRF-Token`, and answers it as kept, or `422` with `{"error", "code", "field"}` naming what is wrong. `POST /api/v1/shell/themes/check` takes `{"theme"?, "night"?, "accent"?, "base"?, "fix"?}` (without `theme`, the caller's own theme as drawn, by day or by `night`) and answers `{"theme", "variables", "contrast": [{"pair", "ratio", "passes"}], "passes"}`; nothing is kept.
+`PUT /api/v1/shell/prefs` takes the whole document (see [the theme format](theme-format.md)) with a browser session's `X-CSRF-Token`, and answers it as kept, with `server_theme`, the id of the server's default theme, or `422` with `{"error", "code", "field"}` naming what is wrong. `POST /api/v1/shell/themes/check` takes `{"theme"?, "night"?, "accent"?, "base"?, "fix"?}` (without `theme`, the caller's own theme as drawn, by day or by `night`) and answers `{"theme", "variables", "contrast": [{"pair", "ratio", "passes"}], "passes"}`; nothing is kept.
 
 ### Communications
 

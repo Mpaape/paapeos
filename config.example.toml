@@ -952,6 +952,6 @@ machine_labels = { trust = "builds" }
 
 # What every interface starts from; each person's own choice still wins.
 # [interface]
-# theme = "auto"
+# theme = "cyberpunk"   # or light, dark, tokyo-night...; auto: as the device says
 # [interface.sections.ml]
 # hidden = true

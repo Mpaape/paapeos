@@ -932,11 +932,14 @@ pub fn interface(
                             .collect(),
                     },
                 ),
-                Field::new(
-                    "theme",
-                    tx.t("settings.theme"),
-                    FieldKind::Choice { options: themes },
-                ),
+                Field {
+                    hint: Some(tx.t("settings.theme_default_hint").to_string()),
+                    ..Field::new(
+                        "theme",
+                        tx.t("settings.theme"),
+                        FieldKind::Choice { options: themes },
+                    )
+                },
                 Field::new(
                     "shell",
                     tx.t("settings.shell"),

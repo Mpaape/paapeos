@@ -91,6 +91,16 @@ impl AppState {
             refresh_seconds: self.server.refresh_seconds,
             shell: self.server.shell,
             prefs: prefs::Prefs::from_headers(headers),
+            // A page drawn for nobody never tells the theme of a person,
+            // whoever asked for it (ADR 86).
+            look: caller
+                .principal
+                .as_ref()
+                .and_then(|_| views::LOOK.try_with(|look| *look).ok())
+                .unwrap_or_else(|| {
+                    let nobody = paapeos_core::shell::prefs::Prefs::default();
+                    shell::Look::of(&nobody, shell::server_theme(self))
+                }),
             active,
             caller,
             sections: &self.sections,
@@ -244,7 +254,10 @@ fn routes_over(shared: Shared) -> Router {
             },
         ));
         if kind == Kind::Page {
-            handler = handler.route_layer(middleware::from_fn(remember_page));
+            handler = handler.route_layer(middleware::from_fn_with_state(
+                shared.clone(),
+                remember_page,
+            ));
         }
         if let Some(deprecation) = route.deprecated {
             handler =
@@ -625,11 +638,14 @@ fn audit_context(request: &Request, caller: &Caller) -> paapeos_app::audit::Audi
 }
 
 /// Whether the installed app's service worker keeps a copy of what `path`
-/// answers (the offline page, the worker and the interface's files): such
-/// an answer never carries a session's new secret, whatever it says about
-/// caching.
+/// answers (the offline page, the worker, its picture and the interface's
+/// files): such an answer never carries a session's new secret, whatever it
+/// says about caching.
 fn kept_by_the_app(path: &str) -> bool {
-    matches!(path, "/offline" | "/sw.js" | "/manifest.webmanifest") || path.starts_with("/assets/")
+    matches!(
+        path,
+        "/offline" | "/sw.js" | "/manifest.webmanifest" | "/shell/wallpapers/night-city.webp"
+    ) || path.starts_with("/assets/")
 }
 
 /// Whether a session's new secret may ride on `response`: no cache may
@@ -703,15 +719,22 @@ pub(crate) fn landing(state: &AppState, principal: Principal, next: &str) -> Str
 }
 
 /// Keeps the page's address while it is drawn: a form on it comes back
-/// there, and what a command left to say is said on it.
-async fn remember_page(request: Request, next: Next) -> Response {
+/// there, and what a command left to say is said on it. And the theme of
+/// whoever reads it.
+async fn remember_page(State(state): State<Shared>, request: Request, next: Next) -> Response {
+    let caller = request.extensions().get::<Caller>().cloned();
+    let look = match &caller {
+        Some(caller) => shell::look_of(&state, caller).await,
+        None => shell::look_of(&state, &Caller::nobody(state.auth.mode())).await,
+    };
     let asked = views::Asked::of(
         request
             .uri()
             .path_and_query()
             .map_or("/", |path| path.as_str()),
     );
-    views::ASKED.scope(asked, next.run(request)).await
+    let drawn = views::ASKED.scope(asked, next.run(request));
+    views::LOOK.scope(look, drawn).await
 }
 
 /// Applies one route's access rule to the caller `identify` found. A
@@ -1664,7 +1687,7 @@ mod tests {
         assert!(cookie.starts_with("paapeos_theme=dark;") && !cookie.contains("Secure"));
 
         let (_, _, body) = get_full(app(), "/", &[("cookie", "paapeos_theme=dark")]).await;
-        assert!(body.contains("data-theme=\"dark\""));
+        assert!(body.contains("href=\"/theme.css?base=dark\""));
         assert!(body.contains("http-equiv=\"refresh\""));
         let (_, _, body) = get_full(app(), "/", &[("cookie", "paapeos_refresh=off")]).await;
         assert!(!body.contains("http-equiv=\"refresh\""));

@@ -1779,7 +1779,7 @@
     form.querySelector('[data-act="delete"]').addEventListener('click', async () => {
       if (!editing) return;
       const id = editing;
-      if (await save(p => { p.themes = p.themes.filter(t => t.id !== id); if (p.theme === id) p.theme = 'auto'; if (p.auto.light === id) p.auto.light = 'light'; if (p.auto.dark === id) p.auto.dark = 'dark'; })) location.reload();
+      if (await save(p => { p.themes = p.themes.filter(t => t.id !== id); if (p.theme === id) p.theme = 'default'; if (p.auto.light === id) p.auto.light = 'light'; if (p.auto.dark === id) p.auto.dark = 'dark'; })) location.reload();
     });
     form.addEventListener('submit', async e => {
       e.preventDefault();

@@ -34,10 +34,10 @@ a new status.
 | [24](0024-neutral-workloads.md) | Workloads in neutral words, from several sources, with their diagnosis | 2026-12-17 | Proposed |
 | [25](0025-personal-modules.md) | A module is a personal capability shown by a declared section; sensitive ones are private by default | 2026-12-17 | Proposed, amended by 49 |
 | [26](0026-smart-home-actions-and-private-messages.md) | Smart-home actions and private messages | 2026-12-17 | Proposed |
-| [27](0027-visual-shell.md) | The visual shell draws the API, keeps only each person's preferences | 2026-12-17 | Proposed |
+| [27](0027-visual-shell.md) | The visual shell draws the API, keeps only each person's preferences | 2026-12-17 | Proposed, amended by 86 |
 | [28](0028-network-services.md) | Network services: product-neutral ports, confirmed actions, nothing exposed by itself | 2026-12-17 | Proposed |
 | [29](0029-studio.md) | The Studio: photos, images, videos and game builds on the lab's machines | 2026-12-17 | Proposed |
-| [30](0030-settings.md) | Settings: a checked overlay over the file, applied live | 2026-12-17 | Proposed |
+| [30](0030-settings.md) | Settings: a checked overlay over the file, applied live | 2026-12-17 | Proposed, amended by 44 and 86 |
 | [31](0031-household-people.md) | The household reaches its own things: whose data a section shows | 2026-12-17 | Proposed, amended by 49, 52 and 84 |
 | [32](0032-outbox-and-section-buttons.md) | The outbox as a screen, its retention, and buttons where a section asked for a command | 2026-12-17 | Proposed |
 | [33](0033-certificates-and-reach.md) | Certificates the house trusts, and services that stay in the house | 2026-12-17 | Proposed, amended by 55 |

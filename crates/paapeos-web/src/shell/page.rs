@@ -13,6 +13,7 @@ use paapeos_core::model::Health;
 use paapeos_core::presentation::i18n::{I18n, Lang};
 use paapeos_core::sections::SectionCatalog;
 use paapeos_core::service::ServiceStatus;
+use paapeos_core::shell::prefs::SERVER_THEME;
 use paapeos_core::shell::theme::{self, Motion, Role, Theme, WallpaperName};
 use serde_json::json;
 
@@ -31,6 +32,10 @@ pub(crate) struct PageInput<'a> {
     pub attention: &'a [Attention],
     /// The theme drawn by day (for the motion and the base).
     pub theme: &'a Theme,
+    /// What the page says of the theme before its stylesheet arrives.
+    pub look: super::Look,
+    /// Whether the server's default theme follows the device.
+    pub server_follows_device: bool,
     /// The session's CSRF token, for writes; `None` without a session.
     pub csrf: Option<&'a str>,
     /// Who is signed in, by name.
@@ -528,10 +533,8 @@ pub(crate) fn render(input: &PageInput<'_>) -> Html {
             head {
                 meta charset="utf-8";
                 meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover";
-                meta name="color-scheme" content="light dark";
+                (input.look.marks())
                 meta name="referrer" content="same-origin";
-                meta name="theme-color" media="(prefers-color-scheme: light)" content="#f3f6f6";
-                meta name="theme-color" media="(prefers-color-scheme: dark)" content="#0b1114";
                 @if let Some(csrf) = input.csrf { meta name="csrf-token" content=(csrf); }
                 @if input.bearer { meta name="paapeos-bearer" content="true"; }
                 title { (input.site) }
@@ -992,6 +995,7 @@ fn settings(tx: &Tx<'_>, input: &PageInput<'_>) -> Html {
                         div class="fld col" {
                             span { (tx.t("shell.theme")) }
                             div class="tms" role="group" aria-label=(tx.t("shell.theme")) {
+                                (theme_button(SERVER_THEME, &tx.t("shell.theme_server"), input.server_follows_device.then_some("default-night")))
                                 (theme_button("auto", &tx.t("shell.automatic"), Some("auto-night")))
                                 @for (id, name) in &all { (theme_button(id, name, None)) }
                             }

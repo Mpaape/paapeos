@@ -50,6 +50,11 @@ const ASSETS: &[Asset] = &[
         bytes: include_bytes!("../../../paapeos-tv/app/archivo.woff2"),
     },
     Asset {
+        name: "archivo-OFL.txt",
+        content_type: "text/plain; charset=utf-8",
+        bytes: include_bytes!("../../../paapeos-tv/app/archivo-OFL.txt"),
+    },
+    Asset {
         name: "icon.svg",
         content_type: "image/svg+xml",
         bytes: crate::icons::LOGO.as_bytes(),
@@ -198,6 +203,14 @@ pub(crate) async fn manifest(State(state): State<Shared>) -> Response {
             .map(shortcut)
             .to_vec()
     };
+    // The ground of the server's theme, so an installed home opens in it.
+    let ground = crate::shell::Look::of(
+        &paapeos_core::shell::prefs::Prefs::default(),
+        crate::shell::server_theme(&state),
+    )
+    .day
+    .1
+    .to_string();
     let manifest = serde_json::json!({
         "id": "/",
         "name": title,
@@ -208,8 +221,8 @@ pub(crate) async fn manifest(State(state): State<Shared>) -> Response {
         "scope": "/",
         "display": "standalone",
         "orientation": "any",
-        "background_color": "#0b1114",
-        "theme_color": "#0b1114",
+        "background_color": ground,
+        "theme_color": ground,
         "categories": ["utilities", "productivity"],
         "icons": [
             { "src": "/assets/icon.svg", "sizes": "any", "type": "image/svg+xml", "purpose": "any" },
@@ -259,13 +272,23 @@ mod tests {
         assert!(!files.is_empty());
         for file in &files {
             assert!(
-                *file == "/offline" || file.starts_with("/assets/"),
+                // The picture behind the offline page is the same for all.
+                ["/offline", "/shell/wallpapers/night-city.webp"].contains(file)
+                    || file.starts_with("/assets/"),
                 "the worker keeps {file}"
             );
         }
         // Only `addAll(FILES)` at install writes to the cache.
         assert_eq!(SERVICE_WORKER.matches(".addAll(").count(), 1);
-        for writer in [".put(", ".add(", "/api/", "/login", "/device", "/sessions"] {
+        for writer in [
+            ".put(",
+            ".add(",
+            "theme.css",
+            "/api/",
+            "/login",
+            "/device",
+            "/sessions",
+        ] {
             assert!(!SERVICE_WORKER.contains(writer), "{writer}");
         }
     }

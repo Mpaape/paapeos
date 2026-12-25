@@ -1,64 +1,74 @@
 /* paapeOS interface.
  *
- * One stylesheet, no framework, system fonts only: nothing is fetched from
- * elsewhere. Design tokens are custom properties; the dark and light themes
- * only change tokens. The theme follows the device unless the reader chose
- * one (html[data-theme]). The markup carries no inline style.
+ * One stylesheet, no framework; nothing is fetched from elsewhere. Design
+ * tokens are custom properties. Their colours come from the theme, served at
+ * /theme.css after this file (ADR 86); the ones here are those of the
+ * default theme, for a page drawn without it (offline). The markup carries no
+ * inline style.
  */
 
 /* ---- Tokens ------------------------------------------------------------ */
+@font-face { font-family: Archivo; src: url("/assets/archivo.woff2") format("woff2"); font-weight: 100 900; font-stretch: 62% 125%; font-display: swap; }
 :root {
-  /* Type: the platform's own interface face. */
+  /* Type: the platform's own interface face, and Archivo for the names of
+     things. */
   --font: system-ui, -apple-system, "Segoe UI", Roboto, "Noto Sans", "Helvetica Neue", Arial, sans-serif;
+  --display: Archivo, "Arial Black", var(--font);
   --mono: ui-monospace, "SF Mono", "Cascadia Mono", "Roboto Mono", Menlo, Consolas, monospace;
   --fs-xs: .75rem; --fs-sm: .875rem; --fs-md: 1rem; --fs-lg: 1.125rem; --fs-xl: 1.375rem; --fs-2xl: 2rem;
   --fs-display: clamp(2.25rem, 5.5vw, 4.25rem);
   --lh: 1.5; --lh-tight: 1.15;
   /* Space, on a 4 px grid. */
   --sp-1: 4px; --sp-2: 8px; --sp-3: 12px; --sp-4: 16px; --sp-5: 24px; --sp-6: 32px; --sp-7: 48px; --sp-8: 64px;
-  /* Shape. */
-  --r-sm: 8px; --r-md: 12px; --r-lg: 18px; --r-pill: 999px;
+  /* Shape: the theme says how round. */
+  --r-sm: calc(8px * var(--r)); --r-md: calc(12px * var(--r)); --r-lg: calc(18px * var(--r)); --r-pill: calc(999px * var(--r));
   --rail: 248px; --tabbar: 64px; --touch: 44px;
   --gutter: clamp(16px, 3.2vw, 40px);
   --ease: cubic-bezier(.2, .7, .2, 1);
 
-  /* Light colours: every pair of text and surface is AA or better. */
-  --bg: #f3f6f6; --surface: #ffffff; --surface-2: #eaf0f0; --surface-3: #dde6e6;
-  --line: #d3dddd; --ink: #0d1b1e; --soft: #4b5d61; --faint: #5c6d71;
-  --accent: #0b7a6b; --accent-ink: #ffffff; --accent-soft: #d4f1ec;
-  --ok: #12703f; --ok-soft: #dcf3e6; --warn: #8a5300; --warn-soft: #fbeccb; --bad: #b3261e; --bad-soft: #fbe0dc; --bad-ink: #ffffff;
-  --focus: #0b5fff;
-  --shadow-1: 0 1px 2px rgba(13, 27, 30, .06), 0 1px 1px rgba(13, 27, 30, .04);
-  --shadow-2: 0 10px 30px rgba(13, 27, 30, .12), 0 2px 6px rgba(13, 27, 30, .06);
-  --hero-ok: rgba(11, 122, 107, .20); --hero-warn: rgba(217, 140, 0, .22); --hero-bad: rgba(200, 50, 40, .20);
-  --scrim: rgba(13, 27, 30, .4);
-  color-scheme: light;
-}
-
-/* Dark colours: the same names. Written twice, for the device's choice and
-   for the reader's, since old browsers have no light-dark(). */
-@media (prefers-color-scheme: dark) {
-  :root:not([data-theme="light"]) {
-    --bg: #0b1114; --surface: #121b1f; --surface-2: #19252a; --surface-3: #223238;
-    --line: #26363c; --ink: #edf4f3; --soft: #a6b8b8; --faint: #8a9c9d;
-    --accent: #4fd6c0; --accent-ink: #04211c; --accent-soft: #123a35;
-    --ok: #6ee7a8; --ok-soft: #12352a; --warn: #ffd166; --warn-soft: #3a2f12; --bad: #ff8f75; --bad-soft: #3d1c16; --bad-ink: #2a0b06;
-    --focus: #8ab4ff;
-    --shadow-1: none; --shadow-2: 0 12px 32px rgba(0, 0, 0, .5);
-    --hero-ok: rgba(28, 156, 138, .45); --hero-warn: rgba(214, 160, 40, .4); --hero-bad: rgba(214, 84, 52, .45);
-    --scrim: rgba(0, 0, 0, .55);
-    color-scheme: dark;
-  }
-}
-:root[data-theme="dark"] {
-  --bg: #0b1114; --surface: #121b1f; --surface-2: #19252a; --surface-3: #223238;
-  --line: #26363c; --ink: #edf4f3; --soft: #a6b8b8; --faint: #8a9c9d;
-  --accent: #4fd6c0; --accent-ink: #04211c; --accent-soft: #123a35;
-  --ok: #6ee7a8; --ok-soft: #12352a; --warn: #ffd166; --warn-soft: #3a2f12; --bad: #ff8f75; --bad-soft: #3d1c16; --bad-ink: #2a0b06;
-  --focus: #8ab4ff;
-  --shadow-1: none; --shadow-2: 0 12px 32px rgba(0, 0, 0, .5);
-  --hero-ok: rgba(28, 156, 138, .45); --hero-warn: rgba(214, 160, 40, .4); --hero-bad: rgba(214, 84, 52, .45);
-  --scrim: rgba(0, 0, 0, .55);
+  /* The default theme, as the server computes it (a test compares them). */
+  --bg: #08070f;
+  --surface: #121021;
+  --surface-2: #1f1e2e;
+  --surface-3: #2d2b3c;
+  --line: #363445;
+  --ink: #f0f4ff;
+  --soft: #b4bfe6;
+  --faint: #929abb;
+  --accent: #ff2f92;
+  --accent-ink: #08070f;
+  --accent-soft: #411638;
+  --link: #27e3ff;
+  --ok: #6ee7a8;
+  --ok-soft: #233739;
+  --warn: #ffd166;
+  --warn-soft: #3d332d;
+  --bad: #ff8f75;
+  --bad-soft: #3d2730;
+  --bad-ink: #0b0d10;
+  --focus: #c6ff3d;
+  --glass: rgb(18 16 33/0.909);
+  --glass-blur: 26px;
+  --bg-rgb: 8 7 15;
+  --ink-rgb: 240 244 255;
+  --soft-rgb: 180 191 230;
+  --link-rgb: 39 227 255;
+  --accent-strong: #ff54a6;
+  --hero-ok: rgb(255 47 146/0.200);
+  --hero-warn: rgb(255 209 102/0.200);
+  --hero-bad: rgb(255 143 117/0.200);
+  --shadow-1: none;
+  --shadow-2: 0 12px 32px rgb(0 0 0/.5);
+  --scrim: rgb(0 0 0/.55);
+  --r: 0.40;
+  --wordmark: -.02em .01em #27e3ff,.02em -.01em #ff2f92;
+  --split: 1;
+  --wordmark-style: italic;
+  --on-wall: #ffffff;
+  --veil: rgb(0 0 0/0.00);
+  --wallpaper: url("/shell/wallpapers/night-city.webp");
+  --city: 1;
+  --wallpaper-place: initial;
   color-scheme: dark;
 }
 
@@ -68,7 +78,7 @@ html { -webkit-text-size-adjust: 100%; text-size-adjust: 100%; }
 body { margin: 0; background: var(--bg); color: var(--ink); font: var(--fs-md)/var(--lh) var(--font); -webkit-font-smoothing: antialiased; }
 h1, h2, h3, p, ul, figure { margin: 0; }
 ul { padding: 0; list-style: none; }
-a { color: var(--accent); text-underline-offset: 3px; }
+a { color: var(--link); text-underline-offset: 3px; }
 a:hover { text-decoration-thickness: 2px; }
 code, pre { font-family: var(--mono); font-size: .9em; }
 code { color: var(--soft); overflow-wrap: anywhere; }
@@ -82,9 +92,9 @@ main:focus { outline: none; }
 .skip { position: absolute; left: -999px; top: var(--sp-2); z-index: 50; padding: 10px 14px; border-radius: var(--r-sm); background: var(--accent); color: var(--accent-ink); font-weight: 700; }
 .skip:focus { left: var(--sp-2); }
 
-/* ---- Brand ------------------------------------------------------------- */
-.brand { display: inline-flex; align-items: center; gap: 10px; min-height: var(--touch); color: var(--ink); text-decoration: none; font-size: var(--fs-xl); font-weight: 800; letter-spacing: -.02em; }
-.brand .logo { width: 32px; height: 32px; border-radius: 9px; }
+/* ---- Brand: the wordmark of the home --------------------------------- */
+.brand { display: inline-flex; align-items: center; min-height: var(--touch); max-width: 100%; color: var(--ink); text-decoration: none; font: var(--wordmark-style) 900 var(--fs-2xl)/1.12 var(--display); letter-spacing: -.07em; word-spacing: .16em; text-shadow: var(--wordmark); }
+.brand span { overflow-wrap: anywhere; padding-right: .1em; }
 .brand:hover { text-decoration: none; }
 
 /* ---- Shell: rail on wide screens, top bar and tab bar on phones -------- */
@@ -95,8 +105,8 @@ main:focus { outline: none; }
 .nav-list { display: flex; flex-direction: column; gap: 2px; }
 .nav-link { display: flex; align-items: center; gap: var(--sp-3); min-height: var(--touch); padding: 0 var(--sp-3); border-radius: var(--r-md); color: var(--soft); text-decoration: none; font-weight: 600; cursor: pointer; transition: background-color .15s var(--ease), color .15s var(--ease); }
 .nav-link:hover { background: var(--surface-2); color: var(--ink); text-decoration: none; }
-.nav-link[aria-current="page"], .nav-link.current { background: var(--accent-soft); color: var(--ink); }
-.nav-link[aria-current="page"] .icon, .nav-link.current .icon { color: var(--accent); }
+.nav-link[aria-current="page"], .nav-link.current { background: var(--accent-soft); box-shadow: inset 3px 0 var(--link); color: var(--ink); }
+.nav-link[aria-current="page"] .icon, .nav-link.current .icon { color: var(--link); }
 .rail-foot { margin-top: auto; display: flex; flex-direction: column; gap: var(--sp-3); padding: var(--sp-3) var(--sp-2) 0; border-top: 1px solid var(--line); }
 
 /* Preferences: segmented controls of links. */
@@ -104,9 +114,9 @@ main:focus { outline: none; }
 .pref { display: flex; align-items: center; justify-content: space-between; gap: var(--sp-2); }
 .pref-label { font-size: var(--fs-sm); color: var(--soft); }
 .seg { display: inline-flex; padding: 3px; gap: 2px; border-radius: var(--r-md); background: var(--surface-2); }
-.seg a { display: inline-flex; align-items: center; justify-content: center; min-width: var(--touch); min-height: 38px; padding: 0 var(--sp-2); border-radius: 9px; color: var(--soft); text-decoration: none; font-size: var(--fs-sm); font-weight: 700; }
+.seg a { display: inline-flex; align-items: center; justify-content: center; min-width: var(--touch); min-height: 38px; padding: 0 var(--sp-2); border-radius: var(--r-sm); color: var(--soft); text-decoration: none; font-size: var(--fs-sm); font-weight: 700; }
 .seg a:hover { color: var(--ink); text-decoration: none; }
-.seg a[aria-current] { background: var(--surface); color: var(--ink); box-shadow: var(--shadow-1); }
+.seg a[aria-current] { background: var(--accent); color: var(--accent-ink); }
 .seg .icon { width: 18px; height: 18px; }
 
 /* Account. */
@@ -122,8 +132,8 @@ form.inline { display: inline; margin: 0; }
 /* ---- Main column ------------------------------------------------------- */
 main { min-width: 0; padding-bottom: var(--sp-7); }
 .page-head { display: flex; align-items: center; gap: var(--sp-3); padding: var(--sp-6) var(--gutter) var(--sp-2); }
-.page-head h1 { font-size: var(--fs-2xl); font-weight: 800; letter-spacing: -.025em; line-height: var(--lh-tight); }
-.page-icon { display: inline-flex; align-items: center; justify-content: center; width: 44px; height: 44px; border-radius: var(--r-md); background: var(--accent-soft); color: var(--accent); }
+.page-head h1 { font-family: var(--display); font-size: var(--fs-2xl); font-weight: 800; letter-spacing: -.015em; line-height: var(--lh-tight); }
+.page-icon { display: inline-flex; align-items: center; justify-content: center; width: 44px; height: 44px; border-radius: var(--r-md); background: var(--accent-soft); color: var(--link); }
 .page-icon .icon { width: 24px; height: 24px; }
 .page-foot { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-2) var(--sp-4); padding: var(--sp-6) var(--gutter) 0; color: var(--faint); font-size: var(--fs-sm); }
 .page-foot a { color: var(--soft); }
@@ -137,10 +147,10 @@ main { min-width: 0; padding-bottom: var(--sp-7); }
 .hero { display: flex; flex-direction: column; gap: var(--sp-4); padding: var(--sp-8) var(--gutter) var(--sp-6); background: radial-gradient(80% 140% at 90% -10%, var(--hero-ok) 0%, transparent 70%); }
 .hero.degraded { background: radial-gradient(80% 140% at 90% -10%, var(--hero-warn) 0%, transparent 70%); }
 .hero.down { background: radial-gradient(80% 140% at 90% -10%, var(--hero-bad) 0%, transparent 70%); }
-.eyebrow { font-size: var(--fs-sm); font-weight: 800; letter-spacing: .12em; text-transform: uppercase; color: var(--accent); }
+.eyebrow { font-size: var(--fs-sm); font-weight: 800; letter-spacing: .12em; text-transform: uppercase; color: var(--link); }
 .hero.degraded .eyebrow { color: var(--warn); }
 .hero.down .eyebrow { color: var(--bad); }
-.hero h1 { font-size: var(--fs-display); font-weight: 800; letter-spacing: -.04em; line-height: 1.02; max-width: 16ch; }
+.hero h1 { font-family: var(--display); font-size: var(--fs-display); font-weight: 800; letter-spacing: -.02em; line-height: 1.02; max-width: 16ch; }
 .facts { display: flex; flex-wrap: wrap; gap: var(--sp-3); }
 .facts li { display: inline-flex; align-items: baseline; gap: 6px; padding: var(--sp-2) var(--sp-4); border-radius: var(--r-pill); background: var(--surface); box-shadow: var(--shadow-1); color: var(--soft); }
 .facts strong { color: var(--ink); font-size: var(--fs-lg); font-variant-numeric: tabular-nums; }
@@ -269,7 +279,7 @@ td.wide { min-width: 180px; }
 .state.failed .state-icon { background: var(--surface); color: var(--bad); }
 .state.good .state-icon { background: var(--ok-soft); color: var(--ok); }
 .state.good { color: var(--ink); }
-.state.unset .state-icon { background: var(--accent-soft); color: var(--accent); }
+.state.unset .state-icon { background: var(--accent-soft); color: var(--link); }
 .state pre { margin-top: var(--sp-2); padding: var(--sp-3) var(--sp-4); border-radius: var(--r-md); background: var(--surface-2); color: var(--ink); overflow-x: auto; font-size: var(--fs-sm); line-height: 1.55; }
 .state.failed pre { background: var(--surface); }
 .state.loading { align-items: center; }
@@ -414,16 +424,17 @@ td .sub, th .sub { display: block; color: var(--soft); font-size: var(--fs-sm); 
 @media (max-width: 899px) {
   .shell { display: block; background: none; }
   .rail { display: none; }
-  .topbar { position: sticky; top: 0; z-index: 30; display: flex; align-items: center; min-height: 56px; padding: env(safe-area-inset-top) var(--gutter) 0; background: var(--surface); border-bottom: 1px solid var(--line); }
-  .topbar .brand { font-size: var(--fs-lg); }
-  .topbar .logo { width: 28px; height: 28px; }
+  .topbar { position: sticky; top: 0; z-index: 30; display: flex; align-items: center; min-height: 56px; padding: env(safe-area-inset-top) var(--gutter) 0; background: var(--glass); backdrop-filter: blur(var(--glass-blur)); border-bottom: 1px solid var(--line); }
+  .topbar .brand { font-size: 1.625rem; }
   main { padding-bottom: calc(var(--tabbar) + var(--sp-6) + env(safe-area-inset-bottom)); }
-  .tabbar { position: fixed; z-index: 40; left: 0; right: 0; bottom: 0; display: block; padding-bottom: env(safe-area-inset-bottom); background: var(--surface); border-top: 1px solid var(--line); box-shadow: 0 -4px 18px rgba(0, 0, 0, .08); }
+  .tabbar { position: fixed; z-index: 40; left: 0; right: 0; bottom: 0; display: block; padding-bottom: env(safe-area-inset-bottom); background: var(--glass); border-top: 1px solid var(--line); }
+  /* The blur is of a layer of its own: on the bar itself it would hold the sheet inside it. */
+  .tabbar::before { content: ""; position: absolute; inset: 0; z-index: -1; backdrop-filter: blur(var(--glass-blur)); }
   .tabbar > ul { display: grid; grid-template-columns: repeat(5, 1fr); height: var(--tabbar); }
   .tabbar > ul > li { display: flex; }
   .tabbar .nav-link, .tabbar summary.nav-link { flex: 1; flex-direction: column; justify-content: center; gap: 2px; min-height: var(--tabbar); padding: 4px 2px; border-radius: 0; font-size: var(--fs-xs); font-weight: 600; text-align: center; }
   .tabbar .nav-link span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 100%; }
-  .tabbar .nav-link[aria-current="page"], .tabbar .nav-link.current { background: transparent; color: var(--accent); }
+  .tabbar .nav-link[aria-current="page"], .tabbar .nav-link.current { background: transparent; box-shadow: none; color: var(--link); }
   .tabbar .icon { width: 24px; height: 24px; }
   .more { display: flex; flex: 1; }
   .more summary { list-style: none; }

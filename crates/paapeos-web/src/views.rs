@@ -6,8 +6,9 @@
 //! length, a line's points) are SVG attributes; colours are classes.
 
 use crate::auth::{Auth, Caller, ProviderSession};
-use crate::icons::{icon, logo, module as module_icon};
+use crate::icons::{icon, module as module_icon};
 use crate::prefs::{Prefs, Theme};
+use crate::shell::Look;
 use maud::{html, Html, DOCTYPE};
 use paapeos_app::sso::Confirm;
 use paapeos_core::model::Module;
@@ -45,6 +46,8 @@ pub struct Ctx<'a> {
     pub shell: bool,
     /// The reader's theme and refresh choices.
     pub(crate) prefs: Prefs,
+    /// The theme of the person, or of the server for whoever is nobody.
+    pub(crate) look: Look,
     /// The module whose page this is, if any.
     pub active: Option<Module>,
     /// Who is looking at the page.
@@ -134,6 +137,8 @@ impl Asked {
 tokio::task_local! {
     /// The page being drawn, set around the handlers of pages.
     pub(crate) static ASKED: Asked;
+    /// The theme of whoever reads it, set there too.
+    pub(crate) static LOOK: Look;
 }
 
 /// The page being drawn; empty outside a page's request.
@@ -226,9 +231,9 @@ fn preferences(cx: &Ctx, with_refresh: bool) -> Html {
                 @for theme in Theme::ALL {
                     a href=(format!("/theme/{}", theme.slug())) referrerpolicy=(back)
                         aria-current=[(theme == cx.prefs.theme).then_some("true")]
-                        title=(cx.t(&format!("theme.{}", theme.slug()))) {
+                        title=(cx.t(theme.text_key())) {
                         (icon(theme.icon()))
-                        span class="sr-only" { (cx.t(&format!("theme.{}", theme.slug()))) }
+                        span class="sr-only" { (cx.t(theme.text_key())) }
                     }
                 }
             }))
@@ -303,7 +308,6 @@ fn titles_link(cx: &Ctx) -> Html {
 fn brand(cx: &Ctx) -> Html {
     html! {
         a class="brand" href="/" {
-            (logo(cx.version))
             span { (cx.title) }
         }
     }
@@ -311,26 +315,19 @@ fn brand(cx: &Ctx) -> Html {
 
 /// `<head>` and `<body>` around any content.
 fn document(cx: &Ctx, heading: &str, refresh: u64, body_class: &str, content: &Html) -> Html {
-    let scheme = match cx.prefs.theme {
-        Theme::Auto => "light dark",
-        Theme::Light => "light",
-        Theme::Dark => "dark",
+    let asked_base = cx.prefs.theme.base();
+    let look = asked_base.map_or(cx.look, Look::plain);
+    let theme = match asked_base {
+        Some(base) => format!("/theme.css?base={}", base.slug()),
+        None => "/theme.css".to_string(),
     };
     html! {
         (DOCTYPE)
-        html lang=(cx.lang.code()) data-theme=[(cx.prefs.theme != Theme::Auto).then_some(cx.prefs.theme.slug())] {
+        html lang=(cx.lang.code()) {
             head {
                 meta charset="utf-8";
                 meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover";
-                meta name="color-scheme" content=(scheme);
-                @match cx.prefs.theme {
-                    Theme::Auto => {
-                        meta name="theme-color" media="(prefers-color-scheme: light)" content="#f3f6f6";
-                        meta name="theme-color" media="(prefers-color-scheme: dark)" content="#0b1114";
-                    },
-                    Theme::Light => { meta name="theme-color" content="#f3f6f6"; },
-                    Theme::Dark => { meta name="theme-color" content="#0b1114"; },
-                }
+                (look.marks())
                 @if refresh > 0 {
                     // What a command left to say is said once: the page
                     // loads itself again without it.
@@ -343,6 +340,7 @@ fn document(cx: &Ctx, heading: &str, refresh: u64, body_class: &str, content: &H
                 }
                 title { (heading) " · " (cx.title) }
                 link rel="stylesheet" href=(format!("/assets/app.css?v={}", cx.version));
+                link rel="stylesheet" href=(theme);
                 link rel="icon" href=(format!("/assets/icon.svg?v={}", cx.version)) type="image/svg+xml";
                 link rel="apple-touch-icon" href="/assets/apple-touch-icon.png";
                 link rel="manifest" href="/manifest.webmanifest";
@@ -444,14 +442,10 @@ fn layout_with(cx: &Ctx, heading: &str, refresh: u64, body: Html) -> Html {
     document(cx, heading, refresh, "app", &content)
 }
 
-/// A page with no navigation: a single card in the middle, for signing in
-/// and for the offline page.
+/// A page with no navigation: a single card in the middle, for trusting the
+/// server's certificate and enrolling a phone. The others before the sign-in
+/// are in `gate_view`.
 pub(crate) fn bare(cx: &Ctx, heading: &str, body: Html) -> Html {
-    bare_with(cx, heading, 0, body)
-}
-
-/// [`bare`] that loads itself again every `refresh` seconds (0: never).
-fn bare_with(cx: &Ctx, heading: &str, refresh: u64, body: Html) -> Html {
     let content = html! {
         main id="main" class="bare" {
             div class="bare-card" {
@@ -463,7 +457,7 @@ fn bare_with(cx: &Ctx, heading: &str, refresh: u64, body: Html) -> Html {
             }
         }
     };
-    document(cx, heading, refresh, "bare-page", &content)
+    document(cx, heading, 0, "bare-page", &content)
 }
 
 pub(crate) fn page_head(title: &str, module: Option<Module>) -> Html {
@@ -578,132 +572,6 @@ fn session_terms(cx: &Ctx, auth: &Auth, key: &str) -> String {
         .replace("{hours}", &duration(cx, policy.short))
         .replace("{idle}", &duration(cx, policy.idle))
         .replace("{max}", &duration(cx, policy.max))
-}
-
-/// What a member reads in place of a page that is not open to members:
-/// the way to their home and to their devices.
-pub(crate) fn not_yours(cx: &Ctx, home: &str) -> Html {
-    let title = cx.t("page.not_yours");
-    let body = html! {
-        h1 { (title) }
-        p { a class="button primary wide" href=(home) { (cx.t("page.go_home")) } }
-        p { a class="button wide" href="/sessions" { (cx.t("sessions.title")) } }
-    };
-    bare(cx, title, body)
-}
-
-/// A form sent with a token that is no longer good: `back` is the page that
-/// holds it, which draws a fresh one.
-pub(crate) fn expired(cx: &Ctx, back: &str) -> Html {
-    let title = cx.t("form.expired");
-    let body = html! {
-        h1 { (title) }
-        p { a class="button primary wide" href=(back) { (cx.t("form.go_back")) } }
-    };
-    bare(cx, title, body)
-}
-
-/// The page a browser sees once the identity provider signed it in: it
-/// moves on to `next` by itself (a new navigation from this site, which
-/// carries the `SameSite=Strict` session cookie), with a link for a
-/// browser that does not.
-pub(crate) fn sso_continue(cx: &Ctx, next: &str) -> Html {
-    let title = cx.t("auth.sso_signed_in");
-    let body = html! {
-        h1 { (title) }
-        p { a class="button primary wide" href=(next) { (cx.t("auth.sso_continue")) } }
-    };
-    bare(cx, title, body)
-}
-
-/// On the way to the provider: the page moves on by itself, and this link
-/// does the same.
-pub(crate) fn sso_leaving(cx: &Ctx, provider: &str, url: &str) -> Html {
-    let title = cx.t("auth.sso_going").replace("{provider}", provider);
-    let body = html! {
-        h1 { (title) }
-        p { a class="button primary wide" href=(url) rel="noreferrer" { (cx.t("auth.sso_continue")) } }
-    };
-    bare(cx, &title, body)
-}
-
-/// On the way to an application behind the reverse proxy: the page moves on
-/// by itself, and this link does the same.
-pub(crate) fn forward_continuing(cx: &Ctx, app: &str, url: &str) -> Html {
-    let title = cx.t("forward.continuing").replace("{app}", app);
-    let body = html! {
-        h1 { (title) }
-        span class="spinner" aria-hidden="true" {}
-        p { a class="button wide" href=(url) rel="noreferrer" { (cx.t("auth.sso_continue")) } }
-    };
-    bare(cx, &title, body)
-}
-
-/// A confirmation at the provider that was not taken: `why`, and the way
-/// back to `next`, the page that asked for it.
-pub(crate) fn sso_not_confirmed(cx: &Ctx, provider: &str, why: &str, next: &str) -> Html {
-    let title = cx.t("device.sso_confirm").replace("{provider}", provider);
-    let body = html! {
-        h1 { (title) }
-        p class="notice-inline failed" role="alert" { (icon("alert")) span { (cx.t(why).replace("{provider}", provider)) } }
-        p { a class="button primary wide" href=(next) { (cx.t("form.go_back")) } }
-    };
-    bare(cx, &title, body)
-}
-
-/// Signed in as `user`, who is not granted the application `app`.
-pub(crate) fn forward_denied(cx: &Ctx, app: &str, user: &str, sign_in: &str) -> Html {
-    let title = cx.t("forward.denied");
-    let who = cx.t("forward.denied_who");
-    let body = html! {
-        h1 { (title) }
-        p class="lead" { (who.replace("{app}", app).replace("{user}", user)) }
-        p class="hint" { (cx.t("forward.denied_how")) }
-        p { a class="button primary wide" href=(sign_in) { (cx.t("forward.other_user")) } }
-        p { a class="button wide" href="/" { (cx.t("forward.open_paapeos")) } }
-    };
-    bare(cx, title, body)
-}
-
-/// Asked to go on to an address that `[forward_auth]` does not name.
-pub(crate) fn forward_unknown(cx: &Ctx) -> Html {
-    let title = cx.t("forward.unknown");
-    let body = html! {
-        h1 { (title) }
-        p class="lead" { (cx.t("forward.unknown_why")) }
-        p { a class="button primary wide" href="/" { (cx.t("forward.open_paapeos")) } }
-    };
-    bare(cx, title, body)
-}
-
-/// The browser came back from paapeOS without the cookie of the
-/// application's host.
-pub(crate) fn forward_cookie(cx: &Ctx, host: &str, again: &str) -> Html {
-    let title = cx.t("forward.cookie");
-    let (before, after) = cx
-        .t("forward.cookie_how")
-        .split_once("{host}")
-        .unwrap_or_default();
-    let body = html! {
-        h1 { (title) }
-        p class="lead" { (cx.t("forward.cookie_why")) }
-        p class="lead" { (before) strong { (host) } (after) }
-        p { a class="button primary wide" href=(again) rel="noreferrer" { (cx.t("forward.try_again")) } }
-    };
-    bare(cx, title, body)
-}
-
-/// Signed out of a session opened with the provider: a link to sign out at
-/// the provider too (a link, not a redirect, so it is the person's choice).
-pub(crate) fn signed_out_sso(cx: &Ctx, provider: &str, url: &str) -> Html {
-    let title = cx.t("auth.signed_out");
-    let body = html! {
-        h1 { (title) }
-        p class="lead" { (cx.t("auth.sso_sign_out_hint").replace("{provider}", provider)) }
-        p { a class="button wide" href=(url) rel="noreferrer" { (icon("key")) span { (cx.t("auth.sso_sign_out_too").replace("{provider}", provider)) } } }
-        p { a class="button primary wide" href="/login" { (cx.t("auth.sign_in")) } }
-    };
-    bare(cx, title, body)
 }
 
 /// "Reads ana's Messages, Photos": what a program approved from a device
@@ -1303,8 +1171,12 @@ pub(crate) fn loading(cx: &Ctx, heading: &str) -> Html {
     layout_with(cx, heading, LOADING_RETRY_SECONDS, body)
 }
 
-/// The page for an address that leads nowhere.
+/// The page for an address that leads nowhere. Whoever may not read the
+/// server gets it without the navigation, which names its sections.
 pub(crate) fn not_found(cx: &Ctx) -> Html {
+    if !cx.caller.may_read() && !cx.caller.is_member() {
+        return crate::gate_view::not_found(cx);
+    }
     let title = cx.t("notfound.title");
     let body = html! {
         section class="shelf" {
@@ -1320,18 +1192,6 @@ pub(crate) fn not_found(cx: &Ctx) -> Html {
         }
     };
     layout_with(cx, title, 0, body)
-}
-
-/// What the service worker shows when the server cannot be reached.
-pub(crate) fn offline(cx: &Ctx) -> Html {
-    let title = cx.t("offline.title");
-    let body = html! {
-        div class="state-icon big" { (icon("offline")) }
-        h1 { (title) }
-        p class="lead" { (cx.t("offline.text")) }
-        a class="button primary wide" href="/" { (icon("refresh")) span { (cx.t("offline.retry")) } }
-    };
-    bare(cx, title, body)
 }
 
 /// How full something is, in three bands.

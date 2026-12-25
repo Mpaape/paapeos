@@ -1184,11 +1184,25 @@ async fn the_provider_signs_people_out_with_a_signed_logout_token_only() {
 async fn signing_out_offers_signing_out_at_the_provider_too() {
     let store = Arc::new(MemoryStore::default());
     let fake = Arc::new(Fake::new());
-    let server = server(&store, &fake, true);
+    let service = Service::new(Providers::default(), Vec::new(), Duration::from_millis(200))
+        .with_audit(store.clone())
+        .with_shell(Arc::new(paapeos_app::shell::Shell::new(store.clone())));
+    let mut state = state(&store, &fake, true, service);
+    state.server.shell = true;
+    let server = router(state);
     let browser = sign_in(&server, &fake, json!(["family"])).await;
     let page = call(&server, "GET", "/sessions", &[("cookie", &browser)], "").await;
     let start = page.body.find("name=\"csrf\" value=\"").unwrap() + 19;
     let csrf = page.body[start..start + 64].to_string();
+    let kept = call(
+        &server,
+        "PUT",
+        "/api/v1/shell/prefs",
+        &[("cookie", &browser), ("x-csrf-token", &csrf)],
+        r#"{"theme":"light"}"#,
+    )
+    .await;
+    assert_eq!(kept.status, StatusCode::OK, "{}", kept.body);
     let out = call(
         &server,
         "POST",
@@ -1198,6 +1212,8 @@ async fn signing_out_offers_signing_out_at_the_provider_too() {
     )
     .await;
     assert_eq!(out.status, StatusCode::OK, "{}", out.body);
+    // Already the server's theme, not the one of who just left.
+    assert!(out.body.contains("content=\"#08070f\""), "{}", out.body);
     assert!(out
         .set_cookie(auth::SESSION_COOKIE)
         .unwrap()

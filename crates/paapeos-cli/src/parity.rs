@@ -1239,6 +1239,7 @@ pub const ROUTES: &[Entry] = &[
     entry("GET", "/tv/{file}", "--", Tui::Gap("the optional television client assets")),
     entry("GET", "/shell", "--", Tui::Gap(SHELL)),
     entry("GET", "/shell/theme.css", "--", Tui::Gap(SHELL)),
+    entry("GET", "/theme.css", "--", Tui::Gap("the colours of the web pages; the terminal has themes of its own")),
     entry("GET", "/shell/wallpapers/{file}", "--", Tui::Gap(SHELL)),
     entry(
         "GET",

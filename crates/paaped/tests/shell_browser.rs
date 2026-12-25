@@ -585,6 +585,16 @@ impl Browser {
         );
     }
 
+    /// The language the browser asks pages in. A header added to its
+    /// requests is lost where one page leads on to another.
+    fn speak(&mut self, language: &str) {
+        let agent = self.eval("navigator.userAgent");
+        self.call(
+            "Emulation.setUserAgentOverride",
+            serde_json::json!({"userAgent": agent, "acceptLanguage": language}),
+        );
+    }
+
     /// Keeps a picture of the page, when `PAAPEOS_SHELL_SHOTS` names
     /// where.
     fn shot(&mut self, name: &str) {
@@ -2729,13 +2739,7 @@ fn walk_letting_in(
     const READY: &str = "document.readyState === 'complete'";
     let (width, _) = size;
     let name = format!("Bo {width}");
-    let language = |browser: &mut Browser, headers: serde_json::Value| {
-        browser.call(
-            "Network.setExtraHTTPHeaders",
-            serde_json::json!({ "headers": headers }),
-        );
-    };
-    language(browser, serde_json::json!({ "Accept-Language": "pt" }));
+    browser.speak("pt");
     browser.call("Network.clearBrowserCookies", serde_json::json!({}));
     browser.open(&format!("{base}/login"));
     if width == 360 {
@@ -2848,7 +2852,7 @@ fn walk_letting_in(
     let who = browser.eval("document.querySelector('.zone').textContent");
     assert!(who.as_str().is_some_and(|who| who.contains(&name)), "{who}");
     look(browser, format!("an approval at {width}"));
-    language(browser, serde_json::json!({}));
+    browser.speak("en");
 }
 
 /// No page is wider than a phone: those a device sees before it is let in
@@ -2941,6 +2945,219 @@ fn no_page_is_wider_than_a_phone() {
     );
 }
 
+/// The colours of a built-in theme, as a browser writes them.
+struct Worn {
+    id: &'static str,
+    ground: String,
+    accent: String,
+    /// The two offsets of the wordmark, in the themes that split it.
+    offsets: Option<[String; 2]>,
+    dark: bool,
+}
+
+impl Worn {
+    fn of(id: &'static str) -> Worn {
+        use paapeos_core::shell::theme::{self, Base, Motion, Role};
+        let theme = theme::builtin(id).expect(id);
+        let written = |role| {
+            let colour = theme.colors.get(role);
+            format!("rgb({}, {}, {})", colour.0, colour.1, colour.2)
+        };
+        Worn {
+            id,
+            ground: written(Role::Background),
+            accent: written(Role::Accent),
+            offsets: (theme.motion == Motion::Glitch)
+                .then(|| [written(Role::AccentGlow), written(Role::Accent)]),
+            dark: theme.base == Base::Dark,
+        }
+    }
+
+    /// Looks at the page that is open: its ground, its main button and its
+    /// wordmark are the theme's, and on a dark theme nothing is white but
+    /// what must be (a logo's tile, a QR code, a thumbnail of a theme).
+    fn seen(&self, browser: &mut Browser, what: &str) {
+        let looked = browser.eval(
+            "(() => { const css = (e, p) => getComputedStyle(e)[p], \
+             all = q => [...document.querySelectorAll(q)].filter(e => e.offsetParent !== null), \
+             own = '.ic, .ic *, .qr-link, .qrc, .qr, .tm *, .swt, .swt *, .wl *'; \
+             return { \
+               ground: [document.body, document.documentElement].map(e => css(e, 'backgroundColor')).find(c => c !== 'rgba(0, 0, 0, 0)'), \
+               main: all('.button.primary, .btn.acc').map(e => css(e, 'backgroundColor')), \
+               marks: all('.wordmark, .brand').map(e => css(e, 'textShadow')), \
+               white: [document.documentElement, ...document.querySelectorAll('body, body *')] \
+                 .filter(e => !e.matches(own) && ['rgb(255, 255, 255)', 'rgb(243, 246, 246)'].includes(css(e, 'backgroundColor'))) \
+                 .map(e => e.tagName + '.' + (e.getAttribute('class') || e.id)), \
+             }; })()",
+        );
+        let what = format!("{what}, {}", self.id);
+        assert_eq!(looked["ground"], self.ground, "the ground of {what}");
+        for main in looked["main"].as_array().expect("a list") {
+            assert_eq!(main, &self.accent, "the main button of {what}");
+        }
+        if let Some(offsets) = &self.offsets {
+            for mark in looked["marks"].as_array().expect("a list") {
+                let mark = mark.as_str().expect("a shadow");
+                assert!(
+                    offsets.iter().all(|colour| mark.contains(colour)),
+                    "the wordmark of {what}: {mark}"
+                );
+            }
+        }
+        if self.dark {
+            assert_eq!(looked["white"], serde_json::json!([]), "white on {what}");
+        }
+    }
+}
+
+const SIZES: [(&str, u32, u32, bool); 2] =
+    [("phone", 390, 844, true), ("computer", 1280, 800, false)];
+
+/// Every page a browser meets before it is let in, in the server's theme.
+/// The last of them leaves a request that waits.
+fn wears_before_the_sign_in(browser: &mut Browser, base: &str, worn: &Worn) {
+    let ready = "document.readyState === 'complete'";
+    for (size, width, height, phone) in SIZES {
+        browser.emulate(width, height, phone, false);
+        browser.call("Network.clearBrowserCookies", serde_json::json!({}));
+        for (path, shown) in [
+            ("/login", "input[name=name]"),
+            ("/login?with=token", "#token"),
+            ("/trust", ".code-box code"),
+            ("/offline", "a[href='/'].button"),
+            ("/nowhere", "a[href='/login']"),
+        ] {
+            browser.open(&format!("{base}{path}"));
+            browser.wait_for(
+                path,
+                &format!("document.querySelector(\"{shown}\") && {ready}"),
+            );
+            worn.seen(browser, &format!("{path} on a {size}"));
+            let name = path.replace(['/', '?', '='], "-");
+            browser.shot(&format!("{}-{size}{name}", worn.id));
+        }
+        browser.open(&format!("{base}/login"));
+        browser.wait_for(
+            "the sign-in page",
+            "document.querySelector('input[name=name]')",
+        );
+        browser.eval(
+            "document.querySelector('input[name=name]').value = 'Cleo'; \
+             document.querySelector('.button.primary').click()",
+        );
+        browser.wait_for(
+            "a code",
+            &format!("document.querySelector('.moon.code') && {ready}"),
+        );
+        worn.seen(browser, &format!("the waiting page on a {size}"));
+        browser.shot(&format!("{}-{size}-waiting", worn.id));
+        if phone {
+            browser.click("giving up", "[name=cancel]");
+            browser.wait_for(
+                "the sign-in page",
+                &format!("location.pathname === '/login' && {ready}"),
+            );
+        }
+    }
+    // A page that does not exist is a failure to the browser; asked for here.
+    browser.problems.clear();
+}
+
+/// The home and one classic page of each kind, as the person signed in now
+/// sees them.
+fn wears_signed_in(browser: &mut Browser, base: &str, worn: &Worn) {
+    for (size, width, height, phone) in SIZES {
+        // The device prefers light: a theme that is dark stays dark.
+        browser.emulate(width, height, phone, false);
+        for (what, path, shown) in [
+            ("home", "/shell", "#os .wordmark"),
+            ("overview", "/", ".hero"),
+            ("module", "/infra", "main .shelf"),
+            ("settings", "/settings", "main h1"),
+            ("settings-form", "/settings/interface", "main form"),
+            ("devices", "/sessions", "main h1"),
+            ("notifications", "/notifications", "main h1"),
+            ("approve", "/device", ".codes button"),
+            ("programs", "/get", "h1"),
+        ] {
+            browser.open(&format!("{base}{path}"));
+            browser.wait_for(
+                path,
+                &format!(
+                    "location.pathname === '{path}' && document.querySelector('{shown}') && document.readyState === 'complete'"
+                ),
+            );
+            worn.seen(browser, &format!("{path} on a {size}"));
+            browser.shot(&format!("{}-{size}-{what}", worn.id));
+        }
+        browser.nothing_went_wrong(&format!("{size}: {}", worn.id));
+    }
+}
+
+/// One look on every page a person meets (ADR 86): the default theme with
+/// nothing configured, another one set in Settings at the next request, and
+/// a person's own choice on their pages and never before the sign-in.
+#[test]
+fn every_page_wears_the_theme_of_the_server_or_of_the_person() {
+    let Ok(chromium) = std::env::var("PAAPEOS_SHELL_CHROMIUM") else {
+        eprintln!("skipped: PAAPEOS_SHELL_CHROMIUM is not set");
+        return;
+    };
+    let lab = Lab::start(None);
+    let mut browser = Browser::start(&chromium);
+    let base = &lab.url;
+    let approved = Worn::of("cyberpunk");
+    // Nobody signed in to it yet: the page of the initial setup.
+    for (size, width, height, phone) in SIZES {
+        browser.emulate(width, height, phone, false);
+        browser.open(&format!("{base}/login"));
+        browser.wait_for(
+            "the initial setup",
+            "document.querySelector('.line code') && document.readyState === 'complete'",
+        );
+        approved.seen(&mut browser, &format!("the initial setup on a {size}"));
+        browser.shot(&format!("cyberpunk-{size}-setup"));
+    }
+    sign_in(&mut browser, base, &lab.token);
+    wears_before_the_sign_in(&mut browser, base, &approved);
+    sign_in(&mut browser, base, &lab.token);
+    wears_signed_in(&mut browser, base, &approved);
+
+    // The operator changes it for everyone, while the server runs.
+    browser.open(&format!("{base}/shell"));
+    browser.wait_for("the home", "window.paapeosShell && paapeosShell.api");
+    let set = browser.eval(
+        "(async () => { const { api } = paapeosShell, now = await api('GET', '/api/v1/settings'); \
+         const r = await api('POST', '/api/v1/actions/settings_interface_set', \
+           { arguments: { theme: 'tokyo-night', version: now.body.version } }); \
+         return r.ok ? '' : JSON.stringify(r.body); })()",
+    );
+    assert_eq!(set, "", "the theme of the server is set");
+    let other = Worn::of("tokyo-night");
+    wears_signed_in(&mut browser, base, &other);
+    wears_before_the_sign_in(&mut browser, base, &other);
+
+    // One person's own choice is on their pages alone.
+    sign_in(&mut browser, base, &lab.members[0]);
+    browser.wait_for("the home", "window.paapeosShell && paapeosShell.savePrefs");
+    let kept = browser.eval("paapeosShell.savePrefs(p => { p.theme = 'light'; })");
+    assert_eq!(kept, true, "ana keeps a theme");
+    for path in ["/shell", "/sessions", "/notifications"] {
+        browser.open(&format!("{base}{path}"));
+        browser.wait_for(
+            path,
+            &format!("location.pathname === '{path}' && document.readyState === 'complete'"),
+        );
+        Worn::of("light").seen(&mut browser, &format!("{path} of ana"));
+    }
+    browser.click("signing out", "form[action='/logout'] button");
+    browser.wait_for(
+        "the sign-in page",
+        "location.pathname === '/login' && document.readyState === 'complete'",
+    );
+    other.seen(&mut browser, "/login after ana");
+}
+
 /// Somebody on a telephone opens an application behind the reverse proxy
 /// (ADR 85): the sign-in page says which and where it is, and each page they
 /// may meet on the way is read whole.
@@ -2954,8 +3171,7 @@ fn signing_in_for_an_application_names_it_on_a_phone() {
     let lab = Lab::behind_a_proxy();
     let mut browser = Browser::start(&chromium);
     let base = &lab.url;
-    let portuguese = serde_json::json!({"headers": {"Accept-Language": "pt-BR"}});
-    browser.call("Network.setExtraHTTPHeaders", portuguese);
+    browser.speak("pt-BR");
     // The server is set up: an administrator is signed in (ADR 86).
     sign_in(&mut browser, base, &lab.token);
     // The proxy in front of the wiki is not here: only that the browser
@@ -3003,7 +3219,7 @@ fn signing_in_for_an_application_names_it_on_a_phone() {
         browser.wait_for("the answer", "location.pathname === '/login/continue'");
         browser.wait_for("its title", "document.querySelector('h1')");
         assert_eq!(text(&mut browser, "h1"), "Acesso negado");
-        let said = text(&mut browser, ".lead");
+        let said = text(&mut browser, ".zone p");
         assert_eq!(said, "Wiki não está liberado para ana.");
         look(&mut browser, "denied");
         browser.click("another user", "a[href^=\"/login?next=\"]");

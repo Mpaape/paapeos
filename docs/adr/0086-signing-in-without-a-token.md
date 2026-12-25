@@ -1,6 +1,6 @@
 # 86. Signing in without a token: the verification code, the server's own approval, and what a device may be given
 
-Date: 2026-12-24. Status: accepted. Amends [ADR 4](0004-actions-with-tokens-and-audit.md) (the first administrator needs no token), [ADR 12](0012-remembered-devices.md) (what is compared, what is proved, how long), [ADR 40](0040-device-enrolment.md) (an invitation is no longer the only way to the first device; how long it lasts, whether it may be sent, what its page says), [ADR 44](0044-people-in-settings.md) (an approval may create the user), [ADR 33](0033-certificates-and-reach.md) (the certificate before the browser's warning) and [ADR 59](0059-updates-of-apps-and-programs.md) (the project's own clients are public).
+Date: 2026-12-24. Status: accepted. Amends [ADR 4](0004-actions-with-tokens-and-audit.md) (the first administrator needs no token), [ADR 12](0012-remembered-devices.md) (what is compared, what is proved, how long), [ADR 40](0040-device-enrolment.md) (an invitation is no longer the only way to the first device; how long it lasts, whether it may be sent, what its page says), [ADR 44](0044-people-in-settings.md) (an approval may create the user), [ADR 33](0033-certificates-and-reach.md) (the certificate before the browser's warning), [ADR 59](0059-updates-of-apps-and-programs.md) (the project's own clients are public), and [ADR 27](0027-visual-shell.md) and [ADR 30](0030-settings.md) (the default theme, and where it applies).
 
 ## Context
 
@@ -91,6 +91,12 @@ The server tells how a request arrived: over https or http as `X-Forwarded-Proto
 
 **The applications.** `/get` is public, with the project's own clients. The server keeps its Android client, at its own version, by default (`[updates] keep_clients`); until it does, the page leads to the project's release.
 
+### One look, before the sign-in and after it
+
+The default theme is the approved one (`cyberpunk`), on every page a person meets. `[interface] theme` still says another, and now says it for all of them: the home, the pages of tables and forms, and those of this decision. Their colours come from the same document, as the style variables of `/theme.css`: opaque surfaces between the theme's background and its text, and every text at 4.5 to 1 on each of them, whatever the theme.
+
+Before the sign-in only the server's theme is drawn. A person's own never is, on the page, in its stylesheet or in the copy that an installed home keeps for when the server cannot be reached.
+
 ## What changes in earlier decisions, the attack each change opens, and what answers it
 
 **ADR 4: identity is a token the owner creates.** The first administrator, and any device later, may be admitted by the server's command.
@@ -162,6 +168,8 @@ The server tells how a request arrived: over https or http as `X-Forwarded-Proto
 - *Answers:* the files are public releases already. Only the project's clients are opened, never another kept program. Each address may download 6 times a minute and 30 an hour. What is kept is checked against the signed sums of the release, as every kept program of the project is. `keep_clients = false` turns it off.
 
 ADR 41 is unchanged: the Android client still relies on the authorities installed on the phone. Trusting the server's authority inside the application alone, proved by the verification code, is left for later.
+
+**ADR 27 and 30: the default theme is `auto`, and the pages outside the shell have a look of their own.** The default is the approved theme, and those pages take the shell's. It opens nothing. It makes public what was not: the stylesheet of the server's theme, and the wallpapers also while the shell is off. Neither names anybody, and a page before the sign-in tells nobody who uses the device or what they chose. A page that does not exist, opened by a stranger, no longer lists the sections of the server either.
 
 **The page says "No signed-in device to approve".**
 
