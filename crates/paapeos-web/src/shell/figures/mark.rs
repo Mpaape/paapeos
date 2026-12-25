@@ -107,11 +107,17 @@ pub(super) fn glyph(measure: Measure, x: f64, y: f64, size: f64, colour: &str) -
     let ring = |stroke: &str| format!(r#"stroke="{stroke}" stroke-width="1.4""#);
     match measure {
         Measure::Processor => {
-            let square = |side: f64| {
-                let (from, side) = (side / 2.0, f2(side));
-                format!("M{} {}h{side}v{side}h-{side}z", f2(x - from), f2(y - from))
-            };
-            area(&square(size), "none", &ring(colour)) + &area(&square(size * 0.36), colour, "")
+            // A chip: its corners are round, its core is not.
+            let frame = format!(
+                r#"<rect x="{}" y="{}" width="{side}" height="{side}" rx="1.5" fill="none" {}/>"#,
+                f2(x - half),
+                f2(y - half),
+                ring(colour),
+                side = f2(size),
+            );
+            let (from, core) = (size * 0.18, f2(size * 0.36));
+            let core = format!("M{} {}h{core}v{core}h-{core}z", f2(x - from), f2(y - from));
+            frame + &area(&core, colour, "")
         }
         Measure::Memory => {
             let bar = |dx: f64| format!("M{} {}v{}", f2(x + dx), f2(y - half), f2(size));
@@ -184,6 +190,19 @@ mod tests {
             assert_eq!(drawn, mark(123.456, 234.567, state, 11.37));
         }
         assert!(defs().len() < 900, "{}", defs().len());
+    }
+
+    #[test]
+    fn the_sign_of_the_processor_has_round_corners() {
+        // As it was drawn.
+        let drawn = glyph(Measure::Processor, 9.0, 9.0, 8.0, SOFT);
+        let frame =
+            r##"<rect x="5" y="5" width="8" height="8" rx="1.5" fill="none" stroke="#b4bfe6""##;
+        assert!(drawn.starts_with(frame), "{drawn}");
+        assert!(
+            drawn.contains(r#"<path d="M7.56 7.56h2.88v2.88h-2.88z""#),
+            "{drawn}"
+        );
     }
 
     #[test]
