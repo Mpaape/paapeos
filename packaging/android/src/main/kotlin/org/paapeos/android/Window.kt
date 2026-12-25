@@ -12,8 +12,12 @@ import androidx.core.view.WindowInsetsCompat.Type
 // has the activity that Wry generates call these; the rest of the client is in
 // crates/paapeos-android.
 
-/** Whether the page at this address is one of the client's own (`OWN_PAGE` in crates/paapeos-desktop). */
-private fun own(address: String?) = address == null || address == "about:blank"
+/**
+ * Whether the page at this address is one of the client's own. On the screen it is at
+ * `about:blank` (`OWN_PAGE` in crates/paapeos-desktop); in the list of the pages behind,
+ * it has the address of what it was made from, which is `data:`.
+ */
+private fun own(address: String?) = address == null || address == "about:blank" || address.startsWith("data:")
 
 /**
  * Keeps what `webView` shows clear of the system's bars and of the keyboard.
