@@ -1,16 +1,18 @@
 //! What stands around an approval (ADR 86), rule by rule: who is told of it,
-//! how long it can be undone, what a device let in today may give out, and whom
-//! the server's own command answers.
+//! how long it can be undone, what a device let in today may give out, what
+//! ends with the session that approved, and whom the server's own command
+//! answers.
 
 use super::*;
 use paapeos_core::events::EventKind;
 use paapeos_core::ports::{NotificationStore, ProviderError, StateStore};
+use std::sync::atomic::{AtomicBool, Ordering};
 
 const KEY: &str = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
 const OWN: &str = "192.0.2.10";
 const NEAR: &str = "127.0.0.1:5000";
-/// Two administrators, a viewer and a member.
-const MORE: &str = "[people.phone]\nrole = \"operator\"\ndisplay = \"Eva\"\n\n[people.leo]\nrole = \"operator\"\n\n[people.vic]\nrole = \"viewer\"\n\n[people.ana]\nrole = \"member\"\ndisplay = \"Ana Lima\"\n";
+/// Two administrators, a viewer and two members, one with an odd name.
+const MORE: &str = "[people.phone]\nrole = \"operator\"\ndisplay = \"Eva\"\n\n[people.leo]\nrole = \"operator\"\n\n[people.vic]\nrole = \"viewer\"\n\n[people.ana]\nrole = \"member\"\ndisplay = \"Ana Lima\"\n\n[people.kit]\nrole = \"member\"\ndisplay = \"{device}\"\n";
 
 struct Lab {
     server: Router,
@@ -247,6 +249,23 @@ async fn every_administrator_is_told_who_was_let_in_and_can_undo_it() {
     assert!(!is_in(&lab.server, &vic).await);
 }
 
+/// Also of one given with a token over the API, as the command line does.
+#[tokio::test]
+#[ignore = "does not hold yet: this way of approving tells nobody"]
+async fn every_administrator_is_told_of_an_approval_with_a_token() {
+    let lab = lab().await;
+    for whom in [json!({ "role": "viewer" }), json!({ "person": "vic" })] {
+        let code = ask_for_a_code(&lab.server, "laptop").await;
+        let mut body = json!({ "code": code["user_code"] });
+        let more = whom.as_object().unwrap().clone();
+        body.as_object_mut().unwrap().extend(more);
+        let path = "/api/v1/device/approve";
+        let approved = device_post(&lab.server, path, OPERATOR, body).await;
+        assert_eq!(approved.status, StatusCode::OK, "{}", approved.body);
+    }
+    assert_eq!(lab.told("leo").await.len(), 2);
+}
+
 #[tokio::test]
 async fn an_approval_is_undone_by_whoever_it_is_for_and_for_a_day() {
     let lab = lab().await;
@@ -277,4 +296,160 @@ async fn an_approval_is_undone_by_whoever_it_is_for_and_for_a_day() {
         assert_eq!(late.status, StatusCode::NOT_FOUND, "{}", late.body);
     }
     assert!(is_in(&lab.server, device).await);
+}
+
+/// A device let in today ends no session older than itself, nor does it by
+/// letting others in until their holder has no room left for one.
+#[tokio::test]
+#[ignore = "does not hold yet: room is made without asking about the first day"]
+async fn a_device_let_in_today_makes_no_room_at_the_cost_of_an_older_one() {
+    let lab = lab().await;
+    let (phone, _) = sign_in(&lab.server, OPERATOR, PHONE, true).await;
+    let (old, _) = sign_in(&lab.server, OPERATOR, TV, true).await;
+    // The other one was last used an hour ago.
+    let session = old.split_once('=').unwrap().1.split('.').next().unwrap();
+    let mut record = lab.store.session(session).await.unwrap().unwrap();
+    let mut another = record.clone();
+    record.created_at -= 3600;
+    record.last_used_at -= 3600;
+    let saved = lab.store.save(&record, Some(record.version)).await;
+    assert!(saved.unwrap());
+    let home = Home::of(&lab.server, &phone).await;
+    let (waiting, code) = asks(&lab.server, "name=Eva").await;
+    lab.lets_in(&home, &code, json!({})).await;
+    let today = collects(&lab.server, &waiting).await;
+    let today = Home::of(&lab.server, &today).await;
+    // Those three, and others until there is room for no more.
+    for at in 3..paapeos_app::sessions::MAX_PER_HOLDER {
+        another.id = format!("{at:032x}");
+        assert!(lab.store.save(&another, None).await.unwrap());
+    }
+    let (waiting, code) = asks(&lab.server, "name=Eva").await;
+    lab.lets_in(&today, &code, json!({ "role": "member" }))
+        .await;
+    // Let in or not: what matters is who stays.
+    open(&lab.server, &waiting, "/login/device").await;
+    let session = lab.store.session(session).await.unwrap();
+    assert!(session.is_some(), "it is older than the device");
+}
+
+/// What a person typed is told as it is, whatever words the notice has for
+/// its own parts.
+#[tokio::test]
+#[ignore = "does not hold yet: the parts of a notice are filled in one after the other"]
+async fn a_name_is_told_as_it_was_typed() {
+    let lab = lab().await;
+    let (phone, _) = sign_in(&lab.server, OPERATOR, PHONE, true).await;
+    let home = Home::of(&lab.server, &phone).await;
+    let (_, code) = asks(&lab.server, "name=kit").await;
+    lab.lets_in(&home, &code, json!({})).await;
+    let (_, said) = lab.told("leo").await.remove(0);
+    assert!(said.contains("for {device}, by phone"), "{said}");
+}
+
+/// Signs `cookie` out from its own page, kept as a remembered browser is.
+async fn signs_out(server: &Router, cookie: &str) {
+    let page = open(server, cookie, "/sessions").await;
+    let sent = format!("csrf={}", csrf_in(&page.body));
+    let headers = [("cookie", cookie), FORM];
+    let out = call(server, "POST", "/logout", &headers, &sent).await;
+    assert_eq!(out.location(), "/login", "{}", out.body);
+}
+
+/// An approver that only signed out is still known, and may still be found
+/// copied or be revoked: what it approved ends with it then, whenever the
+/// device came for it.
+#[tokio::test]
+#[ignore = "does not hold yet: what was not collected at the sign-out is tied to nobody"]
+async fn what_a_signed_out_session_approved_ends_when_it_is_revoked() {
+    for collected_first in [true, false] {
+        let lab = lab().await;
+        let (phone, _) = sign_in(&lab.server, OPERATOR, PHONE, true).await;
+        let session = session_id(&lab.server, &phone).await;
+        let home = Home::of(&lab.server, &phone).await;
+        let (waiting, code) = asks(&lab.server, "name=Eva").await;
+        lab.lets_in(&home, &code, json!({})).await;
+        let device = if collected_first {
+            let device = collects(&lab.server, &waiting).await;
+            signs_out(&lab.server, &phone).await;
+            device
+        } else {
+            signs_out(&lab.server, &phone).await;
+            collects(&lab.server, &waiting).await
+        };
+        assert!(
+            is_in(&lab.server, &device).await,
+            "signing out ends nothing"
+        );
+        let bearer = format!("Bearer {OPERATOR}");
+        let path = format!("/api/v1/sessions/{session}");
+        let headers = [("authorization", bearer.as_str())];
+        let revoked = call(&lab.server, "DELETE", &path, &headers, "").await;
+        assert_eq!(revoked.status, StatusCode::OK, "{}", revoked.body);
+        assert!(
+            !is_in(&lab.server, &device).await,
+            "collected before the sign-out: {collected_first}"
+        );
+    }
+}
+
+/// Sessions of which an approver is revoked at the very moment what it
+/// approved is opened.
+#[derive(Default)]
+struct Meanwhile {
+    inner: MemoryStore,
+    revoked: AtomicBool,
+}
+
+#[paapeos_core::async_trait]
+impl SessionStore for Meanwhile {
+    async fn session(&self, id: &str) -> ProviderResult<Option<SessionRecord>> {
+        self.inner.session(id).await
+    }
+    async fn sessions(&self) -> ProviderResult<Vec<SessionRecord>> {
+        self.inner.sessions().await
+    }
+    async fn save(&self, record: &SessionRecord, expected: Option<u64>) -> ProviderResult<bool> {
+        let approver = record.approved_by.as_deref().filter(|_| expected.is_none());
+        if let Some(approver) = approver.filter(|_| self.revoked.load(Ordering::SeqCst)) {
+            self.inner.remove(approver).await?;
+        }
+        self.inner.save(record, expected).await
+    }
+    async fn remove(&self, id: &str) -> ProviderResult<bool> {
+        self.inner.remove(id).await
+    }
+    async fn prune(&self, now: u64) -> ProviderResult<usize> {
+        SessionStore::prune(&self.inner, now).await
+    }
+}
+
+#[paapeos_core::async_trait]
+impl AuditLog for Meanwhile {
+    async fn record(&self, event: paapeos_core::model::AuditEvent) -> ProviderResult<()> {
+        self.inner.record(event).await
+    }
+    async fn recent(&self, limit: usize) -> ProviderResult<Vec<paapeos_core::model::AuditEvent>> {
+        self.inner.recent(limit).await
+    }
+}
+
+#[tokio::test]
+#[ignore = "does not hold yet: the approver is looked for before the session is opened, not after"]
+async fn a_device_collected_while_its_approver_is_revoked_is_not_let_in() {
+    let store = Arc::new(Meanwhile::default());
+    let server = server(&store, true, &both_tokens());
+    let (phone, _) = sign_in(&server, OPERATOR, PHONE, true).await;
+    let code = ask_for_a_code(&server, "laptop").await;
+    let user_code = code["user_code"].as_str().unwrap();
+    let approved = decide(&server, &phone, user_code, "approve", "operator").await;
+    assert_eq!(approved.status, StatusCode::OK, "{}", approved.body);
+    store.revoked.store(true, Ordering::SeqCst);
+    let collected = poll(&server, code["device_code"].as_str().unwrap()).await;
+    if collected.status == StatusCode::OK {
+        let token = collected.json()["access_token"].clone();
+        let bearer = format!("Bearer {}", token.as_str().unwrap());
+        let me = whoami(&server, ("authorization", &bearer)).await;
+        assert_eq!(me.status, StatusCode::UNAUTHORIZED, "{}", me.body);
+    }
 }

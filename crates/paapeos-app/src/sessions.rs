@@ -2702,6 +2702,43 @@ mod tests {
         assert!(store.session("s").await.unwrap().is_some(), "not revoked");
     }
 
+    /// An audit log that stops being written.
+    #[derive(Default)]
+    struct Stops {
+        inner: MemoryStore,
+        full: std::sync::atomic::AtomicBool,
+    }
+
+    #[async_trait]
+    impl AuditLog for Stops {
+        async fn record(&self, event: AuditEvent) -> ProviderResult<()> {
+            if self.full.load(std::sync::atomic::Ordering::SeqCst) {
+                return Broken.record(event).await;
+            }
+            self.inner.record(event).await
+        }
+        async fn recent(&self, limit: usize) -> ProviderResult<Vec<AuditEvent>> {
+            self.inner.recent(limit).await
+        }
+    }
+
+    #[tokio::test]
+    #[ignore = "does not hold yet: the record comes first, and its failure ends the work"]
+    async fn what_a_copied_session_approved_ends_though_it_cannot_be_recorded() {
+        let store = Arc::new(MemoryStore::default());
+        let audit = Arc::new(Stops::default());
+        let sessions = Sessions::new(store.clone(), audit.clone(), Policy::default(), true);
+        let phone = sessions.open(new("phone", 1, phone(), true), 0).await;
+        let mut laptop = new("laptop", 2, tv(), true);
+        laptop.approved_by = Some("phone".to_string());
+        sessions.open(laptop, 0).await.unwrap();
+        audit.full.store(true, std::sync::atomic::Ordering::SeqCst);
+        let refused = sessions.refuse(&phone.unwrap(), "copied", 1).await;
+        assert!(matches!(refused, Err(SessionError::NotAudited(_))));
+        assert!(store.session("phone").await.unwrap().is_none());
+        assert!(store.session("laptop").await.unwrap().is_none());
+    }
+
     #[tokio::test]
     async fn a_program_keeps_its_credential_and_lasts_as_a_remembered_device() {
         let lab = lab(true);

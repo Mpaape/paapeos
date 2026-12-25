@@ -648,3 +648,36 @@ async fn what_needs_attention_is_told_to_who_reads_its_source() {
     notifier.catch_up().await.unwrap();
     assert_eq!(unread_ids(&notifier, "bo").await, [5, 3]);
 }
+
+/// ADR 86: who was let in is told, and can be undone, for a day. Devices that
+/// ask meanwhile, each of which is told too, do not push it out.
+#[tokio::test]
+#[ignore = "does not hold yet: the centre keeps the newest, whatever they are"]
+async fn whoever_was_let_in_today_stays_among_the_notices() {
+    let store = Arc::new(MemoryStore::default());
+    let bus = bus(&store, 100, 1).await;
+    let notifier = house(&store, &bus, "").await;
+    let let_in = EventKind::DeviceAdmitted {
+        approval: Some("a1".into()),
+        subject: "Device admitted".into(),
+        text: "Firefox was let in".into(),
+        by: "ops".into(),
+        device: "Firefox".into(),
+        from: "ops".into(),
+    };
+    notifier.tell_operators(let_in, 1).await.unwrap();
+    for at in 0..NOTIFICATIONS_KEPT as u64 {
+        let asks = EventKind::DeviceAsking {
+            text: "Firefox asks".into(),
+            device: "Firefox".into(),
+            from: "192.0.2.7".into(),
+        };
+        notifier.tell_operators(asks, 2 + at).await.unwrap();
+    }
+    let (kept, _) = notifier
+        .list("ops", false, NOTIFICATIONS_KEPT)
+        .await
+        .unwrap();
+    let there = |one: &Notification| matches!(one.event.kind, EventKind::DeviceAdmitted { .. });
+    assert!(kept.iter().any(there), "{} others", kept.len());
+}
