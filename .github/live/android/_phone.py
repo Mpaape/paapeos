@@ -25,6 +25,8 @@ from pathlib import Path
 PACKAGE = "org.paapeos.android"
 LAUNCHER = "com.google.android.apps.nexuslauncher"
 BROWSER = "com.android.chrome"
+# What is around an application: the bars and the keyboard.
+AROUND = ("com.android.systemui", "com.google.android.inputmethod.latin")
 # How the walk ends when there is no telephone any more (phone.sh).
 GONE = 3
 
@@ -74,12 +76,18 @@ UNREAD = ""
 def look():
     """What is on the screen now; empty while one page gives way to another."""
     global UNREAD
-    said = adb("exec-out", "uiautomator dump /dev/tty")
-    begins, ends = said.find("<?xml"), said.rfind("</hierarchy>")
-    if begins < 0 or ends < 0:
-        UNREAD = said.strip()
-        return []
-    return [Node(node) for node in ET.fromstring(said[begins : ends + len("</hierarchy>")]).iter("node")]
+    # The window a person has before them; when the system names none, as
+    # Android 16 does once the keyboard closed, every window of an application.
+    for windows, end in (("", "</hierarchy>"), ("--windows ", "</displays>")):
+        said = adb("exec-out", f"uiautomator dump {windows}/dev/tty")
+        begins, ends = said.find("<?xml"), said.rfind(end)
+        if begins >= 0 and ends >= 0:
+            nodes = [Node(node) for node in ET.fromstring(said[begins : ends + len(end)]).iter("node")]
+            return [node for node in nodes if not windows or node.package not in AROUND]
+        UNREAD = said.strip()[:300]
+        if "null root node" not in said:
+            break
+    return []
 
 
 def edges():
