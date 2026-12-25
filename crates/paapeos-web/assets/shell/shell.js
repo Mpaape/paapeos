@@ -1313,7 +1313,7 @@
   /* ---------- a screen with a figure (ADR 88): its answer under it, and at the foot the way back,
      the list, which holds every other block, and the one action ---------- */
   /* what a button says, and what a narrow telephone writes of it */
-  const words = text => [h('span', { class: 'lg' }, text), h('span', { class: 'ct', 'aria-hidden': 'true' }, S.DATA.short[text] || text.split(' ')[0])];
+  const words = text => [h('span', { class: 'full' }, text), h('span', { class: 'brief', 'aria-hidden': 'true' }, S.DATA.short[text] || text.split(' ')[0])];
   const partsOf = box => [...box.querySelectorAll('.alvos [role]')];
   const stop = (parts, one) => parts.forEach(p => p.setAttribute('tabindex', p === one ? 0 : -1));
   /* The figure of the block `b`, drawn by the server: of the place `target`, or of `module`. `old` stands there until it is here. */
@@ -1432,7 +1432,7 @@
         return el && capped(el);
       });
       if (more.length) kids.push(factsOf(more));
-      foot.append(opener('list', win, { class: 'more', 'aria-label': T.open_list.replace('{n} {things}', label) }, h('span', {}, label), lineSvg('m5 15 7-7 7 7')));
+      foot.append(opener('list', win, { class: 'lst', 'aria-label': T.open_list.replace('{n} {things}', label) }, h('span', {}, label), lineSvg('m5 15 7-7 7 7')));
       trays.push(tray('list', label, sc.title, kids, win));
     }
     /* sent by its button, or filled in in a sheet of its own */

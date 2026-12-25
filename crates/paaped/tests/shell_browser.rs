@@ -3275,7 +3275,7 @@ fn walk_figure(browser: &mut Browser, base: &str) {
     );
 
     // The list is one step behind, and goes back to its button.
-    let more = "document.querySelector('.fr .more')";
+    let more = "document.querySelector('.fr .lst')";
     for way in ["Escape", "back", "touch", "pull"] {
         browser.eval(&format!("{more}.click()"));
         browser.wait_for("the list", sheet);
@@ -3346,12 +3346,12 @@ fn walk_figure(browser: &mut Browser, base: &str) {
     holds(
         browser,
         "the action in short, by its whole name to who hears it",
-        "(b => b.querySelector('.ct').offsetWidth > 40 && b.querySelector('.ct').textContent === 'Verificar' && b.querySelector('.lg').offsetWidth <= 1 && b.querySelector('.lg').textContent === 'Verificar agora')(document.querySelector('.fr .mainb'))",
+        "(b => b.querySelector('.brief').offsetWidth > 40 && b.querySelector('.brief').textContent === 'Verificar' && b.querySelector('.full').offsetWidth <= 1 && b.querySelector('.full').textContent === 'Verificar agora')(document.querySelector('.fr .mainb'))",
     );
     holds(
         browser,
         "nothing is cut",
-        "[...document.querySelectorAll('.fr .h,.fr .val,.fr .s,.fr .nt,.fr .ct')].filter(e => !e.closest('.tray')).every(e => e.scrollWidth <= Math.max(e.clientWidth, e.offsetWidth) && e.getBoundingClientRect().right <= innerWidth) && document.querySelector('.fr').scrollHeight <= document.querySelector('.fw>.wb').clientHeight",
+        "[...document.querySelectorAll('.fr .h,.fr .val,.fr .s,.fr .nt,.fr .brief')].filter(e => !e.closest('.tray')).every(e => e.scrollWidth <= Math.max(e.clientWidth, e.offsetWidth) && e.getBoundingClientRect().right <= innerWidth) && document.querySelector('.fr').scrollHeight <= document.querySelector('.fw>.wb').clientHeight",
     );
 
     // A computer: the list is open at the right, the action under the answer.
@@ -3361,7 +3361,7 @@ fn walk_figure(browser: &mut Browser, base: &str) {
     holds(
         browser,
         "the list open at the right",
-        &format!("(t => t.getAttribute('role') === 'region' && {at}('.tray').l >= 1000 && {at}('.tray').r <= 1344 && !document.querySelector('.fr .more').offsetParent && t.querySelector('.h').textContent === '10 máquinas')(document.querySelector('.fr .tray'))"),
+        &format!("(t => t.getAttribute('role') === 'region' && {at}('.tray').l >= 1000 && {at}('.tray').r <= 1344 && !document.querySelector('.fr .lst').offsetParent && t.querySelector('.h').textContent === '10 máquinas')(document.querySelector('.fr .tray'))"),
     );
     holds(
         browser,
@@ -3384,7 +3384,7 @@ fn walk_figure(browser: &mut Browser, base: &str) {
         "the list is a button",
         &format!("{more}.offsetWidth === 56 && getComputedStyle(document.querySelector('.fr .tray')).visibility === 'hidden'"),
     );
-    browser.click("the list", ".fr .more");
+    browser.click("the list", ".fr .lst");
     browser.wait_for("the panel at rest", AT_REST);
     holds(
         browser,
