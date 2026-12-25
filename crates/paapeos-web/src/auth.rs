@@ -2349,15 +2349,10 @@ impl Auth {
         }
     }
 
-    /// Ends the session `id`: its holder signed out. Returns whether it was
-    /// opened through single sign-on.
-    pub(crate) async fn end_session(&self, id: &str) -> bool {
+    /// Ends the session `id`: its holder signed out.
+    pub(crate) async fn end_session(&self, id: &str) {
         let Some(sessions) = &self.sessions else {
-            return false;
-        };
-        let by_sso = match sessions.session(id).await {
-            Ok(Some(record)) => record.origin.starts_with(SSO_ORIGIN),
-            _ => false,
+            return;
         };
         if let Some(devices) = &self.devices {
             devices.signed_out(id).await;
@@ -2365,7 +2360,6 @@ impl Auth {
         if let Err(error) = sessions.end(id, time::now_unix()).await {
             report(&error);
         }
-        by_sso
     }
 
     /// Records that a token, session or credential sent from `place` was

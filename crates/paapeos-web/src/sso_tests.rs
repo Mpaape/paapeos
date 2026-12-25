@@ -1227,7 +1227,6 @@ async fn signing_out_offers_signing_out_at_the_provider_too() {
 /// A browser that is not remembered is the one of a shared computer: there
 /// the provider's own session matters most.
 #[tokio::test]
-#[ignore = "does not hold yet: the session is gone before it is asked who opened it"]
 async fn signing_out_where_nothing_is_remembered_offers_the_provider_too() {
     let store = Arc::new(MemoryStore::default());
     let fake = Arc::new(Fake::new());
