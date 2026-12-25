@@ -31,6 +31,10 @@ LAUNCHER = "com.google.android.apps.nexuslauncher"
 BROWSER = "com.android.chrome"
 # Seconds that a picture takes on a slow network (`far`).
 FAR = 6
+# Seconds without what is looked for, until it is looked for by a reader that is
+# connected anew: a web view of 2025 leaves out, for one that was there before,
+# parts of a page that came since.
+ANEW = 4
 # How the walk ends when there is no telephone any more (phone.sh).
 GONE = 3
 
@@ -75,28 +79,16 @@ class Eyes:
 
     def __init__(self):
         self.reader = None
-        self.blank = None
-
-    def look(self):
-        """The package in front, and what is in sight. Nothing, when the reader has to be started again."""
-        front, nodes = self.read()
-        # A web view of 2025 tells an old reader nothing of a page that came since:
-        # one that is connected anew is told all.
-        if any(node.kind != "WebView" and (node.text or node.name) for node in nodes):
-            self.blank = None
-        elif self.blank is None:
-            self.blank = time.monotonic()
-        elif time.monotonic() - self.blank > 1.5:
-            self.close()
-        return front, nodes
 
     def close(self):
+        """The next look is by a reader that is connected anew."""
         if self.reader:
             self.reader.kill()
             self.reader.wait()
-        self.reader = self.blank = None
+        self.reader = None
 
-    def read(self):
+    def look(self):
+        """The package in front, and what is in sight. Nothing, when the reader has to be started again."""
         if self.reader is None or self.reader.poll() is not None:
             self.reader = subprocess.Popen(
                 ["adb", "shell", "-T", self.COMMAND], stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL
@@ -151,12 +143,16 @@ def keyboard():
 def until(what, test, seconds=60, every=0.3):
     """The first answer of `test` that is something, or a failure that says what the screen held."""
     ends = time.monotonic() + seconds
+    anew = time.monotonic() + ANEW
     while True:
         answer = test()
         if answer:
             return answer
         if time.monotonic() > ends:
             raise Failed(f"{what}: not within {seconds} seconds")
+        if time.monotonic() > anew:
+            EYES.close()
+            anew = time.monotonic() + ANEW
         time.sleep(every)
 
 
