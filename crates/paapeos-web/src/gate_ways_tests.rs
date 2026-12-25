@@ -120,7 +120,7 @@ async fn a_token_is_offered_where_the_configuration_has_one_and_nowhere_else() {
 #[tokio::test]
 async fn the_page_of_a_command_stays_while_somebody_goes_to_run_it() {
     let store = Arc::new(MemoryStore::default());
-    let (server, auth) = gate(&store, NEW).await;
+    let (server, auth) = gate(&store, &both_tokens()).await;
     let told = || async { store.notifications("phone", true, 50).await.unwrap().len() };
     for by_server in [false, true] {
         if by_server {
@@ -139,6 +139,17 @@ async fn the_page_of_a_command_stays_while_somebody_goes_to_run_it() {
         assert!(cookie.ends_with("./apps"), "{cookie}");
         assert_eq!(told().await, before);
     }
+    // A request made anew is told of.
+    let headers = [FORM, SECURE_PAGE];
+    let before = told().await;
+    let (local, path) = ("10.0.0.9:4000", "/login/device");
+    let asks = call_from(&server, local, "POST", path, &headers, "name=Ana").await;
+    assert!(
+        asks.location().starts_with("/login/device"),
+        "{}",
+        asks.body
+    );
+    assert_eq!(told().await, before + 1);
     // What was approved by a person ends as before.
     let old = asked(&auth, "Ana", false, 301).await;
     let over = page(&server, LOCAL, "/login/device", &old).await;

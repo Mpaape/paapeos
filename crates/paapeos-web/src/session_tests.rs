@@ -2409,7 +2409,8 @@ async fn server_of(
         .await
         .unwrap(),
     );
-    let notifier = Arc::new(paapeos_app::events::Notifier::new(bus, store.clone(), None));
+    let notifier = paapeos_app::events::Notifier::new(bus, store.clone(), None);
+    let notifier = Arc::new(notifier.with_roster(auth.roster_handle()));
     let service = Service::new(providers, Vec::new(), Duration::from_millis(200))
         .with_audit(store.clone())
         .with_notifier(notifier);
@@ -2506,7 +2507,12 @@ async fn an_operator_lets_a_device_in_for_a_person_with_their_role() {
     )
     .await;
     assert_eq!(other.status, StatusCode::OK, "{}", other.body);
-    assert!(other.json()["notifications"].as_array().unwrap().is_empty());
+    // An administrator is told that it asked and whom it was let in for, and
+    // never what is said to that person.
+    let theirs = other.json()["notifications"].as_array().unwrap().clone();
+    assert_eq!(theirs.len(), 2, "{theirs:?}");
+    assert_eq!(theirs[0]["event"]["person"], "ana");
+    assert_eq!(theirs[1]["event"]["kind"], "device_asking");
     let events = paapeos_core::ports::EventLog::read(store.as_ref(), 0, 100)
         .await
         .unwrap();

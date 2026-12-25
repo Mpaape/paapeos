@@ -11,6 +11,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - **Approve from the server** stands wherever somebody may wait in vain, on the local network: on the sign-in page, on the page that nobody answered and on the one that expired. Whoever lost every signed-in device finds there the line to run.
 - `paaped --check` notes what a right configuration does more than before: that plain http is refused, and that the server keeps its Android application. `paaped approve` says how many users there are and whether a device of theirs is signed in.
+- **An app's list is read at a glance** ([#130](https://github.com/Mpaape/paapeos/issues/130), [reference](docs/reference/blocks.md#cards), [ADR 87](docs/adr/0087-the-screen-language-of-an-app.md)): a row has an icon or a mark (to do, done, active, waiting), a value at its end and how far it is, in the shell, on the pages and in the terminal. The kit builds one with `row`.
+- **A board of days, and charts by days, weeks and months** ([#130](https://github.com/Mpaape/paapeos/issues/130), [reference](docs/reference/blocks.md#days)): an app shows which days were done, of rest or without a record, and a chart whose points have the names of the person's days in their language, with no UTC. An app that lists `days` in its manifest needs this version.
+- **An app may tell one user something that nobody else can read** ([#130](https://github.com/Mpaape/paapeos/issues/130), [how to](docs/how-to/follow-events-and-notifications.md#what-an-app-tells-you)): each user turns **Notices for me** on for the app on their notifications screen, or with `paapeos notifications subscribe mine:<app>`. No operator reads the text, and a message outside paapeOS says only the app's name and the kind of notice.
+- `paapeos app check` says which icon, value, board of days or axis paapeOS would cut or drop.
 
 ### Changed
 
@@ -18,6 +22,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **The home on a phone has the measures and the letter of the sign-in pages**, and **All apps** has **Sign out**. The health mark is on the bar only when something needs attention.
 - The notices of requests and approvals are in the reader's language, and a request that was answered or ended no longer "needs you".
 - **Breaking (Rust API):** `EventKind::DeviceAdmitted` has the field `person`, `DeviceAsking` has `request` and `over`, `IdentityProvider` has `button`, `Standing` of `paapeos_web::local` has `connected`, and `Service::notifications_screen` takes the requests that wait.
+- **Breaking (Rust API):** `AppEvent` of the app kit has three new members, `person`, `screen` and `item`: build it with `AppEvent::new`. `Topic` has the variant `Mine`, and `AppsTick` the fields `told` and `dropped`.
 
 ### Fixed
 
@@ -31,14 +36,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **A server whose administrator had signed out no longer opens on "Initial setup"** after the update: what they did before is found in the audit log.
 - **An old browser behind a proxy that says http no longer goes round for ever**, a proxy of `trusted_proxies` that says nothing is let through, and the log names the one to correct.
 - **Going back to 0.15.0 signs nobody in again** who had signed out or whose approval was undone, and accounts taken out in Settings no longer keep it from starting.
-- **An app's list is read at a glance** ([#130](https://github.com/Mpaape/paapeos/issues/130), [reference](docs/reference/blocks.md#cards), [ADR 87](docs/adr/0087-the-screen-language-of-an-app.md)): a row has an icon or a mark (to do, done, active, waiting), a value at its end and how far it is, in the shell, on the pages and in the terminal. The kit builds one with `row`.
-- **A board of days, and charts by days, weeks and months** ([#130](https://github.com/Mpaape/paapeos/issues/130), [reference](docs/reference/blocks.md#days)): an app shows which days were done, of rest or without a record, and a chart whose points have the names of the person's days in their language, with no UTC. An app that lists `days` in its manifest needs this version.
-- **An app may tell one user something that nobody else can read** ([#130](https://github.com/Mpaape/paapeos/issues/130), [how to](docs/how-to/follow-events-and-notifications.md#what-an-app-tells-you)): each user turns **Notices for me** on for the app on their notifications screen, or with `paapeos notifications subscribe mine:<app>`. No operator reads the text, and a message outside paapeOS says only the app's name and the kind of notice.
-- `paapeos app check` says which icon, value, board of days or axis paapeOS would cut or drop.
-
-### Changed
-
-- **Breaking (Rust API):** `AppEvent` of the app kit has three new members, `person`, `screen` and `item`: build it with `AppEvent::new`. `Topic` has the variant `Mine`, and `AppsTick` the fields `told` and `dropped`.
 
 ## [0.16.0] - 2026-12-25
 

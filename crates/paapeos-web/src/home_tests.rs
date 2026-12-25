@@ -298,7 +298,7 @@ async fn nobody_is_offered_to_undo_the_device_they_hold() {
 async fn a_notice_of_a_request_is_in_the_readers_words_and_ends_with_it() {
     let (server, phone, _) = house(PEOPLE).await;
     let home = Home::of(&server, &phone).await;
-    let (_, code) = asks(&server, "name=Bo").await;
+    let (_, code) = asks(&server, "name=Ana+Lima").await;
     let id = home.look().await["requests"][0]["id"]
         .as_str()
         .unwrap()
@@ -322,7 +322,7 @@ async fn a_notice_of_a_request_is_in_the_readers_words_and_ends_with_it() {
         (&json!(text), &json!(false))
     );
     assert_eq!(needs, 1);
-    let given = home.answer(&id, json!({ "answer": code, "chosen": true }));
+    let given = home.answer(&id, json!({ "answer": code }));
     assert_eq!(given.await.status, StatusCode::OK);
     let (told, needs) = read().await;
     let asked = told
@@ -333,7 +333,10 @@ async fn a_notice_of_a_request_is_in_the_readers_words_and_ends_with_it() {
         .iter()
         .find(|one| one["event"]["kind"] == "device_admitted");
     let text = &admitted.unwrap()["event"]["text"];
-    assert_eq!(text, "Acesso aprovado para Bo, por phone: Firefox · Linux.");
+    assert_eq!(
+        text,
+        "Acesso aprovado para Ana Lima, por phone: Firefox · Linux."
+    );
     assert_eq!(needs, 0, "answered: it asks for nobody any more");
 }
 
