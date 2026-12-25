@@ -1264,11 +1264,26 @@ async fn how_each_application_stands_is_said_where_it_is_listed() {
         "Sign-in required",
         "Open on the network",
         &open,
-        // The lines are those of the tree, which the live test runs.
-        "[http.middlewares.paapeos-asks.forwardAuth]",
-        "trustForwardHeader = false",
+        "/assets/sign-in-required.svg",
+        "/assets/sign-in-beside.svg",
     ] {
         assert!(settings.body.contains(said), "{said}: {}", settings.body);
+    }
+    // The lines are, byte for byte, those of the tree, which the live
+    // script gives the real proxy.
+    let read = settings
+        .body
+        .replace("&quot;", "\"")
+        .replace("&#39;", "'")
+        .replace("&lt;", "<")
+        .replace("&gt;", ">")
+        .replace("&amp;", "&");
+    assert!(read.contains(TRAEFIK_LINES), "{read}");
+    for state in ["required", "beside", "unknown"] {
+        let drawing = format!("/assets/sign-in-{state}.svg");
+        let drawing = page_of(&router, "ops", &drawing).await;
+        assert_eq!(drawing.status, StatusCode::OK, "{state}");
+        assert!(drawing.body.starts_with("<svg "), "{state}");
     }
 
     let overview = page_of(&router, "ops", "/api/v1/overview").await;
