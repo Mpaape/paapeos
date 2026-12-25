@@ -8,6 +8,7 @@ use crate::controllers::device::{
     base_url, from_this_site, inside_of, own_authority, phone_browser, provider_of, waits_with,
 };
 use crate::controllers::pages::expired;
+use crate::controllers::password;
 use crate::controllers::sso;
 use crate::gate_view::{self, Ended, SignIn, With};
 use crate::views::{self, LoginProblem};
@@ -55,6 +56,8 @@ pub(crate) struct Entrance<'a> {
     pub(crate) problem: Option<LoginProblem>,
     /// Another problem, by its text key.
     pub(crate) wrong: Option<&'a str>,
+    /// Seconds to wait, when it is too many attempts.
+    pub(crate) wait: Option<u64>,
     /// The name typed before.
     pub(crate) name: &'a str,
     /// The marker of a live "Add device": the page asks by itself with it.
@@ -85,6 +88,8 @@ pub(crate) async fn entrance(
             provider: state.auth.sso_name(),
             remembers: state.auth.remembers(),
             by_device: state.auth.has_device_login(),
+            by_password: state.auth.takes_passwords(),
+            wait: page_of.wait,
             with,
             problem: page_of.wrong.or(said.filter(|_| !notice)),
             notice: said.filter(|_| notice),
@@ -100,7 +105,14 @@ pub(crate) async fn entrance(
 
 #[derive(Deserialize)]
 pub(crate) struct LoginForm {
+    #[serde(default)]
     token: String,
+    /// With a password, whose it is.
+    #[serde(default)]
+    name: String,
+    /// Present on the form of a name and a password (ADR 89).
+    #[serde(default)]
+    password: Option<String>,
     #[serde(default)]
     next: String,
     /// Present when "Remember this device" is ticked.
@@ -302,8 +314,8 @@ pub(crate) async fn come_back(
     }
 }
 
-/// Checks the token and opens a session, remembered when asked and when
-/// sessions survive a restart.
+/// Checks the token, or the name and the password, and opens a session,
+/// remembered when asked and when sessions survive a restart.
 pub(crate) async fn login(
     State(state): State<Shared>,
     Extension(caller): Extension<Caller>,
@@ -315,6 +327,15 @@ pub(crate) async fn login(
         return (StatusCode::FORBIDDEN, "cross-origin request refused").into_response();
     }
     let next = safe_local_path(&form.next);
+    if let Some(typed) = &form.password {
+        let form = password::SignInForm {
+            name: form.name.trim(),
+            password: typed,
+            next: &next,
+            remember: form.remember.is_some(),
+        };
+        return password::sign_in(&state, &caller, peer, &headers, form).await;
+    }
     let user_agent = headers
         .get(header::USER_AGENT)
         .and_then(|value| value.to_str().ok())
