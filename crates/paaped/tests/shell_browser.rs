@@ -3588,6 +3588,30 @@ fn walk_machines(browser: &mut Browser, base: &str) {
     browser.shot("390-machine-alfa");
     browser.key("PageUp", 33, 0);
     one_machine(browser, "gama", 8);
+    // So does a finger sideways, and a part under it is not pressed.
+    for (from, to, name, parts) in [(320.0, 120.0, "alfa", 0), (120.0, 320.0, "gama", 8)] {
+        for (kind, x) in [
+            ("touchStart", from),
+            ("touchMove", f64::midpoint(from, to)),
+            ("touchMove", to),
+        ] {
+            browser.call(
+                "Input.dispatchTouchEvent",
+                serde_json::json!({ "type": kind, "touchPoints": [{ "x": x, "y": 320.0 }] }),
+            );
+        }
+        browser.call(
+            "Input.dispatchTouchEvent",
+            serde_json::json!({ "type": "touchEnd", "touchPoints": [] }),
+        );
+        one_machine(browser, name, parts);
+    }
+    assert_eq!(
+        browser.eval("history.state.shell"),
+        2,
+        "one step for one machine"
+    );
+    browser.eval("document.querySelector('.fr .cab .h').focus()");
     browser.key("PageUp", 33, 0);
     one_machine(browser, "eco", 0);
     browser.key("Escape", 27, 0);
