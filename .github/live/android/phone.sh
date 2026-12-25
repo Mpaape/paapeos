@@ -12,6 +12,7 @@
 # cache: android-release
 . "$(dirname "$0")/../_lib/common.sh"
 
+export PHONE_RUN=51765117156
 root=$PWD here=$PWD/.github/live/android out=$PWD/live-artifacts
 name=paapeos.example.org
 version=$(sed -n 's/^version *= *"\(.*\)"/\1/p' Cargo.toml | head -n1)
