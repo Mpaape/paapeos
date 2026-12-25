@@ -120,7 +120,7 @@ pub fn reading(items: &[Bookmark], now: u64, caller: &Caller) -> Vec<Block> {
     let bookmarks = say(caller, "Bookmarks", "Marcadores", "Favoritos");
     vec![
         list(
-            say(caller, "To read", "Por leer", "Para ler"),
+            say(caller, "Reading", "Lectura", "Leitura"),
             rows(items, false),
         ),
         list(say(caller, "Sites", "Sitios", "Sites"), sites(items, caller)),
