@@ -86,6 +86,11 @@ impl Lab {
         Lab::started_with(Some(("PAAPEOS_LAB_BEHIND_A_PROXY", PUBLIC)), None)
     }
 
+    /// The lab with the machines of the day the figures are drawn with.
+    fn on_a_day(day: &str) -> Lab {
+        Lab::started_with(Some(("PAAPEOS_LAB_DAY", day)), None)
+    }
+
     /// A server with nothing on it but the pages of signing in, in one of
     /// the lab's states.
     fn at_the_door(state: &str) -> Lab {
@@ -3283,7 +3288,7 @@ fn walk_figure(browser: &mut Browser, base: &str) {
         assert_eq!(
             browser.eval(&format!(
                 "[{more}.getAttribute('aria-label'), {sheet}.getAttribute('role'), {sheet}.getAttribute('aria-modal'), document.getElementById({sheet}.getAttribute('aria-labelledby')).textContent, \
-                 {sheet}.contains(document.activeElement), document.querySelector('.fr .pe').inert, [...{sheet}.querySelectorAll('tbody tr')].filter(r => !r.hidden).length]"
+                 {sheet}.contains(document.activeElement), document.querySelector('.fr .pe').inert, [...{sheet}.querySelectorAll('.rw')].filter(r => !r.hidden).length]"
             )),
             serde_json::json!(["10 máquinas, abrir a lista", "dialog", "true", "Monitoramento", true, true, 8])
         );
@@ -3372,7 +3377,7 @@ fn walk_figure(browser: &mut Browser, base: &str) {
     holds(
         browser,
         "ten rows",
-        "[...document.querySelectorAll('.fr .tray tbody tr')].every(r => !r.hidden) && !document.querySelector('.fr .tray .all')",
+        "(all => all.length === 10 && all.every(r => !r.hidden))([...document.querySelectorAll('.fr .tray .rw')]) && !document.querySelector('.fr .tray .all')",
     );
 
     // Narrower: the list is a button, and opens as a panel at the right.
@@ -3399,6 +3404,286 @@ fn walk_figure(browser: &mut Browser, base: &str) {
     browser.click("the way back", ".fr .cab .bk");
     browser.wait_for("the home", "!document.querySelector('#wins>*')");
     browser.nothing_went_wrong("a screen with a figure");
+}
+
+/// The window of the machines, with their figure in its place.
+fn open_machines(browser: &mut Browser, base: &str) {
+    browser.open(&format!("{base}/shell"));
+    home(browser);
+    open_window(browser, "module:infra");
+    browser.wait_for(
+        "the machines",
+        "document.querySelectorAll('#wins .fr .alvos [role=button]').length === 5",
+    );
+    browser.wait_for("the window at rest", AT_REST);
+}
+
+/// Waits for the screen of the machine `name`, its drawing with it: `parts`
+/// controls stand over it.
+fn one_machine(browser: &mut Browser, name: &str, parts: usize) {
+    browser.wait_for(
+        &format!("{name} with its {parts} parts"),
+        &format!(
+            "document.querySelector('#wins .fr .cab .h')?.textContent === '{name}' && document.querySelectorAll('#wins .fr .fig>svg .alvos [role=button]').length === {parts}"
+        ),
+    );
+    browser.wait_for("the window at rest", AT_REST);
+}
+
+/// The machines against their limits, one of them and what fills it, and the
+/// rows of both (ADR 88), in Portuguese, on a telephone and on a computer.
+fn walk_machines(browser: &mut Browser, base: &str) {
+    let answer =
+        "[...document.querySelectorAll('.fr .val,.fr .s,.fr .resp .nt')].map(e => e.textContent)";
+    let focus = "document.activeElement.dataset.open || document.activeElement.className";
+    let sheet = "document.querySelector('.fr>.tray[data-tray=one].open')";
+
+    browser.emulate(390, 844, true, true);
+    open_machines(browser, base);
+    browser.shot("390-machines");
+    assert_eq!(
+        browser.eval(answer),
+        serde_json::json!(["94%", "gama: memória acima do limite", "O limite é 85%."])
+    );
+
+    // The list: each a drawn row, that leads where its sector does.
+    browser.click("the list", ".fr .lst");
+    browser.wait_for("the list at rest", AT_REST);
+    browser.shot("390-machines-list");
+    assert_eq!(
+        browser.eval(
+            "(rows => rows.map(r => [r.querySelector('b').textContent, r.querySelector('em').textContent, r.querySelectorAll('.bar').length, r.querySelectorAll('.ov').length, r.querySelectorAll('.hg').length]))([...document.querySelectorAll('.fr .tray .rw')].slice(0, 5))"
+        ),
+        serde_json::json!([
+            ["alfa", "61%", 3, 0, 0],
+            ["beta", "71%", 3, 0, 0],
+            ["gama", "94%", 3, 1, 1],
+            ["delta", "71%", 3, 0, 0],
+            ["eco", "58%", 3, 0, 0]
+        ])
+    );
+    let hatched = browser.eval(
+        "(o => { const w = o.parentNode.getBoundingClientRect(), r = o.getBoundingClientRect(); return [Math.round((r.left - w.left) / w.width * 100), Math.round((r.right - w.left) / w.width * 100)]; })(document.querySelector('.fr .rw .ov'))",
+    );
+    assert_eq!(hatched, serde_json::json!([85, 94]), "past the limit");
+    // From a row to its machine, and back to the row, the list still open.
+    browser.click("the row of delta", ".fr .rw[data-open='machine:delta']");
+    one_machine(browser, "delta", 0);
+    browser.eval("history.back()");
+    browser.wait_for(
+        "the list again, and the focus on its row",
+        "document.querySelector('.fr>.tray.open') && document.activeElement.dataset.open === 'machine:delta'",
+    );
+    browser.key("Escape", 27, 0);
+    browser.wait_for(
+        "the list closed",
+        "!document.querySelector('.fr>.tray.open')",
+    );
+
+    // Tab reaches the figure once, the arrows pass round it, Enter opens one.
+    browser.eval("document.querySelector('.fr .cab .h').focus()");
+    let mut stops = 0;
+    for _ in 0..6 {
+        browser.key("Tab", 9, 0);
+        if browser.eval("!!document.activeElement.closest('.alvos')") == true {
+            stops += 1;
+        }
+    }
+    assert_eq!(stops, 1, "the figure is one stop");
+    browser.eval("document.querySelector('.fr .alvos [tabindex=\"0\"]').focus()");
+    let mut passed = Vec::new();
+    for _ in 0..5 {
+        browser.key("ArrowRight", 39, 0);
+        passed.push(browser.eval(focus));
+    }
+    assert_eq!(
+        passed,
+        [
+            "machine:beta",
+            "machine:gama",
+            "machine:delta",
+            "machine:eco",
+            "machine:alfa"
+        ]
+    );
+    browser.key("ArrowRight", 39, 0);
+    browser.key("ArrowRight", 39, 0);
+    assert_eq!(
+        browser.eval("document.activeElement.getAttribute('aria-label')"),
+        "gama: processador 57%, memória 94%, disco 63%, acima do limite"
+    );
+    browser.enter();
+    one_machine(browser, "gama", 8);
+    browser.shot("390-machine");
+    assert_eq!(
+        browser.eval(answer),
+        serde_json::json!([
+            "94%",
+            "Memória acima do limite",
+            "indexador usa 5,9 GB de 16 GB."
+        ])
+    );
+
+    // Another measure, by its tape: the same view, and the focus stays on it.
+    browser.eval("document.querySelector('.fr .tps [aria-checked=true]').focus()");
+    browser.key("ArrowRight", 39, 0);
+    browser.key("ArrowRight", 39, 0);
+    browser.wait_for(
+        "the disk",
+        "document.querySelector('.fr .s').textContent === 'Disco dentro do limite' && document.querySelector('.fr .tps [aria-checked=true]') === document.activeElement",
+    );
+    browser.wait_for("its figure", "!document.querySelector('.fr .alvos [role]')");
+    browser.shot("390-machine-disk");
+    browser.key("ArrowRight", 39, 0);
+    one_machine(browser, "gama", 8);
+
+    // A part opens its sheet, with what a restart costs and its button.
+    browser.eval("document.querySelector('.fr .alvos [data-open=\"part:0\"]').focus()");
+    browser.enter();
+    browser.wait_for("the sheet of the part", sheet);
+    browser.wait_for("the sheet at rest", AT_REST);
+    browser.shot("390-restart");
+    let said = browser.eval(&format!("{sheet}.innerText"));
+    let said = said.as_str().unwrap_or_default();
+    for word in [
+        "indexador",
+        "5,9 GB de 16 GB de memória. Reiniciar deixa indexador fora do ar até voltar a responder.",
+        "Reiniciar indexador",
+    ] {
+        assert!(said.contains(word), "{word}: {said}");
+    }
+    // It asks as it did, and nothing is sent before the answer.
+    browser.click("the restart", ".tray[data-tray=one] .ract .btn");
+    browser.wait_for(
+        "the question",
+        "document.activeElement.matches('.tray[data-tray=one] .confirm .danger')",
+    );
+    browser.shot("390-restart-asked");
+    browser.key("Escape", 27, 0);
+    browser.wait_for(
+        "the sheet closed, and the focus on its part",
+        "!document.querySelector('[data-tray=one]') && document.activeElement.dataset.open === 'part:0'",
+    );
+    // From the list the same sheet stands over it, and gives the focus back.
+    browser.click("the list", ".fr .lst");
+    browser.click("the second row", ".fr .tray .rw:nth-child(2)");
+    browser.wait_for("its sheet over the list", sheet);
+    assert_eq!(
+        browser.eval("[document.querySelectorAll('.fr>.tray.open').length, document.querySelector('[data-tray=list]').inert]"),
+        serde_json::json!([2, true])
+    );
+    browser.eval("history.back()");
+    browser.wait_for(
+        "the list, and the focus on the row",
+        "!document.querySelector('[data-tray=one]') && !document.querySelector('[data-tray=list]').inert && document.activeElement.matches('.rw:nth-child(2)')",
+    );
+    browser.key("Escape", 27, 0);
+    browser.wait_for(
+        "the list closed",
+        "!document.querySelector('.fr>.tray.open')",
+    );
+
+    // The next one takes its place, and back leads to it among them.
+    browser.key("PageDown", 34, 0);
+    one_machine(browser, "delta", 0);
+    browser.shot("390-machine-delta");
+    browser.key("Escape", 27, 0);
+    browser.wait_for(
+        "the machines, and the focus on delta",
+        "document.querySelectorAll('.fr .alvos [role=button]').length === 5 && document.activeElement.dataset.open === 'machine:delta'",
+    );
+    browser.key("Escape", 27, 0);
+    browser.wait_for("the home", "!document.querySelector('#wins>*')");
+    browser.nothing_went_wrong("the machines on a telephone");
+
+    // A narrow telephone: the tapes and the answer fit.
+    browser.emulate(360, 640, true, true);
+    open_machines(browser, base);
+    browser.shot("360-machines");
+    browser.eval("document.querySelector('.fr .alvos [data-open=\"machine:gama\"]').focus()");
+    browser.enter();
+    one_machine(browser, "gama", 8);
+    browser.shot("360-machine");
+    assert_eq!(
+        browser.eval("[document.querySelector('.fr').scrollHeight <= document.querySelector('.fw>.wb').clientHeight, [...document.querySelectorAll('.fr .tps button')].every(b => b.scrollWidth <= b.clientWidth + 1 && b.getBoundingClientRect().right <= innerWidth)]"),
+        serde_json::json!([true, true]),
+        "nothing is cut"
+    );
+
+    // A computer: the machines with their list, then one beside the others.
+    browser.emulate(1440, 900, false, true);
+    open_machines(browser, base);
+    browser.shot("1440-machines");
+    browser.eval("document.querySelector('.fr .alvos [data-open=\"machine:gama\"]').focus()");
+    browser.enter();
+    one_machine(browser, "gama", 13);
+    browser.shot("1440-machine");
+    assert_eq!(
+        browser.eval("[document.querySelector('.fr .fig>svg').getAttribute('viewBox'), document.querySelector('.fr .alvos [tabindex=\"0\"]').dataset.open, document.querySelector('.fr .lst').offsetParent !== null]"),
+        serde_json::json!(["0 0 824 680", "machine:gama", true])
+    );
+    // Another of them takes its place, and the way back is still one step.
+    browser.eval("document.querySelector('.fr .alvos [data-open=\"machine:beta\"]').focus()");
+    browser.enter();
+    one_machine(browser, "beta", 5);
+    browser.click("the way back", ".fr .cab .bk");
+    browser.wait_for(
+        "the machines, and the focus on beta",
+        "document.querySelectorAll('.fr .alvos [role=button]').length === 5 && document.activeElement.dataset.open === 'machine:beta'",
+    );
+    browser.nothing_went_wrong("the machines on a computer");
+
+    // Without a script: the same drawing, still, and a link a measure.
+    browser.emulate(390, 844, true, true);
+    browser.open(&format!("{base}/infra/machines/gama"));
+    browser.wait_for(
+        "the page of a machine",
+        "document.readyState === 'complete' && document.querySelector('.figure-box svg') && document.querySelectorAll('.measures a').length === 3",
+    );
+    assert_eq!(sticking_out(browser), "");
+    browser.shot("390-machine-page");
+    browser.click("the disk", ".measures a:last-child");
+    browser.wait_for(
+        "the disk of it",
+        "document.querySelector('.answer h2')?.textContent === 'Disco dentro do limite'",
+    );
+    browser.nothing_went_wrong("the page of a machine");
+}
+
+#[test]
+fn the_machines_are_drawn_against_their_limits() {
+    let Ok(chromium) = std::env::var("PAAPEOS_SHELL_CHROMIUM") else {
+        eprintln!("skipped: PAAPEOS_SHELL_CHROMIUM is not set");
+        return;
+    };
+    let mut browser = Browser::start(&chromium);
+    for day in ["busy", "calm", "stopped"] {
+        let lab = Lab::on_a_day(day);
+        sign_in(&mut browser, &lab.url, &lab.token);
+        browser.speak("pt");
+        if day == "busy" {
+            walk_machines(&mut browser, &lab.url);
+            continue;
+        }
+        browser.emulate(390, 844, true, true);
+        open_machines(&mut browser, &lab.url);
+        browser.shot(&format!("390-machines-{day}"));
+        let marks = "[document.querySelectorAll('.fr .desenho [fill=\"#ffc24b\"]').length, document.querySelectorAll('.fr .desenho [stroke=\"#ff6b78\"]').length, document.querySelector('.fr .s').textContent]";
+        let said = if day == "calm" {
+            serde_json::json!([0, 0, "Dentro do limite"])
+        } else {
+            serde_json::json!([2, 1, "delta não responde"])
+        };
+        assert_eq!(browser.eval(marks), said, "{day}");
+        let one = if day == "calm" { "gama" } else { "delta" };
+        browser.eval(&format!(
+            "document.querySelector('.fr .alvos [data-open=\"machine:{one}\"]').focus()"
+        ));
+        browser.enter();
+        one_machine(&mut browser, one, if day == "calm" { 8 } else { 0 });
+        browser.shot(&format!("390-machine-{day}"));
+        browser.nothing_went_wrong(day);
+    }
 }
 
 /// What sticks out of the screen on the page that is open, if anything: the

@@ -111,7 +111,7 @@ fn a_state_is_a_shape() {
     assert!(waiting.contains(r#"aria-label="eco: sem leitura""#));
     // One: three blades of a third each, and no gap.
     let one = drawn(&[thing("alfa", [90.0, 85.0, 90.0], None)]);
-    assert!(one.contains("M195 94.5A") || one.contains(" 94.5"), "{one}");
+    assert_eq!(one.matches("A139 139 0 0 1 ").count(), 3, "{one}");
     assert_eq!(elements(&one[one.find("alvos").unwrap()..]), 1);
     // Stopped: cut to night with the mark, no blade, and no rim there.
     let mut stopped = day();

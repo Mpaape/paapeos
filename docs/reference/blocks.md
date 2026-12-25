@@ -897,6 +897,7 @@ never writes a route.
 | `network_filter` | `source: String` | One DNS filter: what it blocks most, its local records, its lists, its leases, and forms for operators. | `/network/filters/{source}` |
 | `network_access` | `source: String` | One way in from outside: whether it can work, its devices, and the enrol form for operators. | `/network/access/{source}` |
 | `network_firewall` | `source: String` | One firewall, read only: what is open to the outside, its certificates, zones, rules, forwards and leases. | `/network/firewalls/{source}` |
+| `machine` | `machine: String`, `measure: String?` | One machine: its processor, memory or disk against its limit, the memory when `measure` is absent, with what fills it, or how it went ([ADR 88](../adr/0088-one-figure-a-screen.md)). Viewers. | `/infra/machines/{machine}[?measure=]` |
 | `topology` | none | The lab's topology as tables: its links and devices, the textual equivalent of the diagram. Viewers. | `/infra/topology` |
 | `trust` | none | Trust this house: the house's authority and the step for each system ([ADR 33](../adr/0033-certificates-and-reach.md)). Members too. | `/trust` |
 | `programs` | none | Get the applications: the program for the device that asks, by its `User-Agent`, then every one the server keeps ([ADR 59](../adr/0059-updates-of-apps-and-programs.md)). Members too. | `/get` |

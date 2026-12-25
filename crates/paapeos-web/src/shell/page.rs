@@ -362,6 +362,7 @@ pub(crate) fn render(input: &PageInput<'_>) -> Html {
         ("list", "figure.list"),
         ("open_list", "figure.open_list"),
         ("see_all", "figure.see_all"),
+        ("choose_measure", "figure.choose_measure"),
         ("read_failed", "shell.read_failed"),
         ("notice", "shell.notice"),
         ("choose_notices", "notices.open"),

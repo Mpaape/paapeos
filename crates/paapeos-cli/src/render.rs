@@ -119,6 +119,7 @@ pub fn opens(target: &Target) -> bool {
             | Target::MediaWanted { .. }
             | Target::Programs
             | Target::AppScreen { .. }
+            | Target::Machine { .. }
     )
 }
 
