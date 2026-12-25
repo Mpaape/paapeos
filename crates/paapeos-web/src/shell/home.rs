@@ -92,10 +92,7 @@ impl Group {
 
 /// The mark of the entry whose rule is of what `is` recognises.
 fn of_entry(entries: &[SignIn], is: impl Fn(&Of) -> bool) -> Option<SignInMark> {
-    entries
-        .iter()
-        .find(|entry| is(&entry.of))
-        .map(SignIn::mark)
+    entries.iter().find(|entry| is(&entry.of)).map(SignIn::mark)
 }
 
 /// The worst health that deserves a mark (degraded or down).
@@ -378,15 +375,18 @@ pub(crate) fn build(src: &Sources<'_>, arrangement: &Arrangement) -> Home {
             open,
             words: vec![info.adapter.clone(), info.id.clone()],
             // Of its entry, or of the link that leads to the same place.
-            sign_in: of_entry(src.sign_ins, |of| matches!(of, Of::Service(id) if *id == info.id))
-                .or_else(|| {
-                    let url = info.url.as_deref()?.trim_end_matches('/');
-                    let linked = src
-                        .apps
-                        .iter()
-                        .find(|app| app.url.trim_end_matches('/') == url)?;
-                    linked.sign_in.clone()
-                }),
+            sign_in: of_entry(
+                src.sign_ins,
+                |of| matches!(of, Of::Service(id) if *id == info.id),
+            )
+            .or_else(|| {
+                let url = info.url.as_deref()?.trim_end_matches('/');
+                let linked = src
+                    .apps
+                    .iter()
+                    .find(|app| app.url.trim_end_matches('/') == url)?;
+                linked.sign_in.clone()
+            }),
         });
     }
     // Web apps the registry does not already show.

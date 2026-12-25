@@ -193,6 +193,8 @@ a.poster:hover, a.poster:focus-visible { transform: translateY(-3px); box-shadow
 .poster-name { font-size: var(--fs-lg); font-weight: 800; line-height: 1.2; overflow-wrap: anywhere; }
 .poster-host { font-size: var(--fs-xs); color: rgba(255, 255, 255, .8); overflow-wrap: anywhere; }
 .poster .pill { align-self: flex-start; margin-top: 6px; background: rgba(0, 0, 0, .35); }
+.poster-line { font-size: var(--fs-xs); color: #fff; overflow-wrap: anywhere; }
+.pill + .poster-line { margin-top: 6px; font-weight: 700; }
 .poster .pill.up { color: #8ff0bd; } .poster .pill.degraded { color: #ffd98a; } .poster .pill.down { color: #ffb4a3; } .poster .pill.unknown { color: #dfe7e7; }
 /* A poster with a picture: the title stays readable on a shade over it. */
 .poster.has-art { isolation: isolate; aspect-ratio: 3 / 4; }

@@ -145,10 +145,12 @@ fn state_label(tx: &Tx<'_>, mark: Option<Health>) -> String {
 fn app(tx: &Tx<'_>, item: &Item, class: &str) -> Html {
     let (link, outside) = href(&item.open);
     let mark = super::home::worst(item.health.into_iter());
-    let signed = item
-        .sign_in
-        .as_ref()
-        .map(|seen| (seen.state, paapeos_app::sign_in::words(tx.i18n, tx.lang, seen)));
+    let signed = item.sign_in.as_ref().map(|seen| {
+        (
+            seen.state,
+            paapeos_app::sign_in::words(tx.i18n, tx.lang, seen),
+        )
+    });
     let label = format!(
         "{}{}{}{}",
         item.name,
