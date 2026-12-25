@@ -20,10 +20,11 @@
     <application
         android:allowBackup="false"
         android:fullBackupContent="false"
+        android:icon="@mipmap/ic_launcher"
         android:label="paapeOS"
         android:networkSecurityConfig="@xml/network_security_config"
         android:supportsRtl="true"
-        android:theme="@style/Theme.AppCompat.DayNight.NoActionBar">
+        android:theme="@style/Theme.Paapeos">
         <activity
             android:name=".WryActivity"
             android:configChanges="keyboardHidden|orientation|screenSize"
