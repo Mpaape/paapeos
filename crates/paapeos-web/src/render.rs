@@ -2,9 +2,9 @@
 //! already translated. It names no module and no service, so a new service,
 //! adapter or module needs no change here.
 
+use crate::figure_view::figured;
 use crate::icons::icon;
 use crate::routes::target_path;
-use crate::shell::figures;
 use crate::views::{
     asked, hue_class, layout, meter, monogram, page_head, sparkline, still, usage_bar, Ctx,
 };
@@ -14,13 +14,12 @@ use maud::{html, Html};
 use paapeos_core::apps::exact::{Decimal, PLACES_MAX};
 use paapeos_core::model::{time, Health};
 use paapeos_core::presentation::chart::{height, scale, with_unit};
-use paapeos_core::presentation::figure::Figure;
 use paapeos_core::presentation::days::{day_names, state_key, weeks, SHORT_DAYS};
 use paapeos_core::presentation::format::timestamp;
 use paapeos_core::presentation::i18n::Lang;
 use paapeos_core::presentation::icons::mark_key;
 use paapeos_core::presentation::ui::{
-    Axis, Block, Card, CardStyle, Cell, ChartStyle, Choice, Command, DaySeries, DayState, Fact, Field,
+    Axis, Block, Card, CardStyle, Cell, ChartStyle, Choice, Command, DaySeries, DayState, Field,
     FieldKind, FileKind, LogLine, Picture, Screen, Series, Stream, Target, Tone,
 };
 
@@ -565,71 +564,6 @@ fn notice(
             }
         }
     }
-}
-
-/// The figure of a screen (ADR 88), with what it says in words under it.
-fn drawing(summary: &str, figure: &Figure) -> Html {
-    html! {
-        figure class="figure" {
-            div class="figure-box" aria-hidden="true" {
-                (Html::from_already_escaped(figures::still(figure)))
-            }
-            figcaption { (summary) }
-        }
-    }
-}
-
-/// The hero of a screen with a figure: its answer. The first two facts are
-/// values, the headline the sentence and the eyebrow the note.
-fn answer(eyebrow: &str, headline: &str, facts: &[Fact]) -> Html {
-    let (values, more) = facts.split_at(facts.len().min(2));
-    html! {
-        section class="answer" {
-            @if !values.is_empty() {
-                div class="answer-values" {
-                    @for fact in values { p { strong { (fact.value) } " " span { (fact.label) } } }
-                }
-            }
-            h2 { (headline) }
-            @if !eyebrow.is_empty() { p class="note" { (eyebrow) } }
-            @if !more.is_empty() {
-                ul class="facts" {
-                    @for fact in more { li { strong { (fact.value) } " " span { (fact.label) } } }
-                }
-            }
-        }
-    }
-}
-
-/// The figure of `blocks` and its answer, which stand before the rest, and
-/// the rest; `None` for a screen without a figure this build knows.
-fn figured(blocks: &[Block]) -> Option<(Html, Vec<&Block>)> {
-    let drawn = blocks.iter().find_map(|block| match block {
-        Block::Figure {
-            figure: Figure::Unknown,
-            ..
-        } => None,
-        Block::Figure { summary, figure } => Some(drawing(summary, figure)),
-        _ => None,
-    })?;
-    let hero = blocks.iter().find_map(|block| match block {
-        Block::Hero {
-            eyebrow,
-            headline,
-            facts,
-            ..
-        } => Some((block, answer(eyebrow, headline, facts))),
-        _ => None,
-    });
-    let rest = blocks.iter().filter(|block| {
-        !matches!(block, Block::Figure { .. })
-            && !hero
-                .as_ref()
-                .is_some_and(|(hero, _)| std::ptr::eq(*hero, *block))
-    });
-    let rest = rest.collect();
-    let answer = hero.map(|(_, answer)| answer);
-    Some((html! { (drawn) @if let Some(answer) = answer { (answer) } }, rest))
 }
 
 pub(crate) fn block(cx: &Ctx, block: &Block) -> Html {
@@ -1870,6 +1804,53 @@ mod tests {
             forward_auth: None,
         };
         run(&cx)
+    }
+
+    #[test]
+    fn a_screen_with_a_figure_is_framed() {
+        let screen = |first: Vec<Block>| {
+            let blocks = serde_json::json!([
+                { "type": "figure", "summary": "Photos does not answer.",
+                  "figure": { "kind": "day", "now": 1, "spans": [] } },
+                { "type": "hero", "eyebrow": "Since 18:36.", "headline": "Photos is down",
+                  "health": "down", "facts": [{ "value": "3h40", "label": "" }] },
+                { "type": "table", "title": "Checks", "note": null, "columns": [], "rows": [] },
+                { "type": "main" },
+                { "type": "form", "title": "", "note": null, "fields": [], "submit": "Check now",
+                  "error": null, "command": { "action": "call", "id": "checks", "params": {} } },
+            ]);
+            let blocks: Vec<Block> = serde_json::from_value(blocks).unwrap();
+            let screen = Screen {
+                module: Module::Monitoring,
+                title: "Monitoring".into(),
+                blocks: first.into_iter().chain(blocks).collect(),
+            };
+            with_cx(Some("token"), |cx| super::screen(cx, &screen).into_string())
+        };
+        let places = serde_json::json!({ "type": "places", "app": "checks", "name": "Checks",
+            "icon": "apps", "section": "apps", "places": [] });
+        // A module's screen, and that of an app in its own frame.
+        for html in [
+            screen(Vec::new()),
+            screen(vec![serde_json::from_value(places).unwrap()]),
+        ] {
+            let at = |what: &str| {
+                assert_eq!(html.matches(what).count(), 1, "{what} in {html}");
+                html.find(what).unwrap()
+            };
+            let order = [
+                at(">Monitoring</h1>"),
+                at("<svg xmlns="),
+                at("<figcaption>Photos does not answer.</figcaption>"),
+                at("<strong>3h40</strong>"),
+                at("<h2>Photos is down</h2>"),
+                at(">Checks</h2>"),
+                at(">Check now</button>"),
+            ];
+            assert!(order.is_sorted(), "{order:?}");
+            // The way in of the figure's parts needs a script: it is not here.
+            assert!(!html.contains("alvos") && !html.contains("class=\"hero"));
+        }
     }
 
     #[test]

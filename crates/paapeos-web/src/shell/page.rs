@@ -361,7 +361,7 @@ pub(crate) fn render(input: &PageInput<'_>) -> Html {
         ("places", "apps.places"),
         ("list", "figure.list"),
         ("open_list", "figure.open_list"),
-        ("see_all", "shell.see_all"),
+        ("see_all", "figure.see_all"),
         ("read_failed", "shell.read_failed"),
         ("notice", "shell.notice"),
         ("choose_notices", "notices.open"),

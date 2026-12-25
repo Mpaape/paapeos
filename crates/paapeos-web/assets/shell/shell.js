@@ -1360,7 +1360,7 @@
   function valueOf(f, unit) {
     const [, before, value, after] = /^(?:(\D{1,3})\s)?(\S*\d\S*)(?:\s+(.+))?$/.exec(f.value) || [, , f.value];
     const n = value.length, small = [after, unit].filter(Boolean).join(' ');
-    return h('p', { class: 'val ' + (n > 9 || !/\d/.test(value) ? 'vn' : n > 5 ? 'v3' : n > 3 ? 'v2' : 'v1') }, before && h('small', {}, before), h('span', {}, value), small && h('small', {}, small));
+    return h('p', { class: 'val ' + (n > 8 || !/\d/.test(value) ? 'vn' : n > 5 ? 'v3' : n > 3 ? 'v2' : 'v1') }, before && h('small', {}, before), h('span', {}, value), small && h('small', {}, small));
   }
   /* the first rows of a block, and a button for all of them */
   const ROWS = 8;
@@ -1444,7 +1444,7 @@
       trays.push(form(act, win, pact));
     }
     return h('div', { class: 'scr fr' },
-      h('header', { class: 'cab' }, !phone && back, h('h2', { class: bar ? 'h vh' : 'h' }, sc.title), bar),
+      h('header', { class: 'cab' }, !phone && back, h('h2', { class: 'h' + (bar ? ' vh' : sc.title.length > (phone ? 22 : 14) ? ' long' : '') }, sc.title), bar),
       figure(drawn, win, win.going || (here && here.target), sc.module, old),
       h('section', { class: 'resp' },
         facts.length > 1 ? h('div', { class: 'par2' }, facts.map(f => h('div', {}, valueOf(f), h('p', { class: 'nt' }, f.label)))) : facts.map(f => valueOf(f, f.label)),
