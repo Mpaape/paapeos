@@ -58,8 +58,8 @@ enum ShellEvent {
     /// An attempt signed in: open its shell, with the credential and the
     /// authorities the person added to the phone.
     Open(u64, Url, Option<String>, Option<Vec<u8>>),
-    /// The page at this address is whole on the screen.
-    Shown(String),
+    /// A page is whole on the screen.
+    Shown,
     /// The server refused a request of an attempt's shell.
     Refused(u64),
     /// How the device stands with the server of an attempt, asked after a
@@ -416,8 +416,6 @@ struct State {
     /// Whether what is shown gives way to the link of a server
     /// ([`Screen::gives_way`]).
     idle: Cell<bool>,
-    /// The shell was loaded from its start, and is not on the screen yet.
-    fresh: Cell<bool>,
     proxy: EventLoopProxy<ShellEvent>,
     runtime: tokio::runtime::Handle,
     /// What the server declares, and when it was read.
@@ -895,17 +893,15 @@ impl State {
         self.own_page.store(false, Ordering::SeqCst);
         self.asking.set(false);
         self.idle.set(false);
-        self.fresh.set(true);
         let _ = webview.load_url(url.as_str());
     }
 
-    /// The page at `address` came to the screen: the pages behind it are
-    /// forgotten when they are over, so that Back leaves the application.
-    fn shown(&self, webview: &wry::WebView, address: &str) {
-        let open = current(&self.session);
-        let local = open.as_ref().map(|open| &open.local);
-        if links::past_is_over(address, local, self.fresh.get()) {
-            self.fresh.set(false);
+    /// A page came to the screen. While no shell is open it is one of the
+    /// client's own, and behind it may be the shell of a server that was left:
+    /// it is forgotten, so that Android's Back leaves the application. The
+    /// pages that lead to a shell are forgotten as it arrives (`Window.kt`).
+    fn shown(&self, webview: &wry::WebView) {
+        if current(&self.session).is_none() {
             webview
                 .handle()
                 .exec(|env, _, webview| forget_behind(env, webview));
@@ -1023,7 +1019,6 @@ fn run_shell() {
         own_page: own_page.clone(),
         asking: Cell::new(remembered.is_none()),
         idle: Cell::new(remembered.is_none()),
-        fresh: Cell::new(false),
         proxy: proxy.clone(),
         runtime: runtime.handle().clone(),
         listing: None,
@@ -1086,7 +1081,7 @@ fn run_shell() {
                     own_page.store(!shell, Ordering::SeqCst);
                 }
                 PageLoadEvent::Finished => {
-                    let _ = proxy.send_event(ShellEvent::Shown(address));
+                    let _ = proxy.send_event(ShellEvent::Shown);
                 }
             }
         })
@@ -1180,7 +1175,7 @@ fn run_shell() {
             Event::UserEvent(
                 event @ (ShellEvent::Show(attempt, _) | ShellEvent::Open(attempt, ..)),
             ) if attempt == state.attempt => state.reached(&webview, event),
-            Event::UserEvent(ShellEvent::Shown(address)) => state.shown(&webview, &address),
+            Event::UserEvent(ShellEvent::Shown) => state.shown(&webview),
             Event::UserEvent(ShellEvent::Refused(attempt)) if attempt == state.attempt => {
                 if let Some(open) = current(&state.session) {
                     let server = open.server.to_string();

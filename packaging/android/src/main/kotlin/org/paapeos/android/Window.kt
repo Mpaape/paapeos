@@ -51,7 +51,16 @@ internal fun WryActivity.fit(webView: WebView) {
     })
 }
 
-/** Another page is in `webView`, which may be one of the client's own or not. */
+/**
+ * Another page is in `webView`, or a step of the same one. When it is the first
+ * after one of the client's own, those behind only led there: they are forgotten
+ * now, before the page adds a step of its own for Back to undo.
+ */
 internal fun refit(webView: WebView) {
+    val pages = webView.copyBackForwardList()
+    val at = pages.currentIndex
+    if (at > 0 && !own(pages.getItemAtIndex(at).url) && own(pages.getItemAtIndex(at - 1).url)) {
+        webView.clearHistory()
+    }
     ViewCompat.requestApplyInsets(webView)
 }
