@@ -18,6 +18,24 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - **Breaking (Rust API):** `AppEvent` of the app kit has three new members, `person`, `screen` and `item`: build it with `AppEvent::new`. `Topic` has the variant `Mine`, and `AppsTick` the fields `told` and `dropped`.
 
+### Fixed
+
+- Signing out in a browser that is not remembered offers signing out at the identity provider again.
+- An approval given with a token, as the command line does (`POST /api/v1/device/approve`), is told to every administrator, with **Undo**, as any other.
+- The button that names the first administrator makes one, however often it is pressed.
+- Giving somebody a lower role no longer asks for a proof of who you are. A higher one does.
+- When the server could not end a device whose approval was undone, it says so, and the approval can be undone again.
+
+### Security
+
+- **Undoing an approval takes back everything that came of it** ([ADR 89](docs/adr/0089-a-name-and-a-password.md)): the password chosen on that device and every session opened with it, the credentials issued there, the devices and the users it let in, and the invitations that nobody used yet. A password or a credential from that device went on opening the server. What was done on any other device stays.
+- **A browser let in with less than its user's role does not choose their password**, and neither does a new device of an administrator or a viewer on its first day. On that day another password always asks for the one they have.
+- On its first day a device may no longer give a new member an account at the identity provider, unlink somebody's account, take an administrator out by undoing their approval, or end an older session to make room for another.
+- Unlinking an account of the identity provider, taking its address out, and a logout that the provider sends also end the devices of administrators and viewers that its sessions had let in. So does revoking a device that had signed out, or at the moment another one comes in.
+- The notification of who was let in stays while it can be undone, however many devices ask for access meanwhile.
+- A name typed to ask for access holds no character that does not show: it looked like the name of another user.
+- The limit of attempts no longer tells whether a name is a user's.
+
 ## [0.16.0] - 2026-12-25
 
 Signing in, made again from end to end. A user signs in with their name and a
