@@ -1,0 +1,666 @@
+"""What a person does with the Android client, by touch and keyboard (phone.sh).
+
+The screen is read from the accessibility tree that uiautomator gives. It says
+where each text, field and button is, in the telephone's own pixels, for the
+client, the browser, the settings and the system's dialogs alike, and of a
+package that nobody changed; a button without a name is not found there, as it
+is not by whoever hears the screen. Touches and letters go in with `adb shell
+input`, and nothing under the keyboard or under a bar is touched: a step that
+needs it fails.
+
+`walk` takes the steps below in their order. `log FILE` prints of a logcat what
+the client said, and what the system said of it.
+"""
+
+import os
+import re
+import shlex
+import subprocess
+import sys
+import time
+import tomllib
+import xml.etree.ElementTree as ET
+from pathlib import Path
+
+PACKAGE = "org.paapeos.android"
+LAUNCHER = "com.google.android.apps.nexuslauncher"
+BROWSER = "com.android.chrome"
+
+
+class Failed(Exception):
+    """A step did not come to what a person expects."""
+
+
+# ------------------------------------------------------------- the telephone
+
+
+def adb(*args, binary=False, timeout=60):
+    done = subprocess.run(["adb", *args], capture_output=True, timeout=timeout)
+    return done.stdout if binary else (done.stdout + done.stderr).decode(errors="replace")
+
+
+def shell(command, timeout=60):
+    return adb("shell", command, timeout=timeout).replace("\r", "")
+
+
+class Node:
+    """Something on the screen."""
+
+    def __init__(self, node):
+        self.text = node.get("text", "")
+        self.name = node.get("content-desc", "")
+        self.kind = node.get("class", "").rsplit(".", 1)[-1]
+        self.id = node.get("resource-id", "")
+        self.package = node.get("package", "")
+        self.password = node.get("password") == "true"
+        self.focused = node.get("focused") == "true"
+        self.enabled = node.get("enabled") == "true"
+        self.left, self.top, self.right, self.bottom = map(int, re.findall(r"-?\d+", node.get("bounds")))
+
+    def says(self, text):
+        return text in (self.text, self.name)
+
+    def __str__(self):
+        return f"{self.kind} [{self.left},{self.top}][{self.right},{self.bottom}] {self.text or self.name!r}"
+
+
+def look():
+    """What is on the screen now; empty while one page gives way to another."""
+    said = adb("exec-out", "uiautomator dump /dev/tty")
+    begins, ends = said.find("<?xml"), said.rfind("</hierarchy>")
+    if begins < 0 or ends < 0:
+        return []
+    return [Node(node) for node in ET.fromstring(said[begins : ends + len("</hierarchy>")]).iter("node")]
+
+
+def edges():
+    """Where the screen of an application begins and ends, under the upper bar and over the keyboard or the lower bar."""
+    top, bottom = 0, 1 << 30
+    for kind, y0, y1 in re.findall(
+        r"InsetsSource id=\S+ type=(statusBars|navigationBars|ime) frame=\[-?\d+,(-?\d+)\]\[-?\d+,(-?\d+)\].* visible=true",
+        shell("dumpsys window displays"),
+    ):
+        if kind == "statusBars":
+            top = max(top, int(y1))
+        elif int(y1) > int(y0):
+            bottom = min(bottom, int(y0))
+    return top, bottom
+
+
+def keyboard():
+    return "mInputShown=true" in shell("dumpsys input_method")
+
+
+def front():
+    """The package whose window has the person's attention."""
+    found = re.search(r"mCurrentFocus=Window\{\S+ \S+ ([\w.]+)", shell("dumpsys window"))
+    return found.group(1) if found else ""
+
+
+def until(what, test, seconds=60, every=0.3):
+    """The first answer of `test` that is something, or a failure that says what the screen held."""
+    ends = time.monotonic() + seconds
+    while True:
+        answer = test()
+        if answer:
+            return answer
+        if time.monotonic() > ends:
+            raise Failed(f"{what}: not within {seconds} seconds")
+        time.sleep(every)
+
+
+def find(nodes, *texts, kind=None):
+    for node in nodes:
+        if (kind is None or node.kind == kind) and any(node.says(text) for text in texts):
+            return node
+    return None
+
+
+def see(*texts, kind=None, seconds=60):
+    """Waits for one of `texts`, and gives it."""
+    return until(f"to see {' or '.join(texts)}", lambda: find(look(), *texts, kind=kind), seconds)
+
+
+def tap(node, covered=False):
+    """Touches the middle of `node`, which must be clear of the bars and of the keyboard."""
+    if not covered:
+        inside(node)
+    shell(f"input tap {(node.left + node.right) // 2} {(node.top + node.bottom) // 2}")
+
+
+def inside(*nodes):
+    top, bottom = edges()
+    for node in nodes:
+        if node.top < top or node.bottom > bottom or node.bottom - node.top < 8:
+            raise Failed(f"{node} is not whole between the bars and the keyboard ({top} to {bottom})")
+
+
+def named(nodes, identifier):
+    """The one an application of the system names so."""
+    return next((node for node in nodes if node.id.rsplit("/", 1)[-1] == identifier), None)
+
+
+def fields(nodes):
+    return [node for node in nodes if node.kind == "EditText"]
+
+
+def write(text):
+    shell(f"input text {shlex.quote(text)}")
+
+
+def fill(find_field, text):
+    """Touches a field, waits for the keyboard and types, as the hand does. The field stays in sight."""
+    tap(until("the field", find_field))
+    until("the keyboard", keyboard, 20)
+    field = until("the field over the keyboard", lambda: seen(find_field()), 20)
+    for _ in field.text if not field.password else "":
+        shell("input keyevent KEYCODE_DEL")
+    write(text)
+    if not field.password:
+        until(f"{text!r} in the field", lambda: (now := find_field()) and now.text == text, 20)
+    return find_field()
+
+
+def seen(node):
+    """`node` when it is whole in sight, or nothing."""
+    try:
+        if node:
+            inside(node)
+            return node
+    except Failed:
+        pass
+    return None
+
+
+def key(name):
+    shell(f"input keyevent {name}")
+
+
+def swipe(x0, y0, x1, y1, milliseconds):
+    shell(f"input swipe {x0} {y0} {x1} {y1} {milliseconds}")
+
+
+# ------------------------------------------------------- the client, by hand
+
+
+class Walk:
+    def __init__(self):
+        self.out = Path(os.environ["PHONE_OUT"])
+        self.server = os.environ["PHONE_SERVER"]
+        self.packages = Path(os.environ["PHONE_PACKAGES"])
+        self.version, self.before = os.environ["PHONE_VERSION"], os.environ["PHONE_BEFORE"]
+        with open(os.environ["PHONE_TEXTS"], "rb") as texts:
+            self.texts = tomllib.load(texts)
+        self.began = time.monotonic()
+        self.pictures = 0
+        self.told = []
+
+    def t(self, key):
+        return self.texts[key]
+
+    def secret(self, person):
+        return (Path(os.environ["PHONE_SECRETS"]) / person).read_text().strip()
+
+    def picture(self, name):
+        self.pictures += 1
+        path = self.out / f"{self.pictures:02}-{name}.png"
+        path.write_bytes(adb("exec-out", "screencap", "-p", binary=True))
+
+    def tell(self, text):
+        print(f"   {text}", flush=True)
+        self.told.append(text)
+
+    # What is on the screen.
+
+    def home(self, seconds=90):
+        """The home, and that nothing of its bar is under the system's."""
+        began = time.monotonic()
+        until("the home", lambda: find(look(), self.t("shell.all_apps")), seconds)
+        took = time.monotonic() - began
+        inside(*(node for node in look() if node.id in ("b-health", "b-bell", "clock")))
+        return took
+
+    def address(self):
+        """The field and the button of the page that asks for the server."""
+        nodes = look()
+        button = find(nodes, self.t("client.continue"), kind="Button")
+        return (fields(nodes)[0], button) if button and fields(nodes) else None
+
+    def sign_in(self):
+        """The fields and the button of the page that asks who comes."""
+        nodes = look()
+        button = find(nodes, self.t("auth.title"), kind="Button")
+        found = fields(nodes)
+        return (*found, button) if button and len(found) == 2 else None
+
+    # What the hand does.
+
+    def open_from_the_launcher(self):
+        """By its icon, in the list of applications."""
+        key("KEYCODE_HOME")
+        until("the launcher", lambda: front() == LAUNCHER, 20)
+        tap(until("the icon of paapeOS among the applications", self.icon, 60, every=1))
+        until("the client", lambda: front() == PACKAGE, 30)
+
+    @staticmethod
+    def icon():
+        """On the launcher's first page once it was used, else in the list that a swipe brings up."""
+        found = next((n for n in look() if n.package == LAUNCHER and n.kind == "TextView" and n.says("paapeOS")), None)
+        if not found:
+            width, height = map(int, re.findall(r"(\d+)x(\d+)", shell("wm size"))[-1])
+            swipe(width // 2, height * 6 // 10, width // 2, height // 10, 200)
+        return found
+
+    def put_away(self):
+        """Closed by the hand: swiped off the recent applications."""
+        key("KEYCODE_APP_SWITCH")
+        time.sleep(3)
+        # The first touch there may only close a tip of the launcher's.
+        until("the client to end", self.swiped_off, 40, every=2)
+
+    def browse(self, scheme, path, wanted):
+        """A page of the server's in the browser, until it shows `wanted`. A browser never opened before asks first."""
+        shell(f"am start -a android.intent.action.VIEW -d {scheme}{self.server}{path} {BROWSER}")
+
+        def shown():
+            nodes = look()
+            asks = named(nodes, "signin_fre_dismiss_button") or named(nodes, "negative_button")
+            if asks:
+                tap(asks)
+                return None
+            return find(nodes, wanted)
+
+        return until(f"the page with {wanted}", shown, 120, every=1)
+
+    @staticmethod
+    def swiped_off():
+        card = next((n for n in look() if n.id.endswith("/snapshot") and n.says("paapeOS")), None)
+        if card:
+            middle, height = (card.left + card.right) // 2, card.bottom - card.top
+            swipe(middle, card.top + height // 2, middle, 0, 120)
+            time.sleep(1)
+        return not shell(f"pidof {PACKAGE}").strip()
+
+    def way_out(self):
+        """The settings of the shell, the person's own page, Sign out of this device."""
+        tap(until("the list of applications", lambda: find(look(), self.t("shell.all_apps")), 20))
+        self.reach(self.t("shell.settings"))
+        self.reach("Ana", "Bo", self.t("shell.account"))
+        self.reach(self.t("shell.client.sign_out"))
+
+    def reach(self, *texts, seconds=45):
+        """Touches what may be further down."""
+
+        def there():
+            nodes = look()
+            node = seen(find(nodes, *texts))
+            if not node and nodes:
+                swipe(540, 1700, 540, 900, 400)
+                time.sleep(1)
+            return node
+
+        tap(until(f"to reach {texts[0]}", there, seconds))
+
+    def leave(self):
+        """Signed out, back at the question of the server."""
+        self.way_out()
+        see(self.t("desktop.signout.title"))
+        tap(see(self.t("shell.sign_out"), kind="Button"))
+        until("the question of the server", self.address)
+
+    def back(self):
+        """The gesture of going back, from the left edge."""
+        height = 1200 if self.upright() else 500
+        swipe(1, height, 600, height, 120)
+        time.sleep(2)
+
+    @staticmethod
+    def upright():
+        return "mCurrentRotation=ROTATION_0" in shell("dumpsys window displays")
+
+    def type_password(self, person, password, press=True):
+        """The name and the password, with the button in sight at each. A password is not read back."""
+        fill(lambda: (page := self.sign_in()) and page[0], person)
+        until("the button over the keyboard", lambda: (page := self.sign_in()) and seen(page[2]), 20)
+        fill(lambda: (page := self.sign_in()) and page[1], password)
+        button = until("the button over the keyboard", lambda: (page := self.sign_in()) and seen(page[2]), 20)
+        if press:
+            tap(button)
+
+    def type_address(self):
+        fill(lambda: (page := self.address()) and page[0], self.server)
+        tap(until("the button over the keyboard", lambda: (page := self.address()) and seen(page[1]), 20))
+
+
+    def sign_in_whatever_it_asks(self):
+        """Into a client of another release, whose words are its own: by what it asks for."""
+        asked = set()
+        ends = time.monotonic() + 180
+        while time.monotonic() < ends:
+            nodes = look()
+            if find(nodes, self.t("shell.all_apps")):
+                return
+            into = fields(nodes)
+            code = next((m.group() for n in nodes if (m := re.fullmatch(r"[A-Z0-9]{4}-[A-Z0-9]{4}", n.text))), None)
+            if len(into) == 1 and "address" not in asked:
+                asked.add("address")
+                tap(into[0], covered=True)
+                until("the keyboard", keyboard, 20)
+                write(self.server)
+                key("KEYCODE_ENTER")
+            elif len(into) == 2 and "password" not in asked:
+                asked.add("password")
+                self.type_password("ana", self.secret("ana"))
+            elif code and "code" not in asked:
+                asked.add("code")
+                self.approve(code)
+            time.sleep(1)
+        raise Failed(f"{self.before} did not sign in")
+
+    @staticmethod
+    def approve(code):
+        """On the server itself."""
+        done = subprocess.run(
+            [os.environ["PHONE_PAAPED"], "approve", code, "--user", "ana"], capture_output=True, text=True, timeout=60
+        )
+        if done.returncode:
+            raise Failed(f"paaped approve: {done.stdout}{done.stderr}")
+
+
+# "Search for CA certificate" ends here, in the settings of Android 15 to 17.
+SETTINGS_TO_AN_AUTHORITY = (
+    ("Mais segurança e privacidade", "Mais configurações de segurança e privacidade"),
+    ("Criptografia e credenciais",),
+    ("Instalar um certificado",),
+    ("Certificado de CA", "Certificado CA"),
+)
+STEPS = []
+
+
+def step(name):
+    def keep(run):
+        STEPS.append((name, run))
+        return run
+
+    return keep
+
+
+@step("first start")
+def first_start(w):
+    said = adb("install", str(w.packages / "this.apk"), timeout=180)
+    if "Success" not in said:
+        raise Failed(f"Android did not install the package: {said.strip()}")
+    w.open_from_the_launcher()
+    field, button = until("the question of the server", w.address)
+    inside(field, button, find(look(), w.t("programs.certificate")))
+    w.picture("first-start")
+
+
+@step("the address, with a certificate this telephone does not know")
+def unknown_certificate(w):
+    fill(lambda: (page := w.address()) and page[0], w.server)
+    w.picture("address-typed")
+    tap(until("the button over the keyboard", lambda: (page := w.address()) and seen(page[1]), 20))
+    see(w.t("android.untrusted.title"))
+    w.picture("certificate-unknown")
+
+
+@step("the authority of the house, by the steps of the guide")
+def authority(w):
+    """docs/how-to/install-android-client.md, "A server with an authority of your own"."""
+    download = w.browse("http://", "/", w.t("trust.download_certificate"))
+    w.picture("certificate-page")
+    tap(download)
+    until("the certificate among the downloads", lambda: "paapeos-ca.crt" in shell("ls /sdcard/Download"), 40)
+
+    # Where the search of the settings leads: that of a telephone started a
+    # minute ago finds nothing yet.
+    shell("am start -a android.settings.SECURITY_SETTINGS")
+    for name in SETTINGS_TO_AN_AUTHORITY:
+        w.reach(*name)
+    w.picture("certificate-warning")
+    w.reach(w.t("trust.android.private_yes"))
+    tap(see("paapeos-ca.crt"))
+    until("the authority on the telephone", lambda: shell("ls /data/misc/user/0/cacerts-added").strip().endswith(".0"), 30)
+
+    # "Go back to the app and press Try again. It needs no restart."
+    w.open_from_the_launcher()
+    tap(see(w.t("desktop.problem.retry")))
+    until("the name and the password", w.sign_in)
+    w.picture("sign-in")
+
+
+@step("a wrong password")
+def wrong_password(w):
+    w.type_password("ana", "not-this-one", press=False)
+    w.picture("password-typed")
+    tap(w.sign_in()[2])
+    see(w.t("auth.wrong_password"))
+    until("the name kept", lambda: (page := w.sign_in()) and page[0].text == "ana", 20)
+    w.picture("password-wrong")
+
+
+@step("the right password")
+def right_password(w):
+    fill(lambda: (page := w.sign_in()) and page[1], w.secret("ana"))
+    tap(until("the button over the keyboard", lambda: (page := w.sign_in()) and seen(page[2]), 20))
+    w.tell(f"the home after {w.home():.0f} s")
+    w.picture("home")
+
+
+@step("closed, and opened again")
+def opened_again(w):
+    w.put_away()
+    w.open_from_the_launcher()
+    w.tell(f"the home after {w.home():.0f} s, nobody asked for anything")
+    w.picture("opened-again")
+
+
+@step("the gesture of going back")
+def going_back(w):
+    # From a list of the shell's to the home behind it.
+    tap(find(look(), w.t("shell.all_apps")))
+    see(w.t("shell.by_function"))
+    w.back()
+    until("the list to close", lambda: not find(look(), w.t("shell.by_function")), 20)
+    w.home(20)
+    # From the home there is nothing to go back to: the application is left.
+    w.back()
+    until("the launcher", lambda: front() == LAUNCHER, 20)
+    w.open_from_the_launcher()
+    w.tell(f"left from the home, and there again after {w.home(20):.0f} s")
+    # From a page of the client's, to the shell behind it.
+    w.way_out()
+    see(w.t("desktop.signout.title"))
+    w.picture("sign-out-asked")
+    w.back()
+    w.home(30)
+    w.back()
+    until("the launcher", lambda: front() == LAUNCHER, 20)
+    w.open_from_the_launcher()
+    w.home(20)
+
+
+@step("the gesture of the home")
+def going_home(w):
+    swipe(540, 2338, 540, 1100, 120)
+    until("the launcher", lambda: front() == LAUNCHER, 20)
+    w.open_from_the_launcher()
+    w.home(20)
+
+
+@step("turned on its side")
+def turned(w):
+    shell("settings put system accelerometer_rotation 0; settings put system user_rotation 1")
+    until("the telephone on its side", lambda: not w.upright(), 20)
+    w.home(20)
+    w.picture("on-its-side")
+    shell("settings put system user_rotation 0")
+    until("the telephone upright", w.upright, 20)
+    w.home(20)
+
+
+@step("the dark theme and the light one")
+def themes(w):
+    for theme, answer in (("dark", "yes"), ("light", "no")):
+        shell(f"cmd uimode night {answer}")
+        time.sleep(3)
+        w.home(20)
+        w.picture(f"theme-{theme}")
+
+
+@step("without a network, and with it again")
+def network(w):
+    shell("cmd connectivity airplane-mode enable")
+    w.put_away()
+    w.open_from_the_launcher()
+    see(w.t("failure.unreachable.title"))
+    w.picture("no-network")
+    shell("cmd connectivity airplane-mode disable")
+    w.tell(f"the home {w.home():.0f} s after the network came back, nobody pressed anything")
+    # With the shell open: it says so, and goes on by itself.
+    said = w.t("shell.no_data_since").split("{")[0]
+    shell("cmd connectivity airplane-mode enable")
+    until("the shell to say so", lambda: next((n for n in look() if n.text.startswith(said)), None), 90)
+    w.picture("no-network-in-the-shell")
+    shell("cmd connectivity airplane-mode disable")
+    until("the shell to go on", lambda: (nodes := look()) and not any(n.text.startswith(said) for n in nodes), 90)
+    w.home(20)
+
+
+@step("signed out, and in again by the link of the server's page")
+def signed_out(w):
+    w.way_out()
+    see(w.t("desktop.signout.title"))
+    tap(see(w.t("shell.sign_out"), kind="Button"))
+    field, _ = until("the question of the server", w.address)
+    if field.text != w.server:
+        raise Failed(f"the address is not kept: {field.text!r}")
+    w.picture("signed-out")
+
+    opens = w.browse("https://", "/get/android", w.t("install.open_app"))
+    w.picture("link-on-the-page")
+    tap(opens)
+    until("the client", lambda: front() == PACKAGE, 30)
+    # A page may hold such a link, so the person goes on by their own hand.
+    _, button = until("the address the link brought", w.address)
+    w.picture("link-opened")
+    tap(button)
+    until("the name and the password", w.sign_in)
+    w.type_password("bo", w.secret("bo"))
+    w.home()
+    w.picture("home-of-a-member")
+    w.leave()
+
+
+@step("with another device, and another application in front meanwhile")
+def another_device(w):
+    until("the question of the server", w.address)
+    w.type_address()
+    until("the name and the password", w.sign_in)
+    fill(lambda: (page := w.sign_in()) and page[0], "ana")
+    key("KEYCODE_BACK")
+    until("the keyboard to go", lambda: not keyboard(), 20)
+    tap(see(w.t("auth.with_device")))
+    told = re.compile(w.t("wait.code").replace("{code}", r"(\d+)"))
+    code = until("the code", lambda: next((m.group(1) for n in look() if (m := told.fullmatch(n.name or n.text))), None))
+    w.picture("code")
+    shell("am start -a android.settings.SETTINGS")
+    until("another application", lambda: front() != PACKAGE, 20)
+    time.sleep(30)
+    w.approve(code)
+    time.sleep(30)
+    w.open_from_the_launcher()
+    took = w.home(30)
+    w.tell(f"in {took:.0f} s after coming back, approved half a minute before")
+    if took > 15:
+        raise Failed(f"{took:.0f} s from coming back to the home")
+    w.picture("let-in-by-another-device")
+    w.leave()
+
+
+@step("the keyboard on the smallest screen")
+def smallest(w):
+    shell("wm size 720x1280; wm density 320")
+    time.sleep(4)
+    w.put_away()
+    w.open_from_the_launcher()
+    until("the question of the server", w.address)
+    fill(lambda: (page := w.address()) and page[0], w.server)
+    page = until("the field and the button", lambda: (page := w.address()) and all(map(seen, page)) and page, 20)
+    w.picture("smallest-address")
+    tap(page[1])
+    until("the name and the password", w.sign_in)
+    w.type_password("ana", "not-this-one", press=False)
+    w.picture("smallest-password")
+    tap(w.sign_in()[2])
+    see(w.t("auth.wrong_password"))
+    key("KEYCODE_BACK") if keyboard() else None
+    inside(*until("the whole page", w.sign_in, 20), find(look(), w.t("auth.with_device")), find(look(), w.t("client.other_server")))
+    w.picture("smallest-wrong")
+    fill(lambda: (page := w.sign_in()) and page[1], w.secret("ana"))
+    until("what is wrong, the field and the button", lambda: (page := w.sign_in()) and all(map(seen, page[1:])), 20)
+    w.picture("smallest-wrong-keyboard")
+    tap(w.sign_in()[2])
+    w.home()
+    w.picture("smallest-home")
+    shell("wm size reset; wm density reset")
+
+
+@step("installed over the release before it")
+def updated(w):
+    print(adb("uninstall", PACKAGE).strip())
+    said = adb("install", str(w.packages / "before.apk"), timeout=180)
+    if "Success" not in said:
+        raise Failed(f"Android did not install {w.before}: {said.strip()}")
+    w.open_from_the_launcher()
+    w.sign_in_whatever_it_asks()
+    w.picture("release-before")
+    said = adb("install", "-r", str(w.packages / "this.apk"), timeout=180)
+    if "Success" not in said:
+        raise Failed(f"Android did not put {w.version} over {w.before}: {said.strip()}")
+    has = re.search(r"versionName=(\S+)", shell(f"dumpsys package {PACKAGE}")).group(1)
+    if has != w.version:
+        raise Failed(f"the telephone has {has}, not {w.version}")
+    w.open_from_the_launcher()
+    w.tell(f"{w.version} over {w.before}: the home after {w.home():.0f} s, nobody asked for anything")
+    w.picture("updated")
+
+
+# ----------------------------------------------------------------- the runs
+
+
+def walk():
+    w = Walk()
+    for number, (name, run) in enumerate(STEPS, 1):
+        began = time.monotonic()
+        print(f"-- {number} of {len(STEPS)}: {name}", flush=True)
+        try:
+            run(w)
+        except (Failed, subprocess.TimeoutExpired, ET.ParseError) as error:
+            w.picture("FAILED")
+            screen = "\n".join(f"      {node}" for node in look() if node.text or node.name or node.kind == "EditText")
+            print(f"   in front: {front()}; on the screen:\n{screen}", flush=True)
+            sys.exit(f"::error::phone: step {number}, {name}: {error}")
+        print(f"   {time.monotonic() - began:.0f} s", flush=True)
+
+
+def log(path):
+    """The lines of the client's own account, and those of the system that name it."""
+    uids = set()
+    lines = Path(path).read_text(errors="replace").splitlines()
+    for line in lines:
+        found = re.search(rf"Start proc \d+:{re.escape(PACKAGE)}/(u\d+a\d+)", line)
+        if found:
+            uids.add(found.group(1).replace("a", "_a"))
+    for line in lines:
+        columns = line.split(maxsplit=3)
+        if PACKAGE in line or (len(columns) > 2 and columns[2] in uids):
+            print(line)
+
+
+if __name__ == "__main__":
+    if sys.argv[1] == "walk":
+        walk()
+    else:
+        log(sys.argv[2])

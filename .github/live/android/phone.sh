@@ -1,0 +1,220 @@
+#!/usr/bin/env bash
+# The Android client on a telephone, as its owner meets it: the release
+# package, walked by touch and keyboard against a server of the same commit,
+# over https with an authority of the house's own, then installed over the
+# release before it. Here are the telephone, the packages and the server;
+# _phone.py walks. Every step leaves a picture.
+#
+#   PHONE_ANDROID   the Android of the telephone, as the SDK names it
+#   PHONE_RUN       the run whose package and server are tried; without it, a
+#                   run of this same commit, or else they are built here
+# test: none
+# cache: android-release
+. "$(dirname "$0")/../_lib/common.sh"
+
+root=$PWD here=$PWD/.github/live/android out=$PWD/live-artifacts
+name=paapeos.example.org
+version=$(sed -n 's/^version *= *"\(.*\)"/\1/p' Cargo.toml | head -n1)
+mkdir -p "$out" "$LIVE_DIR/log"
+said() { echo "== ${SECONDS}s: $*"; }
+
+phone_end() {
+  local status=$?
+  set +e
+  docker logs phone-proxy > "$out/proxy.log" 2>&1
+  # Only what the client said, and what the system said of it.
+  if [ -s "$LIVE_DIR/log/logcat" ]; then python3 "$here/_phone.py" log "$LIVE_DIR/log/logcat" > "$out/application.log"; fi
+  cp "$LIVE_DIR/log/emulator" "$out/emulator.log"
+  # shellcheck disable=SC2046
+  kill $(jobs -p) 2> /dev/null
+  docker rm -f phone-proxy > /dev/null 2>&1
+  return "$status"
+}
+trap phone_end EXIT
+
+# ------------------------------------------------------------ the telephone
+
+# The images are not kept in the cache of the repository, which the builds
+# already fill: they come from Google in less than a minute.
+sdk=${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}
+export ANDROID_HOME=$sdk ANDROID_AVD_HOME=$LIVE_DIR/avd PATH=$sdk/platform-tools:$sdk/emulator:$PATH
+image="system-images;${PHONE_ANDROID:-android-37.2};google_apis;x86_64"
+phone_install() {
+  local sdkmanager
+  sdkmanager=$(find "$sdk/cmdline-tools" -type f -name sdkmanager -print -quit)
+  [ -n "$sdkmanager" ] || live_die "no sdkmanager under $sdk/cmdline-tools"
+  "$sdkmanager" --sdk_root="$sdk" --install emulator platform-tools 'build-tools;36.0.0' "$image" < <(yes)
+  mkdir -p "$ANDROID_AVD_HOME"
+  echo no | "$(dirname "$sdkmanager")/avdmanager" create avd --force -n phone -k "$image"
+  cat >> "$ANDROID_AVD_HOME/phone.avd/config.ini" <<CONF
+hw.lcd.width=1080
+hw.lcd.height=2340
+hw.lcd.density=440
+hw.keyboard=no
+hw.mainKeys=no
+hw.ramSize=4096
+hw.cpu.ncore=4
+disk.dataPartition.size=4096M
+skin.name=1080x2340
+CONF
+}
+sudo chmod 666 /dev/kvm
+said "installing $image"
+phone_install > "$LIVE_DIR/log/sdk" 2>&1 || { tail -n 40 "$LIVE_DIR/log/sdk"; live_die "the telephone could not be installed"; }
+# The telephone asks this computer for names: the house's is at its own
+# address for the computer it runs on.
+echo "10.0.2.2 $name" | sudo tee -a /etc/hosts > /dev/null
+emulator -avd phone -no-window -no-audio -no-boot-anim -no-snapshot -no-metrics -gpu swiftshader_indirect \
+  -camera-back none -camera-front none > "$LIVE_DIR/log/emulator" 2>&1 &
+said "the telephone starts"
+
+# ----------------------------------------------- the packages and the server
+
+# artifact <name> <directory>: what a run of ci.yml for this commit left.
+artifact() {
+  local run=${PHONE_RUN:-} commit
+  [ -n "${GH_TOKEN:-}" ] && [ -n "${GITHUB_REPOSITORY:-}" ] || return 1
+  if [ -z "$run" ]; then
+    commit=$(git rev-parse HEAD)
+    run=$(gh api "repos/$GITHUB_REPOSITORY/actions/artifacts?name=$1&per_page=100" \
+      --jq "[.artifacts[] | select((.expired | not) and .workflow_run.head_sha == \"$commit\")][0].workflow_run.id // empty") || return 1
+  fi
+  [ -n "$run" ] || return 1
+  gh run download "$run" -R "$GITHUB_REPOSITORY" -n "$1" -D "$2" || return 1
+  said "$1 of run $run"
+}
+packages=$LIVE_DIR/packages
+mkdir -p "$packages"
+server() {
+  if artifact paaped-x86_64-linux-musl "$LIVE_DIR/server"; then return; fi
+  said "building the server"
+  cargo build --locked -p paaped
+  install -D "${CARGO_TARGET_DIR:-target}/debug/paaped" "$LIVE_DIR/server/paaped"
+}
+client() {
+  if artifact paapeos-android-release-throwaway-key "$LIVE_DIR/client"; then return; fi
+  said "building the client"
+  packaging/android/build.sh "$version" "$LIVE_DIR/client" x86_64
+}
+client
+server
+paaped=$LIVE_DIR/server/paaped
+chmod +x "$paaped"
+"$paaped" --version
+
+# One key, made here and thrown away, for both packages: Android puts one over
+# another only when the same key signed them.
+ANDROID_KEYSTORE_PASSWORD=$(live_secret keystore-password)
+export ANDROID_KEYSTORE_PASSWORD
+keytool -genkeypair -storetype PKCS12 -keystore "$LIVE_DIR/throwaway.p12" -alias throwaway \
+  -dname "CN=paapeOS throwaway key" -keyalg RSA -keysize 2048 -validity 1 -storepass:env ANDROID_KEYSTORE_PASSWORD
+sign() {
+  local tools=$sdk/build-tools/36.0.0
+  "$tools/zipalign" -P 16 -f 4 "$1" "$LIVE_DIR/aligned.apk"
+  "$tools/apksigner" sign --ks "$LIVE_DIR/throwaway.p12" --ks-key-alias throwaway \
+    --ks-pass env:ANDROID_KEYSTORE_PASSWORD --key-pass env:ANDROID_KEYSTORE_PASSWORD \
+    --v4-signing-enabled false --out "$2" "$LIVE_DIR/aligned.apk"
+}
+sign "$(find "$LIVE_DIR/client" -name 'paapeos-android-[0-9]*-x86_64*.apk' -print -quit)" "$packages/this.apk"
+# The release before it, as anybody downloads it, signed again with that key.
+before=$(bash .github/scripts/newest-full-release.sh)
+[ -n "$before" ] || live_die "there is no release to update from"
+gh release download "$before" -R "$GITHUB_REPOSITORY" -p 'paapeos-android-[0-9]*-x86_64.apk' -D "$LIVE_DIR/before"
+sign "$(find "$LIVE_DIR/before" -name '*.apk' -print -quit)" "$packages/before.apk"
+said "the packages: $version, and $before before it"
+
+# The house's authority, and the certificate it gave the server.
+tls=$LIVE_DIR/tls
+mkdir -p "$tls"
+certificates() (
+  cd "$tls"
+  openssl req -x509 -newkey rsa:2048 -nodes -keyout ca.key -out ca.pem -days 30 -sha256 \
+    -subj "/CN=Example home authority" -addext 'basicConstraints=critical,CA:true' -addext 'keyUsage=critical,keyCertSign,cRLSign'
+  openssl req -newkey rsa:2048 -nodes -keyout server.key -out server.csr -subj "/CN=$name"
+  printf '%s\n' "subjectAltName=DNS:$name" 'basicConstraints=critical,CA:false' \
+    'keyUsage=critical,digitalSignature,keyEncipherment' 'extendedKeyUsage=serverAuth' > server.ext
+  openssl x509 -req -in server.csr -CA ca.pem -CAkey ca.key -set_serial 4711 -days 20 -sha256 -extfile server.ext -out leaf.pem
+  cat leaf.pem ca.pem > server.pem
+  # The proxy reads it as another account.
+  chmod 644 server.key
+)
+certificates 2> "$LIVE_DIR/log/openssl" || { cat "$LIVE_DIR/log/openssl"; live_die "openssl made no certificates"; }
+
+export PAAPEOS_CONFIG=$LIVE_DIR/server.toml
+cat > "$PAAPEOS_CONFIG" <<CONF
+[server]
+listen = "127.0.0.1:18751"
+shell = true
+public_url = "https://$name"
+trusted_proxies = ["127.0.0.1"]
+[auth]
+mode = "token"
+[people.ana]
+role = "operator"
+display = "Ana"
+[people.bo]
+role = "member"
+display = "Bo"
+[state]
+path = "$LIVE_DIR/state.redb"
+[[services]]
+id = "house-ca"
+adapter = "certificate-files"
+[services.options]
+authority_file = "$tls/ca.pem"
+CONF
+"$paaped" > "$out/server.log" 2>&1 &
+live_wait http://127.0.0.1:18751/healthz 60
+for person in ana bo; do
+  live_secret "$person" > /dev/null
+  "$paaped" password --user "$person" < "$LIVE_DIR/$person"
+done
+
+# The proxy of the house, which holds the certificate, passes plain http on
+# (docs/how-to/trust-the-house.md) and says who asked for what. It has ports of
+# its own, since a runner may have something at 443 already.
+cat > "$LIVE_DIR/Caddyfile" <<CADDY
+{
+	admin off
+	auto_https off
+}
+https://$name:18443 {
+	log
+	tls /tls/server.pem /tls/server.key
+	reverse_proxy 127.0.0.1:18751
+}
+http://$name:18080 {
+	log
+	reverse_proxy 127.0.0.1:18751
+}
+CADDY
+docker run -d --name phone-proxy --network host -v "$LIVE_DIR/Caddyfile:/etc/caddy/Caddyfile:ro" -v "$tls:/tls:ro" \
+  caddy:2.11.9@sha256:ba5419d52b77fc3e52d78418342ed27f009d9d36dbae790d12a5dfbbde1b4ab7 > /dev/null
+sudo iptables -t nat -I OUTPUT -p tcp -d 127.0.0.1 --dport 443 -j REDIRECT --to-ports 18443
+sudo iptables -t nat -I OUTPUT -p tcp -d 127.0.0.1 --dport 80 -j REDIRECT --to-ports 18080
+live_until 60 "the server over https" \
+  curl --fail --silent --cacert "$tls/ca.pem" --resolve "$name:443:127.0.0.1" "https://$name/healthz"
+said "the server answers at https://$name"
+
+# ------------------------------------------------------------------ the walk
+
+# The launcher is there and packages can be installed.
+booted() {
+  [ "$(adb shell getprop sys.boot_completed | tr -d '\r')" = 1 ] &&
+    adb shell pm path android && adb shell pidof com.google.android.apps.nexuslauncher
+}
+adb wait-for-device
+live_until 300 "the telephone" booted
+said "the telephone started"
+# Its language, before anything is installed: the system starts over with it.
+adb root
+live_until 60 "the telephone's account" adb wait-for-device
+adb shell 'setprop sys.boot_completed 0; setprop persist.sys.locale pt-BR; setprop ctl.restart zygote'
+live_until 180 "the telephone in Portuguese" booted
+said "the telephone speaks $(adb shell getprop persist.sys.locale), Android $(adb shell getprop ro.build.version.release)"
+adb logcat -b main,system,crash -v threadtime -v uid > "$LIVE_DIR/log/logcat" 2>&1 &
+
+export PHONE_OUT=$out PHONE_SERVER=$name PHONE_PACKAGES=$packages PHONE_SECRETS=$LIVE_DIR PHONE_PAAPED=$paaped
+export PHONE_TEXTS=$root/locales/pt.toml PHONE_VERSION=$version PHONE_BEFORE=${before#v}
+python3 "$here/_phone.py" walk
+said "walked"
