@@ -25,8 +25,10 @@ const TYPE_AT: &str = "/assets/archivo.woff2";
 
 /// What these pages have beyond the server's: a labelled line, and the pages
 /// shared with the desktop client, which are plain headings, paragraphs and
-/// buttons (`.shared`).
+/// buttons (`.shared`). Nothing but the picture is behind the telephone's upper
+/// bar, whose height the activity writes in `--bar`.
 const MORE: &str = "\
+.gate{padding-top:var(--bar,0px)}\
 .gate .last button{text-align:left}\
 .moon.code.letters{font-size:calc(42 * var(--s))}\
 .zone p b{white-space:nowrap}\

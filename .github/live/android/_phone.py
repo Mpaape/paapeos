@@ -430,7 +430,7 @@ def unknown_certificate(w):
     fill(lambda: (page := w.address()) and page[0], w.server)
     w.picture("address-typed")
     tap(until("the button over the keyboard", lambda: (page := w.address()) and seen(page[1]), 20))
-    see(w.t("android.untrusted.title"))
+    inside(see(w.t("android.untrusted.title")))
     w.picture("certificate-unknown")
 
 
@@ -440,7 +440,14 @@ def authority(w):
     download = w.browse("http://", "/", w.t("trust.download_certificate"))
     w.picture("certificate-page")
     tap(download)
-    until("the certificate among the downloads", lambda: "paapeos-ca.crt" in shell("ls /sdcard/Download"), 40)
+
+    def kept():
+        # Of a file that came over http the browser asks whether to keep it.
+        if keep := find(look(), "Manter", kind="Button"):
+            tap(keep)
+        return "paapeos-ca.crt" in shell("ls /sdcard/Download")
+
+    until("the certificate among the downloads", kept, 60)
 
     # Where the search of the settings leads: that of a telephone started a
     # minute ago finds nothing yet.

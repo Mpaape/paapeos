@@ -213,6 +213,8 @@ adb root
 live_until 60 "the telephone's account" adb wait-for-device
 adb shell 'setprop sys.boot_completed 0; setprop persist.sys.locale pt-BR; setprop ctl.restart zygote'
 live_until 180 "the telephone in Portuguese" booted
+# A camera in the screen, as telephones have: the upper bar is as tall as it.
+adb shell cmd overlay enable com.android.internal.display.cutout.emulation.hole
 said "the telephone speaks $(adb shell getprop persist.sys.locale), Android $(adb shell getprop ro.build.version.release)"
 adb logcat -b main,system,crash -v threadtime -v uid > "$LIVE_DIR/log/logcat" 2>&1 &
 
