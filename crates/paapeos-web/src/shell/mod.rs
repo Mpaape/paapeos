@@ -511,7 +511,8 @@ pub(crate) async fn wallpaper(Path(file): Path<String>) -> Response {
 const SCRIPT: &str = include_str!("../../assets/shell/shell.js");
 const STYLESHEET: &str = include_str!("../../assets/shell/shell.css");
 
-/// `GET /shell/assets/{file}`: the shell's script and stylesheet.
+/// `GET /shell/assets/{file}`: the shell's script, its stylesheet and the
+/// icons a row may name.
 pub(crate) async fn asset(State(state): State<Shared>, Path(file): Path<String>) -> Response {
     if !enabled(&state) {
         return StatusCode::NOT_FOUND.into_response();
@@ -519,6 +520,7 @@ pub(crate) async fn asset(State(state): State<Shared>, Path(file): Path<String>)
     let (kind, body) = match file.as_str() {
         "shell.js" => ("text/javascript; charset=utf-8", SCRIPT),
         "shell.css" => ("text/css; charset=utf-8", STYLESHEET),
+        "icons.svg" => ("image/svg+xml", icons::sheet()),
         _ => return StatusCode::NOT_FOUND.into_response(),
     };
     (
@@ -602,12 +604,20 @@ pub(crate) async fn shell_page(
             _ => Vec::new(),
         }
     };
-    let ((prefs, kept), services, apps, overview, installed) = tokio::join!(
+    // Read in a task of its own: a proxy that does not answer, or an address
+    // that is closed to this server, may take longer than the page has, and
+    // what was seen in the end is there for the next one.
+    let seeing = tokio::spawn({
+        let state = state.clone();
+        async move { state.service.sign_ins().await }
+    });
+    let ((prefs, kept), services, apps, overview, installed, sign_ins) = tokio::join!(
         prefs_of(&state, &caller),
         in_time(state.service.services()),
-        tokio::time::timeout(deadline, state.service.apps()),
+        tokio::time::timeout(deadline, state.service.listed_apps()),
         tokio::time::timeout(deadline, state.service.overview()),
         tokio::time::timeout(deadline, installed),
+        tokio::time::timeout(deadline, seeing),
     );
     // The registry is known without asking anyone; only health takes time.
     let services = services.unwrap_or_else(|_| {
@@ -626,6 +636,9 @@ pub(crate) async fn shell_page(
         _ => Vec::new(),
     };
     let installed = installed.unwrap_or_default();
+    // Without an answer in time there is no mark, and none says "required".
+    let sign_ins = sign_ins.ok().and_then(Result::ok).unwrap_or_default();
+    let apps = state.service.marked(apps, &sign_ins);
     let i18n = &state.i18n;
     let built = home::build(
         &home::Sources {
@@ -634,6 +647,7 @@ pub(crate) async fn shell_page(
             services: &services,
             apps: &apps,
             installed: &installed,
+            sign_ins: &sign_ins,
             topology_name: i18n.t(lang, "topology.title"),
             titles_name: state
                 .service

@@ -3,10 +3,11 @@
 //! the caller proved who they are, and turn the audit event into a response.
 
 use crate::auth::{Caller, Via};
+use crate::controllers::parts::{read_parts, SentForm};
 use crate::views::{Asked, Said, ASKED};
 use crate::{page, render, safe_local_path, same_origin, Shared};
 use axum::body::Bytes;
-use axum::extract::State;
+use axum::extract::{FromRequest as _, Request, State};
 use axum::http::{header, HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Redirect, Response};
 use axum::{Extension, Form, Json};
@@ -14,7 +15,7 @@ use paapeos_app::actions::catalog::{
     EXPOSURE_APPLY, MEDIA_WATCH, PEOPLE_SET, RESTART, STUDY_NEW_DECK,
 };
 use paapeos_app::actions::{confirmed, CallError, Called, PROOF};
-use paapeos_app::apps::{clean_to, sent_values, Filled};
+use paapeos_app::apps::{clean_to, exact_text, sent_values, Filled};
 use paapeos_app::pool::PoolError;
 use paapeos_app::screens::pool::{self as screens, FormState, PoolOverview};
 use paapeos_app::screens::security::plan_blocks;
@@ -24,6 +25,7 @@ use paapeos_core::api::actions::ErrorKind;
 use paapeos_core::api::apps::ActionDone;
 use paapeos_core::api::commands::{CommandAnswer, CommandRequest};
 use paapeos_core::api::pool::DrainRequest;
+use paapeos_core::apps::FIELD_PREFIX;
 use paapeos_core::exposure::enforce::ApplyAnswer;
 use paapeos_core::model::{
     time, AuditEvent, AuditOutcome, Module, Principal, WorkloadKind, WorkloadRef,
@@ -632,6 +634,8 @@ async fn call_from_screen(state: &Shared, tx: &Texts<'_>, command: Command, valu
                 .trim()
                 .parse::<i64>()
                 .map_or(json!(text), |number| json!(number)),
+            Some(ParamKind::Decimal | ParamKind::Amount) => json!(exact_text(&text)),
+            Some(ParamKind::Date) => json!(text.trim()),
             Some(ParamKind::Boolean) => json!(matches!(text.as_str(), "true" | "on" | "1")),
             // The values chosen of several (`FieldKind::Many`).
             Some(ParamKind::Object) if takes_list(spec.as_ref(), &name) => {
@@ -667,6 +671,7 @@ async fn call_from_screen(state: &Shared, tx: &Texts<'_>, command: Command, valu
                         arguments: &arguments,
                         before: before.as_ref(),
                         answer: done.as_ref(),
+                        unsent: None,
                     };
                     if let Some(again) = apps.form_again(sent, tx).await {
                         return Ran::Screen(StatusCode::UNPROCESSABLE_ENTITY, again);
@@ -746,6 +751,7 @@ async fn call_from_screen(state: &Shared, tx: &Texts<'_>, command: Command, valu
                     arguments: &arguments,
                     before: before.as_ref(),
                     answer: None,
+                    unsent: None,
                 };
                 if let Some(again) = apps.form_again(sent, tx).await {
                     return Ran::Screen(StatusCode::UNPROCESSABLE_ENTITY, again);
@@ -801,6 +807,40 @@ fn made(action: &str, result: Option<&serde_json::Value>) -> Option<Target> {
     Some(Target::StudyDeck { deck })
 }
 
+/// The form again, when its file did not reach the app: what was written, and
+/// why beside the file's field.
+async fn unsent(
+    state: &Shared,
+    tx: &Texts<'_>,
+    command: &Command,
+    values: Values,
+    (field, why): (&str, &str),
+) -> Screen {
+    let refused = || {
+        let detail = Some(why.to_string());
+        notice(
+            tx,
+            Module::Overview,
+            Tone::Failed,
+            "action.call_refused",
+            detail,
+        )
+    };
+    let (Some(apps), Ok(values)) = (state.service.installed_apps(), sent_values(values)) else {
+        return refused();
+    };
+    let before = apps.form_kept(command, tx);
+    let sent = Filled {
+        command,
+        values: &values,
+        arguments: &serde_json::Map::new(),
+        before: before.as_ref(),
+        answer: None,
+        unsent: Some((field.strip_prefix(FIELD_PREFIX).unwrap_or(field), why)),
+    };
+    apps.form_again(sent, tx).await.unwrap_or_else(refused)
+}
+
 /// `POST /actions/command`: any command or form of a screen, sent by a
 /// browser session. The form carries the session's CSRF token (`csrf`), the
 /// [`Command`] as JSON (`command`) and, for a form, its fields by name. The
@@ -808,19 +848,45 @@ fn made(action: &str, result: Option<&serde_json::Value>) -> Option<Target> {
 /// the fields and answers with a page: the form again with what is wrong,
 /// what a new enrolment token is, or a redirect to what changed, or back to
 /// the page the form was on (`_back`, a path of this site). A second `csrf`
-/// or `command` is refused: a field may not stand in for the page's own.
+/// or `command` is refused: a field may not stand in for the page's own. A form
+/// with a file comes as `multipart/form-data` ([`read_parts`]).
 pub(crate) async fn form_command(
     State(state): State<Shared>,
     Extension(caller): Extension<Caller>,
     headers: HeaderMap,
-    Form(sent): Form<Vec<(String, String)>>,
+    request: Request,
 ) -> Response {
+    let cx = state.ctx(&headers, &caller, Some(Module::Pool));
+    let asker = caller.asker();
+    let tx = state.texts_as(cx.lang, &asker);
+    let session = |csrf: &str| {
+        caller.via == Via::Session && same_origin(&headers) && caller.csrf_matches(csrf)
+    };
+    let in_parts = headers
+        .get(header::CONTENT_TYPE)
+        .and_then(|kind| kind.to_str().ok())
+        .is_some_and(|kind| kind.to_ascii_lowercase().starts_with("multipart/form-data"));
+    let read = if in_parts {
+        read_parts(&state, &tx, request, session).await
+    } else {
+        Form::<Vec<(String, String)>>::from_request(request, &())
+            .await
+            .map(|Form(fields)| SentForm {
+                fields,
+                unsent: None,
+            })
+            .map_err(IntoResponse::into_response)
+    };
+    let sent = match read {
+        Ok(sent) => sent,
+        Err(response) => return response,
+    };
     let mut values = Values::new();
     let (mut csrf, mut command, mut back) = (None, None, String::new());
     // The page writes its own two names before any field: a second one came
     // from a field, and says nothing of what the person sends.
     let mut twice = false;
-    for (name, value) in sent {
+    for (name, value) in sent.fields {
         let own = match name.as_str() {
             "csrf" => &mut csrf,
             "command" => &mut command,
@@ -852,10 +918,7 @@ pub(crate) async fn form_command(
         twice |= own.is_some();
         own.get_or_insert(value);
     }
-    let csrf = csrf.unwrap_or_default();
-    let cx = state.ctx(&headers, &caller, Some(Module::Pool));
-    let asker = caller.asker();
-    let tx = state.texts_as(cx.lang, &asker);
+    let session_ok = session(&csrf.unwrap_or_default());
     // A screen drawn here keeps the page it was sent from, not this route.
     let from = Asked {
         path: back.clone(),
@@ -866,8 +929,6 @@ pub(crate) async fn form_command(
         let html = ASKED.sync_scope(from.clone(), || render::still_screen(&cx, &screen));
         (status, page(html)).into_response()
     };
-    let session_ok =
-        caller.via == Via::Session && same_origin(&headers) && caller.csrf_matches(&csrf);
     let Some(principal) = caller.principal.clone().filter(|_| session_ok) else {
         return answer(
             StatusCode::FORBIDDEN,
@@ -883,6 +944,10 @@ pub(crate) async fn form_command(
             notice(&tx, Module::Pool, Tone::Failed, "action.refused", None),
         );
     };
+    if let Some((field, why)) = &sent.unsent {
+        let again = unsent(&state, &tx, &command, values, (field, why)).await;
+        return answer(StatusCode::UNPROCESSABLE_ENTITY, again);
+    }
     let public = state.server.public_base().ok().flatten();
     match run_command(
         &state,

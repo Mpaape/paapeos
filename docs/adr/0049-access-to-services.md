@@ -94,7 +94,10 @@ would be forgotten in one.
 11. **The product's own address is not paapeOS's.** paapeOS does not proxy a
     product. It shows or hides a link; whoever knows the address reaches the
     product, which decides by itself who gets in. The documentation and the
-    screens say so and never call a link protected.
+    screens say so. A link is called protected only when paapeOS sees every
+    route of its host asking this server's forward authentication, and its own
+    address not answering beside them
+    ([ADR 85](0085-forward-authentication.md#what-is-seen)).
 
 12. **Events are checked when they are told, not cut by the view.** The event
     log, its streams, the notification centre and the relay into messages live

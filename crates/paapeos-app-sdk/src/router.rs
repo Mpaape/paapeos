@@ -1,17 +1,19 @@
 //! A router that serves the app protocol for a type that implements
 //! [`App`], and [`run`] to serve it.
 
+use crate::bytes::{FileAnswer, FileSent};
 use crate::protocol::{
     paths, ActionAnswer, ActionRequest, AppError, Caller, EventsAnswer, ScreenAnswer, SearchAnswer,
 };
 use crate::secret::Secret;
-use axum::body::Bytes;
+use axum::body::{Body, Bytes};
 use axum::extract::{Path, Query, State};
 use axum::http::{header, HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
 use axum::{Json, Router};
-use paapeos_core::apps::Manifest;
+use paapeos_core::apps::{is_own_id, Manifest, Version, HANDLE_MAX, OPTION_MAX};
+use paapeos_core::files::{sent_kind, DOWNLOAD_TYPE};
 use serde::Deserialize;
 use serde_json::json;
 use std::collections::VecDeque;
@@ -107,6 +109,41 @@ pub trait App: Send + Sync + 'static {
         async { Err(AppError::NotFound) }
     }
 
+    /// Keeps a file a person sent for a parameter of an action, and answers
+    /// the app's own name for it. The router refuses one for a parameter the
+    /// manifest does not declare as a `photo` or a `file`, and one larger
+    /// than it says, before this is called.
+    ///
+    /// # Errors
+    ///
+    /// [`AppError::NotFound`] when the app takes none (the default);
+    /// [`AppError::Failed`] when it cannot be kept.
+    fn file(
+        &self,
+        caller: &Caller,
+        file: FileSent,
+    ) -> impl Future<Output = Result<String, AppError>> + Send {
+        let _ = (caller, file);
+        async { Err(AppError::NotFound) }
+    }
+
+    /// The bytes of the picture `id` that a card of the app names, as JPEG,
+    /// PNG or WebP of at most 2 MiB. The caller is who looks at it: answer
+    /// [`AppError::NotFound`] for one that is not theirs.
+    ///
+    /// # Errors
+    ///
+    /// [`AppError::NotFound`] for a picture the app does not have (the
+    /// default); [`AppError::Failed`] when it cannot be read.
+    fn picture(
+        &self,
+        caller: &Caller,
+        id: &str,
+    ) -> impl Future<Output = Result<Vec<u8>, AppError>> + Send {
+        let _ = (caller, id);
+        async { Err(AppError::NotFound) }
+    }
+
     /// The events after the cursor `after` (empty the first time). An
     /// [`EventLog`](crate::EventLog) answers this with
     /// [`page`](crate::EventLog::page).
@@ -188,6 +225,8 @@ pub fn router<A: App>(app: Arc<A>, secret: Secret) -> Router {
         .route(paths::MANIFEST, get(manifest::<A>))
         .route(paths::SCREEN, get(screen::<A>))
         .route(paths::ACTION, post(action::<A>))
+        .route(paths::FILE, post(file::<A>))
+        .route(paths::PICTURE, get(picture::<A>))
         .route(paths::EVENTS, get(events::<A>))
         .route(paths::SEARCH, get(search::<A>));
     if let Some(path) = health {
@@ -337,6 +376,71 @@ async fn action<A: App>(
     }
 }
 
+async fn file<A: App>(
+    State(shared): State<Arc<Shared<A>>>,
+    Path((action, param)): Path<(String, String)>,
+    headers: HeaderMap,
+    body: Body,
+) -> Response {
+    let caller = match admit(&shared, &headers) {
+        Ok(caller) => caller,
+        Err(refused) => return refused,
+    };
+    let manifest = shared.app.manifest();
+    let declared = manifest.action(&action).and_then(|declared| {
+        let mut files = declared.params.iter().filter(|param| param.kind.is_file());
+        files.find(|declared| declared.name.as_str() == param)
+    });
+    let Some(most) = declared.map(|declared| declared.max_bytes()) else {
+        return refusal(StatusCode::NOT_FOUND, "no action takes such a file");
+    };
+    let most = usize::try_from(most).unwrap_or(usize::MAX);
+    let Ok(bytes) = axum::body::to_bytes(body, most).await else {
+        return refusal(
+            StatusCode::PAYLOAD_TOO_LARGE,
+            "the file is larger than the manifest says, or did not arrive whole",
+        );
+    };
+    let content_type = headers
+        .get(header::CONTENT_TYPE)
+        .and_then(|value| value.to_str().ok())
+        .unwrap_or(DOWNLOAD_TYPE);
+    let sent = FileSent {
+        action,
+        param,
+        content_type: content_type.to_string(),
+        bytes: bytes.into(),
+    };
+    match shared.app.file(&caller, sent).await {
+        Ok(file) if is_own_id(&file, HANDLE_MAX) => Json(FileAnswer { file }).into_response(),
+        Ok(_) => failure(&AppError::Failed(format!(
+            "the name of a file has 1 to {HANDLE_MAX} letters, digits, _, . and -"
+        ))),
+        Err(error) => failure(&error),
+    }
+}
+
+async fn picture<A: App>(
+    State(shared): State<Arc<Shared<A>>>,
+    Path(id): Path<String>,
+    headers: HeaderMap,
+) -> Response {
+    let caller = match admit(&shared, &headers) {
+        Ok(caller) => caller,
+        Err(refused) => return refused,
+    };
+    if !is_own_id(&id, OPTION_MAX) {
+        return failure(&AppError::NotFound);
+    }
+    match shared.app.picture(&caller, &id).await {
+        Ok(bytes) => {
+            let kind = sent_kind(&bytes).map_or(DOWNLOAD_TYPE, |(_, kind)| kind);
+            ([(header::CONTENT_TYPE, kind)], bytes).into_response()
+        }
+        Err(error) => failure(&error),
+    }
+}
+
 fn remembered<A>(shared: &Shared<A>, key: &str) -> Option<ActionAnswer> {
     let answered = shared
         .answered
@@ -359,6 +463,13 @@ fn remember<A>(shared: &Shared<A>, key: String, answer: ActionAnswer) {
     }
 }
 
+/// Whether the server that asks keeps an event for one person to that person:
+/// 0.16.0 and those before it publish it.
+fn tells_one_person(caller: &Caller) -> bool {
+    let version = caller.core_version.as_deref().map(str::parse::<Version>);
+    matches!(version, Some(Ok(version)) if (version.major, version.minor) >= (0, 17))
+}
+
 #[derive(Deserialize)]
 struct After {
     #[serde(default)]
@@ -375,7 +486,14 @@ async fn events<A: App>(
         Err(refused) => return refused,
     };
     match shared.app.events(&caller, &query.after).await {
-        Ok(answer) => Json(answer).into_response(),
+        Ok(mut answer) => {
+            // An older server would publish what is for one person. It is left
+            // out, and the cursor still moves past it.
+            if !tells_one_person(&caller) {
+                answer.events.retain(|event| event.person.is_none());
+            }
+            Json(answer).into_response()
+        }
         Err(error) => failure(&error),
     }
 }
@@ -444,6 +562,15 @@ label = "Wave"
 role = "operator"
 confirm = "Wave?"
 audit = { verb = "hello.wave" }
+[[actions.params]]
+name = "note"
+type = "string"
+required = false
+[[actions.params]]
+name = "picture"
+type = "photo"
+required = false
+max_megabytes = 1
 [[events]]
 id = "waved"
 title = "Someone waved"
@@ -451,6 +578,8 @@ severity = "info"
 [search]
 kinds = ["greeting"]
 "#;
+
+    const PNG: &[u8] = b"\x89PNG\r\n\x1a\n";
 
     struct Hello {
         manifest: Manifest,
@@ -506,6 +635,22 @@ kinds = ["greeting"]
             Ok(ActionAnswer::succeeded(format!("Wave {n}.")))
         }
 
+        async fn file(&self, caller: &Caller, file: FileSent) -> Result<String, AppError> {
+            assert_eq!((&*file.action, &*file.param), ("wave", "picture"));
+            assert_eq!(file.content_type, "image/png");
+            match caller.person.as_deref() {
+                Some("4f1c") => Ok(format!("p-{}", file.bytes.len())),
+                _ => Ok("not a name".into()),
+            }
+        }
+
+        async fn picture(&self, _: &Caller, id: &str) -> Result<Vec<u8>, AppError> {
+            match id {
+                "p-1" => Ok(PNG.to_vec()),
+                _ => Err(AppError::NotFound),
+            }
+        }
+
         async fn events(&self, _: &Caller, after: &str) -> Result<EventsAnswer, AppError> {
             Ok(self.log.page(after))
         }
@@ -522,6 +667,42 @@ kinds = ["greeting"]
                     })
                     .collect(),
             })
+        }
+    }
+
+    /// An older paapeOS knows no person in an event, and would publish it.
+    #[tokio::test]
+    async fn an_older_server_is_not_told_what_is_for_one_person() {
+        let (router, hello) = app();
+        hello.log.push("waved", "1", "Someone waved.", None);
+        let mine = crate::AppEvent::new("waved", "2", "You waved.").for_person("4f1c");
+        hello.log.append(mine);
+        let asked = async |version: Option<&str>| {
+            let mut request =
+                Request::get("/paapeos/v1/events?after=").header("authorization", "Bearer s3cret");
+            if let Some(version) = version {
+                request = request.header(crate::HEADER_VERSION, version);
+            }
+            let request = request.body(Body::empty()).unwrap();
+            let answer = router.clone().oneshot(request).await.unwrap();
+            let body = axum::body::to_bytes(answer.into_body(), 10_000).await;
+            serde_json::from_slice::<EventsAnswer>(&body.unwrap()).unwrap()
+        };
+        let whole = asked(Some("0.17.0")).await;
+        assert_eq!(whole.events.len(), 2);
+        assert_eq!(whole.events[1].person.as_deref(), Some("4f1c"));
+        assert_eq!(asked(Some("1.0.0")).await, whole);
+        for older in [
+            Some("0.16.0"),
+            Some("0.16.9"),
+            Some("0.15.0"),
+            Some("0.9.12"),
+            Some("new"),
+            None,
+        ] {
+            let page = asked(older).await;
+            assert_eq!(page.events, whole.events[..1], "{older:?}");
+            assert_eq!(page.next, whole.next, "the cursor moves past it");
         }
     }
 
@@ -585,6 +766,8 @@ kinds = ["greeting"]
             ("POST", "/paapeos/v1/actions/wave"),
             ("GET", "/paapeos/v1/events?after="),
             ("GET", "/paapeos/v1/search?q=hi&limit=3"),
+            ("POST", "/paapeos/v1/files/wave/picture"),
+            ("GET", "/paapeos/v1/pictures/p-1"),
         ] {
             let body = r#"{"request_id":"r-1","params":{}}"#;
             for secret in [None, Some("wrong"), Some("s3cre"), Some("s3cret0")] {
@@ -627,6 +810,57 @@ kinds = ["greeting"]
         )
         .await;
         assert_eq!(hits["results"].as_array().unwrap().len(), 3);
+    }
+
+    /// Sends `bytes` as a file for `param` of `wave`, as the core does.
+    async fn send(router: &Router, param: &str, bytes: Vec<u8>) -> (StatusCode, String) {
+        let request = Request::post(format!("/paapeos/v1/files/wave/{param}"))
+            .header("authorization", "Bearer s3cret")
+            .header("x-paapeos-person", "4f1c")
+            .header("content-type", "image/png")
+            .body(Body::from(bytes))
+            .unwrap();
+        let response = router.clone().oneshot(request).await.unwrap();
+        let status = response.status();
+        let body = axum::body::to_bytes(response.into_body(), 1 << 20).await;
+        (status, String::from_utf8(body.unwrap().into()).unwrap())
+    }
+
+    #[tokio::test]
+    async fn a_file_is_taken_for_a_declared_parameter_and_within_its_size() {
+        let (router, _) = app();
+        let most = 1024 * 1024;
+        let (status, answer) = send(&router, "picture", vec![1; most]).await;
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(answer, format!("{{\"file\":\"p-{most}\"}}"));
+        let (status, _) = send(&router, "picture", vec![1; most + 1]).await;
+        assert_eq!(status, StatusCode::PAYLOAD_TOO_LARGE);
+        for other in ["note", "nothing"] {
+            let (status, _) = send(&router, other, vec![1]).await;
+            assert_eq!(status, StatusCode::NOT_FOUND, "{other}");
+        }
+    }
+
+    #[tokio::test]
+    async fn a_picture_is_served_as_what_it_is() {
+        let (router, _) = app();
+        let ask = |id: &str| {
+            let request = Request::get(format!("/paapeos/v1/pictures/{id}"))
+                .header("authorization", "Bearer s3cret")
+                .body(Body::empty())
+                .unwrap();
+            router.clone().oneshot(request)
+        };
+        let response = ask("p-1").await.unwrap();
+        assert_eq!(response.headers()[header::CONTENT_TYPE], "image/png");
+        let bytes = axum::body::to_bytes(response.into_body(), 100)
+            .await
+            .unwrap();
+        assert_eq!(bytes, PNG);
+        for other in ["p-2", "%2e%2e%2fetc"] {
+            let status = ask(other).await.unwrap().status();
+            assert_eq!(status, StatusCode::NOT_FOUND, "{other}");
+        }
     }
 
     #[tokio::test]

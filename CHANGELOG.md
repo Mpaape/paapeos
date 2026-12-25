@@ -7,6 +7,51 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.17.0] - 2026-12-25
+
+The first published version since 0.15.0: the tag 0.16.0 was stopped before its
+publication, for a fault told below under Security. Read
+[0.16.0](#0160---2026-12-25) too, for signing in with a name and a password and
+for what to do **before you upgrade**.
+
+An app has a screen language of its own: places with a bar, fields for a date, an
+amount or a photograph, and marks that say at a glance how each row stands.
+
+### Added
+
+- **An app asks for a day, an exact number, an amount, a photograph or a file, and shows a picture** ([#130](https://github.com/Mpaape/paapeos/issues/130), [reference](docs/reference/app-manifest.md#what-a-person-gives), [ADR 87](docs/adr/0087-the-screen-language-of-an-app.md)): a form has the date control of the device, a number that takes a comma or a dot, a ruler that starts at the last value, and a choice among the person's own things. A photograph or a file goes to the app when it is chosen, also from a page without scripts and with `paapeos actions run --file`; paapeOS keeps nothing of it. A private picture stays covered until the person asks for it.
+- **See which applications really require the sign-in** ([how to](docs/how-to/put-apps-behind-the-same-provider.md#4-read-how-each-one-stands), [ADR 85](docs/adr/0085-forward-authentication.md#what-is-seen)): each application that `[forward_auth.apps]` names is marked **Sign-in required**, **Open on the network** (with the address that answers without it) or **Not verified**, from the routes paapeOS reads in Traefik and Caddy and from the application's own address, never from the configuration alone. One open on the network is a finding in Security and is told once. **Settings**, **Sign-in for applications** shows how each stands and the lines for Traefik, Caddy and nginx, filled with your addresses, each with a button that copies it. New key [`[forward_auth] asked_at`](docs/reference/configuration.md#forward_auth) for a proxy that reaches paapeOS at another address than the public one. `GET /api/v1/apps` gives `sign_in`.
+- **One sign-in behind Caddy and nginx too** ([how to](docs/how-to/put-apps-behind-the-same-provider.md#2-tell-the-proxy-to-ask)): the guide has the lines of each, tried against the real proxies as those of Traefik are. For nginx, which passes no redirect of the answer on, there is `GET /forward-auth?style=status`.
+- **An app's list is read at a glance** ([#130](https://github.com/Mpaape/paapeos/issues/130), [reference](docs/reference/blocks.md#cards), [ADR 87](docs/adr/0087-the-screen-language-of-an-app.md)): a row has an icon or a mark (to do, done, active, waiting), a value at its end and how far it is, in the shell, on the pages and in the terminal. The kit builds one with `row`.
+- **A board of days, and charts by days, weeks and months** ([#130](https://github.com/Mpaape/paapeos/issues/130), [reference](docs/reference/blocks.md#days)): an app shows which days were done, of rest or without a record, and a chart whose points have the names of the person's days in their language, with no UTC. An app that lists `days` in its manifest needs this version.
+- **An app may tell one user something that nobody else can read** ([#130](https://github.com/Mpaape/paapeos/issues/130), [how to](docs/how-to/follow-events-and-notifications.md#what-an-app-tells-you)): each user turns **Notices for me** on for the app on their notifications screen, or with `paapeos notifications subscribe mine:<app>`. No operator reads the text, and a message outside paapeOS says only the app's name and the kind of notice.
+- `paapeos app check` says which icon, value, board of days or axis paapeOS would cut or drop.
+
+### Changed
+
+- **A short choice is a group of buttons in every form**: up to eight options of up to 24 characters are all in sight, one pressed at a time. A longer choice stays a list.
+- **Breaking (Rust API):** `ParamKind` has the variants `Date`, `Decimal`, `Amount`, `Photo` and `File`, `Param` their keys, `AppRefusalKind` the variants `TooLarge` and `NotAccepted`, and `Filled` of `paapeos_app` the field `unsent`.
+- **Breaking (Rust API):** `Route` has the fields `asks`, `sign_in_by`, `tls` and `may_take`, `App` the field `sign_in`, `ForwardAuth` the field `asked_at`, `screens::services` takes the sign-ins, and `people::Directory` has `principals`.
+- **Breaking (Rust API):** `AppEvent` of the app kit has three new members, `person`, `screen` and `item`: build it with `AppEvent::new`. `Topic` has the variant `Mine`, and `AppsTick` the fields `told` and `dropped`.
+
+### Fixed
+
+- Signing out in a browser that is not remembered offers signing out at the identity provider again.
+- An approval given with a token, as the command line does (`POST /api/v1/device/approve`), is told to every administrator, with **Undo**, as any other.
+- The button that names the first administrator makes one, however often it is pressed.
+- Giving somebody a lower role no longer asks for a proof of who you are. A higher one does.
+- When the server could not end a device whose approval was undone, it says so, and the approval can be undone again.
+
+### Security
+
+- **Undoing an approval takes back everything that came of it** ([ADR 89](docs/adr/0089-a-name-and-a-password.md)): the password chosen on that device and every session opened with it, the credentials issued there, the devices and the users it let in, and the invitations that nobody used yet. A password or a credential from that device went on opening the server. What was done on any other device stays.
+- **A browser let in with less than its user's role does not choose their password**, and neither does a new device of an administrator or a viewer on its first day. On that day another password always asks for the one they have.
+- On its first day a device may no longer give a new member an account at the identity provider, unlink somebody's account, take an administrator out by undoing their approval, or end an older session to make room for another. A password chosen on it does not end that day.
+- Unlinking an account of the identity provider, taking its address out, and a logout that the provider sends also end the devices of administrators and viewers that its sessions had let in. So does revoking a device that had signed out, or at the moment another one comes in.
+- The notification of who was let in stays while it can be undone, however many devices ask for access meanwhile.
+- A name typed to ask for access holds no character that does not show: it looked like the name of another user.
+- The limit of attempts no longer tells whether a name is a user's.
+
 ## [0.16.0] - 2026-12-25
 
 Signing in, made again from end to end. A user signs in with their name and a
@@ -65,6 +110,7 @@ on the first page it opens.
 - **A request for access is answered on the home** ([how to](docs/how-to/sign-in-on-a-new-device.md), [ADR 86](docs/adr/0086-signing-in-without-a-token.md)): it appears by itself, on the phone and on the computer, with what asks, from where, for whom and as what. One tap on the right code, or the code typed, lets it in. **Undo** is there for 20 seconds on the home and for a day in the notifications. A device can be set not to approve requests.
 - **Add device**: an icon in the top bar of the home shows the server's address as a QR code. The new device asks by itself, and its code is typed in the same panel.
 - **Invite user**: a name, a role and one button. A member's invitation is a link to send, good for 24 hours; an administrator's or a viewer's is a QR code on your screen, good for 10 minutes. Whoever opens it reads their own name and presses **Sign in**.
+
 
 ### Changed
 
@@ -1025,7 +1071,8 @@ Fixes from a review of the sessions and device sign-in before the release:
 - The kind of a provider's error was lost at the edge of the use cases: a failed section held only text. `Section::Failed` now carries a `Failure` (`kind`, `message`), and the JSON of a failed section gains a `kind` field (`timeout`, `unauthorized`, `not_found`, `unreachable`, `invalid`, `unsupported`, `other`) next to `data`, which keeps the message, so existing clients read it as before. `FailureKind::is_transient` tells what may pass if asked again.
 - ZFS pools are counted once, with the space of their datasets; app titles; texts that read well in the singular and the plural.
 
-[Unreleased]: https://github.com/Mpaape/paapeos/compare/v0.16.0...HEAD
+[Unreleased]: https://github.com/Mpaape/paapeos/compare/v0.17.0...HEAD
+[0.17.0]: https://github.com/Mpaape/paapeos/compare/v0.16.0...v0.17.0
 [0.16.0]: https://github.com/Mpaape/paapeos/compare/v0.15.0...v0.16.0
 [0.15.0]: https://github.com/Mpaape/paapeos/compare/v0.14.0...v0.15.0
 [0.14.0]: https://github.com/Mpaape/paapeos/compare/v0.13.0...v0.14.0

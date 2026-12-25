@@ -397,6 +397,8 @@ pub(crate) async fn logout(
         return expired(&state, &caller, &headers, &home_of(&state, &caller));
     }
     if let Some(id) = &caller.session {
+        // Asked before it ends: nobody knows afterwards.
+        let by_the_provider = state.auth.sso_origin(id).await.is_some();
         if form.forget.is_none() {
             // A remembered browser is signed out and kept: it comes back with
             // one button, and holds a new secret for it (ADR 86).
@@ -408,7 +410,8 @@ pub(crate) async fn logout(
                     .into_response();
             }
         }
-        if state.auth.end_session(id).await {
+        state.auth.end_session(id).await;
+        if by_the_provider {
             // Signed in with the provider: offer signing out there too.
             if let Some(response) = sso::signed_out_page(&state, &caller, &headers).await {
                 return response;

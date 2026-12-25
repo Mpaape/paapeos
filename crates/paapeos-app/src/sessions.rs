@@ -194,6 +194,12 @@ pub struct NewSession {
     pub owner_generation: Option<u64>,
     /// How it was let in, when somebody approved or invited it.
     pub approval: Option<Approval>,
+    /// The approval that the password it is opened with came of (see
+    /// [`SessionRecord::password_of`]).
+    pub password_of: Option<String>,
+    /// The first day of the device that let this one in, or on which its
+    /// password was chosen: no session older than that one ends to make room.
+    pub first_day: Option<FirstDay>,
     /// Whether they asked to stay signed in on this device; a program's
     /// credential always is. Ignored when sessions do not survive a
     /// restart.
@@ -225,6 +231,8 @@ impl NewSession {
             reads: Vec::new(),
             owner_generation: None,
             approval: None,
+            password_of: None,
+            first_day: None,
             remember,
         }
     }
@@ -580,7 +588,9 @@ impl Sessions {
     /// one no person may hold (a machine of the pool never has a session);
     /// [`SessionError::TooMany`] beyond [`ActionLimit::burst`] sign-ins a
     /// window with one token (the first one over is recorded);
-    /// [`SessionError::Full`] when [`MAX_SESSIONS`] sessions are open;
+    /// [`SessionError::Full`] when [`MAX_SESSIONS`] sessions are open, or
+    /// when the holder has too many and none is as young as the first day
+    /// that this one came of ([`NewSession::first_day`]);
     /// [`SessionError::Store`] when the store fails; and
     /// [`SessionError::NotAudited`] when the sign-in, or a session ended
     /// to make room, cannot be recorded; the new session is then closed
@@ -625,12 +635,19 @@ impl Sessions {
             .collect();
         let mut open = all.len();
         if own.len() >= MAX_PER_HOLDER {
+            let too_many = own.len() + 1 - MAX_PER_HOLDER;
+            if let Some(day) = new.first_day {
+                own.retain(|record| record.created_at >= day.since);
+            }
+            if own.len() < too_many {
+                return Err(SessionError::Full);
+            }
             own.sort_by(|a, b| {
                 a.last_used_at
                     .cmp(&b.last_used_at)
                     .then_with(|| a.id.cmp(&b.id))
             });
-            for record in own.iter().take(own.len() + 1 - MAX_PER_HOLDER) {
+            for record in own.iter().take(too_many) {
                 if self.store.remove(&record.id).await.map_err(store_error)? {
                     open -= 1;
                     let evicted = self.event(
@@ -669,6 +686,7 @@ impl Sessions {
             expires_at: 0,
             locked_at: None,
             approval: new.approval,
+            password_of: new.password_of,
             undone: false,
             never_approves: false,
             secrets: SessionSecrets::new(new.secret, now),
@@ -984,8 +1002,14 @@ impl Sessions {
             return Ok(None);
         };
         // Ended as a revocation is, with its audit and what it approved.
-        if self.revoke(by, &record.id, now).await?.is_none() {
-            return Ok(None);
+        match self
+            .revoke(by, &record.id, now)
+            .await?
+            .map(|done| done.outcome)
+        {
+            None => return Ok(None),
+            Some(AuditOutcome::Failed(why)) => return Err(SessionError::Store(why)),
+            Some(_) => {}
         }
         if record.kind == SessionKind::Browser {
             let mut kept = record.clone();
@@ -1134,12 +1158,14 @@ impl Sessions {
             AuditOutcome::Refused(reason.to_string()),
             now,
         );
-        self.audit.record(refused).await.map_err(|error| {
+        let recorded = self.audit.record(refused).await.map_err(|error| {
             SessionError::NotAudited(format!(
                 "the session was ended, but this could not be recorded: {error}"
             ))
-        })?;
-        self.end_approved_by(&record.id, now).await
+        });
+        // Recorded or not, what it approved does not outlive it.
+        let approved = self.end_approved_by(&record.id, now).await;
+        recorded.and(approved)
     }
 
     /// Ends every session that `id` approved, and those they approved in
@@ -1185,8 +1211,9 @@ impl Sessions {
 
     /// Ends every session `matches` selects, because `by` said so (an
     /// identity provider that signed the person out, for example), and
-    /// records each one as ended by `by` with the `reason`. Returns how many
-    /// were ended.
+    /// records each one as ended by `by` with the `reason`. What each of them
+    /// had approved ends with it, as when it is revoked. Returns how many
+    /// were selected and ended.
     ///
     /// # Errors
     ///
@@ -1209,13 +1236,12 @@ impl Sessions {
             // One undone is over already, and waits only to say so.
             .filter(|record| !record.undone && matches(record))
             .collect();
-        let mut ended = 0;
+        let mut ended = Vec::new();
         let mut unrecorded = None;
         for record in chosen {
             if !self.store.remove(&record.id).await.map_err(store_error)? {
                 continue;
             }
-            ended += 1;
             let target = format!(
                 "{} of {}: {reason}",
                 describe(&record),
@@ -1223,9 +1249,18 @@ impl Sessions {
             );
             let event = self.event(by, END_ACTION, target, AuditOutcome::Succeeded, now);
             if let Err(error) = self.audit.record(event).await {
-                unrecorded = Some(error);
+                unrecorded = Some(error.to_string());
+            }
+            ended.push(record.id);
+        }
+        // Once they are all gone: some had approved others of them.
+        for id in &ended {
+            match self.end_approved_by(id, now).await {
+                Err(SessionError::NotAudited(error)) => unrecorded = Some(error),
+                done => done?,
             }
         }
+        let ended = ended.len();
         match unrecorded {
             Some(error) => Err(SessionError::NotAudited(format!(
                 "{ended} sessions were ended, but not every ending could be recorded: {error}"
@@ -1376,16 +1411,17 @@ impl Sessions {
         };
         let removed = outcome == AuditOutcome::Succeeded;
         let done = event(outcome);
-        self.audit.record(done.clone()).await.map_err(|error| {
+        let recorded = self.audit.record(done.clone()).await.map_err(|error| {
             SessionError::NotAudited(format!(
                 "the revocation {} but its result could not be recorded: {error}",
                 done.outcome.slug()
             ))
-        })?;
+        });
         if removed {
+            // Recorded or not, what it approved does not outlive it.
             self.end_approved_by(id, now).await?;
         }
-        Ok(Some(done))
+        recorded.map(|()| Some(done))
     }
 
     fn event(
@@ -1586,6 +1622,7 @@ mod tests {
             expires_at,
             locked_at: None,
             approval: None,
+            password_of: None,
             undone: false,
             never_approves: false,
             secrets: SessionSecrets::new(digest(1), 0),
@@ -2700,6 +2737,55 @@ mod tests {
             Err(SessionError::NotAudited(_))
         ));
         assert!(store.session("s").await.unwrap().is_some(), "not revoked");
+    }
+
+    /// An audit log that takes so many events more, and then no other.
+    struct Fills {
+        inner: MemoryStore,
+        left: std::sync::atomic::AtomicUsize,
+    }
+
+    #[async_trait]
+    impl AuditLog for Fills {
+        async fn record(&self, event: AuditEvent) -> ProviderResult<()> {
+            let order = std::sync::atomic::Ordering::SeqCst;
+            let left = self.left.load(order);
+            if left == 0 {
+                return Broken.record(event).await;
+            }
+            self.left.store(left - 1, order);
+            self.inner.record(event).await
+        }
+        async fn recent(&self, limit: usize) -> ProviderResult<Vec<AuditEvent>> {
+            self.inner.recent(limit).await
+        }
+    }
+
+    #[tokio::test]
+    async fn what_a_session_approved_ends_with_it_though_it_cannot_be_recorded() {
+        // Copied: nothing is recorded. Revoked: only that it was asked.
+        for (how, more) in [("copied", 0), ("revoked", 1)] {
+            let store = Arc::new(MemoryStore::default());
+            let audit = Arc::new(Fills {
+                inner: MemoryStore::default(),
+                left: usize::MAX.into(),
+            });
+            let sessions = Sessions::new(store.clone(), audit.clone(), Policy::default(), true);
+            let opened = sessions.open(new("phone", 1, phone(), true), 0).await;
+            let mut laptop = new("laptop", 2, tv(), true);
+            laptop.approved_by = Some("phone".to_string());
+            sessions.open(laptop, 0).await.unwrap();
+            audit.left.store(more, std::sync::atomic::Ordering::SeqCst);
+            let ended = if how == "copied" {
+                sessions.refuse(&opened.unwrap(), "copied", 1).await
+            } else {
+                sessions.revoke(&phone(), "phone", 1).await.map(|_| ())
+            };
+            assert!(matches!(ended, Err(SessionError::NotAudited(_))), "{how}");
+            for id in ["phone", "laptop"] {
+                assert!(store.session(id).await.unwrap().is_none(), "{how}: {id}");
+            }
+        }
     }
 
     #[tokio::test]

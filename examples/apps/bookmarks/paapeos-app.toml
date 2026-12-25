@@ -14,9 +14,10 @@ section = "apps"
 icon = "apps"
 levels = ["shortcut", "health", "screen", "actions", "notifications", "search"]
 places = ["all", "by_site"]
-# `places` needs 0.16.0, the version this tree becomes: an app outside it says
-# paapeos = ">=0.16.0".
-paapeos = ">=0.15.0"
+# The block "days", and the dates, numbers and files of a form, need 0.17.0,
+# the version this tree becomes: an app outside it says paapeos = ">=0.17.0".
+# `places` needs 0.16.0.
+paapeos = ">=0.16.0"
 license = "Apache-2.0"
 
 [entry]
@@ -114,5 +115,167 @@ blocks = ["table", "notice"]
 refresh_seconds = 10
 
 # ADR 87, fields
+# What a person gives: a choice the app offers, a day, a measure, an amount, a
+# photograph and a file. These need paapeOS 0.17.0.
+
+[[widgets]]
+id = "filing"
+placement = "section"
+title = "Reading"
+titles = { es = "Lectura", pt = "Leitura" }
+screen = "filing"
+blocks = ["cards", "form"]
+
+[[actions]]
+id = "plan"
+label = "Save the plan"
+labels = { es = "Guardar el plan", pt = "Salvar o plano" }
+role = "member"
+confirm = "Save the plan for {read_by}?"
+confirms = { es = "¿Guardar el plan para {read_by}?", pt = "Salvar o plano para {read_by}?" }
+audit = { verb = "reading.plan" }
+
+[[actions.params]]
+name = "folder"
+type = "choice"
+options = "app"
+label = "Folder"
+labels = { es = "Carpeta", pt = "Pasta" }
+
+[[actions.params]]
+name = "read_by"
+type = "date"
+label = "Read by"
+labels = { es = "Leer hasta", pt = "Ler até" }
+from = "2026-01-01"
+
+[[actions.params]]
+name = "minutes"
+type = "decimal"
+label = "Time to read"
+labels = { es = "Tiempo de lectura", pt = "Tempo de leitura" }
+from = "0"
+to = "600"
+places = 1
+step = "5"
+unit = "min"
+
+[[actions.params]]
+name = "price"
+type = "amount"
+label = "Price"
+labels = { es = "Precio", pt = "Preço" }
+required = false
+currency = "EUR"
+from = "0"
+
+[[actions]]
+id = "cover"
+label = "Save the cover"
+labels = { es = "Guardar la portada", pt = "Salvar a capa" }
+role = "member"
+confirm = "Save this cover?"
+confirms = { es = "¿Guardar esta portada?", pt = "Salvar esta capa?" }
+audit = { verb = "bookmark.cover" }
+
+[[actions.params]]
+name = "bookmark"
+type = "choice"
+options = "app"
+label = "Bookmark"
+labels = { es = "Marcador", pt = "Favorito" }
+
+[[actions.params]]
+name = "picture"
+type = "photo"
+label = "Picture"
+labels = { es = "Imagen", pt = "Imagem" }
+max_megabytes = 2
+
+[[actions.params]]
+name = "private"
+type = "boolean"
+label = "Keep it covered"
+labels = { es = "Mantenerla cubierta", pt = "Manter coberta" }
+
+[[actions]]
+id = "import"
+label = "Add the addresses"
+labels = { es = "Añadir las direcciones", pt = "Adicionar os endereços" }
+role = "member"
+confirm = "Add every address of this file?"
+confirms = { es = "¿Añadir todas las direcciones de este archivo?", pt = "Adicionar todos os endereços deste arquivo?" }
+audit = { verb = "bookmark.import" }
+
+[[actions.params]]
+name = "addresses"
+type = "file"
+label = "File, one address a line"
+labels = { es = "Archivo, una dirección por línea", pt = "Arquivo, um endereço por linha" }
+kinds = ["text"]
+max_megabytes = 1
 
 # ADR 87, marks
+
+[[widgets]]
+id = "reading"
+placement = "section"
+title = "Reading"
+titles = { es = "Lectura", pt = "Leitura" }
+screen = "reading"
+blocks = ["cards", "days", "chart"]
+
+[[widgets]]
+id = "unread"
+placement = "screen"
+title = "To read"
+titles = { es = "Por leer", pt = "Para ler" }
+screen = "unread"
+blocks = ["cards", "notice"]
+
+[[actions]]
+id = "mark_read"
+label = "Mark as read"
+labels = { es = "Marcar como leído", pt = "Marcar como lido" }
+role = "member"
+confirm = "Mark {title} as read?"
+confirms = { es = "¿Marcar {title} como leído?", pt = "Marcar {title} como lido?" }
+audit = { verb = "bookmark.read", target = "bookmark {title}" }
+
+[[actions.params]]
+name = "title"
+type = "string"
+max_length = 120
+
+[[actions]]
+id = "remind"
+label = "Remind me"
+labels = { es = "Avisarme", pt = "Avisar-me" }
+role = "member"
+personal = true
+confirm = "Remind you to read {title}?"
+confirms = { es = "¿Avisarle para leer {title}?", pt = "Avisar para ler {title}?" }
+audit = { verb = "bookmark.remind" }
+
+[[actions.params]]
+name = "title"
+type = "string"
+max_length = 120
+
+[[actions.params]]
+name = "days"
+type = "integer"
+label = "In how many days"
+labels = { es = "En cuántos días", pt = "Em quantos dias" }
+minimum = 0
+maximum = 365
+required = false
+
+# For the one person who asked to be reminded. It reaches them when they turn
+# "Notices for me" on for this app, and nobody else can read it.
+[[events]]
+id = "due"
+title = "A bookmark to read"
+titles = { es = "Un marcador por leer", pt = "Um favorito para ler" }
+severity = "info"
+notify = "opt_in"

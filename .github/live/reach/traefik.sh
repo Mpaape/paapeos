@@ -62,6 +62,33 @@ weight = 1
 name = "right"
 weight = 1
 
+# Who asks: the lines paapeOS gives, another server, and a rule of paths
+# alone that comes before the names.
+[http.routers.diary]
+rule = "Host(\`diary.home.example.org\`)"
+entryPoints = ["web"]
+service = "diary"
+middlewares = ["paapeos-sign-in"]
+
+[http.routers.tasks]
+rule = "Host(\`tasks.home.example.org\`)"
+entryPoints = ["web"]
+service = "tasks"
+middlewares = ["other-sign-in"]
+
+[http.routers.paths]
+rule = "PathPrefix(\`/outpost/\`)"
+entryPoints = ["web"]
+priority = 1000
+service = "tasks"
+
+[http.services.diary.loadBalancer]
+servers = [{ url = "http://192.0.2.25:80" }]
+[http.services.tasks.loadBalancer]
+servers = [{ url = "http://192.0.2.26:80" }]
+[http.middlewares.other-sign-in.forwardAuth]
+address = "http://192.0.2.24:80/verify"
+
 [http.middlewares.guarded.chain]
 middlewares = ["sign-in"]
 [http.middlewares.sign-in.basicAuth]
@@ -69,6 +96,11 @@ users = ["ana:$(openssl passwd -apr1 "$password")"]
 [http.middlewares.plain.headers.customResponseHeaders]
 X-House = "yes"
 TOML
+
+# The lines of the settings page, word for word.
+lines=$(dirname "$0")/../../../crates/paapeos-providers/src/exposure/lines
+sed "s#{{ask}}#http://paapeos.internal:18090/forward-auth#g" "$lines/traefik.toml" \
+  > "$dynamic/paapeos.toml"
 
 docker create --name traefik --network house --ip 192.0.2.10 \
   -p 127.0.0.1:18080:8080 -v "$dynamic:/etc/traefik/dynamic:ro" "$image" \

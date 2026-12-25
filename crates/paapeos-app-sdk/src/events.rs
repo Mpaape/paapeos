@@ -66,26 +66,20 @@ impl EventLog {
     /// Appends an event, and returns its number.
     pub fn push(&self, id: &str, key: &str, text: &str, url: Option<&str>) -> u64 {
         self.append(AppEvent {
-            id: id.to_string(),
-            key: key.to_string(),
-            text: text.to_string(),
             url: url.map(ToString::to_string),
-            resolved: false,
+            ..AppEvent::new(id, key, text)
         })
     }
 
     /// Appends an event that ends earlier ones with the same key.
     pub fn resolve(&self, id: &str, key: &str, text: &str) -> u64 {
         self.append(AppEvent {
-            id: id.to_string(),
-            key: key.to_string(),
-            text: text.to_string(),
-            url: None,
             resolved: true,
+            ..AppEvent::new(id, key, text)
         })
     }
 
-    /// Appends any event, and returns its number.
+    /// Appends any event, such as one for one person, and returns its number.
     pub fn append(&self, event: AppEvent) -> u64 {
         let mut inner = self.lock();
         inner.last += 1;

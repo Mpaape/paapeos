@@ -648,3 +648,45 @@ async fn what_needs_attention_is_told_to_who_reads_its_source() {
     notifier.catch_up().await.unwrap();
     assert_eq!(unread_ids(&notifier, "bo").await, [5, 3]);
 }
+
+/// ADR 86: who was let in is told, and can be undone, for a day. Devices that
+/// ask meanwhile, each of which is told too, do not push it out.
+#[tokio::test]
+async fn whoever_was_let_in_today_stays_among_the_notices() {
+    let store = Arc::new(MemoryStore::default());
+    let bus = bus(&store, 100, 1).await;
+    let notifier = house(&store, &bus, "").await;
+    let notice = |event: serde_json::Value| serde_json::from_value::<EventKind>(event).unwrap();
+    let let_in = notice(serde_json::json!({
+        "kind": "device_admitted", "approval": "a1", "subject": "Access approved",
+        "text": "Access approved for Ana", "by": "ops", "device": "Firefox", "from": "ops",
+    }));
+    notifier.tell_operators(let_in, 1).await.unwrap();
+    for at in 0..NOTIFICATIONS_KEPT as u64 {
+        let asks = notice(serde_json::json!({
+            "kind": "device_asking", "text": "Firefox requests access", "device": "Firefox",
+            "from": "192.0.2.7",
+        }));
+        notifier.tell_operators(asks, 2 + at).await.unwrap();
+    }
+    let (kept, _) = notifier
+        .list("ops", false, NOTIFICATIONS_KEPT)
+        .await
+        .unwrap();
+    let there = |one: &Notification| matches!(one.event.kind, EventKind::DeviceAdmitted { .. });
+    assert!(kept.iter().any(there), "{} others", kept.len());
+}
+
+/// What leaves the server for a user goes to them, and never to somebody whose
+/// name is the first half of theirs.
+#[test]
+fn the_name_of_a_centre_loses_its_generation_and_nothing_else() {
+    for (key, name) in [
+        ("ana", "ana"),
+        ("ana#7", "ana"),
+        ("ana#ext", "ana#ext"),
+        ("ana#ext#7", "ana#ext"),
+    ] {
+        assert_eq!(owner_name(key), name, "{key}");
+    }
+}

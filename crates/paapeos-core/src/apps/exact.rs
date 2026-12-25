@@ -1,0 +1,315 @@
+//! Values that are exact (ADR 87, part 2): a calendar day without an hour or
+//! a zone, and a number that is never a floating-point one, which has no
+//! `0.1`. The calendar is `jiff`'s and the numbers `rust_decimal`'s; what is
+//! here is the one form each has on the wire.
+
+use jiff::civil;
+use rust_decimal::Decimal as Exact;
+use std::cmp::Ordering;
+use std::fmt;
+
+/// The most digits of a number before its decimal mark.
+pub const WHOLE_DIGITS_MAX: usize = 12;
+/// The most digits of a number after its decimal mark.
+pub const PLACES_MAX: u8 = 6;
+
+/// A calendar day that exists, from the year 1 to 9999.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub struct Date(civil::Date);
+
+impl fmt::Display for Date {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        self.0.fmt(f)
+    }
+}
+
+/// The day `text` names as `YYYY-MM-DD`, when that day exists.
+///
+/// # Examples
+///
+/// ```
+/// use paapeos_core::apps::exact::date;
+///
+/// assert!(date("2028-02-29").is_some());
+/// assert!(date("2027-02-29").is_none());
+/// assert!(date("2027-2-3").is_none());
+/// assert!(date("2027-02-03T10:00").is_none());
+/// ```
+#[must_use]
+pub fn date(text: &str) -> Option<Date> {
+    let day: civil::Date = text.parse().ok()?;
+    // It also reads other ways to write a day: only this one is a value.
+    (day.year() > 0 && day.to_string() == text).then_some(Date(day))
+}
+
+/// A number as its text, with what it is worth.
+#[derive(Debug, Clone)]
+pub struct Decimal {
+    text: String,
+    value: Exact,
+}
+
+impl Decimal {
+    /// The number `text` writes: an optional `-`, 1 to
+    /// [`WHOLE_DIGITS_MAX`] digits, and after a dot at most `places` more.
+    /// `places` is a limit and not a format: `12` is a good amount.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use paapeos_core::apps::exact::Decimal;
+    ///
+    /// assert_eq!(Decimal::read("1.5", 2), Decimal::read("1.50", 2));
+    /// assert!(Decimal::read("1.505", 2).is_none());
+    /// assert!(Decimal::read("1,5", 2).is_none());
+    /// ```
+    #[must_use]
+    pub fn read(text: &str, places: u8) -> Option<Decimal> {
+        let unsigned = text.strip_prefix('-').unwrap_or(text);
+        let (whole, after) = match unsigned.split_once('.') {
+            Some((whole, after)) => (whole, Some(after)),
+            None => (unsigned, None),
+        };
+        let written = |digits: &str, max: usize| {
+            (1..=max).contains(&digits.len()) && digits.bytes().all(|b| b.is_ascii_digit())
+        };
+        let places = usize::from(places.min(PLACES_MAX));
+        let formed =
+            written(whole, WHOLE_DIGITS_MAX) && after.is_none_or(|after| written(after, places));
+        let value = Exact::from_str_exact(text).ok().filter(|_| formed)?;
+        Some(Decimal {
+            text: text.to_string(),
+            value,
+        })
+    }
+
+    /// As it was written, with a dot.
+    #[must_use]
+    pub fn as_str(&self) -> &str {
+        &self.text
+    }
+
+    /// Whether it is above zero.
+    #[must_use]
+    pub fn is_positive(&self) -> bool {
+        self.value > Exact::ZERO
+    }
+
+    /// Whether it is a whole number of `step`s from `from`, or from zero.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use paapeos_core::apps::exact::Decimal;
+    ///
+    /// let number = |text| Decimal::read(text, 2).unwrap();
+    /// assert!(number("0.3").on_step(None, &number("0.1")));
+    /// assert!(!number("12").on_step(Some(&number("5")), &number("5")));
+    /// ```
+    #[must_use]
+    pub fn on_step(&self, from: Option<&Decimal>, step: &Decimal) -> bool {
+        let start = from.map_or(Exact::ZERO, |from| from.value);
+        step.is_positive() && ((self.value - start) % step.value).is_zero()
+    }
+}
+
+impl PartialEq for Decimal {
+    fn eq(&self, other: &Decimal) -> bool {
+        self.value == other.value
+    }
+}
+
+impl Eq for Decimal {}
+
+impl PartialOrd for Decimal {
+    fn partial_cmp(&self, other: &Decimal) -> Option<Ordering> {
+        Some(self.cmp(other))
+    }
+}
+
+impl Ord for Decimal {
+    fn cmp(&self, other: &Decimal) -> Ordering {
+        self.value.cmp(&other.value)
+    }
+}
+
+impl fmt::Display for Decimal {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(&self.text)
+    }
+}
+
+/// Why a number a person typed cannot be read as one.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Written {
+    /// It has a second mark, or a mark of thousands: which one is the
+    /// decimal is a guess.
+    Grouped,
+}
+
+/// What a person typed as a number, as the wire wants it: a comma or a dot,
+/// the one mark it has, is a dot, and spaces around it go. What is no number
+/// comes back as it is, for the parameter to refuse.
+///
+/// # Errors
+///
+/// [`Written::Grouped`].
+///
+/// # Examples
+///
+/// ```
+/// use paapeos_core::apps::exact::{written, Written};
+///
+/// assert_eq!(written(" 1,5 ").unwrap(), "1.5");
+/// assert_eq!(written("1.5").unwrap(), "1.5");
+/// assert_eq!(written("1.234,5"), Err(Written::Grouped));
+/// ```
+pub fn written(text: &str) -> Result<String, Written> {
+    let text = text.trim();
+    let marks = text.matches([',', '.']).count();
+    // Thousands are also written apart by a space, thin or not, or by an
+    // apostrophe, straight or curved.
+    let apart = |c: char| c.is_whitespace() || matches!(c, '\'' | '\u{2019}' | '_');
+    let numeric = text
+        .chars()
+        .all(|c| c.is_ascii_digit() || matches!(c, '-' | ',' | '.') || apart(c));
+    if numeric && (marks > 1 || text.contains(apart)) {
+        return Err(Written::Grouped);
+    }
+    Ok(if numeric {
+        text.replace(',', ".")
+    } else {
+        text.to_string()
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_day_exists_or_is_none() {
+        for good in [
+            "2027-01-31",
+            "2028-02-29",
+            "2000-02-29",
+            "1950-06-01",
+            "1600-02-29",
+            "0001-01-01",
+            "9999-12-31",
+        ] {
+            assert_eq!(date(good).map(|day| day.to_string()).as_deref(), Some(good));
+        }
+        for bad in [
+            "2027-02-30",
+            "2027-02-29",
+            "1900-02-29",
+            "2027-04-31",
+            "2027-2-3",
+            "2027-13-01",
+            "2027-00-10",
+            "2027-01-00",
+            "0000-01-01",
+            "2027-01-01T00:00",
+            "2027-01-01 ",
+            " 2027-01-01",
+            "2027/01/01",
+            "01-01-2027",
+            "+027-01-01",
+            "2027-+1-01",
+            "202\u{0967}-01",
+            "",
+        ] {
+            assert_eq!(date(bad), None, "{bad}");
+        }
+        assert!(date("2026-12-31") < date("2027-01-01"));
+        assert!(date("2027-01-31") < date("2027-02-01"));
+    }
+
+    #[test]
+    fn a_number_is_its_digits() {
+        for (text, places) in [
+            ("0", 0),
+            ("12", 2),
+            ("1234.50", 2),
+            ("-3.5", 1),
+            ("999999999999.999999", 6),
+            ("-999999999999.999999", 6),
+            ("007", 0),
+        ] {
+            let read = Decimal::read(text, places).unwrap_or_else(|| panic!("{text}"));
+            assert_eq!(read.as_str(), text);
+        }
+        for (text, places) in [
+            ("", 2),
+            ("-", 2),
+            (".5", 2),
+            ("5.", 2),
+            ("1.234", 2),
+            ("1.2", 0),
+            ("1,2", 2),
+            ("+1", 2),
+            ("1e3", 2),
+            ("NaN", 2),
+            ("inf", 2),
+            ("1 000", 2),
+            ("1.2.3", 6),
+            ("--1", 2),
+            ("1234567890123", 2),
+            ("1.1234567", 6),
+            ("1.1234567", 9),
+            ("\u{0661}", 2),
+        ] {
+            assert!(Decimal::read(text, places).is_none(), "{text}");
+        }
+    }
+
+    #[test]
+    fn numbers_are_compared_as_whole_ones() {
+        let number = |text| Decimal::read(text, 6).unwrap();
+        assert_eq!(number("0.1"), number("0.100000"));
+        assert_eq!(number("-0"), number("0"));
+        assert!(number("999999999999.999998") < number("999999999999.999999"));
+        assert!(number("-1.5") < number("-1.4"));
+        // As floating point, 0.3 is not three steps of 0.1.
+        assert!(number("0.3").on_step(None, &number("0.1")));
+        assert!(number("70.2").on_step(Some(&number("30.1")), &number("0.1")));
+        assert!(number("-10").on_step(Some(&number("5")), &number("5")));
+        assert!(!number("70.25").on_step(Some(&number("30")), &number("0.1")));
+        assert!(!number("1").on_step(None, &number("0")));
+        assert!(number("999999999999").on_step(Some(&number("-999999999999")), &number("2")));
+        assert!(number("0.000001").is_positive() && !number("-0.0").is_positive());
+    }
+
+    #[test]
+    fn what_was_typed_has_one_mark() {
+        for (typed, wire) in [
+            ("1,5", "1.5"),
+            ("1.5", "1.5"),
+            (" 12 ", "12"),
+            ("-3,25", "-3.25"),
+            ("1.234", "1.234"),
+            ("\u{a0}7", "7"),
+            // Not a number: refused by the parameter, not read here.
+            ("abc", "abc"),
+            ("R$ 5,00", "R$ 5,00"),
+            ("1,5 kg", "1,5 kg"),
+            ("", ""),
+        ] {
+            assert_eq!(written(typed).as_deref(), Ok(wire), "{typed}");
+        }
+        for grouped in [
+            "1.234,5",
+            "1,234.5",
+            "1.234.567",
+            "1 234",
+            "1\u{a0}234,50",
+            "1\u{202f}234",
+            "1'234",
+            "1\u{2019}234.50",
+            "1,,5",
+        ] {
+            assert_eq!(written(grouped), Err(Written::Grouped), "{grouped}");
+        }
+    }
+}

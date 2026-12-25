@@ -2,7 +2,7 @@
 
 use paapeos_core::access::Level;
 use paapeos_core::api::actions::{ActionParam, ActionSource, ActionSpec};
-use paapeos_core::apps::{app_action_id, ActionDeclaration, InstalledApp, ParamKind};
+use paapeos_core::apps::{app_action_id, ActionDeclaration, InstalledApp, Param, ParamKind};
 use paapeos_core::model::Role;
 use serde_json::json;
 
@@ -94,6 +94,8 @@ pub const STUDY_DELETE_CARD: &str = "study_delete_card";
 pub const NOTIFICATIONS_READ: &str = "notifications_read";
 /// What the caller chooses to be told of.
 pub const NOTIFICATIONS_CHOOSE: &str = "notifications_choose";
+/// What the caller chooses to be told of one installed app.
+pub const NOTIFICATIONS_CHOOSE_APP: &str = "notifications_choose_app";
 /// Keep a program of an index for the house's devices (ADR 59).
 pub const UPDATES_KEEP: &str = "updates_keep";
 /// Stop keeping a program.
@@ -1178,6 +1180,19 @@ pub fn native() -> Vec<ActionSpec> {
         }
         .spec(),
         Native {
+            params: vec![
+                text("app", 64, "The installed app's id"),
+                choice("news", &["yes", "no"], "What the app tells everybody who may see it").optional(),
+                choice("mine", &["yes", "no"], "What the app tells the caller alone; it needs the app's notify grant").optional(),
+            ],
+            ..Native::own(
+                NOTIFICATIONS_CHOOSE_APP,
+                "Choose what an app may tell you",
+                "Turn on or off what the caller is told of one installed app: its news, and its notices for the caller alone, which nobody else can read. One left out stays as it is. Refused for what the app does not offer the caller. Use it only when the person asked.",
+            )
+        }
+        .spec(),
+        Native {
             confirm: Some("Keep {key} of the index {index} for the network's devices? An index that is not signed is trusted only for its address and the sums it gives."),
             params: vec![
                 text("index", 64, "The index's id, as GET /api/v1/updates lists it"),
@@ -1348,6 +1363,48 @@ pub fn native() -> Vec<ActionSpec> {
     .collect()
 }
 
+/// What a parameter of an app's action is: its label, and for a value whose
+/// form is not plain from its type, that form.
+fn described(param: &Param) -> String {
+    let label = param.label.clone().unwrap_or_default();
+    let mut form = match param.kind {
+        ParamKind::Choice if param.offers_options() => {
+            "one of the values the app offers in its form".to_string()
+        }
+        ParamKind::Date => "a day as text, YYYY-MM-DD".to_string(),
+        ParamKind::Decimal | ParamKind::Amount => {
+            format!(
+                "a number as text with a dot, at most {} digits after it",
+                param.places()
+            )
+        }
+        ParamKind::Photo | ParamKind::File => {
+            return format!(
+                "{label}{}the app's handle for a file of up to {} MB that was sent before",
+                if label.is_empty() { "" } else { ": " },
+                param.max_megabytes()
+            );
+        }
+        _ => return label,
+    };
+    for (word, value) in [
+        ("of", &param.currency),
+        ("in", &param.unit),
+        ("from", &param.from),
+        ("to", &param.to),
+        ("in steps of", &param.step),
+    ] {
+        if let Some(value) = value {
+            form.push_str(&format!(", {word} {value}"));
+        }
+    }
+    if label.is_empty() {
+        form
+    } else {
+        format!("{label}: {form}")
+    }
+}
+
 /// The action `action` of `app`. Its texts are the app's own: untrusted.
 /// Without a `confirm`, it is one that runs without a question
 /// ([`asks`](crate::apps::asks)).
@@ -1369,7 +1426,7 @@ pub fn app_action(app: &InstalledApp, action: &ActionDeclaration) -> ActionSpec 
             .map(|param| ActionParam {
                 name: param.name.as_str().to_string(),
                 kind: param.kind,
-                description: param.label.clone().unwrap_or_default(),
+                description: described(param),
                 required: param.required,
                 max_length: (param.kind == ParamKind::String).then(|| param.max_length()),
                 minimum: param.minimum,

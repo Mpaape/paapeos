@@ -21,6 +21,7 @@ paapeos-core.workspace = true
 percent-encoding = "2"
 serde.workspace = true
 serde_json.workspace = true
+data-encoding = { version = "2", default-features = false, features = ["alloc"] }
 sha2.workspace = true
 # The settings overlay is merged over the file's TOML (ADR 30).
 toml.workspace = true
@@ -43,6 +44,8 @@ tempfile.workspace = true
 p256 = { version = "0.14", default-features = false, features = ["getrandom"] }
 rsa = { version = "0.10", default-features = false, features = ["getrandom"] }
 paapeos-store.workspace = true
+# What a log would hold of a file that went through.
+tracing-subscriber.workspace = true
 toml.workspace = true
 serde_json.workspace = true
 # Time that the tests move forward themselves (a read left idle).

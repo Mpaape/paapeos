@@ -370,7 +370,12 @@ impl Service {
             delivery: 0,
             place: message.place.clone(),
         };
-        let listed = || notifier.tell_one(centre, notice, time::now_unix());
+        let listed = || async {
+            notifier
+                .tell_one(centre, notice, time::now_unix())
+                .await
+                .map(|_| ())
+        };
         let Some(comms) = &self.comms else {
             return listed().await;
         };

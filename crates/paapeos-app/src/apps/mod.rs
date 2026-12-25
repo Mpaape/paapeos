@@ -15,19 +15,25 @@
 //!   key that is its own for them ([`person_key`], ADR 14), and may read back
 //!   only the capabilities it was granted, with the secret it shares with the
 //!   core.
+//! - **One person** may be told something by an app, once they said yes to it
+//!   themselves; nobody else can read it ([`PersonalNotices`]).
 //! - **Time** ([`Apps::tick`]) checks the health of each app that offers it
 //!   and reads the events of each app that declares them.
 //!
 //! Everything an app sends is untrusted data: see [`screen_blocks`].
 
 mod acts;
+mod files;
 mod forms;
+mod notices;
 mod sanitize;
 #[cfg(test)]
 mod tests;
 
 pub use acts::{asks, is_personal, Question};
-pub use forms::{sent_values, Filled};
+pub use files::{AppPicture, FileFor, FILES_AT_A_TIME, PICTURE_MAX, PIECE_MAX};
+pub use forms::{exact_text, sent_values, Filled};
+pub use notices::{AppChoice, PersonalNotices, PERSONAL_NOTICES_MAX};
 pub use sanitize::{
     clean, clean_to, screen_blocks, Reader, Unreadable, BLOCKS_MAX, BUTTONS_MAX, CARDS_MAX,
     COLUMNS_MAX, FORMS_MAX, POINTS_MAX, ROWS_MAX, SCREEN_MAX_BYTES, SMALL_LIST_MAX, TEXT_MAX_BYTES,
@@ -166,6 +172,10 @@ pub struct AppsTick {
     pub changed: usize,
     /// Events read from apps and published.
     pub events: usize,
+    /// Notices for one person that were given to them.
+    pub told: usize,
+    /// Notices for one person that reached nobody, whatever the reason.
+    pub dropped: usize,
 }
 
 /// The apps' use cases. Built by the composition root over the store, the
@@ -176,6 +186,8 @@ pub struct Apps {
     audit: Arc<dyn AuditLog>,
     client: Option<Arc<dyn AppClient>>,
     events: Option<Arc<dyn EventSink>>,
+    /// Where an app tells one person something.
+    private: Option<Arc<PersonalNotices>>,
     clock: Arc<dyn Clock>,
     settings: AppsSettings,
     throttle: Arc<Throttle>,
@@ -193,6 +205,8 @@ pub struct Apps {
     /// Whether who changes these apps changes only the ones they see: a
     /// program that does not administer the server.
     seen_only: bool,
+    /// Files and pictures on their way.
+    passing: files::Passing,
 }
 
 /// Who a widget's answer was made for, as far as the app was told.
@@ -301,6 +315,7 @@ impl Apps {
             audit,
             client: None,
             events: None,
+            private: None,
             clock,
             settings,
             throttle: Arc::default(),
@@ -310,6 +325,7 @@ impl Apps {
             visible: Visible::default(),
             salt: Arc::default(),
             seen_only: false,
+            passing: files::Passing::default(),
         }
     }
 
@@ -341,6 +357,14 @@ impl Apps {
     #[must_use]
     pub fn with_events(mut self, events: Arc<dyn EventSink>) -> Apps {
         self.events = Some(events);
+        self
+    }
+
+    /// Lets an app tell one person something, through `notices`. Without it,
+    /// an event for one person reaches nobody.
+    #[must_use]
+    pub fn with_personal_notices(mut self, notices: PersonalNotices) -> Apps {
+        self.private = Some(Arc::new(notices));
         self
     }
 
@@ -1467,6 +1491,11 @@ impl Apps {
         match removed {
             Ok(true) => {
                 self.forget(current.app.id());
+                if let Some(private) = &self.private {
+                    if let Err(error) = private.forget(current.app.id()).await {
+                        tracing::warn!(app = %current.app.id(), %error, "who chose the notices of a removed app is still kept");
+                    }
+                }
                 self.publish(EventKind::AppRemoved {
                     app: current.app.id().clone(),
                     actor: actor.name.clone(),
@@ -1610,6 +1639,45 @@ impl Apps {
         Ok(person_key(&salt, app, owner))
     }
 
+    /// What reaches the app of `record`, when its address is still allowed,
+    /// and the key it is told for the person whose storage key is `owner`.
+    async fn reached(
+        &self,
+        record: &AppRecord,
+        owner: Option<&str>,
+    ) -> Result<(&Arc<dyn AppClient>, Option<String>), ProviderError> {
+        let client = self.client.as_ref().ok_or_else(|| {
+            ProviderError::Unsupported("this server has no client for apps served over HTTP".into())
+        })?;
+        // The allowed hosts are checked on every call, so an address that
+        // was taken out of the list is not contacted any more.
+        self.allowed(record.app.endpoint.as_deref().unwrap_or_default())
+            .map_err(|refusal| ProviderError::Invalid(refusal.message))?;
+        let person = match owner {
+            Some(owner) => Some(self.person_for(record.app.id(), owner).await?),
+            None => None,
+        };
+        Ok((client, person))
+    }
+
+    /// How the app of `record` is told of a call made for `actor`.
+    fn call_of<'a>(
+        record: &'a AppRecord,
+        lang: &'a str,
+        actor: Option<&'a Principal>,
+        person: Option<&'a str>,
+        request_id: &'a str,
+    ) -> AppCall<'a> {
+        AppCall {
+            endpoint: record.app.endpoint.as_deref().unwrap_or_default(),
+            secret: Some(&record.secret),
+            lang,
+            actor,
+            person,
+            request_id,
+        }
+    }
+
     /// Asks the app of `record` for `actor`, telling it the key of the person
     /// whose storage key is `owner`, when the call is made for one.
     async fn call(
@@ -1620,26 +1688,8 @@ impl Apps {
         request_id: &str,
         request: AppRequest<'_>,
     ) -> Result<Vec<u8>, ProviderError> {
-        let client = self.client.as_ref().ok_or_else(|| {
-            ProviderError::Unsupported("this server has no client for apps served over HTTP".into())
-        })?;
-        let endpoint = record.app.endpoint.as_deref().unwrap_or_default();
-        // The allowed hosts are checked on every call, so an address that
-        // was taken out of the list is not contacted any more.
-        self.allowed(endpoint)
-            .map_err(|refusal| ProviderError::Invalid(refusal.message))?;
-        let person = match owner {
-            Some(owner) => Some(self.person_for(record.app.id(), owner).await?),
-            None => None,
-        };
-        let call = AppCall {
-            endpoint,
-            secret: Some(&record.secret),
-            lang,
-            actor,
-            person: person.as_deref(),
-            request_id,
-        };
+        let (client, person) = self.reached(record, owner).await?;
+        let call = Self::call_of(record, lang, actor, person.as_deref(), request_id);
         tokio::time::timeout(self.settings.limit, client.ask(call, request))
             .await
             .unwrap_or_else(|_| {
@@ -2392,7 +2442,10 @@ impl Apps {
                     .entry(record.app.id().clone())
                     .or_default()
                     .1 = now + EVENTS_INTERVAL;
-                report.events += self.read_events(record.app.id()).await?;
+                let read = self.read_events(record.app.id()).await?;
+                report.events += read.events;
+                report.told += read.told;
+                report.dropped += read.dropped;
             }
         }
         Ok(report)
@@ -2461,10 +2514,12 @@ impl Apps {
         )))
     }
 
-    /// Reads one page of an app's events and publishes them.
-    async fn read_events(&self, id: &AppId) -> Result<usize, AppError> {
+    /// Reads one page of an app's events, publishes those that are for
+    /// everybody and tells each of the others to its person.
+    async fn read_events(&self, id: &AppId) -> Result<AppsTick, AppError> {
+        let mut read = AppsTick::default();
         let Some(record) = self.store.app(id).await.map_err(unavailable)? else {
-            return Ok(0);
+            return Ok(read);
         };
         let after = record.app.events_cursor.clone().unwrap_or_default();
         let Ok(bytes) = self
@@ -2477,22 +2532,24 @@ impl Apps {
             )
             .await
         else {
-            return Ok(0);
+            return Ok(read);
         };
-        let Some((events, next)) = read_app_events(&record.app, &bytes) else {
-            return Ok(0);
+        let Some(page) = read_app_events(&record.app, &bytes) else {
+            return Ok(read);
         };
-        let count = events.len();
+        read.events = page.events.len();
         // The cursor moves first: an event is published at most once, and
         // a page that cannot be kept is asked again.
-        if next != record.app.events_cursor {
-            self.change(id, |app| app.events_cursor.clone_from(&next))
+        if page.next != record.app.events_cursor {
+            self.change(id, |app| app.events_cursor.clone_from(&page.next))
                 .await?;
         }
-        for event in events {
+        for event in page.events {
             self.publish(event).await;
         }
-        Ok(count)
+        let given = self.tell_people(&record, &page.personal).await;
+        (read.told, read.dropped) = (given.told, given.dropped);
+        Ok(read)
     }
 }
 
@@ -2555,6 +2612,15 @@ fn new_secret() -> Result<String, String> {
     ))
 }
 
+/// What is said to whoever asks for an action without the file it needs: MCP
+/// and the catalog carry no bytes.
+#[must_use]
+pub(crate) fn file_not_given(name: &str) -> String {
+    format!(
+        "{name} is a file, which is sent from a form of paapeOS or with `paapeos actions run --file`: a program that only calls actions cannot send it"
+    )
+}
+
 /// The parameters, checked against their declaration: no unknown name,
 /// every required one, each of its type and within its bounds.
 fn check_params(
@@ -2563,10 +2629,15 @@ fn check_params(
 ) -> Result<Map<String, Value>, AppRefusal> {
     declared.check_params(given, Given::All).map_err(|problem| {
         let name = clean_to(problem.param(), 64);
+        let is_file = declared
+            .params
+            .iter()
+            .any(|param| param.kind.is_file() && param.name.as_str() == name);
         AppRefusal {
             kind: AppRefusalKind::Invalid,
             message: match problem {
                 ParamProblem::Undeclared(_) => ParamProblem::Undeclared(name.clone()).to_string(),
+                ParamProblem::Missing(_) if is_file => file_not_given(&name),
                 known => known.to_string(),
             },
             field: Some(format!("params.{name}")),
@@ -2598,7 +2669,7 @@ fn audit_target(declared: &ActionDeclaration, params: &Map<String, Value>, id: &
     };
     let mut target = template.clone();
     for param in &declared.params {
-        let value = if param.audited {
+        let value = if param.is_audited() {
             match params.get(param.name.as_str()) {
                 Some(Value::String(text)) => clean_to(text, 100),
                 Some(other) => other.to_string(),
@@ -2754,12 +2825,37 @@ struct AppEventIn {
     url: Option<String>,
     #[serde(default)]
     resolved: bool,
+    /// The key of the one person it is for. An event that has the member at
+    /// all, also as `null`, is for one person: it is never published.
+    #[serde(default, deserialize_with = "of_a_person")]
+    person: Option<String>,
+    /// The widget with `placement = "screen"` it leads to.
+    #[serde(default)]
+    screen: Option<String>,
+    /// Which thing of that screen.
+    #[serde(default)]
+    item: Option<String>,
+}
+
+fn of_a_person<'de, D: serde::Deserializer<'de>>(value: D) -> Result<Option<String>, D::Error> {
+    Option::deserialize(value).map(|key: Option<String>| Some(key.unwrap_or_default()))
+}
+
+/// What a page of an app's events holds.
+struct EventsRead {
+    /// Those for everybody who may see the app.
+    events: Vec<EventKind>,
+    /// Those for one person, as they came.
+    personal: Vec<AppEventIn>,
+    /// The cursor to ask with next.
+    next: Option<String>,
 }
 
 /// An app's events page, read as untrusted data: declared ids only, at
 /// most [`EVENTS_PER_CALL`], texts cut, addresses only when `http` or
-/// `https`, and the next cursor when it is short printable text.
-fn read_app_events(app: &InstalledApp, bytes: &[u8]) -> Option<(Vec<EventKind>, Option<String>)> {
+/// `https`, and the next cursor when it is short printable text. One that
+/// names a person is kept apart.
+fn read_app_events(app: &InstalledApp, bytes: &[u8]) -> Option<EventsRead> {
     if bytes.len() > SMALL_ANSWER_MAX {
         return None;
     }
@@ -2767,11 +2863,14 @@ fn read_app_events(app: &InstalledApp, bytes: &[u8]) -> Option<(Vec<EventKind>, 
     let next = page
         .next
         .filter(|next| next.len() <= CURSOR_MAX && !next.chars().any(char::is_control));
-    let events: Vec<EventKind> = page
+    let (personal, events): (Vec<AppEventIn>, Vec<AppEventIn>) = page
         .events
         .into_iter()
         .take(EVENTS_PER_CALL)
         .filter_map(|value| serde_json::from_value::<AppEventIn>(value).ok())
+        .partition(|event| event.person.is_some());
+    let events: Vec<EventKind> = events
+        .into_iter()
         .filter_map(|event| {
             let declared = app.manifest.event(event.id.as_str())?;
             Some(EventKind::AppEvent {
@@ -2787,8 +2886,13 @@ fn read_app_events(app: &InstalledApp, bytes: &[u8]) -> Option<(Vec<EventKind>, 
         .collect();
     // Events come with a cursor that moves past them; without one, the same
     // page would be read, and published, again every minute.
-    if !events.is_empty() && (next.is_none() || next == app.events_cursor) {
+    let some = !events.is_empty() || !personal.is_empty();
+    if some && (next.is_none() || next == app.events_cursor) {
         return None;
     }
-    Some((events, next.or_else(|| app.events_cursor.clone())))
+    Some(EventsRead {
+        events,
+        personal,
+        next: next.or_else(|| app.events_cursor.clone()),
+    })
 }

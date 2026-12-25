@@ -7,11 +7,13 @@ use super::sanitize::{clean, clean_to, label_of, marked, own_call, Reader};
 use super::{lock, Apps, AskedFor, Reach};
 use crate::screens::Texts;
 use paapeos_core::api::apps::ActionDone;
+use paapeos_core::apps::exact::written;
 use paapeos_core::apps::{
-    ActionDeclaration, AppRecord, BlockKind, Given, Param, ParamKind, FIELD_PREFIX,
+    is_own_id, ActionDeclaration, AppRecord, BlockKind, ExactProblem, Given, Param, ParamKind,
+    FIELD_PREFIX, OPTIONS_MAX, OPTION_MAX,
 };
 use paapeos_core::presentation::forms::Values;
-use paapeos_core::presentation::ui::{Block, Command, Field, FieldKind, Screen, Target};
+use paapeos_core::presentation::ui::{Block, Choice, Command, Field, FieldKind, Screen, Target};
 use serde_json::{Map, Value};
 
 /// The most bytes of a field's hint.
@@ -29,16 +31,24 @@ pub(super) struct Sent<'a> {
 
 /// The form `sent` as the core draws it for `reader`, or `None` when it is
 /// not for an action they may run, or for a dangerous one, or when a value
-/// that must be given can be asked by no field.
+/// that must be given can be asked by no field, or is one of the app's own
+/// things and it offers none.
 pub(super) fn form(sent: &Sent<'_>, reader: &Reader<'_>) -> Option<Block> {
     let (declared, command) = own_call(sent.command, Given::Fixed, reader)?;
     let mut fields = asked(declared, &command, reader.tx)?;
     for (param, field) in &mut fields {
-        let Some(own) = sent
+        let own = sent
             .fields
             .iter()
-            .find(|own| param.name.as_str() == own.name)
-        else {
+            .find(|own| param.name.as_str() == own.name);
+        if param.offers_options() {
+            let options = options(own.map(|own| &own.kind));
+            if options.is_empty() && param.required {
+                return None;
+            }
+            field.kind = FieldKind::Choice { options };
+        }
+        let Some(own) = own else {
             continue;
         };
         field.value = offered(param, &own.value);
@@ -47,7 +57,7 @@ pub(super) fn form(sent: &Sent<'_>, reader: &Reader<'_>) -> Option<Block> {
             .as_deref()
             .map(|hint| clean_to(hint, HINT_MAX))
             .filter(|hint| !hint.trim().is_empty());
-        if param.kind == ParamKind::Choice {
+        if param.kind == ParamKind::Choice && !param.offers_options() {
             relabel(&mut field.kind, &own.kind);
         }
     }
@@ -122,6 +132,10 @@ fn named(fields: Vec<(&Param, Field)>) -> Vec<Field> {
 /// The value an app fills a field with; empty when the parameter does not
 /// take it.
 fn offered(param: &Param, value: &str) -> String {
+    // A file is what a person sends, never what the app says they sent.
+    if param.kind.is_file() {
+        return String::new();
+    }
     if param.kind == ParamKind::String {
         // Without the mark of a cut text: it would be part of the value.
         return clean_to(value, usize::MAX)
@@ -140,6 +154,32 @@ fn offered(param: &Param, value: &str) -> String {
     } else {
         String::new()
     }
+}
+
+/// The choices the app offers, each with a value of the form of an id, no two
+/// alike: at most [`OPTIONS_MAX`]. One without words shows its value.
+fn options(sent: Option<&FieldKind>) -> Vec<Choice> {
+    let Some(FieldKind::Choice { options }) = sent else {
+        return Vec::new();
+    };
+    let mut kept: Vec<Choice> = Vec::new();
+    for option in options {
+        if kept.len() == OPTIONS_MAX {
+            break;
+        }
+        let twice = kept.iter().any(|before| before.value == option.value);
+        if twice || !is_own_id(&option.value, OPTION_MAX) {
+            continue;
+        }
+        let label = clean_to(&option.label, CHOICE_MAX);
+        let label = if label.trim().is_empty() {
+            option.value.clone()
+        } else {
+            label
+        };
+        kept.push(Choice::new(&option.value, label));
+    }
+    kept
 }
 
 /// The app's own words for the choices it declared; one it says nothing of
@@ -167,6 +207,12 @@ fn problem(param: &Param, value: Option<&Value>, tx: &Texts<'_>) -> Option<Strin
     if param.accepts(value) {
         return None;
     }
+    if let Some(problem) = value
+        .as_str()
+        .and_then(|text| exact_problem(param, text, tx))
+    {
+        return Some(problem);
+    }
     Some(match (param.kind, param.minimum, param.maximum) {
         (ParamKind::String, ..) => tx
             .t("form.text")
@@ -179,6 +225,64 @@ fn problem(param: &Param, value: Option<&Value>, tx: &Texts<'_>) -> Option<Strin
         (ParamKind::Choice | ParamKind::Boolean, ..) => tx.t("form.choice"),
         _ => tx.t("form.invalid"),
     })
+}
+
+/// What is wrong with a day, a number or an amount; `None` for any other
+/// type.
+fn exact_problem(param: &Param, text: &str, tx: &Texts<'_>) -> Option<String> {
+    let problem = param.exact_problem(text)?;
+    let day = param.kind == ParamKind::Date;
+    // A bound is said with the reader's own mark; a day is written as sent.
+    let said = |bound: &Option<String>| {
+        let bound = bound.clone().unwrap_or_default();
+        if day {
+            bound
+        } else {
+            bound.replace('.', &tx.t("number.mark"))
+        }
+    };
+    Some(match problem {
+        ExactProblem::Form if day => tx.t("form.date"),
+        ExactProblem::Form if written(text).is_err() => tx.t("form.grouped"),
+        ExactProblem::Form if param.places() == 0 => tx.t("form.whole_number"),
+        ExactProblem::Form => tx
+            .t("form.decimal")
+            .replace("{places}", &param.places().to_string()),
+        ExactProblem::Step => tx.t("form.step").replace("{step}", &said(&param.step)),
+        ExactProblem::Outside => {
+            let key = match (&param.from, &param.to, day) {
+                (Some(_), None, true) => "form.date_from",
+                (None, _, true) => "form.date_to",
+                (Some(_), Some(_), true) => "form.date_range",
+                (Some(_), None, false) => "form.least",
+                (None, _, false) => "form.most",
+                (Some(_), Some(_), false) => "form.range",
+            };
+            tx.t(key)
+                .replace("{from}", &said(&param.from))
+                .replace("{to}", &said(&param.to))
+                .replace("{min}", &said(&param.from))
+                .replace("{max}", &said(&param.to))
+        }
+    })
+}
+
+/// What a person typed in a field of a day, a number or an amount, as an app
+/// is sent it: a comma or a dot is the decimal mark. What cannot be read stays
+/// as it was typed, for [`Apps::form_again`] to say what is wrong with it.
+/// The one place a sent form's text becomes an exact number.
+///
+/// # Examples
+///
+/// ```
+/// use paapeos_app::apps::exact_text;
+///
+/// assert_eq!(exact_text(" 1,5 "), "1.5");
+/// assert_eq!(exact_text("1.234,5"), "1.234,5");
+/// ```
+#[must_use]
+pub fn exact_text(typed: &str) -> String {
+    written(typed).unwrap_or_else(|_| typed.trim().to_string())
 }
 
 /// The values of a sent form of an app, by the name of the parameter each is
@@ -224,6 +328,9 @@ pub struct Filled<'a> {
     /// What the app answered, when it was asked and said that it failed;
     /// `None` when what was written was refused before that.
     pub answer: Option<&'a ActionDone>,
+    /// The parameter whose file was not sent, and why, in the reader's words:
+    /// nothing else of the form was looked at.
+    pub unsent: Option<(&'a str, &'a str)>,
 }
 
 /// Whether `block` is the form that sends `command`.
@@ -346,6 +453,18 @@ impl Apps {
         for field in fields.iter_mut() {
             let name = field.name.strip_prefix(FIELD_PREFIX).unwrap_or_default();
             field.value = sent.values.get(name).cloned().unwrap_or_default();
+            // What chose among the app's own things is kept, when the app
+            // could not be asked for them again.
+            if let FieldKind::Choice { options } = &mut field.kind {
+                if options.is_empty() && is_own_id(&field.value, OPTION_MAX) {
+                    options.push(Choice::new(&field.value, &field.value));
+                }
+            }
+            // Nothing was asked of the app yet: the file alone is said.
+            if let Some((param, why)) = sent.unsent {
+                field.error = (param == name).then(|| why.to_string());
+                continue;
+            }
             field.error = match sent.answer {
                 Some(answer) => said
                     .clone()

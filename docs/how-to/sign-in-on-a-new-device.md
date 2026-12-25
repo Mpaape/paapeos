@@ -16,8 +16,10 @@ password**: at least 8 characters. Later, or to choose another one, open
 `/password`. It asks for the one you have, unless you signed in within the last
 15 minutes.
 
-**Forgot it?** Come in some other way below, and open `/password` at once. With
-no other way, on the server:
+**Forgot it?** Sign in with the provider or a token and open `/password` at
+once, or choose another one on the server. Being let in by another device is not
+enough: for its first day it asks for the one you have, and on an administrator's
+new device there is none to choose. On the server:
 
 ```sh
 paaped password --user ana
@@ -26,6 +28,10 @@ paaped password --user ana
 In a container, `docker exec -it paapeos paaped password --user ana`; in
 Kubernetes, `kubectl exec -it deploy/paapeos -- paaped password --user ana`. It
 asks for the password twice and shows neither.
+
+**Undo** of an approval also takes back a password that was chosen on the device
+it let in, and ends whatever was signed in to with it. **Revoke** ends one device
+and leaves the password: change it too if somebody else knows it.
 
 After ten wrong attempts in ten minutes from one address, that address waits;
 the page says how long.
@@ -59,9 +65,9 @@ own. **There is one answer**: a wrong code ends the request and lets nobody in.
 
 Within a few seconds the new device is signed in and appears under
 **Devices**. Approved by mistake? Press **Undo** in the line that appears, or in
-the notification, for a day; afterwards, revoke it under **Devices**. That also
-ends what the device approved in turn, and removes the user if the approval
-created them and nothing else is theirs.
+the notification, for a day; afterwards, revoke it under **Devices**. **Undo**
+also ends what the device approved in turn and the credentials it issued, and
+removes the users created that way when nothing else is theirs.
 
 A tablet that a child uses, for one, can be kept from answering: on it, choose
 **This device does not approve requests** under **Devices**.

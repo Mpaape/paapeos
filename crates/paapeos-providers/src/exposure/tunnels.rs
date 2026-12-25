@@ -56,6 +56,10 @@ fn route(name: String, hosts: Vec<String>, mut backends: Vec<String>) -> Route {
         sign_in: None,
         allow_list: Vec::new(),
         client_address: None,
+        asks: Vec::new(),
+        sign_in_by: None,
+        tls: None,
+        may_take: Vec::new(),
     }
 }
 

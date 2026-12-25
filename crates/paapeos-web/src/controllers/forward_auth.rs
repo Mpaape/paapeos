@@ -10,7 +10,7 @@ use super::sso::{moving_on, place, Peer};
 use crate::auth::{Caller, Via};
 use crate::controllers::pages::not_found;
 use crate::{cookie_value, gate_view, page, percent_encode, Shared};
-use axum::extract::{ConnectInfo, Query, Request, State};
+use axum::extract::{ConnectInfo, Query, RawQuery, Request, State};
 use axum::http::{header, HeaderMap, HeaderName, HeaderValue, StatusCode, Uri};
 use axum::middleware::Next;
 use axum::response::{AppendHeaders, IntoResponse, Redirect, Response};
@@ -145,6 +145,23 @@ fn found(to: String) -> Response {
     (StatusCode::FOUND, [(header::LOCATION, to)]).into_response()
 }
 
+/// Where a redirect goes when it is said with a status, below.
+const LOCATION_SAID: &str = "x-forward-auth-location";
+
+/// The `auth_request` of nginx reads only 2xx, 401 and 403, and passes no
+/// redirect on: with `style=status` a redirect is said with 401 and its
+/// address beside, for the proxy's own configuration to send.
+fn told(mut response: Response, as_status: bool) -> Response {
+    if as_status && response.status() == StatusCode::FOUND {
+        *response.status_mut() = StatusCode::UNAUTHORIZED;
+        let headers = response.headers_mut();
+        if let Some(to) = headers.remove(header::LOCATION) {
+            headers.insert(HeaderName::from_static(LOCATION_SAID), to);
+        }
+    }
+    response
+}
+
 /// What an answer needs of the server.
 struct Desk<'a> {
     state: &'a Shared,
@@ -212,6 +229,7 @@ impl<'a> Desk<'a> {
         apps: &ForwardAuth,
         peer: Peer,
         headers: &HeaderMap,
+        as_status: bool,
     ) -> ProviderResult<Response> {
         let request = asked(headers);
         Ok(match apps.about(&request) {
@@ -219,7 +237,7 @@ impl<'a> Desk<'a> {
             About::Insecure {
                 entry,
                 back: Some(back),
-            } => found(Destination { entry, back }.address()),
+            } => told(found(Destination { entry, back }.address()), as_status),
             About::Insecure { entry, back: None } => sign_in_required(&self.base, entry),
             About::Enter { entry, query } if request.method == Some("GET") => {
                 self.enter(entry, query, peer, headers).await?
@@ -236,7 +254,10 @@ impl<'a> Desk<'a> {
                         });
                         yes(told)
                     }
-                    None if page => self.send_to_sign_in(&Destination { entry, back }, headers),
+                    None if page => {
+                        let sent = self.send_to_sign_in(&Destination { entry, back }, headers);
+                        told(sent, as_status)
+                    }
                     None => sign_in_required(&self.base, entry),
                 }
             }
@@ -337,7 +358,15 @@ fn shown(state: &Shared, who: &Principal) -> String {
 
 /// `GET /forward-auth`: whether the request a reverse proxy holds may go on
 /// to its application.
-pub(crate) async fn check(State(state): State<Shared>, peer: Peer, headers: HeaderMap) -> Response {
+pub(crate) async fn check(
+    State(state): State<Shared>,
+    peer: Peer,
+    RawQuery(query): RawQuery,
+    headers: HeaderMap,
+) -> Response {
+    let as_status = query
+        .as_deref()
+        .is_some_and(|query| query.split('&').any(|pair| pair == "style=status"));
     let Some((apps, desk)) = Desk::of(&state) else {
         return no(StatusCode::NOT_FOUND, "not_configured");
     };
@@ -352,7 +381,7 @@ pub(crate) async fn check(State(state): State<Shared>, peer: Peer, headers: Head
     if !trusted {
         return no(StatusCode::FORBIDDEN, "not_a_proxy");
     }
-    match desk.answer(apps, peer, &headers).await {
+    match desk.answer(apps, peer, &headers, as_status).await {
         Ok(response) => response,
         Err(error) => {
             eprintln!("paapeos-web: forward authentication: {error}");

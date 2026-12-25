@@ -131,6 +131,8 @@ impl App for Bookmarks {
 |---|---|---|
 | `screen` | a person opens a widget | `ScreenAnswer::new(blocks)`: only the block kinds the widget declares are kept |
 | `action` | a person who may runs a granted action | `ActionAnswer::succeeded(..)`, `::failed(..)` or `::failed_at(param, ..)`; a retry with the same `request_id` gets the first answer, without calling you again |
+| `file` | a person chose a photograph or a file for a `photo` or a `file` parameter | your own name for it, kept for `caller.person`; the action then has it as `request.file("name")` |
+| `picture` | a person looks at a card with a `picture` | the bytes, for the person whose it is; `AppError::NotFound` for anybody else |
 | `events` | at most once a minute | `EventLog::page(after)`: an `EventLog` keeps the cursor for you |
 | `search` | a person searches | `SearchAnswer`, of the kinds `[search]` declares |
 | `healthy` | the `[health]` path | `true` by default |
@@ -146,6 +148,64 @@ was written in one field is why the action fails, answer
 `ActionAnswer::failed_at("url", "The address must start with https://.")`: the
 sentence is read under that field, with what was written still there. Write it in
 `caller.lang`, for the person who reads it.
+
+### Ask for a date, a number, a file
+
+Beside text, a parameter may be a `date`, a `decimal`, an `amount`, a `choice` whose
+options you offer (`options = "app"`), a `photo` or a `file`
+([their keys](../reference/app-manifest.md#actions)). `request.date("read_by")` and
+`request.decimal("minutes")` give exact values. A number with `from`, `to` and `step` is
+set on a ruler when the form starts at a value: fill it with the last one.
+
+```rust
+async fn file(&self, caller: &Caller, file: FileSent) -> Result<String, AppError> {
+    // Keep file.bytes for caller.person; answer a name of your own.
+}
+
+async fn picture(&self, caller: &Caller, id: &str) -> Result<Vec<u8>, AppError> {
+    // The bytes, only for the person whose picture it is.
+}
+```
+
+paapeOS keeps nothing of a file. Your app does: drop one that no action claimed within
+an hour, refuse a name that is not the caller's, and say what you keep. A photograph may
+hold the place and the hour a camera wrote in it.
+`examples/apps/bookmarks/src/fields.rs` has all of them.
+
+### A list a person reads at a glance
+
+`row(title)` makes a card for a `cards` block of style `row`:
+
+```rust
+use paapeos_app_sdk::ui::Mark;
+use paapeos_app_sdk::{row, RowExt};
+
+row("Walk").mark(Mark::Active).value("3 of 5 km").progress("How far", 60.0)
+```
+
+`days(title, first, series)` is a board of days and `chart_by(every, first, ..)` a
+chart by days, weeks or months. You say which day is the first; paapeOS writes
+every name and summary in the reader's language
+([how each is drawn](../reference/blocks.md#cards)).
+
+### Telling one person
+
+Build every event with `AppEvent::new`. `for_person` makes it a notice for the
+person whose key `caller.person` gave you, and `opens` says where it leads:
+
+```rust
+use paapeos_app_sdk::AppEvent;
+
+self.events.append(
+    AppEvent::new("due", "lease", "The lease ends on Friday.")
+        .for_person(person)
+        .opens("unread", None),
+);
+```
+
+Only they read it, once they turned **Notices for me** on for your app. Keep the
+title of the event in the manifest free of anything personal: it is what a
+message outside paapeOS says ([the rules](../reference/app-manifest.md#a-notice-for-one-user)).
 
 ### Places
 

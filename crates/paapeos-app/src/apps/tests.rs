@@ -7,7 +7,7 @@ use paapeos_core::credentials::ActorKind;
 use paapeos_core::events::EventPage;
 use paapeos_core::model::Role;
 use paapeos_core::people::OwnGrant;
-use paapeos_core::ports::{EventLog, ManualClock, ProviderResult};
+use paapeos_core::ports::{EventLog, FileGoing, ManualClock, Pieces, ProviderResult};
 use paapeos_core::presentation::i18n::{I18n, Lang};
 use paapeos_core::presentation::ui::{Cell, Target};
 use paapeos_core::sections::SectionDeclaration;
@@ -15,8 +15,12 @@ use paapeos_store::MemoryStore;
 use serde_json::json;
 
 mod buttons;
+mod fields;
+mod files;
 mod forms;
+mod marks;
 mod members;
+mod notices;
 mod places;
 
 const LINK: &str = include_str!("../../../paapeos-core/src/apps/manifest/fixtures/link.toml");
@@ -40,6 +44,10 @@ struct FakeApp {
     answers: Mutex<Vec<(String, ProviderResult<Vec<u8>>)>>,
     statuses: Mutex<HashMap<String, u16>>,
     seen: Mutex<Vec<Seen>>,
+    /// The sizes of the pieces of each file that arrived whole.
+    files: Mutex<Vec<Vec<usize>>>,
+    /// Files wait here for a permit, when there is one.
+    gate: Mutex<Option<Arc<tokio::sync::Semaphore>>>,
 }
 
 impl FakeApp {
@@ -137,6 +145,28 @@ impl AppClient for FakeApp {
     async fn ask(&self, call: AppCall<'_>, request: AppRequest<'_>) -> ProviderResult<Vec<u8>> {
         let (path, body) = path_of(request);
         self.reply(call, &path, body)
+    }
+    async fn send_file(
+        &self,
+        call: AppCall<'_>,
+        file: FileGoing<'_>,
+        pieces: &mut dyn Pieces,
+    ) -> ProviderResult<Vec<u8>> {
+        let gate = lock(&self.gate).clone();
+        if let Some(gate) = gate {
+            gate.acquire().await.unwrap().forget();
+        }
+        let mut sizes = Vec::new();
+        while let Some(piece) = pieces.next().await? {
+            sizes.push(piece.len());
+        }
+        lock(&self.files).push(sizes);
+        let path = format!("/paapeos/v1/files/{}/{}", file.action, file.param);
+        let told = json!({ "type": file.content_type, "length": file.length });
+        self.reply(call, &path, Some(serde_json::to_vec(&told).unwrap()))
+    }
+    async fn picture(&self, call: AppCall<'_>, id: &str, _: usize) -> ProviderResult<Vec<u8>> {
+        self.reply(call, &format!("/paapeos/v1/pictures/{id}"), None)
     }
     async fn is_up(
         &self,

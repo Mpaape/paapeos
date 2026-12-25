@@ -161,7 +161,7 @@ At most 16.
 | `id` | yes | Local id. |
 | `placement` | yes | `overview` (one block, `cards` or `notice`), `section` (after the section's own blocks) or `screen` (a [screen of its own](#places)). |
 | `title`, `titles` | yes, no | 1 to 120 characters. |
-| `blocks` | yes | The block types it may send: `hero`, `table`, `cards`, `notice`, `chart` ([cleaned and limited](blocks.md#chart) as the core's own) and, for `section` and `screen`, [`form`](#forms). Not empty, no repeats. Any other block is dropped. A paapeOS older than 0.15.1 refuses a manifest that lists `form`: say so in `app.paapeos`. |
+| `blocks` | yes | The block types it may send: `hero`, `table`, `cards`, `notice`, `chart` ([cleaned and limited](blocks.md#chart) as the core's own) and, for `section` and `screen`, [`form`](#forms) and [`days`](blocks.md#days). Not empty, no repeats. Any other block is dropped. A paapeOS older than 0.15.1 refuses a manifest that lists `form`, and one older than 0.17.0 a manifest that lists `days`: say so in `app.paapeos`. |
 | `screen` | yes | The local id the app serves at `GET /paapeos/v1/screens/{screen}`. |
 | `refresh_seconds` | no | 10 to 86 400; 30 by default. How long the core reuses the answer, for the person it was given to: another person, or the same one with another role, makes the core ask again. |
 
@@ -188,13 +188,46 @@ At most 32.
 | Key | Required | Rule |
 |---|---|---|
 | `name` | yes | Local id; not `command`, `csrf` or `dry_run`, which the forms of paapeOS use for themselves. |
-| `type` | yes | `string`, `integer`, `boolean` or `choice`. |
+| `type` | yes | `string`, `integer`, `boolean`, `choice`, `date`, `decimal`, `amount`, `photo` or `file` ([what each sends](#what-a-person-gives)). |
 | `label`, `labels` | no | 1 to 60 characters. |
 | `required` | no | `true` by default. |
 | `max_length` | `string` only | 1 to 1024; 256 by default. |
 | `minimum`, `maximum` | `integer` only | `minimum` ≤ `maximum`. |
-| `choices` | `choice` only, required | 1 to 32 local ids, no repeats. |
-| `audited` | no | `true` by default; `false` keeps the value out of the audit log. |
+| `choices` | `choice` only, required without `options` | 1 to 32 local ids, no repeats. |
+| `options` | `choice` only | `"app"`, in place of `choices`: the app offers the values in its form. |
+| `from`, `to` | `date`, `decimal` and `amount` only | The first and the last value, as text: a day or a number by the type; `from` ≤ `to`. |
+| `places` | `decimal` and `amount` only | The most digits after the decimal mark, 0 to 6; 2 by default. |
+| `step` | `decimal` only | The distance between two values, as text, above zero and within `places`; counted from `from`, or from zero. |
+| `unit` | `decimal` only | What it is counted in, 1 to 16 characters, shown beside it. |
+| `currency` | `amount` only, required | Three capital letters, such as `EUR`. |
+| `kinds` | `file` only, required | 1 to 3 of `image`, `pdf` and `text`, no repeats. |
+| `max_megabytes` | `photo` and `file` only | 1 to 16; 8 by default. |
+| `audited` | no | `true` by default; `false` keeps the value out of the audit log. Of a `photo` or a `file` nothing is ever written there. |
+
+An action has at most one `photo` or `file`, and none with `danger = true`. A
+`{param}` of `confirm`, `confirms` or `audit.target` may not name one, nor a `choice`
+with `options = "app"`: its value is an id and not words. A manifest with any type or
+key added after 0.16.0 (`date`, `decimal`, `amount`, `photo`, `file` and their keys) is
+refused by an older paapeOS, so the app says `paapeos = ">=0.17.0"`. The server
+announces them as `app_fields` in
+[`GET /api/v1/version`](compatibility.md#version-and-features).
+
+#### What a person gives
+
+The value in `params` is text for every type below, and a JSON number is refused: a
+number of JSON is not exact.
+
+| `type` | Value | Rule |
+|---|---|---|
+| `date` | `"2027-01-31"` | A day that exists. No hour and no zone: whose day it is, the app decides. |
+| `decimal` | `"70.2"` | At most 12 digits before the dot and `places` after it, compared exactly. `places` is a limit, not a format: `"12"` is good. |
+| `amount` | `"1234.50"` | A decimal of `currency`. |
+| `choice` with `options = "app"` | `"savings"` | 1 to 64 of `A-Z a-z 0-9 _ . -`. paapeOS checks that form; the app, which knows whose things they are, refuses one that is not the person's. |
+| `photo`, `file` | `"scan-12"` | The name the app gave what it was sent: 1 to 128 of the same characters ([bytes](#bytes)). |
+
+A person may write a comma or a dot as the decimal mark; the app always gets a dot. A
+second mark, or a mark of thousands, is refused with a sentence, and nothing is
+guessed.
 
 ### Actions of the household
 
@@ -243,7 +276,7 @@ At most 32.
 | `id` | yes | Local id. |
 | `title`, `titles` | yes, no | 1 to 120 characters. |
 | `severity` | yes | `info`, `warning` or `critical`. |
-| `notify` | no | `off` (the default: recorded only) or `opt_in` (a person may subscribe), which needs `permissions.notify = true`. |
+| `notify` | no | `off` (the default: recorded only) or `opt_in` (a person may subscribe, and [one person may be told](#a-notice-for-one-user)), which needs `permissions.notify = true`. |
 | `attention` | no | Whether an unresolved event needs attention. |
 
 ## `[search]`
@@ -280,7 +313,7 @@ index updates it.
 
 What an `http` app serves, relative to the address the operator installed it
 at. The core asks; the app answers. Every answer with a body is
-`application/json`, at most 256 KiB; redirects are followed only on the same
+`application/json`, at most 256 KiB, but for [a picture](#bytes); redirects are followed only on the same
 scheme, host and port.
 
 ### Requests from the core
@@ -323,7 +356,9 @@ devices of one person share it, and nobody else does.
 | `GET <health.path>` | `health` | A status in `expect_status`; the body is not read. |
 | `GET /paapeos/v1/screens/{screen}[?item={item}]` | `overview`, `screen` | `{"blocks": [...]}`: [screen blocks](blocks.md). `item` is [which thing of a list](#places) it is about; answer without one too. Anything else in the object (`module`, `title`) is ignored. |
 | `POST /paapeos/v1/actions/{id}` | `actions` | Body `{"request_id", "params"}`; answer `{"outcome": "succeeded" \| "failed", "message", "param"?}`; `param` is [the parameter a failure is about](#forms). Carry out one `request_id` at most once; [two presses have two](#buttons). |
-| `GET /paapeos/v1/events?after={cursor}` | `notifications` | `{"events": [{"id", "key", "text", "url"?, "resolved"?}], "next": "<cursor>"}`. Honour `after`: what was sent before it is not sent again. `next` is printable text of at most 512 bytes and, with events, differs from `after`: a page of events without such a cursor is not published. |
+| `POST /paapeos/v1/files/{action}/{param}` | `actions` | A file a person sends for a `photo` or a `file`, [before the action](#bytes); the bytes are the body. Answer `{"file": "<your name for it>"}`. |
+| `GET /paapeos/v1/pictures/{id}` | `overview`, `screen` | The bytes of [a picture a card names](#bytes). |
+| `GET /paapeos/v1/events?after={cursor}` | `notifications` | `{"events": [{"id", "key", "text", "url"?, "resolved"?, "person"?, "screen"?, "item"?}], "next": "<cursor>"}`. Honour `after`: what was sent before it is not sent again. `next` is printable text of at most 512 bytes and, with events, differs from `after`: a page of events without such a cursor is not published. |
 | `GET /paapeos/v1/search?q={query}&limit={n}` | `search` | `{"results": [{"kind", "title", "subtitle"?, "url"?, "screen"?, "item"?}]}`. One whose `screen` is a [screen of the app's own](#places) opens it, about `item`. |
 
 ### What the core does with an answer
@@ -334,14 +369,19 @@ Everything is untrusted data:
   becomes a notice. Only the widget's declared block types are kept, at most
   32 blocks, 200 rows and 16 columns per table (cells cut or padded to the
   columns), 64 cards per block, 16 facts, lines, meters or tags, 64 trend
-  points, 4 series of 360 points per chart (and 32 bytes of its unit), 2 KiB
-  per text, control characters removed. A link, a card's
+  points, 4 series of 360 points per chart (and 32 bytes of its unit), 92 days
+  of one series or 7 of eight per board of days, 48 bytes of a row's `value`,
+  2 KiB per text, control characters removed. A row's `icon` is kept when it
+  has the form of a name, its `mark` when it is one of the four. The labels of
+  a chart's `axis` are the core's, whatever the app sent. A link, a card's
   address or a card's action is kept only when `http` or `https`. Of the
   commands only [the app's own buttons](#buttons) are kept, and of the forms
   only [the ones for its own actions](#forms), written again. An internal
   target (an `open` cell, a card's `target`) is kept when it is
   [a screen of the app's own](#places); any other becomes text. Logs, module
-  links and a `places` block are dropped. An overview widget keeps one block.
+  links and a `places` block are dropped. Of a card's `picture` the `id`, `alt`
+  and `private` are read, at most 12 a screen; `path` and `image` are the
+  core's. An overview widget keeps one block.
 - **Actions.** The core checks the grant, who asks and every parameter
   against its declaration (no unknown name, every required one, its type and
   bounds), writes `requested` to the audit log, calls the app, and writes the
@@ -351,9 +391,55 @@ Everything is untrusted data:
 - **Events.** Read at most once a minute, at most 100 a call; an undeclared
   id is dropped; the severity is the declaration's; texts cut to 500
   characters, keys to 128; an address only when `http` or `https`. The
-  cursor is kept before the events are published.
+  cursor is kept before the events are published. One with a `person` is
+  published to nobody: see [below](#a-notice-for-one-user).
 - **Search.** Only declared kinds, at most `max_results`; an address only
   when `http` or `https`; a screen only when the app declares it.
+
+### Bytes
+
+A photograph or a file goes to the app before the form that needs it, and a picture
+comes back when somebody looks at it
+([ADR 87](../adr/0087-the-screen-language-of-an-app.md)). They pass through paapeOS:
+
+| | Rule |
+|---|---|
+| Who may | A person who is signed in and whom the action admits, as for its [button](#buttons). Never nobody, and never a program that its person did not let open their apps. |
+| Kind | Told by the first 512 bytes, never by the name or the type a device claims. `image` is JPEG, PNG or WebP; `pdf` is PDF; `text` is none of those, no other known kind, no archive, no program, no page of markup, and holds no NUL byte. Anything else is refused before a byte reaches the app. A `photo` takes `image`. |
+| Size | `max_megabytes`, checked before and while it is read: past it the call is cut. |
+| Memory | Pieces of at most 256 KiB. One file at a time for a person, 4 for the server, 30 an hour for a person and an app. |
+| Kept by paapeOS | **Nothing**: no byte, no name, no sum and no handle, in a store, a log or a cache. The bytes go as the device made them, with what a camera wrote in them. The file's name is not sent. |
+| Audit | `app.<app id>.file`: who, the action, the kind, the size and how it ended. For a [personal action](#actions-of-the-household) only what is kept of one. |
+
+**A file in.** `POST /paapeos/v1/files/{action}/{param}` has the bytes as its body, the
+`Content-Type` the core found (`image/jpeg`, `image/png`, `image/webp`,
+`application/pdf` or `text/plain`), the `Content-Length` when the device gave it, and
+the headers of every call, the person's key among them. Answer
+`{"file": "<handle>"}` within two minutes. The form is then sent with the handle as the
+value of that parameter. What the app must do:
+
+- keep the file for `X-Paapeos-Person`, and refuse in the action a handle that is not
+  theirs: paapeOS checks its form and nothing else;
+- drop what no action claimed within an hour, and a file whose body ended early;
+- say in its own page what it keeps, for how long, and that a photograph may hold the
+  place and the hour a camera wrote in it.
+
+**A picture out.** A card names one by an id of the app's:
+
+```json
+{"title": "Dune", "lines": [], "meters": [],
+ "picture": {"id": "cover-7", "alt": "The cover", "private": false}}
+```
+
+`id` is 1 to 64 of `A-Z a-z 0-9 _ . -`, and `alt`, at most 120 bytes, says what it
+shows. paapeOS asks `GET /paapeos/v1/pictures/{id}` with the key of the person who
+looks, each time, and serves at most 2 MiB of JPEG, PNG or WebP. Answer `404` for one
+that is not theirs. With `private` it is drawn covered until the person asks for it, and
+nothing of it is asked before.
+
+In Rust, `App::file` and `App::picture` answer the two routes, and
+`picture("cover-7", "The cover")` names one, `.private()` covered. `paapeos app check`
+asks for every picture a screen names.
 
 ### Places
 
@@ -406,6 +492,44 @@ keep the title the app gave them, without the app's name before it.
 
 In the app's section, its card opens the first place, and a screen that is not in
 `app.places` is a row after the cards of the apps.
+
+### A notice for one user
+
+An event may be for one person
+([ADR 87](../adr/0087-the-screen-language-of-an-app.md)):
+
+```json
+{ "id": "due", "key": "lease", "text": "The lease ends on Friday.",
+  "person": "4f1c...", "screen": "unread", "item": "lease" }
+```
+
+| Member | Meaning |
+|---|---|
+| `person` | The key the app was given for them in `X-Paapeos-Person`. An event that has the member at all, also as `null`, is for one person and is never published: leave it out of an event for everybody. |
+| `screen` | The id of a widget with `placement = "screen"`, where the notice leads. Any other is dropped. |
+| `item` | Which thing of that screen: 1 to 64 of `A-Z a-z 0-9 _ . -`; dropped otherwise. |
+
+- **It reaches them only after their own yes.** The event is declared with
+  `notify = "opt_in"` and the operator granted `notify`: that lets the app
+  speak. Whether anybody is told is each person's to say, under **Notices for
+  me** on their notifications screen, off until then.
+- **Nobody else reads it**, an operator included. It is in that person's
+  notifications and nowhere else: not in the event log, its stream, the audit
+  log or the server's own log. A message that leaves the server by a route of
+  [`[comms]`](configuration.md#comms) says the app's name, the event's declared
+  title and "Open paapeOS to read it."; the outbox shows operators that one was
+  sent, with those words.
+- **The app is not told what became of it.** A key it guessed, a person who
+  left, one who may no longer open the app and one who did not say yes get the
+  same answer: none.
+- `resolved` marks the notice with the same `id` and `key` as read, and tells
+  nothing. Sent again with the same `key`, it takes the place of the one before.
+- At most 20 a day (UTC) for one person and one app. The rest are dropped, and
+  the operators are told once that day that the app sent too many, without its
+  words or the person's name.
+- **A paapeOS older than 0.17.0 would publish it to every subscriber.** Send one
+  only to a server whose `X-Paapeos-Version` is 0.17.0 or newer. The router of
+  the kit leaves them out for an older one, and moves the cursor past them.
 
 ### Buttons
 
@@ -474,14 +598,17 @@ paapeOS writes the fields: one for each declared parameter the command does not
 fix in `arguments`, in the declared order, with the declared `label` (or the
 `name` when there is none), kind, bounds and `required`. A `string` is a line
 of text; an `integer` a number, or text when it may be negative; a `boolean`
-yes or no; a `choice` its `choices`. Of the app's field with the parameter's
+yes or no; a `choice` its `choices`; a `date`, a `decimal`, an `amount`, a `photo`
+and a `file` the control of a device for each
+([how they are drawn](blocks.md#fieldkind)). Of the app's field with the parameter's
 name it takes:
 
 | Key | What is kept |
 |---|---|
-| `value` | What the field is filled with: of a `string`, its first `max_length` characters; otherwise only a value the parameter takes. |
+| `value` | What the field is filled with: of a `string`, its first `max_length` characters; otherwise only a value the parameter takes; of a `photo` or a `file`, nothing. A `decimal` with `from`, `to`, `step` and a value may be set on a ruler that starts there: send the last one. |
 | `hint` | At most 200 bytes. |
 | the labels in `kind.options` | For a `choice`, the words shown for each declared choice, at most 60 bytes. One without words shows its id; one that is not declared is dropped. |
+| `kind.options` | For a `choice` with `options = "app"`, the choices themselves: at most 32, each value of the form of an id and no two alike, the words at most 60 bytes. A form without any, for a parameter that is required, is dropped. |
 
 There is no hidden field: what the person must not change goes in the command's
 `arguments`. The button says the action's `label`, the title starts with the
@@ -507,9 +634,6 @@ its title, its hints, its words for the choices and what was written:
 `ActionAnswer::failed_at("url", "...")` of the kit writes `param`. paapeOS 0.15.0 and
 older ignore it and show the message in a notice.
 `paapeos app check` does not run an action, so it cannot see a wrong `param`.
-
-A `choice` cannot yet be one of a person's own things (an account, a list): show
-those as rows of a table, with a button in each.
 
 ### Reading back
 

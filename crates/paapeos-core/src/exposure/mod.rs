@@ -407,6 +407,24 @@ pub enum Concern {
         /// What differs.
         finding: reach::Finding,
     },
+    /// An application of `[forward_auth.apps]` that can be reached without
+    /// this server's sign-in (ADR 85).
+    SignIn {
+        /// Its name.
+        name: String,
+        /// Its host.
+        host: String,
+        /// Whether some route of the host asks this server.
+        asked: bool,
+        /// Whether the address that answers is a route of the host.
+        by_route: bool,
+        /// Whether that address asks for a sign-in of its own, and leaves
+        /// the application open all the same, as it trusts the name sent to
+        /// it.
+        direct: bool,
+        /// The address that answers.
+        finding: reach::Finding,
+    },
     /// The internal authority could speak for more than the house.
     Authority {
         /// What its constraints say.

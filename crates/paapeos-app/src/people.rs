@@ -66,6 +66,9 @@ pub trait Directory: Send + Sync {
     async fn mark_television(&self, id: &str) -> Result<(), String>;
     /// The name people read of the person `name`; never an address.
     fn shown_name(&self, name: &str) -> String;
+    /// Everybody who signs in, each with their role: whom the rules of
+    /// `[access]` may be asked about.
+    fn principals(&self) -> Vec<Principal>;
     /// The credentials issued, for an operator.
     ///
     /// # Errors
@@ -136,6 +139,7 @@ mod tests {
             last_used_at: None,
             owner_generation: None,
             sso: None,
+            came_of: None,
         }
     }
 

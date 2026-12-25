@@ -572,7 +572,10 @@ impl Channel for Hook {
 }
 
 /// The layer with a hook and the notification centre, and what the hook got.
-fn layer(store: &Arc<MemoryStore>, routes: &[&str]) -> (Arc<Comms>, Arc<Mutex<Vec<String>>>) {
+pub(crate) fn layer(
+    store: &Arc<MemoryStore>,
+    routes: &[&str],
+) -> (Arc<Comms>, Arc<Mutex<Vec<String>>>) {
     let hook = Hook::default();
     let sent = hook.0.clone();
     let entry = |adapter: &str| ChannelEntry {

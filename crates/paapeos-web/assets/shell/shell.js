@@ -761,6 +761,12 @@
     });
     return d;
   }
+  /* the first and the last time under a chart; or the names of its calendar periods, each under its point when all are there */
+  function chartTimes(b, times, instants) {
+    const names = b.axis ? b.axis.labels || [] : instants;
+    const each = b.axis && names.length === times && times > 1;
+    return h('div', { class: 'chart-times' + (each ? ' each' : '') + (each && times > 7 ? ' many' : '') }, names.map(name => h('span', {}, name)));
+  }
   function plot(b) {
     const series = b.series || [], range = scale(series, b.style);
     if (!range) return null;
@@ -779,7 +785,7 @@
     return h('figure', { class: 'chart' },
       series.length > 1 ? h('ul', { class: 'chart-key' }, series.map((s, i) => h('li', { class: 'ser' + i }, h('span', {}, s.label)))) : null,
       h('span', {}, value(range[1])), svg, h('span', {}, value(range[0])),
-      h('div', { class: 'chart-times' }, h('span', {}, time(0)), h('span', {}, time(Math.max(0, times - 1)))));
+      chartTimes(b, times, [time(0), time(Math.max(0, times - 1))]));
   }
   function cell(c, ctx, subject) {
     switch (c && c.type) {
@@ -815,9 +821,108 @@
     img.addEventListener('error', () => img.remove());
     return img;
   }
-  function card(c, ctx) {
-    const kids = [
-      cardImage(c.image),
+  /* the picture an app shows in a card (ADR 87), with its words; a private one
+     is not named here, and is covered below */
+  function cardPicture(c) {
+    const p = c.picture;
+    if (!p || p.private) return p ? null : cardImage(c.image);
+    const img = cardImage(p.path);
+    if (img) { img.alt = p.alt || ''; img.addEventListener('error', () => S.toast(T.pic_failed)); }
+    return img;
+  }
+  /* a private picture under the card `el`: asked for only when a person presses
+     its cover, and covered again by the button beside it */
+  function covered(c, el) {
+    const p = c.picture;
+    if (!p || !p.private || !p.path) return el;
+    const box = h('div', { class: 'cov' });
+    const cover = focus => {
+      const b = h('button', { class: 'covb', type: 'button', 'aria-label': T.pic_covered.replace('{alt}', p.alt || c.title) },
+        S.lineIcon('M3 3l18 18M10.6 6.2A9.8 9.8 0 0 1 12 6c5 0 8.5 4 9.5 6a13 13 0 0 1-2.9 3.6M6.5 7.6A13 13 0 0 0 2.5 12c1 2 4.5 6 9.5 6a9.6 9.6 0 0 0 4.3-1M9.9 9.9a3 3 0 0 0 4.2 4.2'), h('span', {}, T.pic_show));
+      b.addEventListener('click', show);
+      box.replaceChildren(b);
+      if (focus) b.focus();
+    };
+    const show = () => {
+      const img = cardImage(p.path);
+      if (!img) return;
+      img.alt = p.alt || '';
+      const b = h('button', { class: 'btn sm', type: 'button' }, T.pic_cover);
+      b.addEventListener('click', () => cover(true));
+      img.addEventListener('error', () => box.prepend(h('p', { class: 'note', role: 'alert' }, T.pic_failed)));
+      box.replaceChildren(img, b);
+      b.focus();
+    };
+    cover(false);
+    return h('div', { class: 'cw' }, el, box);
+  }
+  const svgOf = (cls, view, ...paths) => {
+    const ns = 'http://www.w3.org/2000/svg', svg = document.createElementNS(ns, 'svg');
+    for (const [k, v] of [['class', cls], ['viewBox', view], ['aria-hidden', 'true']]) svg.setAttribute(k, v);
+    for (const d of paths) { const p = document.createElementNS(ns, 'path'); p.setAttribute('d', d); svg.append(p); }
+    return svg;
+  };
+  /* ---------- a row of an app (ADR 87): one sign, its words, its value at the end, and how far it is
+     as a line under them. The four marks differ by shape: a ring that is empty, has a check, a dot, two bars ---------- */
+  const RING = 'M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18z';
+  const MARKS = { todo: [], done: ['m7.8 12.4 2.9 2.9 5.5-5.9'], active: ['M12 12h.01'], waiting: ['M9.5 8.8v6.4M14.5 8.8v6.4'] };
+  /* the drawings of the icons, read once when a row names one; a name is only looked for among them */
+  let drawings = null;
+  const readIcons = () => drawings || (drawings = fetch('/shell/assets/icons.svg', { credentials: 'same-origin' })
+    .then(r => r.ok ? r.text() : Promise.reject()).then(text => new DOMParser().parseFromString(text, 'image/svg+xml')).catch(() => { drawings = null; return null; }));
+  function rowIcon(name) {
+    const el = h('span', { class: 'ic sys sg', 'aria-hidden': 'true' });
+    readIcons().then(all => {
+      const one = all && (all.getElementById(name) || all.getElementById('neutral'));
+      if (!one) return;
+      const own = one.getAttribute('class');
+      const from = one.firstElementChild ? one : all.getElementById(own) || one;
+      const svg = svgOf('', '0 0 24 24');
+      for (const part of from.children) svg.append(document.importNode(part, true));
+      el.classList.add('g-' + own);
+      el.append(svg);
+    });
+    return el;
+  }
+  const isRow = c => !!(c.icon || c.mark || c.value);
+  function row(c) {
+    const mark = Object.hasOwn(MARKS, c.mark || '') ? c.mark : null;
+    const [first, ...more] = c.meters || [];
+    const far = first && typeof first.percent === 'number' && isFinite(first.percent) ? Math.round(first.percent) + '%' : '–';
+    return [
+      mark ? svgOf('sg mk-' + mark, '0 0 24 24', RING, ...MARKS[mark]) : c.icon ? rowIcon(c.icon) : null,
+      mark ? h('span', { class: 'vh' }, T['mark_' + mark]) : null,
+      h('strong', { class: 'ct' }, c.title),
+      c.value ? h('span', { class: 'cv' }, c.value) : null,
+      c.eyebrow ? h('span', { class: 'eb' }, c.eyebrow) : null,
+      c.subtitle ? h('span', { class: 'cs' }, c.subtitle) : null,
+      c.status ? pill(c.status.health, c.status.label) : null,
+      ...(c.lines || []).map(l => h('span', { class: 'cl' }, l)),
+      first ? meter(first.percent, `${first.label}: ${far}`) : null,
+      ...more.map(m => h('span', { class: 'cmt' }, h('span', {}, m.label), meter(m.percent, m.label))),
+      cardPicture(c),
+      c.footer ? h('span', { class: 'cf' }, c.footer) : null,
+    ];
+  }
+  /* A board of days (ADR 87): weeks from Monday, or a line for each series. The picture is named by its summary,
+     which is also written under it; a day differs from another by shape. */
+  function days(b) {
+    const series = b.series || [], several = series.length > 1;
+    const at = Date.parse(b.first + 'T00:00:00Z'), from = isNaN(at) ? 0 : (new Date(at).getUTCDay() + 6) % 7;
+    const day = state => h('i', { class: 'dy d-' + (state === 'done' || state === 'rest' ? state : 'none') });
+    const longest = Math.max(0, ...series.map(s => (s.days || []).length));
+    const grid = h('div', { class: several ? 'dg several' : 'dg', role: 'img', 'aria-label': b.summary });
+    if (several) {
+      grid.append(h('b'), ...T.week.map((_, i) => h('span', {}, i < longest ? T.week[(from + i) % 7] : '')));
+      for (const s of series) grid.append(h('b', {}, s.label), ...T.week.map((_, i) => (s.days || [])[i] ? day(s.days[i]) : h('i')));
+    } else {
+      grid.append(...T.week.map(name => h('span', {}, name)), ...Array.from({ length: from }, () => h('i')), ...((series[0] || {}).days || []).map(day));
+    }
+    return [longest ? grid : null, longest ? h('ul', { class: 'dk' }, ['done', 'rest', 'none'].map(state => h('li', {}, day(state), T['days_' + state]))) : null, h('p', { class: 'note' }, b.summary)];
+  }
+  function card(c, ctx, drawn) {
+    const kids = drawn ? row(c) : [
+      cardPicture(c),
       c.eyebrow ? h('span', { class: 'eb' }, c.eyebrow) : null,
       h('strong', { class: 'ct' }, c.title),
       c.subtitle ? h('span', { class: 'cs' }, c.subtitle) : null,
@@ -831,9 +936,143 @@
     else if (c.module) { el = h('button', { class: 'card' }, kids); el.addEventListener('click', () => S.open('module:' + c.module, el, el)); }
     else if (safeHref(c.url)) el = h('a', { class: 'card', href: safeHref(c.url), target: '_blank', rel: 'noopener noreferrer' }, kids);
     else el = h('div', { class: 'card' }, kids);
+    el = covered(c, el);
     if (c.command && c.command.command) el = h('div', { class: 'cw' }, el, command(c.command.command, c.command.label, ctx, c.title));
     if (c.action && safeHref(c.action.url)) el = h('div', { class: 'cw' }, el, h('a', { class: 'lnk', href: safeHref(c.action.url), target: '_blank', rel: 'noopener noreferrer' }, c.action.label));
     return el;
+  }
+  /* ---------- the fields of a form (ADR 87) ---------- */
+  /* few and short choices are buttons, one pressed at a time; more are a list */
+  const few = options => options.length <= 8 && options.every(o => o.label.length <= 24);
+  function picks(field, options, id) {
+    const all = field.required || options.some(o => !o.value) ? options : [{ value: '', label: '–' }, ...options];
+    return h('div', { id, class: 'pick', role: 'radiogroup', 'aria-labelledby': id + '-l' }, all.map(o => {
+      const one = h('input', { type: 'radio', name: field.name, value: o.value });
+      one.checked = o.value === field.value;
+      if (field.required) one.required = true;
+      return h('label', {}, one, h('span', {}, o.label));
+    }));
+  }
+  /* A number is text with a dot between here and the server, and has the
+     reader's mark on the screen; what is no number stays as it was typed. It is
+     counted in whole millionths, never as a floating-point number. */
+  const marked = text => millionths(text) === null ? String(text == null ? '' : text) : String(text).replace('.', T.mark);
+  const plain = text => { const t = text.trim(); return (t.match(/[.,]/g) || []).length === 1 ? t.replace(',', '.') : t; };
+  const millionths = text => { const m = /^(-?)(\d{1,12})(?:\.(\d{1,6}))?$/.exec(String(text == null ? '' : text)); return m ? (m[1] ? -1n : 1n) * BigInt(m[2] + (m[3] || '').padEnd(6, '0')) : null; };
+  const placesOf = text => (String(text).split('.')[1] || '').replace(/0+$/, '').length;
+  const digits = (n, places) => { const d = String(n < 0n ? -n : n).padStart(7, '0'), after = d.slice(-6).replace(/0+$/, '').padEnd(places, '0'); return (n < 0n ? '-' : '') + d.slice(0, -6) + (after ? '.' + after : ''); };
+  function exact(field, k, id) {
+    const sign = k.type === 'amount' ? (T.currency[k.currency] || k.currency) : k.unit;
+    const input = h('input', { id, name: field.name, type: 'text', autocomplete: 'off', value: marked(field.value),
+      inputmode: String(k.min || '').startsWith('-') ? 'text' : 'decimal', 'aria-labelledby': sign ? `${id}-l ${id}-u` : null });
+    input.exact = true;
+    const unit = sign ? h('span', { class: 'un', id: id + '-u' }, sign) : null;
+    return { input, box: h('div', { class: 'num' }, k.type === 'amount' ? [unit, input] : [input, unit]) };
+  }
+  /* A measure set by sliding a ruler that starts at the last one. It fills the
+     field `one` and nothing else: the button of the form sends it. */
+  const TICK = 10, SIDE = 170, svgNS = 'http://www.w3.org/2000/svg';
+  function ruler(field, k, id, one) {
+    const [min, max, step, at] = [k.min, k.max, k.step, field.value].map(millionths);
+    if (field.error || [min, max, step, at].includes(null) || step <= 0n || at < min || at > max || (max - min) / step > 5000n) return one.box;
+    const last = Number((max - min) / step), first = Number((at - min) / step), places = Math.max(placesOf(k.min), placesOf(k.step));
+    const text = n => digits(min + BigInt(n) * step, places);
+    const make = (tag, attrs) => { const el = document.createElementNS(svgNS, tag); for (const [a, v] of Object.entries(attrs)) el.setAttribute(a, v); return el; };
+    const value = h('strong', {}), svg = make('svg', { viewBox: `${-SIDE} 0 ${2 * SIDE} 64`, 'aria-hidden': 'true' });
+    const slide = h('div', { class: 'rul', role: 'slider', tabindex: '0', 'aria-labelledby': id + '-l', 'aria-valuemin': text(0), 'aria-valuemax': text(last) },
+      h('p', { class: 'rv', 'aria-hidden': 'true' }, value, k.unit ? h('small', {}, k.unit) : null), svg);
+    let now = first;
+    const draw = () => {
+      const parts = [];
+      for (let n = Math.max(0, now - 17); n <= Math.min(last, now + 17); n++) {
+        const x = (n - now) * TICK, tall = n % 10 === 0 ? 26 : n % 5 === 0 ? 19 : 12;
+        parts.push(make('path', { class: n % 10 === 0 ? 'big' : 'small', d: `M${x} 14v${tall}` }));
+        if (n % 10 === 0) { const t = make('text', { x, y: 58 }); t.textContent = marked(text(n)); parts.push(t); }
+      }
+      /* where it started, outside the scale */
+      if (Math.abs(first - now) <= 17) parts.push(make('path', { class: 'was', d: `M${(first - now) * TICK} 2v7` }));
+      parts.push(make('path', { class: 'now', d: 'M0 4v40' }));
+      svg.replaceChildren(...parts);
+      value.textContent = marked(text(now));
+      slide.setAttribute('aria-valuenow', text(now));
+      slide.setAttribute('aria-valuetext', marked(text(now)) + (k.unit ? ' ' + k.unit : ''));
+    };
+    const go = n => {
+      n = Math.max(0, Math.min(last, n));
+      if (n === now) return;
+      now = n; draw();
+      one.input.value = marked(text(now));
+      one.input.dispatchEvent(new Event('input', { bubbles: true }));
+    };
+    slide.addEventListener('keydown', e => {
+      const by = { ArrowRight: 1, ArrowUp: 1, ArrowLeft: -1, ArrowDown: -1, PageUp: 10, PageDown: -10, Home: -last, End: last }[e.key];
+      if (!by || e.altKey || e.ctrlKey || e.metaKey) return;
+      e.preventDefault(); e.stopPropagation(); go(now + by);
+    });
+    slide.addEventListener('pointerdown', e => {
+      if (e.button) return;
+      const x = e.clientX, from = now, wide = TICK * svg.getBoundingClientRect().width / (2 * SIDE) || TICK;
+      const move = m => go(from - Math.round((m.clientX - x) / wide));
+      slide.setPointerCapture(e.pointerId);
+      slide.addEventListener('pointermove', move);
+      const end = () => { slide.removeEventListener('pointermove', move); slide.removeEventListener('pointerup', end); slide.removeEventListener('pointercancel', end); };
+      slide.addEventListener('pointerup', end); slide.addEventListener('pointercancel', end);
+    });
+    const type = h('button', { class: 'lnk', type: 'button' }, T.type_value);
+    const all = h('div', { class: 'rbox' }, slide, type, one.box);
+    one.box.hidden = true;
+    type.addEventListener('click', () => { slide.remove(); type.remove(); one.box.hidden = false; one.input.focus(); one.input.select(); });
+    draw();
+    return all;
+  }
+  /* A photograph or a file goes to the app when it is chosen, and the field
+     holds the name the app gave it. `busy(on)`: the form waits meanwhile;
+     `got()`: it is there. What the device says it is decides nothing. */
+  const ACCEPT = { image: 'image/jpeg,image/png,image/webp', pdf: 'application/pdf', text: 'text/*,.txt,.csv,.tsv,.ofx,.md,.json' };
+  function sender(field, k, id, action, busy, got) {
+    const held = h('input', { type: 'hidden', name: field.name, value: field.value });
+    const said = h('p', { class: 'fst', role: 'status' }), why = h('small', { class: 'err', role: 'alert', id: id + '-w', hidden: true });
+    const fill = h('i', {}), bar = h('span', { class: 'bar', 'aria-hidden': 'true', hidden: true }, fill);
+    const accept = (k.kinds || []).map(kind => ACCEPT[kind]).filter(Boolean).join(',');
+    const way = (label, capture) => {
+      const file = h('input', { type: 'file', accept, capture, hidden: true });
+      const b = h('button', { class: 'btn', type: 'button' }, label);
+      b.addEventListener('click', () => file.click());
+      file.addEventListener('change', () => { const one = file.files[0]; if (one) send(one); });
+      return { b, file };
+    };
+    const picture = (k.kinds || []).every(kind => kind === 'image');
+    const ways = [k.camera && matchMedia('(pointer: coarse)').matches ? way(T.file_camera, 'environment') : null, way(picture ? T.file_picture : T.file_choose, null)].filter(Boolean);
+    const remove = h('button', { class: 'btn', type: 'button' }, T.file_remove);
+    const state = (word, there) => { said.textContent = word; remove.hidden = !there; for (const w of ways) w.b.hidden = there; };
+    const refuse = text => { state('', false); why.textContent = text; why.hidden = false; };
+    remove.addEventListener('click', () => { held.value = ''; for (const w of ways) w.file.value = ''; state('', false); ways[ways.length - 1].b.focus(); });
+    function send(file) {
+      why.hidden = true; held.value = '';
+      for (const w of ways) w.b.disabled = true;
+      const end = () => { busy(false); bar.hidden = true; for (const w of ways) { w.b.disabled = false; w.file.value = ''; } };
+      if (file.size > k.max_bytes) { end(); refuse(T.file_too_large.replace('{max}', Math.floor(k.max_bytes / 1048576))); return; }
+      busy(true); state(T.file_sending, false); fill.style.width = '0'; bar.hidden = false;
+      const x = new XMLHttpRequest();
+      x.open('PUT', `/api/v1/files/sent?action=${encodeURIComponent(action)}&field=${encodeURIComponent(field.name)}`);
+      x.timeout = 130000;
+      x.setRequestHeader('accept', 'application/json');
+      x.setRequestHeader('content-type', 'application/octet-stream');
+      if (S.csrf) x.setRequestHeader('x-csrf-token', S.csrf);
+      if (S.DATA.lang) x.setRequestHeader('accept-language', S.DATA.lang);
+      x.upload.addEventListener('progress', e => { if (e.lengthComputable) fill.style.width = 100 * e.loaded / e.total + '%'; });
+      x.addEventListener('loadend', () => {
+        let body = null;
+        try { body = JSON.parse(x.responseText); } catch (e) { }
+        end();
+        if (x.status === 200 && body && typeof body.file === 'string') { held.value = body.file; state(T.file_received, true); remove.focus({ preventScroll: true }); got(); }
+        else refuse(body && body.error || T.file_failed);
+      });
+      x.send(file);
+    }
+    state(field.value ? T.file_received : '', !!field.value);
+    const box = h('div', { id, class: 'fbox', role: 'group', 'aria-labelledby': id + '-l', 'aria-describedby': id + '-w' }, ways.flatMap(w => [w.b, w.file]), remove, bar, said, why, held);
+    return { box, held, input: ways[ways.length - 1].b, pick: () => ways[ways.length - 1].file.click(), only: () => { for (const w of ways) w.b.remove(); } };
   }
   /* `foot`: what holds the button when the form is the main button of a place */
   function form(b, ctx, foot) {
@@ -841,8 +1080,13 @@
     /* what is said of the whole form is read where it is sent; that some
        fields are wrong, before them */
     const why = b.error ? h('p', { class: 'err', role: 'alert' }, b.error) : null;
-    const marked = (b.fields || []).some(field => field.error);
-    if (why && marked) f.append(why);
+    const wrongs = (b.fields || []).some(field => field.error);
+    if (why && wrongs) f.append(why);
+    /* a main button whose one field is a file: it asks for the file, and the
+       file chosen sends the form */
+    const seen = (b.fields || []).filter(field => (field.kind || {}).type !== 'hidden');
+    const alone = !!foot && seen.length === 1 && seen[0].kind.type === 'file';
+    let file = null;
     /* consecutive fields of one group, under its heading */
     let set = null, grouped = null;
     for (const field of b.fields || []) {
@@ -859,11 +1103,19 @@
         many.addEventListener('change', () => { all.value = boxes.filter(([box]) => box.checked).map(([box]) => box.value).join(','); });
         set = null; f.append(many); continue;
       }
-      let input;
+      let input, box = null;
       const options = k.options || [];
       /* yes or no: both in sight, one of them pressed */
       const either = k.type === 'choice' && options.length === 2 && options.every(o => o.value === 'yes' || o.value === 'no') && options.some(o => o.value === field.value);
       if (either) input = h('div', { id, class: 'seg', role: 'radiogroup', 'aria-labelledby': id + '-l' }, options.map(o => { const one = h('input', { type: 'radio', name: field.name, value: o.value }); one.checked = o.value === field.value; return h('label', {}, one, o.label); }));
+      else if (k.type === 'choice' && options.length && few(options)) { box = picks(field, options, id); input = box.querySelector(':checked') || box.querySelector('input'); }
+      else if (k.type === 'date') input = h('input', { id, name: field.name, type: 'date', value: field.value, min: k.min, max: k.max });
+      else if (k.type === 'decimal' || k.type === 'amount') { const one = exact(field, k, id); input = one.input; box = k.type === 'decimal' ? ruler(field, k, id, one) : one.box; }
+      else if (k.type === 'file') {
+        file = sender(field, k, id, b.command.id, on => { submit.disabled = on; }, () => { if (alone) f.requestSubmit(); });
+        input = file.input; box = file.box;
+        if (alone) file.only();
+      }
       else if (k.type === 'lines') input = h('textarea', { id, name: field.name, rows: 4 }, field.value);
       else if (k.type === 'choice') {
         /* a value no option has is nothing chosen: said, not the first option by itself */
@@ -871,17 +1123,18 @@
           options.map(o => { const opt = h('option', { value: o.value }, o.label); if (o.value === field.value) opt.selected = true; return opt; }));
       }
       else input = h('input', { id, name: field.name, type: k.type === 'number' ? 'number' : 'text', value: field.value, min: k.min, max: k.max, inputmode: k.type === 'number' ? 'numeric' : null });
-      if (field.required && !either) input.required = true;
+      const group = either || (box && k.type !== 'decimal' && k.type !== 'amount');
+      if (field.required && !group) input.required = true;
       if (field.error) { input.setAttribute('aria-invalid', 'true'); input.setAttribute('aria-describedby', id + '-e'); }
       if (!field.group) set = null;
       else if (!set || field.group !== grouped) { set = h('fieldset', {}, h('legend', {}, field.group)); f.append(set); }
       grouped = field.group;
-      (set || f).append(h('div', { class: 'fl' }, either ? h('span', { class: 'lb', id: id + '-l' }, field.label) : h('label', { for: id }, field.label), input,
+      (set || f).append(h('div', { class: 'fl' }, group ? h('span', { class: 'lb', id: id + '-l' }, field.label) : h('label', { for: id, id: id + '-l' }, field.label), box || input,
         field.hint ? h('small', {}, field.hint) : null, field.error ? h('small', { class: 'err', id: id + '-e' }, field.error) : null));
     }
     const submit = h('button', { class: 'btn acc', type: 'submit' }, b.submit);
     submit.what = JSON.stringify(b.command);
-    if (why && !marked) f.append(why);
+    if (why && !wrongs) f.append(why);
     if (foot) { f.id = 'main-' + Math.random().toString(36).slice(2); submit.setAttribute('form', f.id); submit.classList.add('mainb'); foot.append(submit); }
     else f.append(h('div', { class: 'acts' }, submit));
     /* a form somebody is filling in is never replaced by a new reading */
@@ -896,11 +1149,13 @@
       const read = () => {
         const fields = {};
         new FormData(f).forEach((v, k) => { fields[k] = String(v); });
+        for (const el of f.elements) if (el.exact) fields[el.name] = plain(el.value);
         return fields;
       };
       /* Enter in a field sends too: the focus leaves what was typed in */
       submit.focus({ preventScroll: true });
       if (ctx) ctx.held = submit;
+      if (alone && !file.held.value) { file.pick(); return; }
       // A search opens a place: what is filled in joins its target.
       if (b.command.action === 'open') {
         const filled = Object.entries(read()).filter(([, v]) => v.trim() !== '');
@@ -987,9 +1242,13 @@
         (b.facts || []).length ? h('dl', { class: 'facts' }, b.facts.map(f => h('div', {}, h('dt', {}, f.label), h('dd', {}, f.value)))) : null);
       case 'table': return table(b, ctx);
       /* never a picture without its numbers in words */
-      case 'chart': return h('section', { class: 'blk' }, heading(b.title), b.note ? h('p', { class: 'note' }, b.note) : null,
+      case 'chart': return h('section', { class: 'blk cq' }, heading(b.title), b.note ? h('p', { class: 'note' }, b.note) : null,
         b.summary ? [plot(b), h('p', { class: 'note' }, b.summary)] : null);
-      case 'cards': return h('section', { class: 'blk' }, heading(b.title), h('div', { class: 'cards c-' + (b.style || 'panel') }, (b.cards || []).map(c => card(c, ctx))));
+      case 'cards': {
+        const drawn = b.style === 'row' && (b.cards || []).some(isRow);
+        return h('section', { class: drawn ? 'blk cq' : 'blk' }, heading(b.title), h('div', { class: 'cards c-' + (drawn ? 'line' : b.style || 'panel') }, (b.cards || []).map(c => card(c, ctx, drawn))));
+      }
+      case 'days': return h('section', { class: 'blk cq' }, heading(b.title), b.note ? h('p', { class: 'note' }, b.note) : null, days(b));
       case 'notice': {
         const copier = b.code ? h('button', { class: 'lnk', type: 'button' }, '⧉') : null;
         if (copier) { copier.setAttribute('aria-label', T.copy); copier.setAttribute('title', T.copy); copier.addEventListener('click', () => copy(b.code)); }

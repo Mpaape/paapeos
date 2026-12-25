@@ -77,6 +77,9 @@ impl Directory for House {
     fn ways_in(&self) -> WaysIn {
         WaysIn::default()
     }
+    fn principals(&self) -> Vec<Principal> {
+        Vec::new()
+    }
     async fn sessions(&self, _viewer: &Principal) -> Result<Vec<SessionRecord>, String> {
         Ok(self.0.lock().unwrap().clone())
     }
@@ -138,6 +141,7 @@ fn television(id: &str, name: &str, who: &str) -> SessionRecord {
         expires_at: u64::MAX,
         locked_at: None,
         approval: None,
+        password_of: None,
         undone: false,
         never_approves: false,
         secrets: SessionSecrets::new(SecretDigest([1; 32]), 0),

@@ -186,6 +186,11 @@ template{display:none}
 .hi .pile {--s:clamp(38px,5vh,46px);transition:transform .2s var(--ease)}
 .hi .bdg {left:8px;top:6px}
 .nm{font-size:12.5px;font-weight:600;color:var(--on-wall);max-width:92px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;text-shadow:var(--wall-glow)}
+/* How the sign-in of an application stands (ADR 85): words under its name,
+   and what is open beside stands out. */
+.si{display:block;max-width:92px;margin-top:2px;font-size:10.5px;line-height:1.2;font-weight:600;text-align:center;color:var(--on-wall);opacity:.85;text-shadow:var(--wall-glow);overflow-wrap:anywhere;hyphens:auto}
+.si-beside{opacity:1;background:var(--warn);color:var(--on-warn);text-shadow:none;border-radius:6px;padding:1px 4px}
+.di .si{display:none}
 .group-name {min-width:0}
 .group-name .nm {
   display:block;
@@ -314,6 +319,7 @@ template{display:none}
 .gi{display:flex;flex-direction:column;align-items:center;gap:7px;padding:9px 0 7px;border-radius:calc(18px*var(--r,1));position:relative;min-height:44px}
 .gi .ic{--s:58px}
 .gi .nm{color:var(--ink);text-shadow:none;max-width:88px}
+.gi .si:not(.si-beside){color:var(--ink);text-shadow:none}
 #os.desktop .gi:hover{background:var(--hover)}
 .gi .bdg{right:13px;top:5px}
 .pop .gi.more{display:none}
@@ -438,6 +444,7 @@ template{display:none}
 .facts dt{color:var(--ink2s);font-size:13px}
 .facts dd{margin:0;font-size:22px;font-weight:700;font-variant-numeric:tabular-nums}
 .blk{margin:18px 0 6px}
+.cq{container-type:inline-size}
 .bh{font-size:15px;font-weight:700;margin-bottom:8px}
 .note{color:var(--ink2s);margin-bottom:8px}
 .tw{overflow-x:auto;border-radius:calc(12px*var(--r,1))}
@@ -621,6 +628,52 @@ button.card:hover,a.card:hover{background:var(--sel)}
 .c-row .cmt>span:first-child{grid-column:2;grid-row:2;justify-self:end;font-size:13px;color:var(--ink2s)}
 .c-row .cmt .bar{grid-column:2/-1;grid-row:3;width:100%;height:6px}
 .c-row button.card::after{content:"";grid-column:3;grid-row:1/span 6;align-self:center;width:8px;height:8px;border:solid var(--link);border-width:2px 2px 0 0;transform:rotate(45deg);margin-right:4px}
+/* The rows of an app (ADR 87): no box around one, a line under it; its sign,
+   its value at the end, and how far it is as a line the width of the row. */
+.c-line{display:flex;flex-direction:column;gap:0}
+.c-line .card{display:grid;grid-template-columns:auto minmax(0,1fr) auto auto;align-items:center;gap:2px 12px;padding:12px 0;min-height:56px;border-radius:0;background:none;box-shadow:inset 0 -1px 0 var(--fill2)}
+.c-line .cw{display:block}
+.c-line .card>*{grid-column:2/-1;min-width:0;max-width:100%;overflow-wrap:anywhere}
+.c-line .card>.sg{grid-column:1;grid-row:1}
+.c-line .card>.ct{grid-column:2;grid-row:1;font-size:17px;font-weight:680;line-height:22px}
+.c-line .card:not(:has(>.sg))>.ct{grid-column:1/3}
+.c-line .card:not(:has(>.sg))>:not(.ct,.cv){grid-column:1/-1}
+.c-line .card>.cv{grid-column:3;grid-row:1;font-size:15px;color:var(--ink2s);text-align:right;max-width:44cqi;font-variant-numeric:tabular-nums}
+.c-line .card:not(button)>.cv{grid-column:3/-1}
+.c-line .card>.vh{position:absolute}
+.c-line .cs,.c-line .cl,.c-line .cf{font-size:14px}
+.c-line .card>.bar{grid-column:1/-1;width:100%;height:5px;margin-top:8px;border-radius:0;background:linear-gradient(var(--fill2),var(--fill2)) 0 50%/100% 1px no-repeat}
+.c-line .card:has(>.bar){padding-bottom:6px;box-shadow:none}
+.c-line .card>.bar i{border-radius:0;background:var(--moon,var(--acc-hi))}
+.c-line button.card::after{content:"";grid-column:4;grid-row:1;width:8px;height:8px;border:solid var(--ink2s);border-width:2px 2px 0 0;transform:rotate(45deg);margin:0 4px 0 -4px}
+.c-line button.card:hover,.c-line a.card:hover{background:var(--fill)}
+.c-line .ic{--s:32px}
+.c-line svg.sg{width:26px;height:26px;margin:3px;fill:none;stroke:var(--ink2s);stroke-width:2;stroke-linecap:round;stroke-linejoin:round}
+.c-line svg.mk-done{stroke:var(--ink)}
+.c-line svg.mk-done path+path{stroke-width:2.6}
+.c-line svg.mk-active{stroke:var(--ink)}
+.c-line svg.mk-active path+path{stroke:var(--now,var(--acc-hi));stroke-width:8}
+.g-calendar{--g1:#8fc7ff;--g2:#2f6fc4}.g-language{--g1:#b79bff;--g2:#6a45d0}.g-meal{--g1:#ffc06b;--g2:#c8741a}.g-pulse{--g1:#ff8fa3;--g2:#cc3358}
+.g-ruler{--g1:#ffd36b;--g2:#b9820e}.g-scale{--g1:#8ad7d0;--g2:#22857d}.g-sleep{--g1:#9aa4ff;--g2:#4149b8}.g-target{--g1:#ff9a8a;--g2:#c93f35}
+.g-tool{--g1:#a7b4c0;--g2:#55626e}.g-training{--g1:#7bd88f;--g2:#23874a}
+/* A board of days: done is full, rest has a line through it, and a day
+   without a record is only an outline. */
+.dg{display:grid;grid-template-columns:repeat(7,28px);gap:8px 12px;justify-items:center;align-items:center;font-size:12px;color:var(--ink2s);margin:4px 0 14px}
+.dg.several{grid-template-columns:minmax(0,max-content) repeat(7,24px);column-gap:8px}
+.dg b{justify-self:start;max-width:28cqi;hyphens:auto;font-size:13px;font-weight:650;color:var(--ink);overflow-wrap:anywhere}
+.dy{display:block;width:24px;height:24px;flex:none;border-radius:50%}
+.d-done{background:var(--moon,var(--acc-hi))}
+.d-rest{background:linear-gradient(var(--ink2s),var(--ink2s)) 50%/100% 2.5px no-repeat,var(--fill2)}
+.d-none{border:1.5px dashed var(--ink2s)}
+.dk{display:flex;flex-wrap:wrap;gap:6px 18px;margin:0 0 8px;padding:0;list-style:none;font-size:13.5px}
+.dk li{display:flex;align-items:center;gap:8px}.dk .dy{width:16px;height:16px}
+/* The calendar periods of a chart, each under its point. */
+.chart-times.each{gap:0}
+.chart-times.each span{flex:0 0 0;display:flex;justify-content:center;white-space:nowrap}
+.chart-times.each span:first-child{justify-content:flex-start}.chart-times.each span:last-child{justify-content:flex-end}
+.bars~.chart-times.each span{flex:1 1 0;justify-content:center;min-width:0}
+@container (min-width:481px) and (max-width:760px){.chart-times.many span:nth-child(even){visibility:hidden}}
+@container (max-width:480px){.chart-times.many span:not(:nth-child(3n+1)){visibility:hidden}}
 /* The news of one person (ADR 63): a line each, marked when it is new, as in
    the bell. What is new is marked as read by being shown. */
 .c-news{display:flex;flex-direction:column;gap:0}
@@ -649,9 +702,9 @@ button.card:hover,a.card:hover{background:var(--sel)}
 .fl .seg label:has(:focus-visible){outline:3px solid var(--focus);outline-offset:1px}
 .frm:has(.seg)>.acts .btn{width:100%;min-height:52px;font-size:16px}
 /* A search of one box: the box and its button side by side. */
-.frm:has(input[name=q]):not(:has(select)){flex-direction:row;flex-wrap:wrap;align-items:flex-end}
-.frm:has(input[name=q]):not(:has(select))>.fl{flex:1;min-width:0}
-.frm:has(input[name=q]):not(:has(select))>.acts{margin:0}
+.frm:has(input[name=q]):not(:has(select,.pick)){flex-direction:row;flex-wrap:wrap;align-items:flex-end}
+.frm:has(input[name=q]):not(:has(select,.pick))>.fl{flex:1;min-width:0}
+.frm:has(input[name=q]):not(:has(select,.pick))>.acts{margin:0}
 /* The titles to ask for: a table of the search that names no columns, each
    row a card, which turns into the question when its button is pressed. */
 #os .scr:has(input[name=q]) .tw:has(td>.tags){background:none;overflow:visible}
@@ -692,6 +745,51 @@ button.card:hover,a.card:hover{background:var(--sel)}
 .fl input,.fl select,.fl textarea{min-height:44px;padding:8px 12px;border-radius:calc(12px*var(--r,1));background:var(--fill);color:var(--ink)}
 .fl input:focus-visible,.fl select:focus-visible,.fl textarea:focus-visible{outline:3px solid var(--focus)!important;outline-offset:1px}
 .fl small{color:var(--ink2s)}
+/* Few and short choices: buttons, two to a row on a phone, one of them pressed. */
+.fl .pick{display:grid;grid-template-columns:repeat(auto-fit,minmax(132px,1fr));gap:8px}
+.mapp .fl .pick{grid-template-columns:repeat(2,minmax(0,1fr))}
+.fl .pick label{position:relative;display:grid;place-items:center;min-height:56px;padding:8px 12px;border-radius:calc(12px*var(--r,1));background:var(--fill);font-size:15px;text-align:center;overflow-wrap:anywhere;cursor:pointer}
+.fl .pick input{position:absolute;inset:0;min-height:0;margin:0;padding:0;opacity:0;cursor:pointer}
+/* the pressed one has an edge and a mark, not a tone alone */
+.fl .pick label:has(:checked){background:color-mix(in srgb,var(--acc-hi) 26%,transparent);box-shadow:inset 0 0 0 2px var(--link)}
+.fl .pick label:has(:checked)::after{content:"";position:absolute;top:8px;right:10px;width:5px;height:9px;border:solid var(--link);border-width:0 2px 2px 0;transform:rotate(45deg)}
+.fl .pick label:has(:focus-visible){outline:3px solid var(--focus);outline-offset:1px}
+/* A number with what it is counted in beside it. */
+.fl .num{display:flex;align-items:center;gap:10px;border-radius:calc(12px*var(--r,1));background:var(--fill)}
+.fl:has(>:is(.pick,.fbox))>.lb{align-self:start}
+.fl .num input{flex:1;background:none;font-size:20px;font-variant-numeric:tabular-nums}
+.fl .num:focus-within{outline:3px solid var(--focus);outline-offset:1px}
+.fl .num input:focus-visible{outline:none!important}
+.fl .num .un{padding:0 14px;color:var(--ink2s);font-weight:650}
+.fl .num .un:first-child{padding-right:0}
+.fl .num .un+input{padding-left:4px}
+/* The ruler: the value over a scale that slides under the line of now. */
+.rul{cursor:ew-resize;touch-action:pan-y;user-select:none;-webkit-user-select:none;border-radius:calc(12px*var(--r,1))}
+.rul:focus-visible{outline:3px solid var(--focus);outline-offset:2px}
+.rul .rv{margin:0;text-align:center;font-variant-numeric:tabular-nums}
+.rul .rv strong{font-size:60px;line-height:1;font-weight:830;font-stretch:125%;letter-spacing:-.02em}
+.rul .rv small{margin-left:8px;font-size:20px;font-weight:650;color:var(--ink2s)}
+.rul svg{display:block;width:100%;height:auto;margin-top:8px;-webkit-mask-image:linear-gradient(90deg,transparent,#000 14%,#000 86%,transparent);mask-image:linear-gradient(90deg,transparent,#000 14%,#000 86%,transparent)}
+.rul path{fill:none;stroke:var(--ink);stroke-width:1.5}
+.rul path.small{opacity:.5}
+.rul path.was{opacity:.6;stroke-width:3}
+.rul path.now{stroke:var(--link);stroke-width:3;stroke-linecap:round}
+.rul text{fill:var(--ink2s);font-size:12px;text-anchor:middle;font-variant-numeric:tabular-nums}
+.rbox{display:grid;gap:8px}
+.rbox>.lnk{justify-self:center;min-height:44px}
+/* A photograph or a file: the ways to it, then its state. */
+.fbox{display:flex;flex-wrap:wrap;align-items:center;gap:12px}
+.fbox .btn{flex:1 1 150px;min-height:56px}
+.fbox .bar{flex:1 0 100%;height:6px}
+.fbox .fst{flex:1 0 100%;margin:0;font-weight:650}
+.fbox .fst:empty{display:none}
+.fbox small.err{flex:1 0 100%}
+/* A private picture is a cover until somebody asks for it. */
+.cov{display:grid;gap:8px;justify-items:start}
+.covb{display:grid;place-content:center;justify-items:center;gap:8px;width:100%;min-height:120px;border-radius:calc(10px*var(--r,1));background:var(--fill2);color:var(--ink);font-weight:650;cursor:pointer}
+.covb svg{width:28px;height:28px;color:var(--ink2s)}
+.covb:focus-visible{outline:3px solid var(--focus);outline-offset:1px}
+.cov .ci{margin:0;max-height:none}
 .err{color:var(--ink);font-weight:700}
 .btn{display:inline-flex;align-items:center;justify-content:center;min-height:44px;padding:0 22px;border-radius:calc(22px*var(--r,1));font-weight:650;background:var(--fill)}
 .btn.acc{background:var(--acc);color:var(--on-acc)}
