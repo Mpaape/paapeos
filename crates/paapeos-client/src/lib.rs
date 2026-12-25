@@ -45,7 +45,7 @@ use paapeos_core::presentation::ui::Screen;
 use paapeos_core::service::{AdapterInfo, ServiceStatus};
 use paapeos_core::session::{
     DeviceAsking, DeviceAuthorization, DeviceCredential, DeviceInvitation, DeviceRefusal,
-    DeviceRefusalBody, SessionList,
+    DeviceRefusalBody, PasswordRefusalBody, PasswordSignIn, SessionList,
 };
 use paapeos_core::workload::{Diagnosis, WorkloadLogs};
 use paapeos_core::Section;
@@ -1007,6 +1007,31 @@ impl Client {
         Err(ClientError::from_status(status.as_u16(), path, &text))
     }
 
+    /// `POST /api/v1/session/password`: a credential of this program's own
+    /// for the person whose name and password these are (ADR 89). Offer it
+    /// only when [`WhoAmI::password`](types::WhoAmI::password) says so.
+    ///
+    /// # Errors
+    ///
+    /// Any [`ClientError`] for an answer that is neither a credential nor a
+    /// refusal.
+    pub async fn sign_in_with_password(
+        &self,
+        ask: &PasswordSignIn,
+    ) -> Result<PasswordAnswer, ClientError> {
+        let path = "api/v1/session/password";
+        let body = serde_json::to_value(ask)
+            .map_err(|error| ClientError::Config(format!("the sign-in cannot be sent: {error}")))?;
+        let (status, text) = self.send(Method::POST, path, Some(&body)).await?;
+        if status.is_success() {
+            return decode(path, &text).map(PasswordAnswer::SignedIn);
+        }
+        match serde_json::from_str::<PasswordRefusalBody>(&text) {
+            Ok(body) => Ok(PasswordAnswer::Refused(body)),
+            Err(_) => Err(ClientError::from_status(status.as_u16(), path, &text)),
+        }
+    }
+
     /// `POST /api/v1/device/token`: one poll for the credential of a device
     /// that asked with [`Client::device_code`]. Wait
     /// [`DeviceAuthorization::interval`] seconds between polls, five more
@@ -1216,6 +1241,15 @@ impl Client {
 
 /// The grant a device names when it polls for its credential (RFC 8628).
 pub const DEVICE_GRANT: &str = "urn:ietf:params:oauth:grant-type:device_code";
+
+/// What `POST /api/v1/session/password` answered.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum PasswordAnswer {
+    /// The credential of this program, handed out once.
+    SignedIn(DeviceCredential),
+    /// Nobody was signed in: why.
+    Refused(PasswordRefusalBody),
+}
 
 /// What one poll of `POST /api/v1/device/token` found.
 #[derive(Debug, Clone, PartialEq, Eq)]
