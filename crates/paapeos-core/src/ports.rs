@@ -2322,6 +2322,10 @@ pub struct Providers {
     /// case calls it only when `[exposure] apply` is on, for an operator,
     /// confirmed and audited.
     pub enforcers: Vec<crate::network::Source<dyn crate::exposure::enforce::ReachEnforcer>>,
+    /// Every repository of images and packages, in configuration order
+    /// (ADR 91). A write port too: the use case copies and deletes only for
+    /// an operator, confirmed and audited.
+    pub packages: Vec<crate::network::Source<dyn crate::packages::PackageRepository>>,
 }
 
 /// A channel of the communications layer: one way to hand a message over

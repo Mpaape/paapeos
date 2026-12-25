@@ -46,6 +46,7 @@ use paapeos_core::exposure::certs::{CertificateIssuer, CertificateRenewer};
 use paapeos_core::exposure::enforce::ReachEnforcer;
 use paapeos_core::exposure::reach::PublishedRoutes;
 use paapeos_core::network::{AccessPath, DnsFilter, Firewall, Source};
+use paapeos_core::packages::PackageRepository;
 use paapeos_core::ports::{
     AlertProvider, AppProber, BandwidthProvider, CheckProvider, ClusterProvider, CodeProvider,
     DnsClient, DownloadProvider, FinanceProvider, FitnessProvider, IndexerProvider,
@@ -149,6 +150,8 @@ pub struct Plug {
     pub routes: Option<Arc<dyn PublishedRoutes>>,
     /// What applies a reach; comes with the routes it reads.
     pub enforcer: Option<Arc<dyn ReachEnforcer>>,
+    /// The images and packages a repository holds (ADR 91).
+    pub packages: Option<Arc<dyn PackageRepository>>,
     /// Video links are handed to a video application (ADR 54): nothing is
     /// read, so there is no provider to plug.
     pub video_links: bool,
@@ -192,6 +195,7 @@ impl Plug {
             (Capability::Firewall, self.firewall.is_some()),
             (Capability::Certificates, self.issuer.is_some()),
             (Capability::Routes, self.routes.is_some()),
+            (Capability::Packages, self.packages.is_some()),
             (Capability::VideoLinks, self.video_links),
         ];
         present
@@ -2155,6 +2159,13 @@ pub fn build(
                 entry.id.clone(),
                 entry.display_name(),
                 enforcer,
+            ));
+        }
+        if let Some(packages) = plug.packages.take() {
+            providers.packages.push(Source::new(
+                entry.id.clone(),
+                entry.display_name(),
+                packages,
             ));
         }
         if let Some(filter) = plug.filter.take() {

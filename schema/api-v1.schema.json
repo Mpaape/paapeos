@@ -968,6 +968,11 @@
           "type": "string"
         },
         {
+          "const": "packages",
+          "description": "The container images and packages a repository holds (ADR 91).",
+          "type": "string"
+        },
+        {
           "const": "video-links",
           "description": "Video links are handed to a video application on the person's device\n(ADR 54). The server reads nothing for it: that the service is listed\nis the whole of it.",
           "type": "string"

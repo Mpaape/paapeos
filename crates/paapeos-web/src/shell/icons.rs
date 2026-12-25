@@ -110,7 +110,7 @@ fn capability_glyph(capability: Capability) -> Option<&'static str> {
     Some(match capability {
         Capability::Machines | Capability::Cluster => "infra",
         Capability::Alerts | Capability::Checks => "monitoring",
-        Capability::Volumes => "storage",
+        Capability::Volumes | Capability::Packages => "storage",
         Capability::Models => "ml",
         Capability::Vault => "vault",
         Capability::Code => "code",

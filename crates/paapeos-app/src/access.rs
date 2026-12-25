@@ -287,6 +287,7 @@ impl Visible {
             renewers: sourced.network(&all.renewers, C::Certificates, Level::Operate),
             routes: sourced.network(&all.routes, C::Routes, Level::Read),
             enforcers: sourced.network(&all.enforcers, C::Cluster, Level::Operate),
+            packages: sourced.network(&all.packages, C::Packages, Level::Read),
             // paapeOS's own, of no service.
             prober: all.prober.clone(),
             dns: all.dns.clone(),

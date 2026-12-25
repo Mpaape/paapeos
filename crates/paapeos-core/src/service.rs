@@ -97,6 +97,8 @@ pub enum Capability {
     Certificates,
     /// The routes a reverse proxy or a tunnel publishes (ADR 33).
     Routes,
+    /// The container images and packages a repository holds (ADR 91).
+    Packages,
     /// Video links are handed to a video application on the person's device
     /// (ADR 54). The server reads nothing for it: that the service is listed
     /// is the whole of it.
@@ -112,7 +114,7 @@ impl Capability {
     /// Every capability that feeds a built-in module or a section of the
     /// system, in the order the API lists them. The personal ones are in
     /// [`Capability::PERSONAL`].
-    pub const ALL: [Capability; 31] = [
+    pub const ALL: [Capability; 32] = [
         Capability::Machines,
         Capability::Alerts,
         Capability::Checks,
@@ -143,6 +145,7 @@ impl Capability {
         Capability::Firewall,
         Capability::Certificates,
         Capability::Routes,
+        Capability::Packages,
         Capability::VideoLinks,
     ];
 
@@ -193,6 +196,7 @@ impl Capability {
             Capability::Firewall => "firewall",
             Capability::Certificates => "certificates",
             Capability::Routes => "routes",
+            Capability::Packages => "packages",
             Capability::VideoLinks => "video-links",
             Capability::Unknown => "unknown",
         }
@@ -247,6 +251,8 @@ impl Capability {
             Capability::Files => &[Module::Apps],
             Capability::DnsFilter | Capability::Access | Capability::Firewall => &[Module::Network],
             Capability::Certificates | Capability::Routes => &[Module::Security],
+            // In the group of the infrastructure (ADR 91).
+            Capability::Packages => &[Module::Infra],
             Capability::Unknown => &[],
         }
     }
@@ -273,6 +279,9 @@ impl Capability {
                     | Capability::Images
                     | Capability::Files
                     | Capability::Messages
+                    // Its names and who sent them are the administrator's,
+                    // and no route gives an app a part of it (ADR 91).
+                    | Capability::Packages
                     // Nothing is read from it, so there is nothing to grant.
                     | Capability::VideoLinks
                     | Capability::Unknown

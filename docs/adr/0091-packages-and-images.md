@@ -21,7 +21,7 @@ So three things a port must not assume: that a place can say what it holds, that
 
 ## Decision
 
-**A module `packages` with one port, `PackageRepository`, in `paapeos_core::packages`. A repository is a place, whatever program keeps it and wherever it is, and says of each kind what can be done there.**
+**A module `packages` (capability `packages`, in the group of the infrastructure) with one port, `PackageRepository`, in `paapeos_core::packages`. A repository is a place, whatever program keeps it and wherever it is, and says of each kind what can be done there.**
 
 ### What is in it
 
