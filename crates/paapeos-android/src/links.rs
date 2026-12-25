@@ -191,6 +191,19 @@ pub fn is_shell(address: &Url, local: &Url) -> bool {
     address.origin() == local.origin()
 }
 
+/// Whether the pages behind the one at `address` are over, and Android's Back
+/// would show a sign-in that ended or the shell of a server that was left.
+/// While no shell is open all of them are; when the one drawn from `open` is
+/// loaded from its start (`fresh`), those that led to it. Behind a page of the
+/// client's own over the open shell is that shell, which Back returns to.
+#[must_use]
+pub fn past_is_over(address: &str, open: Option<&Url>, fresh: bool) -> bool {
+    match open {
+        None => true,
+        Some(local) => fresh && Url::parse(address).is_ok_and(|page| is_shell(&page, local)),
+    }
+}
+
 /// Whether the screen of `app` may show `address` itself: the desktop's rule
 /// for a service's window when the engine does not say who asked, so nothing
 /// leaves the service's origin.
@@ -543,6 +556,25 @@ mod tests {
         }
         for bad in ["", "a%20b", "x.y", &"a".repeat(129)] {
             assert_eq!(at(bad), Step::Refuse, "{bad}");
+        }
+    }
+
+    #[test]
+    fn back_shows_no_sign_in_that_ended_and_no_shell_that_was_left() {
+        const OWN: &str = "about:blank";
+        let (shell, local) = (format!("{LOCAL}shell"), url(LOCAL));
+        // Signing in, and after the shell of a server was left.
+        for page in [OWN, &shell] {
+            assert!(past_is_over(page, None, false), "{page}");
+        }
+        // The shell just loaded has the pages of signing in behind it.
+        assert!(past_is_over(&shell, Some(&local), true));
+        // A page of the client's that was still loading is not that shell.
+        assert!(!past_is_over(OWN, Some(&local), true));
+        // From a question over the open shell, Back returns to it, and from a
+        // window of the shell's to what was under it.
+        for page in [OWN, &shell] {
+            assert!(!past_is_over(page, Some(&local), false), "{page}");
         }
     }
 

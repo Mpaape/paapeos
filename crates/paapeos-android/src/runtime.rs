@@ -899,20 +899,13 @@ impl State {
         let _ = webview.load_url(url.as_str());
     }
 
-    /// The page at `address` came to the screen. Behind it are the pages that
-    /// led there, and Android's Back would show them again: a sign-in that
-    /// ended, or the shell of a server that was left. They are forgotten when
-    /// they are over, so that Back leaves the application. Behind a page of
-    /// the client's over the open shell is that shell, which stays.
+    /// The page at `address` came to the screen: the pages behind it are
+    /// forgotten when they are over, so that Back leaves the application.
     fn shown(&self, webview: &wry::WebView, address: &str) {
-        let over = match current(&self.session) {
-            None => true,
-            Some(open) => {
-                Url::parse(address).is_ok_and(|page| links::is_shell(&page, &open.local))
-                    && self.fresh.take()
-            }
-        };
-        if over {
+        let open = current(&self.session);
+        let local = open.as_ref().map(|open| &open.local);
+        if links::past_is_over(address, local, self.fresh.get()) {
+            self.fresh.set(false);
             webview
                 .handle()
                 .exec(|env, _, webview| forget_behind(env, webview));
