@@ -162,8 +162,10 @@ PAGE = Page()
 
 def look():
     """What is on the screen now; empty while one page gives way to another."""
-    front, nodes = EYES.look()
-    return PAGE.look() if front == PACKAGE else nodes
+    nodes = EYES.look()[1]
+    if any(node.package == PACKAGE for node in nodes):
+        nodes = [node for node in nodes if node.package != PACKAGE] + PAGE.look()
+    return nodes
 
 
 def front():
@@ -377,6 +379,16 @@ class Walk:
         return (*found, button) if button and len(found) == 2 else None
 
     # What the hand does.
+
+    def open_asleep(self):
+        """Opened, and locked before its window was there."""
+        self.put_away()
+        key("KEYCODE_SLEEP")
+        until("the telephone to sleep", lambda: "mWakefulness=Awake" not in shell("dumpsys power"), 20)
+        shell(f"am start -a android.intent.action.MAIN -c android.intent.category.LAUNCHER -n {PACKAGE}/.WryActivity")
+        time.sleep(8)
+        key("KEYCODE_WAKEUP")
+        shell("wm dismiss-keyguard")
 
     def open_from_the_launcher(self):
         """By its icon, in the list of applications."""
@@ -631,6 +643,13 @@ def opened_again(w):
     w.open_from_the_launcher()
     w.tell(f"the home after {w.home():.0f} s, nobody asked for anything")
     w.picture("opened-again")
+
+
+@step("opened, and locked at once")
+def asleep(w):
+    """The server answers before the window is there: what comes to the screen is the home, not the page that waits for it."""
+    w.open_asleep()
+    w.tell(f"the home after {w.home(30):.0f} s")
 
 
 @step("the gesture of going back")
