@@ -472,6 +472,8 @@ pub struct Service {
     studio: studio::Studio,
     /// Updates: what is old or vulnerable, and fixing it (ADR 34).
     updates: Option<Arc<updates::Updates>>,
+    /// The programs kept for devices (ADR 59), also while updates are off.
+    programs: Option<Arc<updates::Programs>>,
     /// The sections, built-in and declared: who among the household sees
     /// the home and the games (ADR 31).
     sections: paapeos_core::sections::SectionCatalog,
@@ -622,6 +624,7 @@ impl Service {
             study: None,
             studio: studio::Studio::default(),
             updates: None,
+            programs: None,
             sections: paapeos_core::sections::SectionCatalog::default(),
             settings: None,
             people: None,

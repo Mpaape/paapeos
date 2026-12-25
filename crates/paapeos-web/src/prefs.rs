@@ -4,6 +4,7 @@
 
 use crate::cookie_value;
 use axum::http::HeaderMap;
+use paapeos_core::shell::theme::Base;
 
 /// The cookie that keeps the theme.
 pub(crate) const THEME_COOKIE: &str = "paapeos_theme";
@@ -13,7 +14,9 @@ pub(crate) const REFRESH_COOKIE: &str = "paapeos_refresh";
 /// motion preference. A reader who asked for less motion gets no refresh.
 pub(crate) const REDUCED_MOTION_HINT: &str = "sec-ch-prefers-reduced-motion";
 
-/// Light, dark, or whatever the device prefers.
+/// What the reader asked of the pages with a navigation: light, dark, or
+/// nothing, which leaves them in the theme of the person or the server. The
+/// cookie of nothing says `auto`, as it did before there was a theme.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Theme {
     Auto,
@@ -34,6 +37,24 @@ impl Theme {
 
     pub(crate) fn parse(slug: &str) -> Option<Theme> {
         Theme::ALL.into_iter().find(|theme| theme.slug() == slug)
+    }
+
+    /// The text that names it.
+    pub(crate) fn text_key(self) -> &'static str {
+        match self {
+            Theme::Auto => "prefs.theme_default",
+            Theme::Light => "theme.light",
+            Theme::Dark => "theme.dark",
+        }
+    }
+
+    /// The base asked for, if one was.
+    pub(crate) fn base(self) -> Option<Base> {
+        match self {
+            Theme::Auto => None,
+            Theme::Light => Some(Base::Light),
+            Theme::Dark => Some(Base::Dark),
+        }
     }
 
     /// The icon that stands for it.

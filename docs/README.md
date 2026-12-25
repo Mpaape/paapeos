@@ -22,9 +22,11 @@ crate documentation.
 
 - [Add a service](how-to/add-a-service.md)
 - [Change settings from paapeOS](how-to/change-settings-from-paapeos.md): services, DNS and the interface, over a read-only file
+- [Sign in with Google](how-to/sign-in-with-google.md): people sign in with the account they have, each listed by its address
 - [Manage people](how-to/manage-people.md): add people, let their devices in, choose what they see, link their accounts, from Settings
 - [Turn on token sign-in](how-to/enable-token-login.md)
 - [Stay signed in on your devices](how-to/stay-signed-in.md), and see or revoke them
+- [Sign in for the first time](how-to/sign-in-for-the-first-time.md) on a new server, with a command on the server and no token
 - [Sign in on a new device](how-to/sign-in-on-a-new-device.md) by approving it from one already signed in
 - [Give a program its own credential](how-to/give-a-program-its-own-credential.md): a name in the audit log, revoked at once
 - [Put the apps paapeOS lists behind the same provider](how-to/put-apps-behind-the-same-provider.md): their own OpenID Connect, or forward authentication

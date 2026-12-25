@@ -1,9 +1,11 @@
 //! Device approval and per-server credential lifecycle for the Android shell.
 
 use crate::authorities;
+use crate::entry::Entry;
 use crate::links::Listing;
 use paapeos_client::{Client, ClientError, Url};
 use paapeos_core::gaming::ComputersView;
+use paapeos_core::session::PHONE_CLIENT;
 use paapeos_core::Section;
 use paapeos_desktop::signin::{SignedOut, Standing};
 use paapeos_desktop::{proxy, signin, vault::Vault};
@@ -36,8 +38,11 @@ pub enum Next {
     Ask,
     /// Open the shell, with the credential if the server wants one.
     Shell(Option<String>),
-    /// Ask for a code and wait for a person to approve it.
+    /// Ask to be let in and wait for a person to approve it.
     Approve,
+    /// Show the address of a server a link brought, which needs no sign-in:
+    /// it is opened only by the person's own hand.
+    Confirm,
     /// Ask for the address again, saying this device was revoked.
     Revoked,
     /// Ask for the address again, saying what went wrong.
@@ -114,17 +119,41 @@ pub async fn session(server: &str, vault: &impl Vault) -> Result<Session, AuthEr
     }
 }
 
-/// Decides what to do about `server`: the remembered one when the client
-/// opens, or the one a person just gave (`asked`), who is then signing in
-/// and is not told of an earlier revocation.
-pub async fn next(server: Option<&str>, asked: bool, vault: &impl Vault) -> Next {
+/// Where the address of a server came from.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Given {
+    /// It was remembered: the client opens.
+    Remembered,
+    /// The person just gave it, who is then signing in and is not told of an
+    /// earlier revocation.
+    Asked,
+    /// A link of some page brought it: a stranger may have made it.
+    Linked,
+}
+
+impl Given {
+    /// Where the address of `entry` came from when it is tried again: what a
+    /// link brought stays a stranger's until the person answers its page.
+    #[must_use]
+    pub fn again(entry: &Entry) -> Given {
+        if entry.linked() {
+            Given::Linked
+        } else {
+            Given::Asked
+        }
+    }
+}
+
+/// Decides what to do about `server`.
+pub async fn next(server: Option<&str>, given: Given, vault: &impl Vault) -> Next {
     let Some(server) = server else {
         return Next::Ask;
     };
     match session(server, vault).await {
+        Ok(Session::Open) if given == Given::Linked => Next::Confirm,
         Ok(Session::Open) => Next::Shell(None),
         Ok(Session::SignedIn { credential, .. }) => Next::Shell(Some(credential)),
-        Ok(Session::Revoked) if !asked => Next::Revoked,
+        Ok(Session::Revoked) if given == Given::Remembered => Next::Revoked,
         Ok(Session::Revoked | Session::ApprovalRequired) => Next::Approve,
         Err(error) => Next::Failed(error),
     }
@@ -159,14 +188,24 @@ pub async fn confirm_revoked(
     standing
 }
 
-/// Requests the server's one-time approval code for this Android device.
+/// Whose name a request is made with, once it is known that the server wants
+/// one: `typed` now, else the one `kept` from the last time, else nobody's yet,
+/// and the person is asked. The kept one goes only to a server the person
+/// gave, never to one a link brought.
+#[must_use]
+pub fn who(typed: Option<String>, kept: Option<String>, given: Given) -> Option<String> {
+    typed.or(kept.filter(|_| given != Given::Linked))
+}
+
+/// Requests the server's one-time approval code for this Android device, for
+/// the person who calls themselves `person`.
 ///
 /// # Errors
 /// Returns a client error when the address is invalid or the server refuses
 /// or cannot serve a device approval request.
-pub async fn request_approval(server: &str) -> Result<Approval, AuthError> {
+pub async fn request_approval(server: &str, person: &str) -> Result<Approval, AuthError> {
     let client = Client::new(authorities::config(server)?)?;
-    signin::ask(&client, "paapeOS Android").await
+    signin::ask_as(&client, PHONE_CLIENT, person).await
 }
 
 /// Reads what this server declares, for the links of the shell. A server
@@ -338,32 +377,119 @@ mod tests {
         let vault = MemoryVault::default();
 
         // None remembered: the form.
-        assert_eq!(next(None, false, &vault).await, Next::Ask);
+        assert_eq!(next(None, Given::Remembered, &vault).await, Next::Ask);
 
         // Reachable, with a credential it accepts: the shell.
         vault.store(&server, "good").unwrap();
         assert_eq!(
-            next(Some(&server), false, &vault).await,
+            next(Some(&server), Given::Remembered, &vault).await,
             Next::Shell(Some("good".into()))
         );
 
         // Unreachable: the form, and the credential is kept.
         vault.store(&away, "good").unwrap();
         assert!(matches!(
-            next(Some(&away), false, &vault).await,
+            next(Some(&away), Given::Remembered, &vault).await,
             Next::Failed(ClientError::Unreachable(_))
         ));
         assert_eq!(vault.load(&away).unwrap().as_deref(), Some("good"));
 
         // Revoked: said once, and the credential is forgotten.
         vault.store(&server, "revoked").unwrap();
-        assert_eq!(next(Some(&server), false, &vault).await, Next::Revoked);
+        assert_eq!(
+            next(Some(&server), Given::Remembered, &vault).await,
+            Next::Revoked
+        );
         assert_eq!(vault.load(&server).unwrap(), None);
-        assert_eq!(next(Some(&server), false, &vault).await, Next::Approve);
+        assert_eq!(
+            next(Some(&server), Given::Remembered, &vault).await,
+            Next::Approve
+        );
 
         // A person signing in again is asked for approval at once.
         vault.store(&server, "revoked").unwrap();
-        assert_eq!(next(Some(&server), true, &vault).await, Next::Approve);
+        assert_eq!(
+            next(Some(&server), Given::Asked, &vault).await,
+            Next::Approve
+        );
+        task.abort();
+    }
+
+    /// A link may be a stranger's: it opens nothing by itself, and does not
+    /// give the person's name away.
+    #[tokio::test]
+    async fn a_server_a_link_brought_is_neither_opened_nor_told_who_asks() {
+        use axum::{routing::get, Json, Router};
+
+        let app = Router::new().route(
+            "/api/v1/whoami",
+            get(|| async { Json(serde_json::json!({ "mode": "open", "signed_in": false })) }),
+        );
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let open = format!("http://{}/", listener.local_addr().unwrap());
+        let task = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+        let vault = MemoryVault::default();
+        assert_eq!(
+            next(Some(&open), Given::Asked, &vault).await,
+            Next::Shell(None)
+        );
+        assert_eq!(
+            next(Some(&open), Given::Linked, &vault).await,
+            Next::Confirm
+        );
+        task.abort();
+
+        let (asks, task) = token_server().await;
+        assert_eq!(
+            next(Some(&asks), Given::Linked, &vault).await,
+            Next::Approve
+        );
+        task.abort();
+        let bo = || Some("Bo".to_owned());
+        for given in [Given::Remembered, Given::Asked] {
+            assert_eq!(who(None, bo(), given), bo());
+        }
+        assert_eq!(who(None, bo(), Given::Linked), None);
+        // Trying it again after a failure is no answer about whose it is.
+        let link = crate::entry::parse("paapeos://example.org/").unwrap();
+        assert_eq!(who(None, bo(), Given::again(&link)), None);
+        assert_eq!(who(None, bo(), Given::again(&link.confirmed())), bo());
+        let typed = crate::entry::parse("example.org").unwrap();
+        assert_eq!(Given::again(&typed), Given::Asked);
+        assert_eq!(who(bo(), None, Given::Linked), bo());
+        assert_eq!(who(None, None, Given::Asked), None);
+    }
+
+    /// What asks is known on the other side, and for whom.
+    #[tokio::test]
+    async fn a_request_says_the_name_of_the_person_and_of_this_client() {
+        use axum::{extract::RawForm, routing::post, Json, Router};
+        use std::sync::{Arc, Mutex};
+
+        let asked = Arc::new(Mutex::new(String::new()));
+        let seen = asked.clone();
+        let app = Router::new().route(
+            "/api/v1/device/code",
+            post(move |RawForm(form): RawForm| async move {
+                *seen.lock().unwrap() = String::from_utf8(form.to_vec()).unwrap();
+                Json(serde_json::json!({
+                    "device_code": "secret", "user_code": "BCDF-GHJK",
+                    "verification_code": "482913",
+                    "verification_uri": "https://paapeos.example.org/device",
+                    "verification_uri_complete":
+                        "https://paapeos.example.org/device?code=BCDF-GHJK",
+                    "expires_in": 300, "interval": 5
+                }))
+            }),
+        );
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let server = format!("http://{}/", listener.local_addr().unwrap());
+        let task = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+        let approval = request_approval(&server, "Zé Bo").await.unwrap();
+        assert_eq!(approval.verification.as_deref(), Some("482 913"));
+        let form = asked.lock().unwrap().clone();
+        assert!(form.contains("name=Z%C3%A9+Bo"), "{form}");
+        assert!(form.contains("device_name=paapeOS+Android"), "{form}");
         task.abort();
     }
 
@@ -391,6 +517,8 @@ mod tests {
             created_at: "2026-12-01T00:00:00Z".into(),
             last_used_at: "2026-12-01T00:00:00Z".into(),
             expires_at: "2027-12-01T00:00:00Z".into(),
+            signed_out: false,
+            never_approves: false,
             current,
         };
         let list = SessionList {

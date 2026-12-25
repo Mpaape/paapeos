@@ -19,15 +19,19 @@ use std::collections::BTreeMap;
 
 use super::catalog::{
     ACCESS_SET, PEOPLE_ADD, PEOPLE_END_SESSION, PEOPLE_LINK, PEOPLE_REMOVE, PEOPLE_SET,
-    SETTINGS_DISABLE, SETTINGS_INTERFACE, SETTINGS_NETWORK, SETTINGS_REMOVE, SETTINGS_RESET,
-    SETTINGS_RESTORE, SETTINGS_ROUTE, SETTINGS_ROUTE_REMOVE, SETTINGS_SERVICE,
+    PEOPLE_UNLINK_ACCOUNT, SETTINGS_DISABLE, SETTINGS_INTERFACE, SETTINGS_NETWORK, SETTINGS_REMOVE,
+    SETTINGS_RESET, SETTINGS_RESTORE, SETTINGS_ROUTE, SETTINGS_ROUTE_REMOVE, SETTINGS_SERVICE,
 };
+
+/// What a refusal needs when who asks must prove who they are first.
+pub const PROOF: &str = "proof";
 
 /// The envelope of a refusal of the settings use cases.
 pub(crate) fn settings_error(error: SettingsError) -> ErrorBody {
     let message = error.to_string();
     match error {
         SettingsError::Forbidden(_) => ErrorBody::new(ErrorKind::Forbidden, message),
+        SettingsError::Unproven => ErrorBody::new(ErrorKind::Forbidden, message).needs(PROOF),
         SettingsError::Off => {
             ErrorBody::new(ErrorKind::Disabled, message).needs("[settings] enabled")
         }
@@ -268,6 +272,10 @@ fn edit(id: &str, arguments: &Map<String, Value>) -> Result<(Edit, u64), ErrorBo
                 .map(str::to_string),
             role: rest.get("role").map(role).transpose()?,
             sees: rest.get("sees").map(names).transpose()?,
+            accounts: rest
+                .get("accounts")
+                .map(|list| names(list).map_err(|error| error.needs("accounts")))
+                .transpose()?,
             new: id == PEOPLE_ADD,
         },
         PEOPLE_REMOVE => Edit::RemovePerson {
@@ -406,7 +414,8 @@ impl Service {
         })
     }
 
-    /// Ends a session or revokes a credential, through authentication.
+    /// Ends a session, revokes a credential or unlinks an account, through
+    /// authentication.
     pub(super) async fn run_people(
         &self,
         actor: &Principal,
@@ -425,17 +434,36 @@ impl Service {
                 ErrorBody::new(ErrorKind::Forbidden, format!("{id} needs an operator")).into(),
             );
         }
-        let target = arguments
-            .get("id")
-            .and_then(Value::as_str)
-            .unwrap_or_default()
-            .to_string();
+        let text = |name: &str| {
+            arguments
+                .get(name)
+                .and_then(Value::as_str)
+                .unwrap_or_default()
+        };
+        let target = text("id").to_string();
         let unavailable = |error: String| ErrorBody::new(ErrorKind::Unavailable, error);
         let ended = if id == PEOPLE_END_SESSION {
             people
                 .end_session(actor, &target)
                 .await
                 .map_err(unavailable)?
+        } else if id == PEOPLE_UNLINK_ACCOUNT {
+            // It decides who signs in as whom, as the accounts themselves do.
+            if let Some(settings) = self.settings() {
+                settings.trusts(actor).map_err(settings_error)?;
+            }
+            let unlinked = people
+                .unlink_account(actor, text("name"), text("account"))
+                .await
+                .map_err(unavailable)?;
+            if unlinked.is_none() {
+                return Err(ErrorBody::new(
+                    ErrorKind::NotFound,
+                    "nobody signed in with that account of that person",
+                )
+                .into());
+            }
+            unlinked
         } else {
             let credentials = people.credentials(actor).await.map_err(unavailable)?;
             if last_way_in(&people.ways_in(), &credentials, &target) {

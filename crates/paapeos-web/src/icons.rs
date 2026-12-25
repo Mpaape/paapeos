@@ -62,6 +62,13 @@ fn shape(name: &str) -> &'static str {
         "copy" => {
             r#"<rect x="8.5" y="8.5" width="12" height="12" rx="2"/><path d="M15.5 8.5V5.5a2 2 0 0 0-2-2h-8a2 2 0 0 0-2 2v8a2 2 0 0 0 2 2h3"/>"#
         }
+        "share" => {
+            r#"<path d="M12 15V4m-4 4 4-4 4 4M5 13v6a1.5 1.5 0 0 0 1.5 1.5h11A1.5 1.5 0 0 0 19 19v-6"/>"#
+        }
+        "phone" => r#"<rect x="7" y="2.5" width="10" height="19" rx="2.2"/><path d="M11 18.3h2"/>"#,
+        "screen" => {
+            r#"<rect x="3" y="4" width="18" height="12" rx="1.6"/><path d="M8.5 20.5h7M12 16v4.5"/>"#
+        }
         "play" => r#"<path d="M7.5 4.5v15l12-7.5z"/>"#,
         "stop" => r#"<rect x="6" y="6" width="12" height="12" rx="2"/>"#,
         "plus" => r#"<path d="M12 5v14M5 12h14"/>"#,
@@ -94,6 +101,10 @@ fn shape(name: &str) -> &'static str {
             r#"<path d="M9 6H6a1.5 1.5 0 0 0-1.5 1.5V18A1.5 1.5 0 0 0 6 19.5h10.5A1.5 1.5 0 0 0 18 18v-3M13 4.5h6.5V11M19 5l-8 8"/>"#
         }
         "check" => r#"<circle cx="12" cy="12" r="9"/><path d="m8 12.3 2.7 2.7L16.5 9"/>"#,
+        "done" => r#"<path d="m5 12.5 4.6 4.6L19 7.5"/>"#,
+        "forward" => r#"<path d="m9 5 7 7-7 7"/>"#,
+        "shield" => r#"<path d="M12 3.5 5 6v5.5c0 4.3 2.8 7.3 7 9 4.2-1.7 7-4.7 7-9V6z"/>"#,
+        "tv" => r#"<rect x="2.5" y="5" width="19" height="12.5" rx="1.6"/><path d="M7 21h10"/>"#,
         "plug" => r#"<path d="M9 2.5v5M15 2.5v5M6 7.5h12v4a6 6 0 0 1-12 0zM12 17.5v4"/>"#,
         "bell" => r#"<path d="M6 16.5V11a6 6 0 0 1 12 0v5.5l1.6 2H4.4zM10 21h4"/>"#,
         "inbox" => {
@@ -133,11 +144,6 @@ pub(crate) fn icon(name: &str) -> Html {
 /// The icon of a module.
 pub(crate) fn module(module: Module) -> Html {
     icon(module.slug())
-}
-
-/// The mark, as an image the browser caches; decorative, next to the name.
-pub(crate) fn logo(version: &str) -> Html {
-    html! { img class="logo" src=(format!("/assets/icon.svg?v={version}")) alt="" width="32" height="32"; }
 }
 
 #[cfg(test)]

@@ -9,7 +9,13 @@ adapter = "kubernetes"
 [services.options]
 discover_ingresses = true
 
-# Reading is open to anyone who reaches the service until you set
-# mode = "token" and add tokens (paaped token new). See docs/how-to/enable-token-login.md.
+# Nobody has a way in yet: open the address and run the line it shows, with
+#   kubectl exec -it -n paapeos deploy/paapeos -- paaped approve
+# See docs/how-to/sign-in-for-the-first-time.md.
 [auth]
-mode = "open"
+mode = "token"
+
+# The users, the signed-in devices, the audit log and the health history, on
+# the volume of paapeos.yaml.
+[state]
+path = "/var/lib/paapeos/state.redb"

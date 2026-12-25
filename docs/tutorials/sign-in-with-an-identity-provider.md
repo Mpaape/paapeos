@@ -13,7 +13,9 @@ You need:
 - `[state] path` set, so sessions survive a restart;
 - an OpenID Connect provider at an address such as
   `https://id.example.com/realms/lab`, where you may register a client, and
-  whose users are in groups;
+  whose users are in groups. For one without groups, list each person's
+  account instead ([below](#a-provider-without-groups)); for Google, follow
+  [its own guide](../how-to/sign-in-with-google.md);
 - an API token of role operator, so you can still get in while you set this
   up ([turn on token sign-in](../how-to/enable-token-login.md)).
 
@@ -80,6 +82,22 @@ operator_groups = ["lab-admins"]
 viewer_groups = ["family"]
 ```
 
+### A provider without groups
+
+A person of paapeOS may have accounts at the provider. Whoever signs in there
+with one, once the provider verified the address, is that person, with the
+role given here:
+
+```toml
+[people.ana]
+role = "operator"
+accounts = ["ana@example.com"]
+```
+
+Both ways work at the same time: an account listed for a person wins, and the
+groups decide for everybody else. Accounts are also set from
+[Settings → People](../how-to/manage-people.md#let-them-sign-in-with-the-identity-provider).
+
 Check it:
 
 ```sh
@@ -93,9 +111,8 @@ Restart paapeOS.
 
 ## 4. Sign in
 
-Open `https://paapeos.example.com/login`. Above the token form there is now
-**Sign in with Example ID**. Tick "Remember this device" if this is your own
-device, and press it.
+Open `https://paapeos.example.com/login`. The first button is now
+**Sign in with Example ID**. Press it.
 
 Your browser goes to the provider; sign in there as you always do. It comes
 back to paapeOS, which shows "Signed in" for a moment and opens the page
@@ -110,7 +127,9 @@ minute from one address, so nobody can fill the log). The common ones:
 | The page says | What to look at |
 |---|---|
 | The identity provider cannot be reached… | The issuer, the provider's address from the server, `[http] extra_ca_files` for an internal certificate authority. The server's log has the reason. |
-| …your account is in no group allowed here | The person is in neither list, or the groups are not in the ID token: add the `groups` scope, set `role_claim`, or set `userinfo = true`. |
+| This account is not registered on this server | The person is in none of the lists, or the groups are not in the ID token: add the `groups` scope, set `role_claim`, or set `userinfo = true`. Or list their address in `[people.<name>] accounts`. |
+| Example ID has not verified this account's address | The address is a person's account here, and the token's `email_verified` is not `true`. Verify it at the provider. |
+| This address is linked to another account at Example ID | Another account signed in by this address first. Unlink it on the person's page in Settings, if it was replaced. |
 | The identity provider's answer was refused | The issuer must match the metadata exactly (a final `/` counts), the token must be signed with an asymmetric algorithm, and the server's clock must be right. |
 | This sign-in could not be completed | It took more than ten minutes, was used already, or the server restarted meanwhile. Start again. |
 
@@ -124,18 +143,28 @@ paapeos --url https://paapeos.example.com login
 ```
 
 It shows a code. In the browser, open **Devices**, then **Approve a device**,
-type the code, and approve it as viewer. To give it operator, use **Sign in
-again with Example ID** on the same page: Example ID asks for your password
-again, even though you are signed in there, and brings you back. For five
-minutes after that, you may grant operator. Signing out and back in is not
+type the code to see what asks, and type it again to approve it, as viewer
+unless you choose **Change**.
+
+Some things ask for more than your being signed in: giving somebody an account
+in Settings, or a program a credential that may change things. There, **Sign in again with Example
+ID** has Example ID ask for your password again, even though you are signed in
+there, and counts for five minutes. Signing out and back in is not
 enough: while your session at the provider is open, it lets you straight
 through, and that does not prove that you are the one at the keyboard.
 
+A provider that never says when somebody signed in cannot give that proof.
+The page then says so and asks for a token; or, with `confirm = "session"`,
+offers **Confirm with Example ID**, a weaker proof
+([`confirm`](../reference/configuration.md#authoidc)).
+
 ## 6. Sign out
 
-**Sign out** in the header signs you out of paapeOS and offers a link to sign
-out at Example ID too. Follow it only if you want to leave every app that
-uses the provider in this browser.
+**Sign out** in the header signs you out of paapeOS. A remembered browser stays
+known, and one button brings you back. **Sign out and forget this device**, on
+**Devices**, ends the session, and then a link offers to sign out at Example ID
+too; so does **Sign out** where the browser is not remembered. Follow it only if
+you want to leave every app that uses the provider in this browser.
 
 When the owner removes someone at the provider, that person can no longer
 sign in. Their open sessions, and the devices those approved, end at once if
@@ -146,6 +175,10 @@ them at once, revoke them on **Devices**. If the owner instead changes
 `operator_groups`, `viewer_groups`, `role_claim` or `name_claim` in the
 configuration, every session opened with the provider ends at its next
 request, and people sign in again with the role the new mapping gives.
+
+A person who signed in by one of their `accounts` is not affected by the groups
+nor by that time: their sessions end when the address, the person or their role
+is changed here, or with a back-channel logout.
 
 ## What next
 

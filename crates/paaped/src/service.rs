@@ -193,7 +193,7 @@ mod tests {
     }
 
     #[test]
-    fn the_first_configuration_is_loopback_open_with_this_systems_state() {
+    fn the_first_configuration_is_loopback_with_sign_in_and_this_systems_state() {
         let description = description();
         let linux = Layout::new(&description, &system(Os::Linux, Manager::Systemd), None);
         // A simulated Unix layout still uses the host separator on join.
@@ -223,7 +223,7 @@ mod tests {
         for layout in [&linux, &mac, &windows] {
             let parsed: toml::Value = toml::from_str(&first_config(layout)).unwrap();
             assert_eq!(parsed["server"]["listen"].as_str(), Some("127.0.0.1:8080"));
-            assert_eq!(parsed["auth"]["mode"].as_str(), Some("open"));
+            assert_eq!(parsed["auth"]["mode"].as_str(), Some("token"));
         }
     }
 

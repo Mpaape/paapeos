@@ -5,13 +5,17 @@ pub mod auth;
 mod context;
 mod controllers;
 mod diagram;
+mod gate_view;
 mod icons;
+pub mod local;
 mod mcp;
 mod mcp_personal;
 mod mcp_studio;
 mod media_playback;
 mod prefs;
 mod qr;
+mod reach;
+mod reach_view;
 mod render;
 pub mod routes;
 pub mod settings;
@@ -87,6 +91,16 @@ impl AppState {
             refresh_seconds: self.server.refresh_seconds,
             shell: self.server.shell,
             prefs: prefs::Prefs::from_headers(headers),
+            // A page drawn for nobody never tells the theme of a person,
+            // whoever asked for it (ADR 86).
+            look: caller
+                .principal
+                .as_ref()
+                .and_then(|_| views::LOOK.try_with(|look| *look).ok())
+                .unwrap_or_else(|| {
+                    let nobody = paapeos_core::shell::prefs::Prefs::default();
+                    shell::Look::of(&nobody, shell::server_theme(self))
+                }),
             active,
             caller,
             sections: &self.sections,
@@ -215,9 +229,12 @@ pub fn router(state: AppState) -> Router {
             let views = views.clone();
             async move { Ok::<_, std::convert::Infallible>(views.answer(request).await) }
         }))
-        .layer(middleware::from_fn_with_state(shared, identify))
+        .layer(middleware::from_fn_with_state(shared.clone(), identify))
         .layer(middleware::from_fn(secure_headers))
-        .layer(middleware::from_fn(answer_own_probes));
+        .layer(middleware::from_fn_with_state(
+            shared,
+            answer_what_is_its_own,
+        ));
     // Outside those layers (ADR 85): a proxy lets a request through at any
     // `2xx`, and one of them answers `204` to whoever says it is paapeOS;
     // another refuses a bearer token that is an application's own.
@@ -237,7 +254,10 @@ fn routes_over(shared: Shared) -> Router {
             },
         ));
         if kind == Kind::Page {
-            handler = handler.route_layer(middleware::from_fn(remember_page));
+            handler = handler.route_layer(middleware::from_fn_with_state(
+                shared.clone(),
+                remember_page,
+            ));
         }
         if let Some(deprecation) = route.deprecated {
             handler =
@@ -385,6 +405,11 @@ fn identity_generation(
 /// an answer no cache keeps, which then says `no-store`, and never over a
 /// cookie the answer sets itself (signing in or out).
 async fn identify(State(state): State<Shared>, mut request: Request, next: Next) -> Response {
+    // Before anybody is asked who they are: what came in clear goes no
+    // further. No layer of its own, which every request would go through.
+    if let Some(answer) = Box::pin(reach::before(&state, &mut request)).await {
+        return answer;
+    }
     let mode = state.auth.mode();
     let arrived = time::now_unix();
     let kept_by_the_app = kept_by_the_app(request.uri().path());
@@ -468,6 +493,8 @@ async fn identify(State(state): State<Shared>, mut request: Request, next: Next)
                 owner,
                 grant,
                 generation,
+                first_day: session.as_ref().and_then(|device| device.first_day),
+                cookie_alone: false,
             }
         } else {
             // A device credential or an issued one is never a machine's.
@@ -503,6 +530,8 @@ async fn identify(State(state): State<Shared>, mut request: Request, next: Next)
                 owner: None,
                 grant: None,
                 generation: 0,
+                first_day: None,
+                cookie_alone: false,
             }
         }
     } else {
@@ -525,6 +554,8 @@ async fn identify(State(state): State<Shared>, mut request: Request, next: Next)
                     .roster()
                     .generation(&session.principal.name)
                     .unwrap_or(0),
+                first_day: session.first_day,
+                cookie_alone: session.cookie_alone,
             },
             None => Caller::nobody(mode),
         }
@@ -600,15 +631,21 @@ fn audit_context(request: &Request, caller: &Caller) -> paapeos_app::audit::Audi
     let reason = headers
         .get(REASON_HEADER)
         .map(|value| String::from_utf8_lossy(value.as_bytes()).into_owned());
-    paapeos_app::audit::AuditContext::new(via, reason.as_deref()).with_kind(caller.kind)
+    paapeos_app::audit::AuditContext::new(via, reason.as_deref())
+        .with_kind(caller.kind)
+        .with_first_day(caller.first_day)
+        .with_cookie_alone(caller.cookie_alone)
 }
 
 /// Whether the installed app's service worker keeps a copy of what `path`
-/// answers (the offline page, the worker and the interface's files): such
-/// an answer never carries a session's new secret, whatever it says about
-/// caching.
+/// answers (the offline page, the worker, its picture and the interface's
+/// files): such an answer never carries a session's new secret, whatever it
+/// says about caching.
 fn kept_by_the_app(path: &str) -> bool {
-    matches!(path, "/offline" | "/sw.js" | "/manifest.webmanifest") || path.starts_with("/assets/")
+    matches!(
+        path,
+        "/offline" | "/sw.js" | "/manifest.webmanifest" | "/shell/wallpapers/night-city.webp"
+    ) || path.starts_with("/assets/")
 }
 
 /// Whether a session's new secret may ride on `response`: no cache may
@@ -682,15 +719,22 @@ pub(crate) fn landing(state: &AppState, principal: Principal, next: &str) -> Str
 }
 
 /// Keeps the page's address while it is drawn: a form on it comes back
-/// there, and what a command left to say is said on it.
-async fn remember_page(request: Request, next: Next) -> Response {
+/// there, and what a command left to say is said on it. And the theme of
+/// whoever reads it.
+async fn remember_page(State(state): State<Shared>, request: Request, next: Next) -> Response {
+    let caller = request.extensions().get::<Caller>().cloned();
+    let look = match &caller {
+        Some(caller) => shell::look_of(&state, caller).await,
+        None => shell::look_of(&state, &Caller::nobody(state.auth.mode())).await,
+    };
     let asked = views::Asked::of(
         request
             .uri()
             .path_and_query()
             .map_or("/", |path| path.as_str()),
     );
-    views::ASKED.scope(asked, next.run(request)).await
+    let drawn = views::ASKED.scope(asked, next.run(request));
+    views::LOOK.scope(look, drawn).await
 }
 
 /// Applies one route's access rule to the caller `identify` found. A
@@ -886,10 +930,23 @@ pub(crate) fn is_open(caller: &Caller) -> bool {
     caller.mode == AuthMode::Open
 }
 
-/// paapeOS may be listed among the apps it probes. Its own probe (recognised by
-/// the user agent every provider request carries) gets a bare answer, so a
-/// probe never renders a page that would probe again.
-async fn answer_own_probes(request: Request, next: Next) -> Response {
+/// Answers, before anything identifies a caller, what comes from paapeOS
+/// itself.
+///
+/// The server's own command, on this machine, has routes that do not exist
+/// for anybody else (ADR 86). And paapeOS may be listed among the apps it
+/// probes: its own probe (recognised by the user agent every provider request
+/// carries) gets a bare answer, so a probe never renders a page that would
+/// probe again.
+async fn answer_what_is_its_own(
+    State(state): State<Shared>,
+    request: Request,
+    next: Next,
+) -> Response {
+    if local::is_the_command(&state, &request) {
+        // Apart, so that no other request carries its size.
+        return Box::pin(local::answer(state, request)).await;
+    }
     let own = request
         .headers()
         .get(header::USER_AGENT)
@@ -1068,6 +1125,8 @@ mod tests {
                 || matches!(route.access, Access::Act | Access::App)
                 || route.path.starts_with("/api/v1/events")
                 || route.path == "/api/v1/apps/search"
+                // A picture, served whether or not the shell is on.
+                || route.path == "/shell/wallpapers/night-city.webp"
             {
                 continue;
             }
@@ -1628,7 +1687,7 @@ mod tests {
         assert!(cookie.starts_with("paapeos_theme=dark;") && !cookie.contains("Secure"));
 
         let (_, _, body) = get_full(app(), "/", &[("cookie", "paapeos_theme=dark")]).await;
-        assert!(body.contains("data-theme=\"dark\""));
+        assert!(body.contains("href=\"/theme.css?base=dark\""));
         assert!(body.contains("http-equiv=\"refresh\""));
         let (_, _, body) = get_full(app(), "/", &[("cookie", "paapeos_refresh=off")]).await;
         assert!(!body.contains("http-equiv=\"refresh\""));

@@ -20,7 +20,8 @@ use std::collections::BTreeSet;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 use support::house::{
-    act, act_as, browser_of, call, device_of, get_as, hidden, mcp, page, television, version,
+    act, act_as, browser_of, call, device_of, get_as, hidden, mcp, page, settled_device_of,
+    television, version,
 };
 use support::{eventually, toml_string, Lab, LabOptions, TempDir, OPERATOR_TOKEN, VIEWER_TOKEN};
 
@@ -383,13 +384,16 @@ async fn each_sees_their_own(tag: &str, role: &str) {
 
     // What one arranges is not the other's.
     let prefs = "api/v1/shell/prefs";
-    let theme = json!({ "theme": "cyberpunk" });
+    let theme = json!({ "theme": "tokyo-night" });
     let (status, saved) = call(lab, Method::PUT, prefs, &house.ana, Some(theme)).await;
     assert_eq!(status, 200, "{saved}");
-    assert!(get_as(lab, prefs, &house.ana).await.1.contains("cyberpunk"));
+    assert!(get_as(lab, prefs, &house.ana)
+        .await
+        .1
+        .contains("tokyo-night"));
     let (status, theirs) = get_as(lab, prefs, &house.bo).await;
     assert_eq!(status, 200, "{theirs}");
-    assert!(!theirs.contains("cyberpunk"), "{theirs}");
+    assert!(!theirs.contains("tokyo-night"), "{theirs}");
     house.unedited();
 }
 
@@ -539,7 +543,8 @@ async fn an_agent_sees_its_owners_app_only_where_the_rule_says_agents() {
     let lab = &house.lab;
     let agent = json!({ "name": "bo-helper", "kind": "agent", "role": "viewer" });
     let path = "api/v1/credentials";
-    let (status, issued) = call(lab, Method::POST, path, &house.bo, Some(agent)).await;
+    let bo = settled_device_of(lab, "bo").await;
+    let (status, issued) = call(lab, Method::POST, path, &bo, Some(agent)).await;
     assert_eq!(status, 201, "{issued}");
     let issued: Value = serde_json::from_str(&issued).unwrap();
     let agent = issued["token"].as_str().unwrap();

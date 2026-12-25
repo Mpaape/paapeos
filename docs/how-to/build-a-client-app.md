@@ -73,9 +73,15 @@ Use the device grant ([sign in on a new device](sign-in-on-a-new-device.md)):
 
 1. `client.device_code("Ana's phone")` gives a short `user_code` and a
    `verification_uri_complete`. Show both, and the link as a QR code.
+   `verification()` is the verification code, `47` or `482 913`: show it
+   large, since whoever approves chooses or types it
+   ([ADR 86](../adr/0086-signing-in-without-a-token.md)). A server older than
+   it sends none. When a person types their name in your program,
+   `client.device_code_for("Ana's phone", "Ana")` asks for them.
 2. The person approves it from a device already signed in.
 3. Poll `client.device_token(&device_code)` every `interval` seconds (five
-   more after `slow_down`) until `DevicePoll::Approved(credential)`.
+   more after `slow_down`) until `DevicePoll::Approved(credential)`. A
+   refusal whose `mismatch` is true was no refusal: another code was given.
 4. Keep `credential.access_token` in the system's key store (Android
    Keystore; the keyring of Windows, macOS or Linux), never in a plain file
    or a log, and build a new client `with_token`.

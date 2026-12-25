@@ -32,6 +32,28 @@ const ASSETS: &[Asset] = &[
         content_type: "text/javascript; charset=utf-8",
         bytes: INSTALLER.as_bytes(),
     },
+    // The pages of signing in (ADR 86).
+    Asset {
+        name: "gate.css",
+        content_type: "text/css; charset=utf-8",
+        bytes: include_bytes!("../../assets/gate.css"),
+    },
+    Asset {
+        name: "gate.js",
+        content_type: "text/javascript; charset=utf-8",
+        bytes: include_bytes!("../../assets/gate.js"),
+    },
+    // Archivo, under the SIL Open Font License: the television's copy.
+    Asset {
+        name: "archivo.woff2",
+        content_type: "font/woff2",
+        bytes: include_bytes!("../../../paapeos-tv/app/archivo.woff2"),
+    },
+    Asset {
+        name: "archivo-OFL.txt",
+        content_type: "text/plain; charset=utf-8",
+        bytes: include_bytes!("../../../paapeos-tv/app/archivo-OFL.txt"),
+    },
     Asset {
         name: "icon.svg",
         content_type: "image/svg+xml",
@@ -63,6 +85,19 @@ const ASSETS: &[Asset] = &[
         bytes: include_bytes!("../../assets/apple-touch-icon.png"),
     },
 ];
+
+/// `GET /shell/wallpapers/night-city.webp`: the city behind the pages of who
+/// is not in yet, whether or not the shell is on.
+pub(crate) async fn night_city() -> Response {
+    (
+        [
+            (header::CONTENT_TYPE, "image/webp"),
+            (header::CACHE_CONTROL, "public, max-age=86400"),
+        ],
+        include_bytes!("../../assets/night-city.webp").as_slice(),
+    )
+        .into_response()
+}
 
 pub(crate) async fn healthz() -> &'static str {
     "ok"
@@ -168,6 +203,14 @@ pub(crate) async fn manifest(State(state): State<Shared>) -> Response {
             .map(shortcut)
             .to_vec()
     };
+    // The ground of the server's theme, so an installed home opens in it.
+    let ground = crate::shell::Look::of(
+        &paapeos_core::shell::prefs::Prefs::default(),
+        crate::shell::server_theme(&state),
+    )
+    .day
+    .1
+    .to_string();
     let manifest = serde_json::json!({
         "id": "/",
         "name": title,
@@ -178,8 +221,8 @@ pub(crate) async fn manifest(State(state): State<Shared>) -> Response {
         "scope": "/",
         "display": "standalone",
         "orientation": "any",
-        "background_color": "#0b1114",
-        "theme_color": "#0b1114",
+        "background_color": ground,
+        "theme_color": ground,
         "categories": ["utilities", "productivity"],
         "icons": [
             { "src": "/assets/icon.svg", "sizes": "any", "type": "image/svg+xml", "purpose": "any" },
@@ -229,13 +272,23 @@ mod tests {
         assert!(!files.is_empty());
         for file in &files {
             assert!(
-                *file == "/offline" || file.starts_with("/assets/"),
+                // The picture behind the offline page is the same for all.
+                ["/offline", "/shell/wallpapers/night-city.webp"].contains(file)
+                    || file.starts_with("/assets/"),
                 "the worker keeps {file}"
             );
         }
         // Only `addAll(FILES)` at install writes to the cache.
         assert_eq!(SERVICE_WORKER.matches(".addAll(").count(), 1);
-        for writer in [".put(", ".add(", "/api/", "/login", "/device", "/sessions"] {
+        for writer in [
+            ".put(",
+            ".add(",
+            "theme.css",
+            "/api/",
+            "/login",
+            "/device",
+            "/sessions",
+        ] {
             assert!(!SERVICE_WORKER.contains(writer), "{writer}");
         }
     }

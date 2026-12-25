@@ -35,8 +35,8 @@ pub enum Band {
         /// The answers; focus starts at the first.
         answers: Vec<Item>,
     },
-    /// The code this television waits to have approved. Nothing in it takes
-    /// focus: the television goes on by itself.
+    /// The sheet of the sign-in place. The television goes on by itself once
+    /// it is approved; the focus is on asking for another code.
     Pairing(Box<crate::signin::Pairing>),
     /// One check of the diagnosis page.
     Check(Check),
@@ -150,6 +150,7 @@ impl Band {
             Band::Part(Part::Row(row)) => &row.items,
             Band::Hero(hero) => &hero.actions,
             Band::Question { answers, .. } => answers,
+            Band::Pairing(pairing) => &pairing.actions,
             _ => &[],
         }
     }
@@ -319,7 +320,7 @@ pub fn html(bands: &[Band]) -> String {
                 out.push_str("</header>");
             }
             Band::Hero(hero) => hero_html(&mut out, row, hero),
-            Band::Pairing(pairing) => pairing_html(&mut out, &id, pairing),
+            Band::Pairing(pairing) => pairing_html(&mut out, row, pairing),
             Band::Part(Part::Row(part)) => row_html(&mut out, row, part),
             Band::Part(Part::Notice { title, tone, text }) => {
                 let _ = write!(
@@ -646,38 +647,68 @@ fn card_html(out: &mut String, at: Position, shape: Shape, item: &Item) {
     out.push_str("</div>");
 }
 
-/// The sign-in place: the picture at the left, the other way beside it.
-fn pairing_html(out: &mut String, id: &str, pairing: &crate::signin::Pairing) {
-    let alone = if pairing.picture.is_some() {
-        ""
+/// The sign-in place: the digits on the moon, and the sheet under the name of
+/// the application.
+fn pairing_html(out: &mut String, row: usize, pairing: &crate::signin::Pairing) {
+    let id = band_id(row);
+    let over = if pairing.address.is_none() {
+        " over"
     } else {
-        " alone"
+        ""
     };
-    let _ = write!(out, r#"<section class="band pairing{alone}" id="{id}">"#);
+    let _ = write!(out, r#"<section class="band pairing{over}" id="{id}">"#);
+    if let Some((digits, name)) = &pairing.digits {
+        let long = if digits.chars().count() > 2 {
+            " long"
+        } else {
+            ""
+        };
+        let _ = write!(
+            out,
+            r#"<p class="digits{long}" role="img" aria-label="{}">{}</p>"#,
+            escaped(name),
+            escaped(digits)
+        );
+    }
+    out.push_str(r#"<div class="stack"><p class="mark">paapeOS</p><div class="leaf">"#);
+    tag(out, "h1", "", &pairing.title);
+    out.push_str(r#"<div class="ways">"#);
     if let Some(picture) = &pairing.picture {
         // In rem, of which a screen 1920 pixels wide has 96.
         let side = f64::from(picture.side) / 20.0;
         let _ = write!(
             out,
-            r#"<img class="qr" alt="" src="{}" style="width:{side}rem;height:{side}rem">"#,
+            r#"<div class="qr"><img alt="" src="{}" style="width:{side}rem;height:{side}rem"></div>"#,
             escaped(&picture.src)
         );
     }
-    out.push_str(r#"<div class="ways">"#);
-    tag(out, "h1", "", &pairing.title);
-    tag(out, "p", "point", &pairing.point);
-    tag(out, "p", "over", &pairing.open);
-    tag(out, "p", "address", &pairing.address);
-    tag(out, "p", "over", &pairing.then);
-    tag(out, "p", "code", &pairing.code);
-    out.push_str("</div>");
-    let _ = write!(
-        out,
-        r#"<p class="lasts" id="lasts">{}</p>"#,
-        escaped(&pairing.lasts)
-    );
-    tag(out, "p", "leave", &pairing.leave);
-    out.push_str("</section>");
+    out.push_str(r#"<div class="lines">"#);
+    for line in &pairing.lines {
+        let _ = write!(out, "<p>{}", escaped(&line.before));
+        if !line.strong.is_empty() {
+            let _ = write!(out, "<b>{}</b>", escaped(&line.strong));
+        }
+        let _ = write!(out, "{}</p>", escaped(&line.after));
+    }
+    out.push_str("</div></div>");
+    if let Some((label, address)) = &pairing.address {
+        let _ = write!(
+            out,
+            r#"<p class="address"><span>{}</span><b>{}</b></p>"#,
+            escaped(label),
+            escaped(address)
+        );
+    }
+    for (column, action) in pairing.actions.iter().enumerate() {
+        let _ = write!(
+            out,
+            r#"<article class="item again" id="{}">"#,
+            item_id(Position { row, column })
+        );
+        tag(out, "h3", "", &action.title);
+        out.push_str("</article>");
+    }
+    out.push_str("</div></div></section>");
 }
 
 /// The class that gives a control over a film its picture.

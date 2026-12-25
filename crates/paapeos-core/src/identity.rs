@@ -70,6 +70,11 @@ pub struct ProviderMetadata {
     /// there (back-channel logout).
     #[serde(default)]
     pub backchannel_logout_supported: Option<bool>,
+    /// The claims the provider may put in its tokens, when it says. One
+    /// that lists them without `auth_time` never says when somebody
+    /// authenticated there.
+    #[serde(default)]
+    pub claims_supported: Option<Vec<String>>,
 }
 
 /// One public key of a provider, as a JSON Web Key ([RFC 7517]). Only the

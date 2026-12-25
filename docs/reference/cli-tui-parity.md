@@ -96,6 +96,8 @@ Pages (`/`, `/apps`...) and their JSON (`/api/v1/overview`, `/api/v1/apps`...) m
 | `POST` | `/logout` | `paapeos logout` | Gap | sign out with paapeos logout |
 | `GET` | `/sessions` | `paapeos devices list` | Gap | a list to act on once; paapeos devices |
 | `GET` | `/get` | `paapeos updates programs` | Gap | the Updates tab lists the programs kept; paapeos updates programs gives each file's address, for a device to download |
+| `GET` | `/get/{device}` | `paapeos updates programs` | Gap | the steps a person follows on the device itself; paapeos updates programs lists what is kept |
+| `GET` | `/get/{key}/{platform}` | `paapeos updates programs` | Gap | the Updates tab lists the programs kept; paapeos updates programs gives each file's address, for a device to download |
 | `POST` | `/sessions/revoke` | `paapeos devices revoke` | Gap | a list to act on once; paapeos devices |
 | `GET` | `/credentials` | `paapeos agents list` | Gap | a token is shown once; paapeos agents |
 | `POST` | `/credentials` | `paapeos agents new` | Gap | a token is shown once; paapeos agents |
@@ -106,8 +108,13 @@ Pages (`/`, `/apps`...) and their JSON (`/api/v1/overview`, `/api/v1/apps`...) m
 | `GET` | `/login/continue` | — | Gap | a browser on its way to an application behind the reverse proxy |
 | `GET` | `/login/device` | `paapeos login` | Gap | paapeos login shows the code and waits |
 | `POST` | `/login/device` | `paapeos login` | Gap | paapeos login shows the code and waits |
+| `GET` | `/login/device/state` | `paapeos login` | Gap | paapeos login shows the code and waits |
+| `POST` | `/login/administrator` | — | Gap | the first administrator gives a name in the browser that paaped approve let in |
+| `POST` | `/login/known` | — | Gap | a browser that signed out comes back; a program's credential is revoked |
+| `POST` | `/sessions/approves` | — | Gap | a choice of one browser, on its Devices page |
 | `GET` | `/device/enrol` | — | Gap | open the invitation on the new device |
 | `POST` | `/device/enrol` | — | Gap | open the invitation on the new device |
+| `POST` | `/device/enrol/name` | — | Gap | open the invitation on the new device |
 | `POST` | `/device/enrol/app` | — | Gap | open the invitation on the new device |
 | `GET` | `/device/invite` | `paapeos people invite` | Gap | show a single-use link and QR code on the terminal |
 | `POST` | `/device/invite` | `paapeos people invite` | Gap | show a single-use link and QR code on the terminal |
@@ -130,6 +137,14 @@ Pages (`/`, `/apps`...) and their JSON (`/api/v1/overview`, `/api/v1/apps`...) m
 | `POST` | `/api/v1/device/invite` | `paapeos devices invite` | Gap | show a single-use link and QR code on the terminal |
 | `POST` | `/api/v1/device/enrol` | — | Gap | native clients exchange the ticket directly |
 | `POST` | `/api/v1/device/approve` | `paapeos devices approve` | Gap | approve a waiting device once with paapeos devices approve |
+| `GET` | `/api/v1/device/requests` | — | Gap | a person answers on the home of a browser they signed in with, never a program |
+| `GET` | `/api/v1/device/requests/{id}` | — | Gap | a person answers on the home of a browser they signed in with, never a program |
+| `POST` | `/api/v1/device/requests/{id}` | `paapeos devices approve` | Gap | a person answers on the home of a browser they signed in with, never a program |
+| `POST` | `/api/v1/device/approvals/{id}/undo` | `paapeos devices revoke` | Gap | a person answers on the home of a browser they signed in with, never a program |
+| `POST` | `/api/v1/device/offer` | — | Gap | a person answers on the home of a browser they signed in with, never a program |
+| `DELETE` | `/api/v1/device/offer` | — | Gap | a person answers on the home of a browser they signed in with, never a program |
+| `POST` | `/api/v1/device/invitations` | `paapeos people invite` | Gap | a person answers on the home of a browser they signed in with, never a program |
+| `DELETE` | `/api/v1/device/invitations/{id}` | — | Gap | a person answers on the home of a browser they signed in with, never a program |
 | `POST` | `/api/v1/device/lookup` | `paapeos devices approve` | Gap | paapeos devices approve shows what asks before approving |
 | `POST` | `/api/v1/device/code` | `paapeos login` | Gap | paapeos login shows the code and waits |
 | `POST` | `/api/v1/device/token` | `paapeos login` | Gap | paapeos login shows the code and waits |
@@ -323,6 +338,8 @@ Pages (`/`, `/apps`...) and their JSON (`/api/v1/overview`, `/api/v1/apps`...) m
 | `GET` | `/tv/{file}` | — | Gap | optional television assets, when configured |
 | `GET` | `/shell` | — | Gap | the visual shell's own: its files, and the preferences of the person signed in to it |
 | `GET` | `/shell/theme.css` | — | Gap | the visual shell's own: its files, and the preferences of the person signed in to it |
+| `GET` | `/theme.css` | — | Gap | the colours of the web pages; the terminal has themes of its own |
+| `GET` | `/shell/wallpapers/night-city.webp` | — | Gap | the visual shell's own: its files, and the preferences of the person signed in to it |
 | `GET` | `/shell/wallpapers/{file}` | — | Gap | the visual shell's own: its files, and the preferences of the person signed in to it |
 | `GET` | `/shell/assets/{file}` | — | Gap | the visual shell's own: its files, and the preferences of the person signed in to it |
 | `GET` | `/shell/logos/{file}` | — | Gap | the visual shell's own: its files, and the preferences of the person signed in to it |

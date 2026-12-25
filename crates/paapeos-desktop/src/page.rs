@@ -30,6 +30,8 @@ pub enum Screen {
     SignIn {
         /// The code.
         user_code: String,
+        /// The digits whoever approves compares, when the server sent some.
+        verification: Option<String>,
         /// Where to approve it.
         verification_uri: String,
         /// The QR code of the approval link, as the server drew it (SVG).
@@ -297,13 +299,14 @@ pub fn render(screen: &Screen, i18n: &I18n, lang: Lang) -> String {
         ),
         Screen::SignIn {
             user_code,
+            verification,
             verification_uri,
             qr_svg,
             expires_in,
             now,
         } => {
             format!(
-                "<h1>{}</h1>{}<p>{}</p>{}<p class=\"code\">{}</p><p>{}</p><p class=\"quiet\">{}</p>",
+                "<h1>{}</h1>{}<p>{}</p>{}<p class=\"code\">{}</p>{}<p>{}</p><p class=\"quiet\">{}</p>",
                 t("desktop.signin.title"),
                 if *now {
                     format!("<p role=\"status\">{}</p>", t("desktop.signin.now"))
@@ -323,6 +326,14 @@ pub fn render(screen: &Screen, i18n: &I18n, lang: Lang) -> String {
                     ))
                     .unwrap_or_default(),
                 escape(user_code),
+                verification
+                    .as_deref()
+                    .map(|code| format!(
+                        "<p class=\"quiet\">{}</p><p class=\"code\">{}</p>",
+                        t("client.verification"),
+                        escape(code)
+                    ))
+                    .unwrap_or_default(),
                 t("desktop.signin.check"),
                 escape(
                     &i18n

@@ -356,6 +356,16 @@ fn the_policy_and_the_interface_are_checked() {
     assert!(interface.validate(&[]).is_ok());
     interface.theme = Some("neon-pink".into());
     assert!(interface.validate(&[]).is_err());
+    // The default is the approved look; `auto` is a value somebody sets.
+    for (set, answered) in [
+        (None, "cyberpunk"),
+        (Some("auto"), "auto"),
+        (Some("tokyo-night"), "tokyo-night"),
+    ] {
+        interface.theme = set.map(str::to_string);
+        assert!(interface.validate(&[]).is_ok(), "{set:?}");
+        assert_eq!(interface.default_theme(), answered);
+    }
     interface.theme = None;
     interface.sections.insert(
         "nowhere".into(),
@@ -464,6 +474,7 @@ fn a_person_added_here_is_merged_into_the_roster_and_seen_as_a_key() {
             role: Some(crate::model::Role::Member),
             display: Some("Ana".into()),
             sees: Some(vec!["money".into()]),
+            accounts: None,
             removed: false,
             generation: Some(4),
             access_generation: None,
@@ -500,6 +511,49 @@ fn a_role_changed_here_wins_over_the_token() {
     let roster = crate::roster::Roster::from_table(&merged).unwrap();
     assert_eq!(roster.role("tv"), Some(crate::model::Role::Member));
     assert!(roster.get("tv").unwrap().token);
+}
+
+#[test]
+fn an_account_of_the_file_is_never_the_next_person_of_that_name() {
+    let mut file = people_file();
+    file.insert(
+        "people".into(),
+        toml::toml! {
+            [tv]
+            accounts = ["tv@example.com"]
+        }
+        .into(),
+    );
+    let accounts = |change: PersonChange| {
+        let mut overlay = Overlay::default();
+        overlay.people.insert("tv".into(), change);
+        let merged = merge(&file, &overlay).unwrap();
+        let changed: Vec<String> = changes(&file, &merged).into_iter().map(|c| c.key).collect();
+        let roster = crate::roster::Roster::from_table(&merged).unwrap();
+        (roster.get("tv").unwrap().accounts.clone(), changed)
+    };
+    let (kept, _) = accounts(PersonChange {
+        display: Some("Television".into()),
+        ..PersonChange::default()
+    });
+    assert_eq!(kept, ["tv@example.com"]);
+    let (set, changed) = accounts(PersonChange {
+        accounts: Some(vec!["other@example.com".into()]),
+        ..PersonChange::default()
+    });
+    assert_eq!(set, ["other@example.com"]);
+    assert_eq!(changed, ["people.tv"], "a change of accounts is seen");
+    let (taken, _) = accounts(PersonChange {
+        accounts: Some(Vec::new()),
+        ..PersonChange::default()
+    });
+    assert!(taken.is_empty());
+    // Removed and added again: somebody else, who holds none of them.
+    let (another, _) = accounts(PersonChange {
+        generation: Some(4),
+        ..PersonChange::default()
+    });
+    assert!(another.is_empty(), "{another:?}");
 }
 
 #[test]

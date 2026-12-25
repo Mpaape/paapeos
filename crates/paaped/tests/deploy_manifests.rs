@@ -5,6 +5,7 @@
 //! has a single writer, so a rolling update with a surge pod never finishes.
 
 const KUBERNETES: &str = include_str!("../../../deploy/kubernetes/paapeos.yaml");
+const KUBERNETES_CONFIG: &str = include_str!("../../../deploy/kubernetes/config.toml");
 const UPDATER: &str = include_str!("../../../deploy/kubernetes/updates.yaml");
 const COMPOSE: &str = include_str!("../../../deploy/compose/compose.yaml");
 const DEPLOY_DOC: &str = include_str!("../../../docs/how-to/install-offline.md");
@@ -100,6 +101,26 @@ fn the_compose_server_keeps_its_state() {
         "the Dockerfile must make {DIRECTORY} owned by the account it runs as"
     );
     assert!(dockerfile.contains("\nUSER nonroot:nonroot\n"));
+}
+
+/// A new server starts with nobody signed in and keeps who comes: without a
+/// volume at the state's directory the users would go with the pod.
+#[test]
+fn the_kubernetes_server_asks_for_a_sign_in_and_keeps_its_users() {
+    let config: toml::Table = toml::from_str(KUBERNETES_CONFIG).unwrap();
+    assert_eq!(config["auth"]["mode"].as_str(), Some("token"));
+    let path = config["state"]["path"].as_str().unwrap();
+    let directory = path.rsplit_once('/').unwrap().0;
+    let manifest = KUBERNETES.replace('\r', "");
+    assert!(
+        manifest.contains(&format!(
+            "- name: state\n              mountPath: {directory}\n"
+        )),
+        "a volume at {directory}"
+    );
+    assert!(manifest.contains("claimName: paapeos-state"));
+    assert!(manifest.contains("kind: PersistentVolumeClaim\nmetadata:\n  name: paapeos-state"));
+    assert!(manifest.contains("fsGroup: 65532"), "it is writable");
 }
 
 #[test]

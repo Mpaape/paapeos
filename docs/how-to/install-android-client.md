@@ -39,9 +39,8 @@ To check a package before installing it, see
 
 A server can also [keep the client for its
 devices](offer-programs-to-devices.md): the phone then downloads it from the
-server, and is offered newer versions by it. Anybody of the house who is
-signed in finds it at `https://<your server>/get`, and the page of an
-invitation offers it to a phone that is not signed in yet.
+server, and is offered newer versions by it. It is at
+`https://<your server>/get`, before anybody signs in.
 
 ## Install a debug build
 
@@ -67,8 +66,29 @@ To sign in with a single-use invitation, make an invitation from an already
 signed-in device and scan its QR code with the phone's camera or QR reader.
 The link opens in the phone's browser: press **Open in the
 application** there. The app shows the invitation; confirm the sign-in in
-it. Nothing is used up until you do. There is no API token to type. A
-short-code approval is also available.
+it. Nothing is used up until you do. There is no API token to type.
+
+Without an invitation:
+
+1. Give your name. It is asked once and kept for the next time. The page says
+   which server it goes to: check it when a link brought you there.
+2. The application shows a verification code: two digits on the local network,
+   six from anywhere else. Give it to the administrator, who approves the
+   request on a device that is already signed in
+   ([sign in on a new device](sign-in-on-a-new-device.md)).
+3. If you can sign in with this phone's browser, press **Continue in the
+   browser** instead: it opens this very request, and you answer it there.
+   **Back to the application**, on the page after the approval, returns to the
+   application.
+
+The application goes on by itself once the request is approved. A request
+lasts five minutes and takes one answer: refused, expired or answered with
+another code, the page says which, and **Request again** makes a new one.
+
+A link of the server's own page can open the application with its address
+(`paapeos://<server>/`). Any page can hold such a link, so the application
+treats the address as one a stranger typed: it shows it, and sends your name
+only when you press the button.
 
 The page offers the app only on Android and at an HTTPS address, the only
 kind the app accepts. The browser cannot tell the page whether the app is
@@ -136,13 +156,14 @@ house](trust-the-house.md)), install that authority on the phone. Until you
 do, the app says that the phone does not know who signed the certificate, and
 leads through these steps:
 
-1. Press **Open the page in the browser**, or open
-   `https://<your server>/trust` in the phone's browser. The browser warns
-   about the same certificate: go on, to this page only.
+1. Open `http://<your server>` in the phone's browser, with `http`: the page
+   there comes [before the browser's
+   warning](trust-the-house.md#4-trust-it-on-each-device). **Open the page in
+   the browser** in the app leads to the same steps over `https`, where the
+   browser warns first.
 2. Download the certificate.
-3. Open Settings, Security, Encryption and credentials, Install a
-   certificate, CA certificate, and choose the downloaded file. The names
-   vary from phone to phone: search the settings for "certificate".
+3. Open Settings, search for "CA certificate" and tap Install, and choose the
+   downloaded file. The names vary from phone to phone.
 4. Before anything else, check what was installed. In the same settings open
    Trusted credentials, User, touch the new authority, and compare its
    SHA-256 fingerprint with the one on a device that is already signed in
@@ -181,7 +202,7 @@ Links follow the [desktop client's rules](run-the-desktop-client.md):
 - **Play**, on a gaming computer, opens Moonlight: see
   [below](#play-a-gaming-computer).
 - Any other web or mail address goes to the phone's browser or mail program,
-  as does the approval link of the sign-in page.
+  as does **Continue in the browser** on the page of the verification code.
 - Anything else, such as an address with a user name in it or another kind of
   address, is not opened.
 
@@ -244,7 +265,7 @@ The first time, Android asks you to allow paapeOS to install applications:
 allow it in the screen it leads to and go back. If nothing is installed,
 press **Update** again. You may take the permission away afterwards.
 
-To look by hand, press **Look for a newer version** on the page that asks for
+To look by hand, press **Look for an update** on the page that asks for
 the server's address, which **Change the server** shows. It asks the server
 the app last signed in to, and also offers a version you silenced.
 

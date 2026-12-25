@@ -26,7 +26,7 @@ and gains the sessions table.
 [auth]
 mode = "token"
 session_hours = 12        # a session that is not remembered
-remember_idle_days = 30   # a remembered device unused this long signs out
+remember_idle_days = 30   # a remembered device unused this long signs out, and comes back with one button
 remember_max_days = 90    # and signs out after this long in any case
 ```
 
@@ -38,11 +38,15 @@ most), `remember_idle_days` from 1 to `remember_max_days`, and
 paaped --config config.toml --check
 ```
 
-## 3. Sign in and tick "Remember this device"
+## 3. Sign in
 
-Open paapeOS, open **I have a token** on the sign-in page, paste it and tick
-**Remember this device**. The hint under the box says the lengths this server uses. Leave
-it off on a shared device: the session then ends after `session_hours`.
+A browser that signs in is remembered: let in from another device
+([how](sign-in-on-a-new-device.md)), with the identity provider, or with a
+token (**Sign in with a token** on the sign-in page). On a shared computer, let
+it in from your own device and choose **Today only**: the session then ends
+after `session_hours`. Or choose **Sign out and forget this device** when you
+are done: after **Sign out** alone, whoever sits there comes back as you with
+one button.
 
 A remembered session renews itself as it is used, so opening paapeOS from
 the home screen at least once every `remember_idle_days` keeps it signed
@@ -51,10 +55,6 @@ use; several tabs and a slow network are fine, but a copy of an old cookie
 used elsewhere ends the session (the audit log records it as
 `session.use`).
 
-To sign in without typing the token at all, approve the device from one
-that is already signed in: see [sign in on a new
-device](sign-in-on-a-new-device.md).
-
 ## 4. See and revoke devices
 
 **Devices** (`/sessions`), next to your name at the top of every page, and in
@@ -62,7 +62,10 @@ the shell in **All apps** and under your name in **Settings**,
 lists the browsers and programs signed in: the device, who signed in, when
 it was last used and when it ends unless it is used again. "This device" marks the one you are using.
 
-- **Sign out here** ends this device's session.
+- **Sign out** on a remembered browser keeps the device known: its sign-in page
+  shows who and which device, and **Sign in** opens it again, until
+  `remember_max_days`. **Sign out and forget this device** ends it for good, as
+  signing out does where the browser is not remembered.
 - **Revoke** on another row asks first, naming the device, and signs it out at
   its next request. The others stay signed in.
 

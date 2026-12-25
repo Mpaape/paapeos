@@ -721,6 +721,7 @@ machine_labels = { trust = "builds" }
 # apply = false
 # notify = ["ana"]                 # the monthly summary, through [comms]
 # index_hours = 12                 # hours between two looks at the indexes
+# keep_clients = true              # keep this version's Android client for /get; needs [state] path
 # [updates.sources]
 # registries = true                # newer tags and digests
 # image_contents = true            # read images' layers for their packages
@@ -951,6 +952,6 @@ machine_labels = { trust = "builds" }
 
 # What every interface starts from; each person's own choice still wins.
 # [interface]
-# theme = "auto"
+# theme = "cyberpunk"   # or light, dark, tokyo-night...; auto: as the device says
 # [interface.sections.ml]
 # hidden = true

@@ -63,6 +63,8 @@ pub(crate) struct Runtime {
     pub comms: Option<Arc<Comms>>,
     /// The machine pool, when on.
     pub pool: Option<Arc<Pool>>,
+    /// The programs kept for devices, also while updates are off (ADR 59).
+    pub programs: Option<Arc<paapeos_app::updates::Programs>>,
     /// Updates, when on (ADR 34).
     pub updates: Option<Arc<paapeos_app::updates::Updates>>,
     /// Whether installed apps are on: they learn of services at start.
@@ -161,6 +163,9 @@ impl Runtime {
         if let Some(pool) = &self.pool {
             service = service.with_pool(pool.clone());
         }
+        if let Some(programs) = &self.programs {
+            service = service.with_programs(programs.clone());
+        }
         if let Some(updates) = &self.updates {
             service = service.with_updates(updates.clone());
         }
@@ -256,6 +261,9 @@ impl Apply for Applier {
         use paapeos_core::model::{Principal, Role};
         let auth = &self.0.auth;
         let current = auth.roster();
+        // Who signs in with an account at the identity provider gets in
+        // again by it, not by a session: that one may end with this change.
+        let linked = auth.operators_linked(roster);
         auth.sessions(&Principal {
             name: String::new(),
             role: Role::Operator,
@@ -265,11 +273,13 @@ impl Apply for Applier {
         .into_iter()
         .filter_map(|session| {
             let name = session.principal.name;
-            (session.principal.role == Role::Operator
+            (!session.origin.starts_with("oidc:")
+                && session.principal.role == Role::Operator
                 && roster.role(&name) == Some(Role::Operator)
                 && current.access_generation(&name) == roster.access_generation(&name))
             .then_some(name)
         })
+        .chain(linked)
         .collect()
     }
 

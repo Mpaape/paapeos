@@ -11,7 +11,7 @@ a new status.
 | [1](0001-read-only-first.md) | Read-only first; actions only with sign-in | 2026-12-13 | Superseded by 4 |
 | [2](0002-server-rendered-interface.md) | Server-rendered HTML, no client-side script | 2026-12-13 | Accepted, amended by 5 |
 | [3](0003-core-as-a-stable-api.md) | The core is the contract: domain and presentation, no edges | 2026-12-14 | Accepted |
-| [4](0004-actions-with-tokens-and-audit.md) | Actions behind tokens, roles and an audit log | 2026-12-14 | Accepted, amended by 12 |
+| [4](0004-actions-with-tokens-and-audit.md) | Actions behind tokens, roles and an audit log | 2026-12-14 | Accepted, amended by 12 and 86 |
 | [5](0005-installable-app-and-service-worker.md) | An installable app, and the one script it needs | 2026-12-14 | Accepted, amended by 11 |
 | [6](0006-command-line-and-terminal-interface.md) | A command line and terminal interface over the JSON API | 2026-12-14 | Accepted |
 | [7](0007-service-registry.md) | A service registry instead of fixed provider blocks | 2026-12-14 | Accepted |
@@ -19,12 +19,12 @@ a new status.
 | [9](0009-machine-pool-and-scheduler.md) | A pool of machines, tasks with attempts, and a scheduler of our own | 2026-12-15 | Proposed |
 | [10](0010-agent-protocol.md) | The agent protocol: pull only, single-use enrolment, fenced attempts | 2026-12-15 | Proposed |
 | [11](0011-copy-buttons.md) | Copy buttons, revealed by the page's one script | 2026-12-15 | Proposed |
-| [12](0012-remembered-devices.md) | Remembered devices, and signing in from another device | 2026-12-15 | Proposed |
+| [12](0012-remembered-devices.md) | Remembered devices, and signing in from another device | 2026-12-15 | Proposed, amended by 40 and 86 |
 | [13](0013-app-manifest.md) | The app manifest is a versioned, closed contract | 2026-12-15 | Proposed |
 | [14](0014-app-protocol.md) | The app protocol over HTTP, and its threat model | 2026-12-15 | Proposed, amended by 65 |
 | [15](0015-event-bus.md) | A typed event bus over a durable log | 2026-12-15 | Proposed |
 | [16](0016-sections-as-data.md) | Sections are declared values | 2026-12-15 | Proposed |
-| [17](0017-single-sign-on.md) | Single sign-on: paapeOS as an OpenID Connect relying party | 2026-12-16 | Proposed, amended by 85 |
+| [17](0017-single-sign-on.md) | Single sign-on: paapeOS as an OpenID Connect relying party | 2026-12-16 | Proposed, amended by 84 and 85 |
 | [18](0018-communications.md) | One outbound port for messages, a durable outbox, channels as adapters | 2026-12-16 | Proposed |
 | [19](0019-screens-are-the-front-end-contract.md) | Front ends open places and run commands as the screen carried them | 2026-12-17 | Proposed, amended by 65 |
 | [20](0020-binaries-install-themselves-as-services.md) | The binaries install themselves as services | 2026-12-17 | Proposed |
@@ -34,11 +34,11 @@ a new status.
 | [24](0024-neutral-workloads.md) | Workloads in neutral words, from several sources, with their diagnosis | 2026-12-17 | Proposed |
 | [25](0025-personal-modules.md) | A module is a personal capability shown by a declared section; sensitive ones are private by default | 2026-12-17 | Proposed, amended by 49 |
 | [26](0026-smart-home-actions-and-private-messages.md) | Smart-home actions and private messages | 2026-12-17 | Proposed |
-| [27](0027-visual-shell.md) | The visual shell draws the API, keeps only each person's preferences | 2026-12-17 | Proposed |
+| [27](0027-visual-shell.md) | The visual shell draws the API, keeps only each person's preferences | 2026-12-17 | Proposed, amended by 86 |
 | [28](0028-network-services.md) | Network services: product-neutral ports, confirmed actions, nothing exposed by itself | 2026-12-17 | Proposed |
 | [29](0029-studio.md) | The Studio: photos, images, videos and game builds on the lab's machines | 2026-12-17 | Proposed |
-| [30](0030-settings.md) | Settings: a checked overlay over the file, applied live | 2026-12-17 | Proposed |
-| [31](0031-household-people.md) | The household reaches its own things: whose data a section shows | 2026-12-17 | Proposed, amended by 49 and 52 |
+| [30](0030-settings.md) | Settings: a checked overlay over the file, applied live | 2026-12-17 | Proposed, amended by 44 and 86 |
+| [31](0031-household-people.md) | The household reaches its own things: whose data a section shows | 2026-12-17 | Proposed, amended by 49, 52 and 84 |
 | [32](0032-outbox-and-section-buttons.md) | The outbox as a screen, its retention, and buttons where a section asked for a command | 2026-12-17 | Proposed |
 | [33](0033-certificates-and-reach.md) | Certificates the house trusts, and services that stay in the house | 2026-12-17 | Proposed, amended by 55 |
 | [34](0034-updates.md) | Updates: what is installed, what is newer, what is vulnerable, fixed by policy | 2026-12-17 | Proposed |
@@ -46,11 +46,11 @@ a new status.
 | [37](0037-projects.md) | Projects: progress read from where the work already lives | 2026-12-17 | Proposed |
 | [38](0038-television-client-on-tizen.md) | The television client on Tizen: Rust to WebAssembly, drawn from the blocks, measured on the television | 2026-12-17 | Accepted |
 | [39](0039-topology.md) | One lab graph with sourced relationships and five views | 2026-12-17 | Proposed |
-| [40](0040-device-enrolment.md) | A single-use invitation for the first device | 2026-12-18 | Proposed |
+| [40](0040-device-enrolment.md) | A single-use invitation for the first device | 2026-12-18 | Proposed, amended by 86 |
 | [41](0041-android-client.md) | The Android client: the visual shell in the system's webview | 2026-12-19 | Proposed |
 | [42](0042-desktop-client.md) | The desktop client: the system's webview, the shell through a local scheme, the credential in the system's vault | 2026-12-18 | Accepted |
 | [43](0043-installers.md) | Installers: one checked line per system, and packages that only wrap the binaries | 2026-12-18 | Proposed |
-| [44](0044-people-in-settings.md) | People, their sign-in and their devices, set from Settings | 2026-12-18 | Accepted, amended by 49 |
+| [44](0044-people-in-settings.md) | People, their sign-in and their devices, set from Settings | 2026-12-18 | Accepted, amended by 49, 84 and 86 |
 | [45](0045-networking.md) | Networking: declared probes, throughput and speed tests | 2026-12-19 | Proposed |
 | [46](0046-television-client-on-android-tv.md) | The television client on Android TV: the same module, in an installed application | 2026-12-19 | Accepted |
 | [47](0047-tizen-https.md) | HTTPS trust for installed television clients | 2026-12-20 | Proposed |
@@ -74,7 +74,9 @@ a new status.
 | [65](0065-what-an-apps-screen-may-hold.md) | What an app's screen may hold: its own declared actions as buttons and forms | 2026-12-23 | Proposed |
 | [66](0066-modules-are-neutral-apis.md) | Modules are neutral APIs, and the open program behind one is data | 2026-12-23 | Proposed |
 | [67](0067-apps-live-in-repositories-of-their-own.md) | Apps live in repositories of their own | 2026-12-23 | Proposed |
+| [84](0084-provider-accounts-belong-to-people.md) | An account of the identity provider belongs to a person | 2026-12-23 | Proposed |
 | [85](0085-forward-authentication.md) | One sign-in for the applications behind the reverse proxy | 2026-12-23 | Proposed |
+| [86](0086-signing-in-without-a-token.md) | Signing in without a token: the verification code, the server's own approval, and what a device may be given | 2026-12-24 | Accepted |
 
 ## Writing a new record
 

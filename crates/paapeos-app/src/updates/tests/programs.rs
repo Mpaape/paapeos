@@ -6,11 +6,12 @@ use super::*;
 use crate::screens::{updates::updates as blocks_of, Texts};
 use paapeos_core::presentation::i18n::{I18n, Lang};
 use paapeos_core::presentation::ui::{Block, Cell};
-use paapeos_core::updates::index::Index;
+use paapeos_core::updates::index::{Index, Offers};
 use paapeos_core::updates::settings::IndexEntry;
 use paapeos_core::updates::{FileAt, IndexFailure, IndexPlace, ReadIndex, Trust};
 use sha2::{Digest, Sha256};
 use std::path::{Path, PathBuf};
+use std::time::Instant;
 
 const PHONE: &str = "program:programs/home/android";
 const PLATFORMS: [&str; 2] = ["android-arm64", "android-x86_64"];
@@ -80,14 +81,19 @@ impl Host {
 #[async_trait]
 impl Indexes for Host {
     async fn read(&self, place: &IndexPlace) -> Result<ReadIndex, IndexFailure> {
-        let IndexPlace::Other { address } = place else {
-            return Err(IndexFailure::Unreachable("not served".into()));
+        let address = match place {
+            IndexPlace::Other { address } => address.clone(),
+            IndexPlace::Release { version } => format!("https://example.org/v{version}"),
+            IndexPlace::Project => "https://example.org/paapeos".to_string(),
         };
         let id = address.rsplit('/').next().unwrap();
         let index = self.indexes.lock().unwrap().get(id).cloned();
         Ok(ReadIndex {
             index: index.ok_or_else(|| IndexFailure::Unreachable("not served".into()))?,
-            address: address.clone(),
+            address: match place {
+                IndexPlace::Other { .. } => address,
+                _ => "https://example.org/paapeos".to_string(),
+            },
             trust: Trust::Unsigned,
         })
     }
@@ -675,4 +681,144 @@ async fn the_page_of_a_kept_program_is_told_as_in_the_updates() {
     }
     // What the project's own index gives is told to everybody.
     assert!(!crate::updates::keeps_page("paapeos", near, near, false));
+}
+
+impl Host {
+    /// The project's index, at `name` (a release's, or the last one's).
+    fn serve_project(&self, name: &str, entries: &[&str]) {
+        self.serve("paapeos", entries);
+        let index = self.indexes.lock().unwrap().remove("paapeos").unwrap();
+        self.indexes.lock().unwrap().insert(name.into(), index);
+    }
+}
+
+fn keeper(shelter: &Shelter, server: &str) -> Programs {
+    Programs::new(
+        shelter.store.clone(),
+        Looks::new(shelter.store.clone(), server),
+        Some(shelter.host.clone()),
+        Some(shelter.root.clone()),
+    )
+}
+
+async fn version_kept(programs: &Programs) -> String {
+    let offer = programs.offer("android", true).await.unwrap();
+    format!("{} {}", offer.index, offer.version)
+}
+
+#[tokio::test]
+async fn a_server_keeps_the_client_of_its_own_version_by_itself() {
+    let shelter = Shelter::new(&[]);
+    let host = &shelter.host;
+    host.serve_project("v0.14.0", &["android program 0.14.0 0.14.0"]);
+    // The last release is another one: its client is not this server's.
+    host.serve_project("paapeos", &["android program 0.15.0 0.14.0"]);
+    let programs = keeper(&shelter, "0.14.0");
+    assert!(programs.keep_own("android").await.unwrap());
+    assert_eq!(version_kept(&programs).await, "paapeos 0.14.0");
+    assert_eq!(shelter.tree(), files("android", &["0.14.0"]));
+    assert!(!programs.releases_away());
+    // Kept already: nothing is asked again.
+    assert!(!programs.keep_own("android").await.unwrap());
+    assert_eq!(host.saved(), 2);
+
+    // The server was upgraded.
+    host.serve_project("v0.15.0", &["android program 0.15.0 0.14.0"]);
+    let programs = keeper(&shelter, "0.15.0");
+    assert!(programs.keep_own("android").await.unwrap());
+    assert_eq!(version_kept(&programs).await, "paapeos 0.15.0");
+    // One put back to an older server keeps the newer client: an operator
+    // may have chosen it.
+    let programs = keeper(&shelter, "0.14.0");
+    assert!(!programs.keep_own("android").await.unwrap());
+    assert_eq!(version_kept(&programs).await, "paapeos 0.15.0");
+}
+
+#[tokio::test]
+async fn a_client_that_cannot_be_kept_by_itself_says_why_and_changes_nothing() {
+    // No way out.
+    let shelter = Shelter::new(&["android program 1.0.0 0.14.0"]);
+    let programs = keeper(&shelter, "0.14.0");
+    let refusal = programs.keep_own("android").await.unwrap_err();
+    assert_eq!(refusal.kind, RefusalKind::Unavailable);
+    assert!(programs.releases_away());
+    assert!(shelter.tree().is_empty());
+    // A mirror that holds the last index alone, of another version.
+    shelter
+        .host
+        .serve_project("paapeos", &["android program 0.15.0 0.14.0"]);
+    let refusal = programs.keep_own("android").await.unwrap_err();
+    assert_eq!(refusal.kind, RefusalKind::NotFound);
+    assert!(!programs.releases_away());
+    // The same mirror, at this version.
+    shelter
+        .host
+        .serve_project("paapeos", &["android program 0.14.0 0.14.0"]);
+    *shelter.host.damaged.lock().unwrap() = Some("android-x86_64.apk".into());
+    let refusal = programs.keep_own("android").await.unwrap_err();
+    assert_eq!(refusal.kind, RefusalKind::Invalid);
+    assert!(programs.offers(true).await.unwrap().programs.is_empty());
+    assert!(shelter.tree().is_empty());
+
+    // What an operator kept from another index stays.
+    *shelter.host.damaged.lock().unwrap() = None;
+    let updates = shelter.started().await;
+    updates.keep(&operator(), "home", "android").await.unwrap();
+    assert!(!programs.keep_own("android").await.unwrap());
+    assert_eq!(version_kept(&programs).await, "home 1.0.0");
+
+    // Nowhere to keep it.
+    let nowhere = Programs::new(
+        shelter.store.clone(),
+        Looks::new(shelter.store.clone(), "0.14.0"),
+        Some(shelter.host.clone()),
+        None,
+    );
+    assert!(nowhere.keep_own("android").await.is_err());
+}
+
+#[tokio::test]
+async fn who_is_not_signed_in_is_offered_the_projects_clients_alone_and_not_for_ever() {
+    let shelter = Shelter::new(&["films program 1.0.0 0.14.0"]);
+    shelter.host.serve_project(
+        "paapeos",
+        &[
+            "android program 0.14.0 0.14.0",
+            "agent program 0.14.0 0.14.0",
+        ],
+    );
+    let updates = shelter.started().await;
+    let ana = operator();
+    updates.keep(&ana, "home", "films").await.unwrap();
+    let own = keeper(&shelter, "0.14.0");
+    assert!(own.keep_own("android").await.unwrap());
+    assert!(own.keep_own("agent").await.unwrap());
+    let service = crate::Service::new(crate::Providers::default(), Vec::new(), Duration::ZERO)
+        .with_updates(updates.clone());
+    let keys = |offers: Offers| {
+        let keys = offers.programs.into_iter().map(|offer| offer.key);
+        keys.collect::<Vec<_>>()
+    };
+    assert_eq!(
+        keys(service.program_offers(Some(&ana)).await.unwrap()).len(),
+        3
+    );
+    assert_eq!(keys(service.own_clients().await.unwrap()), ["android"]);
+
+    let programs = service.programs().unwrap();
+    let start = Instant::now();
+    let at = |seconds: u64| start + Duration::from_secs(seconds);
+    for _ in 0..6 {
+        assert!(programs.may_download_at("192.0.2.20", at(0)));
+    }
+    assert!(!programs.may_download_at("192.0.2.20", at(0)));
+    assert!(programs.may_download_at("192.0.2.21", at(0)));
+    // The next minute, and until the hour's thirty are used up.
+    for minute in 1..5 {
+        for _ in 0..6 {
+            assert!(programs.may_download_at("192.0.2.20", at(minute * 60)));
+        }
+    }
+    assert!(!programs.may_download_at("192.0.2.20", at(300)));
+    assert!(programs.may_download_at("192.0.2.20", at(3601)));
 }

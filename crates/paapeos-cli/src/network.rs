@@ -188,7 +188,7 @@ async fn act(
     ctx.lines(&[line])
 }
 
-/// Each issue as its word and its value: `private_address 192.168.1.2`.
+/// Each issue as its word and its value: `private_address 192.168.77.2`.
 fn issues(issues: &[paapeos_core::network::access::ProbeIssue]) -> String {
     issues
         .iter()
