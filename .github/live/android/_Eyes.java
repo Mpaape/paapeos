@@ -82,6 +82,10 @@ final class Eyes {
                 .put("package", text(node.getPackageName()))
                 .put("password", node.isPassword())
                 .put("box", new JSONArray().put(box.left).put(box.top).put(box.right).put(box.bottom)));
+        // The client's pages are asked themselves (_page.js).
+        if ("org.paapeos.android".contentEquals(text(node.getPackageName()))) {
+            return;
+        }
         for (int n = 0; n < node.getChildCount(); n++) {
             AccessibilityNodeInfo child = node.getChild(n);
             if (child != null && child.isVisibleToUser()) {

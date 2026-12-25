@@ -41,6 +41,9 @@ export ANDROID_HOME=$sdk ANDROID_AVD_HOME=$LIVE_DIR/avd PATH=$sdk/platform-tools
 image="system-images;${PHONE_ANDROID:-android-37.2};google_apis;x86_64"
 phone_install() {
   local sdkmanager
+  # What _phone.py asks the client's pages with.
+  sudo apt-get update -qq
+  sudo apt-get install -qy --no-install-recommends python3-websocket
   sdkmanager=$(find "$sdk/cmdline-tools" -type f -name sdkmanager -print -quit)
   [ -n "$sdkmanager" ] || live_die "no sdkmanager under $sdk/cmdline-tools"
   "$sdkmanager" --sdk_root="$sdk" --install emulator platform-tools 'platforms;android-36' 'build-tools;36.0.0' "$image" < <(yes)
@@ -233,7 +236,7 @@ telephone_is_ready() {
   live_until 300 "the telephone" booted
   said "the telephone started"
   # Its language, before anything is installed: the system starts over with it.
-  adb root
+  live_until 60 "the telephone's account" adb root
   live_until 60 "the telephone's account" adb wait-for-device
   adb shell 'setprop sys.boot_completed 0; setprop persist.sys.locale pt-BR; setprop ctl.restart zygote'
   live_until 180 "the telephone in Portuguese" booted

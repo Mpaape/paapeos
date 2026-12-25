@@ -1,11 +1,13 @@
 """What a person does with the Android client, by touch and keyboard (phone.sh).
 
-The screen is read from the accessibility tree (_Eyes.java). It says where each
-text, field and button is, in the telephone's own pixels, for the client, the
-browser, the settings and the system's dialogs alike, and of a package that
-nobody changed; a button without a name is not found there, as it is not by
-whoever hears the screen. Touches and letters go in with `adb shell input`, and
-nothing under the keyboard or under a bar is touched: a step that needs it fails.
+Touches and letters go in with `adb shell input`, as from a hand, and nothing
+under the keyboard or under a bar is touched: a step that needs it fails. Where
+to touch is read from the screen, of a package that nobody changed for it. The
+launcher, the browser, the settings and the system's dialogs are read from the
+accessibility tree (_Eyes.java). The client's pages are not: that tree has a web
+page late, and at times without its fields. They answer themselves what they show
+and where (_page.js), by the tools that the web view of a system image opens to
+whoever holds the telephone's `adb`.
 
 `walk` takes the steps below in their order. `log FILE` prints of a logcat what
 the client said, and what the system said of it. `far PORT SERVER FLAG` stands
@@ -23,8 +25,11 @@ import sys
 import time
 import tomllib
 import urllib.request
+from http.client import HTTPException
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
+
+import websocket
 
 PACKAGE = "org.paapeos.android"
 LAUNCHER = "com.google.android.apps.nexuslauncher"
@@ -32,9 +37,9 @@ BROWSER = "com.android.chrome"
 # Seconds that a picture takes on a slow network (`far`).
 FAR = 6
 # Seconds without what is looked for, until it is looked for by a reader that is
-# connected anew: a web view of 2025 leaves out, for one that was there before,
-# parts of a page that came since.
-ANEW = 4
+# connected anew: to one that was there before, a browser may tell only a part of
+# a page that came since.
+ANEW = 8
 # How the walk ends when there is no telephone any more (phone.sh).
 GONE = 3
 
@@ -62,6 +67,7 @@ class Node:
         self.text, self.name = told["text"], told["name"]
         self.kind = told["kind"].rsplit(".", 1)[-1]
         self.id, self.package, self.password = told["id"], told["package"], told["password"]
+        self.cut = told.get("cut", False)
         self.left, self.top, self.right, self.bottom = told["box"]
 
     def says(self, text):
@@ -109,12 +115,55 @@ class Eyes:
         return "", []
 
 
+class Page:
+    """The client's own page, asked what it shows (_page.js)."""
+
+    ASKED = (Path(__file__).parent / "_page.js").read_text()
+
+    def __init__(self):
+        self.tools = None
+
+    def look(self):
+        """What is in sight. Nothing, while the client starts or one page gives way to another."""
+        try:
+            return self.ask()
+        except (OSError, ValueError, LookupError, HTTPException, websocket.WebSocketException):
+            self.tools = None
+            return []
+
+    def ask(self):
+        if not self.tools:
+            process = shell(f"pidof {PACKAGE}").split()[0]
+            adb("forward", "--remove-all")
+            self.tools = int(adb("forward", "tcp:0", f"localabstract:webview_devtools_remote_{process}"))
+        with urllib.request.urlopen(f"http://127.0.0.1:{self.tools}/json/list", timeout=5) as answer:
+            page = [page for page in json.load(answer) if page["type"] == "page"][0]
+        at = json.loads(page["description"])
+        link = websocket.create_connection(page["webSocketDebuggerUrl"], timeout=5, suppress_origin=True)
+        try:
+            asked = {"expression": self.ASKED, "returnByValue": True}
+            link.send(json.dumps({"id": 1, "method": "Runtime.evaluate", "params": asked}))
+            answer = json.loads(link.recv())["result"]
+        finally:
+            link.close()
+        if "exceptionDetails" in answer:
+            raise Failed(f"_page.js: {answer['exceptionDetails']}")
+        told = json.loads(answer["result"]["value"])
+        x, y = at["screenX"], at["screenY"]
+        for node in told:
+            left, top, right, bottom = node["box"]
+            node["box"] = left + x, top + y, right + x, bottom + y
+        return [Node(node) for node in told]
+
+
 EYES = Eyes()
+PAGE = Page()
 
 
 def look():
     """What is on the screen now; empty while one page gives way to another."""
-    return EYES.look()[1]
+    front, nodes = EYES.look()
+    return PAGE.look() if front == PACKAGE else nodes
 
 
 def front():
@@ -191,7 +240,7 @@ def tap(node, covered=False):
 def inside(*nodes):
     top, bottom = edges()
     for node in nodes:
-        if node.top < top or node.bottom > bottom or min(node.bottom - node.top, node.right - node.left) < 8:
+        if node.cut or node.top < top or node.bottom > bottom or min(node.bottom - node.top, node.right - node.left) < 8:
             raise Failed(f"{node} is not whole between the bars and the keyboard ({top} to {bottom})")
 
 
@@ -302,10 +351,14 @@ class Walk:
 
     # What is on the screen.
 
+    def all_applications(self):
+        """The button of the home that opens their list, when it can be touched."""
+        return seen(find(look(), self.t("shell.all_apps"), kind="Button"))
+
     def home(self, seconds=90):
         """The home, and that nothing of its bar is under the system's."""
         began = time.monotonic()
-        until("the home", lambda: find(look(), self.t("shell.all_apps")), seconds)
+        until("the home", self.all_applications, seconds)
         took = time.monotonic() - began
         inside(*(node for node in look() if node.id in ("b-health", "b-bell", "clock")))
         return took
@@ -382,7 +435,7 @@ class Walk:
 
     def way_out(self):
         """The settings of the shell, the person's own page, Sign out of this device."""
-        tap(until("the list of applications", lambda: find(look(), self.t("shell.all_apps")), 20))
+        tap(until("the list of applications", self.all_applications, 20))
         self.reach(self.t("shell.settings"))
         self.way_out_from_the_settings()
 
@@ -450,7 +503,7 @@ class Walk:
         ends = time.monotonic() + 180
         while time.monotonic() < ends:
             nodes = look()
-            if find(nodes, self.t("shell.all_apps")):
+            if find(nodes, self.t("shell.all_apps"), kind="Button"):
                 return
             into = fields(nodes)
             code = next((m.group() for n in nodes if (m := re.fullmatch(r"[A-Z0-9]{4}-[A-Z0-9]{4}", n.text))), None)
@@ -583,7 +636,7 @@ def opened_again(w):
 @step("the gesture of going back")
 def going_back(w):
     # From a list of the shell's to the home behind it.
-    tap(find(look(), w.t("shell.all_apps")))
+    tap(w.all_applications())
     see(w.t("shell.by_function"))
     w.back()
     until("the list to close", lambda: not find(look(), w.t("shell.by_function")), 20)
@@ -611,7 +664,7 @@ def early(w):
     w.far.touch()
     shell(f"am force-stop {PACKAGE}")
     w.open_from_the_launcher()
-    tap(until("the list of applications", lambda: seen(find(look(), w.t("shell.all_apps"))), 60, every=0))
+    tap(until("the list of applications", w.all_applications, 60, every=0))
     see(w.t("shell.by_function"))
     time.sleep(FAR + 3)
     w.back()
