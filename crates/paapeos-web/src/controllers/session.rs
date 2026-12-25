@@ -5,7 +5,8 @@
 use crate::auth::{equal, AuthMode, Caller, Known, OpenError, SessionCookie, Via};
 use crate::controllers::actions::CSRF_HEADER;
 use crate::controllers::device::{
-    base_url, from_this_site, inside_of, own_authority, phone_browser, provider_of, waits_with,
+    base_url, from_this_site, inside_of, no_longer_waits, own_authority, phone_browser,
+    provider_of, waits_with,
 };
 use crate::controllers::pages::expired;
 use crate::controllers::password;
@@ -17,6 +18,7 @@ use axum::extract::{Path, Query, State};
 use axum::http::{header, HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Redirect, Response};
 use axum::{Extension, Form, Json};
+use paapeos_app::device_login::NAME_MAX;
 use paapeos_app::people::Directory;
 use paapeos_app::sessions::SessionError;
 use paapeos_core::model::Principal;
@@ -38,6 +40,9 @@ pub(crate) struct NextQuery {
     /// The way in that was chosen: `device`, `server` or `token`.
     #[serde(default)]
     with: String,
+    /// The name typed on the page this one was opened from.
+    #[serde(default)]
+    name: String,
     /// The marker of the "Add device" whose address was opened (ADR 86).
     #[serde(default)]
     add: String,
@@ -90,7 +95,6 @@ pub(crate) async fn entrance(
             remembers: state.auth.remembers(),
             by_device: state.auth.has_device_login(),
             ways: state.auth.ways(inside),
-            by_password: state.auth.takes_passwords(),
             wait: page_of.wait,
             with,
             problem: page_of.wrong.or(said.filter(|_| !notice)),
@@ -190,7 +194,8 @@ pub(crate) async fn login_page(
         let markup = gate_view::ended(&cx, &over);
         return ([(header::SET_COOKIE, SessionCookie::clear())], page(markup)).into_response();
     }
-    let other = query.who == "other" || !add.is_empty();
+    let typed: String = query.name.trim().chars().take(NAME_MAX).collect();
+    let other = query.who == "other" || !add.is_empty() || !typed.is_empty();
     if let (Known::Locked(known), false) = (&known, other) {
         let cx = state.ctx(&headers, &caller, None);
         return page(gate_view::known::signed_out(&cx, &state.auth, known, &next));
@@ -199,6 +204,7 @@ pub(crate) async fn login_page(
         Known::Over { name } => state.auth.shown_name(&name),
         _ => String::new(),
     };
+    let name = if typed.is_empty() { over } else { typed };
     let mut path = format!("/login?next={}", crate::percent_encode(&next));
     if matches!(query.why.as_str(), "ended" | "unsaved" | "out" | "prove") {
         path.push_str(&format!("&why={}", query.why));
@@ -208,6 +214,9 @@ pub(crate) async fn login_page(
     }
     if other {
         path.push_str("&as=other");
+    }
+    if !name.is_empty() {
+        path.push_str(&format!("&name={}", crate::percent_encode(&name)));
     }
     if !add.is_empty() {
         path.push_str(&format!("&add={add}"));
@@ -241,8 +250,9 @@ pub(crate) async fn login_page(
         _ => With::Any,
     };
     // What this browser asked already is shown again: nothing asks twice.
-    let asks_itself =
-        with == With::Server || !add.is_empty() || (with == With::Any && state.auth.in_setup());
+    // A page that asks for a name and a password makes no request.
+    let sets_up = state.auth.in_setup() && !state.auth.takes_passwords();
+    let asks_itself = with == With::Server || !add.is_empty() || (with == With::Any && sets_up);
     if asks_itself && waits_with(&state, &headers, with == With::Server).await {
         return Redirect::to(crate::auth::DEVICE_LOGIN_PATH).into_response();
     }
@@ -251,7 +261,7 @@ pub(crate) async fn login_page(
         next: &next,
         with,
         problem,
-        name: &over,
+        name: &name,
         add,
         ..Entrance::default()
     };
@@ -366,7 +376,9 @@ pub(crate) async fn login(
             let old = crate::session_cookie(&headers);
             state.auth.replace_session(&caller, old).await;
             let to = crate::reach::sent(&landing(&state, principal, &next));
-            return ([(header::SET_COOKIE, cookie.header())], Redirect::to(&to)).into_response();
+            let opened = [(header::SET_COOKIE, cookie.header())];
+            let response = (opened, Redirect::to(&to)).into_response();
+            return no_longer_waits(&state, &headers, response).await;
         }
         Ok(None) => {
             let place = sso::place(&state, &headers, peer);

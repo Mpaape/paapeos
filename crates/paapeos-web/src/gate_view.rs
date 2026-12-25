@@ -245,6 +245,16 @@ fn with_token(cx: &Ctx, ways: Ways, next: &str) -> Html {
     }
 }
 
+/// The name and the password, offered to whoever waits for others in vain:
+/// they need nobody (ADR 89). `name` is the one typed before.
+fn with_name_and_password(cx: &Ctx, name: &str, next: &str) -> Html {
+    let path = match name {
+        "" => "/login".to_string(),
+        name => format!("/login?name={}", percent_encode(name)),
+    };
+    link(&onward(&path, next), cx.t("auth.with_password"), true)
+}
+
 /// The page that asks for the server's own command.
 fn server_way(next: &str) -> String {
     onward("/login?with=server", next)
@@ -265,7 +275,7 @@ fn applications_beside(cx: &Ctx, page: &SignIn) -> Html {
 fn by_server(cx: &Ctx, page: &SignIn) -> Html {
     let shown = match page.door {
         Door::Setup { .. } => true,
-        Door::NoApprover => page.with == With::Any && !page.by_password,
+        Door::NoApprover => page.with == With::Any && !page.ways.password,
         Door::Ordinary => false,
     };
     html! {
@@ -348,9 +358,6 @@ pub(crate) struct SignIn<'a> {
     pub(crate) by_device: bool,
     /// The ways in beside the one the page is about.
     pub(crate) ways: Ways,
-    /// Whether some user has a password: a name and a password are asked
-    /// first (ADR 89).
-    pub(crate) by_password: bool,
     /// Seconds to wait, when the problem is too many attempts.
     pub(crate) wait: Option<u64>,
     /// The way the reader chose.
@@ -443,7 +450,7 @@ pub(crate) fn sign_in(cx: &Ctx, page: &SignIn) -> Html {
         };
         return gate(cx, &page.moon(), None, &panel);
     }
-    if page.by_password && page.with == With::Any && !matches!(page.door, Door::Setup { .. }) {
+    if page.ways.password && page.with == With::Any {
         return with_password(cx, page);
     }
     match page.door {
@@ -518,7 +525,12 @@ fn with_password(cx: &Ctx, page: &SignIn) -> Html {
             button type="submit" form=(form) class="button primary" { (cx.t("auth.title")) }
             @if let Some(provider) = page.provider { (provider_button(cx, provider, page, false)) }
             @if page.by_device {
-                (link(&onward("/login?with=device", page.next), cx.t("auth.with_device"), false))
+                // No administrator ever came: only the server lets a device in.
+                @if matches!(page.door, Door::Setup { .. }) {
+                    (link(&server_way(page.next), cx.t("none.server"), false))
+                } @else {
+                    (link(&onward("/login?with=device", page.next), cx.t("auth.with_device"), false))
+                }
             }
         },
         last: Some(ways(cx, page)),
@@ -570,7 +582,7 @@ fn ordinary(cx: &Ctx, page: &SignIn, said: &dyn Fn(Html) -> Html) -> Html {
             }
         },
         last: Some(html! {
-            @if page.provider.is_some() || page.by_password {
+            @if page.provider.is_some() || page.ways.password {
                 (back(cx, &onward("/login", page.next)))
                 (with_token(cx, page.ways, page.next))
                 (by_server(cx, page))
@@ -859,9 +871,15 @@ pub(crate) fn waiting(cx: &Ctx, wait: &Wait) -> Html {
                 (take_line(cx, own))
                 p class="note waits" data-waits=(state) { span { i {} (cx.t("setup.waiting").replace("{code}", &spaced(code))) } }
             },
-            last: Some(
-                html! { (others) (applications(cx)) (with_token(cx, wait.ways, wait.next)) },
-            ),
+            last: Some(html! {
+                (others)
+                @if wait.ways.password {
+                    a href=(onward("/login", wait.next)) { (cx.t("auth.with_password")) }
+                } @else {
+                    (applications(cx))
+                }
+                (with_token(cx, wait.ways, wait.next))
+            }),
         };
         return gate(cx, &moon, refresh, &panel);
     }
@@ -888,16 +906,20 @@ pub(crate) fn waiting(cx: &Ctx, wait: &Wait) -> Html {
     let expires = cx
         .i18n
         .count(cx.lang, "wait.expires", left.div_ceil(60).max(1));
-    let again = html! {
-        form method="post" action=(DEVICE_LOGIN_PATH) {
-            button type="submit" name="again" value="on" class="button primary" { (cx.t("wait.again")) }
+    let again = |class: &str| {
+        html! {
+            form method="post" action=(DEVICE_LOGIN_PATH) {
+                button type="submit" name="again" value="on" class=(class) { (cx.t("wait.again")) }
+            }
         }
     };
     // A code a phone may read: on a computer, and of who is inside. A code
     // of six digits is said by phone.
     let qr = wait.qr.filter(|_| asking.inside && !asking.quiet);
-    // Nobody answers: whoever runs the server needs nobody to.
+    // Nobody answers: whoever has a password, or runs the server, needs
+    // nobody to.
     let own_way = asking.quiet && wait.ways.server;
+    let by_password = asking.quiet && wait.ways.password;
     let panel = Panel {
         title: cx.t("wait.title"),
         close: None,
@@ -915,8 +937,11 @@ pub(crate) fn waiting(cx: &Ctx, wait: &Wait) -> Html {
             progress class="time" data-left="" max=(REQUEST_TTL) value=(left) aria-label=(expires) {}
         },
         acts: html! {
-            @if asking.quiet {
-                (again)
+            @if by_password {
+                (with_name_and_password(cx, &asking.name, wait.next))
+                (again("button"))
+            } @else if asking.quiet {
+                (again("button primary"))
                 @if own_way {
                     (link(&server_way(wait.next), cx.t("none.server"), false))
                 } @else {
@@ -940,8 +965,9 @@ pub(crate) fn waiting(cx: &Ctx, wait: &Wait) -> Html {
                 }
                 a class="on-phone" href="/get?now=1" { (cx.t("auth.get_app")) }
             } @else {
-                @if own_way { (cancel("")) }
-                (applications(cx))
+                @if by_password && own_way { a href=(server_way(wait.next)) { (cx.t("none.server")) } }
+                @if by_password || own_way { (cancel("")) }
+                @if !(by_password && own_way) { (applications(cx)) }
             }
         }),
     };
@@ -1028,13 +1054,26 @@ pub(crate) fn ended(cx: &Ctx, over: &Over) -> Html {
         Ended::TooMany(wait) => Some(wait.as_secs().max(1)),
         _ => None,
     };
+    // Nobody answered: a name and a password, or the server's own command,
+    // need nobody to.
+    let by_password = how == Ended::Expired && ways.password;
+    let own_way = how == Ended::Expired && ways.server && !by_server;
+    let look = if by_password {
+        "button"
+    } else {
+        "button primary"
+    };
     let again = html! {
         @if !name.is_empty() { input type="hidden" name="name" value=(name); }
-        button type="submit" class="button primary" data-after=[wait] { (cx.t("end.again")) }
+        button type="submit" class=(look) data-after=[wait] { (cx.t("end.again")) }
     };
     // Without a name there is one to give first.
     let again = if name.is_empty() && !by_server {
-        link(&onward("/login?with=device", next), cx.t("end.again"), true)
+        link(
+            &onward("/login?with=device", next),
+            cx.t("end.again"),
+            !by_password,
+        )
     } else {
         ask_form(next, by_server, false, &again)
     };
@@ -1044,15 +1083,26 @@ pub(crate) fn ended(cx: &Ctx, over: &Over) -> Html {
         frame: Frame::Base,
         zone: html! { div role="alert" { (sentence(&text)) } },
         acts: html! {
-            (again)
-            // Nobody answered: the server's own command needs nobody to.
-            @if how == Ended::Expired && ways.server && !by_server {
-                (link(&server_way(next), cx.t("none.server"), false))
+            @if by_password {
+                (with_name_and_password(cx, name, next))
+                (again)
             } @else {
-                (link(&onward("/login", next), cx.t("auth.back"), false))
+                (again)
+                @if own_way {
+                    (link(&server_way(next), cx.t("none.server"), false))
+                } @else {
+                    (link(&onward("/login", next), cx.t("auth.back"), false))
+                }
             }
         },
-        last: Some(html! { (applications(cx)) (with_token(cx, ways, next)) }),
+        last: Some(html! {
+            @if by_password && own_way {
+                a href=(server_way(next)) { (cx.t("none.server")) }
+            } @else {
+                (applications(cx))
+            }
+            (with_token(cx, ways, next))
+        }),
     };
     gate(cx, &Moon::Hour, None, &panel)
 }

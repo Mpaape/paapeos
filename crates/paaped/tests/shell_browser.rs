@@ -4149,7 +4149,8 @@ fn walk_a_request(
     phone: bool,
 ) {
     other.call("Network.clearBrowserCookies", serde_json::json!({}));
-    other.open(&format!("{base}/login?with=device"));
+    // As the installed home does, which opens on the shell itself.
+    other.open(&format!("{base}/login?with=device&next=/shell"));
     other.wait_for(
         "the sign-in page",
         "document.readyState === 'complete' && document.querySelector('input[name=name]')",

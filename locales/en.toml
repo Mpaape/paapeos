@@ -3848,6 +3848,7 @@
 "auth.with_provider_lead" = "Use {provider} or a signed-in device."
 "auth.applications" = "Applications"
 "auth.token_label" = "Token"
+"auth.with_password" = "Sign in with a password"
 "auth.password" = "Password"
 "auth.password_show" = "Show password"
 "auth.password_hide" = "Hide password"

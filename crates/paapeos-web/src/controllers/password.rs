@@ -2,7 +2,7 @@
 //! page, the same for a program, and the page where a user chooses theirs.
 
 use crate::auth::{device_hint, device_label, Caller, Collected, OpenError};
-use crate::controllers::device::{from_this_site, origin_of};
+use crate::controllers::device::{from_this_site, no_longer_waits, origin_of};
 use crate::controllers::pages::expired;
 use crate::controllers::session::{entrance, Entrance};
 use crate::controllers::sso;
@@ -136,7 +136,9 @@ pub(crate) async fn sign_in(
             let old = crate::session_cookie(headers);
             state.auth.replace_session(caller, old).await;
             let to = crate::reach::sent(&landing(state, principal, form.next));
-            return ([(header::SET_COOKIE, cookie.header())], Redirect::to(&to)).into_response();
+            let opened = [(header::SET_COOKIE, cookie.header())];
+            let response = (opened, Redirect::to(&to)).into_response();
+            return no_longer_waits(state, headers, response).await;
         }
         Ok(_) => Refused::Unavailable,
         Err(refused) => refused,
@@ -235,11 +237,11 @@ fn refusal(
 }
 
 /// Where a browser that was just let in goes: first to choose a password,
-/// when its user has none and was going home. From then on they need no
-/// other device to sign in.
-pub(crate) fn first(state: &Shared, name: &str, next: &str, to: String) -> String {
+/// when its user has none and goes to their `home`, by any of its addresses.
+/// From then on they need no other device to sign in.
+pub(crate) fn first(state: &Shared, name: &str, home: &str, to: String) -> String {
     match state.auth.has_password(name) {
-        Some(false) if next == "/" => {
+        Some(false) if to == home => {
             format!("{PASSWORD_PATH}?next={}", percent_encode(&to))
         }
         _ => to,

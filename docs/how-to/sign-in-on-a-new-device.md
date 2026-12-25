@@ -34,7 +34,9 @@ At a terminal, `paapeos login --url https://paapeos.homelab.example --user ana`
 asks for the password and saves a credential of this computer's own.
 
 The page asks for a name and a password once some user of the server has one.
-Before that it asks for the name alone.
+Before that it asks for the name alone. **Sign in with a password** is also the
+first button of a request that nobody answered: signing in withdraws the
+request.
 
 ## With another device
 

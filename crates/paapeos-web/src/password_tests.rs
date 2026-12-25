@@ -1,6 +1,7 @@
 //! Signing in with a name and a password (ADR 89): who gets in, what
 //! everybody else is told, and how a user comes to have one.
 
+use super::gate_ways_tests::asked;
 use super::*;
 use paapeos_app::passwords::TRIES_PER_PLACE;
 use paapeos_core::ports::SessionStore;
@@ -12,16 +13,29 @@ const PEOPLE: &str = "[people.ana]\nrole = \"member\"\ndisplay = \"Ana Souza\"\n
 const GOOD: &str = "a long walk home";
 
 async fn lab(store: &Arc<MemoryStore>) -> Router {
+    lab_and_its_requests(store).await.0
+}
+
+/// The same, with what holds the requests that wait.
+async fn lab_and_its_requests(store: &Arc<MemoryStore>) -> (Router, Auth) {
+    let mut held = None;
     let with = |auth: Auth| {
-        auth.with_credentials(store.clone(), store.clone())
+        let auth = auth
+            .with_credentials(store.clone(), store.clone())
             .with_passwords(store.clone(), store.clone())
             .with_command(auth::ServerCommand {
                 key: Some(KEY.to_string()),
                 own_address: None,
-                lines: Vec::new(),
-            })
+                lines: vec![auth::CommandLine {
+                    on: auth::Installation::Service,
+                    line: "sudo paaped approve".to_string(),
+                }],
+            });
+        held = Some(auth.clone());
+        auth
     };
-    server_of(store, &both_tokens(), with, PEOPLE, Providers::default()).await
+    let server = server_of(store, &both_tokens(), with, PEOPLE, Providers::default()).await;
+    (server, held.unwrap())
 }
 
 /// The server's own command gives `user` the password `password`.
@@ -329,4 +343,80 @@ async fn only_a_user_signed_in_themselves_chooses_one() {
     let short = give(&server, "ana", "short").await;
     assert_eq!(short.status, StatusCode::UNPROCESSABLE_ENTITY);
     assert_eq!(short.body, "a password has at least 8 characters");
+}
+
+/// Another device may be out of reach; the password never is.
+#[tokio::test]
+async fn whoever_waits_in_vain_is_offered_the_name_and_the_password_first() {
+    let store = Arc::new(MemoryStore::default());
+    let (server, auth) = lab_and_its_requests(&store).await;
+    sign_in(&server, OPERATOR, TV, true).await;
+    give(&server, "ana", GOOD).await;
+    let first = "class=\"button primary\" href=\"/login?name=Ana&amp;next=%2Fapps\"";
+    // Nobody answered for a minute, and then for five.
+    for (ago, title, again) in [
+        (70, "Waiting for approval", "Notify again"),
+        (301, "Request expired", "Request again"),
+    ] {
+        let waits = asked(&auth, "Ana", false, ago).await;
+        let shown = page(&server, "/login/device", &waits).await.body;
+        for part in [title, again, first, "href=\"/login?with=server&amp;next"] {
+            assert!(shown.contains(part), "{part}: {shown}");
+        }
+        assert_eq!(shown.matches("button primary").count(), 1, "{shown}");
+        assert!(shown.find(first) < shown.find(again), "{shown}");
+    }
+    // The name goes along, and where the person was going.
+    let asks = page(&server, "/login?name=Ana&next=%2Fapps", "").await.body;
+    for part in ["name=\"password\"", "value=\"Ana\"", "value=\"/apps\""] {
+        assert!(asks.contains(part), "{part}: {asks}");
+    }
+}
+
+#[tokio::test]
+async fn a_request_is_withdrawn_when_its_browser_came_in_by_itself() {
+    let store = Arc::new(MemoryStore::default());
+    let (server, auth) = lab_and_its_requests(&store).await;
+    sign_in(&server, OPERATOR, TV, true).await;
+    give(&server, "bo", GOOD).await;
+    let bo = Principal {
+        name: "bo".into(),
+        role: Role::Operator,
+    };
+    let password = format!("name=bo&password={}", crate::percent_encode(GOOD));
+    for body in [password, format!("token={OPERATOR}")] {
+        let waits = asked(&auth, "bo", false, 70).await;
+        assert_eq!(auth.waiting_for(Some(&bo)).await.len(), 1);
+        let headers = [("cookie", waits.as_str()), FORM, SECURE_PAGE];
+        let entered = call_from(&server, NEAR, "POST", "/login", &headers, &body).await;
+        assert_eq!(entered.status, StatusCode::SEE_OTHER, "{}", entered.body);
+        assert!(entered.cookie(auth::SESSION_COOKIE).is_some());
+        // Or the home it opens would ask them to approve themselves.
+        assert!(auth.waiting_for(Some(&bo)).await.is_empty(), "{body}");
+        let (_, gone) = entered.cookie(auth::DEVICE_LOGIN_COOKIE).unwrap();
+        assert!(gone.contains("Max-Age=0"), "{gone}");
+    }
+}
+
+/// `paaped password` on a server where no administrator ever came.
+#[tokio::test]
+async fn a_new_server_asks_for_a_password_that_somebody_has() {
+    let store = Arc::new(MemoryStore::default());
+    let (server, auth) = lab_and_its_requests(&store).await;
+    let setup = page(&server, "/login", "").await.body;
+    assert!(setup.contains("Initial setup"), "{setup}");
+    give(&server, "bo", GOOD).await;
+    let waits = asked(&auth, "", false, 0).await;
+    let asks = page(&server, "/login", &waits).await;
+    assert_eq!(asks.status, StatusCode::OK, "{}", asks.location());
+    assert!(asks.body.contains("name=\"password\""), "{}", asks.body);
+    // Nobody is there to approve: the server's command is, and leads back.
+    assert!(asks.body.contains("href=\"/login?with=server\""));
+    assert!(!asks.body.contains("with=device"), "{}", asks.body);
+    let setup = page(&server, "/login/device", &waits).await.body;
+    assert!(setup.contains("sudo paaped approve"), "{setup}");
+    assert!(setup.contains("href=\"/login?next=%2Fapps\""), "{setup}");
+    let entered = types(&server, NEAR, "bo", GOOD).await;
+    assert_eq!(entered.status, StatusCode::SEE_OTHER, "{}", entered.body);
+    assert!(!auth.in_setup(), "an administrator came");
 }

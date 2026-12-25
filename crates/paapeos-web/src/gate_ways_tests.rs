@@ -36,7 +36,7 @@ async fn page(server: &Router, peer: &str, path: &str, cookie: &str) -> Answer {
 }
 
 /// A browser that asked `ago` seconds before now: its waiting cookie.
-async fn asked(auth: &Auth, name: &str, by_server: bool, ago: u64) -> String {
+pub(super) async fn asked(auth: &Auth, name: &str, by_server: bool, ago: u64) -> String {
     let ask = auth::NewAsk {
         kind: paapeos_core::session::SessionKind::Browser,
         device: "Chrome \u{b7} Android".to_string(),

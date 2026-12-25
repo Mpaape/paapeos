@@ -572,6 +572,8 @@ pub(crate) enum Door {
 /// this server has them for whoever reads it.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub(crate) struct Ways {
+    /// Some user has a password: a name and a password come first (ADR 89).
+    pub(crate) password: bool,
     /// The configuration has a token to sign in with.
     pub(crate) token: bool,
     /// The server's own command lets a device in. Said to the local networks
@@ -1098,6 +1100,7 @@ impl Auth {
     /// command on every page that can wait for an answer in vain.
     pub(crate) fn ways(&self, inside: bool) -> Ways {
         Ways {
+            password: self.takes_passwords(),
             token: !self.tokens.is_empty(),
             server: inside && self.has_device_login() && !self.command_lines().is_empty(),
         }

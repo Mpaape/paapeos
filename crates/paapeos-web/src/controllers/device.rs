@@ -825,8 +825,9 @@ async fn landing_of(state: &Shared, cookie: &SessionCookie, next: &str) -> Strin
     match state.auth.resume(&cookie.value, time::now_unix()).await {
         Some(session) => {
             let name = session.principal.name.clone();
+            let home = crate::landing(state, session.principal.clone(), "/");
             let to = crate::landing(state, session.principal, next);
-            crate::controllers::password::first(state, &name, next, to)
+            crate::controllers::password::first(state, &name, &home, to)
         }
         None => next.to_string(),
     }
@@ -1148,6 +1149,28 @@ fn with_cookie(mut response: Response, cookie: &str) -> Response {
     response
 }
 
+/// `response` to a browser that came in by itself: a request it made before
+/// is withdrawn, or the approvers would be asked for a device that is in.
+pub(crate) async fn no_longer_waits(
+    state: &Shared,
+    headers: &HeaderMap,
+    response: Response,
+) -> Response {
+    let Some(waiting) = WaitingCookie::of(headers) else {
+        return response;
+    };
+    withdraw(state, &waiting).await;
+    with_cookie(response, &SessionCookie::clear_device_login())
+}
+
+async fn withdraw(state: &Shared, waiting: &WaitingCookie) {
+    let withdrawn = state.auth.withdraw_device(&waiting.device_code).await;
+    if withdrawn.is_err() {
+        // It ends by itself in some minutes; this browser is done.
+        eprintln!("paapeos-web: a device sign-in given up could not be recorded");
+    }
+}
+
 /// Whether this browser waits with a request already, asked for the server's
 /// own command (`by_server`) or not.
 pub(crate) async fn waits_with(state: &Shared, headers: &HeaderMap, by_server: bool) -> bool {
@@ -1406,15 +1429,8 @@ pub(crate) async fn start(
             }
             return waiting_page();
         }
-        if (form.cancel.is_some() || other_way)
-            && state
-                .auth
-                .withdraw_device(&waiting.device_code)
-                .await
-                .is_err()
-        {
-            // It ends by itself in some minutes; this browser is done.
-            eprintln!("paapeos-web: a device sign-in given up could not be recorded");
+        if form.cancel.is_some() || other_way {
+            withdraw(&state, &waiting).await;
         }
         if form.cancel.is_some() {
             let to = format!("/login?next={}", crate::percent_encode(&waiting.next));

@@ -3848,6 +3848,7 @@
 "auth.with_provider_lead" = "Use {provider} o un dispositivo conectado."
 "auth.applications" = "Aplicaciones"
 "auth.token_label" = "Token"
+"auth.with_password" = "Entrar con contraseña"
 "auth.password" = "Contraseña"
 "auth.password_show" = "Mostrar contraseña"
 "auth.password_hide" = "Ocultar contraseña"

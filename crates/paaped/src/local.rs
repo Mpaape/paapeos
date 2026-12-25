@@ -649,9 +649,20 @@ async fn run(
     if whose.is_none() {
         println!("{}", say.t("cli.approve.next"));
     }
-    println!("{}", say.t("cli.approve.told"));
+    println!("{}", told(say, whose.is_none()));
     println!("{}", say.t("cli.approve.undo"));
     Ok(End::Approved)
+}
+
+/// What was done with the approval: recorded and told to the administrators,
+/// of whom there is none before the first.
+fn told(say: &Say, first: bool) -> &str {
+    let text = say.t("cli.approve.told");
+    let mut sentences = text.split_inclusive(". ");
+    match sentences.next().filter(|_| first) {
+        Some(recorded) => recorded.trim_end(),
+        None => text,
+    }
 }
 
 /// How many users this server has, and whether a device of theirs could answer.
@@ -784,6 +795,19 @@ mod tests {
             container,
             config_in_environment: false,
             program: None,
+        }
+    }
+
+    #[test]
+    fn the_first_administrator_is_not_told_that_others_were() {
+        for (lang, recorded) in [
+            (Lang::En, "Recorded in the audit log."),
+            (Lang::Pt, "Registrado na auditoria."),
+        ] {
+            let i18n = I18n::load().unwrap();
+            let say = Say { i18n, lang };
+            assert_eq!(told(&say, true), recorded);
+            assert!(told(&say, false).len() > recorded.len());
         }
     }
 
