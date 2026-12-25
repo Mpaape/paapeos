@@ -260,25 +260,40 @@ def write(text):
 
 
 def fill(find_field, text):
-    """Touches a field, waits for the keyboard and types, as the hand does. The field stays in sight.
+    """Touches a field, waits for the keyboard and types, a few letters at a time. The field stays in sight.
 
-    A keyboard that is opened for the first time takes seconds to answer, and letters typed
-    meanwhile are lost: what stands in the field is read, and what is missing is typed.
+    Letters that come faster than a hand sends them are lost at times, on Android 16 above all: what
+    stands in the field is read after each piece, and a piece that is not whole is typed again.
     """
+
+    def stands():
+        return settled(lambda: (now := find_field()) and now.text)
+
+    def erase(letters):
+        shell("; ".join(["input keyevent KEYCODE_MOVE_END"] + ["input keyevent KEYCODE_DEL"] * letters))
+
     tap(until("the field", still(find_field)))
     until("the keyboard", keyboard, 40)
     until("the field over the keyboard", still(lambda: seen(find_field())), 40)
-    ends = time.monotonic() + 60
-    while time.monotonic() < ends:
-        stands = settled(lambda: (now := find_field()) and now.text)
-        # A password that is not told is counted.
-        if stands == text or (stands and set(stands) <= {"•"} and len(stands) == len(text)):
-            return find_field()
-        if text.startswith(stands):
-            write(text[len(stands) :])
+    if before := stands():
+        erase(len(before))
+    done = 0
+    ends = time.monotonic() + 90
+    while done < len(text):
+        if time.monotonic() > ends:
+            raise Failed(f"{done} letters of {len(text)} are in the field after a minute and a half")
+        wanted = text[: done + 8]
+        write(wanted[done:])
+        now = stands()
+        # A password is told as so many dots.
+        if now in (wanted, "•" * len(wanted)):
+            done = len(wanted)
+        elif now[:done] in (text[:done], "•" * done):
+            erase(len(now) - done)
         else:
-            shell("; ".join(["input keyevent KEYCODE_MOVE_END"] + ["input keyevent KEYCODE_DEL"] * len(stands)))
-    raise Failed(f"{text!r} is not in the field after a minute: {stands!r}")
+            erase(len(now))
+            done = 0
+    return find_field()
 
 
 def settled(test):

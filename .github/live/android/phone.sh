@@ -88,8 +88,15 @@ artifact() {
       --jq "[.artifacts[] | select((.expired | not) and .workflow_run.head_sha == \"$commit\")][0].workflow_run.id // empty") || return 1
   fi
   [ -n "$run" ] || return 1
-  gh run download "$run" -R "$GITHUB_REPOSITORY" -n "$1" -D "$2" || return 1
-  said "$1 of run $run"
+  for _ in 1 2 3; do
+    if gh run download "$run" -R "$GITHUB_REPOSITORY" -n "$1" -D "$2"; then
+      said "$1 of run $run"
+      return
+    fi
+    rm -rf "$2"
+    sleep 5
+  done
+  return 1
 }
 packages=$LIVE_DIR/packages
 mkdir -p "$packages"
@@ -178,7 +185,8 @@ CONF
 "$paaped" > "$out/server.log" 2>&1 &
 live_wait http://127.0.0.1:18751/healthz 60
 for person in ana bo; do
-  live_secret "$person" > /dev/null
+  # As long as one that a person types.
+  live_keep "$person" "$(openssl rand -hex 8)"
   "$paaped" password --user "$person" < "$LIVE_DIR/$person"
 done
 
