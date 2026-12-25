@@ -61,6 +61,8 @@ const AGENT: &str = "called by paapeos-agent, with the machine's own credential"
 
 /// Why apps are a command only.
 const APPS: &str = "the interface draws the modules; apps are managed with the command, which asks first where it is destructive";
+/// Why what a person sends an app, and its pictures, are not in the interface.
+const APP_BYTES: &str = "a terminal draws no images and says their words; paapeos actions run --file sends an app a file";
 /// Why events are a command only.
 const EVENTS: &str = "a feed to follow, for a terminal of its own: paapeos events --follow";
 /// Why notifications are a command only.
@@ -775,6 +777,12 @@ pub const ROUTES: &[Entry] = &[
         Tui::Gap(APPS),
     ),
     entry(
+        "GET",
+        "/api/v1/apps/installed/{id}/pictures/{picture}",
+        "--",
+        Tui::Gap(APP_BYTES),
+    ),
+    entry(
         "POST",
         "/api/v1/apps/installed/{id}/actions/{action}",
         "app run",
@@ -975,6 +983,7 @@ pub const ROUTES: &[Entry] = &[
     entry("GET", "/api/v1/files", "files", Tui::Module("files")),
     entry("GET", "/api/v1/files/ui", "files", Tui::Module("files")),
     entry("GET", "/api/v1/files/search", "files find", Tui::Gap(FILES)),
+    entry("PUT", "/api/v1/files/sent", "actions run", Tui::Gap(APP_BYTES)),
     entry("GET", "/api/v1/files/{source}", "files ls", Tui::Gap(FILES)),
     entry("GET", "/api/v1/files/{source}/item", "files ls", Tui::Gap(FILES)),
     entry("GET", "/api/v1/files/{source}/content", "files get", Tui::Gap(FILES)),

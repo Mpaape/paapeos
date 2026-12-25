@@ -23,6 +23,7 @@
 //! Everything an app sends is untrusted data: see [`screen_blocks`].
 
 mod acts;
+mod files;
 mod forms;
 mod notices;
 mod sanitize;
@@ -30,7 +31,8 @@ mod sanitize;
 mod tests;
 
 pub use acts::{asks, is_personal, Question};
-pub use forms::{sent_values, Filled};
+pub use files::{AppPicture, FileFor, FILES_AT_A_TIME, PICTURE_MAX, PIECE_MAX};
+pub use forms::{exact_text, sent_values, Filled};
 pub use notices::{AppChoice, PersonalNotices, PERSONAL_NOTICES_MAX};
 pub use sanitize::{
     clean, clean_to, screen_blocks, Reader, Unreadable, BLOCKS_MAX, BUTTONS_MAX, CARDS_MAX,
@@ -203,6 +205,8 @@ pub struct Apps {
     /// Whether who changes these apps changes only the ones they see: a
     /// program that does not administer the server.
     seen_only: bool,
+    /// Files and pictures on their way.
+    passing: files::Passing,
 }
 
 /// Who a widget's answer was made for, as far as the app was told.
@@ -321,6 +325,7 @@ impl Apps {
             visible: Visible::default(),
             salt: Arc::default(),
             seen_only: false,
+            passing: files::Passing::default(),
         }
     }
 
@@ -1634,6 +1639,45 @@ impl Apps {
         Ok(person_key(&salt, app, owner))
     }
 
+    /// What reaches the app of `record`, when its address is still allowed,
+    /// and the key it is told for the person whose storage key is `owner`.
+    async fn reached(
+        &self,
+        record: &AppRecord,
+        owner: Option<&str>,
+    ) -> Result<(&Arc<dyn AppClient>, Option<String>), ProviderError> {
+        let client = self.client.as_ref().ok_or_else(|| {
+            ProviderError::Unsupported("this server has no client for apps served over HTTP".into())
+        })?;
+        // The allowed hosts are checked on every call, so an address that
+        // was taken out of the list is not contacted any more.
+        self.allowed(record.app.endpoint.as_deref().unwrap_or_default())
+            .map_err(|refusal| ProviderError::Invalid(refusal.message))?;
+        let person = match owner {
+            Some(owner) => Some(self.person_for(record.app.id(), owner).await?),
+            None => None,
+        };
+        Ok((client, person))
+    }
+
+    /// How the app of `record` is told of a call made for `actor`.
+    fn call_of<'a>(
+        record: &'a AppRecord,
+        lang: &'a str,
+        actor: Option<&'a Principal>,
+        person: Option<&'a str>,
+        request_id: &'a str,
+    ) -> AppCall<'a> {
+        AppCall {
+            endpoint: record.app.endpoint.as_deref().unwrap_or_default(),
+            secret: Some(&record.secret),
+            lang,
+            actor,
+            person,
+            request_id,
+        }
+    }
+
     /// Asks the app of `record` for `actor`, telling it the key of the person
     /// whose storage key is `owner`, when the call is made for one.
     async fn call(
@@ -1644,26 +1688,8 @@ impl Apps {
         request_id: &str,
         request: AppRequest<'_>,
     ) -> Result<Vec<u8>, ProviderError> {
-        let client = self.client.as_ref().ok_or_else(|| {
-            ProviderError::Unsupported("this server has no client for apps served over HTTP".into())
-        })?;
-        let endpoint = record.app.endpoint.as_deref().unwrap_or_default();
-        // The allowed hosts are checked on every call, so an address that
-        // was taken out of the list is not contacted any more.
-        self.allowed(endpoint)
-            .map_err(|refusal| ProviderError::Invalid(refusal.message))?;
-        let person = match owner {
-            Some(owner) => Some(self.person_for(record.app.id(), owner).await?),
-            None => None,
-        };
-        let call = AppCall {
-            endpoint,
-            secret: Some(&record.secret),
-            lang,
-            actor,
-            person: person.as_deref(),
-            request_id,
-        };
+        let (client, person) = self.reached(record, owner).await?;
+        let call = Self::call_of(record, lang, actor, person.as_deref(), request_id);
         tokio::time::timeout(self.settings.limit, client.ask(call, request))
             .await
             .unwrap_or_else(|_| {
@@ -2586,6 +2612,15 @@ fn new_secret() -> Result<String, String> {
     ))
 }
 
+/// What is said to whoever asks for an action without the file it needs: MCP
+/// and the catalog carry no bytes.
+#[must_use]
+pub(crate) fn file_not_given(name: &str) -> String {
+    format!(
+        "{name} is a file, which is sent from a form of paapeOS or with `paapeos actions run --file`: a program that only calls actions cannot send it"
+    )
+}
+
 /// The parameters, checked against their declaration: no unknown name,
 /// every required one, each of its type and within its bounds.
 fn check_params(
@@ -2594,10 +2629,15 @@ fn check_params(
 ) -> Result<Map<String, Value>, AppRefusal> {
     declared.check_params(given, Given::All).map_err(|problem| {
         let name = clean_to(problem.param(), 64);
+        let is_file = declared
+            .params
+            .iter()
+            .any(|param| param.kind.is_file() && param.name.as_str() == name);
         AppRefusal {
             kind: AppRefusalKind::Invalid,
             message: match problem {
                 ParamProblem::Undeclared(_) => ParamProblem::Undeclared(name.clone()).to_string(),
+                ParamProblem::Missing(_) if is_file => file_not_given(&name),
                 known => known.to_string(),
             },
             field: Some(format!("params.{name}")),
@@ -2629,7 +2669,7 @@ fn audit_target(declared: &ActionDeclaration, params: &Map<String, Value>, id: &
     };
     let mut target = template.clone();
     for param in &declared.params {
-        let value = if param.audited {
+        let value = if param.is_audited() {
             match params.get(param.name.as_str()) {
                 Some(Value::String(text)) => clean_to(text, 100),
                 Some(other) => other.to_string(),

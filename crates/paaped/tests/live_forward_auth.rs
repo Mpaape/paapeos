@@ -1,8 +1,9 @@
-//! One sign-in for the applications behind a real Traefik (ADR 85),
-//! started by `.github/live/reach/forward-auth-traefik.sh` in the workflow
-//! `live.yml`: the real `paaped` on this machine, two applications behind
-//! the proxy, and a browser that reaches everything through it. Without the
-//! product the test says it was skipped and passes, and proves nothing.
+//! One sign-in for the applications behind a real Traefik, Caddy and nginx
+//! (ADR 85), each started by its `.github/live/reach/forward-auth-*.sh` in
+//! the workflow `live.yml`: the real `paaped` on this machine, two
+//! applications behind the proxy, and a browser that reaches everything
+//! through it. The proofs are the same for the three. Without the product a
+//! test says it was skipped and passes, and proves nothing.
 
 mod support;
 
@@ -246,15 +247,35 @@ async fn echoed(browser: &Browser, address: &str) -> Result<String, u16> {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn traefik() {
-    let Ok(port) = std::env::var("PAAPEOS_LIVE_FORWARD_AUTH_TRAEFIK_PORT") else {
+    proofs("traefik").await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn caddy() {
+    proofs("caddy").await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn nginx() {
+    proofs("nginx").await;
+}
+
+/// What every proxy has to do, when the script of `product` started it.
+async fn proofs(product: &str) {
+    let variable = format!(
+        "PAAPEOS_LIVE_FORWARD_AUTH_{}_PORT",
+        product.to_ascii_uppercase()
+    );
+    let Ok(port) = std::env::var(variable) else {
         assert!(
             std::env::var_os("PAAPEOS_LIVE_REQUIRED").is_none(),
-            "Traefik was not started"
+            "{product} was not started"
         );
-        eprintln!("skipped: .github/live/reach/forward-auth-traefik.sh was not run");
+        eprintln!("skipped: .github/live/reach/forward-auth-{product}.sh was not run");
         return;
     };
-    let mut lab = Lab::start_with("live-forward-auth", options(port.parse().unwrap())).await;
+    let name = format!("live-forward-auth-{product}");
+    let mut lab = Lab::start_with(&name, options(port.parse().unwrap())).await;
     let page = format!("{WIKI}/page?x=1");
     let nobody = Browser::new();
 
@@ -357,14 +378,23 @@ async fn traefik() {
     // ---- What is not a page goes through too.
     let echo = format!("{WIKI}/echo");
     assert_eq!(echoed(&eva, &echo).await.as_deref(), Ok("hello"));
-    let megabyte = "paapeos/".repeat(128 * 1024);
+    // The application gives back what it is sent while it still reads it.
+    // nginx stops sending a request once its answer has begun, so there it
+    // is given what fits in one piece.
+    let times = if product == "nginx" { 1024 } else { 128 * 1024 };
+    let text = "paapeos/".repeat(times);
     let form = format!("{WIKI}/form");
-    let request = eva
-        .request(Method::POST, &form, &SCRIPT)
-        .body(megabyte.clone());
+    let request = eva.request(Method::POST, &form, &SCRIPT).body(text.clone());
     let kept = eva.send(&form, request).await;
     assert_eq!(kept.status, 200);
-    assert!(kept.body.contains(&megabyte), "{} bytes", kept.body.len());
+    assert!(kept.body.contains(&text), "{} bytes", kept.body.len());
+    // A megabyte arrives to its last byte through each of them: the
+    // application takes the number at its end for what it answers next.
+    let health = format!("{WIKI}/health");
+    let megabyte = format!("{}207", " ".repeat(1024 * 1024));
+    let request = eva.request(Method::POST, &health, &SCRIPT).body(megabyte);
+    assert_eq!(eva.send(&health, request).await.status, 200);
+    assert_eq!(eva.get(&health, &SCRIPT).await.status, 207);
 
     // ---- A member with no grant.
     let ana = Browser::new().holding(&browser_of(&lab, "ana").await);
@@ -401,7 +431,8 @@ async fn traefik() {
     }
 }
 
-/// The configuration the guide shows is the one that was tried.
+/// The configuration the guide shows is the one that was tried: the lines
+/// of each proxy, as the settings page gives them, and the sites around them.
 #[test]
 fn the_guide_shows_the_configuration_that_was_tried() {
     let read = |path: &str| {
@@ -409,12 +440,25 @@ fn the_guide_shows_the_configuration_that_was_tried() {
         let text = std::fs::read_to_string(format!("{root}{path}")).unwrap();
         text.replace("\r\n", "\n")
     };
-    let script = read(".github/live/reach/forward-auth-traefik.sh");
-    let tried = script
-        .split_once("applications.toml\" <<'TOML'\n")
-        .and_then(|(_, rest)| rest.split_once("\nTOML\n"))
-        .unwrap()
-        .0;
     let guide = read("docs/how-to/put-apps-behind-the-same-provider.md");
-    assert!(guide.contains(tried), "the guide does not have:\n{tried}");
+    let ask = "http://paapeos.internal:18090/forward-auth";
+    for (name, lines) in paapeos_providers::exposure::lines::proxy_lines(ask) {
+        assert!(
+            guide.contains(lines.trim_end()),
+            "the guide does not have the lines of {name}"
+        );
+    }
+    for (product, file, end) in [
+        ("traefik", "applications.toml\" <<'TOML'\n", "\nTOML\n"),
+        ("caddy", "Caddyfile\" <<'SITES'\n", "\nSITES\n"),
+        ("nginx", "default.conf\" <<'SITES'\n", "\nSITES\n"),
+    ] {
+        let script = read(&format!(".github/live/reach/forward-auth-{product}.sh"));
+        let tried = script
+            .split_once(file)
+            .and_then(|(_, rest)| rest.split_once(end))
+            .unwrap_or_else(|| panic!("{product}"))
+            .0;
+        assert!(guide.contains(tried), "the guide does not have:\n{tried}");
+    }
 }

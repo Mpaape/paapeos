@@ -727,6 +727,7 @@ pub fn parse_ingresses(items: &[Value]) -> Vec<App> {
                 category: text(item, "/metadata/namespace").unwrap_or_default(),
                 source: AppSource::Discovered,
                 health: Health::Unknown,
+                sign_in: None,
             });
         }
     }

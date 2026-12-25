@@ -29,6 +29,7 @@ fn app(name: &str, address: &str) -> App {
         category: "Media".into(),
         source: AppSource::Declared,
         health: Health::Up,
+        sign_in: None,
     }
 }
 

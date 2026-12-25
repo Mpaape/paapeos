@@ -16,6 +16,7 @@ use paapeos_core::service::ServiceStatus;
 use paapeos_core::shell::prefs::SERVER_THEME;
 use paapeos_core::shell::theme::{self, Motion, Role, Theme, WallpaperName};
 use serde_json::json;
+use std::collections::BTreeMap;
 
 /// The most apps a group shows before "See all".
 const GROUP_SHOWN: usize = 8;
@@ -168,10 +169,22 @@ fn state_label(tx: &Tx<'_>, mark: Option<Health>) -> String {
 fn app(tx: &Tx<'_>, item: &Item, class: &str) -> Html {
     let (link, outside) = href(&item.open);
     let mark = super::home::worst(item.health.into_iter());
+    let signed = item.sign_in.as_ref().map(|seen| {
+        (
+            seen.state,
+            paapeos_app::sign_in::words(tx.i18n, tx.lang, seen),
+        )
+    });
     let label = format!(
-        "{}{}{}",
+        "{}{}{}{}",
         item.name,
         state_label(tx, mark),
+        signed
+            .as_ref()
+            .map_or_else(String::new, |(_, (state, sentence))| match sentence {
+                Some(sentence) => format!(", {state}. {sentence}"),
+                None => format!(", {state}"),
+            }),
         if outside {
             format!(", {}", tx.t("shell.opens_outside"))
         } else {
@@ -184,6 +197,9 @@ fn app(tx: &Tx<'_>, item: &Item, class: &str) -> Html {
             target=[outside.then_some("_blank")] rel=[outside.then_some("noopener noreferrer")] {
             (tile(&item.icon)) (badge(mark)) i class="rm" aria-hidden="true" {}
             span class="nm" { (item.name) }
+            @if let Some((state, (words, sentence))) = &signed {
+                span class={ "si si-" (state.slug()) } title=[sentence.as_deref()] { (words) }
+            }
         }
     }
 }
@@ -348,6 +364,20 @@ pub(crate) fn render(input: &PageInput<'_>) -> Html {
         ("secret_leave", "shell.secret.leave"),
         ("secret_stay", "shell.secret.stay"),
         ("secret_go", "shell.secret.go"),
+        ("mark", "number.mark"),
+        ("type_value", "form.type_value"),
+        ("file_camera", "form.file_camera"),
+        ("file_picture", "form.file_picture"),
+        ("file_choose", "form.file_choose"),
+        ("file_remove", "form.file_remove"),
+        ("file_sending", "form.file_sending"),
+        ("file_received", "form.file_received"),
+        ("file_failed", "form.file_failed"),
+        ("file_too_large", "form.file_too_large"),
+        ("pic_covered", "picture.covered"),
+        ("pic_show", "picture.show"),
+        ("pic_cover", "picture.cover"),
+        ("pic_failed", "picture.failed"),
         ("mark_todo", "mark.todo"),
         ("mark_done", "mark.done"),
         ("mark_active", "mark.active"),
@@ -392,6 +422,8 @@ pub(crate) fn render(input: &PageInput<'_>) -> Html {
     ] {
         texts.insert(name.to_string(), serde_json::Value::String(tx.t(key)));
     }
+    let signs = crate::render::CURRENCIES.map(|code| (code, tx.t(&format!("currency.{code}"))));
+    texts.insert("currency".into(), json!(BTreeMap::from(signs)));
     let ask = |q: &str, hint: &str, yes: &str| json!([tx.t(q), tx.t(hint), tx.t(yes)]);
     texts.insert(
         "ask".into(),

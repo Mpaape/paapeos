@@ -551,6 +551,25 @@ pub struct App {
     pub source: AppSource,
     /// Whether it answered the last probe.
     pub health: Health,
+    /// How its sign-in stands, when `[forward_auth.apps]` names it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sign_in: Option<SignInMark>,
+}
+
+/// How the sign-in of one application stands, as far as the server sees it
+/// (ADR 85).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SignInMark {
+    /// Required, open beside it, or not verified.
+    pub state: crate::exposure::reach::SignInState,
+    /// The address that answers without the sign-in, for whom may open the
+    /// application.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub address: Option<String>,
+    /// Whether that address asks for a sign-in of its own, and leaves the
+    /// application open all the same, as it trusts the name sent to it.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub direct: bool,
 }
 
 /// A machine-learning model held or served by a source.

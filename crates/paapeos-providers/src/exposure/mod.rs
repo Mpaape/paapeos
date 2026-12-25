@@ -8,6 +8,7 @@
 pub mod caddy;
 pub mod cluster;
 pub mod issuers;
+pub mod lines;
 pub mod probe;
 pub mod profile;
 pub mod served;

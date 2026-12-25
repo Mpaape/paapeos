@@ -2286,6 +2286,202 @@ fn bookmarks() -> Bookmarks {
     }
 }
 
+/// What a person gives an app without typing a format, at 360 by 640: a choice
+/// as buttons, a day, a measure on a ruler moved by the keys, and a picture,
+/// which comes back covered. In Portuguese, as the walk before left it.
+fn walk_fields(browser: &mut Browser, base: &str, app: &Bookmarks, since: Instant) {
+    // One person's actions are counted by the minute, and the walks before
+    // this one took of theirs.
+    std::thread::sleep(Duration::from_secs(61).saturating_sub(since.elapsed()));
+    browser.emulate(360, 640, true, false);
+    browser.open(&format!("{base}/shell"));
+    home(browser);
+    open_window(browser, "module:apps");
+    let form = |field: &str| {
+        format!("document.querySelector('#wins .wb [name=\"p.{field}\"]')?.closest('form')")
+    };
+    let plan = form("folder");
+    browser.wait_for(
+        "the form with a ruler",
+        &format!("{plan}?.querySelector('.rul')"),
+    );
+    let see = |browser: &mut Browser, of: &str| {
+        browser.eval(&format!("({of}).scrollIntoView({{ block: 'center' }})"));
+        std::thread::sleep(Duration::from_millis(200));
+    };
+    let holds = |browser: &mut Browser, what: &str, condition: &str| {
+        assert_eq!(browser.eval(condition), true, "{what}: {condition}");
+    };
+
+    // Two to a row, one pressed at a time.
+    let choices = format!("{plan}.querySelectorAll('.pick label')");
+    holds(
+        browser,
+        "the choices are buttons, two to a row",
+        &format!(
+            "(l => l.length === 3 && l[0].getBoundingClientRect().top === l[1].getBoundingClientRect().top \
+             && l[2].getBoundingClientRect().top > l[1].getBoundingClientRect().top \
+             && l[1].textContent === 'Estudo' && l[0].getBoundingClientRect().height >= 56)([...{choices}])"
+        ),
+    );
+    see(browser, &format!("{choices}[1]"));
+    tap_on(browser, &format!("{choices}[1]"));
+    holds(
+        browser,
+        "the one touched is chosen",
+        &format!("{plan}.querySelector('.pick :checked').value === 'study'"),
+    );
+    browser.eval(&format!(
+        "(d => {{ d.value = '2027-01-31'; d.dispatchEvent(new Event('input', {{ bubbles: true }})); }})({plan}.querySelector('[type=date]'))"
+    ));
+
+    // The ruler starts at the last value, and the keys move it.
+    let ruler = format!("{plan}.querySelector('[role=slider]')");
+    browser.eval(&format!("{ruler}.focus()"));
+    for (key, code, value) in [
+        ("ArrowRight", 39, "35"),
+        ("PageUp", 33, "85"),
+        ("PageDown", 34, "35"),
+        ("End", 35, "600"),
+        ("ArrowRight", 39, "600"),
+        ("Home", 36, "0"),
+        ("ArrowUp", 38, "5"),
+    ] {
+        browser.key(key, code, 0);
+        holds(
+            browser,
+            key,
+            &format!("{ruler}.getAttribute('aria-valuetext') === '{value} min' && {ruler}.getAttribute('aria-valuenow') === '{value}'"),
+        );
+    }
+    for _ in 0..8 {
+        browser.key("ArrowRight", 39, 0);
+    }
+    holds(
+        browser,
+        "the ruler fills the field and sends nothing",
+        &format!("{plan}.querySelector('[name=\"p.minutes\"]').value === '45' && !document.querySelector('#wins .wb .confirm')"),
+    );
+    see(browser, &ruler);
+    browser.shot("360-fields-ruler");
+    let send = |browser: &mut Browser, form: &str| {
+        let press = format!("{form}.querySelector('button[type=submit]')");
+        see(browser, &press);
+        std::thread::sleep(Duration::from_millis(1100));
+        tap_on(browser, &press);
+        let yes = "document.querySelector('#wins .wb .confirm .btn.acc')";
+        browser.wait_for("the question", yes);
+        see(browser, yes);
+        tap_on(browser, yes);
+    };
+    // A mark of thousands is refused, and what was typed is still there.
+    let price = format!("{plan}.querySelector('[name=\"p.price\"]')");
+    browser.eval(&format!("{price}.focus()"));
+    browser.type_text("1.234,5");
+    send(browser, &plan);
+    browser.wait_for(
+        "why the number was refused",
+        &format!("{price}?.closest('.fl').querySelector('.err')?.textContent === 'Escreva o número sem separador de milhar.'"),
+    );
+    holds(
+        browser,
+        "the number as it was typed, and the measure that was set",
+        &format!("{price}.value === '1.234,5' && {plan}.querySelector('[name=\"p.minutes\"]').value === '45'"),
+    );
+    browser.only_this_went_wrong("a number with a mark of thousands", "422");
+    browser.eval(&format!("{price}.focus(); {price}.select()"));
+    browser.type_text("12,5");
+    see(browser, &price);
+    browser.shot("360-fields-numbers");
+    send(browser, &plan);
+    browser.wait_for(
+        "the plan, as it was given",
+        "[...document.querySelectorAll('#wins .wb .card')].some(c => c.textContent.includes('45 min') && c.textContent.includes('12.5 EUR') && c.textContent.includes('Estudo'))",
+    );
+    browser.nothing_went_wrong("a plan saved");
+
+    // A file is sent when it is chosen, and says so.
+    let cover = form("bookmark");
+    holds(
+        browser,
+        "nine bookmarks are a list",
+        &format!("{cover}.querySelectorAll('select[name=\"p.bookmark\"] option:not([value=\"\"])').length === 9"),
+    );
+    // A browser reads no file whose path has a step up.
+    let picture = app.dir.path().join("cover.png");
+    let icon = example_app::root().join("crates/paapeos-web/assets/icon-192.png");
+    std::fs::copy(icon, &picture).expect("a picture");
+    browser.eval(&format!(
+        "(f => {{ (s => {{ s.value = [...s.options].find(o => o.textContent === 'Page 0').value; }})(f.querySelector('[name=\"p.bookmark\"]')); f.querySelector('[name=\"p.private\"][value=true]').click(); \
+         f.querySelector('[type=file]').setAttribute('data-walk', 'file'); }})({cover})"
+    ));
+    let choose = |browser: &mut Browser, path: &Path| {
+        let document = browser.call("DOM.getDocument", serde_json::json!({}));
+        let found = browser.call(
+            "DOM.querySelector",
+            serde_json::json!({ "nodeId": document["root"]["nodeId"], "selector": "[data-walk=file]" }),
+        );
+        browser.call(
+            "DOM.setFileInputFiles",
+            serde_json::json!({ "nodeId": found["nodeId"], "files": [path.to_string_lossy()] }),
+        );
+    };
+    // A page that calls itself a picture.
+    let page = app.dir.path().join("cat.png");
+    std::fs::write(&page, "<html>").expect("written");
+    choose(browser, &page);
+    browser.wait_for(
+        "why it was refused, beside the field",
+        &format!("{cover}.querySelector('.fbox .err').textContent === 'Este arquivo não é aceito. Aceitos: imagem.'"),
+    );
+    browser.only_this_went_wrong("a page sent as a picture", "415");
+    choose(browser, &picture);
+    // The state, or why not: a failure here says which.
+    let said = format!(
+        "((f, w) => f.textContent.trim() && f.textContent !== 'Enviando o arquivo.' ? f.textContent : w.hidden ? '' : w.textContent)\
+         ({cover}.querySelector('.fbox [role=status]'), {cover}.querySelector('.fbox .err'))"
+    );
+    browser.wait_for("how the file went", &said);
+    assert_eq!(browser.eval(&said), "Arquivo recebido.");
+    holds(
+        browser,
+        "the form can be sent",
+        &format!("!{cover}.querySelector('[type=submit]').disabled"),
+    );
+    see(browser, &format!("{cover}.querySelector('.fbox')"));
+    browser.shot("360-fields-file");
+    send(browser, &cover);
+
+    // Nothing of a private picture is asked for before somebody presses it.
+    let covered = "document.querySelector('#wins .wb .covb')";
+    browser.wait_for("the covered picture", covered);
+    see(browser, covered);
+    browser.shot("360-picture-covered");
+    holds(
+        browser,
+        "it is named, and not in the page",
+        &format!("{covered}.getAttribute('aria-label') === 'Imagem coberta: Capa de Page 0' && !document.querySelector('#wins .wb .cov img') && !performance.getEntriesByType('resource').some(e => e.name.includes('/pictures/'))"),
+    );
+    browser.eval(&format!("{covered}.focus()"));
+    browser.enter();
+    browser.wait_for(
+        "the picture",
+        "(i => i && i.complete && i.naturalWidth === 192 && i.alt === 'Capa de Page 0')(document.querySelector('#wins .wb .cov img'))",
+    );
+    browser.shot("360-picture-shown");
+    holds(
+        browser,
+        "the focus is on what covers it",
+        "document.activeElement.textContent === 'Cobrir'",
+    );
+    browser.enter();
+    browser.wait_for(
+        "covered again",
+        &format!("{covered} && !document.querySelector('#wins .wb .cov img')"),
+    );
+    browser.nothing_went_wrong("a picture sent and shown");
+}
+
 /// The app is installed, and the chart of its screen is drawn in the window
 /// of its section, with its numbers in words.
 fn walk_chart(browser: &mut Browser, base: &str, token: &str, app: &Bookmarks) {
@@ -2305,7 +2501,7 @@ fn walk_chart(browser: &mut Browser, base: &str, token: &str, app: &Bookmarks) {
         "POST",
         "/api/v1/apps/installed",
         &format!(
-            "{{endpoint: 'http://{}', grants: {{ actions: ['add', 'remove'] }}}}",
+            "{{endpoint: 'http://{}', grants: {{ actions: ['add', 'remove', 'plan', 'cover', 'import'] }}}}",
             app.authority
         ),
     );
@@ -2777,7 +2973,9 @@ fn the_shell_walks_without_an_error_at_a_desktops_and_a_phones_size() {
     walk_double_tap(&mut browser, &lab.url);
     walk_kept_height(&mut browser, &lab.url);
     walk_gone_and_yes_or_no(&mut browser, &lab.url);
+    let since = Instant::now();
     walk_form_answers(&mut browser, &lab.url);
+    walk_fields(&mut browser, &lab.url, &app, since);
     browser.emulate(360, 640, true, false);
     walk_marks(&mut browser, &lab.url);
     walk_places(&mut browser, &lab.url);
@@ -3568,6 +3766,74 @@ fn signing_in_for_an_application_names_it_on_a_phone() {
             "the wiki",
             &format!("location.host === '{WIKI}' && location.pathname === '/.paapeos/enter' && /^\\?ticket=[\\w-]{{43}}$/.test(location.search)"),
         );
+    }
+}
+
+/// How the sign-in of each application stands (ADR 85) is said where the
+/// application is and in Settings, in Portuguese, without a page wider than
+/// the phone.
+#[test]
+fn each_application_says_how_its_sign_in_stands() {
+    let Ok(chromium) = std::env::var("PAAPEOS_SHELL_CHROMIUM") else {
+        eprintln!("skipped: PAAPEOS_SHELL_CHROMIUM is not set");
+        return;
+    };
+    let lab = Lab::behind_a_proxy();
+    let mut browser = Browser::start(&chromium);
+    let base = &lab.url;
+    let portuguese = serde_json::json!({"headers": {"Accept-Language": "pt-BR"}});
+    browser.call("Network.setExtraHTTPHeaders", portuguese);
+    browser.emulate(360, 740, true, false);
+    sign_in(&mut browser, base, &lab.token);
+
+    let marks = [
+        ("wiki", "Exige login"),
+        ("handbook", "Aberto na rede"),
+        ("journal", "Não verificado"),
+    ];
+    for (width, height) in [(360, 740), (390, 844), (1280, 800)] {
+        let phone = width < 1000;
+        browser.emulate(width, height, phone, false);
+        for (path, name) in [
+            ("/shell", "home"),
+            ("/apps", "apps"),
+            ("/settings/sign_in", "settings"),
+        ] {
+            browser.open(&format!("{base}{path}"));
+            browser.wait_for(path, "document.readyState === 'complete'");
+            // The tiles are in the list of all applications.
+            if path == "/shell" {
+                home(&mut browser);
+                browser.click("All apps in the dock", "#dock [data-sys='launcher']");
+                browser.wait_for(
+                    "all the applications",
+                    "document.querySelector('#layers .si-beside')",
+                );
+                browser.eval("document.querySelector('#layers .si-beside').scrollIntoView({block: 'center'})");
+            }
+            browser.shot(&format!("{width}-sign-in-{name}"));
+            let said = browser.eval("document.body.innerText + document.body.textContent");
+            let said = said.as_str().expect("a text");
+            for (application, words) in marks {
+                assert!(
+                    said.contains(words),
+                    "{path} at {width} says nothing of {application}: {words}"
+                );
+            }
+            assert_eq!(sticking_out(&mut browser), "", "{path} at {width}");
+        }
+        browser.eval("document.querySelector('.code-box').scrollIntoView({block: 'start'})");
+        browser.shot(&format!("{width}-sign-in-lines"));
+        // What is open says where.
+        let said = browser.eval("document.body.textContent");
+        let said = said.as_str().expect("a text");
+        assert!(
+            said.contains("https://handbook.homelab.example"),
+            "at {width}"
+        );
+        for line in ["paapeos-sign-in", "forward_auth", "auth_request"] {
+            assert!(said.contains(line), "the lines of {line} at {width}");
+        }
     }
 }
 

@@ -80,8 +80,48 @@ device, and what each person may open.
    then would be simpler and would let a revoked session in for a while.
 
 9. **The application is told a name only when asked to be.** With
-   `identity_headers`, `Remote-User`, `Remote-Name` and `Remote-Groups` go with
+   `identity_headers`, `Remote-User`, `Remote-Name`, `Remote-Groups` and, for who
+   has an account at the identity provider, `Remote-Email` go with
    a `200`. The proxy must remove them from what the browser sent.
+
+## What is seen
+
+A configuration says what the owner means. What the screens say comes from
+what was seen, and is one of three words for each entry:
+
+- **Sign-in required.** Every route of the host that the proxy adapters read,
+  `http` and `https`, asks this server, and the application's own address,
+  where it has one that is not the host, did not answer the probe or asked for
+  a sign-in.
+- **Open on the network.** A route of the host asks for no sign-in, or the own
+  address answers without asking. The address is named. An application told who
+  asks (`identity_headers`) believes whoever reaches it, so for it any answer
+  of its own address counts, also a sign-in page.
+- **Not verified.** Everything else: no proxy adapter, a host no adapter has, a
+  source of routes that did not answer, a route that asks another server, a
+  route from a tunnel or a cluster Ingress whose check cannot be read, or an own
+  address that was not asked.
+
+10. **A route asks this server only when the proxy asks about the request it
+    holds.** The adapters report the address each forward authentication asks.
+    It counts when it is `<public_url>/forward-auth` or one of
+    `forward_auth.asked_at`, compared by scheme, host, port and path, and when
+    the proxy says the method, path, host and scheme itself: a Traefik
+    `forwardAuth` with `trustForwardHeader`, or a Caddy one that does not set
+    `X-Forwarded-Method` and `X-Forwarded-Uri`, lets a browser choose what the
+    question is about, and is not counted. Every way in behind a route must ask.
+11. **Wider routes are counted.** A pattern of names, or a rule of paths alone,
+    that may take the host's requests before its own route keeps it from being
+    "required".
+
+What "required" does not say: that nothing else reaches the application. Its
+address is known when a link, a service or an installed app gives one; the
+ports behind a route are not probed, and the probe sees the network from the
+server, not from every place. An address that does not answer the server may
+answer another machine.
+
+The lines each proxy needs are kept in one place in the tree, shown on the
+settings page and run by the live tests.
 
 ## Threats
 
