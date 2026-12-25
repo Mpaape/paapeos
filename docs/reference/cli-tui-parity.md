@@ -96,6 +96,10 @@ Pages (`/`, `/apps`...) and their JSON (`/api/v1/overview`, `/api/v1/apps`...) m
 | `POST` | `/login` | `paapeos login` | Gap | sign in with paapeos login |
 | `GET` | `/password` | — | Gap | a user chooses their password in a browser; paaped password does on the server |
 | `POST` | `/password` | — | Gap | a user chooses their password in a browser; paaped password does on the server |
+| `GET` | `/login/code` | `paapeos login` | Gap | paapeos login --user asks for the code |
+| `POST` | `/login/code` | `paapeos login` | Gap | paapeos login --user asks for the code |
+| `GET` | `/second-factor` | — | Gap | a user turns it on and off in a browser; paaped second-factor turns it off on the server |
+| `POST` | `/second-factor` | — | Gap | a user turns it on and off in a browser; paaped second-factor turns it off on the server |
 | `POST` | `/logout` | `paapeos logout` | Gap | sign out with paapeos logout |
 | `GET` | `/sessions` | `paapeos devices list` | Gap | a list to act on once; paapeos devices |
 | `GET` | `/get` | `paapeos updates programs` | Gap | the Updates tab lists the programs kept; paapeos updates programs gives each file's address, for a device to download |
@@ -153,6 +157,7 @@ Pages (`/`, `/apps`...) and their JSON (`/api/v1/overview`, `/api/v1/apps`...) m
 | `POST` | `/api/v1/device/code` | `paapeos login` | Gap | paapeos login shows the code and waits |
 | `POST` | `/api/v1/device/token` | `paapeos login` | Gap | paapeos login shows the code and waits |
 | `POST` | `/api/v1/session/password` | `paapeos login` | Gap | sign in with paapeos login --user |
+| `POST` | `/api/v1/session/code` | `paapeos login` | Gap | paapeos login --user asks for the code |
 | `GET` | `/api/v1/settings` | `paapeos settings show` | TUI | tab **settings** |
 | `GET` | `/api/v1/settings/history` | `paapeos settings history` | TUI | tab **settings**: the History part |
 | `GET` | `/api/v1/sessions` | `paapeos devices list` | Gap | a list to act on once; paapeos devices |

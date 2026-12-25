@@ -483,6 +483,10 @@ only the `app` route, and the use case decides what the app may read (see
 | `POST` | `/login` | page | public | Sign in form (name and password, or token; next, remember): sets an HttpOnly session cookie |
 | `GET` | `/password` | page | act | Where a signed-in user chooses their password (ADR 89) |
 | `POST` | `/password` | page | act | Keeps the new password of the signed-in user (form: csrf, current, password, next); same site only |
+| `GET` | `/login/code` | page | public | Asks for the code of the authenticator app after the right password, or for a recovery code (?with=recovery) (ADR 90) |
+| `POST` | `/login/code` | page | public | The code of a sign-in whose password was right (form: code, with): sets the session cookie; same site only |
+| `GET` | `/second-factor` | page | act | Where a signed-in user turns their second factor on and off (ADR 90) |
+| `POST` | `/second-factor` | page | act | A step of turning the second factor of the signed-in user on or off (form: csrf, step = password, on or off, password, code); same site only |
 | `POST` | `/login/known` | page | public | The browser of a signed-out, remembered session opens it again or forgets it (form: csrf, next, forget); same site only |
 | `POST` | `/logout` | page | act | Sign out form (csrf, forget): a remembered browser is signed out and kept, to come back with one button; `forget`, or any other session, ends it |
 | `GET` | `/sessions` | page | act | Devices: the signed-in sessions the caller may see, to sign out or revoke |
@@ -547,6 +551,7 @@ only the `app` route, and the use case decides what the app may read (see
 | `GET` | `/api/v1/settings` | api | act | The settings that can be changed here ([ADR 30](../adr/0030-settings.md)): `version`, `applied`, `ignored` (why the server runs on the file alone), `changed` (the keys changed here), and `values`: each `key` with its `value` now, its `origin` (`default`, `file`, `here`) and the `file`'s value. Viewers and operators who signed in read general settings; `people.*` and `access.*` values are shown only to an operator person, and the key of a service that is gone only to who administers the server; never a secret |
 | `GET` | `/api/v1/settings/history` | api | act | The versions of the settings kept (the last 100), newest first: `version`, `at`, `by`, `keys`; `people.*` and `access.*` keys are shown only to an operator person, and the key of a service that is gone only to who administers the server |
 | `POST` | `/api/v1/session/password` | api | public | Sign in on a program with a name and a password ({name, password, device}): a credential of its own, as an approved device collects (ADR 89) |
+| `POST` | `/api/v1/session/code` | api | public | The second step of that sign-in, for a user with a second factor ({ticket, code}): answers as the first (ADR 90) |
 | `GET` | `/api/v1/sessions` | api | act | Signed-in sessions: all for an operator, the caller's token's otherwise; never a secret |
 | `DELETE` | `/api/v1/sessions/{id}` | api | act | Revoke one session the caller may see; audited |
 | `GET` | `/api/v1/audit` | api | read | The audit log, newest first (?limit= at most 1000, ?actor= ?action= ?target= ?since= ?outcome=): who did what, when, through which front end, and how it ended |
@@ -1649,16 +1654,41 @@ announces the feature `password` in `GET /api/v1/version`.
 
 Send it as `application/json`. The answer is the credential that an approved
 device collects ([below](#post-apiv1devicetoken)). A refusal is
-`{ "error", "error_description", "retry_after" }`:
+`{ "error", "error_description", "retry_after", "ticket" }`, the last two only
+where the table names them:
 
 | Status | `error` | Meaning |
 |---|---|---|
 | `401` | `wrong_password` | The name and the password are not those of a user. Which one is wrong is not said |
+| `401` | `second_factor` | They are right, and this user has a second factor ([ADR 90](../adr/0090-a-second-factor.md)): ask for a code and send it with `ticket` to [`POST /api/v1/session/code`](#post-apiv1sessioncode). A program that does not know this says that the password was not accepted |
 | `429` | `too_many_attempts` | Wait `retry_after` seconds, also in `Retry-After` |
 | `404` | `not_offered` | No user of this server has a password |
 | `415` | `unknown` | The body is not said to be `application/json`: a page of another site can send any other kind without asking. It is not counted as an attempt |
 | `400` | `unknown` | The body is not the one above |
 | `503` | `unavailable` | The server cannot sign anybody in now |
+
+### `POST /api/v1/session/code`
+
+The second step of the sign-in above, for a user with a second factor
+([ADR 90](../adr/0090-a-second-factor.md)); announced by the feature
+`second_factor`:
+
+```json
+{ "ticket": "...", "code": "123456" }
+```
+
+`ticket` is the one of the refusal; it lasts five minutes and opens nothing by
+itself. `code` is what the authenticator app shows now, or one of the recovery
+codes, as it was typed: spaces, `-` and the case do not count. Each is good once.
+Send it as `application/json`. The answer is the credential, and a refusal is as
+above:
+
+| Status | `error` | Meaning |
+|---|---|---|
+| `401` | `wrong_code` | It is not right, or was used before. Another one may be typed |
+| `401` | `sign_in_over` | Five wrong codes, five minutes, or no sign-in of that ticket: ask for the name and the password again |
+| `429` | `too_many_attempts` | Wait `retry_after` seconds: codes count among the attempts of the user and of the address |
+| `415`, `400`, `503` | | As above |
 
 ### `POST /api/v1/device/token`
 

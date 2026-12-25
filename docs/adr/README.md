@@ -80,6 +80,7 @@ a new status.
 | [87](0087-the-screen-language-of-an-app.md) | One screen language for apps: places, fields and marks | 2026-12-23 | Proposed; amended by 88 |
 | [88](0088-one-figure-a-screen.md) | One figure a screen: the server reads what a screen holds and draws it | 2026-12-24 | Proposed |
 | [89](0089-a-name-and-a-password.md) | A user signs in with a name and a password | 2026-12-25 | Accepted |
+| [90](0090-a-second-factor.md) | A second factor, from an authenticator app | 2026-12-25 | Accepted |
 
 ## Writing a new record
 
