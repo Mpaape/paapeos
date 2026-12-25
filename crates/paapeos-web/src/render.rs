@@ -12,11 +12,13 @@ use axum::http::Uri;
 use maud::{html, Html};
 use paapeos_core::model::{time, Health};
 use paapeos_core::presentation::chart::{height, scale, with_unit};
+use paapeos_core::presentation::days::{day_names, state_key, weeks, SHORT_DAYS};
 use paapeos_core::presentation::format::timestamp;
 use paapeos_core::presentation::i18n::Lang;
+use paapeos_core::presentation::icons::mark_key;
 use paapeos_core::presentation::ui::{
-    Block, Card, CardStyle, Cell, ChartStyle, Command, Field, FieldKind, LogLine, Screen, Series,
-    Stream, Target, Tone,
+    Axis, Block, Card, CardStyle, Cell, ChartStyle, Command, DaySeries, DayState, Field, FieldKind,
+    LogLine, Screen, Series, Stream, Target, Tone,
 };
 
 /// Where every command and form of a screen is posted, but a restart.
@@ -338,13 +340,21 @@ fn poster(card: &Card) -> Html {
 }
 
 fn panel(cx: &Ctx, card: &Card) -> Html {
-    panel_with(cx, card, |item| meter(cx, &item.label, item.percent))
+    panel_with(cx, card, false, |item| meter(cx, &item.label, item.percent))
+}
+
+/// A row (ADR 87): its mark by name before its title, and its value at the
+/// end. The icon is a drawing of the shell's: here it is not said.
+fn row(cx: &Ctx, card: &Card) -> Html {
+    panel_with(cx, card, true, |item| {
+        crate::views::progress(&item.label, item.percent)
+    })
 }
 
 /// A title that is watched (ADR 64): a panel whose bars say how far it was,
 /// which is never too full.
 fn watched(cx: &Ctx, card: &Card) -> Html {
-    panel_with(cx, card, |item| {
+    panel_with(cx, card, false, |item| {
         crate::views::progress(&item.label, item.percent)
     })
 }
@@ -352,18 +362,23 @@ fn watched(cx: &Ctx, card: &Card) -> Html {
 fn panel_with(
     cx: &Ctx,
     card: &Card,
+    is_row: bool,
     bar: impl Fn(&paapeos_core::presentation::ui::Meter) -> Html,
 ) -> Html {
+    let mark = card.mark.filter(|_| is_row).and_then(mark_key);
+    let value = card.value.as_ref().filter(|_| is_row);
     html! {
         article class="card" {
             @if let Some(image) = card.own_image() { img class="card-art" src=(image) alt="" loading="lazy" decoding="async"; }
             header class="card-head" {
                 h3 {
+                    @if let Some(mark) = mark { span class="row-mark" { (cx.t(mark)) } " " }
                     @match &href(card) {
                         Some(url) => { a href=(url) rel="noopener noreferrer" { (card.title) } },
                         None => { (card.title) },
                     }
                 }
+                @if let Some(value) = value { span class="row-value" { (value) } }
                 @if let Some(status) = &card.status { (status_pill(status.health, &status.label)) }
             }
             @if let Some(eyebrow) = &card.eyebrow { p class="card-kind" { (eyebrow) } }
@@ -532,7 +547,8 @@ pub(crate) fn block(cx: &Ctx, block: &Block) -> Html {
                             CardStyle::Poster | CardStyle::Shelf => { (poster(item)) },
                             CardStyle::Panel => { (panel(cx, item)) },
                             CardStyle::Alert => { (alert(item)) },
-                            CardStyle::Feature | CardStyle::Still | CardStyle::Row | CardStyle::News => {
+                            CardStyle::Row => { (row(cx, item)) },
+                            CardStyle::Feature | CardStyle::Still | CardStyle::News => {
                                 (watched(cx, item))
                             },
                             _ => { (panel(cx, item)) },
@@ -594,16 +610,30 @@ pub(crate) fn block(cx: &Ctx, block: &Block) -> Html {
             step,
             series,
             summary,
-            axis: _,
+            axis,
         } => html! {
             section class="shelf" {
                 (heading(title))
                 @if let Some(note) = note { p class="note" { (note) } }
                 // Never a picture without its numbers in words.
                 @if !summary.is_empty() {
-                    (plot(cx.lang, unit, *style, (*start, *step), series, summary))
+                    (plot(cx.lang, unit, *style, (*start, *step), axis.as_ref(), series, summary))
                     p class="note" { (summary) }
                 }
+            }
+        },
+        Block::Days {
+            title,
+            note,
+            first,
+            series,
+            summary,
+        } => html! {
+            section class="shelf" {
+                (heading(title))
+                @if let Some(note) = note { p class="note" { (note) } }
+                (days(cx, first, series))
+                p class="note" { (summary) }
             }
         },
         // A kind of block this front end does not know yet draws nothing.
@@ -672,6 +702,7 @@ fn plot(
     unit: &str,
     style: ChartStyle,
     (start, step): (u64, u32),
+    axis: Option<&Axis>,
     series: &[Series],
     summary: &str,
 ) -> Html {
@@ -702,9 +733,85 @@ fn plot(
                 }
             }
             span { (with_unit(lang, range.0, unit)) }
-            div class="chart-times" {
-                span { (time_of(0)) }
-                span { (time_of(times.saturating_sub(1))) }
+            @match axis {
+                // Calendar periods, by name: each under its point when they
+                // are all there.
+                Some(axis) => {
+                    div class=(match axis.labels.len() {
+                        each if each == times && each > 7 => "chart-times each many",
+                        each if each == times && each > 1 => "chart-times each",
+                        _ => "chart-times",
+                    }) {
+                        @for name in &axis.labels { span { (name) } }
+                    }
+                },
+                None => {
+                    div class="chart-times" {
+                        span { (time_of(0)) }
+                        span { (time_of(times.saturating_sub(1))) }
+                    }
+                },
+            }
+        }
+    }
+}
+
+/// A day of a board: a shape for the eye, and its word for a reader.
+fn day(cx: &Ctx, state: DayState) -> Html {
+    let key = state_key(state);
+    let class = match key {
+        "days.done" => "day done",
+        "days.rest" => "day rest",
+        _ => "day",
+    };
+    html! { span class=(class) { span class="sr-only" { (cx.t(key)) } } }
+}
+
+/// A board of days (ADR 87): the weeks of one series, Monday first, or a
+/// line for each of several, under the short names of the days; then what
+/// each shape is. Nothing when no day is in it.
+fn days(cx: &Ctx, first: &str, series: &[DaySeries]) -> Html {
+    let count = series.iter().map(|one| one.days.len()).max().unwrap_or(0);
+    if count == 0 {
+        return html! {};
+    }
+    let several = series.len() > 1;
+    let mut names = day_names(first, count.min(7));
+    names.resize(7, "");
+    html! {
+        table class="days" {
+            thead {
+                tr {
+                    @if several {
+                        td {}
+                        @for name in &names { th scope="col" { @if !name.is_empty() { (cx.t(name)) } } }
+                    } @else {
+                        @for name in SHORT_DAYS { th scope="col" { (cx.t(name)) } }
+                    }
+                }
+            }
+            tbody {
+                @if several {
+                    @for one in series {
+                        tr {
+                            th scope="row" { (one.label) }
+                            @for at in 0..7 {
+                                td { @if let Some(state) = one.days.get(at) { (day(cx, *state)) } }
+                            }
+                        }
+                    }
+                } @else {
+                    @for week in weeks(first, &series[0].days) {
+                        tr {
+                            @for state in week { td { @if let Some(state) = state { (day(cx, state)) } } }
+                        }
+                    }
+                }
+            }
+        }
+        ul class="days-key" aria-hidden="true" {
+            @for state in [DayState::Done, DayState::Rest, DayState::Unsaid] {
+                li { (day(cx, state)) (cx.t(state_key(state))) }
             }
         }
     }
@@ -1144,7 +1251,7 @@ mod tests {
     use crate::prefs::{Prefs, Theme};
     use paapeos_core::model::Module;
     use paapeos_core::presentation::i18n::{I18n, Lang};
-    use paapeos_core::presentation::ui::{Column, Status};
+    use paapeos_core::presentation::ui::{Column, Mark, Status};
 
     #[test]
     fn a_form_whose_command_has_a_question_asks_it_before_it_sends() {
@@ -1269,6 +1376,107 @@ mod tests {
     }
 
     #[test]
+    fn a_row_says_its_mark_before_its_title_and_its_value_after() {
+        let row = |lang, style| {
+            let cards = vec![Card {
+                title: "Walk".into(),
+                icon: Some("training".into()),
+                mark: Some(Mark::Todo),
+                value: Some("3 of 5".into()),
+                meters: vec![paapeos_core::presentation::ui::Meter {
+                    label: "How far".into(),
+                    percent: Some(60.0),
+                }],
+                ..Card::default()
+            }];
+            let title = String::new();
+            in_lang(lang, |cx| {
+                block(
+                    cx,
+                    &Block::Cards {
+                        title,
+                        style,
+                        cards,
+                    },
+                )
+            })
+        };
+        let page = row(Lang::En, CardStyle::Row);
+        let at = |text: &str| page.find(text).unwrap_or_else(|| panic!("{text}: {page}"));
+        assert!(at(">To do</span>") < at("Walk") && at("Walk") < at(">3 of 5</span>"));
+        assert!(at("How far") > at("Walk"));
+        assert!(!page.contains("training"), "{page}");
+        assert!(row(Lang::Pt, CardStyle::Row).contains(">A fazer</span>"));
+        // No other style draws them.
+        let panel = row(Lang::En, CardStyle::Panel);
+        assert!(!panel.contains("To do") && !panel.contains("3 of 5"));
+    }
+
+    #[test]
+    fn a_board_of_days_is_a_table_whose_cells_hold_words() {
+        use DayState::{Done, Rest, Unsaid};
+        let board = |series: Vec<DaySeries>| {
+            let board = Block::Days {
+                title: "Walks".into(),
+                note: None,
+                first: "2027-04-17".into(),
+                series,
+                summary: "Said in words.".into(),
+            };
+            in_lang(Lang::Pt, |cx| block(cx, &board))
+        };
+        let one = |label: &str, days: &[DayState]| DaySeries {
+            label: label.into(),
+            days: days.to_vec(),
+        };
+        // A Saturday, a Sunday and a Monday: two weeks.
+        let page = board(vec![one("", &[Done, Rest, Unsaid])]);
+        let body = page.split("</table>").next().unwrap();
+        assert_eq!(body.matches("<th scope=\"col\">").count(), 7);
+        assert!(body.contains("<th scope=\"col\">seg</th>"));
+        assert_eq!(body.matches("<tr>").count(), 3);
+        assert_eq!(body.matches("<td></td>").count(), 11);
+        for word in ["Feito", "Folga", "Sem registro"] {
+            assert_eq!(body.matches(word).count(), 1, "{word}");
+            assert_eq!(page.matches(word).count(), 3, "and in the key: {page}");
+        }
+        assert!(page.contains("Said in words."));
+        // Several: a line each, from the first day on.
+        let page = board(vec![one("Walk", &[Done, Rest]), one("Read", &[Unsaid])]);
+        assert!(page.contains("<th scope=\"row\">Walk</th>"));
+        assert!(page.contains("<th scope=\"col\">sáb</th><th scope=\"col\">dom</th><th"));
+        assert!(!board(vec![one("", &[])]).contains("<table"));
+    }
+
+    #[test]
+    fn a_chart_by_days_prints_their_names_and_no_instant() {
+        let page = |labels: &[&str], points: usize| {
+            let series = Series {
+                label: "a".into(),
+                points: vec![Some(1.0); points],
+            };
+            let mut chart = chart(ChartStyle::Line, vec![series]);
+            if let Block::Chart { axis, .. } = &mut chart {
+                *axis = Some(Axis {
+                    every: paapeos_core::presentation::ui::Every::Day,
+                    first: "2027-01-17".into(),
+                    labels: labels.iter().map(|name| (*name).to_owned()).collect(),
+                });
+            }
+            in_lang(Lang::Pt, |cx| block(cx, &chart))
+        };
+        let each = page(&["dom", "seg", "ter"], 3);
+        assert!(each.contains(
+            "<div class=\"chart-times each\"><span>dom</span><span>seg</span><span>ter</span></div>"
+        ));
+        let ends = page(&["17 jan", "16 fev"], 31);
+        assert!(ends.contains("<div class=\"chart-times\"><span>17 jan</span><span>16 fev</span>"));
+        for page in [each, ends] {
+            assert!(!page.contains("UTC"), "{page}");
+        }
+    }
+
+    #[test]
     fn a_chart_is_an_svg_with_one_path_a_series_and_its_numbers_as_text() {
         let series = vec![
             Series {
@@ -1318,7 +1526,16 @@ mod tests {
         assert!(!html.contains("<svg") && html.contains("Now 3 Mbit/s"));
     }
 
+    /// What `draw` writes for a reader of `lang`.
+    fn in_lang(lang: Lang, draw: impl FnOnce(&Ctx) -> Html) -> String {
+        with_cx_in(lang, None, |cx| draw(cx).into_string())
+    }
+
     fn with_cx<R>(csrf: Option<&str>, run: impl FnOnce(&Ctx) -> R) -> R {
+        with_cx_in(Lang::En, csrf, run)
+    }
+
+    fn with_cx_in<R>(lang: Lang, csrf: Option<&str>, run: impl FnOnce(&Ctx) -> R) -> R {
         let i18n = I18n::load().unwrap();
         let sections = paapeos_core::sections::SectionCatalog::default();
         let caller = Caller {
@@ -1326,7 +1543,7 @@ mod tests {
             ..Caller::nobody(AuthMode::Open)
         };
         let cx = Ctx {
-            lang: Lang::En,
+            lang,
             i18n: &i18n,
             title: "paapeOS",
             version: "test",

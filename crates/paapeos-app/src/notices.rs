@@ -5,15 +5,18 @@
 //! its events; each event is still asked about when it is told
 //! ([`Readers`](crate::events::Readers)).
 
+use crate::apps::AppChoice;
 use crate::events::{Notifier, SubscriptionError};
-use crate::screens::notifications::{self, Notices};
+use crate::screens::notifications::{self, AppNews, Notices};
 use crate::screens::Texts;
 use crate::Service;
 use paapeos_core::access::Subject;
+use paapeos_core::apps::AppId;
 use paapeos_core::credentials::holder;
-use paapeos_core::events::{Topic, TOPICS};
+use paapeos_core::events::{Topic, TopicError, TOPICS};
 use paapeos_core::model::time;
 use paapeos_core::people::Asker;
+use paapeos_core::presentation::i18n::Lang;
 use paapeos_core::presentation::ui::Screen;
 use paapeos_core::roster::state_key;
 use std::collections::BTreeMap;
@@ -79,6 +82,12 @@ impl Service {
                     .map_err(unavailable)?,
                 None => false,
             },
+            // A person's own, where they are signed in as themselves.
+            Topic::Mine(app) => self
+                .apps_that_tell(asker, Lang::En)
+                .await?
+                .iter()
+                .any(|one| one.app == *app && one.personal),
             Topic::Unknown(_) => false,
             _ => who.role.may_read(),
         })
@@ -99,6 +108,50 @@ impl Service {
             }
         }
         Ok(())
+    }
+
+    /// The apps `asker` may be told of. A device approved with a code has a
+    /// centre of its own, and what an app tells one person is not for it.
+    async fn apps_that_tell(
+        &self,
+        asker: &Asker,
+        lang: Lang,
+    ) -> Result<Vec<AppChoice>, SubscriptionError> {
+        let Some(apps) = self.installed_apps() else {
+            return Ok(Vec::new());
+        };
+        let mut found = apps
+            .that_tell(asker.principal(), lang)
+            .await
+            .map_err(unavailable)?;
+        if !asker.is_person() || has_its_own_notices(asker) {
+            for one in &mut found {
+                one.personal = false;
+            }
+        }
+        Ok(found)
+    }
+
+    /// Turns on or off what `asker` is told of the installed app `app`: its
+    /// news, and what it tells them alone. What is `None` stays as it is.
+    ///
+    /// # Errors
+    ///
+    /// As [`Service::choose_notices`].
+    pub async fn choose_app_notices(
+        &self,
+        asker: &Asker,
+        app: &str,
+        news: Option<bool>,
+        mine: Option<bool>,
+    ) -> Result<Vec<Topic>, SubscriptionError> {
+        let id = AppId::new(app)
+            .map_err(|_| SubscriptionError::Invalid("that is no app's id".to_owned()))?;
+        let answers = [(Topic::App(id.clone()), news), (Topic::Mine(id), mine)];
+        let chosen = answers
+            .into_iter()
+            .filter_map(|(topic, on)| Some((topic.to_string(), on?)));
+        self.choose_notices(asker, &chosen.collect()).await
     }
 
     fn own_centre(&self, asker: &Asker) -> Result<(&Notifier, String), SubscriptionError> {
@@ -134,8 +187,8 @@ impl Service {
     }
 
     /// Turns on or off each topic of `chosen` for `asker`, by its name, and
-    /// leaves every other as it is, those of apps among them; answers with
-    /// what they are told of now.
+    /// leaves every other as it is; answers with what they are told of now.
+    /// Turning one off is never refused.
     ///
     /// # Errors
     ///
@@ -146,17 +199,27 @@ impl Service {
         chosen: &BTreeMap<String, bool>,
     ) -> Result<Vec<Topic>, SubscriptionError> {
         let (notifier, owner) = self.own_centre(asker)?;
-        let on = |topic: &Topic| chosen.get(&topic.to_string()).copied();
-        let wanted: Vec<Topic> = TOPICS
-            .into_iter()
-            .filter(|topic| on(topic) == Some(true))
-            .collect();
-        // None of these is an app's, which is all the subject decides.
-        self.check_topics(asker, &Subject::nobody(), &wanted)
-            .await?;
         let mut topics = notifier.subscriptions(&owner).await?;
-        topics.retain(|topic| on(topic).is_none());
-        topics.extend(wanted);
+        let apps = self.apps_that_tell(asker, Lang::En).await?;
+        for (name, on) in chosen {
+            let topic: Topic = name
+                .parse()
+                .map_err(|error: TopicError| SubscriptionError::Invalid(error.to_string()))?;
+            topics.retain(|kept| *kept != topic);
+            if !on {
+                continue;
+            }
+            let theirs = match &topic {
+                Topic::App(app) => apps.iter().any(|one| one.app == *app),
+                Topic::Mine(app) => apps.iter().any(|one| one.app == *app && one.personal),
+                // None of these is an app's, which is all the subject decides.
+                _ => self.may_follow(asker, &Subject::nobody(), &topic).await?,
+            };
+            if !theirs {
+                return Err(SubscriptionError::NotTheirs(topic));
+            }
+            topics.push(topic);
+        }
         notifier.subscribe(&owner, topics).await?;
         notifier.subscriptions(&owner).await
     }
@@ -172,6 +235,7 @@ impl Service {
         let (notifier, owner) = self.own_centre(tx.asker).ok()?;
         let listed = notifier.list_for(subject, &owner, false, SHOWN).await;
         let mut choices = Vec::new();
+        let mut apps = Vec::new();
         if let Ok(told) = notifier.subscriptions(&owner).await {
             for topic in ASKED {
                 if self
@@ -183,12 +247,24 @@ impl Service {
                     choices.push((topic, on));
                 }
             }
+            let offered = self.apps_that_tell(tx.asker, tx.lang).await;
+            apps.extend(offered.unwrap_or_default().into_iter().map(|one| {
+                AppNews {
+                    news: told.contains(&Topic::App(one.app.clone())),
+                    mine: one
+                        .personal
+                        .then(|| told.contains(&Topic::Mine(one.app.clone()))),
+                    app: one.app,
+                    name: one.name,
+                }
+            }));
         }
         Some(notifications::screen(
             tx,
             &Notices {
                 listed: listed.map(|(listed, _)| listed).ok(),
                 choices,
+                apps,
                 its_own: has_its_own_notices(tx.asker),
                 now: time::now_unix(),
             },

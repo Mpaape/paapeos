@@ -9,10 +9,12 @@
 
 use crate::access::Visible;
 use paapeos_core::access::{AccessPolicy, Level, Subject};
+use paapeos_core::apps::AppInfo;
 use paapeos_core::events::{Event, EventKind, Topic};
 use paapeos_core::model::{Audience, Principal, Role};
 use paapeos_core::ports::{AppStore, ProviderResult};
 use paapeos_core::roster::{state_key, Roster};
+use paapeos_core::sections::SectionDeclaration;
 use paapeos_core::service::Capability;
 use std::collections::{HashMap, VecDeque};
 use std::sync::{Arc, Mutex, PoisonError, RwLock};
@@ -66,6 +68,12 @@ fn named(key: &str) -> (&str, u64) {
     key.rsplit_once('#')
         .and_then(|(name, generation)| Some((name, generation.parse().ok()?)))
         .unwrap_or((key, 0))
+}
+
+/// The name of the owner of the notification centre `key`. A name may hold a
+/// `#` of its own: only a generation at its end is taken off.
+pub(crate) fn owner_name(key: &str) -> &str {
+    named(key).0
 }
 
 impl Reader {
@@ -218,6 +226,30 @@ impl Readers {
         Ok(self
             .caller(subject)
             .sees_app(app.as_str(), Level::Read, &audiences))
+    }
+
+    /// Whether the owner of the notification centre `key` still opens `app`,
+    /// placed in `section`: by the rule of `[access]` when it has one,
+    /// otherwise by its audience and its section's. Of somebody known only
+    /// to the identity provider, whose role is not known here, only a rule
+    /// says no.
+    pub(crate) fn still_opens(
+        &self,
+        key: &str,
+        app: &AppInfo,
+        section: Option<&SectionDeclaration>,
+    ) -> bool {
+        if !self.still_somebody(key) {
+            return false;
+        }
+        let reader = self.subscriber(key);
+        match reader.visible.app(app.id.as_str()) {
+            Some(granted) => granted >= Level::Read,
+            None => reader.role.is_none_or(|role| {
+                role.reaches(app.audience)
+                    && section.is_none_or(|section| role.reaches(section.audience))
+            }),
+        }
     }
 
     /// The rules from now on.

@@ -1,6 +1,7 @@
 # 18. One outbound port for messages, a durable outbox, channels as adapters
 
-Date: 2026-12-16. Status: proposed.
+Date: 2026-12-16. Status: proposed. What an app tells one
+person is in no log and in no message: [ADR 87](0087-the-screen-language-of-an-app.md), 3.4.
 
 ## Context
 
