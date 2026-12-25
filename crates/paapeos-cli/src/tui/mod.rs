@@ -465,7 +465,9 @@ async fn event_loop(
         let message = tokio::select! {
             Some(message) = receiver.recv() => message,
             Some(one) = made.recv() => {
-                picture = Some(one);
+                if one.answers(asked.as_ref()) {
+                    picture = Some(one);
+                }
                 Msg::Tick
             }
             () = tokio::time::sleep(FRAME), if moving => Msg::Frame,

@@ -26,12 +26,14 @@ const UNREAD: [f64; 3] = [180.0, 191.0, 230.0];
 const NIGHT: [f64; 3] = [8.0, 7.0, 15.0];
 
 /// Whether what the environment says is a terminal that may take pictures.
-/// Inside tmux or screen, which pass few of them on, none does.
+/// Inside tmux or screen, which pass few of them on, none does. `WezTerm` is
+/// not one: `ratatui-image` gives it neither of the two protocols used here,
+/// so it would be asked and never get a picture.
 fn may_take(term: &str, program: &str, windows_terminal: bool, inside: bool) -> bool {
     let known = ["kitty", "ghostty", "foot"]
         .iter()
         .any(|name| term.contains(name));
-    !inside && (known || windows_terminal || matches!(program, "WezTerm" | "ghostty"))
+    !inside && (known || windows_terminal || program == "ghostty")
 }
 
 /// What draws pictures in this terminal, when it takes them: the environment
@@ -91,6 +93,14 @@ impl Picture {
     #[must_use]
     pub fn fits(&self, place: Rect) -> bool {
         self.made.size == Size::new(place.width, place.height)
+    }
+
+    /// Whether it is the one asked for last. Several are made at once while
+    /// the areas arrive, and one asked for earlier may be ready later: it
+    /// says how things were, and is not shown.
+    #[must_use]
+    pub fn answers(&self, asked: Option<&Made>) -> bool {
+        asked == Some(&self.made)
     }
 }
 
@@ -194,8 +204,10 @@ mod tests {
     fn only_a_terminal_that_may_take_pictures_is_asked() {
         assert!(may_take("xterm-kitty", "", false, false));
         assert!(may_take("foot", "", false, false));
-        assert!(may_take("xterm-256color", "WezTerm", false, false));
+        assert!(may_take("xterm-256color", "ghostty", false, false));
         assert!(may_take("xterm-256color", "", true, false));
+        // Asked, it would never get one.
+        assert!(!may_take("xterm-256color", "WezTerm", false, false));
         assert!(!may_take("xterm-kitty", "", false, true), "inside tmux");
         assert!(!may_take("xterm-256color", "", false, false));
         assert!(!may_take("linux", "", false, false));
@@ -232,10 +244,19 @@ mod tests {
             picker.set_protocol_type(protocol);
             let size = Size::new(42, 37);
             let areas = vec![Sign::Fine, Sign::Stopped];
-            let picture = Picture::make(&picker, Made { areas, size }).unwrap();
+            let made = Made { areas, size };
+            let picture = Picture::make(&picker, made.clone()).unwrap();
             assert!(picture.fits(Rect::new(0, 1, 42, 37)));
             assert!(!picture.fits(Rect::new(0, 1, 42, 30)));
             assert_eq!(picture.protocol.size(), size);
+            // One of the same size made for an earlier reading is not it.
+            assert!(picture.answers(Some(&made)));
+            let later = Made {
+                areas: vec![Sign::Fine, Sign::Fine],
+                size,
+            };
+            assert!(!picture.answers(Some(&later)));
+            assert!(!picture.answers(None));
         }
     }
 }
