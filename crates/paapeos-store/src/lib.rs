@@ -467,6 +467,7 @@ pub(crate) mod contract {
             expires_at,
             locked_at: None,
             approval: None,
+            password_of: None,
             undone: false,
             never_approves: false,
             secrets: SessionSecrets::new(SecretDigest([7; 32]), 100),

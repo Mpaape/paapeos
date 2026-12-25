@@ -13,7 +13,7 @@ use axum::http::{header, HeaderMap, HeaderValue, StatusCode};
 use axum::response::{IntoResponse, Redirect, Response};
 use axum::{Extension, Form, Json};
 use paapeos_app::passwords::PasswordError;
-use paapeos_app::sessions::SessionError;
+use paapeos_app::sessions::{FirstDay, SessionError};
 use paapeos_core::model::{time, Principal};
 use paapeos_core::session::{PasswordRefusal, PasswordRefusalBody, PasswordSignIn, SessionKind};
 use serde::Deserialize;
@@ -80,20 +80,21 @@ async fn open(state: &Shared, typed: Typed<'_>) -> Result<(Principal, Collected)
             PasswordError::TooMany { wait } => Refused::TooMany(wait),
             _ => Refused::Unavailable,
         })?;
-    let Some(person) = person else {
+    let Some((person, checked)) = person else {
         state.auth.refused_sign_in(typed.place).await;
         return Err(Refused::Wrong);
     };
     let opened = state
         .auth
-        .open_for(&person, typed.kind, typed.device, typed.remember)
+        .open_for(&person, &checked, typed.kind, typed.device, typed.remember)
         .await
         .map_err(|error| match error {
             OpenError::Sessions(SessionError::TooMany { .. } | SessionError::Full) => {
                 Refused::TooMany(60)
             }
             _ => Refused::Unavailable,
-        })?;
+        })?
+        .ok_or(Refused::Wrong)?;
     let principal = Principal {
         name: person.name,
         role: person.role,
@@ -235,11 +236,18 @@ fn refusal(
 }
 
 /// Where a browser that was just let in goes: first to choose a password,
-/// when its user has none and was going home. From then on they need no
-/// other device to sign in.
-pub(crate) fn first(state: &Shared, name: &str, next: &str, to: String) -> String {
-    match state.auth.has_password(name) {
-        Some(false) if next == "/" => {
+/// when its user has none, it may, and it was going home. From then on they
+/// need no other device to sign in.
+pub(crate) fn first(
+    state: &Shared,
+    principal: &Principal,
+    first_day: Option<FirstDay>,
+    next: &str,
+    to: String,
+) -> String {
+    let may = state.auth.may_choose_password(principal, first_day);
+    match state.auth.has_password(&principal.name) {
+        Some(false) if may && next == "/" => {
             format!("{PASSWORD_PATH}?next={}", percent_encode(&to))
         }
         _ => to,
@@ -263,12 +271,17 @@ fn chooser(caller: &Caller) -> Option<(&Principal, &str)> {
 /// whether it is asked before another is taken.
 async fn choose<'a>(state: &Shared, caller: &'a Caller) -> Option<(Choose, &'a Principal)> {
     let (principal, session) = chooser(caller)?;
+    if !state.auth.may_choose_password(principal, caller.first_day) {
+        return None;
+    }
     let has = state.auth.has_password(&principal.name)?;
-    let fresh = state
-        .auth
-        .age_of(session)
-        .await
-        .is_some_and(|age| age <= FRESH);
+    // Another device's word lets one in, and changes nobody's password.
+    let fresh = caller.first_day.is_none()
+        && state
+            .auth
+            .age_of(session)
+            .await
+            .is_some_and(|age| age <= FRESH);
     let how = match (has, fresh) {
         (false, _) => Choose::First,
         (true, true) => Choose::Another,
@@ -352,7 +365,12 @@ pub(crate) async fn choose_password(
     if wrong.is_none() {
         let set = state
             .auth
-            .set_password(&principal.name, &principal.name, &form.password)
+            .set_password(
+                &principal.name,
+                &principal.name,
+                &form.password,
+                caller.session.as_deref(),
+            )
             .await;
         match set {
             Ok(true) => {

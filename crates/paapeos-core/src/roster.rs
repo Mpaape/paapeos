@@ -29,6 +29,7 @@
 //! ```
 
 use crate::model::Role;
+use icu_properties::props::{BinaryProperty, DefaultIgnorableCodePoint};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -114,6 +115,21 @@ pub fn valid_display(text: &str) -> bool {
 fn unreadable(c: char) -> bool {
     c.is_control()
         || matches!(c, '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}' | '\u{200b}'..='\u{200f}' | '\u{feff}')
+}
+
+/// Whether every character of `text` shows: none that a screen leaves out,
+/// such as a joiner, a filler or a soft hyphen, which would make another name
+/// of the same letters. Asked of a name that a stranger types.
+///
+/// ```
+/// use paapeos_core::roster::shows_whole;
+///
+/// assert!(shows_whole("Ana Lúcia"));
+/// assert!(!shows_whole("Ana\u{2060} Lúcia"));
+/// ```
+#[must_use]
+pub fn shows_whole(text: &str) -> bool {
+    !text.chars().any(DefaultIgnorableCodePoint::for_char)
 }
 
 /// The most accounts at the identity provider one person has.
@@ -471,8 +487,8 @@ impl Roster {
 
     /// Whether somebody comes in here who did not in `before`, or as more than
     /// they were: an account that is new or now another person's, or a role
-    /// that is not a member's given to somebody who signs in by themselves,
-    /// with an account or with a token of the file.
+    /// above a member's, and above the one they had, given to somebody who
+    /// signs in by themselves, with an account or with a token of the file.
     #[must_use]
     pub fn lets_in_more_than(&self, before: &Roster) -> bool {
         let whose = |roster: &Roster, address: &str| {
@@ -483,7 +499,9 @@ impl Roster {
         let raised = |person: &Person| {
             person.role != Role::Member
                 && (person.token || !person.accounts.is_empty())
-                && before.role(&person.name) != Some(person.role)
+                && before
+                    .role(&person.name)
+                    .is_none_or(|was| person.role > was)
         };
         self.accounts.keys().any(account) || self.people.values().any(raised)
     }
@@ -698,6 +716,41 @@ mod tests {
         };
         assert!(file("operator").lets_in_more_than(&file("member")));
         assert!(!file("member").lets_in_more_than(&file("operator")));
+    }
+
+    /// ADR 84: only what lets somebody in who was not, or as more than they
+    /// were, asks for a proof.
+    #[test]
+    fn a_role_lowered_lets_nobody_more_in() {
+        let ana = |role: &str| {
+            let raw = format!(
+                "{TOKENS}[people.ana]\nrole = \"{role}\"\naccounts = [\"ana@example.com\"]\n"
+            );
+            Roster::from_table(&table(&raw)).unwrap()
+        };
+        assert!(!ana("viewer").lets_in_more_than(&ana("operator")));
+    }
+
+    /// Whoever approves reads a name to tell people apart: none may hold what
+    /// shows nothing and makes it another name.
+    #[test]
+    fn a_name_holds_nothing_that_does_not_show() {
+        assert!(shows_whole("Ana L\u{fa}cia"));
+        for hidden in [
+            '\u{ad}',
+            '\u{34f}',
+            '\u{61c}',
+            '\u{115f}',
+            '\u{180e}',
+            '\u{2060}',
+            '\u{2064}',
+            '\u{3164}',
+            '\u{fe0f}',
+            '\u{ffa0}',
+            '\u{e0041}',
+        ] {
+            assert!(!shows_whole(&format!("Ana{hidden} Lima")), "{hidden:?}");
+        }
     }
 
     #[test]

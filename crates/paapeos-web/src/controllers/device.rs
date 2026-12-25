@@ -812,9 +812,14 @@ pub(crate) async fn enrol_app(
 async fn landing_of(state: &Shared, cookie: &SessionCookie, next: &str) -> String {
     match state.auth.resume(&cookie.value, time::now_unix()).await {
         Some(session) => {
-            let name = session.principal.name.clone();
-            let to = crate::landing(state, session.principal, next);
-            crate::controllers::password::first(state, &name, next, to)
+            let to = crate::landing(state, session.principal.clone(), next);
+            crate::controllers::password::first(
+                state,
+                &session.principal,
+                session.first_day,
+                next,
+                to,
+            )
         }
         None => next.to_string(),
     }
@@ -870,7 +875,7 @@ pub(crate) async fn api_approve(State(state): State<Shared>, request: Request) -
                 )))
             };
             match admitted {
-                Ok(_) => Ok(()),
+                Ok(admitted) => Ok(Some(admitted)),
                 Err(error) => {
                     let actor = state.auth.verify(&token).or(state
                         .auth
@@ -911,7 +916,15 @@ pub(crate) async fn api_approve(State(state): State<Shared>, request: Request) -
         }
     };
     match decided {
-        Ok(()) => Json(serde_json::json!({"approved":true})).into_response(),
+        Ok(admitted) => {
+            if let Some(one) = admitted {
+                let shown = state
+                    .auth
+                    .shown_name(paapeos_core::credentials::holder(&one.person));
+                tell_of_admission(&state, &shown, &one.by, &one.device, &one.approval).await;
+            }
+            Json(serde_json::json!({"approved":true})).into_response()
+        }
         Err(error) => refusal_of(&error),
     }
 }
@@ -1526,6 +1539,7 @@ pub(crate) async fn administrator(
     let Some(waiting) = WaitingCookie::of(&headers) else {
         return Redirect::to("/login").into_response();
     };
+    let _turn = state.auth.turn_to_found().await;
     if !state.auth.founding(&waiting.device_code).await {
         // Over, or never let in: its own page says which.
         return Redirect::to(crate::auth::DEVICE_LOGIN_PATH).into_response();
@@ -2037,9 +2051,11 @@ async fn add_person(
 }
 
 /// Takes out the person `name`, whom an approval or an invitation of an
-/// operator created, unless something else here is theirs.
+/// operator created, unless something else here is theirs. A device let in
+/// today takes out a member alone (ADR 86): anybody else stays, with no device.
 async fn take_out(state: &Shared, by: &Principal, name: &str, role: Role) {
-    if !by.role.may_act() || !state.auth.has_nothing_else(name, role).await {
+    let may = by.role.may_act() && (!role.may_read() || FirstDay::over().is_ok());
+    if !may || !state.auth.has_nothing_else(name, role).await {
         return;
     }
     let Some(settings) = state.service.settings() else {
@@ -2050,23 +2066,24 @@ async fn take_out(state: &Shared, by: &Principal, name: &str, role: Role) {
     }
 }
 
-/// Undoes the approval `id` for `by` (ADR 86): the device is out, and the
-/// person too when the approval created them and nothing else is theirs.
-/// Returns what it was, with the name people read.
+/// Undoes the approval `id` for `by` (ADR 86), with what came of it: the
+/// device is out, and so is every person that one of these approvals created,
+/// unless something else here is theirs. Returns what it was, with the name
+/// people read.
 async fn undo(
     state: &Shared,
     by: &Principal,
     id: &str,
 ) -> Result<Option<(LetIn, String)>, SessionError> {
-    let Some(one) = state.auth.undo(by, id).await? else {
+    let Some(undone) = state.auth.undo(by, id).await? else {
         return Ok(None);
     };
     // Read before they may be gone.
-    let shown = state.auth.shown_name(&one.name);
-    if one.approval.made {
-        take_out(state, by, &one.name, one.role).await;
+    let shown = state.auth.shown_name(&undone.one.name);
+    for (name, role) in &undone.made {
+        take_out(state, by, name, *role).await;
     }
-    Ok(Some((one, shown)))
+    Ok(Some((undone.one, shown)))
 }
 
 /// `POST /device`: the one answer to a request, for a browser session that

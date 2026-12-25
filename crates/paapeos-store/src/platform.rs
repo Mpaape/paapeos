@@ -326,6 +326,35 @@ pub(crate) fn delivered(tables: &impl Tables) -> ProviderResult<u64> {
     }
 }
 
+/// How long an approval can be undone from its notice, in seconds (ADR 86).
+const UNDONE_WITHIN: u64 = 24 * 3600;
+
+/// Drops what `user` has beyond `keep` notifications, the oldest first. One of
+/// an approval that can still be undone goes after every other: those who ask
+/// for access are told of too, and would push it out.
+fn trim(tables: &mut impl TablesMut, user: &str, keep: usize) -> ProviderResult<()> {
+    let all = user_notifications(tables, user, usize::MAX)?;
+    if all.len() <= keep.max(1) {
+        return Ok(());
+    }
+    let at = |one: &Notification| time::unix(&one.event.at).unwrap_or_default();
+    let now = all.first().map_or(0, |(_, newest)| at(newest));
+    let (undoable, others): (Vec<_>, Vec<_>) = all.into_iter().partition(|(_, one)| {
+        let approval = matches!(
+            one.event.kind,
+            EventKind::DeviceAdmitted {
+                approval: Some(_),
+                ..
+            }
+        );
+        approval && now.saturating_sub(at(one)) < UNDONE_WITHIN
+    });
+    for (key, _) in undoable.iter().chain(&others).skip(keep.max(1)) {
+        tables.remove(Table::Notifications, key)?;
+    }
+    Ok(())
+}
+
 pub(crate) fn deliver(
     tables: &mut impl TablesMut,
     event: &Event,
@@ -346,10 +375,7 @@ pub(crate) fn deliver(
             &notification_key(user, event.seq)?,
             &encode(&notification)?,
         )?;
-        let kept = user_notifications(tables, user, usize::MAX)?;
-        for (key, _) in kept.iter().skip(keep.max(1)) {
-            tables.remove(Table::Notifications, key)?;
-        }
+        trim(tables, user, keep)?;
     }
     tables.put(Table::NotifyMeta, DELIVERED, &number_key(event.seq))
 }
@@ -386,10 +412,7 @@ pub(crate) fn notify_one(
         &notification_key(user, seq)?,
         &encode(&notification)?,
     )?;
-    let kept = user_notifications(tables, user, usize::MAX)?;
-    for (key, _) in kept.iter().skip(keep.max(1)) {
-        tables.remove(Table::Notifications, key)?;
-    }
+    trim(tables, user, keep)?;
     Ok(seq)
 }
 

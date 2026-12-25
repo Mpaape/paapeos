@@ -598,12 +598,21 @@ fn first_user(
 }
 
 /// Whether `edit` changes who may do what: a person made anything but a new
-/// member, changed or taken out, or an earlier version put back. A device let
-/// in today does none of it (ADR 86): it could make the administrator it may
-/// not admit, or take out the one who would remove it.
+/// member without an account at the provider, changed or taken out, or an
+/// earlier version put back. A device let in today does none of it (ADR 86):
+/// it could make the administrator it may not admit, take out the one who
+/// would remove it, or give a way in that outlives it.
 fn gives_or_takes_authority(edit: &Edit) -> bool {
     match edit {
-        Edit::Person { role, new, .. } => !new || role.is_some_and(Role::may_read),
+        Edit::Person {
+            role,
+            new,
+            accounts,
+            ..
+        } => {
+            let accounts = accounts.as_ref().is_some_and(|some| !some.is_empty());
+            !new || role.is_some_and(Role::may_read) || accounts
+        }
         Edit::RemovePerson { .. } | Edit::Restore { .. } => true,
         Edit::Reset { key } => key.starts_with("people."),
         _ => false,

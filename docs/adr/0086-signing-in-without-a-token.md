@@ -67,13 +67,13 @@ The command shows what asks, from where and since when, and takes the code once:
 
 `/device` stays, and works without a script. On the home the same request rises as a panel, answered by the same rules in the server: it takes no focus, answers nothing in its first second, and one of these panels is on the screen at a time. The home asks for what waits every three seconds, only while its page is visible. **Devices** has a choice for one device alone: "This device does not approve requests". Only a browser's session answers there; a program's credential goes on answering as before.
 
-**An approval can be undone** for a day, by whoever gave it, whoever it is for, or an administrator: the device is out, with what it approved in turn, and the user too when that approval created them and nothing else here is theirs. The device's own page says so once.
+**An approval can be undone** for a day, by whoever gave it, whoever it is for, or an administrator: the device is out, with what came of it ([ADR 89](0089-a-name-and-a-password.md)): what it approved in turn, used or not, the credentials it issued and the password chosen on it. A user that one of these approvals created goes too, when nothing else here is theirs. The device's own page says so once.
 
 **Adding a device of one's own** shows this server's address as a QR code, with a marker of 16 random bits. The marker is no secret and gives no power: the request it makes is for its owner, whatever role they have, and is always answered by typing the code. A second device with the same marker is refused while the first one waits, and the owner reads that another device was first.
 
 **Signing out** on a remembered browser locks its session and keeps it: it identifies nobody, and one button on the sign-in page opens it again, with a new secret, within the limit it had. "Sign out and forget this device" is beside it. A session that is not remembered is deleted, and so is any that is revoked or that the identity provider ended.
 
-**On its first day** a device that another device let in may not: approve, invite or issue a credential as an administrator or a viewer; end a session older than itself; make, change or take out anybody but a new member; or renew a certificate. A device let in by `paaped approve`, one that signed in with a token or the identity provider, and one that the holder of a token let in for themselves have no first day.
+**On its first day** a device that another device let in may not: approve, invite or issue a credential as an administrator or a viewer; end a session older than itself; make, change or take out anybody but a new member, or give one an account at the provider; or renew a certificate. A device let in by `paaped approve`, one that signed in with a token or the identity provider, and one that the holder of a token let in for themselves have no first day. A password does not end that day: whatever is signed in to with one that was chosen on such a device has what is left of it.
 
 ### How a device reaches the server
 

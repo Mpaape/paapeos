@@ -4344,7 +4344,7 @@ fn walk_another_device(home: &mut Browser, other: &mut Browser, size: (u32, u32)
         "the line that says so",
         "document.querySelector('#notice[data-kind=approved]:not([hidden])')",
     );
-    leaves_the_password_for_later(other);
+    // The administrator's own, on its first day: it is offered no password.
     other.wait_for(
         "the home of the new device",
         "location.pathname === '/shell'",

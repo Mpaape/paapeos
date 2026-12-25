@@ -183,6 +183,11 @@ pub struct CredentialRecord {
     /// past their last sign-in (ADR 52).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub sso: Option<SsoBound>,
+    /// The approval that the session it was issued from came of
+    /// ([`crate::session::SessionRecord::came_of`]): it goes when that one is
+    /// undone (ADR 86).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub came_of: Option<String>,
 }
 
 /// What a credential of somebody known only through single sign-on rests on.
@@ -351,6 +356,7 @@ mod tests {
             last_used_at: None,
             owner_generation: None,
             sso: None,
+            came_of: None,
         };
         let shown = serde_json::to_string(&record.info()).unwrap();
         assert!(!shown.contains(&SecretDigest([7; 32]).to_hex()));
