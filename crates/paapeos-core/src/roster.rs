@@ -469,17 +469,23 @@ impl Roster {
         !self.accounts.is_empty()
     }
 
-    /// Whether an account signs somebody in here that was not theirs in
-    /// `before`: an address that is new, or that is now another person's.
+    /// Whether somebody comes in here who did not in `before`, or as more than
+    /// they were: an account that is new or now another person's, or a role
+    /// that is not a member's given to somebody who signs in by themselves,
+    /// with an account or with a token of the file.
     #[must_use]
     pub fn lets_in_more_than(&self, before: &Roster) -> bool {
         let whose = |roster: &Roster, address: &str| {
             let person = roster.get(roster.accounts.get(address)?)?;
             Some((person.name.clone(), person.generation))
         };
-        self.accounts
-            .keys()
-            .any(|address| whose(self, address) != whose(before, address))
+        let account = |address: &String| whose(self, address) != whose(before, address);
+        let raised = |person: &Person| {
+            person.role != Role::Member
+                && (person.token || !person.accounts.is_empty())
+                && before.role(&person.name) != Some(person.role)
+        };
+        self.accounts.keys().any(account) || self.people.values().any(raised)
     }
 
     /// The role of the person `name`, when they are in the roster.
@@ -658,6 +664,40 @@ mod tests {
         assert!(ana.lets_in_more_than(&with("ana", 1, "other@example.com")));
         assert!(ana.lets_in_more_than(&with("bo", 1, "ana@example.com")));
         assert!(ana.lets_in_more_than(&with("ana", 2, "ana@example.com")));
+    }
+
+    #[test]
+    fn a_role_raised_lets_more_in_when_its_holder_signs_in_alone() {
+        let with =
+            |entries: &str| Roster::from_table(&table(&format!("{TOKENS}{entries}"))).unwrap();
+        let account = |role: &str| {
+            with(&format!(
+                "[people.ana]\nrole = \"{role}\"\naccounts = [\"ana@example.com\"]\n"
+            ))
+        };
+        for role in ["operator", "viewer"] {
+            assert!(
+                account(role).lets_in_more_than(&account("member")),
+                "{role}"
+            );
+            assert!(
+                !account("member").lets_in_more_than(&account(role)),
+                "{role}"
+            );
+            assert!(!account(role).lets_in_more_than(&account(role)), "{role}");
+        }
+        // Who has no way in of their own is let in by somebody, each time.
+        let alone = |role: &str| with(&format!("[people.bo]\nrole = \"{role}\"\n"));
+        assert!(!alone("operator").lets_in_more_than(&alone("member")));
+        // The holder of a token of the file signs in alone too.
+        let file = |role: &str| {
+            let raw = format!(
+                "[auth]\n[[auth.tokens]]\nname = \"eva\"\nrole = \"member\"\n[people.eva]\nrole = \"{role}\"\n"
+            );
+            Roster::from_table(&table(&raw)).unwrap()
+        };
+        assert!(file("operator").lets_in_more_than(&file("member")));
+        assert!(!file("member").lets_in_more_than(&file("operator")));
     }
 
     #[test]
