@@ -355,8 +355,65 @@ fn the_previous_index_is_verified_before_the_tool_reads_it() {
     assert!(job.contains("[ \"$status\" = 200 ] ||"));
 }
 
+/// Everything of a tag is built while the checks of its commit end; what
+/// signs, pushes or publishes waits for them, wherever they run.
+#[test]
+fn nothing_is_signed_or_published_before_the_checks_passed() {
+    let mut waiting = 0;
+    for (id, body) in jobs(WORKFLOW) {
+        let body = code(&body);
+        let gives = [
+            "    environment: ",
+            "id-token: write",
+            "packages: write",
+            "contents: write",
+        ];
+        if !gives.iter().any(|gives| body.contains(gives)) {
+            continue;
+        }
+        waiting += 1;
+        let needs = body
+            .lines()
+            .find_map(|line| line.strip_prefix("    needs: [meta, tested, checks, "));
+        assert!(needs.is_some(), "{id} does not wait for the checks");
+        // `checks` is skipped when main ran them; that alone must not skip
+        // this job, and one that failed must.
+        let condition = body
+            .lines()
+            .find_map(|line| line.strip_prefix("    if: ${{ "))
+            .unwrap_or_else(|| panic!("{id} has no condition"));
+        assert!(
+            condition.starts_with("!cancelled() && !failure()"),
+            "{id}: {condition}"
+        );
+    }
+    assert_eq!(waiting, 4, "the two keys, the image and the release");
+}
+
+/// Main's word is taken for this very commit, and only when every check of it
+/// passed; without it they run in the release.
+#[test]
+fn the_checks_of_a_release_are_those_of_main_or_its_own() {
+    let tested = job("tested");
+    assert!(tested.contains("workflows/ci.yml/runs?branch=main&event=push&head_sha=$GITHUB_SHA"));
+    assert_eq!(tested.matches("passed=true").count(), 1);
+    let (_, after) = tested.split_once("\"completed success\")").unwrap();
+    assert!(after.trim_start().starts_with("echo \"passed=true\""));
+    let checks = job("checks");
+    for line in [
+        "    needs: tested",
+        "    if: needs.tested.outputs.passed != 'true'",
+        "    uses: ./.github/workflows/ci.yml",
+    ] {
+        assert!(checks.lines().any(|found| found == line), "{line}");
+    }
+}
+
 /// The condition of a job that a release of one program skips.
 const WHOLE_ONLY: &str = "    if: needs.meta.outputs.program == 'all'";
+/// The same, of one that waits for the checks.
+const WHOLE_ONLY_AND_CHECKED: &str =
+    "    if: ${{ !cancelled() && !failure() && needs.meta.outputs.program == 'all' }}";
 
 /// The job `name`, without its comments.
 fn job(name: &str) -> String {
@@ -388,13 +445,18 @@ fn a_tag_of_the_android_client_builds_the_client_and_nothing_else() {
     let running: Vec<(String, String)> = jobs(WORKFLOW)
         .into_iter()
         .map(|(id, body)| (id, code(&body)))
-        .filter(|(_, body)| !body.lines().any(|line| line == WHOLE_ONLY))
+        .filter(|(_, body)| {
+            !body
+                .lines()
+                .any(|line| line == WHOLE_ONLY || line == WHOLE_ONLY_AND_CHECKED)
+        })
         .collect();
     let ids: Vec<&str> = running.iter().map(|(id, _)| id.as_str()).collect();
     assert_eq!(
         ids,
         [
             "meta",
+            "tested",
             "checks",
             "android",
             "android-sign",

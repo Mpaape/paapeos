@@ -22,6 +22,7 @@ use paapeos_app::device_login::{Asking, Waiting, NAME_MAX, REQUEST_TTL};
 use paapeos_app::sso::Confirm;
 use paapeos_core::model::{time, Principal, Role};
 use paapeos_core::people::Own;
+use paapeos_core::roster::ACCOUNT_LEN;
 use paapeos_core::session::{SessionKind, PHONE_CLIENT};
 use std::time::Duration;
 
@@ -522,7 +523,8 @@ fn with_password(cx: &Ctx, page: &SignIn) -> Html {
                 input type="hidden" name="next" value=(page.next);
                 @if page.remembers { input type="hidden" name="remember" value="on"; }
                 label class="field" {
-                    input name="name" type="text" required maxlength=(NAME_MAX) autocomplete="username" autocapitalize="none" spellcheck="false" enterkeyhint="next" value=(page.name) aria-invalid=[wrong.then_some("true")];
+                    // As long as the address of an account, which signs in too.
+                    input name="name" type="text" required maxlength=(ACCOUNT_LEN) autocomplete="username" autocapitalize="none" spellcheck="false" enterkeyhint="next" value=(page.name) aria-invalid=[wrong.then_some("true")];
                     span { (cx.t("auth.name")) }
                 }
                 (password::secret_field(cx, "password", cx.t("auth.password"), false, wrong, true))
@@ -536,13 +538,22 @@ fn with_password(cx: &Ctx, page: &SignIn) -> Html {
                 @if alone {
                     (link(&server_way(page.next), cx.t("none.server"), false))
                 } @else {
-                    (link(&onward("/login?with=device", page.next), cx.t("auth.with_device"), false))
+                    (link(&onward(&other_device(page.name), page.next), cx.t("auth.with_device"), false))
                 }
             }
         },
         last: Some(ways(cx, page)),
     };
     gate(cx, &page.moon(), None, &panel)
+}
+
+/// The page that asks another device, with the `name` typed before: nobody
+/// types it twice.
+fn other_device(name: &str) -> String {
+    match name {
+        "" => "/login?with=device".to_string(),
+        name => format!("/login?with=device&name={}", percent_encode(name)),
+    }
 }
 
 fn ordinary(cx: &Ctx, page: &SignIn, said: &dyn Fn(Html) -> Html) -> Html {

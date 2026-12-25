@@ -184,6 +184,29 @@ struct Tries {
     of_a_user: bool,
 }
 
+/// What a typed password may have been meant to be: a telephone's keyboard
+/// leaves a space after a word it completed or a text that was pasted, and
+/// writes the first letter in the other case. As typed first; how many there
+/// are depends on the text alone, never on whose it is.
+fn as_typed(password: &str) -> Vec<String> {
+    let bare = password.trim();
+    let mut rest = bare.chars();
+    let turned = rest.next().map(|first| {
+        let first: String = match first.is_uppercase() {
+            true => first.to_lowercase().collect(),
+            false => first.to_uppercase().collect(),
+        };
+        first + rest.as_str()
+    });
+    let mut forms = vec![password.to_string()];
+    for form in [Some(bare.to_string()), turned].into_iter().flatten() {
+        if !forms.contains(&form) {
+            forms.push(form);
+        }
+    }
+    forms
+}
+
 /// The passwords of the users of this server.
 pub struct Passwords {
     state: Arc<dyn StateStore>,
@@ -299,15 +322,17 @@ impl Passwords {
             None => self.nobody().await?,
         };
         // Whoever sends a book is wrong without the work of it.
-        let password = match password.chars().count() > LONGEST {
-            true => String::new(),
-            false => password.to_string(),
+        let forms = match password.chars().count() > LONGEST {
+            true => vec![String::new()],
+            false => as_typed(password),
         };
         let matches = self
             .work(move || {
-                Argon2::default()
-                    .verify_password(password.as_bytes(), hash.as_str())
-                    .is_ok()
+                forms.iter().any(|form| {
+                    Argon2::default()
+                        .verify_password(form.as_bytes(), hash.as_str())
+                        .is_ok()
+                })
             })
             .await?;
         let right = checked.filter(|_| matches);
@@ -457,6 +482,8 @@ impl Passwords {
         now: u64,
     ) -> Result<Checked, PasswordError> {
         let Chosen { came_of, unproven } = from;
+        // What a keyboard adds at the ends is not of the password.
+        let password = password.trim();
         Self::may_be(who, password)?;
         let hash = self.hash(password).await?;
         let kept = Kept {
@@ -609,7 +636,13 @@ mod tests {
             .await
             .unwrap()
             .is_some());
-        for wrong in ["", "a long walk", "A long walk home", "a long walk home "] {
+        for wrong in [
+            "",
+            "a long walk",
+            "a long Walk home",
+            "A LONG WALK HOME",
+            "a long  walk home",
+        ] {
             assert!(passwords
                 .right(Some(ANA), "ana", wrong, "p", 1)
                 .await

@@ -69,6 +69,9 @@ pub(crate) struct PageInput<'a> {
     /// What the shell does about other devices and people (ADR 86): `None`
     /// where no browser session asks.
     pub devices: Option<Devices>,
+    /// Whether they have a password, where they may choose one from this
+    /// session (ADR 89): the search and the menu lead to its page.
+    pub password: Option<bool>,
     /// The person's preferences, as the API serves them.
     pub prefs: serde_json::Value,
     /// The service registry, with health.
@@ -222,6 +225,10 @@ fn pile(icon: &str) -> Html {
     html! { span class="pile" { (tile(&icons::Icon::Glyph(icon.to_string()))) } }
 }
 
+/// From how many letters a word of a group's name is too long for the tile
+/// of a phone at its usual size ("Armazenamento", "Infrastructure").
+const LONG_WORD: usize = 11;
+
 /// Each section has two destinations. Its name opens the whole group.
 /// The adjacent arrow goes straight to the section screen when the user
 /// has kept it here. Never choose an arbitrary external app as the shortcut.
@@ -239,9 +246,15 @@ fn group_entry(tx: &Tx<'_>, home: &Home, group: &super::home::Group) -> Html {
         .map(|app| app.name.as_str())
         .collect::<Vec<_>>()
         .join(" \u{b7} ");
+    // A word that does not fit the tile of a phone is set narrower there, and
+    // not cut in two.
+    let long = group
+        .name
+        .split_whitespace()
+        .any(|word| word.chars().count() >= LONG_WORD);
     html! {
         // A short name leaves room for the arrow on a phone.
-        div class={ "group-entry" @if group.name.chars().count() <= 9 { " short" } } {
+        div class={ "group-entry" @if group.name.chars().count() <= 9 { " short" } @if long { " long" } } {
             button class="hi mv" data-group=(group.id) aria-haspopup="dialog"
                 aria-label=(format!("{}, {}{}", group.name, tx.t("shell.group"), state_label(tx, mark))) {
                 (pile(&group.icon)) (badge(mark)) i class="rm" aria-hidden="true" {}
@@ -533,6 +546,9 @@ pub(crate) fn render(input: &PageInput<'_>) -> Html {
             actions.push(json!({ "id": "invite-user", "icon": "add-person", "name": tx.t("shell.invite_user"), "words": "invite user person people member" }));
         }
     }
+    if let Some(has) = input.password {
+        actions.push(json!({ "id": "password", "icon": "arrow", "name": tx.t(password_key(has)), "words": "password change create senha alterar criar contraseña cambiar crear" }));
+    }
     if input.csrf.is_some() {
         actions.push(json!({ "id": "sign-out", "icon": "arrow", "name": tx.t("shell.sign_out"), "words": "sign out log out leave" }));
     }
@@ -760,6 +776,9 @@ pub(crate) fn render(input: &PageInput<'_>) -> Html {
                             a role="menuitem" href="/overview" { span { (tx.t("shell.classic")) } (line("arrow")) }
                             a role="menuitem" href="/sessions" { span { (tx.t("sessions.title")) } (line("arrow")) }
                             a role="menuitem" href="/device" { span { (tx.t("device.approve_title")) } (line("arrow")) }
+                            @if let Some(has) = input.password {
+                                a role="menuitem" href="/password" { span { (tx.t(password_key(has))) } (line("arrow")) }
+                            }
                             @if input.csrf.is_some() {
                                 a role="menuitem" href="/credentials" { span { (tx.t("credentials.title")) } (line("arrow")) }
                                 form method="post" action="/logout" {
@@ -782,6 +801,16 @@ pub(crate) fn render(input: &PageInput<'_>) -> Html {
                 }
             }
         }
+    }
+}
+
+/// What the way to the page of their password is called: they change the one
+/// they have, or create the first.
+fn password_key(has: bool) -> &'static str {
+    if has {
+        "password.change"
+    } else {
+        "password.create"
     }
 }
 

@@ -94,6 +94,8 @@ async fn a_name_and_a_password_open_a_session_with_no_other_device() {
     let asked = page(&server, "/login", "").await.body;
     for part in [
         "name=\"name\"",
+        // The address of an account fits, as in the applications.
+        "maxlength=\"254\"",
         "autocomplete=\"username\"",
         "name=\"password\"",
         "autocomplete=\"current-password\"",
@@ -155,7 +157,11 @@ async fn a_wrong_password_and_a_name_of_nobody_are_told_the_same() {
         assert!(refused.body.contains("Wrong name or password."));
         assert!(refused.body.contains(&format!("value=\"{name}\"")), "kept");
         assert!(!refused.body.contains("not this one"));
-        said.push(refused.body.replace(&format!("value=\"{name}\""), ""));
+        // The name is in its field, and goes along to another device.
+        let other = format!("with=device&amp;name={name}");
+        assert!(refused.body.contains(&other), "{}", refused.body);
+        let field = format!("value=\"{name}\"");
+        said.push(refused.body.replace(&field, "").replace(&other, ""));
         let program = program(&server, name, "not this one").await;
         assert_eq!(program.status, StatusCode::UNAUTHORIZED);
         assert_eq!(program.json()["error"], "wrong_password");
@@ -166,7 +172,58 @@ async fn a_wrong_password_and_a_name_of_nobody_are_told_the_same() {
     // Recorded, without what was typed.
     let audit = format!("{:?}", store.recent(50).await.unwrap());
     assert!(audit.contains("sign-in from"), "{audit}");
+    assert!(audit.contains("the name or the password is not right"));
+    assert!(!audit.contains("the token is not valid"), "{audit}");
     assert!(!audit.contains("not this one") && !audit.contains("zed"));
+}
+
+/// A telephone's keyboard leaves a space after a word it completed or a text
+/// that was pasted, and writes the first letter in the other case.
+#[tokio::test]
+async fn a_password_opens_as_a_telephone_s_keyboard_writes_it() {
+    let store = Arc::new(MemoryStore::default());
+    let server = lab(&store).await;
+    sign_in(&server, OPERATOR, TV, true).await;
+    give(&server, "ana", GOOD).await;
+    let (first, rest) = GOOD.split_at(1);
+    let other = match first == first.to_uppercase() {
+        true => first.to_lowercase(),
+        false => first.to_uppercase(),
+    };
+    for typed in [
+        format!("{GOOD} "),
+        format!("{other}{rest}"),
+        format!(" {other}{rest} "),
+    ] {
+        let entered = types(&server, NEAR, "Ana ", &typed).await;
+        assert_eq!(entered.status, StatusCode::SEE_OTHER, "{typed:?}");
+        assert!(entered.cookie(auth::SESSION_COOKIE).is_some());
+        assert_eq!(program(&server, "ana", &typed).await.status, StatusCode::OK);
+    }
+}
+
+/// A password typed where a token goes: the page says where it belongs, and
+/// only where somebody has one.
+#[tokio::test]
+async fn a_password_typed_as_a_token_is_told_where_it_goes() {
+    let store = Arc::new(MemoryStore::default());
+    let server = lab(&store).await;
+    sign_in(&server, OPERATOR, TV, true).await;
+    let as_a_token = || async {
+        let body = format!("token={}&next=/", crate::percent_encode(GOOD));
+        let headers = [FORM, SECURE_PAGE, ("user-agent", PHONE)];
+        call_from(&server, NEAR, "POST", "/login", &headers, &body).await
+    };
+    let before = as_a_token().await;
+    assert!(before.body.contains("Invalid token."), "{}", before.body);
+    give(&server, "ana", GOOD).await;
+    let refused = as_a_token().await;
+    assert_eq!(refused.status, StatusCode::UNAUTHORIZED);
+    assert!(refused
+        .body
+        .contains("If it is your password, sign in with your name"));
+    assert!(refused.body.contains("href=\"/login\""), "{}", refused.body);
+    assert!(!refused.body.contains(GOOD));
 }
 
 #[tokio::test]
@@ -272,6 +329,15 @@ async fn whoever_was_let_in_chooses_a_password_and_needs_nobody_after() {
     assert!(asked.contains("Create password"), "{asked}");
     assert!(asked.contains("Not now") && !asked.contains("name=\"current\""));
     assert!(asked.contains("autocomplete=\"new-password\""));
+    // Which name goes with it, and the one rule, are read before typing; and
+    // the page says what is too short itself, in its own language.
+    for said in [
+        "Use the name Ana Souza and this password to sign in on any device.",
+        "New password · at least 8 characters",
+    ] {
+        assert!(asked.contains(said), "{said}: {asked}");
+    }
+    assert!(!asked.contains("minlength"), "{asked}");
     let csrf = csrf_in(&asked);
     let save = |password: &'static str, csrf: String| {
         let (server, cookie) = (server.clone(), cookie.clone());
@@ -411,11 +477,37 @@ async fn whoever_waits_in_vain_is_offered_the_name_and_the_password_first() {
     }
     let shown = page(&server, "/login", "").await.body;
     assert!(shown.contains(by_server) && !shown.contains(device));
+    // A wrong password leaves the page as it was, with the same way beside.
+    let refused = types(&server, NEAR, "ana", "not this one").await;
+    assert_eq!(refused.status, StatusCode::UNAUTHORIZED);
+    assert!(
+        refused.body.contains(by_server) && !refused.body.contains("with=device"),
+        "{}",
+        refused.body
+    );
     // The name goes along, and where the person was going.
     let asks = page(&server, "/login?name=Ana&next=%2Fapps", "").await.body;
     for part in ["name=\"password\"", "value=\"Ana\"", "value=\"/apps\""] {
         assert!(asks.contains(part), "{part}: {asks}");
     }
+}
+
+/// Whoever typed a name and has no password does not type it again to ask
+/// another device.
+#[tokio::test]
+async fn the_name_typed_goes_along_to_the_other_device() {
+    let store = Arc::new(MemoryStore::default());
+    let server = lab(&store).await;
+    sign_in(&server, OPERATOR, TV, true).await;
+    give(&server, "ana", GOOD).await;
+    let refused = types(&server, NEAR, "Bo Lima", "not this one").await.body;
+    let other = "href=\"/login?with=device&amp;name=Bo%20Lima\"";
+    assert!(refused.contains(other), "{refused}");
+    let asks = page(&server, "/login?with=device&name=Bo%20Lima", "")
+        .await
+        .body;
+    assert!(asks.contains("action=\"/login/device\""), "{asks}");
+    assert!(asks.contains("value=\"Bo Lima\""), "{asks}");
 }
 
 #[tokio::test]
