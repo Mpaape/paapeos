@@ -1087,6 +1087,7 @@
 "device.reads" = "What it may read of yours"
 "device.admitted_subject" = "A device was let in as you"
 "device.admitted_text" = "{by} approved a device as you: {device}, from {from}, at {when}. If you did not ask for it, revoke it under Devices (/sessions) and tell an administrator."
+"device.admitted_by_token" = "{by} approved a device as you: {device}, at {when}. If you did not ask for it, revoke it under Devices (/sessions) and tell an administrator."
 "device.confirm_token" = "Your API token, to grant operator"
 "device.confirm_token_hint" = "Type the token you signed in with on this device. It is needed to grant operator: a copy of this browser's cookie alone cannot. If you signed in with an identity provider, sign in with it again instead: for five minutes afterwards no token is asked for."
 "device.approve" = "Approve"

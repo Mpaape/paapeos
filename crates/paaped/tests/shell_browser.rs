@@ -3278,7 +3278,7 @@ fn wears_signed_in(browser: &mut Browser, base: &str, worn: &Worn) {
         browser.emulate(width, height, phone, false);
         for (what, path, shown) in [
             ("home", "/shell", "#os .wordmark"),
-            ("overview", "/", ".hero"),
+            ("overview", "/overview", ".hero"),
             ("module", "/infra", "main .shelf"),
             ("settings", "/settings", "main h1"),
             ("settings-form", "/settings/interface", "main form"),

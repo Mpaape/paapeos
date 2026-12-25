@@ -71,7 +71,12 @@ pub fn tell(listed: &mut [Notification], waiting: &[String], now: u64, i18n: &I1
                 }
                 None => {
                     *subject = t("device.admitted_subject").to_string();
-                    *text = t("device.admitted_text")
+                    // Let in with a token, there is no device it came from.
+                    let sentence = match from.as_str() {
+                        "" => "device.admitted_by_token",
+                        _ => "device.admitted_text",
+                    };
+                    *text = t(sentence)
                         .replace("{device}", &shown(device))
                         .replace("{from}", from)
                         .replace("{when}", &at)
@@ -145,6 +150,16 @@ mod tests {
         // One to the person themself, or from before the parts were kept.
         let (text, _) = read(notice(1000, admitted(None)), &[], 1001);
         assert!(text.starts_with("bo ") && !text.contains('{'), "{text}");
+        assert!(text.contains(", de bo, em "), "{text}");
+        let mut by_token = admitted(None);
+        if let EventKind::DeviceAdmitted { from, .. } = &mut by_token {
+            from.clear();
+        }
+        let (text, _) = read(notice(1000, by_token), &[], 1001);
+        assert!(
+            text.contains(": Chrome, em ") && !text.contains(", de "),
+            "{text}"
+        );
     }
 
     #[test]

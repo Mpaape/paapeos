@@ -747,11 +747,11 @@ async fn a_page_opened_over_http_goes_to_https_and_everything_else_is_refused() 
         let went = page.cookie("paapeos_went_to_https").expect("a mark");
         assert!(went.1.contains("Max-Age=10"), "{}", went.1);
         let back = [OPENS, ("cookie", went.0.as_str())];
-        let back = from("GET", path, &back).await;
+        let back = call_from(&server, DEVICE_AT, "GET", path, &back, "").await;
         assert_ne!(back.status, StatusCode::PERMANENT_REDIRECT, "{path}");
         // A form it holds is not taken in clear for all that.
         let form = [OPENS, FORM, ("cookie", went.0.as_str())];
-        let form = from("POST", "/login", &form).await;
+        let form = call_from(&server, DEVICE_AT, "POST", "/login", &form, "token=x").await;
         assert_eq!(form.json()["kind"], "https_required");
     }
     let bearer = format!("Bearer {OPERATOR}");

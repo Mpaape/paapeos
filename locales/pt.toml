@@ -1087,6 +1087,7 @@
 "device.reads" = "O que ele pode ler do que é seu"
 "device.admitted_subject" = "Um dispositivo entrou como você"
 "device.admitted_text" = "{by} aprovou um dispositivo como você: {device}, de {from}, em {when}. Se você não pediu, revogue-o em Dispositivos (/sessions) e avise um administrador."
+"device.admitted_by_token" = "{by} aprovou um dispositivo como você: {device}, em {when}. Se você não pediu, revogue-o em Dispositivos (/sessions) e avise um administrador."
 "device.confirm_token" = "Seu token de API, para conceder administrador"
 "device.confirm_token_hint" = "Digite o token com que você entrou neste dispositivo. Ele é necessário para conceder administrador: uma cópia do cookie deste navegador não basta. Se você entrou com um provedor de identidade, entre com ele de novo: nos cinco minutos seguintes nenhum token é pedido."
 "device.approve" = "Aprovar"
