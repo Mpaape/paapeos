@@ -2050,9 +2050,11 @@ async fn add_person(
 }
 
 /// Takes out the person `name`, whom an approval or an invitation of an
-/// operator created, unless something else here is theirs.
+/// operator created, unless something else here is theirs. A device let in
+/// today takes out a member alone (ADR 86): anybody else stays, with no device.
 async fn take_out(state: &Shared, by: &Principal, name: &str, role: Role) {
-    if !by.role.may_act() || !state.auth.has_nothing_else(name, role).await {
+    let may = by.role.may_act() && (!role.may_read() || FirstDay::over().is_ok());
+    if !may || !state.auth.has_nothing_else(name, role).await {
         return;
     }
     let Some(settings) = state.service.settings() else {

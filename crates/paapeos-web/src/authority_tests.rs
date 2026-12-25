@@ -328,7 +328,6 @@ async fn whatever_ends_the_session_of_an_account_ends_whom_it_let_in() {
 }
 
 #[tokio::test]
-#[ignore = "does not hold yet: undoing an approval does not ask about the first day"]
 async fn a_device_let_in_today_takes_out_no_administrator() {
     let lab = with_settings(PEOPLE).await;
     let browser = lab.ana().await;
