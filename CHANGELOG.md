@@ -7,9 +7,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
-### Changed
-
-- **A release does not wait for the macOS programs**, nor fail with them: it has those that are ready in time, and its notes say when some or all are missing.
 ### Added
 
 - **A screen with a figure has a frame of its own** ([ADR 88](docs/adr/0088-one-figure-a-screen.md), [the measures](docs/explanation/visual-shell.md#the-frame)): the title, the figure and its answer, with the list one step behind. On a phone, back, the list and the action are in one row at the foot; on a computer the answer is at the left and the list is open at the right. The classic pages draw it too. No screen has its figure yet.
@@ -18,6 +15,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- **A release does not wait for the macOS programs**, nor fail with them: it has those that are ready in time, and its notes say when some or all are missing.
 - **On a phone the way back is at the foot of every window**, under the thumb, and the name of the window stands alone at the top. The health indicator is on the bar of every window: a triangle with "!" for attention, "×" on a dark disc for what stopped.
 - **Breaking (Rust API):** the block `Chart` has the fields `range` and `named`, `Series` has `kind`, and `Meter` and the cell `Meter` have `limit` and `usual` ([ADR 88](docs/adr/0088-one-figure-a-screen.md)): write `range: None` and `named: Vec::new()` in a chart, `..Series::default()` and `..Meter::default()` in the others, and `limit: None` and `usual: None` in a cell. The JSON of a screen without them is as before.
 - In the visual shell, **the done days of a board and the bar under a row are red in every theme**, the red of the approved picture; up to 0.18.0 they had a colour of the theme ([ADR 88](docs/adr/0088-one-figure-a-screen.md)).
