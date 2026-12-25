@@ -7,6 +7,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.17.0] - 2026-12-25
+
+The first published version since 0.15.0: the tag 0.16.0 was stopped before its
+publication, for a fault told below under Security. Read
+[0.16.0](#0160---2026-12-25) too, for signing in with a name and a password and
+for what to do **before you upgrade**.
+
+An app has a screen language of its own: places with a bar, fields for a date, an
+amount or a photograph, and marks that say at a glance how each row stands.
+
 ## [0.16.0] - 2026-12-25
 
 Signing in, made again from end to end. A user signs in with their name and a
@@ -1025,7 +1035,8 @@ Fixes from a review of the sessions and device sign-in before the release:
 - The kind of a provider's error was lost at the edge of the use cases: a failed section held only text. `Section::Failed` now carries a `Failure` (`kind`, `message`), and the JSON of a failed section gains a `kind` field (`timeout`, `unauthorized`, `not_found`, `unreachable`, `invalid`, `unsupported`, `other`) next to `data`, which keeps the message, so existing clients read it as before. `FailureKind::is_transient` tells what may pass if asked again.
 - ZFS pools are counted once, with the space of their datasets; app titles; texts that read well in the singular and the plural.
 
-[Unreleased]: https://github.com/Mpaape/paapeos/compare/v0.16.0...HEAD
+[Unreleased]: https://github.com/Mpaape/paapeos/compare/v0.17.0...HEAD
+[0.17.0]: https://github.com/Mpaape/paapeos/compare/v0.16.0...v0.17.0
 [0.16.0]: https://github.com/Mpaape/paapeos/compare/v0.15.0...v0.16.0
 [0.15.0]: https://github.com/Mpaape/paapeos/compare/v0.14.0...v0.15.0
 [0.14.0]: https://github.com/Mpaape/paapeos/compare/v0.13.0...v0.14.0
