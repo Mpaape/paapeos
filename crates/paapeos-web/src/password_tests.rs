@@ -366,6 +366,20 @@ async fn whoever_waits_in_vain_is_offered_the_name_and_the_password_first() {
         assert_eq!(shown.matches("button primary").count(), 1, "{shown}");
         assert!(shown.find(first) < shown.find(again), "{shown}");
     }
+    // Loaded again, as a phone does with a tab it had put away, the page of
+    // the one that ended asks for them.
+    let again = page(&server, "/login/device", "").await.body;
+    assert!(again.contains("name=\"password\""), "{again}");
+    // Somebody is there to approve, and then nobody is: only the server is
+    // offered then.
+    let (device, by_server) = ("href=\"/login?with=device\"", "href=\"/login?with=server\"");
+    let shown = page(&server, "/login", "").await.body;
+    assert!(shown.contains(device) && !shown.contains(by_server));
+    for record in store.sessions().await.unwrap() {
+        assert!(SessionStore::remove(&*store, &record.id).await.is_ok());
+    }
+    let shown = page(&server, "/login", "").await.body;
+    assert!(shown.contains(by_server) && !shown.contains(device));
     // The name goes along, and where the person was going.
     let asks = page(&server, "/login?name=Ana&next=%2Fapps", "").await.body;
     for part in ["name=\"password\"", "value=\"Ana\"", "value=\"/apps\""] {

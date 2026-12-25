@@ -1204,9 +1204,14 @@ pub(crate) async fn waiting_page(
     let cx = state.ctx(headers, &caller, None);
     let Some(waiting) = WaitingCookie::of(headers) else {
         let inside = inside_of(&state, headers, peer_in(&request));
+        // The page of a request that ended, loaded again.
+        let with = match state.auth.takes_passwords() {
+            true => With::Any,
+            false => With::Device,
+        };
         let page_of = Entrance {
             next: "/",
-            with: With::Device,
+            with,
             ..Entrance::default()
         };
         return page(entrance(&state, &caller, headers, inside, page_of).await);

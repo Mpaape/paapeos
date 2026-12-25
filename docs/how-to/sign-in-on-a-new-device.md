@@ -109,7 +109,8 @@ without it.
 ## When nobody is signed in, or nobody answers
 
 On the local network, choose **Approve from the server** on the page of signing
-in, on the one that waits, or on the one that expired. It shows the line to run
+in (below **Sign in with another device** where users have passwords), on the one
+that waits, or on the one that expired. It shows the line to run
 on the server and stays until you ran it. You can also run `paaped approve`
 there at any time
 ([how](sign-in-for-the-first-time.md#when-no-administrator-is-signed-in-any-more)).

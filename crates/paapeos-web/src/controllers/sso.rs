@@ -18,6 +18,11 @@ use serde::Deserialize;
 use serde_json::json;
 use std::net::SocketAddr;
 
+/// The letters of the provider's own button, declared where one is drawn: the
+/// stylesheet of these pages is the applications' too, and asks for nothing
+/// that a server may not have.
+pub(crate) const BUTTON_STYLE: &str = "@font-face { font-family: Branded; src: url(/login/provider/font.woff2) format(\"woff2\"); font-weight: 500; font-display: swap; }";
+
 /// `GET /login/provider/{file}`: what the provider's own button is drawn
 /// with, the same for everybody.
 pub(crate) async fn button_file(
@@ -28,6 +33,7 @@ pub(crate) async fn button_file(
         return StatusCode::NOT_FOUND.into_response();
     };
     let (kind, bytes) = match file.as_str() {
+        "button.css" => ("text/css; charset=utf-8", BUTTON_STYLE.as_bytes()),
         "mark.png" => ("image/png", button.mark),
         "font.woff2" => ("font/woff2", button.font),
         "font-OFL.txt" => ("text/plain; charset=utf-8", button.font_licence.as_bytes()),

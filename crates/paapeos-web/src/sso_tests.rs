@@ -424,9 +424,15 @@ async fn a_provider_that_prescribes_its_button_gets_it() {
     let page = call(&branded, "GET", "/login", &[("accept-language", "pt")], "").await;
     assert!(page.body.contains("class=\"button branded\""));
     assert!(page.body.contains("src=\"/login/provider/mark.png\""));
+    assert!(page.body.contains("href=\"/login/provider/button.css\""));
     assert!(page.body.contains("Fazer login com o Example"));
     for (file, kind, body) in [
         ("mark.png", "image/png", "a mark"),
+        (
+            "button.css",
+            "text/css; charset=utf-8",
+            crate::controllers::sso::BUTTON_STYLE,
+        ),
         ("font.woff2", "font/woff2", "a font"),
         ("font-OFL.txt", "text/plain; charset=utf-8", "a licence"),
     ] {

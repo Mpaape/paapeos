@@ -1166,7 +1166,7 @@ fn core_catalog() -> Vec<Route> {
             "GET",
             "/login/provider/{file}",
             System,
-            "What a page of signing in draws the provider's own button with, when it prescribes one: mark.png, font.woff2 and its licence, font-OFL.txt",
+            "What a page of signing in draws the provider's own button with, when it prescribes one: button.css, mark.png, font.woff2 and its licence, font-OFL.txt",
             || get(sso::button_file),
         )
         .with(Access::Public),

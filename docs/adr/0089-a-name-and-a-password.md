@@ -29,7 +29,8 @@ The session of a device let in for that user: with their role, listed under Devi
 Whoever asked another device and waits in vain is offered the name and the
 password before anything else, on the page that nobody answered for a minute
 and on the one of a request that expired; the request is withdrawn when they
-come in. A new server, where no administrator signed in yet, asks for them too
+come in. Where no administrator is signed in, the way beside the password is
+the server's own command and not another device. A new server, where no administrator signed in yet, asks for them too
 once `paaped password` gave somebody one, with the initial setup one step
 behind.
 

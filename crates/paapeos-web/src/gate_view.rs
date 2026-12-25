@@ -272,11 +272,12 @@ fn applications_beside(cx: &Ctx, page: &SignIn) -> Html {
 
 /// The server's own command, in the last line. A new server shows it already,
 /// and the page that says that nobody is there to approve has it as a button.
+/// The page of a name and a password leads to it by way of another device.
 fn by_server(cx: &Ctx, page: &SignIn) -> Html {
     let shown = match page.door {
         Door::Setup { .. } => true,
-        Door::NoApprover => page.with == With::Any && !page.ways.password,
-        Door::Ordinary => false,
+        Door::NoApprover => page.with == With::Any,
+        Door::Ordinary => page.with == With::Any && page.ways.password,
     };
     html! {
         @if page.ways.server && !shown { a href=(server_way(page.next)) { (cx.t("none.server")) } }
@@ -312,6 +313,7 @@ fn provider_button(cx: &Ctx, provider: &str, page: &SignIn, primary: bool) -> Ht
             @if page.remembers { input type="hidden" name="remember" value="on"; }
             @match (page.branded, page.other_account) {
                 (Some(name), false) => {
+                    link rel="stylesheet" href="/login/provider/button.css";
                     button type="submit" class="button branded" {
                         img src="/login/provider/mark.png" alt="" width="24" height="24";
                         span { (cx.t("auth.with_branded").replace("{provider}", name)) }
@@ -499,6 +501,11 @@ fn heading(cx: &Ctx, next: &str) -> (String, Option<Html>) {
 fn with_password(cx: &Ctx, page: &SignIn) -> Html {
     let (title, at) = heading(cx, page.next);
     let form = "by-password";
+    let alone = match page.door {
+        Door::Setup { .. } => true,
+        Door::NoApprover => page.ways.server,
+        Door::Ordinary => false,
+    };
     let wrong = page.problem == Some("auth.wrong_password");
     let panel = Panel {
         title: &title,
@@ -525,8 +532,8 @@ fn with_password(cx: &Ctx, page: &SignIn) -> Html {
             button type="submit" form=(form) class="button primary" { (cx.t("auth.title")) }
             @if let Some(provider) = page.provider { (provider_button(cx, provider, page, false)) }
             @if page.by_device {
-                // No administrator ever came: only the server lets a device in.
-                @if matches!(page.door, Door::Setup { .. }) {
+                // No administrator is there: only the server lets a device in.
+                @if alone {
                     (link(&server_way(page.next), cx.t("none.server"), false))
                 } @else {
                     (link(&onward("/login?with=device", page.next), cx.t("auth.with_device"), false))
@@ -584,8 +591,9 @@ fn ordinary(cx: &Ctx, page: &SignIn, said: &dyn Fn(Html) -> Html) -> Html {
         last: Some(html! {
             @if page.provider.is_some() || page.ways.password {
                 (back(cx, &onward("/login", page.next)))
-                (with_token(cx, page.ways, page.next))
                 (by_server(cx, page))
+                // One step back, where the line holds no more than two.
+                @if !page.ways.server { (with_token(cx, page.ways, page.next)) }
             } @else {
                 (ways(cx, page))
             }

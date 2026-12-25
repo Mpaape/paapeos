@@ -8,8 +8,6 @@
    person's. Written here are those of the default theme, for the page drawn
    without it. A command is a terminal, dark in every theme. */
 @font-face { font-family: Archivo; src: url(/assets/archivo.woff2) format("woff2"); font-weight: 100 900; font-stretch: 62% 125%; font-display: swap; }
-/* The letters a provider asks for on its own button; read only where one is drawn. */
-@font-face { font-family: Branded; src: url(/login/provider/font.woff2) format("woff2"); font-weight: 500; font-display: swap; }
 :root {
   color-scheme: dark;
   --bg: #08070f; --bg-rgb: 8 7 15; --ink: #f0f4ff; --ink-rgb: 240 244 255; --soft: #b4bfe6; --soft-rgb: 180 191 230; --link: #27e3ff; --link-rgb: 39 227 255;
