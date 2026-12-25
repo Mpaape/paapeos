@@ -50,7 +50,8 @@ before the update is the way back that always works.
 
 Whoever is signed in stays signed in, with the same role, and tokens,
 programs, agents and the clients of 0.15.0 go on working. Look at these
-before you switch; `--check` notes the first two and the application:
+before you switch; `--check` of a version after 0.16.0 notes the first two and
+the application:
 
 - **A server whose `[server] public_url` is `https` refuses plain http**
   ([`https_required`](../reference/errors.md#https_required)). Give programs
@@ -70,7 +71,8 @@ before you switch; `--check` notes the first two and the application:
   It must answer `200`; `400` means that the proxy does not say it.
 - **"Initial setup" on the sign-in page of a server you already use** means
   that nothing says an administrator was ever here: none is signed in, and
-  none did anything the audit log keeps. Nothing was lost: choose **Sign in
+  none did anything the audit log keeps (0.16.0 itself says it also when they
+  had only signed out). Nothing was lost: choose **Sign in
   with a token**, or run the line it shows and name yourself
   (`paaped approve <code> --user <you>`).
 - The default theme is another one, and the server downloads its Android
@@ -95,8 +97,9 @@ sudo cp -a /var/lib/paapeos.before /var/lib/paapeos
 While 0.16.0 still runs:
 
 1. **If an account of the identity provider was given to somebody in Settings**,
-   take it out there, or go back to the version of the settings before the first
-   one, in **Settings → History** or with `paapeos settings restore <version>`.
+   go back to the version of the settings before the first one, in **Settings →
+   History** or with `paapeos settings restore <version>`. After 0.16.0, taking
+   the account out is enough.
    Otherwise 0.15.0 does not start: "the saved settings
    cannot be read: unknown field `accounts`". It then proposes `paaped settings
    reset`, which **forgets every user, role and service added in Settings**
@@ -106,8 +109,9 @@ While 0.16.0 still runs:
    one it does not know and does not start. It also needs a token in
    `[[auth.tokens]]` when `mode = "token"`.
 
-A device that signed out, or whose approval was undone, stays out: 0.15.0 asks
-it to sign in again.
+A device that signed out, or whose approval was undone, stays out when a version
+after 0.16.0 wrote it: 0.15.0 asks it to sign in again. One of 0.16.0 itself is
+signed in again: revoke it under **Devices**.
 
 Then set the previous tag (or binary). Themes and arrangements of the home
 that were saved in 0.16.0 are read as the default ones.

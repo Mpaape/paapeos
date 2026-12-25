@@ -7,6 +7,31 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- **Approve from the server** stands wherever somebody may wait in vain, on the local network: on the sign-in page, on the page that nobody answered and on the one that expired. Whoever lost every signed-in device finds there the line to run.
+- `paaped --check` notes what a right configuration does more than before: that plain http is refused, and that the server keeps its Android application. `paaped approve` says how many users there are and whether a device of theirs is signed in.
+
+### Changed
+
+- **The server's address opens the home** while the visual shell is on: `/`, the wordmark and **Close** lead there, where a request of another device appears. The overview is at `/overview`.
+- **The home on a phone has the measures and the letter of the sign-in pages**, and **All apps** has **Sign out**. The health mark is on the bar only when something needs attention.
+- The notices of requests and approvals are in the reader's language, and a request that was answered or ended no longer "needs you".
+- **Breaking (Rust API):** `EventKind::DeviceAdmitted` has the field `person`, `DeviceAsking` has `request` and `over`, `IdentityProvider` has `button`, `Standing` of `paapeos_web::local` has `connected`, and `Service::notifications_screen` takes the requests that wait.
+
+### Fixed
+
+- **Whoever waits in vain is offered their name and password first**, on the page that nobody answered and on the one of a request that expired, with the name kept. Signing in withdraws the request, so that nobody is asked to approve a device that is in. A new server asks for a password too, once `paaped password` gave somebody one.
+- **Create password** is offered also when the installed home was opened, which begins at `/shell`: it was skipped there.
+- **The page with the server's command no longer ends after five minutes**: it shows a new code and stays while somebody goes to run the line.
+- A request that expired is made again without typing the name; the button of one that must wait works when the minute is over; the sign-in page of a browser that is signed in leads home; and a copy that the browser refuses leaves the text selected.
+- **Sign in with a token** is offered only where the configuration has a token, on the initial setup too.
+- An application's name and address stay on the sign-in page when nobody is there to approve.
+- The panel of an invitation closes when it was used, a device is not offered to undo its own approval, and **Today only** is shown before the request is answered.
+- **A server whose administrator had signed out no longer opens on "Initial setup"** after the update: what they did before is found in the audit log.
+- **An old browser behind a proxy that says http no longer goes round for ever**, a proxy of `trusted_proxies` that says nothing is let through, and the log names the one to correct.
+- **Going back to 0.15.0 signs nobody in again** who had signed out or whose approval was undone, and accounts taken out in Settings no longer keep it from starting.
+
 ## [0.16.0] - 2026-12-25
 
 Signing in, made again from end to end. A user signs in with their name and a
@@ -65,15 +90,9 @@ on the first page it opens.
 - **A request for access is answered on the home** ([how to](docs/how-to/sign-in-on-a-new-device.md), [ADR 86](docs/adr/0086-signing-in-without-a-token.md)): it appears by itself, on the phone and on the computer, with what asks, from where, for whom and as what. One tap on the right code, or the code typed, lets it in. **Undo** is there for 20 seconds on the home and for a day in the notifications. A device can be set not to approve requests.
 - **Add device**: an icon in the top bar of the home shows the server's address as a QR code. The new device asks by itself, and its code is typed in the same panel.
 - **Invite user**: a name, a role and one button. A member's invitation is a link to send, good for 24 hours; an administrator's or a viewer's is a QR code on your screen, good for 10 minutes. Whoever opens it reads their own name and presses **Sign in**.
-- **Approve from the server** stands wherever somebody may wait in vain, on the local network: on the sign-in page, on the page that nobody answered and on the one that expired. Whoever lost every signed-in device finds there the line to run.
-- `paaped --check` notes what a right configuration does more than before: that plain http is refused, and that the server keeps its Android application. `paaped approve` says how many users there are and whether a device of theirs is signed in.
 
 ### Changed
 
-- **The server's address opens the home** while the visual shell is on: `/`, the wordmark and **Close** lead there, where a request of another device appears. The overview is at `/overview`.
-- **The home on a phone has the measures and the letter of the sign-in pages**, and **All apps** has **Sign out**. The health mark is on the bar only when something needs attention.
-- The notices of requests and approvals are in the reader's language, and a request that was answered or ended no longer "needs you".
-- **Breaking (Rust API):** `EventKind::DeviceAdmitted` has the field `person`, `DeviceAsking` has `request` and `over`, `IdentityProvider` has `button`, `Standing` of `paapeos_web::local` has `connected`, and `Service::notifications_screen` takes the requests that wait.
 - **A screen of an app's own is a page**, `/apps/{id}/screens/{widget}`: a widget with `placement = "screen"` is listed under the app's section, where only the API reached it, and its tables and forms no longer have the app's name before their titles.
 - **Breaking (Rust API):** `Card` has the fields `icon`, `mark`, `value` and `picture`, and the block `Chart` the field `axis`: build a card from `Card::default()`, and write `axis: None` in a chart. `AppInfo` has `places`, `SearchHit` has `target`, `AppRequest::Screen` has `item`, and `Apps::screen` takes it.
 - **Breaking (Rust API):** in `paapeos_desktop`, `Start::SignIn` and `Screen::SignIn` have the field `password`, and `signin::wait` takes a `Wake`. In `paapeos_client`, `approval::wait_with` takes the time that passed.
@@ -107,14 +126,6 @@ on the first page it opens.
 
 ### Fixed
 
-- **The page with the server's command no longer ends after five minutes**: it shows a new code and stays while somebody goes to run the line.
-- A request that expired is made again without typing the name; the button of one that must wait works when the minute is over; the sign-in page of a browser that is signed in leads home; and a copy that the browser refuses leaves the text selected.
-- **Sign in with a token** is offered only where the configuration has a token, on the initial setup too.
-- An application's name and address stay on the sign-in page when nobody is there to approve.
-- The panel of an invitation closes when it was used, a device is not offered to undo its own approval, and **Today only** is shown before the request is answered.
-- **A server whose administrator had signed out no longer opens on "Initial setup"** after the update: what they did before is found in the audit log.
-- **An old browser behind a proxy that says http no longer goes round for ever**, a proxy of `trusted_proxies` that says nothing is let through, and the log names the one to correct.
-- **Going back to 0.15.0 signs nobody in again** who had signed out or whose approval was undone, and accounts taken out in Settings no longer keep it from starting.
 - **An approval given while the application was away is collected** ([Android](docs/how-to/install-android-client.md#with-another-device)). Android takes the network from an application you leave, and that ended the wait: the approval was lost and another code was asked for. The wait now lasts as long as the code, asks the server as soon as you come back, and goes on with the same request after Android ended the application. The desktop application and `paapeos login` no longer give up either when the network is away.
 - The Android application stays where it was when its window is split or made small, or when the dark theme begins: it went back to its first page, and the code or the shell was gone.
 - **Signing in over plain http no longer fails in silence**: a server without https says so in the place of the form, with the lines to configure, and a browser that refused the cookie is told which address to allow. The page came back the same before.
