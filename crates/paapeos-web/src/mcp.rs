@@ -1271,16 +1271,25 @@ async fn notifications(
     let reader = caller.subject().unwrap_or_else(Subject::nobody);
     let listed = notifier.list_for(&reader, &owner, unread.unread, 50).await;
     Ok(match listed {
-        Ok((notifications, unread)) => structured(
-            &marked(
-                serde_json::to_value(NotificationList {
-                    notifications,
-                    unread,
-                })
-                .unwrap_or_default(),
-            ),
-            false,
-        ),
+        Ok((mut notifications, unread)) => {
+            paapeos_app::device_notices::tell(
+                &mut notifications,
+                &state.auth.waiting_for(Some(principal)).await,
+                paapeos_core::model::time::now_unix(),
+                &state.i18n,
+                state.server.default_lang,
+            );
+            structured(
+                &marked(
+                    serde_json::to_value(NotificationList {
+                        notifications,
+                        unread,
+                    })
+                    .unwrap_or_default(),
+                ),
+                false,
+            )
+        }
         Err(error) => tool_error(&error.to_string()),
     })
 }

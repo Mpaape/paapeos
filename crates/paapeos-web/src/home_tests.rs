@@ -162,7 +162,7 @@ async fn a_request_says_what_asks_and_how_it_is_answered() {
         (&json!("choose"), &json!(true))
     );
     let meta = one["meta"].as_str().unwrap();
-    assert!(meta.contains("10.0.0.7 · local network"), "{meta}");
+    assert_eq!(meta, "Linux computer · 10.0.0.7 · local network");
     let choices = one["choices"].as_array().unwrap();
     assert!(
         choices.len() == 3 && choices.contains(&json!(code)),
@@ -188,6 +188,10 @@ async fn a_request_says_what_asks_and_how_it_is_answered() {
     assert_eq!(set["request"]["answer"], "type");
     assert_eq!(set["request"]["choices"], Value::Null);
     assert_eq!(set["request"]["today"], true);
+    assert_eq!(
+        set["request"]["access"],
+        "Viewer: reads the whole system · today only"
+    );
     let users: Vec<&str> = set["users"]
         .as_array()
         .unwrap()
@@ -273,6 +277,70 @@ async fn a_refusal_ends_the_request() {
 }
 
 #[tokio::test]
+async fn nobody_is_offered_to_undo_the_device_they_hold() {
+    let (server, phone, _) = house(PEOPLE).await;
+    let home = Home::of(&server, &phone).await;
+    let (waiting, code) = asks(&server, "name=Eva").await;
+    let id = home.look().await["requests"][0]["id"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    let given = home.answer(&id, json!({ "answer": code })).await;
+    assert_eq!(given.status, StatusCode::OK, "{}", given.body);
+    let other = collects(&server, &waiting).await;
+    let other = Home::of(&server, &other).await;
+    assert_eq!(other.look().await["approvals"], json!([]));
+    let here = home.look().await;
+    assert_eq!(here["approvals"][0]["id"], json!(id), "{here}");
+}
+
+#[tokio::test]
+async fn a_notice_of_a_request_is_in_the_readers_words_and_ends_with_it() {
+    let (server, phone, _) = house(PEOPLE).await;
+    let home = Home::of(&server, &phone).await;
+    let (_, code) = asks(&server, "name=Ana+Lima").await;
+    let id = home.look().await["requests"][0]["id"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    let read = || async {
+        let headers = [
+            ("cookie", phone.as_str()),
+            ("x-csrf-token", home.csrf.as_str()),
+            ("accept-language", "pt-BR"),
+        ];
+        let read = call(&server, "GET", "/api/v1/notifications", &headers, "").await;
+        let read = read.json()["notifications"].as_array().unwrap().clone();
+        let page = call(&server, "GET", "/notifications", &headers, "").await;
+        (read, page.body.matches("Requer ação").count())
+    };
+    let (told, needs) = read().await;
+    assert_eq!(told[0]["event"]["kind"], "device_asking");
+    let text = "Firefox · Linux solicita acesso, de 10.0.0.7.";
+    assert_eq!(
+        (&told[0]["event"]["text"], &told[0]["event"]["over"]),
+        (&json!(text), &json!(false))
+    );
+    assert_eq!(needs, 1);
+    let given = home.answer(&id, json!({ "answer": code }));
+    assert_eq!(given.await.status, StatusCode::OK);
+    let (told, needs) = read().await;
+    let asked = told
+        .iter()
+        .find(|one| one["event"]["kind"] == "device_asking");
+    assert_eq!(asked.unwrap()["event"]["over"], true);
+    let admitted = told
+        .iter()
+        .find(|one| one["event"]["kind"] == "device_admitted");
+    let text = &admitted.unwrap()["event"]["text"];
+    assert_eq!(
+        text,
+        "Acesso aprovado para Ana Lima, por phone: Firefox · Linux."
+    );
+    assert_eq!(needs, 0, "answered: it asks for nobody any more");
+}
+
+#[tokio::test]
 async fn an_approval_is_undone_and_the_device_is_told() {
     let (server, phone, store) = house(PEOPLE).await;
     let home = Home::of(&server, &phone).await;
@@ -286,7 +354,7 @@ async fn an_approval_is_undone_and_the_device_is_told() {
                 .to_string();
             let given = home.answer(&id, json!({ "answer": code })).await;
             let line = &given.json()["approved"]["line"];
-            assert_eq!(line, "Ana Lima · Firefox · Linux · Member");
+            assert_eq!(line, "Ana Lima · Member");
             let cookie = if collected {
                 collects(server, &waiting).await
             } else {

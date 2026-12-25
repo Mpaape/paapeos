@@ -605,6 +605,12 @@ pub struct Sso {
 }
 
 impl Sso {
+    /// The button the provider prescribes, when it does.
+    #[must_use]
+    pub fn button(&self) -> Option<paapeos_core::identity::ProviderButton> {
+        self.provider.button(&self.config.issuer)
+    }
+
     /// Single sign-on with the provider `config` names, reached through
     /// `provider`, recording refusals in `audit` and which subject each name
     /// belongs to in `names`.

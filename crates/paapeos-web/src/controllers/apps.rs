@@ -768,7 +768,7 @@ pub(crate) async fn notifications(
 ) -> Answer {
     let who = principal(&caller, &headers)?;
     let owner = paapeos_core::roster::state_key(&who.name, caller.generation);
-    let (notifications, unread) = notifier(&state)?
+    let (mut notifications, unread) = notifier(&state)?
         .list_for(
             &reader(&caller),
             &owner,
@@ -777,6 +777,13 @@ pub(crate) async fn notifications(
         )
         .await
         .map_err(|error| failure(AppError::Unavailable(error.to_string())))?;
+    paapeos_app::device_notices::tell(
+        &mut notifications,
+        &state.auth.waiting_for(Some(&who)).await,
+        paapeos_core::model::time::now_unix(),
+        &state.i18n,
+        crate::lang_from(&headers, state.server.default_lang),
+    );
     Ok(ok(NotificationList {
         notifications,
         unread,

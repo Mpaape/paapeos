@@ -37,6 +37,7 @@ pub mod comms;
 pub mod consoles;
 pub mod credentials;
 pub mod device_login;
+pub mod device_notices;
 pub mod domains;
 pub mod events;
 pub mod files;

@@ -313,6 +313,9 @@ pub(crate) fn glyph(name: &str) -> (&'static str, &'static str) {
         "search" => {
             r##"<circle cx="10.6" cy="10.6" r="6.2" fill="#39b8b0" opacity=".3"/><circle cx="10.6" cy="10.6" r="6.2" fill="none" stroke="#22303a" stroke-width="2.5"/><path d="m15.3 15.3 4.7 4.7" stroke="#22303a" stroke-width="2.8" stroke-linecap="round"/>"##
         }
+        "sign-out" => {
+            r#"<rect class="a" x="11" y="3.6" width="9.4" height="16.8" rx="2.6"/><path class="k" d="M10.4 8 6.2 12l4.2 4M6.4 12h9"/>"#
+        }
         "app" => {
             r#"<rect class="a" x="4" y="4" width="16" height="16" rx="4"/><circle class="b" cx="12" cy="12" r="3.4"/>"#
         }
@@ -368,6 +371,7 @@ pub(crate) fn glyph(name: &str) -> (&'static str, &'static str) {
         "training" => "training",
         "launcher" => "launcher",
         "search" => "search",
+        "sign-out" => "sign-out",
         _ => "app",
     };
     (canonical, inside)

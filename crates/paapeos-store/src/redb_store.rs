@@ -376,8 +376,32 @@ impl AuditLog for RedbStore {
     }
 }
 
+/// Where a session that identifies nobody keeps its limit in the state file.
+const KEPT_UNTIL: &str = "kept_until";
+
+/// `record` as the state file keeps it. One that was signed out, or whose
+/// approval was undone, says `expires_at` 0 and its limit apart: a server of
+/// before 0.16, which reads neither of the two, finds it over, and does not
+/// sign its device in again when that version is put back.
+fn write_session(record: &SessionRecord) -> serde_json::Result<Vec<u8>> {
+    let mut stored = serde_json::to_value(record)?;
+    if record.locked_at.is_some() || record.undone {
+        stored[KEPT_UNTIL] = record.expires_at.into();
+        stored["expires_at"] = 0.into();
+    }
+    serde_json::to_vec(&stored)
+}
+
+fn session_in(bytes: &[u8]) -> serde_json::Result<SessionRecord> {
+    let mut stored: serde_json::Value = serde_json::from_slice(bytes)?;
+    if let Some(until) = stored.get(KEPT_UNTIL).cloned() {
+        stored["expires_at"] = until;
+    }
+    serde_json::from_value(stored)
+}
+
 fn read_session(bytes: &[u8]) -> ProviderResult<SessionRecord> {
-    serde_json::from_slice(bytes)
+    session_in(bytes)
         .map_err(|error| ProviderError::Invalid(format!("state store: session: {error}")))
 }
 
@@ -415,7 +439,7 @@ impl SessionStore for RedbStore {
     async fn save(&self, record: &SessionRecord, expected: Option<u64>) -> ProviderResult<bool> {
         let mut record = record.clone();
         record.version = crate::next_version(expected);
-        let json = serde_json::to_vec(&record).map_err(store_error)?;
+        let json = write_session(&record).map_err(store_error)?;
         let id = record.id;
         self.blocking(move |db| {
             let write = db.begin_write()?;
@@ -423,8 +447,7 @@ impl SessionStore for RedbStore {
             {
                 let mut table = write.open_table(SESSIONS)?;
                 let stored = table.get(id.as_str())?.map(|value| {
-                    serde_json::from_slice::<SessionRecord>(value.value())
-                        .map_or(None, |record| Some(record.version))
+                    session_in(value.value()).map_or(None, |record| Some(record.version))
                 });
                 // A row that cannot be read has no version a writer could
                 // have read, so no write replaces it.
@@ -466,8 +489,7 @@ impl SessionStore for RedbStore {
                 let mut table = write.open_table(SESSIONS)?;
                 let count = table.len()?;
                 table.retain(|_, value| {
-                    serde_json::from_slice::<SessionRecord>(value)
-                        .is_ok_and(|record| record.expires_at > now)
+                    session_in(value).is_ok_and(|record| record.expires_at > now)
                 })?;
                 removed = count - table.len()?;
             }
@@ -1105,6 +1127,46 @@ mod tests {
         assert!(next.message > enqueued.message, "numbers are never reused");
     }
 
+    /// What a server of before 0.16 reads of a session.
+    #[derive(serde::Deserialize)]
+    struct Before {
+        expires_at: u64,
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 1)]
+    async fn a_session_that_is_nobodys_is_over_for_an_older_server() {
+        let file = TempFile::new("older");
+        let store = RedbStore::open(&file.0).unwrap();
+        let mut signed_out = contract::session("out", 9_000);
+        signed_out.locked_at = Some(500);
+        let mut undone = contract::session("undone", 8_000);
+        undone.undone = true;
+        for (record, before) in [
+            (contract::session("in", 7_000), 7_000),
+            (signed_out, 0),
+            (undone, 0),
+        ] {
+            let row = write_session(&record).unwrap();
+            let old: Before = serde_json::from_slice(&row).unwrap();
+            assert_eq!(old.expires_at, before, "{}", record.id);
+            // Here nothing is lost, and nothing is swept before its time.
+            assert!(store.save(&record, None).await.unwrap());
+            assert_eq!(SessionStore::prune(&store, 1_000).await.unwrap(), 0);
+            let read = store.session(&record.id).await.unwrap().unwrap();
+            assert_eq!(read.expires_at, record.expires_at);
+        }
+        // Opened again, it is as any other.
+        let mut back = store.session("out").await.unwrap().unwrap();
+        let version = back.version;
+        back.locked_at = None;
+        assert!(store.save(&back, Some(version)).await.unwrap());
+        let row = write_session(&back).unwrap();
+        assert_eq!(
+            serde_json::from_slice::<Before>(&row).unwrap().expires_at,
+            9_000
+        );
+    }
+
     #[tokio::test(flavor = "multi_thread", worker_threads = 1)]
     async fn keeps_state() {
         let file = TempFile::new("state");
@@ -1180,6 +1242,7 @@ mod tests {
                         device: "phone".into(),
                         from: "browser".into(),
                         approval: None,
+                        person: None,
                     },
                     11,
                     10,

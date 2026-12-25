@@ -123,6 +123,7 @@ const TRUST: &str = "a file for a browser or a phone; paapeos trust install puts
 /// Every route of the server's catalog.
 pub const ROUTES: &[Entry] = &[
     entry("GET", "/", "status", Tui::Module("overview")),
+    entry("GET", "/overview", "status", Tui::Module("overview")),
     entry("GET", "/apps", "apps", Tui::Module("apps")),
     entry("GET", "/media", "media", Tui::Module("media")),
     entry("GET", "/code", "code", Tui::Module("code")),
@@ -317,6 +318,12 @@ pub const ROUTES: &[Entry] = &[
         "/login/sso",
         "login",
         Tui::Gap("a browser signs in at the identity provider; paapeos login is approved from such a session"),
+    ),
+    entry(
+        "GET",
+        "/login/provider/{file}",
+        "--",
+        Tui::Gap("what the browser's sign-in page draws a provider's own button with"),
     ),
     entry(
         "GET",

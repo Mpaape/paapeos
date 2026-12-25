@@ -45,6 +45,20 @@ async fn show(state: &Shared, headers: &HeaderMap, caller: &Caller, module: Modu
     }
 }
 
+/// `GET /`: where the address of the server, the wordmark and "Close" lead.
+/// With the visual shell on it is the home, the only page on which a
+/// request of another device rises (ADR 86).
+pub(crate) async fn front(
+    State(state): State<Shared>,
+    Extension(caller): Extension<Caller>,
+    headers: HeaderMap,
+) -> Response {
+    if state.server.shell {
+        return Redirect::to(&crate::home_of(&state, &caller)).into_response();
+    }
+    show(&state, &headers, &caller, Module::Overview).await
+}
+
 pub(crate) async fn overview(
     State(state): State<Shared>,
     Extension(caller): Extension<Caller>,
@@ -246,7 +260,11 @@ pub(crate) async fn place_screen(
         let subject = caller
             .subject()
             .unwrap_or_else(paapeos_core::access::Subject::nobody);
-        let screen = state.service.notifications_screen(tx, &subject).await;
+        let waiting = state.auth.waiting_for(caller.principal.as_ref()).await;
+        let screen = state
+            .service
+            .notifications_screen(tx, &subject, &waiting)
+            .await;
         return Some(screen.map_or_else(
             || {
                 let (status, key) = if caller.is_person() {

@@ -47,6 +47,9 @@ pub struct Standing {
     pub keeps_users: bool,
     /// The users, by name.
     pub users: Vec<User>,
+    /// How many devices are signed in, and could answer a request.
+    #[serde(default)]
+    pub connected: usize,
     /// The requests that wait, the newest first, at most [`LISTED`].
     pub requests: Vec<Asks>,
 }
@@ -196,6 +199,7 @@ async fn standing(state: &Shared) -> Response {
         setup: state.auth.in_setup(),
         keeps_users: state.auth.remembers(),
         users,
+        connected: state.auth.connected().await,
         requests: waiting
             .iter()
             .take(LISTED)

@@ -2,17 +2,18 @@
 
 use super::{
     ago, applications, capital, gate, link, name_field, onward, role_name, sentence, shown_of,
-    with_token, For, Frame, Moon, Panel, Request,
+    with_token, Access, For, Frame, Moon, Panel, Request,
 };
-use crate::auth::{Auth, Locked, DEVICE_LOGIN_PATH};
+use crate::auth::{Auth, Locked, Ways, DEVICE_LOGIN_PATH};
 use crate::controllers::device::{home::NAME_PATH, ENROL_APP_PATH, ENROL_PATH};
 use crate::icons::icon;
 use crate::views::Ctx;
 use maud::{html, Html};
 use paapeos_app::device_login::Waiting;
+use paapeos_app::device_notices::client_of;
 use paapeos_app::people::Directory;
 use paapeos_core::model::{time, Principal, Role};
-use paapeos_core::session::SessionKind;
+use paapeos_core::session::{SessionKind, PHONE_CLIENT};
 use serde_json::{json, Value};
 
 /// The page of a browser whose holder signed out (ADR 86): who, on which
@@ -71,13 +72,9 @@ pub(crate) struct Words {
 pub(crate) fn words(cx: &Ctx, request: &Request) -> Words {
     let waiting = request.waiting;
     let access = request.access;
-    let mut meta = vec![if waiting.device.is_empty() {
-        cx.t("approve.unknown").to_string()
-    } else {
-        waiting.device.clone()
-    }];
-    if !waiting.from.is_empty() {
-        meta.push(waiting.from.clone());
+    let mut meta = vec![device_kind(cx, &waiting.device)];
+    if let Some(from) = origin(cx, &waiting.from) {
+        meta.push(from.to_string());
     }
     let place = if waiting.inside {
         "approve.local"
@@ -96,13 +93,7 @@ pub(crate) fn words(cx: &Ctx, request: &Request) -> Words {
             For::New => cx.t("approve.new_user").replace("{name}", &shown),
             For::Person(_) => shown,
         },
-        role: cx
-            .t(match access.role {
-                Role::Operator => "approve.role.operator",
-                Role::Viewer => "approve.role.viewer",
-                _ => "approve.role.member",
-            })
-            .to_string(),
+        role: access_line(cx, access),
         how: cx
             .t(match (request.choose, waiting.inside) {
                 (true, _) => "approve.choose",
@@ -113,6 +104,48 @@ pub(crate) fn words(cx: &Ctx, request: &Request) -> Words {
         phone: ["Android", "iPhone", "iPad"]
             .iter()
             .any(|name| waiting.device.contains(name)),
+    }
+}
+
+/// What asks, by its kind: a telephone or a computer, of which system. A
+/// name that says neither stays as it is.
+pub(crate) fn device_kind(cx: &Ctx, device: &str) -> String {
+    let system = device.rsplit(" \u{b7} ").next().unwrap_or_default();
+    let key = match system {
+        "" => return cx.t("approve.unknown").to_string(),
+        PHONE_CLIENT => return cx.t("client.app").to_string(),
+        "iPhone" | "iPad" => return system.to_string(),
+        "Android" => "approve.phone",
+        "Windows" | "macOS" | "Linux" | "ChromeOS" => "approve.computer",
+        _ => return device.to_string(),
+    };
+    cx.t(key).replace("{system}", system)
+}
+
+/// Where a request came from: the client alone. Through which proxy it came
+/// is in the audit log.
+pub(crate) fn origin<'a>(cx: &'a Ctx, from: &'a str) -> Option<&'a str> {
+    match client_of(from) {
+        Some("") => None,
+        Some(client) => Some(client),
+        None => Some(cx.t("approve.no_origin")),
+    }
+}
+
+/// What the access gives, and that it is for today when it is.
+pub(crate) fn access_line(cx: &Ctx, access: &Access) -> String {
+    let gives = cx.t(match access.role {
+        Role::Operator => "approve.role.operator",
+        Role::Viewer => "approve.role.viewer",
+        _ => "approve.role.member",
+    });
+    if access.today {
+        format!(
+            "{gives} \u{b7} {}",
+            cx.t("approve.term.today").to_lowercase()
+        )
+    } else {
+        gives.to_string()
     }
 }
 
@@ -225,7 +258,7 @@ fn enter(cx: &Ctx) -> Html {
 /// `pwa.js` copies the ticket into the forms, takes it off the address, asks
 /// for the name with it and enables the buttons; without the script, or
 /// without a ticket, they stay off and a line says why.
-pub(crate) fn enrol(cx: &Ctx, view: &EnrolView, own_authority: bool) -> Html {
+pub(crate) fn enrol(cx: &Ctx, view: &EnrolView, own_authority: bool, ways: Ways) -> Html {
     let state = if matches!(view, EnrolView::Gone) {
         "gone"
     } else {
@@ -288,7 +321,7 @@ pub(crate) fn enrol(cx: &Ctx, view: &EnrolView, own_authority: bool) -> Html {
                 button type="submit" form="ask" class="button primary" { (cx.t("auth.with_device")) }
                 p class="note" role="status" { (cx.t("invite.expired")) }
             },
-            last: Some(html! { (applications(cx)) (with_token(cx, "/")) }),
+            last: Some(html! { (applications(cx)) (with_token(cx, ways, "/")) }),
         },
         EnrolView::SignedIn => Panel {
             title: cx.t("invite.title"),

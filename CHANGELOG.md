@@ -7,6 +7,41 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.18.0] - 2026-12-25
+
+The Android application behaves on a telephone as its other applications do: it
+was opened and walked on an emulated one before this version, for the first
+time. Whoever waits in vain to sign in finds the way on, and the server's
+address opens the home.
+
+### Added
+
+- **Approve from the server** stands wherever somebody may wait in vain, on the local network: on the sign-in page, on the page that nobody answered and on the one that expired. Whoever lost every signed-in device finds there the line to run.
+- `paaped --check` notes what a right configuration does more than before: that plain http is refused, and that the server keeps its Android application. `paaped approve` says how many users there are and whether a device of theirs is signed in.
+
+### Changed
+
+- **The server's address opens the home** while the visual shell is on: `/`, the wordmark and **Close** lead there, where a request of another device appears. The overview is at `/overview`.
+- **The home on a phone has the measures and the letter of the sign-in pages**, and **All apps** has **Sign out**. The health mark is on the bar only when something needs attention.
+- The notices of requests and approvals are in the reader's language, and a request that was answered or ended no longer "needs you".
+- **Breaking (Rust API):** `EventKind::DeviceAdmitted` has the field `person`, `DeviceAsking` has `request` and `over`, `IdentityProvider` has `button`, `Standing` of `paapeos_web::local` has `connected`, and `Service::notifications_screen` takes the requests that wait.
+
+### Fixed
+
+- On Android, going back from the home leaves the application. It showed **Connecting**, with nothing connecting, until the application was closed and opened again.
+- On Android 15 and later, the upper bar of the shell is no longer behind the telephone's own, and the keyboard no longer covers the field and its button where the telephone's web view is older than version 139.
+- In Portuguese, the page that installs the server's certificate names the button of Android's warning as Android does.
+- **Whoever waits in vain is offered their name and password first**, on the page that nobody answered and on the one of a request that expired, with the name kept. Signing in withdraws the request, so that nobody is asked to approve a device that is in. A new server asks for a password too, once `paaped password` gave somebody one.
+- **Create password** is offered also when the installed home was opened, which begins at `/shell`: it was skipped there.
+- **The page with the server's command no longer ends after five minutes**: it shows a new code and stays while somebody goes to run the line.
+- A request that expired is made again without typing the name; the button of one that must wait works when the minute is over; the sign-in page of a browser that is signed in leads home; and a copy that the browser refuses leaves the text selected.
+- **Sign in with a token** is offered only where the configuration has a token, on the initial setup too.
+- An application's name and address stay on the sign-in page when nobody is there to approve.
+- The panel of an invitation closes when it was used, a device is not offered to undo its own approval, and **Today only** is shown before the request is answered.
+- **A server whose administrator had signed out no longer opens on "Initial setup"** after the update: what they did before is found in the audit log.
+- **An old browser behind a proxy that says http no longer goes round for ever**, a proxy of `trusted_proxies` that says nothing is let through, and the log names the one to correct.
+- **Going back to 0.15.0 signs nobody in again** who had signed out or whose approval was undone, and accounts taken out in Settings no longer keep it from starting.
+
 ## [0.17.0] - 2026-12-25
 
 The first published version since 0.15.0: the tag 0.16.0 was stopped before its
@@ -1071,7 +1106,8 @@ Fixes from a review of the sessions and device sign-in before the release:
 - The kind of a provider's error was lost at the edge of the use cases: a failed section held only text. `Section::Failed` now carries a `Failure` (`kind`, `message`), and the JSON of a failed section gains a `kind` field (`timeout`, `unauthorized`, `not_found`, `unreachable`, `invalid`, `unsupported`, `other`) next to `data`, which keeps the message, so existing clients read it as before. `FailureKind::is_transient` tells what may pass if asked again.
 - ZFS pools are counted once, with the space of their datasets; app titles; texts that read well in the singular and the plural.
 
-[Unreleased]: https://github.com/Mpaape/paapeos/compare/v0.17.0...HEAD
+[Unreleased]: https://github.com/Mpaape/paapeos/compare/v0.18.0...HEAD
+[0.18.0]: https://github.com/Mpaape/paapeos/compare/v0.17.0...v0.18.0
 [0.17.0]: https://github.com/Mpaape/paapeos/compare/v0.16.0...v0.17.0
 [0.16.0]: https://github.com/Mpaape/paapeos/compare/v0.15.0...v0.16.0
 [0.15.0]: https://github.com/Mpaape/paapeos/compare/v0.14.0...v0.15.0

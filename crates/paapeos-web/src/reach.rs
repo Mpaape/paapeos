@@ -26,13 +26,15 @@ pub(crate) enum Arrival {
     Http,
     /// From this very computer, which a browser counts as secure.
     Local,
-    /// A proxy forwarded it and did not say, or what it says cannot be: it
-    /// is never redirected, or it would go round for ever.
+    /// A proxy forwarded it, or is one of `[server] trusted_proxies`, and did
+    /// not say; or what it says cannot be: it is never redirected, or it would
+    /// go round for ever.
     Unknown,
 }
 
-/// How the request with these `headers` from `peer` arrived.
-pub(crate) fn arrival(headers: &HeaderMap, peer: Option<IpAddr>) -> Arrival {
+/// How the request with these `headers` from `peer` arrived; `ours` says that
+/// `peer` is a proxy of this server's.
+pub(crate) fn arrival(headers: &HeaderMap, peer: Option<IpAddr>, ours: bool) -> Arrival {
     let says = |scheme: &str| {
         headers.get("x-forwarded-proto").map(|value| {
             value.to_str().is_ok_and(|value| {
@@ -51,7 +53,7 @@ pub(crate) fn arrival(headers: &HeaderMap, peer: Option<IpAddr>) -> Arrival {
             let forwarded =
                 headers.contains_key("forwarded") || headers.contains_key("x-forwarded-for");
             match peer {
-                _ if forwarded => Arrival::Unknown,
+                _ if forwarded || ours => Arrival::Unknown,
                 None => Arrival::Unknown,
                 Some(peer) if peer.to_canonical().is_loopback() => Arrival::Local,
                 // A proxy that says nothing at all of itself.
@@ -101,6 +103,22 @@ pub(crate) fn is_secure(arrived: Arrival, headers: &HeaderMap) -> bool {
     }
 }
 
+/// Says once in the log which proxy says that its clients come over http, as
+/// one that came back from https showed, or a program that was refused.
+fn mistaken_proxy(peer: Option<IpAddr>) {
+    static SAID: std::sync::Once = std::sync::Once::new();
+    let Some(peer) = peer else { return };
+    SAID.call_once(|| {
+        eprintln!(
+            "paapeos-web: {peer} says that a request came over http, with the header X-Forwarded-Proto: http. If its clients use https, it must send X-Forwarded-Proto: https (the second of two proxies has to keep what the first one said): until then programs, applications and agents are refused there"
+        );
+    });
+}
+
+/// The cookie that goes with the way to https, for some seconds: whoever comes
+/// back with it over http was there, and a proxy hides it.
+const WENT: &str = "paapeos_went_to_https";
+
 /// Says once in the log which proxy does not say how its clients came.
 fn silent_proxy(peer: Option<IpAddr>) {
     static SAID: std::sync::Once = std::sync::Once::new();
@@ -123,7 +141,12 @@ pub(crate) async fn before(state: &Shared, request: &mut Request) -> Option<Resp
         .extensions()
         .get::<ConnectInfo<SocketAddr>>()
         .map(|info| info.0.ip());
-    let arrived = arrival(request.headers(), peer);
+    let ours = peer.is_some_and(|peer| {
+        let peer = peer.to_canonical();
+        let mut proxies = state.server.trusted_proxies.iter();
+        proxies.any(|proxy| proxy.contains(peer))
+    });
+    let arrived = arrival(request.headers(), peer, ours);
     request.extensions_mut().insert(arrived);
     let public = state.server.public_base().ok().flatten();
     let path = request.uri().path();
@@ -145,8 +168,20 @@ pub(crate) async fn before(state: &Shared, request: &mut Request) -> Option<Resp
                     let (uri, headers) = (request.uri().clone(), request.headers().clone());
                     Some(certificate(state, &uri, &headers, &base, &authority.subject).await)
                 }
+                // Sent there a moment ago and here again: once more would be
+                // for ever.
+                None if opened && cookie_value(request.headers(), WENT).is_some() => {
+                    mistaken_proxy(peer);
+                    cookie_kept(state, request)
+                }
                 None if opened => Some(to_https(&base, request)),
-                None => Some(refused(state, &base, request.headers())),
+                None => {
+                    let forwarded = ours || request.headers().contains_key("x-forwarded-proto");
+                    if forwarded {
+                        mistaken_proxy(peer);
+                    }
+                    Some(refused(state, &base, request.headers(), forwarded))
+                }
             };
         }
         (Arrival::Http, None) if needs_the_cookie(path) => {
@@ -166,10 +201,10 @@ fn held_in_clear(request: &Request) -> bool {
     matches!(*request.method(), Method::GET | Method::HEAD)
         && !request.headers().contains_key(header::AUTHORIZATION)
         && (path.starts_with("/assets/")
-            || matches!(
-                path,
-                CERTIFICATE_PATH | PROFILE_PATH | "/shell/wallpapers/night-city.webp"
-            ))
+            || path.starts_with("/shell/wallpapers/")
+            || matches!(path, CERTIFICATE_PATH | PROFILE_PATH)
+            // The server's theme alone: a person's is asked for with a cookie.
+            || (path == "/theme.css" && session_cookie(request.headers()).is_none()))
 }
 
 /// What the page of the certificate is asked for.
@@ -396,19 +431,34 @@ fn to_https(base: &str, request: &Request) -> Response {
         .path_and_query()
         .map_or("/", |path| path.as_str());
     match HeaderValue::from_str(&format!("{base}{path}")) {
-        Ok(to) => (StatusCode::PERMANENT_REDIRECT, [(header::LOCATION, to)]).into_response(),
+        Ok(to) => {
+            let went = format!("{WENT}=1; Path=/; Max-Age=10; HttpOnly; SameSite=Lax");
+            let mut response =
+                (StatusCode::PERMANENT_REDIRECT, [(header::LOCATION, to)]).into_response();
+            let headers = response.headers_mut();
+            // Kept by the browser it would go round without asking again.
+            headers.insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
+            if let Ok(went) = went.parse() {
+                headers.insert(header::SET_COOKIE, went);
+            }
+            response
+        }
         Err(_) => StatusCode::BAD_REQUEST.into_response(),
     }
 }
 
 /// The envelope of `docs/reference/errors.md`, for a form, the API and a
-/// program: never a redirect, which would send the same again.
-fn refused(state: &Shared, base: &str, headers: &HeaderMap) -> Response {
+/// program: never a redirect, which would send the same again. `forwarded` by
+/// a proxy, it may have come over https after all: the message says what the
+/// proxy has to do, since a program may show nothing else.
+fn refused(state: &Shared, base: &str, headers: &HeaderMap, forwarded: bool) -> Response {
     let lang = crate::lang_from(headers, state.server.default_lang);
-    let message = state
-        .i18n
-        .t(lang, "connect.https_required")
-        .replace("{url}", base);
+    let key = if forwarded {
+        "connect.https_by_proxy"
+    } else {
+        "connect.https_required"
+    };
+    let message = state.i18n.t(lang, key).replace("{url}", base);
     (
         StatusCode::BAD_REQUEST,
         Json(json!({
@@ -472,8 +522,16 @@ mod tests {
             (&[("cookie", "a=b; __Host-x=1")], away, Arrival::Unknown),
             (&[("cookie", "a=b")], away, Arrival::Http),
         ] {
-            assert_eq!(arrival(&headers(sent), peer), arrived, "{sent:?} {peer:?}");
+            assert_eq!(
+                arrival(&headers(sent), peer, false),
+                arrived,
+                "{sent:?} {peer:?}"
+            );
         }
+        // A proxy of ours that says nothing hides how its clients came.
+        assert_eq!(arrival(&headers(&[]), away, true), Arrival::Unknown);
+        let says = headers(&[("x-forwarded-proto", "http")]);
+        assert_eq!(arrival(&says, away, true), Arrival::Http);
     }
 
     #[test]

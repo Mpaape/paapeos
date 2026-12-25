@@ -137,6 +137,38 @@ async fn an_administrator_who_came_before_is_remembered_by_the_store() {
     let third = build();
     third.remember_setup().await;
     assert!(!third.in_setup());
+    // Its administrator had signed out, or only ever used a program: what
+    // they did is in the audit log.
+    let forget = || async {
+        paapeos_core::ports::StateStore::delete(store.as_ref(), "auth/administrator-entered")
+            .await
+            .unwrap();
+        for one in paapeos_core::ports::SessionStore::sessions(store.as_ref())
+            .await
+            .unwrap()
+        {
+            paapeos_core::ports::SessionStore::remove(store.as_ref(), &one.id)
+                .await
+                .unwrap();
+        }
+    };
+    forget().await;
+    let signed_out = build();
+    signed_out.remember_setup().await;
+    assert!(!signed_out.in_setup());
+    // What anybody else did says nothing.
+    let members = Arc::new(MemoryStore::default());
+    let settings: auth::AuthSettings = toml::from_str(&both_tokens()).unwrap();
+    let of_members = || {
+        Auth::from_settings(&settings)
+            .unwrap()
+            .with_sessions(members.clone(), members.clone(), true)
+            .with_credentials(members.clone(), members.clone())
+    };
+    of_members().open_session(VIEWER, TV, true).await.unwrap();
+    let again = of_members();
+    again.remember_setup().await;
+    assert!(again.in_setup());
     // A store that cannot be read is no sign of a new server, nor of one
     // that nobody could let a device in to.
     let broken = Arc::new(Flaky::default());
@@ -298,7 +330,7 @@ async fn the_newest_request_is_shown_and_the_others_counted() {
     }
     let first = page(&server, LOCAL, "/device", &phone).await.body;
     assert!(
-        first.contains("Cid \u{b7} new user") && first.contains("+2 requests"),
+        first.contains("Cid \u{b7} new user") && first.contains("2 more"),
         "{first}"
     );
     assert!(first.contains("10.0.0.13") && first.contains("local network"));
@@ -307,7 +339,7 @@ async fn the_newest_request_is_shown_and_the_others_counted() {
     let second = page(&server, LOCAL, &format!("/device?code={next}"), &phone)
         .await
         .body;
-    assert!(second.contains("Bea \u{b7} new user") && second.contains("+2 requests"));
+    assert!(second.contains("Bea \u{b7} new user") && second.contains("2 more"));
     // Looking is no answer: all three still wait.
     let again = page(&server, LOCAL, "/device", &phone).await.body;
     assert!(again.contains("Cid \u{b7} new user"));
