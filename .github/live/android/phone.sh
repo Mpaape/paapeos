@@ -12,6 +12,7 @@
 # cache: android-release
 . "$(dirname "$0")/../_lib/common.sh"
 
+export PHONE_RUN=51752039594
 root=$PWD here=$PWD/.github/live/android out=$PWD/live-artifacts
 name=paapeos.example.org
 version=$(sed -n 's/^version *= *"\(.*\)"/\1/p' Cargo.toml | head -n1)
@@ -216,5 +217,5 @@ adb logcat -b main,system,crash -v threadtime -v uid > "$LIVE_DIR/log/logcat" 2>
 
 export PHONE_OUT=$out PHONE_SERVER=$name PHONE_PACKAGES=$packages PHONE_SECRETS=$LIVE_DIR PHONE_PAAPED=$paaped
 export PHONE_TEXTS=$root/locales/pt.toml PHONE_VERSION=$version PHONE_BEFORE=${before#v}
-python3 "$here/_phone.py" walk
+python3 "$here/_explore.py"
 said "walked"
