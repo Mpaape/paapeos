@@ -217,7 +217,7 @@ async fn whoever_was_let_in_chooses_a_password_and_needs_nobody_after() {
         ("content-type", "application/json"),
         ("authorization", bearer.as_str()),
     ];
-    let whom = serde_json::json!({"person": "bo"}).to_string();
+    let whom = serde_json::json!({"person": "ana"}).to_string();
     let invited = call_from(&server, OPERATOR_AT, "POST", INVITE, &headers, &whom).await;
     let url = invited.json()["url"].as_str().unwrap().to_string();
     let pressed = press(&server, url.split_once('#').unwrap().1).await;
@@ -255,12 +255,12 @@ async fn whoever_was_let_in_chooses_a_password_and_needs_nobody_after() {
     assert_eq!(saved.status, StatusCode::SEE_OTHER, "{}", saved.body);
     assert_eq!(saved.location(), "/");
     // On another device, alone.
-    let entered = types(&server, "10.0.0.9:4000", "bo", GOOD).await;
+    let entered = types(&server, "10.0.0.9:4000", "ana", GOOD).await;
     assert_eq!(entered.status, StatusCode::SEE_OTHER, "{}", entered.body);
     let audit = store.recent(50).await.unwrap();
     assert!(audit
         .iter()
-        .any(|event| event.action == "password.set" && event.actor == "bo"));
+        .any(|event| event.action == "password.set" && event.actor == "ana"));
     assert!(!format!("{audit:?}").contains(GOOD));
 }
 

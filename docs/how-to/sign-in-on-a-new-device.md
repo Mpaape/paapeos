@@ -16,8 +16,10 @@ password**: at least 8 characters. Later, or to choose another one, open
 `/password`. It asks for the one you have, unless you signed in within the last
 15 minutes.
 
-**Forgot it?** Come in some other way below, and open `/password` at once. With
-no other way, on the server:
+**Forgot it?** Sign in with the provider or a token and open `/password` at
+once, or choose another one on the server. Being let in by another device is not
+enough: for its first day it asks for the one you have, and on an administrator's
+new device there is none to choose. On the server:
 
 ```sh
 paaped password --user ana
@@ -26,6 +28,10 @@ paaped password --user ana
 In a container, `docker exec -it paapeos paaped password --user ana`; in
 Kubernetes, `kubectl exec -it deploy/paapeos -- paaped password --user ana`. It
 asks for the password twice and shows neither.
+
+**Undo** of an approval also takes back a password that was chosen since on the
+device it let in. **Revoke** ends one device and leaves the password: change it
+too if somebody else knows it.
 
 After ten wrong attempts in ten minutes from one address, that address waits;
 the page says how long.

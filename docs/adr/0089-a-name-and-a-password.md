@@ -38,7 +38,7 @@ A password signs in with all that its user may do, and outlives the session it w
 
 - **only a session with the whole role of its user chooses one**: not a browser that was let in for an administrator as a member;
 - **a device that another one let in does not on its first day** (ADR 86) when its user reads the whole system. A member's may choose the first one, and is always asked for the one they have before another;
-- **undoing the approval of a device takes back the password chosen on it**, and ends what was opened with it.
+- **undoing an approval undoes what its user came to by themselves since**: a password chosen from a session opened after it, every session opened with a password, and the devices they let in from one of those. What an older device of theirs did stays, and so does what somebody else gave them. The approval is kept for its day apart from its session, which may be gone: a browser that signs in again ends the one it was given.
 
 ## Consequences
 

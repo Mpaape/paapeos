@@ -123,18 +123,25 @@ struct Kept {
     #[serde(default)]
     generation: u64,
     set_at: u64,
-    /// The session it was chosen from; none for the server's own command.
+    /// When the session it was chosen from was opened, in unix seconds; none
+    /// for the server's own command. Undoing an approval takes back what was
+    /// chosen from any session opened since.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    session: Option<String>,
+    from: Option<u64>,
 }
 
-/// A password that was taken back: whose, and since when it opened sessions.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct TakenBack {
-    /// Their name in the roster.
-    pub name: String,
-    /// When it was set, in unix seconds.
-    pub set_at: u64,
+/// The password that was looked at and was right, or was just set. It says
+/// nothing of itself.
+#[derive(Clone, PartialEq, Eq)]
+pub struct Checked {
+    /// Which one it is: another one has another salt, even of the same word.
+    hash: String,
+}
+
+impl std::fmt::Debug for Checked {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("Checked(<redacted>)")
+    }
 }
 
 /// The passwords of the users of this server.
@@ -206,9 +213,9 @@ impl Passwords {
             .map_err(|error| PasswordError::Unavailable(format!("what is kept: {error}")))
     }
 
-    /// Whether `password` is the one of `who`, tried from `place` at `now`.
-    /// `None` for `who` is a name that nobody has: refused, no sooner than a
-    /// wrong password.
+    /// Whether `password` is the one of `who`, tried from `place` at `now`:
+    /// which one it is, for [`Passwords::still`]. `None` for `who` is a name
+    /// that nobody has: refused, no sooner than a wrong password.
     ///
     /// # Errors
     ///
@@ -220,7 +227,7 @@ impl Passwords {
         password: &str,
         place: &str,
         now: u64,
-    ) -> Result<bool, PasswordError> {
+    ) -> Result<Option<Checked>, PasswordError> {
         let place = format!("place {}", place_name(place));
         let user = who.map(|who| format!("user {}", who.name));
         self.count(&place, user.as_deref(), now)?;
@@ -228,9 +235,9 @@ impl Passwords {
             Some(who) if self.has(who) => self.kept(who.name).await?,
             _ => None,
         };
-        let known = kept.is_some();
-        let hash = match kept {
-            Some(kept) => kept.hash,
+        let checked = kept.map(|kept| Checked { hash: kept.hash });
+        let hash = match &checked {
+            Some(checked) => checked.hash.clone(),
             None => self.nobody().await?,
         };
         // Whoever sends a book is wrong without the work of it.
@@ -245,10 +252,23 @@ impl Passwords {
                     .is_ok()
             })
             .await?;
-        if matches && known {
+        let right = checked.filter(|_| matches);
+        if right.is_some() {
             self.forget(&place, user.as_deref());
         }
-        Ok(matches && known)
+        Ok(right)
+    }
+
+    /// Whether the password that was `checked` is still the one of `name`:
+    /// asked again once a session was opened with it, since it may have been
+    /// changed or taken back while it was looked at.
+    ///
+    /// # Errors
+    ///
+    /// When the store cannot be read.
+    pub async fn still(&self, name: &str, checked: &Checked) -> Result<bool, PasswordError> {
+        let kept = self.kept(name).await?;
+        Ok(kept.is_some_and(|kept| kept.hash == checked.hash))
     }
 
     /// The hash that an attempt for nobody is compared with.
@@ -346,8 +366,8 @@ impl Passwords {
         Ok(())
     }
 
-    /// Makes `password` the one of `who`, by the word of `by`, at `now`, from
-    /// the session `session` when one chose it.
+    /// Makes `password` the one of `who`, by the word of `by`, at `now`.
+    /// `from` is when the session it is chosen from was opened.
     ///
     /// # Errors
     ///
@@ -358,15 +378,16 @@ impl Passwords {
         by: &str,
         who: Holder<'_>,
         password: &str,
-        session: Option<&str>,
+        from: Option<u64>,
         now: u64,
-    ) -> Result<(), PasswordError> {
+    ) -> Result<Checked, PasswordError> {
         Self::may_be(who, password)?;
+        let hash = self.hash(password).await?;
         let kept = Kept {
-            hash: self.hash(password).await?,
+            hash: hash.clone(),
             generation: who.generation,
             set_at: now,
-            session: session.map(str::to_string),
+            from,
         };
         let bytes = serde_json::to_vec(&kept)
             .map_err(|error| PasswordError::Unavailable(error.to_string()))?;
@@ -385,46 +406,59 @@ impl Passwords {
             .write()
             .unwrap_or_else(PoisonError::into_inner)
             .insert(who.name.to_string(), who.generation);
-        Ok(())
+        Ok(Checked { hash })
     }
 
-    /// Takes back every password chosen from the session `session`, whose
-    /// approval `by` undid: whoever holds that device keeps no way in.
+    /// Takes the password of `name` back when it is still the one that was
+    /// `checked`: the session it was chosen from ended meanwhile.
     ///
     /// # Errors
     ///
-    /// [`PasswordError::Unavailable`] when the store or the audit log fails.
+    /// When the store or the audit log fails.
+    pub async fn withdraw(
+        &self,
+        name: &str,
+        checked: &Checked,
+        now: u64,
+    ) -> Result<(), PasswordError> {
+        if self.still(name, checked).await? {
+            self.drop_one(name).await?;
+            self.record("server", TAKEN_BACK_ACTION, name, now).await?;
+        }
+        Ok(())
+    }
+
+    /// Takes the password of `name` back, by the word of `by`, when it was
+    /// chosen from a session opened at `since` or later: whoever holds the
+    /// device that is undone keeps no way in. Whether there was one to take,
+    /// and whether that could be recorded; it is gone in either case.
+    ///
+    /// # Errors
+    ///
+    /// When the store fails: nothing is taken then.
     pub async fn take_back(
         &self,
         by: &str,
-        session: &str,
+        name: &str,
+        since: u64,
         now: u64,
-    ) -> Result<Vec<TakenBack>, PasswordError> {
-        let names: Vec<String> = {
-            let holders = self.holders.read().unwrap_or_else(PoisonError::into_inner);
-            holders.keys().cloned().collect()
-        };
-        let mut taken = Vec::new();
-        for name in names {
-            let Some(kept) = self.kept(&name).await? else {
-                continue;
-            };
-            if kept.session.as_deref() != Some(session) {
-                continue;
-            }
-            // Gone first: a log that fails gives nobody their way in back.
-            self.state.delete(&format!("{PREFIX}{name}")).await?;
-            self.holders
-                .write()
-                .unwrap_or_else(PoisonError::into_inner)
-                .remove(&name);
-            self.record(by, TAKEN_BACK_ACTION, &name, now).await?;
-            taken.push(TakenBack {
-                name,
-                set_at: kept.set_at,
-            });
+    ) -> Result<(bool, Result<(), PasswordError>), PasswordError> {
+        let from = self.kept(name).await?.and_then(|kept| kept.from);
+        if !from.is_some_and(|from| from >= since) {
+            return Ok((false, Ok(())));
         }
-        Ok(taken)
+        self.drop_one(name).await?;
+        let recorded = self.record(by, TAKEN_BACK_ACTION, name, now).await;
+        Ok((true, recorded.map_err(PasswordError::from)))
+    }
+
+    async fn drop_one(&self, name: &str) -> Result<(), PasswordError> {
+        self.state.delete(&format!("{PREFIX}{name}")).await?;
+        self.holders
+            .write()
+            .unwrap_or_else(PoisonError::into_inner)
+            .remove(name);
+        Ok(())
     }
 
     async fn record(
@@ -470,14 +504,26 @@ mod tests {
         let store = Arc::<MemoryStore>::default();
         let passwords = passwords(&store);
         assert!(!passwords.any());
-        assert!(!passwords.right(Some(ANA), GOOD, "p", 1).await.unwrap());
+        assert!(passwords
+            .right(Some(ANA), GOOD, "p", 1)
+            .await
+            .unwrap()
+            .is_none());
         passwords.set("ana", ANA, GOOD, None, 1).await.unwrap();
         assert!(passwords.any() && passwords.has(ANA));
-        assert!(passwords.right(Some(ANA), GOOD, "p", 1).await.unwrap());
+        assert!(passwords
+            .right(Some(ANA), GOOD, "p", 1)
+            .await
+            .unwrap()
+            .is_some());
         for wrong in ["", "a long walk", "A long walk home", "a long walk home "] {
-            assert!(!passwords.right(Some(ANA), wrong, "p", 1).await.unwrap());
+            assert!(passwords
+                .right(Some(ANA), wrong, "p", 1)
+                .await
+                .unwrap()
+                .is_none());
         }
-        assert!(!passwords.right(None, GOOD, "p", 1).await.unwrap());
+        assert!(passwords.right(None, GOOD, "p", 1).await.unwrap().is_none());
         // Kept as a hash, and read again after a restart.
         let kept = store.get("password/ana").await.unwrap().unwrap();
         let kept = String::from_utf8(kept).unwrap();
@@ -489,13 +535,21 @@ mod tests {
         assert!(!after.has(ANA));
         after.load().await.unwrap();
         assert!(after.has(ANA));
-        assert!(after.right(Some(ANA), GOOD, "p", 2).await.unwrap());
+        assert!(after
+            .right(Some(ANA), GOOD, "p", 2)
+            .await
+            .unwrap()
+            .is_some());
         // Changed: the one before opens nothing.
         after
             .set("ana", ANA, "another long walk", None, 3)
             .await
             .unwrap();
-        assert!(!after.right(Some(ANA), GOOD, "p", 3).await.unwrap());
+        assert!(after
+            .right(Some(ANA), GOOD, "p", 3)
+            .await
+            .unwrap()
+            .is_none());
     }
 
     #[tokio::test]
@@ -508,7 +562,11 @@ mod tests {
             ..ANA
         };
         assert!(!passwords.has(another));
-        assert!(!passwords.right(Some(another), GOOD, "p", 1).await.unwrap());
+        assert!(passwords
+            .right(Some(another), GOOD, "p", 1)
+            .await
+            .unwrap()
+            .is_none());
     }
 
     #[tokio::test]
@@ -521,13 +579,25 @@ mod tests {
                 .count("place a", Some("user ana"), 100)
                 .expect("within the limit");
         }
-        assert!(!passwords.right(Some(ANA), "wrong", "a", 100).await.unwrap());
+        assert!(passwords
+            .right(Some(ANA), "wrong", "a", 100)
+            .await
+            .unwrap()
+            .is_none());
         // Not even the right one, and it is said for how long.
         let refused = passwords.right(Some(ANA), GOOD, "a", 160).await;
         assert_eq!(refused, Err(PasswordError::TooMany { wait: 540 }));
         // Somewhere else goes on, and so does this address later.
-        assert!(passwords.right(Some(ANA), GOOD, "b", 160).await.unwrap());
-        assert!(passwords.right(Some(ANA), GOOD, "a", 700).await.unwrap());
+        assert!(passwords
+            .right(Some(ANA), GOOD, "b", 160)
+            .await
+            .unwrap()
+            .is_some());
+        assert!(passwords
+            .right(Some(ANA), GOOD, "a", 700)
+            .await
+            .unwrap()
+            .is_some());
     }
 
     #[test]
@@ -592,34 +662,44 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn undoing_a_device_takes_back_what_it_chose_and_nothing_else() {
+    async fn what_was_chosen_since_is_taken_back_and_nothing_older() {
         let store = Arc::<MemoryStore>::default();
         let passwords = passwords(&store);
-        let bo = Holder { name: "bo", ..ANA };
-        passwords
-            .set("ana", ANA, GOOD, Some("s1"), 5)
-            .await
-            .unwrap();
-        passwords.set("bo", bo, GOOD, Some("s2"), 6).await.unwrap();
-        let taken = passwords.take_back("ops", "s1", 9).await.unwrap();
-        assert_eq!(
-            taken,
-            [TakenBack {
-                name: "ana".into(),
-                set_at: 5
-            }]
-        );
-        assert!(!passwords.has(ANA) && passwords.has(bo));
-        assert!(!passwords.right(Some(ANA), GOOD, "p", 9).await.unwrap());
-        assert!(store.get("password/ana").await.unwrap().is_none());
-        // Chosen again by the server's own command: no session takes it.
-        passwords.set("server", ANA, GOOD, None, 10).await.unwrap();
-        assert_eq!(passwords.take_back("ops", "s1", 11).await.unwrap(), []);
-        assert!(passwords.has(ANA));
+        let take = |since| passwords.take_back("ops", "ana", since, 90);
+        // From a session as old as the approval, or younger.
+        for from in [50, 51] {
+            passwords
+                .set("ana", ANA, GOOD, Some(from), 60)
+                .await
+                .unwrap();
+            assert_eq!(take(50).await.unwrap(), (true, Ok(())));
+            assert!(!passwords.has(ANA));
+            let right = passwords.right(Some(ANA), GOOD, "p", 91).await.unwrap();
+            assert!(right.is_none() && store.get("password/ana").await.unwrap().is_none());
+            assert_eq!(take(50).await.unwrap(), (false, Ok(())), "once");
+        }
+        // From an older one, or by the server's own command: it stays.
+        for from in [Some(49), None] {
+            passwords.set("x", ANA, GOOD, from, 60).await.unwrap();
+            assert_eq!(take(50).await.unwrap(), (false, Ok(())));
+            assert!(passwords.has(ANA));
+        }
         let events = AuditLog::recent(&*store, 10).await.unwrap();
         assert!(events
             .iter()
             .any(|event| event.action == TAKEN_BACK_ACTION && event.actor == "ops"));
+    }
+
+    #[tokio::test]
+    async fn a_password_withdrawn_is_the_one_that_was_set_and_no_other() {
+        let store = Arc::<MemoryStore>::default();
+        let passwords = passwords(&store);
+        let first = passwords.set("ana", ANA, GOOD, None, 1).await.unwrap();
+        let second = passwords.set("ana", ANA, GOOD, None, 2).await.unwrap();
+        passwords.withdraw("ana", &first, 3).await.unwrap();
+        assert!(passwords.has(ANA), "another was set meanwhile");
+        passwords.withdraw("ana", &second, 3).await.unwrap();
+        assert!(!passwords.has(ANA));
     }
 
     #[tokio::test]

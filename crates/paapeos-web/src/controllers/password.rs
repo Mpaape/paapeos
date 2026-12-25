@@ -80,20 +80,21 @@ async fn open(state: &Shared, typed: Typed<'_>) -> Result<(Principal, Collected)
             PasswordError::TooMany { wait } => Refused::TooMany(wait),
             _ => Refused::Unavailable,
         })?;
-    let Some(person) = person else {
+    let Some((person, checked)) = person else {
         state.auth.refused_sign_in(typed.place).await;
         return Err(Refused::Wrong);
     };
     let opened = state
         .auth
-        .open_for(&person, typed.kind, typed.device, typed.remember)
+        .open_for(&person, &checked, typed.kind, typed.device, typed.remember)
         .await
         .map_err(|error| match error {
             OpenError::Sessions(SessionError::TooMany { .. } | SessionError::Full) => {
                 Refused::TooMany(60)
             }
             _ => Refused::Unavailable,
-        })?;
+        })?
+        .ok_or(Refused::Wrong)?;
     let principal = Principal {
         name: person.name,
         role: person.role,
