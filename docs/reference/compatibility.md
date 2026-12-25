@@ -88,6 +88,7 @@ minor versions.
 | `docs` | the reference at `/api/v1/docs` and as MCP resources |
 | `events` | the event log, the stream and notifications |
 | `mcp` | MCP at `/mcp` |
+| `password` | signing in with a name and a password, `/api/v1/session/password`; only while some user has one |
 | `pool` | the machine pool and the agent protocol |
 | `schema` | the JSON Schema at `/api/v1/schema` |
 | `sections` | sections as data, `/api/v1/sections` |

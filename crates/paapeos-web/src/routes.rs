@@ -5,8 +5,9 @@
 use crate::controllers::{
     actions, api, applications, apps, catalog, comms, contract, credentials, device, files,
     forward_auth, games, gaming, home, install, mcp, media_catalog, media_requests,
-    media_subtitles, media_titles, media_watch, messages, network, pages, personal, pool, projects,
-    reports, security, session, settings_pages, sso, study, system, topology, updates, workloads,
+    media_subtitles, media_titles, media_watch, messages, network, pages, password, personal, pool,
+    projects, reports, security, session, settings_pages, sso, study, system, topology, updates,
+    workloads,
 };
 use crate::shell;
 use crate::Shared;
@@ -1011,8 +1012,24 @@ fn core_catalog() -> Vec<Route> {
             "POST",
             "/login",
             Page,
-            "Sign in form (token, next, remember): sets an HttpOnly session cookie",
+            "Sign in form (name and password, or token; next, remember): sets an HttpOnly session cookie",
             || post(session::login),
+        )
+        .with(Access::Public),
+        route(
+            "GET",
+            "/password",
+            Page,
+            "Where a signed-in user chooses their password (ADR 89)",
+            || get(password::password_page),
+        )
+        .with(Access::Public),
+        route(
+            "POST",
+            "/password",
+            Page,
+            "Keeps the new password of the signed-in user (form: csrf, current, password, next); same site only",
+            || post(password::choose_password),
         )
         .with(Access::Public),
         route(
@@ -1483,6 +1500,14 @@ fn core_catalog() -> Vec<Route> {
             || get(settings_pages::api_history),
         )
         .with(Access::Act),
+        route(
+            "POST",
+            "/api/v1/session/password",
+            Api,
+            "Sign in on a program with a name and a password ({name, password, device}): a credential of its own, as an approved device collects (ADR 89)",
+            || post(password::api_sign_in),
+        )
+        .with(Access::Public),
         route(
             "GET",
             "/api/v1/sessions",

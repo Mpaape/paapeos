@@ -10,6 +10,7 @@
 //! every page works without it.
 
 pub(crate) mod known;
+pub(crate) mod password;
 
 use crate::auth::{CommandLine, Door, Installation, ProviderSession, DEVICE_LOGIN_PATH};
 use crate::controllers::device::{ADMINISTRATOR_PATH, APPROVE_PATH};
@@ -41,6 +42,8 @@ pub(crate) enum Frame {
     Base,
     /// A sentence, a label and a command.
     Line,
+    /// Two fields.
+    Fields,
     /// What asks, for whom, and how to answer.
     Asks,
     /// Several commands.
@@ -54,6 +57,7 @@ impl Frame {
         match self {
             Frame::Base => "base",
             Frame::Line => "with-line",
+            Frame::Fields => "fields",
             Frame::Asks => "asks",
             Frame::Tall => "tall",
             Frame::Form => "form",
@@ -300,6 +304,11 @@ pub(crate) struct SignIn<'a> {
     pub(crate) remembers: bool,
     /// Whether a browser may be let in from another device.
     pub(crate) by_device: bool,
+    /// Whether some user has a password: a name and a password are asked
+    /// first (ADR 89).
+    pub(crate) by_password: bool,
+    /// Seconds to wait, when the problem is too many attempts.
+    pub(crate) wait: Option<u64>,
     /// The way the reader chose.
     pub(crate) with: With,
     /// What went wrong, by its text key.
@@ -335,6 +344,7 @@ impl SignIn<'_> {
     fn wrong(&self, cx: &Ctx, key: &str) -> String {
         cx.t(key)
             .replace("{provider}", self.provider.unwrap_or_default())
+            .replace("{wait}", &password::minutes(self.wait.unwrap_or_default()))
     }
 }
 
@@ -389,6 +399,9 @@ pub(crate) fn sign_in(cx: &Ctx, page: &SignIn) -> Html {
         };
         return gate(cx, &page.moon(), None, &panel);
     }
+    if page.by_password && page.with == With::Any && !matches!(page.door, Door::Setup { .. }) {
+        return with_password(cx, page);
+    }
     match page.door {
         Door::Setup { registered } => setup(cx, page, registered),
         Door::NoApprover if page.with == With::Any => {
@@ -414,6 +427,58 @@ pub(crate) fn sign_in(cx: &Ctx, page: &SignIn) -> Html {
         }
         Door::NoApprover | Door::Ordinary => ordinary(cx, page, &said),
     }
+}
+
+/// A name and a password, and below them the ways of who has none or forgot
+/// it (ADR 89).
+fn with_password(cx: &Ctx, page: &SignIn) -> Html {
+    let application = crate::controllers::forward_auth::application_of(cx.forward_auth, page.next);
+    let title = match application {
+        Some(app) => cx.t("auth.continue_to").replace("{app}", app.shown()),
+        None => cx.t("auth.title").to_string(),
+    };
+    let form = "by-password";
+    let wrong = page.problem == Some("auth.wrong_password");
+    let panel = Panel {
+        title: &title,
+        close: None,
+        frame: Frame::Fields,
+        zone: html! {
+            @if let Some(app) = application {
+                p class="fact" { span { (cx.t("auth.address")) } b { (app.host) } }
+            }
+            @match (page.problem, page.notice) {
+                (Some(key), _) => { (problem(&page.wrong(cx, key))) },
+                (None, Some(key)) => { p role="status" { (lines(cx.t(key))) } },
+                (None, None) => {},
+            }
+            form id=(form) method="post" action="/login" {
+                input type="hidden" name="next" value=(page.next);
+                @if page.remembers { input type="hidden" name="remember" value="on"; }
+                label class="field" {
+                    input name="name" type="text" required maxlength=(NAME_MAX) autocomplete="username" autocapitalize="none" spellcheck="false" enterkeyhint="next" value=(page.name) aria-invalid=[wrong.then_some("true")];
+                    span { (cx.t("auth.name")) }
+                }
+                (password::secret_field(cx, "password", cx.t("auth.password"), false, wrong, true))
+            }
+        },
+        acts: html! {
+            button type="submit" form=(form) class="button primary" { (cx.t("auth.title")) }
+            @if let Some(provider) = page.provider {
+                form method="post" action="/login/sso" {
+                    input type="hidden" name="next" value=(page.next);
+                    @if page.other_account { input type="hidden" name="choose" value="on"; }
+                    @if page.remembers { input type="hidden" name="remember" value="on"; }
+                    button type="submit" class="button" { (cx.t("auth.with_provider").replace("{provider}", provider)) }
+                }
+            }
+            @if page.by_device {
+                (link(&onward("/login?with=device", page.next), cx.t("auth.with_device"), false))
+            }
+        },
+        last: Some(ways(cx, page)),
+    };
+    gate(cx, &page.moon(), None, &panel)
 }
 
 fn ordinary(cx: &Ctx, page: &SignIn, said: &dyn Fn(Html) -> Html) -> Html {
@@ -469,7 +534,7 @@ fn ordinary(cx: &Ctx, page: &SignIn, said: &dyn Fn(Html) -> Html) -> Html {
             }
         },
         last: Some(html! {
-            @if page.provider.is_some() {
+            @if page.provider.is_some() || page.by_password {
                 (back(cx, &onward("/login", page.next)))
                 (with_token(cx, page.next))
             } @else {
