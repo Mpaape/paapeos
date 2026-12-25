@@ -4424,6 +4424,7 @@ fn a_home_lets_devices_and_users_in_and_comes_back_with_one_gesture() {
         }
         if phone {
             stands_on_its_measures(&mut home);
+            the_first_hint_is_whole(&mut home);
         }
         walk_a_request(&mut home, &mut other, &lab.url, (width, height), phone);
         walk_another_device(&mut home, &mut other, (width, height));
@@ -4449,6 +4450,29 @@ fn stands_on_its_measures(home: &mut Browser) {
         let wanted = format!("[24,24,24,24,24,24,56,{group},72,true,true]");
         assert_eq!(home.eval(measured), wanted.as_str(), "{width} by {height}");
         home.shot(&format!("{width}x{height}-home"));
+    }
+}
+
+/// The hint of the first run takes two lines on a phone: it stands between the
+/// groups and the dock, which covers none of it.
+fn the_first_hint_is_whole(home: &mut Browser) {
+    for (width, height) in [(390, 844), (360, 740)] {
+        home.emulate(width, height, true, false);
+        home.eval_unless_it_left(
+            "(localStorage.removeItem('paapeos.shell.hint'), location.reload())",
+        );
+        home.wait_for(
+            "the hint of the first run",
+            "window.paapeosShell && paapeosShell.addDevice && document.querySelector('#hint').offsetHeight > 0",
+        );
+        let stands = home.eval(
+            "(() => { const r = q => document.querySelector(q).getBoundingClientRect(); \
+             const hint = r('#hint'); \
+             return JSON.stringify([hint.top >= r('#pages').bottom, hint.bottom <= r('#dock').top, \
+               hint.left >= 0 && hint.right <= innerWidth]); })()",
+        );
+        assert_eq!(stands, "[true,true,true]", "{width} by {height}");
+        home.shot(&format!("{width}x{height}-first-hint"));
     }
 }
 
