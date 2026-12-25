@@ -38,7 +38,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Add device**: an icon in the top bar of the home shows the server's address as a QR code. The new device asks by itself, and its code is typed in the same panel.
 - **Invite user**: a name, a role and one button. A member's invitation is a link to send, good for 24 hours; an administrator's or a viewer's is a QR code on your screen, good for 10 minutes. Whoever opens it reads their own name and presses **Sign in**.
 - **Approve from the server** stands wherever somebody may wait in vain, on the local network: on the sign-in page, on the page that nobody answered and on the one that expired. Whoever lost every signed-in device finds there the line to run.
-- **Google's own button** on the sign-in page of a server that signs in with Google.
 - `paaped --check` notes what a right configuration does more than before: that plain http is refused, and that the server keeps its Android application. `paaped approve` says how many users there are and whether a device of theirs is signed in.
 
 ### Changed

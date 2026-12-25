@@ -40,9 +40,10 @@ the ASCII letters alone: a letter of another script never becomes one of
 another person's address. One address belongs to one person.
 
 **The provider's adapter says how its button is drawn**, where the provider
-prescribes it: the name on it, its mark and its letter. Google's is the white
-one of its own rules, for the issuer `https://accounts.google.com` alone. Any
-other keeps the look of this server's buttons.
+prescribes it: the name on it, its mark and its letter, served from this
+server. No adapter prescribes one yet: Google's needs the files of its own
+package. Until then, and for any other provider, the button has the look of
+this server's.
 
 **The first verified sign-in binds the subject, and from then on the subject
 counts.** Once every check of ADR 17 has passed, who the sign-in is, is

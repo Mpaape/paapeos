@@ -10,7 +10,7 @@
 use crate::http::{self, HttpSettings};
 use paapeos_core::async_trait;
 use paapeos_core::identity::{
-    Claims, CodeExchange, IdentityProvider, JwkSet, ProviderButton, ProviderMetadata, TokenResponse,
+    Claims, CodeExchange, IdentityProvider, JwkSet, ProviderMetadata, TokenResponse,
 };
 use paapeos_core::ports::{ProviderError, ProviderResult};
 use reqwest::Client;
@@ -89,10 +89,6 @@ fn oauth_error(body: &str) -> Option<String> {
 
 #[async_trait]
 impl IdentityProvider for OidcHttp {
-    fn button(&self, issuer: &str) -> Option<ProviderButton> {
-        crate::google::button(issuer)
-    }
-
     async fn metadata(&self, issuer: &str) -> ProviderResult<ProviderMetadata> {
         let body =
             http::json_capped(self.client.get(discovery_url(issuer)), NAME, MAX_ANSWER).await?;
