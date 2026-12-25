@@ -3031,7 +3031,7 @@ fn walk_letting_in(
     tap_on(browser, &format!("document.querySelector('{right}')"));
     browser.wait_for(
         "the approval",
-        "document.querySelector('h1').textContent === 'Acesso aprovado'",
+        "document.querySelector('h1')?.textContent === 'Acesso aprovado'",
     );
     let who = browser.eval("document.querySelector('.zone').textContent");
     assert!(who.as_str().is_some_and(|who| who.contains(&name)), "{who}");
@@ -4178,7 +4178,7 @@ fn walk_a_request(
     other.wait_for(
         "that it is out",
         "location.pathname === '/login' && document.querySelector('h1') \
-         && document.querySelector('h1').textContent === 'Acesso removido'",
+         && document.querySelector('h1')?.textContent === 'Acesso removido'",
     );
     other.shot(&format!("{}-removed", size.0));
 }
@@ -4247,7 +4247,7 @@ fn walk_an_invitation(home: &mut Browser, other: &mut Browser, size: (u32, u32))
     other.open(&link);
     other.wait_for(
         "their own name",
-        &format!("document.querySelector('h1') && document.querySelector('h1').textContent === 'Convite para {name}'"),
+        &format!("document.querySelector('h1') && document.querySelector('h1')?.textContent === 'Convite para {name}'"),
     );
     assert_eq!(
         other.eval("location.hash"),
@@ -4279,7 +4279,7 @@ fn walk_out_and_back(home: &mut Browser, size: (u32, u32)) {
     home.wait_for(
         "who signed out here",
         "document.readyState === 'complete' && document.querySelector('h1') \
-         && document.querySelector('h1').textContent === 'Sessão encerrada'",
+         && document.querySelector('h1')?.textContent === 'Sessão encerrada'",
     );
     let shown = home.eval("document.querySelector('main').innerText");
     let shown = shown.as_str().unwrap_or_default();
