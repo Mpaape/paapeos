@@ -67,11 +67,17 @@ class Node:
         return f"{self.kind} [{self.left},{self.top}][{self.right},{self.bottom}] {self.text or self.name!r}"
 
 
+# What uiautomator said the last time it gave no tree.
+UNREAD = ""
+
+
 def look():
     """What is on the screen now; empty while one page gives way to another."""
+    global UNREAD
     said = adb("exec-out", "uiautomator dump /dev/tty")
     begins, ends = said.find("<?xml"), said.rfind("</hierarchy>")
     if begins < 0 or ends < 0:
+        UNREAD = said.strip()
         return []
     return [Node(node) for node in ET.fromstring(said[begins : ends + len("</hierarchy>")]).iter("node")]
 
@@ -439,6 +445,10 @@ def first_start(w):
     field, button = until("the question of the server", w.address)
     inside(field, button, find(look(), w.t("programs.certificate")))
     w.picture("first-start")
+    # As a person can ask in the settings. A runner draws without a graphics
+    # card: with the rain on, the telephone is never idle, and is not read.
+    for scale in ("window_animation_scale", "transition_animation_scale", "animator_duration_scale"):
+        shell(f"settings put global {scale} 0")
 
 
 @step("the address, with a certificate this telephone does not know")
@@ -695,7 +705,7 @@ def walk():
                 sys.exit(GONE)
             w.picture("FAILED")
             screen = "\n".join(f"      {node}" for node in look() if node.text or node.name or node.kind == "EditText")
-            print(f"   in front: {front()}; on the screen:\n{screen}", flush=True)
+            print(f"   in front: {front()}; on the screen:\n{screen or UNREAD}", flush=True)
             sys.exit(f"::error::phone: step {number}, {name}: {error}")
         print(f"   {time.monotonic() - began:.0f} s", flush=True)
 
