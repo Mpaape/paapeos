@@ -388,6 +388,48 @@ async fn a_device_with_less_than_its_user_never_chooses_their_password() {
             assert_eq!(tried.status, StatusCode::UNAUTHORIZED, "{why}");
             let kept = types(&server, NEAR, "phone", "the one they have").await;
             assert_eq!(kept.status == StatusCode::SEE_OTHER, has, "{why}");
+        }
+    }
+}
+
+/// Undoing an approval undoes the way in that its device made for itself.
+#[tokio::test]
+async fn an_undone_device_keeps_no_password_and_nothing_opened_with_it() {
+    let store = Arc::new(MemoryStore::default());
+    let server = lab(&store).await;
+    let (phone, _) = sign_in(&server, OPERATOR, PHONE, true).await;
+    let home = Home::of(&server, &phone).await;
+    give(&server, "bo", "the one of bo").await;
+    let [ana, sent_to, id] = let_in(&server, &home, "ana", serde_json::json!({})).await;
+    // A member is offered one on the first day: it is no more than they are.
+    assert!(sent_to.starts_with("/password?next="), "{sent_to}");
+    let (_, sent) = chooses(&server, &ana, "password=a+long+walk+home&next=/").await;
+    assert_eq!(sent.status, StatusCode::SEE_OTHER, "{}", sent.body);
+    // On that day another one asks for the one they have, however fresh.
+    let (shown, sent) = chooses(&server, &ana, "password=another+long+walk").await;
+    assert!(shown.body.contains("name=\"current\""), "{}", shown.body);
+    assert_eq!(sent.status, StatusCode::UNPROCESSABLE_ENTITY);
+    let elsewhere = types(&server, "10.0.0.9:4000", "ana", GOOD).await;
+    let (elsewhere, _) = elsewhere.cookie(auth::SESSION_COOKIE).expect("in");
+    let of_bo = types(&server, "10.0.0.9:4000", "bo", "the one of bo").await;
+    let (of_bo, _) = of_bo.cookie(auth::SESSION_COOKIE).expect("in");
+
+    let undo = format!("/api/v1/device/approvals/{id}/undo");
+    let undone = home.ask("POST", &undo, serde_json::json!({})).await;
+    assert_eq!(undone.status, StatusCode::OK, "{}", undone.body);
+    for (cookie, status) in [
+        (&ana, StatusCode::UNAUTHORIZED),
+        (&elsewhere, StatusCode::UNAUTHORIZED),
+        (&of_bo, StatusCode::OK),
+        (&phone, StatusCode::OK),
+    ] {
+        assert_eq!(whoami(&server, ("cookie", cookie)).await.status, status);
+    }
+    let again = types(&server, NEAR, "ana", GOOD).await;
+    assert_eq!(again.status, StatusCode::UNAUTHORIZED);
+    let bo = types(&server, NEAR, "bo", "the one of bo").await;
+    assert_eq!(bo.status, StatusCode::SEE_OTHER);
+}
 
 /// Ten attempts from one address: the one of the connection, whatever a header
 /// says, and the network of an IPv6 one.
@@ -481,44 +523,6 @@ async fn the_current_password_is_asked_a_quarter_of_an_hour_after_signing_in() {
         }
     }
 }
-
-/// Undoing an approval undoes the way in that its device made for itself.
-#[tokio::test]
-async fn an_undone_device_keeps_no_password_and_nothing_opened_with_it() {
-    let store = Arc::new(MemoryStore::default());
-    let server = lab(&store).await;
-    let (phone, _) = sign_in(&server, OPERATOR, PHONE, true).await;
-    let home = Home::of(&server, &phone).await;
-    give(&server, "bo", "the one of bo").await;
-    let [ana, sent_to, id] = let_in(&server, &home, "ana", serde_json::json!({})).await;
-    // A member is offered one on the first day: it is no more than they are.
-    assert!(sent_to.starts_with("/password?next="), "{sent_to}");
-    let (_, sent) = chooses(&server, &ana, "password=a+long+walk+home&next=/").await;
-    assert_eq!(sent.status, StatusCode::SEE_OTHER, "{}", sent.body);
-    // On that day another one asks for the one they have, however fresh.
-    let (shown, sent) = chooses(&server, &ana, "password=another+long+walk").await;
-    assert!(shown.body.contains("name=\"current\""), "{}", shown.body);
-    assert_eq!(sent.status, StatusCode::UNPROCESSABLE_ENTITY);
-    let elsewhere = types(&server, "10.0.0.9:4000", "ana", GOOD).await;
-    let (elsewhere, _) = elsewhere.cookie(auth::SESSION_COOKIE).expect("in");
-    let of_bo = types(&server, "10.0.0.9:4000", "bo", "the one of bo").await;
-    let (of_bo, _) = of_bo.cookie(auth::SESSION_COOKIE).expect("in");
-
-    let undo = format!("/api/v1/device/approvals/{id}/undo");
-    let undone = home.ask("POST", &undo, serde_json::json!({})).await;
-    assert_eq!(undone.status, StatusCode::OK, "{}", undone.body);
-    for (cookie, status) in [
-        (&ana, StatusCode::UNAUTHORIZED),
-        (&elsewhere, StatusCode::UNAUTHORIZED),
-        (&of_bo, StatusCode::OK),
-        (&phone, StatusCode::OK),
-    ] {
-        assert_eq!(whoami(&server, ("cookie", cookie)).await.status, status);
-    }
-    let again = types(&server, NEAR, "ana", GOOD).await;
-    assert_eq!(again.status, StatusCode::UNAUTHORIZED);
-    let bo = types(&server, NEAR, "bo", "the one of bo").await;
-    assert_eq!(bo.status, StatusCode::SEE_OTHER);
 
 /// A program of hers, the token of an administrator and whoever is not at the
 /// server set nobody's password.
