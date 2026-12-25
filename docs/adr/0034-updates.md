@@ -1,6 +1,6 @@
 # 34. Updates: what is installed, what is newer, what is vulnerable, fixed by policy
 
-Date: 2026-12-17. Status: proposed.
+Date: 2026-12-17. Status: proposed, amended by [ADR 91](0091-packages-and-images.md) (the client of container registries serves the packages too).
 
 ## Context
 
