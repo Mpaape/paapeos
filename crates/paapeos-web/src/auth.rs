@@ -1685,7 +1685,7 @@ impl Auth {
         from: &str,
         code: &str,
         asked: Asked<'_>,
-    ) -> Result<(), DeviceLoginError> {
+    ) -> Result<Option<Admitted>, DeviceLoginError> {
         let Asked {
             role,
             remember,
@@ -3349,7 +3349,6 @@ impl Auth {
         devices
             .decide_named(&approver, code, decision, name, time::now_unix())
             .await
-            .map(|()| None)
             .map_err(DeviceLoginError::Refused)
     }
 

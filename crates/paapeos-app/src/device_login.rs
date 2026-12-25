@@ -513,7 +513,8 @@ pub enum Decision {
     Deny,
 }
 
-/// A device let in for a person (ADR 44): what the person is told.
+/// A device that was let in: what the person it signs in as, and every
+/// administrator, are told of it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Admitted {
     /// Whom it signs in as.
@@ -524,6 +525,8 @@ pub struct Admitted {
     pub device: String,
     /// The approver's device, by its rough name.
     pub from: String,
+    /// The approval, by the id that undoes it.
+    pub approval: String,
 }
 
 /// The person and proof generation for a device admission, with its
@@ -1661,6 +1664,7 @@ impl DeviceLogins {
             by: SERVER.to_string(),
             device,
             from: SERVER.to_string(),
+            approval: pending.id.clone(),
         })
     }
 
@@ -1809,7 +1813,8 @@ impl DeviceLogins {
         decision: Decision,
         now: u64,
     ) -> Result<(), DeviceError> {
-        self.decide_named(by, code, decision, None, now).await
+        let decided = self.decide_named(by, code, decision, None, now).await;
+        decided.map(|_| ())
     }
 
     /// As [`DeviceLogins::decide`], giving an approved program `name`: it
@@ -1817,7 +1822,8 @@ impl DeviceLogins {
     /// programs approved by the same person are told apart in the audit
     /// log (ADR 22). Without a name, a program is called
     /// `<approver>/program-<8 hexadecimal digits of its request>`. A browser
-    /// is the approver themselves and takes no name.
+    /// is the approver themselves and takes no name. Returns what was let in;
+    /// `None` for a denial.
     ///
     /// # Errors
     ///
@@ -1831,7 +1837,7 @@ impl DeviceLogins {
         decision: Decision,
         name: Option<&str>,
         now: u64,
-    ) -> Result<(), DeviceError> {
+    ) -> Result<Option<Admitted>, DeviceError> {
         if !by.principal.role.for_people() {
             return Err(DeviceError::NotAllowed(format!(
                 "a {} may not approve or deny a device",
@@ -1932,8 +1938,18 @@ impl DeviceLogins {
         if matches!((&pending.state, &state), (State::Waiting, State::Denied)) {
             self.turn_away(&pending.place, now);
         }
+        let admitted = match &state {
+            State::Approved(grant) => Some(Admitted {
+                person: grant.principal.name.clone(),
+                by: by.principal.name.clone(),
+                device: pending.describe(),
+                from: by.device.clone(),
+                approval: pending.id.clone(),
+            }),
+            _ => None,
+        };
         pending.state = state;
-        Ok(())
+        Ok(admitted)
     }
 
     /// Lets in the device waiting with `code` for `person`, of the roster's
@@ -2029,6 +2045,7 @@ impl DeviceLogins {
             by: by.principal.name.clone(),
             device,
             from: by.device.clone(),
+            approval: pending.id.clone(),
         };
         let text = notice
             .text

@@ -354,7 +354,6 @@ async fn every_administrator_is_told_who_was_let_in_and_can_undo_it() {
 
 /// Also of one given with a token over the API, as the command line does.
 #[tokio::test]
-#[ignore = "does not hold yet: this way of approving tells nobody"]
 async fn every_administrator_is_told_of_an_approval_with_a_token() {
     let lab = lab().await;
     for whom in [json!({ "role": "viewer" }), json!({ "person": "vic" })] {

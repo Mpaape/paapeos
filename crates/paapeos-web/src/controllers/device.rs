@@ -875,7 +875,7 @@ pub(crate) async fn api_approve(State(state): State<Shared>, request: Request) -
                 )))
             };
             match admitted {
-                Ok(_) => Ok(()),
+                Ok(admitted) => Ok(Some(admitted)),
                 Err(error) => {
                     let actor = state.auth.verify(&token).or(state
                         .auth
@@ -916,7 +916,15 @@ pub(crate) async fn api_approve(State(state): State<Shared>, request: Request) -
         }
     };
     match decided {
-        Ok(()) => Json(serde_json::json!({"approved":true})).into_response(),
+        Ok(admitted) => {
+            if let Some(one) = admitted {
+                let shown = state
+                    .auth
+                    .shown_name(paapeos_core::credentials::holder(&one.person));
+                tell_of_admission(&state, &shown, &one.by, &one.device, &one.approval).await;
+            }
+            Json(serde_json::json!({"approved":true})).into_response()
+        }
         Err(error) => refusal_of(&error),
     }
 }
