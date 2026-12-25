@@ -1335,6 +1335,20 @@ async fn a_picture_of_an_app_is_kept_nowhere_and_runs_nothing() {
     }
 }
 
+/// A body whose pieces come one after another and never all at once, as from a
+/// connection: a reader takes whatever is there.
+fn as_a_device_sends(body: &[u8]) -> Body {
+    let pieces = body.chunks(64 * 1024).map(<[u8]>::to_vec).enumerate();
+    let pieces = futures::stream::iter(pieces.collect::<Vec<_>>());
+    let coming = futures::StreamExt::then(pieces, |(at, piece)| async move {
+        if at > 0 {
+            tokio::task::yield_now().await;
+        }
+        Ok::<_, std::io::Error>(piece)
+    });
+    Body::from_stream(coming)
+}
+
 /// A form in parts, each `(name, file name, value)`.
 fn in_parts(parts: &[(&str, Option<&str>, &[u8])]) -> Vec<u8> {
     let mut body = Vec::new();
@@ -1363,7 +1377,7 @@ async fn a_form_with_a_file_works_without_a_script() {
         let request = Request::post("/actions/command")
             .header("cookie", &cookie)
             .header("content-type", "multipart/form-data; boundary=edge")
-            .body(Body::from(in_parts(parts)))
+            .body(as_a_device_sends(&in_parts(parts)))
             .unwrap();
         let (status, _, body) = answer(&lab, request).await;
         (status, String::from_utf8(body).unwrap())
