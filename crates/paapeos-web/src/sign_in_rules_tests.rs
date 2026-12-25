@@ -1075,7 +1075,6 @@ async fn signs_out(server: &Router, cookie: &str) -> Answer {
 /// copied or be revoked: what it approved ends with it then, whenever the
 /// device came for it.
 #[tokio::test]
-#[ignore = "does not hold yet: what was not collected at the sign-out is tied to nobody"]
 async fn what_a_signed_out_session_approved_ends_when_it_is_revoked() {
     for collected_first in [true, false] {
         let lab = lab().await;

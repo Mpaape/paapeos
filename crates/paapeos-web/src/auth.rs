@@ -2211,6 +2211,21 @@ impl Auth {
         }
     }
 
+    /// The same for the session `id` that let a device in: one that signed
+    /// out, and that its browser may open again, still stands for it.
+    async fn session_kept(&self, id: &str, now: u64) -> bool {
+        let Some(sessions) = self.sessions.as_ref() else {
+            return false;
+        };
+        match sessions.kept(id, now).await {
+            Ok(kept) => kept.is_some_and(|record| self.still_valid(&record, now).is_ok()),
+            Err(error) => {
+                report(&error);
+                false
+            }
+        }
+    }
+
     /// Whether the token `record` was opened with is still configured, with
     /// the same role (or the sign-in with the provider it came from is
     /// still trusted at `now`): the principal it gives now, or why not.
@@ -2524,12 +2539,10 @@ impl Auth {
 
     /// Signs the holder of the session `id` out of this browser. A remembered
     /// one is locked, and the cookie to send holds the only secret that opens
-    /// it again; any other ends, and there is none.
+    /// it again: it is kept, and what it approved still ends with it when it
+    /// is revoked. Any other ends, and there is none.
     pub(crate) async fn sign_out(&self, id: &str) -> Option<SessionCookie> {
         let sessions = self.sessions.as_ref()?;
-        if let Some(devices) = &self.devices {
-            devices.signed_out(id).await;
-        }
         let now = time::now_unix();
         let Ok(fresh) = random_hex::<32>() else {
             // Nothing to lock it with: it ends.
@@ -2545,7 +2558,12 @@ impl Auth {
                 max_age: expires_at.saturating_sub(now),
                 persistent: true,
             }),
-            Ok(SignedOut::Ended) => None,
+            Ok(SignedOut::Ended) => {
+                if let Some(devices) = &self.devices {
+                    devices.signed_out(id).await;
+                }
+                None
+            }
             Err(error) => {
                 report(&error);
                 None
@@ -3564,11 +3582,11 @@ impl Auth {
             Poll::Approved(grant) => grant,
         };
         // What a session approved ends with it when it is revoked, found
-        // copied or ended by the provider, collected or not. A signed-out
-        // approver is not named any more, and a token's origin is checked
+        // copied or ended by the provider, collected or not. One that signed
+        // out for good is not named any more, and a token's origin is checked
         // when the session is used.
         if let Some(session) = grant.approved_by.as_deref().filter(|by| !by.contains(':')) {
-            if !self.session_live(session, now).await {
+            if !self.session_kept(session, now).await {
                 devices.approver_gone(&collecting, now).await;
                 return Ok(Collected::Denied);
             }
