@@ -13,7 +13,8 @@ async fn ask_as(server: &Router, device: &str, person: &str) -> Value {
         "192.168.1.20:40000",
         "POST",
         "/api/v1/device/code",
-        &[FORM, ("host", "lab.test"), ("x-forwarded-proto", "https")],
+        // No header of a proxy's: with one, what asks could be anywhere.
+        &[FORM, ("host", "lab.test")],
         &format!(
             "client_id=paapeos-cli&device_name={}&name={}",
             percent_encode(device),

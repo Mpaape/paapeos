@@ -873,7 +873,7 @@ impl Sessions {
             record.locked_at.is_some()
                 && !record.undone
                 && now < self.policy.ends_at(record)
-                && holds(&record, presented, now)
+                && holds(record, presented, now)
         }))
     }
 
@@ -1876,7 +1876,12 @@ mod tests {
             .open(new("old", 1, phone(), true), 0)
             .await
             .unwrap();
-        assert!(lab.sessions.list(&phone(), 90 * DAY).await.unwrap() == []);
+        assert!(lab
+            .sessions
+            .list(&phone(), 90 * DAY)
+            .await
+            .unwrap()
+            .is_empty());
         assert_eq!(lab.sessions.kept("old", 90 * DAY).await.unwrap(), None);
     }
 
