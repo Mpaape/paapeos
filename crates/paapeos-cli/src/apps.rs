@@ -699,7 +699,8 @@ fn event_line(event: &Event) -> Line {
                 _ => Role::Plain,
             },
         ),
-        EventKind::DeviceAdmitted { subject, text, .. } => {
+        EventKind::DeviceAdmitted { subject, text, .. }
+        | EventKind::PasswordChanged { subject, text, .. } => {
             (format!("{} · {}", clean(subject), clean(text)), Role::Warn)
         }
         EventKind::DeviceAsking { text, .. } => (clean(text), Role::Warn),

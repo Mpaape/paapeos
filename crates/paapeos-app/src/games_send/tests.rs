@@ -142,6 +142,7 @@ fn television(id: &str, name: &str, who: &str) -> SessionRecord {
         locked_at: None,
         approval: None,
         password_of: None,
+        unproven: false,
         undone: false,
         never_approves: false,
         secrets: SessionSecrets::new(SecretDigest([1; 32]), 0),

@@ -5,12 +5,13 @@
 #   paapeos-android-VERSION-x86_64-unsigned.apk
 # sign.sh makes of them what a telephone installs. Needs Linux on x86-64,
 # rustup, a JDK 17 and Android's command-line tools (ANDROID_HOME); the pinned
-# parts of the SDK and Gradle are downloaded.
+# parts of the SDK and Gradle are downloaded. With an ABI, only that package,
+# to try it: sign.sh takes both.
 #
-# usage: build.sh VERSION OUT
+# usage: build.sh VERSION OUT [ABI]
 set -euo pipefail
-[ $# = 2 ] || { sed -n '10s/^# //p' "$0" >&2; exit 2; }
-version=$1
+[ $# = 2 ] || [ $# = 3 ] || { sed -n '11s/^# //p' "$0" >&2; exit 2; }
+version=$1 only=${3:-}
 mkdir -p "$2"
 out=$(realpath "$2")
 cd "$(dirname "$0")/../.."
@@ -39,8 +40,11 @@ export WRY_ANDROID_KOTLIN_FILES_OUT_DIR=$staging/wry
 # What the client says it is (own_version in crates/paapeos-android): released
 # alone, it is ahead of Cargo.toml.
 export PAAPEOS_ANDROID_VERSION=$version
+built=()
 for pair in aarch64:arm64-v8a x86_64:x86_64; do
   target=${pair%%:*}-linux-android abi=${pair##*:}
+  [ "${only:-$abi}" = "$abi" ] || continue
+  built+=("$abi")
   name=${target//-/_}
   rustup target add "$target"
   export "CC_$name=$bin/${target}28-clang" "AR_$name=$bin/llvm-ar"
@@ -50,12 +54,14 @@ for pair in aarch64:arm64-v8a x86_64:x86_64; do
     "$staging/jniLibs/$abi/libpaapeos_android.so"
 done
 
+[ ${#built[@]} -gt 0 ] || { echo "no package for $only" >&2; exit 2; }
+
 export JAVA_HOME=${JAVA_HOME_17_X64:-${JAVA_HOME:?a JDK 17}}
 export PATH=$JAVA_HOME/bin:$PATH
 "$work/gradle-8.13/bin/gradle" -p packaging/android --no-daemon --console=plain \
-  -PpaapeosAndroidInputs="$staging" -PpaapeosVersion="$version" \
+  -PpaapeosAndroidInputs="$staging" -PpaapeosVersion="$version" ${only:+-PpaapeosAbi="$only"} \
   verifyVersionCodes assembleRelease
-for abi in arm64-v8a x86_64; do
+for abi in "${built[@]}"; do
   cp "packaging/android/build/outputs/apk/release/paapeos-android-$abi-release-unsigned.apk" \
     "$out/paapeos-android-$version-$abi-unsigned.apk"
 done

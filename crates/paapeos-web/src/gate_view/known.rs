@@ -1,8 +1,8 @@
 //! The pages of a browser the server knows, or that an invitation brought.
 
 use super::{
-    ago, applications, capital, gate, link, name_field, onward, role_name, sentence, shown_of,
-    with_token, Access, For, Frame, Moon, Panel, Request,
+    ago, applications, capital, gate, link, name_field, onward, proof_first, role_name, sentence,
+    shown_of, with_token, Access, For, Frame, Moon, Panel, Request,
 };
 use crate::auth::{Auth, Locked, Ways, DEVICE_LOGIN_PATH};
 use crate::controllers::device::{home::NAME_PATH, ENROL_APP_PATH, ENROL_PATH};
@@ -96,6 +96,7 @@ pub(crate) fn words(cx: &Ctx, request: &Request) -> Words {
         role: access_line(cx, access),
         how: cx
             .t(match (request.choose, waiting.inside) {
+                _ if proof_first(cx, request).is_some() => "approve.needs_proof",
                 (true, _) => "approve.choose",
                 (false, true) => "approve.type",
                 (false, false) => "approve.type_outside",

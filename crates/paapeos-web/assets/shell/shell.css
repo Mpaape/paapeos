@@ -21,7 +21,7 @@ template{display:none}
      Space: 4, 8, 12, 16, 24, 32, 48. */
   --moon:#ff3d63;--rim:#ffb3c1;--stop:#ff6b78;
   --card:rgb(var(--surf)/.9);--glass:rgb(var(--surf)/.94);--line:color-mix(in srgb,var(--ink2) 14%,transparent);
-  --edge:24px;--gap:12px;--ctl:56px;--r1:min(8px,calc(8px*var(--r,1) + 4px));--r2:calc(2*var(--r1));
+  --edge:24px;--gap:12px;--ctl:56px;--r1:min(8px,calc(10px*var(--r,1) + 4px));--r2:calc(2*var(--r1));
   --abre:cubic-bezier(.3,.7,.2,1);--folha:cubic-bezier(.2,.8,.2,1);
   --sans:Archivo,"Segoe UI",system-ui,sans-serif;
   position:relative;width:100%;height:100%;overflow:hidden;isolation:isolate;user-select:none;-webkit-user-select:none;

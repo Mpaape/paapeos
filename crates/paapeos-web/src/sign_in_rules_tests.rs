@@ -260,6 +260,91 @@ async fn a_note_that_cannot_be_read_makes_no_new_server() {
     assert!(!auth.in_setup());
 }
 
+/// Notes that cannot be written while the disk is `full`.
+struct Notes {
+    kept: Arc<MemoryStore>,
+    full: AtomicBool,
+}
+
+#[paapeos_core::async_trait]
+impl StateStore for Notes {
+    async fn get(&self, key: &str) -> ProviderResult<Option<Vec<u8>>> {
+        self.kept.get(key).await
+    }
+    async fn put(&self, key: &str, value: Vec<u8>) -> ProviderResult<()> {
+        if self.full.load(Ordering::SeqCst) {
+            return Err(ProviderError::Unreachable("disk full".into()));
+        }
+        self.kept.put(key, value).await
+    }
+    async fn delete(&self, key: &str) -> ProviderResult<()> {
+        self.kept.delete(key).await
+    }
+    async fn keys(&self, prefix: &str) -> ProviderResult<Vec<String>> {
+        self.kept.keys(prefix).await
+    }
+}
+
+/// What could not be undone later is not opened: whoever was let in, by an
+/// approval or by an invitation, is told to try again, and comes in once it
+/// can be noted.
+#[tokio::test]
+async fn an_approval_that_cannot_be_noted_lets_nobody_in_until_it_can() {
+    let store = Arc::new(MemoryStore::default());
+    let notes = Arc::new(Notes {
+        kept: store.clone(),
+        full: AtomicBool::new(false),
+    });
+    let mut within = None;
+    let whole = |auth: Auth| {
+        let auth = auth.with_credentials(notes.clone(), store.clone());
+        within = Some(auth.clone());
+        auth
+    };
+    let raw = both_tokens();
+    let server = server_of(&store, &raw, whole, MORE, Providers::default()).await;
+    let within = within.unwrap();
+    let lab = Lab {
+        server,
+        store: store.clone(),
+    };
+    let (phone, _) = sign_in(&lab.server, OPERATOR, PHONE, true).await;
+    let home = Home::of(&lab.server, &phone).await;
+    let (waiting, code) = asks(&lab.server, "name=Ana+Lima").await;
+    let id = lab.lets_in(&home, &code, json!({})).await;
+    let invitation = lab.invites_ana(&home).await;
+    let device_code = waiting.split_once('=').unwrap().1;
+    let device_code: Vec<&str> = device_code.split('.').take(2).collect();
+    let device_code = device_code.join(".");
+    let collects = |later: u64| {
+        let now = time::now_unix() + later;
+        within.collect_device(
+            &device_code,
+            paapeos_core::session::SessionKind::Browser,
+            now,
+        )
+    };
+
+    notes.full.store(true, Ordering::SeqCst);
+    let again = collects(0).await;
+    assert!(matches!(again, Ok(auth::Collected::SlowDown { .. })));
+    let headers = [FORM, ("user-agent", PHONE)];
+    let path = "/device/enrol";
+    let refused = call(&lab.server, "POST", path, &headers, &invitation).await;
+    assert_eq!(refused.status, StatusCode::SERVICE_UNAVAILABLE);
+    assert!(refused.body.contains("Try again."), "{}", refused.body);
+    let open = SessionStore::sessions(store.as_ref()).await.unwrap();
+    assert_eq!(open.len(), 1, "the administrator's: {open:?}");
+
+    notes.full.store(false, Ordering::SeqCst);
+    let entered = collects(10).await;
+    assert!(matches!(entered, Ok(auth::Collected::Cookie(_))));
+    assert!(lab.uses(&invitation).await.is_some(), "it was not spent");
+    let undo = format!("/api/v1/device/approvals/{id}/undo");
+    let undone = home.ask("POST", &undo, json!({})).await;
+    assert_eq!(undone.status, StatusCode::OK, "{}", undone.body);
+}
+
 #[tokio::test]
 async fn whoever_asks_learns_nothing_of_the_name_they_typed() {
     let lab = lab().await;

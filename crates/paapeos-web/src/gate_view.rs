@@ -651,69 +651,136 @@ fn setup(cx: &Ctx, page: &SignIn, registered: bool) -> Html {
     gate(cx, &page.moon(), None, &panel)
 }
 
-/// `/login?why=prove`: whoever is signed in confirms who they are, at the
-/// provider, by a token or from the server itself, and goes on to `next`. Each
-/// opens a new session, so a copy of the cookie of before is worth nothing
-/// more (ADR 84, 86).
-pub(crate) fn prove(
-    cx: &Ctx,
-    provider: Option<&(String, ProviderSession)>,
-    next: &str,
-    remembers: bool,
-) -> Html {
-    let form = "by-token";
-    let confirms = provider.and_then(|(name, session)| Some((name, session, session.proof?)));
-    let by_server = server_way(next);
-    let panel = match confirms {
-        Some((name, session, proof)) => Panel {
-            title: cx.t("auth.prove"),
-            close: None,
-            frame: Frame::Base,
-            zone: sentence(cx.t("auth.prove_lead")),
-            acts: html! {
+/// What whoever is signed in may confirm who they are with.
+pub(crate) struct Prove<'a> {
+    /// The name they are recorded with.
+    pub(crate) name: &'a str,
+    /// Whether their password confirms it (ADR 89); `None` without one.
+    pub(crate) password: Option<bool>,
+    /// Their session at the identity provider, with its name.
+    pub(crate) provider: Option<&'a (String, ProviderSession)>,
+    /// The ways in beside those.
+    pub(crate) ways: Ways,
+    /// The page to go on to.
+    pub(crate) next: &'a str,
+    pub(crate) remembers: bool,
+}
+
+/// The page that asks whoever is signed in to confirm who they are, going on
+/// to `next`.
+pub(crate) fn prove_way(next: &str) -> String {
+    onward("/login?why=prove", next)
+}
+
+/// `/login?why=prove`: whoever is signed in confirms who they are, with their
+/// password, at the provider, by a token or from the server itself, and goes
+/// on to `next`. Each opens a new session, so a copy of the cookie of before
+/// is worth nothing more (ADR 84, 86, 89).
+pub(crate) fn prove(cx: &Ctx, page: &Prove) -> Html {
+    let next = page.next;
+    let confirms = page
+        .provider
+        .and_then(|(name, session)| Some((name, session, session.proof?)));
+    let at_the_provider = |primary: bool| {
+        html! {
+            @if let Some((name, session, proof)) = confirms {
                 form method="post" action="/login/sso" {
                     input type="hidden" name="next" value=(next);
                     input type="hidden" name="fresh" value="on";
                     @if session.remember { input type="hidden" name="remember" value="on"; }
-                    button type="submit" class="button primary" {
+                    button type="submit" class=(if primary { "button primary" } else { "button" }) {
                         (cx.t(match proof {
                             Confirm::Authentication => "device.sso_again",
                             Confirm::Session => "device.sso_confirm",
                         }).replace("{provider}", name))
                     }
                 }
-                (link(&onward("/login?with=token", next), cx.t("auth.with_token"), false))
-            },
-            last: Some(html! {
-                (back(cx, next))
-                a href=(by_server) { (cx.t("none.server")) }
-            }),
+            }
+        }
+    };
+    let by_server = |primary: bool| link(&server_way(next), cx.t("none.server"), primary);
+    let server = html! { a href=(server_way(next)) { (cx.t("none.server")) } };
+    let title = cx.t("auth.prove");
+    let lead = match (page.password, page.provider) {
+        // Whoever holds this browser may have chosen it.
+        (Some(false), _) => cx.t("auth.prove_password").to_string(),
+        (None, Some((name, session))) if session.proof.is_none() && page.ways.token => {
+            cx.t("auth.prove_no_provider").replace("{provider}", name)
+        }
+        _ => cx.t("auth.prove_lead").to_string(),
+    };
+    // A sentence and a field: as high as a sentence and a line.
+    let with_a_field = |form: &str, field: Html, second: Html, last: Html| Panel {
+        title,
+        close: None,
+        frame: Frame::Line,
+        zone: html! {
+            (sentence(&lead))
+            form id=(form) method="post" action="/login" {
+                input type="hidden" name="next" value=(next);
+                @if page.remembers { input type="hidden" name="remember" value="on"; }
+                (field)
+            }
         },
-        None => Panel {
-            title: cx.t("auth.prove"),
+        acts: html! {
+            button type="submit" form=(form) class="button primary" { (cx.t("auth.title")) }
+            (second)
+        },
+        last: Some(html! { (back(cx, next)) (last) }),
+    };
+    let panel = if page.password == Some(true) {
+        let field = html! {
+            // For the password manager too, which keeps the two together.
+            input type="text" name="name" value=(page.name) autocomplete="username" hidden;
+            (password::secret_field(cx, "password", cx.t("auth.password"), false, false, true))
+        };
+        if confirms.is_some() {
+            // The last line holds two on a phone.
+            let last = html! {
+                @if page.ways.token { (with_token(cx, page.ways, next)) } @else { (server) }
+            };
+            with_a_field("by-password", field, at_the_provider(false), last)
+        } else {
+            with_a_field(
+                "by-password",
+                field,
+                by_server(false),
+                with_token(cx, page.ways, next),
+            )
+        }
+    } else if confirms.is_some() {
+        Panel {
+            title,
             close: None,
-            // The sentence and a field: as high as a sentence and a line.
-            frame: Frame::Line,
-            zone: html! {
-                (sentence(&provider.map_or_else(
-                    || cx.t("auth.prove_lead").to_string(),
-                    |(name, _)| cx.t("auth.prove_no_provider").replace("{provider}", name),
-                )))
-                form id=(form) method="post" action="/login" {
-                    input type="hidden" name="next" value=(next);
-                    @if remembers { input type="hidden" name="remember" value="on"; }
-                    label class="field" {
-                        input id="token" name="token" type="password" autocomplete="current-password" required;
-                        span { (cx.t("auth.token_label")) }
-                    }
+            frame: Frame::Base,
+            zone: sentence(&lead),
+            acts: html! {
+                (at_the_provider(true))
+                @if page.ways.token {
+                    (link(&onward("/login?with=token", next), cx.t("auth.with_token"), false))
+                } @else {
+                    (by_server(false))
                 }
             },
-            acts: html! {
-                button type="submit" form=(form) class="button primary" { (cx.t("auth.title")) }
-                (link(&by_server, cx.t("none.server"), false))
-            },
+            last: Some(html! { (back(cx, next)) @if page.ways.token { (server) } }),
+        }
+    } else if page.ways.token {
+        let field = html! {
+            label class="field" {
+                input id="token" name="token" type="password" autocomplete="current-password" required;
+                span { (cx.t("auth.token_label")) }
+            }
+        };
+        with_a_field("by-token", field, by_server(false), html! {})
+    } else {
+        Panel {
+            title,
+            close: None,
+            frame: Frame::Base,
+            zone: sentence(&lead),
+            acts: by_server(true),
             last: Some(back(cx, next)),
-        },
+        }
     };
     gate(cx, &Moon::Hour, None, &panel)
 }
@@ -1226,25 +1293,40 @@ fn hidden(cx: &Ctx, request: &Request, whole: bool) -> Html {
     }
 }
 
-/// `path?...` with what was set, for the page that changes it.
-fn change_path(request: &Request) -> String {
+/// What was set for a request, as an address goes on with it.
+fn set_of(request: &Request) -> String {
     let access = request.access;
-    let mut path = format!(
-        "{}&change=on&who={}&role={}",
-        request_path(&request.waiting.id),
+    let mut set = format!(
+        "&who={}&role={}",
         percent_encode(&access.whom.slug()),
         access.role.slug()
     );
     if access.today {
-        path.push_str("&term=today");
+        set.push_str("&term=today");
     }
     if !access.program.is_empty() {
-        path.push_str(&format!("&name={}", percent_encode(&access.program)));
+        set.push_str(&format!("&name={}", percent_encode(&access.program)));
     }
     for own in &access.reads {
-        path.push_str(&format!("&reads_{}=on", own.slug()));
+        set.push_str(&format!("&reads_{}=on", own.slug()));
     }
-    path
+    set
+}
+
+/// `path?...` with what was set, for the page that changes it.
+fn change_path(request: &Request) -> String {
+    let path = request_path(&request.waiting.id);
+    format!("{path}&change=on{}", set_of(request))
+}
+
+/// Where the approver confirms who they are before `request` is answered, and
+/// comes back to it as it was set: a program that may act takes more than the
+/// cookie of who reads (ADR 89). `None` when nothing is asked first.
+pub(crate) fn proof_first(cx: &Ctx, request: &Request) -> Option<String> {
+    let program = request.waiting.kind == SessionKind::Device;
+    let asked = program && request.access.role.may_act() && cx.caller.cookie_alone;
+    let path = request_path(&request.waiting.id);
+    asked.then(|| prove_way(&format!("{path}{}", set_of(request))))
 }
 
 /// The name a request is approved for, as people read it.
@@ -1279,6 +1361,7 @@ pub(crate) fn request(cx: &Ctx, request: &Request) -> Html {
         .any(|name| waiting.device.contains(name));
     let form = "answer";
     let program = waiting.kind == SessionKind::Device;
+    let proof = proof_first(cx, request);
     let panel = Panel {
         title: cx.t("approve.title"),
         close: None,
@@ -1295,7 +1378,9 @@ pub(crate) fn request(cx: &Ctx, request: &Request) -> Html {
                 @if request.may_answer { a href=(change_path(request)) { (cx.t("approve.change")) } }
             }
             @if request.may_answer {
-                @if request.choose {
+                @if proof.is_some() {
+                    p class="label" { (cx.t("approve.needs_proof")) }
+                } @else if request.choose {
                     p class="label" id="how" { (cx.t(if waiting.device == PHONE_CLIENT { "approve.choose.app" } else { "approve.choose" })) }
                 } @else {
                     label class="label" for="typed" { (cx.t(if waiting.inside { "approve.type" } else { "approve.type_outside" })) }
@@ -1307,8 +1392,9 @@ pub(crate) fn request(cx: &Ctx, request: &Request) -> Html {
                 (note(cx.t("device.no_session")))
             } @else {
                 form id=(form) method="post" action=(APPROVE_PATH) autocomplete="off" { (hidden(cx, request, true)) }
-                @match (&waiting.choices, request.choose) {
-                    (Some(choices), true) => {
+                @match (&proof, &waiting.choices, request.choose) {
+                    (Some(proof), _, _) => { (link(proof, cx.t("auth.prove"), true)) },
+                    (None, Some(choices), true) => {
                         div class="asleep" {
                             div class="codes" role="group" aria-labelledby="how" {
                                 @for code in choices {
