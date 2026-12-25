@@ -154,14 +154,36 @@ tap(fields(nodes)[1])
 time.sleep(1)
 write(PASSWORD)
 adb("shell", "input", "keyevent", "66")
-for n in range(5):
-    time.sleep(3)
-    look("after")
-adb("shell", "am", "force-stop", PACKAGE)
-time.sleep(1)
-adb("shell", "am", "start", "-W", "-a", "android.intent.action.MAIN", "-c", "android.intent.category.LAUNCHER", "-n", f"{PACKAGE}/.WryActivity")
-time.sleep(6)
-look("opened-again")
-adb("shell", "input", "swipe", "2", "1200", "600", "1200", "120")
+
+
+def home(what, seconds=150):
+    """How long until the home is on the screen."""
+    began = time.time()
+    while time.time() - began < seconds:
+        nodes = dump()
+        if find(nodes, "Todos os apps"):
+            print(f"## {what}: home after {time.time() - began:.0f}s", flush=True)
+            look("home")
+            return True
+        print(f"## {what}: {time.time() - began:.0f}s: {[n['text'] for n in nodes if n['text']][:6]}", flush=True)
+    print(f"## {what}: NO HOME after {seconds}s", flush=True)
+    look("no-home")
+    return False
+
+
+home("signed in")
+for n in range(4):
+    adb("shell", "am", "force-stop", PACKAGE)
+    time.sleep(2)
+    print(adb("shell", "date", "+%H:%M:%S.%N"), flush=True)
+    adb("shell", "am", "start", "-W", "-a", "android.intent.action.MAIN", "-c", "android.intent.category.LAUNCHER", "-n", f"{PACKAGE}/.WryActivity")
+    if not home(f"opened again {n + 1}"):
+        adb("shell", "input", "tap", "540", "800")
+        home(f"opened again {n + 1}, after a touch", 30)
+adb("shell", "input", "keyevent", "3")
 time.sleep(3)
+adb("shell", "am", "start", "-W", "-a", "android.intent.action.MAIN", "-c", "android.intent.category.LAUNCHER", "-n", f"{PACKAGE}/.WryActivity")
+home("back from the launcher", 60)
+adb("shell", "input", "swipe", "2", "1200", "600", "1200", "120")
+time.sleep(4)
 look("back-gesture")

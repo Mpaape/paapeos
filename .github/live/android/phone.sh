@@ -103,12 +103,15 @@ cat > "$LIVE_DIR/Caddyfile" <<CADDY
 https://$name:18443 {
 	tls /tls/server.pem /tls/server.key
 	reverse_proxy 127.0.0.1:18751
+	log {
+		output file /log/access.json
+	}
 }
 http://$name:18080 {
 	reverse_proxy 127.0.0.1:18751
 }
 CADDY
-docker run -d --name caddy --network host -v "$LIVE_DIR/Caddyfile:/etc/caddy/Caddyfile:ro" -v "$tls:/tls:ro" \
+docker run -d --name caddy --network host -v "$LIVE_DIR/Caddyfile:/etc/caddy/Caddyfile:ro" -v "$tls:/tls:ro" -v "$out:/log" \
   caddy:2.11.9@sha256:ba5419d52b77fc3e52d78418342ed27f009d9d36dbae790d12a5dfbbde1b4ab7
 sudo ss -ltnp || true
 sudo iptables -t nat -I OUTPUT -p tcp -d 127.0.0.1 --dport 443 -j REDIRECT --to-ports 18443
