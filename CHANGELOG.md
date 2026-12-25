@@ -9,11 +9,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [0.16.0] - 2026-12-25
 
-Signing in, made again from end to end. A new server gets its first
-administrator without a token; a telephone, a computer, a television or a
-terminal asks by name and is let in from a device that is in already; a user
-may have an account at Google or another provider; and one sign-in opens the
-applications behind the reverse proxy. The night city is the look of every
+Signing in, made again from end to end. A user signs in with their name and a
+password, on any device and with no other one; a new server gets its first
+administrator without a token; a television, a terminal or a device without a
+password is let in from one that is in already; a user may have an account at
+Google or another provider; and one sign-in opens the applications behind the
+reverse proxy. The night city is the look of every
 page, before the sign-in and after it, and a phone is offered the application
 on the first page it opens.
 
