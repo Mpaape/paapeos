@@ -173,7 +173,7 @@ async fn a_browser_that_is_in_goes_home_from_the_sign_in_page() {
 #[tokio::test]
 async fn a_button_that_must_wait_says_for_how_long() {
     let store = Arc::new(MemoryStore::default());
-    let (server, auth) = gate(&store, &both_tokens()).await;
+    let (server, _) = gate(&store, &both_tokens()).await;
     sign_in(&server, OPERATOR, PHONE, true).await;
     let headers = [FORM, SECURE_PAGE];
     let mut last = None;

@@ -434,3 +434,41 @@ async fn a_new_server_asks_for_a_password_that_somebody_has() {
     assert_eq!(entered.status, StatusCode::SEE_OTHER, "{}", entered.body);
     assert!(!auth.in_setup(), "an administrator came");
 }
+
+/// The installed home opens on the home's own address, and not on `/`.
+#[tokio::test]
+async fn the_offer_of_a_password_comes_before_the_home_by_any_of_its_addresses() {
+    let store = Arc::new(MemoryStore::default());
+    let server = lab(&store).await;
+    sign_in(&server, OPERATOR, TV, true).await;
+    // Ana has no section here: her devices are her home.
+    for (next, to) in [
+        ("/", "/password?next=/sessions"),
+        ("/sessions", "/password?next=/sessions"),
+        ("/apps", "/apps"),
+    ] {
+        let headers = [FORM, SECURE_PAGE];
+        let body = format!("name=Ana&next={next}");
+        let asks = call_from(&server, NEAR, "POST", "/login/device", &headers, &body).await;
+        let (waits, _) = asks.cookie(auth::DEVICE_LOGIN_COOKIE).unwrap();
+        let shown = page(&server, "/login/device", &waits).await.body;
+        let key = format!("Local {KEY}");
+        let run = |route: &'static str, body: serde_json::Value| {
+            let (server, key) = (server.clone(), key.clone());
+            async move {
+                let headers = [("authorization", key.as_str())];
+                let path = format!("/local/v1/{route}");
+                let body = body.to_string();
+                call_from(&server, "127.0.0.1:5000", "POST", &path, &headers, &body).await
+            }
+        };
+        let code = verification_in(&shown);
+        let given = run("answer", serde_json::json!({ "code": code })).await;
+        assert_eq!(given.status, StatusCode::OK, "{}", given.body);
+        let id = given.json()["id"].clone();
+        let let_in = run("approve", serde_json::json!({ "id": id, "user": "ana" })).await;
+        assert!(let_in.status.is_success(), "{}", let_in.body);
+        let enters = page(&server, "/login/device", &waits).await;
+        assert!(enters.location().starts_with(to), "{}", enters.location());
+    }
+}
