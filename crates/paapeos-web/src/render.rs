@@ -1457,6 +1457,7 @@ mod tests {
             let series = Series {
                 label: "a".into(),
                 points: vec![Some(1.0); points],
+                ..Series::default()
             };
             let mut chart = chart(ChartStyle::Line, vec![series]);
             if let Block::Chart { axis, .. } = &mut chart {

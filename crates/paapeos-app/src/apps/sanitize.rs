@@ -577,14 +577,6 @@ fn block(
                 })
                 .collect(),
             summary: clean(&summary),
-            range,
-            named: named
-                .into_iter()
-                .map(|one| Named {
-                    at: one.at,
-                    text: clean(&one.text),
-                })
-                .collect(),
         }
         .block(Words {
             i18n: reader.tx.i18n,
