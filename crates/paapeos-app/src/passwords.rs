@@ -31,6 +31,9 @@ pub const TRIES_PER_USER: u32 = 60;
 pub const WINDOW: u64 = 600;
 /// The audit name of a password that was set.
 pub const SET_ACTION: &str = "password.set";
+/// The audit name of a password taken back with the approval of the device
+/// that chose it.
+pub const TAKEN_BACK_ACTION: &str = "password.taken_back";
 /// How many hashes are made at once: each takes 19 MiB and a tenth of a
 /// second of a small server.
 const AT_ONCE: usize = 2;
@@ -120,6 +123,18 @@ struct Kept {
     #[serde(default)]
     generation: u64,
     set_at: u64,
+    /// The session it was chosen from; none for the server's own command.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    session: Option<String>,
+}
+
+/// A password that was taken back: whose, and since when it opened sessions.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TakenBack {
+    /// Their name in the roster.
+    pub name: String,
+    /// When it was set, in unix seconds.
+    pub set_at: u64,
 }
 
 /// The passwords of the users of this server.
@@ -331,7 +346,8 @@ impl Passwords {
         Ok(())
     }
 
-    /// Makes `password` the one of `who`, by the word of `by`, at `now`.
+    /// Makes `password` the one of `who`, by the word of `by`, at `now`, from
+    /// the session `session` when one chose it.
     ///
     /// # Errors
     ///
@@ -342,6 +358,7 @@ impl Passwords {
         by: &str,
         who: Holder<'_>,
         password: &str,
+        session: Option<&str>,
         now: u64,
     ) -> Result<(), PasswordError> {
         Self::may_be(who, password)?;
@@ -349,26 +366,14 @@ impl Passwords {
             hash: self.hash(password).await?,
             generation: who.generation,
             set_at: now,
+            session: session.map(str::to_string),
         };
         let bytes = serde_json::to_vec(&kept)
             .map_err(|error| PasswordError::Unavailable(error.to_string()))?;
         let key = format!("{PREFIX}{}", who.name);
         let before = self.state.get(&key).await?;
         self.state.put(&key, bytes).await?;
-        let recorded = self
-            .audit
-            .record(AuditEvent {
-                id: String::new(),
-                via: None,
-                reason: None,
-                at: time::rfc3339(now),
-                actor: by.to_string(),
-                action: SET_ACTION.to_string(),
-                target: format!("password of \"{}\"", who.name),
-                outcome: AuditOutcome::Succeeded,
-                operation: None,
-            })
-            .await;
+        let recorded = self.record(by, SET_ACTION, who.name, now).await;
         if let Err(error) = recorded {
             match before {
                 Some(before) => self.state.put(&key, before).await?,
@@ -381,6 +386,67 @@ impl Passwords {
             .unwrap_or_else(PoisonError::into_inner)
             .insert(who.name.to_string(), who.generation);
         Ok(())
+    }
+
+    /// Takes back every password chosen from the session `session`, whose
+    /// approval `by` undid: whoever holds that device keeps no way in.
+    ///
+    /// # Errors
+    ///
+    /// [`PasswordError::Unavailable`] when the store or the audit log fails.
+    pub async fn take_back(
+        &self,
+        by: &str,
+        session: &str,
+        now: u64,
+    ) -> Result<Vec<TakenBack>, PasswordError> {
+        let names: Vec<String> = {
+            let holders = self.holders.read().unwrap_or_else(PoisonError::into_inner);
+            holders.keys().cloned().collect()
+        };
+        let mut taken = Vec::new();
+        for name in names {
+            let Some(kept) = self.kept(&name).await? else {
+                continue;
+            };
+            if kept.session.as_deref() != Some(session) {
+                continue;
+            }
+            // Gone first: a log that fails gives nobody their way in back.
+            self.state.delete(&format!("{PREFIX}{name}")).await?;
+            self.holders
+                .write()
+                .unwrap_or_else(PoisonError::into_inner)
+                .remove(&name);
+            self.record(by, TAKEN_BACK_ACTION, &name, now).await?;
+            taken.push(TakenBack {
+                name,
+                set_at: kept.set_at,
+            });
+        }
+        Ok(taken)
+    }
+
+    async fn record(
+        &self,
+        by: &str,
+        action: &str,
+        name: &str,
+        now: u64,
+    ) -> Result<(), ProviderError> {
+        self.audit
+            .record(AuditEvent {
+                id: String::new(),
+                via: None,
+                reason: None,
+                at: time::rfc3339(now),
+                actor: by.to_string(),
+                action: action.to_string(),
+                target: format!("password of \"{name}\""),
+                outcome: AuditOutcome::Succeeded,
+                operation: None,
+            })
+            .await
     }
 }
 
@@ -405,7 +471,7 @@ mod tests {
         let passwords = passwords(&store);
         assert!(!passwords.any());
         assert!(!passwords.right(Some(ANA), GOOD, "p", 1).await.unwrap());
-        passwords.set("ana", ANA, GOOD, 1).await.unwrap();
+        passwords.set("ana", ANA, GOOD, None, 1).await.unwrap();
         assert!(passwords.any() && passwords.has(ANA));
         assert!(passwords.right(Some(ANA), GOOD, "p", 1).await.unwrap());
         for wrong in ["", "a long walk", "A long walk home", "a long walk home "] {
@@ -425,7 +491,10 @@ mod tests {
         assert!(after.has(ANA));
         assert!(after.right(Some(ANA), GOOD, "p", 2).await.unwrap());
         // Changed: the one before opens nothing.
-        after.set("ana", ANA, "another long walk", 3).await.unwrap();
+        after
+            .set("ana", ANA, "another long walk", None, 3)
+            .await
+            .unwrap();
         assert!(!after.right(Some(ANA), GOOD, "p", 3).await.unwrap());
     }
 
@@ -433,7 +502,7 @@ mod tests {
     async fn another_user_of_a_freed_name_does_not_inherit_it() {
         let store = Arc::<MemoryStore>::default();
         let passwords = passwords(&store);
-        passwords.set("ana", ANA, GOOD, 1).await.unwrap();
+        passwords.set("ana", ANA, GOOD, None, 1).await.unwrap();
         let another = Holder {
             generation: 4,
             ..ANA
@@ -446,7 +515,7 @@ mod tests {
     async fn an_attempt_too_many_is_refused_before_it_is_looked_at() {
         let store = Arc::<MemoryStore>::default();
         let passwords = passwords(&store);
-        passwords.set("ana", ANA, GOOD, 0).await.unwrap();
+        passwords.set("ana", ANA, GOOD, None, 0).await.unwrap();
         for _ in 1..TRIES_PER_PLACE {
             passwords
                 .count("place a", Some("user ana"), 100)
@@ -523,10 +592,41 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn undoing_a_device_takes_back_what_it_chose_and_nothing_else() {
+        let store = Arc::<MemoryStore>::default();
+        let passwords = passwords(&store);
+        let bo = Holder { name: "bo", ..ANA };
+        passwords
+            .set("ana", ANA, GOOD, Some("s1"), 5)
+            .await
+            .unwrap();
+        passwords.set("bo", bo, GOOD, Some("s2"), 6).await.unwrap();
+        let taken = passwords.take_back("ops", "s1", 9).await.unwrap();
+        assert_eq!(
+            taken,
+            [TakenBack {
+                name: "ana".into(),
+                set_at: 5
+            }]
+        );
+        assert!(!passwords.has(ANA) && passwords.has(bo));
+        assert!(!passwords.right(Some(ANA), GOOD, "p", 9).await.unwrap());
+        assert!(store.get("password/ana").await.unwrap().is_none());
+        // Chosen again by the server's own command: no session takes it.
+        passwords.set("server", ANA, GOOD, None, 10).await.unwrap();
+        assert_eq!(passwords.take_back("ops", "s1", 11).await.unwrap(), []);
+        assert!(passwords.has(ANA));
+        let events = AuditLog::recent(&*store, 10).await.unwrap();
+        assert!(events
+            .iter()
+            .any(|event| event.action == TAKEN_BACK_ACTION && event.actor == "ops"));
+    }
+
+    #[tokio::test]
     async fn who_set_it_is_recorded_and_never_what() {
         let store = Arc::<MemoryStore>::default();
         let passwords = passwords(&store);
-        passwords.set("server", ANA, GOOD, 1).await.unwrap();
+        passwords.set("server", ANA, GOOD, None, 1).await.unwrap();
         let events = AuditLog::recent(&*store, 10).await.unwrap();
         assert_eq!(events.len(), 1);
         assert_eq!(

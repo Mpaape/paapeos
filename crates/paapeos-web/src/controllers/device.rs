@@ -812,9 +812,14 @@ pub(crate) async fn enrol_app(
 async fn landing_of(state: &Shared, cookie: &SessionCookie, next: &str) -> String {
     match state.auth.resume(&cookie.value, time::now_unix()).await {
         Some(session) => {
-            let name = session.principal.name.clone();
-            let to = crate::landing(state, session.principal, next);
-            crate::controllers::password::first(state, &name, next, to)
+            let to = crate::landing(state, session.principal.clone(), next);
+            crate::controllers::password::first(
+                state,
+                &session.principal,
+                session.first_day,
+                next,
+                to,
+            )
         }
         None => next.to_string(),
     }

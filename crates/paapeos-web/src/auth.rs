@@ -1119,6 +1119,58 @@ impl Auth {
         Some(passwords.has(holder_in(&roster, name)?))
     }
 
+    /// Whether a session of `principal` may choose the password of that
+    /// user. A password signs in with all a user may do, and outlives the
+    /// session it was chosen from: so only a session that has all of it, and
+    /// not one another device let in within a day when it reads the whole
+    /// system (ADR 86, 89).
+    pub(crate) fn may_choose_password(
+        &self,
+        principal: &Principal,
+        first_day: Option<FirstDay>,
+    ) -> bool {
+        let whole = self.roster().role(&principal.name) == Some(principal.role);
+        whole && !(first_day.is_some() && principal.role.may_read())
+    }
+
+    /// Takes back the password chosen from the session `session`, whose
+    /// approval `by` undid, and ends what was opened with it.
+    async fn take_back_password(&self, by: &str, session: &str, now: u64) {
+        let (Some(passwords), Some(sessions)) = (&self.passwords, &self.sessions) else {
+            return;
+        };
+        let taken = match passwords.take_back(by, session, now).await {
+            Ok(taken) => taken,
+            Err(error) => {
+                eprintln!("paapeos-web: the password of an undone device: {error}");
+                return;
+            }
+        };
+        for taken in taken {
+            let everyone = Principal {
+                name: String::new(),
+                role: Role::Operator,
+            };
+            let opened = match sessions.list(&everyone, now).await {
+                Ok(opened) => opened,
+                Err(error) => {
+                    report(&error);
+                    continue;
+                }
+            };
+            for record in opened {
+                // One that a device was let in with says from where.
+                let by_password = record.origin.starts_with(PERSON_ORIGIN)
+                    && record.approved_from.is_none()
+                    && record.created_at >= taken.set_at
+                    && record.principal.name == taken.name;
+                if by_password {
+                    self.end_session(&record.id).await;
+                }
+            }
+        }
+    }
+
     /// Whether `password` is the one of the user a typed name means: by the
     /// name, or by an account's address. The user, when it is.
     pub(crate) async fn by_password(
@@ -1139,13 +1191,15 @@ impl Auth {
         Ok(person.filter(|_| right).cloned())
     }
 
-    /// Makes `password` the one of the user `name`, by the word of `by`.
-    /// `false` when nobody has that name.
+    /// Makes `password` the one of the user `name`, by the word of `by`, from
+    /// the session `session` when one chose it. `false` when nobody has that
+    /// name.
     pub(crate) async fn set_password(
         &self,
         by: &str,
         name: &str,
         password: &str,
+        session: Option<&str>,
     ) -> Result<bool, PasswordError> {
         let passwords = self
             .passwords
@@ -1156,7 +1210,7 @@ impl Auth {
             return Ok(false);
         };
         passwords
-            .set(by, holder, password, time::now_unix())
+            .set(by, holder, password, session, time::now_unix())
             .await
             .map(|()| true)
     }
@@ -2732,7 +2786,11 @@ impl Auth {
             }
             tokio::time::sleep(Duration::from_millis(50)).await;
         }
-        let ended = sessions.undo(by, id, time::now_unix()).await?;
+        let now = time::now_unix();
+        let ended = sessions.undo(by, id, now).await?;
+        if let Some(record) = &ended {
+            self.take_back_password(&by.name, &record.id, now).await;
+        }
         Ok(ended.and_then(LetIn::of))
     }
 

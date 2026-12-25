@@ -34,6 +34,12 @@ The session of a device let in for that user: with their role, listed under Devi
 
 Setting a password is recorded with who did it.
 
+A password signs in with all that its user may do, and outlives the session it was chosen from. So:
+
+- **only a session with the whole role of its user chooses one**: not a browser that was let in for an administrator as a member;
+- **a device that another one let in does not on its first day** (ADR 86) when its user reads the whole system. A member's may choose the first one, and is always asked for the one they have before another;
+- **undoing the approval of a device takes back the password chosen on it**, and ends what was opened with it.
+
 ## Consequences
 
 - A person needs one device, and nothing else, to sign in.

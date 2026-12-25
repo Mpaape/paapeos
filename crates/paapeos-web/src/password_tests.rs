@@ -1,6 +1,7 @@
 //! Signing in with a name and a password (ADR 89): who gets in, what
 //! everybody else is told, and how a user comes to have one.
 
+use super::home_tests::{asks, Home};
 use super::*;
 use paapeos_app::passwords::TRIES_PER_PLACE;
 use paapeos_core::ports::SessionStore;
@@ -329,4 +330,103 @@ async fn only_a_user_signed_in_themselves_chooses_one() {
     let short = give(&server, "ana", "short").await;
     assert_eq!(short.status, StatusCode::UNPROCESSABLE_ENTITY);
     assert_eq!(short.body, "a password has at least 8 characters");
+}
+
+/// A browser that asked as `name` is let in by `home` with `how`: its
+/// session, where it was sent, and the id that undoes it.
+async fn let_in(server: &Router, home: &Home<'_>, name: &str, how: Value) -> [String; 3] {
+    let (waiting, code) = asks(server, &format!("name={name}")).await;
+    let id = home.look().await["requests"][0]["id"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    let mut body = how;
+    body["answer"] = code.into();
+    let given = home.answer(&id, body).await;
+    assert_eq!(given.status, StatusCode::OK, "{}", given.body);
+    let entered = page(server, "/login/device", &waiting).await;
+    let (cookie, _) = entered.cookie(auth::SESSION_COOKIE).expect("signed in");
+    [cookie, entered.location().to_string(), id]
+}
+
+/// What the page of the password and its form answer to `cookie`.
+async fn chooses(server: &Router, cookie: &str, fields: &str) -> (Answer, Answer) {
+    let shown = page(server, "/password", cookie).await;
+    let csrf = csrf_in(&page(server, "/sessions", cookie).await.body);
+    let headers = [("cookie", cookie), FORM, SECURE_PAGE];
+    let body = format!("csrf={csrf}&{fields}");
+    let sent = call_from(server, NEAR, "POST", "/password", &headers, &body).await;
+    (shown, sent)
+}
+
+/// A password signs in with all that its user may do. A device that was let
+/// in with less, or that another one let in today to read the whole system,
+/// would make itself more with one.
+#[tokio::test]
+async fn a_device_with_less_than_its_user_never_chooses_their_password() {
+    let as_a_member = serde_json::json!({"user": "me", "role": "member"});
+    let today = serde_json::json!({});
+    for (why, how) in [("as a member", as_a_member), ("on its first day", today)] {
+        // Neither the first one, nor another in the place of one they have.
+        for has in [false, true] {
+            let store = Arc::new(MemoryStore::default());
+            let server = lab(&store).await;
+            let (phone, _) = sign_in(&server, OPERATOR, PHONE, true).await;
+            let home = Home::of(&server, &phone).await;
+            if has {
+                give(&server, "phone", "the one they have").await;
+            }
+            let [cookie, sent_to, _] = let_in(&server, &home, "phone", how.clone()).await;
+            assert!(!sent_to.contains("/password"), "{why}: {sent_to}");
+            let devices = page(&server, "/sessions", &cookie).await.body;
+            assert!(!devices.contains("href=\"/password\""), "{why}");
+            let new = "password=a+long+walk+home&current=a+long+walk+home";
+            let (shown, sent) = chooses(&server, &cookie, new).await;
+            assert_eq!(shown.status, StatusCode::SEE_OTHER, "{why}");
+            assert_eq!(sent.status, StatusCode::SEE_OTHER, "{why}");
+            let tried = types(&server, NEAR, "phone", GOOD).await;
+            assert_eq!(tried.status, StatusCode::UNAUTHORIZED, "{why}");
+            let kept = types(&server, NEAR, "phone", "the one they have").await;
+            assert_eq!(kept.status == StatusCode::SEE_OTHER, has, "{why}");
+        }
+    }
+}
+
+/// Undoing an approval undoes the way in that its device made for itself.
+#[tokio::test]
+async fn an_undone_device_keeps_no_password_and_nothing_opened_with_it() {
+    let store = Arc::new(MemoryStore::default());
+    let server = lab(&store).await;
+    let (phone, _) = sign_in(&server, OPERATOR, PHONE, true).await;
+    let home = Home::of(&server, &phone).await;
+    give(&server, "bo", "the one of bo").await;
+    let [ana, sent_to, id] = let_in(&server, &home, "ana", serde_json::json!({})).await;
+    // A member is offered one on the first day: it is no more than they are.
+    assert!(sent_to.starts_with("/password?next="), "{sent_to}");
+    let (_, sent) = chooses(&server, &ana, "password=a+long+walk+home&next=/").await;
+    assert_eq!(sent.status, StatusCode::SEE_OTHER, "{}", sent.body);
+    // On that day another one asks for the one they have, however fresh.
+    let (shown, sent) = chooses(&server, &ana, "password=another+long+walk").await;
+    assert!(shown.body.contains("name=\"current\""), "{}", shown.body);
+    assert_eq!(sent.status, StatusCode::UNPROCESSABLE_ENTITY);
+    let elsewhere = types(&server, "10.0.0.9:4000", "ana", GOOD).await;
+    let (elsewhere, _) = elsewhere.cookie(auth::SESSION_COOKIE).expect("in");
+    let of_bo = types(&server, "10.0.0.9:4000", "bo", "the one of bo").await;
+    let (of_bo, _) = of_bo.cookie(auth::SESSION_COOKIE).expect("in");
+
+    let undo = format!("/api/v1/device/approvals/{id}/undo");
+    let undone = home.ask("POST", &undo, serde_json::json!({})).await;
+    assert_eq!(undone.status, StatusCode::OK, "{}", undone.body);
+    for (cookie, status) in [
+        (&ana, StatusCode::UNAUTHORIZED),
+        (&elsewhere, StatusCode::UNAUTHORIZED),
+        (&of_bo, StatusCode::OK),
+        (&phone, StatusCode::OK),
+    ] {
+        assert_eq!(whoami(&server, ("cookie", cookie)).await.status, status);
+    }
+    let again = types(&server, NEAR, "ana", GOOD).await;
+    assert_eq!(again.status, StatusCode::UNAUTHORIZED);
+    let bo = types(&server, NEAR, "bo", "the one of bo").await;
+    assert_eq!(bo.status, StatusCode::SEE_OTHER);
 }
