@@ -1149,10 +1149,13 @@ fn walk_failures(browser: &mut Browser, base: &str, size: &str) {
 /// 502: it has no words for failures yet.
 fn walk_first_failures(browser: &mut Browser, base: &str, size: &str) {
     let first = |browser: &mut Browser| {
-        browser.open(&format!("{base}/shell"));
-        home(browser);
-        // Forgotten once they came, not before.
-        browser.wait_for("the words", "window.paapeosShell.failures()");
+        // Forgotten on a page that never asks for them: the shell starts with
+        // the words it kept, and keeps them again when its own answer comes.
+        browser.open(&format!("{base}/monitoring"));
+        browser.wait_for(
+            "a page without the shell",
+            "document.readyState === 'complete' && !window.paapeosShell",
+        );
         browser.eval("localStorage.removeItem('paapeos.shell.failures')");
         browser.held = (502, "<h1>Bad Gateway</h1>");
         browser.hold(&["*/api/v1/*"]);
@@ -4121,6 +4124,12 @@ fn as_an_android_phone(browser: &mut Browser, more: &[(&str, &str)]) {
     browser.call(
         "Emulation.setUserAgentOverride",
         serde_json::json!({"userAgent": ANDROID, "acceptLanguage": "pt"}),
+    );
+    // What is said here is the page's. The service worker is not the page:
+    // once it is there it asks for the next one as the computer it runs on.
+    browser.call(
+        "Page.addScriptToEvaluateOnNewDocument",
+        serde_json::json!({"source": "delete Navigator.prototype.serviceWorker"}),
     );
 }
 
