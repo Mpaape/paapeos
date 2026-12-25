@@ -1009,7 +1009,9 @@ impl Client {
 
     /// `POST /api/v1/session/password`: a credential of this program's own
     /// for the person whose name and password these are (ADR 89). Offer it
-    /// only when [`WhoAmI::password`](types::WhoAmI::password) says so.
+    /// only to a server that announces
+    /// [`PASSWORD`](paapeos_core::contract::feature::PASSWORD) in
+    /// [`Client::version`], which is public.
     ///
     /// # Errors
     ///

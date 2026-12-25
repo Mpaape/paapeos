@@ -1,14 +1,42 @@
 # How to sign in on a new device
 
-A new device asks to be let in and shows a verification code; you approve it
-from a device where you are signed in, or from the server itself. Nobody types
-a token. On a server that nobody signed in to yet, see [sign in for the first
+Type your name and your password. Without a password, a new device asks to be
+let in and shows a verification code; you approve it from a device where you are
+signed in, or from the server itself. Nobody types a token. On a server that
+nobody signed in to yet, see [sign in for the first
 time](sign-in-for-the-first-time.md).
 
-## A browser
+## With your name and your password
 
-1. On the new device, open paapeOS, type the name of who will use it and
-   choose **Sign in with another device**. The page shows a verification code:
+On the new device, open paapeOS or its application, type your name and your
+password, and choose **Sign in**. No other device is needed.
+
+The first time you are let in without a password, the browser offers **Create
+password**: at least 8 characters. Later, or to choose another one, open
+`/password`. It asks for the one you have, unless you signed in within the last
+15 minutes.
+
+**Forgot it?** Come in some other way below, and open `/password` at once. With
+no other way, on the server:
+
+```sh
+paaped password --user ana
+```
+
+In a container, `docker exec -it paapeos paaped password --user ana`; in
+Kubernetes, `kubectl exec -it deploy/paapeos -- paaped password --user ana`. It
+asks for the password twice and shows neither.
+
+After ten wrong attempts in ten minutes from one address, that address waits;
+the page says how long.
+
+The page asks for a name and a password once some user of the server has one.
+Before that it asks for the name alone.
+
+## With another device
+
+1. On the new device, open paapeOS, choose **Sign in with another device** and
+   type the name of who will use it. The page shows a verification code:
    two digits on the local network, six from anywhere else. It goes on by
    itself once approved.
 2. On a device where you are signed in, the request appears on the home within

@@ -26,10 +26,6 @@ pub struct WhoAmI {
     /// How the caller proved it: `token`, `session` or `nothing`.
     #[serde(default)]
     pub via: Option<String>,
-    /// Whether the server takes a name and a password (ADR 89); `false`
-    /// from a server older than that.
-    #[serde(default)]
-    pub password: bool,
 }
 
 /// One entry of the route catalog (`GET /api/v1/routes`).
