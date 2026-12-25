@@ -2402,6 +2402,37 @@ fn walk_marks(browser: &mut Browser, base: &str) {
         "something is wider than the window"
     );
     browser.nothing_went_wrong("360: the marks of an app");
+
+    // The screen a notice leads to holds the same rows, in a window and as a page.
+    let opens = "[...document.querySelectorAll('#wins .wb [data-kind=app_screen]')].find(b => b.textContent.includes('Para ler'))";
+    browser.wait_for("the row of the screen", opens);
+    browser.eval(&format!("{opens}.click()"));
+    let marked = |list: &str| {
+        format!(
+            "[...document.querySelectorAll('{list}')].length === 7 && document.querySelector('{list}').textContent.startsWith('A fazer')"
+        )
+    };
+    browser.wait_for(
+        "the rows of the screen",
+        &marked(".appw .place .c-line .card"),
+    );
+    browser.shot("360-marks-screen");
+    for (width, phone) in [(360, true), (1280, false)] {
+        browser.emulate(width, 800, phone, false);
+        browser.open(&format!("{base}/apps/bookmarks/screens/unread"));
+        browser.wait_for("the rows of the page", &marked(".place-blocks .rows .card"));
+        assert_eq!(sticking_out(browser), "", "at {width}");
+        browser.shot(&format!("{width}-marks-page"));
+        browser.open(&format!("{base}/apps"));
+        browser.wait_for(
+            "the board of the page",
+            "document.querySelector('table.days .day.done')",
+        );
+        assert_eq!(sticking_out(browser), "", "at {width}");
+        browser.eval("document.querySelector('table.days').scrollIntoView({ block: 'center' })");
+        browser.shot(&format!("{width}-marks-section"));
+    }
+    browser.nothing_went_wrong("the pages of the marks of an app");
 }
 
 /// What the app refuses is read under the field it names, in the window it
