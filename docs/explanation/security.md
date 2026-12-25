@@ -81,10 +81,12 @@ With [`[forward_auth]`](../reference/configuration.md#forward_auth) a reverse pr
 - Signing out, **Revoke**, removing a person and a change of role or of a rule count at the next request. What is already open (a web socket, a film, a download) goes on.
 - Each entry is audited (`forward_auth_enter`: who, which application, from where), at most 10 a minute from one address and 60 in all.
 
+**What the screens say comes from what was seen**, never from the configuration alone ([ADR 85](../adr/0085-forward-authentication.md#what-is-seen)). An application is said to require the sign-in only when every route of its host that a proxy adapter read, `http` and `https`, asks this server, and its own address, where one is known, was asked and did not answer or asked for a sign-in. A route counts only when the proxy tells paapeOS of the request it holds itself. A source that could not be read, a check that cannot be read (a tunnel, a cluster `Ingress`) and an address that was not asked leave it **Not verified**. The probe sends no cookie and signs in nowhere. Nobody is told of an application they are not granted, nor of an address they may not open.
+
 What it rests on, which paapeOS cannot see:
 
-- **Nothing else reaches the application.** At its internal address it answers anybody, and one that trusts `Remote-User` believes anybody.
-- **The proxy removes `Remote-*` from what the browser sent**, also written with `_` or `.`, and refuses when paapeOS does not answer. The configuration in [the guide](../how-to/put-apps-behind-the-same-provider.md#2-tell-the-proxy-to-ask) is tried against a real proxy.
+- **Nothing else reaches the application.** At an address paapeOS was not given, it answers anybody, and one that trusts `Remote-User` believes anybody. What paapeOS asks, it asks from the server: another machine may get an answer it does not.
+- **The proxy removes `Remote-*` from what the browser sent**, also written with `_` or `.`, and refuses when paapeOS does not answer. The lines in [the guide](../how-to/put-apps-behind-the-same-provider.md#2-tell-the-proxy-to-ask) for Traefik, Caddy and nginx are tried against the real proxies.
 - **The state file is the server's alone.** It holds the key of the passes and the ids of the sessions: whoever reads it, or a copy, can enter the applications as anybody signed in.
 
 ### Actions

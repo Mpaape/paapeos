@@ -69,6 +69,16 @@ Every service takes the common keys `id`, `adapter`, `name`, `url`, `token_file`
 - `none`: as it comes, it asks nobody to sign in, so anyone who reaches the address gets in. Prometheus, Alertmanager, Gatus, Bazarr, Traefik's API and `node_exporter` can be told to ask for a login, and Caddy's admin API needs something in front of it that asks; ComfyUI, `gbs-control` and `cloudflared`'s metrics server have none; whoever reaches a Docker Engine controls its machine.
 - `unknown`: not known. `openai`, `hf-hub` and `web` talk to several products, which differ; for `hangar` it could not be confirmed; [Kubernetes keeps no accounts of people](https://kubernetes.io/docs/reference/access-authn-authz/authentication/), who signs in is what the cluster was set up with; a [Headscale user](https://headscale.net/stable/ref/registration/) owns devices and signs in nowhere, but at an identity provider to add one.
 
+Some products with accounts of their own can take the name of who asks from a header the reverse proxy sends, so that a person [signed in to paapeOS](../how-to/put-apps-behind-the-same-provider.md#way-2-forward-authentication-at-the-reverse-proxy) is not asked again (`identity_headers`, `Remote-User`). Only these were read in the product's own documentation; of the others nothing is said:
+
+| Adapter | What the product is told | Its documentation |
+|---|---|---|
+| `firefly-iii` | `AUTHENTICATION_GUARD=remote_user_guard`, with the header in `AUTHENTICATION_GUARD_HEADER`. It checks nothing about it | [authentication](https://docs.firefly-iii.org/how-to/firefly-iii/advanced/authentication/) |
+| `forgejo` | `ENABLE_REVERSE_PROXY_AUTHENTICATION`, with the header in `REVERSE_PROXY_AUTHENTICATION_USER` (by itself `X-WEBAUTH-USER`) | [configuration](https://forgejo.org/docs/latest/admin/config-cheat-sheet/) |
+| `miniflux` | `AUTH_PROXY_HEADER`, with the proxy's network in `TRUSTED_REVERSE_PROXY_NETWORKS` | [configuration](https://github.com/miniflux/v2/blob/main/docs/configuration.md) |
+
+A product told to believe such a header believes whoever reaches it: the proxy alone must.
+
 "Refused" means a service of that adapter with a `token_file` does not start: paapeOS never ignores a token in silence. A token file is read on every request, so a rotated token is picked up without a restart; its content never appears in logs or errors.
 
 ### What every adapter shares

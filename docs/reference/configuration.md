@@ -1080,6 +1080,7 @@ section nothing is asked and nothing changes.
 ```toml
 [forward_auth]
 pass_hours = 12
+asked_at = ["http://paapeos.internal.example:8080/forward-auth"]
 
 [forward_auth.apps.wiki]
 host = "wiki.home.example.org"
@@ -1092,6 +1093,7 @@ identity_headers = true
 | Key | Type | Default | Meaning |
 |---|---|---|---|
 | `pass_hours` | integer | `12` | How long a browser's pass to one application lasts, 1 to 720. It never outlives the session, and is renewed when a page is opened in its second half. |
+| `asked_at` | list of strings | `[]` | The addresses at which a reverse proxy asks this server, when they are not under `server.public_url`, each ending in `/forward-auth`, without query. `<public_url>/forward-auth` always counts. A route counts as asking this server only when it asks one of these, and the lines of the settings page are filled with the first ([what is seen](../adr/0085-forward-authentication.md#what-is-seen)). |
 
 One table `[forward_auth.apps.<name>]` for each application. A host that no
 table names is refused:
