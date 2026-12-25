@@ -657,21 +657,17 @@ async fn whoever_was_let_in_today_stays_among_the_notices() {
     let store = Arc::new(MemoryStore::default());
     let bus = bus(&store, 100, 1).await;
     let notifier = house(&store, &bus, "").await;
-    let let_in = EventKind::DeviceAdmitted {
-        approval: Some("a1".into()),
-        subject: "Device admitted".into(),
-        text: "Firefox was let in".into(),
-        by: "ops".into(),
-        device: "Firefox".into(),
-        from: "ops".into(),
-    };
+    let notice = |event: serde_json::Value| serde_json::from_value::<EventKind>(event).unwrap();
+    let let_in = notice(serde_json::json!({
+        "kind": "device_admitted", "approval": "a1", "subject": "Access approved",
+        "text": "Access approved for Ana", "by": "ops", "device": "Firefox", "from": "ops",
+    }));
     notifier.tell_operators(let_in, 1).await.unwrap();
     for at in 0..NOTIFICATIONS_KEPT as u64 {
-        let asks = EventKind::DeviceAsking {
-            text: "Firefox asks".into(),
-            device: "Firefox".into(),
-            from: "192.0.2.7".into(),
-        };
+        let asks = notice(serde_json::json!({
+            "kind": "device_asking", "text": "Firefox requests access", "device": "Firefox",
+            "from": "192.0.2.7",
+        }));
         notifier.tell_operators(asks, 2 + at).await.unwrap();
     }
     let (kept, _) = notifier
