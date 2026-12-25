@@ -12,6 +12,8 @@
 # cache: android-release
 . "$(dirname "$0")/../_lib/common.sh"
 
+export PHONE_RUN=51792959207
+export PHONE_ANDROID=android-37.2
 root=$PWD here=$PWD/.github/live/android out=$PWD/live-artifacts
 name=paapeos.example.org
 version=$(sed -n 's/^version *= *"\(.*\)"/\1/p' Cargo.toml | head -n1)
@@ -24,7 +26,7 @@ phone_end() {
   docker logs phone-proxy > "$out/proxy.log" 2>&1
   # Only what the client said, and what the system said of it.
   if [ -s "$LIVE_DIR/log/logcat" ]; then python3 "$here/_phone.py" log "$LIVE_DIR/log/logcat" > "$out/application.log"; fi
-  cp "$LIVE_DIR/log/emulator" "$out/emulator.log"
+  cp "$LIVE_DIR/log/emulator" "$out/emulator.log"; gzip -c "$LIVE_DIR/log/logcat" > "$out/logcat.gz"
   # shellcheck disable=SC2046
   kill $(jobs -p) 2> /dev/null
   docker rm -f phone-proxy > /dev/null 2>&1
@@ -259,13 +261,21 @@ export PHONE_OUT=$out PHONE_SERVER=$name PHONE_PACKAGES=$packages PHONE_SECRETS=
 export PHONE_TEXTS=$root/locales/pt.toml PHONE_VERSION=$version PHONE_BEFORE=${before#v}
 telephone_is_ready
 walked=0
-python3 "$here/_phone.py" walk || walked=$?
+hash=$(openssl x509 -in "$tls/ca.pem" -noout -subject_hash_old)
+adb shell mkdir -p /data/misc/user/0/cacerts-added
+adb push "$tls/ca.pem" "/data/misc/user/0/cacerts-added/$hash.0"
+adb shell "chown -R system:system /data/misc/user/0/cacerts-added; chmod 755 /data/misc/user/0/cacerts-added; chmod 644 /data/misc/user/0/cacerts-added/*; restorecon -R /data/misc/user/0/cacerts-added"
+python3 "$here/_three.py" || walked=$?
 if [ "$walked" = 3 ]; then
   # The emulator ended, which says nothing of the client: a new telephone, once.
   telephone_starts -wipe-data
   telephone_is_ready
   walked=0
-  python3 "$here/_phone.py" walk || walked=$?
+  hash=$(openssl x509 -in "$tls/ca.pem" -noout -subject_hash_old)
+adb shell mkdir -p /data/misc/user/0/cacerts-added
+adb push "$tls/ca.pem" "/data/misc/user/0/cacerts-added/$hash.0"
+adb shell "chown -R system:system /data/misc/user/0/cacerts-added; chmod 755 /data/misc/user/0/cacerts-added; chmod 644 /data/misc/user/0/cacerts-added/*; restorecon -R /data/misc/user/0/cacerts-added"
+python3 "$here/_three.py" || walked=$?
 fi
 [ "$walked" = 0 ] || exit "$walked"
 said "walked"
