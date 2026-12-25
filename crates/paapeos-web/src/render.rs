@@ -10,6 +10,7 @@ use crate::views::{
 use axum::extract::Query;
 use axum::http::Uri;
 use maud::{html, Html};
+use paapeos_core::apps::exact::{Decimal, PLACES_MAX};
 use paapeos_core::model::{time, Health};
 use paapeos_core::presentation::chart::{height, scale, with_unit};
 use paapeos_core::presentation::format::timestamp;
@@ -882,7 +883,11 @@ fn field(cx: &Ctx, item: &Field, focused: bool) -> Html {
     let exact = |sign: Option<&str>, before: bool, min: Option<&str>| {
         let unit_id = format!("{id}-unit");
         let named = sign.map(|_| format!("{id}-label {unit_id}"));
-        let value = item.value.replace('.', cx.t("number.mark"));
+        // One that is no number is shown as it was typed.
+        let value = match Decimal::read(&item.value, PLACES_MAX) {
+            Some(number) => number.as_str().replace('.', cx.t("number.mark")),
+            None => item.value.clone(),
+        };
         let negative = min.is_some_and(|min| min.starts_with('-'));
         let input = html! {
             input id=(id) name=(item.name) type="text" value=(value) autocomplete="off"
@@ -1379,6 +1384,10 @@ mod tests {
     }
 
     fn with_cx<R>(csrf: Option<&str>, run: impl FnOnce(&Ctx) -> R) -> R {
+        with_cx_in(Lang::En, csrf, run)
+    }
+
+    fn with_cx_in<R>(lang: Lang, csrf: Option<&str>, run: impl FnOnce(&Ctx) -> R) -> R {
         let i18n = I18n::load().unwrap();
         let sections = paapeos_core::sections::SectionCatalog::default();
         let caller = Caller {
@@ -1386,7 +1395,7 @@ mod tests {
             ..Caller::nobody(AuthMode::Open)
         };
         let cx = Ctx {
-            lang: Lang::En,
+            lang,
             i18n: &i18n,
             title: "paapeOS",
             version: "test",
@@ -1734,6 +1743,14 @@ mod tests {
         assert!(html.contains("<span id=\"field-p.w-unit\" class=\"unit\">kg</span>"));
         // A telephone's keys for numbers have no minus.
         assert!(drawn(weight(Some("-5"))).contains("inputmode=\"text\""));
+        // With the reader's mark; what is no number stays as it was typed.
+        for (typed, shown) in [("70.5", "70,5"), ("1.234,5", "1.234,5"), ("7,", "7,")] {
+            let mut one = weight(None);
+            one.value = typed.into();
+            let html = with_cx_in(Lang::Pt, None, |cx| field(cx, &one, false));
+            let html = html.into_string();
+            assert!(html.contains(&format!("value=\"{shown}\"")), "{html}");
+        }
         for (code, sign) in [("BRL", "R$"), ("CHF", "CHF")] {
             let kind = FieldKind::Amount {
                 currency: code.into(),

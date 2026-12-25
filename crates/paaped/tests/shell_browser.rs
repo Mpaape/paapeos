@@ -2364,11 +2364,6 @@ fn walk_fields(browser: &mut Browser, base: &str, app: &Bookmarks, since: Instan
     );
     see(browser, &ruler);
     browser.shot("360-fields-ruler");
-    let price = format!("{plan}.querySelector('[name=\"p.price\"]')");
-    browser.eval(&format!("{price}.focus()"));
-    browser.type_text("12,5");
-    see(browser, &price);
-    browser.shot("360-fields-numbers");
     let send = |browser: &mut Browser, form: &str| {
         let press = format!("{form}.querySelector('button[type=submit]')");
         see(browser, &press);
@@ -2379,6 +2374,25 @@ fn walk_fields(browser: &mut Browser, base: &str, app: &Bookmarks, since: Instan
         see(browser, yes);
         tap_on(browser, yes);
     };
+    // A mark of thousands is refused, and what was typed is still there.
+    let price = format!("{plan}.querySelector('[name=\"p.price\"]')");
+    browser.eval(&format!("{price}.focus()"));
+    browser.type_text("1.234,5");
+    send(browser, &plan);
+    browser.wait_for(
+        "why the number was refused",
+        &format!("{price}?.closest('.fl').querySelector('.err')?.textContent === 'Escreva o número sem separador de milhar.'"),
+    );
+    holds(
+        browser,
+        "the number as it was typed, and the measure that was set",
+        &format!("{price}.value === '1.234,5' && {plan}.querySelector('[name=\"p.minutes\"]').value === '45'"),
+    );
+    browser.only_this_went_wrong("a number with a mark of thousands", "422");
+    browser.eval(&format!("{price}.focus(); {price}.select()"));
+    browser.type_text("12,5");
+    see(browser, &price);
+    browser.shot("360-fields-numbers");
     send(browser, &plan);
     browser.wait_for(
         "the plan, as it was given",

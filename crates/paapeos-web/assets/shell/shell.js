@@ -884,9 +884,9 @@
     }));
   }
   /* A number is text with a dot between here and the server, and has the
-     reader's mark on the screen. It is counted in whole millionths, never as
-     a floating-point number. */
-  const marked = text => String(text == null ? '' : text).replace('.', T.mark);
+     reader's mark on the screen; what is no number stays as it was typed. It is
+     counted in whole millionths, never as a floating-point number. */
+  const marked = text => millionths(text) === null ? String(text == null ? '' : text) : String(text).replace('.', T.mark);
   const plain = text => { const t = text.trim(); return (t.match(/[.,]/g) || []).length === 1 ? t.replace(',', '.') : t; };
   const millionths = text => { const m = /^(-?)(\d{1,12})(?:\.(\d{1,6}))?$/.exec(String(text == null ? '' : text)); return m ? (m[1] ? -1n : 1n) * BigInt(m[2] + (m[3] || '').padEnd(6, '0')) : null; };
   const placesOf = text => (String(text).split('.')[1] || '').replace(/0+$/, '').length;
