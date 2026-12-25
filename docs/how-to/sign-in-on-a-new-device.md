@@ -12,9 +12,11 @@ On the new device, open paapeOS or its application, type your name and your
 password, and choose **Sign in**. No other device is needed.
 
 The first time you are let in without a password, the browser offers **Create
-password**: at least 8 characters. Later, or to choose another one, open
-`/password`. It asks for the one you have, unless you signed in within the last
-15 minutes.
+password**: at least 8 characters, to go with the name the page shows. Later, or
+to choose another one, choose **Change password** in the system's menu, in the
+search of the home (on a phone, type "password" there) or under **Devices**; its
+address is `/password`. It asks for the one you have, unless you signed in within
+the last 15 minutes.
 
 **Forgot it?** Sign in with the provider or a token and open `/password` at
 once, or choose another one on the server. Being let in by another device is not
