@@ -480,7 +480,12 @@ mod tests {
         // Each month of ten years, seen from each of them.
         for from in 0..120_u64 {
             let first = format!("{}-{:02}-28", 2027 + from / 12, from % 12 + 1);
-            let (_, _, start, step) = by(Every::Month, &first, 12, Lang::En);
+            let axis = Axis {
+                every: Every::Month,
+                first: first.clone(),
+                labels: Vec::new(),
+            };
+            let (start, step) = instants(&axis).unwrap();
             for at in 0..120 - from {
                 let printed = crate::model::time::rfc3339(start + at * u64::from(step));
                 let month = from + at;
