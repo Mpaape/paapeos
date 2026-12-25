@@ -37,7 +37,7 @@ const MORE: &str = "\
 @media (max-width:899px) and (max-height:731px){.fields .wordmark,.fields .column::before{display:none}}\
 .labelled{display:flex;gap:12px;margin-top:8px;line-height:24px}\
 .note .labelled{margin:0;font-size:14px;line-height:20px}\
-.zone p+.labelled{margin-top:0}\
+.zone p+.labelled{margin-top:0}.zone .labelled+.problem{margin-top:8px}\
 .labelled span{color:var(--muted)}.labelled b{min-width:0;overflow-wrap:anywhere}\
 .zone .problem{color:#ffd9e0;text-wrap:wrap;overflow-wrap:anywhere}\
 .zone a{color:#6beaff}\
