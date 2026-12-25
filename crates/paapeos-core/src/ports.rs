@@ -6,7 +6,8 @@
 //!
 //! The **read** ports ([`MachineProvider`] to [`AppProber`]) are what every
 //! screen is built from. The **write** ports ([`WorkloadControl`],
-//! [`StateStore`], [`AuditLog`], [`SessionStore`], [`HealthHistory`]) carry
+//! [`StateStore`], [`AuditLog`], [`SessionStore`], [`HealthHistory`],
+//! [`MeasureHistory`]) carry
 //! out actions and keep paapeOS's own state; the use cases only reach them
 //! for a caller who may, and record every action (ADR 4). The pool's ports
 //! ([`MachineRegistry`], [`TaskStore`], [`TaskRunner`]) and the [`Clock`]
@@ -1358,6 +1359,113 @@ pub trait HealthHistory: Send + Sync {
     ///
     /// When the history cannot be written.
     async fn prune(&self, before: u64) -> ProviderResult<usize>;
+}
+
+/// The most series of numbers a [`MeasureHistory`] keeps. A key past it is
+/// not kept until another is forgotten.
+pub const MEASURE_KEYS: usize = 512;
+
+/// How long, in seconds, a [`MeasureHistory`] keeps a thing nothing more is
+/// recorded of: 35 days.
+pub const MEASURE_KEPT_SECONDS: u64 = 35 * 86_400;
+
+/// A number that is kept over time.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub enum Measure {
+    /// Processor use, from 0 to 100.
+    Processor,
+    /// Memory in use, from 0 to 100.
+    Memory,
+    /// The root filesystem in use, from 0 to 100.
+    Disk,
+    /// Degrees Celsius.
+    Temperature,
+    /// The space of a store in use, from 0 to 100.
+    Used,
+    /// How long a check took to get its answer, in milliseconds.
+    Response,
+    /// Bytes received per second.
+    Received,
+    /// Bytes sent per second.
+    Sent,
+}
+
+/// How finely a series is kept, and so for how long.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub enum Resolution {
+    /// Quarters of an hour: a day.
+    Quarter,
+    /// Days, from midnight UTC: a month.
+    Day,
+}
+
+impl Resolution {
+    /// How many slots are kept.
+    #[must_use]
+    pub const fn slots(self) -> usize {
+        match self {
+            Resolution::Quarter => 96,
+            Resolution::Day => 32,
+        }
+    }
+
+    /// How long one slot lasts, in seconds.
+    #[must_use]
+    pub const fn seconds(self) -> u64 {
+        match self {
+            Resolution::Quarter => 900,
+            Resolution::Day => 86_400,
+        }
+    }
+}
+
+/// One series: a measure of a thing.
+#[derive(Debug, Clone, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub struct MeasureKey {
+    /// The thing's own id, which whoever records it and whoever reads it
+    /// name alike.
+    pub thing: String,
+    /// What of it.
+    pub measure: Measure,
+}
+
+/// A day and a month of a few numbers. A **write** port.
+///
+/// Every series is a ring of each [`Resolution`], and a slot holds the mean
+/// of what was recorded in it: what is kept does not grow with time. At most
+/// [`MEASURE_KEYS`] series are kept. Times are unix seconds.
+#[async_trait]
+pub trait MeasureHistory: Send + Sync {
+    /// Adds each value, read at `at`, to the slot of its series. A value that
+    /// is not a finite number is left out, as is one older than the slot the
+    /// series is filling.
+    ///
+    /// # Errors
+    ///
+    /// When the values cannot be stored.
+    async fn record(&self, samples: &[(MeasureKey, f32)], at: u64) -> ProviderResult<()>;
+
+    /// The [`Resolution::slots`] slots that end with the one of `at`, oldest
+    /// first. A slot nothing was recorded in is `None`: it is unknown, not
+    /// zero.
+    ///
+    /// # Errors
+    ///
+    /// When the series cannot be read.
+    async fn recent(
+        &self,
+        key: &MeasureKey,
+        resolution: Resolution,
+        at: u64,
+    ) -> ProviderResult<Vec<Option<f32>>>;
+
+    /// Forgets the series nothing was recorded in for
+    /// [`MEASURE_KEPT_SECONDS`] before `now`, and returns how many.
+    ///
+    /// # Errors
+    ///
+    /// When the series cannot be written.
+    async fn forget_older(&self, now: u64) -> ProviderResult<usize>;
 }
 
 /// The machines of the pool, their enrolment tokens and credentials. A
