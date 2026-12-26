@@ -10,6 +10,7 @@
 use crate::place;
 use paapeos_client::{Client, ClientError};
 use paapeos_core::apps::Version;
+use paapeos_core::contract::ApiVersion;
 use paapeos_core::presentation::i18n::{I18n, Lang};
 use paapeos_core::updates::index::{Offer, OfferFile};
 pub use paapeos_desktop::download::Cancel;
@@ -111,6 +112,48 @@ pub fn platform() -> &'static str {
 pub fn due(now: u64, kept: &Kept) -> bool {
     now.checked_sub(kept.looked_at)
         .is_none_or(|passed| passed >= EVERY)
+}
+
+/// A newer version of this client that a server hands to whoever asks, for
+/// the pages before anybody is signed in.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Newer {
+    /// The address of that server.
+    pub server: String,
+    /// The version.
+    pub version: Version,
+}
+
+impl Newer {
+    /// The page of that server that starts the download and shows the steps,
+    /// for the person's browser.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use paapeos_android::update::Newer;
+    ///
+    /// let newer = Newer {
+    ///     server: "https://paapeos.example.org/".into(),
+    ///     version: "1.3.0".parse().unwrap(),
+    /// };
+    /// assert_eq!(newer.page(), "https://paapeos.example.org/get/android?start=1");
+    /// ```
+    #[must_use]
+    pub fn page(&self) -> String {
+        format!("{}/get/android?start=1", self.server.trim_end_matches('/'))
+    }
+}
+
+/// The version of this client that the server at `server` hands out, by what
+/// it `said` of itself, when it is newer than `own`.
+#[must_use]
+pub fn newer(server: &str, said: &ApiVersion, own: &Version) -> Option<Newer> {
+    let version: Version = said.android.as_deref()?.parse().ok()?;
+    (version > *own).then(|| Newer {
+        server: server.to_owned(),
+        version,
+    })
 }
 
 /// A newer version for this device.

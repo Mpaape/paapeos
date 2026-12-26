@@ -2,19 +2,31 @@
 //! Schema of the public types, the reference pages, and what can go wrong
 //! (ADR 60).
 
+use super::applications;
+use crate::auth::Caller;
+use crate::reach::Arrival;
 use crate::{lang_from, Shared};
 use axum::extract::{Path, State};
 use axum::http::{header, HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
-use axum::Json;
+use axum::{Extension, Json};
 use paapeos_core::contract::{self, ApiVersion, ErrorEnvelope};
 use paapeos_core::failure::{Client, FailureKind, Remedy};
 use serde_json::{json, Map, Value};
 
 /// `GET /api/v1/version`: the server, the contract's major version, the
-/// oldest client served in full, and the features.
-pub(crate) async fn version(State(state): State<Shared>) -> Json<ApiVersion> {
-    let version = ApiVersion::current(state.version);
+/// oldest client served in full, the features, and the version of the Android
+/// client it hands out.
+pub(crate) async fn version(
+    State(state): State<Shared>,
+    Extension(caller): Extension<Caller>,
+    Extension(arrived): Extension<Arrival>,
+    headers: HeaderMap,
+) -> Json<ApiVersion> {
+    let version = ApiVersion {
+        android: applications::for_android(&state, &caller, &headers, arrived).await,
+        ..ApiVersion::current(state.version)
+    };
     Json(match state.auth.takes_passwords() {
         true => version.with(contract::feature::PASSWORD),
         false => version,

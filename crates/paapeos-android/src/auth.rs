@@ -4,6 +4,7 @@
 use crate::authorities;
 use crate::entry::Entry;
 use crate::links::Listing;
+use crate::update::{self, Newer};
 use paapeos_client::{Client, ClientError, Url};
 use paapeos_core::gaming::ComputersView;
 use paapeos_core::model::time::now_unix;
@@ -172,6 +173,14 @@ pub async fn next(server: Option<&str>, given: Given, vault: &impl Vault) -> Nex
 /// Whether some user of `server` has a password ([`signin::takes_password`]).
 async fn takes_password(server: &str) -> Result<bool, AuthError> {
     signin::takes_password(&Client::new(authorities::config(server)?)?).await
+}
+
+/// The newer version of this client that `server` hands out, if it does. One
+/// that does not say, or does not answer, hands out none.
+pub async fn newer(server: &str) -> Option<Newer> {
+    let client = Client::new(authorities::config(server).ok()?).ok()?;
+    let said = client.version().await.ok()?;
+    update::newer(server, &said, &update::own_version())
 }
 
 /// Signs in to `server` with the name and the password in `ask`, and keeps

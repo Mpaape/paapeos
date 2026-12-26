@@ -97,6 +97,11 @@ pub struct ApiVersion {
     /// What this server can do.
     #[serde(default)]
     pub features: Vec<String>,
+    /// The version of the project's Android client that `/get/android` hands
+    /// to whoever asks; absent when it hands none. An older client says so
+    /// before anybody signs in on it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub android: Option<String>,
 }
 
 fn first_api() -> u32 {
@@ -113,6 +118,7 @@ impl ApiVersion {
             api: API,
             min_client: Some(MIN_CLIENT.to_string()),
             features: FEATURES.iter().map(ToString::to_string).collect(),
+            android: None,
         }
     }
 

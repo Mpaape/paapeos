@@ -117,6 +117,19 @@ impl Shelf<'_> {
     }
 }
 
+/// The version of the Android client that [`device`] hands to this reader, if
+/// it has one.
+pub(crate) async fn for_android(
+    state: &Shared,
+    caller: &Caller,
+    headers: &HeaderMap,
+    arrived: Arrival,
+) -> Option<String> {
+    let cx = state.ctx(headers, caller, None);
+    let shelf = Shelf::of(state, &cx, caller, headers, arrived).await;
+    shelf.file(ANDROID_KEY, PHONE).map(|file| file.version)
+}
+
 /// Whether the server knows that the release `version` has no such file: it
 /// keeps that very version of the client, without it. A release does not wait
 /// for the programs of macOS, so it may have none.
