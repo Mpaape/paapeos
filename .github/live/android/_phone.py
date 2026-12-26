@@ -380,6 +380,10 @@ class Walk:
         began = time.monotonic()
         until("the home", self.all_applications, seconds)
         took = time.monotonic() - began
+        if took > 0.5:
+            # It has just come: a runner, which draws without a graphics card,
+            # takes seconds more to show it.
+            time.sleep(2)
         inside(*(node for node in look() if node.id in ("b-health", "b-bell", "clock")))
         return took
 
@@ -440,12 +444,15 @@ class Walk:
             time.sleep(1)
         return found
 
-    def put_away(self):
-        """Closed by the hand: swiped off the recent applications."""
-        key("KEYCODE_APP_SWITCH")
-        time.sleep(3)
-        # The first touch there may only close a tip of the launcher's.
-        until("the client to end", self.swiped_off, 40, every=2)
+    @staticmethod
+    def put_away():
+        """Off the recent applications, by what the launcher calls when a finger swipes a card off.
+
+        Not by the finger: the launcher of Android 16 lets a card that `input` draws fall back.
+        """
+        if task := re.search(rf"taskId=(\d+): {re.escape(PACKAGE)}/", shell("am stack list")):
+            shell(f"am stack remove {task.group(1)}")
+        until("the client to end", lambda: not shell(f"pidof {PACKAGE}").strip(), 20)
 
     def browse(self, scheme, path, wanted):
         """A page of the server's in the browser, until it shows `wanted`."""
@@ -465,16 +472,6 @@ class Walk:
             return find(nodes, wanted)
 
         return until(f"the browser's page with {wanted}", shown, 120, every=1)
-
-    @staticmethod
-    def swiped_off():
-        card = next((n for n in look() if n.id.endswith("/snapshot") and n.says("paapeOS")), None)
-        if card:
-            # From its foot: short of half the way to the edge it falls back.
-            middle = (card.left + card.right) // 2
-            drag(middle, card.bottom - (card.bottom - card.top) // 8, middle, 1)
-            time.sleep(1)
-        return not shell(f"pidof {PACKAGE}").strip()
 
     def way_out(self):
         """The settings of the shell, the person's own page, Sign out of this device."""
