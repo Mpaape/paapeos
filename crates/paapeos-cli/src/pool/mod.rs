@@ -13,13 +13,15 @@ pub mod view;
 
 use paapeos_client::{Client, ClientError, TaskQuery};
 use paapeos_core::api::pool::{MachineList, TaskDetail, TaskList, TaskLogChunk};
+use paapeos_core::model::Module;
 use paapeos_core::pool::{LogCursor, TaskId};
+use paapeos_core::presentation::ui::Block;
 
 /// The most chunks of output a read asks for.
 pub const LOG_PAGE: usize = 500;
 
 /// The machines and the newest tasks, as the Pool tab shows them.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct PoolData {
     /// Every machine of the pool.
     pub machines: MachineList,
@@ -28,6 +30,9 @@ pub struct PoolData {
     /// When they were read, by this computer's clock, in seconds since
     /// 1970: "last seen 4s ago" is counted from here.
     pub now: u64,
+    /// The blocks of the pool's screen, for its answer and its figure; none
+    /// when it could not be read, which leaves the rest as it is.
+    pub screen: Vec<Block>,
 }
 
 /// Loads the machines and the newest `limit` tasks at once.
@@ -40,8 +45,13 @@ pub async fn load_pool(client: &Client, limit: usize) -> Result<PoolData, Client
         limit: Some(limit),
         ..TaskQuery::default()
     };
-    let (machines, tasks) = tokio::join!(client.pool_machines(), client.tasks(query));
+    let (machines, tasks, screen) = tokio::join!(
+        client.pool_machines(),
+        client.tasks(query),
+        client.screen(Module::Pool)
+    );
     Ok(PoolData {
+        screen: screen.map(|screen| screen.blocks).unwrap_or_default(),
         machines: machines?,
         tasks: tasks?,
         now: paapeos_core::model::time::now_unix(),

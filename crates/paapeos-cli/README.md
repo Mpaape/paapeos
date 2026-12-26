@@ -19,7 +19,9 @@ paapeos ──> paapeos-client ──HTTP──> paaped
   so colour is never the only sign.
 - `--json` prints the server's JSON as it came: the contract for scripts and
   agents.
-- `paapeos tui` is an interactive interface on ratatui and crossterm.
+- `paapeos tui` is an interactive interface on ratatui and crossterm: one
+  figure a screen, drawn in cells, and the list one key behind it.
+  `paapeos status` draws its overview once on a terminal.
 - `parity` maps every route of the server's catalog to a command; a test
   fails when a route has no command.
 

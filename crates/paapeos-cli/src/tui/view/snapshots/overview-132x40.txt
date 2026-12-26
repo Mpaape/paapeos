@@ -1,0 +1,40 @@
+  paapeOS   Visão geral                                                                                       × 2   ▲ 3      22:16
+
+  ▀▀▀█▀ █   █   ▄█  ▄▀▀▀▄
+    ▀▄  █▄▄▄█ ▄▀ █  █ ▄▀█    Fotos não responde
+  ▄   █ █   █ ▀▀▀█▀ █▀  █    desde 18:36
+   ▀▀▀  ▀   ▀    ▀   ▀▀▀
+
+                                        ▄                                █████████████
+  ▃▄▄▃▄▃▃▃▂▂▃▃▃▃▂▂▁▂▁▁▂▃▃▃▃▃▂▃▂▃▄▄▃▄▃▂▂▂█▂▂▂▃▃▂▂▂▂▂▃▃▃▄▄▃▃▃▂▃▃▃▃▃▃▂▂▂▁▁▂▂█████████████
+  22 h                 4 h                  10 h                 16 h            agora
+
+                        ▁            ▃        ▓ ▁      ▃
+                      ▂ █ ▄        ▅ █      ▇ █ █      █ ▇ ▁        ▁ ▇
+  1 Máquinas       ▲  █ █ █      ▆ █ █      █ █ █      █ █ █      ▃ █ █
+                      alfa       beta       gama ▲     delta      eco
+
+                      ⣀    ⢀⣿⣷⣾⣤⢀⡀⣀⣤⣀⣀    ⣀⣀⣄ ⣀⣀⣾⣶⣾⣆   ⣀ ⣰  57 MB/s ↓
+  2 Rede           ×  ⣿⣿⣷⣤⣾⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣆⣤⣤⣼⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣷⣼⣿⣿⣿                DNS 2 ×
+                      ⠛⠛⠛⠛⠛⠛⠛⠉⠉⠉⠻⠿⠿⠿⠿⠛⠻⠿⠿⡿⠛⠛⠉⠙⠛⠛⠛⠛⠛⠙⠿⠿⣿⠿⠿⠟  6,4 MB/s ↑
+
+  3 Armazenamento  ▲  ███████████████████████████████      │       principal 8,1 TB
+                      █████     │                                  reserva   1 disco ▲
+
+  4 Monitoramento  ×  ■ ■ ■ ■ ■ ■ ■ ■ ■ ■ ✓ ■ ■ ■ ■ ■ ■ ■ ■ × × ×   Fotos, 3h40
+
+  5 Segurança      ▲  ▌ ■ · ▲ ■ □ · ▌ □ ■ ■                         painel aberto
+
+  6 Atualizações      ▲▲□□□□□□□■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■ 9, 2 de segurança
+
+  7 Tarefas           ████▌                     ○○ na fila
+
+  8 Metas             ████ ████ ██▍  ████       3 de 5
+
+  9 Finanças          ████████▉                 R$ 1.480, 7 dias
+                           ▴
+  0 Saúde             ██▇▇▇▇▆▆▆▅▅▅▆▅▅▄▄▃▃▄▄▃▃▃  72,4 kg
+
+  / buscar aplicativos, máquinas, ações
+
+  0-9 abrir   / buscar   x ações   ? teclas

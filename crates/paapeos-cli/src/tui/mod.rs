@@ -1,16 +1,22 @@
 //! The interactive terminal interface (`paapeos tui`).
 //!
-//! Keys: `q` `Esc` `Ctrl-C` quit · `↑↓` `j k` move · `←→` `h l` focus ·
-//! `Tab` `Shift-Tab` module · `Enter` open or act · `Esc` `Backspace` back
-//! from what `Enter` opened · `PgUp` `PgDn` `g` `G` scroll · `r` refresh ·
-//! `R` refresh all · `/` filter · `y` copy the equivalent command · `t`
-//! themes · `?` help. See `docs/explanation/tui-design.md`.
+//! Keys: `0` to `9` open an area · `↑↓` `j k` choose · `Enter` open or act ·
+//! `Tab` `←→` `h l` the figure or the list · `[` `]` the thing before or
+//! after · `Esc` `Backspace` up one level · `/` search · `f` filter the list ·
+//! `x` actions · `PgUp` `PgDn` `g` `G` scroll · `r` refresh · `R` refresh all ·
+//! `y` copy the equivalent command · `t` themes · `?` every key · `q` `Ctrl-C`
+//! quit. See `docs/explanation/tui-design.md`.
 //!
 //! The interface never waits on the network: every request runs in its own
 //! task and comes back as a message on a channel, and keys are read on a
 //! thread of their own.
 
 pub mod app;
+pub mod figures;
+#[cfg(test)]
+mod fixtures;
+pub mod picture;
+pub mod status;
 pub mod theme;
 pub mod view;
 
@@ -19,14 +25,21 @@ use crate::{failure, CliError, Texts};
 use app::{App, Effect, Msg, Tab, View};
 use paapeos_client::reports::{watch, Shelf, Trail, Why};
 use paapeos_client::{Client, ClientError};
+use paapeos_core::presentation::i18n::Lang;
+use picture::{Made, Picture};
 use ratatui::crossterm::event::{self, Event, KeyEventKind};
 use ratatui::crossterm::execute;
+use ratatui::layout::{Rect, Size};
 use std::io::{IsTerminal, Write};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use std::time::Duration;
 use tokio::sync::mpsc::{unbounded_channel, UnboundedSender};
+use tokio::sync::Semaphore;
+
+/// Between two frames of what moves; nothing moves at rest.
+const FRAME: Duration = Duration::from_millis(80);
 
 /// How the interface starts.
 #[derive(Debug, Clone)]
@@ -43,6 +56,8 @@ pub struct Options {
     pub first: Tab,
     /// The name of the theme in use.
     pub theme: String,
+    /// Whether a meter moves to its new value.
+    pub motion: bool,
     /// The configuration file, where a theme chosen here is kept.
     pub config: PathBuf,
     /// Where a report of what fails here waits (`paapeos report`).
@@ -191,8 +206,40 @@ async fn settings(
     screen.ok_or_else(|| paapeos_client::ClientError::Config("no settings".into()))
 }
 
+/// How many screens the overview asks for at once.
+const GLANCES: usize = 4;
+
+/// The turns of what is only looked at: the screen a person opened never
+/// waits behind the twenty of the overview.
+#[derive(Debug, Clone)]
+struct Turns(Arc<Semaphore>);
+
+impl Default for Turns {
+    fn default() -> Turns {
+        Turns(Arc::new(Semaphore::new(GLANCES)))
+    }
+}
+
+impl Turns {
+    async fn wait<T>(&self, work: impl std::future::Future<Output = T>) -> T {
+        // Never closed; without a turn the work is done all the same.
+        let _turn = self.0.acquire().await;
+        work.await
+    }
+}
+
+/// The sections, in the order of the home's groups, as id and name.
+async fn sections(client: &Client, lang: Lang) -> Result<Vec<(String, String)>, String> {
+    let list = client.sections().await.map_err(|e| e.to_string())?;
+    let named = list.sections.into_iter().map(|section| {
+        let name = section.names.get(lang.code()).to_string();
+        (section.id.to_string(), name)
+    });
+    Ok(named.collect())
+}
+
 /// Loads what a view shows, as the message that carries it.
-async fn load(
+async fn fetch(
     client: &Client,
     view: View,
     section: Option<String>,
@@ -246,6 +293,8 @@ async fn event_loop(
 ) -> Result<(), CliError> {
     let (sender, mut receiver) = unbounded_channel::<Msg>();
     let stop = Arc::new(AtomicBool::new(false));
+    // The terminal answers on the input the keys come from.
+    let picker = options.color.then(picture::picker).flatten();
     read_input(sender.clone(), stop.clone());
     let mut app = App::new(texts, options.server.clone(), options.first);
     app.themes = themes::all(&themes::directory(&options.config));
@@ -254,12 +303,19 @@ async fn event_loop(
         .iter()
         .position(|entry| entry.name == options.theme)
         .unwrap_or(0);
+    app.motion = options.motion;
+    app.zone = jiff::tz::TimeZone::system();
+    let turns = Turns::default();
+    app.pictures = picker.is_some();
+    let (pictures, mut made) = unbounded_channel::<Picture>();
+    let mut picture: Option<Picture> = None;
+    let mut asked: Option<Made> = None;
     if keeping.ended {
         app.status = Some((app.texts.t("tui.ended"), crate::render::Role::Warn));
     }
     let depth = Depth::detect();
     let mut drawn = None;
-    let mut theme = theme::Theme::new(options.color);
+    let mut theme = theme::Theme::new(options.color).on(depth);
     let mut pending: Vec<Effect> = app.start();
     // The declared sections become tabs after the modules once they arrive.
     pending.push(Effect::Sections);
@@ -276,30 +332,29 @@ async fn event_loop(
                     let section = app.section_id(view);
                     let place = app.opened_target(view);
                     tokio::spawn(async move {
-                        let _ = sender.send(load(&client, view, section, place).await);
+                        let _ = sender.send(fetch(&client, view, section, place).await);
+                    });
+                }
+                Effect::Glance(view) => {
+                    let (client, sender) = (client.clone(), sender.clone());
+                    let (turns, section) = (turns.clone(), app.section_id(view));
+                    tokio::spawn(async move {
+                        let message = turns.wait(fetch(&client, view, section, None)).await;
+                        let _ = sender.send(message);
+                    });
+                }
+                Effect::Beside(target) => {
+                    let (client, sender) = (client.clone(), sender.clone());
+                    tokio::spawn(async move {
+                        let result = client.open(&target).await.map(|opened| opened.screen);
+                        let _ = sender.send(Msg::Beside(target, result));
                     });
                 }
                 Effect::Sections => {
                     let (client, sender) = (client.clone(), sender.clone());
-                    let lang = app.texts.lang().code();
+                    let lang = app.texts.lang();
                     tokio::spawn(async move {
-                        let result = client
-                            .sections()
-                            .await
-                            .map(|list| {
-                                list.sections
-                                    .into_iter()
-                                    .filter(|section| section.module.is_none())
-                                    .map(|section| {
-                                        (
-                                            section.id.to_string(),
-                                            section.names.get(lang).to_string(),
-                                        )
-                                    })
-                                    .collect()
-                            })
-                            .map_err(|e| e.to_string());
-                        let _ = sender.send(Msg::Sections(result));
+                        let _ = sender.send(Msg::Sections(sections(&client, lang).await));
                     });
                 }
                 Effect::Who => {
@@ -377,11 +432,45 @@ async fn event_loop(
                 terminal.clear()?;
             }
         }
-        if let Err(error) = terminal.draw(|frame| view::draw(frame, &mut app, &theme)) {
+        app.now = paapeos_core::model::time::now_unix();
+        let size = terminal.size()?;
+        let place = view::picture_place(&app, Rect::new(0, 0, size.width, size.height));
+        if let (Some(picker), Some(place)) = (&picker, place) {
+            let wanted = Made {
+                areas: view::area_signs(&app),
+                size: Size::new(place.width, place.height),
+            };
+            if asked.as_ref() != Some(&wanted) {
+                asked = Some(wanted.clone());
+                let (picker, pictures) = (picker.clone(), pictures.clone());
+                tokio::task::spawn_blocking(move || {
+                    if let Some(picture) = Picture::make(&picker, wanted) {
+                        let _ = pictures.send(picture);
+                    }
+                });
+            }
+        }
+        let shown = place.filter(|_| !app.covered());
+        let drawing = terminal.draw(|frame| {
+            view::draw(frame, &mut app, &theme);
+            let picture = picture.as_ref();
+            if let Some((place, picture)) = shown.zip(picture).filter(|(p, one)| one.fits(*p)) {
+                frame.render_widget(ratatui_image::Image::new(&picture.protocol), place);
+            }
+        });
+        if let Err(error) = drawing {
             break Err(CliError::from(error));
         }
+        let moving = app.moving();
         let message = tokio::select! {
             Some(message) = receiver.recv() => message,
+            Some(one) = made.recv() => {
+                if one.answers(asked.as_ref()) {
+                    picture = Some(one);
+                }
+                Msg::Tick
+            }
+            () = tokio::time::sleep(FRAME), if moving => Msg::Frame,
             _ = refresh.tick() => Msg::Refresh,
             _ = clock.tick() => Msg::Tick,
         };

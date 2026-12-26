@@ -105,7 +105,7 @@ Everything one module shows, in one language.
 |---|---|
 | Web | The page layout. When the first block is not a `hero`, the title is drawn as the page heading. |
 | Text | The title as a heading line, a blank line, then the blocks, with one blank line between blocks. |
-| TUI | The module is selected in the sidebar; the blocks fill the panel as the same lines as the text output. |
+| TUI | The title is in the bar. The first `hero` is the answer at the top, the [`figure`](#figure) is drawn under it, and the other blocks are the list, one key behind, as the same lines as the text output. |
 
 ## `Block`
 
@@ -561,7 +561,8 @@ bytes, and a picture is a path on this server.
 |---|---|
 | Web | Under the title, with `summary` as its caption; then the `hero` as its answer and the other blocks. |
 | Visual shell | [The frame of the screen](../explanation/visual-shell.md#the-frame): the figure, the answer, and the other blocks one step behind, in the list. |
-| Text and TUI, television | Nothing yet: the other blocks. |
+| TUI, and `paapeos status` on a terminal | In cells, every kind ([design](../explanation/tui-design.md#a-screen)): the `hero` as its answer over it, the other blocks one key behind, in the list. |
+| Text, television, and a kind a front end does not know | The other blocks. |
 
 No screen of this version has one yet. The server draws it as SVG at
 [`GET /shell/figure`](api.md), today as the empty place of the figure.

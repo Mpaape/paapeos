@@ -1,0 +1,40 @@
+  paapeOS   Visão geral                                                                                                      22:16
+
+  ▀▀▀█▀   ▄█
+    ▀▄  ▄▀ █     Tudo em ordem
+  ▄   █ ▀▀▀█▀    Itens acompanhados
+   ▀▀▀     ▀
+
+
+  ▃▄▄▃▄▃▃▃▂▂▃▃▃▃▂▂▁▂▁▁▂▃▃▃▃▃▂▃▂▃▄▄▃▄▃▂▂▂▂▂▂▂▃▃▂▂▂▂▂▃▃▃▄▄▃▃▃▂▃▃▃▃▃▃▂▂▂▁▁▂▂▂▃▃▂▃▂▂▃▃▃▃▄▄
+  22 h                 4 h                  10 h                 16 h            agora
+
+                        ▁            ▃        ▂ ▁      ▃
+                      ▂ █ ▄        ▅ █      ▃ █ █      █ ▇ ▁        ▁ ▇
+  1 Máquinas          █ █ █      ▆ █ █      █ █ █      █ █ █      ▃ █ █
+                      alfa       beta       gama       delta      eco
+
+                      ⣀    ⢀⣿⣷⣾⣤⢀⡀⣀⣤⣀⣀    ⣀⣀⣄ ⣀⣀⣾⣶⣾⣆   ⣀ ⣰  57 MB/s ↓
+  2 Rede              ⣿⣿⣷⣤⣾⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣆⣤⣤⣼⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣷⣼⣿⣿⣿
+                      ⠛⠛⠛⠛⠛⠛⠛⠉⠉⠉⠻⠿⠿⠿⠿⠛⠻⠿⠿⡿⠛⠛⠉⠙⠛⠛⠛⠛⠛⠙⠿⠿⣿⠿⠿⠟  6,4 MB/s ↑
+
+  3 Armazenamento     ███████████████████████████████      │       principal 8,1 TB
+                      █████     │                                  reserva
+
+  4 Monitoramento     ■ ■ ■ ■ ■ ■ ■ ■ ■ ■ ■ ■ ■ ■ ■ ■ ■ ■ ■ ■ ■ ■
+
+  5 Segurança         ▌ ■ · ■ ■ □ · ▌ □ ■ ■
+
+  6 Atualizações      ■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■
+
+  7 Tarefas           ████▌                     ○○ na fila
+
+  8 Metas             ████ ████ ██▍  ████       3 de 5
+
+  9 Finanças          ████████▉                 R$ 1.480, 7 dias
+                           ▴
+  0 Saúde             ██▇▇▇▇▆▆▆▅▅▅▆▅▅▄▄▃▃▄▄▃▃▃  72,4 kg
+
+  / buscar aplicativos, máquinas, ações
+
+  0-9 abrir   / buscar   x ações   ? teclas

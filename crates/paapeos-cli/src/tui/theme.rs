@@ -17,6 +17,40 @@ pub struct Theme {
     bubble: Bubble,
     color: bool,
     base: Style,
+    keys: Style,
+    ramp: Ramp,
+    console: bool,
+}
+
+/// What a measure is painted with: from one colour to another along it, on
+/// a track.
+#[derive(Debug, Clone, Copy)]
+enum Ramp {
+    /// No colour: length and texture carry it.
+    Plain,
+    /// The sixteen of the terminal.
+    Few,
+    /// A colour of its own for each cell.
+    Fine {
+        low: Rgb,
+        high: Rgb,
+        depth: Depth,
+        track: Color,
+        /// A solid colour behind a whole line: the bar, and the chosen row.
+        grounds: Option<(Color, Color)>,
+    },
+}
+
+/// The two ends of paapeOS's own look, without a theme.
+const OWN_RAMP: (Rgb, Rgb) = (Rgb(0x27, 0xe3, 0xff), Rgb(0xff, 0x2f, 0x92));
+
+/// The colour `t` of the way from `a` to `b`.
+fn mix(a: Rgb, b: Rgb, t: f64) -> Rgb {
+    let t = t.clamp(0.0, 1.0);
+    // Between two bytes, so the cast cannot truncate.
+    #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+    let one = |a: u8, b: u8| (f64::from(a) + (f64::from(b) - f64::from(a)) * t).round() as u8;
+    Rgb(one(a.0, b.0), one(a.1, b.1), one(a.2, b.2))
 }
 
 /// A colour as this terminal can show it.
@@ -52,7 +86,18 @@ impl Theme {
             bubble: Bubble::default(),
             color,
             base: Style::new(),
+            keys: Bubble::default().help_key,
+            ramp: if color { Ramp::Few } else { Ramp::Plain },
+            console: false,
         }
+    }
+
+    /// The same for a terminal that shows this many colours, where only the
+    /// Linux console draws with fewer characters.
+    #[must_use]
+    pub fn on(mut self, depth: Depth) -> Theme {
+        self.console = depth == Depth::Console;
+        self
     }
 
     /// A theme's colours, or paapeOS's own look without one, in as many
@@ -99,14 +144,136 @@ impl Theme {
                 (colours, base)
             }
         };
+        let ramp = match palette {
+            _ if few => Ramp::Few,
+            Some(p) => Ramp::Fine {
+                low: p.ansi[6],
+                high: p.accent,
+                depth,
+                track: shown(p.selection, depth),
+                grounds: Some((
+                    shown(mix(p.background, p.selection, 0.3), depth),
+                    shown(mix(p.background, p.selection, 0.6), depth),
+                )),
+            },
+            None => Ramp::Fine {
+                low: OWN_RAMP.0,
+                high: OWN_RAMP.1,
+                depth,
+                track: colours.selected_background,
+                grounds: None,
+            },
+        };
         let mut bubble = Bubble::new(colours, Symbols::default());
         if few {
             bubble.selected = Style::new().add_modifier(Modifier::REVERSED | Modifier::BOLD);
         }
+        // A key is what a finger holds: the theme's cyan, as far as it is read.
+        let keys = match palette {
+            Some(p) if !few => Style::new()
+                .fg(shown(p.readable(p.ansi[6]), depth))
+                .add_modifier(Modifier::BOLD),
+            _ => bubble.help_key,
+        };
         Theme {
             bubble,
             color: true,
             base,
+            keys,
+            ramp,
+            console: depth == Depth::Console,
+        }
+    }
+
+    /// Whether the terminal has only the characters of a text console: no
+    /// braille, no eighths of a cell, no rounded corners.
+    #[must_use]
+    pub fn console(&self) -> bool {
+        self.console
+    }
+
+    /// Whether a solid colour behind a cell can be seen, so that the track
+    /// of a bar may be one.
+    #[must_use]
+    pub fn grounds(&self) -> bool {
+        matches!(self.ramp, Ramp::Fine { .. })
+    }
+
+    /// A measure, `t` of the way along its scale from 0 to 1.
+    #[must_use]
+    pub fn measure(&self, t: f64) -> Style {
+        match self.ramp {
+            Ramp::Plain => Style::new(),
+            Ramp::Few if t < 0.4 => Style::new().fg(Color::Cyan),
+            Ramp::Few if t < 0.7 => Style::new().fg(Color::Blue),
+            Ramp::Few => Style::new().fg(Color::Magenta),
+            Ramp::Fine {
+                low, high, depth, ..
+            } => Style::new().fg(shown(mix(low, high, t), depth)),
+        }
+    }
+
+    /// What a measure has not reached, as a line.
+    #[must_use]
+    pub fn track(&self) -> Style {
+        match self.ramp {
+            Ramp::Plain => Style::new().add_modifier(Modifier::DIM),
+            Ramp::Few => Style::new().fg(Color::DarkGray),
+            Ramp::Fine { track, .. } => Style::new().fg(track),
+        }
+    }
+
+    /// The same as the colour behind a bar, where one can be seen.
+    #[must_use]
+    pub fn track_ground(&self) -> Style {
+        match self.ramp {
+            Ramp::Fine { track, .. } => Style::new().bg(track),
+            _ => Style::new(),
+        }
+    }
+
+    /// Now: the end of a scale of time.
+    #[must_use]
+    pub fn now(&self) -> Style {
+        let bold = Style::new().add_modifier(Modifier::BOLD);
+        self.pick(self.measure(0.0).patch(bold), bold)
+    }
+
+    /// Behind the bar at the top.
+    #[must_use]
+    pub fn bar(&self) -> Style {
+        match self.ramp {
+            Ramp::Fine {
+                grounds: Some((bar, _)),
+                ..
+            } => Style::new().bg(bar),
+            _ => Style::new(),
+        }
+    }
+
+    /// Behind the row that is chosen in a figure; the mark at its start says
+    /// it without colour.
+    #[must_use]
+    pub fn chosen(&self) -> Style {
+        match self.ramp {
+            Ramp::Fine {
+                grounds: Some((_, row)),
+                ..
+            } => Style::new().bg(row),
+            _ => Style::new(),
+        }
+    }
+
+    /// The name of the system in the bar.
+    #[must_use]
+    pub fn brand(&self) -> Style {
+        let style = Style::new().add_modifier(Modifier::BOLD | Modifier::ITALIC);
+        match self.ramp {
+            Ramp::Plain => style,
+            _ => self
+                .measure(0.0)
+                .patch(style)
+                .add_modifier(Modifier::REVERSED),
         }
     }
 
@@ -173,10 +340,7 @@ impl Theme {
     /// A key in the footer.
     #[must_use]
     pub fn key(&self) -> Style {
-        self.pick(
-            self.bubble.help_key,
-            Style::new().add_modifier(Modifier::BOLD),
-        )
+        self.pick(self.keys, Style::new().add_modifier(Modifier::BOLD))
     }
 
     /// A key's description in the footer.

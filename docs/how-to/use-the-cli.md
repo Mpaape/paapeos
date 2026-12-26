@@ -105,9 +105,13 @@ code to quote; `--verbose` adds what the connection or the server said.
 paapeos tui
 ```
 
-`↑`/`↓` or `j`/`k` move, `Tab` switches module, `Enter` opens the highlighted line, `/` filters,
-`r` reloads, `y` copies the equivalent command, `?` shows every key and `q`
-quits. The same keys work on Linux, macOS and Windows (crossterm). The
+It opens on the overview: what is worst, the last 24 hours, and one area a
+module. `0` to `9` open an area, `/` searches applications, machines and
+actions, `Esc` goes up one level. On a screen, `↑`/`↓` or `j`/`k` choose, `Enter`
+opens, `Tab` passes from the figure to the list and back, `f` filters the list
+and `x` shows what may be done. `r` reloads, `y` copies the equivalent command,
+`?` shows every key and `q` quits. `paapeos status` draws the overview once and
+leaves it on the terminal. The same keys work on Linux, macOS and Windows (crossterm). The
 interface refuses to start without a terminal or with `TERM=dumb`, and
 suggests `paapeos ui <module>`.
 
