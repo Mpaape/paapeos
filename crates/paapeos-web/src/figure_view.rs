@@ -1,19 +1,36 @@
 //! The figure of a screen and its answer on the classic pages (ADR 88): drawn
 //! before the blocks, which are its list, with no script.
 
-use crate::shell::figures;
+use crate::routes::query_value;
+use crate::shell::figures::{self, Words};
 use maud::{html, Html};
-use paapeos_core::presentation::figure::Figure;
+use paapeos_core::presentation::figure::{Figure, Measure};
 use paapeos_core::presentation::ui::{Block, Fact};
 
 /// The figure of a screen (ADR 88), with what it says in words under it.
-fn drawing(summary: &str, figure: &Figure) -> Html {
+fn drawing(words: &Words, summary: &str, figure: &Figure) -> Html {
     html! {
         figure class="figure" {
             div class="figure-box" aria-hidden="true" {
-                (Html::from_already_escaped(figures::still(figure)))
+                (Html::from_already_escaped(figures::still(figure, words)))
             }
             figcaption { (summary) }
+            @if let Figure::Load { measure, others, .. } = figure { (measures(words, measure, others)) }
+        }
+    }
+}
+
+/// The measures one may see in place of `shown`, each a link to this page
+/// with it.
+fn measures(words: &Words, shown: &str, others: &[Measure]) -> Html {
+    html! {
+        @if others.len() > 1 {
+            nav class="measures" aria-label=(words.t("figure.choose_measure")) {
+                @for one in others {
+                    a href={ "?measure=" (query_value(&one.id)) }
+                        aria-current=[(one.name == shown).then_some("true")] { (one.name) }
+                }
+            }
         }
     }
 }
@@ -42,13 +59,13 @@ fn answer(eyebrow: &str, headline: &str, facts: &[Fact]) -> Html {
 
 /// The figure of `blocks` and its answer, which stand before the rest, and
 /// the rest; `None` for a screen without a figure this build knows.
-pub(crate) fn figured(blocks: &[Block]) -> Option<(Html, Vec<&Block>)> {
+pub(crate) fn figured<'a>(words: &Words, blocks: &'a [Block]) -> Option<(Html, Vec<&'a Block>)> {
     let drawn = blocks.iter().find_map(|block| match block {
         Block::Figure {
             figure: Figure::Unknown,
             ..
         } => None,
-        Block::Figure { summary, figure } => Some(drawing(summary, figure)),
+        Block::Figure { summary, figure } => Some(drawing(words, summary, figure)),
         _ => None,
     })?;
     let hero = blocks.iter().find_map(|block| match block {
@@ -77,6 +94,7 @@ pub(crate) fn figured(blocks: &[Block]) -> Option<(Html, Vec<&Block>)> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::shell::figures::tests::words;
 
     fn blocks(value: serde_json::Value) -> Vec<Block> {
         serde_json::from_value(value).unwrap()
@@ -94,7 +112,7 @@ mod tests {
                 { "value": "57 MB/s", "label": "received" }, { "value": "6.4 MB/s", "label": "sent" },
                 { "value": "9 ms", "label": "to answer" } ] });
         let blocks = blocks(serde_json::json!([figure(), hero]));
-        let (head, rest) = figured(&blocks).unwrap();
+        let (head, rest) = figured(&words(), &blocks).unwrap();
         let head = head.into_string();
         assert!(rest.is_empty(), "the hero is not drawn twice");
         // Two values, the sentence, the note, and what else it counts.
@@ -114,12 +132,12 @@ mod tests {
             "health": "up", "facts": [] });
         // Every other block, in its order, a second hero too.
         let all = blocks(serde_json::json!([notice, figure(), hero, notice, hero]));
-        let (_, rest) = figured(&all).unwrap();
+        let (_, rest) = figured(&words(), &all).unwrap();
         assert_eq!(rest, [&all[0], &all[3], &all[4]]);
         // No figure, or one of a newer server: the blocks are the screen.
         let newer =
             serde_json::json!({ "type": "figure", "summary": "", "figure": { "kind": "new" } });
-        assert!(figured(&blocks(serde_json::json!([hero, notice]))).is_none());
-        assert!(figured(&blocks(serde_json::json!([newer, hero]))).is_none());
+        assert!(figured(&words(), &blocks(serde_json::json!([hero, notice]))).is_none());
+        assert!(figured(&words(), &blocks(serde_json::json!([newer, hero]))).is_none());
     }
 }

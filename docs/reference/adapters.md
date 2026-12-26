@@ -194,6 +194,7 @@ Nodes, workloads, scheduled jobs, storage claims, load balancers and ingresses o
 |---|---|---|
 | nodes | `/api/v1/nodes` | Infra |
 | deployments, statefulsets, daemonsets | `/apis/apps/v1/...` | Infra (workloads), Agents |
+| pods, replicasets; pods of the metrics server | `/api/v1/pods`, `/apis/apps/v1/replicasets`, `/apis/metrics.k8s.io/v1beta1/pods` | A machine's screen: the memory of each service on it, given to the workload its owner references name; nothing where the cluster has no metrics server |
 | cronjobs, jobs | `/apis/batch/v1/...` | Infra (scheduled jobs, failed runs), overview |
 | persistentvolumeclaims | `/api/v1/persistentvolumeclaims` | Storage (claims of every storage class) |
 | services | `/api/v1/services` (only `type: LoadBalancer` is kept) | Network |

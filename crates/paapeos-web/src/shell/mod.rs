@@ -561,8 +561,8 @@ pub(crate) async fn logo(State(state): State<Shared>, Path(file): Path<String>) 
     }
 }
 
-/// Whose figure is asked for: a module's, that of a screen of an app, or the
-/// ring of the home.
+/// Whose figure is asked for: a module's, that of a screen of an app, that
+/// of one machine, or the ring of the home.
 #[derive(Deserialize)]
 pub(crate) struct FigureQuery {
     home: Option<Part>,
@@ -570,6 +570,8 @@ pub(crate) struct FigureQuery {
     app: Option<String>,
     screen: Option<String>,
     item: Option<String>,
+    machine: Option<String>,
+    measure: Option<String>,
     #[serde(default)]
     frame: figures::Frame,
 }
@@ -584,21 +586,26 @@ enum Part {
 
 impl FigureQuery {
     fn target(self) -> Option<Target> {
-        match (self.module, self.app, self.screen) {
-            (Some(module), None, None) => Some(Target::Module {
+        match (self.module, self.app, self.screen, self.machine) {
+            (Some(module), None, None, None) => Some(Target::Module {
                 module: Module::from_slug(&module)?,
             }),
-            (None, Some(app), Some(screen)) => Some(Target::AppScreen {
+            (None, Some(app), Some(screen), None) => Some(Target::AppScreen {
                 app,
                 screen,
                 item: self.item,
+            }),
+            (None, None, None, Some(machine)) => Some(Target::Machine {
+                machine,
+                measure: self.measure,
             }),
             _ => None,
         }
     }
 }
 
-/// `GET /shell/figure?module=` or `?app=&screen=&item=`, with `&frame=`: the
+/// `GET /shell/figure?module=`, `?app=&screen=&item=` or
+/// `?machine=&measure=`, with `&frame=`: the
 /// figure of that screen (ADR 88), built for whoever asks and refused as the
 /// screen is. With `?home=ring`, the ring of their home.
 pub(crate) async fn figure(
@@ -631,15 +638,24 @@ pub(crate) async fn figure(
     let asker = caller.asker();
     let texts = state.texts_as(lang, &asker);
     let place = crate::controllers::pages::place_screen(&state, &caller, &texts, &target);
-    match Box::pin(place).await {
-        Some((_, screen)) => drawn(&screen, frame),
-        None => no_figure(),
+    let Some((_, screen)) = Box::pin(place).await else {
+        return no_figure();
+    };
+    let words = figures::Words {
+        i18n: &state.i18n,
+        lang,
+    };
+    if let (figures::Frame::Wide, Target::Machine { machine, .. }) = (frame, &target) {
+        // The machines it is one of stand beside it.
+        let all = Box::pin(state.service.screen(Module::Infra, &texts)).await;
+        return figures::chosen(&screen, &all, machine, &words).map_or_else(no_figure, svg);
     }
+    drawn(&screen, frame, &words)
 }
 
 /// The figure of `screen` as the answer to a request.
-pub(crate) fn drawn(screen: &Screen, frame: figures::Frame) -> Response {
-    figures::of(screen, frame).map_or_else(no_figure, svg)
+pub(crate) fn drawn(screen: &Screen, frame: figures::Frame, words: &figures::Words) -> Response {
+    figures::of(screen, frame, words).map_or_else(no_figure, svg)
 }
 
 fn svg(drawing: String) -> Response {

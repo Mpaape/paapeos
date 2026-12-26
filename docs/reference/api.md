@@ -432,6 +432,7 @@ only the `app` route, and the use case decides what the app may read (see
 | `GET` | `/agents` | page | read | AI agents and the workloads that run them |
 | `GET` | `/infra/topology` | page | read | Lab topology, direct neighbours and SVG download |
 | `GET` | `/infra` | page | read | Machines, cluster nodes and workloads |
+| `GET` | `/infra/machines/{name}` | page | read | One machine against its limits, and what fills its memory (?measure=processor, memory or disk) |
 | `GET` | `/workloads/{source}/{scope}/{name}` | page | read | One workload: why it is or is not running, what to do first; its logs for an operator who asks (?logs=) |
 | `GET` | `/storage` | page | read | Filesystems and replicated volumes |
 | `GET` | `/network` | page | read | Every name, as each DNS server resolves it |
@@ -696,7 +697,7 @@ Only while `[server] shell = true` (off by default); otherwise every route here 
 | `POST` | `/api/v1/shell/themes/check` | api | read | Read a theme document, apply an accent or base, fix it if asked, and answer its contrast |
 | `GET` | `/shell` | page | read | The visual shell: desktop and phone, drawn from the API (ADR 27) |
 | `GET` | `/shell/theme.css` | page | read | The caller's shell theme as style variables |
-| `GET` | `/shell/figure` | page | read | The figure of a screen the caller may see, as SVG (`?module=`, or `?app=&screen=&item=`; `&frame=phone`, `wide` or `mini`), or the ring of their home (`?home=ring`); 404 when it has none (ADR 88) |
+| `GET` | `/shell/figure` | page | read | The figure of a screen the caller may see, as SVG (`?module=`, `?app=&screen=&item=`, or `?machine=&measure=`; `&frame=phone`, `wide` or `mini`), or the ring of their home (`?home=ring`); 404 when it has none (ADR 88) |
 | `GET` | `/theme.css` | system | public | The theme of every page outside the shell as style variables: the caller's, or the server's for nobody (?base=light or dark: the plain ones) |
 | `GET` | `/shell/wallpapers/night-city.webp` | system | public | The city behind the pages of signing in, served whether or not the shell is on |
 | `GET` | `/shell/wallpapers/{file}` | system | public | A built-in wallpaper of the shell, drawn as SVG |
@@ -705,7 +706,7 @@ Only while `[server] shell = true` (off by default); otherwise every route here 
 
 `PUT /api/v1/shell/prefs` takes the whole document (see [the theme format](theme-format.md)) with a browser session's `X-CSRF-Token`, and answers it as kept, with `server_theme`, the id of the server's default theme, or `422` with `{"error", "code", "field"}` naming what is wrong. `POST /api/v1/shell/themes/check` takes `{"theme"?, "night"?, "accent"?, "base"?, "fix"?}` (without `theme`, the caller's own theme as drawn, by day or by `night`) and answers `{"theme", "variables", "contrast": [{"pair", "ratio", "passes"}], "passes"}`; nothing is kept.
 
-`GET /shell/figure` answers `image/svg+xml`, never kept (`no-store`): the block [`figure`](blocks.md#figure) of that screen, drawn in a box of 390 by 476 units, 824 by 680 with `frame=wide` and 40 by 40 with `frame=mini`. The drawing has no script, no `style` attribute and no address outside this server. A screen the caller's role does not see is `403`, as the screen itself is; one without a figure, one that is not there and an app the caller does not see are all `404` with the same words. With `home=ring` it is the ring of the caller's home, over the approved wallpaper in its own units (1672 by 941): one piece for each thing the home watches, with the count of each state as its `aria-label`.
+`GET /shell/figure` answers `image/svg+xml`, never kept (`no-store`): the block [`figure`](blocks.md#figure) of that screen, drawn in a box of 390 by 476 units, 824 by 680 with `frame=wide` and 40 by 40 with `frame=mini`. The wide one of a machine has the other machines beside it. The drawing has no script, no `style` attribute and no address outside this server. A screen the caller's role does not see is `403`, as the screen itself is; one without a figure, one that is not there and an app the caller does not see are all `404` with the same words. With `home=ring` it is the ring of the caller's home, over the approved wallpaper in its own units (1672 by 941): one piece for each thing the home watches, with the count of each state as its `aria-label`.
 
 ### Communications
 

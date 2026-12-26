@@ -130,6 +130,7 @@ pub const ROUTES: &[Entry] = &[
     entry("GET", "/agents", "agents", Tui::Module("agents")),
     entry("GET", "/infra/topology", "topology", Tui::Gap("paapeos topology")),
     entry("GET", "/infra", "infra", Tui::Module("infra")),
+    entry("GET", "/infra/machines/{name}", "open", Tui::Opened),
     entry(
         "GET",
         "/workloads/{source}/{scope}/{name}",

@@ -32,6 +32,8 @@ sha2.workspace = true
 getrandom.workspace = true
 # The address a browser goes to once another device approved it, in a cookie.
 percent-encoding = "2"
+# Where the parts of a figure lie, remembered by their shares (ADR 88).
+lru = { version = "0.18", default-features = false }
 qrcodegen = "1.8"
 
 [dev-dependencies]

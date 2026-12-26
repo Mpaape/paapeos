@@ -362,7 +362,7 @@ fn place_command(target: &Target) -> String {
         }
     };
     match target {
-        Target::AppScreen { .. } => render::open_command(target),
+        Target::AppScreen { .. } | Target::Machine { .. } => render::open_command(target),
         Target::Updates => "paapeos updates".to_string(),
         Target::Conversation {
             inbox,

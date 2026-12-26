@@ -666,6 +666,8 @@
     b.querySelector('svg').replaceChildren(...shapes(state));
     b.setAttribute('aria-label', T.health + ': ' + (T['health_' + state] || state));
   }
+  /* a state by its shape, in a box of 24 */
+  const signOf = shapes;
   setInterval(poll, 30000);
   setTimeout(poll, 800);
   /* the event log: anything new refreshes the indicator and the bell at once */
@@ -813,7 +815,7 @@
     if (SHELL.back) SHELL.back(e.hasUAVisualTransition);
   });
 
-  Object.assign(SHELL, { finger, pull, tileIn, lineIcon, drawDots, h, api, layer, closeLayer, layered: () => !!LY, toast, say, glyph, activate, openGroup, openSearch, openLauncher, phone, DATA, T, $, $$, csrf, bearer, fmt, poll, failure, wrong, readFailures, failures: () => failures });
+  Object.assign(SHELL, { finger, pull, tileIn, lineIcon, signOf, drawDots, h, api, layer, closeLayer, layered: () => !!LY, toast, say, glyph, activate, openGroup, openSearch, openLauncher, phone, DATA, T, $, $$, csrf, bearer, fmt, poll, failure, wrong, readFailures, failures: () => failures });
   fit();
   syncMotion();
 })();
@@ -835,11 +837,16 @@
   /* ---------- blocks ---------- */
   function heading(text, level = 'h4') { return text ? h(level, { class: 'bh' }, text) : null; }
   function pill(health, label) { return h('span', { class: 'pill p-' + wordOf(health) }, h('i', { 'aria-hidden': 'true' }), label); }
-  function meter(percent, label) {
-    const bar = h('span', { class: 'bar', role: 'img', 'aria-label': label });
-    const fill = h('i');
-    if (typeof percent === 'number' && isFinite(percent)) fill.style.width = Math.max(0, Math.min(100, percent)) + '%';
-    bar.append(fill);
+  /* `limit`: a tick where it asks for attention, hatched past it; `usual`: a faint band where it usually is (ADR 88) */
+  function meter(percent, label, limit, usual) {
+    const known = Number.isFinite(percent), marked = Number.isFinite(limit) || !!usual;
+    const bar = h('span', { class: 'bar' + (marked ? ' ba' : '') + (known ? '' : ' unk'), role: 'img', 'aria-label': label });
+    const at = v => Math.max(0, Math.min(100, v));
+    const part = (cls, from, to) => { const i = h('i', { class: cls }); if (from) i.style.left = at(from) + '%'; i.style.width = at(to) - at(from) + '%'; bar.append(i); };
+    if (usual) part('us', ...usual);
+    part(null, 0, known ? Math.min(percent, limit ?? 100) : 0);
+    if (known && percent > limit) part('ov', limit, percent);
+    if (Number.isFinite(limit)) { part('lm', limit, limit); bar.lastChild.style.width = ''; }
     return bar;
   }
   function trend(points, label) {
@@ -914,7 +921,7 @@
       case 'code': return h('code', {}, c.text);
       case 'link': { const href = safeHref(c.url); return href ? h('a', { class: 'lnk', href, target: '_blank', rel: 'noopener noreferrer' }, c.text) : document.createTextNode(c.text); }
       case 'status': return pill(c.health, c.label);
-      case 'meter': return h('span', { class: 'mt' }, meter(c.percent, c.label), h('span', { class: 'vh' }, c.label));
+      case 'meter': return h('span', { class: 'mt' }, meter(c.percent, c.label, c.limit, c.usual), h('span', { class: 'vh' }, c.label));
       case 'tags': return h('span', { class: 'tags' }, (c.tags || []).map(t => h('span', { class: 'tag' }, t)));
       case 'warning': return h('span', { class: 'warnc' }, c.text);
       case 'command': return command(c.command, c.label, ctx, subject);
@@ -1019,8 +1026,8 @@
       c.subtitle ? h('span', { class: 'cs' }, c.subtitle) : null,
       c.status ? pill(c.status.health, c.status.label) : null,
       ...(c.lines || []).map(l => h('span', { class: 'cl' }, l)),
-      first ? meter(first.percent, `${first.label}: ${far}`) : null,
-      ...more.map(m => h('span', { class: 'cmt' }, h('span', {}, m.label), meter(m.percent, m.label))),
+      first ? meter(first.percent, `${first.label}: ${far}`, first.limit, first.usual) : null,
+      ...more.map(m => h('span', { class: 'cmt' }, h('span', {}, m.label), meter(m.percent, m.label, m.limit, m.usual))),
       cardPicture(c),
       c.footer ? h('span', { class: 'cf' }, c.footer) : null,
     ];
@@ -1049,7 +1056,7 @@
       c.subtitle ? h('span', { class: 'cs' }, c.subtitle) : null,
       c.status ? pill(c.status.health, c.status.label) : null,
       ...(c.lines || []).map(l => h('span', { class: 'cl' }, l)),
-      ...(c.meters || []).map(m => h('span', { class: 'cmt' }, h('span', {}, m.label), meter(m.percent, m.label))),
+      ...(c.meters || []).map(m => h('span', { class: 'cmt' }, h('span', {}, m.label), meter(m.percent, m.label, m.limit, m.usual))),
       c.footer ? h('span', { class: 'cf' }, c.footer) : null,
     ];
     let el;
@@ -1064,6 +1071,57 @@
   }
   /* ---------- the fields of a form (ADR 87) ---------- */
   /* few and short choices are buttons, one pressed at a time; more are a list */
+  /* ---------- a row that is drawn (ADR 88), in the list of a screen with a figure: its name, its mark when it is not
+     in order, its value, and under them each measure against its limit. A row leads where its thing does; what else one
+     holds is a step further, in a sheet of its own. ---------- */
+  const plainRow = c => c && !['empty', 'unknown'].includes(c.type);
+  function drawnRow(r, win) {
+    const bad = r.status && r.status.health !== 'up' && r.status;
+    const sign = bad ? svgOf('hg', '0 0 24 24') : r.done && svgOf('sg mk-' + r.done, '0 0 24 24', RING, ...MARKS[r.done]);
+    if (bad) sign.append(...S.signOf(wordOf(bad.health)));
+    const kids = [h('span', { class: 'rl' }, h('b', {}, r.name), sign, (bad || r.done) && h('span', { class: 'vh' }, bad ? bad.label : T['mark_' + r.done]), r.value && h('em', {}, r.value)), ...r.drawn()];
+    const el = h(r.open || r.rest.length ? 'button' : 'div', { class: 'rw', 'data-kind': r.target && r.target.kind, 'data-open': r.target && r.target.kind === 'machine' && 'machine:' + r.target.machine }, kids);
+    if (r.rest.length) el.sheet = from => { sheet(win, r.name, [...r.drawn(), ...r.rest.map(one => one())], from); };
+    if (r.open || r.rest.length) { el.type = 'button'; el.addEventListener('click', () => (r.open ? r.open(el) : el.sheet(el))); }
+    return el;
+  }
+  function tableRows(b, win) {
+    const is = (type, i) => b.rows.some(row => row[i] && row[i].type === type);
+    const measured = b.columns.map((_, i) => is('meter', i));
+    return b.rows.map(row => {
+      const [first, ...cells] = row.map((c, i) => ({ ...c, i })), name = cellText(first), at = (cells.filter(c => c.type === 'text').pop() || {}).i;
+      const status = cells.find(c => c.type === 'status'), target = first.type === 'open' && first.target;
+      const rest = cells.filter(c => plainRow(c) && c.i !== at && !['meter', 'trend', 'command'].includes(c.type) && !(c === status && c.health === 'up'));
+      const acts = cells.filter(c => c.type === 'command');
+      return drawnRow({
+        name, status, target, value: at && row[at].text, open: target && (() => openPlace(target, win)),
+        drawn: () => [...cells.filter(c => measured[c.i]).map(c => meter(c.percent, c.label || b.columns[c.i].label, c.limit, c.usual)), ...cells.filter(c => c.type === 'trend').map(c => { const line = trend(c.points, c.label); line.setAttribute('preserveAspectRatio', 'none'); return line; })],
+        rest: [rest.length && (() => h('dl', { class: 'rd' }, rest.map(c => h('div', {}, h('dt', {}, b.columns[c.i].label), h('dd', {}, cell(c, win, name)))))), first.type === 'link' && (() => h('p', {}, cell({ ...first, text: T.open }, win))), ...acts.map(c => () => h('div', { class: 'ract' }, command(c.command, c.label, win, name)))].filter(Boolean),
+      }, win);
+    });
+  }
+  function cardRows(b, win) {
+    return b.cards.map(c => {
+      const act = c.command && c.command.command, href = safeHref(c.url), link = c.action && safeHref(c.action.url), covers = c.picture || c.image;
+      const goes = c.target ? () => openPlace(c.target, win) : c.module ? el => S.open('module:' + c.module, el, el) : href && (() => window.open(href, '_blank', 'noopener,noreferrer'));
+      const said = [c.eyebrow, c.subtitle, ...(c.lines || []), c.footer].filter(Boolean), alone = goes && !act && !link;
+      return drawnRow({
+        name: c.title, status: c.status, done: Object.hasOwn(MARKS, c.mark || '') && c.mark, value: c.value, target: c.target, open: alone && goes,
+        drawn: () => (c.meters || []).map(m => meter(m.percent, `${m.label}: ${Number.isFinite(m.percent) ? Math.round(m.percent) + '%' : '–'}`, m.limit, m.usual)),
+        rest: [covers && (() => covered(c, h('div', {}, cardPicture(c)))), ...said.map(text => () => h('p', { class: 'nt' }, text)),
+          link && (() => h('p', {}, h('a', { class: 'lnk', href: link, target: '_blank', rel: 'noopener noreferrer' }, c.action.label))),
+          !alone && goes && (() => { const go = h('button', { class: 'lnk', type: 'button' }, T.open); go.addEventListener('click', () => goes(go)); return go; }),
+          act && (() => h('div', { class: 'ract' }, command(act, c.command.label, win)))].filter(Boolean),
+      }, win);
+    });
+  }
+  /* a block of the list: its things as drawn rows; what has none, as anywhere */
+  function listed(b, win) {
+    const cards = b.type === 'cards' && b.style === 'row' && (b.cards || []).length;
+    if (!cards && !(b.type === 'table' && (b.rows || []).length)) return block(b, win);
+    const names = cards ? [] : b.columns.filter((_, i) => b.rows.some(row => row[i] && ['meter', 'trend'].includes(row[i].type))).map(c => c.label);
+    return h('section', { class: 'blk' }, heading(b.title), b.note ? h('p', { class: 'note' }, b.note) : null, names.length > 1 && h('p', { class: 'note leg', 'aria-hidden': 'true' }, names.join(' · ')), h('div', { class: 'rows' }, cards ? cardRows(b, win) : tableRows(b, win)));
+  }
   const few = options => options.length <= 8 && options.every(o => o.label.length <= 24);
   function picks(field, options, id) {
     const all = field.required || options.some(o => !o.value) ? options : [{ value: '', label: '–' }, ...options];
@@ -1440,8 +1498,9 @@
   function figure(b, ctx, target, module, old, done = () => { }) {
     const wide = ctx && !S.phone() && !ctx.box && S.DATA.wide.includes(b.figure.kind);
     const box = h('figure', { class: 'fig' + (wide ? ' wide' : ''), role: 'img', 'aria-label': b.summary }, old);
-    const { app, screen, item } = target || {}, of = new URLSearchParams(app ? { app, screen } : { module });
+    const { app, screen, item, machine, measure } = target || {}, of = new URLSearchParams(machine ? { machine } : app ? { app, screen } : { module });
     if (item) of.set('item', item);
+    if (measure) of.set('measure', measure);
     if (wide) of.set('frame', 'wide');
     read('GET', '/shell/figure?' + of).then(r => {
       const svg = r.status === 200 && new DOMParser().parseFromString(r.said, 'image/svg+xml').documentElement;
@@ -1453,6 +1512,7 @@
     const press = part => {
       const { open, target: to } = part ? part.dataset : {};
       if (!open && !to) return;
+      if (!to && within(open, ctx, part)) return;
       const go = () => to ? openPlace(JSON.parse(to), ctx) : S.open(open, null, part);
       if (!to && !/^(module|app):/.test(open)) { go(); return; }
       const at = placeOn(part);
@@ -1474,6 +1534,80 @@
     });
     return box;
   }
+  /* What a part opens in the window `win` itself, from where back leads to it again: a place, as the JSON of its target, another
+     machine, the sheet of the row it is, or the list; false for what has a window of its own */
+  function within(to, win, part) {
+    if (win && to.startsWith('{')) { topView(win).left = to; place(win, JSON.parse(to)); return true; }
+    const [, kind, of] = /^(machine|part|list):?(.*)$/s.exec(to) || [];
+    if (!kind || !win) return false;
+    if (kind === 'machine') other(win, of);
+    else {
+      const row = kind === 'part' && topView(win).node.querySelectorAll('[data-tray=list] .rw')[of];
+      if (row && row.sheet) row.sheet(part); else stand(win, 'list');
+    }
+    return true;
+  }
+  /* ---------- one machine (ADR 88) ---------- */
+  /* from the figure of all of them it opens over it; from another machine it takes its place */
+  function other(win, machine) {
+    const at = topView(win).target;
+    return at && at.kind === 'machine' ? instead(win, { ...at, machine }) : openPlace({ kind: 'machine', machine }, win);
+  }
+  /* the same view of another thing, or of another measure: what is drawn stays until that is here */
+  async function instead(win, target) {
+    const v = topView(win), { target: was, ask } = v;
+    if (!was || trayOf(v.node) || JSON.stringify(was) === JSON.stringify(target)) return;
+    v.target = target;
+    v.ask = () => read('POST', '/api/v1/ui/open', target);
+    await reread(win);
+    if (v.lost && v.target === target) { v.target = was; v.ask = ask; S.toast(T.failed); }
+  }
+  /* the next one, or the one before it, among those of the nearest figure that has them */
+  function beside(win, by) {
+    const here = (topView(win).target || {}).machine;
+    for (const v of [...win.views].reverse()) {
+      const all = partsOf(v.node).map(p => p.dataset.open).filter(to => to && to.startsWith('machine:')).map(to => to.slice(8));
+      if (all.length < 2 || !all.includes(here)) continue;
+      const next = all[(all.indexOf(here) + by + all.length) % all.length];
+      other(win, next).then(() => S.say(topView(win).title));
+      return true;
+    }
+    return false;
+  }
+  /* the tapes of a machine: each measure against its limit, one of them chosen */
+  const SIGNS = { processor: 'M3 3h18v18H3zM9 9h6v6H9z', memory: 'M5 3v18M12 3v18M19 3v18', disk: 'M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18zM12 12h.01', temperature: 'M12 3v11M12 14a3.500 3.500 0 1 0 0 7 3.500 3.500 0 0 0 0-7z' };
+  function tapes(f, win) {
+    if (!f.others || f.others.length < 2) return null;
+    const box = h('div', { class: 'tps', role: 'radiogroup', 'aria-label': T.choose_measure }, f.others.map(m => {
+      const on = m.name === f.measure, says = Number.isFinite(m.percent) ? `${m.name}, ${Math.round(m.percent)}%` : m.name;
+      const b = h('button', { type: 'button', role: 'radio', 'aria-checked': String(on), tabindex: on ? 0 : -1, 'aria-label': says }, meter(m.percent, '', m.limit), h('span', {}, SIGNS[m.id] && svgOf('', '0 0 24 24', SIGNS[m.id]), m.name));
+      b.firstChild.setAttribute('aria-hidden', 'true');
+      b.addEventListener('click', () => instead(win, { ...topView(win).target, measure: m.id }));
+      return b;
+    }));
+    box.addEventListener('keydown', e => {
+      const all = [...box.children], by = { ArrowRight: 1, ArrowDown: 1, ArrowLeft: -1, ArrowUp: -1 }[e.key];
+      if (!by) return;
+      e.preventDefault();
+      const next = all[(all.indexOf(e.target) + by + all.length) % all.length];
+      stop(all, next); next.focus(); next.click();
+    });
+    return box;
+  }
+  /* Page Down, Page Up, or a finger sideways on the figure: the next machine */
+  function passes(node, win) {
+    node.addEventListener('keydown', e => {
+      const by = { PageDown: 1, PageUp: -1 }[e.key];
+      if (by && !e.target.closest('.tray') && beside(win, by)) e.preventDefault();
+    });
+    const fig = node.querySelector('.fig');
+    fig.addEventListener('touchstart', e => {
+      const { clientX: x, clientY: y } = e.touches[0];
+      if (x < 24) return;
+      fig.addEventListener('touchend', ev => { const t = ev.changedTouches[0], far = t.clientX - x; if (Math.abs(far) > 70 && Math.abs(t.clientY - y) < Math.abs(far) / 2) beside(win, far < 0 ? 1 : -1); }, { once: true, passive: true });
+    }, { passive: true });
+    return node;
+  }
   /* its ids are the window's, since two may show the same drawing; the focus stays on its part */
   function draw(box, svg, win, done) {
     const own = value => value.replace('#', `#w${win.id}-`);
@@ -1487,7 +1621,7 @@
       if (old) svg.animate([{ opacity: .25 }, { opacity: 1 }], { duration: 420, easing: 'ease-out' });
       done();
     }
-    const parts = partsOf(box), one = parts[at] || parts.find(p => p.getAttribute('tabindex') === '0') || parts[0];
+    const parts = partsOf(box), one = parts[at] || parts.find(p => p.hasAttribute('aria-current')) || parts.find(p => p.getAttribute('tabindex') === '0') || parts[0];
     if (one) {
       box.setAttribute('role', 'group'); stop(parts, one);
       if (at >= 0) one.focus({ preventScroll: true });
@@ -1594,7 +1728,7 @@
   /* the first rows of a block, and a button for all of them */
   const ROWS = 8;
   function capped(el) {
-    for (const list of el.querySelectorAll('tbody,.cards')) {
+    for (const list of el.querySelectorAll('tbody,.cards,.rows')) {
       const rest = [...list.children].slice(ROWS);
       if (!rest.length) continue;
       const all = h('button', { class: 'lnk all', type: 'button' }, T.see_all.replace('{count}', ROWS + rest.length));
@@ -1610,10 +1744,13 @@
     const close = h('button', { class: 'wc', type: 'button', 'aria-label': T.close }, xIcon());
     const head = h('h3', { class: 'h', id: `w${win.id}-${name}` }, label), grab = h('div', { class: 'pgrab' }, head, close);
     const el = h('section', { class: 'psheet tray', 'data-tray': name, role: 'region', 'aria-labelledby': head.id, tabindex: '-1' }, grab, h('div', { class: 'pb place' }, kids));
-    el.opens = on => { el.classList.toggle('open', on); el.setAttribute('role', on ? 'dialog' : 'region'); el.setAttribute('aria-modal', on); head.textContent = on ? title : label; for (const kid of el.parentNode.children) kid.inert = on && kid !== el;
+    el.opens = on => {
+      el.classList.toggle('open', on); el.setAttribute('role', on ? 'dialog' : 'region'); el.setAttribute('aria-modal', on); head.textContent = on ? title : label;
+      const top = trayOf(el.parentNode); for (const kid of el.parentNode.children) kid.inert = !!top && kid !== top;
       /* it goes with the words it had */
       el.classList.toggle('leaving', !on && !S.calm());
-      if (el.classList.contains('leaving')) { head.textContent = title; setTimeout(() => { el.classList.remove('leaving'); if (!el.classList.contains('open')) head.textContent = label; }, 200); } };
+      if (el.classList.contains('leaving')) { head.textContent = title; setTimeout(() => { el.classList.remove('leaving'); if (!el.classList.contains('open')) head.textContent = label; }, 200); }
+    };
     close.addEventListener('click', () => fold(win));
     S.pull(grab, el, () => fold(win));
     el.addEventListener('keydown', e => { if (el.classList.contains('open')) hold(e, el); });
@@ -1624,7 +1761,15 @@
     b.addEventListener('click', () => stand(win, name));
     return b;
   };
-  const trayOf = node => node.querySelector(':scope>.tray.open');
+  const traysOf = node => [...node.querySelectorAll(':scope>.tray.open')], trayOf = node => traysOf(node).pop();
+  /* a sheet of one thing, over the list or the figure `from` is in, gone when it closes */
+  function sheet(win, title, kids, from) {
+    const el = tray('one', title, title, kids, win);
+    el.from = from;
+    from.setAttribute('aria-expanded', 'true');
+    topView(win).node.append(el);
+    stand(win, 'one');
+  }
   /* `again`: it stood open before its screen was drawn anew */
   function stand(win, name, again) {
     const el = topView(win).node.querySelector(`:scope>[data-tray=${name}]`), veil = h('div', { class: 'pveil' });
@@ -1641,7 +1786,8 @@
     const node = win.views.length && topView(win).node, el = node && node.isConnected && trayOf(node);
     if (!el) return false;
     el.previousSibling.remove(); el.opens(false);
-    const from = node.querySelector(`[data-opens=${el.dataset.tray}]`);
+    if (el.from) { el.remove(); el.from.removeAttribute('aria-expanded'); }
+    const from = el.from ? el.from.isConnected && el.from : node.querySelector(`[data-opens=${el.dataset.tray}]`);
     if (from) from.focus({ preventScroll: true });
     if (S.phone() && !back) S.dropStep();
     return true;
@@ -1659,7 +1805,7 @@
       const first = rest.find(b => b.title && (b.rows || b.cards || []).length), n = first && (first.rows || first.cards).length;
       const title = first ? first.title : T.list, label = n > 1 ? n + ' ' + (/^.\p{Ll}/u.test(title) ? title[0].toLowerCase() + title.slice(1) : title) : title;
       const kids = rest.map(b => {
-        const el = block(b, win), head = el && b === first && el.querySelector('.bh');
+        const el = listed(b, win), head = el && b === first && el.querySelector('.bh');
         if (el) leading(b, el);
         if (head) head.classList.add(title === sc.title ? 'vh' : 'own');
         return el && capped(el);
@@ -1676,15 +1822,17 @@
       const pact = foot.appendChild(h('div', { class: 'pact' }));
       trays.push(form(act, win, pact));
     }
+    const one = (win.going || {}).kind === 'machine';
     const old = was && was.querySelector(':scope>.fig>svg'), said = old && was.querySelector(':scope>.resp');
     const resp = h('section', { class: 'resp' },
       facts.length > 1 ? h('div', { class: 'par2' }, facts.map(f => h('div', {}, valueOf(f), h('p', { class: 'nt' }, f.label)))) : facts.map(f => valueOf(f, f.label)),
-      hero.headline && h('h3', { class: 's' }, hero.headline), hero.eyebrow && h('p', { class: 'nt' }, hero.eyebrow));
+      hero.headline && h('h3', { class: 's' }, hero.headline), hero.eyebrow && h('p', { class: 'nt' }, hero.eyebrow), one && tapes(drawn.figure, win));
     if (said) said.next = resp;
-    return h('div', { class: 'scr fr' },
+    const node = h('div', { class: 'scr fr' },
       h('header', { class: 'cab' }, !phone && back, h('h2', { class: 'h' + (bar ? ' vh' : sc.title.length > (phone ? 22 : 14) ? ' long' : '') }, sc.title), bar),
       figure(drawn, win, win.going || (here && here.target), sc.module, old, () => { if (said && said.next === resp) said.replaceWith(resp); }),
       said || resp, foot, trays);
+    return one ? passes(node, win) : node;
   }
   function screen(sc, ctx, over, old) {
     const frame = (sc.blocks || [])[0];
@@ -1814,6 +1962,7 @@
     const said = r.body.outcome === 'screen' && r.body.screen && stayed(cmd, fields, r);
     if (said) {
       sent(); S.toast(said);
+      if (ctx && ctx.views.length && traysOf(topView(ctx).node).some(el => el.from)) fold(ctx);
       // The views under this one may show what changed: old, whenever they come back.
       if (ctx) { ctx.views.forEach(v => { if (v !== topView(ctx)) v.at = 0; }); reread(ctx); }
       return;
@@ -1833,10 +1982,14 @@
     if (target.kind === 'module' && target.module && !replace) { S.open('module:' + target.module, null, null); return; }
     if (target.kind === 'app_screen') { appPlace(target, ctx, replace); return; }
     if (!ctx) return;
-    const ask = () => read('POST', '/api/v1/ui/open', target);
-    await fill(ctx, ask, replace);
-    const v = topView(ctx);
-    if (v && v.ask === ask) v.here = JSON.stringify(target);
+    if (target.kind === 'machine') {
+      await place(ctx, target, replace);
+    } else {
+      const ask = () => read('POST', '/api/v1/ui/open', target);
+      await fill(ctx, ask, replace);
+      const v = topView(ctx);
+      if (v && v.ask === ask) v.here = JSON.stringify(target);
+    }
     if (target.kind === 'notifications') S.seen();
   }
 
@@ -2035,7 +2188,7 @@
     const seen = topView(win) === v || (win.box && win.box.panel && under(win) === v);
     return W.get(win.key) === win && !win.el.hidden && !win.broken && document.visibilityState === 'visible'
       && seen && win.el.contains(v.node) && !v.node.dataset.secret
-      && !v.node.querySelector('form[data-touched],.confirm')
+      && !v.node.querySelector('form[data-touched],.confirm,[data-tray=one]')
       && !(at && v.node.contains(at) && /^(input|textarea|select)$/i.test(at.tagName));
   }
   async function reread(win, age = 0, v = topView(win)) {
@@ -2231,6 +2384,16 @@
     win.stepped = false;
     paint(win); return true;
   }
+  /* back from what a figure led to, the focus is where it left: a machine's row, or the part */
+  function led(win, target) {
+    const { node, left } = topView(win), to = target && target.kind === 'machine' ? 'machine:' + target.machine : left;
+    if (!to) return;
+    const own = `[data-open="${CSS.escape(to)}"]`, open = trayOf(node);
+    const one = (open && open.querySelector('.rw' + own)) || node.querySelector('.alvos ' + own);
+    if (!one) return;
+    if (!open) stop(partsOf(node), one);
+    one.focus({ preventScroll: !open });
+  }
   function backIn(win) {
     const to = win && win.box && ((topView(win) || {}).over ? topView(win).target : win.going);
     const row = () => { const one = to && rowTo(win, to); if (one && !win.box) one.focus({ preventScroll: true }); };
@@ -2238,10 +2401,11 @@
     if (win && backOut(win)) { row(); return true; }
     if (!win || win.views.length < 2) return false;
     if (!mayLeave(win, () => backIn(win))) return true;
-    const { here } = win.views.pop();
+    const left = win.views.pop();
     paint(win); row(); came(win);
-    const part = partTo(topView(win), here);
+    const part = partTo(topView(win), left.here);
     if (part) { stop(partsOf(topView(win).node), part); part.focus({ preventScroll: true }); }
+    else led(win, left.target);
     return true;
   }
 

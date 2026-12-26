@@ -44,6 +44,11 @@ rules:
     # ReplicaSets resolve a pod's owning deployment in the topology.
     resources: [deployments, statefulsets, daemonsets, replicasets]
     verbs: [get, list]
+  # What each workload uses of a machine's memory (ADR 88), where the cluster
+  # runs a metrics server.
+  - apiGroups: [metrics.k8s.io]
+    resources: [pods]
+    verbs: [get, list]
   - apiGroups: [batch]
     resources: [cronjobs, jobs]
     verbs: [get, list]

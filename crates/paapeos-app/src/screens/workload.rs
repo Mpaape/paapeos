@@ -26,7 +26,7 @@ pub enum Logs<'a> {
 
 impl Texts<'_> {
     /// `key` with each `{name}` replaced by its value.
-    fn with(&self, key: &str, values: &[(&str, &str)]) -> String {
+    pub(super) fn with(&self, key: &str, values: &[(&str, &str)]) -> String {
         values.iter().fold(self.t(key), |text, (name, value)| {
             text.replace(&format!("{{{name}}}"), value)
         })

@@ -211,8 +211,8 @@ an operator who signed in.
 ## One figure a screen
 
 Decided in [ADR 88](../adr/0088-one-figure-a-screen.md) and being built: the data,
-the marks, the server's drawing, the frame and the home are in place, and no
-screen has its figure yet.
+the marks, the server's drawing, the frame and the home are in place, and the
+machines have theirs. The other screens follow.
 
 1. One figure answers the screen's question before a word is read. It is drawn
    from readings and moves only when a reading moves.
@@ -270,9 +270,11 @@ the next.
   menu, and the dock holds All apps alone.
 - **The parts of a figure that lead somewhere** are controls that the server
   writes over the drawing, in the group `alvos`: a role, a name, and in
-  `data-open` where it leads, as an icon of the home says it (`module:infra`),
-  or in `data-target` a place as the API writes it (`{"kind":"network_filter","source":"dns"}`),
-  which opens over this screen, in the same window.
+  `data-open` where it leads, as an icon of the home says it (`module:infra`), or
+  in `data-target` a place as the API writes it (`{"kind":"network_filter","source":"dns"}`),
+  which opens over this screen, in the same window; the way back leads to the part.
+  `machine:<name>` is a machine, `part:<n>` the sheet of the row `n` of the list,
+  `list` the list itself.
   The figure is one stop of Tab, the arrows go from part to part, and Enter or
   Space follows one.
 - **The wallpaper** is the theme's, dark enough to read on. A figure is the
@@ -280,6 +282,31 @@ the next.
   the action.
 - **A screen without a figure** is drawn as before, on a phone with the back
   button at the foot.
+
+- **A row of the list** is drawn: the name, the mark when it is not in order, the last
+  text of the row as its value, and under them, the full width, each `meter` as a bar
+  with a tick at its `limit`, hatched past it, over the band of its `usual`, and a
+  `trend` as a line. It leads where its first cell, or its card, does. What else it holds
+  is in a sheet of its own, which stands over the list.
+
+### The machines
+
+Infrastructure draws a sector a machine and in it a blade a measure: the processor
+(its limit is 90%), the memory (85%) and the disk (90%, as the share in use). The rim is
+the limit. Past eight machines each has one blade, of its worst measure, and only those
+out of the ordinary are named. The answer is the worst of all: one that does not answer,
+then one past a limit with for how long, then "within the limit". For how long, and
+since when one is silent, is known to a quarter of an hour, from the
+[numbers that are kept](architecture.md); on a new server it is left out.
+
+One machine has a scale from 0 to 100 with the value, the limit and the value a day
+before. In its memory each service is a hollow as large as its share, up to eleven and
+the rest as one, where a cluster says what each has in use; past the limit, one that
+holds over 30% of the limit is what asks for attention. The processor is the last 24
+hours cut into the disc, once two hours of them are known. The disk is the last month,
+and at the pace of the last seven days the line goes on, dashed, to where it is full.
+The tapes under the answer choose the measure and read the same view again. On a
+computer the figure is wide: the machines at the left, the open one at the right.
 
 ### What moves, and when
 

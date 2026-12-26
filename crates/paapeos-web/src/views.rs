@@ -152,6 +152,14 @@ impl Ctx<'_> {
         self.i18n.t(self.lang, key)
     }
 
+    /// The words of a figure on this page.
+    pub(crate) fn words(&self) -> crate::shell::figures::Words<'_> {
+        crate::shell::figures::Words {
+            i18n: self.i18n,
+            lang: self.lang,
+        }
+    }
+
     /// The session's CSRF token, for forms; `None` without a session.
     pub(crate) fn csrf(&self) -> Option<&str> {
         self.caller.csrf.as_deref()

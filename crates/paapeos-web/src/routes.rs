@@ -267,6 +267,14 @@ pub fn target_path(target: &Target) -> Option<String> {
         Target::Trust => Some("/trust".to_string()),
         Target::Programs => Some("/get".to_string()),
         Target::Topology => Some("/infra/topology".to_string()),
+        Target::Machine { machine, measure } => (!machine.is_empty()).then(|| {
+            let path = format!("/infra/machines/{}", query_value(machine));
+            let asked = measure
+                .iter()
+                .map(|measure| format!("measure={}", query_value(measure)))
+                .collect::<Vec<_>>();
+            with_query(&path, &asked)
+        }),
         Target::Project { project } => project
             .parse::<paapeos_core::projects::ProjectRef>()
             .ok()
@@ -653,6 +661,13 @@ fn core_catalog() -> Vec<Route> {
             Page,
             "Machines, cluster nodes and workloads",
             || get(pages::infra),
+        ),
+        route(
+            "GET",
+            "/infra/machines/{name}",
+            Page,
+            "One machine against its limits, and what fills its memory (?measure=processor, memory or disk)",
+            || get(pages::machine),
         ),
         route(
             "GET",
@@ -2859,7 +2874,7 @@ fn core_catalog() -> Vec<Route> {
             "GET",
             "/shell/figure",
             Page,
-            "The figure of a screen the caller may see, as SVG (?module=, or ?app=&screen=&item=; &frame=phone, wide or mini), or the ring of their home (?home=ring); 404 when it has none (ADR 88)",
+            "The figure of a screen the caller may see, as SVG (?module=, ?app=&screen=&item=, ?machine=&measure=, or the ring of their home ?home=ring; &frame=phone, wide or mini); 404 when it has none (ADR 88)",
             || get(shell::figure),
         )
         .for_members(),

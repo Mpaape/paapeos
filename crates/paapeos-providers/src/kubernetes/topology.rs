@@ -9,26 +9,28 @@ pub(super) async fn read(cluster: &Kubernetes) -> ProviderResult<Vec<Relation>> 
         cluster.list("/api/v1/pods"),
         cluster.list("/api/v1/services"),
         cluster.list("/apis/networking.k8s.io/v1/ingresses"),
-        async {
-            match cluster.list("/apis/apps/v1/replicasets").await {
-                // Older read roles omit ReplicaSets. Show the immediate
-                // owner instead of guessing the parent deployment.
-                Err(ProviderError::Unauthorized(_)) => Ok(Vec::new()),
-                result => result,
-            }
-        }
+        sets(cluster),
     )?;
     Ok(build(&pods, &services, &routes, &sets))
 }
 
-fn list<'a>(v: &'a Value, path: &str) -> impl Iterator<Item = &'a Value> {
+pub(super) async fn sets(cluster: &Kubernetes) -> ProviderResult<Vec<Value>> {
+    match cluster.list("/apis/apps/v1/replicasets").await {
+        // Older read roles omit ReplicaSets. Show the immediate owner
+        // instead of guessing the parent deployment.
+        Err(ProviderError::Unauthorized(_)) => Ok(Vec::new()),
+        result => result,
+    }
+}
+
+pub(super) fn list<'a>(v: &'a Value, path: &str) -> impl Iterator<Item = &'a Value> {
     v.pointer(path)
         .and_then(Value::as_array)
         .into_iter()
         .flatten()
 }
 
-fn identity(item: &Value) -> Option<(&str, &str)> {
+pub(super) fn identity(item: &Value) -> Option<(&str, &str)> {
     Some((
         item.pointer("/metadata/namespace")?.as_str()?,
         item.pointer("/metadata/name")?.as_str()?,
@@ -39,10 +41,11 @@ fn controller(item: &Value) -> Option<&Value> {
     list(item, "/metadata/ownerReferences").find(|o| o["controller"] == true)
 }
 
-fn build(pods: &[Value], services: &[Value], routes: &[Value], sets: &[Value]) -> Vec<Relation> {
-    let mut edges = Vec::new();
-    let owners: BTreeMap<_, _> = sets
-        .iter()
+/// Who owns each `ReplicaSet`, by its namespace and its uid.
+pub(super) type Owners<'a> = BTreeMap<(&'a str, &'a str), &'a Value>;
+
+pub(super) fn owners(sets: &[Value]) -> Owners<'_> {
+    sets.iter()
         .filter_map(|set| {
             let (ns, _) = identity(set)?;
             Some((
@@ -50,7 +53,23 @@ fn build(pods: &[Value], services: &[Value], routes: &[Value], sets: &[Value]) -
                 controller(set)?,
             ))
         })
-        .collect();
+        .collect()
+}
+
+/// What `pod` belongs to: its controller, or the owner of that one when it
+/// is a `ReplicaSet` whose owner is known.
+pub(super) fn owner_of<'a>(pod: &'a Value, owners: &Owners<'a>) -> Option<&'a Value> {
+    let (ns, _) = identity(pod)?;
+    let owner = controller(pod)?;
+    let above = (owner["kind"] == "ReplicaSet")
+        .then(|| owners.get(&(ns, owner["uid"].as_str()?)).copied())
+        .flatten();
+    Some(above.unwrap_or(owner))
+}
+
+fn build(pods: &[Value], services: &[Value], routes: &[Value], sets: &[Value]) -> Vec<Relation> {
+    let mut edges = Vec::new();
+    let owners = owners(sets);
     let mut instances = BTreeMap::<_, Vec<_>>::new();
     for pod in pods {
         let Some((ns, name)) = identity(pod) else {
@@ -69,16 +88,7 @@ fn build(pods: &[Value], services: &[Value], routes: &[Value], sets: &[Value]) -
                 "runs",
             ));
         }
-        if let Some(owner) = controller(pod) {
-            let owner = if owner["kind"] == "ReplicaSet" {
-                owner["uid"]
-                    .as_str()
-                    .and_then(|id| owners.get(&(ns, id)))
-                    .copied()
-                    .unwrap_or(owner)
-            } else {
-                owner
-            };
+        if let Some(owner) = owner_of(pod, &owners) {
             let kind = match owner["kind"].as_str() {
                 Some("Deployment") => "service",
                 Some("DaemonSet") => "per_machine",

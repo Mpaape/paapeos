@@ -48,6 +48,7 @@ pub mod gaming;
 pub mod home;
 pub mod household;
 pub mod kept_sessions;
+mod machines;
 mod media_asked;
 pub mod media_catalog;
 mod media_follow;
@@ -204,6 +205,7 @@ impl<T: Clone> Cached<T> {
 struct Caches {
     overview: Cached<attention::Looked>,
     infra: Cached<Infra>,
+    memory: Cached<Section<Vec<paapeos_core::model::WorkloadMemory>>>,
     relations: Cached<Vec<topology::Batch>>,
     storage: Cached<Storage>,
     network: Cached<Network>,
@@ -220,6 +222,7 @@ impl Caches {
         Caches {
             overview: Cached::new(DATA_TTL),
             infra: Cached::new(DATA_TTL),
+            memory: Cached::new(DATA_TTL),
             relations: Cached::new(DATA_TTL),
             storage: Cached::new(DATA_TTL),
             network: Cached::new(DATA_TTL),
@@ -2057,13 +2060,10 @@ impl Service {
             Module::Code => screens::code(tx, &self.code().await),
             Module::Agents => screens::agents(tx, &self.agents().await),
             Module::Infra => {
-                let caller = tx.caller;
-                let restartable = |workload: &Workload| {
-                    WorkloadKind::ALL.contains(&workload.kind)
-                        && workload.can(paapeos_core::model::WorkloadVerb::Restart)
-                        && self.may_restart(caller, &workload.source, &workload.scope)
-                };
-                screens::infra(tx, &self.infra().await, &restartable)
+                let restartable = |workload: &Workload| self.restarts(tx.caller, workload);
+                let infra = self.infra().await;
+                let kept = self.kept_of(&infra.machines).await;
+                screens::infra(tx, &infra, &kept, &restartable)
             }
             Module::Storage => screens::storage(tx, &self.storage().await),
             Module::Network => {

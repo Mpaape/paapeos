@@ -226,6 +226,13 @@ mod tests {
     use super::*;
 
     #[test]
+    fn the_amber_of_a_drawing_is_the_one_of_the_page() {
+        use paapeos_core::shell::theme::{builtin, Role};
+        let approved = builtin("cyberpunk").expect("the approved theme");
+        assert_eq!(approved.colors.get(Role::Attention).to_string(), WARN);
+    }
+
+    #[test]
     fn a_number_has_two_decimals_and_no_trailing_zero() {
         for (n, written) in [
             (1.0, "1"),

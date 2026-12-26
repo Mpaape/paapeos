@@ -1755,6 +1755,9 @@ fn make(id: &str) -> Option<Theme> {
         "dark" => default_of(Base::Dark),
         "cyberpunk" => {
             let mut t = from_terminal("cyberpunk", "Cyberpunk")?;
+            // The amber the figures are drawn with (ADR 88): a mark, a hatch
+            // and a bar of the page are one colour.
+            t.colors.set(Role::Attention, hex(0xffc24b));
             t.transparency = 45;
             t.corners = 40;
             t.glow = Glow {

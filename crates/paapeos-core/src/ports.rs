@@ -244,6 +244,18 @@ pub trait ClusterProvider: Send + Sync {
     /// As [`ClusterProvider::nodes`].
     async fn workloads(&self) -> ProviderResult<Vec<Workload>>;
 
+    /// What each workload has in use of the memory of each machine it runs
+    /// on, the source of each left empty.
+    ///
+    /// # Errors
+    ///
+    /// As [`ClusterProvider::jobs`].
+    async fn memory(&self) -> ProviderResult<Vec<crate::workload::WorkloadMemory>> {
+        Err(ProviderError::Unsupported(
+            "the memory of workloads is not supported".to_string(),
+        ))
+    }
+
     /// Web apps the cluster exposes. Health is left as `Unknown`.
     ///
     /// # Errors
