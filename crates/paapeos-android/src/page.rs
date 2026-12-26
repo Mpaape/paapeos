@@ -10,7 +10,7 @@
 use crate::auth::FinishError;
 use crate::entry::Refusal;
 use crate::gate::{self, Moon, Panel};
-use crate::update::Failure;
+use crate::update::{Failure, Newer};
 use paapeos_client::ClientError;
 use paapeos_core::apps::Version;
 use paapeos_core::failure::Client;
@@ -278,6 +278,15 @@ impl Screen {
         )
     }
 
+    /// The server that this page asks for, or asks who signs in to.
+    fn server(&self) -> Option<&str> {
+        match self {
+            Screen::Address { value, .. } => Some(value),
+            Screen::Name { url, .. } | Screen::Password { url, .. } => Some(url),
+            _ => None,
+        }
+    }
+
     /// The name of the page in a report: never what is on it.
     #[must_use]
     pub fn place(&self) -> &'static str {
@@ -315,14 +324,42 @@ pub fn language(tag: Option<&str>) -> Lang {
 /// ```
 #[must_use]
 pub fn render(screen: &Screen, i18n: &I18n, lang: Lang) -> String {
-    draw(screen, i18n, lang, false)
+    render_beside(screen, Beside::default(), i18n, lang)
 }
 
-/// [`render`] for a client that remembers a server: its address page also
-/// has a button to look there for a newer version of the client.
+/// What the client knows beside what a page is about.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct Beside<'a> {
+    /// It remembers a server: the page of the address also has a button to
+    /// look there for a newer version of the client.
+    pub remembering: bool,
+    /// A server hands out a newer version of the client: the pages that ask
+    /// for that server, and who signs in to it, offer it above the form.
+    pub newer: Option<&'a Newer>,
+}
+
+/// [`render`], with what the client knows beside it.
 #[must_use]
-pub fn render_remembering(screen: &Screen, i18n: &I18n, lang: Lang) -> String {
-    draw(screen, i18n, lang, true)
+pub fn render_beside(screen: &Screen, beside: Beside<'_>, i18n: &I18n, lang: Lang) -> String {
+    let newer = beside
+        .newer
+        .filter(|newer| screen.server() == Some(newer.server.as_str()))
+        .map(|newer| {
+            let says = i18n.t(lang, "android.newer");
+            (
+                says.replace("{version}", &newer.version.to_string()),
+                newer.page(),
+            )
+        });
+    let moon = match &newer {
+        Some((says, page)) => Moon::Newer {
+            says,
+            act: i18n.t(lang, "android.update.start"),
+            page,
+        },
+        None => Moon::Hour,
+    };
+    draw(screen, i18n, lang, moon, beside.remembering)
 }
 
 /// A button that sends the message `kind`.
@@ -473,6 +510,7 @@ fn address(
     problem: Option<&Problem>,
     i18n: &I18n,
     lang: Lang,
+    moon: Moon<'_>,
     remembering: bool,
 ) -> String {
     let t = |key: &str| escape(i18n.t(lang, key));
@@ -489,7 +527,7 @@ fn address(
     };
     gate::panel(
         lang,
-        Moon::Hour,
+        moon,
         &Panel {
             title: &t("client.server"),
             zone: &format!(
@@ -521,7 +559,7 @@ fn address(
     )
 }
 
-fn name(url: &str, value: &str, wrong: bool, i18n: &I18n, lang: Lang) -> String {
+fn name(url: &str, value: &str, wrong: bool, i18n: &I18n, lang: Lang, moon: Moon<'_>) -> String {
     let t = |key: &str| escape(i18n.t(lang, key));
     // What is wrong takes the place of the sentence: the server stays.
     let lead = if wrong {
@@ -531,7 +569,7 @@ fn name(url: &str, value: &str, wrong: bool, i18n: &I18n, lang: Lang) -> String 
     };
     gate::panel(
         lang,
-        Moon::Hour,
+        moon,
         &Panel {
             title: &t("auth.title"),
             zone: &format!(
@@ -566,6 +604,7 @@ fn with_password(
     now: bool,
     i18n: &I18n,
     lang: Lang,
+    moon: Moon<'_>,
 ) -> String {
     let t = |key: &str| escape(i18n.t(lang, key));
     let said = match refused {
@@ -578,7 +617,7 @@ fn with_password(
     };
     gate::fields(
         lang,
-        Moon::Hour,
+        moon,
         &Panel {
             title: &t("auth.title"),
             zone: &format!(
@@ -675,11 +714,11 @@ fn approval(request: &Request<'_>, i18n: &I18n, lang: Lang) -> String {
 }
 
 /// The page of a request that is over, or of a device let in no longer.
-fn over(problem: &Problem, title: &str, i18n: &I18n, lang: Lang) -> String {
+fn over(problem: &Problem, title: &str, i18n: &I18n, lang: Lang, moon: Moon<'_>) -> String {
     let t = |key: &str| escape(i18n.t(lang, key));
     gate::panel(
         lang,
-        Moon::Hour,
+        moon,
         &Panel {
             title: &t(title),
             zone: &format!(
@@ -699,7 +738,9 @@ fn over(problem: &Problem, title: &str, i18n: &I18n, lang: Lang) -> String {
     )
 }
 
-fn draw(screen: &Screen, i18n: &I18n, lang: Lang, remembering: bool) -> String {
+/// The page for `screen`, with `moon` where a page that is not about a code has
+/// the hour.
+fn draw(screen: &Screen, i18n: &I18n, lang: Lang, moon: Moon<'_>, remembering: bool) -> String {
     let t = |key: &str| escape(i18n.t(lang, key));
     let body = match screen {
         Screen::Address {
@@ -724,8 +765,8 @@ fn draw(screen: &Screen, i18n: &I18n, lang: Lang, remembering: bool) -> String {
         Screen::Address { value, problem } => {
             let title = problem.as_ref().and_then(Problem::over);
             return match (problem, title) {
-                (Some(problem), Some(title)) => over(problem, title, i18n, lang),
-                _ => address(value, problem.as_ref(), i18n, lang, remembering),
+                (Some(problem), Some(title)) => over(problem, title, i18n, lang, moon),
+                _ => address(value, problem.as_ref(), i18n, lang, moon, remembering),
             };
         }
         Screen::Connecting { url } => {
@@ -749,13 +790,13 @@ fn draw(screen: &Screen, i18n: &I18n, lang: Lang, remembering: bool) -> String {
             url,
             name: value,
             wrong,
-        } => return name(url, value, *wrong, i18n, lang),
+        } => return name(url, value, *wrong, i18n, lang, moon),
         Screen::Password {
             url,
             name,
             refused,
             now,
-        } => return with_password(url, name, *refused, *now, i18n, lang),
+        } => return with_password(url, name, *refused, *now, i18n, lang, moon),
         Screen::Approval {
             url,
             verification,
@@ -780,13 +821,22 @@ fn draw(screen: &Screen, i18n: &I18n, lang: Lang, remembering: bool) -> String {
         Screen::SignOut { doing } => sign_out(*doing, i18n, lang),
         Screen::Download { name, state } => download(name, state, i18n, lang),
     };
-    gate::shared(lang, &body)
+    gate::shared(lang, moon, &body)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::update;
+
+    /// The page of a client that remembers a server.
+    fn remembering(screen: &Screen, i18n: &I18n, lang: Lang) -> String {
+        let beside = Beside {
+            remembering: true,
+            ..Beside::default()
+        };
+        render_beside(screen, beside, i18n, lang)
+    }
 
     /// The page of a request that waits, with this verification code.
     fn waiting(verification: Option<&str>, now: bool) -> Screen {
@@ -912,7 +962,7 @@ mod tests {
         };
         let i18n = I18n::load().unwrap();
         for (number, screen) in every_screen().iter().enumerate() {
-            let page = render_remembering(screen, &i18n, Lang::Pt);
+            let page = remembering(screen, &i18n, Lang::Pt);
             let name = format!("{number:02}-{}.html", screen.place());
             std::fs::write(std::path::Path::new(&directory).join(name), page).unwrap();
         }
@@ -922,7 +972,7 @@ mod tests {
     fn every_text_of_every_page_is_there_in_three_languages() {
         let i18n = I18n::load().unwrap();
         for screen in every_screen() {
-            let pages = Lang::ALL.map(|lang| render_remembering(&screen, &i18n, lang));
+            let pages = Lang::ALL.map(|lang| remembering(&screen, &i18n, lang));
             for (page, lang) in pages.iter().zip(Lang::ALL) {
                 assert!(page.contains(&format!("lang=\"{}\"", lang.code())));
                 for missing in [
@@ -1207,7 +1257,7 @@ mod tests {
         let i18n = I18n::load().unwrap();
         let mut sent = std::collections::BTreeSet::new();
         for screen in every_screen() {
-            let page = render_remembering(&screen, &i18n, Lang::En);
+            let page = remembering(&screen, &i18n, Lang::En);
             for kind in page.split("data-send=\"update_").skip(1) {
                 let kind = kind.split('"').next().unwrap();
                 let message = format!("{{\"kind\":\"update_{kind}\"}}");
@@ -1345,7 +1395,7 @@ mod tests {
             value: String::new(),
             problem: None,
         };
-        assert!(render_remembering(&screen, &i18n, Lang::En).contains("update_look"));
+        assert!(remembering(&screen, &i18n, Lang::En).contains("update_look"));
         assert!(!render(&screen, &i18n, Lang::En).contains("update_look"));
     }
 
@@ -1355,5 +1405,50 @@ mod tests {
         assert_eq!(language(Some("es-419")), Lang::Es);
         assert_eq!(language(Some("de-DE")), Lang::En);
         assert_eq!(language(None), Lang::En);
+    }
+
+    /// Where the hour of the phone is written.
+    const HOUR: &str = "<p class=\"day\" data-day></p>\
+                        <p class=\"moon hour\" data-hour aria-hidden=\"true\"></p>";
+
+    #[test]
+    fn a_newer_version_takes_the_place_of_the_hour_and_of_nothing_else() {
+        let i18n = I18n::load().unwrap();
+        let newer = Newer {
+            server: "https://paapeos.example.org/".into(),
+            version: "99.1.0".parse().unwrap(),
+        };
+        let beside = Beside {
+            remembering: false,
+            newer: Some(&newer),
+        };
+        let offer = "<a class=\"offer\" href=\"https://paapeos.example.org/get/android?start=1\">\
+                     <span><b>Versão 99.1.0 disponível</b></span><i>Atualizar</i></a>";
+        for screen in every_screen() {
+            let page = render_beside(&screen, beside, &i18n, Lang::Pt);
+            let asks = matches!(
+                screen,
+                Screen::Address { .. } | Screen::Name { .. } | Screen::Password { .. }
+            );
+            assert_eq!(page.contains(offer), asks, "{screen:?}");
+            let without = render(&screen, &i18n, Lang::Pt);
+            if asks {
+                assert_eq!(page.replace(offer, ""), without.replace(HOUR, ""));
+            } else {
+                assert_eq!(page, without);
+            }
+        }
+        // Another server hands out its own.
+        let other = Screen::Address {
+            value: "https://other.example.org/".into(),
+            problem: None,
+        };
+        let page = render_beside(&other, beside, &i18n, Lang::Pt);
+        assert_eq!(page, render(&other, &i18n, Lang::Pt));
+        // The button leads to the server's page in the browser.
+        assert!(matches!(
+            crate::links::decide(&newer.page(), crate::links::View::Own { shell: None }, None),
+            crate::links::Step::System(_)
+        ));
     }
 }

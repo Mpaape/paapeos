@@ -3663,6 +3663,7 @@
 "android.play.unknown" = "{computer} respondeu, mas não o necessário para começar o jogo. Abra o {program} e escolha-o lá."
 "android.play.missing" = "{program} não está instalado neste dispositivo, ou esta versão não pode ser aberta daqui."
 "android.play.failed" = "O Android não deixou abrir {program}."
+"android.newer" = "Versão {version} disponível"
 "android.update.look" = "Procurar atualização"
 "android.update.title" = "Uma versão mais nova do paapeOS"
 "android.update.lead" = "Seu servidor oferece a versão {version} para este dispositivo ({size}). Este dispositivo tem a versão {current}."

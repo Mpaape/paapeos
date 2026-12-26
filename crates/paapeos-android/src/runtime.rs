@@ -12,9 +12,9 @@ use crate::gate;
 use crate::installer::Hand;
 use crate::intent::{self, Intent, NotStarted, Target};
 use crate::links::{self, Listing, Reading, Step, View};
-use crate::page::{render, render_remembering, Problem, Screen};
+use crate::page::{render_beside, Beside, Problem, Screen};
 use crate::streaming::{self, Asked, Play};
-use crate::update::{self, Answer, Cancel, Failure};
+use crate::update::{self, Answer, Cancel, Failure, Newer};
 use crate::vault::AndroidVault;
 use crate::video;
 use jni::objects::{JObject, JValue};
@@ -53,6 +53,8 @@ fn android_setup(
 }
 
 enum ShellEvent {
+    /// The server of an attempt hands out a newer version of this client.
+    Newer(u64, Newer),
     /// A page of an attempt to sign in.
     Show(u64, Screen),
     /// An attempt signed in: open its shell, with the credential and the
@@ -346,6 +348,9 @@ fn connect(
         let show = |screen| {
             let _ = proxy.send_event(ShellEvent::Show(number, screen));
         };
+        let tell = |newer| {
+            let _ = proxy.send_event(ShellEvent::Newer(number, newer));
+        };
         // Read here: the window's loop must not wait for the disk.
         let authorities = crate::authorities::installed();
         let result = tokio::runtime::Builder::new_current_thread()
@@ -361,7 +366,8 @@ fn connect(
                         AndroidVault::from_android_context().map_err(|error| Problem::Vault {
                             reason: error.to_string(),
                         })?;
-                    let came = sign_in(attempt, &vault, vault.directory(), &wake, show).await?;
+                    let directory = vault.directory();
+                    let came = sign_in(attempt, &vault, directory, &wake, show, tell).await?;
                     let Came::In(credential) = &came else {
                         return Ok(came);
                     };
@@ -449,6 +455,8 @@ struct State {
     listing: Option<(Instant, Listing)>,
     /// The read of it, for the links that wait.
     reading: Reading,
+    /// A newer version of this client, and the server that hands it out.
+    newer: Option<Newer>,
     /// The server began to ask for a sign-in while its shell was open.
     asks_now: bool,
     /// The attempt that is current ends when this is dropped.
@@ -469,11 +477,12 @@ struct State {
 
 impl State {
     fn page(&self, screen: &Screen) -> String {
-        if matches!(screen, Screen::Address { .. }) && updates::remembered().is_some() {
-            render_remembering(screen, &self.i18n, self.lang)
-        } else {
-            render(screen, &self.i18n, self.lang)
-        }
+        let beside = Beside {
+            remembering: matches!(screen, Screen::Address { .. })
+                && updates::remembered().is_some(),
+            newer: self.newer.as_ref(),
+        };
+        render_beside(screen, beside, &self.i18n, self.lang)
     }
 
     /// Withdraws the shell, its credential and any attempt under way.
@@ -1050,6 +1059,7 @@ fn run_shell() {
         runtime: runtime.handle().clone(),
         listing: None,
         reading: Reading::default(),
+        newer: None,
         asks_now: false,
         under_way: None,
         wake: Wake::default(),
@@ -1199,6 +1209,9 @@ fn run_shell() {
                 state.play(&webview, &asked, view);
             }
             Event::UserEvent(ShellEvent::Reported(result)) => state.reported(&webview, result),
+            Event::UserEvent(ShellEvent::Newer(attempt, newer)) if attempt == state.attempt => {
+                state.newer = Some(newer);
+            }
             Event::UserEvent(
                 event @ (ShellEvent::Show(attempt, _) | ShellEvent::Open(attempt, ..)),
             ) if attempt == state.attempt => state.reached(&webview, event),

@@ -521,7 +521,7 @@ only the `app` route, and the use case decides what the app may read (see
 | `GET` | `/api/v1/context` | api | read | Markdown for agents: the owner's notes, then the live state of every module |
 | `GET` | `/context.md` | api | read | Same document as /api/v1/context |
 | `GET` | `/api/v1/routes` | api | read | This catalog |
-| `GET` | `/api/v1/version` | api | public | Server name and version, the contract's major version (`api`), the oldest client served in full (`min_client`) and the `features` ([compatibility](compatibility.md)) |
+| `GET` | `/api/v1/version` | api | public | Server name and version, the contract's major version (`api`), the oldest client served in full (`min_client`), the `features` and the Android client it hands out (`android`) ([compatibility](compatibility.md)) |
 | `GET` | `/api/v1/schema` | api | public | JSON Schema (draft 2020-12) of the public JSON types: screens, events, sections, the error envelope |
 | `GET` | `/api/v1/docs` | api | public | Every reference page compiled into this server: `{"pages": [{"slug", "title"}]}` |
 | `GET` | `/api/v1/docs/{slug}` | api | public | One reference page, as Markdown; 404 with the error envelope for a page it does not have |

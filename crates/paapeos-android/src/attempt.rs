@@ -10,6 +10,7 @@ use crate::auth::{self, FinishError, Given, Next};
 use crate::entry::Entry;
 use crate::page::{Problem, Screen};
 use crate::place;
+use crate::update::Newer;
 use paapeos_core::session::PasswordSignIn;
 use paapeos_desktop::signin::{PasswordError, Wake};
 use paapeos_desktop::vault::Vault;
@@ -55,7 +56,9 @@ pub enum Came {
 
 /// Signs in to the server of `attempt`, saying what to `show` meanwhile. What
 /// is kept between starts is in `directory`, and the secrets in `vault`; the
-/// wait for an approval asks the server at once whenever `wake` says so.
+/// wait for an approval asks the server at once whenever `wake` says so. When
+/// the server asks for a sign-in and hands out a newer version of this client,
+/// `tell` hears of it before any page is shown.
 ///
 /// # Errors
 /// What to tell the person when it could not go on.
@@ -65,6 +68,7 @@ pub async fn sign_in(
     directory: &Path,
     wake: &Wake,
     show: impl Fn(Screen),
+    tell: impl Fn(Newer),
 ) -> Result<Came, Problem> {
     let Attempt {
         entry,
@@ -113,6 +117,22 @@ pub async fn sign_in(
         }
     };
     let next = auth::next(Some(server), given, vault).await;
+    let answered = match &next {
+        Next::Shell(_) | Next::Ask => false,
+        // What it answered may be of a time this client does not know.
+        Next::Failed(error) => {
+            !error.untrusted_authority()
+                && !error.failure().is_some_and(|(kind, _)| kind.recovers())
+        }
+        Next::Password | Next::Approve | Next::Confirm | Next::Revoked => true,
+    };
+    // Not of a server a link brought: any page may hold one, and a stranger's
+    // would offer its own package in this application's name.
+    if answered && given != Given::Linked {
+        if let Some(newer) = auth::newer(server).await {
+            tell(newer);
+        }
+    }
     match &next {
         Next::Shell(credential) => return Ok(Came::In(credential.clone())),
         Next::Confirm => {
