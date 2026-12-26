@@ -50,6 +50,9 @@ const FOR_MEMBERS: &[(&str, &str)] = &[
     // A user's own password (ADR 89): of nobody else, and never by a token.
     ("GET", "/password"),
     ("POST", "/password"),
+    // And their own second factor (ADR 90), by the same rule.
+    ("GET", "/second-factor"),
+    ("POST", "/second-factor"),
     ("POST", "/logout"),
     ("GET", "/sessions"),
     // Whether this device answers requests (ADR 86): its holder's choice.

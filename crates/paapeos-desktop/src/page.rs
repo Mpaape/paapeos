@@ -765,8 +765,9 @@ f.form.addEventListener('submit',function(){show(false);});})();</script>";
 /// What sends the code of an app at its last digit. The server's own script
 /// does it on a phone.
 const SENDS: &str = "<script>(function(){var f=document.querySelector('[data-sends]');if(f){\
-f.addEventListener('input',function(){if(f.value.replace(/[\\s-]/g,'').length===\
-Number(f.getAttribute('data-sends'))){f.form.requestSubmit();}});}})();</script>";
+f.addEventListener('input',function(){var typed=f.value.replace(/[\\s-]/g,'');\
+if(/^[0-9]+$/.test(typed)&&typed.length===Number(f.getAttribute('data-sends'))){\
+f.form.requestSubmit();}});}})();</script>";
 
 /// What makes a page's form (`#address` with its field `#url`, `#sign-in`
 /// with its `#name` and `#password`, `#by-code` with its `#code`, or

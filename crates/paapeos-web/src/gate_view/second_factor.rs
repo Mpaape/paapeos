@@ -164,7 +164,7 @@ pub(crate) fn turn(cx: &Ctx, name: &str, csrf: &str, stage: &Stage, wrong: Optio
                 @if older.is_empty() {
                     p class="meta" { (cx.t("second.clients").replace("{version}", SECOND_FACTOR_CLIENT)) }
                 } @else {
-                    p class="problem" {
+                    p class="problem needs" {
                         (icon("alert"))
                         span {
                             (cx.t("second.clients").replace("{version}", SECOND_FACTOR_CLIENT)) " "

@@ -154,6 +154,9 @@ b { color: var(--ink); font-weight: 650; }
 .named-line + .line { margin-top: var(--g2); }
 .groups code { padding: 14px var(--g3); }
 .groups span + wbr + span { margin-left: .5em; }
+/* What the applications need stands apart from what was said before it. */
+.zone p + .problem.needs { margin-top: var(--g2); }
+.last:has(details > .well) { align-items: flex-start; }
 /* Ten recovery codes, five beside five, to be read and written down. */
 .recovery code { columns: 2; padding: var(--g3) var(--g4); font-size: 16px; line-height: 28px; text-align: center; white-space: pre-line; }
 .halves { display: grid; grid-template-columns: 1fr 1fr; gap: var(--g3); }

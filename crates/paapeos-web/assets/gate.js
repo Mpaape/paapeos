@@ -64,7 +64,8 @@
   all("input[data-sends]").forEach(function (field) {
     field.addEventListener("input", function () {
       if (sent || !field.form.requestSubmit) { return; }
-      if (field.value.replace(/[\s-]/g, "").length === Number(field.dataset.sends)) { field.form.requestSubmit(); }
+      var typed = field.value.replace(/[\s-]/g, "");
+      if (/^[0-9]+$/.test(typed) && typed.length === Number(field.dataset.sends)) { field.form.requestSubmit(); }
     });
   });
 

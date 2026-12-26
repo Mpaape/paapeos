@@ -90,8 +90,10 @@ pub(crate) async fn code_page(
             let cx = state.ctx(&headers, &caller, None);
             page(view::asks(&cx, query.with == "recovery", None))
         }
-        Some((over, false)) => over_page(&state, &caller, peer, &headers, Some(&over)).await,
-        None => over_page(&state, &caller, peer, &headers, None).await,
+        waited => {
+            let over = waited.map(|(over, _)| over);
+            over_page(&state, &caller, peer, &headers, over.as_ref()).await
+        }
     }
 }
 
@@ -117,10 +119,19 @@ async fn over_page(
             };
             let inside = inside_of(state, headers, sso::peer_of(peer));
             let markup = entrance(state, caller, headers, inside, entrance_).await;
-            (StatusCode::UNAUTHORIZED, page(markup)).into_response()
+            page(markup)
         }
     };
     with_cookie(response, &SessionCookie::clear_code())
+}
+
+/// `page` in answer to a code that was sent and signs nobody in; a browser
+/// that is in already is sent on as it was.
+fn refused(mut page: Response) -> Response {
+    if page.status() == StatusCode::OK {
+        *page.status_mut() = StatusCode::UNAUTHORIZED;
+    }
+    page
 }
 
 #[derive(Deserialize)]
@@ -167,7 +178,8 @@ pub(crate) async fn code_typed(
                 Ok(_) => Wrong::Unavailable,
                 // The password was changed or taken back meanwhile.
                 Err(Refused::Wrong) => {
-                    return over_page(&state, &caller, peer, &headers, Some(&over)).await;
+                    let over = over_page(&state, &caller, peer, &headers, Some(&over)).await;
+                    return refused(over);
                 }
                 Err(Refused::TooMany(wait)) => Wrong::TooMany(wait),
                 Err(Refused::Unavailable) => Wrong::Unavailable,
@@ -185,7 +197,7 @@ pub(crate) async fn code_typed(
                 // It was looked at, and was the last.
                 state.auth.refused_code(&place).await;
             }
-            return over_page(&state, &caller, peer, &headers, over.as_deref()).await;
+            return refused(over_page(&state, &caller, peer, &headers, over.as_deref()).await);
         }
         Ok((Answer::Right(..), None)) => Wrong::Unavailable,
         Err(error) => error.into(),
