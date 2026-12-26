@@ -3125,6 +3125,7 @@
 "nav.security" = "Seguridad"
 "capability.certificates" = "Certificados"
 "capability.routes" = "Rutas de proxy y túnel"
+"capability.packages" = "Paquetes e imágenes"
 "capability.video-links" = "Enlaces de vídeo"
 "security.look.one" = "1 elemento por revisar"
 "security.look.other" = "{count} elementos por revisar"
