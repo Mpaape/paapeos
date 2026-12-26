@@ -166,6 +166,8 @@
     const box = h('div', { class: cls, role: opts.role || 'dialog', 'aria-modal': opts.modal ? 'true' : null, 'aria-label': opts.label || null });
     box.append(content);
     veil.append(box);
+    const grab = box.querySelector('.grab');
+    if (grab) pull(grab, grab.parentElement, () => closeLayer());
     const drawn = Date.now();
     veil.addEventListener('pointerdown', e => { if (e.target === veil && !(opts.still && Date.now() - drawn < 1000)) { e.preventDefault(); closeLayer(); } });
     $('#layers').append(veil);
@@ -396,6 +398,8 @@
     });
   }
   SHELL.reloadTheme = reloadTheme;
+  /* less motion was asked for, or nobody looks: every change is its last state at once */
+  SHELL.calm = () => os.dataset.motion === 'none' || mqStill.matches || document.hidden;
   function syncMotion() {
     const m = getComputedStyle(document.documentElement).getPropertyValue('--motion').trim();
     if (m) os.dataset.motion = mqStill.matches ? 'none' : m;
@@ -411,6 +415,8 @@
   SHELL.setTheme = setTheme;
 
   /* ---------- opening an app ---------- */
+  /* the picture of an app in what was touched: what grows into the figure of its screen */
+  const tileIn = el => el && (el.querySelector('.ic') || (el.closest('.group-entry') || el).querySelector('.ic'));
   function activate(el, from) {
     if (!el) return;
     const open = el.dataset.open || '';
@@ -731,17 +737,20 @@
       if (e.ctrlKey || e.metaKey || e.shiftKey || e.button || app.dataset.open === 'page') return;
       e.preventDefault(); dropHint();
       if (app.dataset.open === 'none') return;
-      const from = LY ? LY.opener : app;
-      /* what a group opened goes back to it */
-      SHELL.within = LY && LY.group;
-      if (app.dataset.open !== 'url' && LY) {
-        /* the app takes the layer's place in history: one back closes it */
-        SHELL.carry = LY.step && phone();
-        closeLayer(false, SHELL.carry);
-      }
-      activate(app, from || app);
-      SHELL.within = null;
-      if (SHELL.carry) { SHELL.carry = false; if (SHELL.dropStep) SHELL.dropStep(); }
+      const go = () => {
+        const from = LY ? LY.opener : app;
+        /* what a group opened goes back to it */
+        SHELL.within = LY && LY.group;
+        if (app.dataset.open !== 'url' && LY) {
+          /* the app takes the layer's place in history: one back closes it */
+          SHELL.carry = LY.step && phone();
+          closeLayer(false, SHELL.carry);
+        }
+        activate(app, from || app);
+        SHELL.within = null;
+        if (SHELL.carry) { SHELL.carry = false; if (SHELL.dropStep) SHELL.dropStep(); }
+      };
+      if (/^(module|app):/.test(app.dataset.open)) SHELL.passage(tileIn(app), go); else go();
       return;
     }
   });
@@ -759,40 +768,52 @@
   });
   /* ---------- phone gestures: swipe up for All apps, pull the bar down for notifications,
      pull the wallpaper down for search; the system's back closes what is on top ---------- */
-  function swipe(el, handlers) {
-    let start = null;
-    el.addEventListener('touchstart', e => { const t = e.touches[0]; start = { x: t.clientX, y: t.clientY, at: Date.now() }; }, { passive: true });
-    el.addEventListener('touchend', e => {
-      if (!start || !phone()) { start = null; return; }
-      const t = e.changedTouches[0], dx = t.clientX - start.x, dy = t.clientY - start.y;
-      start = null;
-      if (Math.abs(dy) < 60 || Math.abs(dy) < Math.abs(dx) * 1.4) return;
+  /* one finger, from where it came down: `move` and `end` are told how far it went. Taken away by the
+     browser, it went nowhere. */
+  function finger(e, end, move) {
+    const { clientX: x, clientY: y } = e.touches[0], off = new AbortController();
+    const on = (kind, does) => e.target.addEventListener(kind, ev => { const t = ev.changedTouches[0]; does(t.clientX - x, t.clientY - y); }, { passive: true, signal: off.signal });
+    if (move) on('touchmove', move);
+    on('touchend', (dx, dy) => { off.abort(); end(dx, dy); });
+    on('touchcancel', () => { off.abort(); end(0, 0); });
+  }
+  function swipe(el, handlers, far = 60) {
+    el.addEventListener('touchstart', e => finger(e, (dx, dy) => {
+      if (!phone() || Math.abs(dy) < far || Math.abs(dy) < Math.abs(dx) * 1.4) return;
       if (dy < 0 && handlers.up) handlers.up(); else if (dy > 0 && handlers.down) handlers.down();
+    }), { passive: true });
+  }
+  /* a sheet goes with the finger on its handle, and away past 70 px: down from the foot, up from the top */
+  function pull(handle, sheet, close) {
+    handle.addEventListener('touchstart', e => {
+      const way = handle.closest('.from-top') ? -1 : 1;
+      const down = dy => `translateY(${way * Math.max(0, dy * way)}px)`;
+      finger(e, (dx, dy) => {
+        const far = dy * way > 70;
+        sheet.style.transform = '';
+        if (SHELL.calm()) { if (far) close(); return; }
+        if (dy * way <= 0) return;
+        const gone = sheet.animate([{ transform: down(dy) }, { transform: far ? `translateY(${way * 100}%)` : 'none' }], { duration: 200, easing: far ? 'ease-in' : 'ease-out', fill: far ? 'forwards' : 'none' });
+        if (far) gone.onfinish = () => { if (sheet.isConnected) close(); setTimeout(() => gone.cancel(), 250); };
+      }, (dx, dy) => { sheet.style.transform = down(dy); });
     }, { passive: true });
   }
   swipe($('#dock'), { up: () => openLauncher($('#dock [data-sys="launcher"]')) });
-  swipe(pages, { up: () => openLauncher($('#dock [data-sys="launcher"]')), down: () => openSearch($('#dock [data-sys="search"]')) });
-  if ($('#b-bell')) swipe($('#bar'), { down: () => openBell($('#b-bell')) });
-  /* a sheet goes away when its grip is pulled to the edge it came from */
-  $('#layers').addEventListener('touchstart', e => {
-    const grab = e.target.closest('.grab');
-    if (!grab) return;
-    const y0 = e.touches[0].clientY, way = grab.closest('.from-top') ? -1 : 1;
-    const end = ev => { grab.removeEventListener('touchend', end); if ((ev.changedTouches[0].clientY - y0) * way > 70) closeLayer(); };
-    grab.addEventListener('touchend', end, { passive: true });
-  }, { passive: true });
+  /* the wallpaper, bare or under the groups */
+  for (const ground of [$('#wall'), $('#workspace')]) swipe(ground, { up: () => openLauncher($('#dock [data-sys="launcher"]')), down: () => openSearch($('#dock [data-sys="search"]')) });
+  if ($('#b-bell')) swipe($('#bar'), { down: () => openBell($('#b-bell')) }, 40);
   /* back: each layer, window or sheet opened is one step of the browser's history */
   let depth = 0, own = 0;
   SHELL.pushStep = () => { depth++; history.pushState({ shell: depth }, ''); };
   SHELL.dropStep = (n = 1) => { n = Math.min(n, depth); if (n > 0) { depth -= n; own++; history.go(-n); } };
-  addEventListener('popstate', () => {
+  addEventListener('popstate', e => {
     if (own > 0) { own--; return; }
     if (depth > 0) depth--;
     if (LY) { closeLayer(true, true); return; }
-    if (SHELL.back) SHELL.back();
+    if (SHELL.back) SHELL.back(e.hasUAVisualTransition);
   });
 
-  Object.assign(SHELL, { lineIcon, drawDots, h, api, layer, closeLayer, layered: () => !!LY, toast, say, glyph, activate, openGroup, openSearch, openLauncher, phone, DATA, T, $, $$, csrf, bearer, fmt, poll, failure, wrong, readFailures, failures: () => failures });
+  Object.assign(SHELL, { finger, pull, tileIn, lineIcon, drawDots, h, api, layer, closeLayer, layered: () => !!LY, toast, say, glyph, activate, openGroup, openSearch, openLauncher, phone, DATA, T, $, $$, csrf, bearer, fmt, poll, failure, wrong, readFailures, failures: () => failures });
   fit();
   syncMotion();
 })();
@@ -1414,8 +1435,9 @@
   const words = text => [h('span', { class: 'full' }, text), h('span', { class: 'brief', 'aria-hidden': 'true' }, S.DATA.short[text] || text.split(' ')[0])];
   const partsOf = box => [...box.querySelectorAll('.alvos [role]')];
   const stop = (parts, one) => parts.forEach(p => p.setAttribute('tabindex', p === one ? 0 : -1));
-  /* The figure of the block `b`, drawn by the server: of the place `target`, or of `module`. `old` stands there until it is here. */
-  function figure(b, ctx, target, module, old) {
+  /* The figure of the block `b`, drawn by the server: of the place `target`, or of `module`. `old` stands there
+     until it is here; `done` is called when nothing of it moves any more. */
+  function figure(b, ctx, target, module, old, done = () => { }) {
     const wide = ctx && !S.phone() && !ctx.box && S.DATA.wide.includes(b.figure.kind);
     const box = h('figure', { class: 'fig' + (wide ? ' wide' : ''), role: 'img', 'aria-label': b.summary }, old);
     const { app, screen, item } = target || {}, of = new URLSearchParams(app ? { app, screen } : { module });
@@ -1423,10 +1445,22 @@
     if (wide) of.set('frame', 'wide');
     read('GET', '/shell/figure?' + of).then(r => {
       const svg = r.status === 200 && new DOMParser().parseFromString(r.said, 'image/svg+xml').documentElement;
-      if (svg && svg.localName === 'svg' && !svg.querySelector('parsererror')) draw(box, svg, ctx);
-      else if (!old) box.append(h('p', { class: 'nt' }, b.summary));
+      if (svg && svg.localName === 'svg' && !svg.querySelector('parsererror')) { draw(box, svg, ctx, done); return; }
+      if (!old) box.append(h('p', { class: 'nt' }, b.summary));
+      done(); land();
     });
-    const press = part => { const to = part && part.dataset.open; if (to) S.open(to, null, part); };
+    /* what `data-open` names, or the place in `data-target`, over this one and with a way back to the part */
+    const press = part => {
+      const { open, target: to } = part ? part.dataset : {};
+      if (!open && !to) return;
+      const go = () => to ? openPlace(JSON.parse(to), ctx) : S.open(open, null, part);
+      if (!to && !/^(module|app):/.test(open)) { go(); return; }
+      const at = placeOn(part);
+      S.passage(box, go, { at: () => at });
+    };
+    box.addEventListener('touchstart', e => {
+      if (ctx && e.touches[0].clientX > EDGE) S.finger(e, (dx, dy) => { if (Math.abs(dx) >= 70 && Math.abs(dx) > Math.abs(dy) * 1.4) turn(ctx, dx < 0 ? 1 : -1); });
+    }, { passive: true });
     box.addEventListener('click', e => press(e.target.closest('.alvos [role]')));
     box.addEventListener('keydown', e => {
       const all = partsOf(box), i = all.indexOf(e.target), key = e.key;
@@ -1441,18 +1475,115 @@
     return box;
   }
   /* its ids are the window's, since two may show the same drawing; the focus stays on its part */
-  function draw(box, svg, win) {
+  function draw(box, svg, win, done) {
     const own = value => value.replace('#', `#w${win.id}-`);
     for (const el of svg.querySelectorAll('*')) for (const { name, value } of [...el.attributes]) {
       if (name === 'id') el.id = own('#' + value).slice(1);
       else if (value.startsWith('url(#') || name === 'href') el.setAttribute(name, own(value));
     }
-    const at = partsOf(box).indexOf(document.activeElement);
-    box.replaceChildren(svg);
-    const parts = partsOf(box), one = parts[at] || parts[0];
-    if (!one) return;
-    box.setAttribute('role', 'group'); stop(parts, one);
-    if (at >= 0) one.focus({ preventScroll: true });
+    const at = partsOf(box).indexOf(document.activeElement), old = !S.calm() && box.querySelector('svg');
+    if (!old || !morph(old, svg, done)) {
+      box.replaceChildren(svg);
+      if (old) svg.animate([{ opacity: .25 }, { opacity: 1 }], { duration: 420, easing: 'ease-out' });
+      done();
+    }
+    const parts = partsOf(box), one = parts[at] || parts.find(p => p.getAttribute('tabindex') === '0') || parts[0];
+    if (one) {
+      box.setAttribute('role', 'group'); stop(parts, one);
+      if (at >= 0) one.focus({ preventScroll: true });
+    }
+    flow(box); land();
+  }
+  /* From one drawing to the next: with the same elements in the same order the numbers of their shapes move, and
+     all else is the new one at once. False when they differ. A new movement ends the one that runs. */
+  const SHAPE = /^(d|[rxy]|[cr][xy]|[xy][12]|width|height|points|transform|((fill|stroke)-)?opacity|stroke-(width|dasharray))$/, NUM = /-?\d*\.?\d+(?:e-?\d+)?/g;
+  function morph(old, now, done) {
+    const all = svg => [svg, ...svg.querySelectorAll('*')], next = all(now), moves = [], run = {}, t0 = performance.now();
+    const pairs = all(old).map((e, i) => [e, next[i]]);
+    if (pairs.length !== next.length || pairs.some(([e, n]) => e.tagName !== n.tagName || e.childElementCount !== n.childElementCount || (n.childElementCount && e.childNodes.length !== n.childNodes.length))) return false;
+    old.run = run;
+    for (const [e, n] of pairs) {
+      for (const name of e.getAttributeNames()) if (name !== 'tabindex' && !n.hasAttribute(name)) e.removeAttribute(name);
+      for (const { name, value } of n.attributes) {
+        const was = e.getAttribute(name);
+        if (was === value || name === 'tabindex') continue;
+        if (SHAPE.test(name) && was && was.replace(NUM, '#') === value.replace(NUM, '#')) moves.push([e, name, value, value.split(NUM), was.match(NUM).map(Number), value.match(NUM).map(Number)]);
+        else e.setAttribute(name, value);
+      }
+      if (!n.childElementCount) { if (e.textContent !== n.textContent) e.textContent = n.textContent; }
+      else e.childNodes.forEach((t, i) => { if (t.nodeType === 3) t.data = n.childNodes[i].textContent; });
+    }
+    const step = now => {
+      if (old.run !== run) return;
+      const x = Math.min(1, Math.max(0, (now - t0) / 520)), z = 1 - (1 - x) ** 3;
+      /* a 0 that becomes a 1 in a path is a flag of an arc: it has nothing between */
+      for (const [e, name, value, gaps, a, b] of moves) e.setAttribute(name, x === 1 ? value : gaps.reduce((s, gap, i) => s + (name === 'd' && a[i - 1] + b[i - 1] === 1 && !(a[i - 1] * b[i - 1]) ? (z < .5 ? a : b)[i - 1] : +(a[i - 1] + (b[i - 1] - a[i - 1]) * z).toFixed(2)) + gap));
+      if (x < 1) requestAnimationFrame(step); else done();
+    };
+    if (moves.length) requestAnimationFrame(step); else done();
+    return true;
+  }
+  /* after each reading what flows in a figure runs for five seconds, and stops */
+  function flow(box) {
+    if (!box || S.calm() || !box.querySelector('.flui')) return;
+    clearTimeout(box.runs); box.classList.remove('flow'); void box.offsetWidth; box.classList.add('flow');
+    box.runs = setTimeout(() => box.classList.remove('flow'), 5100);
+  }
+
+  /* ---------- the passage (ADR 88): what was touched grows into the figure it opens, and back ---------- */
+  const WAIT = 300, EDGE = 22;
+  const figOf = v => { const box = v && v.node.isConnected && v.node.querySelector(':scope>.fig'); return box && box.querySelector('svg') ? box : null; };
+  let passing = null, land = () => { };
+  /* `go` changes the page, and may ask the server first: what is shown stays WAIT at most, and a screen that is not
+     here by then, or has no figure, opens as any window. `old` is what was touched, `fresh` finds what it becomes,
+     `at` the place in the figure, in percent, from which its part grows or into which it goes `back`. */
+  S.passage = (old, go, { fresh, at, back, fade } = {}) => {
+    if (!document.startViewTransition || S.calm()) { go(); return; }
+    const root = document.documentElement, me = passing = {}, now = () => figOf(topView(front() || { views: [] }));
+    const only = el => { $$('.vt').forEach(x => x.classList.remove('vt')); if (el && !fade) el.classList.add('vt'); };
+    only(old);
+    const v = document.startViewTransition(async () => {
+      const was = now(), opened = () => { const box = now(); return box === was ? null : box; };
+      const here = new Promise(done => { land = done; setTimeout(done, WAIT); });
+      go();
+      if (!back && !opened()) await here;
+      if (passing !== me) return;
+      const el = back ? fresh() : opened();
+      if (!el && !back) { v.skipTransition(); return; }
+      only(el);
+      if (at) { const [x, y] = at(); root.style.setProperty('--ox', x + '%'); root.style.setProperty('--oy', y + '%'); }
+      root.dataset.vt = fade ? 'troca' : !at ? '' : back ? 'sai' : 'entra';
+      if (!back) el.closest('.mapp,.win').style.animation = 'none';
+    });
+    v.ready.catch(() => { });
+    v.finished.finally(() => { if (passing === me) { only(null); delete root.dataset.vt; } });
+  };
+  /* where a part is in its figure: as its painter wrote it, else its middle */
+  function placeOn(part) {
+    const svg = part.ownerSVGElement, { width, height } = svg.viewBox.baseVal, { ox, oy } = part.dataset;
+    const box = part.closest('.fig').getBoundingClientRect(), own = part.getBoundingClientRect();
+    const at = ox ? new DOMPoint(width * ox / 100, height * oy / 100).matrixTransform(svg.getScreenCTM()) : { x: own.left + own.width / 2, y: own.top + own.height / 2 };
+    return [(at.x - box.left) / box.width * 100, (at.y - box.top) / box.height * 100];
+  }
+  /* the part of the figure of `v` that leads to `here`, a place as text */
+  const kin = v => partsOf(v.node).filter(p => p.dataset.target);
+  const leads = (part, here) => JSON.stringify(JSON.parse(part.dataset.target)) === here;
+  const partTo = (v, here) => v && here ? kin(v).find(p => leads(p, here)) : null;
+  /* up one level by `go`, the figure going back into what it was opened from */
+  function away(win, go) {
+    const v = topView(win), under = win.views[win.views.length - 2], box = !win.box && !win.broken && figOf(v);
+    if (!box) { go(); return; }
+    const part = partTo(under, v.here);
+    S.passage(box, () => { if (W.get(win.key) === win) go(); }, { back: true, at: part && (() => placeOn(part)), fresh: () => under ? figOf(under) : win.from && win.from.isConnected && S.tileIn(win.from) });
+  }
+  /* to the next thing of the same kind: the part after this one, in the figure it was opened from */
+  function turn(win, by) {
+    const v = topView(win), under = win.views[win.views.length - 2];
+    if (!v || !v.here || !under || win.box || win.broken || trayOf(v.node)) return false;
+    const { kind } = JSON.parse(v.here), all = kin(under).filter(p => JSON.parse(p.dataset.target).kind === kind), i = all.findIndex(p => leads(p, v.here));
+    if (i < 0 || all.length < 2) return false;
+    S.passage(null, () => openPlace(JSON.parse(all[(i + by + all.length) % all.length].dataset.target), win, true), { fade: true });
+    return true;
   }
   /* A fact as a value and its unit: "8,1 TB" of "livres" is 8,1 and "TB livres". What is no number is a name. */
   function valueOf(f, unit) {
@@ -1479,9 +1610,12 @@
     const close = h('button', { class: 'wc', type: 'button', 'aria-label': T.close }, xIcon());
     const head = h('h3', { class: 'h', id: `w${win.id}-${name}` }, label), grab = h('div', { class: 'pgrab' }, head, close);
     const el = h('section', { class: 'psheet tray', 'data-tray': name, role: 'region', 'aria-labelledby': head.id, tabindex: '-1' }, grab, h('div', { class: 'pb place' }, kids));
-    el.opens = on => { el.classList.toggle('open', on); el.setAttribute('role', on ? 'dialog' : 'region'); el.setAttribute('aria-modal', on); head.textContent = on ? title : label; for (const kid of el.parentNode.children) kid.inert = on && kid !== el; };
+    el.opens = on => { el.classList.toggle('open', on); el.setAttribute('role', on ? 'dialog' : 'region'); el.setAttribute('aria-modal', on); head.textContent = on ? title : label; for (const kid of el.parentNode.children) kid.inert = on && kid !== el;
+      /* it goes with the words it had */
+      el.classList.toggle('leaving', !on && !S.calm());
+      if (el.classList.contains('leaving')) { head.textContent = title; setTimeout(() => { el.classList.remove('leaving'); if (!el.classList.contains('open')) head.textContent = label; }, 200); } };
     close.addEventListener('click', () => fold(win));
-    pull(grab, () => fold(win));
+    S.pull(grab, el, () => fold(win));
     el.addEventListener('keydown', e => { if (el.classList.contains('open')) hold(e, el); });
     return el;
   }
@@ -1512,7 +1646,8 @@
     if (S.phone() && !back) S.dropStep();
     return true;
   }
-  function figured(sc, win, old) {
+  /* `was`: the same screen as it was read before. Its answer stays until the figure has moved. */
+  function figured(sc, win, was) {
     const blocks = sc.blocks, phone = S.phone(), frame = blocks[0].type === 'places' && blocks[0];
     const drawn = blocks.find(b => b.type === 'figure'), hero = blocks.find(b => b.type === 'hero') || { facts: [], eyebrow: drawn.summary };
     const act = blocks.find((b, i) => b.type === 'form' && i && blocks[i - 1].type === 'main');
@@ -1541,13 +1676,15 @@
       const pact = foot.appendChild(h('div', { class: 'pact' }));
       trays.push(form(act, win, pact));
     }
+    const old = was && was.querySelector(':scope>.fig>svg'), said = old && was.querySelector(':scope>.resp');
+    const resp = h('section', { class: 'resp' },
+      facts.length > 1 ? h('div', { class: 'par2' }, facts.map(f => h('div', {}, valueOf(f), h('p', { class: 'nt' }, f.label)))) : facts.map(f => valueOf(f, f.label)),
+      hero.headline && h('h3', { class: 's' }, hero.headline), hero.eyebrow && h('p', { class: 'nt' }, hero.eyebrow));
+    if (said) said.next = resp;
     return h('div', { class: 'scr fr' },
       h('header', { class: 'cab' }, !phone && back, h('h2', { class: 'h' + (bar ? ' vh' : sc.title.length > (phone ? 22 : 14) ? ' long' : '') }, sc.title), bar),
-      figure(drawn, win, win.going || (here && here.target), sc.module, old),
-      h('section', { class: 'resp' },
-        facts.length > 1 ? h('div', { class: 'par2' }, facts.map(f => h('div', {}, valueOf(f), h('p', { class: 'nt' }, f.label)))) : facts.map(f => valueOf(f, f.label)),
-        hero.headline && h('h3', { class: 's' }, hero.headline), hero.eyebrow && h('p', { class: 'nt' }, hero.eyebrow)),
-      foot, trays);
+      figure(drawn, win, win.going || (here && here.target), sc.module, old, () => { if (said && said.next === resp) said.replaceWith(resp); }),
+      said || resp, foot, trays);
   }
   function screen(sc, ctx, over, old) {
     const frame = (sc.blocks || [])[0];
@@ -1696,7 +1833,10 @@
     if (target.kind === 'module' && target.module && !replace) { S.open('module:' + target.module, null, null); return; }
     if (target.kind === 'app_screen') { appPlace(target, ctx, replace); return; }
     if (!ctx) return;
-    await fill(ctx, () => read('POST', '/api/v1/ui/open', target), replace);
+    const ask = () => read('POST', '/api/v1/ui/open', target);
+    await fill(ctx, ask, replace);
+    const v = topView(ctx);
+    if (v && v.ask === ask) v.here = JSON.stringify(target);
     if (target.kind === 'notifications') S.seen();
   }
 
@@ -1760,7 +1900,7 @@
       else {
         for (const kid of win.el.children) kid.inert = true;
         win.el.append(win.box.el);
-        pull(el.querySelector('.pgrab'), () => up(win));
+        S.pull(el.querySelector('.pgrab'), el, () => up(win));
         win.box.el.addEventListener('pointerdown', e => { if (e.target === win.box.el) { e.preventDefault(); up(win); } });
         el.addEventListener('keydown', e => hold(e, el));
         el.focus({ preventScroll: true });
@@ -1793,13 +1933,6 @@
     if (e.shiftKey && (at === first || !all.includes(at))) { e.preventDefault(); last.focus(); }
     else if (!e.shiftKey && at === last) { e.preventDefault(); first.focus(); }
   }
-  /* pulled down by its top edge, a sheet goes away */
-  function pull(edge, close) {
-    edge.addEventListener('touchstart', e => {
-      const y = e.touches[0].clientY;
-      edge.addEventListener('touchend', ev => { if (ev.changedTouches[0].clientY - y > 70) close(); }, { once: true, passive: true });
-    }, { passive: true });
-  }
   /* one level up by a button or a key: on a phone the step it took goes with it */
   function up(win) {
     const took = S.phone() && !win.broken && topView(win) && topView(win).over;
@@ -1825,18 +1958,20 @@
   function show(win, title, node, replace, unasked) {
     if (!win) return;
     // A secret is left behind for good: nothing is drawn over it and kept.
-    const top = win.views[win.views.length - 1], gone = top && (replace || top.node.dataset.secret);
-    if (gone) win.views.pop();
+    const top = win.views[win.views.length - 1], took = steps(win);
+    if (top && (replace || top.node.dataset.secret)) win.views.pop();
     win.views.push({ title, node, over: !!win.box, target: win.going });
     win.going = null;
     // A failure drawn over a view took a step of the phone's history
     // already: the view that comes in its place keeps it, or gives it back.
     // So does one whose list was open.
-    const stepped = win.stepped || (S.phone() && gone && trayOf(top.node)); win.stepped = false;
-    if (S.phone() && win.views.length > 1 && !stepped && S.pushStep) S.pushStep();
-    else if (stepped && win.views.length < 2 && S.dropStep) S.dropStep();
+    win.stepped = false;
+    const by = steps(win) - took;
+    if (S.phone() && by > 0) S.pushStep(); else if (S.phone()) S.dropStep(-by);
     paint(win, unasked);
   }
+  /* the steps of a phone's history a window holds: one a view, a list that is open, a failure over a view */
+  const steps = win => Math.max(1, win.views.length) + win.views.filter(v => trayOf(v.node)).length + (win.stepped ? 1 : 0);
   /* whether the person is in this window, and not in another or in a layer */
   const holds = win => win.el.classList.contains('on') && (!document.activeElement || document.activeElement === document.body || win.el.contains(document.activeElement));
   const topView = win => win.views[win.views.length - 1];
@@ -1880,6 +2015,7 @@
       if (win.box.panel) markRow(win, v.target);
     }
     foot(win);
+    if (!v.node.querySelector(':scope>.fig')) land();
     // On a phone the app fills the screen: back is always there, and at
     // the first view it closes the app.
     win.back.hidden = !S.phone() && (win.views.length < 2 || v.over);
@@ -1920,7 +2056,7 @@
     if (!v.lost) {
       v.at = Date.now();
       const sig = JSON.stringify(r.body);
-      if (sig !== v.sig) { v.sig = sig; redraw(win, v, r.body); if (!age) redrawn(win); }
+      if (sig !== v.sig) { v.sig = sig; redraw(win, v, r.body); if (!age) redrawn(win); } else flow(figOf(v));
     }
     foot(win);
   }
@@ -1941,7 +2077,7 @@
     const whole = [...list(old)].map(el => el.dataset.whole);
     const going = win.going;
     win.going = v.target;
-    v.node = screen(sc, win, v.over, old.querySelector('.fig>svg'));
+    v.node = screen(sc, win, v.over, old);
     win.going = going;
     list(v.node).forEach((el, i) => { if (whole[i] && el.whole) el.whole(); });
     // Without what stood open, its step of the phone's history goes too.
@@ -1999,6 +2135,7 @@
     failed(win, r, tries, unasked, (n, self) => fill(win, ask, replace, n, self));
   }
   function failed(win, r, tries, unasked, again) {
+    land();
     const f = S.failure(r, win.name);
     if (f ? f.recovers : !r.status || [502, 503, 504].includes(r.status)) win.again = setTimeout(() => { if (W.get(win.key) === win) again(tries + 1, true); }, AGAIN[Math.min(tries, AGAIN.length - 1)]);
     const mark = f ? f.code : 'unnamed';
@@ -2048,7 +2185,7 @@
      sent, may add a line, and sends it to their own server ---------- */
   /* the last ten windows opened, as words of the application: never a name of
      the house or of what a window held */
-  const steps = [];
+  const trail = [];
   function placeOf(key) {
     const own = /^(?:m:|sys:|place:)([a-z_]+)$/.exec(key);
     if (own) return own[1];
@@ -2064,7 +2201,7 @@
   }
   S.report = (win, f, at, opener) => {
     const words = S.failures();
-    const sent = { client: 'web', version: words.version, system: system(), place: placeOf(win.key), code: f.code, at, steps: steps.slice() };
+    const sent = { client: 'web', version: words.version, system: system(), place: placeOf(win.key), code: f.code, at, steps: trail.slice() };
     const lines = [['application', T.report_web], ['version', sent.version], ['system', sent.system], ['place', sent.place], ['code', sent.code], ['time', sent.at], ['steps', sent.steps.join(' → ')]];
     const note = h('textarea', { id: 'r-note', rows: '3', maxlength: '500' });
     const send = h('button', { class: 'btn acc', type: 'submit' }, words.do.send);
@@ -2101,7 +2238,11 @@
     if (win && backOut(win)) { row(); return true; }
     if (!win || win.views.length < 2) return false;
     if (!mayLeave(win, () => backIn(win))) return true;
-    win.views.pop(); paint(win); row(); came(win); return true;
+    const { here } = win.views.pop();
+    paint(win); row(); came(win);
+    const part = partTo(topView(win), here);
+    if (part) { stop(partsOf(topView(win).node), part); part.focus({ preventScroll: true }); }
+    return true;
   }
 
   function dockMark() {
@@ -2123,16 +2264,17 @@
     $('#appname').textContent = win.name;
   }
   function restore(win) { win.el.hidden = false; focusWin(win); win.el.focus(); came(win); }
-  /* out of an app that a group opened, back is that group: `up` says so */
-  function closeWin(win, sure, up) {
-    if (sure !== true && !mayLeave(win, () => closeWin(win, true, up))) return;
+  /* out of an app that a group opened, back is that group: `up` says so. `swap`: on a phone another window
+     takes its place, and its step of the history */
+  function closeWin(win, sure, up, swap) {
+    if (sure !== true && !mayLeave(win, () => closeWin(win, true, up, swap))) return;
     W.delete(win.key);
     win.el.remove();
     dockMark();
     const top = [...W.values()].filter(w => !w.el.hidden).sort((a, b) => b.el.style.zIndex - a.el.style.zIndex)[0];
     if (top) focusWin(top); else $('#appname').textContent = '';
-    const group = up === true && toGroup(win), steps = (win.views.length && trayOf(topView(win).node) ? 2 : 1) - (group ? 1 : 0);
-    if (S.phone() && S.dropStep) S.dropStep(steps);
+    const group = up === true && toGroup(win);
+    if (S.phone()) { const kept = swap && !S.carry; if (kept) S.carry = true; S.dropStep(steps(win) - (group ? 1 : 0) - (kept ? 1 : 0)); }
     if (win.from && win.from.isConnected) win.from.focus({ preventScroll: true });
     if (group) group(S.phone());
   }
@@ -2141,11 +2283,17 @@
     return carried => S.openGroup(win.within, $(`#pages [data-group="${CSS.escape(win.within)}"]`) || $('#pages'), carried);
   }
   /* one level up by a button or a key, or out of the window: the step it took goes with it */
-  function level(win) {
+  const level = win => away(win, () => {
     const views = win.views.length;
     if (!backIn(win)) closeWin(win, false, true);
     else if (win.views.length < views && S.phone() && S.dropStep) S.dropStep();
-  }
+  });
+  /* back, by a key or by a finger from the left edge: what stands over the screen first */
+  function goBack(win) { if (win.box) up(win); else if (!fold(win)) level(win); }
+  $('#wins').addEventListener('touchstart', e => {
+    const win = front();
+    if (win && S.phone() && e.touches[0].clientX <= EDGE) S.finger(e, (dx, dy) => { if (dx >= 60 && dx > Math.abs(dy) && W.get(win.key) === win) goBack(win); });
+  }, { passive: true });
   function backButton(win) {
     const b = h('button', { class: 'wc bk', type: 'button', 'aria-label': T.back }, backIcon());
     b.addEventListener('click', () => level(win));
@@ -2188,6 +2336,10 @@
     el.addEventListener('pointerdown', () => { if (!el.classList.contains('on')) focusWin(win); });
     el.addEventListener('focusin', () => { if (!el.classList.contains('on')) focusWin(win); });
     drag(win, tb);
+    el.addEventListener('keydown', e => {
+      const by = { PageDown: 1, PageUp: -1 }[e.key];
+      if (by && !/^(input|select|textarea)$/i.test(e.target.tagName) && turn(win, by)) e.preventDefault();
+    });
     $('#wins').append(el);
     if (!S.phone()) {
       const o = os.getBoundingClientRect();
@@ -2277,13 +2429,20 @@
   }
 
   /* ---------- what an app opens ---------- */
+  /* a phone shows one window: the others leave, and what was touched in one of them gives way to what opened it */
+  function clear(key, from) {
+    if (!S.phone()) return from;
+    for (const w of [...W.values()]) if (w.key !== key) { if (from && w.el.contains(from)) from = w.from; closeWin(w, false, false, true); }
+    if (S.carry && W.has(key)) { S.carry = false; S.dropStep(); }
+    return from;
+  }
   S.open = (open, el, from) => {
     if (!open || open === 'url') return false;
     if (open === 'settings' && !S.settings) return false;
     const key = open.startsWith('service:') || open === 'services' ? 'sys:services' : open === 'settings' ? 'sys:settings' : (el && el.dataset.key) || open.replace('module:', 'm:').replace('section:', 's:').replace(/^(app:[^/]+)\/.*/, '$1');
-    if (S.phone()) for (const w of W.values()) if (w.key !== key) closeWin(w);
-    steps.push(placeOf(key));
-    if (steps.length > 10) steps.shift();
+    from = clear(key, from);
+    trail.push(placeOf(key));
+    if (trail.length > 10) trail.shift();
     let win = W.get(key);
     if (win) { restore(win); if (open.startsWith('service:')) services(win, open.slice(8)); return true; }
     win = makeWin(key, key === 'sys:services' ? T.services : key === 'sys:settings' ? T.settings : nameOf(el, key), tileOf(el, key), from || el);
@@ -2300,7 +2459,7 @@
   S.go = (target, from) => {
     if (target.kind === 'module' && target.module) { S.open('module:' + target.module, tileOf(null, 'm:' + target.module), from); return; }
     const own = target.kind === 'app_screen', key = own ? 'app:' + target.app : 'place:' + target.kind;
-    if (S.phone()) for (const w of W.values()) if (w.key !== key) closeWin(w);
+    from = clear(key, from);
     let win = W.get(key);
     if (win) restore(win);
     else win = makeWin(key, own ? nameOf(null, key) : T.notice, own ? tileOf(null, key) : h('span', { class: 'ic sys g-app' }), from);
@@ -2318,7 +2477,8 @@
     const win = W.get(d.dataset.key);
     if (win && !(S.editing && S.editing())) { e.preventDefault(); e.stopPropagation(); if (win.el.hidden || !win.el.classList.contains('on')) restore(win); else minimize(win); }
   }, true);
-  S.back = () => {
+  /* `moved`: the browser drew the way back itself */
+  S.back = moved => {
     const win = [...W.values()].sort((a, b) => b.el.style.zIndex - a.el.style.zIndex)[0];
     if (!win) return;
     // Closed before it was here, a detail gives its window the step back.
@@ -2331,13 +2491,14 @@
       mayLeave(win, () => { if (!backIn(win)) closeWin(win, true); else if (S.phone() && S.dropStep) S.dropStep(); });
       return;
     }
-    if (!backIn(win)) { W.delete(win.key); win.el.remove(); dockMark(); $('#appname').textContent = ''; if (win.from && win.from.isConnected) win.from.focus(); const group = toGroup(win); if (group) group(); }
+    const go = () => { if (!backIn(win)) { W.delete(win.key); win.el.remove(); dockMark(); $('#appname').textContent = ''; if (win.from && win.from.isConnected) win.from.focus(); const group = toGroup(win); if (group) group(); } };
+    if (moved) go(); else away(win, go);
   };
   S.escape = () => {
     const win = [...W.values()].filter(w => !w.el.hidden && w.el.classList.contains('on'))[0];
     if (!win) return;
     if (!document.activeElement || !win.el.contains(document.activeElement)) return;
-    if (win.box) up(win); else if (!fold(win)) level(win);
+    goBack(win);
   };
 })();
 
@@ -3013,10 +3174,12 @@
     if (act) { const b = h(act.href ? 'a' : 'button', { class: 'dv-in', type: act.href ? null : 'button', href: act.href || null }, act.text); b.addEventListener('click', () => { if (act.go) act.go(b); else { hush(); if (close) close(); } }); el.append(b); }
     if (shut) el.append(shut);
     el.dataset.kind = kind;
-    el.hidden = false;
+    shown(true);
     if (lasts) ends = setTimeout(hush, lasts);
   }
-  function hush() { clearTimeout(ends); line = null; $('#notice').hidden = true; standing(); }
+  /* the home makes room for it by the class `told`: a `#os:has()` would style the whole page anew at each change in a window */
+  function shown(on) { $('#notice').hidden = !on; $('#os').classList.toggle('told', on); }
+  function hush() { clearTimeout(ends); line = null; shown(false); standing(); }
   function approved(one) {
     said.add(one.id);
     notice('approved', 'check', T.approved, one.line, { text: T.undo, go: b => undo(one.id, b) }, 20000);

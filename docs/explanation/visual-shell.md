@@ -270,7 +270,9 @@ the next.
   menu, and the dock holds All apps alone.
 - **The parts of a figure that lead somewhere** are controls that the server
   writes over the drawing, in the group `alvos`: a role, a name, and in
-  `data-open` where it leads, as an icon of the home says it (`module:infra`).
+  `data-open` where it leads, as an icon of the home says it (`module:infra`),
+  or in `data-target` a place as the API writes it (`{"kind":"network_filter","source":"dns"}`),
+  which opens over this screen, in the same window.
   The figure is one stop of Tab, the arrows go from part to part, and Enter or
   Space follows one.
 - **The wallpaper** is the theme's, dark enough to read on. A figure is the
@@ -278,6 +280,46 @@ the next.
   the action.
 - **A screen without a figure** is drawn as before, on a phone with the back
   button at the foot.
+
+### What moves, and when
+
+Nothing moves unless a reading or a person moved it, and nothing repeats without end.
+
+| What happened | What moves | Time |
+|---|---|---|
+| A new reading, and the new drawing has the same elements in the same order | the numbers of the shapes, from the old to the new; the words of the drawing change at once, the answer when the movement ends | 520 ms, slowing down |
+| A new reading with other elements | the new drawing fades in, from a quarter | 420 ms |
+| Any reading, on a path with the class `flui` | its dashes run three times, and stop | 5.1 s |
+| An app is opened from its icon | the icon grows into the figure, and the rest fades | 360 ms; the rest 240 ms |
+| A part of a figure is opened | the figure grows from the place of the part | 360 ms |
+| Back | the same, reversed; the focus returns to the icon or the part | 360 ms |
+| The next thing of the same kind | one fade | 240 ms |
+| The list | from the foot of a phone, from the right on a computer | 260 ms to open, 200 ms to close |
+
+A painter therefore writes the same elements in the same order for the same kind of
+data, and may write in `data-ox` and `data-oy`, in percent of the drawing's box, the
+place its part grows from; without them it is the middle of the part. The shell asks for
+a screen while the icon is still shown, for 300 ms at most. A screen that is not
+there by then, or that has no figure, opens as every other window.
+
+With **Motion** at none, on a device that asks for less motion, in a page nobody looks at,
+and in a browser without `document.startViewTransition` for what opens and goes back, every
+change is its last state at once.
+
+No rule of `shell.css` has `:has()` on `#os`: with one, a browser styles the whole page
+again at each change in a window, and a movement stops for two or three frames. The bar
+and the home ask what stands beside them (`#bar:has(~#wins>.fw.on)`), or the script sets a
+class on `#os`, as `told` while a line stands under the home.
+
+What a finger does has a button too:
+
+| On a phone | Does | Its button |
+|---|---|---|
+| From the left edge, 60 pixels along | back | back, at the foot |
+| The bar pulled down 40 pixels | the notifications | the bell |
+| The handle of the list or of a layer | the sheet follows the finger, and closes past 70 pixels | its close button |
+| Sideways on a figure that was opened from a part of another, 70 pixels | the next thing of that kind, or the one before | the list; Page Down and Page Up |
+| The wallpaper pulled down | the search | the search field |
 
 The classic pages draw the title, the figure with its words under it, the
 answer and then the blocks, in one column of at most 480 pixels for the figure

@@ -566,6 +566,30 @@ impl Browser {
         }
     }
 
+    /// Slides a finger from one point to another, and lifts it unless it
+    /// `stays` there.
+    fn slide(&mut self, from: (f64, f64), to: (f64, f64), stays: bool) {
+        let touch = |browser: &mut Browser, kind: &str, points: serde_json::Value| {
+            browser.call(
+                "Input.dispatchTouchEvent",
+                serde_json::json!({ "type": kind, "touchPoints": points }),
+            );
+        };
+        touch(
+            self,
+            "touchStart",
+            serde_json::json!([{ "x": from.0, "y": from.1 }]),
+        );
+        for step in 1..=4 {
+            let along = |a: f64, b: f64| a + (b - a) * f64::from(step) / 4.0;
+            let (x, y) = (along(from.0, to.0), along(from.1, to.1));
+            touch(self, "touchMove", serde_json::json!([{ "x": x, "y": y }]));
+        }
+        if !stays {
+            touch(self, "touchEnd", serde_json::json!([]));
+        }
+    }
+
     /// Answers what the page asks of these addresses with [`Browser::held`],
     /// or lets everything through again.
     fn hold(&mut self, patterns: &[&str]) {
@@ -3658,6 +3682,178 @@ fn walk_figure(browser: &mut Browser, base: &str) {
     browser.click("the way back", ".fr .cab .bk");
     browser.wait_for("the home", "!document.querySelector('#wins>*')");
     browser.nothing_went_wrong("a screen with a figure");
+}
+
+/// Opens the screen of `support/moving_figure.js` by its own icon, as a person does,
+/// and gives the script that finds what the focus goes back to.
+fn open_moving_figure(browser: &mut Browser, base: &str, phone: bool) -> &'static str {
+    browser.open(&format!("{base}/shell"));
+    home(browser);
+    browser.eval(include_str!("support/moving_figure.js"));
+    let (tile, app) = if phone {
+        browser.eval("document.querySelector('#pages [data-open=\"module:infra\"]').closest('.group-entry').querySelector('[data-group]').click()");
+        (
+            "document.querySelector('#pages [data-open=\"module:infra\"]').closest('.group-entry').querySelector('[data-group]')",
+            "#layers [data-open='module:infra']",
+        )
+    } else {
+        (
+            "document.querySelector('#pages [data-open=\"module:infra\"]')",
+            "#pages [data-open='module:infra']",
+        )
+    };
+    browser.click("the app's icon", app);
+    shows(browser, "Máquinas");
+    tile
+}
+
+/// Waits for the screen called `title`, with its figure, to be at rest.
+fn shows(browser: &mut Browser, title: &str) {
+    browser.wait_for(
+        title,
+        &format!("document.querySelector('#wins .fr .cab')?.textContent === '{title}' && document.querySelector('#wins .fr .fig>svg') && !motion.running && document.getAnimations().every(a => a.playState !== 'running' || a.animationName === 'flui' || a.effect.getComputedTiming().iterations === Infinity)"),
+    );
+}
+
+/// What moves, and when (ADR 88): a figure from one reading to the next, a
+/// screen from what was touched and back to it, and what a finger does.
+#[test]
+fn a_figure_moves_to_its_next_reading_and_a_screen_opens_from_what_was_touched() {
+    let Ok(chromium) = std::env::var("PAAPEOS_SHELL_CHROMIUM") else {
+        eprintln!("skipped: PAAPEOS_SHELL_CHROMIUM is not set");
+        return;
+    };
+    let lab = Lab::start(None);
+    let mut browser = Browser::start(&chromium);
+    let browser = &mut browser;
+    let focused = "document.activeElement.getAttribute('aria-label')";
+    browser.emulate(1440, 900, false, true);
+    sign_in(browser, &lab.url, &lab.token);
+    let tile = open_moving_figure(browser, &lab.url, false);
+
+    // The same elements: the number moves in the drawing that was there, and
+    // the answer waits for it.
+    browser.eval("document.querySelector('.fr .fig>svg').kept = true; motion.read(120)");
+    let seen = browser.eval("motion.after([200, 700])");
+    let (half, end) = (&seen[0], &seen[1]);
+    let r = half[0].as_f64().expect("a radius");
+    assert!(
+        40.0 < r && r < 120.0,
+        "nothing moved, or all at once: {seen}"
+    );
+    assert_eq!((&half[1], &half[2]), (&"120".into(), &"40%".into()));
+    assert_eq!(
+        *end,
+        serde_json::json!([120, "120", "120%", "M195 98A140 140 0 1 1 120 378"])
+    );
+    let flows = "document.querySelector('.fr .fig').classList.contains('flow')";
+    assert_eq!(
+        browser.eval(&format!(
+            "[document.querySelector('.fr .fig>svg').kept, {flows}]"
+        )),
+        serde_json::json!([true, true])
+    );
+    browser.eval("new Promise(done => setTimeout(done, motion.asked + 6000 - performance.now()))");
+    assert_eq!(browser.eval(flows), false, "what flows stops");
+
+    // One element more: another drawing, at its last state from the first frame.
+    browser.eval("motion.more = true; motion.read(60)");
+    assert_eq!(browser.eval("motion.after([0])")[0][0], 60);
+    assert_eq!(
+        browser.eval("document.querySelector('.fr .fig>svg').kept === undefined"),
+        true
+    );
+
+    // A part, the next one of its kind, and back to it; then the home.
+    browser.eval("document.querySelectorAll('.fr .alvos [role]')[1].focus()");
+    browser.enter();
+    shows(browser, "beta");
+    browser.key("PageDown", 34, 0);
+    shows(browser, "gama");
+    browser.key("Escape", 27, 0);
+    shows(browser, "Máquinas");
+    assert_eq!(browser.eval(focused), "gama");
+    browser.key("Escape", 27, 0);
+    let left = "!document.querySelector('#wins>*') && !motion.running";
+    browser.wait_for("the home", left);
+    assert_eq!(
+        browser.eval(&format!("document.activeElement === {tile}")),
+        true
+    );
+    assert_eq!(
+        browser.eval("motion.passes"),
+        serde_json::json!([
+            ["", "fig"],
+            ["entra", "fig"],
+            ["troca", "none"],
+            ["sai", "fig"],
+            ["", "ic"]
+        ])
+    );
+
+    // A finger: the list goes with it and closes past 70 px; sideways is the
+    // next thing; from the left edge is back.
+    browser.emulate(390, 844, true, true);
+    let group = open_moving_figure(browser, &lab.url, true);
+    browser.click("the list", ".fr .lst");
+    browser.wait_for("the list at rest", AT_REST);
+    let sheet = "document.querySelector('.fr>.tray.open')";
+    let top = format!("{sheet}.getBoundingClientRect().top");
+    let grip = browser.eval(&top).as_f64().expect("a height");
+    browser.slide((195.0, grip + 12.0), (195.0, grip + 52.0), true);
+    browser.wait_for(
+        "the list under the finger",
+        &format!("{top} === {}", grip + 40.0),
+    );
+    browser.call(
+        "Input.dispatchTouchEvent",
+        serde_json::json!({ "type": "touchEnd", "touchPoints": [] }),
+    );
+    browser.wait_for("the list back in its place", &format!("{top} === {grip}"));
+    browser.slide((195.0, grip + 12.0), (195.0, grip + 92.0), false);
+    browser.wait_for("the list closed", &format!("!{sheet}"));
+    browser.eval("document.querySelector('.fr .alvos [role]').dispatchEvent(new MouseEvent('click', { bubbles: true }))");
+    shows(browser, "alfa");
+    browser.slide((300.0, 250.0), (200.0, 255.0), false);
+    shows(browser, "beta");
+    browser.slide((100.0, 250.0), (200.0, 255.0), false);
+    shows(browser, "alfa");
+    browser.slide((10.0, 300.0), (90.0, 305.0), false);
+    shows(browser, "Máquinas");
+    assert_eq!(browser.eval(focused), "alfa");
+    // Another window takes the place of this one, and its step of the history.
+    browser
+        .eval("paapeosShell.open('services', null, document.querySelector('.fr .alvos [role]'))");
+    browser.wait_for("the other window", "document.querySelector('#wins .svc')");
+    browser.eval("history.back()");
+    browser.wait_for("the home", &format!("{left} && history.state === null"));
+    assert_eq!(
+        browser.eval(&format!("document.activeElement === {group}")),
+        true
+    );
+    // The bar pulled down is the notices, the wallpaper the search.
+    browser.slide((195.0, 20.0), (195.0, 65.0), false);
+    browser.wait_for("the notices", "document.querySelector('#layers .nl')");
+    browser.key("Escape", 27, 0);
+    browser.slide((195.0, 200.0), (195.0, 280.0), false);
+    browser.wait_for("the search", "document.querySelector('#layers input')");
+
+    // Less motion: every change is its last state.
+    browser.call(
+        "Emulation.setEmulatedMedia",
+        serde_json::json!({ "features": [{ "name": "prefers-reduced-motion", "value": "reduce" }] }),
+    );
+    open_moving_figure(browser, &lab.url, true);
+    browser.eval("motion.read(120)");
+    assert_eq!(
+        browser.eval("motion.after([0])")[0],
+        serde_json::json!([120, "120", "120%", "M195 98A140 140 0 1 1 120 378"])
+    );
+    assert_eq!(
+        browser.eval(&format!("[{flows}, motion.passes.length]")),
+        serde_json::json!([false, 0])
+    );
+    browser.nothing_went_wrong("what moves");
 }
 
 /// What sticks out of the screen on the page that is open, if anything: the

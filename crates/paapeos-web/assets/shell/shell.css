@@ -53,7 +53,7 @@ template{display:none}
 #os.quiet #ring .l{stroke:#b4bfe6;stroke-width:1.5;stroke-dasharray:3 4}
 #os.quiet #ring .desenho>path:not(.l,[stroke-dasharray]){display:none}
 /* the ring is the state of the home; over a window the bar says it */
-#os[data-moon]:not(:has(.mapp,.win:not([hidden]))) #b-health{display:none}
+#os[data-moon] #bar:not(:has(~#wins>.mapp)):not(:has(~#wins>.win:not([hidden]))) #b-health{display:none}
 #dials{position:absolute}
 .glass{background:rgb(var(--surf)/var(--ga));-webkit-backdrop-filter:blur(var(--gb)) saturate(1.8);backdrop-filter:blur(var(--gb)) saturate(1.8);box-shadow:var(--neon),var(--spec),var(--sh)}
 @supports not ((backdrop-filter:blur(1px)) or (-webkit-backdrop-filter:blur(1px))){#os .glass,#os .win.on{background:rgb(var(--surf)/.97)}#os .win{background:rgb(var(--surf)/.9)}#os #dock{background:rgb(var(--surf)/.78)}}
@@ -346,7 +346,7 @@ template{display:none}
 #os.mobile .group-entry.short .open-section svg {width:12px;height:12px}
 #os.mobile.edit .group-entry.short .open-section {display:none}
 /* With no ring, the state is on the bar when it asks for somebody. */
-#os.mobile:is([data-health="up"],[data-health="unknown"]):not(:has(.mapp)) #b-health {display:none}
+#os.mobile:is([data-health="up"],[data-health="unknown"]) #bar:not(:has(~#wins>.mapp)) #b-health {display:none}
 /* Whole over the dock, however many lines it takes: the home stands higher while it shows. */
 #os.mobile #hint {position:static;margin-top:8px;font-size:12px;line-height:16px}
 #os.mobile #workspace:has(#hint:not([hidden])) {bottom:104px}
@@ -415,7 +415,7 @@ template{display:none}
 
 /* ---------- layers with a title (ADR 88): from the foot of a telephone or from its top, a panel on a computer ---------- */
 .ly:has(>.lay){background:rgb(8 7 15/.66)}
-#os.mobile:has(.lay) #bar{z-index:30}
+#os.mobile #bar:has(~#layers .lay){z-index:30}
 .lay{position:absolute;right:24px;top:56px;width:420px;max-width:calc(100% - 48px);max-height:calc(100% - 160px);display:flex;flex-direction:column;padding:8px 0 12px;border-radius:var(--r2);background:rgb(var(--surf));color:var(--ink);box-shadow:inset 0 2px var(--acc-hi),var(--sh);animation:lay-in .26s var(--folha)}
 .lay:focus-visible{outline:none}
 @keyframes lay-in{from{transform:translateY(-24px);opacity:0}}
@@ -1137,7 +1137,7 @@ input[type=color]{width:52px;height:44px;border-radius:calc(10px*var(--r,1));bac
   box-shadow: inset 0 -1px color-mix(in srgb,var(--acc) 35%,transparent);
 }
 /* on a telephone the ring is whole under the hour and the bell */
-#os[data-moon].mobile:not(:has(.mapp)) #bar {background:none;box-shadow:none}
+#os[data-moon].mobile #bar:not(:has(~#wins>.mapp)) {background:none;box-shadow:none}
 #os[data-motion="glitch"] #b-brand { color: var(--acc-hi); }
 #os[data-motion="glitch"].desktop #appname:empty::after {
   content: "paapeOS";
@@ -1215,14 +1215,15 @@ input[type=color]{width:52px;height:44px;border-radius:calc(10px*var(--r,1));bac
 /* the figure is the night's: a light theme keeps its action's colour here, and nothing else */
 #os[data-base="light"] .fw{color-scheme:dark;--bg:#08070f;--surf:11 10 24;--ink:#f0f4ff;--ink2:#b4bfe6;--ink2s:#b4bfe6;--link:#27e3ff;--focus:#27e3ff;--acc-hi:#27e3ff;--acc-text:#ff8dc2;--fill:rgb(255 255 255/.09);--fill2:rgb(255 255 255/.4);--hover:rgb(255 255 255/.08);
   --card:rgb(11 10 24/.9);--glass:rgb(11 10 24/.94);--line:rgb(180 191 230/.14);--wall:url(/shell/wallpapers/night-city.png)}
-#os[data-base="light"]:has(.fw.on) #bar{color:#f0f4ff}
+#os[data-base="light"] #bar:has(~#wins>.fw.on){color:#f0f4ff}
 .fw{--v:8 7 15;color:var(--ink);background:linear-gradient(180deg,rgb(var(--v)/.62) 0,rgb(var(--v)/.34) 9%,rgb(var(--v)/.4) 44%,rgb(var(--v)/.8) 62%,rgb(var(--v)/.93) 78%,rgb(var(--v)/.97)),var(--wall) 39.6% 0/auto 100% no-repeat,var(--bg)}
-#os:has(.fw.on) #bar{background:none;box-shadow:none}
-#os.desktop:has(.fw.on) #bar{background:rgb(8 7 15/.6)}
+#os #bar:has(~#wins>.fw.on){background:none;box-shadow:none}
+#os.desktop #bar:has(~#wins>.fw.on){background:rgb(8 7 15/.6)}
 /* on a computer: the wordmark, which opens the system's menu, and the way to every app */
-#os.desktop:has(.fw.on) :is(#b-brand svg,#appname,#dock>:not([data-sys="launcher"])){display:none}
-#os.desktop:has(.fw.on) #b-brand{width:auto;padding:0 16px;color:var(--ink)}
-#os.desktop:has(.fw.on) #b-brand::after{content:"paapeOS";font-size:15px;font-weight:750;letter-spacing:-.02em}
+#os.desktop #bar:has(~#wins>.fw.on) :is(#b-brand svg,#appname){display:none}
+#os.desktop #bar:has(~#wins>.fw.on) ~ #dock>:not([data-sys="launcher"]){display:none}
+#os.desktop #bar:has(~#wins>.fw.on) #b-brand{width:auto;padding:0 16px;color:var(--ink)}
+#os.desktop #bar:has(~#wins>.fw.on) #b-brand::after{content:"paapeOS";font-size:15px;font-weight:750;letter-spacing:-.02em}
 #os .fw>.wb{padding:0}
 .fw>.foot:not(.lost){display:none}
 .mapp>.lost{position:static;padding:0 var(--edge) 8px;line-height:20px;text-align:left}.win.fw>.lost{position:absolute;right:24px;bottom:8px}
@@ -1252,10 +1253,24 @@ input[type=color]{width:52px;height:44px;border-radius:calc(10px*var(--r,1));bac
 .pe .pact{flex:1;min-width:0;padding:0}
 .pe .mainb{flex:1;min-width:0;padding:0 16px;border-radius:var(--r1);font-stretch:96%;white-space:nowrap}
 .pe .confirm{position:absolute;left:var(--edge);right:var(--edge);bottom:calc(100% - 4px);background:rgb(var(--surf));box-shadow:inset 0 2px var(--acc-hi)}
+/* What moves (ADR 88): the thing touched grows into the figure it opens, and the figure goes back into it. A part of a
+   figure (data-vt) grows from its own place, --ox and --oy. After a reading what flows runs three times, and stops. */
+.fig{touch-action:pan-y}.grab{touch-action:none}
+@keyframes flui{to{stroke-dashoffset:-78}}.flow .flui{animation:flui 1.7s linear 3}
+.vt{view-transition-name:lua}::view-transition{pointer-events:none}
+::view-transition-group(lua){animation-duration:.36s;animation-timing-function:cubic-bezier(.3,.7,.2,1)}
+::view-transition-old(root),::view-transition-new(root){animation-duration:.24s}
+@keyframes vt-cresce{from{transform:scale(.3);opacity:0}}@keyframes vt-some{to{transform:scale(2.8);opacity:0}}
+@keyframes vt-encolhe{to{transform:scale(.3);opacity:0}}@keyframes vt-volta{from{transform:scale(2.8);opacity:0}}
+:is([data-vt=entra],[data-vt=sai])::view-transition-old(lua),:is([data-vt=entra],[data-vt=sai])::view-transition-new(lua){transform-origin:var(--ox) var(--oy);animation-duration:.36s;animation-timing-function:cubic-bezier(.3,.7,.2,1);mix-blend-mode:normal;height:100%}
+[data-vt=entra]::view-transition-old(lua){animation-name:vt-some}[data-vt=entra]::view-transition-new(lua){animation-name:vt-cresce}
+[data-vt=sai]::view-transition-old(lua){animation-name:vt-encolhe}[data-vt=sai]::view-transition-new(lua){animation-name:vt-volta}
+.tray.leaving{pointer-events:none;animation:pleave .2s ease-in forwards}@keyframes pleave{to{transform:translateY(100%)}}
+.win.fw .tray.leaving{animation-name:pleaves}@keyframes pleaves{to{transform:translateX(110%)}}
 /* laid out before it opens, so that it opens at once */
-.tray{z-index:4}.tray:not(.open){visibility:hidden;animation:none}#os .tray .h{flex:1;padding:6px 0 0 12px;font-size:22px;line-height:32px}.fr>.pveil{z-index:3}
+.tray{z-index:4}.tray:not(.open,.leaving){visibility:hidden;animation:none}#os .tray .h{flex:1;padding:6px 0 0 12px;font-size:22px;line-height:32px}.fr>.pveil{z-index:3}
 .tray .pgrab{height:60px;padding-top:12px}.tray .pb>.blk:first-child{margin-top:0}.tray .all{min-height:44px}
-.tray:not(.open) .own{display:none}
+.tray:not(.open,.leaving) .own{display:none}
 @media (max-height:759px){.mapp .cab{height:44px}.mapp .resp{padding-bottom:0}.mapp .val{padding-bottom:10px}.mapp .fr>.pe{padding-bottom:calc(12px + env(safe-area-inset-bottom))}.mapp .vn{font-size:36px}#os .par2 .val{font-size:44px}}
 @media (max-width:379px){#os .par2 .val{font-size:40px}.mapp .fr .s{font-size:18px;line-height:24px}.pe .brief{display:inline}.pe .full{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}}
 /* a computer */
@@ -1274,8 +1289,8 @@ input[type=color]{width:52px;height:44px;border-radius:calc(10px*var(--r,1));bac
   .win .fr{grid-template-columns:96px 400px 24px minmax(0,1fr) 24px 320px 96px}
   .win .fig{margin-inline:-44px}.win .fig.wide{grid-column:4/7;margin-inline:0}
   .win .fr:not(:has(.wide)) .lst{display:none}
-  .win .fr:not(:has(.wide))>.tray[data-tray="list"]:not(.open){visibility:visible;grid-area:2/6/6;position:relative;inset:auto;width:auto;align-self:start;max-height:calc(100% - 40px);margin-top:40px;background:var(--glass)}
-  #os .tray:not(.open) .h{padding:0 0 0 12px;font-size:17px;line-height:24px}.tray:not(.open) .wc{display:none}.tray:not(.open) .pgrab{height:auto;padding:16px 12px 8px}
+  .win .fr:not(:has(.wide))>.tray[data-tray="list"]:not(.open,.leaving){visibility:visible;grid-area:2/6/6;position:relative;inset:auto;width:auto;align-self:start;max-height:calc(100% - 40px);margin-top:40px;background:var(--glass)}
+  #os .tray:not(.open,.leaving) .h{padding:0 0 0 12px;font-size:17px;line-height:24px}.tray:not(.open,.leaving) .wc{display:none}.tray:not(.open,.leaving) .pgrab{height:auto;padding:16px 12px 8px}
 }
 
 /* ---------- other devices and people (ADR 86): one panel over the home, with the measures of the
@@ -1284,7 +1299,7 @@ input[type=color]{width:52px;height:44px;border-radius:calc(10px*var(--r,1));bac
 #bar,#workspace,#dock,#layers,#notice{font-family:Archivo,"Segoe UI",system-ui,sans-serif}
 .ly.still{pointer-events:none;animation:none}
 .ly.still .dv-card,#os.mobile .ly.still{pointer-events:auto}
-#os:has(.dv) #workspace,#os:has(.dv) #notice{visibility:hidden}
+#os :is(#workspace,#notice):has(~#layers .dv){visibility:hidden}
 .dv{--dv-soft:var(--ink2s);--dv-ctl:56px;--dv-pair:124px;--dv-zone:80px;--dv-r:min(8px,calc(8px*var(--r,1) + 4px));position:absolute;left:96px;top:0;bottom:0;width:432px;max-width:calc(100% - 112px);display:flex;flex-direction:column;pointer-events:none;font-size:16px;line-height:24px}
 .dv:focus-visible{outline:none}
 .dv-col{display:flex;flex-direction:column;min-height:0;margin:auto 0;padding:52px 0;pointer-events:none}
@@ -1400,8 +1415,8 @@ input[type=color]{width:52px;height:44px;border-radius:calc(10px*var(--r,1));bac
 #os.mobile #notice{left:24px;right:24px;bottom:108px;width:auto}
 /* with an X beside its action the sentence still fits a phone's width whole */
 #os.mobile #notice:has(.x){gap:8px}
-#os.mobile:has(#notice:not([hidden])) #workspace{bottom:204px}
-#os:has(#notice:not([hidden])) #hint{display:none}
-@media (max-height:800px){#os.mobile:has(#notice:not([hidden])) #workspace .wordmark{display:none}#os.mobile:has(#notice:not([hidden])) #workspace::before{top:0}}
+#os.mobile.told #workspace{bottom:204px}
+#os.told #hint{display:none}
+@media (max-height:800px){#os.mobile.told #workspace .wordmark{display:none}#os.mobile.told #workspace::before{top:0}}
 .n .dv-in{flex:none;padding:0 6px}
 @media (forced-colors:active){.dv-card,.dv-row,.dv-b,.dv-codes button,.dv-code,.dv-field input,.dv-chip,#notice{border:1px solid}}

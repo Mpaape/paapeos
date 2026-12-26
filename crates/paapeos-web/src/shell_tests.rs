@@ -1664,3 +1664,16 @@ fn a_mark_and_a_hatch_have_one_amber() {
     let approved = builtin("cyberpunk").unwrap();
     assert_eq!(approved.colors.get(Role::Attention).to_string(), "#ffc24b");
 }
+
+#[test]
+fn no_rule_of_the_shell_asks_the_whole_page_what_it_holds() {
+    // With `#os:has(...)` a browser styles every element of the page again at
+    // each change in a window, and a figure stops while it does. The bar and
+    // the home ask what stands beside them: `#bar:has(~#wins>.fw.on)`.
+    let sheet = include_str!("../assets/shell/shell.css");
+    for (at, _) in sheet.match_indices("#os") {
+        let rule = &sheet[at..];
+        let compound = &rule[..rule.find([' ', '>', '~', '+', '{']).unwrap_or(rule.len())];
+        assert!(!compound.contains(":has("), "{compound}");
+    }
+}
