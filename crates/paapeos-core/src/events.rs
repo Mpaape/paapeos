@@ -230,6 +230,29 @@ pub enum EventKind {
         /// own command, or who took it back. Empty for its user.
         by: String,
     },
+    /// The second factor of a user was turned on or off, or taken back, or a
+    /// recovery code of theirs was used (ADR 90). Written only to that user's
+    /// centre, never to the event log.
+    SecondFactorChanged {
+        /// The notice's title, in the server's language.
+        subject: String,
+        /// What was done to it, by whom and from where, in the server's
+        /// language. Both are written from the parts when they are read, in
+        /// the reader's.
+        text: String,
+        /// What was done to it.
+        what: SecondFactorChange,
+        /// The device it was done on, by its rough name; of one that was
+        /// taken back, the device it was turned on from. Empty for the
+        /// server's own command.
+        device: String,
+        /// Where that device was; empty for the server's own command, and
+        /// for one that was taken back.
+        from: String,
+        /// Who did it, when it was not its user: `server` for the server's
+        /// own command, or who took it back. Empty for its user.
+        by: String,
+    },
     /// A kind this build does not know, read from a newer server or state
     /// file. It is never published, and notifies nobody.
     #[serde(other)]
@@ -247,6 +270,27 @@ pub enum PasswordChange {
     /// Another one took the place of the one they had.
     Changed,
     /// It was taken back with the approval of the device it was chosen on.
+    Removed,
+    /// A word of a newer server.
+    #[default]
+    #[serde(other)]
+    Unknown,
+}
+
+/// What was done to a user's second factor.
+#[derive(
+    Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema,
+)]
+#[serde(rename_all = "snake_case")]
+pub enum SecondFactorChange {
+    /// It is asked from now on.
+    TurnedOn,
+    /// It is not asked any more.
+    TurnedOff,
+    /// A recovery code took the place of the app's, and is spent.
+    RecoveryUsed,
+    /// It was taken back with the approval of the device it was turned on
+    /// from.
     Removed,
     /// A word of a newer server.
     #[default]
@@ -274,6 +318,7 @@ impl EventKind {
             | EventKind::DeviceAdmitted { .. }
             | EventKind::DeviceAsking { .. }
             | EventKind::PasswordChanged { .. }
+            | EventKind::SecondFactorChanged { .. }
             | EventKind::Unknown => return None,
         })
     }
@@ -297,6 +342,7 @@ impl EventKind {
             EventKind::DeviceAdmitted { .. } => "device_admitted",
             EventKind::DeviceAsking { .. } => "device_asking",
             EventKind::PasswordChanged { .. } => "password_changed",
+            EventKind::SecondFactorChanged { .. } => "second_factor_changed",
             EventKind::Unknown => "unknown",
         }
     }

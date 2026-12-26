@@ -857,6 +857,111 @@ async fn a_password_set_on_the_server_is_written_nowhere() {
     }
 }
 
+/// The two-step verification of a user on a real server (ADR 90): turned on in
+/// a browser, asked of another, turned off by the server's command; and no key
+/// and no code, right or wrong, is in a log, in the audit log or in an answer
+/// after the first.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_second_factor_is_written_nowhere_and_the_command_turns_it_off() {
+    const CHOSEN: &str = "a long walk home";
+    let (server, mut operator) = Server::with_operator("second").await;
+    let (_, page) = operator.open("/password").await;
+    let csrf = hidden(&page, "csrf").unwrap();
+    let fields = [("csrf", csrf.as_str()), ("password", CHOSEN)];
+    assert_eq!(operator.send("/password", &fields).await.0, 303);
+    let step = [
+        ("csrf", csrf.as_str()),
+        ("step", "password"),
+        ("password", CHOSEN),
+    ];
+    let (status, to) = operator.send("/second-factor", &step).await;
+    assert_eq!((status, to.as_str()), (303, "/second-factor"));
+    let (_, page) = operator.open("/second-factor").await;
+    let address = page.split("href=\"otpauth:").nth(1).unwrap();
+    let address = format!("otpauth:{}", address.split('"').next().unwrap());
+    let address = address.replace("&amp;", "&");
+    let app = totp_rs::Totp::from_url(&address).unwrap();
+    let key = address.split("secret=").nth(1).unwrap();
+    let key = key.split('&').next().unwrap().to_string();
+    let now = paapeos_core::model::time::now_unix;
+    let first = app.generate(now()).to_string();
+    let on = [
+        ("csrf", csrf.as_str()),
+        ("step", "on"),
+        ("code", first.as_str()),
+    ];
+    let (status, page) = operator.send("/second-factor", &on).await;
+    assert_eq!(status, 200, "{page}");
+    let codes = page.split("<code>").nth(1).unwrap();
+    let codes: Vec<String> = codes
+        .split("</code>")
+        .next()
+        .unwrap()
+        .lines()
+        .map(str::to_string)
+        .collect();
+    assert_eq!(codes.len(), 10);
+
+    let mut said = String::new();
+    let mut phone = Browser::at(&server, NEARER);
+    let typed = [("name", "ops"), ("password", CHOSEN)];
+    let (status, to) = phone.send("/login", &typed).await;
+    assert_eq!((status, to.as_str()), (303, "/login/code?sent=1"));
+    assert_eq!(phone.open("/api/v1/whoami").await.0, 401);
+    // The code that turned it on is used, and the next one is good.
+    let next = app.generate(now() + 30).to_string();
+    for (code, expected) in [(&first, 401), (&next, 303)] {
+        let (status, answer) = phone.send("/login/code", &[("code", code)]).await;
+        assert_eq!(status, expected, "{answer}");
+        said.push_str(&answer);
+    }
+    assert_eq!(phone.who().await, ("ops".into(), "operator".into()));
+
+    let command = |arguments: &[&str]| {
+        let mut command = Command::new(env!("CARGO_BIN_EXE_paaped"));
+        command
+            .arg("--config")
+            .arg(&server.config)
+            .arg("second-factor")
+            .args(arguments)
+            .env("LC_ALL", "en_US.UTF-8")
+            .stdin(Stdio::null());
+        async move {
+            let run = tokio::task::spawn_blocking(move || command.output().unwrap());
+            let run = run.await.unwrap();
+            let mut text = String::from_utf8_lossy(&run.stdout).into_owned();
+            text.push_str(&String::from_utf8_lossy(&run.stderr));
+            (run.status.code().unwrap(), text)
+        }
+    };
+    let (end, text) = command(&["--user", "ops"]).await;
+    assert_eq!(end, 2, "{text}");
+    let (end, text) = command(&["--user", "nobody", "--off"]).await;
+    assert_eq!(end, 1, "{text}");
+    for expected in [
+        "Two-step verification of ops is off.",
+        "ops does not use two-step verification.",
+    ] {
+        let (end, text) = command(&["--user", "ops", "--off"]).await;
+        assert_eq!((end, text.trim()), (0, expected));
+    }
+    let mut other = Browser::at(&server, FAR);
+    let (status, to) = other.send("/login", &typed).await;
+    assert_eq!((status, to.as_str()), (303, "/?sent=1"));
+
+    let audit = server.audit(&mut operator).await;
+    for action in ["second_factor.on", "second_factor.off"] {
+        assert!(audit.contains(action), "{action}: {audit}");
+    }
+    said.push_str(&audit);
+    said.push_str(&server.log());
+    let (_, notices) = operator.open("/notifications").await;
+    said.push_str(&notices);
+    for secret in codes.iter().chain([&key, &first, &next]) {
+        assert!(!said.contains(secret.as_str()), "{secret}: {said}");
+    }
+}
+
 /// With no token in the file, whoever is let in is kept in the state: without
 /// one nobody could sign in, and the server says so instead of starting.
 #[test]

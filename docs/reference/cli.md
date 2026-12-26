@@ -406,6 +406,8 @@ Waiting for approval; the code expires in 5 min…
 
 A person signed in on that device sees what asks and approves it with a role no higher than theirs. The command line gets a credential of its own (`paapeos_device_…`), listed and revoked like any session (`paapeos devices`); it lasts `[auth] remember_idle_days` without use and `remember_max_days` at most. `--device` does this anywhere, even with a token set or no terminal; with `--json` the code goes to the standard error. See [sign in on a new device](../how-to/sign-in-on-a-new-device.md).
 
+**With a name and a password.** `paapeos login --user NAME` asks for the password of that user, at a prompt that does not echo, or takes it as the first line of the standard input. For a user with two-step verification it then asks for the code of the authenticator app, or a recovery code: at the terminal, or as the next line of the input ([ADR 90](../adr/0090-a-second-factor.md)). A wrong code is asked again at a terminal, up to five times. The credential is this device's own, as with an approval.
+
 **With a token.** A token from `--token`, `PAAPEOS_TOKEN`, `--token-file` (the path is saved, not the token), `--token-cmd` (the command is saved, not the token) or standard input, or typed at the prompt `--prompt` shows (it does not echo), is checked against the server (`/api/v1/whoami`) first; nothing is written for a token the server does not accept.
 
 ```sh
@@ -769,7 +771,7 @@ Writes the manual pages into a directory, one per command
 ## The server's own command
 
 `paaped` is the server's program; [installing](install.md) and
-[the configuration](configuration.md) say how it runs. Two of its commands
+[the configuration](configuration.md) say how it runs. Three of its commands
 are for people.
 
 ### `paaped password --user NAME`
@@ -787,6 +789,22 @@ printf '%s\n' "$NEW_PASSWORD" | paaped password --user ana
 It is recorded as `password.set` by `server`. Exit code `0` when it was saved,
 `1` when it was not: no such user, a password that is too short, too long or too
 common, or no server running here.
+
+### `paaped second-factor --user NAME --off`
+
+Turns off the two-step verification of a user from the server itself, for who
+lost both the telephone and the recovery codes
+([ADR 90](../adr/0090-a-second-factor.md)). The user then signs in with the
+password alone, and is told of it. Run it on the server, as the account the
+server runs as or as root:
+
+```sh
+paaped second-factor --user ana --off
+```
+
+It is recorded as `second_factor.off` by `server`. Exit code `0` when it is off,
+also when it was off before; `1` for no such user, or no server running here. Only
+the user turns it on, in a browser at `/second-factor`.
 
 ### `paaped approve [CODE] [--user NAME]`
 

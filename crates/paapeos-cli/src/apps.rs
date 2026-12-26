@@ -700,7 +700,8 @@ fn event_line(event: &Event) -> Line {
             },
         ),
         EventKind::DeviceAdmitted { subject, text, .. }
-        | EventKind::PasswordChanged { subject, text, .. } => {
+        | EventKind::PasswordChanged { subject, text, .. }
+        | EventKind::SecondFactorChanged { subject, text, .. } => {
             (format!("{} · {}", clean(subject), clean(text)), Role::Warn)
         }
         EventKind::DeviceAsking { text, .. } => (clean(text), Role::Warn),

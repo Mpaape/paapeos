@@ -3,6 +3,7 @@
 
 use super::{gate, link, problem, sentence, Frame, Moon, Panel};
 use crate::controllers::password::PASSWORD_PATH;
+use crate::controllers::second_factor::SECOND_FACTOR_PATH;
 use crate::icons::icon;
 use crate::views::Ctx;
 use maud::{html, Html};
@@ -130,7 +131,9 @@ pub(crate) fn choose(
             button type="submit" form=(form) class="button primary" { (cx.t("shell.save")) }
             (link(next.unwrap_or("/"), cx.t(if next.is_some() { "password.later" } else { "auth.back" }), false))
         },
-        last: None,
+        // Only at the page of somebody who is in: whoever is coming in goes on.
+        last: (how != Choose::First && next.is_none())
+            .then(|| html! { a href=(SECOND_FACTOR_PATH) { (cx.t("second.title")) } }),
     };
     gate(cx, &Moon::Hour, None, &panel)
 }

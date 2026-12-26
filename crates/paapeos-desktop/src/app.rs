@@ -27,7 +27,8 @@ use paapeos_desktop::proxy::{
     admit, local_origin, Answer, Incoming, Proxy, Texts, SCHEME, SHELL_WEBVIEW,
 };
 use paapeos_desktop::signin::{
-    self, Credential, PasswordError, SignInError, SignedOut, Standing, Start, Wake,
+    self, AsksCode, CodeError, Credential, PasswordError, Refused, SignInError, SignedOut,
+    Standing, Start, TypedCode, Wake,
 };
 use paapeos_desktop::stream::{self, Next, Places};
 use paapeos_desktop::vault::{Keeper, Kept, SystemVault};
@@ -178,6 +179,9 @@ enum Way {
     Offered,
     /// With what the person typed on that page.
     Password(PasswordSignIn),
+    /// With the code typed for the sign-in that waits for one, a recovery
+    /// code when the last says so.
+    Code(AsksCode, TypedCode, bool),
     /// With another device, which the person chose.
     Device,
 }
@@ -208,6 +212,8 @@ struct App {
     session: Option<Session>,
     /// The server began to ask for a sign-in while its shell was open.
     asks_now: bool,
+    /// The sign-in whose page asks for a code, and whether for a recovery code.
+    code: Option<(AsksCode, bool)>,
     /// The house's authority on the page that asks to compare it.
     offered: Option<Authority>,
     normal: Placement,
@@ -351,6 +357,7 @@ pub fn run(options: &Options, settings: Settings) -> Result<(), String> {
         waiting: None,
         session: None,
         asks_now: false,
+        code: None,
         offered: None,
         normal: Placement {
             x: fitted.position.map_or(0, |p| p.0),
@@ -596,6 +603,10 @@ impl App {
             Screen::Report(_) => {}
             other => self.desk.visit(place_of(other)),
         }
+        self.code = match &screen {
+            Screen::Code { asks, recovery, .. } => Some((asks.clone(), *recovery)),
+            _ => None,
+        };
         self.page.fetch_add(1, Ordering::SeqCst);
         self.shared.own_loaded.store(false, Ordering::SeqCst);
         self.shared.own_page.store(true, Ordering::SeqCst);
@@ -604,6 +615,18 @@ impl App {
         *write(&self.shared.native_pending) = Some(native_navigation(&html, cfg!(windows)));
         if let Err(error) = self.webview.load_html(&html) {
             eprintln!("paapeos-desktop: cannot show a page: {error}");
+        }
+    }
+
+    /// The page of a code again, for the other kind of it.
+    fn other_code(&mut self, recovery: bool) {
+        if let (Some(url), Some((asks, _))) = (self.url.clone(), self.code.take()) {
+            self.show(Screen::Code {
+                url,
+                asks,
+                recovery,
+                refused: None,
+            });
         }
     }
 
@@ -704,14 +727,34 @@ impl App {
             };
             let outcome = async {
                 let chosen = matches!(way, Way::Device);
-                if let Way::Password(ask) = way {
-                    match signin::with_password(&config, ask).await {
+                let code = |asks, recovery, refused| {
+                    UserEvent::Show(Screen::Code {
+                        url: server.to_string(),
+                        asks,
+                        recovery,
+                        refused,
+                    })
+                };
+                match way {
+                    Way::Code(waits, typed, recovery) => {
+                        return match signin::with_code(&config, &waits, typed).await {
+                            Ok(credential) => Ok(signed_in(credential)),
+                            Err(CodeError::Refused(refused)) => {
+                                Ok(code(waits, recovery, Some(refused)))
+                            }
+                            Err(CodeError::Over) => Ok(asks(Some(Refused::Over))),
+                            Err(CodeError::Client(error)) => Err(failed("sign_in", error)),
+                        };
+                    }
+                    Way::Password(ask) => match signin::with_password(&config, ask).await {
                         Ok(credential) => return Ok(signed_in(credential)),
                         Err(PasswordError::Refused(refused)) => return Ok(asks(Some(refused))),
+                        Err(PasswordError::AsksCode(waits)) => return Ok(code(waits, false, None)),
                         Err(PasswordError::Client(error)) => return Err(failed("sign_in", error)),
                         // Nobody has one any more: what it offers now follows.
                         Err(PasswordError::NotOffered) => {}
-                    }
+                    },
+                    Way::Offered | Way::Device => {}
                 }
                 let start = match signin::start(&config, &keeper).await {
                     Ok(start) => start,
@@ -993,6 +1036,14 @@ impl App {
                     self.connect_by(url, true, Way::Password(ask));
                 }
             }
+            Message::Code(typed) => {
+                // Taken: another press sends nothing.
+                if let (Some(url), Some((asks, recovery))) = (self.url.clone(), self.code.take()) {
+                    self.connect_by(url, true, Way::Code(asks, typed, recovery));
+                }
+            }
+            Message::WithRecovery => self.other_code(true),
+            Message::WithApp => self.other_code(false),
             Message::WithDevice => {
                 if let Some(url) = self.url.clone() {
                     self.connect_by(url, false, Way::Device);
@@ -1526,7 +1577,10 @@ fn place_of(screen: &Screen) -> &'static str {
     match screen {
         Screen::Address { .. } => "address",
         Screen::Connecting { .. } | Screen::Untrusted { .. } => "connecting",
-        Screen::Password { .. } | Screen::SignIn { .. } | Screen::Kept { .. } => "sign_in",
+        Screen::Password { .. }
+        | Screen::Code { .. }
+        | Screen::SignIn { .. }
+        | Screen::Kept { .. } => "sign_in",
         Screen::Play { .. } => "play",
         Screen::SignOut { .. } => "sign_out",
         Screen::Download { .. } => "download",

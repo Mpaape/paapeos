@@ -35,6 +35,8 @@ percent-encoding = "2"
 qrcodegen = "1.8"
 
 [dev-dependencies]
+# The tests hold the authenticator app of a user (ADR 90).
+totp-rs.workspace = true
 tempfile.workspace = true
 # A fake identity provider signs real tokens in the single sign-on tests.
 ed25519-dalek = { version = "3", default-features = false }

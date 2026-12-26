@@ -29,7 +29,7 @@ use paapeos_desktop::failure::Desk;
 use paapeos_desktop::links::{DeclaredApp, Pace};
 use paapeos_desktop::page::{read_message, Message};
 use paapeos_desktop::proxy::Texts;
-use paapeos_desktop::signin::{SignedOut, Standing, Wake};
+use paapeos_desktop::signin::{AsksCode, SignedOut, Standing, TypedCode, Wake};
 use std::cell::{Cell, RefCell};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
@@ -468,8 +468,11 @@ struct State {
     updating: updates::Updating,
     downloading: downloads::Downloading,
     desk: RefCell<Desk>,
-    /// A page of a failure asks the server again, or a password was sent, and
-    /// there is no answer yet.
+    /// The sign-in whose page asks for a code, and whether for a recovery
+    /// code.
+    code: RefCell<Option<(AsksCode, bool)>>,
+    /// A page of a failure asks the server again, or a password or a code was
+    /// sent, and there is no answer yet.
     trying: bool,
     /// What the attempt came to while the person looks at a report.
     held: Option<ShellEvent>,
@@ -518,6 +521,10 @@ impl State {
         self.own_page.store(true, Ordering::SeqCst);
         self.asking.set(matches!(screen, Screen::Address { .. }));
         self.idle.set(screen.gives_way());
+        *self.code.borrow_mut() = match screen {
+            Screen::Code { asks, recovery, .. } => Some((asks.clone(), *recovery)),
+            _ => None,
+        };
         let _ = webview.load_html(&self.page(screen));
     }
 
@@ -531,7 +538,7 @@ impl State {
         self.leave();
         self.address = entry.server.to_string();
         self.entry = Some(entry.clone());
-        if matches!(way, Way::Password(_)) {
+        if matches!(way, Way::Password(_) | Way::Code { .. }) {
             self.trying = true;
         } else {
             let url = self.address.clone();
@@ -570,6 +577,38 @@ impl State {
             ..typed
         });
         self.connect_by(webview, entry.confirmed(), Given::Asked, way);
+    }
+
+    /// Signs in with the code typed after them.
+    fn code(&mut self, webview: &wry::WebView, typed: TypedCode) {
+        let Some(entry) = self.entry.clone().filter(|_| !self.trying) else {
+            return;
+        };
+        let Some((asks, recovery)) = self.code.take() else {
+            return;
+        };
+        let way = Way::Code {
+            asks,
+            typed,
+            recovery,
+        };
+        self.connect_by(webview, entry.confirmed(), Given::Asked, way);
+    }
+
+    /// The page of a code again, for the other kind of it.
+    fn other_code(&self, webview: &wry::WebView, recovery: bool) {
+        let waits = self.code.borrow_mut().take();
+        if let Some((asks, _)) = waits {
+            self.show(
+                webview,
+                &Screen::Code {
+                    url: self.address.clone(),
+                    asks,
+                    recovery,
+                    refused: None,
+                },
+            );
+        }
     }
 
     /// Gives up what waits at the server of the last attempt, and asks who
@@ -648,6 +687,9 @@ impl State {
                 }
             }
             Message::Password(typed) => self.password(webview, typed),
+            Message::Code(typed) => self.code(webview, typed),
+            Message::WithRecovery => self.other_code(webview, true),
+            Message::WithApp => self.other_code(webview, false),
             Message::KeepTrying => self.keep_trying(),
             Message::Report => {
                 let sheet = self.desk.borrow_mut().ask();
@@ -1067,6 +1109,7 @@ fn run_shell() {
         updating: updates::Updating::default(),
         downloading: downloads::Downloading::default(),
         desk: RefCell::new(desk),
+        code: RefCell::new(None),
         trying: false,
         held: None,
     };

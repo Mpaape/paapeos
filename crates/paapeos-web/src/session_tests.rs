@@ -3207,3 +3207,5 @@ mod home_tests;
 mod known_tests;
 #[path = "password_tests.rs"]
 mod password_tests;
+#[path = "second_factor_tests.rs"]
+mod second_factor_tests;

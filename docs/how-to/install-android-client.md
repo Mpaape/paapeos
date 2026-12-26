@@ -73,6 +73,13 @@ manager can keep both and fill them in.
 A wrong name or password is said on the page, without which of the two. After
 ten wrong attempts in ten minutes the page says how long to wait.
 
+With [two-step
+verification](sign-in-on-a-new-device.md#with-a-code-of-an-authenticator-app-too)
+on, the app asks for the code of your authenticator app next. It may be on this same
+telephone: read the code there and come back within five minutes, also when Android
+ended the app meanwhile. The app needs version 0.19.0: an older one says that the
+password is wrong.
+
 The app asks for a password once some user of the server has one. If you have
 none yet, or forgot it, come in one of the ways below and [choose
 one](sign-in-on-a-new-device.md#with-your-name-and-your-password).

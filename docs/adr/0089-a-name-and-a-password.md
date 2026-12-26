@@ -77,7 +77,7 @@ What came by another word stays: a password that the user had before, a device t
 - A person needs one device, and nothing else, to sign in.
 - A live session can give its user a first password, so a copied cookie could. It could let another device in already (ADR 86). Both are recorded and told, and neither confirms who the user is.
 - An administrator who has no token, no provider that confirms and no access to the server has no proof until somebody who has that access runs `paaped approve` or `paaped password` for them. They sign in and administer, and let no program in as an administrator.
-- A server reached from the internet is now open to guessing, slowly. Its owner may leave passwords unused, or put the server behind the provider; a second factor is not here yet.
+- A server reached from the internet is now open to guessing, slowly. Its owner may leave passwords unused, or put the server behind the provider; a second factor came with [ADR 90](0090-a-second-factor.md), for the users who turn it on.
 - The sessions opened with the former password stay. Whoever changes it because somebody else knew it also revokes those devices.
 
 ## Alternatives

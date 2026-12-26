@@ -3,8 +3,9 @@
 //! https, everything else is refused, and a server that has no https says
 //! so instead of losing its cookie in silence.
 
-use crate::auth::{Caller, DEVICE_LOGIN_COOKIE, DEVICE_LOGIN_PATH};
+use crate::auth::{Caller, CODE_COOKIE, DEVICE_LOGIN_COOKIE, DEVICE_LOGIN_PATH};
 use crate::controllers::device::{base_url, ADMINISTRATOR_PATH, ENROL_PATH};
+use crate::controllers::second_factor::CODE_PATH;
 use crate::reach_view::{self, Trusting};
 use crate::{cookie_value, safe_local_path, session_cookie, Shared};
 use axum::extract::{ConnectInfo, Query, Request};
@@ -408,10 +409,10 @@ fn cookie_kept(state: &Shared, request: &Request) -> Option<Response> {
         return None;
     }
     let plain = unmarked(uri.path_and_query()?.as_str())?;
-    let kept = if uri.path() == DEVICE_LOGIN_PATH {
-        cookie_value(headers, DEVICE_LOGIN_COOKIE).is_some()
-    } else {
-        session_cookie(headers).is_some()
+    let kept = match uri.path() {
+        DEVICE_LOGIN_PATH => cookie_value(headers, DEVICE_LOGIN_COOKIE).is_some(),
+        CODE_PATH => cookie_value(headers, CODE_COOKIE).is_some(),
+        _ => session_cookie(headers).is_some(),
     };
     if kept {
         // The address is whoever wrote the link's: it stays on this site.

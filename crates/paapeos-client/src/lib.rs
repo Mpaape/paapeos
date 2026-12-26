@@ -44,14 +44,15 @@ use paapeos_core::presentation::i18n::Lang;
 use paapeos_core::presentation::ui::Screen;
 use paapeos_core::service::{AdapterInfo, ServiceStatus};
 use paapeos_core::session::{
-    DeviceAsking, DeviceAuthorization, DeviceCredential, DeviceInvitation, DeviceRefusal,
-    DeviceRefusalBody, PasswordRefusalBody, PasswordSignIn, SessionList,
+    CodeSignIn, DeviceAsking, DeviceAuthorization, DeviceCredential, DeviceInvitation,
+    DeviceRefusal, DeviceRefusalBody, PasswordRefusalBody, PasswordSignIn, SessionList,
 };
 use paapeos_core::workload::{Diagnosis, WorkloadLogs};
 use paapeos_core::Section;
 use reqwest::header::{HeaderMap, HeaderValue, ACCEPT, ACCEPT_LANGUAGE, AUTHORIZATION};
 use reqwest::{redirect, Method, StatusCode};
 use serde::de::DeserializeOwned;
+use serde::Serialize;
 use serde_json::{json, Value};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
@@ -1021,7 +1022,27 @@ impl Client {
         &self,
         ask: &PasswordSignIn,
     ) -> Result<PasswordAnswer, ClientError> {
-        let path = "api/v1/session/password";
+        self.sign_in("api/v1/session/password", ask).await
+    }
+
+    /// `POST /api/v1/session/code`: the second step of a sign-in that was
+    /// refused with
+    /// [`PasswordRefusal::SecondFactor`](paapeos_core::session::PasswordRefusal::SecondFactor)
+    /// (ADR 90): the ticket of that answer, and the code that the person
+    /// reads in their authenticator app, or a recovery code.
+    ///
+    /// # Errors
+    ///
+    /// As [`Client::sign_in_with_password`].
+    pub async fn sign_in_with_code(&self, ask: &CodeSignIn) -> Result<PasswordAnswer, ClientError> {
+        self.sign_in("api/v1/session/code", ask).await
+    }
+
+    async fn sign_in(
+        &self,
+        path: &'static str,
+        ask: &impl Serialize,
+    ) -> Result<PasswordAnswer, ClientError> {
         let body = serde_json::to_value(ask)
             .map_err(|error| ClientError::Config(format!("the sign-in cannot be sent: {error}")))?;
         let (status, text) = self.send(Method::POST, path, Some(&body)).await?;

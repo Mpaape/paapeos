@@ -59,6 +59,16 @@
   });
   window.addEventListener("pageshow", function () { sent = false; });
 
+  // The code of an authenticator app is sent at its last digit: typed, or
+  // written by the keyboard of a telephone that offers it.
+  all("input[data-sends]").forEach(function (field) {
+    field.addEventListener("input", function () {
+      if (sent || !field.form.requestSubmit) { return; }
+      var typed = field.value.replace(/[\s-]/g, "");
+      if (/^[0-9]+$/.test(typed) && typed.length === Number(field.dataset.sends)) { field.form.requestSubmit(); }
+    });
+  });
+
   // The codes wake a second after the page is drawn.
   all("[data-wakes]").forEach(function (button) {
     button.disabled = true;
@@ -117,6 +127,19 @@
     });
   });
   all("[data-unscripted]").forEach(function (part) { part.hidden = true; });
+
+  // What the page shows once is kept in a file, made here: no address holds
+  // it, nor does the list of what was downloaded.
+  all("[data-keep]").forEach(function (button) {
+    button.hidden = false;
+    button.addEventListener("click", function () {
+      var file = document.createElement("a");
+      file.href = URL.createObjectURL(new Blob([button.dataset.keep + "\n"], { type: "text/plain" }));
+      file.download = button.dataset.file;
+      file.click();
+      window.setTimeout(function () { URL.revokeObjectURL(file.href); }, 10000);
+    });
+  });
 
   // The time left, and whether somebody answered.
   var bar = document.querySelector("progress[data-left]");

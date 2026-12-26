@@ -127,6 +127,58 @@ fn a_password_leaves_the_page_in_one_message_and_shows_nowhere() {
     }
 }
 
+fn code(recovery: bool, refused: Option<CodeRefused>) -> Screen {
+    Screen::Code {
+        url: "https://paapeos.homelab.example/".into(),
+        asks: AsksCode::new("bo", "the ticket", 1_800_000_000),
+        recovery,
+        refused,
+    }
+}
+
+#[test]
+fn a_code_is_asked_after_the_password_of_the_app_or_of_the_paper() {
+    let html = render(&code(false, None), &i18n(), Lang::Pt);
+    for part in [
+        "<h1>Verificação em duas etapas</h1>",
+        ">Código do aplicativo de autenticação</label>",
+        "autocomplete=\"one-time-code\" inputmode=\"numeric\"",
+        "data-send=\"with_recovery\">Usar um código de recuperação<",
+        "data-send=\"with_password\">Voltar<",
+    ] {
+        assert!(html.contains(part), "{part}: {html}");
+    }
+    let html = render(&code(true, Some(CodeRefused::Wrong)), &i18n(), Lang::Pt);
+    for part in [
+        ">Código de recuperação</label>",
+        "role=\"alert\">Código incorreto ou já usado.</p>",
+        "data-send=\"with_app\">Usar o aplicativo de autenticação<",
+    ] {
+        assert!(html.contains(part), "{part}: {html}");
+    }
+    assert!(!html.contains("inputmode") && !html.contains("the ticket"));
+    let shown = format!("{:?}", code(true, None));
+    assert!(!shown.contains("the ticket"), "{shown}");
+}
+
+#[test]
+fn a_code_leaves_the_page_in_one_message_and_shows_nowhere() {
+    let sent = r#"{"kind":"code","code":"123 456"}"#;
+    let Some(Message::Code(typed)) = read_message(sent) else {
+        panic!("{sent}")
+    };
+    assert_eq!(typed.0, "123 456");
+    let shown = format!("{:?}", Message::Code(typed));
+    assert!(!shown.contains("123"), "{shown}");
+    for (kind, message) in [
+        ("with_recovery", Message::WithRecovery),
+        ("with_app", Message::WithApp),
+    ] {
+        let text = format!("{{\"kind\":\"{kind}\"}}");
+        assert_eq!(read_message(&text), Some(message));
+    }
+}
+
 #[test]
 fn a_server_that_began_to_ask_for_a_sign_in_says_so_with_the_code() {
     let mut screen = sign_in("BCDF-GHJK", "https://paapeos.homelab.example/device", None);
@@ -227,6 +279,9 @@ fn every_screen_is_translated() {
         sign_in("BCDF-GHJK", "https://paapeos.homelab.example/device", None),
         password("bo", Some(Refused::Wrong)),
         password("bo", Some(Refused::TooMany { wait: 90 })),
+        password("bo", Some(Refused::Over)),
+        code(false, Some(CodeRefused::Wrong)),
+        code(true, Some(CodeRefused::TooMany { wait: 90 })),
         Screen::Kept { run_only: true },
         Screen::Problem {
             message: "down".into(),

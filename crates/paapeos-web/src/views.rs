@@ -620,6 +620,9 @@ pub(crate) fn sessions(cx: &Ctx, auth: &Auth, list: &SessionList) -> Html {
             .and_then(|who| auth.has_password(&who.name))
         {
             p { a class="button" href="/password" { (icon("key")) span { (cx.t(if has { "password.change" } else { "password.create" })) } } }
+            @if has {
+                p { a class="button" href="/second-factor" { (icon("phone")) span { (cx.t("second.title")) } } }
+            }
         }
         @if let (Some(csrf), Some(here)) = (cx.csrf(), this_browser(list)) {
             form method="post" action="/sessions/approves" {
@@ -977,7 +980,7 @@ fn ago(cx: &Ctx, then: u64) -> String {
 
 /// `at`, an RFC 3339 time gone by, as how long ago it was: nobody has to
 /// know how far their clock is from UTC.
-fn lately(cx: &Ctx, at: &str) -> String {
+pub(crate) fn lately(cx: &Ctx, at: &str) -> String {
     let Some(then) = time::unix(at) else {
         return format::timestamp(at);
     };

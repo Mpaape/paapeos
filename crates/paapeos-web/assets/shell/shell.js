@@ -356,6 +356,7 @@
     if (id === 'theme-toggle') return setTheme(getComputedStyle(document.documentElement).getPropertyValue('--base').trim() === 'dark' ? 'light' : 'dark');
     if (id === 'classic') { location.href = '/overview'; return; }
     if (id === 'password') { location.href = '/password'; return; }
+    if (id === 'second-factor') { location.href = '/second-factor'; return; }
     if (id === 'sign-out') {
       const form = $('#menu').content.querySelector('form[action="/logout"]');
       if (form) { const sent = form.cloneNode(true); sent.hidden = true; document.body.append(sent); sent.submit(); }
@@ -472,7 +473,8 @@
       case 'request_changed': return ((T.requests || {})[e.state] || '{title} · ' + e.state).replace('{title}', e.title);
       case 'message': return e.subject || e.text || '';
       case 'device_admitted': case 'device_asking': return e.text || e.subject || '';
-      case 'password_changed': return `${e.subject}. ${e.text}`;
+      case 'password_changed':
+      case 'second_factor_changed': return `${e.subject}. ${e.text}`;
       default: return e.kind || '';
     }
   }

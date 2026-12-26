@@ -70,6 +70,7 @@ pub mod pool;
 pub mod projects;
 pub mod reports;
 pub mod screens;
+pub mod second_factor;
 pub mod security;
 pub mod sessions;
 pub mod settings;

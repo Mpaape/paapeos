@@ -1,10 +1,10 @@
-//! The notices about devices, and about the reader's own password, as whoever
-//! reads them is told (ADR 86, 89): the store keeps the parts, and the
+//! The notices about devices, and about the reader's own password and second
+//! factor, as whoever reads them is told (ADR 86, 89, 90): the store keeps the parts, and the
 //! sentence is written when it is read, in the reader's language. A request
 //! that was answered, or that ended, waits for nobody any more.
 
 use crate::device_login::{REQUEST_TTL, SERVER};
-use paapeos_core::events::{EventKind, Notification, PasswordChange};
+use paapeos_core::events::{EventKind, Notification, PasswordChange, SecondFactorChange};
 use paapeos_core::model::time;
 use paapeos_core::presentation::i18n::{I18n, Lang};
 
@@ -51,16 +51,56 @@ pub fn password_words(
         (_, SERVER) => "password.told.by_server",
         _ => "password.told.where",
     };
+    (
+        subject.to_string(),
+        where_from(t(text), device, from, by, t),
+    )
+}
+
+/// The same of a second factor (ADR 90).
+#[must_use]
+pub fn second_factor_words(
+    what: SecondFactorChange,
+    device: &str,
+    from: &str,
+    by: &str,
+    i18n: &I18n,
+    lang: Lang,
+) -> (String, String) {
+    let t = |key: &'static str| i18n.t(lang, key);
+    let subject = t(match what {
+        SecondFactorChange::TurnedOn => "second.told.on",
+        SecondFactorChange::TurnedOff | SecondFactorChange::Removed => "second.told.off",
+        SecondFactorChange::RecoveryUsed => "second.told.recovery",
+        SecondFactorChange::Unknown => "second.title",
+    });
+    let text = match (what, by) {
+        (SecondFactorChange::Removed, _) => "second.told.undone",
+        (_, SERVER) => "password.told.by_server",
+        _ => "password.told.where",
+    };
+    (
+        subject.to_string(),
+        where_from(t(text), device, from, by, t),
+    )
+}
+
+/// `text` with the device, where it was and who did it.
+fn where_from<'a>(
+    text: &str,
+    device: &'a str,
+    from: &'a str,
+    by: &str,
+    t: impl Fn(&'static str) -> &'a str,
+) -> String {
     let device = match device {
         "" => t("approve.unknown"),
         device => device,
     };
     let from = client_of(from).filter(|from| !from.is_empty());
-    let text = t(text)
-        .replace("{device}", device)
+    text.replace("{device}", device)
         .replace("{from}", from.unwrap_or(t("approve.no_origin")))
-        .replace("{by}", by);
-    (subject.to_string(), text)
+        .replace("{by}", by)
 }
 
 /// Writes the notices about devices and passwords among `listed` for a reader
@@ -126,6 +166,14 @@ pub fn tell(listed: &mut [Notification], waiting: &[String], now: u64, i18n: &I1
                 from,
                 by,
             } => (*subject, *text) = password_words(*what, device, from, by, i18n, lang),
+            EventKind::SecondFactorChanged {
+                subject,
+                text,
+                what,
+                device,
+                from,
+                by,
+            } => (*subject, *text) = second_factor_words(*what, device, from, by, i18n, lang),
             _ => {}
         }
     }
@@ -262,5 +310,23 @@ mod tests {
         // One stored before it was named ends with its time alone.
         assert!(!over(None, &[], 1299));
         assert!(over(None, &[], 1300));
+    }
+
+    #[test]
+    fn a_second_factor_that_changed_is_told_with_where_from() {
+        let i18n = I18n::load().unwrap();
+        let said =
+            |what, device, from, by| second_factor_words(what, device, from, by, &i18n, Lang::Pt);
+        let from = "192.0.2.7 (via 192.0.2.1)";
+        let (subject, text) = said(SecondFactorChange::TurnedOn, "Chrome", from, "");
+        assert_eq!(subject, "Verificação em duas etapas ativada");
+        assert_eq!(text, "Em Chrome, de 192.0.2.7.");
+        let (subject, text) = said(SecondFactorChange::TurnedOff, "", "", SERVER);
+        assert_eq!(subject, "Verificação em duas etapas desativada");
+        assert_eq!(text, "Pelo comando do servidor.");
+        let (subject, _) = said(SecondFactorChange::RecoveryUsed, "Chrome", from, "");
+        assert_eq!(subject, "Código de recuperação usado");
+        let (_, text) = said(SecondFactorChange::Removed, "Chrome", "", "Eva");
+        assert!(text.starts_with("Eva desfez") && text.ends_with("ativada: Chrome."));
     }
 }

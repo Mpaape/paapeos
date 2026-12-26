@@ -11,6 +11,7 @@
 
 pub(crate) mod known;
 pub(crate) mod password;
+pub(crate) mod second_factor;
 
 use crate::auth::{CommandLine, Door, Installation, ProviderSession, Ways, DEVICE_LOGIN_PATH};
 use crate::controllers::device::{ADMINISTRATOR_PATH, APPROVE_PATH};

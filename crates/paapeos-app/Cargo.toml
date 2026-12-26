@@ -37,6 +37,8 @@ rsa = { version = "0.10", default-features = false, features = ["std", "pkcs1v15
 hmac.workspace = true
 # The passwords of users, as hashes only (ADR 89).
 argon2 = { version = "0.6", default-features = false, features = ["alloc", "getrandom", "password-hash"] }
+# The codes of an authenticator app, RFC 6238 (ADR 90).
+totp-rs.workspace = true
 
 [dev-dependencies]
 tempfile.workspace = true

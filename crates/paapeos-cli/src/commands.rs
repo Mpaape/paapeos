@@ -17,7 +17,7 @@ use paapeos_core::games::{GameQuery, PAGE};
 use paapeos_core::model::{AuditOutcome, Health, Module};
 use paapeos_core::presentation::ui::{Block, Cell, Column, Tone};
 use paapeos_core::session::{
-    DeviceCredential, DeviceInvitation, PasswordRefusal, PasswordSignIn, SessionKind,
+    CodeSignIn, DeviceCredential, DeviceInvitation, PasswordRefusal, PasswordSignIn, SessionKind,
 };
 use paapeos_core::Section;
 use serde_json::{json, Value};
@@ -1439,9 +1439,21 @@ async fn password_login(
         password,
         device: device_name(),
     };
-    let credential = match client.sign_in_with_password(&ask).await? {
-        PasswordAnswer::SignedIn(credential) => credential,
-        PasswordAnswer::Refused(refused) => {
+    let mut answer = client.sign_in_with_password(&ask).await?;
+    // A user with a second factor (ADR 90) types a code too: again after a
+    // wrong one, at a terminal, for as long as the server takes another.
+    let mut ticket = None;
+    let credential = loop {
+        let refused = match answer {
+            PasswordAnswer::SignedIn(credential) => break credential,
+            PasswordAnswer::Refused(refused) => refused,
+        };
+        let again = refused.error == PasswordRefusal::WrongCode && std::io::stdin().is_terminal();
+        if refused.error == PasswordRefusal::SecondFactor {
+            ticket = refused.ticket;
+        } else if again {
+            eprintln!("{}", ctx.t("cli.login.wrong_code"));
+        } else {
             return Err(match refused.error {
                 PasswordRefusal::WrongPassword => {
                     CliError::NotRecognised(ctx.t("auth.wrong_password"))
@@ -1452,11 +1464,32 @@ async fn password_login(
                     let text = ctx.texts.fill("auth.too_many_attempts", &[("wait", &wait)]);
                     CliError::NotDone(text)
                 }
+                PasswordRefusal::WrongCode => {
+                    CliError::NotRecognised(ctx.t("cli.login.wrong_code"))
+                }
+                PasswordRefusal::SignInOver => CliError::NotRecognised(ctx.t("cli.login.over")),
                 _ => CliError::NotDone(clean(&refused.error_description)),
-            })
+            });
         }
+        let code = CodeSignIn {
+            ticket: ticket.clone().unwrap_or_default(),
+            code: typed_code(ctx)?,
+        };
+        answer = client.sign_in_with_code(&code).await?;
     };
     keep_credential(settings, &url, &credential, ctx).await
+}
+
+/// The code of a second factor: typed at a terminal, or the next line of the
+/// input. It is good once and for a minute, so what is typed is shown.
+fn typed_code(ctx: &Ctx<'_>) -> Result<String, CliError> {
+    if std::io::stdin().is_terminal() {
+        eprint!("{}", ctx.t("cli.login.code"));
+        std::io::stderr().flush()?;
+    }
+    let mut line = String::new();
+    std::io::stdin().read_line(&mut line)?;
+    Ok(line.trim().to_string())
 }
 
 /// Saves the credential this device got in the configuration file (mode
