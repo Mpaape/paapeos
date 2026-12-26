@@ -10,9 +10,10 @@ and where (_page.js), by the tools that the web view of a system image opens to
 whoever holds the telephone's `adb`.
 
 `walk` takes the steps below in their order. `log FILE` prints of a logcat what
-the client said, and what the system said of it. `far PORT SERVER FLAG` stands
-before the pictures of the shell: while the file FLAG is there they take as long
-as on a slow network.
+the client said, and what the system said of it. `between PORT SERVER DIRECTORY`
+stands before the server for its version and the pictures of its shell: while
+DIRECTORY has a file `newer`, the server hands out a newer client than any, and
+while it has one `far`, the pictures take as long as on a slow network.
 """
 
 import json
@@ -28,14 +29,16 @@ import urllib.request
 from http.client import HTTPException
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
+from urllib.error import HTTPError
 
 import websocket
 
 PACKAGE = "org.paapeos.android"
 LAUNCHER = "com.google.android.apps.nexuslauncher"
 BROWSER = "com.android.chrome"
-# Seconds that a picture takes on a slow network (`far`).
-FAR = 6
+# Seconds that a picture takes on a slow network, and the version that no
+# client has (`between`).
+FAR, NEWER = 16, "99.0.0"
 # Seconds without what is looked for, until it is looked for by a reader that is
 # connected anew: to one that was there before, a browser may tell only a part of
 # a page that came since.
@@ -343,7 +346,7 @@ class Walk:
         self.out = Path(os.environ["PHONE_OUT"])
         self.server = os.environ["PHONE_SERVER"]
         self.packages = Path(os.environ["PHONE_PACKAGES"])
-        self.far = Path(os.environ["PHONE_SECRETS"]) / "far"
+        self.far, self.newer = (Path(os.environ["PHONE_SECRETS"]) / name for name in ("far", "newer"))
         self.version, self.before = os.environ["PHONE_VERSION"], os.environ["PHONE_BEFORE"]
         with open(os.environ["PHONE_TEXTS"], "rb") as texts:
             self.texts = tomllib.load(texts)
@@ -445,8 +448,12 @@ class Walk:
         until("the client to end", self.swiped_off, 40, every=2)
 
     def browse(self, scheme, path, wanted):
-        """A page of the server's in the browser, until it shows `wanted`. A browser never opened before asks first."""
+        """A page of the server's in the browser, until it shows `wanted`."""
         shell(f"am start -a android.intent.action.VIEW -d {scheme}{self.server}{path} {BROWSER}")
+        return self.in_the_browser(wanted)
+
+    def in_the_browser(self, wanted):
+        """What the browser shows, once it is `wanted`. One never opened before asks first."""
 
         def shown():
             nodes = look()
@@ -457,7 +464,7 @@ class Walk:
                 return None
             return find(nodes, wanted)
 
-        return until(f"the page with {wanted}", shown, 120, every=1)
+        return until(f"the browser's page with {wanted}", shown, 120, every=1)
 
     @staticmethod
     def swiped_off():
@@ -704,11 +711,20 @@ def going_back(w):
 def early(w):
     """Its picture is the last to come. Back undoes what was opened before it, and leaves nothing else."""
     w.far.touch()
-    shell(f"am force-stop {PACKAGE}")
+    w.put_away()
     w.open_from_the_launcher()
-    tap(until("the list of applications", w.all_applications, 60, every=0))
-    see(w.t("shell.by_function"))
-    time.sleep(FAR + 3)
+
+    def opened():
+        # The first touches may come before the page takes any.
+        if find(look(), w.t("shell.by_function")):
+            return True
+        if button := w.all_applications():
+            tap(button)
+            time.sleep(1)
+        return False
+
+    until("the list of applications to open", opened, 60)
+    time.sleep(FAR)
     w.back()
     until("the list to close", lambda: (nodes := look()) and not find(nodes, w.t("shell.by_function")), 20)
     if front() != PACKAGE:
@@ -789,6 +805,33 @@ def signed_out(w):
     w.leave()
 
 
+@step("a newer version, told before anybody signs in")
+def newer(w):
+    says = w.t("android.newer").replace("{version}", NEWER)
+
+    def offered(page):
+        """The line above the form, and nothing of the form in its way."""
+        line = until(says, lambda: next((n for n in look() if n.kind == "Button" and n.text.startswith(says)), None), 20)
+        inside(line, *page)
+        if line.bottom > page[0].top:
+            raise Failed(f"{line} is not above {page[0]}")
+        return line
+
+    w.newer.touch()
+    tap(until("the question of the server", w.address)[1])
+    offered(until("the name and the password", w.sign_in))
+    w.picture("newer-version")
+    tap(see(w.t("client.other_server"), kind="Button"))
+    tap(offered(until("the question of the server", w.address)))
+    until("the browser", lambda: front() == BROWSER, 60)
+    w.in_the_browser(w.t("install.open_app"))
+    w.picture("newer-version-in-the-browser")
+    w.newer.unlink()
+    w.put_away()
+    w.open_from_the_launcher()
+    tap(until("the name and the password", w.sign_in) and see(w.t("client.other_server"), kind="Button"))
+
+
 @step("with another device, and another application in front meanwhile")
 def another_device(w):
     until("the question of the server", w.address)
@@ -798,7 +841,7 @@ def another_device(w):
     key("KEYCODE_BACK")
     until("the keyboard to go", lambda: not keyboard(), 20)
     tap(see(w.t("auth.with_device")))
-    told = re.compile(w.t("wait.code").replace("{code}", r"(\d+)"))
+    told = re.compile(w.t("wait.code").replace("{code}", r"([\d ]+)"))
     code = until("the code", lambda: next((m.group(1) for n in look() if (m := told.fullmatch(n.name or n.text))), None))
     w.picture("code")
     shell("am start -a android.settings.SETTINGS")
@@ -884,14 +927,21 @@ def walk():
         print(f"   {time.monotonic() - began:.0f} s", flush=True)
 
 
-def far(port, server, flag):
-    class Pictures(BaseHTTPRequestHandler):
+def between(port, server, directory):
+    class Between(BaseHTTPRequestHandler):
         def do_GET(self):
-            if Path(flag).exists():
-                time.sleep(FAR)
             asked = urllib.request.Request(f"http://127.0.0.1:{server}{self.path}", headers=dict(self.headers))
-            with urllib.request.urlopen(asked, timeout=30) as answer:
+            try:
+                answer = urllib.request.urlopen(asked, timeout=30)
+            except HTTPError as other:
+                # What the reader has already, or what is not there.
+                answer = other
+            with answer:
                 body = answer.read()
+                if self.path != "/api/v1/version":
+                    time.sleep(FAR if Path(directory, "far").exists() else 0)
+                elif Path(directory, "newer").exists():
+                    body = json.dumps(json.loads(body) | {"android": NEWER}).encode()
                 self.send_response(answer.status)
                 for name in ("content-type", "cache-control", "etag"):
                     if name in answer.headers:
@@ -900,7 +950,7 @@ def far(port, server, flag):
             self.end_headers()
             self.wfile.write(body)
 
-    ThreadingHTTPServer(("127.0.0.1", int(port)), Pictures).serve_forever()
+    ThreadingHTTPServer(("127.0.0.1", int(port)), Between).serve_forever()
 
 
 def log(path):
@@ -918,4 +968,4 @@ def log(path):
 
 
 if __name__ == "__main__":
-    {"walk": walk, "log": log, "far": far}[sys.argv[1]](*sys.argv[2:])
+    {"walk": walk, "log": log, "between": between}[sys.argv[1]](*sys.argv[2:])
