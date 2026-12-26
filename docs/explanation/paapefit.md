@@ -114,6 +114,11 @@ store. **Do not start this feature without a source that has an API and a
 licence that allows it.** If none is found, the section says "no zone data from
 this source" and nothing is drawn.
 
+*Owner's note (2026-12-26):* the owner will have a source of this kind. Which
+device or service it is has **not** been named yet, so the feature stays
+blocked on that name. When it is named: check its official API documentation
+and licence, then write the adapter and its fixture.
+
 *Done when:* the adapter is written from the product's official documentation,
 with a fixture, and a section without the data says so.
 
@@ -132,11 +137,18 @@ export is worth having is a question for the owner, not for a branch.
 - Anything that makes a person's health visible on the overview or in
   notifications.
 
+## Expected review
+
+The owner expects paapeOS to need a lot of review as these plans are worked
+through (2026-12-26). This page lists only what PaapeFit needs; it does not
+review the rest. Anything an agent finds on the way that is outside Health goes
+into its own note or issue, not into this branch.
+
 ## Open questions for the owner
 
 1. Is the plan read from wger routines, or from a second source?
-2. Where do zones and readiness come from, if the owner has no wearable with an
-   API?
+2. Where do zones and readiness come from? Answered in part: the owner will
+   have a source. **Which one is still to be named.**
 3. Is an export a part of the section or a command?
 4. Is PaapeFit only a name, or does it also name the section and the
    command (`paapeos sections health`)? Until answered, ids stay `health` and
