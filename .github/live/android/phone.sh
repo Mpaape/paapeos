@@ -12,6 +12,7 @@
 # cache: android-release
 . "$(dirname "$0")/../_lib/common.sh"
 
+export PHONE_ANDROID=android-37.2
 root=$PWD here=$PWD/.github/live/android out=$PWD/live-artifacts
 name=paapeos.example.org
 version=$(sed -n 's/^version *= *"\(.*\)"/\1/p' Cargo.toml | head -n1)
@@ -110,6 +111,7 @@ client() {
   if artifact paapeos-android-release-throwaway-key "$LIVE_DIR/client"; then return; fi
   said "building the client"
   packaging/android/build.sh "$version" "$LIVE_DIR/client" x86_64
+  packaging/android/build.sh 0.18.0 "$LIVE_DIR/client/old" x86_64
 }
 # At the same time: each in a directory of its own, so that neither waits.
 server > "$LIVE_DIR/log/server" 2>&1 &
@@ -134,7 +136,8 @@ sign() {
     --ks-pass env:ANDROID_KEYSTORE_PASSWORD --key-pass env:ANDROID_KEYSTORE_PASSWORD \
     --v4-signing-enabled false --out "$2" "$LIVE_DIR/aligned.apk"
 }
-sign "$(find "$LIVE_DIR/client" -name 'paapeos-android-[0-9]*-x86_64*.apk' -print -quit)" "$packages/this.apk"
+sign "$(find "$LIVE_DIR/client/old" -name '*.apk' -print -quit)" "$packages/old.apk"
+sign "$(find "$LIVE_DIR/client" -maxdepth 1 -name 'paapeos-android-[0-9]*-x86_64*.apk' -print -quit)" "$packages/this.apk"
 # The release before it, as anybody downloads it, signed again with that key.
 before=$(bash .github/scripts/newest-full-release.sh)
 [ -n "$before" ] || live_die "there is no release to update from"
@@ -268,13 +271,21 @@ export PHONE_OUT=$out PHONE_SERVER=$name PHONE_PACKAGES=$packages PHONE_SECRETS=
 export PHONE_TEXTS=$root/locales/pt.toml PHONE_VERSION=$version PHONE_BEFORE=${before#v}
 telephone_is_ready
 walked=0
-python3 "$here/_phone.py" walk || walked=$?
+hash=$(openssl x509 -in "$tls/ca.pem" -noout -subject_hash_old)
+adb shell mkdir -p /data/misc/user/0/cacerts-added
+adb push "$tls/ca.pem" "/data/misc/user/0/cacerts-added/$hash.0"
+adb shell "chown -R system:system /data/misc/user/0/cacerts-added; chmod 755 /data/misc/user/0/cacerts-added; chmod 644 /data/misc/user/0/cacerts-added/*; restorecon -R /data/misc/user/0/cacerts-added"
+python3 "$here/_three.py" || walked=$?
 if [ "$walked" = 3 ]; then
   # The emulator ended, which says nothing of the client: a new telephone, once.
   telephone_starts -wipe-data
   telephone_is_ready
   walked=0
-  python3 "$here/_phone.py" walk || walked=$?
+  hash=$(openssl x509 -in "$tls/ca.pem" -noout -subject_hash_old)
+adb shell mkdir -p /data/misc/user/0/cacerts-added
+adb push "$tls/ca.pem" "/data/misc/user/0/cacerts-added/$hash.0"
+adb shell "chown -R system:system /data/misc/user/0/cacerts-added; chmod 755 /data/misc/user/0/cacerts-added; chmod 644 /data/misc/user/0/cacerts-added/*; restorecon -R /data/misc/user/0/cacerts-added"
+python3 "$here/_three.py" || walked=$?
 fi
 [ "$walked" = 0 ] || exit "$walked"
 said "walked"
