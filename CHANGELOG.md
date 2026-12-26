@@ -35,6 +35,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Create password** says which name goes with it and that it takes at least 8 characters before anything is typed, and a password that is too short is told by the page, in its language, not by the browser. **Change password** is in the system's menu and in the search of the home.
 - **On a phone, the home cuts no group's name inside a word** ("Armazenamen-to", "Infraestrutur-a"), the line "Single device" is read whole, **Sign out** stands in line with the tiles beside it in All apps, and the names there take two lines. On the Devices page the switch stands in the column and the two ways out are two buttons apart. The application offered above the sign-in page keeps its name on one line on a narrow phone.
 - On a computer the cursor waits in the first field of the sign-in pages.
+- **On Android, the application opened again no longer stays on Connecting.** When the server answered before the window was up, the page that waits took the place of the home, and stayed until the application was closed.
+- On Android, going back closes a list that was opened while the home was still loading. It left the application.
 
 ### Security
 

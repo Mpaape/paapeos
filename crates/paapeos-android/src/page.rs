@@ -1126,7 +1126,7 @@ mod tests {
         assert!(matches!(
             crate::links::decide(
                 "https://paapeos.example.org/device?code=BCDF-GHJK",
-                crate::links::View::Own,
+                crate::links::View::Own { shell: None },
                 None
             ),
             crate::links::Step::System(_)
@@ -1378,7 +1378,7 @@ mod tests {
         }
         // The link leaves for the browser.
         assert!(matches!(
-            crate::links::decide(trust, crate::links::View::Own, None),
+            crate::links::decide(trust, crate::links::View::Own { shell: None }, None),
             crate::links::Step::System(_)
         ));
         let hostile = Problem::Untrusted {
