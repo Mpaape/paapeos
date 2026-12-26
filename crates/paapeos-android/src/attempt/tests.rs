@@ -169,7 +169,8 @@ impl Lab {
     }
 
     /// The same, with what the client heard on the way, in its order: the
-    /// newer versions, and the places of the pages shown.
+    /// newer versions, and the places of the pages shown. A person looks at
+    /// each page.
     async fn heard(&self, attempt: Attempt) -> (Result<Came, Problem>, Vec<String>) {
         let heard = Mutex::new(Vec::new());
         let say = |what: String| heard.lock().unwrap().push(what);
@@ -179,7 +180,10 @@ impl Lab {
             &self.vault,
             self.directory.path(),
             &wake,
-            |screen| say(screen.place().to_owned()),
+            |screen| {
+                say(screen.place().to_owned());
+                wake.now();
+            },
             |newer| say(newer.version.to_string()),
         );
         let came = tokio::time::timeout(AT_ONCE, came).await.expect("at once");
