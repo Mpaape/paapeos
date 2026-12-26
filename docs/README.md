@@ -98,6 +98,7 @@ crate documentation.
 - [Widgets and apps](explanation/widgets-and-apps.md): layers and integration levels
 - [Services and adapters](explanation/services-and-adapters.md): how paapeOS grows without changing the kernel
 - [The modules](explanation/modules.md): the question each answers, its API today and the open programs that can stand behind it
+- [PaapeFit](explanation/paapefit.md): the plan for the Health module and a brief for agents ([inspiration](explanation/paapefit-inspiration.md))
 - [UI in blocks](explanation/ui-blocks.md): one screen contract for every front end
 - [Security model](explanation/security.md): threat model, tokens, single sign-on, actions and audit
 - [How paapeOS keeps the lab patched](explanation/updates.md): three ports, one pure decision, runs that can always be finished

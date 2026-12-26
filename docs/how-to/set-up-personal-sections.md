@@ -102,7 +102,7 @@ and workouts (never their notes).
 
 What a richer health screen (PaapeFit, the name chosen for the health app) could show (planned against done, zones,
 readiness) is written down as
-[inspiration](../explanation/paapefit-inspiration.md); it is not built.
+[the PaapeFit plan](../explanation/paapefit.md); it is not built.
 
 A library section (`shows = "reading"`) shows the title you read last
 first, then what is in progress and the libraries; a news section

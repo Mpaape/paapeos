@@ -132,3 +132,7 @@ Not promises; the order the work makes sense in. What has shipped is in
    each module has today and what is missing is in
    [the map of the modules](explanation/modules.md)
    ([ADR 66](adr/0066-modules-are-neutral-apis.md)).
+7. **PaapeFit, the Health module, further.** A period and a goal, the
+   connection check, plan against what was done, and zones only where a source
+   has them. Read-only and private as before
+   ([the plan](explanation/paapefit.md), [ADR 25](adr/0025-personal-modules.md)).

@@ -3,7 +3,8 @@
 Status: inspiration, not a decision. A decision would be an ADR.
 
 **PaapeFit** is the name chosen for the health app. This page keeps what it
-could borrow from a prompt written for another product.
+could borrow from a prompt written for another product. The plan and the brief
+for agents are in [PaapeFit](paapefit.md).
 
 The Health module today ([ADR 25](../adr/0025-personal-modules.md)) shows
 the newest weight first, then the weighings and the workouts, read from
