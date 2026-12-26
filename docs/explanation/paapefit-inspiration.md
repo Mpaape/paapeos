@@ -1,12 +1,15 @@
-# Health: a training dashboard (inspiration)
+# PaapeFit: a training dashboard (inspiration)
 
 Status: inspiration, not a decision. A decision would be an ADR.
+
+**PaapeFit** is the name chosen for the health app. This page keeps what it
+could borrow from a prompt written for another product.
 
 The Health module today ([ADR 25](../adr/0025-personal-modules.md)) shows
 the newest weight first, then the weighings and the workouts, read from
 `wger`. It does not plan, compare or chart. Sleep, food and measurements are
-missing (see [modules](modules.md)). This page keeps a prompt, written for
-another product, whose shape is worth borrowing.
+missing (see [modules](modules.md)). The prompt below, written for
+another product, has a shape worth borrowing.
 
 ## The prompt
 

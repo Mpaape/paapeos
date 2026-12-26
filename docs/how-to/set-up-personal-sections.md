@@ -100,9 +100,9 @@ For health, the same with `id = "health"`, `icon = "heart"` and
 `shows = "fitness"`: it shows your newest weight first, then your weighings
 and workouts (never their notes).
 
-What a richer health screen could show (planned against done, zones,
+What a richer health screen (PaapeFit, the name chosen for the health app) could show (planned against done, zones,
 readiness) is written down as
-[inspiration](../explanation/health-dashboard-inspiration.md); it is not built.
+[inspiration](../explanation/paapefit-inspiration.md); it is not built.
 
 A library section (`shows = "reading"`) shows the title you read last
 first, then what is in progress and the libraries; a news section
