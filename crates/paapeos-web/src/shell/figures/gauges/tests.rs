@@ -175,6 +175,17 @@ fn a_long_name_is_cut_and_stays_in_the_box() {
             assert!(from >= 0.0 && to <= 390.0, "{count}: {from} {to}");
         }
     }
+    // In a wider box a name stays outside the rim, on its own side.
+    let wide = paint(&measures(), &day(), Frame::Wide, &words());
+    let beta = drawing(&wide).split(">beta<").next().unwrap();
+    let x = beta
+        .rsplit("x=\"")
+        .next()
+        .unwrap()
+        .split('"')
+        .next()
+        .unwrap();
+    assert!(x.parse::<f64>().unwrap() > 412.0 + 200.0, "{x}");
 }
 
 fn fifty() -> Vec<Gauged> {

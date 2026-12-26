@@ -69,6 +69,7 @@ pub(super) fn beside(
         r: 112.0,
         name: 8,
         alone: false,
+        wide: f64::from(Frame::Wide.size().0),
         chosen: Some(at),
     };
     let place = place(Frame::Wide);

@@ -27,9 +27,11 @@ pub(super) struct Turn {
     pub(super) r: f64,
     /// The most characters of a name.
     pub(super) name: usize,
-    /// Whether the names keep within the box of a telephone, and the signs of
-    /// the measures stand over the first thing.
+    /// Whether the names keep within the box, and the signs of the measures
+    /// stand over the first thing.
     pub(super) alone: bool,
+    /// The width of the box.
+    pub(super) wide: f64,
     /// The one that is open.
     pub(super) chosen: Option<usize>,
 }
@@ -83,6 +85,7 @@ pub(super) fn paint(measures: &[String], things: &[Gauged], frame: Frame, words:
         r,
         name: 11,
         alone: true,
+        wide: f64::from(frame.size().0),
         chosen: None,
     };
     let drawing = turbine(&mut Ids::default(), measures.len(), things, &turn);
@@ -236,8 +239,8 @@ fn name(
     let x = match anchor {
         _ if !turn.alone => x,
         Anchor::End => x.max(wide + 6.0),
-        Anchor::Start => x.min(384.0 - wide),
-        Anchor::Middle => x.clamp(wide / 2.0 + 6.0, 384.0 - wide / 2.0),
+        Anchor::Start => x.min(turn.wide - 6.0 - wide),
+        Anchor::Middle => x.clamp(wide / 2.0 + 6.0, turn.wide - 6.0 - wide / 2.0),
     };
     let level = match cos {
         cos if cos > 0.5 => -2.0,

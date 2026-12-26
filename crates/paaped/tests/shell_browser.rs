@@ -3618,6 +3618,14 @@ fn walk_machines(browser: &mut Browser, base: &str) {
     ] {
         assert!(said.contains(word), "{word}: {said}");
     }
+    // Its measure is a tape, as those under the answer: white, over its scale.
+    assert_eq!(
+        browser.eval(&format!(
+            "(bar => [getComputedStyle(bar.firstChild).backgroundColor === getComputedStyle(document.querySelector('.fr .tps .bar i')).backgroundColor, getComputedStyle(bar, '::after').content])({sheet}.querySelector('.pb>.bar'))"
+        )),
+        serde_json::json!([true, "\"\""]),
+        "the measure of a service"
+    );
     // It asks as it did, and nothing is sent before the answer.
     browser.click("the restart", ".tray[data-tray=one] .ract .btn");
     browser.wait_for(
