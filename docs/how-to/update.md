@@ -91,6 +91,10 @@ sudo mv /var/lib/paapeos /var/lib/paapeos.after
 sudo cp -a /var/lib/paapeos.before /var/lib/paapeos
 ```
 
+A version older than 0.19.0 does not know [two-step
+verification](sign-in-on-a-new-device.md#with-a-code-of-an-authenticator-app-too): it
+asks everybody for the password alone, until the newer one runs again.
+
 ### Without the copy, from 0.16.0 to 0.15.0
 
 0.15.0 opens the state file of 0.16.0, but does not know all that is in it.

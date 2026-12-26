@@ -3984,7 +3984,7 @@
 "second.qr" = "Código QR"
 "second.turn_on" = "Ativar"
 "second.turn_off" = "Desativar"
-"second.on_since" = "Ativada em {date}. Códigos de recuperação restantes: {left}."
+"second.on_since" = "Ativada {time}. Códigos de recuperação restantes: {left}."
 "second.few_codes" = "Para receber novos códigos, desative e ative de novo."
 "second.either_code" = "Código do aplicativo ou de recuperação"
 "second.late" = "O tempo para ativar terminou. Digite a senha de novo."

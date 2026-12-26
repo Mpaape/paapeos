@@ -3984,7 +3984,7 @@
 "second.qr" = "QR code"
 "second.turn_on" = "Turn on"
 "second.turn_off" = "Turn off"
-"second.on_since" = "On since {date}. Recovery codes left: {left}."
+"second.on_since" = "Turned on {time}. Recovery codes left: {left}."
 "second.few_codes" = "For new codes, turn it off and on again."
 "second.either_code" = "Code from the app, or a recovery code"
 "second.late" = "The time to turn it on is over. Type the password again."

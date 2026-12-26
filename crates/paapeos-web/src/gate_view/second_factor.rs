@@ -5,12 +5,11 @@ use super::password::{minutes, secret_field};
 use super::{gate, lines, link, problem, sentence, Frame, Moon, Panel};
 use crate::controllers::second_factor::{CODE_PATH, SECOND_FACTOR_PATH};
 use crate::icons::icon;
-use crate::views::Ctx;
+use crate::views::{lately, Ctx};
 use maud::{html, Html};
 use paapeos_app::second_factor::{Offer, Standing};
 use paapeos_core::contract::SECOND_FACTOR_CLIENT;
 use paapeos_core::model::time;
-use paapeos_core::presentation::format;
 
 /// Below this many recovery codes the page says how to have more.
 const FEW_CODES: usize = 4;
@@ -234,13 +233,11 @@ pub(crate) fn unavailable(cx: &Ctx) -> Html {
 
 /// Since when it is on, and how many recovery codes are left.
 fn stands(cx: &Ctx, standing: Standing) -> String {
-    let since = time::rfc3339(standing.since);
-    let day = since.split('T').next().unwrap_or_default();
-    let day = format::day(cx.lang, day).unwrap_or_else(|| day.to_string());
+    let since = lately(cx, &time::rfc3339(standing.since));
     let left = standing.recovery_left;
     let said = cx
         .t("second.on_since")
-        .replace("{date}", &day)
+        .replace("{time}", &since)
         .replace("{left}", &left.to_string());
     match left < FEW_CODES {
         true => format!("{said} {}", cx.t("second.few_codes")),

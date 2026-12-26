@@ -980,7 +980,7 @@ fn ago(cx: &Ctx, then: u64) -> String {
 
 /// `at`, an RFC 3339 time gone by, as how long ago it was: nobody has to
 /// know how far their clock is from UTC.
-fn lately(cx: &Ctx, at: &str) -> String {
+pub(crate) fn lately(cx: &Ctx, at: &str) -> String {
     let Some(then) = time::unix(at) else {
         return format::timestamp(at);
     };

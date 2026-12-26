@@ -5107,6 +5107,11 @@ fn sign_in_until_the_code(browser: &mut Browser, base: &str) {
     );
     let who = browser.eval("fetch('/api/v1/whoami').then(a => a.json()).then(a => !!a.name)");
     assert_eq!(who, false, "nobody is signed in before the code");
+    // The browser says that it gave up the application's icon, when a page is
+    // left while it is read: this one is left as fast as it can be.
+    browser
+        .problems
+        .retain(|problem| !(problem.contains("from the Manifest") && problem.contains("/login?")));
     browser.only_this_went_wrong("who is nobody yet", "/api/v1/whoami");
 }
 
@@ -5131,6 +5136,21 @@ fn a_second_factor_is_turned_on_asked_for_and_turned_off() {
     write_in(&mut browser, "#password", SECOND_PASSWORD);
     browser.click("Save", ".acts .button.primary");
     browser.wait_for("the password kept", "location.pathname !== '/password'");
+    // Whoever has a password finds the page in the search and in the menu.
+    browser.open(&format!("{base}/shell"));
+    browser.wait_for(
+        "the home",
+        "document.querySelector('#shell-data') && document.querySelector('#menu')",
+    );
+    let leads = browser.eval(
+        "JSON.parse(document.querySelector('#shell-data').textContent).actions \
+           .filter(a => a.id === 'second-factor').map(a => a.name).join() + ' / ' \
+         + (document.querySelector('#menu').content.querySelector('a[href=\"/second-factor\"]')?.textContent || '')",
+    );
+    assert_eq!(
+        leads,
+        "Verificação em duas etapas / Verificação em duas etapas"
+    );
     for (width, height, phone) in [(360, 640, true), (390, 844, true), (1440, 900, false)] {
         browser.emulate(width, height, phone, true);
         walk_second_factor(&mut browser, base, (width, height, phone));

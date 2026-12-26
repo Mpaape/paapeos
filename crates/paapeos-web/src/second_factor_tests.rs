@@ -297,6 +297,7 @@ async fn a_recovery_code_signs_in_once_and_its_user_is_told() {
     assert_eq!(spent.status, StatusCode::UNAUTHORIZED);
     assert!(spent.cookie(auth::SESSION_COOKIE).is_none());
     let stands = page(&server, "/second-factor", &session).await.body;
+    assert!(stands.contains("Turned on just now."), "{stands}");
     assert!(stands.contains("Recovery codes left: 9."), "{stands}");
     let said = told(&server, &session).await;
     assert!(said[0].starts_with("Recovery code used. On "), "{said:?}");
