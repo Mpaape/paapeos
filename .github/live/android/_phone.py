@@ -470,8 +470,9 @@ class Walk:
     def swiped_off():
         card = next((n for n in look() if n.id.endswith("/snapshot") and n.says("paapeOS")), None)
         if card:
-            middle, height = (card.left + card.right) // 2, card.bottom - card.top
-            drag(middle, card.top + height // 2, middle, 1)
+            # From its foot: short of half the way to the edge it falls back.
+            middle = (card.left + card.right) // 2
+            drag(middle, card.bottom - (card.bottom - card.top) // 8, middle, 1)
             time.sleep(1)
         return not shell(f"pidof {PACKAGE}").strip()
 

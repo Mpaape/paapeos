@@ -1,8 +1,10 @@
 // What a page of the client's shows, and where: every text, field and button
 // that is in sight, in the telephone's own pixels from the page's corner.
 // _phone.py has the page answer this. A button that something covers, that is
-// scrolled away or that has no name is not told, or told without one.
+// scrolled away or that has no name is not told, or told without one. Until the
+// page is painted, what is on the screen is the one before it.
 (() => {
+  if (!performance.getEntriesByName("first-contentful-paint").length) return "[]";
   const words = (element) => {
     let said = "";
     for (const child of element.childNodes) {
