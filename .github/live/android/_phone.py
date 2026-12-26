@@ -617,7 +617,7 @@ def unknown_certificate(w):
     w.picture("certificate-unknown")
 
 
-@step("the authority of the house, by the steps of the guide")
+@step("the server's authority, by the steps of the guide")
 def authority(w):
     """docs/how-to/install-android-client.md, "A server with an authority of your own"."""
     download = w.browse("http://", "/", w.t("trust.download_certificate"))

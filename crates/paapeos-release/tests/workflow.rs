@@ -693,7 +693,7 @@ fn a_pull_request_makes_the_television_s_packages_as_a_release_does() {
 }
 
 /// The Android client was handed to its owner before anybody had seen it run.
-/// A release calls `ci.yml` and builds nothing until it passed, and there the
+/// Nothing is signed or published before `ci.yml` passed (above), and there the
 /// package that a release makes is walked on a telephone, whatever changed.
 #[test]
 fn no_release_goes_out_before_its_android_client_was_opened_on_a_telephone() {
@@ -712,24 +712,6 @@ fn no_release_goes_out_before_its_android_client_was_opened_on_a_telephone() {
     // Only a pull request, or a branch without one, goes by what it changed.
     assert!(of("changes").contains("telephone=$programs"));
     assert!(code(&job("checks")).contains("uses: ./.github/workflows/ci.yml"));
-    // Every other job of a release waits for the checks, or for one that does.
-    let release = jobs(WORKFLOW);
-    let mut waiting = vec!["checks".to_string()];
-    while let Some((id, _)) = release.iter().find(|(id, body)| {
-        let needs = body
-            .lines()
-            .find_map(|line| line.strip_prefix("    needs: ["));
-        !waiting.contains(id)
-            && needs.is_some_and(|needs| {
-                let mut needs = needs.trim_end_matches(']').split(", ");
-                needs.any(|need| waiting.iter().any(|waits| waits == need))
-            })
-    }) {
-        waiting.push(id.clone());
-    }
-    for (id, _) in &release {
-        assert!(id == "meta" || waiting.contains(id), "{id} does not wait");
-    }
     // The package of a release, and not one that can be debugged.
     assert!(WALK.contains("packaging/android/build.sh"));
     assert!(!WALK.contains("assembleDebug") && !WALK.contains("secrets."));

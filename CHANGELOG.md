@@ -15,6 +15,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- **The Android application is opened on a telephone before every release** ([what is walked](docs/how-to/publish-a-release.md#the-android-client-on-a-telephone)): the package itself, on Android 16 and 17, from the first start to the update over the release before, by touch and keyboard, with a picture of each step.
 - **A release does not wait for the macOS programs**, nor fail with them: it has those that are ready in time, and its notes say when some or all are missing.
 - **On a phone the way back is at the foot of every window**, under the thumb, and the name of the window stands alone at the top. The health indicator is on the bar of every window: a triangle with "!" for attention, "×" on a dark disc for what stopped.
 - **Breaking (Rust API):** the block `Chart` has the fields `range` and `named`, `Series` has `kind`, and `Meter` and the cell `Meter` have `limit` and `usual` ([ADR 88](docs/adr/0088-one-figure-a-screen.md)): write `range: None` and `named: Vec::new()` in a chart, `..Series::default()` and `..Meter::default()` in the others, and `limit: None` and `usual: None` in a cell. The JSON of a screen without them is as before.
@@ -68,7 +69,6 @@ address opens the home.
 
 ### Changed
 
-- **The Android application is opened on a telephone before every release** ([what is walked](docs/how-to/publish-a-release.md#the-android-client-on-a-telephone)): the package itself, on Android 16 and 17, from the first start to the update over the release before, by touch and keyboard, with a picture of each step.
 - **The server's address opens the home** while the visual shell is on: `/`, the wordmark and **Close** lead there, where a request of another device appears. The overview is at `/overview`.
 - **The home on a phone has the measures and the letter of the sign-in pages**, and **All apps** has **Sign out**. The health mark is on the bar only when something needs attention.
 - The notices of requests and approvals are in the reader's language, and a request that was answered or ended no longer "needs you".

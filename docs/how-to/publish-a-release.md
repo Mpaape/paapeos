@@ -308,13 +308,14 @@ package repositories stay those of the newest full release.
 The script [`android/phone`](https://github.com/Mpaape/paapeos/blob/main/.github/live/android/phone.sh)
 opens the release package on an emulated telephone, in Portuguese, and does
 what its owner does, by touch and keyboard: the first start, the server's
-address, the certificate of an authority of the house's own by the steps of the
+address, the certificate of the server's own authority by the steps of the
 guide, a wrong password and the right one, closing it and opening it again,
-going back, turning it on its side, the dark theme, no network and the network
-again, signing out, the link of the server's page, another device, the keyboard
-on the smallest screen, and the update over the release before. The server is
-the one of the same commit, over https. A step that does not come to what a
-person expects fails, and says which.
+also with a server that answers before the window is there, going back, turning
+it on its side, the dark theme, no network and the network again, signing out,
+the link of the server's page, a newer version told before signing in, another
+device, the keyboard on the smallest screen, and the update over the release
+before. The server is the one of the same commit, over https. A step that does
+not come to what a person expects fails, and says which.
 
 It is a job of `ci.yml` on two Androids: 16, with the web view it came with
 (133), and 17 (149). It runs on `main`, before every release, and on a pull

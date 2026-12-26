@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # The Android client on a telephone, as its owner meets it: the release
 # package, walked by touch and keyboard against a server of the same commit,
-# over https with an authority of the house's own, then installed over the
+# over https with an authority of the server's own, then installed over the
 # release before it. Here are the telephone, the packages and the server;
 # _phone.py walks. Every step leaves a picture.
 #
@@ -64,7 +64,7 @@ CONF
 sudo chmod 666 /dev/kvm
 said "installing $image"
 phone_install > "$LIVE_DIR/log/sdk" 2>&1 || { tail -n 40 "$LIVE_DIR/log/sdk"; live_die "the telephone could not be installed"; }
-# The telephone asks this computer for names: the house's is at its own
+# The telephone asks this computer for names: the server's is at its own
 # address for the computer it runs on.
 echo "10.0.2.2 $name" | sudo tee -a /etc/hosts > /dev/null
 telephone_starts() {
@@ -142,7 +142,7 @@ gh release download "$before" -R "$GITHUB_REPOSITORY" -p 'paapeos-android-[0-9]*
 sign "$(find "$LIVE_DIR/before" -name '*.apk' -print -quit)" "$packages/before.apk"
 said "the packages: $version, and $before before it"
 
-# The house's authority, and the certificate it gave the server.
+# The server's own authority, and the certificate it gave it.
 tls=$LIVE_DIR/tls
 mkdir -p "$tls"
 certificates() (
@@ -177,7 +177,7 @@ display = "Bo"
 [state]
 path = "$LIVE_DIR/state.redb"
 [[services]]
-id = "house-ca"
+id = "certificates"
 adapter = "certificate-files"
 [services.options]
 authority_file = "$tls/ca.pem"
@@ -190,7 +190,7 @@ for person in ana bo; do
   "$paaped" password --user "$person" < "$LIVE_DIR/$person"
 done
 
-# The proxy of the house, which holds the certificate, passes plain http on
+# The proxy before the server, which holds the certificate, passes plain http on
 # (docs/how-to/trust-the-house.md) and says who asked for what. It has ports of
 # its own, since a runner may have something at 443 already.
 cat > "$LIVE_DIR/Caddyfile" <<CADDY
