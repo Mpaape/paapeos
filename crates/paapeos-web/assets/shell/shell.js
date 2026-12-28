@@ -902,6 +902,10 @@
   }
   const cellText = c => c && (c.text || c.label) || null;
   function table(b, ctx) {
+    // A phone can stack a linked item with two values and one action.
+    const linked = S.phone() && ctx && ctx.key?.startsWith('app:') && b.rows?.length &&
+      b.rows.every(row => row.length === 4 && row[0]?.type === 'link' &&
+        row[1]?.type === 'text' && row[2]?.type === 'text' && row[3]?.type === 'command');
     const t = h('table', {});
     t.append(h('thead', {}, h('tr', {}, (b.columns || []).map(col => h('th', { class: col.numeric ? 'num' : null, scope: 'col' }, col.label)))));
     const body = h('tbody');
@@ -910,7 +914,7 @@
       body.append(h('tr', {}, row.map((c, i) => h(i === 0 ? 'th' : 'td', { class: (b.columns[i] || {}).numeric ? 'num' : null, scope: i === 0 ? 'row' : null }, cell(c, ctx, subject)))));
     }
     t.append(body);
-    return h('section', { class: 'blk' }, heading(b.title), b.note ? h('p', { class: 'note' }, b.note) : null, h('div', { class: 'tw', tabindex: '0', role: 'region', 'aria-label': b.title || '' }, t));
+    return h('section', { class: 'blk' }, heading(b.title), b.note ? h('p', { class: 'note' }, b.note) : null, h('div', { class: linked ? 'tw linked-results' : 'tw', tabindex: '0', role: 'region', 'aria-label': b.title || '' }, t));
   }
   /* a card's picture: only a path on this server, and gone if it does not load */
   function cardImage(path) {

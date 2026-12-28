@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- On phones, an app's linked results with two values and an action fit in individual rows. The action stays in reach and the navigation labels stay on one line.
+
 ### Added
 
 - **A screen with a figure has a frame of its own** ([ADR 88](docs/adr/0088-one-figure-a-screen.md), [the measures](docs/explanation/visual-shell.md#the-frame)): the title, the figure and its answer, with the list one step behind. On a phone, back, the list and the action are in one row at the foot; on a computer the answer is at the left and the list is open at the right, the wordmark in the bar opens the menu and the dock holds All apps alone. The classic pages draw it too. No screen has its figure yet.
