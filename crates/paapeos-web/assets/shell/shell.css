@@ -875,7 +875,50 @@ button.card:hover,a.card:hover{background:var(--sel)}
 .mapp .pf{margin-inline:-24px;background:var(--bg)}
 .mapp .pact{padding:12px 24px}
 .mapp .pbar{height:72px;gap:0;box-shadow:inset 0 2px var(--acc-hi);background:rgb(var(--surf)/.9)}
-.mapp .pbar button{flex:1;min-width:0;padding:0 6px;text-align:center;font-size:15px;overflow-wrap:anywhere}
+.mapp .pbar button{flex:1;min-width:0;padding:0 2px;text-align:center;font-size:clamp(12px,3.3vw,15px);overflow-wrap:normal;white-space:nowrap}
+.mapp .pbar:has(button:nth-child(4)){overflow-x:auto;scrollbar-width:none}
+.mapp .pbar:has(button:nth-child(4)) button{min-width:max-content;padding-inline:3px}
+.mapp .pbar button[aria-current]{background:linear-gradient(0deg,color-mix(in srgb,var(--acc) 14%,transparent),transparent)}
+.mapp .place:has(.linked-results) .pflow>.blk:first-child{margin-top:0}
+.mapp .place:has(.linked-results) .pflow>.blk:first-child>.bh{font-size:17px}
+.mapp .place:has(.linked-results) .pflow>.blk:first-child .fl label{font-size:13px;color:var(--ink2s)}
+.mapp .place:has(.linked-results) .pflow>.blk:first-child .fl input{box-shadow:inset 0 0 0 1px color-mix(in srgb,var(--ink) 18%,transparent)}
+.mapp .place:has(.linked-results) .pflow>.blk:first-child .fl input:focus{box-shadow:inset 0 0 0 2px var(--focus)}
+.mapp .place:has(.linked-results) .pflow>.blk:first-child .frm>.acts>.btn{border-radius:14px}
+/* Keep the search field and its action together in a compact app window. */
+.mapp .place .frm:has(>.fl input[type=text]):not(:has(>.fl~.fl,fieldset,.seg,.pick,textarea,select)){
+  display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:end;gap:10px;max-width:none
+}
+.mapp .place .frm:has(>.fl input[type=text]):not(:has(>.fl~.fl,fieldset,.seg,.pick,textarea,select))>.acts{margin:0}
+.mapp .place .frm>.confirm,.mapp .place .frm>.err{grid-column:1/-1}
+.mapp .place .frm input[type=text]{width:100%;min-height:50px;font-size:16px}
+.mapp .place .frm>.acts>.btn{min-height:50px;padding-inline:16px}
+.mapp .place .pflow:has(.linked-results)>.blk.notice{margin:18px 0 0;padding:12px 14px;border-left:3px solid var(--acc-hi);background:var(--fill);border-radius:8px}
+.mapp .place .pflow:has(.linked-results)>.blk.notice .bh{margin-bottom:4px}
+.mapp .place .pflow:has(.linked-results)>.blk.notice p{font-size:14px;color:var(--ink2s)}
+/* A linked item, two short values and an action fit on a phone as a card.
+   Keep the table and its column headings available to screen readers. */
+#os.mobile .place .tw.linked-results{overflow:visible;background:none}
+.linked-results thead{position:absolute;clip-path:inset(50%);width:1px;height:1px;overflow:hidden}
+.linked-results table,.linked-results tbody{display:block}
+.linked-results tbody{display:grid;gap:12px}
+.linked-results tr{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:6px 12px;padding:16px;
+  border-radius:16px;background:linear-gradient(130deg,color-mix(in srgb,var(--acc-hi) 8%,var(--fill)),var(--fill) 55%);box-shadow:inset 0 0 0 1px color-mix(in srgb,var(--ink) 13%,transparent)}
+.linked-results tbody tr>:is(th,td){padding:0;box-shadow:none;min-width:0;overflow-wrap:anywhere}
+.linked-results th{grid-column:1/-1;grid-row:2;font-size:16px;line-height:1.35}
+.linked-results th .lnk{display:block;color:var(--ink);font-weight:650;text-decoration:none;padding:0;min-height:0}
+.linked-results th .lnk:hover,.linked-results th .lnk:focus-visible{color:var(--link);text-decoration:underline}
+.linked-results td:nth-child(2){grid-column:1;grid-row:3;align-self:center;font-size:17px;font-weight:750;color:var(--link);font-variant-numeric:tabular-nums}
+.linked-results td:nth-child(3){grid-column:1/-1;grid-row:1;font-size:13px;font-weight:650;color:var(--ink2s);text-transform:capitalize}
+.linked-results td:last-child{grid-column:2;grid-row:3}
+.linked-results td:last-child>.btn{padding:0 14px;background:var(--fill);font-size:14px;box-shadow:inset 0 0 0 1px color-mix(in srgb,var(--ink) 18%,transparent)}
+.linked-results tr:has(.confirm) td:last-child{grid-column:1/-1;grid-row:1}
+@media(max-width:350px){
+  .mapp.appw .wb{padding-inline:16px}
+  .mapp .pf{margin-inline:-16px}
+  .linked-results td:nth-child(2){font-size:15px}
+  .linked-results tr{padding:12px;gap:6px}
+}
 #os.keys .mapp.appw{padding-bottom:var(--keys)}
 #os.keys .mapp .pbar{display:none}
 /* A row is a line, not a box: what it holds is what is read. */

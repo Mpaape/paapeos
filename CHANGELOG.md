@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- On phones, an app's linked results with two values and an action fit in individual rows. The action stays in reach and the navigation labels stay on one line.
+
 ## [0.18.1] - 2026-12-25
 
 Signing in with a name and a password from a telephone: a password was refused
