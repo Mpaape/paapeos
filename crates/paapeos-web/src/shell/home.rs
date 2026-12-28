@@ -10,7 +10,7 @@
 
 use super::icons;
 use paapeos_app::sign_in::{Of, SignIn};
-use paapeos_core::apps::{AppState, InstalledApp};
+use paapeos_core::apps::{AppState, InstalledApp, Placement};
 use paapeos_core::model::{App, Audience, Health, Module, Principal, SignInMark};
 use paapeos_core::sections::SectionCatalog;
 use paapeos_core::service::ServiceStatus;
@@ -251,6 +251,40 @@ fn group_of_module(sections: &SectionCatalog, module: Module) -> Option<String> 
         .iter()
         .find(|s| s.module == Some(module))
         .map(|s| s.id.as_str().to_string())
+}
+
+/// A section tile is redundant when it repeats the app's destination or
+/// when its entire screen would just list that one app.
+fn redundant_section(src: &Sources<'_>, id: &str, section: &Item, app: &Item) -> bool {
+    if section.key.strip_prefix("s:") != Some(id)
+        || !app.key.starts_with("app:")
+        || app.section.as_deref() != Some(id)
+    {
+        return false;
+    }
+    if section.open == app.open {
+        return true;
+    }
+    if !matches!(app.open, Open::AppScreen { .. })
+        || src.sections.get(id).is_none_or(|s| s.shows.is_some())
+        || paapeos_app::domains::LEADS.contains(&id)
+        || id == paapeos_core::studio::SECTION
+    {
+        return false;
+    }
+    let mut installed = src
+        .installed
+        .iter()
+        .filter(|a| a.manifest.app.section.as_str() == id && a.state == AppState::Enabled);
+    let Some(only) = installed.next() else {
+        return false;
+    };
+    installed.next().is_none()
+        && !only
+            .manifest
+            .widgets
+            .iter()
+            .any(|w| w.placement == Placement::Section)
 }
 
 /// Builds the apps and groups, then arranges them as `arrangement` says.
@@ -564,6 +598,11 @@ pub(crate) fn build(src: &Sources<'_>, arrangement: &Arrangement) -> Home {
                     .position(|k| *k == items[*i].key)
                     .unwrap_or(usize::MAX)
             });
+        }
+        if let [first, second] = members.as_slice() {
+            if redundant_section(src, &groups[g].id, &items[*first], &items[*second]) {
+                members.remove(0);
+            }
         }
         groups[g].items = members;
     }

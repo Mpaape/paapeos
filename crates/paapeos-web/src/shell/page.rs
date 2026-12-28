@@ -220,6 +220,7 @@ fn group_entry(tx: &Tx<'_>, home: &Home, group: &super::home::Group) -> Html {
             && matches!(app.open, Open::Module(_) | Open::Section(_))
             && !app.key.starts_with("app:")
     });
+    let primary = primary.filter(|_| group.items.len() > 1);
     let preview = members
         .filter(|app| primary.is_none_or(|main| main.key != app.key))
         .take(2)
@@ -229,7 +230,7 @@ fn group_entry(tx: &Tx<'_>, home: &Home, group: &super::home::Group) -> Html {
     html! {
         // A short name leaves room for the arrow on a phone.
         div class={ "group-entry" @if group.name.chars().count() <= 9 { " short" } } {
-            button class="hi mv" data-group=(group.id) aria-haspopup="dialog"
+            button class="hi mv" data-group=(group.id) aria-haspopup=[(group.items.len() != 1 || !home.items[group.items[0]].key.starts_with("app:")).then_some("dialog")]
                 aria-label=(format!("{}, {}{}", group.name, tx.t("shell.group"), state_label(tx, mark))) {
                 (pile(&group.icon)) (badge(mark)) i class="rm" aria-hidden="true" {}
                 span class="group-name" {

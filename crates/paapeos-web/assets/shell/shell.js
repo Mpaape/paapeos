@@ -198,6 +198,11 @@
     const tpl = document.getElementById('group-' + id);
     if (!tpl) return;
     const content = tpl.content.cloneNode(true);
+    const apps = content.querySelectorAll('.gi');
+    if (apps.length === 1 && apps[0].dataset.key.startsWith('app:') && !SHELL.editing?.()) {
+      activate(apps[0], from);
+      return;
+    }
     const name = (content.querySelector('h2') || {}).textContent || '';
     const pop = layer('pop glass', content, from, { label: name });
     const all = pop.querySelector('.all');

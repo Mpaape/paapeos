@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- A group containing only an app opens it directly when its section would only repeat the same destination or list that app. Sections with their own content keep their shortcut.
+
 ## [0.18.1] - 2026-12-25
 
 Signing in with a name and a password from a telephone: a password was refused
