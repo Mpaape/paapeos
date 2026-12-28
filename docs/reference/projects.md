@@ -40,6 +40,8 @@ drawn as text and never as markup. An address is kept only when it is
 `http` or `https`. Everything else a host sends with an item (users,
 descriptions, the repository itself) is dropped as the answer is read.
 
+The issue tables show the labels supplied by the host, including those on issues waiting for a decision.
+
 ## Rules
 
 Every rule is a pure function of `paapeos_core::projects`, the same for

@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- Projects shows the labels of each issue in the lists of work in progress, pending work and decisions.
+
 ## [0.18.1] - 2026-12-25
 
 Signing in with a name and a password from a telephone: a password was refused

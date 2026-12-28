@@ -3475,6 +3475,7 @@
 "projects.col.project" = "Projeto"
 "projects.col.now" = "Agora"
 "projects.col.issue" = "Issue"
+"projects.col.labels" = "Etiquetas"
 "projects.col.milestone" = "Marco"
 "projects.col.progress" = "Andamento"
 "projects.col.issues" = "Issues"

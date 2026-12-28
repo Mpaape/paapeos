@@ -3475,6 +3475,7 @@
 "projects.col.project" = "Project"
 "projects.col.now" = "Now"
 "projects.col.issue" = "Issue"
+"projects.col.labels" = "Labels"
 "projects.col.milestone" = "Milestone"
 "projects.col.progress" = "Progress"
 "projects.col.issues" = "Issues"

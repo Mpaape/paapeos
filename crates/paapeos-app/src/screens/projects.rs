@@ -83,6 +83,16 @@ pub fn line(tx: &Texts, project: &Project) -> String {
     parts.join(", ")
 }
 
+fn labels_cell(task: &Task) -> Cell {
+    if task.issue.labels.is_empty() {
+        Cell::Empty
+    } else {
+        Cell::Tags {
+            tags: task.issue.labels.clone(),
+        }
+    }
+}
+
 fn issue_cell(task: &Task) -> Cell {
     Cell::link(
         format!("#{} {}", task.issue.number, task.issue.title),
@@ -116,6 +126,7 @@ fn waiting_block(tx: &Texts, entries: &[&ProjectEntry], with_project: bool) -> O
             } else {
                 row.push(Cell::optional(task.issue.milestone.as_deref()));
             }
+            row.push(labels_cell(task));
             rows.push(row);
         }
     }
@@ -129,6 +140,7 @@ fn waiting_block(tx: &Texts, entries: &[&ProjectEntry], with_project: bool) -> O
             } else {
                 "projects.col.milestone"
             })),
+            Column::text(tx.t("projects.col.labels")),
         ],
         rows,
     })
@@ -331,7 +343,7 @@ fn in_progress_block(tx: &Texts, project: &Project) -> Option<Block> {
                 Some(Work::Branch { name }) => (Cell::code(name.clone()), Cell::Empty),
                 _ => (Cell::Empty, Cell::Empty),
             };
-            vec![issue_cell(task), work, checks]
+            vec![issue_cell(task), work, checks, labels_cell(task)]
         })
         .collect();
     (!rows.is_empty()).then(|| Block::Table {
@@ -341,6 +353,7 @@ fn in_progress_block(tx: &Texts, project: &Project) -> Option<Block> {
             Column::text(tx.t("projects.col.issue")),
             Column::text(tx.t("projects.col.work")),
             Column::text(tx.t("projects.col.checks")),
+            Column::text(tx.t("projects.col.labels")),
         ],
         rows,
     })
@@ -371,6 +384,7 @@ fn stage_block(
         columns: vec![
             Column::text(tx.t("projects.col.issue")),
             Column::text(tx.t("projects.col.milestone")),
+            Column::text(tx.t("projects.col.labels")),
         ],
         rows: tasks
             .into_iter()
@@ -379,6 +393,7 @@ fn stage_block(
                 vec![
                     issue_cell(task),
                     Cell::optional(task.issue.milestone.as_deref()),
+                    labels_cell(task),
                 ]
             })
             .collect(),
