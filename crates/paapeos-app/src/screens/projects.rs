@@ -834,6 +834,33 @@ mod tests {
     }
 
     #[test]
+    fn issue_labels_follow_their_task_across_the_project_tables() {
+        with(Lang::Pt, |tx| {
+            let mut data = read();
+            data.issues.items[1].labels = vec!["area:portal".into(), "priority:high".into()];
+            let blocks = project_blocks(tx, &entry(data));
+            for index in [1, 3, 4] {
+                let Block::Table { columns, rows, .. } = &blocks[index] else {
+                    panic!("a task table")
+                };
+                assert_eq!(columns.last().unwrap().label, "Etiquetas");
+                assert_eq!(columns.len(), rows[0].len());
+            }
+            let tags = |index: usize| {
+                let Block::Table { rows, .. } = &blocks[index] else {
+                    unreachable!()
+                };
+                rows[0].last().unwrap()
+            };
+            assert!(matches!(tags(1), Cell::Tags { tags } if tags == &["needs-decision"]));
+            assert!(
+                matches!(tags(3), Cell::Tags { tags } if tags == &["area:portal", "priority:high"])
+            );
+            assert!(matches!(tags(4), Cell::Empty));
+        });
+    }
+
+    #[test]
     fn a_project_opens_into_its_details_and_says_what_it_does_not_know() {
         with(Lang::En, |tx| {
             let blocks = project_blocks(tx, &entry(read()));
