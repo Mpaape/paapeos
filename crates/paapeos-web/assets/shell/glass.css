@@ -55,6 +55,7 @@
 .bt svg{width:15px;height:15px}
 #clock{display:flex;gap:6px;padding:0 10px 0 7px;white-space:nowrap;font-variant-numeric:tabular-nums}#clock b{font-weight:750}
 /* what plays, where the home does not say it */
+#os[data-base="light"] .isl{background:rgb(var(--shade)/.08)}
 .isl{display:flex;align-items:center;gap:7px;height:26px;max-width:200px;margin:0 3px 0 0;padding:0 11px 0 9px;border-radius:13px;background:rgb(var(--edge-l)/.13);font-size:12.5px;font-weight:650}
 .isl span:last-child{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .eq{flex:none;display:flex;align-items:flex-end;gap:2px;height:11px}.eq i{width:2.5px;height:6px;border-radius:1px;background:var(--acc-hi)}.eq i:nth-child(2){height:11px}.eq i:nth-child(3){height:8px}
@@ -88,6 +89,8 @@
 .tip{position:fixed;z-index:80;padding:5px 11px;border-radius:12px;font-size:12.5px;font-weight:650;white-space:nowrap;pointer-events:none;background:rgb(var(--surf)/.92);color:var(--ink);box-shadow:inset 0 1px 0 rgb(var(--edge-l,255 255 255)/.3),0 6px 18px -6px rgb(4 2 14/.5)}
 .di>.tip{display:none}
 /* before what is open and is not of every day */
+/* the launcher has its own search */
+#os.launching.desktop .drop[data-sys="search"]{visibility:hidden}
 .dsep{flex:none;width:1.5px;height:34px;margin:0 3px;border-radius:1px;background:rgb(var(--edge-l)/.24)}.dsep:last-child{display:none}
 #os[data-base="light"] .dsep{background:rgb(var(--shade)/.2)}
 .caps:not(:has(.di)){display:none}
@@ -120,7 +123,8 @@
 .wd-l{max-width:calc(100% - 56px);font-size:13px;line-height:17px;font-weight:650;color:var(--ink2s);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .wd-v{margin-top:auto;font-size:clamp(24px,3.1vh,34px);font-weight:800;font-stretch:112%;line-height:1.1;letter-spacing:-.01em;font-variant-numeric:tabular-nums lining-nums;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .wd-v small{margin-left:.35em;font-size:.6em;font-weight:680;font-stretch:104%}
-.wd-v.long{font-size:clamp(19px,2.5vh,25px);font-stretch:100%}
+/* a title may take two lines */
+.wd-v.long{font-size:clamp(17px,2.3vh,24px);line-height:1.12;font-stretch:100%;white-space:normal;overflow-wrap:anywhere;display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2}
 .wd-n{margin-top:3px;font-size:13.5px;line-height:17px;color:var(--ink2s);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .wd-f{position:absolute;right:14px;top:13px}.wd-f>svg{width:44px;height:44px}.wd-f .ic{--s:40px}
 /* the places of every day: on a computer they are in the dock */
@@ -160,7 +164,7 @@
 #os.desktop[data-home="groups"] #glasses{grid-template-columns:repeat(4,minmax(0,1fr));gap:8px;margin-top:18px}
 #os.desktop[data-home="groups"] #glasses .wdg:last-child{grid-column:auto}
 #os.desktop[data-home="groups"] .wdg{height:98px;padding:12px 13px}#os.desktop[data-home="groups"] .wd-f{right:10px;top:10px}#os.desktop[data-home="groups"] .wd-f>svg{width:28px;height:28px}#os.desktop[data-home="groups"] .wd-f .ic{--s:26px}
-#os.desktop[data-home="groups"] .wd-l{max-width:calc(100% - 32px)}#os.desktop[data-home="groups"] .wd-v{font-size:22px}#os.desktop[data-home="groups"] .wd-v.long{font-size:16px}#os.desktop[data-home="groups"] .wd-n{font-size:12.5px}
+#os.desktop[data-home="groups"] .wd-l{max-width:calc(100% - 32px)}#os.desktop[data-home="groups"] .wd-v{font-size:22px}#os.desktop[data-home="groups"] .wd-v.long{font-size:14.5px}#os.desktop[data-home="groups"] .wd-n{font-size:12.5px}
 @media (max-height:640px){#os.desktop #workspace .wordmark{display:none}#os.desktop #glasses{margin-top:14px}}
 /* a phone: 16 at each side; from the dock up, the places of every day, the glasses and the wordmark */
 #os.mobile #workspace{top:auto;bottom:calc(92px + env(safe-area-inset-bottom));left:16px;right:16px;width:auto;--group:64px}
@@ -168,7 +172,7 @@
 #os.mobile #workspace .wordmark{margin:0 8px 14px;font-size:44px}
 #os.mobile #glasses{gap:10px;margin:0}
 #os.mobile .wdg{height:98px;padding:12px 14px;--rd:calc(24px*var(--r,1))}
-#os.mobile .wd-l{font-size:12.5px;max-width:calc(100% - 42px)}#os.mobile .wd-v{font-size:23px}#os.mobile .wd-v.long{font-size:18px}#os.mobile .wd-n{font-size:12.5px}
+#os.mobile .wd-l{font-size:12.5px;max-width:calc(100% - 42px)}#os.mobile .wd-v{font-size:23px}#os.mobile .wd-v.long{font-size:16px}#os.mobile .wd-n{font-size:12.5px}
 #os.mobile .wd-f{right:11px;top:10px}#os.mobile .wd-f>svg{width:36px;height:36px}#os.mobile .wd-f .ic{--s:32px}
 #os.mobile #everyday{--rd:calc(30px*var(--r,1));position:relative;grid-template-columns:repeat(4,minmax(0,1fr));gap:2px 0;margin-top:10px;padding:10px 8px 8px}
 #everyday .gi .ic{--s:56px}#everyday .gi{padding:6px 0 5px;gap:6px;border-radius:18px}#everyday .gi .nm{font-stretch:94%;font-size:12.5px;line-height:15px;font-weight:650}#everyday .gi .nm.long{font-stretch:78%}
@@ -207,13 +211,14 @@
 .tt{flex:1;min-width:0;font-size:16px;font-weight:750;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .wc{position:relative;flex:none;display:grid;place-items:center;width:44px;height:44px;border-radius:50%;color:var(--ink2s)}
 .wc svg{width:15px;height:15px}.wc:hover{color:var(--ink)}
+.ic>svg[stroke="currentColor"]{width:58%;height:58%;color:#fff}
 .tb .bk{width:36px;height:36px;margin:0 -8px 0 -4px;color:var(--ink)}.tb .bk svg{width:18px;height:18px}
 /* the controls of a window, in one drop */
 .ctl2{flex:none;display:flex;align-items:center;height:36px;padding:0 4px;border-radius:18px;background:linear-gradient(180deg,rgb(var(--edge-l)/.16),rgb(var(--edge-l)/.05));box-shadow:inset 0 1px 0 rgb(var(--edge-l)/.34),inset 0 0 0 1px rgb(var(--edge-l)/.1)}
 .ctl2 .wc{width:34px;height:28px;border-radius:14px}.ctl2 .wc:hover,.ctl2 .wc[aria-pressed="true"]{background:rgb(var(--edge-l)/.18);color:var(--ink)}
 .wb{position:relative;flex:1;min-height:0;overflow:auto;padding:2px 28px 28px;scrollbar-width:thin;scrollbar-color:var(--fill2) transparent;user-select:text;-webkit-user-select:text}
 /* a list or a form does not run over the whole of a wide window */
-.win .wb>.scr:not(.fr,.place),.win .wb>.set{max-width:1320px;margin-inline:auto}
+.win .wb>.scr:not(.fr,.place,:has(>.blk>.c-feature)),.win .wb>.set{max-width:1320px;margin-inline:auto}
 /* where a window that is dragged to an edge will stand */
 #snap{--rd:var(--rd-win);--a:.16;position:absolute;z-index:19;inset:var(--top) var(--side) var(--foot);pointer-events:none;transition:opacity .16s,left .2s var(--ease),right .2s var(--ease)}
 #snap[data-place="left"]{right:calc(50% + 4px)}#snap[data-place="right"]{left:calc(50% + 4px)}
@@ -256,7 +261,7 @@
 .cc-p{display:flex;align-items:center;gap:12px;min-height:60px;padding:8px 16px;border-radius:24px}.cc-p .ic{--s:40px}.cc-p b{display:block;font-size:15px;line-height:20px;font-weight:700}.cc-p small{font-size:13px;color:var(--ink2s)}
 .cc-g h3{margin:4px 6px 8px;font-size:13.5px;line-height:18px;font-weight:700;color:var(--ink2s)}
 .cc-m{display:flex;flex-direction:column;align-items:center;gap:7px;min-height:84px;padding:11px 4px 9px;border-radius:22px;font-size:12.5px;line-height:15px;font-weight:650;text-align:center}
-.cc-m[aria-pressed="true"]{box-shadow:inset 0 0 0 2px var(--acc-hi)}
+#os .cc-m[aria-pressed="true"]{box-shadow:inset 0 0 0 2px var(--acc-hi)}
 .lt{position:relative;width:40px;height:40px;border-radius:50%;overflow:hidden;background:var(--bg);box-shadow:inset 0 0 0 1px rgb(128 140 170/.4)}.lt i{position:absolute;right:3px;top:3px;width:25px;height:25px;border-radius:50%;background:var(--lit)}
 .cc-m .th-clear i{background:#fff}
 .cc-s{display:flex;align-items:center;justify-content:space-between;min-height:52px;padding:0 16px;border-radius:26px;font-size:15px;font-weight:650}
@@ -275,7 +280,7 @@
 #os .win .cab .pbar{gap:0;align-items:center}#os .win .cab .pbar button{padding:0 14px;font-size:14px;line-height:32px;min-height:32px;border-radius:16px}
 #os .win .cab .pbar [aria-current]{font-size:14px;line-height:32px;letter-spacing:0}
 /* the tabs of the network stand on the line of the title, whichever is read */
-.win.netw .cab{gap:18px}.win.netw .cab .h{flex:none;overflow:visible}
+.win.netw .cab .h{flex:none;margin-right:18px;overflow:visible}
 .win.netw .wb>.place>.ph{position:absolute;z-index:4;left:0;top:0;height:0;margin:0}
 .netw .ph{justify-content:flex-start;margin-bottom:16px}.mapp.netw .ph{padding-top:4px}
 #os .netw.netw :is(.cab,.ph) .pbar{height:auto;gap:0;padding:4px;border-radius:22px;background:linear-gradient(180deg,rgb(var(--edge-l)/.16),rgb(var(--edge-l)/.05));box-shadow:inset 0 1px 0 rgb(var(--edge-l)/.34),inset 0 0 0 1px rgb(var(--edge-l)/.1);overflow-x:auto;scrollbar-width:none}
@@ -287,6 +292,7 @@
 .win .fr>.pe{padding:12px 24px 20px}.win .pe .mainb{flex:none;width:auto;min-width:180px}.win .lst:last-child{flex:none;width:200px}
 .lst,.pe .mainb,.mainb{border-radius:28px}.pe .bk{border-radius:50%!important}
 .lst{box-shadow:inset 0 1px 0 rgb(var(--edge-l)/.34),inset 0 0 0 1px rgb(var(--edge-l)/.1)}
+.mapp .pe :is(.bk,.lst){background:linear-gradient(180deg,rgb(var(--edge-l)/.16),rgb(var(--edge-l)/.06)),rgb(var(--surf)/.82)}
 .pe .bk{box-shadow:inset 0 1px 0 rgb(var(--edge-l)/.34),inset 0 0 0 1px rgb(var(--edge-l)/.1)}
 .win.fw .psheet{position:absolute;inset:8px 8px 8px auto;width:420px;max-width:calc(100% - 16px);min-height:0;max-height:none;border-radius:22px;animation-name:pside}.win .psheet .pgrab::before{content:none}
 .psheet{border-radius:28px 28px 0 0;background:linear-gradient(180deg,rgb(var(--edge-l)/.08),transparent 200px),rgb(var(--surf)/.97);box-shadow:inset 0 1px 0 rgb(var(--edge-l)/.4),0 -20px 60px -20px rgb(var(--shade)/.8)}
@@ -315,6 +321,12 @@
   .win .fr:not(:has(.wide))>.tray[data-tray="list"]:not(.open,.leaving){visibility:visible;grid-area:2/6/-1;align-self:center;position:relative;inset:auto;width:auto;max-height:calc(100% - 32px);border-radius:22px;background:var(--card);box-shadow:inset 0 1px 0 rgb(var(--edge-l)/.3),inset 0 0 0 1px rgb(var(--edge-l)/.08)}
   #os .win .tray:not(.open,.leaving) .h{padding:0 0 0 12px;font-size:15px;line-height:22px}.win .tray:not(.open,.leaving) .wc{display:none}.win .tray:not(.open,.leaving) .pgrab{height:auto;padding:14px 12px 6px}
 }
+@container win (max-width:760px){.win .cab{padding-right:166px}#os.desktop .win.netw.netw :is(.cab,.ph) .pbar button{padding:0 9px;font-size:13px}.win.netw .cab .h{margin-right:10px}.win.netw .cab .bk{display:none}}
+/* by day a control on white glass is whiter, with a shadow of its own */
+#os[data-base="light"] :is(.ctl2,.lst,.pe .bk,.lay .q),#os[data-base="light"] .netw.netw :is(.cab,.ph) .pbar{background:linear-gradient(180deg,rgb(255 255 255/.9),rgb(255 255 255/.5));box-shadow:inset 0 1px 0 #fff,inset 0 0 0 1px rgb(var(--shade)/.1),0 4px 14px -8px rgb(var(--shade)/.5)}
+#os[data-base="light"] .ctl2 .wc:is(:hover,[aria-pressed="true"]){background:rgb(var(--shade)/.1)}
+#os[data-base="light"] .netw.netw :is(.cab,.ph) .pbar [aria-current]{background:rgb(var(--shade)/.12);box-shadow:none}
+#os[data-base="light"]{--card:linear-gradient(180deg,rgb(255 255 255/.72),rgb(255 255 255/.4))}
 /* one thing at a time where a list and its detail do not fit side by side */
 @container win (max-width:819px){.wb.duo{display:block}.wb.duo>.place{display:none}}
 /* the drawings wear the theme: the painters write one palette, and here each of its colours is the theme's */
@@ -324,6 +336,12 @@
 .fig [fill="#27e3ff"]{fill:var(--acc-hi)}.fig [stroke="#27e3ff"]{stroke:var(--acc-hi)}
 :is(.fig,#dials) [fill="#ff3d63"]{fill:var(--moon)}:is(.fig,#dials) [stroke="#ff3d63"]{stroke:var(--moon)}
 .fig [fill="#ffb3c1"]{fill:var(--rim-c)}.fig [stroke="#ffb3c1"]{stroke:var(--rim-c)}
-.fig :is([fill="#1b0716"],[fill="#1b0a14"]){fill:var(--hole)}.fig [fill="#461424"]{fill:var(--lack)}
+.fig :is([fill="#1b0716"],[fill="#1b0a14"]){fill:var(--hole)}.fig :is([fill="#461424"],[fill="#7d1c47"]){fill:var(--lack)}
+/* the lit areas are one texture, painted for the night */
+.fig image{filter:var(--lit-texture,none)}
+.fig [fill="#141a30"]{fill:color-mix(in srgb,var(--ink) 9%,rgb(var(--surf)))}#os[data-base="light"] .fig [fill="#141a30"]{fill:#fff}
+/* what is missing is dark by night and pale by day; a word on what is lit is dark in both */
+#os[data-base="light"] :is(.fig,#dials) path[fill="#08070f"]{fill:var(--lack)}#os[data-base="light"] #dials{--lack:color-mix(in srgb,var(--moon) 24%,#fff)}
+.k-map [fill="#08070f"]{fill:rgb(var(--surf))}.k-map [stroke="#08070f"]{stroke:rgb(var(--surf))}
 .fig :is([stop-color="#ff3d63"],[stop-color="#d12f7a"],[stop-color="#7a2a90"]){stop-color:var(--moon)}
 #os[data-base="light"] .fig [fill="#ffc24b"]{fill:var(--warn)}#os[data-base="light"] .fig [stroke="#ffc24b"]{stroke:var(--warn)}

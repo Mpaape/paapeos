@@ -941,15 +941,45 @@ pub fn has_moon(t: &Theme) -> bool {
     picture_of(t).is_some()
 }
 
-/// The colour of what is lit in a figure, that of the moon of the picture,
-/// and of its rim; and the same picture blurred beforehand, for what stands
-/// over all of it.
-fn moon_of(name: WallpaperName) -> (u32, u32, &'static str) {
+/// The light of the picture of a theme.
+struct Moon {
+    /// The colour of what is lit in a figure: that of the moon.
+    lit: u32,
+    /// The colour of its rim.
+    rim: u32,
+    /// What turns the texture of the moon, which is painted in the colour of
+    /// the night, into `lit`: filters of a stylesheet.
+    texture: &'static str,
+    /// The same picture blurred beforehand, for what stands over all of it.
+    soft: &'static str,
+}
+
+fn moon_of(name: WallpaperName) -> Moon {
     match name {
-        WallpaperName::CityDay => (0x00ee_4468, 0x00b8_2c52, "city-day-soft.webp"),
-        WallpaperName::CityBlue => (0x007f_b2ff, 0x00d3_e4ff, "city-blue-soft.webp"),
-        WallpaperName::CityGraphite => (0x00d8_d9dd, 0x00f2_f2f4, "city-graphite-soft.webp"),
-        _ => (0x00ff_3d63, 0x00ff_b3c1, "city-soft.webp"),
+        WallpaperName::CityDay => Moon {
+            lit: 0x00ee_4468,
+            rim: 0x00b8_2c52,
+            texture: "none",
+            soft: "city-day-soft.webp",
+        },
+        WallpaperName::CityBlue => Moon {
+            lit: 0x007f_b2ff,
+            rim: 0x00d3_e4ff,
+            texture: "hue-rotate(248deg) saturate(0.6) brightness(1.7)",
+            soft: "city-blue-soft.webp",
+        },
+        WallpaperName::CityGraphite => Moon {
+            lit: 0x00d8_d9dd,
+            rim: 0x00f2_f2f4,
+            texture: "grayscale(1) brightness(2.05)",
+            soft: "city-graphite-soft.webp",
+        },
+        _ => Moon {
+            lit: 0x00ff_3d63,
+            rim: 0x00ff_b3c1,
+            texture: "none",
+            soft: "city-soft.webp",
+        },
     }
 }
 
@@ -1070,10 +1100,14 @@ fn variables(t: &Theme) -> Vec<(&'static str, String)> {
         ),
     ));
     if let (Wallpaper::BuiltIn { name, .. }, true) = (&t.wallpaper, has_moon(t)) {
-        let (lit, rim, soft) = moon_of(*name);
-        out.push(("--lit", hex(lit).to_string()));
-        out.push(("--rim", hex(rim).to_string()));
-        out.push(("--wall-soft", format!("url(\"/shell/assets/{soft}\")")));
+        let moon = moon_of(*name);
+        out.push(("--lit", hex(moon.lit).to_string()));
+        out.push(("--rim", hex(moon.rim).to_string()));
+        out.push(("--lit-texture", moon.texture.to_string()));
+        out.push((
+            "--wall-soft",
+            format!("url(\"/shell/assets/{}\")", moon.soft),
+        ));
     }
     let by_base: [(&'static str, &str, &str); 8] = [
         ("--fill", "rgb(13 27 34/.07)", "rgb(255 255 255/.09)"),

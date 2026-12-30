@@ -27,7 +27,7 @@ template{display:none}
   --sans:Archivo,"Segoe UI",system-ui,sans-serif;
   /* clipped, not only hidden: the picture is wider than the screen, and nothing that takes the focus may move it */
   position:relative;width:100%;height:100%;overflow:hidden;overflow:clip;isolation:isolate;user-select:none;-webkit-user-select:none;
-  color:var(--ink);font-size:15px;line-height:1.35;
+  color:var(--ink);font-family:var(--sans);font-size:15px;line-height:1.35;
 }
 #os :focus-visible{outline:3px solid var(--focus);outline-offset:2px}
 #os input:focus-visible{outline:none}
@@ -310,7 +310,7 @@ button.card:hover,a.card:hover{background:var(--sel)}
 .ct{font-size:15px}.cs,.cl,.cf{color:var(--ink2s);font-size:13.5px}
 /* ---------- films and series (ADR 64): one thing large, and rows that slide.
    Chosen by the style of the cards and the place each leads to. ---------- */
-.wb{--side:32px;--lap:56px}.mapp .wb{--side:24px;--lap:8px}
+.wb{--side:28px;--lap:56px}.mapp .wb{--side:24px;--lap:8px}
 /* the place's name stands at the head of the window already */
 .mapp .scr>.h1,.scr:has(>.blk>.c-feature)>.h1,.c-shelf .card:has(.ci) .ct,.c-poster .card[data-kind=media_title]:has(.ci) .ct,.c-still .card:has(.ci) .cmt span:not(.bar){position:absolute;width:1px;height:1px;margin:0;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
 .win:has(.c-feature) .tb{position:absolute;inset:0 0 auto;z-index:2;background:linear-gradient(rgb(var(--surf)/.86),rgb(var(--surf)/.5) 60%,transparent)}
@@ -366,6 +366,8 @@ button.card:hover,a.card:hover{background:var(--sel)}
 :is(.c-shelf,.c-still) .cs,.c-poster .card[data-kind=media_title] .cs{font-size:13px}
 /* without its picture, a tile with its name; so is the way to more of a library */
 .c-shelf .card:not(:has(.ci)),.c-poster .card[data-kind=media_title]:not(:has(.ci)),.c-poster .card[data-kind=media_library]{justify-content:flex-end;aspect-ratio:2/3;padding:12px;background:var(--fill);overflow-wrap:anywhere}
+/* a library none of whose kinds has a picture is a row of names */
+.c-poster:not(:has(.ci)) .card:is([data-kind=media_library],:not([data-kind])){justify-content:flex-end;aspect-ratio:auto;min-height:104px;padding:14px 16px}
 .c-still .card:not(:has(.ci)){justify-content:flex-end;min-height:117px;padding:12px;background:var(--fill)}
 .mapp .c-still .card:not(:has(.ci)){min-height:88px}
 /* the point reached, on the picture */
@@ -923,7 +925,7 @@ input[type=color]{width:52px;height:44px;border-radius:calc(10px*var(--r,1));bac
 /* the map is as tall as what it holds, and the window scrolls */
 .fig.k-map>svg{position:static;display:block;height:auto}
 .mapp .fig.k-map{flex:none;order:2}.mapp .fr:has(.k-map) .resp{padding-top:8px}
-.mapp .fr:has(.k-map)>.pe{order:3;position:sticky;bottom:0;background:linear-gradient(transparent,rgb(var(--v)/.9) 30%)}
+.mapp .fr:has(.k-map)>.pe{order:3;position:sticky;bottom:0;background:linear-gradient(transparent,rgb(var(--v)/.97) 34%)}
 .win .fig.k-map{overflow:auto;scrollbar-width:thin}
 .cab .h{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 #os .cab .pbar{height:auto;gap:16px;align-items:baseline;overflow-x:auto;scrollbar-width:none;background:none;box-shadow:none}
@@ -1006,7 +1008,6 @@ input[type=color]{width:52px;height:44px;border-radius:calc(10px*var(--r,1));bac
 /* ---------- other devices and people (ADR 86): one panel over the home, with the measures of the
    pages before the sign-in (assets/gate.css): a title, a zone, two places of 56 and a last line ---------- */
 @font-face{font-family:Archivo;src:url(/assets/archivo.woff2) format("woff2");font-weight:100 900;font-stretch:62% 125%;font-display:swap}
-#bar,#workspace,#dock,#layers,#notice{font-family:Archivo,"Segoe UI",system-ui,sans-serif}
 .ly.still{pointer-events:none;animation:none}
 .ly.still .dv-card,#os.mobile .ly.still{pointer-events:auto}
 #os :is(#workspace,#notice):has(~#layers .dv){visibility:hidden}

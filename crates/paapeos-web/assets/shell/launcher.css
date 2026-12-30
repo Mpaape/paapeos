@@ -21,7 +21,7 @@
 /* ---------- the ground ---------- */
 .lpw::before{content:"";position:absolute;z-index:-2;inset:-4%;background:var(--wall) 50% 50%/cover no-repeat,var(--bg);filter:blur(30px) saturate(1.3)}
 /* the city of the approved picture comes blurred */
-#os[data-moon] .lpw::before{background-image:url(/shell/assets/city-soft.webp);filter:saturate(1.7) brightness(.92)}
+#os[data-moon] .lpw::before{background-image:var(--wall-soft);filter:saturate(1.7) brightness(.92)}#os[data-moon][data-base="light"] .lpw::before{filter:none}
 .lpw::after{content:"";position:absolute;z-index:-1;inset:0;background:radial-gradient(100% 80% at 50% 30%,rgb(var(--surf)/.46),rgb(var(--surf)/.66))}
 #os[data-moon] .lpw::after{background:radial-gradient(100% 80% at 50% 30%,rgb(var(--surf)/.34),rgb(var(--surf)/.6))}
 #os[data-base="light"] .lpw::after{background:rgb(var(--surf)/.62)}

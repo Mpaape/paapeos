@@ -114,7 +114,7 @@
   new MutationObserver(fitDock).observe($('#dock'), { childList: true, subtree: true });
   const clock = $('#clock');
   const fmt = d => d.toLocaleTimeString(DATA.lang, { hour: '2-digit', minute: '2-digit' });
-  const today = d => d.toLocaleDateString(DATA.lang, { weekday: 'short', day: 'numeric', month: 'short' });
+  const today = d => d.toLocaleDateString(DATA.lang, { weekday: 'short', day: 'numeric', month: 'short' }).replaceAll('.', '');
   function tick() { const d = new Date(); clock.replaceChildren(h('span', {}, today(d)), h('b', {}, fmt(d))); clock.dateTime = d.toISOString(); }
   tick(); setInterval(tick, 15000);
 
@@ -2508,11 +2508,14 @@
     const d = $(`#dock .di[data-key="${CSS.escape(win.key)}"]`);
     if (d) d.focus();
   }
+  /* a window no icon opens has the sign of its action, or the mark of the system */
+  const signed = key => h('span', { class: 'ic sys g-app' }, S.actionIcon((S.DATA.actions.find(a => a.id === key) || {}).icon));
   function tileOf(el, key) {
-    const own = el && el.querySelector && el.querySelector('.ic');
+    const own = el && el.querySelector && el.querySelector('.ic:not(.dl)');
     if (own) return own.cloneNode(true);
-    const any = [...document.querySelectorAll('template')].map(t => t.content.querySelector(`[data-key="${CSS.escape(key)}"] .ic, [data-open="${CSS.escape(key)}"] .ic`)).find(Boolean);
-    return any ? any.cloneNode(true) : h('span', { class: 'ic sys g-app' });
+    /* its icon in the launcher, before the small dial it has in a group */
+    const any = [...document.querySelectorAll('template#launcher, template')].map(t => t.content.querySelector(`[data-key="${CSS.escape(key)}"] .ic:not(.dl), [data-open="${CSS.escape(key)}"] .ic:not(.dl)`)).find(Boolean);
+    return any ? any.cloneNode(true) : signed(key);
   }
   function nameOf(el, key) {
     if (el && el.dataset && el.dataset.name) return el.dataset.name;
@@ -2637,7 +2640,7 @@
     if (net) { trail.push(placeOf(key)); if (trail.length > 10) trail.shift(); }
     let win = W.get(key);
     if (win) restore(win);
-    else win = makeWin(key, own ? nameOf(null, key) : T.notice, own ? tileOf(null, key) : h('span', { class: 'ic sys g-app' }), from);
+    else win = makeWin(key, own ? nameOf(null, key) : T.notice, own ? tileOf(null, key) : signed(key), from);
     openPlace(target, win, true);
   };
   const fromHash = () => { if (location.hash === '#settings') S.open('settings', null, $('#b-brand')); };
