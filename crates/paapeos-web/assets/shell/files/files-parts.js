@@ -102,6 +102,7 @@
   /* 8 s of patience: a video whose index is at its end may be long to open */
   function frameOf(one) {
     const key = madeOf(one);
+    if (frames.size > 80) frames.delete(frames.keys().next().value);
     if (!frames.has(key)) frames.set(key, new Promise((yes, no) => {
       const v = h('video', { preload: 'metadata', playsinline: true });
       const end = () => { clearTimeout(late); v.removeAttribute('src'); v.load(); };
