@@ -587,6 +587,44 @@ async fn turning_it_on_ends_in_the_application_that_asked() {
     assert!(told.claims.auth_method_refs().is_some(), "with a code");
 }
 
+/// A request that names a return address which is not the application's is no
+/// request of it: the path names no application, and its end is this server's
+/// refusal, which sends the browser nowhere.
+#[tokio::test]
+async fn a_forged_request_of_an_application_leads_to_no_other_site() {
+    let lab = Lab::new(FILE);
+    let server = lab.router(FILE);
+    let cookie = signed_in(&server, "ana").await;
+    let forged = App::new(&server, "models", "https://example.org/callback").await;
+    let away = forged.sends(&[]);
+    let next = away.url.strip_prefix(BASE).unwrap();
+    assert!(next.starts_with("/openid/authorize?"), "{next}");
+    let next = percent_encode(next);
+    let offered = format!("/second-factor?why=offer&next={next}");
+    let offered = page(&server, &offered, &cookie).await.body;
+    assert!(offered.contains("value=\"begin\""), "{offered}");
+    assert!(!offered.contains("Models opens only"), "{offered}");
+    let yes = step(&server, &cookie, &format!("step=begin&next={next}")).await;
+    let key = page(&server, yes.location(), &cookie).await.body;
+    let app = totp_rs::Totp::from_url(address_in(&key)).unwrap();
+    let code = app.generate(time::now_unix());
+    let on = format!("step=on&code={code}&next={next}");
+    let on = step(&server, &cookie, &on).await;
+    assert!(on.body.contains("class=\"kept\""), "{}", on.body);
+    assert!(!on.body.contains("Continue to Models"), "{}", on.body);
+    let back = on.body.split(" data-ends").next().unwrap();
+    let back = back.rsplit("href=\"").next().unwrap().trim_end_matches('"');
+    let back = back.replace("&amp;", "&");
+    assert!(back.starts_with("/openid/authorize?"), "{back}");
+    assert!(!back.contains("turned_on"), "{back}");
+    let ends = page(&server, &back, &cookie).await;
+    assert!(!ends.status.is_redirection(), "{}", ends.status);
+    for (name, value) in &ends.headers {
+        let value = value.to_str().unwrap_or_default();
+        assert!(!value.contains("example.org/callback"), "{name}: {value}");
+    }
+}
+
 #[tokio::test]
 async fn an_application_that_wants_nothing_shown_is_answered_at_once() {
     let lab = Lab::new(FILE);
