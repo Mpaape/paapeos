@@ -108,7 +108,8 @@
     /* the two drops, the spaces and the line before what is open take the rest */
     const room = os.clientWidth - 20 - 144 - 36;
     const want = items.length * 57 - 9;
-    dock.style.setProperty('--dk', String(Math.max(0.6, Math.min(1, room / Math.max(want, 1)))));
+    /* on a wide display they are larger */
+    dock.style.setProperty('--dk', String(Math.max(.6, Math.min(os.clientWidth >= 1800 ? 1.14 : 1, room / Math.max(want, 1)))));
   }
   new ResizeObserver(fitDock).observe(os);
   new MutationObserver(fitDock).observe($('#dock'), { childList: true, subtree: true });

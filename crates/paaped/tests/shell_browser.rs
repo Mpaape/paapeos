@@ -1641,7 +1641,9 @@ fn walk_titles(browser: &mut Browser, base: &str, size: &str) {
         browser.wait_for(name, condition);
         browser.wait_for(
             "its pictures",
-            "[...document.querySelectorAll('#wins .ci')].filter(i => { const r = i.getBoundingClientRect(); return r.top < innerHeight && r.left < innerWidth; }).every(i => i.complete && i.naturalWidth > 0)",
+            // Those in the part of the window that is in sight: one further
+            // on is asked for when somebody goes there.
+            "(seen => [...document.querySelectorAll('#wins .ci')].filter(i => { const r = i.getBoundingClientRect(); return r.top < Math.min(innerHeight, seen.bottom) && r.left < Math.min(innerWidth, seen.right); }).every(i => i.complete && i.naturalWidth > 0))(document.querySelector('#wins .wb').getBoundingClientRect())",
         );
         // Neither the page nor the window grows wider than what it is in.
         let wide = browser.eval(

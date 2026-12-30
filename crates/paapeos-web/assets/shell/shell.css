@@ -269,8 +269,11 @@ template{display:none}
 .bh{font-size:15px;font-weight:700;margin-bottom:8px}
 .note{color:var(--ink2s);margin-bottom:8px}
 .tw{overflow-x:auto;border-radius:calc(12px*var(--r,1))}
-/* On a phone a wide table scrolls sideways: it fades at the edge that hides columns. */
-#os.mobile .tw{-webkit-mask-image:linear-gradient(90deg,#000 calc(100% - 20px),transparent);mask-image:linear-gradient(90deg,#000 calc(100% - 20px),transparent)}
+/* On a phone a wide table scrolls sideways: it fades at the edge that hides columns, until the last one is in sight.
+   One that fits has no way to scroll, and nothing fades. */
+@property --fade{syntax:"<length>";inherits:false;initial-value:0px}
+@keyframes tw-fade{0%,92%{--fade:28px}100%{--fade:0px}}
+@supports (animation-timeline:scroll()){#os.mobile .tw{mask-image:linear-gradient(90deg,#000 calc(100% - var(--fade)),transparent);animation:tw-fade linear both;animation-timeline:scroll(self inline)}}
 #os.mobile .tw table{font-size:13px}
 table{border-collapse:collapse;width:100%;font-size:14px}
 th,td{text-align:left;padding:10px 10px;vertical-align:middle}

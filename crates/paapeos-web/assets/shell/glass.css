@@ -75,10 +75,10 @@
 /* ---------- the dock ---------- */
 #dock{position:absolute;z-index:30;left:50%;bottom:10px;transform:translateX(-50%);display:flex;align-items:center;gap:12px;max-width:calc(100% - 20px)}
 #dock .v{--a:var(--gd);--bl:calc(var(--gb)*.75);--sy:12px;--sb:30px;--so:.5}
-.caps{--rd:calc(34px*var(--r,1));position:relative;display:flex;align-items:center;gap:calc(9px*var(--dk,1));height:68px;padding:0 11px}
+.caps{--rd:calc(34px*var(--r,1));position:relative;display:flex;align-items:center;gap:calc(9px*var(--dk,1));height:calc(68px*max(1,var(--dk,1)));padding:0 11px}
 .di{position:relative;flex:none;display:grid;place-items:center;width:calc(48px*var(--dk,1));height:calc(48px*var(--dk,1));border-radius:27%;transition:transform .24s var(--spring)}
 .di .ic{--s:calc(48px*var(--dk,1))}
-.drop{--rd:50%;width:60px;height:60px;border-radius:50%}
+.drop{--rd:50%;width:calc(60px*max(1,var(--dk,1)));height:calc(60px*max(1,var(--dk,1)));border-radius:50%}
 .drop .ic{--s:30px;background:none!important;box-shadow:none}.drop .ic::after{content:none}#os .drop .ic svg{width:100%;height:100%}
 #os.desktop .caps .di:hover{transform:translateY(-7px) scale(1.14)}#os.desktop .drop:hover{transform:scale(1.06)}
 .di:active{transform:scale(.93)}
@@ -173,6 +173,7 @@
 #os.mobile #glasses{gap:10px;margin:0}
 #os.mobile .wdg{height:98px;padding:12px 14px;--rd:calc(24px*var(--r,1))}
 #os.mobile .wd-l{font-size:12.5px;max-width:calc(100% - 42px)}#os.mobile .wd-v{font-size:23px}#os.mobile .wd-v.long{font-size:16px}#os.mobile .wdg:has(.long) .wd-f .ic{--s:26px}#os.mobile .wd-n{font-size:12.5px}
+#os.mobile[data-base="light"] .wdg{--a:calc(var(--ga) + .14)}
 #os.mobile .wd-f{right:11px;top:10px}#os.mobile .wd-f>svg{width:36px;height:36px}#os.mobile .wd-f .ic{--s:32px}
 #os.mobile #everyday{--rd:calc(30px*var(--r,1));position:relative;grid-template-columns:repeat(4,minmax(0,1fr));gap:2px 0;margin-top:10px;padding:10px 8px 8px}
 #everyday .gi .ic{--s:56px}#everyday .gi{padding:6px 0 5px;gap:6px;border-radius:18px}#everyday .gi .nm{font-stretch:94%;font-size:12.5px;line-height:15px;font-weight:650}#everyday .gi .nm.long{font-stretch:78%}
@@ -343,7 +344,7 @@
 .fig image{filter:var(--lit-texture,none)}
 .fig [fill="#141a30"]{fill:color-mix(in srgb,var(--ink) 9%,rgb(var(--surf)))}#os[data-base="light"] .fig [fill="#141a30"]{fill:#fff}
 /* what is missing is dark by night and pale by day; a word on what is lit is dark in both */
-#os[data-base="light"] :is(.fig,#dials) path[fill="#08070f"]{fill:var(--lack)}#os[data-base="light"] #dials{--lack:color-mix(in srgb,var(--moon) 24%,#fff)}
+#os[data-base="light"] :is(.fig,#dials) path[fill="#08070f"]:is([opacity],[fill-opacity]){fill:var(--lack)}#os[data-base="light"] .fig text[fill="#ffc24b"]{fill:color-mix(in srgb,var(--warn) 55%,var(--ink))}#os[data-base="light"] #dials{--lack:color-mix(in srgb,var(--moon) 24%,#fff)}
 .k-map [fill="#08070f"]{fill:rgb(var(--surf))}.k-map [stroke="#08070f"]{stroke:rgb(var(--surf))}
 .fig :is([stop-color="#ff3d63"],[stop-color="#d12f7a"],[stop-color="#7a2a90"]){stop-color:var(--moon)}
 #os[data-base="light"] .fig [fill="#ffc24b"]{fill:var(--warn)}#os[data-base="light"] .fig [stroke="#ffc24b"]{stroke:var(--warn)}
