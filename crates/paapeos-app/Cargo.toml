@@ -43,7 +43,8 @@ totp-rs.workspace = true
 # pictures, and a cache of them bounded by its bytes.
 uuid = { version = "1", default-features = false, features = ["std", "v4", "v7"] }
 image = { version = "0.25", default-features = false, features = ["gif", "jpeg", "png", "webp"] }
-quick_cache = { version = "1", default-features = false }
+# The last whose minimum Rust is not above ours.
+quick_cache = { version = "0.7", default-features = false }
 
 [dev-dependencies]
 tempfile.workspace = true
