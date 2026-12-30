@@ -48,7 +48,7 @@ pub enum Within {
 /// The `<name>.<namespace>` that `host` names in a cluster, whichever way it
 /// is written: `wiki.media.svc`, `wiki.media.svc.cluster.local`, or one
 /// program of it (`wiki-0.wiki.media.svc`). `media.svc` names nothing there.
-fn named(host: &str) -> Option<&str> {
+pub(crate) fn named(host: &str) -> Option<&str> {
     let host = host.trim_end_matches('.');
     let host = host.strip_suffix(".cluster.local").unwrap_or(host);
     let host = host.strip_suffix(".svc")?;
