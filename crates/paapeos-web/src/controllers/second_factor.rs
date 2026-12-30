@@ -1,17 +1,21 @@
 //! The second factor of a user (ADR 90): the code asked after the right
-//! password, the same for a program, and the page where it is turned on and
-//! off.
+//! password, the same for a program, and what its user is told. The page
+//! where it is turned on and off is in [`turning`].
 
-use crate::auth::{device_label, Caller, CodeError, Collected, SessionCookie, Via, CODE_COOKIE};
+mod turning;
+
+pub(crate) use turning::{
+    asked_by_an_application, offered_first, offered_with, second_factor_page, turn, way,
+};
+
+use crate::auth::{Caller, CodeError, Collected, SessionCookie, CODE_COOKIE};
 use crate::controllers::device::{from_this_site, inside_of, origin_of, place_of, with_cookie};
-use crate::controllers::pages::expired;
 use crate::controllers::password::{
-    collected_by_a_program, let_in, none_here, open_session, refusal, refused_a_program,
-    sent_as_json, Refused, PASSWORD_PATH,
+    collected_by_a_program, let_in, open_session, refusal, refused_a_program, sent_as_json, Refused,
 };
 use crate::controllers::session::{entrance, Entrance};
 use crate::controllers::sso;
-use crate::gate_view::second_factor::{self as view, Stage, Wrong};
+use crate::gate_view::second_factor::{self as view, Wrong};
 use crate::{cookie_value, landing, page, Shared};
 use axum::extract::{Query, Request, State};
 use axum::http::{header, HeaderMap, HeaderValue, StatusCode};
@@ -19,10 +23,9 @@ use axum::response::{IntoResponse, Redirect, Response};
 use axum::{Extension, Form};
 use paapeos_app::device_login::SERVER;
 use paapeos_app::device_notices::second_factor_words;
-use paapeos_app::passwords::PasswordError;
-use paapeos_app::second_factor::{Answer, SecondFactorError, SignIn, With};
+use paapeos_app::second_factor::{Answer, SignIn, With};
 use paapeos_core::events::{EventKind, SecondFactorChange};
-use paapeos_core::model::{time, Principal};
+use paapeos_core::model::time;
 use paapeos_core::session::{CodeSignIn, PasswordRefusal, SessionKind};
 use serde::Deserialize;
 
@@ -262,234 +265,6 @@ pub(crate) async fn api_code(State(state): State<Shared>, request: Request) -> R
         Err(CodeError::TooMany(wait)) => refused_a_program(&Refused::TooMany(wait)),
         Err(CodeError::Unavailable) => refused_a_program(&Refused::Unavailable),
     }
-}
-
-/// Who turns their own second factor on or off here: whoever may choose the
-/// password it goes with, and has one. The user and their session, which may
-/// be of an application on their own device: every step here takes the
-/// password, so a credential alone changes nothing.
-fn holder(state: &Shared, caller: &Caller) -> Result<(Principal, String), Box<Response>> {
-    let may = caller
-        .person_in_session()
-        .filter(|(who, _)| state.auth.may_choose_password(who, caller.first_day))
-        .and_then(|(who, session)| Some((who, session, state.auth.has_password(&who.name)?)));
-    match may {
-        Some((who, session, true)) => Ok((who.clone(), session.to_string())),
-        // It is asked after a password: that one comes first.
-        Some((_, _, false)) => Err(Box::new(Redirect::to(PASSWORD_PATH).into_response())),
-        None => Err(Box::new(none_here(state, caller, SECOND_FACTOR_PATH))),
-    }
-}
-
-/// The page as it stands now, with what is `wrong`.
-async fn drawn(
-    state: &Shared,
-    caller: &Caller,
-    headers: &HeaderMap,
-    (name, session): (&str, &str),
-    wrong: Option<Wrong>,
-) -> Response {
-    let cx = state.ctx(headers, caller, None);
-    let csrf = caller.csrf.as_deref().unwrap_or_default();
-    let offer = match state.auth.second_factor(name).await {
-        Ok(Some(standing)) => {
-            let markup = view::turn(&cx, name, csrf, &Stage::On(standing), wrong);
-            return answer(wrong, markup);
-        }
-        Ok(None) => state.auth.second_factor_offer(name, session),
-        Err(error) => Err(error),
-    };
-    let markup = match offer {
-        Ok(Some(offer)) => view::turn(&cx, name, csrf, &Stage::Key(&offer), wrong),
-        Ok(None) => {
-            let older = state.auth.applications_without_codes(name).await;
-            view::turn(&cx, name, csrf, &Stage::Password(&older), wrong)
-        }
-        Err(error) => {
-            eprintln!("paapeos-web: {error}");
-            let markup = view::unavailable(&cx);
-            return answer(Some(Wrong::Unavailable), markup);
-        }
-    };
-    answer(wrong, markup)
-}
-
-fn answer(wrong: Option<Wrong>, markup: maud::Html) -> Response {
-    let status = status_of(wrong, StatusCode::UNPROCESSABLE_ENTITY);
-    said_wait(wrong, (status, page(markup)).into_response())
-}
-
-/// `GET /second-factor`.
-pub(crate) async fn second_factor_page(
-    State(state): State<Shared>,
-    Extension(caller): Extension<Caller>,
-    headers: HeaderMap,
-) -> Response {
-    match holder(&state, &caller) {
-        Ok((who, session)) => drawn(&state, &caller, &headers, (&who.name, &session), None).await,
-        Err(elsewhere) => *elsewhere,
-    }
-}
-
-/// What a form of that page asks for.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub(crate) enum Step {
-    /// The key, by the password.
-    Password,
-    /// To turn it on, by the first code of the key.
-    On,
-    /// To turn it off, by the password and a code.
-    Off,
-}
-
-#[derive(Deserialize)]
-pub(crate) struct TurnForm {
-    #[serde(default)]
-    csrf: String,
-    step: Step,
-    #[serde(default)]
-    password: String,
-    #[serde(default)]
-    code: String,
-}
-
-/// `POST /second-factor`: one step of turning it on, or turns it off.
-pub(crate) async fn turn(
-    State(state): State<Shared>,
-    Extension(caller): Extension<Caller>,
-    peer: sso::Peer,
-    headers: HeaderMap,
-    Form(form): Form<TurnForm>,
-) -> Response {
-    if !from_this_site(&headers) || !caller.sent_the_form(&form.csrf) {
-        return expired(&state, &caller, &headers, SECOND_FACTOR_PATH);
-    }
-    let (who, session) = match holder(&state, &caller) {
-        Ok(who) => who,
-        Err(elsewhere) => return *elsewhere,
-    };
-    let (from, place) = place_of(&state, &headers, sso::peer_of(peer));
-    let device = match caller.via {
-        // As the list of devices calls it: an application says its version.
-        Via::Token => state.auth.device_of(&session).await,
-        _ => device_label(
-            headers
-                .get(header::USER_AGENT)
-                .and_then(|value| value.to_str().ok())
-                .unwrap_or_default(),
-        ),
-    };
-    let here = |what| Done::Here {
-        what,
-        device: &device,
-        from: &from,
-    };
-    let done = match form.step {
-        Step::Password => typed_password(&state, &who.name, &session, &form.password, &place).await,
-        Step::On => {
-            let on = state
-                .auth
-                .turn_on_second_factor(&who.name, &session, &form.code);
-            match on.await {
-                Ok(on) => {
-                    let told = here(SecondFactorChange::TurnedOn);
-                    tell_of_second_factor(&state, &who.name, told).await;
-                    let cx = state.ctx(&headers, &caller, None);
-                    return page(view::recovery_codes(&cx, &on.codes));
-                }
-                Err(SecondFactorError::Wrong) => Err(Wrong::Code),
-                Err(SecondFactorError::NotProved) => Err(Wrong::Late),
-                // The button pressed twice: the page says that it is on.
-                Err(SecondFactorError::AlreadyOn) => Ok(()),
-                Err(error) => Err(unavailable(&error)),
-            }
-        }
-        Step::Off => {
-            let off = turn_off(&state, &who.name, &form.password, &form.code, &place).await;
-            if off == Ok(true) {
-                let told = here(SecondFactorChange::TurnedOff);
-                tell_of_second_factor(&state, &who.name, told).await;
-            }
-            off.map(drop)
-        }
-    };
-    match done {
-        // Off: the list of devices, where this page is found, says it is done.
-        Ok(()) if form.step == Step::Off => {
-            Redirect::to(&crate::views::Said::Done.on("/sessions")).into_response()
-        }
-        Ok(()) => Redirect::to(SECOND_FACTOR_PATH).into_response(),
-        Err(wrong) => {
-            let whose = (who.name.as_str(), session.as_str());
-            drawn(&state, &caller, &headers, whose, Some(wrong)).await
-        }
-    }
-}
-
-fn unavailable(error: &SecondFactorError) -> Wrong {
-    eprintln!("paapeos-web: {error}");
-    Wrong::Unavailable
-}
-
-fn of_password(error: &PasswordError) -> Wrong {
-    match error {
-        PasswordError::TooMany { wait } => Wrong::TooMany(*wait),
-        _ => Wrong::Unavailable,
-    }
-}
-
-/// Shows `session` a key once the password of `name` was typed in it.
-async fn typed_password(
-    state: &Shared,
-    name: &str,
-    session: &str,
-    password: &str,
-    place: &str,
-) -> Result<(), Wrong> {
-    let right = state
-        .auth
-        .by_password(name, password, place, time::now_unix())
-        .await
-        .map_err(|error| of_password(&error))?;
-    if right.is_none() {
-        return Err(Wrong::Password);
-    }
-    match state.auth.begin_second_factor(name, session).await {
-        Ok(()) | Err(SecondFactorError::AlreadyOn) => Ok(()),
-        Err(error) => Err(unavailable(&error)),
-    }
-}
-
-/// Turns the one of `name` off, with their password and a code: whether there
-/// was one still.
-async fn turn_off(
-    state: &Shared,
-    name: &str,
-    password: &str,
-    code: &str,
-    place: &str,
-) -> Result<bool, Wrong> {
-    let right = state
-        .auth
-        .look_at_password(name, password, place, time::now_unix())
-        .await
-        .map_err(|error| of_password(&error))?;
-    let Some((person, _)) = right else {
-        return Err(Wrong::Password);
-    };
-    // Turned off meanwhile, by the server's command or in another tab.
-    let stands = state.auth.second_factor(name).await;
-    if stands.map_err(|error| unavailable(&error))?.is_none() {
-        state.auth.came_in(&person, place, 1);
-        return Ok(false);
-    }
-    if state.auth.check_code(&person, code, place).await?.is_none() {
-        return Err(Wrong::Code);
-    }
-    state.auth.came_in(&person, place, BOTH);
-    let off = state.auth.turn_off_second_factor(name, name).await;
-    Ok(off.map_err(|error| unavailable(&error))? == Some(true))
 }
 
 /// What was done to a second factor, and by whom.

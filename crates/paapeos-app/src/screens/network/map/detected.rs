@@ -423,9 +423,9 @@ fn moved(tx: &Texts<'_>, seen: &Seen<'_>, network: &SeenNetwork, one: &SeenMove)
     };
     vec![
         list(std::slice::from_ref(&one.device)),
-        Cell::text(when(one.at)),
         list(&one.from),
         list(&one.to),
+        Cell::text(when(one.at)),
     ]
 }
 
@@ -457,9 +457,9 @@ pub(super) fn blocks(tx: &Texts<'_>, seen: &Seen<'_>, now: u64) -> Vec<Block> {
             note: None,
             columns: columns(&[
                 "infra.name",
-                "map.moved.when",
                 "map.moved.from",
                 "map.moved.to",
+                "map.moved.when",
             ]),
             rows: moves,
         });

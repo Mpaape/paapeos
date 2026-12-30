@@ -31,6 +31,8 @@ mod example_app;
 mod provider;
 #[path = "support/test_dir.rs"]
 mod test_dir;
+#[path = "shell_browser/two_steps.rs"]
+mod two_steps;
 
 use base64::Engine as _;
 use std::io::{BufRead, BufReader, Read, Write};
@@ -6483,7 +6485,7 @@ fn an_invitation_offers_the_application_on_android_and_no_request_holds_its_secr
 struct WithAccounts {
     process: Child,
     /// Removed once the process has ended.
-    _dir: test_dir::TestDir,
+    dir: test_dir::TestDir,
     url: String,
 }
 
@@ -6497,16 +6499,24 @@ impl Drop for WithAccounts {
 impl WithAccounts {
     fn start(provider: &provider::Provider, people: &str) -> WithAccounts {
         let dir = test_dir::TestDir::new("paapeos-shell-accounts-");
+        WithAccounts::run(dir, |port, state| {
+            format!(
+                "[server]\nlisten = \"127.0.0.1:{port}\"\npublic_url = \"http://127.0.0.1:{port}\"\n\
+                 [state]\npath = {state}\n[auth]\nmode = \"oidc\"\n{}confirm = \"session\"\n{people}",
+                provider.section()
+            )
+        })
+    }
+
+    /// A server with the configuration that `text` gives for a port and for
+    /// the file of its state.
+    fn run(dir: test_dir::TestDir, text: impl FnOnce(u16, toml::Value) -> String) -> WithAccounts {
         let free = std::net::TcpListener::bind("127.0.0.1:0").expect("a port");
         let port = free.local_addr().expect("its address").port();
         drop(free);
         let state = toml::Value::String(dir.path().join("state.redb").display().to_string());
         let config = dir.path().join("config.toml");
-        let text = format!(
-            "[server]\nlisten = \"127.0.0.1:{port}\"\npublic_url = \"http://127.0.0.1:{port}\"\n\
-             [state]\npath = {state}\n[auth]\nmode = \"oidc\"\n{}confirm = \"session\"\n{people}",
-            provider.section()
-        );
+        let text = text(port, state);
         std::fs::write(&config, text).expect("the configuration");
         let process = Command::new(env!("CARGO_BIN_EXE_paaped"))
             .arg("--config")
@@ -6518,11 +6528,15 @@ impl WithAccounts {
             .expect("paaped starts");
         let server = WithAccounts {
             process,
-            _dir: dir,
+            dir,
             url: format!("http://127.0.0.1:{port}"),
         };
         eventually("the server", || get(port, "/healthz"));
         server
+    }
+
+    fn config(&self) -> PathBuf {
+        self.dir.path().join("config.toml")
     }
 }
 
@@ -7086,189 +7100,4 @@ fn walk_out_and_back(home: &mut Browser, size: (u32, u32)) {
         "the home again",
         "location.pathname === '/shell' && window.paapeosShell && paapeosShell.addDevice",
     );
-}
-
-/// Writes in a field as a keyboard does, in the place of what is there.
-fn write_in(browser: &mut Browser, field: &str, text: &str) {
-    browser.wait_for(
-        "the field",
-        &format!("document.readyState === 'complete' && document.querySelector('{field}')"),
-    );
-    browser.eval(&format!(
-        "(() => {{ const f = document.querySelector('{field}'); f.focus(); f.select(); }})()"
-    ));
-    browser.type_text(text);
-}
-
-/// Whoever is on the page signs out and is forgotten, then types the name
-/// and the password: the page asks for a code.
-fn sign_in_until_the_code(browser: &mut Browser, base: &str) {
-    browser.open(&format!("{base}/sessions"));
-    browser.click("forgetting", "form[action='/logout'] button[name=forget]");
-    browser.wait_for("the sign-in page", "location.pathname === '/login'");
-    write_in(browser, "input[name=name]", "ana");
-    write_in(browser, "#password", SECOND_PASSWORD);
-    browser.click("Sign in", ".acts .button.primary");
-    browser.wait_for(
-        "the code asked",
-        "location.pathname === '/login/code' && !location.search \
-         && document.readyState === 'complete' && document.querySelector('#code')",
-    );
-    let who = browser.eval("fetch('/api/v1/whoami').then(a => a.json()).then(a => !!a.name)");
-    assert_eq!(who, false, "nobody is signed in before the code");
-    // The browser says that it gave up the application's icon, when a page is
-    // left while it is read: this one is left as fast as it can be.
-    browser
-        .problems
-        .retain(|problem| !(problem.contains("from the Manifest") && problem.contains("/login?")));
-    browser.only_this_went_wrong("who is nobody yet", "/api/v1/whoami");
-}
-
-const SECOND_PASSWORD: &str = "a long walk home";
-
-/// The two-step verification of a user (ADR 90), from beginning to end, in
-/// Portuguese, on the shortest phone, on another and on a computer: turned
-/// on, asked after the password, a recovery code, turned off.
-#[test]
-fn a_second_factor_is_turned_on_asked_for_and_turned_off() {
-    let Ok(chromium) = std::env::var("PAAPEOS_SHELL_CHROMIUM") else {
-        eprintln!("skipped: PAAPEOS_SHELL_CHROMIUM is not set");
-        return;
-    };
-    let lab = Lab::start(None);
-    let base = &lab.url;
-    let mut browser = Browser::start(&chromium);
-    browser.speak("pt-BR");
-    // Remembered, as every way in but the token's asks for.
-    sign_in(&mut browser, base, &lab.members[0]);
-    browser.open(&format!("{base}/password"));
-    write_in(&mut browser, "#password", SECOND_PASSWORD);
-    browser.click("Save", ".acts .button.primary");
-    browser.wait_for("the password kept", "location.pathname !== '/password'");
-    // Whoever has a password finds the page in the search and in the menu.
-    browser.open(&format!("{base}/shell"));
-    browser.wait_for(
-        "the home",
-        "document.querySelector('#shell-data') && document.querySelector('#menu')",
-    );
-    let leads = browser.eval(
-        "JSON.parse(document.querySelector('#shell-data').textContent).actions \
-           .filter(a => a.id === 'second-factor').map(a => a.name).join() + ' / ' \
-         + (document.querySelector('#menu').content.querySelector('a[href=\"/second-factor\"]')?.textContent || '')",
-    );
-    assert_eq!(
-        leads,
-        "Verificação em duas etapas / Verificação em duas etapas"
-    );
-    for (width, height, phone) in [(360, 640, true), (390, 844, true), (1440, 900, false)] {
-        browser.emulate(width, height, phone, true);
-        walk_second_factor(&mut browser, base, (width, height, phone));
-    }
-}
-
-fn walk_second_factor(browser: &mut Browser, base: &str, size: (u32, u32, bool)) {
-    let (width, height, phone) = size;
-    let looks = |browser: &mut Browser, name: &str, title: &str, pressed: &str| {
-        browser.wait_for(
-            name,
-            &format!(
-                "document.querySelector('h1')?.textContent === '{title}' \
-                 && document.readyState === 'complete' \
-                 && !document.querySelector('.panel').getAnimations().length"
-            ),
-        );
-        assert_eq!(sticking_out(browser), "", "{name} at {width}");
-        if phone {
-            in_sight(browser, name, pressed, (width, height));
-        }
-        browser.shot(&format!("{width}x{height}-second-factor-{name}"));
-    };
-    let title = "Verificação em duas etapas";
-    // From the list of devices, as from the search and the menu.
-    browser.open(&format!("{base}/sessions"));
-    browser.click("the way there", "a[href='/second-factor']");
-    looks(browser, "password", title, ".acts .button.primary");
-    write_in(browser, "#password", SECOND_PASSWORD);
-    browser.click("go on", ".acts .button.primary");
-    browser.wait_for("the key", "document.querySelector('.line.groups code')");
-    looks(browser, "key", title, ".acts .button.primary");
-    let address = "document.querySelector('a[href^=\"otpauth:\"]')";
-    let seen = |what: &str| format!("getComputedStyle({what}).display !== 'none'");
-    assert_eq!(
-        browser.eval(&format!(
-            "[{}, {}]",
-            seen(address),
-            seen("document.querySelector('.zone > .well')")
-        )),
-        serde_json::json!([phone, !phone]),
-        "the way that this device can use"
-    );
-    let key = browser.eval("document.querySelector('.line.groups code').textContent");
-    let copied = browser.eval("document.querySelector('.named-line button').dataset.send");
-    assert_eq!(key, copied);
-    let address = browser.eval(&format!("{address}.href"));
-    let app = totp_rs::Totp::from_url(address.as_str().unwrap()).expect("an authenticator's");
-    let code = |later: u64| {
-        let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH);
-        app.generate(now.unwrap().as_secs() + later).to_string()
-    };
-    browser.nothing_went_wrong("turning it on");
-    // The sixth digit sends it.
-    write_in(browser, "#code", &code(0));
-    looks(
-        browser,
-        "recovery-codes",
-        "Códigos de recuperação",
-        ".acts > .button.primary",
-    );
-    let recovery = browser.eval("document.querySelector('.line.recovery code').textContent");
-    let recovery: Vec<String> = recovery
-        .as_str()
-        .unwrap()
-        .lines()
-        .map(str::to_owned)
-        .collect();
-    assert_eq!(recovery.len(), 10, "{recovery:?}");
-    assert_eq!(
-        browser
-            .eval("[...document.querySelectorAll('.halves button')].map(b => b.innerText.trim())"),
-        serde_json::json!(["Copiar", "Baixar"])
-    );
-    browser.nothing_went_wrong("the recovery codes");
-    browser.click("Done", ".acts > .button.primary");
-    browser.wait_for("home", "location.pathname !== '/second-factor'");
-
-    sign_in_until_the_code(browser, base);
-    looks(browser, "code", title, ".acts .button.primary");
-    write_in(browser, "#code", "BCDF-GHJK");
-    browser.click("Sign in", ".acts .button.primary");
-    browser.wait_for("what is wrong", "document.querySelector('.problem')");
-    looks(browser, "code-wrong", title, ".acts .button.primary");
-    browser.only_this_went_wrong("a wrong code", "/login/code");
-    // The one before was used: this is the next.
-    write_in(browser, "#code", &code(30));
-    browser.wait_for("signed in", "!location.pathname.startsWith('/login')");
-    browser.nothing_went_wrong("signing in with a code");
-
-    sign_in_until_the_code(browser, base);
-    browser.click("the recovery codes", ".acts a.button");
-    browser.wait_for("their page", "location.search === '?with=recovery'");
-    looks(browser, "recovery", title, ".acts .button.primary");
-    write_in(browser, "#code", &recovery[0].to_lowercase());
-    browser.click("Sign in", ".acts .button.primary");
-    browser.wait_for("signed in", "!location.pathname.startsWith('/login')");
-
-    browser.open(&format!("{base}/second-factor"));
-    looks(browser, "on", title, ".acts .button");
-    let said = browser.eval("document.querySelector('.zone').innerText");
-    let said = said.as_str().unwrap_or_default().to_owned();
-    assert!(
-        said.contains("Códigos de recuperação restantes: 9."),
-        "{said}"
-    );
-    write_in(browser, "#password", SECOND_PASSWORD);
-    write_in(browser, "#code", &recovery[1]);
-    browser.click("Turn off", "button[form='second-factor-form']");
-    browser.wait_for("the devices", "location.pathname === '/sessions'");
-    browser.nothing_went_wrong("turning it off");
 }

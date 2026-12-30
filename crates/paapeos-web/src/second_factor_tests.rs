@@ -38,18 +38,18 @@ pub(super) async fn send(server: &Router, cookie: &str, path: &str, fields: &str
 }
 
 /// One step of the page that turns it on and off, for the browser of `cookie`.
-async fn step(server: &Router, cookie: &str, fields: &str) -> Answer {
+pub(super) async fn step(server: &Router, cookie: &str, fields: &str) -> Answer {
     let csrf = csrf_in(&page(server, "/sessions", cookie).await.body);
     let fields = format!("csrf={csrf}&{fields}");
     send(server, cookie, "/second-factor", &fields).await
 }
 
-fn password_step(password: &str) -> String {
+pub(super) fn password_step(password: &str) -> String {
     format!("step=password&password={}", crate::percent_encode(password))
 }
 
 /// The address that the page of the key opens an authenticator app with.
-fn address_in(shown: &str) -> String {
+pub(super) fn address_in(shown: &str) -> String {
     let from = shown.find("otpauth://").expect("an address for the app");
     let end = shown[from..].find('"').unwrap();
     shown[from..from + end].replace("&amp;", "&")
@@ -73,12 +73,14 @@ pub(super) async fn turns_on(server: &Router, cookie: &str, password: &str) -> P
     }
 }
 
-fn recovery_in(shown: &str) -> Vec<String> {
-    let from = shown.find("<code>").expect("the recovery codes") + "<code>".len();
-    let end = shown[from..].find("</code>").unwrap();
-    let codes: Vec<String> = shown[from..from + end]
-        .lines()
-        .map(str::to_string)
+pub(super) fn recovery_in(shown: &str) -> Vec<String> {
+    let list = shown.split("<ul class=\"kept\">").nth(1);
+    let list = list.expect("the recovery codes").split("</ul>").next();
+    let codes: Vec<String> = list
+        .unwrap()
+        .split("<li>")
+        .skip(1)
+        .map(|one| one.trim_end_matches("</li>").to_string())
         .collect();
     assert_eq!(codes.len(), 10, "{shown}");
     codes
@@ -326,16 +328,22 @@ async fn told(server: &Router, cookie: &str) -> Vec<String> {
         .collect()
 }
 
+/// Whoever typed no password in this session: another device let it in.
 #[tokio::test]
 async fn it_is_turned_on_by_the_password_and_the_first_code() {
     let store = Arc::new(MemoryStore::default());
     let server = lab(&store).await;
     give(&server, "ana", GOOD).await;
-    let entered = types(&server, NEAR, "ana", GOOD).await;
-    let (cookie, _) = entered.cookie(auth::SESSION_COOKIE).unwrap();
+    let (operator, _) = sign_in(&server, OPERATOR, PHONE, true).await;
+    let home = Home::of(&server, &operator).await;
+    let [cookie, _, _] = let_in(&server, &home, "ana", serde_json::json!({})).await;
     let first = page(&server, "/second-factor", &cookie).await.body;
-    assert!(first.contains("The paapeOS applications need version"));
+    assert!(first.contains("Type your password to go on."), "{first}");
     assert!(first.contains("name=\"password\"") && !first.contains("otpauth"));
+    assert!(!first.contains("The paapeOS applications need version"));
+    // The yes alone asks for the password: nobody typed it here.
+    let yes = step(&server, &cookie, "step=begin").await;
+    assert_eq!(yes.location(), "/second-factor");
     // Neither without the password, nor with a wrong one.
     let skipped = step(&server, &cookie, "step=on&code=123456").await;
     assert_eq!(skipped.status, StatusCode::UNPROCESSABLE_ENTITY);
@@ -361,6 +369,9 @@ async fn it_is_turned_on_by_the_password_and_the_first_code() {
         "class=\"qr\"",
         "data-send=\"",
         "Open in the authenticator app",
+        // The field stays above the keyboard of a telephone.
+        "interactive-widget=resizes-content",
+        "autocomplete=\"one-time-code\"",
     ] {
         assert!(shown.contains(part), "{part}: {shown}");
     }
@@ -421,9 +432,13 @@ async fn it_is_turned_off_by_the_password_and_a_code() {
 #[tokio::test]
 async fn a_device_with_less_than_its_user_never_turns_it_on_or_off() {
     let as_a_member = serde_json::json!({"user": "me", "role": "member"});
-    for (why, how) in [
-        ("as a member", as_a_member),
-        ("on its first day", serde_json::json!({})),
+    for (why, how, said) in [
+        ("as a member", as_a_member, "less than your role"),
+        (
+            "on its first day",
+            serde_json::json!({}),
+            "On its first day a device does not change how you sign in.",
+        ),
     ] {
         let store = Arc::new(MemoryStore::default());
         let server = lab(&store).await;
@@ -432,15 +447,22 @@ async fn a_device_with_less_than_its_user_never_turns_it_on_or_off() {
         give(&server, "phone", GOOD).await;
         let [cookie, _, _] = let_in(&server, &home, "phone", how).await;
         let shown = page(&server, "/second-factor", &cookie).await;
-        assert_eq!(shown.status, StatusCode::SEE_OTHER, "{why}");
+        // Told, and never sent home without a word.
+        assert_eq!(shown.status, StatusCode::OK, "{why}");
+        for part in ["Not yet from this device", said, "value=\"prove\""] {
+            assert!(shown.body.contains(part), "{why}: {part}: {}", shown.body);
+        }
         for fields in [
+            "step=begin".to_string(),
             password_step(GOOD),
             "step=on&code=123456".to_string(),
             format!("step=off&code=123456&{}", &password_step(GOOD)[14..]),
         ] {
             let sent = step(&server, &cookie, &fields).await;
-            assert_eq!(sent.status, StatusCode::SEE_OTHER, "{why}");
-            assert_ne!(sent.location(), "/second-factor", "{why}");
+            assert!(sent.body.contains("Not yet from this device"), "{why}");
+            for secret in ["otpauth", "class=\"kept\""] {
+                assert!(!sent.body.contains(secret), "{why}: {}", sent.body);
+            }
         }
         let devices = page(&server, "/sessions", &cookie).await.body;
         assert!(!devices.contains("href=\"/second-factor\""), "{why}");

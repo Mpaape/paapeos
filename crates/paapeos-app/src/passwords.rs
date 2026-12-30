@@ -275,6 +275,18 @@ impl Passwords {
         self.confirms(who).is_some()
     }
 
+    /// The approval that the one of `who` was chosen under; `None` when it is
+    /// their own, or they have none.
+    ///
+    /// # Errors
+    ///
+    /// When the store cannot say.
+    pub async fn chosen_under(&self, who: Holder<'_>) -> Result<Option<String>, PasswordError> {
+        let kept = self.kept(who.name).await?;
+        let theirs = kept.filter(|kept| kept.generation == who.generation);
+        Ok(theirs.and_then(|kept| kept.came_of))
+    }
+
     /// Whether the one of `who` confirms who they are; `None` when they have
     /// none.
     #[must_use]

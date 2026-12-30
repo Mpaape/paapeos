@@ -50,22 +50,44 @@ asks for the password and saves a credential of this computer's own.
 
 With **Two-step verification** on, a password that somebody else knows does not
 open the server. After the right one, paapeOS asks for the code that an
-authenticator app shows: any app that reads such codes. It is yours alone, and off
-until you turn it on:
+authenticator app shows: any app that makes time-based codes (TOTP), and a
+password manager that makes them. It is yours alone, and off until you turn it on.
 
-1. Open **Two-step verification**: in the system's menu, in the search of the
-   home, under **Devices**, or at `/second-factor`, in a browser or in the
-   application. You need a password first, chosen in a browser.
-2. Type your password. The page names the version that the paapeOS applications
-   need: an older one says that your password was not accepted. Update first the
-   ones it lists.
-3. Add the key to the authenticator app: read the QR code with it; on the
-   telephone that has the app, choose **Open in the authenticator app**; or copy
-   the key.
-4. Type the code that the app shows. Nothing is on before that.
-5. Keep the ten **recovery codes** away from the telephone: **Copy** or, in a
-   browser, **Download**. They are shown this once. If you lose the telephone, choose **Use a
-   recovery code** when you sign in; each one works once.
+Right after you sign in, once, paapeOS asks whether you want it. **Later** goes on
+to the home, and you are not asked again: it is then in the control centre
+(**Turn on two steps**), in **Settings** under your name, under **Devices**, in the
+system's menu, in the search of the home and at `/second-factor`, in a browser or in
+the application.
+
+**On the telephone that has the authenticator app:**
+
+1. Choose **Turn on now**. If you typed your password less than five minutes ago to
+   sign in, it is not asked again.
+2. Choose **Open in the authenticator app**, accept the account there, copy the code
+   and come back.
+3. Type or paste the six digits. The last one sends them.
+4. Choose **Keep the codes** and send the ten recovery codes to a place away from the
+   telephone, then **Done**.
+
+Without such an app, the page says which kind is needed and opens the store.
+
+**On a computer:** choose **Turn on now**, read the QR code with the authenticator app
+of the telephone and type the six digits beside it; then **Save as a file** and
+**Done**. **Type the key by hand** has the key in letters.
+
+The **recovery codes** are shown this once. If you lose the telephone, choose **Use a
+recovery code** when you sign in; each one works once.
+
+If an application of paapeOS on one of your devices is too old to ask for a code, the
+page names it: update it first, or it says that your password was not accepted.
+
+When an app that you open with your account of paapeOS asks for a code and you have
+none, it leads to the same steps, and opens at the end.
+
+**"Not yet from this device"?** A device that another one let in does not change how you
+sign in on its first day, when you read the whole system. Type your password there and
+it goes on. Without a password, do it from the device the page names, or from this one
+after the hour it says; or have a password given on the server, with `paaped password`.
 
 To turn it off, open the same page and type your password and a code, or a
 recovery code. For new recovery codes, turn it off and on again.

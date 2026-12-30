@@ -821,7 +821,7 @@ paaped second-factor --user ana --off
 
 It is recorded as `second_factor.off` by `server`. Exit code `0` when it is off,
 also when it was off before; `1` for no such user, or no server running here. Only
-the user turns it on, in a browser at `/second-factor`.
+the user turns it on, at `/second-factor`, in a browser or in the application.
 
 ### `paaped approve [CODE] [--user NAME]`
 

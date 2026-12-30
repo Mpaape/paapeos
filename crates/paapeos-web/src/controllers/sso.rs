@@ -5,6 +5,7 @@
 
 use crate::auth::{fresh_secret, Caller, Known, OpenError, SessionCookie, Via};
 use crate::controllers::device::place_of;
+use crate::controllers::second_factor::offered_with;
 use crate::views::LoginProblem;
 use crate::{cookie_value, gate_view, page, safe_local_path, same_origin, Shared};
 use axum::extract::{ConnectInfo, Query, State};
@@ -414,6 +415,7 @@ pub(crate) async fn callback(
     // same-site navigation, which carries it.
     let next = safe_local_path(&signed_in.next);
     let next = crate::landing(&state, signed_in.principal.clone(), &next);
+    let next = offered_with(&state, &cookie, &signed_in.principal, next).await;
     let next = crate::reach::sent(&next);
     let cx = state.ctx(&headers, &caller, None);
     moving_on(
