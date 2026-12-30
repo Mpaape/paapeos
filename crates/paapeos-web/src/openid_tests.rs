@@ -4,7 +4,7 @@
 
 use super::connecting_tests::drawn;
 use super::password_tests::{give, page, types, GOOD, KEY, NEAR};
-use super::second_factor_tests::{send, turns_on, Phone};
+use super::second_factor_tests::{address_in, send, step, turns_on, Phone};
 use super::*;
 use base64::engine::general_purpose::STANDARD;
 use base64::Engine;
@@ -516,8 +516,15 @@ async fn without_a_second_factor_it_says_how_to_have_one() {
     let models = App::new(&server, "models", MODELS).await;
     let refused = opens(&server, &models.sends(&[]).url, &cookie).await;
     assert_eq!(refused.status, StatusCode::FORBIDDEN);
-    assert!(refused.body.contains("Two-step verification required"));
-    assert!(refused.body.contains("href=\"/second-factor\""));
+    // What it is for, and the step that turns it on, which comes back here.
+    for part in [
+        "Models opens only with a code from an authenticator app",
+        "action=\"/second-factor\"",
+        "name=\"next\" value=\"/openid/authorize?",
+        "value=\"begin\"",
+    ] {
+        assert!(refused.body.contains(part), "{part}: {}", refused.body);
+    }
 
     // An application that asks for none lets them in, and may want them to
     // sign in again after a while.
@@ -542,6 +549,39 @@ async fn without_a_second_factor_it_says_how_to_have_one() {
     let next = queried(to)["next"].clone();
     let on = page(&server, &next, &cookie).await;
     models.takes(away, &moves_on(&on)).await.unwrap();
+}
+
+/// It began in the application, and ends in it: the code that turns the second
+/// factor on is the one it asked for.
+#[tokio::test]
+async fn turning_it_on_ends_in_the_application_that_asked() {
+    let lab = Lab::new(FILE);
+    let server = lab.router(FILE);
+    let cookie = signed_in(&server, "ana").await;
+    let models = App::new(&server, "models", MODELS).await;
+    let away = models.sends(&[]);
+    let refused = opens(&server, &away.url, &cookie).await.body;
+    let next = refused.split("name=\"next\" value=\"").nth(1).unwrap();
+    let next = next.split('"').next().unwrap().replace("&amp;", "&");
+    let sent = |step: &str| format!("{step}&next={}", percent_encode(&next));
+    let yes = step(&server, &cookie, &sent("step=begin")).await;
+    let key = page(&server, yes.location(), &cookie).await.body;
+    let app = totp_rs::Totp::from_url(address_in(&key)).unwrap();
+    let code = app.generate(time::now_unix());
+    let wrong = step(&server, &cookie, &sent("step=on&code=000")).await;
+    assert_eq!(wrong.status, StatusCode::UNPROCESSABLE_ENTITY);
+    let on = step(&server, &cookie, &sent(&format!("step=on&code={code}"))).await;
+    assert!(on.body.contains("Continue to Models"), "{}", on.body);
+    let back = on.body.split(" data-ends").next().unwrap();
+    let back = back.rsplit("href=\"").next().unwrap().trim_end_matches('"');
+    let back = back.replace("&amp;", "&");
+    assert!(back.starts_with("/openid/authorize?"), "{back}");
+    let ends = page(&server, &back, &cookie).await;
+    for part in ["Two-step verification is on", "Signed in as Ana Souza"] {
+        assert!(ends.body.contains(part), "{part}: {}", ends.body);
+    }
+    let told = models.takes(away, &moves_on(&ends)).await.unwrap();
+    assert!(told.claims.auth_method_refs().is_some(), "with a code");
 }
 
 #[tokio::test]
@@ -796,14 +836,17 @@ async fn a_code_counts_for_the_second_factor_it_was_typed_with() {
     assert!(off.location().starts_with("/sessions"), "{}", off.body);
     let refused = opens(&server, &models.sends(&[]).url, &cookie).await;
     assert_eq!(refused.status, StatusCode::FORBIDDEN);
-    assert!(refused.body.contains("Two-step verification required"));
+    assert!(refused.body.contains("value=\"begin\""), "{}", refused.body);
     let silent = models.sends(&[("prompt", "none")]).url;
     let url = arrives(&server, &silent, &cookie).await;
     assert_eq!(queried(&url)["error"], "login_required");
 
-    // Turned on with another telephone: the code of the one before is not
-    // one of it.
+    // Turned on with another telephone: the code that did it is one of it, and
+    // the application asks for no second one.
     turns_on(&server, &cookie, GOOD).await;
+    models.enters(&cookie).await;
+    // A code of the one before is not.
+    openid.proved(session_of(&cookie), time::now_unix() - 30);
     let asked = opens(&server, &models.sends(&[]).url, &cookie).await;
     assert!(asked.location().starts_with("/openid/confirm?"));
 }

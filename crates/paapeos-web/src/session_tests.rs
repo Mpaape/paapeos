@@ -3211,3 +3211,5 @@ mod openid_tests;
 mod password_tests;
 #[path = "second_factor_tests.rs"]
 mod second_factor_tests;
+#[path = "two_steps_tests.rs"]
+mod two_steps_tests;
