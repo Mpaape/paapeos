@@ -268,7 +268,7 @@
       frame(box, small, on, lost);
       if (focus) { const same = [...box.querySelectorAll('button')].find(b => b.getAttribute('aria-label') === focus); if (same) same.focus({ preventScroll: true }); }
     }
-    box.set(f, heading(f), [f.mine.length > 1 ? t('of', { done: f.done, all: f.mine.length }) : '', f.rate && f.mine.some(live) ? left((f.all - f.sent) / f.rate) : ''].filter(Boolean).join(' · '));
+    box.set(f, heading(f), [f.mine.length > 1 ? t('of', { done: f.done, all: f.mine.length }) : '', f.mine.some(j => live(j) && j.waits) ? t('waits') : f.rate && f.mine.some(live) ? left((f.all - f.sent) / f.rate) : ''].filter(Boolean).join(' · '));
     if (!box.isConnected) P.mid.append(box);
   }
   F.drawJobs = draw;

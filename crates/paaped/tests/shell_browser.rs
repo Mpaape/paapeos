@@ -4670,6 +4670,79 @@ fn walk_files(browser: &mut Browser, base: &str, size: &str, phone: bool) {
     browser.nothing_went_wrong(&step("the files"));
 }
 
+/// A folder of more files than one page holds: in the order of their numbers,
+/// all chosen when all is asked for, to the trash and back; and files sent
+/// while there is no connection, which go when it is back.
+fn walk_many_files(browser: &mut Browser, base: &str, size: &str, phone: bool) {
+    const FILES: &str = "window.paapeosShell.files";
+    let holds = |many: usize| {
+        format!("{FILES}?.place.path === 'many' && {FILES}.state === 'ready' && {FILES}.total === {many}")
+    };
+    browser.open(&format!("{base}/shell"));
+    home(browser);
+    browser.eval(
+        "window.paapeosShell.openFiles({ kind: 'folder', source: 'my-files', path: 'many' })",
+    );
+    browser.wait_for("the folder", &holds(MANY_FILES));
+    assert_eq!(
+        browser.eval(&format!(
+            "{FILES}.entries.slice(0, 3).map(one => one.entry.name)"
+        )),
+        serde_json::json!(["photo 1.txt", "photo 2.txt", "photo 3.txt"]),
+        "{size}"
+    );
+    assert_eq!(browser.eval(&format!("{FILES}.entries.length")), 100);
+    if phone {
+        browser.eval(&format!("{FILES}.choose([], true)"));
+        browser.click("all of them", ".fx-all");
+    } else {
+        browser.eval("document.querySelector('.fx-scroll [data-id]').focus()");
+        browser.key("a", 65, 2);
+    }
+    browser.wait_for(
+        "all of them chosen",
+        &format!("{FILES}.sel.size === {MANY_FILES}"),
+    );
+    browser.eval(&format!("{FILES}.deeds({FILES}.chosen()).trash.run()"));
+    browser.wait_for("the empty folder", &holds(0));
+    browser.wait_for(
+        "the way back",
+        "document.querySelector('.fx-toast .glass-toast__action')",
+    );
+    browser.click("all of them back", ".fx-toast .glass-toast__action");
+    browser.wait_for("all of them again", &holds(MANY_FILES));
+
+    // No connection: each file waits for it, and none is given up.
+    browser.eval(
+        "(() => { const fetch = window.fetch, data = new DataTransfer(); \
+          window.connected = () => { window.fetch = fetch; dispatchEvent(new Event('online')); }; \
+          window.fetch = (what, how) => String(what).includes('files_upload_open') ? Promise.reject(new TypeError('no connection')) : fetch(what, how); \
+          for (const name of ['one', 'two', 'three']) data.items.add(new File([name], `sent ${name}.md`, { type: 'text/plain' })); \
+          document.querySelector('.fx-scroll').dispatchEvent(new DragEvent('drop', { bubbles: true, cancelable: true, dataTransfer: data })); })()",
+    );
+    browser.wait_for(
+        "that it waits",
+        &format!("document.querySelector('.fx-jobs')?.textContent.includes({FILES}.t('waits'))"),
+    );
+    std::thread::sleep(Duration::from_secs(2));
+    assert_eq!(
+        browser.eval("document.querySelectorAll('.fx-jobs li.failed').length"),
+        0,
+        "{size}"
+    );
+    browser.shot(&format!("{size}-files-5-waits"));
+    browser.eval("window.connected()");
+    browser.wait_for("the files that were sent", &holds(MANY_FILES + 3));
+    browser.eval(&format!(
+        "{FILES}.deeds({FILES}.entries.filter(one => one.entry.name.endsWith('.md'))).trash.run()"
+    ));
+    browser.wait_for("the folder as it was", &holds(MANY_FILES));
+    browser.nothing_went_wrong(&format!("{size}: many files"));
+}
+
+/// More than a page of a folder, which is 100.
+const MANY_FILES: usize = 130;
+
 #[test]
 fn the_files_are_one_window_that_changes_and_takes_back() {
     let Ok(chromium) = std::env::var("PAAPEOS_SHELL_CHROMIUM") else {
@@ -4685,6 +4758,7 @@ fn the_files_are_one_window_that_changes_and_takes_back() {
     ] {
         browser.emulate(width, height, phone, true);
         walk_files(&mut browser, &lab.url, size, phone);
+        walk_many_files(&mut browser, &lab.url, size, phone);
     }
 }
 
