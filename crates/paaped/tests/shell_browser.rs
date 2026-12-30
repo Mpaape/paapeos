@@ -5357,6 +5357,26 @@ fn a_network_nobody_described_is_drawn_as_it_measured_itself() {
             "{width}: placed without a cable: {said}"
         );
         assert_eq!(sticking_out(browser), "", "{width}");
+        // The list behind it says in words how sure each place is.
+        browser.eval("document.querySelector('#wins .on .lst').click()");
+        let list = "document.querySelector('#wins .on .tray.open')";
+        browser.wait_for("the list", list);
+        browser.wait_for("the list at rest", AT_REST);
+        let said = browser.eval(&format!("{list}.textContent"));
+        let said = said.as_str().expect("the words of the list");
+        for words in [
+            "Found on the network",
+            "Joined at the same point as",
+            "Not joined at the same point as",
+            "A switch that serves one device alone",
+            "Not known: it has no cable to measure",
+        ] {
+            assert!(said.contains(words), "{width}: no {words} in {said}");
+        }
+        browser.eval(&format!(
+            "[...{list}.querySelectorAll('*')].find(one => !one.children.length && one.textContent.trim() === 'Found on the network')?.scrollIntoView({{ block: 'start' }})"
+        ));
+        browser.shot(&format!("map-measured-list-{width}"));
         browser.nothing_went_wrong(&format!("the measured map at {width}"));
     }
 }
