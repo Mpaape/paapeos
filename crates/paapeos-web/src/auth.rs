@@ -47,6 +47,7 @@ use paapeos_app::device_login::{
     Poll, Redeemer, Redeeming, Waiting, Whom,
 };
 use paapeos_app::forward_auth::Passes;
+use paapeos_app::openid::OpenId;
 use paapeos_app::passwords::{
     Checked as CheckedPassword, Chosen, Holder, PasswordError, Passwords,
 };
@@ -872,6 +873,9 @@ pub struct Auth {
     /// The tickets and passes to the applications behind the reverse proxy
     /// (ADR 85), once the composition root adds them.
     pub(crate) passes: Option<Arc<Passes>>,
+    /// What the applications that sign people in with paapeOS are given
+    /// (ADR 85), once the composition root adds it.
+    pub(crate) openid: Option<Arc<OpenId>>,
     /// The passwords of users (ADR 89), once the composition root adds them.
     passwords: Option<Arc<Passwords>>,
     /// Their second factors (ADR 90): wherever passwords are, so that none is
@@ -911,6 +915,7 @@ impl Default for Auth {
             audit: None,
             command: Arc::default(),
             passes: None,
+            openid: None,
             passwords: None,
             second_factors: None,
             programs: Arc::default(),
@@ -1034,6 +1039,7 @@ impl Auth {
             roster: Arc::new(RwLock::new(roster)),
             media_playback: Arc::default(),
             passes: None,
+            openid: None,
             passwords: None,
             second_factors: None,
             programs: Arc::default(),
@@ -1502,6 +1508,13 @@ impl Auth {
     #[must_use]
     pub fn with_passes(mut self, store: Arc<dyn StateStore>, audit: Arc<dyn AuditLog>) -> Auth {
         self.passes = Some(Arc::new(Passes::new(store, audit)));
+        self
+    }
+
+    /// Signs people in to the applications of `[openid_provider]` (ADR 85).
+    #[must_use]
+    pub fn with_openid(mut self, openid: OpenId) -> Auth {
+        self.openid = Some(Arc::new(openid));
         self
     }
 

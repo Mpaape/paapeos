@@ -145,6 +145,22 @@ impl From<ProviderError> for TokenError {
     }
 }
 
+/// Whether `secret` may be the one of the application `id`: long, and of
+/// characters that no way of sending it changes.
+///
+/// # Errors
+///
+/// A sentence naming the application; never the secret.
+pub fn good_secret(id: &str, secret: &str) -> Result<(), String> {
+    let plain = |c: u8| c.is_ascii_alphanumeric() || matches!(c, b'-' | b'.' | b'_' | b'~');
+    if secret.len() >= SECRET_MIN && secret.bytes().all(plain) {
+        return Ok(());
+    }
+    Err(format!(
+        "openid_provider.clients.{id}.secret_file: the secret must have at least {SECRET_MIN} characters, only letters, digits and - . _ ~ (openssl rand -hex 32 makes one)"
+    ))
+}
+
 struct Code {
     grant: Grant,
     spent: bool,
@@ -199,12 +215,7 @@ impl OpenId {
         let mut digests = BTreeMap::new();
         for id in clients.clients.keys() {
             let secret = secrets.get(id).map_or("", |secret| secret.trim());
-            let plain = |c: u8| c.is_ascii_alphanumeric() || matches!(c, b'-' | b'.' | b'_' | b'~');
-            if secret.len() < SECRET_MIN || !secret.bytes().all(plain) {
-                return Err(format!(
-                    "openid_provider.clients.{id}.secret_file: the secret must have at least {SECRET_MIN} characters, only letters, digits and - . _ ~ (openssl rand -hex 32 makes one)"
-                ));
-            }
+            good_secret(id, secret)?;
             digests.insert(id.clone(), digest(secret));
         }
         Ok(OpenId {
