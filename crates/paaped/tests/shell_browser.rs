@@ -514,7 +514,8 @@ impl Browser {
                     "location.href + ' | ' + document.readyState + ' | ' \
                      + (document.querySelector('h1')?.textContent || 'no title') + ' | windows: ' \
                      + [...document.querySelectorAll('#wins>*')].map(w => w.innerText.slice(0, 80)).join(' / ') \
-                     + ' | focus: ' + (document.activeElement?.outerHTML || '').slice(0, 160)",
+                     + ' | focus: ' + (document.activeElement?.outerHTML || '').slice(0, 160) \
+                     + ' | DIAG running ' + window.motion?.running + ' frames ' + window.motion?.frames + ' now ' + Math.round(performance.timeOrigin + performance.now() - performance.timeOrigin) + ' ' + JSON.stringify((window.motion?.log || []).slice(-40))",
                 );
                 panic!("the page never showed {what} ({condition}): {there:?}");
             }
