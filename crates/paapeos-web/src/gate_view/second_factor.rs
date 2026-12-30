@@ -3,6 +3,7 @@
 
 use super::password::{minutes, secret_field};
 use super::{gate, lines, link, problem, sentence, Frame, Moon, Panel};
+use crate::auth::Via;
 use crate::controllers::second_factor::{CODE_PATH, SECOND_FACTOR_PATH};
 use crate::icons::icon;
 use crate::views::{lately, Ctx};
@@ -268,9 +269,11 @@ fn key(cx: &Ctx, offer: &Offer) -> Html {
     }
 }
 
-/// The recovery codes, this once.
+/// The recovery codes, this once. An application saves no file that a page
+/// makes: there they are copied.
 pub(crate) fn recovery_codes(cx: &Ctx, codes: &[String]) -> Html {
     let text = codes.join("\n");
+    let keeps_files = cx.caller.via != Via::Token;
     let panel = Panel {
         title: cx.t("second.codes"),
         close: None,
@@ -284,8 +287,10 @@ pub(crate) fn recovery_codes(cx: &Ctx, codes: &[String]) -> Html {
                 button type="button" class="button" hidden data-send=(text) data-how="copy" data-done=(cx.t("copy.done")) data-refused=(cx.t("copy.refused")) {
                     (icon("copy")) span { (cx.t("shell.copy")) }
                 }
-                button type="button" class="button" hidden data-keep=(text) data-file=(CODES_FILE) {
-                    (icon("download")) span { (cx.t("files.download")) }
+                @if keeps_files {
+                    button type="button" class="button" hidden data-keep=(text) data-file=(CODES_FILE) {
+                        (icon("download")) span { (cx.t("files.download")) }
+                    }
                 }
             }
             (link("/", cx.t("second.done"), true))

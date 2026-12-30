@@ -452,6 +452,63 @@ async fn a_device_with_less_than_its_user_never_turns_it_on_or_off() {
     assert_eq!(nobody.location(), "/login?next=/second-factor");
 }
 
+/// On a telephone the page is opened in the application: its user turns it on
+/// and off there with the password, as in a browser. No other program does.
+#[tokio::test]
+async fn an_application_of_its_user_turns_it_on_and_off() {
+    let store = Arc::new(MemoryStore::default());
+    let server = lab(&store).await;
+    give(&server, "ana", GOOD).await;
+    let hers = program(&server, "ana", GOOD).await.json();
+    let bearer = format!("Bearer {}", hers["access_token"].as_str().unwrap());
+    let owner = format!("Bearer {OPERATOR}");
+    let ask = |bearer: String, method: &'static str, path: &'static str, fields: String| {
+        let server = &server;
+        async move {
+            let headers = [("authorization", bearer.as_str()), FORM, HTTPS];
+            call_from(server, NEAR, method, path, &headers, &fields).await
+        }
+    };
+    let devices = ask(bearer.clone(), "GET", "/sessions", String::new()).await;
+    assert!(devices.body.contains("href=\"/second-factor\""));
+    assert!(
+        !devices.body.contains("href=\"/password\""),
+        "a page that takes nothing from an application"
+    );
+    let send = |fields: String| ask(bearer.clone(), "POST", "/second-factor", fields);
+    let wrong = send(format!("csrf=&{}", password_step("not this one"))).await;
+    assert_eq!(wrong.status, StatusCode::UNPROCESSABLE_ENTITY);
+    let asked = send(format!("csrf=&{}", password_step(GOOD))).await;
+    assert_eq!(asked.location(), "/second-factor", "{}", asked.body);
+    let shown = ask(bearer.clone(), "GET", "/second-factor", String::new()).await;
+    let app = Totp::from_url(address_in(&shown.body)).unwrap();
+    let code = app.generate(time::now_unix());
+    // The key is this session's: nobody else is shown it, nor turns it on.
+    let elsewhere = ask(
+        owner,
+        "POST",
+        "/second-factor",
+        format!("step=on&code={code}"),
+    )
+    .await;
+    assert_ne!(elsewhere.status, StatusCode::OK);
+    let on = send(format!("csrf=&step=on&code={code}")).await;
+    let recovery = recovery_in(&on.body);
+    assert!(on.body.contains("data-how=\"copy\""));
+    assert!(!on.body.contains("data-keep"), "it saves no such file");
+    waits(&server).await;
+    let entered = types(&server, NEAR, "ana", GOOD).await;
+    assert!(entered.cookie(auth::SESSION_COOKIE).is_none());
+    let password = crate::percent_encode(GOOD);
+    let off = format!("csrf=&step=off&password={password}&code={}", recovery[0]);
+    let off = send(off).await;
+    assert_eq!(off.status, StatusCode::SEE_OTHER, "{}", off.body);
+    let entered = types(&server, NEAR, "ana", GOOD).await;
+    let (cookie, _) = entered.cookie(auth::SESSION_COOKIE).expect("off");
+    let told = told(&server, &cookie).await;
+    assert!(told[0].contains("paapeOS Android"), "{told:?}");
+}
+
 #[tokio::test]
 async fn an_undone_device_takes_the_second_factor_it_turned_on_with_it() {
     let store = Arc::new(MemoryStore::default());

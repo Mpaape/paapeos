@@ -74,8 +74,9 @@ pub(crate) struct PageInput<'a> {
     /// What the shell does about other devices and people (ADR 86): `None`
     /// where no browser session asks.
     pub devices: Option<Devices>,
-    /// Whether they have a password, where they may choose one from this
-    /// session (ADR 89): the search and the menu lead to its page.
+    /// Whether they have a password, where they may choose one with all that
+    /// this session has (ADR 89): the search and the menu lead to its page,
+    /// and to that of the second factor.
     pub password: Option<bool>,
     /// The person's preferences, as the API serves them.
     pub prefs: serde_json::Value,
@@ -564,7 +565,10 @@ pub(crate) fn render(input: &PageInput<'_>) -> Html {
         }
     }
     if let Some(has) = input.password {
-        actions.push(json!({ "id": "password", "icon": "arrow", "name": tx.t(password_key(has)), "words": "password change create senha alterar criar contraseña cambiar crear" }));
+        // An application is not where a password is chosen.
+        if !input.bearer {
+            actions.push(json!({ "id": "password", "icon": "arrow", "name": tx.t(password_key(has)), "words": "password change create senha alterar criar contraseña cambiar crear" }));
+        }
         // It is asked after the password: whoever has none has nothing here.
         if has {
             actions.push(json!({ "id": "second-factor", "icon": "arrow", "name": tx.t("second.title"), "words": "two factor step verification authenticator 2fa duas etapas fator autenticação autenticador dos pasos verificación" }));
@@ -749,7 +753,9 @@ pub(crate) fn render(input: &PageInput<'_>) -> Html {
                             a role="menuitem" href="/sessions" { span { (tx.t("sessions.title")) } (line("arrow")) }
                             a role="menuitem" href="/device" { span { (tx.t("device.approve_title")) } (line("arrow")) }
                             @if let Some(has) = input.password {
-                                a role="menuitem" href="/password" { span { (tx.t(password_key(has))) } (line("arrow")) }
+                                @if !input.bearer {
+                                    a role="menuitem" href="/password" { span { (tx.t(password_key(has))) } (line("arrow")) }
+                                }
                                 @if has {
                                     a role="menuitem" href="/second-factor" { span { (tx.t("second.title")) } (line("arrow")) }
                                 }

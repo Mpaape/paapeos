@@ -399,6 +399,22 @@ impl Caller {
             .is_some_and(|principal| principal.role.for_people())
     }
 
+    /// The person behind a request and the session it came with: of their
+    /// browser, or of an application on a device of their own (ADR 44). A
+    /// program that acts for somebody has none.
+    pub(crate) fn person_in_session(&self) -> Option<(&Principal, &str)> {
+        let person = self.principal.as_ref().filter(|_| self.is_person())?;
+        let own = self.via == Via::Session || self.kind == Some(ActorKind::Person);
+        Some((person, self.session.as_deref().filter(|_| own)?))
+    }
+
+    /// Whether a form that sent `csrf` is the caller's own. No page of another
+    /// site has a browser add the credential of an application, as it does a
+    /// cookie: that one needs nothing more.
+    pub(crate) fn sent_the_form(&self, csrf: &str) -> bool {
+        self.via == Via::Token || self.csrf_matches(csrf)
+    }
+
     /// Who asks, for the use cases that decide whose own things a caller
     /// reads (ADR 31). A caller of no known kind is never a person.
     #[must_use]

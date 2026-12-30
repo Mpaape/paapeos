@@ -54,7 +54,8 @@ authenticator app shows: any app that reads such codes. It is yours alone, and o
 until you turn it on:
 
 1. Open **Two-step verification**: in the system's menu, in the search of the
-   home, under **Devices**, or at `/second-factor`. You need a password first.
+   home, under **Devices**, or at `/second-factor`, in a browser or in the
+   application. You need a password first, chosen in a browser.
 2. Type your password. The page names the version that the paapeOS applications
    need: an older one says that your password was not accepted. Update first the
    ones it lists.
@@ -62,8 +63,8 @@ until you turn it on:
    telephone that has the app, choose **Open in the authenticator app**; or copy
    the key.
 4. Type the code that the app shows. Nothing is on before that.
-5. Keep the ten **recovery codes** away from the telephone: **Copy** or
-   **Download**. They are shown this once. If you lose the telephone, choose **Use a
+5. Keep the ten **recovery codes** away from the telephone: **Copy** or, in a
+   browser, **Download**. They are shown this once. If you lose the telephone, choose **Use a
    recovery code** when you sign in; each one works once.
 
 To turn it off, open the same page and type your password and a code, or a

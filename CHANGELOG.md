@@ -60,6 +60,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - On a computer the cursor waits in the first field of the sign-in pages.
 - **On Android, the application opened again no longer stays on Connecting.** When the server answered before the window was up, the page that waits took the place of the home, and stayed until the application was closed.
 - On Android, going back closes a list that was opened while the home was still loading. It left the application.
+- **The applications no longer offer Create password or Change password**, which answered there that the page had expired: a password is chosen in a browser.
 - A group containing only an app opens it directly when its section would only repeat the same destination or list that app. Sections with their own content keep their shortcut.
 - On phones, an app's linked results with two values and an action fit in individual rows. The action stays in reach and the navigation labels stay on one line.
 
@@ -70,6 +71,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Attempts with names of nobody, from a few hundred addresses, no longer shut everybody out for ten minutes, and never take away the count of a user.
 - A page of another site can no longer spend a visitor's attempts at a password.
 - A device is not let in when its approval cannot be noted, since it could not be undone later. It is told to try again, and an invitation is not spent.
+- A message with an unknown field can no longer cut the desktop application off from the system's vault on Linux: `zbus` 5.19.2 ([RUSTSEC-2026-0724](https://rustsec.org/advisories/RUSTSEC-2026-0724)).
 - The first attempt with a name of nobody after a start no longer takes longer than the others.
 
 ## [0.18.1] - 2026-12-25

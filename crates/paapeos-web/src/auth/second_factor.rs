@@ -130,6 +130,12 @@ impl Auth {
         Ok(on)
     }
 
+    /// What the device of `session` is called; empty when it has ended.
+    pub(crate) async fn device_of(&self, session: &str) -> String {
+        let record = self.record_of(session).await;
+        record.map_or_else(String::new, |record| record.device)
+    }
+
     /// Whether `typed` is a code of `person`, typed from `place`: counted
     /// among the attempts at their password before it is looked at.
     pub(crate) async fn check_code(

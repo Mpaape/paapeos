@@ -30,7 +30,9 @@ Since ADR 89 a name and a password open the server from anywhere it is reached. 
 
 At `/second-factor`, from Devices, from the page of the password, from the system's menu and from the search. Only a session that may choose the password may (ADR 89: the whole role of its user, not on its first day when it reads the whole system), and **the password is typed there first, whenever the person signed in**: what it opens lasts five minutes. The page then has the QR code, the key in groups of four with a button that copies it, and on a telephone, whose owner cannot read their own screen, a button that opens the same `otpauth://` address in the authenticator app. Nothing is on before a code made from that key was typed.
 
-Then ten **recovery codes** are shown, this once, with buttons to copy them and to keep them in a file. Each signs its user in once, in the place of a code: they are for a lost telephone.
+It is done in a browser or in an application on a device of the user's own (2026-12-30): who signs in from a telephone has the page in the application. There the button hands the key to the authenticator app through the system, which only a page of paapeOS may ask for, never one of a service. An application's credential gives nothing by itself, since every step takes the password; for the same reason the page of the password, which may ask for none, stays in the browser, and the applications do not offer it. A program that acts for somebody has neither.
+
+Then ten **recovery codes** are shown, this once, with buttons to copy them and, in a browser, to keep them in a file (the applications save no file that a page makes). Each signs its user in once, in the place of a code: they are for a lost telephone.
 
 ### At sign-in
 

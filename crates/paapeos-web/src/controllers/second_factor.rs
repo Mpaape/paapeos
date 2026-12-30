@@ -2,11 +2,11 @@
 //! password, the same for a program, and the page where it is turned on and
 //! off.
 
-use crate::auth::{device_label, Caller, CodeError, Collected, SessionCookie, CODE_COOKIE};
+use crate::auth::{device_label, Caller, CodeError, Collected, SessionCookie, Via, CODE_COOKIE};
 use crate::controllers::device::{from_this_site, inside_of, origin_of, place_of, with_cookie};
 use crate::controllers::pages::expired;
 use crate::controllers::password::{
-    chooser, collected_by_a_program, let_in, none_here, open_session, refusal, refused_a_program,
+    collected_by_a_program, let_in, none_here, open_session, refusal, refused_a_program,
     sent_as_json, Refused, PASSWORD_PATH,
 };
 use crate::controllers::session::{entrance, Entrance};
@@ -259,9 +259,12 @@ pub(crate) async fn api_code(State(state): State<Shared>, request: Request) -> R
 }
 
 /// Who turns their own second factor on or off here: whoever may choose the
-/// password it goes with, and has one. The user and their session.
+/// password it goes with, and has one. The user and their session, which may
+/// be of an application on their own device: every step here takes the
+/// password, so a credential alone changes nothing.
 fn holder(state: &Shared, caller: &Caller) -> Result<(Principal, String), Box<Response>> {
-    let may = chooser(caller)
+    let may = caller
+        .person_in_session()
         .filter(|(who, _)| state.auth.may_choose_password(who, caller.first_day))
         .and_then(|(who, session)| Some((who, session, state.auth.has_password(&who.name)?)));
     match may {
@@ -353,7 +356,7 @@ pub(crate) async fn turn(
     headers: HeaderMap,
     Form(form): Form<TurnForm>,
 ) -> Response {
-    if !from_this_site(&headers) || !caller.csrf_matches(&form.csrf) {
+    if !from_this_site(&headers) || !caller.sent_the_form(&form.csrf) {
         return expired(&state, &caller, &headers, SECOND_FACTOR_PATH);
     }
     let (who, session) = match holder(&state, &caller) {
@@ -361,12 +364,16 @@ pub(crate) async fn turn(
         Err(elsewhere) => return *elsewhere,
     };
     let (from, place) = place_of(&state, &headers, sso::peer_of(peer));
-    let device = device_label(
-        headers
-            .get(header::USER_AGENT)
-            .and_then(|value| value.to_str().ok())
-            .unwrap_or_default(),
-    );
+    let device = match caller.via {
+        // As the list of devices calls it: an application says its version.
+        Via::Token => state.auth.device_of(&session).await,
+        _ => device_label(
+            headers
+                .get(header::USER_AGENT)
+                .and_then(|value| value.to_str().ok())
+                .unwrap_or_default(),
+        ),
+    };
     let here = |what| Done::Here {
         what,
         device: &device,

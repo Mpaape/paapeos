@@ -323,6 +323,7 @@ fn needs_the_cookie(path: &str) -> bool {
     matches!(
         path,
         "/login"
+            | CODE_PATH
             | DEVICE_LOGIN_PATH
             | ADMINISTRATOR_PATH
             | "/login/sso"

@@ -2,7 +2,7 @@
 //! page, the same for a program, and the page where a user chooses theirs.
 
 use crate::auth::{
-    device_hint, device_label, Caller, Collected, OpenError, SessionCookie, PASSWORD_FRESH,
+    device_hint, device_label, Caller, Collected, OpenError, SessionCookie, Via, PASSWORD_FRESH,
 };
 use crate::controllers::device::{from_this_site, inside_of, no_longer_waits, origin_of, place_of};
 use crate::controllers::pages::expired;
@@ -437,10 +437,12 @@ pub(crate) struct PageQuery {
 }
 
 /// The user of a request who may choose a password here: signed in with a
-/// session of their own, not a program that acts for somebody.
+/// session of their own in a browser, not a program, which this page asks for
+/// no password when it was just let in.
 pub(crate) fn chooser(caller: &Caller) -> Option<(&Principal, &str)> {
     let principal = caller.principal.as_ref().filter(|_| caller.is_person())?;
-    Some((principal, caller.session.as_deref()?))
+    let session = caller.session.as_deref();
+    Some((principal, session.filter(|_| caller.via == Via::Session)?))
 }
 
 /// How the page is drawn for `caller`: whether they have a password, and

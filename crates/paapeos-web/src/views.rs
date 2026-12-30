@@ -623,11 +623,14 @@ pub(crate) fn sessions(cx: &Ctx, auth: &Auth, list: &SessionList) -> Html {
             p { a class="button" href="/device" { (icon("devices")) span { (cx.t("device.approve_title")) } } }
         }
         // Theirs alone, where they may: not a program that acts for them.
-        @if let Some(has) = cx.caller.principal.as_ref()
-            .filter(|who| cx.caller.is_person() && auth.may_choose_password(who, cx.caller.first_day))
-            .and_then(|who| auth.has_password(&who.name))
+        @if let Some(has) = cx.caller.person_in_session()
+            .filter(|(who, _)| auth.may_choose_password(who, cx.caller.first_day))
+            .and_then(|(who, _)| auth.has_password(&who.name))
         {
-            p { a class="button" href="/password" { (icon("key")) span { (cx.t(if has { "password.change" } else { "password.create" })) } } }
+            // An application is not where a password is chosen.
+            @if cx.caller.via == crate::Via::Session {
+                p { a class="button" href="/password" { (icon("key")) span { (cx.t(if has { "password.change" } else { "password.create" })) } } }
+            }
             @if has {
                 p { a class="button" href="/second-factor" { (icon("phone")) span { (cx.t("second.title")) } } }
             }
