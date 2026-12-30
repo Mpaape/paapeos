@@ -7,6 +7,25 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- **Two-step verification is offered once, right after signing in** ([how](docs/how-to/sign-in-on-a-new-device.md#with-a-code-of-an-authenticator-app-too), [ADR 90](docs/adr/0090-a-second-factor.md)), and is one path from there: on a telephone, one button hands the key to the authenticator app, the cursor waits in the field on the way back, a pasted code is taken and the sixth digit sends it; on a computer, a large QR code with the field beside it. **Later** is one tap, and nobody is asked twice.
+- The control centre turns two-step verification on and shows when it is on, and **Devices** says how it stands.
+- When no authenticator app is on the telephone, the page says which kind is needed and opens the system's store.
+- The recovery codes are kept with one button: the share sheet of a telephone, a file on a computer.
+- The application for Android says at once that no authenticator app is installed, raises the keyboard when you come back from it, pastes the code you copied and shares the recovery codes.
+
+### Changed
+
+- The password is not asked again to turn two-step verification on when you typed it in the same session, to sign in, less than five minutes ago.
+- An app that you sign in to with your account of paapeOS and that asks for a code leads whoever has none through turning it on, and opens at the end, without a second code.
+- A user without a password chooses one on the way to two-step verification, and goes on without typing it again.
+- **Breaking (Rust API):** `SecondFactors::begin` takes when the password was typed, beside the present time.
+
+### Fixed
+
+- A device that may not turn two-step verification on yet says why, and what to do now: it used to open the home without a word.
+
 ## [0.21.0] - 2026-12-30
 
 An explorer of files: one window with the tree of the shared folders, small

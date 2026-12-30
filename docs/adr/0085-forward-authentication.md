@@ -226,8 +226,9 @@ the guide gives settings that do, and says to try them.
 
 4. **A code of an authenticator app, by default.** An application may ask for none
    (`second_factor = false`), and after how long it is asked again
-   (`ask_again_hours`). Who has no second factor does not enter, and is told how
-   to turn it on. When it was last typed is kept in memory, by session: a restart
+   (`ask_again_hours`). Who has no second factor does not enter, and turns it on
+   there (ADR 90): the code that turns it on is the one the application asks for,
+   and it opens at the end. When a code was last typed is kept in memory, by session: a restart
    asks again. So does a browser that signed out and was opened again with its
    button (ADR 86), and a second factor that was turned off or changed since. An
    application may ask for more (`max_age`, `prompt=login`), never for less.
