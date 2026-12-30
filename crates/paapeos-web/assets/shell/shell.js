@@ -2997,7 +2997,7 @@
     const items = [];
     const add = (label, fn) => items.push([label, fn]);
     if (key) {
-      if (!ED) add(T.open, () => S.activate(el, el));
+      if (!ED) add(T.open, () => el.matches('.sv') ? el.click() : S.activate(el, el));
       const a = S.prefs().arrangement || {};
       const docked = $$('#dock > .di.mv[data-key]').some(d => d.dataset.key === key);
       if (docked) add(T.unpin, () => change(x => { x.dock = x.dock.filter(k => k !== key); }));
@@ -3059,7 +3059,7 @@
     list[0].focus();
   }
   os.addEventListener('contextmenu', e => {
-    const el = e.target.closest('[data-key].gi, [data-key].di, [data-group].hi, [data-group].rail');
+    const el = e.target.closest('[data-key].gi, [data-key].sv, [data-key].di, [data-group].hi, [data-group].rail');
     if (!el) return;
     e.preventDefault();
     openMenu(el);

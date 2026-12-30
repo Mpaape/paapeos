@@ -54,7 +54,8 @@ counts each thing it watches.
 ## Consequences
 
 - The launcher of a server with sixty things has about twenty icons in two shelves, and one entry for the rest.
-- A program that a person opens every day by its own page needs one line from the operator, or one drag.
+- A program that a person opens every day by its own page needs one line from the operator, or one choice in its menu: the dock,
+  or a group.
 - `App`, `ServiceInfo`, `ServiceEntry` and `AppEntry` have a member `place`, `Target` has `network`, and `Figure` has
   `map`. A client that does not know them reads the rest: a figure of an unknown kind is not drawn, and the list under
   it is the same content.

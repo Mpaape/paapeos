@@ -222,7 +222,9 @@ url = "http://192.0.2.20:32400"
 place = "everyday"   # or system, tools, hidden
 ```
 
-What you arranged by hand on your home screen stays where you put it.
+What you arranged by hand on your home screen stays where you put it. A tool
+goes to the dock or to a group from its menu, by a right click, Shift F10 or a
+long press.
 
 ## The network
 

@@ -1036,6 +1036,24 @@ fn walk(browser: &mut Browser, base: &str, size: &str, phone: bool) {
         "the window of the tools",
         "document.querySelectorAll('#wins .sv').length > 10",
     );
+    // One that is used every day goes to the dock by its menu, and out of it.
+    let docked = "document.querySelector('#dock .di.mv[data-key^=\"svc:\"]')";
+    for (from, word, then) in [
+        ("#wins .sv[data-key^='svc:']", "pin", docked.to_string()),
+        (
+            "#dock .di.mv[data-key^='svc:']",
+            "unpin",
+            format!("!{docked}"),
+        ),
+    ] {
+        browser.eval(&format!(
+            "document.querySelector(\"{from}\").dispatchEvent(new MouseEvent('contextmenu', {{ bubbles: true, cancelable: true }}))"
+        ));
+        browser.eval(&format!(
+            "[...document.querySelectorAll('#layers .cm [role=menuitem]')].find(b => b.textContent === JSON.parse(document.getElementById('shell-data').textContent).texts.{word}).click()"
+        ));
+        browser.wait_for(&format!("a tool after {word}"), &then);
+    }
     browser.nothing_went_wrong(&format!("{size}: All apps"));
 
     // Health, then notifications: each a layer of the bar.
@@ -3500,8 +3518,15 @@ fn walk_home(browser: &mut Browser, base: &str) {
     );
 
     // A group opens in the place of the groups, and Escape closes it.
-    let group = "[...document.querySelectorAll('#pages [data-group]')].find(g => document.getElementById('group-' + g.dataset.group).content.querySelectorAll('.gi').length > 1 && g.getBoundingClientRect().right < innerWidth / 2)";
-    browser.eval(&format!("window.tile = {group}; window.tile.focus()"));
+    // Most hold one app and open it: this one has several, on whichever page.
+    let group = "[...document.querySelectorAll('#pages [data-group]')].find(g => document.getElementById('group-' + g.dataset.group).content.querySelectorAll('.gi').length > 1)";
+    browser.eval(&format!(
+        "window.tile = {group}; window.tile.scrollIntoView({{ behavior: 'instant', block: 'nearest', inline: 'center' }}); window.tile.focus({{ preventScroll: true }})"
+    ));
+    browser.wait_for(
+        "its page",
+        "(r => r.left >= 0 && r.right < innerWidth / 2 + 80)(window.tile.getBoundingClientRect())",
+    );
     browser.enter();
     browser.wait_for("the group", "document.querySelector('#layers .pop .gi')");
     browser.wait_for("the group at rest", AT_REST);
