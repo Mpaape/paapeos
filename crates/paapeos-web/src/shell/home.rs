@@ -226,12 +226,35 @@ const DOCK_OWN: usize = 10;
 /// The most things the ring tells apart; past them, a piece is a group.
 const RING_MAX: usize = 60;
 
+/// The places of every day, as indices into `items`: each app where its
+/// section is, and what is of none last.
+fn every_day(items: &[Item], groups: &[Group]) -> Vec<usize> {
+    let all = items.iter().enumerate();
+    let on = all.filter(|(_, item)| item.stand == Stand::On(Shelf::Everyday));
+    let mut places: Vec<usize> = on.map(|(i, _)| i).collect();
+    places.sort_by_key(|i| {
+        let of = |id: &String| groups.iter().position(|group| &group.id == id);
+        items[*i]
+            .section
+            .as_ref()
+            .and_then(of)
+            .unwrap_or(usize::MAX)
+    });
+    places
+}
+
 impl Home {
-    /// The places of every day, but those taken off the home screen.
+    /// The places of every day, in the order of their shelf, as indices into
+    /// `items`.
+    pub(crate) fn every_day(&self) -> Vec<usize> {
+        every_day(&self.items, &self.groups)
+    }
+
+    /// The same, but for those taken off the home screen.
     pub(crate) fn today(&self) -> impl Iterator<Item = &Item> {
-        let all = self.items.iter().enumerate();
-        all.filter(|(i, item)| item.stand == Stand::On(Shelf::Everyday) && !self.hidden.contains(i))
-            .map(|(_, item)| item)
+        let all = self.every_day().into_iter();
+        all.filter(|i| !self.hidden.contains(i))
+            .map(|i| &self.items[i])
     }
 
     /// The groups the home shows, page by page.
@@ -931,16 +954,12 @@ pub(crate) fn build(src: &Sources<'_>, arrangement: &Arrangement) -> Home {
         .iter()
         .filter_map(|key| items.iter().position(|i| &i.key == key))
         .collect();
-    let everyday: Vec<usize> = items
-        .iter()
-        .enumerate()
-        .filter(|(i, item)| {
-            item.stand == Stand::On(Shelf::Everyday)
-                && !hidden.contains(i)
-                && !dock.contains(i)
-                && !arrangement.undocked.contains(&item.key)
+    let everyday: Vec<usize> = every_day(&items, &groups)
+        .into_iter()
+        .filter(|i| {
+            let off = arrangement.undocked.contains(&items[*i].key);
+            !off && !hidden.contains(i) && !dock.contains(i)
         })
-        .map(|(i, _)| i)
         .take(DOCK_OWN)
         .collect();
     Home {
