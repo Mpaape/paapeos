@@ -585,14 +585,28 @@ Your own messages ([ADR 26](../adr/0026-smart-home-actions-and-private-messages.
 - `paapeos messages read <inbox> <conversation> [--message ID]`: marks it read, up to that message or its newest.
 - `paapeos messages reply <inbox> <conversation> (--text TEXT | --text-file FILE) [--yes]`: sends as you; asks first. Refused in an encrypted conversation.
 
-### `paapeos files [ls|find|get]`
+### `paapeos files [ls|find|get|put|uploads|mkdir|rename|mv|cp|stop|rm|trash|restore|erase|recent|thumb]`
 
-Your folders and the ones shared with you, read only ([ADR 36](../adr/0036-files.md)): the sources whose `options.person` is your name or whose `options.readers` names you. Nobody else's are ever shown, operators included, and someone else's answers exactly as one that does not exist. Needs your own token or `paapeos login`. The terminal interface shows your roots as the **files** tab. `--json` prints the data as the server sent it.
+Your folders and the ones shared with you ([ADR 36](../adr/0036-files.md)): the sources whose `options.person` is your name or whose `options.readers` names you. Nobody else's are ever shown, operators included, and someone else's answers exactly as one that does not exist. Needs your own token or `paapeos login`. The terminal interface shows your roots as the **files** tab. `--json` prints the data as the server sent it.
 
 - `paapeos files` or `paapeos files ls`: your roots, yours first, then the shared ones; a source that did not answer says so.
 - `paapeos files ls <source>[:<path>] [--offset N]`: one page of a folder (100 entries), folders first: a name, an icon and when it changed. Names with a line break or other control characters are shown escaped.
 - `paapeos files find <text>`: files and folders whose name contains the text, case ignored, within the server's limits of depth, entries, results and time; it says when it stopped early.
-- `paapeos files get <source>:<path> [-o FILE|-] [--force]`: downloads one file, a piece at a time, to its own name in this folder, to `FILE`, or to the standard output with `-`. An existing file is never overwritten without `--force`, a name that starts with a dot needs `-o`, and a download the server cut is removed, never left as if it were whole.
+- `paapeos files get <source>:<path> [-o FILE|-] [--force]`: downloads one file, a piece at a time, to its own name in this folder, to `FILE`, or to the standard output with `-`. An existing file is never overwritten without `--force`, a name that starts with a dot needs `-o`, and a download the server cut is removed, never left as if it were whole. `--offset BYTES` and `--length BYTES` download only a part of it.
+
+What changes something ([ADR 93](../adr/0093-writing-files.md)) needs the source's `writers` to let you do it ([who writes](adapters.md#who-writes)); otherwise the command says which option would. Nothing is replaced unless you say so: `--if-exists keep-both` takes the next free name, `--if-exists replace` sends what is there to the trash.
+
+- `paapeos files put <file> <source>:<path> [--if-exists refuse|keep-both|replace] [--resume]`: sends a file in parts; a place that ends in `/` keeps the file's name. After a connection that fell it goes on by itself, and with `--resume` after the command was stopped. The file has its name there only once whole.
+- `paapeos files uploads <source> [--cancel ID]`: your uploads that did not end; drops one.
+- `paapeos files mkdir <source>:<path>`, `paapeos files rename <source>:<path> <name> [--if-exists ...]`: make a folder, give another name.
+- `paapeos files mv <source>:<path> <source>[:<folder>] [--if-exists ...]`, `paapeos files cp ...`: into another folder, of any source, a folder with all it holds. They say how far a copy got and wait for its end; a move to another source leaves the original in its trash.
+- `paapeos files stop <operation>`: stops a copy, by the operation it printed.
+- `paapeos files rm <source>:<path> [--yes]`: to the trash, where it stays 30 days; asks first.
+- `paapeos files trash <source> [--offset N]`: what the trash holds, the newest first: its id, when, by whom and where it was.
+- `paapeos files restore <source> <id> [--if-exists ...]`: back to where it was.
+- `paapeos files erase <source> [<id>] [--yes]`: erases one thing of the trash for good, or all of it; asks first.
+- `paapeos files recent [--limit N]`: what you last did with your files through paapeOS.
+- `paapeos files thumb <source>:<path> -o FILE [--size PIXELS]`: saves a small picture of a picture.
 
 ### `paapeos comms [channels|outbox|send|test|retry|routes]`
 

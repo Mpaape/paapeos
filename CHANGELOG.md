@@ -7,6 +7,39 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.21.0] - 2026-12-30
+
+An explorer of files: one window with the tree of the shared folders, small
+pictures, previews, a search, and, for whom an administrator allows it, new
+folders, sending, moving, copying and a trash.
+
+### Added
+
+- **An explorer of files** ([the files](docs/explanation/visual-shell.md#the-files)): one icon and one tree, whose first level is the shared folders. A grid with small pictures or a list whose columns sort, the way to the folder, what is known of a file, several chosen at once, dragging, moving and copying with the folder chosen in the tree, the name changed in its place, a trash with undo, sending with progress, the search and the recent files. Pictures, video, sound, PDF and text open over the window. It works by touch on a phone, by the keyboard and with a screen reader, and shows only what you may do in each folder.
+- `GET /api/v1/files/{source}` takes `sort` (`name`, `modified`, `size` or `kind`), `dir=desc` and `only` (`folders`, `pictures`, `videos`, `sound` or `documents`), over the whole folder. An upload that waits tells `modified`.
+- **Files can be changed, not only read** ([how to](docs/how-to/set-up-files.md#let-people-change-files), [ADR 93](docs/adr/0093-writing-files.md)): new folders, other names, moving and copying, also from one source to another, and sending files. Nothing changes until you write who may: `writers` in the options of a source gives each person each right, one by one, and `agents` says what a person's programs may do. A name that is taken is never replaced in silence, and nothing has its name before it is whole.
+- **A trash in each source of files**: what is thrown away stays there 30 days and goes back to where it was with one command or call. Only what is in the trash can be erased for good, by who has that right. It works on a full storage too: each source somebody writes keeps 256 KiB aside for it, in `.paapeos/spare`.
+- **An upload goes on where it stopped**, after the connection fell or the server restarted: `PUT /api/v1/files/{source}/uploads/{id}` takes a file in parts, and `paapeos files put` sends one, with `--resume`.
+- **A copy says how far it got and can be stopped**: `files_copy` and `files_move` go on in the operation, which counts files and bytes.
+- **Small pictures of the pictures in a folder**, made by the server (`GET /api/v1/files/{source}/thumb`), and **your recent files** (`GET /api/v1/files/recent`), which nobody else reads.
+- `paapeos files` has `put`, `uploads`, `mkdir`, `rename`, `mv`, `cp`, `stop`, `rm`, `trash`, `restore`, `erase`, `recent` and `thumb`, and `get` takes `--offset` and `--length`. MCP has the same: twelve actions, listed only to whoever may do them, and `files_recent`, `files_trash_list`, `files_uploads` and `files_thumb`; `files_read_text` goes on from an `offset`.
+
+### Changed
+
+- **Breaking:** a source of files cannot have the id `recent`: `/api/v1/files/recent` is a route of its own. Give such a service another id.
+- A folder named `.paapeos` in a source of files is paapeOS's own, and is no longer listed.
+- **Breaking (Rust API):** `FileSource` has the field `writing`, `FileRoot` has `rights`, `Listing` has `left_out`, and `Service::file_text` takes where to start and returns `FileText`.
+- **Breaking (Rust API):** an adapter of `FileLibrary` implements `view`, which is given the order and the filter, in place of `list`, which calls it.
+- Files and folders are in the order people expect: `photo 2` before `photo 10`, and accents where the letter is.
+- **Breaking (Rust API):** an adapter of files answers `View::whole()`, all of a folder at once; `Listing::view` cuts at `LIST_MAX` and no longer at `PAGE_MAX`.
+- An action on files refused for want of room or of write access on the storage says so in `needs`: `room` or `write_access`.
+
+### Fixed
+
+- **Add device** and **Invite user**, opened from the control centre on a slow device, no longer end on the sign-in page when their panel closes: what closed and what opened at once lost count of the browser's history.
+- An upload whose bytes were removed on the storage can be cancelled.
+- A search of files finds a name with accents typed without them, and one that macOS wrote; it reads each folder once, so a folder of thousands of files no longer ends it early.
+
 ## [0.20.0] - 2026-12-30
 
 The shell is made of glass, in four themes. Windows open over the whole width
@@ -1238,7 +1271,8 @@ Fixes from a review of the sessions and device sign-in before the release:
 - The kind of a provider's error was lost at the edge of the use cases: a failed section held only text. `Section::Failed` now carries a `Failure` (`kind`, `message`), and the JSON of a failed section gains a `kind` field (`timeout`, `unauthorized`, `not_found`, `unreachable`, `invalid`, `unsupported`, `other`) next to `data`, which keeps the message, so existing clients read it as before. `FailureKind::is_transient` tells what may pass if asked again.
 - ZFS pools are counted once, with the space of their datasets; app titles; texts that read well in the singular and the plural.
 
-[Unreleased]: https://github.com/Mpaape/paapeos/compare/v0.20.0...HEAD
+[Unreleased]: https://github.com/Mpaape/paapeos/compare/v0.21.0...HEAD
+[0.21.0]: https://github.com/Mpaape/paapeos/compare/v0.20.0...v0.21.0
 [0.20.0]: https://github.com/Mpaape/paapeos/compare/v0.19.0...v0.20.0
 [0.19.0]: https://github.com/Mpaape/paapeos/compare/v0.18.1...v0.19.0
 [0.18.1]: https://github.com/Mpaape/paapeos/compare/v0.18.0...v0.18.1

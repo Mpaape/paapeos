@@ -52,7 +52,7 @@ struct Lab {
     /// Held open: the lab stops when it closes.
     input: Option<ChildStdin>,
     /// Where the server keeps its state: removed once the lab has ended.
-    _dir: test_dir::TestDir,
+    dir: test_dir::TestDir,
     url: String,
     token: String,
     /// The tokens of the members ana and bo.
@@ -156,7 +156,7 @@ impl Lab {
         Lab {
             process,
             input,
-            _dir: dir,
+            dir,
             url: url.unwrap(),
             token: token.unwrap(),
             // The pages of signing in alone have no members.
@@ -964,7 +964,8 @@ fn walk(browser: &mut Browser, base: &str, size: &str, phone: bool) {
         ));
         browser.wait_for(
             &format!("the window of {app}"),
-            "document.querySelector('#wins .wb .scr')",
+            // The files draw themselves (ADR 93).
+            "document.querySelector('#wins .wb .scr, #wins .fxw .fx-scroll [data-id]')",
         );
         shot(browser, &format!("8-{}", app.replace(':', "-")));
         browser.nothing_went_wrong(&format!("{size}: {app}"));
@@ -4561,6 +4562,248 @@ fn the_launcher_covers_the_window_on_a_computer_and_on_a_phone() {
     }
 }
 
+/// The files as one window: the shared folders, a folder, and what may be
+/// done in it, all of it taken back again; where they are only read, nothing
+/// that writes is there.
+fn walk_files(browser: &mut Browser, base: &str, size: &str, phone: bool) {
+    let step = |name: &str| format!("{size}: {name}");
+    let item = |name: &str| format!("document.querySelector('.fx-scroll [data-id$=\"{name}\"]')");
+    let open = |browser: &mut Browser, source: &str, path: &str| {
+        browser.eval(&format!(
+            "window.paapeosShell.openFiles({{ kind: 'folder', source: '{source}', path: '{path}' }})"
+        ));
+        browser.wait_for(
+            "the folder",
+            &format!("window.paapeosShell.files?.place.source === '{source}' && window.paapeosShell.files.place.path === '{path}' && window.paapeosShell.files.state === 'ready'"),
+        );
+    };
+    let undo = |browser: &mut Browser, what: &str, then: &str| {
+        browser.wait_for(
+            &format!("{what}: the way back"),
+            "document.querySelector('.fx-toast .glass-toast__action')",
+        );
+        browser.click(what, ".fx-toast .glass-toast__action");
+        browser.wait_for(what, then);
+    };
+    browser.open(&format!("{base}/shell"));
+    home(browser);
+    browser.eval("window.paapeosShell.open('section:files', null, null)");
+    // The first level is the shared folders, and nothing else.
+    browser.wait_for(
+        "the shared folders",
+        "document.querySelectorAll('.fx-scroll [data-id]').length === 2",
+    );
+    assert_eq!(
+        browser.eval("document.querySelectorAll('#wins>*').length"),
+        1
+    );
+    browser.shot(&step("files-1-places").replace(": ", "-"));
+
+    // Where they are only read, no button writes.
+    open(browser, "shelf", "");
+    browser.wait_for("its files", &item("read me.txt"));
+    let writes = "[...document.querySelectorAll('.fxw button')].filter(b => b.querySelector('.gp') && b.offsetParent).map(b => b.getAttribute('aria-label') || b.textContent)\
+        .filter(name => ['send', 'new_folder', 'add', 'to_trash', 'rename'].some(key => window.paapeosShell.files.t(key) === name))";
+    assert_eq!(browser.eval(writes), serde_json::json!([]), "{size}");
+
+    // Every control has a name, and nothing is wider than the window.
+    open(browser, "my-files", "documents");
+    browser.wait_for("its files", &item("notes.md"));
+    assert_ne!(browser.eval(writes), serde_json::json!([]), "{size}");
+    let unnamed = browser.eval(
+        "[...document.querySelectorAll('.fxw button, .fxw input, .fxw [role=option], .fxw [role=treeitem]')].filter(one => (one.getAttribute('aria-label') || one.textContent).trim() === '').map(one => one.outerHTML.slice(0, 90))",
+    );
+    assert_eq!(
+        unnamed,
+        serde_json::json!([]),
+        "{size}: a control has no name"
+    );
+    let wide = browser.eval("(fx => fx.scrollWidth > fx.clientWidth + 1 || document.documentElement.scrollWidth > innerWidth)(document.querySelector('.fx'))");
+    assert_eq!(
+        wide,
+        false,
+        "{}",
+        step("the files are wider than the window")
+    );
+    browser.shot(&step("files-2-folder").replace(": ", "-"));
+
+    // A file comes from the device, by a hand that lets it go.
+    browser.eval(
+        "(() => { const data = new DataTransfer(); data.items.add(new File(['from the device'], 'sent.txt', { type: 'text/plain' })); \
+          document.querySelector('.fx-scroll').dispatchEvent(new DragEvent('drop', { bubbles: true, cancelable: true, dataTransfer: data })); })()",
+    );
+    browser.wait_for("the file that was sent", &item("sent.txt"));
+
+    // Its name is changed in its place, and changed back.
+    browser.eval("window.paapeosShell.files.deeds([window.paapeosShell.files.entries.find(one => one.entry.name === 'sent.txt')]).rename.run()");
+    browser.wait_for(
+        "the name to write",
+        "document.activeElement.matches('.fx-edit')",
+    );
+    browser.type_text("renamed");
+    browser.key("Enter", 13, 0);
+    browser.wait_for("the new name", &item("renamed.txt"));
+    undo(browser, "the old name again", &item("sent.txt"));
+
+    // To the trash and back, and then for good.
+    let to_trash = "window.paapeosShell.files.deeds([window.paapeosShell.files.entries.find(one => one.entry.name === 'sent.txt')]).trash.run()";
+    browser.eval(to_trash);
+    browser.wait_for("the folder without it", &format!("!{}", item("sent.txt")));
+    undo(browser, "back from the trash", &item("sent.txt"));
+    browser.eval(to_trash);
+    browser.wait_for("the folder without it", &format!("!{}", item("sent.txt")));
+    browser.eval("window.paapeosShell.files.go({ kind: 'trash' })");
+    browser.wait_for("the trash", &item("documents/sent.txt"));
+    browser.shot(&step("files-3-trash").replace(": ", "-"));
+    browser.eval("window.paapeosShell.files.deeds(window.paapeosShell.files.entries).erase.run(document.body)");
+    browser.click("for good", ".fx-lay.ask .glass-btn--danger");
+    browser.wait_for(
+        "the empty trash",
+        "document.querySelector('.fxw .fx-empty')",
+    );
+
+    // A file over the window, and the way out of it.
+    open(browser, "my-files", "documents");
+    browser.wait_for("its files", &item("shopping.txt"));
+    browser.eval("window.paapeosShell.files.see(window.paapeosShell.files.entries.find(one => one.entry.name === 'shopping.txt'))");
+    browser.wait_for(
+        "its text",
+        "document.querySelectorAll('.fx-text li').length === 3",
+    );
+    browser.shot(&step("files-4-text").replace(": ", "-"));
+    browser.key("Escape", 27, 0);
+    browser.wait_for("the folder again", "!document.querySelector('.fx-see') && document.querySelector('.fxw .fx-scroll [data-id]').offsetParent");
+
+    // Back goes up the places of a phone, and at last out of the files.
+    if phone {
+        for _ in 0..20 {
+            if browser.eval("!!document.querySelector('.fxw')") == false {
+                break;
+            }
+            browser.eval("history.back()");
+            std::thread::sleep(Duration::from_millis(150));
+        }
+        browser.wait_for(
+            "the home",
+            "!document.querySelector('.fxw') && location.pathname === '/shell'",
+        );
+    }
+    browser.nothing_went_wrong(&step("the files"));
+}
+
+/// A folder of more files than one page holds: in the order of their numbers,
+/// all chosen when all is asked for, to the trash and back; and files sent
+/// while there is no connection, which go when it is back.
+fn walk_many_files(browser: &mut Browser, base: &str, size: &str, phone: bool) {
+    const FILES: &str = "window.paapeosShell.files";
+    let holds = |many: usize| {
+        format!("{FILES}?.place.path === 'many' && {FILES}.state === 'ready' && {FILES}.total === {many}")
+    };
+    browser.open(&format!("{base}/shell"));
+    home(browser);
+    browser.eval(
+        "window.paapeosShell.openFiles({ kind: 'folder', source: 'my-files', path: 'many' })",
+    );
+    browser.wait_for("the folder", &holds(MANY_FILES));
+    assert_eq!(
+        browser.eval(&format!(
+            "{FILES}.entries.slice(0, 3).map(one => one.entry.name)"
+        )),
+        serde_json::json!(["photo 1.txt", "photo 2.txt", "photo 3.txt"]),
+        "{size}"
+    );
+    assert_eq!(browser.eval(&format!("{FILES}.entries.length")), 100);
+    if phone {
+        browser.eval(&format!("{FILES}.choose([], true)"));
+        browser.click("all of them", ".fx-all");
+    } else {
+        browser.eval("document.querySelector('.fx-scroll [data-id]').focus()");
+        browser.key("a", 65, 2);
+    }
+    browser.wait_for(
+        "all of them chosen",
+        &format!("{FILES}.sel.size === {MANY_FILES}"),
+    );
+    browser.eval(&format!("{FILES}.deeds({FILES}.chosen()).trash.run()"));
+    browser.wait_for("the empty folder", &holds(0));
+    browser.wait_for(
+        "the way back",
+        "document.querySelector('.fx-toast .glass-toast__action')",
+    );
+    browser.click("all of them back", ".fx-toast .glass-toast__action");
+    browser.wait_for("all of them again", &holds(MANY_FILES));
+
+    // No connection: each file waits for it, and none is given up.
+    browser.eval(
+        "(() => { const fetch = window.fetch, data = new DataTransfer(); \
+          window.connected = () => { window.fetch = fetch; dispatchEvent(new Event('online')); }; \
+          window.fetch = (what, how) => String(what).includes('files_upload_open') ? Promise.reject(new TypeError('no connection')) : fetch(what, how); \
+          for (const name of ['one', 'two', 'three']) data.items.add(new File([name], `sent ${name}.md`, { type: 'text/plain' })); \
+          document.querySelector('.fx-scroll').dispatchEvent(new DragEvent('drop', { bubbles: true, cancelable: true, dataTransfer: data })); })()",
+    );
+    browser.wait_for(
+        "that it waits",
+        &format!("document.querySelector('.fx-jobs')?.textContent.includes({FILES}.t('waits'))"),
+    );
+    std::thread::sleep(Duration::from_secs(2));
+    assert_eq!(
+        browser.eval("document.querySelectorAll('.fx-jobs li.failed').length"),
+        0,
+        "{size}"
+    );
+    browser.shot(&format!("{size}-files-5-waits"));
+    browser.eval("window.connected()");
+    browser.wait_for("the files that were sent", &holds(MANY_FILES + 3));
+    browser.eval(&format!(
+        "{FILES}.deeds(['one', 'two', 'three'].map(name => ({{ service: 'my-files', entry: {{ kind: 'file', name: `sent ${{name}}.md`, path: `many/sent ${{name}}.md` }} }}))).trash.run()"
+    ));
+    browser.wait_for("the folder as it was", &holds(MANY_FILES));
+
+    // A phone turned on its side is as wide as a computer, and back.
+    if phone {
+        browser.emulate(851, 393, true, true);
+        browser.wait_for(
+            "the window of a computer",
+            "document.querySelector('.win.fxw .fx-cab')?.offsetWidth > 0 && !document.querySelector('.fx-top')",
+        );
+        browser.wait_for("the same folder", &holds(MANY_FILES));
+        browser.emulate(393, 851, true, true);
+        browser.wait_for(
+            "the screen of a phone",
+            "document.querySelector('.mapp.fxw .fx-top')?.offsetWidth > 0 && !document.querySelector('.fx-cab')",
+        );
+        browser.wait_for("the same folder", &holds(MANY_FILES));
+    }
+    browser.nothing_went_wrong(&format!("{size}: many files"));
+}
+
+/// More than a page of a folder, which is 100.
+const MANY_FILES: usize = 130;
+
+#[test]
+fn the_files_are_one_window_that_changes_and_takes_back() {
+    let Ok(chromium) = std::env::var("PAAPEOS_SHELL_CHROMIUM") else {
+        eprintln!("skipped: PAAPEOS_SHELL_CHROMIUM is not set");
+        return;
+    };
+    let lab = Lab::start(None);
+    let many = lab.dir.path().join("files").join("many");
+    std::fs::create_dir_all(&many).expect("a folder");
+    for number in 1..=MANY_FILES {
+        std::fs::write(many.join(format!("photo {number}.txt")), "a photo").expect("a file");
+    }
+    let mut browser = Browser::start(&chromium);
+    sign_in(&mut browser, &lab.url, &lab.token);
+    for (size, width, height, phone) in [
+        ("computer", 1440, 900, false),
+        ("telephone", 393, 851, true),
+    ] {
+        browser.emulate(width, height, phone, true);
+        walk_files(&mut browser, &lab.url, size, phone);
+        walk_many_files(&mut browser, &lab.url, size, phone);
+    }
+}
+
 /// Where the first thing `selector` finds stands: left, top, right, bottom.
 fn stands(browser: &mut Browser, selector: &str) -> Vec<f64> {
     let at = browser.eval(&format!(
@@ -4637,7 +4880,7 @@ fn walk_desk(browser: &mut Browser, base: &str) {
     browser.click("the files", "#dock .di[data-key='s:files']");
     browser.wait_for(
         "its screen",
-        "document.querySelector('#wins .on .scr') && document.querySelectorAll('#wins>.under').length === 1",
+        "document.querySelector('#wins .on.fxw .fx-scroll [data-id]') && document.querySelectorAll('#wins>.under').length === 1",
     );
     let (left, right) = ([8.0, 52.0, 716.0, 804.0], [724.0, 52.0, 1432.0, 804.0]);
     browser.key("ArrowLeft", 37, 3);
@@ -4684,6 +4927,20 @@ fn walk_desk(browser: &mut Browser, base: &str) {
         "!document.querySelector('#wins>*') && getComputedStyle(document.querySelector('#workspace')).visibility === 'visible'",
     );
     browser.nothing_went_wrong("the windows of a computer");
+
+    // What closes and what opens at once, as the control centre and the panel
+    // that adds a device, keep the page: the way back is one step, here.
+    for _ in 0..3 {
+        browser.eval(
+            "['pushStep', 'dropStep', 'pushStep', 'pushStep', 'dropStep'].forEach(step => window.paapeosShell[step]())",
+        );
+        browser.wait_for("one step", "history.state?.shell === 1");
+        browser.eval("window.paapeosShell.dropStep()");
+        browser.wait_for(
+            "no step, in the same page",
+            "history.state === null && location.pathname === '/shell'",
+        );
+    }
 
     // The control centre: the four themes, less motion and no blur, each at
     // once, and what this device was asked stays with it.
@@ -4939,6 +5196,11 @@ fn a_wide_window_holds_the_map_whole_and_a_page_beside_its_first_number() {
 /// What sticks out of the screen on the page that is open, if anything: the
 /// outermost elements, so that the repair starts there.
 fn sticking_out(browser: &mut Browser) -> String {
+    // Between two pages there is a document with nothing in it.
+    browser.wait_for(
+        "a page",
+        "document.readyState === 'complete' && document.body",
+    );
     let out = browser.eval(
         "(() => { const w = document.documentElement.clientWidth, \
          out = e => { const r = e.getBoundingClientRect(); return r.height > 0 && r.right > w + 1; }; \

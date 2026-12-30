@@ -2,7 +2,8 @@
 //! the shared ones; another person, an operator and nobody read none of
 //! them, and someone else's answers exactly as one that does not exist.
 //! Content is served typed from its bytes, streamed, with one Range, and
-//! never as a page that runs a script.
+//! never as a page that runs a script. What changes a source (ADR 93) goes
+//! through the actions and the raw parts of an upload.
 
 use super::*;
 use axum::body::Body;
@@ -10,13 +11,15 @@ use axum::http::Request;
 use futures::StreamExt;
 use paapeos_app::Providers;
 use paapeos_core::files::{
-    Chunk, Entry, FileLibrary, FileSource, Holder, Listing, RelPath, CHUNK_MAX,
+    Chunk, Entry, FileLibrary, FileRight, FileSource, Holder, Listing, RelPath, View, Writing,
+    CHUNK_MAX,
 };
 use paapeos_core::ports::{ProviderError, ProviderResult};
 use paapeos_providers::files_contract;
 use paapeos_providers::folder::Folder;
 use paapeos_store::MemoryStore;
 use serde_json::{json, Value};
+use std::collections::BTreeMap;
 use std::time::Duration;
 use tower::ServiceExt;
 
@@ -33,8 +36,8 @@ impl FileLibrary for Falls {
     async fn item(&self, path: &RelPath) -> ProviderResult<Entry> {
         self.0.item(path).await
     }
-    async fn list(&self, path: &RelPath, offset: usize, limit: usize) -> ProviderResult<Listing> {
-        self.0.list(path, offset, limit).await
+    async fn view(&self, path: &RelPath, view: &View) -> ProviderResult<Listing> {
+        self.0.view(path, view).await
     }
     async fn read(&self, path: &RelPath, offset: u64, length: usize) -> ProviderResult<Chunk> {
         if offset >= CHUNK_MAX as u64 {
@@ -75,11 +78,22 @@ fn lab(name: &str) -> Lab {
     );
     let auth_settings: auth::AuthSettings = toml::from_str(&raw).unwrap();
     let store = Arc::new(MemoryStore::default());
+    let family = Arc::new(Folder::new(family));
+    let all = FileRight::ALL.into_iter().collect();
+    let writing = Writing {
+        editor: family.clone(),
+        people: BTreeMap::from([
+            ("ana".to_string(), all),
+            ("bruno".to_string(), [FileRight::Upload].into()),
+        ]),
+        programs: BTreeMap::new(),
+    };
     let source = |service: &str, holder: Holder, library: Arc<dyn FileLibrary>| FileSource {
         service: service.into(),
         name: service.to_uppercase(),
         holder,
         library,
+        writing: None,
     };
     let providers = Providers {
         files: vec![
@@ -93,11 +107,14 @@ fn lab(name: &str) -> Lab {
                 Holder::Person("bruno".into()),
                 Arc::new(Folder::new(bruno)),
             ),
-            source(
-                "family",
-                Holder::Shared(vec!["ana".into(), "bruno".into()]),
-                Arc::new(Folder::new(family)),
-            ),
+            FileSource {
+                writing: Some(writing),
+                ..source(
+                    "family",
+                    Holder::Shared(vec!["ana".into(), "bruno".into()]),
+                    family,
+                )
+            },
             source(
                 "ana-falls",
                 Holder::Person("ana".into()),
@@ -106,8 +123,9 @@ fn lab(name: &str) -> Lab {
         ],
         ..Providers::default()
     };
-    let service =
-        Service::new(providers, Vec::new(), Duration::from_secs(5)).with_audit(store.clone());
+    let service = Service::new(providers, Vec::new(), Duration::from_secs(5))
+        .with_audit(store.clone())
+        .with_state(store.clone());
     let config = Config::from_toml(
         "[[sections]]\nid = \"files\"\nicon = \"folder\"\norder = 40\naudience = \"member\"\nnames = { en = \"Files\", es = \"Archivos\", pt = \"Arquivos\" }\n",
     )
@@ -205,6 +223,23 @@ async fn each_person_reads_their_own_and_the_shared_folders_only() {
     assert_eq!(status, StatusCode::OK);
     assert_eq!(page["listing"]["total"], 250);
     assert_eq!(page["listing"]["entries"].as_array().unwrap().len(), 50);
+    let first = |asked: &'static str| {
+        let lab = &lab;
+        async move {
+            let path = format!("/api/v1/files/ana-files?path=many&limit=1&{asked}");
+            let (status, page) = json_of(lab, &path, ANA).await;
+            assert_eq!(status, StatusCode::OK, "{asked}");
+            (
+                page["listing"]["entries"][0]["name"].clone(),
+                page["listing"]["total"].clone(),
+            )
+        }
+    };
+    assert_eq!(first("dir=desc").await, (json!("f249.txt"), json!(250)));
+    assert_eq!(first("only=documents").await.1, 250);
+    assert_eq!(first("only=videos&sort=size").await.1, 0);
+    let odd = "/api/v1/files/ana-files?path=many&sort=colour";
+    assert_eq!(get(&lab, odd, ANA).await.0, StatusCode::BAD_REQUEST);
     let (_, shared) = json_of(&lab, "/api/v1/files/search?q=BREAD", BRUNO).await;
     assert_eq!(shared["found"][0]["service"], "family");
 }
@@ -485,4 +520,173 @@ async fn the_section_and_its_places_lead_to_the_files() {
         String::from_utf8_lossy(&bytes)
     );
     assert!(String::from_utf8_lossy(&bytes).contains("bread notes.txt"));
+}
+
+async fn call(
+    lab: &Lab,
+    method: &str,
+    path: &str,
+    token: &str,
+    body: Vec<u8>,
+) -> (StatusCode, Value) {
+    let request = Request::builder()
+        .method(method)
+        .uri(path)
+        .header("authorization", format!("Bearer {token}"))
+        .body(Body::from(body))
+        .unwrap();
+    let response = lab.router.clone().oneshot(request).await.unwrap();
+    let status = response.status();
+    let bytes = axum::body::to_bytes(response.into_body(), usize::MAX)
+        .await
+        .unwrap();
+    (
+        status,
+        serde_json::from_slice(&bytes).unwrap_or(Value::Null),
+    )
+}
+
+async fn act(lab: &Lab, action: &str, token: &str, arguments: Value) -> (StatusCode, Value) {
+    let body = json!({ "arguments": arguments }).to_string().into_bytes();
+    call(
+        lab,
+        "POST",
+        &format!("/api/v1/actions/{action}"),
+        token,
+        body,
+    )
+    .await
+}
+
+#[tokio::test]
+async fn a_file_is_sent_in_raw_parts_and_ends_whole() {
+    let lab = lab("upload");
+    let whole: Vec<u8> = (0..9_000_000u32).map(|i| (i % 253) as u8).collect();
+    let (status, opened) = act(
+        &lab,
+        "files_upload_open",
+        BRUNO,
+        json!({ "source": "family", "path": "recipes/film.bin", "size": whole.len() }),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{opened}");
+    let id = opened["operation"]["result"]["id"].as_str().unwrap();
+    let at = |offset: usize| format!("/api/v1/files/family/uploads/{id}?offset={offset}");
+    let half = 5_000_000;
+    let (status, sent) = call(&lab, "PUT", &at(0), BRUNO, whole[..half].to_vec()).await;
+    assert_eq!(
+        (status, sent["received"].as_u64()),
+        (StatusCode::OK, Some(half as u64))
+    );
+    // Again from the start, and as somebody else.
+    let (status, why) = call(&lab, "PUT", &at(0), BRUNO, b"x".to_vec()).await;
+    assert_eq!(
+        (status, &why["kind"]),
+        (StatusCode::CONFLICT, &json!("out_of_step"))
+    );
+    let (status, _) = call(&lab, "PUT", &at(half), ANA, b"x".to_vec()).await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+    let (status, _) = json_of(&lab, "/api/v1/files/family/item?path=recipes/film.bin", ANA).await;
+    assert_eq!(status, StatusCode::NOT_FOUND, "a half file has a name");
+
+    let (_, waiting) = json_of(&lab, "/api/v1/files/family/uploads", BRUNO).await;
+    assert_eq!(waiting["uploads"][0]["received"], half);
+    let (status, _) = call(&lab, "PUT", &at(half), BRUNO, whole[half..].to_vec()).await;
+    assert_eq!(status, StatusCode::OK);
+    let end = json!({ "source": "family", "upload": id });
+    let (status, ended) = act(&lab, "files_upload_finish", BRUNO, end).await;
+    assert_eq!(status, StatusCode::OK, "{ended}");
+    let content = "/api/v1/files/family/content?path=recipes/film.bin";
+    assert!(get(&lab, content, ANA).await.1 == whole);
+    let (_, recent) = json_of(&lab, "/api/v1/files/recent", BRUNO).await;
+    assert_eq!(recent["recent"][0]["act"], "uploaded");
+
+    // Bruno only sends; the answer names the setting that would let him.
+    let (status, refused) = act(
+        &lab,
+        "files_trash",
+        BRUNO,
+        json!({ "source": "family", "path": "recipes/film.bin" }),
+    )
+    .await;
+    assert_eq!(status, StatusCode::FORBIDDEN);
+    assert_eq!(refused["needs"], "options.writers", "{refused}");
+}
+
+#[tokio::test]
+async fn an_agent_writes_through_mcp_what_its_person_may() {
+    let lab = lab("mcp-writes");
+    let ran = |tool: &'static str, arguments: Value| {
+        let lab = &lab;
+        async move {
+            let answer = mcp(lab, ANA, tool, &arguments).await;
+            assert_eq!(answer["result"]["isError"], false, "{tool}: {answer}");
+            answer["result"]["structuredContent"].clone()
+        }
+    };
+    let made = json!({ "source": "family", "path": "notes" });
+    ran("files_new_folder", made).await;
+    let opened = json!({ "source": "family", "path": "notes/a.txt", "size": 5 });
+    let opened = ran("files_upload_open", opened).await;
+    let id = opened["id"].clone();
+    let part = json!({ "source": "family", "upload": id, "offset": 0, "data": "aGVsbG8=" });
+    ran("files_upload_part", part).await;
+    ran(
+        "files_upload_finish",
+        json!({ "source": "family", "upload": id }),
+    )
+    .await;
+    let read = json!({ "source": "family", "path": "notes/a.txt", "offset": 2 });
+    assert_eq!(ran("files_read_text", read).await["text"], "llo");
+
+    ran(
+        "files_trash",
+        json!({ "source": "family", "path": "notes" }),
+    )
+    .await;
+    let trash = ran("files_trash_list", json!({ "source": "family" })).await;
+    let id = trash["trashed"][0]["id"].clone();
+    ran("files_restore", json!({ "source": "family", "id": id })).await;
+    let (status, _) = json_of(&lab, "/api/v1/files/family/item?path=notes/a.txt", ANA).await;
+    assert_eq!(status, StatusCode::OK);
+    // What she may only read stays so.
+    let own = json!({ "source": "ana-files", "path": "docs/notes.txt" });
+    let refused = mcp(&lab, ANA, "files_trash", &own).await;
+    assert_eq!(refused["result"]["isError"], true);
+    assert!(refused.to_string().contains("read only"), "{refused}");
+}
+
+#[tokio::test]
+async fn a_small_picture_is_sent_once_and_only_of_a_picture() {
+    let lab = lab("thumb");
+    // A white GIF of one point.
+    let gif = b"GIF89a\x01\x00\x01\x00\x80\x00\x00\xff\xff\xff\x00\x00\x00,\x00\x00\x00\x00\x01\x00\x01\x00\x00\x02\x02D\x01\x00;";
+    let open = json!({ "source": "family", "path": "dot.gif", "size": gif.len() });
+    let (_, opened) = act(&lab, "files_upload_open", ANA, open).await;
+    let id = opened["operation"]["result"]["id"].as_str().unwrap();
+    let part = format!("/api/v1/files/family/uploads/{id}?offset=0");
+    call(&lab, "PUT", &part, ANA, gif.to_vec()).await;
+    let end = json!({ "source": "family", "upload": id });
+    act(&lab, "files_upload_finish", ANA, end).await;
+
+    let path = "/api/v1/files/family/thumb?path=dot.gif&size=160";
+    let (status, bytes, headers) = get(&lab, path, BRUNO).await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(!bytes.is_empty());
+    assert!(headers["content-type"]
+        .to_str()
+        .unwrap()
+        .starts_with("image/"));
+    assert_eq!(headers["x-content-type-options"], "nosniff");
+    let request = Request::builder()
+        .uri(path)
+        .header("authorization", format!("Bearer {BRUNO}"))
+        .header("if-none-match", &headers["etag"])
+        .body(Body::empty())
+        .unwrap();
+    let again = lab.router.clone().oneshot(request).await.unwrap();
+    assert_eq!(again.status(), StatusCode::NOT_MODIFIED);
+    let text = "/api/v1/files/family/thumb?path=recipes/bread%20notes.txt";
+    let (status, _, _) = get(&lab, text, ANA).await;
+    assert_eq!(status, StatusCode::UNSUPPORTED_MEDIA_TYPE);
 }

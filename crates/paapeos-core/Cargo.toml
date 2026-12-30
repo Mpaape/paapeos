@@ -21,6 +21,8 @@ rust_decimal = { version = "1", default-features = false }
 # The accents of a game's name taken off, to find it on another computer; the
 # tables are the ones `url` already brings.
 icu_normalizer = { version = "2", default-features = false, features = ["compiled_data"] }
+# The names of files in order, `photo 2` before `photo 10`.
+alphanumeric-sort = { version = "1.5", default-features = false }
 # Which characters show nothing, so that a name that is typed holds none.
 icu_properties = { version = "2", default-features = false, features = ["compiled_data"] }
 # Calendar days: that one exists, its day of the week, the month after it.

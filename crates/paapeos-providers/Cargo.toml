@@ -80,6 +80,11 @@ toml.workspace = true
 tracing.workspace = true
 prometheus-parse = "0.3.0"
 
+# The rename that refuses a taken name, on an open folder (ADR 93); cap-std
+# brings it already.
+[target.'cfg(any(target_os = "linux", target_os = "macos"))'.dependencies]
+rustix = { version = "1", default-features = false, features = ["fs", "std"] }
+
 [dev-dependencies]
 tempfile.workspace = true
 paapeos-provenance = { workspace = true, features = ["testing"] }

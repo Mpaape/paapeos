@@ -1,11 +1,17 @@
 //! The caller's own files and the ones shared with them
-//! (`/api/v1/files...`, ADR 36), read only. A refusal comes back as
+//! (`/api/v1/files...`, ADR 36), and what comes with changing them (ADR 93):
+//! the changes themselves are actions
+//! ([`call_action`](Client::call_action)). A refusal comes back as
 //! [`ClientError`] with the status and the server's sentence.
 
 use crate::apps::encode;
-use crate::{Client, ClientError};
-use paapeos_core::files::{FileSearch, FilesView, Folder, Item};
+use crate::{decode, describe, Client, ClientError};
+use paapeos_core::files::{FileSearch, FilesView, Folder, Item, Recents, Trash, Upload, Uploads};
 use paapeos_core::presentation::ui::Screen;
+use std::time::Duration;
+
+/// How long sending one part may take.
+const PART_TIME: Duration = Duration::from_secs(600);
 
 impl Client {
     /// `GET /api/v1/files`: the caller's roots.
@@ -123,5 +129,147 @@ impl Client {
             encode(path)
         );
         self.download(&route, out).await
+    }
+
+    /// `GET /api/v1/files/recent?limit=`: what the caller last did with
+    /// their files, the newest first.
+    ///
+    /// # Errors
+    ///
+    /// Any [`ClientError`].
+    pub async fn files_recent(&self, limit: usize) -> Result<Recents, ClientError> {
+        self.get(&format!("api/v1/files/recent?limit={limit}"))
+            .await
+    }
+
+    /// `GET /api/v1/files/{source}/trash?offset=`: one page of the trash of
+    /// a source, the newest first.
+    ///
+    /// # Errors
+    ///
+    /// Any [`ClientError`].
+    pub async fn files_trash(&self, source: &str, offset: usize) -> Result<Trash, ClientError> {
+        self.get(&format!(
+            "api/v1/files/{}/trash?offset={offset}",
+            encode(source)
+        ))
+        .await
+    }
+
+    /// `GET /api/v1/files/{source}/uploads`: the caller's uploads to a
+    /// source that did not end.
+    ///
+    /// # Errors
+    ///
+    /// Any [`ClientError`].
+    pub async fn files_uploads(&self, source: &str) -> Result<Uploads, ClientError> {
+        self.get(&format!("api/v1/files/{}/uploads", encode(source)))
+            .await
+    }
+
+    /// `GET /api/v1/files/{source}/uploads/{upload}`: how far one got.
+    ///
+    /// # Errors
+    ///
+    /// Any [`ClientError`].
+    pub async fn files_upload(&self, source: &str, upload: &str) -> Result<Upload, ClientError> {
+        self.get(&format!(
+            "api/v1/files/{}/uploads/{}",
+            encode(source),
+            encode(upload)
+        ))
+        .await
+    }
+
+    /// `PUT /api/v1/files/{source}/uploads/{upload}?offset=`: the next part
+    /// of an upload. After an error, [`files_upload`](Client::files_upload)
+    /// says how far it got.
+    ///
+    /// # Errors
+    ///
+    /// Any [`ClientError`].
+    pub async fn files_upload_part(
+        &self,
+        source: &str,
+        upload: &str,
+        offset: u64,
+        part: Vec<u8>,
+    ) -> Result<Upload, ClientError> {
+        let path = format!(
+            "api/v1/files/{}/uploads/{}?offset={offset}",
+            encode(source),
+            encode(upload)
+        );
+        let response = self
+            .http
+            .put(self.url(&path)?)
+            .timeout(PART_TIME)
+            .body(part)
+            .send()
+            .await
+            .map_err(|error| describe(&error, &path))?;
+        let status = response.status();
+        let text = response
+            .text()
+            .await
+            .map_err(|error| describe(&error, &path))?;
+        if !status.is_success() {
+            return Err(ClientError::from_status(status.as_u16(), &path, &text));
+        }
+        decode(&path, &text)
+    }
+
+    /// `GET /api/v1/files/{source}/thumb?path=&size=`: a small picture, with
+    /// its media type.
+    ///
+    /// # Errors
+    ///
+    /// Any [`ClientError`]; `415` for a file that is not a picture.
+    pub async fn files_thumb(
+        &self,
+        source: &str,
+        path: &str,
+        size: u32,
+    ) -> Result<(String, Vec<u8>), ClientError> {
+        self.bytes(&format!(
+            "api/v1/files/{}/thumb?path={}&size={size}",
+            encode(source),
+            encode(path)
+        ))
+        .await
+    }
+
+    /// `GET /api/v1/files/{source}/content` with `Range: bytes=`: `length`
+    /// bytes of a file from `offset`, or all after it, written to `out` as
+    /// they arrive. Returns how many were written: fewer when the file ends
+    /// before.
+    ///
+    /// # Errors
+    ///
+    /// Any [`ClientError`]; `416` when the file ends before `offset`.
+    pub async fn files_download_range(
+        &self,
+        source: &str,
+        path: &str,
+        offset: u64,
+        length: Option<u64>,
+        out: &mut (dyn std::io::Write + Send),
+    ) -> Result<u64, ClientError> {
+        let route = format!(
+            "api/v1/files/{}/content?path={}&download=1",
+            encode(source),
+            encode(path)
+        );
+        let last = length
+            .map(|length| offset.saturating_add(length).saturating_sub(1).to_string())
+            .unwrap_or_default();
+        let mut download = self
+            .start_range(&route, Some(&format!("bytes={offset}-{last}")))
+            .await?;
+        while let Some(piece) = download.piece().await? {
+            out.write_all(&piece)
+                .map_err(|error| ClientError::Config(format!("cannot write the file: {error}")))?;
+        }
+        Ok(download.read)
     }
 }

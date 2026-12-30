@@ -723,13 +723,15 @@ fn read_schema(name: &str) -> Value {
 /// (and its use case may ask for more): a new tool is, until listed here.
 const FOR_MEMBERS: [&str; 1] = ["sections"];
 
-/// What of a person's own things the read `name` reads, when it is one.
+/// Of which of a person's own things the tool `name` is, when it is one.
 fn own_read(name: &str) -> Option<Own> {
     match name {
         "messages" | "messages_thread" => Some(Own::Messages),
         "studio_photos" => Some(Own::Photos),
         "study" | "study_due" => Some(Own::Study),
-        "files_list" | "files_search" | "files_read_text" => Some(Own::Files),
+        // The actions among them are listed to a program only when the
+        // operator said it may (ADR 93).
+        name if name.starts_with("files_") => Some(Own::Files),
         _ => None,
     }
 }

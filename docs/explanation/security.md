@@ -29,6 +29,7 @@ paapeOS is a control panel for one owner's lab. It is meant to be reached from a
 | The server's reach on the network, through installed apps | an app's author, a manifest, an operator's mistake | apps off by default; the server contacts an app only at a host in `[app_platform] allowed_hosts`, checked on every call; no redirect to another origin; bounded answers ([ADR 14](../adr/0014-app-protocol.md)) |
 | The front ends, through what an app sends | an app's author | blocks only, read as untrusted data: undeclared types, forms, internal links, non-web addresses and every command but a call of the app's own declared actions dropped, texts cut and cleaned |
 | The photographs and files a person sends an app, and the pictures it shows them | an app's author, another person, whoever reads the server's state or logs | the bytes pass through in pieces and are written nowhere; what they are is told by the bytes; only the person's own request, with their key, reaches the app, and a picture is served to no cache and runs nothing ([below](#bytes-through-the-server), [ADR 87](../adr/0087-the-screen-language-of-an-app.md)) |
+| People's files in the sources they may change | another person, a program or an agent fooled by a text it read, a link on the storage, a copy cut half way | read only until the options of the source name each person and each right, and again for their programs; no name replaced in silence, no half file under a name, nothing written through a link; what is thrown away stays 30 days ([ADR 93](../adr/0093-writing-files.md)) |
 | The agent that reads the lab, through a text a service wrote (an alert, a repository, a task name) that gives it orders | whoever can write that text | the owner's rules and the live state are separate parts of the context, the second one fenced and escaped; MCP answers carry an `untrusted` key. A model can still be fooled: what it may do is limited by its token's role, and every action is audited |
 | An app's secret | anyone who reads the state file | made at install, shown once; it reaches only the route where the app reads back what it was granted |
 | A program's credential | anyone who reads the state file, a program that wants more | shown once, kept as a digest, checked at every request so a revocation takes effect at once; never a role above its issuer's ([ADR 22](../adr/0022-credentials-and-audience.md)) |
@@ -172,6 +173,7 @@ Do not expose paapeOS to the internet.
 | What an app may read, run and notify; its answers read as untrusted data | `paapeos_app::apps` (`Apps`, `sanitize`) |
 | An app's calls: time, size, JSON only, one origin | `paapeos_providers::app_protocol` |
 | A file on its way to an app, and a picture back | `paapeos_app::apps` (`files`), `paapeos_core::files::sent_kind` |
+| Who may change a source of files, and that nothing is lost | `paapeos_app::files` (`write`), `paapeos_core::files::FileEditor` |
 | Who is notified of what | `paapeos_app::events::Notifier` |
 | Tokens only from files, never ignored in silence | `paapeos_providers::registry` (`TokenUse`) |
 

@@ -899,6 +899,7 @@ async fn serve(
     }
     tokio::spawn(renew_certificates(runtime.clone()));
     tokio::spawn(follow_arrivals(runtime.clone()));
+    tokio::spawn(sweep_files(runtime.clone()));
     let (router, live) = paapeos_web::live_router(state);
     let _ = runtime.live.set(live);
     // The peer's address tells a person approving a new device where the
@@ -975,6 +976,21 @@ async fn follow_arrivals(runtime: Arc<Runtime>) {
             service.media_arrivals(time::now_unix()).await;
         }
         tokio::time::sleep(Duration::from_secs(60)).await;
+    }
+}
+
+/// How often the trash of the sources of files is looked at.
+const FILES_PERIOD: Duration = Duration::from_secs(6 * 3600);
+
+/// Erases what has been in the trash of a source of files past its days, and
+/// uploads nobody went on with (ADR 93): one loop per server. A turn asks
+/// nothing of a source nobody writes.
+async fn sweep_files(runtime: Arc<Runtime>) {
+    loop {
+        if let Some(service) = runtime.service() {
+            service.sweep_files(time::now_unix()).await;
+        }
+        tokio::time::sleep(FILES_PERIOD).await;
     }
 }
 

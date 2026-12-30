@@ -16,6 +16,7 @@
 mod bar;
 mod dials;
 mod dock;
+mod explorer;
 pub(crate) mod figures;
 mod folder;
 mod glasses;
@@ -614,9 +615,10 @@ pub(crate) async fn asset(State(state): State<Shared>, Path(file): Path<String>)
             FOR_GOOD,
             include_bytes!("../../assets/shell/city-graphite-soft.webp").as_slice(),
         ),
-        other => match lens(other) {
-            Some(piece) => ("image/png", FOR_GOOD, piece),
-            None => return StatusCode::NOT_FOUND.into_response(),
+        other => match (lens(other), explorer::asset(other)) {
+            (Some(piece), _) => ("image/png", FOR_GOOD, piece),
+            (None, Some((kind, body))) => (kind, "no-cache", body),
+            (None, None) => return StatusCode::NOT_FOUND.into_response(),
         },
     };
     (
