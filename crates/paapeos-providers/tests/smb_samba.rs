@@ -91,6 +91,69 @@ async fn a_real_samba_share_passes_the_contract() {
 }
 
 #[tokio::test]
+async fn a_real_samba_share_passes_the_contract_of_writing() {
+    use paapeos_core::files::{FileEditor, WriteError};
+    let Some(server) = server() else {
+        eprintln!("skipped: no Samba to test against");
+        return;
+    };
+    // The share `contract` is read only for the account: the storage says
+    // no, and the adapter says that it was the storage.
+    let locked = smb(
+        &server,
+        &server.user,
+        server.password_file.clone(),
+        Encryption::WhenOffered,
+    );
+    let new = RelPath::parse("new").expect("a path");
+    assert_eq!(locked.make_folder(&new).await, Err(WriteError::Denied));
+    assert_eq!(locked.make_file(&new).await, Err(WriteError::Denied));
+
+    // The share `writing` follows the links of its own disk without saying
+    // so, as Samba does unless told otherwise. The source is a folder of it.
+    let root = server.dir.join("writing").join("home");
+    std::fs::create_dir_all(&root).expect("the root");
+    let open = Server {
+        url: server.url.replace("/contract", "/writing/home"),
+        ..server
+    };
+    let share = smb(
+        &open,
+        &open.user,
+        open.password_file.clone(),
+        Encryption::WhenOffered,
+    );
+    files_contract::check_writes(&share, &share, &root).await;
+
+    // A folder with such a link in it is not erased, and says why; nor is
+    // anything written, moved or thrown away through one.
+    #[cfg(unix)]
+    {
+        let at = |text: &str| RelPath::parse(text).expect("a path");
+        std::fs::create_dir_all(root.join("real")).expect("a folder");
+        std::fs::write(root.join("real/one.txt"), "one").expect("a file");
+        std::os::unix::fs::symlink("real", root.join("alias")).expect("a link");
+        assert_eq!(share.erase(&at("alias")).await, Err(WriteError::Link));
+        assert_eq!(
+            share.erase(&at("alias/one.txt")).await,
+            Err(WriteError::Link)
+        );
+        assert_eq!(
+            share.rename(&at("alias/one.txt"), &at("two.txt")).await,
+            Err(WriteError::Link)
+        );
+        assert_eq!(
+            share.make_folder(&at("alias/new")).await,
+            Err(WriteError::Link)
+        );
+        assert_eq!(
+            std::fs::read(root.join("real/one.txt")).expect("kept"),
+            b"one"
+        );
+    }
+}
+
+#[tokio::test]
 async fn a_wrong_password_is_refused_never_taken_as_a_guest() {
     let Some(server) = server() else {
         eprintln!("skipped: no Samba to test against");

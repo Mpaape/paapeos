@@ -4042,6 +4042,7 @@ mod tests {
                     entries: Vec::new(),
                     total: 0,
                     truncated: false,
+                    left_out: 0,
                 })
             } else {
                 Err(ProviderError::Unreachable("smb: connection refused".into()))
@@ -4074,6 +4075,7 @@ mod tests {
             name: id.to_string(),
             holder: Holder::Person("ana".into()),
             library: Arc::new(Root(answers)),
+            writing: None,
         };
         let providers = Providers {
             // What the HTTP prober says of an address it cannot speak to.

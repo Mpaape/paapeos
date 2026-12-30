@@ -119,6 +119,7 @@ fn source(service: &str, holder: Holder, library: Memory) -> FileSource {
         name: service.to_uppercase(),
         holder,
         library: Arc::new(library),
+        writing: None,
     }
 }
 

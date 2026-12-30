@@ -80,6 +80,7 @@ fn lab(name: &str) -> Lab {
         name: service.to_uppercase(),
         holder,
         library,
+        writing: None,
     };
     let providers = Providers {
         files: vec![

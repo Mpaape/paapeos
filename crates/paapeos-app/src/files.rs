@@ -272,6 +272,7 @@ impl Service {
                     service: source.service.clone(),
                     name: source.name.clone(),
                     shared: source.holder.is_shared(),
+                    rights: Vec::new(),
                     top,
                 }
             });

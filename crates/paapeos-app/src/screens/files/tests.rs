@@ -117,6 +117,7 @@ fn a_folder_draws_hostile_names_on_one_line_and_pages() {
             entries,
             total: 250,
             truncated: false,
+            left_out: 0,
         },
     };
     with(None, |tx| {

@@ -1,5 +1,6 @@
 //! A folder of this machine, local or mounted, as a source of files
-//! (ADR 36), read only.
+//! (ADR 36). What changes it, once the operator says who may, is in
+//! `write.rs`.
 //!
 //! Every operation opens the root again and resolves its path beneath it
 //! through a directory handle that cannot be left (`cap-std`): on Linux with
@@ -126,7 +127,7 @@ fn modified(metadata: &Metadata) -> Option<String> {
 }
 
 /// The entry at `path` from what its metadata (a link followed) says.
-fn entry(path: RelPath, metadata: &Metadata) -> Option<Entry> {
+fn entry_of(path: RelPath, metadata: &Metadata) -> Option<Entry> {
     if metadata.is_dir() {
         Some(Entry::folder(path, modified(metadata)))
     } else if metadata.is_file() {
@@ -143,7 +144,7 @@ impl FileLibrary for Folder {
         let path = path.clone();
         self.blocking(move |root| {
             let metadata = root.metadata(local(&path)?).map_err(|e| io_error(&e))?;
-            entry(path, &metadata)
+            entry_of(path, &metadata)
                 .ok_or_else(|| ProviderError::NotFound(format!("{ADAPTER}: no such entry")))
         })
         .await
@@ -156,6 +157,7 @@ impl FileLibrary for Folder {
             let read = folder.entries().map_err(|e| io_error(&e))?;
             let mut entries = Vec::new();
             let mut truncated = false;
+            let mut left_out = 0;
             for item in read {
                 let Ok(item) = item else { continue };
                 if entries.len() >= LIST_MAX {
@@ -164,25 +166,27 @@ impl FileLibrary for Folder {
                 }
                 // A name that is not text, or not a valid component (a
                 // backslash, a name Windows keeps), cannot be addressed.
-                let Ok(name) = item.file_name().into_string() else {
-                    continue;
-                };
-                if check_name(&name).is_err() || (cfg!(windows) && name.contains(':')) {
-                    continue;
-                }
-                let Ok(child) = path.join(&name) else {
+                let name = item.file_name().into_string().ok().filter(|name| {
+                    check_name(name).is_ok() && !(cfg!(windows) && name.contains(':'))
+                });
+                let Some((name, child)) =
+                    name.and_then(|name| path.join(&name).ok().map(|child| (name, child)))
+                else {
+                    left_out += 1;
                     continue;
                 };
                 // Followed through the handle: a link that leads out of the
                 // root fails here and is left out.
-                let Ok(metadata) = folder.metadata(&name) else {
-                    continue;
-                };
-                if let Some(entry) = entry(child, &metadata) {
-                    entries.push(entry);
+                let entry = folder.metadata(&name).ok();
+                match entry.and_then(|metadata| entry_of(child, &metadata)) {
+                    Some(entry) => entries.push(entry),
+                    None => left_out += 1,
                 }
             }
-            Ok(Listing::page(entries, offset, limit, truncated))
+            Ok(Listing {
+                left_out,
+                ..Listing::page(entries, offset, limit, truncated)
+            })
         })
         .await
     }
@@ -217,6 +221,8 @@ impl FileLibrary for Folder {
         .await
     }
 }
+
+mod write;
 
 #[cfg(test)]
 mod tests;

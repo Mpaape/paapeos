@@ -52,6 +52,7 @@ async fn serve(dir: &Path) -> String {
             name: "Ana".into(),
             holder: Holder::Person("ana".into()),
             library: Arc::new(Folder::new(ana)),
+            writing: None,
         }],
         ..Providers::default()
     };
