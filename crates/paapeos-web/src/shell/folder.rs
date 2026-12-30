@@ -8,6 +8,7 @@ use super::icons::{line, tile};
 use super::page::{badge, place, state_label, PageInput, Tx};
 use maud::{html, Html};
 use paapeos_core::model::Module;
+use paapeos_core::service::Capability;
 
 /// What the tools of one group are for, in the order of the folder.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -20,7 +21,7 @@ enum Purpose {
     Code,
     /// The system stands on them.
     Base,
-    /// What feeds a part that is of no module, or none.
+    /// Any other.
     Other,
 }
 
@@ -33,8 +34,44 @@ impl Purpose {
         Purpose::Other,
     ];
 
-    /// By the module a tool feeds.
-    fn of(module: Option<Module>) -> Purpose {
+    /// Of a service, by what it does. One that tells how things are watches,
+    /// whatever else it does; what runs them as well is a base of the system.
+    fn of_service(does: &[Capability]) -> Purpose {
+        use Capability as C;
+        let watches = |c: &C| matches!(c, C::Alerts | C::Checks | C::Bandwidth | C::SpeedTests);
+        let only_reads = does.contains(&C::Machines) && !does.contains(&C::Cluster);
+        if only_reads || does.iter().any(watches) {
+            return Purpose::Watch;
+        }
+        match does.first() {
+            Some(
+                C::Media
+                | C::Downloads
+                | C::Wanted
+                | C::Requests
+                | C::Indexers
+                | C::Subtitles
+                | C::VideoLinks,
+            ) => Purpose::Media,
+            Some(C::Code | C::Projects) => Purpose::Code,
+            Some(
+                C::Cluster
+                | C::Machines
+                | C::Volumes
+                | C::Models
+                | C::Vault
+                | C::DnsFilter
+                | C::Access
+                | C::Firewall
+                | C::Certificates
+                | C::Routes,
+            ) => Purpose::Base,
+            _ => Purpose::Other,
+        }
+    }
+
+    /// Of a link, by the module of the section it is in.
+    fn of_link(module: Option<Module>) -> Purpose {
         match module {
             Some(Module::Monitoring | Module::Networking) => Purpose::Watch,
             Some(Module::Media) => Purpose::Media,
@@ -65,18 +102,16 @@ impl Purpose {
     }
 }
 
-/// What a tool is for: a service by the first module it feeds, a link by the
-/// section it is in.
+/// What a tool is for.
 fn purpose(input: &PageInput<'_>, item: &Item) -> Purpose {
     let mut services = input.services.iter().map(|status| &status.service);
-    let module = match services.find(|service| is_service(item, &service.id)) {
-        Some(service) => service.modules.first().copied(),
+    match services.find(|service| is_service(item, &service.id)) {
+        Some(service) => Purpose::of_service(&service.capabilities),
         None => {
             let section = item.section.as_deref();
-            section.and_then(|id| input.sections.get(id)?.module)
+            Purpose::of_link(section.and_then(|id| input.sections.get(id)?.module))
         }
-    };
-    Purpose::of(module)
+    }
 }
 
 /// The tools and the item of their folder; `None` where there is none to
@@ -160,9 +195,25 @@ mod tests {
     fn every_module_has_a_purpose_and_the_parts_of_the_shell_none_of_their_own() {
         for module in Module::ALL {
             let own = matches!(module, Module::Overview | Module::Apps | Module::Services);
-            let other = Purpose::of(Some(module)) == Purpose::Other;
+            let other = Purpose::of_link(Some(module)) == Purpose::Other;
             assert_eq!(own, other, "{module:?}");
         }
-        assert_eq!(Purpose::of(None), Purpose::Other);
+        assert_eq!(Purpose::of_link(None), Purpose::Other);
+    }
+
+    #[test]
+    fn what_measures_the_machines_watches_and_what_runs_them_is_a_base() {
+        use Capability as C;
+        for (does, purpose) in [
+            (&[C::Machines][..], Purpose::Watch),
+            (&[C::Machines, C::Alerts], Purpose::Watch),
+            (&[C::Machines, C::Cluster], Purpose::Base),
+            (&[C::Downloads], Purpose::Media),
+            (&[C::Projects], Purpose::Code),
+            (&[C::Finance], Purpose::Other),
+            (&[], Purpose::Other),
+        ] {
+            assert_eq!(Purpose::of_service(does), purpose, "{does:?}");
+        }
     }
 }

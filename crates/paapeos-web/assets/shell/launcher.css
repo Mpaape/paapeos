@@ -34,6 +34,7 @@
 .lpw .glass-search{width:500px}
 .lpw .glass-input{height:56px;padding:0 72px 0 54px;border:0;border-radius:28px;font-size:17px;font-weight:540;-webkit-backdrop-filter:none;backdrop-filter:none;box-shadow:var(--rim),0 16px 34px -16px rgb(var(--shade)/.85);user-select:text;-webkit-user-select:text}
 .lpw .glass-input:focus{-webkit-backdrop-filter:none;backdrop-filter:none;box-shadow:var(--now),0 16px 34px -16px rgb(var(--shade)/.85)}
+.finding .glass-input:focus{box-shadow:var(--rim),inset 0 0 0 1.5px color-mix(in srgb,var(--at) 60%,transparent),0 16px 34px -16px rgb(var(--shade)/.85)}
 .lpw .glass-input::placeholder{opacity:1}
 .lpw .glass-input::-webkit-search-cancel-button{display:none}
 .lpw .glass-search__icon{left:20px;width:21px;height:21px;color:var(--ink)}.glass-search__icon svg{width:100%;height:100%}
@@ -82,10 +83,11 @@
 .folder-h .lnk{font-size:13.5px;color:var(--ink);white-space:nowrap}.folder-h .lnk svg{width:13px;height:13px}
 .lp-shut{flex:none;display:grid;place-items:center;width:44px;height:44px;margin:-5px -6px -5px 0}.lp-shut svg{box-sizing:border-box;width:34px;height:34px;padding:9px;border-radius:50%;background:rgb(var(--edge-l)/.13)}
 #os[data-base="light"] .lp-shut svg{background:rgb(36 58 104/.1)}
-.fams{display:flex;flex-wrap:wrap;gap:10px 0;margin-top:8px}
-.fams section{max-width:100%}.fams section+section{box-shadow:-1px 0 rgb(var(--edge-l)/.13)}
+/* a line between two groups, and none before the first of a row */
+.fams{display:flex;flex-wrap:wrap;gap:10px 0;margin-top:8px;clip-path:inset(-8px -8px -8px 0)}
+.fams section{max-width:100%;box-shadow:-1px 0 rgb(var(--edge-l)/.13)}
 .fams h5{margin:2px 0 0 12px;font-size:12.5px;line-height:18px;font-weight:700;color:var(--ink2s)}
-.fams section>div{display:flex;flex-wrap:wrap}
+.fams section>div{display:flex;flex-wrap:wrap;padding:0 5px}
 .lpw .gi.lpm{width:77px;gap:6px;padding:8px 1px 6px;border-radius:18px}
 .lpw .gi.lpm .ic{--s:52px}
 .lpw .gi.lpm .nm{min-height:28px;font-size:12.5px;line-height:14px;font-weight:620;font-stretch:92%;white-space:normal;overflow-wrap:break-word;display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;text-shadow:none}
@@ -145,7 +147,7 @@
 #os.mobile .fams{display:block}#os.mobile .fams section{margin-top:10px;box-shadow:none}
 #os.mobile .fams .gi.lpm{width:25%}#os.mobile .lpw .gi.lpm .ic{--s:52px}
 #os.mobile .lp-found{display:block;margin:0}#os.mobile .lp-found h3{margin:14px 12px 4px}
-#os.mobile .lp-best{gap:14px;padding:14px 16px;border-radius:26px}#os.mobile .lp-best .ic{--s:58px}#os.mobile .lp-best b{font-size:20px;line-height:26px}
+#os.mobile .lp-best kbd{display:none}#os.mobile .lp-best{gap:14px;padding:14px 16px;border-radius:26px}#os.mobile .lp-best .ic{--s:58px}#os.mobile .lp-best b{font-size:20px;line-height:26px}
 #os.mobile .lp-tiles .gi.lpm{width:25%}
 
 /* ---------- for whoever asks for less, or for other colours ---------- */
