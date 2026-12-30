@@ -12,6 +12,7 @@ mod known;
 use super::super::Texts;
 use crate::detect::Detected;
 use detected::{Notes, Seen};
+pub(crate) use known::inner;
 use known::{known, leased, only_an_address, Addresses};
 use paapeos_core::model::{time, App, Health, Module};
 use paapeos_core::presentation::figure::{Figure, Join, Run, Spot, What, SPOTS_MAX};

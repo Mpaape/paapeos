@@ -331,6 +331,7 @@ fn a_program_stands_on_the_machines_it_was_found_on() {
         services: &services,
         links: &links,
         measured: &BTreeSet::new(),
+        detected: &Detected::default(),
         enrols: true,
         settings: true,
     };

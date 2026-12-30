@@ -55,6 +55,7 @@ impl Service {
             self.listed_apps(),
             self.infra(),
             self.whereabouts(),
+            self.detected(),
         );
         let services = self.located(services, &clues);
         let links = links.ready().cloned().unwrap_or_default();

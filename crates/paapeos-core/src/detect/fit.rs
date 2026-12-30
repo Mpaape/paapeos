@@ -346,7 +346,7 @@ fn differ(one: Side, other: Side, all: Side) -> Side {
 pub fn fit(readings: &[Reading]) -> Fit {
     let growths = Growths::new(readings);
     let count = growths.devices.len();
-    if count < 2 || count > DEVICES_MAX {
+    if !(2..=DEVICES_MAX).contains(&count) {
         return Fit::default();
     }
     let all: Side = (1u32 << count) - 1;
