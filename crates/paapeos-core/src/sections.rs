@@ -285,9 +285,10 @@ pub struct SectionDeclaration {
 }
 
 /// The sections the server adds by itself when what they show is configured
-/// and no section of that id is declared: the updates of the lab (ADR 34) and
-/// the projects (ADR 37), in this order. Their names are built in.
-pub const IMPLICIT: [&str; 2] = ["updates", "projects"];
+/// and no section of that id is declared: the updates of the lab (ADR 34), the
+/// projects (ADR 37) and the files (ADR 92), in this order. Their names are
+/// built in.
+pub const IMPLICIT: [&str; 3] = ["updates", "projects", "files"];
 
 /// The household's shared sections (ADR 31): the smart home, the game
 /// libraries and the projects (ADR 37). Their readers say who among the
@@ -536,10 +537,12 @@ impl SectionCatalog {
         })
     }
 
-    /// Adds the section `id` of [`IMPLICIT`], for viewers and after every
-    /// other one, so that what it shows has a way in from the navigation. A
-    /// section with that id that is already there, such as a declared one,
-    /// wins; an id that is not implicit adds nothing.
+    /// Adds the section `id` of [`IMPLICIT`], after every other one, so that
+    /// what it shows has a way in from the navigation. It is for viewers. The
+    /// files are for members too, as each reads only their own there, and
+    /// come after the media. A section
+    /// with that id that is already there, such as a declared one, wins; an id
+    /// that is not implicit adds nothing.
     ///
     /// # Examples
     ///
@@ -554,12 +557,25 @@ impl SectionCatalog {
         let [en, es, pt] = match id {
             "updates" => ["Updates", "Actualizaciones", "Atualizações"],
             "projects" => ["Projects", "Proyectos", "Projetos"],
+            "files" => ["Files", "Archivos", "Arquivos"],
             _ => return self,
+        };
+        let audience = match id {
+            "files" => Audience::Member,
+            _ => Audience::Viewer,
         };
         if self.get(id).is_some() {
             return self;
         }
         let last = self.sections.iter().map(|section| section.order).max();
+        let media = self
+            .sections
+            .iter()
+            .find(|s| s.module == Some(Module::Media));
+        let order = match media {
+            Some(media) if id == "files" => media.order.saturating_add(1),
+            _ => last.unwrap_or(0).saturating_add(10),
+        };
         self.sections.push(SectionDeclaration {
             id: SectionId(id.to_string()),
             names: Names {
@@ -568,12 +584,14 @@ impl SectionCatalog {
                 pt: pt.to_string(),
             },
             icon: IconName(id.to_string()),
-            order: last.unwrap_or(0).saturating_add(10),
+            order,
             module: None,
-            audience: Audience::Viewer,
+            audience,
             shows: None,
             readers: None,
         });
+        self.sections
+            .sort_by(|a, b| a.order.cmp(&b.order).then_with(|| a.id.cmp(&b.id)));
         self
     }
 
@@ -699,6 +717,15 @@ mod tests {
             .with_implicit("updates");
         assert_eq!(catalog.get("updates").unwrap().names.en, "Mine");
         assert_eq!(catalog.all().len(), builtin().len() + 1);
+    }
+
+    #[test]
+    fn the_files_are_added_for_members_after_the_media() {
+        let catalog = SectionCatalog::default().with_implicit("files");
+        let ids: Vec<&str> = catalog.all().iter().map(|s| s.id.as_str()).collect();
+        let media = ids.iter().position(|id| *id == "media").unwrap();
+        assert_eq!(ids[media + 1], "files");
+        assert_eq!(catalog.get("files").unwrap().audience, Audience::Member);
     }
 
     #[test]
