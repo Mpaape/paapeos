@@ -89,6 +89,21 @@ fn a_line_says_how_a_thing_is_joined_and_the_words_under_it_too() {
 }
 
 #[test]
+fn a_thing_says_whether_its_place_is_measured_or_not_known() {
+    let mut all = lab();
+    all.iter_mut().find(|one| one.id == "alfa").unwrap().by = Some(Join::Measured);
+    let drawn = paint(&all, Frame::Phone, &words());
+    let said = |name: &str| {
+        let mut all = controls(&drawn).into_iter().map(|(said, _)| said);
+        all.find(|said| said.starts_with(name)).unwrap()
+    };
+    assert!(said("alfa").contains("ligado a rack (medido)"));
+    assert!(said("beta").contains("ligado a edge (n\u{e3}o se sabe)"));
+    assert!(!said("tv").contains('('), "it was told");
+    assert!(drawn.contains(">medido<"));
+}
+
+#[test]
 fn a_long_list_makes_the_box_taller() {
     let mut many = lab();
     let one = many.pop().unwrap();

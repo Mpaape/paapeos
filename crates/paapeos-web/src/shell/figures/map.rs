@@ -640,7 +640,13 @@ fn control((at, spot): (usize, &Spot), place: Place, to: Option<&str>, words: &W
     let runs: Vec<String> = spot.runs.iter().map(|run| told(run, words)).collect();
     let runs = (!runs.is_empty()).then(|| runs.join(", "));
     let state = state_word(spot.state, words).map(str::to_string);
-    let to = to.map(|to| format!("{} {to}", words.t("map.joined").to_lowercase()));
+    // What the line shows of how sure it is, in words.
+    let sure = match spot.by {
+        Some(Join::Measured) => format!(" ({})", words.t("map.by.measured")),
+        None => format!(" ({})", words.t("map.by.unknown")),
+        _ => String::new(),
+    };
+    let to = to.map(|to| format!("{} {to}{sure}", words.t("map.joined").to_lowercase()));
     let parts = [spot.address.clone(), state, to, runs];
     let parts: Vec<String> = parts.into_iter().flatten().collect();
     let says = if parts.is_empty() {
