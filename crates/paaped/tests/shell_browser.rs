@@ -52,7 +52,7 @@ struct Lab {
     /// Held open: the lab stops when it closes.
     input: Option<ChildStdin>,
     /// Where the server keeps its state: removed once the lab has ended.
-    _dir: test_dir::TestDir,
+    dir: testdir::TestDir,
     url: String,
     token: String,
     /// The tokens of the members ana and bo.
@@ -156,7 +156,7 @@ impl Lab {
         Lab {
             process,
             input,
-            _dir: dir,
+            dir,
             url: url.unwrap(),
             token: token.unwrap(),
             // The pages of signing in alone have no members.
@@ -4750,6 +4750,11 @@ fn the_files_are_one_window_that_changes_and_takes_back() {
         return;
     };
     let lab = Lab::start(None);
+    let many = lab.dir.path().join("files").join("many");
+    std::fs::create_dir_all(&many).expect("a folder");
+    for number in 1..=MANY_FILES {
+        std::fs::write(many.join(format!("photo {number}.txt")), "a photo").expect("a file");
+    }
     let mut browser = Browser::start(&chromium);
     sign_in(&mut browser, &lab.url, &lab.token);
     for (size, width, height, phone) in [
