@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- **The machines round the dial of Network keep the part of their name that differs**: machines called alike were cut to the same letters, `node-ald…` three times. Now it is `nod…-00` and `nod…-01`. A name stands outside the dial, no longer under a mark of attention.
+
 ## [0.20.0] - 2026-12-30
 
 The shell is made of glass, in four themes. Windows open over the whole width
