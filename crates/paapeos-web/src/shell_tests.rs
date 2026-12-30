@@ -848,8 +848,9 @@ async fn the_page_holds_no_inline_script_nor_style() {
     assert!(!html.contains(" style=") && !html.contains("<style"));
     assert!(!html.contains(" onclick") && !html.contains("javascript:"));
     // The only inline script is data, which is never run.
-    assert_eq!(html.matches("<script").count(), 2);
+    assert_eq!(html.matches("<script").count(), 3);
     assert!(html.contains("<script src=\"/shell/assets/shell.js\" defer>"));
+    assert!(html.contains("<script src=\"/shell/assets/launcher.js\" defer>"));
     assert!(html.contains("<script type=\"application/json\" id=\"shell-data\">"));
     assert!(page.headers[header::CONTENT_SECURITY_POLICY]
         .to_str()
@@ -859,6 +860,10 @@ async fn the_page_holds_no_inline_script_nor_style() {
     for path in [
         "/shell/assets/shell.js",
         "/shell/assets/shell.css",
+        "/shell/assets/launcher.js",
+        "/shell/assets/launcher.css",
+        "/shell/assets/city-soft.webp",
+        crate::shell::GLASSKIT,
         "/shell/logos/plex.svg",
     ] {
         let answer = call(&lab, "GET", path, &[], "").await;
@@ -1637,7 +1642,8 @@ fn on_an_ordinary_day_the_home_has_no_colour_of_a_state() {
 fn a_small_dial_is_written_once_and_the_home_stays_light() {
     let (without, with) = (page_of(&a_bad_day(), 0), page_of(&a_bad_day(), 6));
     assert_eq!(with.matches("<symbol id=\"dl-").count(), 6);
-    assert!(with.matches("href=\"#dl-sys-network\"").count() >= 2);
+    // On the home; the launcher shows the icon of each place.
+    assert!(with.contains("href=\"#dl-sys-network\""));
     // Six dials of 650 bytes and their places.
     let gained = with.len() - without.len();
     assert!(gained < 6 * 650 + 3 * 1024, "{gained}");

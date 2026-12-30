@@ -523,7 +523,7 @@ const STYLESHEET: &str = include_str!("../../assets/shell/shell.css");
 const LAUNCHER_SCRIPT: &str = include_str!("../../assets/shell/launcher.js");
 const LAUNCHER_STYLESHEET: &str = include_str!("../../assets/shell/launcher.css");
 
-/// Where the controls of glass are served: GlassKit as it was published (see
+/// Where the controls of glass are served: `GlassKit` as it was published (see
 /// `assets/shell/glasskit/NOTICE.md`), kept by the browser until its version,
 /// which is in the name, is another.
 pub(crate) const GLASSKIT: &str = "/shell/assets/glasskit-1.50.0.css";
