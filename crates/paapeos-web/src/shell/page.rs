@@ -288,7 +288,7 @@ fn pile(home: &Home, group: &super::home::Group) -> Html {
     html! {
         span class="pile" {
             @if let Some(item) = face { (icon(home, item)) }
-            @else { (tile(&icons::Icon::Glyph(group.icon.clone()))) }
+            @else { (tile_of(&icons::Icon::Glyph(group.icon.clone()), &group.name)) }
         }
     }
 }

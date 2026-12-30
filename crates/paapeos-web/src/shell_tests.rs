@@ -823,9 +823,11 @@ async fn the_page_draws_every_section_with_no_code_change() {
     }
     // Nobody arranged this home: no group repeats a shelf of the launcher.
     assert!(html.contains("data-home=\"glasses\"") && !html.contains("data-group="));
-    // Ready icons for the sections to come; an unknown icon is neutral.
+    // Ready icons for the sections to come; one with an icon nobody drew
+    // wears its letter, and no neutral shape that others would share.
     assert!(html.contains("ic sys g-finance") && html.contains("ic sys g-study"));
-    assert!(html.contains("ic sys g-neutral"));
+    assert!(html.contains("ic sys g-app mono m") && html.contains("<b aria-hidden=\"true\">J</b>"));
+    assert!(!html.contains("ic sys g-neutral"));
     assert!(html.contains("Finanças"));
     // Nothing of the prototype's example data.
     for example in [

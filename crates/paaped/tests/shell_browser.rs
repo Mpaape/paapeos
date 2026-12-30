@@ -4846,7 +4846,7 @@ fn walk_wide_window(browser: &mut Browser, base: &str) {
     assert_eq!(
         browser.eval(&format!(
             "(page => {{ const hero = page.querySelector(':scope>.hero'), edge = hero.getBoundingClientRect().right, rest = [...page.children].filter(e => e !== hero); \
-             return [getComputedStyle(page).display, parseFloat(getComputedStyle(hero.querySelector('.hv .val')).fontSize) >= 52, \
+             return [getComputedStyle(page).display, parseFloat(getComputedStyle(hero.querySelector('.hv .bv')).fontSize) >= 52, \
                getComputedStyle(hero.querySelector('.facts>div')).display, rest.length > 0 && rest.every(e => e.getBoundingClientRect().left >= edge)]; }})(document.querySelector('{page}'))"
         )),
         serde_json::json!(["grid", true, "none", true]),

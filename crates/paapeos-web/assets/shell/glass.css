@@ -340,14 +340,14 @@
 @container win (max-width:819px){.wb.duo{display:block}.wb.duo>.place{display:none}}
 /* ---------- a page in a wide window: what it says stands at the left, large, and its lists beside it,
    as the answer of a figure does ---------- */
-.hv{display:none}
+.hv{display:none}.bv{display:flex;flex-wrap:wrap;align-items:baseline;gap:10px 4px;margin-left:-.05em;overflow-wrap:anywhere}.bv small{line-height:1}.bv small:first-child{margin:0 4px}
 @container win (min-width:1100px){
   .win :is(.wb>.scr:not(.fr,.place,:has(.c-feature)),.wb:not(.duo)>.place>.pflow):has(>.hero:first-child){display:grid;grid-template-columns:minmax(300px,400px) minmax(0,1080px);column-gap:56px;align-content:start;align-items:start;columns:auto}
   .win :is(.wb>.scr:not(.fr,.place,:has(.c-feature)),.wb:not(.duo)>.place>.pflow):has(>.hero:first-child)>*{grid-column:2;min-width:0}
   .win :is(.wb>.scr:not(.fr,.place,:has(.c-feature)),.wb:not(.duo)>.place>.pflow)>.hero:first-child{grid-column:1;grid-row:1/span 60;position:sticky;top:0;display:flex;flex-direction:column;padding:44px 0 24px 12px}
   .win :is(.wb>.scr:not(.fr,.place,:has(.c-feature)),.wb:not(.duo)>.place>.pflow)>.hero:first-child+*{margin-top:30px}
   .win :is(.wb>.scr:not(.fr,.place,:has(.c-feature)),.wb:not(.duo)>.place>.pflow)>.hero:first-child>.eb{order:0;margin-bottom:22px;font-size:13.5px}
-  .win :is(.wb>.scr:not(.fr,.place,:has(.c-feature)),.wb:not(.duo)>.place>.pflow)>.hero:first-child>.hv{display:block;order:1}.win :is(.wb>.scr:not(.fr,.place,:has(.c-feature)),.wb:not(.duo)>.place>.pflow)>.hero:first-child>.hv .val{padding-bottom:14px}#os .win :is(.wb>.scr:not(.fr,.place,:has(.c-feature)),.wb:not(.duo)>.place>.pflow)>.hero:first-child>.hv .nt{color:var(--ink2s)}
+  .win :is(.wb>.scr:not(.fr,.place,:has(.c-feature)),.wb:not(.duo)>.place>.pflow)>.hero:first-child>.hv{display:block;order:1}.win :is(.wb>.scr:not(.fr,.place,:has(.c-feature)),.wb:not(.duo)>.place>.pflow)>.hero:first-child>.hv .bv{padding-bottom:14px}#os .win :is(.wb>.scr:not(.fr,.place,:has(.c-feature)),.wb:not(.duo)>.place>.pflow)>.hero:first-child>.hv .nt{color:var(--ink2s)}
   .win :is(.wb>.scr:not(.fr,.place,:has(.c-feature)),.wb:not(.duo)>.place>.pflow)>.hero:first-child>.facts{order:2;gap:14px 32px;margin:26px 0 0}.win :is(.wb>.scr:not(.fr,.place,:has(.c-feature)),.wb:not(.duo)>.place>.pflow)>.hero:first-child>.facts>div:first-child{display:none}
   .win :is(.wb>.scr:not(.fr,.place,:has(.c-feature)),.wb:not(.duo)>.place>.pflow)>.hero:first-child>.facts dd{font-size:34px;font-weight:800;letter-spacing:-.03em;line-height:1.1}.win :is(.wb>.scr:not(.fr,.place,:has(.c-feature)),.wb:not(.duo)>.place>.pflow)>.hero:first-child>.facts dt{font-size:14px}
   .win :is(.wb>.scr:not(.fr,.place,:has(.c-feature)),.wb:not(.duo)>.place>.pflow)>.hero:first-child>.lead{order:3;max-width:none;margin-top:30px;font-size:22px;line-height:29px}
