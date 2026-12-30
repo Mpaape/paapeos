@@ -679,7 +679,7 @@ pub(crate) fn build(src: &Sources<'_>, arrangement: &Arrangement) -> Home {
             name: short_name(&app.name).to_string(),
             icon: icons::for_name(short_name(&app.name)),
             section,
-            health: Some(app.health).filter(|_| !same),
+            health: (!same).then_some(app.health),
             open,
             words: vec![app.category.clone(), app.name.clone()],
             stand: if same {

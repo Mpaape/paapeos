@@ -993,7 +993,7 @@ fn home_sited(
 /// comes out of the section that hid it, and its icon opens the site.
 #[test]
 fn an_app_stands_where_its_site_was_put_and_opens_it() {
-    let mut board = installed("board", true);
+    let mut board = installed("board", false);
     board.manifest.app.section = paapeos_core::sections::SectionId::new("code").unwrap();
     let at = |name: &str, url: &str, place| App {
         place,
@@ -1023,21 +1023,17 @@ fn an_app_stands_where_its_site_was_put_and_opens_it() {
     ] {
         let built = of(&links);
         assert_eq!(inside(&built), Stand::Within("Código".into()), "{links:?}");
-        assert!(matches!(
-            item(&built, "app:board").unwrap().open,
-            Open::AppScreen { .. }
-        ));
+        let own = Open::Module(Module::Code);
+        assert_eq!(item(&built, "app:board").unwrap().open, own);
     }
 
     for place in [Shelf::Everyday, Shelf::System, Shelf::Tools] {
         let built = of(&[at("Tarefas", site, Some(place))]);
         let app = item(&built, "app:board").unwrap();
         assert_eq!(app.stand, Stand::On(place));
-        // Never in clear, at the page that was declared, and what the home
-        // tells of it is still its first screen's.
-        let first = Some(("board".to_string(), "all".to_string()));
+        // Never in clear, at the page that was declared.
         let url = "https://board.example.org/today".to_string();
-        assert_eq!(app.open, Open::Site { url, first });
+        assert_eq!(app.open, Open::Site { url, first: None });
         // One icon, that the name of the link finds too.
         assert_eq!(item(&built, "web:tarefas").unwrap().stand, Stand::Same);
         assert!(app.words.contains(&"Tarefas".to_string()));
@@ -1074,6 +1070,10 @@ fn a_service_puts_the_app_of_its_address_too_and_the_section_of_one_app_is_it() 
     );
     assert_eq!(item(&built, "s:finance").unwrap().stand, Stand::Same);
     assert_eq!(item(&built, "svc:shop-web").unwrap().stand, Stand::Same);
+    // What the home tells of it is still its first screen's.
+    let first = Some(("money".to_string(), "all".to_string()));
+    let url = "https://money.example.org".to_string();
+    assert_eq!(app.open, Open::Site { url, first });
     // Nowhere: nor by the screen of the section that would name it.
     shop.service.place = Some(Shelf::Hidden);
     let built = of(&shop);
