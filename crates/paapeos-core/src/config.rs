@@ -131,6 +131,10 @@ pub struct Config {
     /// who may pass (ADR 85). Absent by default: nothing is answered.
     #[serde(default)]
     pub forward_auth: Option<crate::forward_auth::ForwardAuth>,
+    /// `[openid_provider]`: the applications that sign people in with paapeOS
+    /// (ADR 85). Absent by default: nothing is answered.
+    #[serde(default)]
+    pub openid_provider: Option<crate::openid::OpenIdProvider>,
 }
 
 /// `[app_platform]`: installed apps (ADR 13, ADR 14). Off by default, so an
@@ -930,6 +934,9 @@ impl Config {
         self.access.validate().map_err(ConfigError::Invalid)?;
         if let Some(forward_auth) = &self.forward_auth {
             forward_auth.validate().map_err(ConfigError::Invalid)?;
+        }
+        if let Some(openid) = &self.openid_provider {
+            openid.validate().map_err(ConfigError::Invalid)?;
         }
         self.exposure.validate().map_err(ConfigError::Invalid)?;
         self.interface
