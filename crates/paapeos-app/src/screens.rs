@@ -235,6 +235,14 @@ fn display_name(app: &App) -> &str {
     }
 }
 
+/// What opens an app: the host in front of it, else its own address, and
+/// nothing when only a cluster reaches that.
+fn app_address(app: &App) -> Option<&str> {
+    let own = Some(app.url.as_str()).filter(|url| !url.is_empty());
+    let web = own.is_some_and(paapeos_core::config::is_http_url);
+    app.found.address(own).or(own.filter(|_| !web))
+}
+
 #[allow(clippy::cast_precision_loss)]
 fn used_percent(size: u64, avail: u64) -> Option<f64> {
     if size > 0 {
@@ -337,17 +345,20 @@ fn apps_block(tx: &Texts, title: String, data: &Section<Vec<App>>) -> Block {
                     title: display_name(app).to_string(),
                     eyebrow: (!app.category.is_empty()).then(|| app.category.clone()),
                     // Someone may know an app is there and not where (ADR 49).
-                    subtitle: (!app.url.is_empty()).then(|| host_of(&app.url).to_string()),
+                    subtitle: (!app.url.is_empty())
+                        .then(|| host_of(app_address(app).unwrap_or(&app.url)).to_string()),
                     status: Some(tx.status(app.health)),
-                    lines: app
-                        .sign_in
-                        .as_ref()
-                        .map(|mark| {
+                    lines: {
+                        let machines = &app.found.machines;
+                        let machines = (!machines.is_empty()).then(|| machines.join(", "));
+                        let marked = app.sign_in.as_ref().map(|mark| {
                             let (state, sentence) = crate::sign_in::words(tx.i18n, tx.lang, mark);
-                            [Some(state), sentence].into_iter().flatten().collect()
-                        })
-                        .unwrap_or_default(),
-                    url: (!app.url.is_empty()).then(|| app.url.clone()),
+                            [Some(state), sentence]
+                        });
+                        let marked = marked.into_iter().flatten().flatten();
+                        marked.chain(machines).collect()
+                    },
+                    url: app_address(app).map(str::to_string),
                     ..Card::default()
                 })
                 .collect(),
@@ -2027,6 +2038,14 @@ fn trend_cell(tx: &Texts, samples: &[Health]) -> Cell {
     Cell::Trend { points, label }
 }
 
+/// What opens a service: the host in front of it, else its own address. One
+/// that is no page (`smb://`) is still where it answers.
+fn service_address(status: &ServiceStatus) -> Option<&str> {
+    let own = status.service.url.as_deref();
+    let web = own.is_some_and(paapeos_core::config::is_http_url);
+    status.found.address(own).or(own.filter(|_| !web))
+}
+
 /// The service map: every registered service, its adapter, the modules it
 /// feeds, whether it answers and, when a history is kept, its latest health
 /// samples (`trends`, by service id, oldest first).
@@ -2064,6 +2083,8 @@ pub fn services(
                 Column::text(tx.t("services.adapter")),
                 Column::text(tx.t("services.feeds")),
                 Column::text(tx.t("services.runs_on")),
+                Column::text(tx.t("services.machine")),
+                Column::text(tx.t("services.address")),
                 Column::text(tx.t("services.state")),
             ]
             .into_iter()
@@ -2080,7 +2101,7 @@ pub fn services(
                         .map(|module| tx.t(module.text_key()))
                         .collect();
                     let mut row = vec![
-                        Cell::link(service.name.as_str(), service.url.as_deref()),
+                        Cell::link(service.name.as_str(), service_address(status)),
                         Cell::code(service.id.as_str()),
                         Cell::code(service.adapter.as_str()),
                         if feeds.is_empty() {
@@ -2089,6 +2110,14 @@ pub fn services(
                             Cell::Tags { tags: feeds }
                         },
                         Cell::optional(service.runs_on.as_deref()),
+                        Cell::text(if status.found.machines.is_empty() {
+                            tx.t("services.not_known")
+                        } else {
+                            status.found.machines.join(", ")
+                        }),
+                        service_address(status)
+                            .and_then(paapeos_core::whereabouts::short)
+                            .map_or(Cell::Empty, Cell::code),
                         tx.status_cell(status.health),
                     ];
                     if marked {
@@ -2194,6 +2223,7 @@ mod tests {
                 health_url: None,
             },
             health: Health::Up,
+            found: Default::default(),
         }
     }
 
@@ -2480,6 +2510,7 @@ mod tests {
             source,
             health: Health::Unknown,
             sign_in: None,
+            found: Default::default(),
         };
         assert_eq!(
             display_name(&app("git.example.test", AppSource::Discovered)),

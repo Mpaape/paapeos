@@ -308,12 +308,9 @@ impl Service {
         item: Option<&str>,
     ) -> (Status, Screen) {
         let statuses = self.services().await;
-        let health = |id: &str| {
-            statuses
-                .iter()
-                .find(|status| status.service.id == id)
-                .map_or(Health::Unknown, |status| status.health)
-        };
+        let now = |id: &str| statuses.iter().find(|status| status.service.id == id);
+        let health = |id: &str| now(id).map_or(Health::Unknown, |status| status.health);
+        let found = |id: &str| now(id).map(|one| one.found.clone()).unwrap_or_default();
         let mut rows: Vec<ServiceRow> = Vec::new();
         let running: Vec<ServiceEntry> = basis
             .merged
@@ -328,6 +325,7 @@ impl Service {
             rows.push(ServiceRow {
                 entry,
                 health: Some(health(&id)),
+                found: found(&id),
             });
         }
         // The services of `[providers]`, read as services, are running too.
@@ -342,6 +340,7 @@ impl Service {
                         ..ServiceEntry::default()
                     },
                     health: Some(health(&info.id)),
+                    found: found(&info.id),
                 });
             }
         }
@@ -352,6 +351,7 @@ impl Service {
                     rows.push(ServiceRow {
                         entry,
                         health: None,
+                        found: Default::default(),
                     });
                 }
             }

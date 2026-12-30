@@ -19,6 +19,7 @@ use paapeos_core::settings::{
     credential_files, names_people, view, Origin, Overlay, SettingsPart, Version,
 };
 use paapeos_core::shell::launcher::Shelf;
+use paapeos_core::whereabouts::Found;
 use serde_json::{json, Map, Value};
 use std::collections::BTreeMap;
 
@@ -286,6 +287,38 @@ pub struct ServiceRow {
     pub entry: ServiceEntry,
     /// Its health now; `None` when it is disabled.
     pub health: Option<Health>,
+    /// Where it runs, and what opens it.
+    pub found: Found,
+}
+
+/// The services whose `runs_on` names a machine that they were not found on:
+/// what was found is what the screens say, and this is said here alone.
+fn on_other_machines(tx: &Texts<'_>, rows: &[ServiceRow]) -> Option<Block> {
+    let rows: Vec<Vec<Cell>> = rows
+        .iter()
+        .filter_map(|row| {
+            let declared = row.found.declared.as_deref()?;
+            Some(vec![
+                open(
+                    row.entry.display_name(),
+                    SettingsPart::Services,
+                    Some(&row.entry.id),
+                ),
+                Cell::text(declared),
+                Cell::text(row.found.machines.join(", ")),
+            ])
+        })
+        .collect();
+    (!rows.is_empty()).then(|| Block::Table {
+        title: tx.t("settings.elsewhere"),
+        note: Some(tx.t("settings.elsewhere_note")),
+        columns: vec![
+            Column::text(tx.t("settings.name")),
+            Column::text(tx.t("settings.runs_on")),
+            Column::text(tx.t("services.machine")),
+        ],
+        rows,
+    })
 }
 
 /// The services: each with its state and origin; the adapters to add one
@@ -337,6 +370,7 @@ pub fn services(
             rows: table,
         });
     }
+    blocks.extend(on_other_machines(tx, rows));
     if may_change(tx, basis) {
         blocks.push(Block::Table {
             title: tx.t("settings.add_service"),
@@ -538,6 +572,16 @@ pub fn service(
             Cell::optional(entry.url.as_deref()),
         ],
     ];
+    let machines = &row.found.machines;
+    let machines = (!machines.is_empty()).then(|| machines.join(", "));
+    for (key, value) in [
+        ("settings.opens", row.found.opens.clone()),
+        ("services.machine", machines),
+    ] {
+        if let Some(value) = value {
+            details.push(vec![Cell::text(tx.t(key)), Cell::text(value)]);
+        }
+    }
     for (field, path) in credential_files(entry) {
         details.push(vec![
             Cell::text(field),
@@ -1183,6 +1227,7 @@ mod tests {
         ServiceRow {
             entry,
             health: Some(Health::Up),
+            found: Found::default(),
         }
     }
 
