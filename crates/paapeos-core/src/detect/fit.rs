@@ -122,6 +122,17 @@ impl Fit {
         }
     }
 
+    /// The same with no two devices said to be together: for a fit that left
+    /// a device out, which might have told two of the others apart.
+    #[must_use]
+    pub(super) fn only_apart(mut self) -> Fit {
+        let together = |one: &&mut Verdict| **one == Verdict::Together;
+        for one in self.verdicts.iter_mut().filter(together) {
+            *one = Verdict::Unsure;
+        }
+        self
+    }
+
     /// The devices of which `verdict` is said beside `of`.
     #[must_use]
     pub fn all(&self, of: MacAddr, verdict: Verdict) -> Vec<MacAddr> {

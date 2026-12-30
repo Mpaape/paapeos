@@ -449,22 +449,25 @@ async fn one_device_that_answers_as_it_likes_is_not_placed_and_the_others_are() 
     let printer = lab.device("printer").await;
     assert!(printer.present, "{printer:?}");
     assert_eq!(printer.place, Place::Unknown(Why::Misfit), "{printer:?}");
-    // The others stand where they are, and none of them is said to be with it.
+    // The switch that was found stays, and the others are apart from what
+    // they are apart from. None is said to be with another meanwhile, and
+    // nothing is said of the printer.
     let network = lab.network().await;
     assert!(network.points.len() == 2 && network.points[1].switch);
     let alfa = lab.device("alfa").await;
-    let Place::At { point, with, apart } = alfa.place else {
+    let Place::Near { point, apart, .. } = alfa.place else {
         panic!("{alfa:?}")
     };
     assert_eq!(point, 1);
-    assert!(with.contains(&"beta".to_string()), "{with:?}");
-    let named = |all: &[String]| all.iter().any(|one| one == "Upstairs");
-    assert!(!named(&with) && !named(&apart), "{with:?} {apart:?}");
-    // Once it answers as the others do, it is placed as they are.
+    assert!(apart.contains(&"desk".to_string()), "{apart:?}");
+    assert!(!apart.contains(&"Upstairs".to_string()), "{apart:?}");
+    // Once it answers as the others do, all are placed as before.
     lab.odd = None;
     lab.minutes(8 * 60).await;
     let printer = lab.device("printer").await;
     assert!(matches!(printer.place, Place::At { .. }), "{printer:?}");
+    let alfa = lab.device("alfa").await;
+    assert!(matches!(alfa.place, Place::At { .. }), "{alfa:?}");
     assert!(lab.told().await.is_empty(), "nothing moved");
 }
 

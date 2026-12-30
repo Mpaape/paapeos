@@ -58,7 +58,7 @@ not known:
 | Not known: no measuring point on its side | Enrol a machine that is joined near it |
 | Not known: the device does not answer the measurement | Its firewall drops echoes, as Windows does by default. It is still listed |
 | Not known: it has no cable to measure, or answers too slowly | Nothing: a device on Wi-Fi has no place to measure |
-| Not known: the measurements do not agree with each other | That device answers each machine in a way of its own: it is very busy or loses packets. The others are placed without it. When every device says so, look at the measuring machines |
+| Not known: the measurements do not agree with each other | That device answers each machine in a way of its own: it is very busy or loses packets. The switches that were found stay, by dashed lines, until it answers as the others do. When every device says so, look at the measuring machines |
 | Declared; the measurement disagrees since … | Look at the cable, then correct or remove it in `[[topology.links]]` |
 
 Three things are never seen: a switch that serves one device alone, a switch that serves only

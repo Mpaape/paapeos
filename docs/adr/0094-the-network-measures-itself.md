@@ -59,7 +59,9 @@ switch", a number of switches, "with a cable". What follows is what was left sta
    purpose and so stand where it likes, announce any name, and fill the tables of the machines with addresses nobody
    answers at. So:
    - A device that answers each machine in a way of its own, by a fault or on purpose, agrees with no tree. When the
-     others agree with one without it, it alone is left out, with that as its reason, and the others are placed.
+     others agree with one without it, it alone is left out, with that as its reason. The switches that were found stay.
+     While it is left out, the others are said to be apart where that is sure and never together: it might have told two
+     of them apart.
    - A device that answers as if it stood half way along an edge cuts it in two, neither half sure. Two edges in a row
      that are sure together are read as one, and what stands between them is not placed.
    - A name that a device announces is never taken for a machine of the pool.

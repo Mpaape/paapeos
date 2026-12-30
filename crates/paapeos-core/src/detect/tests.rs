@@ -344,18 +344,23 @@ fn one_device_that_answers_as_it_likes_is_left_out_and_blanks_nothing() {
         assert!(memory.hear(bent(&layout, "printer", seed)).is_empty());
         assert_eq!(memory.odd(), Some(printer));
     }
-    // The others are read as if it were not there, and nothing is said of it.
+    // The others keep what parts them, and nothing is said of it. Nothing is
+    // said to be together meanwhile: it might have told two of them apart.
     let found = memory.found().clone();
     assert!(!found.misfit && found.fit.holds, "{found:?}");
-    assert!(right(&base, &found.fit) >= 8);
+    assert!((6..=8).contains(&right(&base, &found.fit)));
     assert_eq!(found.fit.verdict(printer, edge), Verdict::Unseen);
+    let alfa = layout.device("alfa");
+    assert_eq!(found.fit.verdict(alfa, edge), Verdict::Apart);
+    assert!(found.fit.all(alfa, Verdict::Together).is_empty());
+    assert_eq!(points::of(&found.fit, Some(edge)).len(), 2);
     // Rounds that were kept with its times in them are read the same way.
     let rounds: Vec<Round> = (0..3).map(|seed| bent(&layout, "printer", seed)).collect();
     let kept = serde_json::json!({ "rounds": rounds });
     let mut kept: Memory = serde_json::from_value(kept).unwrap();
     let found = kept.found().clone();
     assert_eq!((found.odd, found.misfit), (Some(printer), false));
-    assert!(right(&base, &found.fit) >= 8);
+    assert!((6..=8).contains(&right(&base, &found.fit)));
     // Once it answers as the others do, three rounds place it.
     assert!(hear(&mut memory, &layout, 4, 6).is_empty());
     assert_eq!(memory.odd(), None);

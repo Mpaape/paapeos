@@ -10,6 +10,8 @@
 //! One device may answer each sender in a way of its own, by a fault or on
 //! purpose. Its times then agree with no tree, and the times of the others do
 //! without it: that device alone is left out, and says nothing of the others.
+//! While it is, the others are said to be apart where that is sure and never
+//! together: the one left out might have told two of them apart.
 
 use super::fit::{self, Fit, Reading, Verdict, DEVICES_MAX, ROUNDS_LEAST};
 use super::points::{self, Likely};
@@ -248,7 +250,7 @@ fn settle(readings: &[Reading]) -> (Fit, Option<MacAddr>) {
             }
         });
     match best {
-        Some((device, fit)) => (fit, Some(device)),
+        Some((device, fit)) => (fit.only_apart(), Some(device)),
         None => (whole, None),
     }
 }
@@ -319,9 +321,13 @@ impl Memory {
     /// What the rounds say together.
     pub fn found(&mut self) -> &Found {
         let misfit = self.strange >= ROUNDS_LEAST;
-        let rounds = &self.rounds;
+        let (rounds, odd) = (&self.rounds, self.odd);
         self.found.get_or_insert_with(|| {
             let mut found = read(rounds, ROUNDS_LEAST);
+            // Also while the last round left one out, whose times are not kept.
+            if odd.is_some() {
+                found.fit = std::mem::take(&mut found.fit).only_apart();
+            }
             found.misfit = misfit || (!found.fit.devices.is_empty() && !found.fit.holds);
             found
         })
