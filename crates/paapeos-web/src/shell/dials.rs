@@ -5,7 +5,7 @@
 
 use super::figures;
 use super::home::{Home, Item, Number, Open, NETWORK};
-use super::icons::tile;
+use super::icons::tile_of;
 use crate::auth::Caller;
 use crate::Shared;
 use maud::{html, Html};
@@ -99,7 +99,7 @@ pub(super) fn dial_id(key: &str) -> String {
 /// An app's icon: its small dial, when its screen has a figure, else its own.
 pub(super) fn icon(home: &Home, item: &Item) -> Html {
     if !home.dials.contains_key(&item.key) {
-        return tile(&item.icon);
+        return tile_of(&item.icon, &item.name);
     }
     html! {
         span class="ic dl" {

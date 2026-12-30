@@ -452,6 +452,26 @@ pub(crate) fn tile(icon: &Icon) -> Html {
     }
 }
 
+/// The icon of what is called `name`: its own, or, for one that has neither a
+/// logo nor a figure of what it does, its first letter on a plate of one of
+/// eight colours. Two such things are then not the same grey square.
+pub(crate) fn tile_of(icon: &Icon, name: &str) -> Html {
+    let bare = matches!(icon, Icon::Glyph(named) if matches!(glyph(named).0, "app" | "neutral"));
+    let letter = name.chars().find(|letter| letter.is_alphanumeric());
+    let (true, Some(letter)) = (bare, letter) else {
+        return tile(icon);
+    };
+    // The same name has the same plate on every screen.
+    let plate = name.bytes().fold(0u32, |sum, byte| {
+        sum.wrapping_mul(31).wrapping_add(u32::from(byte))
+    }) % 8;
+    html! {
+        span class={ "ic sys g-app mono m" (plate) } {
+            b aria-hidden="true" { (letter.to_uppercase().to_string()) }
+        }
+    }
+}
+
 /// A line icon of the interface (bar, menus, windows), 24 × 24.
 pub(crate) fn line(name: &str) -> Html {
     let inside = match name {
@@ -703,6 +723,30 @@ mod tests {
         assert_eq!(glyph("updates").0, "updates");
         assert_ne!(glyph("projects").1, glyph("code").1);
         assert_ne!(glyph("updates").1, glyph("infra").1);
+    }
+
+    #[test]
+    fn what_has_no_drawing_wears_its_letter_and_two_of_them_differ() {
+        let bare = Icon::Glyph("app".into());
+        let (printer, recipes) = (
+            tile_of(&bare, "Printer").into_string(),
+            tile_of(&bare, "Recipes").into_string(),
+        );
+        assert!(printer.contains(">P<") && recipes.contains(">R<"));
+        assert_ne!(printer, recipes);
+        // The same name is the same icon wherever it stands.
+        assert_eq!(printer, tile_of(&bare, "Printer").into_string());
+        // One with a logo or a figure of its own keeps it, and so does a name without a letter.
+        for (icon, name) in [
+            (Icon::Logo("plex"), "Plex"),
+            (Icon::Glyph("media".into()), "Films"),
+            (bare.clone(), "..."),
+        ] {
+            assert_eq!(
+                tile_of(&icon, name).into_string(),
+                tile(&icon).into_string()
+            );
+        }
     }
 
     #[test]

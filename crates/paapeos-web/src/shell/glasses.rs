@@ -5,7 +5,7 @@
 
 use super::dials::{dial_id, DIALS};
 use super::home::{Home, Item, Number, Open};
-use super::icons::{tile, Icon};
+use super::icons::{tile_of, Icon};
 use super::page::{href, opens, Tx};
 use crate::auth::Caller;
 use crate::Shared;
@@ -202,7 +202,7 @@ pub(super) fn draw(glasses: &[Glass]) -> Html {
                     span class="wd-f" aria-hidden="true" {
                         @if let Some(key) = &one.dial {
                             svg viewBox="0 0 40 40" { use href={ "#" (dial_id(key)) } {} }
-                        } @else { (tile(&one.icon)) }
+                        } @else { (tile_of(&one.icon, &one.name)) }
                     }
                 }
             }

@@ -10,7 +10,7 @@ use super::dock;
 use super::figures::{ring, sign};
 use super::glasses::{self, Playing};
 use super::home::{Home, Item, Open, Stand, TOOLS};
-use super::icons::{self, line, tile};
+use super::icons::{self, line, tile, tile_of};
 use super::launcher;
 use super::state::{sentences, state_of};
 use crate::routes::page_path;
@@ -231,7 +231,7 @@ pub(super) fn app(tx: &Tx<'_>, home: &Home, item: &Item, class: &str) -> Html {
 
 /// One place of the launcher as a link: always its icon, and its name.
 pub(super) fn place(tx: &Tx<'_>, home: &Home, item: &Item, class: &str) -> Html {
-    link(tx, home, item, class, &tile(&item.icon))
+    link(tx, home, item, class, &tile_of(&item.icon, &item.name))
 }
 
 fn link(tx: &Tx<'_>, home: &Home, item: &Item, class: &str, icon: &Html) -> Html {
@@ -975,7 +975,7 @@ fn services_explorer(tx: &Tx<'_>, input: &PageInput<'_>) -> Html {
                             @let mark = super::home::worst(std::iter::once(status.health));
                             button class="sv" data-svc=(info.id) data-key=(item.key) data-name=(item.name) data-f=(fs.join(" ")) data-m=[info.runs_on.as_deref()]
                                 aria-pressed="false" aria-label=(format!("{}{}", item.name, state_label(tx, mark))) {
-                                (tile(&icons::for_service(&info.id, &info.name, &info.adapter, &info.capabilities))) (badge(mark))
+                                (tile_of(&icons::for_service(&info.id, &info.name, &info.adapter, &info.capabilities), &item.name)) (badge(mark))
                                 span class="svt" { b { (item.name) } small { (state(status.health)) } (sign_in_mark(tx, item)) }
                             }
                         }
@@ -986,7 +986,7 @@ fn services_explorer(tx: &Tx<'_>, input: &PageInput<'_>) -> Html {
                             a class="sv" href=(link) data-key=(item.key) data-name=(item.name) data-f=(of_link(item))
                                 target="_blank" rel="noopener noreferrer"
                                 aria-label=(format!("{}{}, {}", item.name, state_label(tx, mark), tx.t("shell.opens_outside"))) {
-                                (tile(&item.icon)) (badge(mark))
+                                (tile_of(&item.icon, &item.name)) (badge(mark))
                                 span class="svt" { b { (item.name) } small { (state(health)) } (sign_in_mark(tx, item)) }
                             }
                         }
@@ -1001,7 +1001,7 @@ fn services_explorer(tx: &Tx<'_>, input: &PageInput<'_>) -> Html {
             @let item = input.home.items.iter().find(|item| super::home::is_service(item, &info.id));
             template id=(format!("svc-{}", info.id)) {
                 div class="fit" {
-                    (tile(&icons::for_service(&info.id, &info.name, &info.adapter, &info.capabilities)))
+                    (tile_of(&icons::for_service(&info.id, &info.name, &info.adapter, &info.capabilities), item.map_or(&info.name, |item| &item.name)))
                     div {
                         h3 class="h1" { (item.map_or(&info.name, |item| &item.name)) }
                         p class={ "est est-" (health_word(Some(status.health))) } { i {} (state(status.health)) }
