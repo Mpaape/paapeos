@@ -233,6 +233,8 @@ Links follow the [desktop client's rules](run-the-desktop-client.md):
   [below](#play-a-gaming-computer).
 - Any other web or mail address goes to the phone's browser or mail program,
   as does **Continue in the browser** on the page of the verification code.
+- The key of [two-step verification](sign-in-on-a-new-device.md#with-a-code-of-an-authenticator-app-too)
+  goes to the phone's authenticator app.
 - Anything else, such as an address with a user name in it or another kind of
   address, is not opened.
 

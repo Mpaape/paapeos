@@ -170,7 +170,11 @@ pub fn decide(address: &str, view: View<'_>, listing: Option<&Listing>) -> Step 
     let declared = declared(server, listing);
     match links::decide(address, server, local, &declared) {
         // Whether a web address is a service's only the list can tell.
-        Destination::Browser(url) if listing.is_none() && url.scheme() != "mailto" => Step::Ask,
+        Destination::Browser(url)
+            if listing.is_none() && matches!(url.scheme(), "http" | "https") =>
+        {
+            Step::Ask
+        }
         Destination::Browser(url)
             if video::takes(&url)
                 && listing.is_some_and(|listing| video::declared(&listing.services)) =>
@@ -506,6 +510,18 @@ mod tests {
             step,
             Step::System(url("mailto:someone@example.org?subject=Hi"))
         );
+    }
+
+    /// The button "Open in the authenticator app" of two-step verification: on
+    /// the telephone nobody can read the QR code of their own screen.
+    #[test]
+    fn a_key_goes_to_the_authenticator_app() {
+        let key = "otpauth://totp/paapeOS:Ana%20Souza?secret=GEZDGNBVGY3TQOJQ&issuer=paapeOS";
+        for listing in [None, Some(&lab())] {
+            assert_eq!(in_shell(key, listing), Step::System(url(key)));
+        }
+        let own = View::Own { shell: None };
+        assert_eq!(decide(key, own, None), Step::Refuse);
     }
 
     #[test]

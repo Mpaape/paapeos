@@ -1,13 +1,14 @@
 //! Handing an address to the system: its browser, or its mail program for
-//! `mailto:`. Only addresses the rules of `links` sent here arrive, and
+//! `mailto:`, or its authenticator app. Only addresses the rules of `links` sent here arrive, and
 //! they are passed as one argument, never through a shell.
 
 use paapeos_client::Url;
+use paapeos_desktop::links::AUTHENTICATOR;
 use std::process::{Command, Stdio};
 
 /// Opens `url` with the system's handler for its scheme.
 pub fn open(url: &Url) {
-    if !matches!(url.scheme(), "http" | "https" | "mailto") {
+    if !matches!(url.scheme(), "http" | "https" | "mailto" | AUTHENTICATOR) {
         return;
     }
     let mut command = handler();
