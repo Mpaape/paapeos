@@ -298,6 +298,11 @@ impl<'a> Builder<'a> {
     }
 }
 
+/// Whether `name` is an address and nothing else, with or without a port.
+fn only_an_address(name: &str) -> bool {
+    name.parse::<IpAddr>().is_ok() || name.parse::<SocketAddr>().is_ok()
+}
+
 /// The tree of the network. `names` are what the three that are no machine
 /// are called: the internet, the network itself, the other devices.
 fn build(src: &Sources<'_>, names: [String; 3]) -> Map {
@@ -440,7 +445,9 @@ fn build(src: &Sources<'_>, names: [String; 3]) -> Map {
     });
     // The upper end of what is joined to no router, then what is joined to
     // nothing.
-    let names: Vec<&str> = all.machines.keys().copied().collect();
+    // One that only its address names stands after those that have a name.
+    let mut names: Vec<&str> = all.machines.keys().copied().collect();
+    names.sort_by_key(|name| only_an_address(name));
     let joined = |name: &&str| all.cables.contains_key(*name);
     let (tops, rest): (Vec<&str>, Vec<&str>) = names
         .iter()
