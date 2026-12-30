@@ -101,12 +101,16 @@ fn the_answer_says_what_is_worst() {
     assert_eq!(summary, "5 máquinas dentro do limite.");
     assert_eq!(
         answer,
-        is("5 máquinas", "Dentro do limite", "Todas respondem.")
+        is("5 máquinas medidas", "Dentro do limite", "Todas respondem.")
     );
     calm.truncate(1);
     assert_eq!(
         read(calm).1,
-        is("1 máquina", "Dentro do limite", "A máquina responde.")
+        is(
+            "1 máquina medida",
+            "Dentro do limite",
+            "A máquina responde."
+        )
     );
     // One that stopped comes before one past its limit.
     let mut down = machines();

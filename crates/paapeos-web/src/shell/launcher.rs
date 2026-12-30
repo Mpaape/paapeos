@@ -27,6 +27,13 @@ pub(super) fn places(home: &Home, shelf: Shelf) -> Vec<&Item> {
             (item.open == Open::Settings, rank(module))
         });
     }
+    if shelf == Shelf::Everyday {
+        // An app stands where its section does, and what is of none is last.
+        places.sort_by_key(|item| {
+            let of = |id: &String| home.groups.iter().position(|group| &group.id == id);
+            item.section.as_ref().and_then(of).unwrap_or(usize::MAX)
+        });
+    }
     places
 }
 

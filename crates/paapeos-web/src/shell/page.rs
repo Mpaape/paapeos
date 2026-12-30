@@ -1020,11 +1020,13 @@ fn services_explorer(tx: &Tx<'_>, input: &PageInput<'_>) -> Html {
         }
         @for status in &sorted {
             @let info = &status.service;
+            // As it is called among the others, when two have one name.
+            @let item = input.home.items.iter().find(|item| super::home::is_service(item, &info.id));
             template id=(format!("svc-{}", info.id)) {
                 div class="fit" {
                     (tile(&icons::for_service(&info.id, &info.name, &info.adapter, &info.capabilities)))
                     div {
-                        h3 class="h1" { (info.name) }
+                        h3 class="h1" { (item.map_or(&info.name, |item| &item.name)) }
                         p class={ "est est-" (health_word(Some(status.health))) } { i {} (state(status.health)) }
                     }
                 }

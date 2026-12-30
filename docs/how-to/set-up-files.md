@@ -113,7 +113,10 @@ room there. Nothing is ever replaced in silence.
 
 ## Show it
 
-Declare the section that shows the reader's files, and let members see it:
+With a source configured, the server adds the section **Files** by itself,
+after the media and for members too: it shows each reader their own folders.
+On the home, it is an icon only of who reads some. To give it another name,
+place or audience, declare it:
 
 ```toml
 [[sections]]
