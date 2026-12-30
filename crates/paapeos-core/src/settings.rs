@@ -39,7 +39,7 @@ use std::path::{Component, Path, PathBuf};
 mod named;
 mod settle;
 
-pub use named::{give_named, named_in_file, unlink, NamedInFile};
+pub use named::{give_named, leave_rights, named_in_file, unlink, NamedInFile};
 pub use settle::{fitting, settle, LeftOut, Settled};
 
 /// One part of the settings screens.

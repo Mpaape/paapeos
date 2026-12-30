@@ -84,6 +84,15 @@ pub fn unlink(options: &mut toml::Table, name: &str) {
     if let Some(toml::Value::Array(readers)) = options.get_mut("readers") {
         readers.retain(|reader| reader.as_str() != Some(name));
     }
+    leave_rights(options, name);
+}
+
+/// Takes from `name` what they and their programs may change in a service,
+/// unless they still read it: such a right without reading is refused.
+pub fn leave_rights(options: &mut toml::Table, name: &str) {
+    if owned_by(options, name) || lists(options, name) {
+        return;
+    }
     for key in RIGHTS {
         if let Some(toml::Value::Table(rights)) = options.get_mut(key) {
             rights.remove(name);

@@ -1526,15 +1526,10 @@ impl Settings {
                         if options.get("person").and_then(toml::Value::as_str)
                             == Some(person.as_str())
                         {
-                            // And what they may change there.
-                            settings::unlink(&mut options, &person);
+                            options.remove("person");
                         }
                     }
                     (LinkKind::Reader, linked) => {
-                        let owner = options.get("person").and_then(toml::Value::as_str);
-                        if !linked && owner != Some(person.as_str()) {
-                            settings::unlink(&mut options, &person);
-                        }
                         let mut readers: Vec<toml::Value> = options
                             .get("readers")
                             .and_then(toml::Value::as_array)
@@ -1550,6 +1545,9 @@ impl Settings {
                             options.insert("readers".into(), toml::Value::Array(readers));
                         }
                     }
+                }
+                if !linked {
+                    settings::leave_rights(&mut options, &person);
                 }
                 let request = ServiceRequest {
                     id: service.clone(),
