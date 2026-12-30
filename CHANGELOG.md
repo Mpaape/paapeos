@@ -27,6 +27,28 @@ asked of the cluster, and what could not be judged is never called safe.
 - **An application behind the server's sign-in opens in paapeOS for a computer and for Android, with no second sign-in** ([ADR 85](docs/adr/0085-forward-authentication.md)): its window stayed empty. It needs a device that signed in with your name and password, or that was let in for you; on any other the page opens in the browser. The server and the application on the device both have to be of this version.
 - **"Open on the network" is said only of an address that the network reaches.** One that the cluster says is its own alone (`*.svc`, or the address it gives a service) is listed apart in Security, under **Only inside the cluster**, and is no longer a warning. A service that also has a load balancer, a node port or another host is still one. Where the cluster was not read, or sends to another machine, Security lists the address under **Not known**, and the application is **Not verified**.
 - **The machines round the dial of Network keep the part of their name that differs**: machines called alike were cut to the same letters, `node-ald…` three times. Now it is `nod…-00` and `nod…-01`. A name stands outside the dial, no longer under a mark of attention.
+### Added
+
+- **Who the configuration file names is told** ([names of users made in Settings](docs/reference/configuration.md#names-of-users-made-in-settings)): a name in the file gives nothing to a user made in Settings, and until now nobody said so. The log of the start, `paaped --check` and Settings (People, the user's page and the service's) list what the file says of them, with the button **Give it here**. Also `paapeos people from-file`, the action `people_from_file` and `named_in_file` in `GET /api/v1/settings`.
+- **`paaped --check` checks a file with the settings saved in the server** ([how, in a container too](docs/reference/configuration.md#checking-a-new-file)): it says before a restart what would be left out and whom the file names. It says so when it could not read them. `--config -` reads the file from the standard input.
+
+### Changed
+
+- **A setting changed in Settings that does not fit the file is left out alone** ([what runs instead](docs/reference/configuration.md#a-change-that-does-not-fit-the-file)): before, the server dropped all of them, or did not start. What it was about stays closed, Settings says which and why, and the others can still be changed. `GET /api/v1/settings` lists them in `left_out`.
+- A rule of `[access]` that gives `none` to a name holds for a user made in Settings under that name too.
+- **Breaking (Rust API):** `screens::settings::Basis` has the fields `left_out` and `named`.
+
+### Fixed
+
+- The server starts when `writers` or `agents` of a source of files name a user who was made or removed in Settings. It stopped with "options.writers names ..., who does not read this source".
+- Unlinking a user from a folder in Settings also takes what they may change there, instead of being refused.
+- The server starts, and a user can be removed, when `[forward_auth]` or `[openid_provider]` names a service that belonged to them alone. The application is closed, unless the service has a rule.
+
+### Security
+
+- A user who is given a name that somebody else had is not linked to the services that other person had in Settings: also when the service was disabled, when the name was freed by the file or by going back to the file's value, and after going back to an older version.
+- Changing a service of the file in Settings, its name for example, does not link it to a user made in Settings whom the file names.
+
 ## [0.21.0] - 2026-12-30
 
 An explorer of files: one window with the tree of the shared folders, small

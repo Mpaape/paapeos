@@ -107,6 +107,21 @@ pub(crate) async fn run(
             RunOptions { yes: *yes, ..plain },
             true,
         ),
+        PeopleCommand::FromFile { name, key, test } => {
+            let mut fields = object(json!({ "name": name }));
+            if let Some(key) = key {
+                fields.insert("key".into(), json!(key));
+            }
+            (
+                "people_from_file",
+                fields,
+                RunOptions {
+                    dry_run: *test,
+                    ..plain
+                },
+                true,
+            )
+        }
         PeopleCommand::Link {
             name,
             service,

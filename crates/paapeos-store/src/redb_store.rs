@@ -155,6 +155,21 @@ impl RedbStore {
     }
 }
 
+/// See [`crate::peek`].
+pub(crate) fn peek(path: &Path, key: &str) -> ProviderResult<Option<Vec<u8>>> {
+    let read = || -> Result<Option<Vec<u8>>, redb::Error> {
+        let read = redb::ReadOnlyDatabase::open(path)?.begin_read()?;
+        let table = match read.open_table(STATE) {
+            Err(redb::TableError::TableDoesNotExist(_)) => return Ok(None),
+            table => table?,
+        };
+        let value = table.get(key)?.map(|value| value.value().to_vec());
+        Ok(value)
+    };
+    read()
+        .map_err(|error| ProviderError::Invalid(format!("state store {}: {error}", path.display())))
+}
+
 /// A pool table in the file: bytes to bytes.
 fn definition(table: Table) -> TableDefinition<'static, &'static [u8], &'static [u8]> {
     TableDefinition::new(table.name())

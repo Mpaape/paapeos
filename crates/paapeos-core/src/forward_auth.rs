@@ -609,8 +609,11 @@ pub(crate) fn missing_from(
             (!config.apps.iter().any(|link| link_slug(&link.name) == slug))
                 .then(|| format!("{key}.link: no [[apps]] entry has the slug \"{slug}\""))
         }
-        Some(Resource::Service(service)) => (!config.services.iter().any(|one| one.id == service))
-            .then(|| format!("{key}.service: no service \"{service}\"")),
+        // One that left with the only people it named is not there, and its
+        // rule says who gets in (ADR 44).
+        Some(Resource::Service(service)) => (!config.services.iter().any(|one| one.id == service)
+            && !config.access.services.contains_key(service))
+        .then(|| format!("{key}.service: no service \"{service}\"")),
         // Which apps are installed is not in the configuration, so the rule
         // itself is what must be there.
         Some(Resource::App(app, _)) => (!config.access.apps.contains_key(app))

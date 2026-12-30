@@ -2063,6 +2063,19 @@ pub enum PeopleCommand {
         #[arg(long, short = 'y')]
         yes: bool,
     },
+    /// Give a user made in Settings what the configuration file gives their
+    /// name, which by itself gives them nothing (`paapeos people show NAME`
+    /// lists it).
+    FromFile {
+        /// Their name.
+        name: String,
+        /// Only what the file says there, such as `services.photos` or
+        /// `access.services.films`; all of it when not given.
+        key: Option<String>,
+        /// Check everything, change nothing.
+        #[arg(long)]
+        test: bool,
+    },
     /// Link a person to an account of a service: theirs alone, or shared.
     Link {
         /// Their name.

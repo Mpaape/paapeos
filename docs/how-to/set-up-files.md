@@ -97,6 +97,9 @@ writers = { ana = ["all"], bruno = ["upload"] }
 agents = { ana = ["new_folder", "upload"] }
 ```
 
+The names are of users of this file. For one made in Settings, give it there
+after the restart ([how](manage-people.md#give-what-the-file-gives-by-name)).
+
 1. The account paapeOS uses must be able to write in the whole source, its
    top folder included: there it keeps the trash and what is on its way in, in
    a folder `.paapeos` that paapeOS never shows. On Samba, `read only = no`

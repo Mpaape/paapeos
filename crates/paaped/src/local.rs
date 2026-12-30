@@ -11,6 +11,7 @@
 use anyhow::Context;
 use paapeos_core::model::Role;
 use paapeos_core::presentation::i18n::{I18n, Lang};
+use paapeos_core::settings::Version;
 use paapeos_store::StateSettings;
 use paapeos_web::auth::{CommandLine, Installation, ServerCommand};
 use paapeos_web::local::{
@@ -345,6 +346,17 @@ enum Failure {
 }
 
 impl Server {
+    fn new(base: String, key: String) -> reqwest::Result<Server> {
+        let client = reqwest::Client::builder()
+            // Straight to this machine, whatever proxy the environment names.
+            .no_proxy()
+            .redirect(reqwest::redirect::Policy::none())
+            .timeout(Duration::from_secs(15))
+            .user_agent("paaped")
+            .build()?;
+        Ok(Server { client, base, key })
+    }
+
     async fn call<T: serde::de::DeserializeOwned>(
         &self,
         request: reqwest::RequestBuilder,
@@ -373,6 +385,13 @@ impl Server {
 
     async fn standing(&self) -> Result<Standing, Failure> {
         let url = format!("{}{PREFIX}requests", self.base);
+        self.call(self.client.get(url))
+            .await?
+            .ok_or_else(|| Failure::Other("no answer".into()))
+    }
+
+    async fn settings(&self) -> Result<Version, Failure> {
+        let url = format!("{}{PREFIX}settings", self.base);
         self.call(self.client.get(url))
             .await?
             .ok_or_else(|| Failure::Other("no answer".into()))
@@ -470,14 +489,19 @@ fn connect(
             return Ok((say, None));
         }
     };
-    let client = reqwest::Client::builder()
-        // Straight to this machine, whatever proxy the environment names.
-        .no_proxy()
-        .redirect(reqwest::redirect::Policy::none())
-        .timeout(Duration::from_secs(15))
-        .user_agent("paaped")
-        .build()?;
-    Ok((say, Some(Server { client, base, key })))
+    Ok((say, Some(Server::new(base, key)?)))
+}
+
+/// The settings saved in the server of this configuration, when it runs on
+/// this machine and this account may ask it: nothing is said otherwise.
+pub(crate) async fn saved_settings(
+    state: &StateSettings,
+    server: &ServerSettings,
+) -> Option<Version> {
+    let base = base(&server.listen)?;
+    let key = std::fs::read_to_string(key_path(state, &server.listen)).ok()?;
+    let server = Server::new(base, key.trim().to_string()).ok()?;
+    server.settings().await.ok()
 }
 
 /// `paaped password --user NAME`; returns the exit code. The password is

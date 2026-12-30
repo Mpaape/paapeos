@@ -5,8 +5,8 @@
 
 use super::Texts;
 use crate::actions::catalog::{
-    SETTINGS_DISABLE, SETTINGS_INTERFACE, SETTINGS_NETWORK, SETTINGS_REMOVE, SETTINGS_RESET,
-    SETTINGS_RESTORE, SETTINGS_SERVICE,
+    SETTINGS_DISABLE, SETTINGS_INTERFACE, SETTINGS_NETWORK, SETTINGS_REMOVE, SETTINGS_RESTORE,
+    SETTINGS_SERVICE,
 };
 use paapeos_core::config::ServiceEntry;
 use paapeos_core::model::{time, Health, Module};
@@ -16,7 +16,8 @@ use paapeos_core::presentation::ui::{
 };
 use paapeos_core::service::{AdapterInfo, Capability, TokenUse};
 use paapeos_core::settings::{
-    credential_files, names_people, view, Origin, Overlay, SettingsPart, Version,
+    credential_files, names_people, view, LeftOut, NamedInFile, Origin, Overlay, SettingsPart,
+    Version,
 };
 use paapeos_core::shell::launcher::Shelf;
 use serde_json::{json, Map, Value};
@@ -24,6 +25,7 @@ use std::collections::BTreeMap;
 
 mod access;
 mod comms;
+mod file;
 mod people;
 mod reports;
 mod sign_in;
@@ -46,6 +48,11 @@ pub struct Basis<'a> {
     pub ignored: Option<&'a str>,
     /// `[settings] enabled`.
     pub enabled: bool,
+    /// The settings saved here that do not fit the file.
+    pub left_out: &'a [LeftOut],
+    /// What the file gives by name to users made here, for who reads the
+    /// roster.
+    pub named: &'a [NamedInFile],
 }
 
 impl Basis<'_> {
@@ -55,6 +62,12 @@ impl Basis<'_> {
 
     fn origin(&self, key: &str) -> Origin {
         self.overlay().origin(self.file, key)
+    }
+
+    /// Whether the setting `key`, saved here, does not fit the file.
+    #[must_use]
+    pub fn is_left_out(&self, key: &str) -> bool {
+        self.left_out.iter().any(|one| one.key == key)
     }
 }
 
@@ -141,6 +154,11 @@ pub fn reads_roster(tx: &Texts<'_>) -> bool {
 /// What every part starts with: why the overlay is not applied, or that
 /// changes are off.
 fn header(tx: &Texts<'_>, basis: &Basis<'_>) -> Vec<Block> {
+    header_saying(tx, basis, true)
+}
+
+/// [`header`]; `each` setting left out is told there, or listed after it.
+fn header_saying(tx: &Texts<'_>, basis: &Basis<'_>, each: bool) -> Vec<Block> {
     let mut blocks = Vec::new();
     if let Some(why) = basis.ignored {
         blocks.push(Block::Notice {
@@ -159,6 +177,7 @@ fn header(tx: &Texts<'_>, basis: &Basis<'_>) -> Vec<Block> {
             code: Some("[settings]\nenabled = true".into()),
         });
     }
+    blocks.extend(file::unfit(tx, basis, each));
     blocks
 }
 
@@ -194,7 +213,7 @@ fn changed_here(tx: &Texts<'_>, basis: &Basis<'_>, prefixes: &[&str]) -> Option<
             if may {
                 row.push(button(
                     tx.t("settings.back_to_file"),
-                    call(SETTINGS_RESET, basis.current.version, json!({ "key": key })),
+                    file::back(tx, basis, key),
                 ));
             }
             row
@@ -240,7 +259,7 @@ fn screen(
 /// The settings' first page: one line per part.
 #[must_use]
 pub fn index(tx: &Texts<'_>, basis: &Basis<'_>) -> Screen {
-    let mut blocks = header(tx, basis);
+    let mut blocks = header_saying(tx, basis, false);
     let rows = SettingsPart::ALL
         .iter()
         // Reports are read by operators alone.
@@ -254,6 +273,7 @@ pub fn index(tx: &Texts<'_>, basis: &Basis<'_>) -> Screen {
             ]
         })
         .collect();
+    blocks.extend(file::left_out(tx, basis));
     blocks.push(Block::Table {
         title: tx.t("settings.title"),
         note: Some(tx.t("settings.about")),
@@ -298,6 +318,11 @@ pub fn services(
     adapters: &[AdapterInfo],
 ) -> Screen {
     let mut blocks = header(tx, basis);
+    blocks.extend(file::named(tx, basis, None, |one| {
+        one.key
+            .trim_start_matches("access.")
+            .starts_with("services.")
+    }));
     let table = rows
         .iter()
         .map(|row| {
@@ -314,7 +339,11 @@ pub fn services(
                     Some(health) => tx.status_cell(health),
                     None => Cell::Status {
                         health: Health::Unknown,
-                        label: tx.t("settings.disabled"),
+                        label: tx.t(if basis.is_left_out(&key) {
+                            "settings.unfit.state"
+                        } else {
+                            "settings.disabled"
+                        }),
                     },
                 },
                 Cell::text(origin_text(tx, basis, &key)),
@@ -509,6 +538,7 @@ pub fn service(
         Fact {
             value: match row.health {
                 Some(health) => tx.t(health.text_key()),
+                None if basis.is_left_out(&key) => tx.t("settings.unfit.state"),
                 None => tx.t("settings.disabled"),
             },
             label: tx.t("settings.state"),
@@ -528,6 +558,9 @@ pub fn service(
         health: row.health.unwrap_or(Health::Unknown),
         facts,
     });
+    blocks.extend(file::named(tx, basis, None, |one| {
+        one.key.trim_start_matches("access.") == key
+    }));
     let mut details = vec![
         vec![
             Cell::text(tx.t("settings.id")),
@@ -602,7 +635,7 @@ pub fn service(
         if basis.overlay().sets(&key) && in_file {
             acts.push(button(
                 tx.t("settings.back_to_file"),
-                call(SETTINGS_RESET, version, json!({ "key": key })),
+                file::back(tx, basis, &key),
             ));
         }
         if !in_file {
@@ -1212,6 +1245,8 @@ mod tests {
             current: &current,
             ignored: None,
             enabled: true,
+            left_out: &[],
+            named: &[],
         };
         let screen = with(Role::Operator, |tx| {
             service(tx, &basis, &films(), Some(&plex()), true)
@@ -1263,6 +1298,8 @@ mod tests {
             current: &current,
             ignored: None,
             enabled: true,
+            left_out: &[],
+            named: &[],
         };
         let sections = [SectionRow {
             id: "media".into(),
@@ -1307,6 +1344,8 @@ mod tests {
             current: &current,
             ignored: Some("services.metrics: no [[services]] entry of the file has this id"),
             enabled: true,
+            left_out: &[],
+            named: &[],
         };
         let screen = with(Role::Viewer, |tx| index(tx, &basis));
         let Block::Notice { tone, detail, .. } = &screen.blocks[0] else {
