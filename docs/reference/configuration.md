@@ -1161,7 +1161,7 @@ letters, digits, `-`, `_` and `.`, is the `client_id` it is given:
 | `sign_out_uris` | list of strings | `[]` | Where a browser may go on to after a sign-out that the application began, as above. |
 | `link`, `service`, `app` | string | exactly one | Whose rule of [`[access]`](#access) decides: the slug of an `[[apps]]` entry, the id of a service, or the id of an installed app. Whoever is granted `open` or more enters. An `app` must have its rule, `[access.apps.<id>]`, written. |
 | `second_factor` | boolean | `true` | Ask for a code of an authenticator app. Who has none is told how to turn it on, and does not enter. |
-| `ask_again_hours` | integer | `12` with `second_factor`, else as long as the session | For how many hours the code, or without `second_factor` the sign-in, counts for the next entry, 0 to 720. `0` asks at every entry; one less than a minute old still counts. After a restart of the server the code is asked again. |
+| `ask_again_hours` | integer | `12` with `second_factor`, else as long as the session | For how many hours the code, or without `second_factor` the sign-in, counts for the next entry, 0 to 720. `0` asks at every entry; one less than a minute old still counts. After a restart of the server, or a sign-out, the code is asked again. |
 
 The issuer is `server.public_url`, with no `/` at the end. The server refuses to
 start, and `--check` fails, when `auth.mode` is `"open"`, `server.public_url` is

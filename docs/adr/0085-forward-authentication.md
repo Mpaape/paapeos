@@ -228,8 +228,9 @@ the guide gives settings that do, and says to try them.
    (`second_factor = false`), and after how long it is asked again
    (`ask_again_hours`). Who has no second factor does not enter, and is told how
    to turn it on. When it was last typed is kept in memory, by session: a restart
-   asks again. An application may ask for more (`max_age`, `prompt=login`), never
-   for less.
+   asks again. So does a browser that signed out and was opened again with its
+   button (ADR 86), and a second factor that was turned off or changed since. An
+   application may ask for more (`max_age`, `prompt=login`), never for less.
 
 5. **A code lives a minute and is good once**, for one application, one address
    and the browser that holds the secret of its challenge. It is spent by whoever
@@ -238,7 +239,8 @@ the guide gives settings that do, and says to try them.
 
 6. **Nothing given outlives the session.** A code and an access token hold the id
    of a session and prove nothing alone, as a pass does: at each use the session
-   has to live and the rule to grant the application. The ID token cannot be taken
+   has to live and the rule to grant the application. A session that was signed out
+   and opened again is, for them, another one. The ID token cannot be taken
    back; it is good for ten minutes, for who reads it once.
 
 7. **Keys rotate by themselves**, every thirty days: RSA of 2048 bits, because
@@ -282,6 +284,11 @@ browser, tokens tied to a session, and the replacing of keys
   one was given. Tested.
 - **A stolen access token.** It reads one person's name, address and role until
   their session ends, for an hour at most, and opens nothing of the API. Tested.
+- **Whoever sits at a browser that signed out.** One button opens its session
+  again (ADR 86), and no application: the code is asked, and what was given before
+  is worth nothing. Tested.
+- **A clock that was ahead.** What was made then does not last until that time
+  comes, a key that signs included. Tested.
 - **A secret that leaks.** It gives nobody in: a code still has to come from a
   browser that signed in, to an address that is declared. Change it all the same.
 - **The state file.** It holds the keys that sign. Whoever reads it can say to any

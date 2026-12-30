@@ -1039,7 +1039,7 @@ The applications of [`[openid_provider]`](configuration.md#openid_provider) sign
 
 | Error | Status | Why |
 |---|---|---|
-| `invalid_client` | 401 | The application is not declared, or its secret is not right |
+| `invalid_client` | 401 | The application is not declared, its secret is not right, or the header and the form name two |
 | `invalid_grant` | 400 | The code is not known, was used, is older than a minute, is another application's, address's or browser's, or its session ended or lost the application |
 | `invalid_request`, `unsupported_grant_type` | 400 | No form, or another kind of grant |
 | `temporarily_unavailable` | 503 | The state store or the audit log could not be used. Nobody entered |

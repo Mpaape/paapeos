@@ -246,13 +246,26 @@ impl Visit<'_> {
         let opened = opened.map_or(0, |age| self.now.saturating_sub(age));
         let code = self.openid.proved_at(inside.session);
         let wants_code = asked.client.second_factor;
-        let last = match (wants_code, code) {
-            (true, code) => code,
-            (false, code) => Some(code.unwrap_or(opened).max(opened)),
+        let second = if wants_code {
+            let second = self.state.auth.second_factor(&inside.user.name).await;
+            second.map_err(|error| {
+                eprintln!("paapeos-web: {error}");
+                self.unavailable()
+            })?
+        } else {
+            None
+        };
+        let last = if wants_code {
+            // Of the second factor they have now: one that was turned off, or
+            // was another telephone's, proves nothing any more.
+            code.filter(|at| second.is_some_and(|second| *at >= second.since))
+        } else {
+            Some(code.unwrap_or(opened).max(opened))
         };
         let lasts = asked.client.proof_lasts(asked).map(|lasts| lasts.max(JUST));
         let good = last.filter(|at| {
-            !asked.again && lasts.is_none_or(|lasts| self.now.saturating_sub(*at) <= lasts)
+            // What a clock that was ahead wrote is no newer than it is old.
+            !asked.again && lasts.is_none_or(|lasts| self.now.abs_diff(*at) <= lasts)
         });
         if let Some(at) = good {
             return Ok((at, code == Some(at)));
@@ -277,22 +290,14 @@ impl Visit<'_> {
             let to = format!("/login?why=prove&next={}", percent_encode(&back));
             return Err(Redirect::to(&to).into_response());
         }
-        match self.state.auth.second_factor(&inside.user.name).await {
-            Ok(Some(_)) => {
-                let query = back.split_once('?').map_or("", |(_, query)| query);
-                let to = format!("{}?{query}", paths::CONFIRM);
-                Err(Redirect::to(&to).into_response())
-            }
-            Ok(None) => {
-                let own = address(paths::AUTHORIZE, sent, &[]);
-                let markup = view::needs_a_second_factor(&self.cx(), app, &own);
-                Err((StatusCode::FORBIDDEN, page(markup)).into_response())
-            }
-            Err(error) => {
-                eprintln!("paapeos-web: {error}");
-                Err(self.unavailable())
-            }
+        if second.is_none() {
+            let own = address(paths::AUTHORIZE, sent, &[]);
+            let markup = view::needs_a_second_factor(&self.cx(), app, &own);
+            return Err((StatusCode::FORBIDDEN, page(markup)).into_response());
         }
+        let query = back.split_once('?').map_or("", |(_, query)| query);
+        let to = format!("{}?{query}", paths::CONFIRM);
+        Err(Redirect::to(&to).into_response())
     }
 
     fn unavailable(&self) -> Response {
@@ -686,7 +691,13 @@ async fn exchange(
         value.filter(|_| values.next().is_none())
     };
     let (id, secret) = match basic(headers) {
-        Some(Ok(pair)) => pair,
+        Some(Ok((id, secret))) => {
+            // A form that names another application is nobody's.
+            if sent.iter().any(|(k, v)| k == "client_id" && *v != id) {
+                return Err((TokenError::Client, id));
+            }
+            (id, secret)
+        }
         Some(Err(error)) => return Err((error, String::new())),
         None => {
             let said = |name| said(name).unwrap_or_default().to_string();

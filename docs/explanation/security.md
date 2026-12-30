@@ -100,7 +100,7 @@ What it rests on, which paapeOS cannot see:
 
 With [`[openid_provider]`](../reference/configuration.md#openid_provider) paapeOS is an OpenID Connect provider for the applications an operator declares ([ADR 85](../adr/0085-forward-authentication.md#an-openid-connect-provider)).
 
-- A browser is sent back only to an address written in the configuration, compared letter by letter, and only for a user who is signed in, is granted `open` by the rule of `[access]`, and typed a code of an authenticator app within the hours the entry says.
+- A browser is sent back only to an address written in the configuration, compared letter by letter, and only for a user who is signed in, is granted `open` by the rule of `[access]`, and typed a code of an authenticator app within the hours the entry says: one of the second factor they have now, and since the browser was last opened again after a sign-out.
 - A code is good for a minute and once, for one application with its secret and for the browser it was made for (PKCE). A code and an access token are worth nothing once the session they came of ended or the rule changed.
 - An application is told a name, an address and a role. Its secret and tokens open nothing of the API, and a token of the API is none of its own.
 - Each entry is audited before it is given (`openid.enter`), and each refusal (`openid.refused`) within the limits of the sign-in.
