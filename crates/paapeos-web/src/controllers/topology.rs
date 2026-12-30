@@ -90,8 +90,10 @@ pub(crate) async fn show(
     } else {
         None
     };
+    // It is called as its tab is; the diagram under it, as what it draws.
+    let title = cx.i18n.known(cx.lang, "map.tab", NetworkTab::Map.slug());
     let body = html! {
-        (views::page_head(&screen.title, Some(Module::Infra)))
+        (views::page_head(title, Some(Module::Infra)))
         @if let Some((head, _)) = drawn.as_ref().and_then(|map| figured(&cx.words(), &map.blocks)) {
             (head)
         }
@@ -137,5 +139,5 @@ pub(crate) async fn show(
         }
         @for block in &screen.blocks { (render::block(&cx, block)) }
     };
-    page(views::layout(&cx, &screen.title, body))
+    page(views::layout(&cx, title, body))
 }

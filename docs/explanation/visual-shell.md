@@ -180,12 +180,13 @@ rule is by kind:
 | Media, code, a section you declared, an installed app | Every day |
 | The network, storage, security, the vault, agents, models, tasks, updates, settings | System |
 | A service of the registry, a link, an address that a cluster has | Tools, in one folder |
-| A source of files | A folder inside the section `files` |
+| A source of files | A folder inside the section `files`, which the server adds when nobody declared it |
 | Films and series, requests | Inside the media |
 | Devices, approving a device | Inside the settings |
 
 A link with the address or the name of a service is that service, and is told
-once. The search finds everything, with the place it is in.
+once; under one host, another path is another program. Services of one name say
+their machine or their id. The search finds everything, with the place it is in.
 
 To move one, write `place` on the [service](../reference/configuration.md#services)
 or on the [link](../reference/configuration.md#apps), or choose it in Settings >

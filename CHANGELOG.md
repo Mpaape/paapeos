@@ -18,6 +18,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **All apps and the home show the places of the system** ([ADR 92](docs/adr/0092-one-place-each.md), [where a thing stands](docs/explanation/visual-shell.md#where-a-thing-stands)): what is used every day, then the system. The programs of the registry and the links are in one folder, **Tools**, a shared folder is inside the files, and films, series and requests are inside the media. A section and its application are one icon, and a link that is a service is told once. The search finds everything. What you arranged by hand stays.
 - **All apps takes the whole screen** on a computer.
 - **The network is one place with five tabs**: the map, the machines, the addresses, the connection and the alerts, in place of Infrastructure, Lab topology, Network, Networking and Monitoring. The old addresses lead to their tabs.
+- **Files have a section of their own as soon as a source of files is configured** ([how to](docs/how-to/set-up-files.md#show-it)), for members too. One you declared stays as it is.
+- What two monitoring programs report of the same machine, disk, pool, interface or alert is told once, in the network, in the storage and on the home.
+- The number of the machines screen says that it counts the measured ones.
 - The module Machine pool is called **Tasks**, and Machine learning **Models**. Their addresses are the same.
 - **Breaking (Rust API):** `App`, `ServiceInfo`, `AppEntry` and `ServiceEntry` have the field `place`, `Target` the variant `Network`, and `Figure` the variant `Map`: write `place: None`.
 

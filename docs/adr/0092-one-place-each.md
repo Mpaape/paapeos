@@ -27,12 +27,16 @@ tables, with the volumes and the DNS names of the whole server in one list.
    is in the file, in Settings, in the command line and in the catalog of actions, as every option of a service is.
 3. **One thing, one icon.** A section that would only name its one app is that app, under the name of the section. A
    section that shows something of its own holds its one app. A link with the address or the name of a service, or of
-   an installed app, is that service or app. Two addresses that a cluster gives of one name are one link.
-4. **What is a part stands in its whole.** A source of files is a folder inside the files. The devices and the approval
+   an installed app, is that service or app, and the search finds it by the name of the link too. The address counts
+   with its path: behind one name a proxy may keep many programs. Two addresses that a cluster gives of one name are one
+   link. Two services with one name say which they are, by their machine or their id.
+4. **What is a part stands in its whole.** A source of files is a folder inside the files, a section that the server adds
+   by itself when a source is configured and nobody declared it: no folder is an icon. The devices and the approval
    of one are in the settings. Films and series, and the requests, are in the media, which leads to them.
 5. **The network is one place with five tabs**: the map, the machines, the addresses, the connection and the alerts.
    Each shows one screen that was already there, so each fact is told once, and the API, the terminal and the agents
-   read the same screens as before. An address from before is the address of its tab: `/infra/topology`, `/infra`,
+   read the same screens as before. What two programs report of one thing (a machine that both measure, an alert that a
+   pair keeps) is told once too, by the first of the configuration. An address from before is the address of its tab: `/infra/topology`, `/infra`,
    `/network`, `/networking`, `/monitoring`. In the shell the module opens its tab, in the one window.
 6. **The map is a figure** (`map`): the things, what each is joined to, how, and what runs on it. It is filled from what
    is known: the inventory, the pool, the monitoring, the clusters, the leases, and the services with `runs_on` or at an
