@@ -4442,10 +4442,10 @@ fn walk_launcher(browser: &mut Browser, base: &str, size: &str, phone: bool) {
     // A letter goes to the search, which finds what is behind the places, and
     // Esc steps back one thing at a time.
     browser.eval("document.querySelector('.lpw input').focus()");
-    browser.type_text("graf");
+    browser.type_text("metri");
     browser.wait_for(
         "the best result",
-        "document.querySelector('.lp-best mark')?.textContent.toLowerCase() === 'graf'",
+        "document.querySelector('.lp-best mark')?.textContent.toLowerCase() === 'metri'",
     );
     browser.wait_for(
         "how many there are, told",
