@@ -1244,6 +1244,38 @@ mod tests {
         json.matches("\"type\":\"command\"").count()
     }
 
+    /// What is written and what is found may differ: that is said in the list,
+    /// once, and only of a service that it is true of.
+    #[test]
+    fn a_service_found_on_another_machine_is_listed_once() {
+        let file = toml::Table::new();
+        let current = Version::empty();
+        let basis = Basis {
+            file: &file,
+            merged: &file,
+            current: &current,
+            ignored: None,
+            enabled: true,
+        };
+        let differ = |rows: &[ServiceRow]| -> Vec<Vec<Cell>> {
+            let screen = with(Role::Operator, |tx| services(tx, &basis, rows, &[]));
+            let lists = screen.blocks.into_iter().filter_map(|block| match block {
+                Block::Table { title, rows, .. } if title == "Found on another machine" => {
+                    Some(rows)
+                }
+                _ => None,
+            });
+            lists.flatten().collect()
+        };
+        assert!(differ(&[films()]).is_empty());
+        let mut moved = films();
+        moved.found.machines = vec!["rack-2".into()];
+        moved.found.declared = Some("rack-1".into());
+        let told = differ(&[films(), moved]);
+        assert_eq!(told.len(), 1);
+        assert_eq!(told[0][1..], [Cell::text("rack-1"), Cell::text("rack-2")]);
+    }
+
     #[test]
     fn a_credential_file_is_never_filled_in_and_every_change_carries_the_version() {
         let file = toml::Table::new();

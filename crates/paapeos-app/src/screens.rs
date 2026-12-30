@@ -2995,7 +2995,35 @@ mod tests {
         let Some(Block::Table { columns, .. }) = screen.blocks.first() else {
             panic!("a table of services");
         };
-        assert_eq!(columns.len(), 6, "no history kept, no column");
+        assert_eq!(columns.len(), 8, "no history kept, no column");
+    }
+
+    #[test]
+    fn a_service_says_its_machine_and_what_opens_it() {
+        let row = |one: ServiceStatus| {
+            let screen = with(Lang::En, &[], |tx| {
+                services(tx, &[one], &HashMap::new(), &[])
+            });
+            let Some(Block::Table { rows, .. }) = screen.blocks.into_iter().next() else {
+                panic!("a table of services");
+            };
+            let [name, _, _, _, _, machine, address, _] = <[Cell; 8]>::try_from(rows[0].clone())
+                .unwrap_or_else(|row| panic!("{} cells", row.len()));
+            (name, machine, address)
+        };
+        let inside = Some("http://films.media.svc:80");
+        let mut films = status("films", inside);
+        // The name leads to no address that only a cluster reaches.
+        let unknown = (Cell::text("FILMS"), Cell::text("Not known"), Cell::Empty);
+        assert_eq!(row(films.clone()), unknown);
+        films.found.machines = vec!["rack-1".into(), "rack-2".into()];
+        films.found.opens = Some("https://films.example.org".into());
+        let found = (
+            Cell::link("FILMS", Some("https://films.example.org")),
+            Cell::text("rack-1, rack-2"),
+            Cell::code("films.example.org"),
+        );
+        assert_eq!(row(films), found);
     }
 
     #[test]
