@@ -751,40 +751,4 @@ fn only_the_key_of_a_rule_is_a_key_of_access() {
     assert!(merge(&toml::Table::new(), &broken).is_err());
 }
 
-/// The change by which Settings makes somebody new called `tv`.
-fn made_here() -> PersonChange {
-    PersonChange {
-        role: Some(crate::model::Role::Member),
-        sees: Some(Vec::new()),
-        generation: Some(8),
-        ..PersonChange::default()
-    }
-}
-
-#[test]
-fn a_name_freed_takes_its_rights_on_files_with_it() {
-    let mut file = people_file();
-    let options = |table: &mut toml::Table| {
-        let shared = &mut table["services"][1]["options"];
-        shared["readers"] = toml::Value::Array(vec!["tv".into(), "ops".into()]);
-        let rights = toml::toml! { tv = ["all"] ops = ["send"] };
-        let options = shared.as_table_mut().unwrap();
-        options.insert("writers".into(), rights.clone().into());
-        options.insert("agents".into(), rights.into());
-    };
-    options(&mut file);
-    let removed = PersonChange {
-        removed: true,
-        ..PersonChange::default()
-    };
-    for change in [removed, made_here()] {
-        let mut overlay = Overlay::default();
-        overlay.people.insert("tv".into(), change);
-        let merged = merge(&file, &overlay).unwrap();
-        let shared = merged["services"].as_array().unwrap().last().unwrap();
-        for key in ["writers", "agents"] {
-            let named: Vec<&String> = shared["options"][key].as_table().unwrap().keys().collect();
-            assert_eq!(named, ["ops"], "{key}");
-        }
-    }
-}
+mod file_names;
