@@ -3,7 +3,7 @@
 //!
 //! Nothing is guessed from a name. A cluster says which programs answer behind
 //! each of its names ([`Seen`]), the reverse proxies say which host leads to
-//! which address ([`Published`]), and the inventory, the pool and the clusters
+//! which address ([`Published`](crate::exposure::reach::Published)), and the inventory, the pool and the clusters
 //! say which machine holds an address. [`Clues`] keeps what they said and
 //! follows an address from one to the next. An address that nobody tells the
 //! way of is not known, and is never given to the machine of the proxy in
