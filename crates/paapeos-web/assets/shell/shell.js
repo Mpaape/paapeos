@@ -941,6 +941,7 @@
     }
   }
   const cellText = c => c && (c.text || c.label) || null;
+  const wides = new ResizeObserver(all => all.forEach(one => one.target.more()));
   function table(b, ctx) {
     // A phone can stack a linked item with two values and one action.
     const linked = S.phone() && ctx && ctx.key?.startsWith('app:') && b.rows?.length &&
@@ -954,7 +955,12 @@
       body.append(h('tr', {}, row.map((c, i) => h(i === 0 ? 'th' : 'td', { class: (b.columns[i] || {}).numeric ? 'num' : null, scope: i === 0 ? 'row' : null }, cell(c, ctx, subject)))));
     }
     t.append(body);
-    return h('section', { class: 'blk' }, heading(b.title), b.note ? h('p', { class: 'note' }, b.note) : null, h('div', { class: linked ? 'tw linked-results' : 'tw', tabindex: '0', role: 'region', 'aria-label': b.title || '' }, t));
+    const box = h('div', { class: linked ? 'tw linked-results' : 'tw', tabindex: '0', role: 'region', 'aria-label': b.title || '' }, t);
+    /* whether columns are hidden past its edge, which fades then */
+    const more = () => box.classList.toggle('more', box.scrollLeft + box.clientWidth < box.scrollWidth - 1);
+    box.addEventListener('scroll', more, { passive: true });
+    wides.observe(box); box.more = more;
+    return h('section', { class: 'blk' }, heading(b.title), b.note ? h('p', { class: 'note' }, b.note) : null, box);
   }
   /* a card's picture: only a path on this server, and gone if it does not load */
   function cardImage(path) {
