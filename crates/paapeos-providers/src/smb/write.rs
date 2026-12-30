@@ -381,8 +381,14 @@ impl FileEditor for Smb {
         let from = self.remote(from);
         self.rename_once(&from, &to).await?;
         if self.went_elsewhere(&to).await {
-            self.rename_once(&to, &from).await?;
-            return Err(WriteError::Link);
+            // When it does not go back, where it is now is not known: that is
+            // no refusal, which says that nothing was moved.
+            return Err(match self.rename_once(&to, &from).await {
+                Ok(()) => WriteError::Link,
+                Err(_) => WriteError::Source(ProviderError::Unreachable(format!(
+                    "{ADAPTER}: it was moved through a link of the storage and could not be taken back"
+                ))),
+            });
         }
         Ok(())
     }
