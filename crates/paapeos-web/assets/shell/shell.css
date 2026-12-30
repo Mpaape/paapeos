@@ -94,29 +94,50 @@ template{display:none}
 /* on a figure: a label, and a name */
 .t{font-family:var(--sans);font-weight:500;font-variant-numeric:tabular-nums lining-nums}.t.b{font-weight:680}
 
-/* ---------- icons ---------- */
-.ic{--s:56px;width:var(--s);height:var(--s);flex:none;border-radius:calc(26%*var(--r,1));background:var(--tile,#fff);display:grid;place-items:center;position:relative;
-  box-shadow:var(--neon-ic),0 1px 1px rgba(0,0,0,.10),0 calc(var(--s)*.12) calc(var(--s)*.26) calc(var(--s)*-.1) rgba(8,28,36,.42),inset 0 1px 0 rgba(255,255,255,.55),inset 0 -1px 0 rgba(0,0,0,.10)}
-.ic::after{content:"";position:absolute;inset:0;border-radius:inherit;background:linear-gradient(180deg,rgba(255,255,255,.30),rgba(255,255,255,0) 48%);pointer-events:none}
-.ic img{width:68%;height:68%;object-fit:contain;-webkit-user-drag:none}
-.ic.t-dark{--tile:#1d2125}.ic.t-navy{--tile:#131928}.ic.t-green{--tile:#4ac694}.ic.t-wine{--tile:#5f224a}
-.ic.t-green img{width:100%;height:100%;border-radius:inherit}
-.ic.sys{background:linear-gradient(160deg,var(--g1,#9aa7b3),var(--g2,#5a6672))}
-.ic.sys svg{width:62%;height:62%;filter:drop-shadow(0 1.5px 1.5px rgba(0,0,0,.24))}
-.ic svg .a{fill:#fff;opacity:.52}.ic svg .b{fill:#fff}.ic svg .g{fill:var(--g2)}
-.ic svg .s{fill:none;stroke:#fff;stroke-width:2;opacity:.6;stroke-linecap:round;stroke-linejoin:round}
+/* ---------- icons ----------
+   One family: a plate of glass in two colours, the light on it and its rim, and a figure in layers or a logo. */
+.ic{--s:56px;--g1:#f4f6fb;--g2:#c3cad8;width:var(--s);height:var(--s);flex:none;border-radius:27%;display:grid;place-items:center;position:relative;
+  background:radial-gradient(62% 40% at 34% 8%,rgb(255 255 255/.46),transparent),linear-gradient(transparent 62%,rgb(0 0 0/.24)),linear-gradient(153deg,var(--g1),var(--g2));
+  box-shadow:0 1px 1px rgb(4 2 14/.16),0 calc(var(--s)*.12) calc(var(--s)*.2) calc(var(--s)*-.07) rgb(4 2 14/.6)}
+/* the rim: a thread of light, brightest where the light comes from */
+.ic::after{content:"";position:absolute;inset:0;border-radius:inherit;pointer-events:none;box-shadow:inset 0 1px 0 rgb(255 255 255/.6),inset 0 0 0 1px rgb(255 255 255/.12)}
+@supports (mask-composite:exclude) or (-webkit-mask-composite:xor){.ic::after{padding:max(1px,calc(var(--s)*.02));box-shadow:none;background:linear-gradient(150deg,rgb(255 255 255/.95),rgb(255 255 255/.18) 38%,rgb(255 255 255/.05) 70%,rgb(255 255 255/.5));
+  -webkit-mask:linear-gradient(#000 0 0) content-box,linear-gradient(#000 0 0);-webkit-mask-composite:xor;mask:linear-gradient(#000 0 0) content-box exclude,linear-gradient(#000 0 0)}}
+.ic img{width:var(--m,64%);height:var(--m,64%);object-fit:contain;-webkit-user-drag:none}
+.ic :is(img,svg){filter:drop-shadow(0 calc(var(--s)*.025) calc(var(--s)*.02) rgb(6 3 18/.36))}
+/* the plate of each logo, and how much of it the logo takes */
+.t-alertmanager{--g1:#3d1c14;--g2:#1c0d0b;--m:60%}.t-bazarr{--g1:#f4f4f6;--g2:#c9cad2}.t-cert-manager{--g1:#eaf1ff;--g2:#bccdf0;--m:66%}
+.t-debian-linux{--g1:#fff0f3;--g2:#f2c4cf;--m:58%}.t-docker{--g1:#e8f4ff;--g2:#b5d6f5;--m:70%}.t-flaresolverr{--g1:#fff3e6;--g2:#f3cfa5;--m:66%}
+.t-forgejo{--g1:#fff4ea;--g2:#f2d3bb;--m:60%}.t-gatus{--g1:#f4f7f2;--g2:#cfd8cc;--m:66%}.t-github{--g1:#f4f5f8;--g2:#c9cdd8;--m:62%}
+.t-grafana{--g1:#3a2416;--g2:#1a1010;--m:62%}.t-hermes{--g1:#fff1d6;--g2:#f0c98a;--m:60%}.t-kavita{--g1:#e9f7ea;--g2:#bfe0c2;--m:68%}
+.t-kubernetes{--g1:#eaf0ff;--g2:#bccbf2;--m:66%}.t-longhorn{--g1:#eafaf0;--g2:#bfe4cc}.t-plex{--g1:#2c2a25;--g2:#121110;--m:56%}
+.t-prometheus{--g1:#3d1c14;--g2:#1c0d0b;--m:62%}.t-prowlarr{--g1:#40281a;--g2:#1c120c;--m:68%}.t-qbittorrent{--g1:#e6f1ff;--g2:#b4cff2;--m:70%}
+.t-radarr{--g1:#3a3320;--g2:#1a1710;--m:62%}.t-seerr{--g1:#2b2350;--g2:#141030;--m:66%}.t-sonarr{--g1:#e9f6ff;--g2:#b9d9ee;--m:70%}
+.t-traefik-proxy{--g1:#e6f8fb;--g2:#b4dde6;--m:66%}.t-vaultwarden{--g1:#e9eefc;--g2:#b9c5ea;--m:62%}
+.ic.sys svg{width:62%;height:62%}.ic.sys .fg{width:107%;height:107%}
+/* a figure of the family: the front, what is behind it, a hole, a line of light and a line cut in the front */
+.fg .f{fill:#f8f9ff}.fg .b{fill:#fff;opacity:.44}.fg .d{fill:rgb(12 8 30/.62)}
+.fg .s{fill:none;stroke:#fff;stroke-width:3.2;stroke-linecap:round;stroke-linejoin:round}.fg .t{fill:none;stroke:rgb(12 8 30/.64);stroke-width:2.8;stroke-linecap:round;stroke-linejoin:round}
+/* a glyph: what is behind, the front, and its lines */
+.ic svg:not(.fg) .a{fill:#fff;opacity:.52}.ic svg:not(.fg) .b{fill:#fff}.ic svg .g{fill:var(--g2)}
+.ic svg:not(.fg) .s{fill:none;stroke:#fff;stroke-width:2;opacity:.6;stroke-linecap:round;stroke-linejoin:round}
 .ic svg .k{fill:none;stroke:#fff;stroke-width:2.5;stroke-linecap:round;stroke-linejoin:round}
-.g-media{--g1:#ff8f6b;--g2:#d63f2c}.g-code{--g1:#8894a0;--g2:#48525c}.g-agents{--g1:#5ad1e8;--g2:#1677a8}
-.g-infra{--g1:#a7b4c0;--g2:#5a6672}.g-pool{--g1:#7fb5ff;--g2:#3460c8}.g-storage{--g1:#4fd0c4;--g2:#0b8079}
-.g-network{--g1:#a996ff;--g2:#6a4de0}.g-monitoring{--g1:#ffcb5c;--g2:#d9820a}.g-ml{--g1:#c48bff;--g2:#7b3fd0}
-.g-vault{--g1:#6f7c89;--g2:#2b333c}.g-services{--g1:#6cc7ff;--g2:#2a86d8}.g-settings{--g1:#c3ccd4;--g2:#6c7780}
-.g-overview{--g1:#6fdab0;--g2:#14866a}.g-finance{--g1:#7bd88f;--g2:#1f8a4c}.g-health{--g1:#ff8fa3;--g2:#d6335c}
-.g-messages{--g1:#6cb6ff;--g2:#2a6fe0}.g-smart-home{--g1:#ffb36b;--g2:#d96a0a}.g-library{--g1:#4ac694;--g2:#1c7d5c}
-.g-news{--g1:#ff9e7a;--g2:#c2452f}.g-games{--g1:#c49bff;--g2:#7a46e0}.g-study{--g1:#ffd36b;--g2:#c68a0a}.g-files{--g1:#7cc4ff;--g2:#2b6fb8}
-.g-studio{--g1:#ff9ad5;--g2:#c2378f}.g-people{--g1:#8fb6ff;--g2:#3b5fd0}.g-history{--g1:#f6c177;--g2:#b7791f}.g-interface{--g1:#a3b8cc;--g2:#3f566b}
-.g-projects{--g1:#8ad0b8;--g2:#2f7d6a}.g-updates{--g1:#7fd3a3;--g2:#1f8f5a}.g-photos{--g1:#ffb0c0;--g2:#d2557a}
-.g-sign-out{--g1:#9aa7b3;--g2:#5a6672}
-.ic.g-launcher,.ic.g-search{background:#f4f6f7}
+.g-agents{--g1:#ee7dff;--g2:#9226cc}.g-code{--g1:#6b7394;--g2:#23263a}.g-files{--g1:#5cb0ff;--g2:#1f5fe0}
+.g-finance{--g1:#49e08a;--g2:#0e9a55}.g-games{--g1:#ff6f73;--g2:#d21f4a}.g-health{--g1:#ff86a0;--g2:#d82a5a}
+.g-history{--g1:#9fe6c0;--g2:#2a9a78}.g-interface{--g1:#b0a4ff;--g2:#5a48c8}.g-language{--g1:#6fe0a8;--g2:#128a6e}
+.g-library{--g1:#ffb37a;--g2:#c8571e}.g-media{--g1:#a67bff;--g2:#5b2bd8}.g-messages{--g1:#7ef0e0;--g2:#0f9aa0}
+.g-ml{--g1:#8fd8ff;--g2:#2a7fd0}.g-network{--g1:#45e9ff;--g2:#0a8fcb}.g-packages{--g1:#e2b27c;--g2:#a15f22}
+.g-photos{--g1:#ffd27a;--g2:#e0731c}.g-pool{--g1:#ffa45c;--g2:#de4d16}.g-projects{--g1:#8a93ff;--g2:#3a36c2}
+.g-security{--g1:#b5ee4a;--g2:#3f9a12}.g-settings{--g1:#9aa0b8;--g2:#484c63}.g-shopping{--g1:#ff5aa8;--g2:#c4126b}
+.g-storage{--g1:#a9b6d8;--g2:#56648f}.g-study{--g1:#3be6d2;--g2:#078a9a}.g-target{--g1:#ffc246;--g2:#f0671a}
+.g-updates{--g1:#55ecc0;--g2:#0a9a78}.g-vault{--g1:#ffe066;--g2:#d6920a}
+/* those that have a glyph and no figure yet */
+.g-infra{--g1:#a7b4c0;--g2:#5a6672}.g-monitoring{--g1:#ffcb5c;--g2:#d9820a}.g-networking{--g1:#6fc0ff;--g2:#2560d0}.g-services{--g1:#6cc7ff;--g2:#2a86d8}
+.g-overview{--g1:#6fdab0;--g2:#14866a}.g-smart-home{--g1:#ffb36b;--g2:#d96a0a}.g-news{--g1:#ff9e7a;--g2:#c2452f}.g-studio{--g1:#ff9ad5;--g2:#c2378f}
+.g-people{--g1:#8fb6ff;--g2:#3b5fd0}.g-sign-out{--g1:#9aa7b3;--g2:#5a6672}.g-app,.g-neutral,.g-group{--g1:#9aa7b3;--g2:#5a6672}
+/* the two controls of the dock are clear glass, in the ink of what they stand on */
+.ic:is(.g-launcher,.g-search){background:linear-gradient(180deg,rgb(255 255 255/.24),rgb(255 255 255/.07))}
+#os .ic:is(.g-launcher,.g-search) .b{fill:var(--ink)}#os .ic:is(.g-launcher,.g-search) .k{stroke:var(--ink)}
 .pile{--s:56px;width:var(--s);height:var(--s);position:relative;flex:none;display:block}
 .pile>.ic{--s:inherit}
 /* the small dial of an app: its figure, on the night it was drawn for */
@@ -761,8 +782,8 @@ button.card:hover,a.card:hover{background:var(--sel)}
 .c-line svg.mk-done path+path{stroke-width:2.6}
 .c-line svg.mk-active{stroke:var(--ink)}
 .c-line svg.mk-active path+path{stroke:var(--now,var(--acc-hi));stroke-width:8}
-.g-calendar{--g1:#8fc7ff;--g2:#2f6fc4}.g-language{--g1:#b79bff;--g2:#6a45d0}.g-meal{--g1:#ffc06b;--g2:#c8741a}.g-pulse{--g1:#ff8fa3;--g2:#cc3358}
-.g-ruler{--g1:#ffd36b;--g2:#b9820e}.g-scale{--g1:#8ad7d0;--g2:#22857d}.g-sleep{--g1:#9aa4ff;--g2:#4149b8}.g-target{--g1:#ff9a8a;--g2:#c93f35}
+.g-calendar{--g1:#8fc7ff;--g2:#2f6fc4}.g-meal{--g1:#ffc06b;--g2:#c8741a}.g-pulse{--g1:#ff8fa3;--g2:#cc3358}
+.g-ruler{--g1:#ffd36b;--g2:#b9820e}.g-scale{--g1:#8ad7d0;--g2:#22857d}.g-sleep{--g1:#9aa4ff;--g2:#4149b8}
 .g-tool{--g1:#a7b4c0;--g2:#55626e}.g-training{--g1:#7bd88f;--g2:#23874a}
 /* A board of days: done is full, rest has a line through it, and a day
    without a record is only an outline. */
@@ -1203,19 +1224,6 @@ input[type=color]{width:52px;height:44px;border-radius:calc(10px*var(--r,1));bac
   border-radius: 5px;
   background: rgb(var(--surf)/.92);
   box-shadow: inset 0 2px var(--acc-hi),0 10px 30px #0008;
-}
-#os[data-motion="glitch"] .ic.sys {
-  background: color-mix(in srgb, var(--g1,var(--acc-hi)) 14%, rgb(var(--surf)));
-  border-radius: 4px;
-  box-shadow: inset 0 -2px var(--g1,var(--acc-hi));
-}
-#os[data-motion="glitch"] .ic.sys:is(.g-launcher,.g-search) { background: var(--on-wall); }
-#os[data-motion="glitch"] .ic.sys::after { display: none; }
-#os[data-motion="glitch"] .ic.sys svg .b { fill: var(--g1,var(--acc-hi)); }
-#os[data-motion="glitch"] .ic.sys svg .a { fill: var(--g1,var(--acc-hi)); opacity: .5; }
-#os[data-motion="glitch"] .ic.sys svg .k { stroke: var(--g1,var(--acc-hi)); }
-#os[data-motion="glitch"] .di:is(:hover,:focus-visible,[aria-expanded=true]) .ic.sys {
-  background: color-mix(in srgb, var(--g1,var(--acc-hi)) 38%, rgb(var(--surf)));
 }
 #os[data-motion="glitch"] #wall::after {
   background:linear-gradient(90deg, rgb(var(--surf)/.58), transparent 72%),var(--veil);
