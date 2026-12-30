@@ -45,6 +45,7 @@ pub(crate) fn inside(figure: &Figure) -> Option<String> {
         Figure::Gauges { things, .. } => gauges(things),
         Figure::Load { percent, parts, .. } => load(*percent, parts),
         Figure::Links { nodes, links, .. } => paths(nodes, links),
+        Figure::Map { spots } => super::map::small(spots),
         Figure::Store { pools, .. } => pools.first().and_then(store),
         Figure::Day { now, spans, .. } => Some(day(*now, spans)),
         Figure::Reach { things, .. } => reach(things),
@@ -591,6 +592,8 @@ mod tests {
             json!({ "kind": "links", "links": [{ "from": "r", "to": "2", "state": "down" }], "nodes":
                 Vec::from([("o", "outside"), ("r", "router"), ("1", "resolver"), ("2", "resolver"), ("3", "machine"), ("4", "machine")]
                     .map(|(id, role)| json!({ "id": id, "name": id, "role": role }))) }),
+            json!({ "kind": "map", "spots": (0..20).map(|i| json!({ "id": i.to_string(), "name": "alfa",
+                "what": "machine", "state": if i % 3 == 0 { "down" } else { "up" } })).collect::<Vec<_>>() }),
             json!({ "kind": "store", "pools": [{ "name": "alfa", "capacity": 29, "parts": [{ "name": "a", "bytes": 21 }] }] }),
             json!({ "kind": "day", "now": 100_000, "spans": [{ "name": "alfa", "from": 86_800 }] }),
             json!({ "kind": "reach", "things": [{ "name": "alfa", "reach": "outside", "measured": true }] }),
@@ -630,6 +633,7 @@ mod tests {
             json!({ "kind": "gauges", "measures": [], "things": [] }),
             json!({ "kind": "load", "measure": "Memory" }),
             json!({ "kind": "links", "nodes": [], "links": [] }),
+            json!({ "kind": "map", "spots": [] }),
             json!({ "kind": "store", "pools": [] }),
             json!({ "kind": "reach", "things": [] }),
             json!({ "kind": "playing" }),
@@ -656,8 +660,8 @@ mod tests {
             let dial = drawn(figure).unwrap();
             assert!(!dial.contains(WARN) && !dial.contains(FAILED), "{dial}");
         }
-        assert!(drawn(full().remove(4)).unwrap().contains(FAILED));
-        assert!(drawn(full().remove(5)).unwrap().contains(WARN));
+        assert!(drawn(full().remove(5)).unwrap().contains(FAILED));
+        assert!(drawn(full().remove(6)).unwrap().contains(WARN));
     }
 
     #[test]

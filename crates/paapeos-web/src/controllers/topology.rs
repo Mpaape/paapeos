@@ -78,7 +78,6 @@ pub(crate) async fn show(
             .unwrap_or_default()
     );
     let body = html! {
-        a class="chip" href="/infra" { "← " (cx.t("nav.infra")) }
         (views::page_head(&screen.title, Some(Module::Infra)))
         nav class="map-tabs" aria-label=(cx.t("topology.layer")) {
             a class="chip" href="/infra/topology" aria-current=[view.is_none().then_some("page")] { (cx.t("topology.everything")) }

@@ -568,10 +568,14 @@ async fn an_address_that_leads_nowhere_names_no_section_to_a_stranger() {
     let auth = bearer(VIEWER);
     let known = call(&lab, "GET", "/nowhere", &[("authorization", &auth)], "").await;
     assert_eq!(known.status, StatusCode::NOT_FOUND);
-    assert!(known.body.contains("href=\"/infra\""), "{}", known.body);
+    assert!(
+        known.body.contains("href=\"/infra/topology\""),
+        "{}",
+        known.body
+    );
     let stranger = call(&lab, "GET", "/nowhere", &[], "").await;
     assert_eq!(stranger.status, StatusCode::NOT_FOUND);
-    assert!(!stranger.body.contains("href=\"/infra\""));
+    assert!(!stranger.body.contains("href=\"/infra"));
     assert!(stranger.body.contains("href=\"/login\""));
     assert!(stranger.body.contains("href=\"/theme.css\""));
 }
