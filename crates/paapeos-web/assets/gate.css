@@ -319,6 +319,10 @@ details code { overflow-wrap: anywhere; font-size: 13px; }
 .named-line .label { margin: 0; }
 .named-line + .digits { margin-top: var(--g2); }
 .beside .opens { margin-top: var(--g5); }
+/* Its words take two lines on a narrow telephone: both as long, with the sign
+   beside the first. */
+.opens span { text-wrap: balance; }
+.opens span svg { display: inline; vertical-align: -4px; margin-right: var(--g2); }
 .beside form { margin-top: var(--g5); }
 .beside .on-phone + form .named-line { min-height: 32px; }
 .wide .acts:empty { display: none; }

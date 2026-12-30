@@ -281,7 +281,9 @@ pub(crate) fn authenticator(
                     @match app {
                         App::Here => {
                             a class="button primary on-phone opens" href=(offer.address) data-opens=(at(App::Nowhere)) data-field="code" {
-                                (icon("outside")) span { (cx.t("second.open")) }
+                                // In one piece: where the words take two lines,
+                                // the sign stays beside the first of them.
+                                span { (icon("outside")) (cx.t("second.open")) }
                             }
                         },
                         App::Nowhere => { (none_here(cx)) },
