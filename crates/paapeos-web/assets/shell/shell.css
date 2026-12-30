@@ -1,5 +1,6 @@
-/* paapeOS visual shell (ADR 27). The theme's variables come from /shell/theme.css,
-   computed by the core; nothing here holds a colour of a theme.
+/* paapeOS visual shell (ADR 27): what stands inside a window, a sheet and a group. The theme's variables come from
+   /shell/theme.css, computed by the core; nothing here holds a colour of a theme. The glass itself, and what is made
+   of it (the bar, the dock, the home, the windows and the sheets), is in glass.css, which is read after this.
    House rule: hierarchy by space, type and depth. No border or outline at rest. */
 *{box-sizing:border-box;margin:0}
 html,body{height:100%;overscroll-behavior:none}
@@ -19,8 +20,8 @@ template{display:none}
   --spring:cubic-bezier(.2,.9,.24,1.14);--ease:cubic-bezier(.2,.7,.2,1);
   /* One figure a screen (ADR 88). Night is --bg, notes --ink2s, now --acc-hi, the person's action --acc.
      Space: 4, 8, 12, 16, 24, 32, 48. */
-  --moon:#ff3d63;--rim:#ffb3c1;--stop:#ff6b78;
-  --card:rgb(var(--surf)/.9);--glass:rgb(var(--surf)/.94);--line:color-mix(in srgb,var(--ink2) 14%,transparent);
+  --moon:var(--lit,var(--acc));--stop:#ff6b78;
+  --card:linear-gradient(180deg,rgb(var(--edge-l)/.15),rgb(var(--edge-l)/.06));--glass:rgb(var(--surf)/.9);--line:color-mix(in srgb,var(--ink2) 14%,transparent);
   --edge:24px;--gap:12px;--ctl:56px;--r1:min(8px,calc(10px*var(--r,1) + 4px));--r2:calc(2*var(--r1));
   --abre:cubic-bezier(.3,.7,.2,1);--folha:cubic-bezier(.2,.8,.2,1);
   --sans:Archivo,"Segoe UI",system-ui,sans-serif;
@@ -35,18 +36,16 @@ template{display:none}
 #os[data-motion="smooth"],#os[data-motion="glitch"],#os[data-motion="none"]{--spring:cubic-bezier(.2,.7,.2,1)}
 
 #wall{position:absolute;inset:0;z-index:-1;background:var(--wall) 50% 50%/cover no-repeat,var(--bg)}
-#wall::after{content:"";position:absolute;inset:0;background:var(--veil)}
+#wall::after{content:"";position:absolute;inset:0}
 #os.mobile #wall{background-position:72% 50%}
 /* the ring round the moon of the approved picture (ADR 88): drawn in the picture's own units, and laid over it by the
    same rule. Its lines keep their width on the screen. */
 #ring{display:none;position:absolute;inset:0;width:100%;height:100%;overflow:visible;pointer-events:none}
 #os[data-moon] #ring{display:block}
-/* another theme measures in its own accent */
-#os:not([data-moon]){--moon:var(--acc)}
 #ring .hit{pointer-events:all;cursor:pointer}
 #ring .l{vector-effect:non-scaling-stroke}
 #os #ring:focus-visible{outline:none}
-#ring:focus-visible .desenho{filter:drop-shadow(0 0 2px #27e3ff) drop-shadow(0 0 6px #27e3ff)}
+#ring:focus-visible .desenho{filter:drop-shadow(0 0 2px var(--focus)) drop-shadow(0 0 6px var(--focus))}
 #ring .fresh{animation:fresh .42s var(--ease)}
 @keyframes fresh{from{opacity:.25}}
 /* the server does not answer: nothing on it is a present state */
@@ -55,21 +54,6 @@ template{display:none}
 /* the ring is the state of the home; over a window the bar says it */
 #os[data-moon] #bar:not(:has(~#wins>.mapp)):not(:has(~#wins>.win:not([hidden]))) #b-health{display:none}
 #dials{position:absolute}
-.glass{background:rgb(var(--surf)/var(--ga));-webkit-backdrop-filter:blur(var(--gb)) saturate(1.8);backdrop-filter:blur(var(--gb)) saturate(1.8);box-shadow:var(--neon),var(--spec),var(--sh)}
-@supports not ((backdrop-filter:blur(1px)) or (-webkit-backdrop-filter:blur(1px))){#os .glass,#os .win.on{background:rgb(var(--surf)/.97)}#os .win{background:rgb(var(--surf)/.9)}#os #dock{background:rgb(var(--surf)/.78)}}
-
-/* ---------- bar ---------- */
-#bar{position:absolute;inset:0 0 auto 0;height:44px;display:flex;align-items:center;padding:0 8px;z-index:60;color:var(--on-wall);font-size:13.5px;font-weight:600}
-.bb{width:44px;height:44px;display:grid;place-items:center;border-radius:calc(11px*var(--r,1));position:relative}
-.bb svg{width:18px;height:18px}
-#os.desktop .bb:hover,#os.desktop .bb[aria-expanded="true"]{background:var(--hover)}
-.bb .dot{position:absolute;top:10px;right:10px;width:8px;height:8px;border-radius:50%;background:var(--acc-hi);box-shadow:0 0 0 2px rgb(var(--surf)/.5)}
-#appname{padding:0 6px;font-weight:700}
-.sp{flex:1}
-#clock{padding:0 10px 0 6px;font-variant-numeric:tabular-nums}
-#os.mobile #bar{height:48px;padding:0 8px 0 24px;font-size:15px}
-#os.mobile #b-brand,#os.mobile #b-search,#os.mobile #appname{display:none}
-#os.mobile #clock{order:-1;padding:0}
 .hg{width:18px;height:18px}
 .hg .ho{fill:none;stroke:currentColor;stroke-width:2.2;stroke-linecap:round;stroke-linejoin:round;opacity:.75}
 .hg .hw{fill:var(--warn);stroke:var(--warn);stroke-width:2;stroke-linejoin:round}.hg .hx{fill:#1b0a14;stroke:#f0f4ff;stroke-width:1.6}
@@ -147,262 +131,6 @@ template{display:none}
 .bdg svg{width:100%;height:100%}
 .rm{display:none}
 
-/* ---------- dock ---------- */
-#dock{position:absolute;left:50%;bottom:10px;transform:translateX(-50%);display:flex;align-items:center;gap:calc(6px*var(--dk,1));padding:8px 10px;border-radius:calc(28px*var(--r,1));z-index:30;max-width:calc(100% - 20px);overflow-x:auto;scrollbar-width:none;
-  background:rgb(var(--surf)/var(--gd));-webkit-backdrop-filter:blur(var(--gb)) saturate(1.8);backdrop-filter:blur(var(--gb)) saturate(1.8);
-  box-shadow:var(--neon),inset 0 1px 0 rgba(255,255,255,.3),0 20px 44px -18px rgba(8,28,36,.5)}
-#dock::-webkit-scrollbar{display:none}
-.di{position:relative;width:calc(60px*var(--dk,1));height:calc(60px*var(--dk,1));flex:none;display:grid;place-items:center;border-radius:calc(15px*var(--r,1));transition:transform .28s var(--spring)}
-.di .ic,.di .pile{--s:calc(52px*var(--dk,1))}
-#os.desktop .di:hover{transform:translateY(-4px) scale(1.08)}
-.di:active{transform:scale(.94)}
-.di .nm{display:none}
-.di .run{position:absolute;bottom:-6px;left:50%;width:5px;height:5px;margin-left:-2.5px;border-radius:50%;background:var(--on-wall);opacity:0;transition:opacity .2s}
-.di.open .run{opacity:.85}
-.tip{position:fixed;padding:5px 11px;border-radius:calc(10px*var(--r,1));font-size:12.5px;font-weight:600;white-space:nowrap;pointer-events:none;z-index:80;
-  background:rgb(var(--surf)/.94);color:var(--ink);box-shadow:0 6px 18px -6px rgba(8,28,36,.4)}
-.di>.tip{display:none}
-.dsep{width:1.5px;height:42px;margin:0 6px;border-radius:1px;background:var(--on-wall);opacity:.2;flex:none}
-#os.mobile #dock{left:12px;right:12px;bottom:14px;transform:none;justify-content:space-between;padding:10px 14px;border-radius:calc(32px*var(--r,1));max-width:none}
-#os.mobile .di{width:56px;height:56px}
-#os.desktop .di[data-sys="search"]{display:none}
-
-/* The launcher stays on the left so the city and the silhouette on the
-   right remain visible. Each page has the same six slots in every theme. */
-#workspace {
-  position:absolute;
-  top:calc(50% - 24px);
-  left:clamp(34px,7vw,160px);
-  width:clamp(490px,44vw,680px);
-  max-height:calc(100% - 162px);
-  transform:translateY(-50%);
-  display:flex;
-  flex-direction:column;
-  color:var(--on-wall);
-  --group-size:clamp(62px,9vh,86px);
-  --group-gap:clamp(6px,1vh,11px);
-  --corner:calc(18px*var(--r,1));
-}
-.wordmark {
-  font-size:clamp(52px,min(6vw,10vh),92px);
-  font-weight:850;
-  line-height:1.12;
-  letter-spacing:-.067em;
-  text-shadow:var(--wall-glow);
-  margin:0 0 .36em;
-}
-.finder,.group-entry {
-  background:rgb(var(--surf)/.91);
-  color:var(--ink);
-  border-radius:var(--corner);
-  box-shadow:0 5px 18px -9px #0005;
-}
-.finder {
-  display:flex;
-  align-items:center;
-  gap:12px;
-  font-size:16px;
-  padding:0 20px;
-  min-height:clamp(46px,6.8vh,62px);
-  color:var(--ink2s);
-}
-.finder svg { width:22px;height:22px;color:var(--link);flex:none; }
-.finder kbd {
-  margin-left:auto;
-  font:600 13px/1.5 "Cascadia Code", Consolas, monospace;
-  background:var(--hover);
-  padding:3px 8px;
-  border-radius:4px;
-}
-.finder:hover,.finder:focus-visible {color:var(--ink);background:rgb(var(--surf));}
-.page-heading {display:flex;align-items:center;justify-content:space-between;gap:12px;min-height:46px;margin:8px 0 3px}
-.page-heading h2 {
-  font-size:15px;font-weight:750;line-height:28px;
-  text-shadow:var(--wall-glow);
-}
-#pages {
-  display:flex;
-  flex:none;
-  overflow-x:auto;
-  overflow-y:hidden;
-  scroll-snap-type:x mandatory;
-  scrollbar-width:none;
-  scroll-behavior:smooth;
-}
-#pages::-webkit-scrollbar,#dots::-webkit-scrollbar {display:none}
-.pg {
-  flex:0 0 100%;
-  min-width:0;
-  display:grid;
-  grid-template-columns:repeat(2,minmax(0,1fr));
-  grid-template-rows:repeat(3,var(--group-size));
-  scroll-snap-align:start;
-  scroll-snap-stop:always;
-  gap:var(--group-gap);
-}
-.group-entry {display:flex;position:relative;align-items:stretch;min-width:0}
-.hi.mv {
-  min-width:0;flex:1;
-  display:flex;align-items:center;gap:12px;
-  padding:8px 4px 8px 14px;
-  border-radius:inherit;
-  position:relative;
-  min-height:44px;
-}
-.hi {--in:14px;--pile:clamp(38px,5vh,46px)}
-.hi:has(.dl) {--pile:50px}
-.hi .pile {--s:var(--pile);transition:transform .2s var(--ease)}
-.hi .bdg {right:auto;left:calc(var(--in) + var(--pile) - 15px);top:calc(50% - var(--pile)/2 - 6px)}
-.nm{font-size:12.5px;font-weight:600;color:var(--on-wall);max-width:92px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;text-shadow:var(--wall-glow)}
-/* How the sign-in of an application stands (ADR 85): words under its name,
-   and what is open beside stands out. */
-.si{display:block;max-width:92px;margin-top:2px;font-size:10.5px;line-height:1.2;font-weight:600;text-align:center;color:var(--on-wall);opacity:.85;text-shadow:var(--wall-glow);overflow-wrap:anywhere;hyphens:auto}
-.si-beside{opacity:1;background:var(--warn);color:var(--on-warn);text-shadow:none;border-radius:6px;padding:1px 4px}
-.di .si{display:none}
-.group-name {min-width:0}
-.group-name .nm {
-  display:block;
-  color:inherit;
-  max-width:none;
-  font-size:clamp(15px,1.11vw,18px);
-  font-weight:650;
-  letter-spacing:-.02em;
-  text-shadow:none;
-}
-.group-name small {
-  display:block;
-  font-size:13px;
-  line-height:1.4;
-  margin-top:3px;
-  color:var(--ink2s);
-  white-space:nowrap;
-  text-overflow:ellipsis;
-  overflow:hidden;
-}
-.open-section {
-  width:clamp(44px,3.5vw,56px);
-  display:grid;
-  place-items:center;
-  border-radius:0 var(--corner) var(--corner) 0;
-  color:var(--ink2s);
-}
-.open-section svg {width:18px;height:18px}
-#os .group-entry :focus-visible {outline-offset:-3px}
-#os.desktop .hi:hover,.open-section:hover,.open-section:focus-visible {
-  background:var(--hover);
-  color:var(--link);
-}
-#os.desktop .hi:hover .pile {transform:scale(1.06)}
-#os.edit .open-section {display:none}
-#dots {
-  min-width:0;display:flex;
-  counter-reset:page;
-  overflow-x:auto;
-  scrollbar-width:none;
-}
-#dots button {
-  flex:none;
-  width:44px;height:44px;
-  display:grid;place-items:center;
-  counter-increment:page;
-}
-#dots i {
-  display:grid;place-items:center;
-  min-width:34px;height:28px;padding:0 5px;
-  font:600 13px/1 "Cascadia Code", Consolas, monospace;
-  border-radius:calc(8px*var(--r,1));
-  color:var(--ink);background:rgb(var(--surf)/.88);
-}
-#dots i::before {content:counter(page,decimal-leading-zero)}
-#dots button:hover i {background:rgb(var(--surf))}
-#dots button[aria-current=true] i {color:var(--on-acc);background:var(--acc)}
-#os #dots button:focus-visible {outline-offset:-3px}
-#hint {
-  position:absolute;top:calc(100% + 12px);
-  font-size:13px;font-weight:500;
-  max-width:100%;
-  color:var(--on-wall);text-shadow:var(--wall-glow);
-}
-/* On a phone the home stands on the measures of the pages before it: 24 on each
-   side, 56 for the search, 64 for a group, 72 for the notice and the dock. */
-#os.mobile #workspace {
-  top:auto;bottom:120px;
-  left:24px;right:24px;width:auto;
-  transform:none;
-  max-height:none;
-  --group-size:64px;
-  --group-gap:8px;
-}
-/* The picture darkens once, from 96 above the wordmark to its foot. */
-#os.mobile #workspace::before {
-  content:"";position:absolute;z-index:-1;pointer-events:none;
-  left:-24px;right:-24px;top:-96px;bottom:-204px;
-  background:linear-gradient(180deg,rgb(var(--surf)/0),rgb(var(--surf)/.1) 35px,rgb(var(--surf)/.36) 70px,rgb(var(--surf)/.62) 105px,rgb(var(--surf)/.72) 140px);
-}
-#os.mobile #workspace .wordmark {height:44px;margin:0 0 24px;font-size:44px;line-height:1}
-#os.mobile .finder {padding:0 16px;gap:12px;min-height:56px}
-#os.mobile .finder svg {width:20px;height:20px}
-#os.mobile .finder kbd {display:none}
-#os.mobile .page-heading {margin:12px 0;min-height:28px}
-/* The numbers of the pages are 32 by 28; what answers a finger stays 44. */
-#os.mobile #dots {margin:-8px -6px -8px 0}
-#os.mobile #dots i {min-width:32px}
-#os.mobile .hi.mv {gap:8px;padding:0 12px}
-#os.mobile .group-name {flex:1}
-#os.mobile .group-name .nm {
-  font-size:15px;line-height:18px;letter-spacing:-.01em;font-stretch:96%;
-  white-space:normal;overflow-wrap:anywhere;hyphens:auto;
-  display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;
-}
-#os.mobile .group-name small {display:none}
-#os.mobile .hi {--in:12px;--pile:36px}
-#os.mobile .hi:has(.dl) {--pile:42px}
-/* A long word keeps to one line: narrower letters, never a cut inside it. */
-#os.mobile .group-entry.long .nm {font-size:14px;font-stretch:88%}
-#os.mobile .group-entry.long:has(.dl) .nm {font-stretch:78%}
-/* The arrow goes to the group's own section, which the group shows as well:
-   it stands where the name leaves room for it. */
-#os.mobile .open-section {display:none}
-#os.mobile .group-entry.short .open-section {display:grid;position:absolute;right:0;top:0;bottom:0;width:44px;justify-items:end;padding-right:12px;color:var(--link)}
-#os.mobile .group-entry.short .open-section svg {width:12px;height:12px}
-#os.mobile.edit .group-entry.short .open-section {display:none}
-/* With no ring, the state is on the bar when it asks for somebody. */
-#os.mobile:is([data-health="up"],[data-health="unknown"]) #bar:not(:has(~#wins>.mapp)) #b-health {display:none}
-/* Whole over the dock, however many lines it takes: the home stands higher while it shows. */
-#os.mobile #hint {position:static;margin-top:8px;font-size:12px;line-height:16px}
-#os.mobile #workspace:has(#hint:not([hidden])) {bottom:104px}
-#os.mobile #dock {left:24px;right:24px;bottom:24px;min-height:72px;gap:4px;padding:0 12px}
-#os.mobile .di {width:48px}
-#os.mobile .di .ic,#os.mobile .di .pile {--s:48px}
-@media (max-width:379px) {
-  #os.mobile .group-entry.short .open-section {display:none}
-  #os.mobile .hi {--in:8px}
-  #os.mobile .hi.mv {padding:0 8px}
-  #os.mobile .hi:has(.dl) {--pile:38px}
-  #os.mobile .group-entry.long .nm {font-size:13.5px;font-stretch:84%}
-  #os.mobile .group-entry.long:has(.dl) .nm {font-stretch:74%}
-}
-@media (max-height:700px) {
-  #os.desktop #workspace {--group-size:54px;--group-gap:6px}
-  #os.desktop .wordmark {font-size:42px}
-  #workspace #hint {display:none}
-  /* Four groups to a page, whole, and one more page. */
-  #os.mobile .pg {grid-template-rows:repeat(2,var(--group-size))}
-  /* No room for the whole head of the figure and the wordmark. */
-  #os.mobile #workspace .wordmark {display:none}
-  #os.mobile #workspace::before {top:0}
-}
-@media (max-height:550px) {
-  #workspace .wordmark {display:none}
-  #os.desktop #workspace {top:52px;transform:none}
-  #workspace .page-heading {margin:0}
-}
-@media (max-height:460px) {
-  #os #workspace {top:50px;bottom:92px;transform:none;overflow-y:auto;max-height:none}
-  #os #workspace .finder {display:none}
-  #os #workspace #pages {flex:none}
-}
-
 /* ---------- layers ---------- */
 #layers{position:absolute;inset:0;z-index:40;pointer-events:none}
 .ly{position:absolute;inset:0;pointer-events:auto;animation:fade .16s var(--ease)}
@@ -435,34 +163,33 @@ template{display:none}
 .pop.all .all{display:none}
 
 /* ---------- layers with a title (ADR 88): from the foot of a telephone or from its top, a panel on a computer ---------- */
-.ly:has(>.lay){background:rgb(8 7 15/.66)}
+.ly:has(>.lay){animation:none}
 #os.mobile #bar:has(~#layers .lay){z-index:30}
-.lay{position:absolute;right:24px;top:56px;width:420px;max-width:calc(100% - 48px);max-height:calc(100% - 160px);display:flex;flex-direction:column;padding:8px 0 12px;border-radius:var(--r2);background:rgb(var(--surf));color:var(--ink);box-shadow:inset 0 2px var(--acc-hi),var(--sh);animation:lay-in .26s var(--folha)}
+.lay{position:absolute;display:flex;flex-direction:column;padding:8px 0 12px;animation:lay-in .3s var(--folha)}
 .lay:focus-visible{outline:none}
-@keyframes lay-in{from{transform:translateY(-24px);opacity:0}}
+/* it only moves: with an opacity of its own its glass would have nothing behind it */
+@keyframes lay-in{from{transform:translateY(-20px) scale(.96)}}
 .lay-h{flex:none;display:flex;align-items:center;justify-content:space-between;height:48px;padding:0 12px 6px 24px}
 .lay-h h2{font-size:22px;line-height:28px;font-weight:760;letter-spacing:-.02em}
-.lay-x{flex:none;display:grid;place-items:center;width:44px;height:44px;border-radius:var(--r1)}.lay-x svg{width:22px;height:22px}
+.lay-x{flex:none;display:grid;place-items:center;width:44px;height:44px;border-radius:50%}.lay-x svg{width:22px;height:22px}
 .lay>:last-child{min-height:0;overflow:auto;padding:0 24px 8px;scrollbar-width:thin}
 .lay .none{padding:14px 0}
 #os .lay :is(a,button):focus-visible{outline-offset:-3px}
 .lay .lnk{justify-content:flex-start;width:100%;padding:0;font-size:17px;color:var(--ink)}
 .grab{display:none}.grab i{width:40px;height:4px;border-radius:2px;background:color-mix(in srgb,var(--ink2) 50%,transparent)}
 #os.mobile .grab{flex:none;display:grid;place-items:center;width:100%;height:24px;margin:-8px 0 0}
-#os.mobile .lay{left:0;right:0;top:auto;bottom:0;width:auto;max-width:none;max-height:88%;padding:10px 0 calc(16px + env(safe-area-inset-bottom));border-radius:var(--r2) var(--r2) 0 0;animation-name:lay-foot}
-#os.mobile .lay.from-top{top:0;bottom:auto;padding:48px 0 0;border-radius:0 0 var(--r2) var(--r2);box-shadow:inset 0 -2px var(--acc-hi);animation-name:lay-top}
+#os.mobile .lay{left:0;right:0;top:auto;bottom:0;width:auto;max-width:none;max-height:88%;padding:10px 0 calc(16px + env(safe-area-inset-bottom));animation-name:lay-foot}
+#os.mobile .lay.from-top{top:0;bottom:auto;padding:48px 0 0;animation-name:lay-top}
 .from-top .grab{order:9}#os.mobile .from-top .grab{margin:0;height:28px}
 @keyframes lay-foot{from{transform:translateY(100%)}}
 @keyframes lay-top{from{transform:translateY(-100%)}}
-
-#os.desktop .find{left:50%;right:auto;top:120px;translate:-50% 0;max-height:70%}
 
 .seg{display:inline-flex;padding:3px;border-radius:calc(15px*var(--r,1));background:var(--fill)}
 .seg button{min-height:44px;padding:0 15px;border-radius:calc(12px*var(--r,1));font-weight:650;font-size:13.5px}
 .seg button[aria-pressed="true"]{background:rgb(var(--surf));box-shadow:0 1px 4px rgba(8,28,36,.22)}
 
 /* search: a drawn sign, a name, where it is, and a value against its limit */
-#os.desktop .find{width:640px}#os.mobile .find{min-height:70%}
+#os.mobile .find{min-height:70%}
 .q{display:flex;align-items:center;gap:12px;height:var(--ctl);margin:4px 0 8px;padding:0 16px;border-radius:var(--r1);background:color-mix(in srgb,var(--ink2) 10%,transparent);box-shadow:inset 2px 0 0 var(--acc-hi);font-size:16px;cursor:text}
 #os .q:focus-within{outline:3px solid var(--focus);outline-offset:-3px}
 .q svg{width:20px;height:20px;flex:none;color:var(--acc-hi)}
@@ -519,25 +246,8 @@ template{display:none}
 @keyframes gl{0%{clip-path:inset(44% -20px 46% -20px);translate:-14px 0}25%{clip-path:inset(6% -20px 60% -20px);translate:9px 0}50%{clip-path:inset(55% -20px 4% -20px);translate:-5px 0}75%,100%{clip-path:inset(-60px);translate:0 0}}
 #os[data-motion="glitch"] .panel,#os[data-motion="glitch"] .menu{animation:gl .22s steps(1,end)}
 
-/* ---------- windows (desktop) ---------- */
-#wins{position:absolute;inset:0;z-index:20;pointer-events:none}
-#os.mobile #wins{z-index:35}
-.win{position:absolute;display:flex;flex-direction:column;border-radius:calc(20px*var(--r,1));pointer-events:auto;overflow:hidden;max-height:calc(100% - 130px);
-  background:rgb(var(--surf)/var(--ga));-webkit-backdrop-filter:blur(var(--gb)) saturate(1.8);backdrop-filter:blur(var(--gb)) saturate(1.8);
-  box-shadow:var(--neon),var(--spec),0 12px 30px -14px rgba(8,28,36,.34);transition:box-shadow .25s,background .25s;animation:wopen .22s var(--spring)}
-@keyframes wopen{from{transform:scale(.94) translateY(18px);opacity:0}}
-.win.on{background:rgb(var(--surf)/var(--gw,.89));box-shadow:var(--neon-on),var(--spec),var(--sh)}
-.tb{height:50px;flex:none;display:flex;align-items:center;gap:6px;padding:0 8px;cursor:grab;touch-action:none;position:relative}
-.win.drag .tb{cursor:grabbing}
-.tt{position:absolute;left:150px;right:150px;text-align:center;font-size:13px;font-weight:700;pointer-events:none;color:var(--ink2s);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-.win.on .tt{color:var(--ink)}
-.wc{width:44px;height:44px;border-radius:50%;display:grid;place-items:center;position:relative;z-index:1;color:var(--ink2s)}
-.wc::before{content:"";position:absolute;inset:7px;border-radius:50%;background:var(--fill);box-shadow:inset 0 1px 0 rgba(255,255,255,.3)}
-.wc svg{width:13px;height:13px;position:relative}
-.wc:hover{color:var(--ink)}
-.wb{flex:1;min-height:0;overflow:auto;padding:6px 32px 30px;position:relative;user-select:text;-webkit-user-select:text}
 /* full-screen app (phone) */
-.mapp{position:absolute;inset:0;background:var(--bg);display:flex;flex-direction:column;padding-top:48px;pointer-events:auto;animation:rise .26s var(--ease)}
+.mapp{position:absolute;inset:0;display:flex;flex-direction:column;padding-top:48px;pointer-events:auto;animation:rise .26s var(--ease)}
 .mapp .tb{cursor:default;height:52px;padding:0 120px 0 24px}
 .mapp .tt{position:static;text-align:left;color:var(--ink);font:760 24px/32px var(--sans);font-stretch:102%;letter-spacing:-.022em}
 /* when the view was read, quietly, under what it shows */
@@ -559,9 +269,8 @@ template{display:none}
 .bh{font-size:15px;font-weight:700;margin-bottom:8px}
 .note{color:var(--ink2s);margin-bottom:8px}
 .tw{overflow-x:auto;border-radius:calc(12px*var(--r,1))}
-/* On a phone a wide table scrolls sideways; a shade on the edge that hides
-   columns says there is more. */
-#os.mobile .tw{background:linear-gradient(90deg,var(--bg) 40%,transparent) left/28px 100% no-repeat local,linear-gradient(270deg,var(--bg) 40%,transparent) right/28px 100% no-repeat local,radial-gradient(farthest-side at 0 50%,rgba(0,0,0,.28),transparent) left/14px 100% no-repeat scroll,radial-gradient(farthest-side at 100% 50%,rgba(0,0,0,.28),transparent) right/14px 100% no-repeat scroll}
+/* On a phone a wide table scrolls sideways: it fades at the edge that hides columns. */
+#os.mobile .tw{-webkit-mask-image:linear-gradient(90deg,#000 calc(100% - 20px),transparent);mask-image:linear-gradient(90deg,#000 calc(100% - 20px),transparent)}
 #os.mobile .tw table{font-size:13px}
 table{border-collapse:collapse;width:100%;font-size:14px}
 th,td{text-align:left;padding:10px 10px;vertical-align:middle}
@@ -604,7 +313,6 @@ button.card:hover,a.card:hover{background:var(--sel)}
 .wb{--side:32px;--lap:56px}.mapp .wb{--side:24px;--lap:8px}
 /* the place's name stands at the head of the window already */
 .mapp .scr>.h1,.scr:has(>.blk>.c-feature)>.h1,.c-shelf .card:has(.ci) .ct,.c-poster .card[data-kind=media_title]:has(.ci) .ct,.c-still .card:has(.ci) .cmt span:not(.bar){position:absolute;width:1px;height:1px;margin:0;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
-.win:has(.c-feature){background:rgb(var(--surf)/.97)}
 .win:has(.c-feature) .tb{position:absolute;inset:0 0 auto;z-index:2;background:linear-gradient(rgb(var(--surf)/.86),rgb(var(--surf)/.5) 60%,transparent)}
 .win .wb:has(.c-feature){padding-top:var(--lap);scroll-padding-top:var(--lap)}
 .scr>.blk:has(>.c-feature){margin-top:0}
@@ -935,7 +643,6 @@ button.card:hover,a.card:hover{background:var(--sel)}
    A phone: the bar at the foot, the main button above it, a detail as a sheet.
    A window of 900 or more: the bar on the heading's line, a detail beside its
    list. */
-.win.appw{container:appw/inline-size}
 .appw .wb:has(>.place){padding-bottom:0}
 .place{display:flex;flex-direction:column;min-height:100%}
 .ph{display:flex;align-items:flex-end;justify-content:space-between;flex-wrap:wrap;gap:0 24px;margin-bottom:8px}
@@ -953,7 +660,7 @@ button.card:hover,a.card:hover{background:var(--sel)}
 .pact .confirm{margin:0;max-width:none}
 .mapp.appw .wb{padding:0 24px}
 .mapp .ph .h1{font-size:24px;line-height:32px;font-weight:760}
-.mapp .pf{margin-inline:-24px;background:var(--bg)}
+.mapp .pf{margin-inline:-24px}
 .mapp .pact{padding:12px 24px}
 .mapp .pbar{height:72px;gap:0;box-shadow:inset 0 2px var(--acc-hi);background:rgb(var(--surf)/.9)}
 .mapp .pbar button{flex:1;min-width:0;padding:0 2px;text-align:center;font-size:clamp(12px,3.3vw,15px);overflow-wrap:normal;white-space:nowrap}
@@ -1026,23 +733,23 @@ button.card:hover,a.card:hover{background:var(--sel)}
 .place [data-kind=app_screen][aria-current]{background:var(--sel);box-shadow:inset 3px 0 var(--acc-hi)}
 /* a detail over its list */
 .pveil{position:absolute;inset:0 0 var(--keys,0px);z-index:3;background:rgb(8 7 15/.66);animation:pfade .2s var(--ease)}
-.psheet{position:absolute;inset:auto 0 0;display:flex;flex-direction:column;min-height:50%;max-height:calc(100% - 64px);border-radius:16px 16px 0 0;background:rgb(var(--surf));box-shadow:inset 0 2px var(--acc-hi);animation:prise .26s cubic-bezier(.2,.8,.2,1)}
+.psheet{position:absolute;inset:auto 0 0;display:flex;flex-direction:column;min-height:50%;max-height:calc(100% - 64px);animation:prise .26s cubic-bezier(.2,.8,.2,1)}
 .pgrab{position:relative;flex:none;display:flex;justify-content:flex-end;height:48px;padding:2px 12px 0;touch-action:none}
 .psheet .pgrab::before{content:"";position:absolute;top:10px;left:50%;width:40px;height:4px;margin-left:-20px;border-radius:2px;background:var(--fill2)}
 .pb{flex:1;min-height:0;overflow:auto;padding:0 24px calc(24px + env(safe-area-inset-bottom));user-select:text;-webkit-user-select:text}
 .psheet .place{min-height:0}
-.psheet .pf{background:rgb(var(--surf));margin-inline:-24px}
+.psheet .pf{margin-inline:-24px}
 .psheet .pact{padding:12px 24px}
 @keyframes prise{from{transform:translateY(100%)}}
 @keyframes pfade{from{opacity:0}}
 /* a detail beside its list */
 .wb.duo{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:24px;align-items:start}
-.panel-in{position:sticky;top:0;display:flex;flex-direction:column;max-height:calc(100vh - 250px);min-height:160px;margin-bottom:24px;border-radius:calc(16px*var(--r,1));background:var(--fill);box-shadow:inset 0 2px var(--acc-hi)}
+.panel-in{position:sticky;top:0;display:flex;flex-direction:column;max-height:calc(100vh - 250px);min-height:160px;margin-bottom:24px;border-radius:22px;background:var(--card)}
 .panel-in .pgrab{position:absolute;right:0;z-index:1}
 .panel-in .pb{padding-top:12px}
 .panel-in .ph{padding-right:36px}
 .panel-in .pf{background:none}
-@container appw (min-width:900px){
+@container win (min-width:900px){
   .wb:not(.duo)>.place>.pflow.pcols{columns:2;column-gap:24px}
   .pflow.pcols>*{break-inside:avoid}
   .pflow.pcols>.hero{column-span:all}
@@ -1187,58 +894,7 @@ input[type=color]{width:52px;height:44px;border-radius:calc(10px*var(--r,1));bac
    reader starts there; none of them is a control, so no ring is drawn. */
 #os [tabindex="-1"]:focus{outline:none}
 
-/* Night city */
-#os[data-motion="glitch"] #bar {
-  background: rgb(var(--surf)/.72);
-  box-shadow: inset 0 -1px color-mix(in srgb,var(--acc) 35%,transparent);
-}
-/* on a telephone the ring is whole under the hour and the bell */
-#os[data-moon].mobile #bar:not(:has(~#wins>.mapp)) {background:none;box-shadow:none}
-#os[data-motion="glitch"] #b-brand { color: var(--acc-hi); }
-#os[data-motion="glitch"].desktop #appname:empty::after {
-  content: "paapeOS";
-  color: var(--on-wall);
-  font-weight: 750;
-  letter-spacing: -.04em;
-}
-#os[data-motion="glitch"] #dock {
-  border-radius: 5px;
-  background: rgb(var(--surf)/.92);
-  box-shadow: inset 0 2px var(--acc-hi),0 10px 30px #0008;
-}
-#os[data-motion="glitch"] #wall::after {
-  background:linear-gradient(90deg, rgb(var(--surf)/.58), transparent 72%),var(--veil);
-}
-#os[data-motion="glitch"] .wordmark {
-  font:italic 900 clamp(52px,min(6vw,10vh),88px)/1.08 Archivo, "Arial Black", Arial, sans-serif;
-  font-stretch:118%;
-  letter-spacing:-.07em;
-  text-shadow:-.02em .01em var(--acc-hi),.02em -.01em var(--acc);
-}
-#os[data-motion="glitch"] .finder {box-shadow:inset 3px 0 var(--acc-hi)}
-#os[data-motion="glitch"] .group-entry,#os[data-motion="glitch"] .finder {background:rgb(var(--surf)/.9);--corner:4px}
-#os[data-motion="glitch"] .open-section {color:var(--acc-hi)}
-#os[data-motion="glitch"].mobile :is(.group-entry,.finder,#dock) {--corner:8px;border-radius:8px}
-#os[data-motion="glitch"] #hint {
-  background:rgb(var(--surf)/.86);
-  padding:4px 8px;
-  border-radius:3px;
-  font-family:"Cascadia Code", Consolas, monospace;
-}
-/* The city, counted in its own units as in assets/gate.css: --u is one of them.
-   Here the moon is whole, in the middle, and the picture ends in the dark. */
-#os[data-moon].mobile {--u:max(calc(100vh/941*.847),calc(100vw/900))}
-#os[data-moon].mobile #wall {
-  background-position:calc(50vw - 1222*var(--u)) 0;
-  background-size:calc(1672*var(--u)) auto;
-}
-@supports (height:100svh) {#os[data-moon].mobile {--u:max(calc(100svh/941*.847),calc(100vw/900))}}
-#os[data-moon].mobile #wall::after {
-  background:linear-gradient(180deg,transparent calc(640*var(--u)),var(--bg) calc(930*var(--u))),var(--veil);
-}
-#os[data-moon].mobile #ring {inset:0 auto auto calc(50vw - 1222*var(--u));width:calc(1672*var(--u));height:calc(941*var(--u))}
 /* somebody shown no group: their own applications, or who can give them some */
-.own-apps{justify-content:start}
 .own-none{color:var(--on-wall);text-shadow:var(--wall-glow);max-width:44ch}
 #offline a{color:inherit;text-decoration:underline;font-weight:800}
 
@@ -1248,7 +904,7 @@ input[type=color]{width:52px;height:44px;border-radius:calc(10px*var(--r,1));bac
 .pe{position:relative;z-index:2;flex:none;display:flex;gap:var(--gap);padding:12px var(--edge) calc(24px + env(safe-area-inset-bottom))}
 .pe .bk{width:var(--ctl);height:var(--ctl);flex:none;border-radius:var(--r1);background:var(--card);box-shadow:inset 0 0 0 1px var(--line);color:var(--ink)}
 .bk::before{content:none}.bk svg{width:26px;height:26px}
-.brief,.fr>.bare,.fw>:is(.tb,.pe){display:none}
+.brief,.fr>.bare,.mapp.fw>.tb,.fw>.pe{display:none}
 /* over the bar of an app's places, or beside its main button */
 .mapp:has(>.wb>.place>.pf)>.pe{position:absolute;left:0;bottom:0;padding-right:0}
 .mapp .place>.pf>.pact:last-child{padding:12px 24px 24px 92px}
@@ -1257,18 +913,6 @@ input[type=color]{width:52px;height:44px;border-radius:calc(10px*var(--r,1));bac
 /* four places beside the way back, on the narrowest telephones */
 @media(max-width:350px){.mapp .pf>.pbar:has(button:nth-child(4)) button{padding-inline:1px;font-size:11px}}
 #os.keys .mapp>.pe{display:none}
-/* the figure is the night's: a light theme keeps its action's colour here, and nothing else */
-#os[data-base="light"] .fw{color-scheme:dark;--bg:#08070f;--surf:11 10 24;--ink:#f0f4ff;--ink2:#b4bfe6;--ink2s:#b4bfe6;--link:#27e3ff;--focus:#27e3ff;--acc-hi:#27e3ff;--acc-text:#ff8dc2;--fill:rgb(255 255 255/.09);--fill2:rgb(255 255 255/.4);--hover:rgb(255 255 255/.08);
-  --card:rgb(11 10 24/.9);--glass:rgb(11 10 24/.94);--line:rgb(180 191 230/.14);--wall:url(/shell/wallpapers/night-city.png)}
-#os[data-base="light"] #bar:has(~#wins>.fw.on){color:#f0f4ff}
-.fw{--v:8 7 15;color:var(--ink);background:linear-gradient(180deg,rgb(var(--v)/.62) 0,rgb(var(--v)/.34) 9%,rgb(var(--v)/.4) 44%,rgb(var(--v)/.8) 62%,rgb(var(--v)/.93) 78%,rgb(var(--v)/.97)),var(--wall) 39.6% 0/auto 100% no-repeat,var(--bg)}
-#os #bar:has(~#wins>.fw.on){background:none;box-shadow:none}
-#os.desktop #bar:has(~#wins>.fw.on){background:rgb(8 7 15/.6)}
-/* on a computer: the wordmark, which opens the system's menu, and the way to every app */
-#os.desktop #bar:has(~#wins>.fw.on) :is(#b-brand svg,#appname){display:none}
-#os.desktop #bar:has(~#wins>.fw.on) ~ #dock>:not([data-sys="launcher"]){display:none}
-#os.desktop #bar:has(~#wins>.fw.on) #b-brand{width:auto;padding:0 16px;color:var(--ink)}
-#os.desktop #bar:has(~#wins>.fw.on) #b-brand::after{content:"paapeOS";font-size:15px;font-weight:750;letter-spacing:-.02em}
 #os .fw>.wb{padding:0}
 .fw>.foot:not(.lost){display:none}
 .mapp>.lost{position:static;padding:0 var(--edge) 8px;line-height:20px;text-align:left}.win.fw>.lost{position:absolute;right:24px;bottom:8px}
@@ -1276,14 +920,6 @@ input[type=color]{width:52px;height:44px;border-radius:calc(10px*var(--r,1));bac
 .fr{display:flex;flex-direction:column;min-height:100%;font-family:var(--sans)}
 .cab{flex:none;display:flex;align-items:center;height:52px;padding:0 var(--edge)}
 .cab .long{font-stretch:76%}
-/* the network: its name, and five tabs of one size, all in sight, over the whole width */
-#os .netw.netw :is(.cab,.ph) .pbar{height:auto;gap:4px;padding:4px;border-radius:24px;background:rgb(var(--surf)/.72);box-shadow:inset 0 0 0 1px var(--line);overflow-x:auto;scrollbar-width:none}
-#os .netw.netw :is(.cab,.ph) .pbar button{flex:none;min-width:0;min-height:40px;padding:0 18px;border-radius:20px;font-size:15px;line-height:40px;font-weight:650;letter-spacing:0;white-space:nowrap;background:none;box-shadow:none}
-#os .netw.netw :is(.cab,.ph) .pbar [aria-current]{font-size:15px;line-height:40px;font-weight:700;letter-spacing:0;background:var(--sel);color:var(--ink);box-shadow:inset 0 0 0 1px var(--line)}
-#os.mobile .netw.netw :is(.cab,.ph) .pbar button{padding:0 13px}
-.win.netw .cab{grid-column:2/-2;gap:20px}#os .win.netw .fig{margin-top:80px}#os .win.netw.fw{height:auto!important}.win.netw .cab .h{flex:none;overflow:visible}
-.mapp.netw .cab{flex-wrap:wrap;height:auto;gap:4px 0;padding-bottom:8px}.mapp.netw .cab .h{width:100%;line-height:44px}.mapp.netw .pbar{max-width:100%}
-.netw .ph{justify-content:flex-start;margin-bottom:16px}.mapp.netw .ph{padding-top:4px}
 /* the map is as tall as what it holds, and the window scrolls */
 .fig.k-map>svg{position:static;display:block;height:auto}
 .mapp .fig.k-map{flex:none;order:2}.mapp .fr:has(.k-map) .resp{padding-top:8px}
@@ -1367,26 +1003,6 @@ input[type=color]{width:52px;height:44px;border-radius:calc(10px*var(--r,1));bac
 .tray[data-tray=one]>.pb>.bar{position:relative;height:5px;margin:12px 0 24px;overflow:visible}.tray[data-tray=one]>.pb>.bar>i:not(.us,.ov,.lm){background:var(--ink)}
 @media (max-height:759px){.mapp .tps{margin-top:8px}.mapp .cab{height:44px}.mapp .resp{padding-bottom:0}.mapp .val{padding-bottom:10px}.mapp .fr>.pe{padding-bottom:calc(12px + env(safe-area-inset-bottom))}.mapp .vn{font-size:36px}#os .par2 .val{font-size:44px}}
 @media (max-width:379px){#os .par2 .val{font-size:40px}.mapp .fr .s{font-size:18px;line-height:24px}.pe .brief{display:inline}.pe .full{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}}
-/* a computer */
-#os .win.fw{inset:0!important;width:auto!important;max-height:none!important;border-radius:0;box-shadow:none;-webkit-backdrop-filter:none;backdrop-filter:none;
-  background:linear-gradient(90deg,rgb(var(--v)/.5),rgb(var(--v)/.42) 30%,rgb(var(--v)/.62) 62%,rgb(var(--v)/.9)),var(--wall) 0 46%/171% auto no-repeat,var(--bg)}
-.win .fr{display:grid;height:100%;min-height:560px;grid-template:48px 104px auto minmax(0,1fr) 56px 120px/48px 360px 24px minmax(0,1fr) 48px}
-.win .cab{grid-area:2/2;align-self:end;height:64px;padding:0}.win .cab .bk{flex:none;margin-left:-14px}#os .win .cab .pbar [aria-current]{font-size:40px;line-height:48px}
-.win .fig{grid-area:2/4/6;margin:16px 0 0;min-height:0}
-.win .resp{grid-area:3/2;padding:40px 0 0}.win .val{padding-bottom:24px}.win .par2{width:max-content;max-width:calc(100% + 24px)}#os .win .par2 .val{padding-bottom:24px;font-size:64px}#os .win .par2 small{font-size:20px}#os .win .par2 .nt{font-size:16px;line-height:26px}
-.win .pe{grid-area:4/2;align-self:start;margin-top:32px;padding:0}.win .pe .mainb{flex:none;width:auto;min-width:200px}.win .lst:last-child{flex:none;width:200px}
-.win .pe .confirm{left:0;right:0;bottom:auto;top:calc(100% + 12px)}
-.win.fw .psheet{position:fixed;inset:64px 24px 24px auto;width:420px;min-height:0;max-height:none;border-radius:var(--r2);animation-name:pside}.win .psheet .pgrab::before{content:none}
-@keyframes pside{from{transform:translateX(110%)}}
-@media (min-width:1280px){
-  #os .win .par2 .val{font-size:80px}
-  .win .fr{grid-template-columns:96px 400px 24px minmax(0,1fr) 24px 320px 96px}
-  .win .fig{margin-inline:-44px}.win .fig.wide{grid-column:4/7;margin-inline:0}
-  .win .fr:not(:has(.wide)) .lst{display:none}
-  .win .fr:not(:has(.wide))>.tray[data-tray="list"]:not(.open,.leaving){visibility:visible;grid-area:2/6/6;position:relative;inset:auto;width:auto;align-self:start;max-height:calc(100% - 40px);margin-top:40px;background:var(--glass)}
-  #os .tray:not(.open,.leaving) .h{padding:0 0 0 12px;font-size:17px;line-height:24px}.tray:not(.open,.leaving) .wc{display:none}.tray:not(.open,.leaving) .pgrab{height:auto;padding:16px 12px 8px}
-}
-
 /* ---------- other devices and people (ADR 86): one panel over the home, with the measures of the
    pages before the sign-in (assets/gate.css): a title, a zone, two places of 56 and a last line ---------- */
 @font-face{font-family:Archivo;src:url(/assets/archivo.woff2) format("woff2");font-weight:100 900;font-stretch:62% 125%;font-display:swap}

@@ -13,9 +13,12 @@
 //! (their theme and the arrangement of their home screen), checked by the
 //! core and kept by the server.
 
+mod bar;
 mod dials;
+mod dock;
 pub(crate) mod figures;
 mod folder;
+mod glasses;
 pub(crate) mod home;
 pub(crate) mod icons;
 mod launcher;
@@ -493,13 +496,33 @@ fn plain_base(text: &str) -> Option<Base> {
 /// A built-in wallpaper, served only by its exact name, whether or not the
 /// shell is on: the pages before the sign-in stand on one too.
 pub(crate) async fn wallpaper(Path(file): Path<String>) -> Response {
-    if file == "night-city.png" {
+    let painted: Option<(&str, &[u8])> = match file.as_str() {
+        "night-city.png" => Some((
+            "image/png",
+            include_bytes!("../../../paapeos-tv/app/night-city.png").as_slice(),
+        )),
+        // The same picture in the light of the three other themes.
+        "city-day.webp" => Some((
+            "image/webp",
+            include_bytes!("../../assets/shell/city-day.webp").as_slice(),
+        )),
+        "city-blue.webp" => Some((
+            "image/webp",
+            include_bytes!("../../assets/shell/city-blue.webp").as_slice(),
+        )),
+        "city-graphite.webp" => Some((
+            "image/webp",
+            include_bytes!("../../assets/shell/city-graphite.webp").as_slice(),
+        )),
+        _ => None,
+    };
+    if let Some((kind, picture)) = painted {
         return (
             [
-                (header::CONTENT_TYPE, "image/png"),
+                (header::CONTENT_TYPE, kind),
                 (header::CACHE_CONTROL, "public, max-age=86400"),
             ],
-            include_bytes!("../../../paapeos-tv/app/night-city.png").as_slice(),
+            picture,
         )
             .into_response();
     }
@@ -522,6 +545,9 @@ const SCRIPT: &str = include_str!("../../assets/shell/shell.js");
 const STYLESHEET: &str = include_str!("../../assets/shell/shell.css");
 const LAUNCHER_SCRIPT: &str = include_str!("../../assets/shell/launcher.js");
 const LAUNCHER_STYLESHEET: &str = include_str!("../../assets/shell/launcher.css");
+const LENS_SCRIPT: &str = include_str!("../../assets/shell/lens.js");
+const DESK_SCRIPT: &str = include_str!("../../assets/shell/desk.js");
+const GLASS_STYLESHEET: &str = include_str!("../../assets/shell/glass.css");
 
 /// Where the controls of glass are served: `GlassKit` as it was published (see
 /// `assets/shell/glasskit/NOTICE.md`), kept by the browser until its version,
@@ -529,6 +555,22 @@ const LAUNCHER_STYLESHEET: &str = include_str!("../../assets/shell/launcher.css"
 pub(crate) const GLASSKIT: &str = "/shell/assets/glasskit-1.50.0.css";
 /// How long a browser keeps a file whose name changes with what it holds.
 const FOR_GOOD: &str = "public, max-age=31536000, immutable";
+
+/// A piece of the map of the lens (see `assets/shell/lens/LICENSE`): how far
+/// each point of an edge or of a corner of the glass bends what is behind it.
+fn lens(file: &str) -> Option<&'static [u8]> {
+    Some(match file.strip_prefix("lens-")?.strip_suffix(".png")? {
+        "corner-tl" => include_bytes!("../../assets/shell/lens/corner-tl.png").as_slice(),
+        "corner-tr" => include_bytes!("../../assets/shell/lens/corner-tr.png").as_slice(),
+        "corner-bl" => include_bytes!("../../assets/shell/lens/corner-bl.png").as_slice(),
+        "corner-br" => include_bytes!("../../assets/shell/lens/corner-br.png").as_slice(),
+        "edge-t" => include_bytes!("../../assets/shell/lens/edge-t.png").as_slice(),
+        "edge-b" => include_bytes!("../../assets/shell/lens/edge-b.png").as_slice(),
+        "edge-l" => include_bytes!("../../assets/shell/lens/edge-l.png").as_slice(),
+        "edge-r" => include_bytes!("../../assets/shell/lens/edge-r.png").as_slice(),
+        _ => return None,
+    })
+}
 
 /// `GET /shell/assets/{file}`: the shell's scripts, its stylesheets, the icons
 /// a row may name and the picture behind the launcher.
@@ -539,8 +581,11 @@ pub(crate) async fn asset(State(state): State<Shared>, Path(file): Path<String>)
     let (kind, kept, body) = match file.as_str() {
         "shell.js" => (JS, "no-cache", SCRIPT.as_bytes()),
         "launcher.js" => (JS, "no-cache", LAUNCHER_SCRIPT.as_bytes()),
+        "lens.js" => (JS, "no-cache", LENS_SCRIPT.as_bytes()),
+        "desk.js" => (JS, "no-cache", DESK_SCRIPT.as_bytes()),
         "shell.css" => (CSS, "no-cache", STYLESHEET.as_bytes()),
         "launcher.css" => (CSS, "no-cache", LAUNCHER_STYLESHEET.as_bytes()),
+        "glass.css" => (CSS, "no-cache", GLASS_STYLESHEET.as_bytes()),
         "glasskit-1.50.0.css" => (
             CSS,
             FOR_GOOD,
@@ -554,7 +599,25 @@ pub(crate) async fn asset(State(state): State<Shared>, Path(file): Path<String>)
             FOR_GOOD,
             include_bytes!("../../assets/shell/city-soft.webp").as_slice(),
         ),
-        _ => return StatusCode::NOT_FOUND.into_response(),
+        "city-day-soft.webp" => (
+            "image/webp",
+            FOR_GOOD,
+            include_bytes!("../../assets/shell/city-day-soft.webp").as_slice(),
+        ),
+        "city-blue-soft.webp" => (
+            "image/webp",
+            FOR_GOOD,
+            include_bytes!("../../assets/shell/city-blue-soft.webp").as_slice(),
+        ),
+        "city-graphite-soft.webp" => (
+            "image/webp",
+            FOR_GOOD,
+            include_bytes!("../../assets/shell/city-graphite-soft.webp").as_slice(),
+        ),
+        other => match lens(other) {
+            Some(piece) => ("image/png", FOR_GOOD, piece),
+            None => return StatusCode::NOT_FOUND.into_response(),
+        },
     };
     (
         [(header::CONTENT_TYPE, kind), (header::CACHE_CONTROL, kept)],
@@ -608,6 +671,8 @@ pub(crate) struct FigureQuery {
 enum Part {
     /// The state of everything it watches.
     Ring,
+    /// Its glasses, and what plays: a piece of the page rather than a figure.
+    Glasses,
 }
 
 impl FigureQuery {
@@ -647,6 +712,9 @@ pub(crate) async fn figure(
         return off();
     }
     let lang = crate::lang_from(&headers, state.server.default_lang);
+    if let (Some(Part::Glasses), None, None) = (asked.home, &asked.module, &asked.app) {
+        return glasses_alone(&state, &caller, lang).await;
+    }
     if let (Some(Part::Ring), None, None) = (asked.home, &asked.module, &asked.app) {
         let watched = read_home(&state, &caller, lang).await.home.watched();
         let name = state::state_of(&state.i18n, lang, &watched);
@@ -680,6 +748,32 @@ pub(crate) async fn figure(
         return figures::chosen(&screen, &all, machine, &words).map_or_else(no_figure, svg);
     }
     drawn(&screen, frame, &words)
+}
+
+/// The glasses of the home of `caller` and the line of the bar that says what
+/// plays, as they are now.
+async fn glasses_alone(state: &Shared, caller: &Caller, lang: Lang) -> Response {
+    let Read {
+        overview, mut home, ..
+    } = read_home(state, caller, lang).await;
+    let (seen, playing) = tokio::join!(
+        dials::read(state, caller, lang, &home),
+        glasses::playing(state, caller),
+    );
+    (home.dials, home.numbers) = (seen.dials, seen.numbers);
+    let lab = paapeos_core::model::Audience::Viewer.admits(caller.principal.as_ref());
+    let tx = page::Tx::new(&state.i18n, lang);
+    let overview = overview.as_ref().filter(|_| lab);
+    let markup = html! {
+        (glasses::draw(&glasses::all(&tx, &home, overview, playing.as_ref())))
+        (glasses::island(&tx, &home, playing.as_ref()))
+        (dials::sheet(&home))
+    };
+    (
+        [(header::CACHE_CONTROL, "no-store")],
+        axum::response::Html(markup.into_string()),
+    )
+        .into_response()
 }
 
 /// The figure of `screen` as the answer to a request.
@@ -834,18 +928,6 @@ async fn read_home(state: &Shared, caller: &Caller, lang: Lang) -> Read {
     }
 }
 
-/// Whether `theme` stands on the picture whose moon the ring goes round.
-fn has_moon(theme: &Theme) -> bool {
-    let city = matches!(
-        theme.wallpaper,
-        theme::Wallpaper::BuiltIn {
-            name: WallpaperName::City,
-            ..
-        }
-    );
-    city && theme.base == Base::Dark
-}
-
 /// `GET /shell`: the shell, drawn from what the API knows for this caller.
 pub(crate) async fn shell_page(
     State(state): State<Shared>,
@@ -863,7 +945,11 @@ pub(crate) async fn shell_page(
         overview,
         home: mut built,
     } = read_home(&state, &caller, lang).await;
-    built.dials = dials::read(&state, &caller, lang, &built).await;
+    let (seen, playing) = tokio::join!(
+        dials::read(&state, &caller, lang, &built),
+        glasses::playing(&state, &caller),
+    );
+    (built.dials, built.numbers) = (seen.dials, seen.numbers);
     let i18n = &state.i18n;
     let server = server_theme(&state);
     let theme = prefs.effective(server, false);
@@ -900,7 +986,9 @@ pub(crate) async fn shell_page(
         home: &built,
         health,
         attention,
-        moon: has_moon(&theme),
+        overview: overview.as_ref().filter(|_| lab),
+        playing: playing.as_ref(),
+        moon: theme::has_moon(&theme),
         theme: &theme,
         csrf: caller.csrf.as_deref(),
         person: caller.principal.as_ref().map(|who| who.name.as_str()),

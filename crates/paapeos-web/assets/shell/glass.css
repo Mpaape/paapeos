@@ -1,0 +1,329 @@
+/* The glass of the shell, and what is made of it: the bar, the dock, the home, the windows and the sheets (ADR 27).
+   One material in every theme: it blurs the picture behind it, lifts its blacks and holds its whites so that a text is
+   read anywhere (--seen, computed with the contrast of each theme by the core), carries a tint of the theme and a thread
+   of light on its edge. Where the browser can, lens.js bends the picture at the edges. Three depths: the bar and the
+   dock, a window, a sheet.
+   What has a shadow and what blurs are two elements: the first child of a piece of glass (.v) is its body (.gl). */
+#os{--edge-l:255 255 255;--shade:4 2 14;--shine:color-mix(in srgb,var(--acc) 40%,transparent);--ease-glass:cubic-bezier(.2,.9,.24,1.06);
+  --top:52px;--foot:96px;--side:8px;--rd-win:calc(26px*var(--r,1));--left:clamp(40px,6.7vw,128px)}
+#os[data-base="light"]{--shade:36 58 104;--shine:rgb(60 90 150/.3)}
+.v{isolation:isolate;border-radius:var(--rd,24px);color:var(--ink);box-shadow:0 1px 2px rgb(var(--shade)/.28),0 var(--sy,20px) var(--sb,48px) calc(var(--sy,20px)*-.5) rgb(var(--shade)/var(--so,.6))}
+.gl{position:absolute;z-index:-1;inset:0;border-radius:inherit;overflow:hidden;contain:paint;pointer-events:none;
+  background:linear-gradient(180deg,rgb(var(--edge-l)/.08),rgb(var(--edge-l)/.016) 34%,transparent 62%,rgb(var(--edge-l)/.035)),rgb(var(--surf)/var(--a,var(--ga)));
+  -webkit-backdrop-filter:blur(var(--bl,var(--gb))) var(--seen);backdrop-filter:blur(var(--bl,var(--gb))) var(--seen);
+  box-shadow:inset 0 1px 0 rgb(var(--edge-l)/.38),inset 0 0 0 1px rgb(var(--edge-l)/.09),inset 0 14px 22px -16px rgb(var(--edge-l)/.3),inset 0 -18px 28px -22px var(--shine)}
+#os[data-base="light"] .gl{box-shadow:inset 0 1px 0 #fff,inset 0 0 0 1px rgb(var(--edge-l)/.55),inset 0 14px 22px -16px rgb(var(--edge-l)/.8),inset 0 -14px 24px -20px var(--shine)}
+/* the thread of light, and the shine under the pointer */
+.gl::before{content:"";position:absolute;inset:0;border-radius:inherit;padding:1.3px;
+  background:conic-gradient(from 300deg,rgb(var(--edge-l)/.85),rgb(var(--edge-l)/.1) 20%,rgb(var(--edge-l)/.04) 42%,rgb(var(--edge-l)/.42) 52%,rgb(var(--edge-l)/.05) 64%,rgb(var(--edge-l)/.1) 82%,rgb(var(--edge-l)/.85));
+  -webkit-mask:linear-gradient(#000 0 0) content-box,linear-gradient(#000 0 0);-webkit-mask-composite:xor;mask:linear-gradient(#000 0 0) content-box exclude,linear-gradient(#000 0 0)}
+.gl::after{content:"";position:absolute;inset:0;background:radial-gradient(300px circle at var(--mx,24%) var(--my,-30px),rgb(var(--edge-l)/.11),transparent 64%)}
+/* no blur: a weak device, a browser without it, or somebody who asked. The tint is nearly full, and the edge the same */
+#os[data-glass="solid"] .gl,#os[data-glass="solid"] .glass{-webkit-backdrop-filter:none!important;backdrop-filter:none!important;--a:.95}
+@supports not ((backdrop-filter:blur(1px)) or (-webkit-backdrop-filter:blur(1px))){#os .gl{--a:.95}}
+@media (prefers-reduced-transparency:reduce){#os .gl,#os .glass{-webkit-backdrop-filter:none!important;backdrop-filter:none!important;--a:1}}
+@media (forced-colors:active){.gl{background:Canvas;border:1px solid CanvasText}}
+/* a small panel that blurs by itself: a menu, the note of a failure */
+.glass{background:linear-gradient(180deg,rgb(var(--edge-l)/.08),transparent 60%),rgb(var(--surf)/var(--a,.86));-webkit-backdrop-filter:blur(var(--gb)) var(--seen);backdrop-filter:blur(var(--gb)) var(--seen);
+  box-shadow:inset 0 1px 0 rgb(var(--edge-l)/.38),inset 0 0 0 1px rgb(var(--edge-l)/.12),0 24px 60px -20px rgb(var(--shade)/.7)}
+
+/* ---------- the wallpaper ---------- */
+#wall::after{background:linear-gradient(180deg,rgb(var(--surf)/.42),transparent 110px,transparent 62%,rgb(var(--surf)/.28)),var(--veil)}
+#os[data-moon] #ring [stroke="#f0f4ff"]{stroke:var(--ink)}
+/* the moon is whole, in the middle of a telephone, and the picture ends in the dark. --u is one unit of the picture,
+   as in assets/gate.css */
+#os[data-moon].mobile{--u:max(calc(100vh/941*.847),calc(100vw/900))}
+@supports (height:100svh){#os[data-moon].mobile{--u:max(calc(100svh/941*.847),calc(100vw/900))}}
+#os[data-moon].mobile #wall{background-position:calc(50vw - 1222*var(--u)) 0;background-size:calc(1672*var(--u)) auto}
+#os[data-moon].mobile #wall::after{background:linear-gradient(180deg,rgb(var(--surf)/.34),transparent 90px,transparent calc(640*var(--u)),var(--bg) calc(930*var(--u))),var(--veil)}
+#os[data-moon].mobile #ring{inset:0 auto auto calc(50vw - 1222*var(--u));width:calc(1672*var(--u));height:calc(941*var(--u))}
+
+/* ---------- the bar ---------- */
+#bar{position:absolute;z-index:60;inset:8px 8px auto;height:36px;display:flex;align-items:center;gap:8px;font-size:13.5px;font-weight:600;color:var(--ink);pointer-events:none}
+.sp{flex:1}
+.pil{--rd:18px;--a:var(--gd);--bl:calc(var(--gb)*.75);--sy:10px;--sb:28px;--so:.45;position:relative;display:flex;align-items:center;gap:1px;height:36px;padding:0 5px;pointer-events:auto}
+.bb{position:relative;flex:none;display:grid;place-items:center;width:32px;height:28px;border-radius:14px}
+.bb svg{width:18px;height:18px}
+#os.desktop :is(.bb,.bw,.bt,.isl):hover,#os.desktop :is(.bb,.bw)[aria-expanded="true"]{background:rgb(var(--edge-l)/.18)}
+.bb .dot{position:absolute;top:4px;right:5px;width:8px;height:8px;border-radius:50%;background:var(--acc-hi);box-shadow:0 0 0 2px rgb(var(--surf)/.6)}
+#b-brand{width:30px}
+#b-brand svg{width:22px;height:22px;padding:3px;border-radius:7px;color:var(--on-acc);background:linear-gradient(135deg,var(--tone),var(--tone2));stroke-width:2.6}
+#appname{max-width:26vw;padding:0 10px 0 5px;font-weight:750;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+#appname:empty::after{content:"paapeOS";letter-spacing:-.02em}
+.bw{height:28px;padding:0 10px;border-radius:14px}
+.bt{display:flex;align-items:center;gap:7px;height:28px;padding:0 10px;border-radius:14px;font-weight:700}
+.bt svg{width:15px;height:15px}
+#clock{display:flex;gap:6px;padding:0 10px 0 7px;white-space:nowrap;font-variant-numeric:tabular-nums}#clock b{font-weight:750}
+/* what plays, where the home does not say it */
+.isl{display:flex;align-items:center;gap:7px;height:26px;max-width:200px;margin:0 3px 0 0;padding:0 11px 0 9px;border-radius:13px;background:rgb(var(--edge-l)/.13);font-size:12.5px;font-weight:650}
+.isl span:last-child{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.eq{flex:none;display:flex;align-items:flex-end;gap:2px;height:11px}.eq i{width:2.5px;height:6px;border-radius:1px;background:var(--acc-hi)}.eq i:nth-child(2){height:11px}.eq i:nth-child(3){height:8px}
+#os:not(.busy) .isl{display:none}
+#os.mobile #bar{inset:0 0 auto;height:48px;gap:0;padding:0 12px 0 24px;font-size:15.5px;color:var(--on-wall)}
+#os.mobile #bar:has(~#wins>.mapp){color:var(--ink)}
+#os.mobile #pil-l{display:none}
+#os.mobile #bar>.sp{display:none}
+#os.mobile #pil-r{flex:1;gap:2px;padding:0;color:inherit;box-shadow:none}#os.mobile #pil-r>.gl{display:none}
+#os.mobile #clock{order:-1;flex:1;padding:0;font-size:15.5px}#os.mobile #clock span{display:none}
+#os.mobile .bb{width:44px;height:44px;margin:0 -2px}#os.mobile .bb svg{width:20px;height:20px}#os.mobile .bb .dot{top:10px;right:10px}
+#os.mobile .bt{height:44px;min-width:44px;justify-content:center}
+#os.mobile .isl{max-width:42vw;height:30px;border-radius:15px}
+/* with no ring the state is on the bar when it asks for somebody */
+#os.mobile:is([data-health="up"],[data-health="unknown"]) #bar:not(:has(~#wins>.mapp)) #b-health{display:none}
+
+/* ---------- the dock ---------- */
+#dock{position:absolute;z-index:30;left:50%;bottom:10px;transform:translateX(-50%);display:flex;align-items:center;gap:12px;max-width:calc(100% - 20px)}
+#dock .v{--a:var(--gd);--bl:calc(var(--gb)*.75);--sy:12px;--sb:30px;--so:.5}
+.caps{--rd:calc(34px*var(--r,1));position:relative;display:flex;align-items:center;gap:calc(9px*var(--dk,1));height:68px;padding:0 11px}
+.di{position:relative;flex:none;display:grid;place-items:center;width:calc(48px*var(--dk,1));height:calc(48px*var(--dk,1));border-radius:27%;transition:transform .24s var(--spring)}
+.di .ic{--s:calc(48px*var(--dk,1))}
+.drop{--rd:50%;width:60px;height:60px;border-radius:50%}
+.drop .ic{--s:30px;background:none!important;box-shadow:none}.drop .ic::after{content:none}#os .drop .ic svg{width:100%;height:100%}
+#os.desktop .caps .di:hover{transform:translateY(-7px) scale(1.14)}#os.desktop .drop:hover{transform:scale(1.06)}
+.di:active{transform:scale(.93)}
+.di :is(.nm,.si){display:none}
+.di .bdg{top:-5px;right:-5px;width:19px;height:19px}
+.di .run{position:absolute;left:50%;bottom:-8px;width:5px;height:5px;margin-left:-2.5px;border-radius:50%;background:var(--ink);opacity:0;transition:opacity .2s}
+.di.open .run{opacity:1}
+.tip{position:fixed;z-index:80;padding:5px 11px;border-radius:12px;font-size:12.5px;font-weight:650;white-space:nowrap;pointer-events:none;background:rgb(var(--surf)/.92);color:var(--ink);box-shadow:inset 0 1px 0 rgb(var(--edge-l,255 255 255)/.3),0 6px 18px -6px rgb(4 2 14/.5)}
+.di>.tip{display:none}
+/* before what is open and is not of every day */
+.dsep{flex:none;width:1.5px;height:34px;margin:0 3px;border-radius:1px;background:rgb(var(--edge-l)/.24)}.dsep:last-child{display:none}
+#os[data-base="light"] .dsep{background:rgb(var(--shade)/.2)}
+.caps:not(:has(.di)){display:none}
+#os.mobile #dock{left:16px;right:16px;bottom:18px;max-width:none;transform:none;justify-content:space-between}
+#os.mobile .drop{width:58px;height:58px}#os.mobile .drop[data-sys="search"]{order:-1}
+#os.mobile .caps{height:66px;gap:12px}#os.mobile .di.day{display:none}#os.mobile .caps .di{width:46px;height:46px}#os.mobile .caps .di .ic{--s:46px}
+/* with nothing of the person's in it the search takes its place, as wide as in the launcher */
+#os.mobile .caps:not(:has(.di:not(.day))){display:none}
+#os.mobile #dock:not(:has(.caps .di:not(.day))) .drop[data-sys="search"]{--rd:29px;flex:1;width:auto;margin-right:12px;border-radius:29px;display:flex;align-items:center;gap:8px;padding:0 16px;font-size:16px;color:var(--ink)}
+#os.mobile #dock:not(:has(.caps .di:not(.day))) .drop[data-sys="search"] .tip{display:block;position:static;padding:0;background:none;box-shadow:none;font-size:16px;font-weight:560;color:var(--ink2s)}
+
+/* ---------- the home ---------- */
+#workspace{position:absolute;top:clamp(60px,15vh,190px);left:var(--left);width:clamp(440px,33vw,580px);display:flex;flex-direction:column;color:var(--on-wall)}
+/* a window over the whole width stands on the picture alone */
+#os.covered :is(#workspace,#ring,#notice){visibility:hidden}
+.wordmark{margin:0 0 .33em;font-family:var(--sans);font-size:clamp(50px,min(5.9vw,9.6vh),104px);font-weight:900;font-style:italic;font-stretch:118%;line-height:1;letter-spacing:-.02em;color:var(--on-wall);
+  text-shadow:-.045em 0 0 var(--tone2),.045em .02em 0 var(--tone),0 .08em .5em rgb(var(--shade)/.6)}
+#os[data-base="light"] .wordmark{text-shadow:-.04em 0 0 color-mix(in srgb,var(--tone2) 75%,transparent),.04em .02em 0 color-mix(in srgb,var(--tone) 70%,transparent)}
+.finder{display:flex;align-items:center;gap:12px;height:52px;padding:0 18px;border-radius:26px;font-size:15.5px;color:var(--ink)}
+.finder{--rd:26px;--a:var(--gd);--sy:12px;--sb:30px;--so:.4;position:relative}
+.finder>svg{flex:none;width:20px;height:20px}
+.finder kbd{margin-left:auto;padding:3px 8px;border-radius:8px;background:rgb(var(--edge-l)/.15);font:600 12px/16px ui-monospace,"Cascadia Code",Consolas,monospace}
+#os[data-base="light"] .finder kbd{background:rgb(var(--shade)/.1)}
+#os.desktop .finder:hover{--a:calc(var(--gd) + .1)}
+/* the glasses: one thing that was read on each */
+#glasses{display:grid;grid-template-columns:1fr 1fr;gap:12px;margin-top:28px}
+#glasses.n0{display:none}#glasses:is(.n1,.n3) .wdg:last-child{grid-column:1/-1}
+.wdg{--rd:calc(26px*var(--r,1));position:relative;display:flex;flex-direction:column;min-width:0;height:clamp(104px,14.6vh,150px);padding:15px 18px;transition:transform .25s var(--spring)}
+#os.desktop .wdg:hover{--a:calc(var(--ga) - .08);transform:translateY(-2px)}.wdg:active{transform:scale(.98)}
+.wd-l{max-width:calc(100% - 56px);font-size:13px;line-height:17px;font-weight:650;color:var(--ink2s);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.wd-v{margin-top:auto;font-size:clamp(24px,3.1vh,34px);font-weight:800;font-stretch:112%;line-height:1.1;letter-spacing:-.01em;font-variant-numeric:tabular-nums lining-nums;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.wd-v small{margin-left:.35em;font-size:.6em;font-weight:680;font-stretch:104%}
+.wd-v.long{font-size:clamp(19px,2.5vh,25px);font-stretch:100%}
+.wd-n{margin-top:3px;font-size:13.5px;line-height:17px;color:var(--ink2s);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.wd-f{position:absolute;right:14px;top:13px}.wd-f>svg{width:44px;height:44px}.wd-f .ic{--s:40px}
+/* the places of every day: on a computer they are in the dock */
+#os.desktop #everyday{display:none}
+.own-none{max-width:44ch;margin-top:24px;color:var(--on-wall);text-shadow:var(--wall-glow)}
+/* the groups the person made something of */
+.page-heading{display:flex;align-items:center;justify-content:space-between;gap:12px;min-height:44px;margin-top:14px}
+.page-heading h2{font-size:15px;font-weight:750;text-shadow:var(--wall-glow)}
+#pages{display:flex;flex:none;overflow:auto hidden;scroll-snap-type:x mandatory;scrollbar-width:none;scroll-behavior:smooth}
+#pages::-webkit-scrollbar,#dots::-webkit-scrollbar{display:none}
+.pg{flex:0 0 100%;min-width:0;display:grid;grid-template-columns:repeat(2,minmax(0,1fr));grid-auto-rows:var(--group);gap:var(--group-gap);scroll-snap-align:start;scroll-snap-stop:always}
+#workspace{--group:clamp(56px,7.4vh,72px);--group-gap:8px}
+.group-entry{position:relative;display:flex;align-items:stretch;min-width:0;border-radius:20px;color:var(--ink);background:linear-gradient(180deg,rgb(var(--edge-l)/.13),rgb(var(--edge-l)/.04)),rgb(var(--surf)/.74);box-shadow:inset 0 1px 0 rgb(var(--edge-l)/.34),inset 0 0 0 1px rgb(var(--edge-l)/.1)}
+.hi.mv{--in:14px;--pile:42px;position:relative;flex:1;min-width:0;display:flex;align-items:center;gap:12px;padding:0 4px 0 var(--in);border-radius:inherit}
+.hi .pile{--s:var(--pile);transition:transform .2s var(--ease)}
+.hi .bdg{right:auto;left:calc(var(--in) + var(--pile) - 15px);top:calc(50% - var(--pile)/2 - 6px)}
+.nm{max-width:92px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:12.5px;font-weight:650}
+/* how the sign-in of an application stands (ADR 85): words under its name, and what is open beside stands out */
+.si{display:block;max-width:92px;margin-top:2px;font-size:10.5px;line-height:1.2;font-weight:600;text-align:center;opacity:.85;overflow-wrap:anywhere;hyphens:auto}
+.si-beside{opacity:1;background:var(--warn);color:var(--on-warn);border-radius:6px;padding:1px 4px}
+.group-name{flex:1;min-width:0}
+.group-name .nm{display:block;max-width:none;font-size:15.5px;letter-spacing:-.01em}
+.group-name small{display:block;margin-top:2px;font-size:13px;line-height:17px;color:var(--ink2s);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.open-section{display:grid;place-items:center;width:44px;border-radius:0 20px 20px 0;color:var(--ink2s)}.open-section svg{width:16px;height:16px}
+#os .group-entry :focus-visible{outline-offset:-3px}
+#os.desktop .hi:hover,.open-section:is(:hover,:focus-visible){background:var(--hover)}
+#os.desktop .hi:hover .pile{transform:scale(1.06)}
+#os.edit .open-section{display:none}
+#dots{display:flex;min-width:0;overflow-x:auto;scrollbar-width:none;margin-right:-8px}
+#dots button{flex:none;display:grid;place-items:center;width:28px;height:44px}
+#dots i{width:8px;height:8px;border-radius:4px;background:var(--on-wall);opacity:.4;transition:width .2s var(--ease)}
+#dots button[aria-current=true] i{width:20px;opacity:1}
+#os #dots button:focus-visible{outline-offset:-3px}
+#hint{margin-top:12px;font-size:13px;line-height:18px;color:var(--on-wall);text-shadow:var(--wall-glow)}
+/* with groups of the person's own the glasses are one row */
+#os.desktop[data-home="groups"] #workspace{top:clamp(56px,9vh,110px);width:clamp(560px,44vw,700px)}
+#os.desktop[data-home="groups"] #glasses{grid-template-columns:repeat(4,minmax(0,1fr));gap:8px;margin-top:18px}
+#os.desktop[data-home="groups"] #glasses .wdg:last-child{grid-column:auto}
+#os.desktop[data-home="groups"] .wdg{height:98px;padding:12px 13px}#os.desktop[data-home="groups"] .wd-f{right:10px;top:10px}#os.desktop[data-home="groups"] .wd-f>svg{width:28px;height:28px}#os.desktop[data-home="groups"] .wd-f .ic{--s:26px}
+#os.desktop[data-home="groups"] .wd-l{max-width:calc(100% - 32px)}#os.desktop[data-home="groups"] .wd-v{font-size:22px}#os.desktop[data-home="groups"] .wd-v.long{font-size:16px}#os.desktop[data-home="groups"] .wd-n{font-size:12.5px}
+@media (max-height:640px){#os.desktop #workspace .wordmark{display:none}#os.desktop #glasses{margin-top:14px}}
+/* a phone: 16 at each side; from the dock up, the places of every day, the glasses and the wordmark */
+#os.mobile #workspace{top:auto;bottom:calc(92px + env(safe-area-inset-bottom));left:16px;right:16px;width:auto;--group:64px}
+#os.mobile .finder{display:none}
+#os.mobile #workspace .wordmark{margin:0 8px 14px;font-size:44px}
+#os.mobile #glasses{gap:10px;margin:0}
+#os.mobile .wdg{height:98px;padding:12px 14px;--rd:calc(24px*var(--r,1))}
+#os.mobile .wd-l{font-size:12.5px;max-width:calc(100% - 42px)}#os.mobile .wd-v{font-size:23px}#os.mobile .wd-v.long{font-size:18px}#os.mobile .wd-n{font-size:12.5px}
+#os.mobile .wd-f{right:11px;top:10px}#os.mobile .wd-f>svg{width:36px;height:36px}#os.mobile .wd-f .ic{--s:32px}
+#os.mobile #everyday{--rd:calc(30px*var(--r,1));position:relative;grid-template-columns:repeat(4,minmax(0,1fr));gap:2px 0;margin-top:10px;padding:10px 8px 8px}
+#everyday .gi .ic{--s:56px}#everyday .gi{padding:6px 0 5px;gap:6px;border-radius:18px}#everyday .gi .nm{font-stretch:94%;font-size:12.5px;line-height:15px;font-weight:650}#everyday .gi .nm.long{font-stretch:78%}
+#everyday .gi .bdg{left:calc(50% + 14px);top:1px}
+#os.mobile[data-home="groups"] #everyday{display:none}
+#os.mobile .page-heading{margin-top:4px}#os.mobile .hi.mv{--in:12px;--pile:38px;gap:9px}
+#os.mobile .group-name .nm{font-size:15px;line-height:18px;font-stretch:96%;white-space:normal;overflow-wrap:anywhere;hyphens:auto;display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2}
+#os.mobile .group-name small{display:none}
+/* a long word keeps to one line: narrower letters, never a cut inside it */
+#os.mobile .group-entry.long .nm{font-size:14px;font-stretch:88%}#os.mobile .group-entry.long:has(.dl) .nm{font-stretch:78%}
+#os.mobile .open-section{display:none}
+#os.mobile #hint{margin-top:8px;font-size:12px;line-height:16px}
+/* one row of glasses where two, the places and the wordmark would cover the moon */
+@media (max-height:779px){#os.mobile #glasses .wdg:nth-child(n+3){display:none}}
+#os.mobile:is(.told,[data-home="groups"]) #glasses .wdg:nth-child(n+3){display:none}
+@media (max-height:700px){#os.mobile .pg{grid-template-rows:repeat(2,var(--group))}#os.mobile[data-home="groups"] #glasses{display:none}}
+@media (max-height:560px){#os.mobile #glasses,#os.mobile #workspace .wordmark{display:none}}
+@media (max-width:379px){#os.mobile .hi.mv{--in:8px}#os.mobile .hi:has(.dl){--pile:38px}#os.mobile .group-entry.long .nm{font-size:13.5px;font-stretch:84%}#os.mobile .group-entry.long:has(.dl) .nm{font-stretch:74%}#everyday .gi .ic{--s:52px}#everyday .gi .nm.long{font-stretch:66%}#os.mobile #workspace .wordmark{font-size:40px}}
+
+/* ---------- the windows of a computer: between the bar and the dock, over the width ---------- */
+#wins{position:absolute;z-index:20;inset:0;pointer-events:none}
+#os.mobile #wins{z-index:35}
+.win{--rd:var(--rd-win);--sy:26px;--sb:64px;--so:.5;position:absolute;inset:var(--top) var(--side) var(--foot);display:flex;flex-direction:column;overflow:hidden;pointer-events:auto;container:win/size;animation:wopen .42s var(--ease-glass)}
+.win[data-place="left"]{right:calc(50% + 4px)}.win[data-place="right"]{left:calc(50% + 4px)}
+.win[data-place="free"]{inset:auto}
+.win:not(.on){--so:.3}
+/* another one is over the whole of it */
+.win.under{visibility:hidden}
+/* it comes from what was touched: --fx, --fy and --fs say where that is */
+@keyframes wopen{from{transform:translate(var(--fx,0),var(--fy,40px)) scale(var(--fs,.94))}}
+.win.moves{transition:left .32s var(--ease-glass),right .32s var(--ease-glass),top .32s var(--ease-glass),bottom .32s var(--ease-glass)}
+.win.drag{transition:none;--sy:44px;--sb:100px;--so:.7}
+.tb{position:relative;z-index:3;flex:none;display:flex;align-items:center;gap:10px;height:56px;padding:0 10px 0 16px;cursor:grab;touch-action:none}
+.win.drag .tb{cursor:grabbing}
+.tb .ic{--s:28px;border-radius:8px}
+.tt{flex:1;min-width:0;font-size:16px;font-weight:750;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.wc{position:relative;flex:none;display:grid;place-items:center;width:44px;height:44px;border-radius:50%;color:var(--ink2s)}
+.wc svg{width:15px;height:15px}.wc:hover{color:var(--ink)}
+.tb .bk{width:36px;height:36px;margin:0 -8px 0 -4px;color:var(--ink)}.tb .bk svg{width:18px;height:18px}
+/* the controls of a window, in one drop */
+.ctl2{flex:none;display:flex;align-items:center;height:36px;padding:0 4px;border-radius:18px;background:linear-gradient(180deg,rgb(var(--edge-l)/.16),rgb(var(--edge-l)/.05));box-shadow:inset 0 1px 0 rgb(var(--edge-l)/.34),inset 0 0 0 1px rgb(var(--edge-l)/.1)}
+.ctl2 .wc{width:34px;height:28px;border-radius:14px}.ctl2 .wc:hover,.ctl2 .wc[aria-pressed="true"]{background:rgb(var(--edge-l)/.18);color:var(--ink)}
+.wb{position:relative;flex:1;min-height:0;overflow:auto;padding:2px 28px 28px;scrollbar-width:thin;scrollbar-color:var(--fill2) transparent;user-select:text;-webkit-user-select:text}
+/* a list or a form does not run over the whole of a wide window */
+.win .wb>.scr:not(.fr,.place),.win .wb>.set{max-width:1320px;margin-inline:auto}
+/* where a window that is dragged to an edge will stand */
+#snap{--rd:var(--rd-win);--a:.16;position:absolute;z-index:19;inset:var(--top) var(--side) var(--foot);pointer-events:none;transition:opacity .16s,left .2s var(--ease),right .2s var(--ease)}
+#snap[data-place="left"]{right:calc(50% + 4px)}#snap[data-place="right"]{left:calc(50% + 4px)}
+#snap .gl{box-shadow:inset 0 0 0 2px var(--acc-hi)}
+#snap[hidden]{display:block!important;opacity:0}
+
+/* a drawn surface inside a window: light and an edge, for there is nothing behind it to blur */
+.win .card:not(:is(.c-line,.c-row,.c-news,.c-feature,.c-shelf,.c-still) .card),.win .panel-in{background:var(--card);box-shadow:inset 0 1px 0 rgb(var(--edge-l)/.22),inset 0 0 0 1px rgb(var(--edge-l)/.07)}
+.panel-in{border-radius:22px}
+
+/* ---------- a full screen on a phone: the picture blurred beforehand, under a tint. Nothing is blurred while it moves ---------- */
+.mapp{background:linear-gradient(180deg,transparent 40px,rgb(var(--edge-l)/.09) 48px,transparent 240px),linear-gradient(rgb(var(--surf)/.62),rgb(var(--surf)/.8)),var(--wall-soft,none) 60% 0/cover no-repeat,var(--bg)}
+.mapp::before{content:"";position:absolute;inset:48px 0 auto;height:60px;border-radius:26px 26px 0 0;box-shadow:inset 0 1px 0 rgb(var(--edge-l)/.34);pointer-events:none}
+.mapp .pf{background:linear-gradient(180deg,transparent,rgb(var(--surf)/.9) 30%)}
+#os[data-glass="solid"] .mapp{background:var(--bg)}
+
+/* ---------- sheets: from the bar on a computer, from an edge on a phone ---------- */
+.lay{--rd:calc(28px*var(--r,1));--a:var(--gw);--bl:calc(var(--gb)*1.25);--sy:40px;--sb:96px;--so:.7;background:none;border-radius:var(--rd)}
+.ly:has(>.lay){background:rgb(var(--shade)/.34)}#os[data-base="light"] .ly:has(>.lay){background:rgb(var(--shade)/.14)}
+#os.desktop .lay{top:var(--top);right:var(--side);width:400px;max-width:calc(100% - 16px);max-height:calc(100% - var(--top) - var(--foot))}
+/* the search stands where its field stands on the home */
+#os.desktop .find{right:auto;left:var(--left);translate:none;width:560px;bottom:var(--foot);max-height:none}
+#os.mobile .lay{--rd:0;border-radius:28px 28px 0 0;box-shadow:0 -20px 60px -20px rgb(var(--shade)/.8);--a:.9;--bl:18px}
+#os.mobile .lay.from-top{border-radius:0 0 28px 28px;box-shadow:0 20px 60px -20px rgb(var(--shade)/.8)}
+.lay .q{border-radius:28px;background:linear-gradient(180deg,rgb(var(--edge-l)/.16),rgb(var(--edge-l)/.06));box-shadow:inset 0 1px 0 rgb(var(--edge-l)/.34),inset 0 0 0 1px rgb(var(--edge-l)/.1)}
+.lay .r{border-radius:18px}
+.menu{border-radius:20px}.menu [role="menuitem"]{border-radius:14px}
+.menu kbd{font:600 12px/16px ui-monospace,"Cascadia Code",Consolas,monospace;color:var(--ink2s)}
+.pop{border-radius:26px;background:linear-gradient(180deg,rgb(var(--edge-l)/.12),rgb(var(--edge-l)/.03)),rgb(var(--surf)/.93);box-shadow:inset 0 1px 0 rgb(var(--edge-l)/.4),inset 0 0 0 1px rgb(var(--edge-l)/.12),0 30px 70px -30px rgb(var(--shade)/.9)}
+
+/* ---------- the control centre ---------- */
+.lay.cs{padding-top:12px}.cs .lay-h{display:none}
+.cc{display:flex;flex-direction:column;gap:10px;padding:0 14px 6px!important}
+.cc-ts,.cc-l{display:grid;grid-template-columns:repeat(auto-fit,minmax(76px,1fr));gap:10px}
+.cc-t,.cc-m,.cc-s,.cc-p{background:linear-gradient(180deg,rgb(var(--edge-l)/.16),rgb(var(--edge-l)/.05));box-shadow:inset 0 1px 0 rgb(var(--edge-l)/.34),inset 0 0 0 1px rgb(var(--edge-l)/.1);color:var(--ink)}
+#os[data-base="light"] :is(.cc-t,.cc-m,.cc-s,.cc-p){background:linear-gradient(180deg,rgb(255 255 255/.8),rgb(255 255 255/.4));box-shadow:inset 0 1px 0 #fff,inset 0 0 0 1px rgb(var(--shade)/.08),0 4px 14px -8px rgb(var(--shade)/.4)}
+.cc-t{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:6px;min-height:76px;padding:10px 6px;border-radius:24px;font-size:12.5px;line-height:15px;font-weight:650;text-align:center}
+.cc-t svg{width:22px;height:22px}
+.cc-t[aria-pressed="true"]{background:linear-gradient(180deg,color-mix(in srgb,var(--acc-hi) 82%,#fff),var(--acc-hi));color:var(--on-hi,#08070f)}#os[data-base="light"] .cc-t[aria-pressed="true"]{background:var(--acc-hi);color:#fff}
+.cc-p{display:flex;align-items:center;gap:12px;min-height:60px;padding:8px 16px;border-radius:24px}.cc-p .ic{--s:40px}.cc-p b{display:block;font-size:15px;line-height:20px;font-weight:700}.cc-p small{font-size:13px;color:var(--ink2s)}
+.cc-g h3{margin:4px 6px 8px;font-size:13.5px;line-height:18px;font-weight:700;color:var(--ink2s)}
+.cc-m{display:flex;flex-direction:column;align-items:center;gap:7px;min-height:84px;padding:11px 4px 9px;border-radius:22px;font-size:12.5px;line-height:15px;font-weight:650;text-align:center}
+.cc-m[aria-pressed="true"]{box-shadow:inset 0 0 0 2px var(--acc-hi)}
+.lt{position:relative;width:40px;height:40px;border-radius:50%;overflow:hidden;background:var(--bg);box-shadow:inset 0 0 0 1px rgb(128 140 170/.4)}.lt i{position:absolute;right:3px;top:3px;width:25px;height:25px;border-radius:50%;background:var(--lit)}
+.cc-m .th-clear i{background:#fff}
+.cc-s{display:flex;align-items:center;justify-content:space-between;min-height:52px;padding:0 16px;border-radius:26px;font-size:15px;font-weight:650}
+.sw{position:relative;width:44px;height:26px;border-radius:13px;background:var(--fill2);transition:background .2s}.sw::after{content:"";position:absolute;left:3px;top:3px;width:20px;height:20px;border-radius:50%;background:#fff;box-shadow:0 1px 4px rgb(0 0 0/.4);transition:transform .2s var(--spring)}
+[aria-checked="true"]>.sw{background:var(--acc)}[aria-checked="true"]>.sw::after{transform:translateX(18px)}
+#os.mobile .cc-t{min-height:80px}
+#os.mobile .lay.cs{padding-top:52px}
+
+/* ---------- a screen with a figure in a window (ADR 88): the answer, the figure, and the list where there is room ---------- */
+.fr{--v:var(--surf)}
+.win.fw .tb{position:absolute;inset:0 0 auto}.win.fw .tb :is(.tt,.bk){visibility:hidden}
+#os .fw>.wb{padding:0}
+.win .cab{position:relative;z-index:4;height:56px;padding:0 200px 0 52px;pointer-events:none}.win .cab>*{pointer-events:auto}
+.win .cab .bk{width:36px;height:36px;margin:0 2px 0 -6px;color:var(--ink)}.win .cab .bk svg{width:18px;height:18px}
+.win .cab .h{pointer-events:none}#os.desktop .cab .h{font-size:16px;line-height:24px;font-weight:750;font-stretch:100%;letter-spacing:0}
+#os .win .cab .pbar{gap:0;align-items:center}#os .win .cab .pbar button{padding:0 14px;font-size:14px;line-height:32px;min-height:32px;border-radius:16px}
+#os .win .cab .pbar [aria-current]{font-size:14px;line-height:32px;letter-spacing:0}
+/* the tabs of the network stand on the line of the title, whichever is read */
+.win.netw .cab{gap:18px}.win.netw .cab .h{flex:none;overflow:visible}
+.win.netw .wb>.place>.ph{position:absolute;z-index:4;left:0;top:0;height:0;margin:0}
+.netw .ph{justify-content:flex-start;margin-bottom:16px}.mapp.netw .ph{padding-top:4px}
+#os .netw.netw :is(.cab,.ph) .pbar{height:auto;gap:0;padding:4px;border-radius:22px;background:linear-gradient(180deg,rgb(var(--edge-l)/.16),rgb(var(--edge-l)/.05));box-shadow:inset 0 1px 0 rgb(var(--edge-l)/.34),inset 0 0 0 1px rgb(var(--edge-l)/.1);overflow-x:auto;scrollbar-width:none}
+#os .netw.netw :is(.cab,.ph) .pbar button{flex:none;min-width:0;min-height:36px;padding:0 14px;border-radius:18px;font-size:14px;line-height:36px;font-weight:650;white-space:nowrap;color:var(--ink2s);background:none;box-shadow:none}
+#os.desktop .netw.netw :is(.cab,.ph) .pbar button{min-height:30px;line-height:30px}
+#os .netw.netw :is(.cab,.ph) .pbar [aria-current]{color:var(--ink);background:linear-gradient(180deg,rgb(var(--edge-l)/.34),rgb(var(--edge-l)/.14));box-shadow:inset 0 1px 0 rgb(var(--edge-l)/.6),inset 0 0 0 1px rgb(var(--edge-l)/.16),0 4px 12px -4px rgb(var(--shade)/.6)}
+.mapp.netw .cab{flex-wrap:wrap;height:auto;gap:4px 0;padding-bottom:8px}.mapp.netw .cab .h{width:100%;line-height:44px}.mapp.netw .pbar{max-width:100%}
+.win .fr{min-height:100%}
+.win .fr>.pe{padding:12px 24px 20px}.win .pe .mainb{flex:none;width:auto;min-width:180px}.win .lst:last-child{flex:none;width:200px}
+.lst,.pe .mainb,.mainb{border-radius:28px}.pe .bk{border-radius:50%!important}
+.lst{box-shadow:inset 0 1px 0 rgb(var(--edge-l)/.34),inset 0 0 0 1px rgb(var(--edge-l)/.1)}
+.pe .bk{box-shadow:inset 0 1px 0 rgb(var(--edge-l)/.34),inset 0 0 0 1px rgb(var(--edge-l)/.1)}
+.win.fw .psheet{position:absolute;inset:8px 8px 8px auto;width:420px;max-width:calc(100% - 16px);min-height:0;max-height:none;border-radius:22px;animation-name:pside}.win .psheet .pgrab::before{content:none}
+.psheet{border-radius:28px 28px 0 0;background:linear-gradient(180deg,rgb(var(--edge-l)/.08),transparent 200px),rgb(var(--surf)/.97);box-shadow:inset 0 1px 0 rgb(var(--edge-l)/.4),0 -20px 60px -20px rgb(var(--shade)/.8)}
+.win .pveil{border-radius:0}
+@keyframes pside{from{transform:translateX(110%)}}
+#os.desktop .win :is(.v1,.v2,.v3){font-size:60px}#os.desktop .win .vn{font-size:40px}#os.desktop .win .h{font-size:22px;line-height:28px}#os.desktop .win .s{font-size:20px;line-height:26px}#os.desktop .win .nt{font-size:15px;line-height:22px}#os .win .par2 .val{font-size:44px}
+@container win (min-width:640px){
+  .win .fr{display:grid;height:100%;min-height:420px;grid-template:56px minmax(0,1fr) auto auto minmax(0,1fr)/24px minmax(230px,300px) 20px minmax(0,1fr) 20px}
+  .win .cab{grid-area:1/1/2/-1}
+  .win .resp{grid-area:3/2;padding:0}.win .val{padding-bottom:18px}
+  .win .fr>.pe{grid-area:4/2;margin-top:26px;padding:0;flex-wrap:wrap}
+  .win .fig{grid-area:2/4/-1;min-height:0;margin:0 0 16px}
+  .win .pe .confirm{left:0;right:0;bottom:auto;top:calc(100% + 12px)}
+  .win .par2{width:max-content;max-width:calc(100% + 20px)}
+}
+@container win (min-width:980px){
+  .win .fr{grid-template-columns:32px 340px 24px minmax(0,1fr) 24px}
+  #os.desktop .win .v1{font-size:112px}#os.desktop .win .v2{font-size:88px}#os.desktop .win .v3{font-size:68px}#os.desktop .win .vn{font-size:52px}#os.desktop .win .s{font-size:24px;line-height:31px}#os.desktop .win .nt{font-size:16px;line-height:26px}
+  #os .win .par2 .val{padding-bottom:24px;font-size:64px}#os .win .par2 small{font-size:20px}#os .win .par2 .nt{font-size:16px;line-height:26px}
+}
+@container win (min-width:1240px){
+  .win .fr{grid-template-columns:32px 400px 24px minmax(0,1fr) 24px 340px 28px}
+  .win .fr:has(.wide){grid-template-columns:32px 400px 24px minmax(0,1fr) 28px 0 0}
+  #os.desktop .win .v1{font-size:132px}#os.desktop .win .v2{font-size:104px}#os.desktop .win .v3{font-size:80px}#os.desktop .win .vn{font-size:64px}#os .win .par2 .val{font-size:80px}
+  .win .fr:not(:has(.wide)) .lst{display:none}
+  .win .fr:not(:has(.wide))>.tray[data-tray="list"]:not(.open,.leaving){visibility:visible;grid-area:2/6/-1;align-self:center;position:relative;inset:auto;width:auto;max-height:calc(100% - 32px);border-radius:22px;background:var(--card);box-shadow:inset 0 1px 0 rgb(var(--edge-l)/.3),inset 0 0 0 1px rgb(var(--edge-l)/.08)}
+  #os .win .tray:not(.open,.leaving) .h{padding:0 0 0 12px;font-size:15px;line-height:22px}.win .tray:not(.open,.leaving) .wc{display:none}.win .tray:not(.open,.leaving) .pgrab{height:auto;padding:14px 12px 6px}
+}
+/* one thing at a time where a list and its detail do not fit side by side */
+@container win (max-width:819px){.wb.duo{display:block}.wb.duo>.place{display:none}}
+/* the drawings wear the theme: the painters write one palette, and here each of its colours is the theme's */
+.fig{--hole:color-mix(in srgb,var(--moon) 9%,rgb(var(--surf)));--lack:color-mix(in srgb,var(--moon) 24%,rgb(var(--surf)));--rim-c:var(--rim,color-mix(in srgb,var(--moon) 45%,var(--ink)))}
+.fig [fill="#f0f4ff"]{fill:var(--ink)}.fig [stroke="#f0f4ff"]{stroke:var(--ink)}
+.fig [fill="#b4bfe6"]{fill:var(--ink2s)}.fig [stroke="#b4bfe6"]{stroke:var(--ink2s)}
+.fig [fill="#27e3ff"]{fill:var(--acc-hi)}.fig [stroke="#27e3ff"]{stroke:var(--acc-hi)}
+:is(.fig,#dials) [fill="#ff3d63"]{fill:var(--moon)}:is(.fig,#dials) [stroke="#ff3d63"]{stroke:var(--moon)}
+.fig [fill="#ffb3c1"]{fill:var(--rim-c)}.fig [stroke="#ffb3c1"]{stroke:var(--rim-c)}
+.fig :is([fill="#1b0716"],[fill="#1b0a14"]){fill:var(--hole)}.fig [fill="#461424"]{fill:var(--lack)}
+.fig :is([stop-color="#ff3d63"],[stop-color="#d12f7a"],[stop-color="#7a2a90"]){stop-color:var(--moon)}
+#os[data-base="light"] .fig [fill="#ffc24b"]{fill:var(--warn)}#os[data-base="light"] .fig [stroke="#ffc24b"]{stroke:var(--warn)}

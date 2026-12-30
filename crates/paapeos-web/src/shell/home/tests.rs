@@ -508,6 +508,70 @@ fn what_a_person_arranged_by_hand_stays() {
     assert_eq!(page(&built, 1)[..2], ["monitoring", "vault"]);
 }
 
+/// The keys of `at`, which are places of `home`.
+fn keys_at(home: &Home, at: &[usize]) -> Vec<String> {
+    at.iter().map(|i| home.items[*i].key.clone()).collect()
+}
+
+#[test]
+fn the_dock_has_the_places_of_every_day_and_what_a_person_puts_there() {
+    let built = home(&[], &[], &Arrangement::default());
+    let own = ["m:media", "s:finance", "m:code"];
+    assert_eq!(keys_at(&built, &built.everyday), own);
+    assert!(built.dock.is_empty());
+    let today: Vec<&str> = built.today().map(|item| item.key.as_str()).collect();
+    assert_eq!(today, own);
+    // One they put there stands in their order, once; one they took off does
+    // not come back; and one off the home screen is not in the dock either.
+    let built = home(
+        &[],
+        &[],
+        &Arrangement {
+            dock: vec!["sys:network".into(), "s:finance".into()],
+            undocked: vec!["m:media".into()],
+            hidden: vec!["m:code".into()],
+            ..Arrangement::default()
+        },
+    );
+    assert!(built.everyday.is_empty());
+    assert_eq!(keys_at(&built, &built.dock), ["sys:network", "s:finance"]);
+    let today: Vec<&str> = built.today().map(|item| item.key.as_str()).collect();
+    assert_eq!(today, ["m:media", "s:finance"]);
+}
+
+#[test]
+fn the_home_shows_only_the_groups_a_person_made_something_of() {
+    let of = |arrangement: &Arrangement| -> Vec<String> {
+        let built = home(&[], &[], arrangement);
+        let shown = built.shown();
+        assert!(shown.iter().all(|page| !page.is_empty()));
+        let shown = shown.iter().flatten();
+        shown.map(|g| built.groups[*g].id.clone()).collect()
+    };
+    let pages = |ids: &[&str]| Arrangement {
+        pages: vec![ids.iter().map(|id| (*id).to_string()).collect()],
+        ..Arrangement::default()
+    };
+    assert!(of(&Arrangement::default()).is_empty());
+    // Any change keeps the pages as they were drawn: in the order the server
+    // gives now, or gave before, they are nobody's.
+    assert!(of(&pages(&["media", "finance", "code", "network"])).is_empty());
+    assert!(of(&pages(&["infra", "network", "storage", "media"])).is_empty());
+    // In another one they are the person's, and only those they were.
+    assert_eq!(of(&pages(&["code", "media"])), ["code", "media"]);
+    // A name, an app put there and an order make a group theirs.
+    let mut own = pages(&["media", "finance", "own:1"]);
+    own.groups.push(OwnGroup {
+        id: "own:1".into(),
+        name: "Mine".into(),
+    });
+    assert_eq!(of(&own), ["own:1"]);
+    own.names.insert("finance".into(), "Money".into());
+    assert_eq!(of(&own), ["finance", "own:1"]);
+    own.places.insert("m:code".into(), "media".into());
+    assert_eq!(of(&own), ["media", "finance", "own:1"]);
+}
+
 #[test]
 fn every_section_is_a_group_but_the_shells_own_parts() {
     let built = home(&[], &[], &Arrangement::default());
