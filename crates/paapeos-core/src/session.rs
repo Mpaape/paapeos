@@ -581,6 +581,34 @@ impl std::fmt::Debug for PasswordSignIn {
     }
 }
 
+/// `POST /api/v1/session/application`: an application of paapeOS on a
+/// person's own device was sent to sign in, in the window of an application
+/// behind the reverse proxy (ADR 85), and asks to be let in as that person.
+/// The two values are those of the address the window was sent to.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ApplicationSignIn {
+    /// The page the window was opening: an `https` address of the application.
+    pub to: String,
+    /// What ties the answer to that window: the digest of a secret in one of
+    /// its cookies.
+    #[serde(rename = "try")]
+    pub attempt: String,
+}
+
+/// The answer: where that window goes on to.
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ApplicationEntrance {
+    /// An address of the application's own host, with a ticket: good once, for
+    /// a minute, and only in the window that asked.
+    pub enter: String,
+}
+
+impl std::fmt::Debug for ApplicationEntrance {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("ApplicationEntrance { enter: \"<redacted>\" }")
+    }
+}
+
 /// Why a name and a password opened nothing.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]

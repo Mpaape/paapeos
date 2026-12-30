@@ -141,7 +141,7 @@ pub(super) fn href(open: &Open) -> (String, bool) {
     match open {
         Open::Module(module) => (page_path(*module).to_string(), false),
         Open::Section(id) => (format!("/sections/{id}"), false),
-        Open::Url(url) => (url.clone(), true),
+        Open::Url(url) | Open::Site { url, .. } => (url.clone(), true),
         Open::Service(_) | Open::Services => ("/services".to_string(), false),
         Open::Settings => ("/shell#settings".to_string(), false),
         Open::Page(path) => ((*path).to_string(), false),
@@ -184,7 +184,7 @@ pub(super) fn opens(open: &Open) -> String {
     match open {
         Open::Module(module) => format!("module:{}", module.slug()),
         Open::Section(id) => format!("section:{id}"),
-        Open::Url(_) => "url".to_string(),
+        Open::Url(_) | Open::Site { .. } => "url".to_string(),
         Open::Service(id) => format!("service:{id}"),
         Open::Services => "services".to_string(),
         Open::Settings => "settings".to_string(),
@@ -221,17 +221,6 @@ pub(super) fn state_label(tx: &Tx<'_>, mark: Option<Health>) -> String {
     }
 }
 
-/// How the sign-in of `item` stands, under its name.
-fn sign_in_mark(tx: &Tx<'_>, item: &Item) -> Html {
-    let Some(seen) = &item.sign_in else {
-        return html! {};
-    };
-    let (words, sentence) = paapeos_app::sign_in::words(tx.i18n, tx.lang, seen);
-    html! {
-        span class={ "si si-" (seen.state.slug()) } title=[sentence.as_deref()] { (words) }
-    }
-}
-
 /// One app as a link: its small dial or its icon, and its name.
 pub(super) fn app(tx: &Tx<'_>, home: &Home, item: &Item, class: &str) -> Html {
     link(tx, home, item, class, &icon(home, item))
@@ -245,20 +234,10 @@ pub(super) fn place(tx: &Tx<'_>, home: &Home, item: &Item, class: &str) -> Html 
 fn link(tx: &Tx<'_>, home: &Home, item: &Item, class: &str, icon: &Html) -> Html {
     let (link, outside) = href(&item.open);
     let mark = super::home::worst(item.health.into_iter());
-    let signed = item
-        .sign_in
-        .as_ref()
-        .map(|seen| paapeos_app::sign_in::words(tx.i18n, tx.lang, seen));
     let label = format!(
-        "{}{}{}{}",
+        "{}{}{}",
         item.name,
         state_label(tx, mark),
-        signed
-            .as_ref()
-            .map_or_else(String::new, |(state, sentence)| match sentence {
-                Some(sentence) => format!(", {state}. {sentence}"),
-                None => format!(", {state}"),
-            }),
         if outside {
             format!(", {}", tx.t("shell.opens_outside"))
         } else {
@@ -271,7 +250,6 @@ fn link(tx: &Tx<'_>, home: &Home, item: &Item, class: &str, icon: &Html) -> Html
             target=[outside.then_some("_blank")] rel=[outside.then_some("noopener noreferrer")] {
             (icon) (badge(mark)) i class="rm" aria-hidden="true" {}
             span class={ "nm" @if item.name.chars().count() > 10 { " long" } } { (item.name) }
-            (sign_in_mark(tx, item))
         }
     }
 }
@@ -986,7 +964,7 @@ fn services_explorer(tx: &Tx<'_>, input: &PageInput<'_>) -> Html {
                             button class="sv" data-svc=(info.id) data-key=(item.key) data-name=(item.name) data-f=(fs.join(" ")) data-m=[info.runs_on.as_deref()]
                                 aria-pressed="false" aria-label=(format!("{}{}", item.name, state_label(tx, mark))) {
                                 (tile_of(&icons::for_service(&info.id, &info.name, &info.adapter, &info.capabilities), &item.name)) (badge(mark))
-                                span class="svt" { b { (item.name) } small { (state(status.health)) } (sign_in_mark(tx, item)) }
+                                span class="svt" { b { (item.name) } small { (state(status.health)) } }
                             }
                         }
                         @for item in links() {
@@ -997,7 +975,7 @@ fn services_explorer(tx: &Tx<'_>, input: &PageInput<'_>) -> Html {
                                 target="_blank" rel="noopener noreferrer"
                                 aria-label=(format!("{}{}, {}", item.name, state_label(tx, mark), tx.t("shell.opens_outside"))) {
                                 (tile_of(&item.icon, &item.name)) (badge(mark))
-                                span class="svt" { b { (item.name) } small { (state(health)) } (sign_in_mark(tx, item)) }
+                                span class="svt" { b { (item.name) } small { (state(health)) } }
                             }
                         }
                     }

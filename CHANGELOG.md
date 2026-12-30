@@ -7,6 +7,26 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.22.0] - 2026-12-30
+
+An app with a site of its own opens it from its icon, signed in, also on the
+telephone, and stands where its link says. What is open on the network is
+asked of the cluster, and what could not be judged is never called safe.
+
+### Added
+
+- **An installed app opens its own site, where you put it** ([how](docs/explanation/visual-shell.md#where-a-thing-stands), [ADR 92](docs/adr/0092-one-place-each.md)): when a proxy serves the app behind the server's sign-in, a link or a service at that host with `place` says where the app stands, and its icon opens the site. Before, the app's manifest won: a task board was hidden inside Code, and a shop opened a page with a button to the shop. A link called as an installed app is, and declared with a `place` at another host than the app's, is no longer taken for the app: it has its own icon, with its host in the name.
+- `POST /api/v1/session/application`, with which paapeOS on a computer or a phone signs in its window of an application ([reference](docs/reference/api.md#applications-behind-the-reverse-proxy)).
+
+### Changed
+
+- How the sign-in of an application stands (**Sign-in required**, **Open on the network**) is no longer written under the icons of the shell. It is in Security, in Settings and on the Apps page.
+
+### Fixed
+
+- **An application behind the server's sign-in opens in paapeOS for a computer and for Android, with no second sign-in** ([ADR 85](docs/adr/0085-forward-authentication.md)): its window stayed empty. It needs a device that signed in with your name and password, or that was let in for you; on any other the page opens in the browser. The server and the application on the device both have to be of this version.
+- **"Open on the network" is said only of an address that the network reaches.** One that the cluster says is its own alone (`*.svc`, or the address it gives a service) is listed apart in Security, under **Only inside the cluster**, and is no longer a warning. A service that also has a load balancer, a node port or another host is still one. Where the cluster was not read, or sends to another machine, Security lists the address under **Not known**, and the application is **Not verified**.
+- **The machines round the dial of Network keep the part of their name that differs**: machines called alike were cut to the same letters, `node-ald…` three times. Now it is `nod…-00` and `nod…-01`. A name stands outside the dial, no longer under a mark of attention.
 ## [0.21.0] - 2026-12-30
 
 An explorer of files: one window with the tree of the shared folders, small
@@ -1271,7 +1291,8 @@ Fixes from a review of the sessions and device sign-in before the release:
 - The kind of a provider's error was lost at the edge of the use cases: a failed section held only text. `Section::Failed` now carries a `Failure` (`kind`, `message`), and the JSON of a failed section gains a `kind` field (`timeout`, `unauthorized`, `not_found`, `unreachable`, `invalid`, `unsupported`, `other`) next to `data`, which keeps the message, so existing clients read it as before. `FailureKind::is_transient` tells what may pass if asked again.
 - ZFS pools are counted once, with the space of their datasets; app titles; texts that read well in the singular and the plural.
 
-[Unreleased]: https://github.com/Mpaape/paapeos/compare/v0.21.0...HEAD
+[Unreleased]: https://github.com/Mpaape/paapeos/compare/v0.22.0...HEAD
+[0.22.0]: https://github.com/Mpaape/paapeos/compare/v0.21.0...v0.22.0
 [0.21.0]: https://github.com/Mpaape/paapeos/compare/v0.20.0...v0.21.0
 [0.20.0]: https://github.com/Mpaape/paapeos/compare/v0.19.0...v0.20.0
 [0.19.0]: https://github.com/Mpaape/paapeos/compare/v0.18.1...v0.19.0

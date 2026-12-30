@@ -61,7 +61,6 @@ pub(super) fn tab_item(
         health: None,
         open: Open::Module(module),
         words: Vec::new(),
-        sign_in: None,
         stand: Stand::Within(src.network_names.0.to_string()),
     }
 }
@@ -79,7 +78,6 @@ pub(super) fn network(items: &mut Vec<Item>, groups: &mut Vec<Group>, src: &Sour
         health: None,
         open: Open::Network(NetworkTab::Map),
         words: vec!["network rede red".into()],
-        sign_in: None,
         stand: Stand::On(Shelf::System),
     });
     items.push(Item {
@@ -90,7 +88,6 @@ pub(super) fn network(items: &mut Vec<Item>, groups: &mut Vec<Group>, src: &Sour
         health: None,
         open: Open::Network(NetworkTab::Map),
         words: vec!["topology topologia diagram diagrama network rede red vlan".into()],
-        sign_in: None,
         stand: Stand::Within(name.clone()),
     });
     groups.push(Group {

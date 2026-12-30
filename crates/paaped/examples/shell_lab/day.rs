@@ -1,7 +1,8 @@
 //! The day the figures are drawn with (ADR 88), with `PAAPEOS_LAB_DAY` set:
 //! five machines instead of the lab's own, gama past the limit of its memory,
 //! and eight services on it, the largest the one that fills it. `calm` is the
-//! ordinary day, `stopped` the one where delta does not answer.
+//! ordinary day, `stopped` the one where delta does not answer, and `alike`
+//! the busy one of machines that are called almost the same.
 
 use super::{deployment, list, node, vector, Reply};
 use serde_json::{json, Value};
@@ -37,6 +38,18 @@ pub fn asked() -> Option<String> {
     std::env::var("PAAPEOS_LAB_DAY").ok()
 }
 
+/// What `machine` is called on that day.
+fn named(day: &str, machine: &Machine) -> &'static str {
+    match (day, machine.1) {
+        ("alike", "alfa") => "nas",
+        ("alike", "beta") => "node-alder-00",
+        ("alike", "gama") => "node-alder-01",
+        ("alike", "delta") => "node-alder-02",
+        ("alike", _) => "node-alder-03",
+        (_, name) => name,
+    }
+}
+
 fn use_of(day: &str, machine: &Machine) -> [f64; 3] {
     match (day, machine.1) {
         ("calm", "gama") => [41.0, 62.0, 63.0],
@@ -49,7 +62,8 @@ fn use_of(day: &str, machine: &Machine) -> [f64; 3] {
 pub fn metrics(day: &str, query: &str) -> Option<Reply> {
     let each = |value: &dyn Fn([f64; 3]) -> f64| {
         let samples = MACHINES.iter().map(|machine| {
-            let labels = json!({ "instance": machine.0, "job": "node", "nodename": machine.1 });
+            let labels =
+                json!({ "instance": machine.0, "job": "node", "nodename": named(day, machine) });
             (labels, value(use_of(day, machine)))
         });
         vector(samples.collect())
@@ -87,12 +101,17 @@ pub fn cluster(day: &str, path: &str) -> Option<Reply> {
             .map(|(name, size)| one(name, *size))
             .collect::<Value>()
     };
+    let fullest = if day == "alike" {
+        "node-alder-01"
+    } else {
+        "gama"
+    };
     let owner = |kind: &str, name: &str| json!([{ "kind": kind, "name": name, "uid": format!("uid-{name}"), "controller": true }]);
     Some(match path {
         "/api/v1/nodes" => {
             let nodes = MACHINES
                 .iter()
-                .map(|machine| node(machine.1, "worker", true));
+                .map(|machine| node(named(day, machine), "worker", true));
             list("NodeList", &nodes.collect())
         }
         "/apis/apps/v1/deployments" => list(
@@ -112,7 +131,7 @@ pub fn cluster(day: &str, path: &str) -> Option<Reply> {
             &services(&|name, _| {
                 json!({ "metadata": { "namespace": "apps", "name": format!("{name}-5d9c-0"),
                                       "ownerReferences": owner("ReplicaSet", &format!("{name}-5d9c")) },
-                        "spec": { "nodeName": "gama" }, "status": { "phase": "Running" } })
+                        "spec": { "nodeName": fullest }, "status": { "phase": "Running" } })
             }),
         ),
         "/apis/metrics.k8s.io/v1beta1/pods" => list(

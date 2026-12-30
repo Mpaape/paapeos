@@ -191,8 +191,10 @@ pub(super) fn draw(glasses: &[Glass]) -> Html {
                 @let said = [one.value.as_str(), one.of.as_str()].join(" ");
                 @let label = [one.label.as_str(), said.trim(), one.note.as_str()];
                 @let label = label.into_iter().filter(|text| !text.is_empty()).collect::<Vec<_>>();
-                a class="wdg v" href=(href(&one.open).0) data-key=(one.key) data-open=(opens(&one.open))
-                    data-name=(one.name) aria-label=(label.join(", ")) {
+                @let (link, outside) = href(&one.open);
+                a class="wdg v" href=(link) data-key=(one.key) data-open=(opens(&one.open))
+                    data-name=(one.name) aria-label=(label.join(", "))
+                    target=[outside.then_some("_blank")] rel=[outside.then_some("noopener noreferrer")] {
                     i class="gl" {}
                     span class="wd-l" { (one.label) }
                     b class={ "wd-v" @if one.value.chars().count() > LONG { " long" } } {

@@ -1554,7 +1554,7 @@ fn page_of(states: &[paapeos_core::model::Health], dials: usize) -> String {
             apps: &[],
             installed: &[],
             attention: None,
-            sign_ins: &[],
+            sites: &[],
             network_names: (
                 "Rede",
                 ["Mapa", "Máquinas", "Endereços", "Conexão", "Alertas"],

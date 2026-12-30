@@ -15,7 +15,9 @@ use paapeos_core::exposure::reach::{
     compare, signs_in, Declaration, DeclareRequest, Finding, Observations, Published, Reach, Route,
     ServiceReach, SignInState, Subject, Unknown,
 };
-use paapeos_core::exposure::{concerns, Certificates, Concern, IssuerSource, Settings, View};
+use paapeos_core::exposure::{
+    concerns, Certificates, Concern, InsideOnly, IssuerSource, Settings, View,
+};
 use paapeos_core::model::{time, AuditEvent, AuditOutcome, Principal};
 use paapeos_core::network::Source;
 use paapeos_core::ports::StateStore;
@@ -258,6 +260,7 @@ impl Service {
                     }
                     published.routes.extend(found.routes);
                     published.listeners.extend(found.listeners);
+                    published.cluster.extend(found.cluster);
                 }
                 Ok(Err(error)) => unreadable.push((id, error.to_string())),
                 Err(_) => unreadable.push((id, "timed out".to_string())),
@@ -408,11 +411,23 @@ impl Service {
         }
         // An application open without the sign-in it is to require comes
         // before everything else.
-        let mut all: Vec<Concern> = self
-            .sign_ins()
-            .await
+        let mut sign_ins = self.sign_ins().await;
+        sign_ins.retain(|seen| seen.to_act_on);
+        // What nobody on the network reaches is no matter for today: it is
+        // told apart, and changes nothing of the answer above it. What could
+        // not be judged does.
+        let inside = sign_ins.iter().filter_map(|seen| {
+            let own = seen.inside.clone()?;
+            Some(InsideOnly {
+                name: seen.name.clone(),
+                address: own.address,
+                alone: own.alone,
+            })
+        });
+        let inside = inside.collect();
+        let mut all: Vec<Concern> = sign_ins
             .into_iter()
-            .filter(|seen| seen.to_act_on && seen.state == SignInState::Beside)
+            .filter(|seen| seen.state == SignInState::Beside)
             .filter_map(|seen| {
                 let address = seen.address?;
                 Some(Concern::SignIn {
@@ -433,6 +448,7 @@ impl Service {
             reach,
             certificates,
             concerns,
+            inside,
         }
     }
 

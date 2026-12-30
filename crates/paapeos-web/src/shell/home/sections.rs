@@ -37,8 +37,15 @@ fn no_files(src: &Sources<'_>, section: &str) -> bool {
 /// A section and its application are one icon: of a section that would only
 /// name its one app, the app's, called as the section is; of one that shows
 /// something of its own, the section's. The files are no icon of who has none:
-/// the ids of the sections left out are the answer.
-pub(super) fn one_icon_each(items: &mut [Item], src: &Sources<'_>) -> BTreeSet<String> {
+/// the ids of the sections left out are the answer. An app with a site of its
+/// own stands where its operator put it, also out of a section that shows more;
+/// and a section that would only name an app of `hidden_in`, which is nowhere, is
+/// not there either.
+pub(super) fn one_icon_each(
+    items: &mut [Item],
+    src: &Sources<'_>,
+    hidden_in: &BTreeSet<&str>,
+) -> BTreeSet<String> {
     let mut barren = BTreeSet::new();
     let sections: Vec<usize> = (0..items.len())
         .filter(|i| matches!(items[*i].open, Open::Section(_)) && items[*i].key.starts_with("s:"))
@@ -53,11 +60,12 @@ pub(super) fn one_icon_each(items: &mut [Item], src: &Sources<'_>) -> BTreeSet<S
             .collect();
         let own = shows_its_own(src, &id);
         match apps.as_slice() {
-            [] if no_files(src, &id) => {
+            [] if no_files(src, &id) || !own && hidden_in.contains(id.as_str()) => {
                 items[at].stand = Stand::Same;
                 barren.insert(id.clone());
             }
             [] => {}
+            [app] if own && matches!(items[*app].open, Open::Site { .. }) => {}
             [app] if own => items[*app].stand = Stand::Within(items[at].name.clone()),
             [app] => {
                 let name = items[at].name.clone();

@@ -187,6 +187,18 @@ impl Visible {
         self.apps.get(id).copied()
     }
 
+    /// How far they get with the site of the installed app `id` (ADR 85): the
+    /// sign-in in front of it knows no audience, and lets nobody in whom
+    /// neither a rule nor the role does.
+    pub(crate) fn site_of(&self, id: &str) -> Level {
+        let without = if self.ruled_only {
+            Level::None
+        } else {
+            Level::Open
+        };
+        self.app(id).unwrap_or(without)
+    }
+
     /// Whether a rule says anything of installed apps here.
     pub(crate) fn rules_apps(&self) -> bool {
         !self.apps.is_empty()
@@ -462,6 +474,7 @@ impl Service {
             .collect();
         let (mut open, mut named) = (Vec::new(), Vec::new());
         let mut plain = Vec::new();
+        let site = |link: &AppEntry| link.place.and_then(|_| root.app_at(&link.url));
         for app in &root.declared_apps {
             let service = root.services.iter().find(|service| {
                 service.name == app.name && service.url.as_deref() == Some(app.url.as_str())
@@ -482,12 +495,18 @@ impl Service {
                         of_service
                     }
                 }
-                None if ruled => link,
-                None => {
+                // Its own rule cannot open the site of an app that refuses them.
+                None if ruled => site(app).map_or(link, |id| link.min(visible.site_of(id))),
+                // A link that is the site of an installed app is the app: the
+                // rule that lets somebody in there says who is told of it.
+                None => match site(app).and_then(|id| visible.app(id)) {
+                    Some(of_app) => of_app,
                     // Without a rule, a link to what is hidden is hidden.
-                    plain.push(app.clone());
-                    continue;
-                }
+                    None => {
+                        plain.push(app.clone());
+                        continue;
+                    }
+                },
             };
             match level {
                 Level::None => withheld.push(app.url.clone()),
@@ -627,6 +646,13 @@ impl Service {
             .as_ref()
             .and_then(|view| view.visible.app(id))
             .is_none_or(|granted| granted >= level)
+    }
+
+    /// Whether the sign-in in front of the site of the installed app `id`
+    /// lets this caller in.
+    pub(crate) fn opens_site(&self, id: &str) -> bool {
+        let visible = self.view.as_ref().map(|view| &view.visible);
+        visible.is_none_or(|visible| visible.site_of(id) >= Level::Open)
     }
 
     /// Whether a rule itself grants this caller the actions of `capability`

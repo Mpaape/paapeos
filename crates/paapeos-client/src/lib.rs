@@ -44,8 +44,9 @@ use paapeos_core::presentation::i18n::Lang;
 use paapeos_core::presentation::ui::Screen;
 use paapeos_core::service::{AdapterInfo, ServiceStatus};
 use paapeos_core::session::{
-    CodeSignIn, DeviceAsking, DeviceAuthorization, DeviceCredential, DeviceInvitation,
-    DeviceRefusal, DeviceRefusalBody, PasswordRefusalBody, PasswordSignIn, SessionList,
+    ApplicationEntrance, ApplicationSignIn, CodeSignIn, DeviceAsking, DeviceAuthorization,
+    DeviceCredential, DeviceInvitation, DeviceRefusal, DeviceRefusalBody, PasswordRefusalBody,
+    PasswordSignIn, SessionList,
 };
 use paapeos_core::workload::{Diagnosis, WorkloadLogs};
 use paapeos_core::Section;
@@ -1047,6 +1048,25 @@ impl Client {
     /// As [`Client::sign_in_with_password`].
     pub async fn sign_in_with_code(&self, ask: &CodeSignIn) -> Result<PasswordAnswer, ClientError> {
         self.sign_in("api/v1/session/code", ask).await
+    }
+
+    /// `POST /api/v1/session/application`: where the window of an application
+    /// behind the reverse proxy goes on to, when that application sent it to
+    /// sign in (ADR 85). Only a person's own device is answered.
+    ///
+    /// # Errors
+    ///
+    /// Any [`ClientError`]: a refusal, an application that this server does
+    /// not know, or a server older than the route.
+    pub async fn enter_application(
+        &self,
+        ask: &ApplicationSignIn,
+    ) -> Result<ApplicationEntrance, ClientError> {
+        let path = "api/v1/session/application";
+        let body = serde_json::to_value(ask)
+            .map_err(|error| ClientError::Config(format!("the page cannot be sent: {error}")))?;
+        let text = self.text(Method::POST, path, Some(&body)).await?;
+        decode(path, &text)
     }
 
     async fn sign_in(

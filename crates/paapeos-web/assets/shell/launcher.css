@@ -74,7 +74,6 @@
 .lpw .gi:active .ic:not(.pack>.ic){transform:scale(.94)}
 #os .lpw .gi:focus-visible{outline:none;background:rgb(var(--edge-l)/.13);box-shadow:var(--now)}
 .lpw .gi .bdg{left:calc(50% + 24px);top:5px;width:27px;height:27px}
-.lpw .gi .si{font-size:12px}
 /* the folder: four of what is inside */
 .pack{--p:var(--s);grid-template:1fr 1fr/1fr 1fr;gap:calc(var(--s)*.055);padding:calc(var(--s)*.13);background:linear-gradient(160deg,rgb(255 255 255/.34),rgb(255 255 255/.1))}
 #os .pack>.ic{--s:calc(var(--p)*.342);box-shadow:none}
@@ -100,7 +99,6 @@
 .lpw .gi.lpm .nm{min-height:28px;font-size:12.5px;line-height:14px;font-weight:620;font-stretch:92%;white-space:normal;overflow-wrap:break-word;display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;text-shadow:none}
 .lpw .gi.lpm .nm.long{font-stretch:74%}
 .lpw .gi.lpm .bdg{left:calc(50% + 13px);top:3px;width:20px;height:20px}
-.lpw .gi.lpm .si{font-size:10.5px}
 /* the rest steps back while it is open */
 .folded .shelf .gi:not(.tools){opacity:.45}
 .folded .tools .ic.pack{transform:translateY(-3px) scale(1.05)}

@@ -126,7 +126,11 @@ confirmed by the engine as user-initiated can open elsewhere. Where the
 engine does not expose the gesture, new windows are denied. The service's
 own sign-in is the service's: its window
 keeps its cookies in the program's data directory, and paapeOS's
-credential is never sent to it.
+credential is never sent to it. An application behind the server's own sign-in
+(ADR 85) asks for none: the program answers for the window, which is given a
+ticket for that application alone. When the server refuses, the page the person
+asked for opens in the system's browser and the empty window closes; a window
+that already showed a page opens nothing by itself.
 A service's window has no address bar, so the person cannot see where it
 is: a service, or a page it lets in, can draw a screen that imitates a
 sign-in, paapeOS's own included. paapeOS asks for a password in its own window

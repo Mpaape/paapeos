@@ -8,8 +8,9 @@ use crate::update::{self, Newer};
 use paapeos_client::{Client, ClientError, Url};
 use paapeos_core::gaming::ComputersView;
 use paapeos_core::model::time::now_unix;
-use paapeos_core::session::{PasswordSignIn, PHONE_CLIENT};
+use paapeos_core::session::{ApplicationSignIn, PasswordSignIn, PHONE_CLIENT};
 use paapeos_core::Section;
+use paapeos_desktop::links::DeclaredApp;
 use paapeos_desktop::signin::{
     AsksCode, CodeError, PasswordError, SignInError, SignedOut, Standing, TypedCode, Wake,
 };
@@ -352,6 +353,18 @@ pub async fn shell_is_off(server: &Url, credential: Option<&str>, ca: Option<Vec
     };
     proxy.set_credential(credential.map(Into::into));
     proxy.shell_is_off().await
+}
+
+/// Where the screen of `app` goes on to, when the application sent it to sign
+/// in with `asked`: the desktop's rule, with this device's `credential`.
+pub async fn enter(
+    server: &str,
+    credential: &str,
+    app: &DeclaredApp,
+    asked: &ApplicationSignIn,
+) -> Option<Url> {
+    let config = authorities::config(server).ok()?;
+    signin::enter(config.with_token(credential.to_owned()), app, asked).await
 }
 
 /// Reads the gaming computers the server shows this device.

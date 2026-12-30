@@ -1,6 +1,14 @@
 /* A module whose figure is of one number, `motion.n`, with three parts that each lead to a screen of its own: what
    `shell_browser.rs` reads twice, opens and goes back from. All else is asked of the server. */
 (() => {
+  /* The clock of the page goes on by 50 ms a frame at the most. On a busy machine the frame after next comes when a
+     movement of half a second is over: what is looked at here is the movement, not how late the frames are. */
+  const clock = performance.now.bind(performance), paint = window.requestAnimationFrame.bind(window);
+  let frame = 0, last = clock(), lost = 0;
+  const tick = now => { if (now !== frame) { frame = now; lost += Math.max(0, now - lost - last - 50); last = Math.max(last, now - lost); } return last; };
+  Object.defineProperty(performance, 'now', { configurable: true, value: () => Math.min(clock() - lost, last + 50) });
+  window.requestAnimationFrame = step => paint(now => step(tick(now)));
+  (function always(now) { if (now) tick(now); paint(always); })();
   const ask = window.fetch, names = ['alfa', 'beta', 'gama'], json = body => Promise.resolve(new Response(JSON.stringify(body)));
   const to = name => ({ kind: 'network_filter', source: name });
   const screen = (title, n) => ({ module: 'media', title, blocks: [
@@ -28,14 +36,19 @@
   /* the screen that is shown is read again, as when somebody comes back to the page */
   motion.read = n => { motion.n = n; const [win] = paapeosShell.window.W.values(); win.views[win.views.length - 1].at = 0; motion.asked = 0; document.dispatchEvent(new Event('visibilitychange')); };
   motion.r = () => Number(document.querySelector('.fr .desenho circle').getAttribute('r'));
-  /* what the drawing holds so many milliseconds after the first frame with the words of its reading */
+  /* what the drawing holds so many milliseconds after the first frame with the words of its reading: what that
+     frame draws, so it is read once every script of the frame has run. A frame that came late would else be read
+     before the drawing took its step in it. */
   motion.after = times => new Promise(done => {
     const seen = [];
     let from = 0;
     const look = now => {
       const words = document.querySelector('.fr .desenho text').textContent;
       if (!from && motion.asked && words === String(motion.n)) from = now;
-      if (from && now - from >= times[seen.length]) seen.push([motion.r(), words, document.querySelector('.fr .val').textContent, document.querySelector('.fr .arco').getAttribute('d')]);
+      if (from && now - from >= times[seen.length]) setTimeout(read); else requestAnimationFrame(look);
+    };
+    const read = () => {
+      seen.push([motion.r(), document.querySelector('.fr .desenho text').textContent, document.querySelector('.fr .val').textContent, document.querySelector('.fr .arco').getAttribute('d')]);
       if (seen.length < times.length) requestAnimationFrame(look); else done(seen);
     };
     requestAnimationFrame(look);

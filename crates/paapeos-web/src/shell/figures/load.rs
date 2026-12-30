@@ -63,17 +63,18 @@ pub(super) fn beside(
     words: &Words,
 ) -> String {
     let mut ids = Ids::default();
+    let place = place(Frame::Wide);
+    let (cx, cy, r) = place.whole;
     let turn = Turn {
         cx: 150.0,
         cy: 340.0,
         r: 112.0,
         name: 8,
         alone: false,
-        wide: f64::from(Frame::Wide.size().0),
+        // The scale round its own figure begins there.
+        wide: cx - r,
         chosen: Some(at),
     };
-    let place = place(Frame::Wide);
-    let (cx, cy, r) = place.whole;
     // From the one that is open to its own figure, round the others.
     let each = 360.0 / things.len().max(1) as f64;
     let angle = at as f64 * each;
