@@ -43,7 +43,10 @@ async fn a_page_of_another_site_starts_nothing() {
     ] {
         let read = page(&server, link, &cookie).await;
         assert_eq!(read.status, StatusCode::OK, "{link}");
-        assert!(read.body.contains("value=\"begin\""), "{link}: the question");
+        assert!(
+            read.body.contains("value=\"begin\""),
+            "{link}: the question"
+        );
         assert!(!read.body.contains("otpauth"), "{link}");
     }
     // No key waits, and the question was never answered.
@@ -182,7 +185,12 @@ async fn no_step_of_the_path_leads_to_another_site() {
     }
     let code = first_code(&server, &cookie, "/second-factor").await;
     let next = crate::percent_encode(away[1]);
-    let on = step(&server, &cookie, &format!("step=on&code={code}&next={next}")).await;
+    let on = step(
+        &server,
+        &cookie,
+        &format!("step=on&code={code}&next={next}"),
+    )
+    .await;
     recovery_in(&on.body);
     assert!(on.body.contains("href=\"/\" data-ends"), "{}", on.body);
     assert!(!on.body.contains("example.org"), "{}", on.body);
