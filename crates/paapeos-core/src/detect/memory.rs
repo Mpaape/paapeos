@@ -3,9 +3,9 @@
 //! Of each two devices the last six times they were timed are pooled, none
 //! older than a week: what a computer saw before it was turned off is still
 //! known, as only it could see it. A round that asks for another tree is not
-//! averaged with the others: from then on only new rounds count, and once
-//! there are three of them they take the place of the old ones. What they say
-//! otherwise is a [`Move`], told once.
+//! averaged with the others: once there are three new rounds they are pooled,
+//! and when they still ask for another tree they take the place of the old
+//! ones. What they say otherwise is a [`Move`], told once.
 
 use super::fit::{self, Fit, Reading, Verdict, DEVICES_MAX, ROUNDS_LEAST};
 use super::points::{self, Likely};
@@ -247,7 +247,14 @@ impl Memory {
             keep(&mut self.rounds);
         }
         if self.fresh.len() >= ROUNDS_LEAST as usize {
-            self.rounds = std::mem::take(&mut self.fresh);
+            let fresh = std::mem::take(&mut self.fresh);
+            // Three together are surer than the one that raised the doubt.
+            if fit::disagrees(&self.found().fit, &pool(&fresh)).is_some() {
+                self.rounds = fresh;
+            } else {
+                self.rounds.extend(fresh);
+                keep(&mut self.rounds);
+            }
             self.doubted.clear();
         }
         self.found = None;

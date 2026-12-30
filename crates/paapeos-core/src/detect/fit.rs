@@ -260,6 +260,17 @@ impl Growths {
         (1..1u32 << (count - 1)).map(|rest| rest << 1)
     }
 
+    /// Whether two or more devices are on each side of `side`, a sender among
+    /// them. One device alone is only its own branch.
+    fn parts_senders(&self, side: Side) -> bool {
+        let mut senders = [0usize; 2];
+        for sender in &self.senders {
+            senders[usize::from((side >> sender) & 1 == 1)] += 1;
+        }
+        let on = side.count_ones() as usize;
+        on > 1 && self.devices.len() - on > 1 && senders.iter().all(|count| *count > 0)
+    }
+
     fn names(&self, side: Side) -> BTreeSet<MacAddr> {
         let all = self.devices.iter().enumerate();
         all.filter(|(at, _)| (side >> at) & 1 == 1)
@@ -404,6 +415,7 @@ pub fn fit(readings: &[Reading]) -> Fit {
         }
         match worst[a.min(b) * count + a.max(b)] {
             None => Verdict::Unseen,
+            Some(most) if most.is_infinite() => Verdict::Unseen,
             Some(most) if most < HALF => Verdict::Together,
             Some(_) => Verdict::Unsure,
         }
@@ -434,10 +446,15 @@ fn hidden(growths: &Growths, model: &Model, chosen: &[Side]) -> Vec<Option<f64>>
         if chosen.contains(&side) || !chosen.iter().all(|one| fits(side, *one)) {
             continue;
         }
-        let Some(added) = model.with(&growths.column(side)) else {
-            continue;
+        // One that parts two measuring points and still cannot be told may
+        // hide any length: of the devices on its two sides nothing is said.
+        // What only targets hide behind their own point is the limit that is
+        // written beside every "at the same point".
+        let most = match model.with(&growths.column(side)) {
+            Some(added) => added.us + SURE * growths.error(&added.weights),
+            None if growths.parts_senders(side) => f64::INFINITY,
+            None => continue,
         };
-        let most = added.us + SURE * growths.error(&added.weights);
         for a in 0..count {
             for b in a + 1..count {
                 if (side >> a) & 1 != (side >> b) & 1 {
@@ -451,7 +468,8 @@ fn hidden(growths: &Growths, model: &Model, chosen: &[Side]) -> Vec<Option<f64>>
 }
 
 /// Whether the growths of one new round ask for another tree than `known`,
-/// and which devices then stand elsewhere: the fewest that explain it.
+/// and which devices then stand elsewhere: the one without which they do not,
+/// or all of them when there is no such one.
 #[must_use]
 pub fn disagrees(known: &Fit, readings: &[Reading]) -> Option<BTreeSet<MacAddr>> {
     let in_it = |one: &MacAddr| known.devices.binary_search(one).is_ok();
@@ -460,9 +478,32 @@ pub fn disagrees(known: &Fit, readings: &[Reading]) -> Option<BTreeSet<MacAddr>>
         .filter(|one| in_it(&one.from) && in_it(&one.to))
         .cloned()
         .collect();
-    let growths = Growths::new(&readings);
-    if growths.devices.len() < 3 {
+    if against(known, &readings) < GAIN {
         return None;
+    }
+    let without = |device: MacAddr| {
+        let rest = readings.iter();
+        let rest = rest.filter(|one| one.from != device && one.to != device);
+        against(known, &rest.cloned().collect::<Vec<_>>())
+    };
+    let devices: BTreeSet<MacAddr> = readings.iter().flat_map(|r| [r.from, r.to]).collect();
+    let least = devices
+        .iter()
+        .map(|device| (*device, without(*device)))
+        .reduce(|a, b| if b.1 < a.1 { b } else { a });
+    match least.filter(|(_, left)| *left < GAIN) {
+        Some((device, _)) => Some(BTreeSet::from([device])),
+        None => Some(devices),
+    }
+}
+
+/// How much better `readings` would fit with one split more, or one fewer,
+/// than the edges of `known`; nothing when that split is shorter than half a
+/// switch.
+fn against(known: &Fit, readings: &[Reading]) -> f64 {
+    let growths = Growths::new(readings);
+    if growths.devices.len() < 3 {
+        return 0.0;
     }
     // What is left once the known edges are taken off should ask for nothing.
     let left: Vec<f64> = readings
@@ -475,21 +516,10 @@ pub fn disagrees(known: &Fit, readings: &[Reading]) -> Option<BTreeSet<MacAddr>>
         })
         .collect();
     let model = growths.model(&[], &left);
-    let most = growths
+    growths
         .splits()
-        .filter_map(|side| Some((side, model.with(&growths.column(side))?)))
-        .reduce(|a, b| if b.1.gain > a.1.gain { b } else { a });
-    let (side, _) = most.filter(|(_, one)| one.gain >= GAIN && one.us.abs() >= HALF)?;
-    let side = growths.names(side);
-    let others: BTreeSet<MacAddr> = growths
-        .devices
-        .iter()
-        .filter(|one| !side.contains(*one))
-        .copied()
-        .collect();
-    Some(if others.len() < side.len() {
-        others
-    } else {
-        side
-    })
+        .filter_map(|side| model.with(&growths.column(side)))
+        .filter(|one| one.us.abs() >= HALF)
+        .map(|one| one.gain)
+        .fold(0.0, f64::max)
 }

@@ -338,7 +338,8 @@ fn a_cable_that_moves_is_told_once_after_three_new_rounds() {
     let moved = layout.moved("gama", "hall");
     assert!(hear(&mut memory, &moved, 6, 1).is_empty());
     let (doubted, rounds) = memory.doubted();
-    assert!(doubted.contains(&moved.device("gama")) && rounds == 1);
+    let gama = std::collections::BTreeSet::from([moved.device("gama")]);
+    assert_eq!((doubted, rounds), (&gama, 1));
     assert!(hear(&mut memory, &moved, 7, 1).is_empty());
     assert_eq!(hear(&mut memory, &moved, 8, 1), ["gama"]);
     assert!(!memory.doubts());
