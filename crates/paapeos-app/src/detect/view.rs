@@ -164,7 +164,9 @@ fn why(network: &Network, found: &Found, device: &Device) -> Why {
     let hardware = device.hardware;
     let (doubted, since) = network.kept().memory.doubted();
     let rounds = found.rounds.get(&hardware).copied().unwrap_or(0);
-    if found.misfit {
+    // The times of all, or its own alone, agree with no tree.
+    let odd = [found.odd, network.kept().memory.odd()].contains(&Some(hardware));
+    if found.misfit || odd {
         Why::Misfit
     } else if doubted.contains(&hardware) {
         Why::Rounds(since)

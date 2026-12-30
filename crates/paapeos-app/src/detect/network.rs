@@ -30,6 +30,9 @@ const NAMES_EVERY: u64 = 1200;
 const SETTLED: u32 = 6;
 /// The most addresses kept of one device.
 const ADDRESSES_MAX: usize = 8;
+/// The most devices kept of one network. Whoever is on a network can fill the
+/// tables of its neighbours with addresses nobody answers at.
+pub(super) const DEVICES_KEPT: usize = 256;
 
 /// A device of the network, by its hardware address.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -192,6 +195,13 @@ impl Network {
 
     /// Somebody has `one` in its table.
     fn meet(&mut self, one: Neighbour, now: u64) {
+        // An address is one device's at a time: of the one met there last.
+        for other in &mut self.kept.devices {
+            if other.hardware != one.hardware && other.addresses.contains(&one.address) {
+                other.addresses.retain(|held| *held != one.address);
+                self.dirty = true;
+            }
+        }
         if let Some(device) = self.device(one.hardware) {
             device.met = now;
             if !device.addresses.contains(&one.address) {
@@ -203,6 +213,25 @@ impl Network {
             }
             return;
         }
+        if self.kept.devices.len() >= DEVICES_KEPT {
+            // One that never answered makes room first, then one that is
+            // gone, the one heard of longest ago; never the gateway.
+            let gateway = self.kept.gateway.map(|gateway| gateway.hardware);
+            let spare = self.kept.devices.iter().enumerate().filter(|(_, held)| {
+                let gone = held.answered.is_none() || held.missed >= MISSED;
+                gone && Some(held.hardware) != gateway
+            });
+            let spare = spare
+                .min_by_key(|(_, held)| {
+                    (held.answered.is_some(), held.answered.unwrap_or(held.met))
+                })
+                .map(|(at, _)| at);
+            // Where every device answers there is no room for one more.
+            let Some(spare) = spare else {
+                return;
+            };
+            self.kept.devices.remove(spare);
+        }
         self.kept.devices.push(Device {
             hardware: one.hardware,
             addresses: vec![one.address],
@@ -212,8 +241,9 @@ impl Network {
             answer: Answer::Unknown,
             announced: Announced::default(),
         });
+        // It asks for a round once it answers: an address in a table is not
+        // yet a device.
         self.dirty = true;
-        self.stirred = true;
     }
 
     fn device(&mut self, hardware: MacAddr) -> Option<&mut Device> {
@@ -227,10 +257,11 @@ impl Network {
         };
         let away = device.answered.map_or(0, |last| now.saturating_sub(last));
         let back = device.missed > 0 && away >= BACK_AFTER;
+        let new = device.answered.is_none();
         device.answered = Some(now);
         device.missed = 0;
         // One without a cable comes and goes, and has no place to find.
-        if back && device.answer != Answer::Slow {
+        if (back || new) && device.answer != Answer::Slow {
             self.stirred = true;
         }
     }
@@ -270,7 +301,9 @@ impl Network {
     }
 
     /// Whom `watcher` times: those that measure, the gateway, then what was
-    /// met lately, what answered last time first.
+    /// met lately: what answered last time first, and what never answered
+    /// after what is known, so that addresses nobody answers at take the turn
+    /// of no device.
     fn targets(&self, watcher: Watcher, now: u64) -> Vec<Ipv4Addr> {
         let own = self.seen.get(&watcher).map(|one| one.seat.hardware);
         let watch: BTreeSet<MacAddr> = self.seen.values().map(|one| one.seat.hardware).collect();
@@ -286,7 +319,12 @@ impl Network {
             } else if Some(one.hardware) == gateway {
                 1
             } else {
-                2 + one.missed.min(MISSED)
+                let known = if one.answered.is_some() {
+                    0
+                } else {
+                    MISSED + 1
+                };
+                2 + known + one.missed.min(MISSED)
             };
             (part, one.hardware)
         });

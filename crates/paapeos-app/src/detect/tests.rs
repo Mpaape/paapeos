@@ -3,9 +3,11 @@
 use super::*;
 use crate::events::Bus;
 use paapeos_core::detect::invented::Layout;
-use paapeos_core::detect::report::{Announced, Answer, Burst, Kind, Medium};
+use paapeos_core::detect::report::{Announced, Answer, Burst, Kind, Medium, Neighbour};
+use paapeos_core::detect::MacAddr;
 use paapeos_core::ports::{EventLog, ManualClock};
 use paapeos_store::MemoryStore;
+use std::net::Ipv4Addr;
 
 /// The machines of the invented network that run an agent.
 const AGENTS: [&str; 5] = ["desk", "alfa", "beta", "gama", "vault"];
@@ -17,6 +19,12 @@ struct Lab {
     layout: Layout,
     /// A device that is in the tables and answers nothing.
     gone: Option<&'static str>,
+    /// A device that answers two of the machines in a way of its own.
+    odd: Option<&'static str>,
+    /// What every machine has in its table besides the devices.
+    strangers: Vec<Neighbour>,
+    /// Whom the last round timed.
+    asked: Vec<Ipv4Addr>,
     echoes: usize,
 }
 
@@ -34,6 +42,9 @@ impl Lab {
             clock,
             layout,
             gone: None,
+            odd: None,
+            strangers: Vec::new(),
+            asked: Vec::new(),
             echoes: 0,
         }
     }
@@ -49,10 +60,12 @@ impl Lab {
     }
 
     fn look(&self, name: &str) -> NetworkReport {
+        let mut neighbours = self.layout.neighbours(name);
+        neighbours.extend(&self.strangers);
         NetworkReport {
             look: Some(Look {
                 seat: Some(self.layout.seat(name)),
-                neighbours: self.layout.neighbours(name),
+                neighbours,
             }),
             result: None,
         }
@@ -71,6 +84,15 @@ impl Lab {
             let turn = self.detector.hear(&caller, Some(self.look(name))).await;
             let Some(turn) = turn else { continue };
             let seed = self.clock.now_unix();
+            if turn.decks > 0 {
+                self.asked.clone_from(&turn.targets);
+            }
+            // Later the larger the echo, as no place on a tree would make it.
+            let later: u32 = match name {
+                "alfa" => 60,
+                "gama" => 45,
+                _ => 0,
+            };
             let times = turn.targets.iter().filter_map(|at| self.layout.at(*at));
             let bursts: Vec<_> = times
                 .map(|to| {
@@ -80,6 +102,13 @@ impl Lab {
                             address: burst.address,
                             ..Burst::default()
                         };
+                    }
+                    if self.odd == Some(to) {
+                        for (size, times) in burst.sizes.iter().zip(&mut burst.times) {
+                            // In tenths of a microsecond, for 1400 bytes.
+                            let more = later * u32::from(*size) / 140;
+                            times.iter_mut().for_each(|one| *one += more);
+                        }
                     }
                     if turn.decks == 0 && burst.answer == Answer::Timed {
                         burst.answer = Answer::Heard;
@@ -401,4 +430,104 @@ async fn the_server_alone_says_who_is_there_and_never_where() {
     assert!(network.points.is_empty());
     let beta = lab.device("beta").await;
     assert!(beta.present && beta.place == Place::Unknown(Why::Side));
+}
+
+/// An address of the network that no device of it has, and an interface
+/// that is nobody's.
+fn stranger(address: u8, interface: [u8; 2]) -> Neighbour {
+    Neighbour {
+        address: Ipv4Addr::new(192, 0, 2, address),
+        hardware: MacAddr::new(0, 0, 0, 1, interface[0], interface[1]),
+    }
+}
+
+#[tokio::test]
+async fn one_device_that_answers_as_it_likes_is_not_placed_and_the_others_are() {
+    let mut lab = Lab::new(Layout::two_switches().with("printer", "hall")).await;
+    lab.odd = Some("printer");
+    lab.minutes(45).await;
+    let printer = lab.device("printer").await;
+    assert!(printer.present, "{printer:?}");
+    assert_eq!(printer.place, Place::Unknown(Why::Misfit), "{printer:?}");
+    // The others stand where they are, and none of them is said to be with it.
+    let network = lab.network().await;
+    assert!(network.points.len() == 2 && network.points[1].switch);
+    let alfa = lab.device("alfa").await;
+    let Place::At { point, with, apart } = alfa.place else {
+        panic!("{alfa:?}")
+    };
+    assert_eq!(point, 1);
+    assert!(with.contains(&"beta".to_string()), "{with:?}");
+    let named = |all: &[String]| all.iter().any(|one| one == "Upstairs");
+    assert!(!named(&with) && !named(&apart), "{with:?} {apart:?}");
+    // Once it answers as the others do, it is placed as they are.
+    lab.odd = None;
+    lab.minutes(8 * 60).await;
+    let printer = lab.device("printer").await;
+    assert!(matches!(printer.place, Place::At { .. }), "{printer:?}");
+    assert!(lab.told().await.is_empty(), "nothing moved");
+}
+
+/// A minute in which every machine has forty addresses in its table that no
+/// device has, under interfaces it never saw, all of them before the
+/// printer's.
+async fn flooded(lab: &mut Lab, minute: u8) {
+    lab.strangers = (0..40u8)
+        .map(|at| stranger(215 + at, [minute, at]))
+        .collect();
+    lab.minutes(1).await;
+}
+
+#[tokio::test]
+async fn addresses_that_nobody_answers_at_fill_no_store_and_take_no_turn() {
+    let mut lab = Lab::new(Layout::two_switches().with("printer", "hall")).await;
+    lab.minutes(25).await;
+    // Somebody fills the tables of the machines while the network is new.
+    for minute in 0..40 {
+        flooded(&mut lab, minute).await;
+    }
+    let kept = {
+        let networks = lab.detector.networks.lock().await;
+        let mut kept = networks.values().map(|one| one.kept().devices.len());
+        kept.next().unwrap_or(0)
+    };
+    assert_eq!(kept, network::DEVICES_KEPT);
+    // Every device was timed in the last round, and all of them are placed.
+    let printer = lab.layout.address("printer");
+    assert!(lab.asked.contains(&printer), "{:?}", lab.asked);
+    let network = lab.network().await;
+    assert_eq!(network.devices.len(), 7, "{network:?}");
+    assert_eq!(network.points.len(), 2);
+    assert!(matches!(
+        lab.device("printer").await.place,
+        Place::At { .. }
+    ));
+    // A network that is known is not timed again for them: only the small
+    // echoes that ask who answers go on.
+    lab.echoes = 0;
+    for minute in 40..100 {
+        flooded(&mut lab, minute).await;
+    }
+    assert!(lab.echoes < 5_000, "{}", lab.echoes);
+}
+
+#[tokio::test]
+async fn an_address_is_of_the_device_met_there_last() {
+    let mut lab = Lab::new(Layout::two_switches().with("printer", "hall")).await;
+    lab.minutes(45).await;
+    let address = lab.layout.address("printer");
+    let at = |network: &SeenNetwork| {
+        let devices = network.devices.iter();
+        devices.filter(|one| one.address == address).count()
+    };
+    assert_eq!(at(&lab.network().await), 1);
+    // The printer is taken away, and something else is lent its address:
+    // it answers no echo, and the printer is not shown there any more.
+    lab.layout = lab.layout.clone().without("printer");
+    lab.strangers = vec![Neighbour {
+        address,
+        hardware: MacAddr::new(0, 0, 0, 1, 0, 1),
+    }];
+    lab.minutes(2).await;
+    assert_eq!(at(&lab.network().await), 0);
 }
