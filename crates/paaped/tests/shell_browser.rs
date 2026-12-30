@@ -3869,11 +3869,16 @@ fn a_figure_moves_to_its_next_reading_and_a_screen_opens_from_what_was_touched()
     browser.key("Escape", 27, 0);
     shows(browser, "Máquinas");
     assert_eq!(browser.eval(focused), "gama");
+    // The state of something changed meanwhile, and the home was drawn anew
+    // under the window: its way back still leads to the icon.
+    browser.eval("paapeosShell.redraw().then(() => true)");
     browser.key("Escape", 27, 0);
     let left = "!document.querySelector('#wins>*') && !motion.running";
     browser.wait_for("the home", left);
     assert_eq!(
-        browser.eval(&format!("document.activeElement === {tile}")),
+        browser.eval(&format!(
+            "document.activeElement === {tile} || document.activeElement.outerHTML.slice(0, 160)"
+        )),
         true
     );
     assert_eq!(
