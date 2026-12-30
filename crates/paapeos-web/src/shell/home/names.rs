@@ -1,8 +1,11 @@
 //! What things are called on the home: their keys, their short names, the
 //! words that find them, and when two names or two addresses are of one thing.
 
+use super::{is_service, Item};
 use paapeos_core::model::Module;
-use paapeos_core::service::ServiceInfo;
+use paapeos_core::service::{ServiceInfo, ServiceStatus};
+use std::collections::{BTreeMap, BTreeSet};
+use url::Url;
 
 /// A key made of a name: lowercase letters, digits and `-`.
 pub(crate) fn slug(text: &str) -> String {
@@ -79,13 +82,66 @@ pub(super) fn is_called(service: &ServiceInfo, link: &str) -> bool {
     !link.is_empty() && (link == slug(&service.name) || link == slug(&service.id))
 }
 
-/// The host and the port of an address, whatever its scheme: two programs of
-/// one machine differ by the port.
-pub(super) fn site(url: &str) -> Option<&str> {
-    let (_, rest) = url.split_once("://")?;
-    let site = rest.split(['/', '?', '#']).next()?.rsplit('@').next()?;
-    let bare = [":80", ":443"]
-        .iter()
-        .find_map(|port| site.strip_suffix(port));
-    Some(bare.unwrap_or(site)).filter(|site| !site.is_empty())
+/// Where a program answers, whatever the scheme: two of one machine differ by
+/// the port, and two behind one name by the path.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(super) struct Address {
+    host: String,
+    port: Option<u16>,
+    path: String,
+}
+
+impl Address {
+    pub(super) fn of(url: &str) -> Option<Address> {
+        let url = Url::parse(url).ok()?;
+        Some(Address {
+            host: url.host_str()?.to_lowercase(),
+            port: url.port().filter(|port| !matches!(port, 80 | 443)),
+            path: url.path().trim_matches('/').to_string(),
+        })
+    }
+
+    /// Whether both are of one program: the same address, or a page of it
+    /// when it has a path of its own. Under a bare name there may be many.
+    pub(super) fn is(&self, other: &Address) -> bool {
+        let under = |whole: &str, part: &str| {
+            let rest = part.strip_prefix(whole);
+            !whole.is_empty() && rest.is_some_and(|rest| rest.starts_with('/'))
+        };
+        self.host == other.host
+            && self.port == other.port
+            && (self.path == other.path
+                || under(&self.path, &other.path)
+                || under(&other.path, &self.path))
+    }
+}
+
+/// Whether two addresses that are known are of one program.
+pub(super) fn both(one: Option<&Address>, other: Option<&Address>) -> bool {
+    one.zip(other).is_some_and(|(one, other)| one.is(other))
+}
+
+/// Of the services with one name, each says which it is: the machine it runs
+/// on when that tells them apart, else its id.
+pub(super) fn tell_apart(items: &mut [Item], services: &[ServiceStatus]) {
+    let mut by_name: BTreeMap<String, Vec<(usize, &ServiceInfo)>> = BTreeMap::new();
+    for status in services {
+        let info = &status.service;
+        if let Some(at) = items.iter().position(|item| is_service(item, &info.id)) {
+            let name = info.name.to_lowercase();
+            by_name.entry(name).or_default().push((at, info));
+        }
+    }
+    for same in by_name.values().filter(|same| same.len() > 1) {
+        let machines: BTreeSet<&str> = same
+            .iter()
+            .filter_map(|(_, info)| info.runs_on.as_deref())
+            .collect();
+        for (at, info) in same {
+            let machine = info.runs_on.as_deref();
+            let which = machine.filter(|_| machines.len() == same.len());
+            let which = which.unwrap_or(&info.id);
+            items[*at].name = format!("{} ({which})", info.name);
+        }
+    }
 }

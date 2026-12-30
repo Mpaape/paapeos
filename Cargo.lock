@@ -4094,6 +4094,7 @@ dependencies = [
  "toml",
  "totp-rs",
  "tower",
+ "url",
 ]
 
 [[package]]
