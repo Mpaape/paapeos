@@ -514,8 +514,11 @@ The Apps page and **Settings**, **Sign-in for applications** say of each entry:
   of that address counts. It is also a finding in **Security**. An address that
   only a cluster reaches (`*.svc`, `*.svc.cluster.local`, the address it gives a
   service) is not on the network: Security lists it apart, under **Only inside
-  the cluster**.
-- **Not verified**: paapeOS did not see it. It needs the
+  the cluster**. paapeOS says so only when the
+  [cluster is one of its services](../reference/adapters.md) and gives that
+  program no other address, such as a load balancer's.
+- **Not verified**: paapeOS did not see it, or could not tell whether the network
+  reaches an address of a cluster. It needs the
   [adapter of your proxy](../reference/adapters.md) to read its routes. A
   cluster `Ingress` and a tunnel do not say where their sign-in is asked, so an
   application published by one stays here, also on Kubernetes with the objects

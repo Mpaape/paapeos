@@ -90,7 +90,9 @@ device, and what each person may open.
    person's own device is answered: one that signed in with their name and
    password, or was let in for them. A program that acts for somebody is not,
    because the application would take it for the person; there the page opens in
-   the system's browser.
+   the system's browser. So does it when the application sends its window to a
+   server that the device knows by another address, or when the window kept no
+   cookie: one that has shown nothing does not stay empty.
 8. **Sessions are answered from memory, exactly.** A page of an application is
    many files, each asked about. The server keeps every session in memory, and
    each write goes to the state store and to the memory in one turn, to its end
@@ -116,13 +118,21 @@ what was seen, and is one of three words for each entry:
   asks (`identity_headers`) believes whoever reaches it, so for it any answer
   of its own address counts, also a sign-in page. It is said only of an address
   that the network reaches. One of a cluster's own (`*.svc`,
-  `*.svc.cluster.local`, or the address that the cluster gives a service) is
-  reached by what runs in the cluster alone: it does not decide the word, and
-  Security and the settings say it apart, with a correction that is optional.
+  `*.svc.cluster.local`, or the address that the cluster gives a service) may be
+  reached by what runs in the cluster alone. The name does not show it: the same
+  service may have a load balancer, a port of every machine or an address its
+  owner wrote, another service may give the same programs one of these, and a
+  proxy may lead there by another host. So the cluster is asked, for the port of
+  the address. When it says that nothing else leads there, the address does not
+  decide the word, and Security and the settings say it apart, with a correction
+  that is optional. When something does, it is open on the network.
 - **Not verified.** Everything else: no proxy adapter, a host no adapter has, a
   source of routes that did not answer, a route that asks another server, a
   route from a tunnel or a cluster Ingress whose check cannot be read, or an own
-  address that was not asked.
+  address that was not asked. So is an address of a cluster that could not be
+  judged: the cluster was not read, does not know the service, sends it to an
+  address outside (no selector, `ExternalName`), or answers there to this server,
+  which does not run in it. When it lets in, Security lists it under "Not known".
 
 10. **A route asks this server only when the proxy asks about the request it
     holds.** The adapters report the address each forward authentication asks.

@@ -35,7 +35,10 @@ tables, with the volumes and the DNS names of the whole server in one list.
    app too, and the operator's word wins over the manifest: the app stands where `place` says, also out of a section that
    would hold it, `hidden` included, and its icon opens the site. The icon keeps the figure and the first number of the
    app's own screen. A link at that host without a `place` changes nothing: an address that is known says where a thing
-   answers, not where a person wants it. The site opens as any other does: in a new tab of a browser, in a window of
+   answers, not where a person wants it. Of several pages at that host the app is the one with the shortest path, and the
+   others are links of their own. A name is less than an address: a link called as the app is, and put with a `place` at
+   another host than the app's, is another program, and says its host beside its name. Who is told of the site is who the
+   rule of the app lets in, whatever a rule of the link says, because the sign-in asks the app's. The site opens as any other does: in a new tab of a browser, in a window of
    its own in the applications for a computer and a phone. It is not put in a frame of the shell. That would need the
    shell to let other hosts in, and each application to let itself be framed, which ends their protection against
    a page drawn over them.

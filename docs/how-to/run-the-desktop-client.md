@@ -158,8 +158,8 @@ browser, and so does a link inside a service's window that leaves that
 service. An application behind [the server's
 sign-in](put-apps-behind-the-same-provider.md#way-2-forward-authentication-at-the-reverse-proxy)
 opens signed in as you, when you signed in here with your name and password or
-the device was let in for you; else it opens in your browser. Declare it with its
-`https://` address. Any other service's own sign-in is its own: its window keeps its
+the device was let in for you; else it opens in your browser. It also does when the
+client knows the server by another address than `server.public_url`. Any other service's own sign-in is its own: its window keeps its
 cookies, and paapeOS's credential is never sent to it.
 
 A service's window has no address bar. paapeOS asks for your password in one

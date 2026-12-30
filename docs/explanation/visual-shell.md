@@ -303,6 +303,7 @@ household = "open"
 ```
 
 Without the `place`, the app stays in its section and opens its screen in paapeOS.
+Another page of the same host, declared with a longer path, is a link of its own.
 How the sign-in of an application stands is said in Security and in Settings, and
 not on its icon.
 
