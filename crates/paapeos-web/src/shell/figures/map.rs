@@ -308,12 +308,12 @@ fn as_f64(count: usize) -> f64 {
 
 /// The line from what a thing hangs from: whole for a cable, thin for the
 /// air, in pieces when nobody told how it is joined or it does not answer.
-fn joined(spot: &Spot, from: Place, to: Place, frame: Frame, round: Round) -> String {
+fn joined(spot: &Spot, from: Place, to: Place, frame: Frame, via: Round) -> String {
     let path = if frame == Frame::Wide {
         let (x0, y0) = (from.x + from.w, from.middle());
         // To a card of the second column it passes between two lines of the
         // first, and comes down before its own.
-        let (x1, y1) = round.unwrap_or((to.x, to.middle()));
+        let (x1, y1) = via.unwrap_or((to.x, to.middle()));
         let half = f64::midpoint(x0, x1);
         let reach = format!(
             "M{} {}C{h} {} {h} {} {} {}",
@@ -325,7 +325,7 @@ fn joined(spot: &Spot, from: Place, to: Place, frame: Frame, round: Round) -> St
             f2(y1),
             h = f2(half),
         );
-        match round {
+        match via {
             Some(_) => format!(
                 "{reach}H{}V{}H{}",
                 f2(to.x - 13.0),
@@ -367,7 +367,7 @@ fn joined(spot: &Spot, from: Place, to: Place, frame: Frame, round: Round) -> St
         ..Type::default()
     };
     // Beside the line that comes down to a card of the second column.
-    let before = if round.is_some() { 19.0 } else { 8.0 };
+    let before = if via.is_some() { 19.0 } else { 8.0 };
     drawn + &text(to.x - before, to.middle() - 7.0, &cut(label, 10), how)
 }
 
