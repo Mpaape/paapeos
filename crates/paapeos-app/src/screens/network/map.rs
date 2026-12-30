@@ -84,9 +84,18 @@ fn what_of(role: Option<&str>) -> What {
 
 /// Interfaces of the machine's own inside, whose address nobody dials.
 fn inner(interface: &str) -> bool {
-    ["lo", "docker", "br-", "veth", "cni", "flannel", "virbr"]
-        .iter()
-        .any(|start| interface.starts_with(start))
+    [
+        "lo",
+        "docker",
+        "br-",
+        "veth",
+        "cni",
+        "flannel",
+        "virbr",
+        "vEthernet",
+    ]
+    .iter()
+    .any(|start| interface.starts_with(start))
 }
 
 /// The addresses of each machine, and the machine of each address.
@@ -448,10 +457,19 @@ fn build(src: &Sources<'_>, names: [String; 3]) -> Map {
         });
         all.out.spots.push(spot);
     }
-    let answers = |one: &&&Device| all.health(one) == Health::Up;
-    let answering = all.machines.values().filter(answers).count();
-    all.out.answering = answering;
-    all.out.machines = count;
+    // What only joins the others is no machine to count.
+    let own = |one: &&&Device| {
+        let what = what_of(one.role.as_deref());
+        matches!(what, What::Machine | What::Storage)
+    };
+    let counted: Vec<Health> = all
+        .machines
+        .values()
+        .filter(own)
+        .map(|one| all.health(one))
+        .collect();
+    all.out.machines = counted.len();
+    all.out.answering = counted.iter().filter(|one| **one == Health::Up).count();
     all.out.homeless = homeless;
     all.out
 }

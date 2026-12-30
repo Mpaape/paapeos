@@ -295,7 +295,7 @@ fn words_of(module: Module) -> Vec<String> {
         Module::Code => "git repository repositorio",
         Module::Agents => "ai ia assistant assistente asistente",
         Module::Infra => "infrastructure infraestrutura infraestructura server servidor cluster workload node cpu memory memoria",
-        Module::Pool => "machine maquina task tarefa tarea",
+        Module::Pool => "pool machine maquina task tarefa tarea",
         Module::Storage => "disk disco volume nas backup zfs",
         Module::Networking => {
             "connectivity conectividade conectividad speed velocidade velocidad banda bandwidth port porta puerto ping latencia latency"
@@ -305,7 +305,7 @@ fn words_of(module: Module) -> Vec<String> {
             "security seguridad seguranca https certificate certificado reach tunnel trust"
         }
         Module::Monitoring => "monitoring monitoramento monitoreo alert alerta metric metrica check",
-        Module::Ml => "ai ia model modelo llm",
+        Module::Ml => "machine learning aprendizaje ai ia model modelo llm",
         Module::Vault => "password senha contrasena secret",
         _ => "",
     };

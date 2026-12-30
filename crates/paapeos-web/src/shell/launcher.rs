@@ -5,22 +5,41 @@
 //! focus and searches.
 
 use super::folder;
-use super::home::{Home, Stand, TOOLS};
+use super::home::{Home, Item, Open, Stand, TOOLS};
 use super::icons::line;
 use super::page::{app, place, sign_out, PageInput, Tx};
 use maud::{html, Html};
-use paapeos_core::shell::launcher::Shelf;
+use paapeos_core::model::Module;
+use paapeos_core::shell::launcher::{rank, Shelf};
 
-/// One shelf: its name, its places in the order of the sections, and `last`.
+/// What stands on `shelf`: in the order of the sections, and the system in
+/// its own, with the settings last.
+pub(super) fn places(home: &Home, shelf: Shelf) -> Vec<&Item> {
+    let on = home.items.iter().filter(|i| i.stand == Stand::On(shelf));
+    let mut places: Vec<&Item> = on.collect();
+    if shelf == Shelf::System {
+        places.sort_by_key(|item| {
+            let module = match item.open {
+                Open::Module(module) => Some(module),
+                Open::Network(_) => Some(Module::Network),
+                _ => None,
+            };
+            (item.open == Open::Settings, rank(module))
+        });
+    }
+    places
+}
+
+/// One shelf: its name, its places, and `last`.
 fn shelf(tx: &Tx<'_>, home: &Home, shelf: Shelf, last: &Html) -> Html {
-    let places = || home.items.iter().filter(|i| i.stand == Stand::On(shelf));
+    let places = places(home, shelf);
     let name = tx.t(&format!("shell.{shelf}"));
     html! {
-        @if places().next().is_some() {
+        @if !places.is_empty() {
             section class="shelf" data-shelf=(shelf.slug()) aria-label=(name) {
                 h3 { (name) }
                 div class="grid" {
-                    @for item in places() { (place(tx, item, "gi")) }
+                    @for item in places { (place(tx, item, "gi")) }
                     (last)
                 }
             }
@@ -33,7 +52,7 @@ fn shelf(tx: &Tx<'_>, home: &Home, shelf: Shelf, last: &Html) -> Html {
 fn head(tx: &Tx<'_>, home: &Home) -> Html {
     let ask = tx.t("shell.search_placeholder");
     let tools = folder::count(home);
-    let shown = |shelf| home.items.iter().any(|i| i.stand == Stand::On(shelf));
+    let shown = |shelf| !places(home, shelf).is_empty();
     html! {
         header class="lp-top" {
             h2 { (tx.t("shell.all_apps")) }
@@ -61,7 +80,7 @@ fn head(tx: &Tx<'_>, home: &Home) -> Html {
 /// The templates: what the launcher shows, and what only the search does.
 pub(super) fn draw(tx: &Tx<'_>, input: &PageInput<'_>) -> Html {
     let home = input.home;
-    let found = |item: &&super::home::Item| {
+    let found = |item: &&Item| {
         let shown =
             item.is_place() || item.is_tool() || item.key == TOOLS && folder::count(home) > 0;
         !shown && item.stand != Stand::Same

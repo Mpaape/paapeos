@@ -749,7 +749,7 @@
         SHELL.within = null;
         if (SHELL.carry) { SHELL.carry = false; if (SHELL.dropStep) SHELL.dropStep(); }
       };
-      if (/^(module|app):/.test(app.dataset.open)) SHELL.passage(tileIn(app), go); else go();
+      if (/^(module|app|network):/.test(app.dataset.open)) SHELL.passage(tileIn(app), go); else go();
       return;
     }
   });
@@ -1468,12 +1468,13 @@
      on the line of its heading on a computer. A detail (`over`) stands over its
      list and has none. */
   function appScreen(frame, sc, ctx, over) {
-    const places = placeBar(frame, ctx), bar = over ? null : places;
+    /* the network says its name over its tabs, which stand there on a phone too */
+    const places = placeBar(frame, ctx), bar = over ? null : places, net = !!bar && ctx.key === NET;
     const out = h('div', { class: 'scr place' }), flow = h('div', { class: 'pflow' });
     const foot = h('div', { class: 'pf' }), act = h('div', { class: 'pact' });
     const blocks = (sc.blocks || []).slice(1);
     const lead = blocks[0] && blocks[0].type === 'hero';
-    out.append(h('div', { class: 'ph' }, lead ? null : h('h2', { class: 'h1' }, sc.title), bar && !S.phone() ? bar : null), flow);
+    out.append(h('div', { class: 'ph' }, lead && !net ? null : h('h2', { class: 'h1' + (net ? ' vh' : '') }, sc.title), bar && (net || !S.phone()) ? bar : null), flow);
     let main = false, drawn = 0;
     for (const b of blocks) {
       if (b && b.type === 'main') { main = !act.childNodes.length; continue; }
@@ -1487,7 +1488,7 @@
     if (drawn > 1) flow.classList.add('pcols');
     if (!blocks.length && S.failures()) flow.append(h('p', { class: 'note' }, S.failures().empty));
     if (act.childNodes.length) foot.append(act);
-    if (bar && S.phone()) foot.append(bar);
+    if (bar && !net && S.phone()) foot.append(bar);
     if (foot.childNodes.length) out.append(foot);
     return out;
   }
@@ -1518,7 +1519,7 @@
       if (!open && !to) return;
       if (!to && within(open, ctx, part)) return;
       const go = () => to ? openPlace(JSON.parse(to), ctx) : S.open(open, null, part);
-      if (!to && !/^(module|app):/.test(open)) { go(); return; }
+      if (!to && !/^(module|app|network):/.test(open)) { go(); return; }
       const at = placeOn(part);
       S.passage(box, go, { at: () => at });
     };
@@ -1841,7 +1842,7 @@
       if (at >= 0 && tapesOf(resp)[at]) tapesOf(resp)[at].focus({ preventScroll: true });
     };
     const node = h('div', { class: 'scr fr' },
-      h('header', { class: 'cab' }, !phone && back, h('h2', { class: 'h' + (bar ? ' vh' : sc.title.length > (phone ? 22 : 14) ? ' long' : '') }, sc.title), bar),
+      h('header', { class: 'cab' }, !phone && back, h('h2', { class: 'h' + (bar && win.key !== NET ? ' vh' : sc.title.length > (phone ? 22 : 14) ? ' long' : '') }, bar && win.key === NET ? frame.name : sc.title), bar),
       figure(drawn, win, win.going || (here && here.target), sc.module, old, says),
       said || resp, foot, trays);
     return one ? passes(node, win) : node;
@@ -2186,6 +2187,9 @@
     if (v.over || win.body.firstChild !== v.node || win.body.childNodes.length > 1) area(win).replaceChildren(v.node);
     // A place that did not come leaves the bar at the one still shown.
     markBar(win, (under(win) || v).target);
+    // A tab further on in a bar that slides is brought in sight.
+    const tab = win.key === NET && win.body.querySelector('.pbar [aria-current]');
+    if (tab) tab.parentNode.scrollLeft = tab.offsetLeft - (tab.parentNode.clientWidth - tab.offsetWidth) / 2;
     const head = dress(win, v);
     if (v.over) {
       if (head) { head.id = head.id || 'd-' + Math.random().toString(36).slice(2); win.box.box.removeAttribute('aria-label'); win.box.box.setAttribute('aria-labelledby', head.id); }
@@ -2538,7 +2542,9 @@
       const top = 70 + (cascade % 5) * 26;
       el.style.top = top + 'px';
       el.style.maxHeight = `calc(100% - ${top + 112}px)`;
-      cascade++;
+      // The network takes the width there is, whichever of its tabs is read.
+      if (key === NET) Object.assign(el.style, { width: o.width - 48 + 'px', left: '24px', top: '60px', height: 'calc(100% - 172px)', maxHeight: 'none' });
+      else cascade++;
     } else if (S.carry) S.carry = false;
     else if (S.pushStep) S.pushStep();
     W.set(key, win);

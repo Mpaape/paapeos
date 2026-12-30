@@ -577,6 +577,26 @@ pub fn media(tx: &Texts, data: &Media, followed: &[Option<Vec<Followed>>]) -> Sc
     tx.screen(Module::Media, blocks)
 }
 
+/// The places inside the media (ADR 92) for a reader who has them: films and
+/// series, and what was asked for.
+#[must_use]
+pub fn media_places(tx: &Texts, titles: bool, requests: bool) -> Option<Block> {
+    let place = |key: &str, icon: &str, target: Target| Card {
+        title: tx.t(key),
+        icon: Some(icon.to_string()),
+        target: Some(target),
+        ..Card::default()
+    };
+    let titles = titles.then(|| place("titles.title", "media", Target::MediaHome));
+    let requests = requests.then(|| place("requests.title", "requests", Target::MediaRequests));
+    let cards: Vec<Card> = titles.into_iter().chain(requests).collect();
+    (!cards.is_empty()).then(|| Block::Cards {
+        title: String::new(),
+        style: CardStyle::Row,
+        cards,
+    })
+}
+
 /// `3725` seconds as `1h 02m`.
 fn duration(seconds: u64) -> String {
     let minutes = seconds / 60;

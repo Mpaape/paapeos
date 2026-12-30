@@ -372,7 +372,7 @@ fn leaf(spot: &Spot, place: Place, words: &Words) -> (String, String) {
     };
     out += &text(x + 54.0, level, &written, name(15.0, Anchor::Start));
     if let Some(state) = State::of(spot.state) {
-        let end = x + 54.0 + length(&written, 15.0) + 16.0;
+        let end = x + 54.0 + length(&written, 15.5) + 13.0;
         out += &mark(end, level - 5.0, state, 7.5);
     }
     if !address.is_empty() {
@@ -442,7 +442,7 @@ fn row(spot: &Spot, place: Place) -> String {
     };
     out += &text(x + 50.0, level, &written, name(15.5, Anchor::Start));
     if let Some(state) = State::of(spot.state) {
-        let after = x + 50.0 + length(&written, 15.5) + 16.0;
+        let after = x + 50.0 + length(&written, 16.0) + 13.0;
         out += &mark(after, level - 5.0, state, 8.0);
     }
     if let Some(address) = &spot.address {

@@ -2038,6 +2038,11 @@ impl Service {
             };
         }
         let mut screen = self.module_screen(module, tx).await;
+        if module == Module::Media {
+            let (titles, requests) = (self.has_titles(tx.asker), self.has_requests(tx.asker));
+            let places = screens::media_places(tx, titles, requests);
+            screen.blocks.splice(0..0, places);
+        }
         if let Some(apps) = &self.apps {
             screen.blocks.extend(apps.module_blocks(module, tx).await);
         }
