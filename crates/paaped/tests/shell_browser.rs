@@ -5578,6 +5578,17 @@ fn each_application_says_how_its_sign_in_stands() {
                     serde_json::json!(marks.map(|(_, words)| words))
                 ));
                 assert_eq!(worn, "", "an icon says it at {width}");
+                // The app with a site of its own opens it, once, from where
+                // its operator put it, and its link is no second icon.
+                let site = browser.eval(
+                    "[...document.querySelector('#launcher').content.querySelectorAll( \
+                       '[data-shelf=\"everyday\"] [href^=\"https://bookmarks.homelab.example\"]')] \
+                     .map(a => [a.dataset.key, a.getAttribute('href'), a.target, a.rel].join(' ')).join()",
+                );
+                assert_eq!(
+                    site,
+                    "app:bookmarks https://bookmarks.homelab.example/all _blank noopener noreferrer"
+                );
                 assert_eq!(sticking_out(&mut browser), "", "{path} at {width}");
                 continue;
             }

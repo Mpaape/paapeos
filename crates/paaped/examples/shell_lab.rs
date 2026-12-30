@@ -55,8 +55,8 @@
 //!
 //! With `PAAPEOS_LAB_APP` naming the `host:port` of a running app, an app
 //! may be installed from that address (the browser test installs the bookmarks
-//! example to draw its chart). `PAAPEOS_LAB_DAY` is `busy`, `calm` or
-//! `stopped`: the machines and the services of the day the figures are drawn
+//! example to draw its chart). `PAAPEOS_LAB_DAY` is `busy`, `calm`,
+//! `stopped` or `alike`: the machines and the services of the day the figures are drawn
 //! with (`shell_lab/day.rs`), whose scope may be restarted.
 
 #[path = "shell_lab/day.rs"]
@@ -2021,6 +2021,13 @@ person = "{OPERATOR}"
                  [forward_auth.apps.{id}]\nhost = \"{host}\"\nname = \"{name}\"\nlink = \"{id}\"\n\n"
             ));
         }
+        // The installed app has a site of its own there too, which its
+        // operator put among the things of every day (ADR 92).
+        text.push_str(&format!(
+            "[[apps]]\nname = \"Links\"\nurl = \"https://bookmarks.homelab.example/all\"\nplace = \"everyday\"\n\n\
+             [forward_auth.apps.bookmarks]\nhost = \"bookmarks.homelab.example\"\nname = \"Bookmarks\"\napp = \"bookmarks\"\n\n\
+             [access.apps.bookmarks]\npeople = {{ {OPERATOR} = \"operate\" }}\n\n"
+        ));
         text.push_str(&format!(
             "[[services]]\nid = \"proxy\"\nname = \"Proxy\"\nadapter = \"traefik\"\nurl = {url}\n\n",
             url = at("traefik")
