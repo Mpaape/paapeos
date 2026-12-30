@@ -5319,12 +5319,14 @@ fn a_network_nobody_described_is_drawn_as_it_measured_itself() {
         let graph = ask(
             browser,
             "GET",
-            "/api/v1/infra/topology?layer=physical",
+            "/api/v1/infra/topology?view=physical",
             "undefined",
         );
         let links = graph["links"].as_array()?;
         let measured = links.iter().filter(|link| link["source"] == "measured");
-        (measured.count() == 9).then_some(())
+        let count = measured.count();
+        eprintln!("{count} of 9 places are measured");
+        (count == 9).then_some(())
     });
     for (width, height, phone) in [(1440, 900, false), (393, 851, true)] {
         browser.emulate(width, height, phone, true);
