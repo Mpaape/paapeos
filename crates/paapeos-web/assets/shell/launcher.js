@@ -19,6 +19,8 @@
     });
     box = el;
     os.classList.add('launching');
+    /* the name of its button, which the mouse is still on, is not left over it */
+    $$('body > .tip').forEach(tip => tip.remove());
     wire(el, from);
     (el.querySelector('.shelf .gi') || el.querySelector('input')).focus({ preventScroll: true });
   };
