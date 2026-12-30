@@ -66,9 +66,8 @@ impl Apply for Fake {
     }
     /// As a start does, for an adapter this build does not have.
     fn check(&self, merged: &toml::Table) -> Result<(), String> {
-        let gone = |id: &str| {
-            service_in(merged, id).is_some_and(|service| service.adapter == "gone")
-        };
+        let gone =
+            |id: &str| service_in(merged, id).is_some_and(|service| service.adapter == "gone");
         match ["films", "shared"].into_iter().find(|id| gone(id)) {
             Some(id) => Err(format!("services.{id}: unknown adapter \"gone\"")),
             None => Ok(()),
