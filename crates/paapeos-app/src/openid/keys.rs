@@ -91,9 +91,11 @@ impl Keys {
                 None => Vec::new(),
             },
         };
+        // One that a clock which was ahead made would sign until that time
+        // comes, and a month more.
         let signs = keys
             .first()
-            .is_some_and(|key: &Key| now < key.made.saturating_add(SIGNS_FOR));
+            .is_some_and(|key: &Key| now.abs_diff(key.made) < SIGNS_FOR);
         if !signs {
             let mut next = vec![Key::make(now).await?];
             next.append(&mut keys);

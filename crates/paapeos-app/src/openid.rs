@@ -20,7 +20,7 @@ pub use told::{Person, METHOD_CODE};
 
 use crate::forward_auth::challenge_of;
 use crate::sso::{place_name, Recording, Refusals};
-use kept::{digest, Kept};
+use kept::{digest, within, Kept};
 use keys::Keys;
 use paapeos_core::model::{time, AuditEvent, AuditOutcome};
 use paapeos_core::openid::{Client, OpenIdProvider, Scopes};
@@ -344,7 +344,7 @@ impl OpenId {
         }
         kept.spent = true;
         let grant = kept.grant.clone();
-        if now.saturating_sub(made) > CODE_FOR {
+        if !within(made, now, CODE_FOR) {
             return Err(TokenError::Grant("a code older than a minute"));
         }
         if grant.client != id {
@@ -421,7 +421,7 @@ impl OpenId {
     pub fn reads(&self, token: &str, now: u64) -> Option<Grant> {
         let mut given = self.given();
         let (made, access) = given.access.find(&digest(token), now)?;
-        (now.saturating_sub(made) <= TOKEN_FOR).then(|| access.grant.clone())
+        within(made, now, TOKEN_FOR).then(|| access.grant.clone())
     }
 
     /// Who `person` is, for the application of `grant`.
