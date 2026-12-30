@@ -29,6 +29,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Security
 
 - The key and the recovery codes of two-step verification are shown once. A browser that kept that page in its memory, for whoever goes back to it, no longer shows them again: the page is asked for anew, and says only whether it is on.
+- A remembered browser that was signed out and is opened again with its button is no longer shown the key of two-step verification that waited there: for five minutes after the password, whoever pressed that button could turn it on with a telephone of their own. The password is asked again.
 
 ## [0.21.0] - 2026-12-30
 
