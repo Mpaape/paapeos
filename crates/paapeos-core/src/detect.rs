@@ -15,8 +15,9 @@
 //! of this module keep to it:
 //!
 //! - Two devices are joined **at the same point**, or are not. Never "on the
-//!   same switch": a switch that serves one device alone, or a cable faster
-//!   than 1 Gb/s between two switches, is not seen.
+//!   same switch": a switch that serves one device alone or only devices
+//!   that do not measure, or a cable faster than 1 Gb/s between two switches,
+//!   is not seen.
 //! - How many cables or switches are between two points is never said.
 //! - Nothing is said before three rounds are pooled, nor when the measurements
 //!   do not agree with each other.

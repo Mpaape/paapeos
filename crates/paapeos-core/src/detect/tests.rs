@@ -406,6 +406,69 @@ fn a_cable_that_moves_is_told_once_after_three_new_rounds() {
 }
 
 #[test]
+fn what_becomes_sure_after_a_move_was_told_is_no_second_move() {
+    let layout = Layout::two_switches();
+    let mut memory = Memory::default();
+    assert!(hear(&mut memory, &layout, 0, 6).is_empty());
+    let moved = layout.moved("gama", "hall");
+    let (gama, edge) = (moved.device("gama"), moved.device("edge"));
+    // The router answers nothing while the cable is moved: where the machine
+    // left is sure at once, and that it is with the router only later.
+    let mut told = Vec::new();
+    for seed in 6..9 {
+        let mut round = moved.growths(seed, 1_000 + 600 * seed);
+        round.growths.retain(|one| one.to != edge);
+        told.extend(memory.hear(round));
+    }
+    let [one] = told.as_slice() else {
+        panic!("{told:?}")
+    };
+    assert_eq!(one.device, gama);
+    assert!(one.from.contains(&moved.device("alfa")) && !one.to.contains(&edge));
+    assert!(hear(&mut memory, &moved, 9, 9).is_empty(), "told again");
+    // It is the same move, and is written into it.
+    let [kept] = memory.moves() else {
+        panic!("{:?}", memory.moves())
+    };
+    assert!(kept.device == gama && kept.to.contains(&edge), "{kept:?}");
+}
+
+#[test]
+fn a_device_that_answers_as_if_half_way_hides_no_switch() {
+    let mut layout = Layout::two_switches().with("printer", "hall");
+    layout.places = vec![("hall", None), ("rack", Some(("hall", 36.0)))];
+    let [printer, desk, edge] = ["printer", "desk", "edge"].map(|name| layout.device(name));
+    let mut dice = fastrand::Rng::with_seed(21);
+    for _ in 0..8 {
+        let mut readings = layout.readings(&mut dice, 24);
+        // It answers the desk later the larger the echo, by half of what is
+        // between the two switches: the one edge is read as two, and neither
+        // is sure alone.
+        let own = |one: &&mut Reading| (one.from, one.to) == (desk, printer);
+        for one in readings.iter_mut().filter(own) {
+            one.us += 18.0;
+            one.replicas.iter_mut().for_each(|drawn| *drawn += 18.0);
+        }
+        let fit = fit(&readings);
+        assert!(fit.holds, "{fit:?}");
+        for name in RACK {
+            let machine = layout.device(name);
+            assert_eq!(fit.verdict(machine, desk), Verdict::Apart, "{name}");
+            assert_eq!(fit.verdict(machine, edge), Verdict::Apart, "{name}");
+            assert_ne!(fit.verdict(machine, printer), Verdict::Together);
+        }
+        assert_ne!(fit.verdict(printer, edge), Verdict::Together);
+        // The switch is still drawn, apart from the router.
+        let points = points::of(&fit, Some(edge));
+        assert!(points.len() == 2 && points[1].beyond, "{points:?}");
+        assert!(RACK.iter().all(|name| {
+            let machine = layout.device(name);
+            points[1].joined.contains(&machine) || points[1].near.contains(&machine)
+        }));
+    }
+}
+
+#[test]
 fn a_computer_turned_off_takes_nothing_with_it_and_moves_nothing() {
     let layout = Layout::two_switches();
     let mut memory = Memory::default();

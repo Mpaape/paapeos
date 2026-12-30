@@ -428,11 +428,13 @@ impl Memory {
                 match known {
                     Some(known) if known.together == together => {}
                     Some(known) => {
+                        let was = known.since;
                         known.together = together;
                         known.since = found.at;
                         let moved = if together { no_less } else { no_more };
-                        if moved {
-                            turned.push((*a, *b, together));
+                        let pair = (*a, *b, together);
+                        if moved && !rest_of_a_move(&mut self.moves, pair, was, found.at) {
+                            turned.push(pair);
                         }
                     }
                     None => self.said.push(Said {
@@ -449,6 +451,30 @@ impl Memory {
         self.moves.truncate(MOVES_KEPT);
         moves
     }
+}
+
+/// Whether what turned of a pair of devices is the rest of a move that was
+/// told already: it was last said before that move, and becomes sure only
+/// now. Then it is written into that move, and is no move of its own.
+fn rest_of_a_move(moves: &mut [Move], pair: (MacAddr, MacAddr, bool), was: u64, now: u64) -> bool {
+    let (a, b, together) = pair;
+    let told = moves.iter_mut().find(|one| {
+        let theirs = one.device == a || one.device == b;
+        theirs && one.at > was && now.saturating_sub(one.at) <= STALE
+    });
+    let Some(told) = told else {
+        return false;
+    };
+    let other = if told.device == a { b } else { a };
+    let list = if together {
+        &mut told.to
+    } else {
+        &mut told.from
+    };
+    if !list.contains(&other) {
+        list.push(other);
+    }
+    true
 }
 
 /// Keeps the last growths of each pair only, and none that is stale.

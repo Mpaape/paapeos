@@ -384,7 +384,7 @@ pub fn fit(readings: &[Reading]) -> Fit {
         chosen.push(side);
         model = growths.model(&chosen, &growths.values);
     }
-    let edges: Vec<Edge> = chosen
+    let mut edges: Vec<Edge> = chosen
         .iter()
         .zip(&model.edges)
         .map(|(side, (us, weights))| {
@@ -397,6 +397,28 @@ pub fn fit(readings: &[Reading]) -> Fit {
             }
         })
         .collect();
+    // Two edges in a row, neither sure alone, may be sure together: a device
+    // that answers as if it stood half way along an edge cuts it in two. They
+    // are then one edge, and what stands between them has no settled side.
+    let mut spare: Vec<usize> = Vec::new();
+    for one in 0..chosen.len() {
+        for other in one + 1..chosen.len() {
+            let taken = spare.contains(&one) || spare.contains(&other);
+            if taken || edges[one].sure || edges[other].sure {
+                continue;
+            }
+            let us = model.edges[one].0 + model.edges[other].0;
+            let both = model.edges[one].1.iter().zip(&model.edges[other].1);
+            let both: Vec<f64> = both.map(|(a, b)| a + b).collect();
+            let error = growths.error(&both);
+            if us - SURE * error.hypot(2.0 * EDGE_BIAS) > HALF {
+                let (a, b) = (chosen[one], chosen[other]);
+                unsettled |= if a & b == 0 { all & !(a | b) } else { a ^ b };
+                (edges[one].us, edges[one].error, edges[one].sure) = (us, error, true);
+                spare.push(other);
+            }
+        }
+    }
     let freedom = as_f64(readings.len().saturating_sub(model.basis.len()));
     let most = freedom + 3.0 * (2.0 * freedom).sqrt() + 1e-6;
     let holds = model.squared <= most;
@@ -429,6 +451,11 @@ pub fn fit(readings: &[Reading]) -> Fit {
             (a, b) if a == b => Verdict::Unseen,
             (a, b) => verdict(a, b),
         })
+        .collect();
+    let edges = edges.into_iter().enumerate();
+    let edges: Vec<Edge> = edges
+        .filter(|(at, _)| !spare.contains(at))
+        .map(|(_, edge)| edge)
         .collect();
     Fit {
         verdicts,
@@ -477,7 +504,9 @@ fn hidden(growths: &Growths, model: &Model, chosen: &[Side]) -> Vec<Option<f64>>
 /// or all of them when there is no such one.
 #[must_use]
 pub fn disagrees(known: &Fit, readings: &[Reading]) -> Option<BTreeSet<MacAddr>> {
-    let in_it = |one: &MacAddr| known.devices.binary_search(one).is_ok();
+    // One whose side is not settled stands nowhere that a round could deny.
+    let in_it =
+        |one: &MacAddr| known.devices.binary_search(one).is_ok() && !known.unsettled.contains(one);
     let readings: Vec<Reading> = readings
         .iter()
         .filter(|one| in_it(&one.from) && in_it(&one.to))
