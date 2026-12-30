@@ -133,7 +133,9 @@ pub(crate) fn draw(
         y += answer(pen, area, said, screen) + 1;
     }
     let day = data.areas.iter().find_map(|area| match &*area.figure {
-        Figure::Day { now, slots, spans } => Some((*now, slots.clone(), spans.clone())),
+        Figure::Day {
+            now, slots, spans, ..
+        } => Some((*now, slots.clone(), spans.clone())),
         _ => None,
     });
     if let Some((now, slots, spans)) = day.filter(|_| screen.height >= 20) {

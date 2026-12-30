@@ -346,12 +346,14 @@ async fn an_address_only_the_cluster_reaches_is_a_note_and_no_concern() {
             asker: &paapeos_core::people::NOBODY,
         };
         let screen = security::overview(&tx, &view);
-        let Block::Hero { health, .. } = &screen.blocks[0] else {
+        let answer = |block: &&Block| matches!(block, Block::Hero { .. });
+        let Some(Block::Hero { health, .. }) = screen.blocks.iter().find(answer) else {
             panic!("{screen:?}");
         };
-        // What could not be judged is never said to be as declared.
+        // What could not be judged is never said to be as declared; what is
+        // open is to look at, as every other thing of the place is.
         let wanted = match state {
-            SignInState::Beside => Health::Down,
+            SignInState::Beside => Health::Degraded,
             _ => Health::Unknown,
         };
         assert_eq!(*health, wanted);

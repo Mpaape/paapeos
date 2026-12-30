@@ -5,7 +5,7 @@ use super::svg::{area, circle, f2, line, INK, NIGHT, SOFT, WARN};
 use paapeos_core::model::Health;
 
 /// The "×" of what has stopped.
-const STOP: &str = "#ff6b78";
+pub(super) const STOP: &str = "#ff6b78";
 /// The disc under it, dark on any ground.
 const DISC: &str = "#1b0a14";
 

@@ -77,8 +77,16 @@ names = { en = "Study", es = "Estudio", pt = "Estudo" }
 
     // The section shows the person's own decks.
     let screen: Screen = lab.viewer.get("api/v1/sections/study/apps").await.unwrap();
+    let column = |block: &Block| {
+        let found = serde_json::to_value(block).unwrap();
+        found["figure"]["kind"] == "decks" && found["figure"]["decks"][0]["name"] == "Castellano B1"
+    };
+    assert!(screen.blocks.iter().any(column), "{screen:?}");
     assert!(
-        matches!(&screen.blocks[0], Block::Hero { .. }),
+        screen
+            .blocks
+            .iter()
+            .any(|block| matches!(block, Block::Hero { .. })),
         "{screen:?}"
     );
     let theirs: Screen = lab

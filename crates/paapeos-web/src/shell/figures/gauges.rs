@@ -16,15 +16,18 @@ use paapeos_core::presentation::ui::Target;
 const SEVERAL: usize = 8;
 /// How far past the rim a blade may go.
 const FAR: f64 = 1.22;
+/// The radius of the middle, of that of the whole.
+const HUB: f64 = 0.24;
+/// The size of a name, and the width of one of its characters.
+const NAME: f64 = 15.0;
+const CHAR: f64 = NAME * 0.62;
+/// The most characters of a name with room on both sides.
+const LONG: usize = 26;
+/// The least characters that stay of the end of a name whose beginning is
+/// cut, which others have too.
+const TAIL: usize = 6;
 /// How far from the middle what a thing opens grows from.
 const ORIGIN: f64 = 95.0;
-/// The size of a name, and how much of it a letter takes at most.
-const SIZE: f64 = 15.0;
-const LETTER: f64 = SIZE * 0.62;
-/// What is left between a name and the edge of the box.
-const EDGE: f64 = 6.0;
-/// The least angle between a name and the next thing.
-const WITHIN: f64 = 6.0;
 const SIGNS: [Measure; 3] = [Measure::Processor, Measure::Memory, Measure::Disk];
 
 /// Where the drawing stands, and how much of it is written.
@@ -34,9 +37,10 @@ pub(super) struct Turn {
     pub(super) r: f64,
     /// The most characters of a name.
     pub(super) name: usize,
-    /// Whether the signs of the measures stand over the first thing.
+    /// Whether the names keep within the box on every side, and the signs of
+    /// the measures stand over the first thing.
     pub(super) alone: bool,
-    /// How far to the right a name may go.
+    /// The width of the box: how far to the right a name may go.
     pub(super) wide: f64,
     /// The one that is open.
     pub(super) chosen: Option<usize>,
@@ -67,6 +71,64 @@ impl Turn {
     }
 }
 
+impl Turn {
+    /// The things that are named, by their place among `things`, and the
+    /// characters each has room for: from where its name begins to the edge.
+    fn named(&self, things: &[Gauged]) -> Vec<(usize, usize)> {
+        let count = things.len();
+        let some =
+            |(_, thing): &(usize, &Gauged)| Turn::few(count) || State::of(thing.state).is_some();
+        let room = |(at, thing): (usize, &Gauged)| {
+            let (from, to) = Turn::span(at, count);
+            let middle = f64::midpoint(from, to);
+            let (x, _) = polar(self.cx, self.cy, self.away(at, thing, count), middle);
+            let units = match side(middle) {
+                Anchor::Start => self.wide - 6.0 - x,
+                // Beside another figure only that one is in the way.
+                _ if !self.alone => return (at, self.name),
+                Anchor::End => x - 6.0,
+                Anchor::Middle => 2.0 * (x - 6.0).min(self.wide - 6.0 - x),
+            };
+            (at, ((units / CHAR).max(3.0) as usize).min(self.name))
+        };
+        things.iter().enumerate().filter(some).map(room).collect()
+    }
+
+    /// How far from the middle the name of `thing` begins: beyond the signs
+    /// of the measures, and beyond what breaks the rim there.
+    fn away(&self, at: usize, thing: &Gauged, count: usize) -> f64 {
+        let few = Turn::few(count);
+        let signs = at == 0 && few && self.alone;
+        let known = thing.values.iter().flatten().map(far);
+        let most = match State::of(thing.state) {
+            Some(State::Stopped | State::NoReading) => 0.0,
+            _ => known.fold(0.0, f64::max),
+        };
+        let long = self.reach(most);
+        let beyond = if long > self.r {
+            long + 4.0 - self.r
+        } else {
+            0.0
+        };
+        self.r + if signs { 30.0 } else { 16.0 } + beyond
+    }
+
+    /// How long a blade of `share` of its limit is.
+    fn reach(&self, share: f64) -> f64 {
+        let hub = self.r * HUB;
+        hub + (self.r - hub) * share.clamp(0.02, FAR)
+    }
+}
+
+/// On which side of its place a name at `angle` stands.
+fn side(angle: f64) -> Anchor {
+    match angle.to_radians().sin() {
+        sin if sin > 0.35 => Anchor::Start,
+        sin if sin < -0.35 => Anchor::End,
+        _ => Anchor::Middle,
+    }
+}
+
 /// `value` of its limit.
 fn far(value: &Reading) -> f64 {
     value.percent / value.limit.filter(|limit| *limit > 0.0).unwrap_or(100.0)
@@ -85,15 +147,27 @@ pub(super) fn paint(measures: &[String], things: &[Gauged], frame: Frame, words:
     if frame == Frame::Mini {
         return document(frame, &small(things, (cx, cy)), "");
     }
-    let turn = Turn {
+    let mut turn = Turn {
         cx,
         cy,
         r,
-        name: 11,
+        name: LONG,
         alone: true,
         wide: f64::from(frame.size().0),
         chosen: None,
     };
+    // As large as the names at its sides leave it: they are outside the rim,
+    // whole where the least it may be has the room.
+    let whole = |turn: &Turn| {
+        let named = turn.named(things);
+        named
+            .iter()
+            .all(|(at, room)| things[*at].name.chars().count().min(LONG) <= *room)
+    };
+    while !whole(&turn) && turn.r > r * 0.76 {
+        // By fives: the numbers of its paths stay short.
+        turn.r -= 5.0;
+    }
     let drawing = turbine(&mut Ids::default(), measures.len(), things, &turn);
     document(frame, &drawing, &controls(measures, things, &turn, words))
 }
@@ -117,7 +191,7 @@ fn small(things: &[Gauged], (cx, cy): (f64, f64)) -> String {
 /// The drawing. The same things give the same elements in the same order.
 pub(super) fn turbine(ids: &mut Ids, measures: usize, things: &[Gauged], turn: &Turn) -> String {
     let Turn { cx, cy, r, .. } = *turn;
-    let (count, hub) = (things.len(), r * 0.24);
+    let (count, hub) = (things.len(), r * HUB);
     let few = Turn::few(count);
     let mut out = halo(cx, cy, r, 0.8);
     out += &dark(ids, (cx, cy, r), if count == 0 { 0.2 } else { 0.1 });
@@ -127,6 +201,22 @@ pub(super) fn turbine(ids: &mut Ids, measures: usize, things: &[Gauged], turn: &
     }
     let (mut blades, mut past) = (String::new(), String::new());
     let (mut top, mut names) = (String::new(), String::new());
+    let named = turn.named(things);
+    // Those without a name are there all the same: one that begins as they
+    // do is told from them too.
+    let silent = |at: &usize| !named.iter().any(|(named, _)| named == at);
+    let others: Vec<&str> = (0..count)
+        .filter(silent)
+        .map(|at| things[at].name.as_str())
+        .collect();
+    let short = labels_among(
+        &named
+            .iter()
+            .map(|(at, room)| (things[*at].name.as_str(), *room))
+            .collect::<Vec<_>>(),
+        &others,
+    );
+    let mut short = named.iter().map(|(at, _)| *at).zip(short).peekable();
     let mut rim = String::new();
     if few && turn.alone && measures == SIGNS.len() {
         let (from, to) = Turn::span(0, count);
@@ -140,8 +230,6 @@ pub(super) fn turbine(ids: &mut Ids, measures: usize, things: &[Gauged], turn: &
         let (from, to) = Turn::span(at, count);
         let (middle, gap) = ((from + to) / 2.0, Turn::gap(count) / 2.0);
         let state = State::of(thing.state);
-        // How far past the rim it goes, for its name to stand beyond it.
-        let mut beyond = 0.0;
         if state == Some(State::Stopped) {
             let more = (gap - 0.4).max(0.0);
             let night = sector(cx, cy, hub, r + 2.0, from - more, to + more);
@@ -159,11 +247,10 @@ pub(super) fn turbine(ids: &mut Ids, measures: usize, things: &[Gauged], turn: &
                     out += &hollow((cx, cy), (hub, r), (start, end));
                     continue;
                 };
-                let long = hub + (r - hub) * far(value).clamp(0.02, FAR);
+                let long = turn.reach(far(value));
                 blades += &sector(cx, cy, hub, long.min(r - 1.0), start, end);
                 if long > r {
                     past += &hatch(&sector(cx, cy, r + 2.5, long + 4.0, start, end));
-                    beyond = f64::max(beyond, long + 4.0 - r);
                 }
             }
         }
@@ -186,10 +273,9 @@ pub(super) fn turbine(ids: &mut Ids, measures: usize, things: &[Gauged], turn: &
             }
             _ => {}
         }
-        if few || state.is_some() {
-            let signs = at == 0 && few && turn.alone;
-            let away = r + if signs { 30.0 } else { 16.0 } + beyond;
-            names += &name(things, at, turn, away, (from, to));
+        if let Some((_, short)) = short.next_if(|(named, _)| *named == at) {
+            let place = polar(cx, cy, turn.away(at, thing, count), middle);
+            names += &name(&short, turn, place, middle, state);
         }
         if turn.chosen == Some(at) {
             let more = (gap - 1.0).max(0.0);
@@ -225,77 +311,15 @@ fn hollow((cx, cy): (f64, f64), (hub, r): (f64, f64), (from, to): (f64, f64)) ->
     area(&ground, NIGHT, "") + &line(&edge, SOFT, 1.5, r#"stroke-dasharray="6 6""#)
 }
 
-/// How many letters of a name find room at `angle`, `away` from the middle:
-/// between there and the edge of the box, on the side it is written to.
-fn room(turn: &Turn, away: f64, angle: f64) -> usize {
-    let x = turn.cx + away * angle.to_radians().sin();
-    let wide = match side(angle) {
-        Anchor::Start => turn.wide - EDGE - x,
-        Anchor::End => x - EDGE,
-        Anchor::Middle => turn.wide - 2.0 * EDGE,
-    };
-    (wide / LETTER).max(0.0) as usize
-}
-
-/// To which side a name at `angle` is written.
-fn side(angle: f64) -> Anchor {
-    match angle.to_radians().sin() {
-        sin if sin > 0.35 => Anchor::Start,
-        sin if sin < -0.35 => Anchor::End,
-        _ => Anchor::Middle,
-    }
-}
-
-/// The angle of a name of `long` letters beside what is its own from `from`
-/// to `to`: the middle of it, or as near as there is room for the whole name
-/// outside the rim; without any, where there is most.
-fn stands(turn: &Turn, away: f64, (from, to): (f64, f64), long: usize) -> f64 {
-    let middle = (from + to) / 2.0;
-    let far = ((to - from) / 2.0 - WITHIN).max(0.0) as u32;
-    // Upwards first: from the middle of the right side that is back.
-    let up = if middle.to_radians().sin() < 0.0 {
-        1.0
-    } else {
-        -1.0
-    };
-    let mut best = (room(turn, away, middle), middle);
-    for step in 0..=far {
-        for way in [up, -up] {
-            let angle = middle + way * f64::from(step);
-            let room = room(turn, away, angle);
-            if room >= long {
-                return angle;
-            }
-            if room > best.0 {
-                best = (room, angle);
-            }
-        }
-    }
-    best.1
-}
-
-/// The name of the thing at `at`, level, outside the rim and `away` from the
-/// middle, within the box and never over the drawing.
-fn name(things: &[Gauged], at: usize, turn: &Turn, away: f64, own: (f64, f64)) -> String {
-    let thing = &things[at];
-    let long = thing.name.chars().count().min(turn.name);
-    let angle = stands(turn, away, own, long);
-    let mut most = room(turn, away, angle);
-    if !Turn::few(things.len()) {
-        // Of many there is no more place than its blade: it goes over the
-        // rim, as far as the marks.
-        most = most.max(room(turn, turn.r * MARKS, angle));
-    }
-    let most = most.clamp(LEAST, turn.name);
-    let others = things.iter().map(|other| other.name.as_str());
-    let written = told_apart(&thing.name, others, most);
-    let wide = written.chars().count() as f64 * LETTER;
-    let (x, y) = polar(turn.cx, turn.cy, away, angle);
+/// The name of a thing, level, outside the rim at `angle`, within the box.
+fn name(short: &str, turn: &Turn, (x, y): (f64, f64), angle: f64, state: Option<State>) -> String {
+    let wide = short.chars().count() as f64 * CHAR;
     let anchor = side(angle);
     let x = match anchor {
-        Anchor::End => x.max(wide + EDGE),
-        Anchor::Start => x.min(turn.wide - EDGE - wide),
-        Anchor::Middle => x.clamp(wide / 2.0 + EDGE, turn.wide - EDGE - wide / 2.0),
+        Anchor::Start => x.min(turn.wide - 6.0 - wide),
+        _ if !turn.alone => x,
+        Anchor::End => x.max(wide + 6.0),
+        Anchor::Middle => x.clamp(wide / 2.0 + 6.0, turn.wide - 6.0 - wide / 2.0),
     };
     let level = match angle.to_radians().cos() {
         cos if cos > 0.5 => -2.0,
@@ -303,9 +327,9 @@ fn name(things: &[Gauged], at: usize, turn: &Turn, away: f64, own: (f64, f64)) -
         _ => 5.0,
     };
     let how = Type {
-        size: SIZE,
+        size: NAME,
         anchor,
-        colour: if State::of(thing.state) == Some(State::Attention) {
+        colour: if state == Some(State::Attention) {
             WARN
         } else {
             INK
@@ -313,47 +337,62 @@ fn name(things: &[Gauged], at: usize, turn: &Turn, away: f64, own: (f64, f64)) -
         name: true,
         ..Type::default()
     };
-    text(x, y + level, &written, how)
+    text(x, y + level, short, how)
 }
 
-/// The fewest letters a name is cut to.
-const LEAST: usize = 3;
-/// How far from the middle, of the radius, no mark reaches.
-const MARKS: f64 = 0.9;
+/// Each name in at most as many characters as it has room for. Where names of
+/// one beginning do not fit, the beginning is what is cut, at the same place
+/// in all of them, since what tells them apart is their end; one alone is cut
+/// at its end. No two that differ are written the same.
+pub(super) fn labels(names: &[(&str, usize)]) -> Vec<String> {
+    labels_among(names, &[])
+}
 
-/// `name` in at most `most` characters: its beginning, or, when another of
-/// `names` begins the same, what is its own with as much of the beginning as
-/// there is room for, so that no two of them read alike.
-fn told_apart<'a>(name: &str, names: impl Iterator<Item = &'a str>, most: usize) -> String {
-    let letters: Vec<char> = name.chars().collect();
-    if letters.len() <= most {
-        return name.to_string();
+/// The same among `others`, which are there and are not written: a name that
+/// begins as one of them does keeps its end as well.
+pub(super) fn labels_among(names: &[(&str, usize)], others: &[&str]) -> Vec<String> {
+    let long = |(name, room): &(&str, usize)| name.chars().count() > *room;
+    // The characters two names have in common, from the first.
+    let common = |a: &str, b: &str| a.chars().zip(b.chars()).take_while(|(a, b)| a == b).count();
+    let mut out: Vec<String> = names.iter().map(|(name, _)| (*name).to_string()).collect();
+    for (at, one) in names.iter().enumerate().filter(|(_, one)| long(one)) {
+        let (name, room) = *one;
+        let family = names
+            .iter()
+            .filter(|other| long(other))
+            .map(|other| other.0)
+            .chain(others.iter().copied())
+            .filter(|other| *other != name && common(name, other) >= 2)
+            .map(|other| (common(name, other), other));
+        let family: Vec<_> = family.collect();
+        out[at] = match family.iter().map(|(common, _)| *common).min() {
+            None => cut(name, room),
+            Some(shared) => {
+                let least = family
+                    .iter()
+                    .map(|(_, other)| other.chars().count())
+                    .chain([name.chars().count()])
+                    .min()
+                    .unwrap_or_default();
+                let count = name.chars().count();
+                let from = shared.min(least.saturating_sub(TAIL));
+                let from = from.max((count + 1).saturating_sub(room)).max(1);
+                format!("\u{2026}{}", name.chars().skip(from).collect::<String>())
+            }
+        };
     }
-    let alike = |other: &str| {
-        let both = letters.iter().zip(other.chars());
-        both.take_while(|(one, other)| **one == *other).count()
-    };
-    let alike = names.filter(|other| *other != name).map(alike).max();
-    // The first letter that no other has there.
-    let own = alike.unwrap_or(0).min(letters.len() - 1);
-    if own + 1 < most {
-        return cut(name, most);
-    }
-    // From the word it is in, else from its number, else from it.
-    let word = letters[..=own].iter().rposition(|c| !c.is_alphanumeric());
-    let digits = letters[..own].iter().rev();
-    let number = own - digits.take_while(|c| c.is_ascii_digit()).count();
-    for from in [word.unwrap_or(0), number, own] {
-        let end = letters.len() - from;
-        if end + 2 <= most {
-            let begins: String = letters[..most - 1 - end].iter().collect();
-            let begins = begins.trim_end_matches(|c: char| !c.is_alphanumeric());
-            let end: String = letters[from..].iter().collect();
-            return format!("{begins}\u{2026}{end}");
+    // Names that differ only where they were cut: by their place in the list.
+    for at in 0..out.len() {
+        let same = |other: usize| out[other] == out[at] && names[other].0 != names[at].0;
+        if (0..out.len()).any(|other| other != at && same(other)) {
+            out[at] = format!(
+                "{} {}",
+                at + 1,
+                cut(&out[at], names[at].1.saturating_sub(2).max(2))
+            );
         }
     }
-    let end: String = letters[own..].iter().collect();
-    format!("\u{2026}{}", cut(&end, most - 1))
+    out
 }
 
 /// `name` in at most `most` characters, the last an ellipsis when it was cut.

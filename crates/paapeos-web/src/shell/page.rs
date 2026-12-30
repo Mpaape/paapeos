@@ -162,6 +162,19 @@ pub(super) fn href(open: &Open) -> (String, bool) {
     }
 }
 
+/// The places that say what is being read while they are, by the id of their
+/// module or section: those with a text `shell.reading.<id>`.
+fn reading(i18n: &I18n, lang: Lang) -> BTreeMap<&'static str, String> {
+    let own = ["updates", "projects", "study"];
+    let ids = Module::ALL.iter().map(|module| module.slug()).chain(own);
+    ids.filter_map(|id| {
+        let key = format!("shell.reading.{id}");
+        i18n.has(lang, &key)
+            .then(|| (id, i18n.t(lang, &key).to_string()))
+    })
+    .collect()
+}
+
 /// What a button at the foot of a screen says on a narrow telephone, by what
 /// it says elsewhere: the texts that have a `<key>.short`. Any other button is
 /// cut at its first word.
@@ -448,6 +461,9 @@ pub(crate) fn render(input: &PageInput<'_>) -> Html {
         ("open_list", "figure.open_list"),
         ("see_all", "figure.see_all"),
         ("choose_measure", "figure.choose_measure"),
+        ("details", "figure.details"),
+        ("more_options", "shell.more_options"),
+        ("installed", "apps.installed"),
         ("read_failed", "shell.read_failed"),
         ("notice", "shell.notice"),
         ("choose_notices", "notices.open"),
@@ -648,6 +664,9 @@ pub(crate) fn render(input: &PageInput<'_>) -> Html {
         "texts": texts,
         "short": short_forms(input.i18n, input.lang),
         "wide": super::figures::WIDE,
+        // Of the programs behind the lab, for who reads it.
+        "logos": input.lab.then(super::icons::logos).unwrap_or_default(),
+        "reading": reading(input.i18n, input.lang),
         "actions": actions,
         "kept": input.kept,
         "centre": input.centre,

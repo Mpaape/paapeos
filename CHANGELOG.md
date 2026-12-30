@@ -20,6 +20,37 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Other devices** on the map counts the devices that answer and have no place on the drawing. Without a measurement it counts the DHCP leases, as before.
 - The figure `map` has the joint `measured` and the kinds `point`, `printer`, `media`, `console` and `phone`. A program that does not know them reads a cable and a machine.
 - **Breaking (Rust API):** `HeartbeatRequest` has the field `network`, and `HeartbeatResponse` has `wants_network` and `measure`. An older agent or server works as before.
+## [0.25.0] - 2026-12-30
+
+Storage, security, updates, tasks, media, agents, models, the vault, code,
+projects and study are drawn: each answers one question with one figure, uses
+its whole window, and says what is empty, off or still being read.
+
+### Added
+
+- **Storage, Security, Updates and Tasks open on a drawing** ([ADR 88](docs/adr/0088-one-figure-a-screen.md)), as the machines do, and no longer on tables: the pools filled as far as they are in use, with their disks; the services by how far each can be reached from, with a beam where one goes beyond what was declared; how much is behind, as the phase of the moon, with the step of the update that runs; what the scheduler has given out of each machine. The answer stands beside it, and the lists are rows, one step behind on a phone.
+- `within` and the reach `vpn` in the [figure](docs/reference/blocks.md#figure) `reach`, `free` in what a provider of `queue` offers, a second `main` button on a screen of the core, and `section` in `GET /shell/figure`.
+- **Media, Agents, Models, Vault, Code and Projects open on a drawing** ([ADR 88](docs/adr/0088-one-figure-a-screen.md)): what plays, or is to go on with, on a stage of its own picture, with what is arriving and the covers of what was added lately; an agent a disc, with the mark of its program and what it is for; the models packed by how much each takes; the last day of the vault, with each time it did not answer cut out of it; a bar for each of the last thirty days of the code, and the repositories by when they changed; a lane a project, by the steps of its milestone, with a flag for each issue that waits for you.
+- The [figure](docs/reference/blocks.md#figure) `board`, `since` and `program` in `day`, `note`, `value` and `opens` in the agents of `workers`, and `program` in the hosts of `GET /api/v1/code`.
+- **Study with decks opens on a drawing too**: a column a deck, as tall as what is due in it today and lit as far as it was answered, the number of cards left, one button into the review, and a row a deck in place of the table. `GET /api/v1/study` says of each deck how many cards were answered since the day began (`done`, the day of the server, in UTC).
+
+### Changed
+
+- **A place not begun is a sentence and a button**: Study without a deck has one field in place of commands for a terminal, and an app that has only a form opens on what it says, with the form behind its button and what may stay empty under More options. A section that holds one app opens that app, and does not list it again.
+- Media says once that nothing arrives, however many services there are; what is missing, downloading or wrong is one row each, with what it is made of behind it. A project that cannot be read is a hollow lane with the reason, and no longer the headline. Code no longer lists a dash for what a repository does not say.
+- **What is empty, off or being read has a shape**: the place of the drawing, hollow; with a cut and one sentence in your language when what it is read from does not answer, and the program's own words behind Details. A window has its name and its icon at once, and says what is being read.
+- In a list one step behind, the words of a setting and a form to fill in are a row that opens them: Updates no longer has the indexes, the form of a new index and the schedule written out under its rows. A place of an app that only says it has nothing yet is that sentence beside its hollow place.
+- A pool of storage that does not report its size shows what its file systems hold. A server without a pool has its fullest volumes drawn, where the drawing stayed hollow beside the list. In Updates the parts of one thing are one row, and the digests are only on the page of the item. A service whose address only the cluster reaches is not shown as open on the network.
+- **Breaking (Rust API):** the figure's `Reached` has the field `within`, `Provider` the field `free`, and `Extent` the variant `Vpn`.
+
+### Fixed
+
+- Names of machines that begin alike are cut at their beginning, so that no two read the same, and none lies under the mark of attention. The only one named among many keeps what tells it from the others, and beside the figure of one machine no name lies on its scale.
+- Security said "Certificates: None: valid for any site" of an authority without limits: it is a sentence now, as is what it says of a certificate that an address answers with.
+- On a telephone a list one step behind let the answer under it show through, also inside its fields; and the foot of Media stood over the words it covered.
+- In Updates a source that failed is named in words ("What the images hold") and no longer by its key in the configuration, and two programs of one name say under it what tells them apart. A machine too small for a task says of what: "too small in processors: 18 CPU asked, at most 16 CPU".
+- Storage without a pool draws the volume its number is of, with what is past its limit beside it: the number stood beside the drawing of another volume. The disk of a machine drawn first keeps the machine's name whole where "its name · system disk" does not fit.
+- On a telephone the name under a cover that arrives goes on in a second line, where it was cut ("A Requested S…"). With the keyboard, the buttons of Media, Code and Projects are reached before the list under them. In the Graphite and Deep blue themes the number of what is under way in a project has an outline to be read by.
 
 ## [0.24.0] - 2026-12-30
 
@@ -1369,7 +1400,8 @@ Fixes from a review of the sessions and device sign-in before the release:
 - The kind of a provider's error was lost at the edge of the use cases: a failed section held only text. `Section::Failed` now carries a `Failure` (`kind`, `message`), and the JSON of a failed section gains a `kind` field (`timeout`, `unauthorized`, `not_found`, `unreachable`, `invalid`, `unsupported`, `other`) next to `data`, which keeps the message, so existing clients read it as before. `FailureKind::is_transient` tells what may pass if asked again.
 - ZFS pools are counted once, with the space of their datasets; app titles; texts that read well in the singular and the plural.
 
-[Unreleased]: https://github.com/Mpaape/paapeos/compare/v0.24.0...HEAD
+[Unreleased]: https://github.com/Mpaape/paapeos/compare/v0.25.0...HEAD
+[0.25.0]: https://github.com/Mpaape/paapeos/compare/v0.24.0...v0.25.0
 [0.24.0]: https://github.com/Mpaape/paapeos/compare/v0.23.0...v0.24.0
 [0.23.0]: https://github.com/Mpaape/paapeos/compare/v0.22.0...v0.23.0
 [0.22.0]: https://github.com/Mpaape/paapeos/compare/v0.21.0...v0.22.0

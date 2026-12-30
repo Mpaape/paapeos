@@ -216,8 +216,10 @@ pub enum Block {
         places: Vec<PlaceLink>,
     },
     /// The [`Block::Form`] directly after this one is the screen's main
-    /// button (ADR 87), at most one a screen: a front end keeps it in reach.
-    /// One that does not know the mark draws the form where it stands.
+    /// button (ADR 87), at most one a screen of an app: a front end keeps it
+    /// in reach. A screen of the core with a [`Block::Figure`] may mark a
+    /// second one, a lesser button beside it. A front end that does not know
+    /// the mark draws the form where it stands.
     Main,
     /// Days one after another, each done, of rest or without a record
     /// (ADR 87): one series as weeks, Monday first, or up to eight as a line

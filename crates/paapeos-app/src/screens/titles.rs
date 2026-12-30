@@ -108,17 +108,27 @@ fn reached(title: &Title) -> Option<u64> {
 
 /// How long a title that was begun still lasts: `23 min left`.
 fn left(tx: &Texts, title: &Title) -> Option<String> {
-    let whole = title.minutes?.checked_mul(60)?;
-    let minutes = whole
-        .checked_sub(reached(title)?)
-        .filter(|seconds| *seconds > 0)?
-        .div_ceil(60);
+    let minutes = left_minutes(title)?;
     Some(if minutes < 60 {
         tx.count("titles.left_minutes", minutes)
     } else {
         tx.t("titles.left")
             .replace("{time}", &duration(minutes * 60))
     })
+}
+
+/// How many minutes a title that was begun still lasts.
+pub(super) fn left_minutes(title: &Title) -> Option<u64> {
+    let whole = title.minutes?.checked_mul(60)?;
+    let left = whole
+        .checked_sub(reached(title)?)
+        .filter(|seconds| *seconds > 0)?;
+    Some(left.div_ceil(60))
+}
+
+/// The wide picture of a title, for the stage of the media.
+pub(super) fn still_of(source: &str, title: &Title) -> Option<String> {
+    wide(source, title, LARGE)
 }
 
 /// How much of a title that was begun was watched, with `label` beside it.
@@ -170,7 +180,7 @@ fn season_name(tx: &Texts, title: &Title) -> String {
 
 /// What a person calls a title in a row of several: an episode or a season
 /// goes by its series.
-fn known_as(title: &Title) -> &str {
+pub(super) fn known_as(title: &Title) -> &str {
     title.series.as_deref().unwrap_or(&title.title)
 }
 
@@ -213,7 +223,7 @@ fn what(tx: &Texts, title: &Title) -> Option<String> {
 }
 
 /// A title as a poster of a shelf or of a library.
-fn poster(tx: &Texts, source: &str, title: &Title) -> Card {
+pub(super) fn poster(tx: &Texts, source: &str, title: &Title) -> Card {
     Card {
         title: known_as(title).to_owned(),
         subtitle: what(tx, title),

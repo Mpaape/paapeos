@@ -1424,7 +1424,7 @@ async fn figure_route_asks_who_reads() {
     assert_eq!(figure.status, StatusCode::FORBIDDEN);
     assert_eq!((figure.status, figure.body), (screen.status, screen.body));
     // Without a figure, not there, or not told apart: the same words.
-    let none = asked(Some(VIEWER), "module=vault").await;
+    let none = asked(Some(VIEWER), "module=monitoring").await;
     assert_eq!(none.status, StatusCode::NOT_FOUND);
     for query in [
         "",

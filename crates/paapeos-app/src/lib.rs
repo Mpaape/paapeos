@@ -117,6 +117,10 @@ const SAMPLE_AGE: Duration = Duration::from_secs(5);
 const SLOW_TTL: Duration = Duration::from_secs(30);
 /// How many health samples a service's sparkline shows.
 pub const TREND_POINTS: usize = 60;
+
+/// The most samples read for the last day of one service: one every half a
+/// minute, with room to spare.
+const DAY_SAMPLES: usize = 3000;
 /// How many probes or lookups run at the same time.
 pub const PARALLEL: usize = 16;
 
@@ -1351,6 +1355,27 @@ impl Service {
         )
     }
 
+    /// The kind of program the service `id` is: the adapter that reads it.
+    fn program_of(&self, id: &str) -> Option<String> {
+        let service = self.services.iter().find(|service| service.id == id)?;
+        Some(service.adapter.clone())
+    }
+
+    /// What is kept of the vault's health over the last day.
+    async fn vault_kept(&self) -> screens::vault::Kept {
+        let id = self.providers.vault.as_ref().map(|vault| &vault.source);
+        let samples = match id {
+            Some(id) => self.history(id, DAY_SAMPLES).await,
+            None => None,
+        };
+        let samples = samples.and_then(|samples| samples.ready().cloned());
+        screens::vault::Kept::of(
+            time::now_unix(),
+            id.and_then(|id| self.program_of(id)),
+            &samples.unwrap_or_default(),
+        )
+    }
+
     /// Takes one health sample of every service at `unix` seconds and drops
     /// the samples older than the retention. Returns how many were taken.
     ///
@@ -2085,11 +2110,6 @@ impl Service {
             };
         }
         let mut screen = self.module_screen(module, tx).await;
-        if module == Module::Media {
-            let (titles, requests) = (self.has_titles(tx.asker), self.has_requests(tx.asker));
-            let places = screens::media_places(tx, titles, requests);
-            screen.blocks.splice(0..0, places);
-        }
         if let Some(apps) = &self.apps {
             screen.blocks.extend(apps.module_blocks(module, tx).await);
         }
@@ -2109,11 +2129,27 @@ impl Service {
             Module::Overview => screens::overview(tx, &self.overview().await),
             Module::Apps => screens::apps(tx, &self.apps().await),
             Module::Media => {
-                let (media, followed) = tokio::join!(self.media(), self.followed_by_source(tx));
-                screens::media(tx, &media, &followed)
+                let titles = self.has_titles(tx.asker);
+                let home = async {
+                    if titles {
+                        self.media_home(tx.asker).await.ok()
+                    } else {
+                        None
+                    }
+                };
+                let (media, followed, home) =
+                    tokio::join!(self.media(), self.followed_by_source(tx), home);
+                let shown = screens::media::Shown {
+                    media: &media,
+                    followed: &followed,
+                    home: home.as_ref(),
+                    titles,
+                    requests: self.has_requests(tx.asker),
+                };
+                screens::media::media(tx, &shown)
             }
-            Module::Code => screens::code(tx, &self.code().await),
-            Module::Agents => screens::agents(tx, &self.agents().await),
+            Module::Code => screens::code::code(tx, &self.code().await, time::now_unix()),
+            Module::Agents => screens::agents::agents(tx, &self.agents().await),
             Module::Infra => {
                 let restartable = |workload: &Workload| self.restarts(tx.caller, workload);
                 let infra = self.infra().await;
@@ -2142,10 +2178,11 @@ impl Service {
             Module::Security => screens::security::overview(tx, &*self.security().await),
             Module::Networking => screens::networking::screen(tx, &self.networking().await),
             Module::Monitoring => screens::monitoring(tx, &self.monitoring().await),
-            Module::Ml => screens::machine_learning(tx, &self.machine_learning().await),
+            Module::Ml => screens::models::machine_learning(tx, &self.machine_learning().await),
             Module::Vault => {
-                let (vault, services) = tokio::join!(self.vault(), self.services());
-                screens::vault(tx, &vault, &services)
+                let (vault, kept, services) =
+                    tokio::join!(self.vault(), self.vault_kept(), self.services());
+                screens::vault::vault(tx, &vault, &kept, &services)
             }
             Module::Pool => {
                 let data = screens::pool::PoolOverview::load(
@@ -2304,6 +2341,7 @@ impl Service {
         let hosts = join_all(self.providers.code.iter().map(|provider| async move {
             CodeHost {
                 name: provider.name(),
+                program: self.program_of(&provider.source),
                 repositories: section(Some(provider.repositories()), self.limit).await,
             }
         }))

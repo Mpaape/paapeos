@@ -1047,6 +1047,9 @@
   const readIcons = () => drawings || (drawings = fetch('/shell/assets/icons.svg', { credentials: 'same-origin' })
     .then(r => r.ok ? r.text() : Promise.reject()).then(text => new DOMParser().parseFromString(text, 'image/svg+xml')).catch(() => { drawings = null; return null; }));
   function rowIcon(name) {
+    /* a program the shell has the mark of */
+    const logo = Object.hasOwn(S.DATA.logos, name) && S.DATA.logos[name];
+    if (logo) return h('span', { class: 'ic logo sg t-' + logo, 'aria-hidden': 'true' }, h('img', { src: `/shell/logos/${logo}.svg`, alt: '', draggable: 'false' }));
     const el = h('span', { class: 'ic sys sg', 'aria-hidden': 'true' });
     readIcons().then(all => {
       const one = all && (all.getElementById(name) || all.getElementById('neutral'));
@@ -1127,8 +1130,9 @@
     const bad = r.status && r.status.health !== 'up' && r.status;
     const sign = bad ? svgOf('hg', '0 0 24 24') : r.done && svgOf('sg mk-' + r.done, '0 0 24 24', RING, ...MARKS[r.done]);
     if (bad) sign.append(...S.signOf(wordOf(bad.health)));
-    const kids = [h('span', { class: 'rl' }, h('b', {}, r.name), sign, (bad || r.done) && h('span', { class: 'vh' }, bad ? bad.label : T['mark_' + r.done]), r.value && h('em', {}, r.value)), ...r.drawn()];
-    const el = h(r.open || r.rest.length ? 'button' : 'div', { class: 'rw', 'data-kind': r.target && r.target.kind, 'data-open': r.target && r.target.kind === 'machine' && 'machine:' + r.target.machine }, kids);
+    /* one that says more under its name has its mark before it */
+    const kids = [h('span', { class: 'rl' }, r.under || r.tight ? [sign, h('b', {}, r.name)] : [h('b', {}, r.name), sign], (bad || r.done) && h('span', { class: 'vh' }, bad ? bad.label : T['mark_' + r.done]), r.value && h('em', {}, r.value)), r.under && h('span', { class: 'ru' }, r.under), ...r.drawn()];
+    const el = h(r.open || r.rest.length ? 'button' : 'div', { class: 'rw' + (r.under || r.tight ? ' ud' : '') + (r.under && bad ? ' w-' + wordOf(bad.health) : ''), 'data-kind': r.target && r.target.kind, 'data-open': r.target && r.target.kind === 'machine' && 'machine:' + r.target.machine }, kids);
     if (r.rest.length) el.sheet = from => { sheet(win, r.name, [...r.drawn(), ...r.rest.map(one => one())], from); };
     if (r.open || r.rest.length) { el.type = 'button'; el.addEventListener('click', () => (r.open ? r.open(el) : el.sheet(el))); }
     return el;
@@ -1136,13 +1140,20 @@
   function tableRows(b, win) {
     const is = (type, i) => b.rows.some(row => row[i] && row[i].type === type);
     const measured = b.columns.map((_, i) => is('meter', i));
+    /* two rows of one name are told apart: under it each has the first thing that they do not say alike */
+    const said = (row, i) => (row[i] && !['command', 'meter', 'trend'].includes(row[i].type) && cellText(row[i])) || '';
+    const apart = row => {
+      const same = b.rows.filter(other => other !== row && cellText(other[0]) === cellText(row[0]));
+      const at = same.length ? row.findIndex((_, i) => i && said(row, i) && same.some(other => said(other, i) !== said(row, i))) : -1;
+      return at > 0 ? said(row, at) : null;
+    };
     return b.rows.map(row => {
-      const [first, ...cells] = row.map((c, i) => ({ ...c, i })), name = cellText(first), at = (cells.filter(c => c.type === 'text').pop() || {}).i;
+      const [first, ...cells] = row.map((c, i) => ({ ...c, i })), name = cellText(first), under = apart(row), at = (cells.filter(c => c.type === 'text' && c.text !== under).pop() || {}).i;
       const status = cells.find(c => c.type === 'status'), target = first.type === 'open' && first.target;
       const rest = cells.filter(c => plainRow(c) && c.i !== at && !['meter', 'trend', 'command'].includes(c.type) && !(c === status && c.health === 'up'));
       const acts = cells.filter(c => c.type === 'command');
       return drawnRow({
-        name, status, target, value: at && row[at].text, open: target && (() => openPlace(target, win)),
+        name, status, target, under, value: at && row[at].text, open: target && (() => openPlace(target, win)),
         drawn: () => [...cells.filter(c => measured[c.i]).map(c => meter(c.percent, c.label || b.columns[c.i].label, c.limit, c.usual)), ...cells.filter(c => c.type === 'trend').map(c => { const line = trend(c.points, c.label); line.setAttribute('preserveAspectRatio', 'none'); return line; })],
         rest: [rest.length && (() => h('dl', { class: 'rd' }, rest.map(c => h('div', {}, h('dt', {}, b.columns[c.i].label), h('dd', {}, cell(c, win, name)))))), first.type === 'link' && (() => h('p', {}, cell({ ...first, text: T.open }, win))), ...acts.map(c => () => h('div', { class: 'ract' }, command(c.command, c.label, win, name)))].filter(Boolean),
       }, win);
@@ -1154,7 +1165,7 @@
       const goes = c.target ? () => openPlace(c.target, win) : c.module ? el => S.open('module:' + c.module, el, el) : href && (() => window.open(href, '_blank', 'noopener,noreferrer'));
       const said = [c.eyebrow, c.subtitle, ...(c.lines || []), c.footer].filter(Boolean), alone = goes && !act && !link;
       return drawnRow({
-        name: c.title, status: c.status, done: Object.hasOwn(MARKS, c.mark || '') && c.mark, value: c.value, target: c.target, open: alone && goes,
+        name: c.title, status: c.status, done: Object.hasOwn(MARKS, c.mark || '') && c.mark, value: c.value, under: c.subtitle, tight: true, target: c.target, open: alone && goes,
         drawn: () => (c.meters || []).map(m => meter(m.percent, `${m.label}: ${Number.isFinite(m.percent) ? Math.round(m.percent) + '%' : '–'}`, m.limit, m.usual)),
         rest: [covers && (() => covered(c, h('div', {}, cardPicture(c)))), ...said.map(text => () => h('p', { class: 'nt' }, text)),
           link && (() => h('p', {}, h('a', { class: 'lnk', href: link, target: '_blank', rel: 'noopener noreferrer' }, c.action.label))),
@@ -1316,8 +1327,14 @@
     let file = null;
     /* consecutive fields of one group, under its heading */
     let set = null, grouped = null;
+    /* what must be filled in and the first choice are in sight; the others are folded, when there are some of both */
+    const pick = seen.find(field => field.kind.type === 'choice'), far = field => !field.required && !field.error && field !== pick;
+    const folded = b.folds && seen.some(field => !far(field)) && seen.filter(far).length > 1;
+    const rest = folded ? h('details', { class: 'mopt' }, h('summary', {}, h('span', {}, T.more_options), lineSvg('m9 5 7 7-7 7'))) : null;
+    let host = f;
     for (const field of b.fields || []) {
-      const k = field.kind || {};
+      const k = field.kind || {}, into = rest && far(field) && k.type !== 'hidden' ? rest : f;
+      if (into !== host) { host = into; set = null; }
       if (k.type === 'hidden') { f.append(h('input', { type: 'hidden', name: field.name, value: field.value })); continue; }
       const id = 'f-' + Math.random().toString(36).slice(2);
       /* any of a few: one box each, sent as one text */
@@ -1328,7 +1345,7 @@
         const many = h('fieldset', { class: 'many' }, h('legend', {}, field.label), all, boxes.map(([, label]) => label),
           field.hint ? h('small', {}, field.hint) : null, field.error ? h('small', { class: 'err' }, field.error) : null);
         many.addEventListener('change', () => { all.value = boxes.filter(([box]) => box.checked).map(([box]) => box.value).join(','); });
-        set = null; f.append(many); continue;
+        set = null; host.append(many); continue;
       }
       let input, box = null;
       const options = k.options || [];
@@ -1354,11 +1371,12 @@
       if (field.required && !group) input.required = true;
       if (field.error) { input.setAttribute('aria-invalid', 'true'); input.setAttribute('aria-describedby', id + '-e'); }
       if (!field.group) set = null;
-      else if (!set || field.group !== grouped) { set = h('fieldset', {}, h('legend', {}, field.group)); f.append(set); }
+      else if (!set || field.group !== grouped) { set = h('fieldset', {}, h('legend', {}, field.group)); host.append(set); }
       grouped = field.group;
-      (set || f).append(h('div', { class: 'fl' }, group ? h('span', { class: 'lb', id: id + '-l' }, field.label) : h('label', { for: id, id: id + '-l' }, field.label), box || input,
+      (set || host).append(h('div', { class: 'fl' }, group ? h('span', { class: 'lb', id: id + '-l' }, field.label) : h('label', { for: id, id: id + '-l' }, field.label), box || input,
         field.hint ? h('small', {}, field.hint) : null, field.error ? h('small', { class: 'err', id: id + '-e' }, field.error) : null));
     }
+    if (rest) f.append(rest);
     const submit = h('button', { class: 'btn acc', type: 'submit' }, b.submit);
     submit.what = JSON.stringify(b.command);
     if (why && !wrongs) f.append(why);
@@ -1552,10 +1570,20 @@
   const ROOMY = S.ROOMY = 1100;
   /* The figure of the block `b`, drawn by the server: of the place `target`, or of `module`. `old` stands there
      until it is here; `done` is called when nothing of it moves any more. */
-  function figure(b, ctx, target, module, old, done = () => { }) {
-    const wide = ctx && !S.phone() && !ctx.box && ctx.el.clientWidth >= ROOMY && S.DATA.wide.includes(b.figure.kind);
+  function figure(b, ctx, target, module, old, done = () => { }, section = null) {
+    /* one of its machines stands beside a load; a load alone stands beside its list */
+    const alone = b.figure.kind === 'load' && !(b.figure.others || []).length;
+    const wide = ctx && !S.phone() && !ctx.box && ctx.el.clientWidth >= ROOMY && S.DATA.wide.includes(b.figure.kind) && !alone;
     const box = h('figure', { class: 'fig k-' + b.figure.kind + (wide ? ' wide' : ''), role: 'img', 'aria-label': b.summary }, old);
-    const { app, screen, item, machine, measure, tab } = target || {}, of = new URLSearchParams(machine ? { machine } : app ? { app, screen } : tab ? { network: tab } : { module });
+    /* the place of an app with nothing in it: which figure it will have nobody knows */
+    if (b.figure.kind === 'none') {
+      const svg = document.createElementNS(svgNS, 'svg'), hole = document.createElementNS(svgNS, 'path');
+      svg.setAttribute('viewBox', '0 0 390 390'); svg.setAttribute('class', 'waits none'); svg.setAttribute('aria-hidden', 'true');
+      hole.setAttribute('class', 'hole'); hole.setAttribute('d', 'M55 195a140 140 0 1 1 280 0a140 140 0 1 1 -280 0z');
+      svg.append(hole); box.replaceChildren(svg); done(); land();
+      return box;
+    }
+    const { app, screen, item, machine, measure, tab } = target || {}, of = new URLSearchParams(machine ? { machine } : app ? { app, screen } : tab ? { network: tab } : section ? { section } : { module });
     if (item) of.set('item', item);
     if (measure) of.set('measure', measure);
     if (wide) of.set('frame', 'wide');
@@ -1603,9 +1631,10 @@
      machine, the sheet of the row it is, or the list; false for what has a window of its own */
   function within(to, win, part) {
     if (win && to.startsWith('{')) { topView(win).left = to; place(win, JSON.parse(to)); return true; }
-    const [, kind, of] = /^(machine|part|list):?(.*)$/s.exec(to) || [];
+    const [, kind, of] = /^(machine|part|list|go):?(.*)$/s.exec(to) || [];
     if (!kind || !win) return false;
     if (kind === 'machine') other(win, of);
+    else if (kind === 'go') { const row = topView(win).node.querySelectorAll('[data-tray=list] .rw')[of]; if (row) row.click(); }
     else {
       const row = kind === 'part' && topView(win).node.querySelectorAll('[data-tray=list] .rw')[of];
       if (row && row.sheet) row.sheet(part); else stand(win, 'list');
@@ -1791,12 +1820,14 @@
     return h('p', { class: 'val ' + (n > 8 || !/\d/.test(value) ? 'vn' : n > 5 ? 'v3' : n > 3 ? 'v2' : 'v1') }, before && h('small', {}, before), h('span', {}, value), small && h('small', {}, small));
   }
   /* the first rows of a block, and a button for all of them */
-  const ROWS = 8;
-  function capped(el) {
+  const ROWS = 8, LONG = 8, LESS = 3;
+  /* `count`: what its heading says, where a row stands for more than one */
+  function capped(el, most = ROWS, count = 0) {
     for (const list of el.querySelectorAll('tbody,.cards,.rows')) {
-      const rest = [...list.children].slice(ROWS);
-      if (!rest.length) continue;
-      const all = h('button', { class: 'lnk all', type: 'button' }, T.see_all.replace('{count}', ROWS + rest.length));
+      const rest = [...list.children].slice(most);
+      /* a button for one more row would take its room */
+      if (rest.length < (count ? 2 : 1)) continue;
+      const all = h('button', { class: 'lnk all', type: 'button' }, T.see_all.replace('{count}', count || most + rest.length));
       const hide = on => rest.forEach(row => { row.hidden = on; });
       el.whole = () => { hide(false); all.remove(); el.dataset.whole = '1'; };
       all.addEventListener('click', () => { el.whole(); (el.closest('.tray') || el).focus({ preventScroll: true }); });
@@ -1861,37 +1892,89 @@
   function figured(sc, win, was) {
     const blocks = sc.blocks, phone = S.phone(), frame = blocks[0].type === 'places' && blocks[0];
     const drawn = blocks.find(b => b.type === 'figure'), hero = blocks.find(b => b.type === 'hero') || { facts: [], eyebrow: drawn.summary };
-    const act = blocks.find((b, i) => b.type === 'form' && i && blocks[i - 1].type === 'main');
-    const rest = blocks.filter(b => ![frame, drawn, hero, act].includes(b) && b.type !== 'main');
+    /* the main button, and a lesser one beside it */
+    const [act, also] = blocks.filter((b, i) => b.type === 'form' && i && blocks[i - 1].type === 'main');
+    /* an answer without a number: there is nothing yet, or what it is read from does not answer. How to write it in a file
+       is not for a window, and what a program answered is one step behind, by its button */
+    const bare = !hero.facts.length;
+    const aside = b => bare && b.type === 'notice' && ['not_configured', 'failed', 'empty'].includes(b.tone), why = blocks.filter(b => aside(b) && b.tone === 'failed');
+    const rest = blocks.filter(b => ![frame, drawn, hero, act, also].includes(b) && b.type !== 'main' && !aside(b));
+    /* a button to the pages of a program: a card with nothing but that, after the mark of a button */
+    const site = rest.find(b => b.type === 'cards' && (blocks[blocks.indexOf(b) - 1] || {}).type === 'main' && b.cards.length === 1 && b.cards[0].action && safeHref(b.cards[0].action.url));
+    if (site) rest.splice(rest.indexOf(site), 1);
+    const visit = cls => h('a', { class: cls, href: safeHref(site.cards[0].action.url), target: '_blank', rel: 'noopener noreferrer' }, words(site.cards[0].action.label));
+    /* some places have their list in sight: what the services say under the answer, and the covers or the repositories beside it */
+    const kind = drawn.figure.kind, open = SPREAD.includes(kind) ? spread(kind, rest.splice(0), win) : [];
     const here = frame && frame.places.find(p => p.current), places = frame && placeBar(frame, win), bar = here && places, back = backButton(win), facts = hero.facts.slice(0, 2), more = hero.facts.slice(2);
-    const foot = h('div', { class: 'pe' }, phone && back), trays = [];
+    const foot = h('div', { class: 'pe' }, phone && back), trays = [], first = rest.find(b => b.title && (b.rows || b.cards || []).length);
+    /* a list that says itself what it counts, "6 volumes", is called by it; on a phone what only opens a place is then in it */
+    const counts = b => !!b && /^\d/.test(b.title || ''), counted = counts(first);
+    /* rows that only lead somewhere are no things to count: "2 certificados" of two ways to the certificates would be false */
+    const ways2 = b => !!b && !b.rows && b.cards.every(c => c.target && !(c.subtitle || c.value || c.status || c.eyebrow || (c.meters || []).length || (c.lines || []).length));
+    const opens = a => a && a.command.action === 'open' && !a.fields.length;
+    const goes = (a, cls) => {
+      const b = h('button', { class: cls, type: 'button' }, words(a.submit)), to = a.command.target;
+      b.addEventListener('click', () => to.kind === 'module' && to.module === 'services' ? S.services(b) : openPlace(to, win, to.module === sc.module));
+      return b;
+    };
+    const inside = phone && counted ? [act, also].filter(a => a && !a.error && !a.fields.some(f => f.kind.type !== 'hidden')) : [];
     if (rest.length || more.length) {
       /* called by what it counts: "5 máquinas" */
-      const first = rest.find(b => b.title && (b.rows || b.cards || []).length), n = first && (first.rows || first.cards).length;
-      const title = first ? first.title : T.list, label = n > 1 ? n + ' ' + (/^.\p{Ll}/u.test(title) ? title[0].toLowerCase() + title.slice(1) : title) : title;
-      const kids = rest.map(b => {
+      const n = first && (first.rows || first.cards).length;
+      const title = first ? first.title : T.list, next = counted && rest[rest.indexOf(first) + 1];
+      const both = counts(next) && title.length + next.title.length < 26;
+      const label = counted ? title + (phone && both ? ' · ' + next.title : '') : n > 1 && !ways2(first) ? n + ' ' + (/^.\p{Ll}/u.test(title) ? title[0].toLowerCase() + title.slice(1) : title) : title;
+      /* the first list has the room the others leave it */
+      const most = Math.max(4, LONG - rest.filter(b => b !== first && b.cards).reduce((sum, b) => sum + Math.min(LESS, b.cards.length), 0));
+      /* the words of a setting and a form to fill in are no rows: each is one, which opens it */
+      const further = b => !!b.title && ((b.type === 'notice' && b.tone !== 'failed') || (b.type === 'form' && b.fields.some(f => f.kind.type !== 'hidden')));
+      const later = rest.filter(further);
+      const kids = rest.filter(b => !further(b)).map(b => {
         const el = listed(b, win), head = el && b === first && el.querySelector('.bh');
         if (el) leading(b, el);
-        if (head) head.classList.add(title === sc.title ? 'vh' : 'own');
-        return el && capped(el);
+        if (head) head.classList.add(title === sc.title ? 'vh' : label === title || !counted ? 'own' : 'its');
+        return el && capped(el, counted ? (b === first ? most : LESS) : ROWS, counts(b) ? parseInt(b.title, 10) : 0);
       });
+      if (later.length) kids.push(h('section', { class: 'blk' }, h('div', { class: 'rows' }, later.map(b => drawnRow({
+        name: b.title, under: b.type === 'notice' ? b.text : null, tight: true, drawn: () => [],
+        rest: [() => (b.type === 'form' ? form({ ...b, title: '' }, win) : block({ ...b, title: '', text: b.detail || b.text, detail: b.detail ? null : undefined }, win))],
+      }, win)))));
       if (more.length) kids.push(factsOf(more));
+      if (inside.length) {
+        const box = h('div', { class: 'racts' });
+        kids.unshift(box, ...inside.map((a, i) => opens(a) ? (box.append(goes(a, i ? 'btn' : 'btn acc')), null) : form(a, win, box.appendChild(h('div', { class: 'pact' + (i ? ' two' : '') })))));
+      }
+      if (site && phone && counted) kids.unshift(h('div', { class: 'racts' }, visit(act ? 'btn' : 'btn acc')));
       foot.append(opener('list', win, { class: 'lst', 'aria-label': T.open_list.replace('{n} {things}', label) }, h('span', {}, label), lineSvg('m5 15 7-7 7 7')));
       trays.push(tray('list', label, sc.title, kids, win));
     }
     /* sent by its button, or filled in in a sheet of its own */
-    if (act && (act.error || act.fields.some(f => f.kind.type !== 'hidden'))) {
+    let asks = null;
+    if (inside.includes(act)) { /* in its list */ }
+    else if (act && kind === 'decks' && !drawn.figure.decks.length) {
+      /* with nothing here yet its one field is in sight, under the sentence */
+      asks = form({ ...act, title: '' }, win, foot.appendChild(h('div', { class: 'pact' })));
+      asks.classList.add('asks');
+    }
+    else if (opens(act)) foot.append(goes(act, 'btn acc mainb'));
+    else if (act && (act.error || act.fields.some(f => f.kind.type !== 'hidden'))) {
       foot.append(opener('act', win, { class: 'btn acc mainb' }, words(act.submit)));
-      trays.push(tray('act', act.submit, act.title || act.submit, form({ ...act, title: '' }, win), win));
+      trays.push(tray('act', act.submit, act.title || act.submit, form({ ...act, title: '', folds: true }, win), win));
     } else if (act) {
       const pact = foot.appendChild(h('div', { class: 'pact' }));
       trays.push(form(act, win, pact));
     }
+    if (site && !(phone && counted)) foot.append(visit(act ? 'btn two' : 'btn acc mainb'));
+    /* on a phone the lesser ones are words under the sentence */
+    const ways = phone ? h('p', { class: 'ways' }) : foot;
+    if (opens(also) && !inside.includes(also)) ways.append(goes(also, phone ? 'lnk' : 'btn two'));
+    else if (also && !inside.includes(also) && !opens(also)) trays.push(form(also, win, ways.appendChild(h('div', { class: 'pact two' }))));
+    if (why.length) { ways.append(opener('why', win, { class: 'lnk whyb' }, T.details)); trays.push(tray('why', T.details, sc.title, why.map(b => block(b, win)), win)); }
     const one = (win.going || {}).kind === 'machine';
     const old = was && was.querySelector(':scope>.fig>svg'), said = old && was.querySelector(':scope>.resp');
     const resp = h('section', { class: 'resp' },
       facts.length > 1 ? h('div', { class: 'par2' }, facts.map(f => h('div', {}, valueOf(f), h('p', { class: 'nt' }, f.label)))) : facts.map(f => valueOf(f, f.label)),
-      hero.headline && h('h3', { class: 's' }, hero.headline), hero.eyebrow && h('p', { class: 'nt' }, hero.eyebrow), one && tapes(drawn.figure, win));
+      hero.headline && h('h3', { class: 's' }, hero.headline), hero.eyebrow && h('p', { class: 'nt' }, hero.eyebrow), phone && ways.childNodes.length > 0 && ways, asks, one && tapes(drawn.figure, win));
     if (said) said.next = resp;
     /* what was said stays until the figure is at rest; whoever is on one of its tapes stays on that tape */
     const tapesOf = box => [...box.querySelectorAll('.tps button')];
@@ -1901,14 +1984,62 @@
       said.replaceWith(resp);
       if (at >= 0 && tapesOf(resp)[at]) tapesOf(resp)[at].focus({ preventScroll: true });
     };
-    const node = h('div', { class: 'scr fr' },
+    const section = /^s:(.+)/.exec(win.key) || (win.key === 'place:updates' && [0, 'updates']);
+    const node = h('div', { class: 'scr fr' + (open.length ? ' spread s-' + kind : '') + (nothingIn(drawn.figure) ? ' bare0' : '') },
       h('header', { class: 'cab' }, phone ? win.tile.cloneNode(true) : back, h('h2', { class: 'h' + (bar && win.key !== NET ? ' vh' : sc.title.length > (phone ? 22 : 14) ? ' long' : '') }, bar && win.key === NET ? frame.name : sc.title), bar),
-      figure(drawn, win, win.going || (here && here.target), sc.module, old, says),
-      said || resp, foot, trays);
+      figure(drawn, win, win.going || (here && here.target), sc.module, old, says, section && section[1]),
+      /* on a computer the buttons stand over the list that is in sight, and are reached before it */
+      said || resp, phone ? open : foot, phone ? foot : open, trays);
     return one ? passes(node, win) : node;
+  }
+  /* ---------- the places whose list is in sight ---------- */
+  const SPREAD = ['playing', 'trace', 'board'];
+  /* whether a figure holds nothing: its place is drawn hollow */
+  const nothingIn = f => f.kind === 'none' || !(f.title || f.total || f.now || ['things', 'workers', 'decks', 'days', 'points', 'arriving', 'parts', 'pools', 'devices', 'providers', 'nodes', 'spots', 'tasks'].some(k => (f[k] || []).length));
+  /* what stands under the answer, and what stands beside the figure or under it */
+  function spread(kind, blocks, win) {
+    const under = h('div', { class: 'und' }), beside = h('div', { class: 'bes' });
+    const lists = blocks.filter(b => b.type === 'cards' && b.style === 'row');
+    for (const b of blocks) {
+      /* the lanes of a board are its projects already, and say more */
+      if (kind === 'board' && b.type === 'cards' && b.cards.every(c => c.target && c.target.kind === 'project')) continue;
+      const list = lists.includes(b), host = kind === 'trace' ? beside : list ? under : beside;
+      if (kind === 'trace' && list && b.cards.some(c => c.icon)) {
+        const rows = h('div', { class: 'reps' }, b.cards.map(repository));
+        /* the last of several is of long ago: folded, by its title */
+        const far = b === lists[lists.length - 1] && lists.length > 1 && b.cards.length > 3;
+        host.append(far ? h('details', { class: 'blk far' }, h('summary', {}, h('span', {}, b.title), lineSvg('m9 5 7 7-7 7')), rows) : h('section', { class: 'blk' }, heading(b.title), rows));
+        continue;
+      }
+      const el = list ? listed(b, win) : block(b, win);
+      if (el) host.append(list ? capped(el) : el);
+    }
+    return [under, beside].filter(el => el.childNodes.length);
+  }
+  /* a repository: the mark of its host, whose it is, what it is, what is open in it and when it changed */
+  function repository(c) {
+    const [, owner, name] = /^(.+\/)([^/]+)$/.exec(c.title) || [, '', c.title];
+    const href = safeHref(c.url), kids = [c.icon && rowIcon(c.icon), h('span', { class: 'rt' }, h('b', {}, owner && h('i', {}, owner), name), c.subtitle && h('span', {}, c.subtitle)), c.eyebrow && h('span', { class: 'opn' }, c.eyebrow), c.value && h('em', {}, c.value)];
+    return href ? h('a', { class: 'rep', href, target: '_blank', rel: 'noopener noreferrer' }, kids) : h('div', { class: 'rep' }, kids);
+  }
+  /* a place with nothing but a sentence that says so and a form is that sentence, its figure hollow, and the form behind its
+     button; null for any other */
+  function unbegun(sc) {
+    const blocks = sc.blocks || [], frame = blocks[0] && blocks[0].type === 'places' ? [blocks[0]] : [];
+    const [said, act, ...others] = blocks.filter(b => b && !['places', 'main'].includes(b.type));
+    if (!said || others.length || said.type !== 'notice' || said.tone !== 'empty' || said.code || (act && (act.type !== 'form' || act.command.action === 'open'))) return null;
+    /* a few words are said large, as a number is; a sentence is a sentence */
+    const words = said.text.replace(/\.$/, ''), few = words.length <= 24;
+    const hero = { type: 'hero', eyebrow: said.detail || '', headline: few ? '' : words, health: 'up', facts: few ? [{ value: words, label: '' }] : [] };
+    return { ...sc, blocks: [...frame, { type: 'figure', summary: said.text, figure: { kind: 'none' } }, hero, ...(act ? [{ type: 'main' }, act] : [])] };
   }
   function screen(sc, ctx, over, old) {
     const frame = (sc.blocks || [])[0];
+    /* what the one app of a section shows in it says whose it is: its name over it would only say it again */
+    const all = sc.blocks || [], named = all[0] && all[0].type === 'cards' && all[0].title === T.installed && all[0].cards.length === 1 && all[0].cards[0];
+    if (named && all.length > 1 && !named.target && ctx && /^s:/.test(ctx.key)) return screen({ ...sc, blocks: all.slice(1) }, ctx, over, old);
+    const begins = !over && ctx && unbegun(sc);
+    if (begins) return figured(begins, ctx, old);
     if (!over && ctx && (sc.blocks || []).some(b => b.type === 'figure')) return figured(sc, ctx, old);
     if (frame && frame.type === 'places') return appScreen(frame, sc, ctx, over);
     const out = h('div', { class: 'scr' });
@@ -2328,6 +2459,8 @@
     v.node = screen(sc, win, v.over, old);
     win.going = going;
     list(v.node).forEach((el, i) => { if (whole[i] && el.whole) el.whole(); });
+    const folds = v.node.querySelectorAll('details');
+    old.querySelectorAll('details').forEach((el, i) => { if (el.open && folds[i]) folds[i].open = true; });
     // Without what stood open, its step of the phone's history goes too.
     if (stood && topView(win) === v && !stand(win, stood.dataset.tray, true) && S.phone()) S.dropStep();
     v.title = sc.title || v.title;
@@ -2356,12 +2489,25 @@
   const read = (method, path, body) => api(method, path, body, PATIENCE).catch(e => ({ status: 0, body: null, lost: e.name === 'TimeoutError' ? 'slow' : 'unreachable', said: String(e.message || e) }));
   /* nothing asked before may draw in the window any more */
   function settle(win) { clearTimeout(win.again); win.turn = (win.turn || 0) + 1; return win.turn; }
-  function quietLine(win, text) { if (!win.box) win.el.classList.remove('fw'); area(win).replaceChildren(h('p', { class: 'note', role: 'status' }, text)); }
+  /* The place of what is asked for, at once: the name of the window, a hollow disc with an arc that goes round, and what is
+     being read. In a sheet or a panel, the words alone. */
+  function quietLine(win, text) {
+    const line = h('p', { class: 'note', role: 'status' }, text);
+    if (win.box) { area(win).replaceChildren(line); return; }
+    win.el.classList.remove('fw');
+    if (!win.title.textContent && win.name !== win.key) win.title.textContent = win.name;
+    const svg = document.createElementNS(ns, 'svg');
+    svg.setAttribute('viewBox', '0 0 390 390'); svg.setAttribute('class', 'waits'); svg.setAttribute('aria-hidden', 'true');
+    for (const [cls, d] of [['hole', 'M55 195a140 140 0 1 1 280 0a140 140 0 1 1 -280 0z'], ['goes', 'M195 55A140 140 0 0 1 335 195'], ['dot', 'M335 195h.01']]) { const p = document.createElementNS(ns, 'path'); p.setAttribute('class', cls); p.setAttribute('d', d); svg.append(p); }
+    area(win).replaceChildren(svg, line);
+  }
+  /* what is read, in the words of the place when it has some */
+  const reading = win => { const [, own] = /^(?:m|s|place):(.+)/.exec(win.key) || [], { tab } = win.going || {}, id = tab === 'machines' ? 'infra' : own; return (win.views.length < 1 && S.DATA.reading[id]) || T.loading; };
   /* asks, and draws the screen or the failure; `unasked` when the window asks
      again by itself, and what is drawn stays until there is an answer */
   async function fill(win, ask, replace, tries = 0, unasked = false) {
     const turn = settle(win);
-    if (!unasked && !win.keep) quietLine(win, T.loading);
+    if (!unasked && !win.keep) quietLine(win, reading(win));
     const late = unasked ? 0 : setTimeout(() => { if (win.turn === turn && S.failures()) quietLine(win, S.failures().slow); }, SLOW);
     const r = await ask();
     clearTimeout(late);

@@ -51,7 +51,7 @@ pub(super) fn paint(figure: &Figure, frame: Frame, words: &Words) -> String {
         return document(frame, &small(figure), "");
     }
     let place = place(frame);
-    let drawing = whole(&mut ids, figure, place);
+    let drawing = whole(&mut ids, figure, place, words);
     document(frame, &drawing, &controls(figure, place, words))
 }
 
@@ -71,8 +71,8 @@ pub(super) fn beside(
         r: 112.0,
         name: 8,
         alone: false,
-        // The scale round its own figure begins there.
-        wide: cx - r,
+        // The scale round its own figure begins there, with its marks.
+        wide: cx - r - 29.0,
         chosen: Some(at),
     };
     // From the one that is open to its own figure, round the others.
@@ -98,7 +98,7 @@ pub(super) fn beside(
     let drawing = turbine(&mut ids, measures.len(), things, &turn)
         + &line(&way, NOW, 2.0, "")
         + &area(&circle(to, level, 4.0), NOW, "")
-        + &whole(&mut ids, figure, place);
+        + &whole(&mut ids, figure, place, words);
     let parts = controls(figure, place, words);
     let over = things_controls(measures, things, &turn, words)
         + &parts.replace(r#"tabindex="0""#, r#"tabindex="-1""#);
@@ -121,7 +121,7 @@ fn small(figure: &Figure) -> String {
     out
 }
 
-fn whole(ids: &mut Ids, figure: &Figure, place: Place) -> String {
+fn whole(ids: &mut Ids, figure: &Figure, place: Place, words: &Words) -> String {
     let Figure::Load {
         percent,
         limit,
@@ -140,6 +140,13 @@ fn whole(ids: &mut Ids, figure: &Figure, place: Place) -> String {
         let stopped = parts
             .iter()
             .any(|part| State::of(part.state) == Some(State::Stopped));
+        if !parts.is_empty() && !stopped {
+            // What fills it is known, and not out of how much: no scale.
+            return halo(cx, cy, r, 0.8)
+                + &lit(ids, place.whole, None, 1.0)
+                + &filled(parts, place, words)
+                + &line(&circle(cx, cy, r), RIM, 1.8, "");
+        }
         let out = halo(cx, cy, r, 0.3)
             + &dark(ids, place.whole, 0.1)
             + &area(&circle(cx, cy, r), "none", &ring);
@@ -153,7 +160,7 @@ fn whole(ids: &mut Ids, figure: &Figure, place: Place) -> String {
     match history {
         _ if !parts.is_empty() => {
             out += &lit(ids, place.whole, None, 1.0);
-            out += &filled(parts, place);
+            out += &filled(parts, place, words);
         }
         Some(history) => out += &over_time(ids, history, *percent, *limit, place.whole),
         None => out += &lit(ids, place.whole, None, 1.0),
@@ -231,8 +238,9 @@ fn look(shares: &[f64], r: f64) -> Vec<(usize, f64, f64, f64)> {
     Vec::new()
 }
 
-/// A hollow a part.
-fn filled(parts: &[Part], place: Place) -> String {
+/// A hollow a part. The one without a name is all that had no room for a
+/// hollow of its own, and says so.
+fn filled(parts: &[Part], place: Place, words: &Words) -> String {
     let (cx, cy, r) = place.whole;
     let mut out = String::new();
     for (at, x, y, own) in places(parts, r).iter() {
@@ -253,7 +261,11 @@ fn filled(parts: &[Part], place: Place) -> String {
         } else {
             line(&circle(x, y, own), RIM, 1.2, r#"stroke-opacity=".75""#)
         };
-        let name = cut(&part.name, 11);
+        let name = if part.name.is_empty() {
+            words.t("figure.others").to_string()
+        } else {
+            cut(&part.name, 11)
+        };
         let long = name.chars().count().max(1) as f64 * 0.56;
         let size = place.size.min(own * 0.36).min(own * 1.72 / long);
         if size < READ {
@@ -436,14 +448,13 @@ fn scale(
 /// A button over each part, which opens its row of the list; the one that is
 /// all the rest opens the list.
 fn controls(figure: &Figure, place: Place, words: &Words) -> String {
-    let Figure::Load {
-        percent: Some(_),
-        parts,
-        ..
-    } = figure
-    else {
+    let Figure::Load { percent, parts, .. } = figure else {
         return String::new();
     };
+    let stopped = |part: &Part| State::of(part.state) == Some(State::Stopped);
+    if percent.is_none() && parts.iter().any(stopped) {
+        return String::new();
+    }
     let (cx, cy, r) = place.whole;
     let mut out = String::new();
     for (nth, (at, x, y, own)) in places(parts, r).iter().enumerate() {

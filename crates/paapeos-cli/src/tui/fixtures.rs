@@ -6,7 +6,7 @@ use super::app::{App, Msg, Place, Tab};
 use crate::Texts;
 use paapeos_core::model::{Health, Module};
 use paapeos_core::presentation::figure::{
-    Deck, Device, DeviceGroup, Extent, Figure, Gauged, History, Job, Link, Node, Part, Pool,
+    Deck, Device, DeviceGroup, Extent, Figure, Gauged, History, Job, Lane, Link, Node, Part, Pool,
     Reached, Reading, Role, Running, Span, Stored, Task, Worker,
 };
 use paapeos_core::presentation::i18n::Lang;
@@ -248,6 +248,8 @@ pub fn day(calm: bool) -> Figure {
     };
     Figure::Day {
         now: NOW,
+        since: None,
+        program: None,
         slots: wave(96, 14.0, 10.0, 0.4),
         spans: if calm {
             Vec::new()
@@ -281,6 +283,7 @@ pub fn reach(calm: bool) -> Figure {
             .map(|(name, reach, declared, measured)| Reached {
                 name: name.into(),
                 reach,
+                within: None,
                 declared,
                 measured,
                 target: None,
@@ -325,11 +328,13 @@ pub fn queue() -> Figure {
             paapeos_core::presentation::figure::Provider {
                 name: "alfa".into(),
                 amount: 8.0,
+                free: Some(2.6),
                 accepting: true,
             },
             paapeos_core::presentation::figure::Provider {
                 name: "delta".into(),
                 amount: 5.0,
+                free: None,
                 accepting: false,
             },
         ],
@@ -434,6 +439,9 @@ pub fn workers(calm: bool) -> Figure {
         step,
         steps: step.map(|_| 4),
         waits,
+        note: None,
+        value: None,
+        opens: false,
     };
     Figure::Workers {
         workers: vec![
@@ -460,6 +468,32 @@ pub fn decks() -> Figure {
     }
 }
 
+/// Projects by the steps of their issues, one of them not read.
+pub fn board() -> Figure {
+    let lane = |name: &str, counts: [u32; 3], waiting, failing| Lane {
+        name: name.into(),
+        note: None,
+        counts: counts.to_vec(),
+        waiting,
+        failing,
+        state: None,
+        target: None,
+    };
+    Figure::Board {
+        steps: ["A fazer", "Em andamento", "Feito"]
+            .map(String::from)
+            .to_vec(),
+        things: vec![
+            lane("exemplo/portal", [6, 3, 12], 2, 1),
+            lane("exemplo/loja", [0, 0, 21], 0, 0),
+            Lane {
+                state: Some(Health::Unknown),
+                ..lane("exemplo/lab", [0, 0, 0], 0, 0)
+            },
+        ],
+    }
+}
+
 /// One of every kind, on the day with something wrong.
 pub fn every_kind() -> Vec<Figure> {
     vec![
@@ -477,6 +511,7 @@ pub fn every_kind() -> Vec<Figure> {
         workers(false),
         queue(),
         decks(),
+        board(),
     ]
 }
 

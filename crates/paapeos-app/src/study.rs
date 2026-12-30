@@ -139,6 +139,7 @@ impl Service {
                 due,
                 new,
                 next_due,
+                done: paapeos_core::study::done_today(&cards, now),
             });
         }
         Ok(StudyView {

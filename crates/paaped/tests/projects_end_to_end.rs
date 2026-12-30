@@ -8,7 +8,8 @@ mod support;
 use axum::http::{HeaderMap, StatusCode, Uri};
 use axum::response::{IntoResponse, Response};
 use axum::Router;
-use paapeos_core::presentation::ui::{Block, Cell, Screen, Target};
+use paapeos_core::presentation::figure::Figure;
+use paapeos_core::presentation::ui::{Block, Card, Cell, Screen, Target};
 use paapeos_core::projects::{Checks, Stage};
 use paapeos_core::Section;
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -95,6 +96,17 @@ async fn serve(app: Router) -> u16 {
     port
 }
 
+/// The rows of the list `title`.
+fn cards<'a>(screen: &'a Screen, title: &str) -> &'a [Card] {
+    let found = screen.blocks.iter().find_map(|block| match block {
+        Block::Cards {
+            title: own, cards, ..
+        } if own == title => Some(cards),
+        _ => None,
+    });
+    found.unwrap_or_else(|| panic!("no list {title}: {screen:?}"))
+}
+
 fn table<'a>(screen: &'a Screen, title: &str) -> &'a Vec<Vec<Cell>> {
     screen
         .blocks
@@ -177,30 +189,48 @@ names = {{ en = "Projects", es = "Proyectos", pt = "Projetos" }}
     assert_eq!(own.at(Stage::InProgress).count(), 1);
     assert_eq!(view.waiting(), 2);
 
-    // The first screen, as the declared section leads with it: a sentence,
-    // what waits, one line per project.
+    // The first screen, as the declared section leads with it: how far each
+    // project is, what waits, one line per project.
     let screen: Screen = lab
         .viewer
         .get("api/v1/sections/projects/apps")
         .await
         .unwrap();
+    let Block::Figure {
+        figure: Figure::Board { things, .. },
+        ..
+    } = &screen.blocks[0]
+    else {
+        panic!("{screen:?}")
+    };
+    let lanes: Vec<_> = things
+        .iter()
+        .map(|lane| (&lane.counts[..], lane.waiting, lane.failing))
+        .collect();
+    assert_eq!(lanes, [(&[1, 2, 3][..], 1, 1), (&[1, 1, 1][..], 1, 0)]);
     assert!(
-        matches!(&screen.blocks[0], Block::Hero { headline, .. }
-            if headline == "2 items are waiting for you"),
+        matches!(&screen.blocks[1], Block::Hero { headline, facts, .. }
+            if headline == "example/site: 1 decision open"
+                && facts[0].value == "2" && facts[0].label == "wait for you"),
         "{screen:?}"
     );
-    assert_eq!(table(&screen, "Waiting for you").len(), 2);
-    let lines = table(&screen, "Projects");
+    let waiting = cards(&screen, "2 waiting");
+    assert_eq!(waiting.len(), 2);
     assert_eq!(
-        lines[0][1],
-        Cell::text("0.12: 3 of 6 done, 1 waiting for you, 1 pull request failing its checks")
+        waiting[0].url.as_deref(),
+        Some("https://github.com/example/site/issues/21")
+    );
+    let lines = cards(&screen, "2 projects");
+    assert_eq!(
+        lines[0].subtitle.as_deref(),
+        Some("0.12: 3 of 6 done, 1 waiting for you, 1 pull request failing its checks")
     );
     assert_eq!(
-        lines[1][1],
-        Cell::text("Spring: 1 of 3 done, 1 waiting for you")
+        lines[1].subtitle.as_deref(),
+        Some("Spring: 1 of 3 done, 1 waiting for you")
     );
-    let Cell::Open { target, .. } = &lines[1][0] else {
-        panic!("a project's line opens it: {:?}", lines[1][0]);
+    let Some(target) = &lines[1].target else {
+        panic!("a project's line opens it: {:?}", lines[1]);
     };
     assert_eq!(
         *target,

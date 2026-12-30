@@ -165,6 +165,36 @@ fn a_section_that_only_repeats_its_app_leaves_the_app_alone_in_the_group() {
     assert_eq!(of(&two), ["app:money", "app:bills"]);
 }
 
+/// What the one app of a section shows in it does not make the section a place
+/// of its own when the app has places; when it has none, the section is where
+/// it is seen, under the app's drawing.
+#[test]
+fn a_section_of_one_app_is_that_app() {
+    let manifest = include_str!("../../../../paapeos-core/src/apps/manifest/fixtures/http.toml");
+    let manifest = paapeos_core::apps::Manifest::from_toml(manifest).unwrap();
+    assert!(manifest
+        .widgets
+        .iter()
+        .any(|widget| widget.placement == paapeos_core::apps::Placement::Section));
+    let within = |places: &[&str]| {
+        let mut app = installed("money", false);
+        app.manifest = manifest.clone();
+        let places = places
+            .iter()
+            .map(|id| paapeos_core::apps::LocalId::new(id).unwrap());
+        app.manifest.app.places = places.collect();
+        app
+    };
+    let icons = |app: InstalledApp| {
+        let built = home_with(&[], &[], &[app], &Arrangement::default());
+        let places = built.items.iter().filter(|item| item.is_place());
+        let own = places.filter(|item| item.section.as_deref() == Some("finance"));
+        own.map(|item| item.key.clone()).collect::<Vec<_>>()
+    };
+    assert_eq!(icons(within(&["bills"])), ["app:personal-finance"]);
+    assert_eq!(icons(within(&[])), ["s:finance"]);
+}
+
 #[test]
 fn a_home_watches_its_apps_and_the_modules_something_feeds() {
     let states = [Health::Up, Health::Down, Health::Unknown];

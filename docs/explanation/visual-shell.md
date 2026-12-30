@@ -534,9 +534,21 @@ the next.
   button is a square with the sign of a list. It opens as a sheet, with eight rows
   of each block and a button for all of them. Its close button, Esc, the back gesture,
   a touch outside it or 70 pixels down by its handle close it, and the focus goes back to its button.
+  A list whose heading says its own count ("6 volumes") is called by it, with the next one where both
+  fit; its first block has the rows the others leave it, and the others three.
 - **The action** is sent by its button. One that has something to fill in opens a sheet
   with its fields. Under 380 wide the button says its short form: the text of
   `<key>.short` in `locales/`, or else its first word.
+  A second `main` form is a lesser button beside it on a computer, and words under the note
+  on a phone. On a phone with a list that says its count, both are at the head of the list,
+  which has the foot.
+- **Nothing yet, and no answer.** An answer without a number is one of the two: the figure is
+  its outline, dashed, and in the second case a part is cut from it, with the "×". How to write
+  what is missing in the configuration file is for the terminal and the classic pages; what a
+  program answered is behind **Details**.
+- **While it is read**, the window has its name and its icon at once, a dashed disc with an arc
+  that goes round (still with less motion), and what is being read, from `shell.reading.<place>`
+  in `locales/`.
 - **On a computer** it is in a window as any other, and the width of the window decides.
   From 1240: the answer in 400 at the left with the action under it, both in the middle
   of the height, the figure, and the list open in 340 at the right. From 980: a column of

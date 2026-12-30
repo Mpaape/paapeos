@@ -6,8 +6,8 @@ use super::{free, gauged, lasted, lasts, open, pooled, queued, reach_cell, used,
 use crate::render::{mark_sign, Role};
 use crate::text::{clean, width};
 use paapeos_core::presentation::figure::{
-    Arriving, Deck, DeviceGroup, Extent, Figure, Gauged, History, Job, Link, Node, Part, Pool,
-    Provider, Reached, Role as NodeRole, Running, Span, Task, Worker,
+    Arriving, Deck, DeviceGroup, Extent, Figure, Gauged, History, Job, Lane, Link, Node, Part,
+    Pool, Provider, Reached, Role as NodeRole, Running, Span, Task, Worker,
 };
 use paapeos_core::presentation::format;
 use ratatui::layout::Rect;
@@ -61,7 +61,9 @@ pub fn paint(pen: &mut Pen<'_>, figure: &Figure, look: Look<'_>) -> (u16, Vec<Re
         Figure::Load { .. } => whole.load(figure),
         Figure::Links { .. } => whole.links(figure),
         Figure::Store { pools, devices } => whole.store(pools, devices),
-        Figure::Day { now, slots, spans } => {
+        Figure::Day {
+            now, slots, spans, ..
+        } => {
             let w = whole.w.min(WIDEST);
             super::strip(whole.pen, (whole.x, whole.y, w), *now, slots, spans, look);
             whole.y += 4;
@@ -87,6 +89,7 @@ pub fn paint(pen: &mut Pen<'_>, figure: &Figure, look: Look<'_>) -> (u16, Vec<Re
         Figure::Workers { workers } => whole.workers(workers),
         Figure::Queue { .. } => whole.queue(figure),
         Figure::Decks { decks, ahead } => whole.decks(decks, ahead),
+        Figure::Board { things, .. } => whole.board(things),
         _ => {}
     }
     (whole.y.saturating_sub(area.y), whole.hits)
@@ -94,6 +97,18 @@ pub fn paint(pen: &mut Pen<'_>, figure: &Figure, look: Look<'_>) -> (u16, Vec<Re
 
 mod system;
 mod work;
+
+/// What a pool has given out: what each of its providers no longer has when
+/// all of them say it, else what the jobs that run hold.
+pub(super) fn held(running: &[Running], providers: &[Provider]) -> f64 {
+    let given = providers
+        .iter()
+        .map(|one| Some(one.amount - one.free?))
+        .sum::<Option<f64>>();
+    given
+        .filter(|_| !providers.is_empty())
+        .unwrap_or_else(|| running.iter().map(|one| one.amount).sum())
+}
 
 impl Whole<'_, '_, '_> {
     fn role(&self, role: Role) -> Style {
@@ -475,6 +490,13 @@ pub(super) fn segments(
     for (nth, part) in (0u16..w / each + 1).zip(shares) {
         pen.bar(x + nth * each, y, each - 1, part, Ink::Whole);
     }
+}
+
+/// How much of a thing of a board is at its last step, from 0 to 1.
+pub(super) fn ended(lane: &Lane) -> f64 {
+    let whole: u32 = lane.counts.iter().sum();
+    let done = lane.counts.last().copied().unwrap_or(0);
+    share(f64::from(done), f64::from(whole))
 }
 
 /// The cell of an agent: at work `■`, at rest `□`.

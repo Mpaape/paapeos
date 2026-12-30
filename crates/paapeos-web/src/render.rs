@@ -1130,6 +1130,12 @@ fn form(
     error: Option<&str>,
 ) -> Html {
     if let Command::Open { target } = command {
+        // With nothing to fill in it is a link.
+        if let (true, None, Some(path)) = (fields.is_empty(), error, target_path(target)) {
+            return html! {
+                section class="shelf" { (heading(title)) a class="button" href=(path) { (submit) } }
+            };
+        }
         return search_form(cx, title, note, target, fields, submit, error);
     }
     let (Some(csrf), Ok(json)) = (cx.csrf(), serde_json::to_string(command)) else {
