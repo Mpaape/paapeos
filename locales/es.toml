@@ -3110,6 +3110,7 @@
 "settings.unfit.list" = "Ajustes sin efecto"
 "settings.unfit.state" = "Sin efecto"
 "settings.unfit.why" = "Motivo"
+"settings.unfit.ask_back" = "¿Volver al valor del archivo de {name}? Quienes el archivo nombra vuelven a tener acceso, también los que se quitaron en Ajustes."
 "settings.read_only" = "Solo lectura"
 "settings.read_only_text" = "Los cambios desde aquí están desactivados en el archivo de configuración."
 "settings.forbidden" = "Los ajustes los leen lectores y administradores que iniciaron sesión."

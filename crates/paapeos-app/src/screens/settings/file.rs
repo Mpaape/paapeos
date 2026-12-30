@@ -2,9 +2,9 @@
 //! the users made here whom the file names, with the button that gives them
 //! what it says, and the settings that do not fit the file any more.
 
-use super::{button, call, may_change, open, Basis, Texts};
+use super::{asking, button, call, may_change, open, Basis, Texts};
 use crate::actions::catalog::{PEOPLE_FROM_FILE, SETTINGS_RESET};
-use paapeos_core::presentation::ui::{Block, Cell, Column, Tone};
+use paapeos_core::presentation::ui::{Block, Cell, Column, Command, Tone};
 use paapeos_core::settings::{names_people, NamedInFile, SettingsPart};
 use serde_json::json;
 
@@ -101,6 +101,18 @@ pub(super) fn unfit(tx: &Texts<'_>, basis: &Basis<'_>, each: bool) -> Option<Blo
     })
 }
 
+/// Going back to the file's value of `key`. It asks first where that lets
+/// somebody in again: a rule, and a service that is closed.
+pub(super) fn back(tx: &Texts<'_>, basis: &Basis<'_>, key: &str) -> Command {
+    let version = basis.current.version;
+    let command = call(SETTINGS_RESET, version, json!({ "key": key }));
+    match key.strip_prefix("services.") {
+        Some(id) if basis.is_left_out(key) => asking(tx, "settings.unfit.ask_back", id, command),
+        None if key.starts_with("access.") => command.confirmed(tx.t("settings.access.ask_reset")),
+        _ => command,
+    }
+}
+
 /// The settings that do not fit the file, one by one, and the way back to
 /// the file's value. A user who is there is repaired on their own page:
 /// going back to the file would remove one made here.
@@ -128,14 +140,7 @@ pub(super) fn left_out(tx: &Texts<'_>, basis: &Basis<'_>) -> Option<Block> {
             if may {
                 row.push(match person {
                     Some(_) => Cell::Empty,
-                    None => button(
-                        tx.t("settings.back_to_file"),
-                        call(
-                            SETTINGS_RESET,
-                            basis.current.version,
-                            json!({ "key": one.key }),
-                        ),
-                    ),
+                    None => button(tx.t("settings.back_to_file"), back(tx, basis, &one.key)),
                 });
             }
             row
@@ -272,5 +277,7 @@ mod tests {
         assert!(json.contains("unknown adapter"), "{json}");
         assert!(json.contains("not in force"));
         assert_eq!(json.matches("settings_reset").count(), 1, "{json}");
+        // It would let in whom the file names, so it asks first.
+        assert!(json.contains("Whoever the file names"), "{json}");
     }
 }

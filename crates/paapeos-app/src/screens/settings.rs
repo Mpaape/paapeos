@@ -5,8 +5,8 @@
 
 use super::Texts;
 use crate::actions::catalog::{
-    SETTINGS_DISABLE, SETTINGS_INTERFACE, SETTINGS_NETWORK, SETTINGS_REMOVE, SETTINGS_RESET,
-    SETTINGS_RESTORE, SETTINGS_SERVICE,
+    SETTINGS_DISABLE, SETTINGS_INTERFACE, SETTINGS_NETWORK, SETTINGS_REMOVE, SETTINGS_RESTORE,
+    SETTINGS_SERVICE,
 };
 use paapeos_core::config::ServiceEntry;
 use paapeos_core::model::{time, Health, Module};
@@ -213,7 +213,7 @@ fn changed_here(tx: &Texts<'_>, basis: &Basis<'_>, prefixes: &[&str]) -> Option<
             if may {
                 row.push(button(
                     tx.t("settings.back_to_file"),
-                    call(SETTINGS_RESET, basis.current.version, json!({ "key": key })),
+                    file::back(tx, basis, key),
                 ));
             }
             row
@@ -635,7 +635,7 @@ pub fn service(
         if basis.overlay().sets(&key) && in_file {
             acts.push(button(
                 tx.t("settings.back_to_file"),
-                call(SETTINGS_RESET, version, json!({ "key": key })),
+                file::back(tx, basis, &key),
             ));
         }
         if !in_file {

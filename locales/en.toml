@@ -3110,6 +3110,7 @@
 "settings.unfit.list" = "Settings not in force"
 "settings.unfit.state" = "Not in force"
 "settings.unfit.why" = "Reason"
+"settings.unfit.ask_back" = "Go back to the file's value of {name}? Whoever the file names reaches it again, also those taken out in Settings."
 "settings.read_only" = "Read only"
 "settings.read_only_text" = "Changes from here are off in the configuration file."
 "settings.forbidden" = "Settings are read by viewers and operators who signed in."
