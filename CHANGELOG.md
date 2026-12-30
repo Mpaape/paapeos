@@ -30,6 +30,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **Add device** and **Invite user**, opened from the control centre on a slow device, no longer end on the sign-in page when their panel closes: what closed and what opened at once lost count of the browser's history.
 - An upload whose bytes were removed on the storage can be cancelled.
 - A search of files finds a name with accents typed without them, and one that macOS wrote; it reads each folder once, so a folder of thousands of files no longer ends it early.
 

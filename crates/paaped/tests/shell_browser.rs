@@ -4880,7 +4880,7 @@ fn walk_desk(browser: &mut Browser, base: &str) {
     browser.click("the files", "#dock .di[data-key='s:files']");
     browser.wait_for(
         "its screen",
-        "document.querySelector('#wins .on .scr') && document.querySelectorAll('#wins>.under').length === 1",
+        "document.querySelector('#wins .on.fxw .fx-scroll [data-id]') && document.querySelectorAll('#wins>.under').length === 1",
     );
     let (left, right) = ([8.0, 52.0, 716.0, 804.0], [724.0, 52.0, 1432.0, 804.0]);
     browser.key("ArrowLeft", 37, 3);
@@ -4927,6 +4927,20 @@ fn walk_desk(browser: &mut Browser, base: &str) {
         "!document.querySelector('#wins>*') && getComputedStyle(document.querySelector('#workspace')).visibility === 'visible'",
     );
     browser.nothing_went_wrong("the windows of a computer");
+
+    // What closes and what opens at once, as the control centre and the panel
+    // that adds a device, keep the page: the way back is one step, here.
+    for _ in 0..3 {
+        browser.eval(
+            "['pushStep', 'dropStep', 'pushStep', 'pushStep', 'dropStep'].forEach(step => window.paapeosShell[step]())",
+        );
+        browser.wait_for("one step", "history.state?.shell === 1");
+        browser.eval("window.paapeosShell.dropStep()");
+        browser.wait_for(
+            "no step, in the same page",
+            "history.state === null && location.pathname === '/shell'",
+        );
+    }
 
     // The control centre: the four themes, less motion and no blur, each at
     // once, and what this device was asked stays with it.

@@ -815,16 +815,32 @@
   /* the wallpaper, bare, under the ring round the moon or under the groups */
   for (const ground of [$('#wall'), $('#ring'), $('#workspace')]) swipe(ground, { up: () => openLauncher($('#dock [data-sys="launcher"]')), down: () => openSearch($('#dock [data-sys="search"]')) });
   if ($('#b-bell')) swipe($('#bar'), { down: () => openBell($('#b-bell')) }, 40);
-  /* back: each layer, window or sheet opened is one step of the browser's history */
-  let depth = 0, own = 0;
-  SHELL.pushStep = () => { depth++; history.pushState({ shell: depth }, ''); };
-  SHELL.dropStep = (n = 1) => { n = Math.min(n, depth); if (n > 0) { depth -= n; own++; history.go(-n); } };
+  /* back: each layer, window or sheet opened is one step of the browser's history. The browser goes back in its own
+     time: a step made meanwhile would be counted from where it still stands, and the next way back would leave the
+     page. So `depth` is what is open, `at` where the history stands (each step says its number), and one follows the
+     other, a move at a time. */
+  const stepOf = state => (state && state.shell) || 0;
+  let base = stepOf(history.state), depth = 0, at = 0, moving = false;
+  const settle = () => {
+    if (moving) return;
+    while (at < depth) { at++; history.pushState({ shell: base + at }, ''); }
+    if (at > depth) { moving = true; history.go(depth - at); }
+  };
+  SHELL.pushStep = () => { depth++; settle(); };
+  SHELL.dropStep = (n = 1) => { depth -= Math.min(n, depth); settle(); };
   addEventListener('popstate', e => {
-    if (own > 0) { own--; return; }
-    if (depth > 0) depth--;
+    const step = stepOf(e.state), ours = moving;
+    moving = false;
+    base = Math.min(base, step);
+    at = step - base;
+    // Our own way back has ended; or somebody went forward, where nothing is.
+    if (ours || at > depth) { settle(); return; }
+    depth = at;
     if (LY) { closeLayer(true, true); return; }
     if (SHELL.back) SHELL.back(e.hasUAVisualTransition);
   });
+  // Kept whole by the browser while another page was open: no move is under way.
+  addEventListener('pageshow', e => { if (e.persisted) { moving = false; at = Math.max(0, stepOf(history.state) - base); } });
 
   Object.assign(SHELL, { finger, pull, untip, tileIn, lineIcon, signOf, drawDots, h, api, layer, closeLayer, layered: () => !!LY, toast, say, glyph, activate, openGroup, openSearch, openLauncher, index, score, norm, run, readPools, actionIcon, phone, DATA, T, $, $$, csrf, bearer, fmt, poll, failure, wrong, readFailures, failures: () => failures });
   fit();
