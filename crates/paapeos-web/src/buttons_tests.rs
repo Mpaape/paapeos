@@ -457,7 +457,7 @@ impl paapeos_core::exposure::reach::PublishedRoutes for Proxy {
                 tls: None,
                 may_take: Vec::new(),
             }],
-            listeners: vec![],
+            ..Published::default()
         })
     }
 }

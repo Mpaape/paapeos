@@ -157,22 +157,14 @@ fn a_long_name_is_cut_and_stays_in_the_box() {
     let svg = drawn(&[thing(long, [38.0, 61.0, 44.0], None)]);
     assert!(drawing(&svg).contains(">servidor-d\u{2026}<"), "{svg}");
     assert!(svg.contains(&format!(r#"aria-label="{long}: "#)));
-    // On every side, whatever the count, a name begins and ends in the box.
+    // On every side, whatever the count, a name begins and ends in the box,
+    // and no corner of it is over the drawing or a mark.
     for count in 2..=8 {
-        let many: Vec<_> = (0..count)
-            .map(|_| thing(long, [38.0, 61.0, 44.0], None))
-            .collect();
-        let svg = drawn(&many);
-        for name in drawing(&svg).split("<text ").skip(1) {
-            let value = |key: &str| name.split(key).nth(1).unwrap().split('"').next().unwrap();
-            let x: f64 = value("x=\"").parse().unwrap();
-            let wide = 11.0 * 15.0 * 0.62;
-            let (from, to) = match value("text-anchor=\"") {
-                "start" => (x, x + wide),
-                "end" => (x - wide, x),
-                _ => (x - wide / 2.0, x + wide / 2.0),
-            };
-            assert!(from >= 0.0 && to <= 390.0, "{count}: {from} {to}");
+        for state in [None, Some(Health::Degraded)] {
+            let many: Vec<_> = (0..count)
+                .map(|_| thing(long, [38.0, 61.0, 44.0], state))
+                .collect();
+            outside_the_rim(&drawn(&many));
         }
     }
     // In a wider box a name stays outside the rim, on its own side.
@@ -186,6 +178,78 @@ fn a_long_name_is_cut_and_stays_in_the_box() {
         .next()
         .unwrap();
     assert!(x.parse::<f64>().unwrap() > 412.0 + 200.0, "{x}");
+}
+
+/// Each name of `svg`, after looking that it is within the box of a phone and
+/// outside the rim.
+fn outside_the_rim(svg: &str) -> Vec<String> {
+    let names = drawing(svg).split("<text ").skip(1);
+    names
+        .map(|name| {
+            let value = |key: &str| name.split(key).nth(1).unwrap().split('"').next().unwrap();
+            let number = |key: &str| -> f64 { value(key).parse().unwrap() };
+            let (x, y) = (number("x=\""), number("y=\""));
+            let written = name.split('>').nth(1).unwrap().split('<').next().unwrap();
+            let wide = written.chars().count() as f64 * 15.0 * 0.62;
+            let (from, to) = match value("text-anchor=\"") {
+                "start" => (x, x + wide),
+                "end" => (x - wide, x),
+                _ => (x - wide / 2.0, x + wide / 2.0),
+            };
+            assert!(from >= 0.0 && to <= 390.0, "{written}: {from} {to}");
+            // Its nearest point to the middle, from its top to its foot.
+            let (left, right) = (from - 195.0, to - 195.0);
+            let (top, foot) = (y - 11.0 - 234.0, y + 3.0 - 234.0);
+            let near = |from: f64, to: f64| 0.0_f64.clamp(from, to);
+            let away = near(left, right).hypot(near(top, foot));
+            assert!(away > 140.0, "{written}: {away}");
+            written.to_string()
+        })
+        .collect()
+}
+
+#[test]
+fn machines_of_one_beginning_are_told_apart() {
+    let day = |names: &[&str]| -> Vec<Gauged> {
+        let one = |(at, name): (usize, &&str)| {
+            let past = at == 1;
+            let memory = if past { 94.0 } else { 61.0 };
+            thing(name, [38.0, memory, 44.0], past.then_some(Health::Degraded))
+        };
+        names.iter().enumerate().map(one).collect()
+    };
+    for (names, written) in [
+        (
+            &["nas", "node-alder-00", "node-alder-01", "node-alder-02"][..],
+            &["nas", "00", "01", "02"][..],
+        ),
+        (
+            &["rack-of-the-lab-a", "rack-of-the-lab-b"],
+            &["rack-of\u{2026}-a", "rack-of\u{2026}-b"],
+        ),
+        (
+            &["thehouseserver11", "thehouseserver12", "thehouseserver21"],
+            &["11", "12", "21"],
+        ),
+        // Those of another beginning keep it.
+        (
+            &["storage-of-films", "backups-of-films"],
+            &["storage-of\u{2026}", "backups-of\u{2026}"],
+        ),
+    ] {
+        let seen = outside_the_rim(&drawn(&day(names)));
+        assert_eq!(seen.len(), names.len());
+        for (seen, wanted) in seen.iter().zip(written) {
+            assert!(seen.ends_with(wanted), "{seen} for {wanted}");
+        }
+        let apart: std::collections::BTreeSet<_> = seen.iter().collect();
+        assert_eq!(apart.len(), names.len(), "{seen:?}");
+    }
+    // What another only goes on from is whole at its end too.
+    let names = ["machine-of-the-lab", "machine-of-the-lab-2"];
+    let cut = |name| told_apart(name, names.into_iter(), 11);
+    assert_ne!(cut(names[0]), cut(names[1]));
+    assert!(cut(names[1]).ends_with("-2"));
 }
 
 fn fifty() -> Vec<Gauged> {

@@ -161,4 +161,6 @@ passes it on:
 | `unavailable` | 503 | The state store or the audit log could not be used. The server's log says why. |
 
 `/login/continue` answers `403` with `browser_session_required` to a bearer
-token: programs do not open applications this way.
+token: programs do not open applications this way. The desktop and phone
+clients ask [`POST /api/v1/session/application`](api.md#applications-behind-the-reverse-proxy),
+whose errors are listed there.

@@ -964,7 +964,7 @@ impl PublishedRoutes for Traefik {
                 .api()
                 .await?
                 .routes(&self.front, machine(&self.base_url)),
-            listeners: Vec::new(),
+            ..Published::default()
         })
     }
 }

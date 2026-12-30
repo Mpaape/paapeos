@@ -9,8 +9,9 @@ use crate::{bounded, Cached, Service, PARALLEL};
 use paapeos_core::access::{link_slug, Level, Resource, Subject};
 use paapeos_core::config::is_http_url;
 use paapeos_core::exposure::reach::{
-    own_address, sign_in_seen, OwnAddress, SignInSeen, SignInState,
+    own_address, sign_in_seen, InCluster, OwnAddress, SignInSeen, SignInState,
 };
+use paapeos_core::exposure::within::Within;
 use paapeos_core::forward_auth::{AskedAt, Entry, ForwardAuth};
 use paapeos_core::model::{App, AppSource, Principal, SignInMark};
 use paapeos_core::presentation::i18n::{I18n, Lang};
@@ -24,7 +25,7 @@ const TTL: Duration = Duration::from_secs(30);
 /// What the server is given of `[forward_auth]` to say how each application
 /// stands.
 pub(crate) struct SignInPart {
-    apps: Arc<BTreeMap<String, Entry>>,
+    pub(crate) apps: Arc<BTreeMap<String, Entry>>,
     /// The addresses at which a proxy asks this server.
     pub(crate) asked: Arc<AskedAt>,
     /// The lines for the reverse proxies, each with its name.
@@ -88,6 +89,9 @@ pub struct SignIn {
     /// Whether that address asks for a sign-in of its own, and leaves the
     /// application open all the same, as it trusts the name sent to it.
     pub direct: bool,
+    /// The own address that lets in without the sign-in, when it is one of a
+    /// cluster's own and nobody on the network was seen to reach it.
+    pub inside: Option<InCluster>,
     /// Whether the application is told who asks.
     pub identity_headers: bool,
     /// The paths it answers for by itself.
@@ -250,9 +254,22 @@ impl Service {
                     }
                     _ => None,
                 };
-                let own = match (&own, &probe) {
-                    (Ok(None), _) => OwnAddress::None,
-                    (_, Some(probe)) => OwnAddress::Asked(probe),
+                let answers = probe.as_ref().is_some_and(|probe| probe.answers);
+                let url = own.as_ref().ok().and_then(Option::as_deref);
+                let within = url.map(|url| (url, published.within(url, answers)));
+                let own = match (&own, &probe, within) {
+                    (Ok(None), ..) => OwnAddress::None,
+                    (_, probe, Some((url, within @ (Within::Inside | Within::NotKnown)))) => {
+                        OwnAddress::InCluster {
+                            url,
+                            probe: probe.as_ref(),
+                            alone: within == Within::Inside,
+                        }
+                    }
+                    // What the network reaches at another address is not shut
+                    // because this server finds nobody at the cluster's.
+                    (_, _, Some((_, Within::Network))) if !answers => OwnAddress::NotAsked,
+                    (_, Some(probe), _) => OwnAddress::Asked(probe),
                     _ => OwnAddress::NotAsked,
                 };
                 let seen = sign_in_seen(
@@ -289,6 +306,7 @@ impl Service {
                     by_route: seen.by_route,
                     asked: seen.asked,
                     direct: seen.direct,
+                    inside: seen.inside.clone().filter(|_| opens),
                     identity_headers: entry.identity_headers,
                     skip: entry.skip.clone(),
                     of,

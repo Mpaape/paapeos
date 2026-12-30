@@ -28,14 +28,19 @@
   /* the screen that is shown is read again, as when somebody comes back to the page */
   motion.read = n => { motion.n = n; const [win] = paapeosShell.window.W.values(); win.views[win.views.length - 1].at = 0; motion.asked = 0; document.dispatchEvent(new Event('visibilitychange')); };
   motion.r = () => Number(document.querySelector('.fr .desenho circle').getAttribute('r'));
-  /* what the drawing holds so many milliseconds after the first frame with the words of its reading */
+  /* what the drawing holds so many milliseconds after the first frame with the words of its reading: what that
+     frame draws, so it is read once every script of the frame has run. A frame that came late would else be read
+     before the drawing took its step in it. */
   motion.after = times => new Promise(done => {
     const seen = [];
     let from = 0;
     const look = now => {
       const words = document.querySelector('.fr .desenho text').textContent;
       if (!from && motion.asked && words === String(motion.n)) from = now;
-      if (from && now - from >= times[seen.length]) seen.push([motion.r(), words, document.querySelector('.fr .val').textContent, document.querySelector('.fr .arco').getAttribute('d')]);
+      if (from && now - from >= times[seen.length]) setTimeout(read); else requestAnimationFrame(look);
+    };
+    const read = () => {
+      seen.push([motion.r(), document.querySelector('.fr .desenho text').textContent, document.querySelector('.fr .val').textContent, document.querySelector('.fr .arco').getAttribute('d')]);
       if (seen.length < times.length) requestAnimationFrame(look); else done(seen);
     };
     requestAnimationFrame(look);

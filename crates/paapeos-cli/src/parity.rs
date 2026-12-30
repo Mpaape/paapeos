@@ -641,6 +641,12 @@ pub const ROUTES: &[Entry] = &[
         "login",
         Tui::Gap("paapeos login --user asks for the code"),
     ),
+    entry(
+        "POST",
+        "/api/v1/session/application",
+        "--",
+        Tui::Gap("a window of the desktop or phone client on its way to an application"),
+    ),
     entry("GET", "/api/v1/settings", "settings show", Tui::Module("settings")),
     entry(
         "GET",

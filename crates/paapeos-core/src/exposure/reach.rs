@@ -8,6 +8,7 @@
 //! side by side. "Not known" is a state of its own: a service whose routes
 //! could not be read is never counted as staying in the house.
 
+use super::within::ClusterService;
 use super::{place, House, Network, Place};
 use crate::network::firewall::Opening;
 use crate::ports::ProviderResult;
@@ -218,6 +219,10 @@ pub struct Published {
     /// What answers on every interface.
     #[serde(default)]
     pub listeners: Vec<Listener>,
+    /// The services of a cluster, each with the addresses that mean something
+    /// to what runs in it alone, and what the network reaches of them.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub cluster: Vec<ClusterService>,
 }
 
 /// The routes a reverse proxy or a tunnel publishes. Read only.
@@ -304,7 +309,7 @@ pub fn host_of(url: &str) -> Option<String> {
 
 /// The host and the port, when it has one, of an address, of `host:port` or
 /// of a URL without the port its scheme stands for.
-fn endpoint(text: &str) -> Option<(String, Option<u16>)> {
+pub(super) fn endpoint(text: &str) -> Option<(String, Option<u16>)> {
     // A bare IPv6 address has colons and no port.
     if let Ok(address) = text.parse::<IpAddr>() {
         return Some((address.to_string(), None));
@@ -316,6 +321,15 @@ fn endpoint(text: &str) -> Option<(String, Option<u16>)> {
         .rsplit_once(':')
         .and_then(|(_, p)| p.parse().ok());
     Some((host_of(text)?, port))
+}
+
+/// The port the scheme of `url` stands for.
+pub(super) fn usual_port(url: &str) -> Option<u16> {
+    match url.split_once("://")?.0 {
+        "https" => Some(443),
+        "http" => Some(80),
+        _ => None,
+    }
 }
 
 /// Whether `backend` (`host:port`) is the address `url` of a service: the
@@ -332,11 +346,7 @@ fn is_backend(url: &str, backend: &str) -> bool {
     {
         return false;
     }
-    let known = match url.split_once("://").map(|(scheme, _)| scheme) {
-        Some("https") => Some(443),
-        Some("http") => Some(80),
-        _ => None,
-    };
+    let known = usual_port(url);
     endpoint(url).is_some_and(|(own, own_port)| own == host && own_port.or(known) == Some(port))
 }
 
@@ -466,6 +476,19 @@ pub struct SignInSeen {
     /// open all the same: the application trusts the user name sent to it,
     /// and whoever reaches it there writes that name.
     pub direct: bool,
+    /// The own address that lets in without this server's sign-in, when it is
+    /// one of a cluster's own and nobody on the network was seen to reach it.
+    pub inside: Option<InCluster>,
+}
+
+/// An address of a cluster's own that lets in without this server's sign-in.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct InCluster {
+    /// The address.
+    pub address: String,
+    /// Whether the cluster says that nothing on the network reaches it. When
+    /// it does not, nobody knows, and it is not to be taken for safe.
+    pub alone: bool,
 }
 
 /// The application's own address, besides the one its reverse proxy gives.
@@ -478,6 +501,15 @@ pub enum OwnAddress<'a> {
     NotAsked,
     /// What it showed when asked without credentials.
     Asked(&'a PageProbe),
+    /// It is one of a cluster's own ([`Published::within`]).
+    InCluster {
+        /// The address.
+        url: &'a str,
+        /// What it showed, when it was asked.
+        probe: Option<&'a PageProbe>,
+        /// Whether the cluster says that nothing on the network reaches it.
+        alone: bool,
+    },
 }
 
 /// The part of `url` that is not the host of `host` as a reverse proxy
@@ -496,11 +528,7 @@ pub enum OwnAddress<'a> {
 /// ```
 #[must_use]
 pub fn own_address<'a>(host: &str, url: &'a str) -> Option<&'a str> {
-    let usual = match url.split_once("://").map(|(scheme, _)| scheme) {
-        Some("https") => Some(443),
-        Some("http") => Some(80),
-        _ => None,
-    };
+    let usual = usual_port(url);
     let at_the_host = endpoint(url).is_some_and(|(own, port)| {
         own.trim_end_matches('.') == host && usual.is_some() && port.or(usual) == usual
     });
@@ -550,35 +578,66 @@ pub fn sign_in_seen(
     let asked = primary
         .iter()
         .any(|r| r.sign_in_by == Some(SignInBy::ThisServer));
+    // An application that believes the name it is sent is open to whoever
+    // reaches it, whatever its own page asks.
+    let lets_in = |probe: &&PageProbe| {
+        let open = probe.asks_sign_in == Some(false);
+        probe.answers && (open || trusts)
+    };
+    // What only a cluster reaches is on the network all the same when a route
+    // of another host leads to it, and does not ask this server.
+    let others: Vec<&Route> = match own {
+        OwnAddress::InCluster { url, .. } => routes
+            .iter()
+            .filter(|r| !names(r, true) && !names(r, false))
+            .filter(|r| r.sign_in_by != Some(SignInBy::ThisServer))
+            .filter(|r| r.backends.iter().any(|backend| is_backend(url, backend)))
+            .collect(),
+        _ => Vec::new(),
+    };
+    let inside = match own {
+        OwnAddress::InCluster { url, probe, alone } => probe.filter(lets_in).map(|_| InCluster {
+            address: url.to_string(),
+            alone: alone && others.is_empty(),
+        }),
+        _ => None,
+    };
     let seen = |state, address: Option<String>, by_route| SignInSeen {
         state,
         address,
         by_route,
         asked,
         direct: false,
+        inside: inside.clone(),
     };
     // An application is judged only when the proxy showed its host.
     if primary.is_empty() {
         return seen(SignInState::Unknown, None, false);
     }
     if let OwnAddress::Asked(probe) = own {
-        // An application that believes the name it is sent is open to
-        // whoever reaches it, whatever its own page asks.
-        let open = probe.asks_sign_in == Some(false);
-        if probe.answers && (open || trusts) {
+        if lets_in(&probe) {
             return SignInSeen {
-                direct: !open,
+                direct: probe.asks_sign_in != Some(false),
                 ..seen(SignInState::Beside, Some(probe.url.clone()), false)
             };
         }
     }
+    let at = |route: &Route, host: &str| match route.tls {
+        Some(true) => format!("https://{host}"),
+        Some(false) => format!("http://{host}"),
+        None => host.to_string(),
+    };
     if let Some(open) = primary.iter().find(|r| r.sign_in == Some(false)) {
-        let address = match open.tls {
-            Some(true) => format!("https://{host}"),
-            Some(false) => format!("http://{host}"),
-            None => host.to_string(),
-        };
-        return seen(SignInState::Beside, Some(address), true);
+        return seen(SignInState::Beside, Some(at(open, host)), true);
+    }
+    if inside.is_some() {
+        let mut open = others.iter().filter(|r| r.sign_in == Some(false));
+        if let Some(address) = open.find_map(|r| Some(at(r, r.hosts.first()?))) {
+            return SignInSeen {
+                inside: None,
+                ..seen(SignInState::Beside, Some(address), false)
+            };
+        }
     }
     let every_route_asks = primary
         .iter()
@@ -594,6 +653,13 @@ pub fn sign_in_seen(
         OwnAddress::None => true,
         OwnAddress::NotAsked => false,
         OwnAddress::Asked(probe) => !probe.answers || probe.asks_sign_in == Some(true),
+        // Whatever it answers to the cluster alone, nobody on the network is
+        // let in there. Of any other only a page that asks for a sign-in shuts
+        // it: what does not answer this server may answer somebody else.
+        OwnAddress::InCluster { probe, alone, .. } => {
+            let asks = |probe: &PageProbe| probe.answers && probe.asks_sign_in == Some(true);
+            (alone && others.is_empty()) || (!trusts && probe.is_some_and(asks))
+        }
     };
     if every_route_asks && own_shut && !unread {
         seen(SignInState::Required, None, false)

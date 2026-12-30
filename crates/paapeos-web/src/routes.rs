@@ -1663,6 +1663,15 @@ fn core_catalog() -> Vec<Route> {
         )
         .with(Access::Public),
         route(
+            "POST",
+            "/api/v1/session/application",
+            Api,
+            "Go on to an application behind the reverse proxy in a window of paapeOS on a person's own device ({to, try}): its address with a ticket",
+            || post(forward_auth::enter_from_a_device),
+        )
+        .with(Access::Act)
+        .for_members(),
+        route(
             "GET",
             "/api/v1/sessions",
             Api,

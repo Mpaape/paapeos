@@ -23,10 +23,13 @@ use paapeos_core::exposure::enforce::{
 use paapeos_core::exposure::reach::{
     host_of, Listener, Published, PublishedRoutes, Reach, Route, RouteKind,
 };
+use paapeos_core::exposure::within::ClusterService;
 use paapeos_core::exposure::{normal, Network};
 use paapeos_core::ports::{ProviderError, ProviderResult};
 use reqwest::Method;
 use serde_json::{json, Value};
+use std::collections::BTreeMap;
+use std::net::IpAddr;
 
 /// The allow-list annotation of ingress-nginx.
 pub const ALLOW_LIST: &str = "nginx.ingress.kubernetes.io/whitelist-source-range";
@@ -237,7 +240,122 @@ pub fn parse_published(ingresses: &[Value], services: &[Value]) -> Published {
             })
         })
         .collect();
-    Published { routes, listeners }
+    Published {
+        routes,
+        listeners,
+        cluster: services
+            .iter()
+            .filter_map(|service| own_service(service, services))
+            .collect(),
+    }
+}
+
+/// Whether the cluster gives `service` an address on the network: a load
+/// balancer's, a port of every machine, or one that its owner wrote.
+fn on_the_network(service: &Value) -> bool {
+    let kind = text(service, "/spec/type");
+    let written = service
+        .pointer("/spec/externalIPs")
+        .and_then(Value::as_array);
+    matches!(kind.as_deref(), Some("LoadBalancer" | "NodePort"))
+        || !lb_addresses(service).is_empty()
+        || written.is_some_and(|all| !all.is_empty())
+}
+
+/// The labels that pick the pods of `service`; `None` when it picks none, and
+/// then where it leads is written elsewhere: an address, or another name.
+fn picks(service: &Value) -> Option<&serde_json::Map<String, Value>> {
+    if text(service, "/spec/type").as_deref() == Some("ExternalName") {
+        return None;
+    }
+    let labels = service.pointer("/spec/selector")?.as_object()?;
+    (!labels.is_empty()).then_some(labels)
+}
+
+/// The TCP ports of `service`, each with the port of the pods it leads to: a
+/// number or a name.
+fn leads(service: &Value) -> Vec<(u16, Value)> {
+    let ports = service.pointer("/spec/ports").and_then(Value::as_array);
+    let ports = ports.into_iter().flatten();
+    ports
+        .filter(|port| text(port, "/protocol").is_none_or(|protocol| protocol == "TCP"))
+        .filter_map(|port| {
+            let own = port.get("port")?;
+            let to = port
+                .get("targetPort")
+                .filter(|to| to.is_string() || to.as_u64().is_some_and(|to| to != 0));
+            let number = u16::try_from(own.as_u64()?).ok()?;
+            Some((number, to.unwrap_or(own).clone()))
+        })
+        .collect()
+}
+
+/// `service` as only the cluster reaches it, and what the network reaches of
+/// the same pods: by an address of its own there, or by one of another service
+/// of `all`.
+fn own_service(service: &Value, all: &[Value]) -> Option<ClusterService> {
+    let (namespace, name) = full_name(service)?;
+    let own = service
+        .pointer("/spec/clusterIPs")
+        .and_then(Value::as_array);
+    let own = own.into_iter().flatten().filter_map(Value::as_str);
+    // "None" of a headless service is no address.
+    let mut addresses: Vec<IpAddr> = own
+        .chain(service.pointer("/spec/clusterIP").and_then(Value::as_str))
+        .filter_map(|address| address.parse().ok())
+        .collect();
+    addresses.sort_unstable();
+    addresses.dedup();
+    let labels = picks(service);
+    // Two services that pick by the same labels, or one by more of them, may
+    // lead to the same pods.
+    let same_pods = |other: &&Value| {
+        let there = text(other, "/metadata/namespace").as_ref() == Some(&namespace);
+        let within = |few: &serde_json::Map<String, Value>,
+                      many: &serde_json::Map<String, Value>| {
+            few.iter().all(|(key, value)| many.get(key) == Some(value))
+        };
+        let shared = labels.zip(picks(other));
+        there && shared.is_some_and(|(own, other)| within(own, other) || within(other, own))
+    };
+    let siblings = all.iter().filter(|other| on_the_network(other));
+    let outside: Vec<Value> = siblings
+        .filter(same_pods)
+        .flat_map(leads)
+        .map(|(_, to)| to)
+        .collect();
+    let reached = |to: &Value| {
+        if on_the_network(service) || outside.contains(to) {
+            Some(true)
+        } else if labels.is_none() || outside.iter().any(|o| o.is_string() != to.is_string()) {
+            // Outside the cluster perhaps, or a port by its name there and by
+            // its number here.
+            None
+        } else {
+            Some(false)
+        }
+    };
+    let ports: BTreeMap<u16, Option<bool>> = leads(service)
+        .into_iter()
+        .map(|(port, to)| (port, reached(&to)))
+        .collect();
+    Some(ClusterService {
+        name: format!("{name}.{namespace}"),
+        addresses,
+        ports,
+        ours: false,
+    })
+}
+
+/// Whether the program that was told that its cluster answers at `told`
+/// (`KUBERNETES_SERVICE_HOST`, which a cluster gives to what runs in it) runs
+/// in the one of `services`.
+pub(super) fn runs_in(services: &[ClusterService], told: Option<&str>) -> bool {
+    let told = told.and_then(|address| address.trim().parse::<IpAddr>().ok());
+    let mut own = services
+        .iter()
+        .filter(|one| one.name == "kubernetes.default");
+    told.is_some_and(|told| own.any(|one| one.addresses.contains(&told)))
 }
 
 /// What a cluster publishes, and applying a reach to it.
@@ -260,7 +378,13 @@ impl PublishedRoutes for ClusterReach {
             self.cluster.list("/apis/networking.k8s.io/v1/ingresses"),
             self.cluster.list("/api/v1/services"),
         );
-        Ok(parse_published(&ingresses?, &services?))
+        let mut published = parse_published(&ingresses?, &services?);
+        let told = std::env::var("KUBERNETES_SERVICE_HOST").ok();
+        let ours = runs_in(&published.cluster, told.as_deref());
+        for service in &mut published.cluster {
+            service.ours = ours;
+        }
+        Ok(published)
     }
 }
 

@@ -75,6 +75,24 @@ device, and what each person may open.
    is never sent back into the application by itself: it would go round for
    ever.
 
+   **A window of paapeOS on a person's own device** (added on 2026-12-30). The
+   applications for a computer and a phone show an application in a window that
+   stays on its host and holds nothing of paapeOS: it could not follow these
+   pages, and stayed empty. Now the program answers in their place. When the
+   application sends its window to `/login/continue`, the program asks
+   `POST /api/v1/session/application` with its own credential and the two values
+   of that address, and loads the ticket it is given. It asks only when the page
+   to come back to is of the window's own application, and loads only that
+   application's `/.paapeos/enter`: neither a page nor an answer takes the
+   window, or the ticket, to another host. The credential goes to paapeOS alone.
+   The try is in a cookie of the window, so the ticket is worth nothing in
+   another. The session is the device's, and signing it out ends the pass. Only a
+   person's own device is answered: one that signed in with their name and
+   password, or was let in for them. A program that acts for somebody is not,
+   because the application would take it for the person; there the page opens in
+   the system's browser. So does it when the application sends its window to a
+   server that the device knows by another address, or when the window kept no
+   cookie: one that has shown nothing does not stay empty.
 8. **Sessions are answered from memory, exactly.** A page of an application is
    many files, each asked about. The server keeps every session in memory, and
    each write goes to the state store and to the memory in one turn, to its end
@@ -98,11 +116,23 @@ what was seen, and is one of three words for each entry:
 - **Open on the network.** A route of the host asks for no sign-in, or the own
   address answers without asking. The address is named. An application told who
   asks (`identity_headers`) believes whoever reaches it, so for it any answer
-  of its own address counts, also a sign-in page.
+  of its own address counts, also a sign-in page. It is said only of an address
+  that the network reaches. One of a cluster's own (`*.svc`,
+  `*.svc.cluster.local`, or the address that the cluster gives a service) may be
+  reached by what runs in the cluster alone. The name does not show it: the same
+  service may have a load balancer, a port of every machine or an address its
+  owner wrote, another service may give the same programs one of these, and a
+  proxy may lead there by another host. So the cluster is asked, for the port of
+  the address. When it says that nothing else leads there, the address does not
+  decide the word, and Security and the settings say it apart, with a correction
+  that is optional. When something does, it is open on the network.
 - **Not verified.** Everything else: no proxy adapter, a host no adapter has, a
   source of routes that did not answer, a route that asks another server, a
   route from a tunnel or a cluster Ingress whose check cannot be read, or an own
-  address that was not asked.
+  address that was not asked. So is an address of a cluster that could not be
+  judged: the cluster was not read, does not know the service, sends it to an
+  address outside (no selector, `ExternalName`), or answers there to this server,
+  which does not run in it. When it lets in, Security lists it under "Not known".
 
 10. **A route asks this server only when the proxy asks about the request it
     holds.** The adapters report the address each forward authentication asks.
@@ -115,6 +145,10 @@ what was seen, and is one of three words for each entry:
 11. **Wider routes are counted.** A pattern of names, or a rule of paths alone,
     that may take the host's requests before its own route keeps it from being
     "required".
+
+The words stand in Security, in the settings and on the page of the
+applications, and not on the icons of the shell: an icon says what a thing is,
+and whether it needs somebody.
 
 What "required" does not say: that nothing else reaches the application. Its
 address is known when a link, a service or an installed app gives one; the
@@ -144,6 +178,9 @@ settings page and run by the live tests.
 - **A stolen pass.** It opens one application, as long as the session lives, for
   `pass_hours` at most. The application receives it, as it would its own
   session's cookie; it is worth nothing on another host nor on paapeOS. Tested.
+- **A page in a window of paapeOS that asks to be let in elsewhere.** It is
+  answered for its own application alone, and the ticket is for the cookie of
+  that window. Tested.
 - **An open redirect.** `to` must be `https` with a host an entry names, and the
   way back is a path of that host. Tested.
 - **The state file.** It now holds the key of the passes, and the sessions' ids

@@ -81,6 +81,8 @@ const FOR_MEMBERS: &[(&str, &str)] = &[
     ("DELETE", "/api/v1/device/offer"),
     ("POST", "/api/v1/device/approve"),
     ("POST", "/api/v1/device/lookup"),
+    // An application that a rule grants them, opened on their own telephone.
+    ("POST", "/api/v1/session/application"),
     ("GET", "/api/v1/sessions"),
     ("DELETE", "/api/v1/sessions/{id}"),
     ("GET", "/api/v1/credentials"),
