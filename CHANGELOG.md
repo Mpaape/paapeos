@@ -69,6 +69,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - A page of another site can no longer spend a visitor's attempts at a password.
 - A device is not let in when its approval cannot be noted, since it could not be undone later. It is told to try again, and an invitation is not spent.
 - The first attempt with a name of nobody after a start no longer takes longer than the others.
+- Projects shows the labels of each issue in the lists of work in progress, pending work and decisions.
 
 ## [0.18.1] - 2026-12-25
 

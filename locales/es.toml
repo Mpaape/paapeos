@@ -3613,6 +3613,7 @@
 "projects.col.project" = "Proyecto"
 "projects.col.now" = "Ahora"
 "projects.col.issue" = "Issue"
+"projects.col.labels" = "Etiquetas"
 "projects.col.milestone" = "Hito"
 "projects.col.progress" = "Avance"
 "projects.col.issues" = "Issues"
