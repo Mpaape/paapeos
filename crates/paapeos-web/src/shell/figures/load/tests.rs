@@ -133,6 +133,10 @@ fn a_state_is_a_shape() {
     whole[0].state = Some(Health::Down);
     let stopped = drawn(&nothing(whole));
     assert!(stopped.contains("#ff6b78") && !stopped.contains("role="));
+    // What fills it is known, and not out of how much: lit, and no scale.
+    let held = drawn(&nothing(parts(&SERVICES)));
+    assert_eq!(held.matches(WALL).count(), SERVICES.len());
+    assert!(!held.contains(NOW) && held.contains("role="));
     // No part known: whole, with its scale.
     let whole = drawn(&memory(Vec::new()));
     assert!(whole.contains(">50<") && !whole.contains(WALL));
@@ -244,4 +248,18 @@ fn it_is_small_and_a_new_reading_has_the_same_elements() {
 fn an_icon_has_no_word_and_no_clip() {
     let svg = paint(&memory(parts(&SERVICES)), Frame::Mini, &words());
     assert!(!drawing(&svg).contains("<text") && !drawing(&svg).contains("clip"));
+}
+
+#[test]
+fn what_had_no_hollow_of_its_own_is_called_the_others() {
+    let mut all = parts(&SERVICES[..2]);
+    all.push(Part {
+        name: String::new(),
+        share: 0.5,
+        value: None,
+        state: None,
+        target: None,
+    });
+    let svg = drawn(&memory(all));
+    assert!(drawing(&svg).contains(">outros<"), "{svg}");
 }

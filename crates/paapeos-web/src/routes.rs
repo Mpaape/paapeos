@@ -2648,7 +2648,7 @@ fn core_catalog() -> Vec<Route> {
             "GET",
             "/api/v1/study",
             Api,
-            "The caller's own study decks: cards, how many are due and new, the next review (ADR 26)",
+            "The caller's own study decks: cards, how many are due and new, how many were answered today, the next review (ADR 26)",
             || get(study::study),
         )
         .with(Access::Act)

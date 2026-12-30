@@ -2,14 +2,18 @@
 //! a kind, each in its own file; until it is written, its arm of [`paint`]
 //! draws the empty place of the figure.
 
+mod board;
 mod day;
 mod decks;
 mod gauges;
+mod hollow;
 mod links;
 mod load;
 mod map;
 mod mini;
+mod outlines;
 mod phase;
+mod pieces;
 mod playing;
 mod queue;
 mod reach;
@@ -37,7 +41,9 @@ pub(crate) use ring::ring;
 
 /// The kinds with a wide form, by their name in JSON: the shell asks them for
 /// [`Frame::Wide`] on a computer. A painter that draws one adds its kind.
-pub(crate) const WIDE: &[&str] = &["load", "map"];
+pub(crate) const WIDE: &[&str] = &[
+    "load", "map", "playing", "workers", "day", "board", "decks", "trace",
+];
 
 /// The words of a drawing and of its controls, in the reader's language: what
 /// the figure does not say itself, such as the name of a state.
@@ -86,6 +92,13 @@ impl Frame {
     }
 }
 
+/// Whether the answer of `screen` is that what it reads from does not answer.
+fn is_off(screen: &Screen) -> bool {
+    screen.blocks.iter().any(|block| {
+        matches!(block, Block::Hero { health: Health::Down, facts, .. } if facts.is_empty())
+    })
+}
+
 /// The figure `screen` holds, of a kind this build knows.
 fn held(screen: &Screen) -> Option<&Figure> {
     screen.blocks.iter().find_map(|block| match block {
@@ -117,7 +130,13 @@ pub(crate) fn sign(health: Health) -> Html {
 /// The figure of `screen` as an SVG document; `None` when it has none, or one
 /// of a kind this build does not know.
 pub(crate) fn of(screen: &Screen, frame: Frame, words: &Words) -> Option<String> {
-    held(screen).map(|figure| paint(figure, frame, words))
+    let figure = held(screen)?;
+    // A set whose updates stopped is off too: nothing of it goes forward.
+    let place = figure.is_bare() || matches!(figure, Figure::Phase { .. });
+    if place && is_off(screen) && frame != Frame::Mini {
+        return Some(hollow::paint(figure, frame, true));
+    }
+    Some(paint(figure, frame, words))
 }
 
 /// The wide figure of `screen` for a box of `room`, in the units of the screen
@@ -158,21 +177,39 @@ pub(crate) fn paint(figure: &Figure, frame: Frame, words: &Words) -> String {
     if frame == Frame::Mini {
         return mini::mini(figure).unwrap_or_else(|| blank(frame));
     }
+    if figure.is_bare() {
+        return hollow::paint(figure, frame, false);
+    }
     match figure {
         Figure::Gauges { measures, things } => gauges::paint(measures, things, frame, words),
         Figure::Load { .. } => load::paint(figure, frame, words),
         Figure::Links { .. } => blank(frame),
         Figure::Map { spots } => map::paint(spots, frame, words),
-        Figure::Store { .. } => blank(frame),
-        Figure::Day { .. } => blank(frame),
-        Figure::Reach { .. } => blank(frame),
-        Figure::Playing { .. } => blank(frame),
-        Figure::Phase { .. } => blank(frame),
+        Figure::Store { pools, devices } => store::paint(pools, devices, frame, words),
+        Figure::Day {
+            now,
+            since,
+            program,
+            spans,
+            ..
+        } => {
+            let day = day::Day {
+                now: *now,
+                since: *since,
+                program: program.as_deref(),
+                spans,
+            };
+            day::paint(day, frame, words)
+        }
+        Figure::Reach { things, .. } => reach::paint(things, frame, words),
+        Figure::Playing { .. } => playing::paint(figure, frame, words),
+        Figure::Phase { .. } => phase::paint(figure, frame),
         Figure::Tasks { .. } => blank(frame),
-        Figure::Trace { .. } => blank(frame),
-        Figure::Workers { .. } => blank(frame),
-        Figure::Queue { .. } => blank(frame),
-        Figure::Decks { .. } => blank(frame),
+        Figure::Trace { .. } => trace::paint(figure).unwrap_or_else(|| blank(frame)),
+        Figure::Workers { workers } => workers::paint(workers, frame, words),
+        Figure::Queue { .. } => queue::paint(figure, frame, words),
+        Figure::Decks { decks, .. } => decks::paint(decks, frame, words),
+        Figure::Board { steps, things } => board::paint(steps, things, frame, words),
         // A kind of a newer core: its place, empty.
         _ => blank(frame),
     }
@@ -217,7 +254,7 @@ pub(crate) mod tests {
             json!({ "kind": "links", "nodes": [], "links": [] }),
             json!({ "kind": "map", "spots": [] }),
             json!({ "kind": "store", "pools": [] }),
-            json!({ "kind": "day", "now": 1, "spans": [] }),
+            json!({ "kind": "day", "now": 0, "spans": [] }),
             json!({ "kind": "reach", "things": [] }),
             json!({ "kind": "playing" }),
             json!({ "kind": "phase", "total": 0, "behind": 0, "urgent": 0 }),
@@ -227,6 +264,7 @@ pub(crate) mod tests {
             json!({ "kind": "queue", "capacity": 0.0, "running": [], "waiting": 0, "done": 0,
                     "failed": 0 }),
             json!({ "kind": "decks", "decks": [] }),
+            json!({ "kind": "board", "steps": [], "things": [] }),
         ]
         .into_iter()
         .map(|kind| serde_json::from_value(kind).unwrap())
@@ -359,6 +397,38 @@ pub(crate) mod tests {
                 assert!(drawn.contains(&format!("viewBox=\"0 0 {width} {height}\"")));
             }
         }
+    }
+
+    #[test]
+    fn an_answer_that_says_nothing_answers_cuts_the_place_of_the_figure() {
+        use paapeos_core::presentation::ui::Fact;
+        let hero = |health, facts| Block::Hero {
+            eyebrow: String::new(),
+            headline: "s".into(),
+            health,
+            facts,
+        };
+        let fact = || Fact {
+            value: "3".into(),
+            label: "l".into(),
+        };
+        let drawn = |figure: Figure, hero| {
+            let screen = Screen {
+                module: Module::Storage,
+                title: "t".into(),
+                blocks: vec![figure.block("s"), hero],
+            };
+            of(&screen, Frame::Phone, &words()).unwrap()
+        };
+        let read = |figure| serde_json::from_value::<Figure>(figure).unwrap();
+        let store = || read(json!({ "kind": "store", "pools": [] }));
+        let phase = || read(json!({ "kind": "phase", "total": 9, "behind": 2, "urgent": 0 }));
+        for figure in [store(), phase()] {
+            assert!(drawn(figure, hero(Health::Down, vec![])).contains(mark::STOP));
+        }
+        // Nothing connected is no failure, and a number is an answer.
+        assert!(!drawn(store(), hero(Health::Unknown, vec![])).contains(mark::STOP));
+        assert!(!drawn(phase(), hero(Health::Down, vec![fact()])).contains(mark::STOP));
     }
 
     #[test]

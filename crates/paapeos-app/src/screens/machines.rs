@@ -16,6 +16,7 @@ use paapeos_core::presentation::ui::{
     Action, Block, Card, CardCommand, CardStyle, Cell, Column, Command, Fact, Meter, Screen,
     Status, Target, Tone,
 };
+use paapeos_core::service::Capability;
 use paapeos_core::Section;
 use std::cmp::Reverse;
 use std::collections::HashMap;
@@ -27,6 +28,9 @@ struct Kind {
     limit: f64,
     kept: Measure,
 }
+
+/// From where the room of a disk asks for attention, here and in the storage.
+pub(super) const DISK_LIMIT: f64 = 90.0;
 
 const KINDS: [Kind; 3] = [
     Kind {
@@ -44,7 +48,7 @@ const KINDS: [Kind; 3] = [
     Kind {
         id: "disk",
         text: "figure.disk",
-        limit: 90.0,
+        limit: DISK_LIMIT,
         kept: Measure::Disk,
     },
 ];
@@ -194,7 +198,7 @@ fn large(value: f64) -> String {
 
 impl Texts<'_> {
     /// `seconds` in the largest unit that says enough.
-    fn lasting(&self, seconds: u64) -> String {
+    pub(super) fn lasting(&self, seconds: u64) -> String {
         let minutes = seconds / 60;
         match minutes {
             0..=89 => self.with("figure.minutes", &[("count", &minutes.max(1).to_string())]),
@@ -256,6 +260,30 @@ pub(super) fn overview(tx: &Texts, machines: &[Machine], kept: &Kept) -> Vec<Blo
     if !machines.is_empty() {
         blocks.push(rows(tx, machines, kept));
     }
+    blocks
+}
+
+/// The place of the machines while none is read: nothing measures them, or
+/// what does does not answer.
+pub(super) fn unread(tx: &Texts, data: &Section<Vec<Machine>>) -> Vec<Block> {
+    let nothing = Figure::Gauges {
+        measures: KINDS.iter().map(|kind| tx.t(kind.text)).collect(),
+        things: Vec::new(),
+    };
+    if let Some(error) = data.failure() {
+        let module = Module::Infra;
+        return tx.off(
+            nothing,
+            &tx.t("storage.source"),
+            error,
+            Target::Module { module },
+        );
+    }
+    let (sentence, detail) = (tx.t("figure.unmeasured"), tx.t("figure.unmeasured_note"));
+    let mut blocks = tx.hollow(nothing, sentence, detail);
+    blocks.extend(tx.add_service());
+    let hint = tx.hint_for(Capability::Machines);
+    blocks.push(tx.not_configured(tx.t("infra.machines"), hint));
     blocks
 }
 

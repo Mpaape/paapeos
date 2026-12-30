@@ -76,6 +76,10 @@ fn every_state_has_a_symbol_without_colour() {
     assert!(of(&fixtures::day(false)).contains("× Fotos"));
     assert!(of(&fixtures::day(false)).contains("✓ Painel"));
     assert!(of(&fixtures::workers(false)).contains("●●◉○"));
+    // What waits, what failed a check, and one that was not read.
+    let board = of(&fixtures::board());
+    assert!(board.contains("exemplo/portal × ▲"), "{board}");
+    assert!(board.contains("exemplo/lab    ·"), "{board}");
     assert!(of(&fixtures::phase(false)).contains("●──●──◉┄┄○  reiniciar"));
 }
 
@@ -146,8 +150,14 @@ fn a_figure_in_a_small_place_or_with_nothing_in_it_is_no_failure() {
         },
         Figure::Day {
             now: 0,
+            since: None,
+            program: None,
             slots: Vec::new(),
             spans: Vec::new(),
+        },
+        Figure::Board {
+            steps: Vec::new(),
+            things: Vec::new(),
         },
         Figure::Trace {
             points: Vec::new(),

@@ -53,6 +53,7 @@ It speaks the same language as the shell ([ADR 88](../adr/0088-one-figure-a-scre
 | `workers` | One row each, with the steps of the job in hand | One cell each: `■` at work, `□` at rest |
 | `queue` | A bar of what is committed, `○○` for who waits, one bar a job; who offers the capacity, dashed when it takes no work | The bar |
 | `decks` | One bar a set, as long as what is due in it; the days ahead | One short bar a set |
+| `board` | One row a thing: its name, `▲` when something waits and `×` when a check failed, and what it holds by step: `█` ended, `▓` under way, `░` to begin; dashed when it was not read | One short bar a thing |
 
 A kind this build does not know draws nothing, and the list is the screen.
 

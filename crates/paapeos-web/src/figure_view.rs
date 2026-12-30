@@ -8,13 +8,14 @@ use paapeos_core::presentation::figure::{Figure, Measure};
 use paapeos_core::presentation::ui::{Block, Fact};
 
 /// The figure of a screen (ADR 88), with what it says in words under it.
-fn drawing(words: &Words, summary: &str, figure: &Figure) -> Html {
+/// `said`: the sentence of the answer, which is not written twice.
+fn drawing(words: &Words, summary: &str, figure: &Figure, said: Option<&str>) -> Html {
     html! {
         figure class="figure" {
             div class="figure-box" aria-hidden="true" {
                 (Html::from_already_escaped(figures::still(figure, words)))
             }
-            figcaption { (summary) }
+            @if said != Some(summary) { figcaption { (summary) } }
             @if let Figure::Load { measure, others, .. } = figure { (measures(words, measure, others)) }
         }
     }
@@ -60,12 +61,16 @@ fn answer(eyebrow: &str, headline: &str, facts: &[Fact]) -> Html {
 /// The figure of `blocks` and its answer, which stand before the rest, and
 /// the rest; `None` for a screen without a figure this build knows.
 pub(crate) fn figured<'a>(words: &Words, blocks: &'a [Block]) -> Option<(Html, Vec<&'a Block>)> {
+    let said = blocks.iter().find_map(|block| match block {
+        Block::Hero { headline, .. } => Some(headline.as_str()),
+        _ => None,
+    });
     let drawn = blocks.iter().find_map(|block| match block {
         Block::Figure {
             figure: Figure::Unknown,
             ..
         } => None,
-        Block::Figure { summary, figure } => Some(drawing(words, summary, figure)),
+        Block::Figure { summary, figure } => Some(drawing(words, summary, figure, said)),
         _ => None,
     })?;
     let hero = blocks.iter().find_map(|block| match block {

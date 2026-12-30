@@ -308,6 +308,10 @@ pub struct MachineLearning {
 pub struct CodeHost {
     /// The host's name, as configured.
     pub name: String,
+    /// The kind of program it is, for its mark: the adapter that reads it.
+    /// Absent from servers before 0.21.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub program: Option<String>,
     /// Its repositories.
     pub repositories: Section<Vec<Repository>>,
 }

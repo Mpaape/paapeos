@@ -503,11 +503,14 @@ async fn the_screen_counts_and_lists_apart_what_is_held_back() {
             asker: &paapeos_core::people::NOBODY,
         };
         let blocks = serde_json::to_value(screen(&tx, &overview)).unwrap()["blocks"].clone();
-        let headline = blocks[0]["headline"].as_str().unwrap();
-        assert!(headline.contains(held), "{headline}");
-        assert!(headline.starts_with('1'), "one needs a person: {headline}");
-        // The first table is what can be updated, the second what cannot.
-        let (free, waiting) = (blocks[1].to_string(), blocks[2].to_string());
+        // The figure, and its answer.
+        assert_eq!(blocks[0]["figure"]["behind"], 1);
+        let detail = blocks[1]["eyebrow"].as_str().unwrap();
+        assert!(detail.contains(held), "{detail}");
+        let number = &blocks[1]["facts"][0]["value"];
+        assert_eq!(number, "1", "one needs a person");
+        // The first list is what can be updated, the second what cannot.
+        let (free, waiting) = (blocks[2].to_string(), blocks[3].to_string());
         assert!(free.contains("player") && !free.contains("notes"), "{free}");
         assert!(waiting.contains("notes") && waiting.contains(bound));
         assert!(!waiting.contains("{version}") && !waiting.contains("player"));

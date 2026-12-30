@@ -35,10 +35,10 @@ use crate::model::Health;
 use serde::{Deserialize, Serialize};
 
 pub use clean::{
-    AHEAD_MAX, ARRIVING_MAX, DECKS_MAX, DEVICES_MAX, HISTORY_MAX, MEASURES_MAX, NAME_MAX_BYTES,
-    NODES_MAX, PARTS_MAX, POOLS_MAX, PROVIDERS_MAX, RATES_MAX, REFUSED_MAX, RUNNING_MAX, RUNS_MAX,
-    SLOTS_MAX, SPANS_MAX, SPOTS_MAX, STEPS_MAX, SUMMARY_MAX_BYTES, TASKS_MAX, THINGS_MAX,
-    TRACE_MAX, WORKERS_MAX,
+    AHEAD_MAX, ARRIVING_MAX, DECKS_MAX, DEVICES_MAX, HISTORY_MAX, LANES_MAX, LANE_STEPS_MAX,
+    MEASURES_MAX, NAME_MAX_BYTES, NODES_MAX, NOTE_MAX_BYTES, PARTS_MAX, POOLS_MAX, PROVIDERS_MAX,
+    RATES_MAX, REFUSED_MAX, RUNNING_MAX, RUNS_MAX, SLOTS_MAX, SPANS_MAX, SPOTS_MAX, STEPS_MAX,
+    SUMMARY_MAX_BYTES, TASKS_MAX, THINGS_MAX, TRACE_MAX, WORKERS_MAX,
 };
 
 /// What a [`Block::Figure`] shows, by kind (ADR 88). In JSON the kind is in
@@ -117,6 +117,14 @@ pub enum Figure {
     Day {
         /// When the day ends, seconds since 1970, UTC.
         now: u64,
+        /// From when anything is known of it, when that is within the day:
+        /// what was before it was not read. `now` when nothing is.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        since: Option<u64>,
+        /// The kind of program it is the day of, when it is of one: a front
+        /// end that has the mark of that program shows it.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        program: Option<String>,
         /// The mean response of each quarter of an hour in milliseconds,
         /// oldest first; empty when none is kept.
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -233,6 +241,14 @@ pub enum Figure {
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         ahead: Vec<u32>,
     },
+    /// Things by the ordered steps that what they hold is in, and what of it
+    /// waits for somebody.
+    Board {
+        /// The names of the steps, in order, the last one the end.
+        steps: Vec<String>,
+        /// The things.
+        things: Vec<Lane>,
+    },
     /// A kind this build does not know, sent by a newer server: no figure is
     /// drawn, and the blocks that follow are the screen. The kernel never
     /// builds one.
@@ -241,6 +257,37 @@ pub enum Figure {
 }
 
 impl Figure {
+    /// Whether it holds nothing to draw: its place is then drawn hollow, and
+    /// the answer of the screen says why. Only for the kinds a screen has
+    /// before anything was read, connected or made.
+    #[must_use]
+    pub fn is_bare(&self) -> bool {
+        match self {
+            Figure::Gauges { things, .. } => things.is_empty(),
+            Figure::Store { pools, devices } => pools.is_empty() && devices.is_empty(),
+            Figure::Reach { things, .. } => things.is_empty(),
+            Figure::Phase { total, .. } => *total == 0,
+            Figure::Queue { providers, .. } => providers.is_empty(),
+            Figure::Load {
+                percent,
+                parts,
+                history,
+                ..
+            } => percent.is_none() && parts.is_empty() && history.is_none(),
+            Figure::Day { now, .. } => *now == 0,
+            Figure::Playing {
+                title, arriving, ..
+            } => title.is_none() && arriving.is_empty(),
+            Figure::Trace {
+                points, plan, days, ..
+            } => points.is_empty() && plan.is_empty() && days.is_empty(),
+            Figure::Workers { workers } => workers.is_empty(),
+            Figure::Decks { decks, .. } => decks.is_empty(),
+            Figure::Board { things, .. } => things.is_empty(),
+            _ => false,
+        }
+    }
+
     /// The block that carries this figure, [cleaned](Figure::clean), with
     /// `summary`: the figure in words, in the reader's language, cut at
     /// [`SUMMARY_MAX_BYTES`].
@@ -556,6 +603,9 @@ pub struct Reached {
     pub name: String,
     /// From how far it answers.
     pub reach: Extent,
+    /// How far it was declared to answer, when that is less than `reach`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub within: Option<Extent>,
     /// Whether that was declared.
     #[serde(default)]
     pub declared: bool,
@@ -576,6 +626,8 @@ pub enum Extent {
     Server,
     /// The local network.
     Network,
+    /// The network and those that join it from outside by a VPN.
+    Vpn,
     /// Anywhere outside it.
     Outside,
     /// A reach this build does not know, sent by a newer server; drawn as not
@@ -646,6 +698,15 @@ pub struct Worker {
     /// Whether it waits for a person.
     #[serde(default)]
     pub waits: bool,
+    /// What it is there for, in the words of whoever declared it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub note: Option<String>,
+    /// How it is, in words, such as `1 of 1 up`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub value: Option<String>,
+    /// Whether it has pages of its own, which its row in the list opens.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub opens: bool,
 }
 
 /// One job that runs, of [`Figure::Queue`].
@@ -664,6 +725,9 @@ pub struct Provider {
     pub name: String,
     /// What it offers.
     pub amount: f64,
+    /// What of it may still be given out; absent when nobody said.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub free: Option<f64>,
     /// Whether it takes new work.
     pub accepting: bool,
 }
@@ -677,6 +741,31 @@ pub struct Deck {
     pub due: u32,
     /// How many of them were done.
     pub done: u32,
+}
+
+/// One thing of [`Figure::Board`].
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
+pub struct Lane {
+    /// Its name.
+    pub name: String,
+    /// What it goes towards, such as a milestone and its day.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub note: Option<String>,
+    /// How much of what it holds is in each step, in the order of `steps`.
+    pub counts: Vec<u32>,
+    /// How many of those wait for somebody.
+    #[serde(default)]
+    pub waiting: u32,
+    /// How many of those failed a check.
+    #[serde(default)]
+    pub failing: u32,
+    /// Its state; absent when in order. One that was not read is unknown, and
+    /// its counts say nothing.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub state: Option<Health>,
+    /// Where it leads.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub target: Option<Target>,
 }
 
 #[cfg(test)]

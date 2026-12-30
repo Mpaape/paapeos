@@ -1,20 +1,20 @@
-//! Study's screens (ADR 26): how many cards wait for a review today first,
-//! then each deck; one deck's due cards, fronts only, so nothing is given
-//! away before it is answered.
+//! Study's screens (ADR 26, ADR 88): how many cards wait for a review today
+//! first, a column a deck with what was done of it, then each deck; one deck's
+//! due cards, fronts only, so nothing is given away before it is answered.
 //!
 //! The buttons (ADR 32) run the catalog's `study_*` actions: a new deck,
 //! a card added, a deck removed (asked first), and a review one card at a
 //! time: the front, then the answer and the four grades, then the next.
 
+use super::states::{rows, Answer};
 use super::Texts;
 use paapeos_core::model::{time, Health, Module};
+use paapeos_core::presentation::figure::{self, Figure};
 use paapeos_core::presentation::ui::{
-    Block, Cell, Column, Command, Fact, Field, FieldKind, Screen, Target, Tone,
+    self, Block, Cell, Column, Command, Fact, Field, FieldKind, Screen, Target, Tone,
 };
+use paapeos_core::section::{Failure, FailureKind};
 use paapeos_core::study::{Card, DeckSummary, Grade, StudyRefusal, StudyRefusalKind, StudyView};
-
-/// What to type for a first deck.
-pub const FIRST_DECK: &str = "paapeos study new \"Spanish\"\npaapeos study add <deck> --front \"hola\" --back \"hello\"\npaapeos study review <deck>";
 
 fn date(unix: u64) -> String {
     time::rfc3339(unix).chars().take(10).collect()
@@ -36,104 +36,134 @@ pub fn study_blocks(tx: &Texts, view: &Result<StudyView, StudyRefusal>) -> Vec<B
             }]
         }
         Err(refusal) => {
-            return vec![Block::Notice {
-                title,
-                tone: Tone::Failed,
-                text: tx.t("state.failed"),
-                detail: None,
-                code: Some(refusal.message.clone()),
-            }]
+            let failure = Failure::new(FailureKind::Other, refusal.message.clone());
+            let said = (tx.t("study.off"), Some(tx.t("study.off_note")));
+            return tx.silent(no_decks(), said, &failure, None);
         }
     };
     if view.decks.is_empty() {
-        return vec![
-            Block::Notice {
-                title,
-                tone: Tone::Empty,
-                text: tx.t("study.no_decks"),
-                detail: Some(tx.t("study.no_decks_hint")),
-                code: Some(FIRST_DECK.to_string()),
-            },
-            new_deck(tx),
-        ];
-    }
-    let due: u64 = view.decks.iter().map(|d| d.due).sum();
-    let cards: u64 = view.decks.iter().map(|d| d.cards).sum();
-    let next = view.decks.iter().filter_map(|d| d.next_due).min();
-    let headline = if due > 0 {
-        tx.count("study.due", due)
-    } else {
-        match next {
-            Some(next) => tx
-                .t("study.nothing_due_until")
-                .replace("{date}", &date(next)),
-            None => tx.t("study.nothing_due"),
-        }
-    };
-    vec![
-        Block::Hero {
-            eyebrow: title,
-            headline,
+        let answer = Block::Hero {
+            eyebrow: tx.t("study.what_a_deck_is"),
+            headline: String::new(),
             health: Health::Up,
-            facts: vec![
-                Fact {
-                    value: view.decks.len().to_string(),
-                    label: tx.t("study.decks"),
-                },
-                Fact {
-                    value: cards.to_string(),
-                    label: tx.t("study.cards"),
-                },
-            ],
-        },
-        Block::Table {
-            title: tx.t("study.decks_title"),
-            note: Some(tx.t("study.note")),
-            columns: vec![
-                Column::text(tx.t("study.col.deck")),
-                Column::number(tx.t("study.col.due")),
-                Column::number(tx.t("study.col.new")),
-                Column::number(tx.t("study.col.cards")),
-                Column::text(tx.t("study.col.next")),
-                Column::text(tx.t("study.col.id")),
-            ],
-            rows: view
-                .decks
-                .iter()
-                .map(|summary| {
-                    vec![
-                        Cell::Open {
-                            text: summary.deck.name.clone(),
-                            target: Target::StudyDeck {
-                                deck: summary.deck.id.0,
-                            },
-                        },
-                        Cell::text(summary.due.to_string()),
-                        Cell::text(summary.new.to_string()),
-                        Cell::text(summary.cards.to_string()),
-                        match (summary.due, summary.next_due) {
-                            (0, Some(next)) => Cell::text(date(next)),
-                            (0, None) => Cell::Empty,
-                            _ => Cell::text(tx.t("study.now")),
-                        },
-                        Cell::code(summary.deck.id.0.to_string()),
-                    ]
-                })
-                .collect(),
-        },
-        new_deck(tx),
-    ]
+            facts: vec![Fact {
+                value: tx.t("study.no_decks"),
+                label: String::new(),
+            }],
+        };
+        let figure = no_decks().block(&tx.t("study.no_decks"));
+        return vec![figure, answer, Block::Main, new_deck(tx, true)];
+    }
+    with_decks(tx, &view.decks)
 }
 
-/// The form that makes a deck.
-fn new_deck(tx: &Texts) -> Block {
+/// How many, as a figure counts them.
+fn few(count: u64) -> u32 {
+    u32::try_from(count).unwrap_or(u32::MAX)
+}
+
+/// The place with decks in it: a column each, what is left to review today,
+/// the way into the review, and a row for every deck.
+fn with_decks(tx: &Texts, decks: &[DeckSummary]) -> Vec<Block> {
+    let due: u64 = decks.iter().map(|deck| deck.due).sum();
+    let done: u64 = decks.iter().map(|deck| deck.done).sum();
+    let figure = Figure::Decks {
+        decks: decks
+            .iter()
+            .map(|deck| figure::Deck {
+                name: deck.deck.name.clone(),
+                due: few(deck.due.saturating_add(deck.done)),
+                done: few(deck.done),
+            })
+            .collect(),
+        ahead: Vec::new(),
+    };
+    let done_today = (done > 0).then(|| tx.count("study.done_today", done));
+    let later = || {
+        let next = decks.iter().filter_map(|deck| deck.next_due).min();
+        next.map_or_else(
+            || tx.t("study.nothing_due"),
+            |next| {
+                tx.t("study.nothing_due_until")
+                    .replace("{date}", &date(next))
+            },
+        )
+    };
+    let answer = if due > 0 {
+        let waiting = decks.iter().filter(|deck| deck.due > 0).count() as u64;
+        Answer {
+            number: Some((due.to_string(), tx.t("study.left"))),
+            sentence: tx.count("study.due_in", waiting),
+            detail: done_today.clone().unwrap_or_default(),
+            health: Health::Up,
+        }
+    } else {
+        Answer {
+            number: (done > 0).then(|| (done.to_string(), tx.t("study.done_unit"))),
+            sentence: later(),
+            detail: String::new(),
+            health: Health::Up,
+        }
+    };
+    let said = if due > 0 {
+        let mut said = vec![tx.count("study.due", due)];
+        said.extend(done_today);
+        said.join(" · ")
+    } else {
+        answer.sentence.clone()
+    };
+    let mut blocks = vec![figure.block(&said), answer.block()];
+    // The one thing to do: the deck with the most to review.
+    let first = decks.iter().filter(|deck| deck.due > 0);
+    if let Some(first) = first.max_by_key(|deck| deck.due) {
+        let review = Target::StudyReview {
+            deck: first.deck.id.0,
+            card: None,
+        };
+        blocks.extend(tx.goes(tx.t("study.start"), review));
+    }
+    let row = |deck: &DeckSummary| ui::Card {
+        title: deck.deck.name.clone(),
+        subtitle: Some(match (deck.due, deck.next_due) {
+            (0, Some(next)) => tx
+                .t("study.nothing_due_until")
+                .replace("{date}", &date(next)),
+            (0, None) => tx.t("study.nothing_due"),
+            (due, _) => tx.count("study.due", due),
+        }),
+        value: Some(tx.count("study.count_cards", deck.cards)),
+        target: Some(Target::StudyDeck {
+            deck: deck.deck.id.0,
+        }),
+        ..ui::Card::default()
+    };
+    let title = tx.count("study.count_decks", decks.len() as u64);
+    blocks.extend(rows(title, decks.iter().map(row).collect()));
+    blocks.push(new_deck(tx, false));
+    blocks
+}
+
+/// The figure of a place without a deck.
+fn no_decks() -> Figure {
+    Figure::Decks {
+        decks: Vec::new(),
+        ahead: Vec::new(),
+    }
+}
+
+/// The form that makes a deck; `first`: it is all there is to do here.
+fn new_deck(tx: &Texts, first: bool) -> Block {
     Block::Form {
-        title: tx.t("study.new_deck"),
+        title: if first {
+            String::new()
+        } else {
+            tx.t("study.new_deck")
+        },
         note: None,
         command: Command::call("study_new_deck", serde_json::json!({})),
         fields: vec![Field {
             required: true,
-            ..Field::new("name", tx.t("study.field.name"), FieldKind::Text)
+            ..Field::new("name", tx.t("study.field.deck"), FieldKind::Text)
         }],
         submit: tx.t("study.new_deck_submit"),
         error: None,
@@ -420,13 +450,77 @@ mod tests {
                 due: 2,
                 new: 1,
                 next_due: None,
+                done: 1,
             }],
             now: 0,
         };
         let blocks = study_blocks(&tx, &Ok(view));
-        assert!(
-            matches!(&blocks[0], Block::Hero { headline, .. } if headline == "2 cards to review")
+        // A column the deck: what is due today, with what was done of it.
+        let Block::Figure { figure, summary } = &blocks[0] else {
+            panic!("{blocks:?}");
+        };
+        let column = figure::Deck {
+            name: "Spanish".into(),
+            due: 3,
+            done: 1,
+        };
+        let drawn = Figure::Decks {
+            decks: vec![column],
+            ahead: Vec::new(),
+        };
+        assert_eq!(
+            (figure, summary.as_str()),
+            (&drawn, "2 cards to review · 1 done today")
         );
+        assert!(
+            matches!(&blocks[1], Block::Hero { headline, eyebrow, facts, .. }
+            if headline == "in 1 deck" && eyebrow == "1 done today"
+                && (facts[0].value.as_str(), facts[0].label.as_str()) == ("2", "to review"))
+        );
+        // One button, into the review; then a row the deck, and no table.
+        assert_eq!(blocks[2], Block::Main);
+        let review = Target::StudyReview {
+            deck: 1,
+            card: None,
+        };
+        assert!(
+            matches!(&blocks[3], Block::Form { command: Command::Open { target }, submit, .. }
+            if **target == review && submit == "Start reviewing")
+        );
+        let Block::Cards { title, cards, .. } = &blocks[4] else {
+            panic!("{blocks:?}");
+        };
+        assert_eq!((title.as_str(), cards.len()), ("1 deck", 1));
+        let said = (cards[0].subtitle.as_deref(), cards[0].value.as_deref());
+        assert_eq!(said, (Some("2 cards to review"), Some("5 cards")));
+        assert_eq!(cards[0].target, Some(Target::StudyDeck { deck: 1 }));
+        assert!(matches!(&blocks[5], Block::Form { title, .. } if title == "New deck"));
+        assert!(!blocks
+            .iter()
+            .any(|block| matches!(block, Block::Table { .. })));
+        // With nothing left, what was done is the number, and nothing is asked.
+        let rested = StudyView {
+            person: Some("ana".into()),
+            decks: vec![DeckSummary {
+                deck: Deck {
+                    id: DeckId(1),
+                    owner: "ana".into(),
+                    name: "Spanish".into(),
+                    created: 0,
+                },
+                cards: 5,
+                due: 0,
+                new: 0,
+                next_due: Some(86_400),
+                done: 3,
+            }],
+            now: 0,
+        };
+        let blocks = study_blocks(&tx, &Ok(rested));
+        assert!(matches!(&blocks[1], Block::Hero { headline, facts, .. }
+            if headline == "Nothing to review until 1970-01-02"
+                && (facts[0].value.as_str(), facts[0].label.as_str()) == ("3", "done today")));
+        assert!(!blocks.contains(&Block::Main));
         let empty = study_blocks(
             &tx,
             &Ok(StudyView {
@@ -435,6 +529,23 @@ mod tests {
                 now: 0,
             }),
         );
-        assert!(matches!(&empty[0], Block::Notice { code: Some(_), .. }));
+        // The hollow of the place, one sentence, one field and its button: no
+        // command of a terminal.
+        assert!(matches!(&empty[0], Block::Figure { figure, .. } if figure.is_bare()));
+        assert!(matches!(&empty[1], Block::Hero { facts, .. } if facts[0].value == "No deck yet"));
+        assert_eq!(empty[2], Block::Main);
+        assert!(matches!(&empty[3], Block::Form { fields, .. }
+            if fields.len() == 1 && fields[0].required && fields[0].label == "Name of the deck"));
+        assert_eq!(empty.len(), 4);
+        assert!(!serde_json::to_string(&empty)
+            .unwrap()
+            .contains("paapeos study"));
+        // What failed is said, with what it did not do.
+        let broken = StudyRefusal::new(StudyRefusalKind::Unavailable, "store: locked");
+        let off = study_blocks(&tx, &Err(broken));
+        assert!(
+            matches!(&off[1], Block::Hero { headline, eyebrow, health: Health::Down, .. }
+            if headline == "Study could not be read" && eyebrow == "Nothing was lost.")
+        );
     }
 }

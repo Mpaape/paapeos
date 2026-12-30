@@ -6,35 +6,36 @@
 //! this file names no product either.
 
 use crate::sign_in::{Of, SignIn};
-use crate::{
-    Attention, AttentionKind, Code, Infra, MachineLearning, Media, MediaSource, ModelSource,
-    Monitoring, Network, Overview, Storage, Vault,
-};
+use crate::{Attention, AttentionKind, Infra, Monitoring, Network, Overview};
 use paapeos_core::exposure::reach::SignInState;
-use paapeos_core::media_requests::{Followed, Kind as RequestKind, Progress};
 use paapeos_core::model::{
-    Agent, App, AppSource, Check, Disk, DnsOutcome, Downloads, Health, Indexers, IngressRoute,
-    Jobs, LoadBalancer, Machine, ModelTransfer, ModelTransferState, Module, Pool, Principal,
-    Requests, SignInMark, Subtitles, VolumeClaim, Wanted, Workload, WorkloadKind, WorkloadVerb,
+    App, AppSource, Check, DnsOutcome, Health, IngressRoute, Jobs, LoadBalancer, Machine, Module,
+    Principal, SignInMark, Workload, WorkloadKind, WorkloadVerb,
 };
 use paapeos_core::presentation::format;
 use paapeos_core::presentation::i18n::{I18n, Lang, TextKey};
 use paapeos_core::presentation::ui::{
-    Action, Block, Card, CardStyle, Cell, Column, Command, Fact, Meter, Screen, Status, Target,
-    Tone,
+    Block, Card, CardStyle, Cell, Column, Command, Fact, Meter, Screen, Status, Target, Tone,
 };
 use paapeos_core::section::{Failure, SourceOutcome};
 use paapeos_core::service::{AdapterInfo, Capability, ServiceStatus};
 use paapeos_core::Section;
 use std::collections::HashMap;
 
+pub use storage::storage;
+
+pub mod agents;
+pub mod code;
 pub mod comms;
 pub mod files;
 pub mod games;
 pub mod history;
 pub mod home;
+mod inside;
 pub mod machines;
+pub mod media;
 pub mod messages;
+pub mod models;
 pub mod network;
 pub mod networking;
 pub mod notifications;
@@ -45,11 +46,14 @@ pub mod projects;
 pub mod requests;
 pub mod security;
 pub mod settings;
+mod states;
+mod storage;
 pub mod studio;
 pub mod study;
 pub mod titles;
 pub mod topology;
 pub mod updates;
+pub mod vault;
 pub mod workload;
 
 /// Who a screen is written for: the language, and what this installation is.
@@ -71,9 +75,6 @@ pub struct Texts<'a> {
     /// for [`paapeos_core::people::NOBODY`].
     pub asker: &'a paapeos_core::people::Asker,
 }
-
-/// Requests listed on the media screen, the newest.
-const REQUESTS_SHOWN: usize = 20;
 
 const APPS_HINT: &str = "[[services]]\nid = \"wiki\"\nadapter = \"web\"\nurl = \"https://wiki.example.internal\"\ncategory = \"docs\"";
 const AGENTS_HINT: &str = "[[agents]]\nname = \"Assistant\"\nworkload = \"namespace/name\"";
@@ -497,117 +498,6 @@ pub fn apps(tx: &Texts, data: &Section<Vec<App>>) -> Screen {
     tx.screen(Module::Apps, vec![apps_block(tx, String::new(), data)])
 }
 
-/// The media screen: one block per media server, download client, media
-/// manager and request manager.
-pub fn media(tx: &Texts, data: &Media, followed: &[Option<Vec<Followed>>]) -> Screen {
-    let mut blocks = Vec::new();
-    let nothing = data.servers.is_empty()
-        && data.downloads.is_empty()
-        && data.wanted.is_empty()
-        && data.requests.is_empty()
-        && data.indexers.is_empty()
-        && data.subtitles.is_empty();
-    if nothing {
-        blocks.push(tx.not_configured(String::new(), tx.hint_for(Capability::Media)));
-    }
-    for server in &data.servers {
-        blocks.push(tx.section(
-            format!("{} · {}", server.name, tx.t("media.playing")),
-            &server.playing,
-            tx.hint_for(Capability::Media),
-            |title, playing| {
-                if playing.is_empty() {
-                    return tx.note(title, Tone::Empty, "media.nothing_playing");
-                }
-                Block::Cards {
-                    title,
-                    style: CardStyle::Panel,
-                    cards: playing
-                        .iter()
-                        .map(|item| Card {
-                            title: item.title.clone(),
-                            status: item.state.as_ref().map(|state| Status {
-                                health: Health::Up,
-                                label: tx.known("playback", state),
-                            }),
-                            footer: Some(format!(
-                                "{} · {}",
-                                item.user.as_deref().unwrap_or("–"),
-                                item.player.as_deref().unwrap_or("–")
-                            )),
-                            ..Card::default()
-                        })
-                        .collect(),
-                }
-            },
-        ));
-        blocks.push(tx.section(
-            format!("{} · {}", server.name, tx.t("media.libraries")),
-            &server.libraries,
-            tx.hint_for(Capability::Media),
-            |title, libraries| {
-                if libraries.is_empty() {
-                    return tx.empty(title);
-                }
-                Block::Cards {
-                    title,
-                    style: CardStyle::Poster,
-                    cards: libraries
-                        .iter()
-                        .map(|library| Card {
-                            title: library.title.clone(),
-                            eyebrow: Some(tx.known("media.library", &library.kind)),
-                            subtitle: Some(match library.items {
-                                Some(items) => tx.count("media.items", items),
-                                None => tx.t("common.no_data"),
-                            }),
-                            target: titles::library_target(server, library),
-                            ..Card::default()
-                        })
-                        .collect(),
-                }
-            },
-        ));
-    }
-    for source in &data.downloads {
-        blocks.push(downloads_block(tx, source));
-    }
-    for source in &data.wanted {
-        blocks.push(wanted_block(tx, source));
-    }
-    for (index, source) in data.requests.iter().enumerate() {
-        let followed = followed.get(index).and_then(Option::as_deref);
-        blocks.push(requests_block(tx, source, followed));
-    }
-    for source in &data.indexers {
-        blocks.push(indexers_block(tx, source));
-    }
-    for source in &data.subtitles {
-        blocks.push(subtitles_block(tx, source));
-    }
-    tx.screen(Module::Media, blocks)
-}
-
-/// The places inside the media (ADR 92) for a reader who has them: films and
-/// series, and what was asked for.
-#[must_use]
-pub fn media_places(tx: &Texts, titles: bool, requests: bool) -> Option<Block> {
-    let place = |key: &str, icon: &str, target: Target| Card {
-        title: tx.t(key),
-        icon: Some(icon.to_string()),
-        target: Some(target),
-        ..Card::default()
-    };
-    let titles = titles.then(|| place("titles.title", "media", Target::MediaHome));
-    let requests = requests.then(|| place("requests.title", "requests", Target::MediaRequests));
-    let cards: Vec<Card> = titles.into_iter().chain(requests).collect();
-    (!cards.is_empty()).then(|| Block::Cards {
-        title: String::new(),
-        style: CardStyle::Row,
-        cards,
-    })
-}
-
 /// `3725` seconds as `1h 02m`.
 fn duration(seconds: u64) -> String {
     let minutes = seconds / 60;
@@ -621,459 +511,6 @@ fn duration(seconds: u64) -> String {
 
 fn speed(tx: &Texts, bytes_per_second: u64) -> String {
     format!("{}/s", format::bytes(tx.lang, bytes_per_second))
-}
-
-fn downloads_block(tx: &Texts, source: &MediaSource<Downloads>) -> Block {
-    tx.section(
-        format!("{} · {}", source.name, tx.t("media.downloads")),
-        &source.data,
-        tx.hint_for(Capability::Downloads),
-        |title, downloads| {
-            let mut note = Vec::new();
-            if let Some(transfer) = downloads.transfer {
-                note.push(format!(
-                    "↓ {} · ↑ {}",
-                    speed(tx, transfer.download_bytes_per_second),
-                    speed(tx, transfer.upload_bytes_per_second)
-                ));
-            }
-            if downloads.total > downloads.items.len() as u64 {
-                note.push(format!(
-                    "{} {} {}",
-                    downloads.items.len(),
-                    tx.t("media.shown_of"),
-                    downloads.total
-                ));
-            }
-            if downloads.items.is_empty() {
-                return Block::Notice {
-                    title,
-                    tone: Tone::Good,
-                    text: tx.t("media.nothing_downloading"),
-                    detail: (!note.is_empty()).then(|| note.join(" · ")),
-                    code: None,
-                };
-            }
-            Block::Table {
-                title,
-                note: (!note.is_empty()).then(|| note.join(" · ")),
-                columns: vec![
-                    Column::text(tx.t("media.title")),
-                    Column::text(tx.t("media.progress")),
-                    Column::number(tx.t("storage.size")),
-                    Column::number(tx.t("media.speed")),
-                    Column::number(tx.t("media.eta")),
-                    Column::text(tx.t("infra.state")),
-                ],
-                rows: downloads
-                    .items
-                    .iter()
-                    .map(|item| {
-                        vec![
-                            Cell::text(item.title.as_str()),
-                            match item.progress_percent {
-                                Some(percent) => Cell::Meter {
-                                    percent,
-                                    label: tx.t("media.progress"),
-                                    limit: None,
-                                    usual: None,
-                                },
-                                None => Cell::Empty,
-                            },
-                            match item.size_bytes {
-                                Some(size) => Cell::text(format::bytes(tx.lang, size)),
-                                None => Cell::Empty,
-                            },
-                            match item.download_bytes_per_second {
-                                Some(rate) => Cell::text(speed(tx, rate)),
-                                None => Cell::Empty,
-                            },
-                            match item.eta_seconds {
-                                Some(eta) => Cell::text(duration(eta)),
-                                None => Cell::Empty,
-                            },
-                            match &item.issue {
-                                Some(issue) => Cell::Status {
-                                    health: item.health(),
-                                    label: issue.clone(),
-                                },
-                                None => Cell::text(item.state.as_str()),
-                            },
-                        ]
-                    })
-                    .collect(),
-            }
-        },
-    )
-}
-
-fn wanted_block(tx: &Texts, source: &MediaSource<Wanted>) -> Block {
-    tx.section(
-        format!("{} · {}", source.name, tx.t("media.missing")),
-        &source.data,
-        tx.hint_for(Capability::Wanted),
-        |title, wanted| {
-            if wanted.items.is_empty() {
-                return tx.note(title, Tone::Good, "media.nothing_missing");
-            }
-            Block::Table {
-                title,
-                note: Some(format!("{} {}", wanted.total, tx.t("media.missing_total"))),
-                columns: vec![
-                    Column::text(tx.t("media.title")),
-                    Column::text(tx.t("media.detail")),
-                    Column::text(tx.t("media.released")),
-                ],
-                rows: wanted
-                    .items
-                    .iter()
-                    .map(|item| {
-                        vec![
-                            Cell::text(item.title.as_str()),
-                            Cell::optional(item.detail.as_deref()),
-                            when(item.released.as_ref()),
-                        ]
-                    })
-                    .collect(),
-            }
-        },
-    )
-}
-
-/// A request manager's requests. When they are followed (`followed`, the
-/// source's own), each says where it is and leads to the requests, or to its
-/// title once that opens; else what the manager listed.
-fn requests_block(
-    tx: &Texts,
-    source: &MediaSource<Requests>,
-    followed: Option<&[Followed]>,
-) -> Block {
-    tx.section(
-        format!("{} · {}", source.name, tx.t("media.requests")),
-        &source.data,
-        tx.hint_for(Capability::Requests),
-        |title, listed| {
-            // Followed are the newest of all the managers together: a manager
-            // with none among them still lists what waits.
-            let followed = followed.filter(|own| !own.is_empty() || listed.items.is_empty());
-            if followed.map_or(listed.items.is_empty(), <[Followed]>::is_empty) {
-                return tx.note(title, Tone::Good, "media.no_requests");
-            }
-            let kind = |kind: &str| match kind {
-                "movie" => tx.t("media.kind_movie"),
-                "tv" => tx.t("media.kind_tv"),
-                other => other.to_string(),
-            };
-            let mut columns = vec![
-                Column::text(tx.t("media.title")),
-                Column::text(tx.t("media.kind")),
-                Column::text(tx.t("media.requested_by")),
-                Column::text(tx.t("media.requested_at")),
-            ];
-            let rows = match followed {
-                Some(followed) => {
-                    columns.insert(2, Column::text(tx.t("requests.state_column")));
-                    // What waits for approval first: the note counts it.
-                    let (waiting, others): (Vec<_>, Vec<_>) = followed
-                        .iter()
-                        .partition(|item| item.state == Progress::Asked);
-                    waiting
-                        .into_iter()
-                        .chain(others)
-                        .take(REQUESTS_SHOWN)
-                        .map(|item| {
-                            let target = item.open.as_ref().map_or(Target::MediaRequests, |open| {
-                                Target::MediaTitle {
-                                    source: open.source.clone(),
-                                    item: open.item.clone(),
-                                }
-                            });
-                            vec![
-                                Cell::Open {
-                                    text: item.title.clone(),
-                                    target,
-                                },
-                                Cell::text(match item.kind {
-                                    RequestKind::Movie => kind("movie"),
-                                    RequestKind::Tv => kind("tv"),
-                                }),
-                                Cell::text(requests::state_words(tx, item)),
-                                Cell::optional(item.asked_by.as_deref()),
-                                when(item.asked_at.as_ref()),
-                            ]
-                        })
-                        .collect()
-                }
-                None => listed
-                    .items
-                    .iter()
-                    .map(|item| {
-                        vec![
-                            Cell::text(item.title.as_str()),
-                            Cell::text(kind(&item.kind)),
-                            Cell::optional(item.requested_by.as_deref()),
-                            when(item.requested_at.as_ref()),
-                        ]
-                    })
-                    .collect(),
-            };
-            Block::Table {
-                title,
-                note: Some(format!(
-                    "{} {}",
-                    listed.pending,
-                    tx.t("media.pending_total")
-                )),
-                columns,
-                rows,
-            }
-        },
-    )
-}
-
-fn indexers_block(tx: &Texts, source: &MediaSource<Indexers>) -> Block {
-    tx.section(
-        format!("{} \u{2014} {}", source.name, tx.t("media.indexers")),
-        &source.data,
-        tx.hint_for(Capability::Indexers),
-        |title, indexers| {
-            let counts = format!(
-                "{} {} {} {}",
-                indexers.enabled,
-                tx.t("media.of"),
-                indexers.total,
-                tx.t("media.indexers_enabled")
-            );
-            let issues = (!indexers.issues.is_empty()).then(|| {
-                format!(
-                    "{}: {}",
-                    tx.t("media.issues"),
-                    indexers.issues.join(" \u{2014} ")
-                )
-            });
-            if indexers.failing.is_empty() {
-                return match issues {
-                    Some(issues) => Block::Notice {
-                        title,
-                        tone: Tone::Empty,
-                        text: tx.t("media.indexers_failing"),
-                        detail: Some(format!("{counts} \u{00b7} {issues}")),
-                        code: None,
-                    },
-                    None => Block::Notice {
-                        title,
-                        tone: Tone::Good,
-                        text: tx.t("media.indexers_ok"),
-                        detail: Some(counts),
-                        code: None,
-                    },
-                };
-            }
-            let note = match issues {
-                Some(issues) => format!("{counts} \u{00b7} {issues}"),
-                None => counts,
-            };
-            Block::Table {
-                title,
-                note: Some(note),
-                columns: vec![
-                    Column::text(tx.t("media.indexer")),
-                    Column::text(tx.t("media.disabled_until")),
-                    Column::text(tx.t("media.last_failure")),
-                ],
-                rows: indexers
-                    .failing
-                    .iter()
-                    .map(|failure| {
-                        vec![
-                            Cell::text(failure.name.as_str()),
-                            when(failure.disabled_until.as_ref()),
-                            when(failure.last_failure.as_ref()),
-                        ]
-                    })
-                    .collect(),
-            }
-        },
-    )
-}
-
-fn subtitles_block(tx: &Texts, source: &MediaSource<Subtitles>) -> Block {
-    tx.section(
-        format!("{} \u{2014} {}", source.name, tx.t("media.subtitles")),
-        &source.data,
-        tx.hint_for(Capability::Subtitles),
-        |title, subtitles| {
-            let mut notes = Vec::new();
-            if subtitles.episodes > 0 {
-                notes.push(tx.count("media.episodes_missing", subtitles.episodes));
-            }
-            if subtitles.movies > 0 {
-                notes.push(tx.count("media.movies_missing", subtitles.movies));
-            }
-            if subtitles.provider_issues > 0 {
-                notes.push(tx.count("media.subtitle_providers", subtitles.provider_issues));
-            }
-            let health: Vec<String> = subtitles
-                .health
-                .iter()
-                .filter_map(|issue| match (&issue.object, &issue.issue) {
-                    (Some(object), Some(issue)) => Some(format!("{object}: {issue}")),
-                    (Some(object), None) => Some(object.clone()),
-                    (None, Some(issue)) => Some(issue.clone()),
-                    (None, None) => None,
-                })
-                .collect();
-            if !health.is_empty() {
-                notes.push(format!(
-                    "{}: {}",
-                    tx.t("media.issues"),
-                    health.join(" \u{2014} ")
-                ));
-            }
-            if subtitles.wanted.is_empty() {
-                return if notes.is_empty() {
-                    tx.note(title, Tone::Good, "media.subtitles_ok")
-                } else {
-                    Block::Notice {
-                        title,
-                        tone: Tone::Empty,
-                        text: tx.t("media.subtitles_ok"),
-                        detail: Some(notes.join(" \u{00b7} ")),
-                        code: None,
-                    }
-                };
-            }
-            Block::Table {
-                title,
-                note: (!notes.is_empty()).then(|| notes.join(" \u{00b7} ")),
-                columns: vec![
-                    Column::text(tx.t("media.title")),
-                    Column::text(tx.t("media.subtitle_episode")),
-                    Column::text(tx.t("media.subtitle_languages")),
-                ],
-                rows: subtitles
-                    .wanted
-                    .iter()
-                    .map(|item| {
-                        let languages = item.languages.join(", ");
-                        vec![
-                            Cell::text(item.title.as_str()),
-                            Cell::optional(item.detail.as_deref()),
-                            Cell::optional(Some(languages.as_str())),
-                        ]
-                    })
-                    .collect(),
-            }
-        },
-    )
-}
-
-/// The code screen: the repositories of every code host.
-pub fn code(tx: &Texts, data: &Code) -> Screen {
-    let mut blocks = Vec::new();
-    if data.hosts.is_empty() {
-        blocks.push(tx.not_configured(String::new(), tx.hint_for(Capability::Code)));
-    }
-    for host in &data.hosts {
-        blocks.push(tx.section(
-            host.name.clone(),
-            &host.repositories,
-            tx.hint_for(Capability::Code),
-            |title, repositories| {
-                if repositories.is_empty() {
-                    return tx.empty(title);
-                }
-                Block::Table {
-                    title,
-                    note: None,
-                    columns: vec![
-                        Column::text(tx.t("code.repository")),
-                        Column::text(tx.t("code.description")),
-                        Column::text(tx.t("code.visibility")),
-                        Column::number(tx.t("code.issues")),
-                        Column::text(tx.t("code.updated")),
-                    ],
-                    rows: repositories
-                        .iter()
-                        .map(|repository| {
-                            vec![
-                                Cell::link(
-                                    repository.full_name.as_str(),
-                                    Some(repository.url.as_str()),
-                                ),
-                                Cell::optional(Some(repository.description.as_str())),
-                                Cell::text(if repository.private {
-                                    tx.t("code.private")
-                                } else {
-                                    tx.t("code.public")
-                                }),
-                                Cell::text(repository.open_issues.to_string()),
-                                match &repository.updated_at {
-                                    Some(when) => Cell::text(format::timestamp(when)),
-                                    None => Cell::Empty,
-                                },
-                            ]
-                        })
-                        .collect(),
-                }
-            },
-        ));
-    }
-    tx.screen(Module::Code, blocks)
-}
-
-fn workload_line(tx: &Texts, reference: &str, workload: Option<&Workload>) -> String {
-    let state = match workload {
-        Some(workload) => format!(
-            "{}/{} {}",
-            workload.ready,
-            workload.desired,
-            tx.t("agents.ready")
-        ),
-        None => tx.t("agents.workload_missing"),
-    };
-    format!("{} {reference} · {state}", tx.t("agents.workload"))
-}
-
-fn agent_card(tx: &Texts, agent: &Agent) -> Card {
-    Card {
-        title: agent.name.clone(),
-        status: Some(tx.status(agent.health)),
-        lines: if agent.role.is_empty() {
-            Vec::new()
-        } else {
-            vec![agent.role.clone()]
-        },
-        footer: agent
-            .workload_ref
-            .as_deref()
-            .map(|reference| workload_line(tx, reference, agent.workload.as_ref())),
-        action: agent.url.as_ref().map(|url| Action {
-            label: tx.t("agents.open"),
-            url: url.clone(),
-        }),
-        ..Card::default()
-    }
-}
-
-/// The agents screen: every declared AI agent and whether it answers.
-pub fn agents(tx: &Texts, data: &Section<Vec<Agent>>) -> Screen {
-    let block = tx.section(
-        String::new(),
-        data,
-        AGENTS_HINT.to_string(),
-        |title, agents| {
-            if agents.is_empty() {
-                return tx.empty(title);
-            }
-            Block::Cards {
-                title,
-                style: CardStyle::Panel,
-                cards: agents.iter().map(|agent| agent_card(tx, agent)).collect(),
-            }
-        },
-    );
-    tx.screen(Module::Agents, vec![block])
 }
 
 fn dns_cell(tx: &Texts, outcome: &DnsOutcome) -> Cell {
@@ -1342,7 +779,7 @@ pub fn infra(
     };
     let mut blocks = match &data.machines {
         Section::Ready(machines) => machines::overview(tx, machines, kept),
-        _ => vec![machines_block(tx, &data.machines)],
+        other => machines::unread(tx, other),
     };
     blocks.extend([nodes, workloads]);
     blocks.extend(jobs_blocks(tx, &data.jobs));
@@ -1473,217 +910,6 @@ fn source_failures(tx: &Texts, sources: &[SourceOutcome]) -> Vec<Block> {
         .collect()
 }
 
-/// The storage screen: file systems, pools, disks, claims and volumes.
-pub fn storage(tx: &Texts, data: &Storage) -> Screen {
-    let filesystems = tx.section(
-        tx.t("storage.filesystems"),
-        &data.filesystems,
-        tx.hint_for(Capability::Machines),
-        |title, filesystems| {
-            if filesystems.is_empty() {
-                return tx.empty(title);
-            }
-            Block::Table {
-                title,
-                note: None,
-                columns: vec![
-                    Column::text(tx.t("storage.machine")),
-                    Column::text(tx.t("storage.mountpoint")),
-                    Column::text(tx.t("storage.type")),
-                    Column::number(tx.t("storage.free")),
-                    Column::number(tx.t("storage.size")),
-                    Column::text(tx.t("storage.used")),
-                ],
-                rows: filesystems
-                    .iter()
-                    .map(|fs| {
-                        vec![
-                            Cell::text(fs.machine.as_str()),
-                            Cell::code(fs.mountpoint.as_str()),
-                            Cell::text(fs.fstype.as_str()),
-                            Cell::text(format::bytes(tx.lang, fs.avail_bytes)),
-                            Cell::text(format::bytes(tx.lang, fs.size_bytes)),
-                            match used_percent(fs.size_bytes, fs.avail_bytes) {
-                                Some(percent) => Cell::Meter {
-                                    percent,
-                                    label: tx.t("storage.used"),
-                                    limit: None,
-                                    usual: None,
-                                },
-                                None => Cell::Empty,
-                            },
-                        ]
-                    })
-                    .collect(),
-            }
-        },
-    );
-    let volumes = tx.section(
-        tx.t("storage.volumes"),
-        &data.volumes,
-        tx.hint_for(Capability::Volumes),
-        |title, volumes| {
-            if volumes.is_empty() {
-                return tx.empty(title);
-            }
-            Block::Table {
-                title,
-                note: None,
-                columns: vec![
-                    Column::text(tx.t("storage.volume")),
-                    Column::text(tx.t("infra.namespace")),
-                    Column::number(tx.t("storage.size")),
-                    Column::number(tx.t("storage.replicas")),
-                    Column::text(tx.t("infra.state")),
-                    Column::text(tx.t("storage.robustness")),
-                ],
-                rows: volumes
-                    .iter()
-                    .map(|volume| {
-                        vec![
-                            Cell::text(volume.claim.as_deref().unwrap_or(&volume.name)),
-                            Cell::optional(volume.namespace.as_deref()),
-                            match volume.size_bytes {
-                                Some(size) => Cell::text(format::bytes(tx.lang, size)),
-                                None => Cell::Empty,
-                            },
-                            match volume.replicas {
-                                Some(replicas) => Cell::text(replicas.to_string()),
-                                None => Cell::Empty,
-                            },
-                            Cell::text(volume.state.as_str()),
-                            tx.status_cell(robustness_health(&volume.robustness)),
-                        ]
-                    })
-                    .collect(),
-            }
-        },
-    );
-    let mut blocks = vec![filesystems];
-    blocks.extend(pools_block(tx, &data.pools));
-    blocks.extend(disks_block(tx, &data.disks));
-    blocks.extend(claims_block(tx, &data.claims));
-    blocks.push(volumes);
-    blocks.extend(source_failures(tx, &data.sources));
-    tx.screen(Module::Storage, blocks)
-}
-
-fn optional_bytes(tx: &Texts, value: Option<u64>) -> Cell {
-    match value {
-        Some(bytes) => Cell::text(format::bytes(tx.lang, bytes)),
-        None => Cell::Empty,
-    }
-}
-
-fn pools_block(tx: &Texts, data: &Section<Vec<Pool>>) -> Option<Block> {
-    tx.extra(tx.t("storage.pools"), data, |title, pools| Block::Table {
-        title,
-        note: None,
-        columns: vec![
-            Column::text(tx.t("storage.machine")),
-            Column::text(tx.t("storage.pool")),
-            Column::number(tx.t("storage.free")),
-            Column::number(tx.t("storage.size")),
-            Column::text(tx.t("infra.state")),
-        ],
-        rows: pools
-            .iter()
-            .map(|pool| {
-                vec![
-                    Cell::text(pool.machine.as_str()),
-                    Cell::code(pool.name.as_str()),
-                    optional_bytes(tx, pool.free_bytes),
-                    optional_bytes(tx, pool.size_bytes),
-                    Cell::Status {
-                        health: pool.health(),
-                        label: pool.state.clone(),
-                    },
-                ]
-            })
-            .collect(),
-    })
-}
-
-fn disks_block(tx: &Texts, data: &Section<Vec<Disk>>) -> Option<Block> {
-    tx.extra(tx.t("storage.disks"), data, |title, disks| Block::Table {
-        title,
-        note: Some(tx.t("storage.disks_note")),
-        columns: vec![
-            Column::text(tx.t("storage.machine")),
-            Column::text(tx.t("storage.device")),
-            Column::text(tx.t("storage.model")),
-            Column::number(tx.t("storage.size")),
-            Column::number(tx.t("storage.temperature")),
-            Column::number(tx.t("storage.bad_sectors")),
-            Column::number(tx.t("storage.power_on")),
-            Column::text(tx.t("storage.smart")),
-        ],
-        rows: disks
-            .iter()
-            .map(|disk| {
-                let sectors = match (disk.reallocated_sectors, disk.pending_sectors) {
-                    (None, None) => Cell::Empty,
-                    (reallocated, pending) => {
-                        let total = reallocated.unwrap_or(0) + pending.unwrap_or(0);
-                        if total > 0 {
-                            Cell::Warning {
-                                text: total.to_string(),
-                            }
-                        } else {
-                            Cell::text("0")
-                        }
-                    }
-                };
-                vec![
-                    Cell::text(disk.machine.as_str()),
-                    Cell::code(disk.device.as_str()),
-                    Cell::optional(disk.model.as_deref()),
-                    optional_bytes(tx, disk.capacity_bytes),
-                    match disk.temperature_celsius {
-                        Some(celsius) => Cell::text(format!("{celsius:.0} °C")),
-                        None => Cell::Empty,
-                    },
-                    sectors,
-                    match disk.power_on_hours {
-                        Some(hours) => Cell::text(format!("{hours} h")),
-                        None => Cell::Empty,
-                    },
-                    tx.status_cell(disk.health()),
-                ]
-            })
-            .collect(),
-    })
-}
-
-fn claims_block(tx: &Texts, data: &Section<Vec<VolumeClaim>>) -> Option<Block> {
-    tx.extra(tx.t("storage.claims"), data, |title, claims| Block::Table {
-        title,
-        note: None,
-        columns: vec![
-            Column::text(tx.t("storage.claim")),
-            Column::text(tx.t("infra.namespace")),
-            Column::text(tx.t("storage.class")),
-            Column::number(tx.t("storage.size")),
-            Column::text(tx.t("infra.state")),
-        ],
-        rows: claims
-            .iter()
-            .map(|claim| {
-                vec![
-                    Cell::text(claim.name.as_str()),
-                    Cell::text(claim.namespace.as_str()),
-                    Cell::optional(claim.storage_class.as_deref()),
-                    optional_bytes(tx, claim.capacity_bytes.or(claim.requested_bytes)),
-                    Cell::Status {
-                        health: claim.health(),
-                        label: claim.phase.clone(),
-                    },
-                ]
-            })
-            .collect(),
-    })
-}
-
 /// The monitoring screen: firing alerts and health checks.
 pub fn monitoring(tx: &Texts, data: &Monitoring) -> Screen {
     let mut blocks = vec![tx.section(
@@ -1768,253 +994,6 @@ pub fn monitoring(tx: &Texts, data: &Monitoring) -> Screen {
     }
     blocks.extend(source_failures(tx, &data.sources));
     tx.screen(Module::Monitoring, blocks)
-}
-
-/// The models screen: the models of every model server and hub.
-pub fn machine_learning(tx: &Texts, data: &MachineLearning) -> Screen {
-    let mut blocks = Vec::new();
-    if data.sources.is_empty() {
-        blocks.push(tx.not_configured(String::new(), tx.hint_for(Capability::Models)));
-    }
-    for source in &data.sources {
-        blocks.push(tx.section(
-            source.name.clone(),
-            &source.models,
-            tx.hint_for(Capability::Models),
-            |title, models| {
-                if models.is_empty() {
-                    return tx.empty(title);
-                }
-                // A hub that reports what it really stores gets the columns
-                // that tell a listed model from a stored one.
-                let stores = models.iter().any(|model| model.stored_bytes.is_some());
-                let mut columns = vec![
-                    Column::text(tx.t("ml.model")),
-                    Column::text(tx.t("ml.owner")),
-                ];
-                if stores {
-                    columns.push(Column::number(tx.t("ml.stored")));
-                    columns.push(Column::number(tx.t("ml.upstream")));
-                    columns.push(Column::text(tx.t("ml.copy")));
-                }
-                let size = |bytes: Option<u64>| match bytes {
-                    Some(bytes) => Cell::text(format::bytes(tx.lang, bytes)),
-                    None => Cell::Empty,
-                };
-                Block::Table {
-                    title,
-                    note: stores.then(|| tx.t("ml.stored_note")),
-                    columns,
-                    rows: models
-                        .iter()
-                        .map(|model| {
-                            let mut row = vec![
-                                Cell::link(model.id.as_str(), model.url.as_deref()),
-                                Cell::optional(model.owner.as_deref()),
-                            ];
-                            if stores {
-                                row.push(size(model.stored_bytes));
-                                row.push(size(model.total_bytes));
-                                row.push(match (model.stored_bytes, model.copy_state.as_deref()) {
-                                    (Some(0), _) => Cell::Warning {
-                                        text: tx.t("ml.copy_none"),
-                                    },
-                                    (_, Some(state)) => Cell::text(state),
-                                    (_, None) => Cell::Empty,
-                                });
-                            }
-                            row
-                        })
-                        .collect(),
-                }
-            },
-        ));
-        blocks.extend(transfers_blocks(tx, source));
-    }
-    tx.screen(Module::Ml, blocks)
-}
-
-/// How many running transfers get a bar on the queue's card.
-const RUNNING_BARS: usize = 3;
-
-/// What a model source is fetching: a card with the counts and a link to
-/// the source, then the transfers worth seeing first. Nothing for a source
-/// without a queue; the error alone when the queue failed, so the models
-/// above still show.
-fn transfers_blocks(tx: &Texts, source: &ModelSource) -> Vec<Block> {
-    let title = format!("{} · {}", source.name, tx.t("ml.transfers"));
-    let queue = match &source.transfers {
-        Section::NotConfigured => return Vec::new(),
-        Section::Failed(error) => return vec![tx.failed(title, error)],
-        Section::Ready(queue) => queue,
-    };
-    let mut lines: Vec<String> = [
-        ("ml.transfers_queued", queue.queued),
-        ("ml.transfers_deferred", queue.deferred),
-        ("ml.transfers_failed", queue.failed),
-        ("ml.transfers_done", queue.done),
-    ]
-    .into_iter()
-    .filter(|(_, count)| *count > 0)
-    .map(|(key, count)| tx.count(key, count))
-    .collect();
-    if queue.total > queue.items.len() as u64 {
-        lines.push(format!(
-            "{} {} {}",
-            queue.items.len(),
-            tx.t("media.shown_of"),
-            queue.total
-        ));
-    }
-    let health = if queue.failed > 0 {
-        Health::Degraded
-    } else {
-        Health::Up
-    };
-    let card = Card {
-        title: if queue.total == 0 {
-            tx.t("ml.transfers_none")
-        } else {
-            tx.count("ml.transfers_running", queue.running)
-        },
-        status: Some(tx.status(health)),
-        lines,
-        meters: queue
-            .items
-            .iter()
-            .filter(|item| item.state == ModelTransferState::Running)
-            .take(RUNNING_BARS)
-            .map(|item| Meter {
-                label: item.file.clone().unwrap_or_else(|| item.model.clone()),
-                percent: item.progress_percent(),
-                ..Meter::default()
-            })
-            .collect(),
-        footer: (!queue.complete).then(|| tx.t("ml.transfers_partial")),
-        action: source.url.as_ref().map(|url| Action {
-            label: tx.t("ml.transfers_open"),
-            url: url.clone(),
-        }),
-        ..Card::default()
-    };
-    let mut blocks = vec![Block::Cards {
-        title,
-        style: CardStyle::Panel,
-        cards: vec![card],
-    }];
-    if !queue.items.is_empty() {
-        blocks.push(Block::Table {
-            title: String::new(),
-            note: None,
-            columns: vec![
-                Column::text(tx.t("ml.model")),
-                Column::text(tx.t("ml.file")),
-                Column::text(tx.t("infra.state")),
-                Column::text(tx.t("media.progress")),
-                Column::number(tx.t("storage.size")),
-                Column::number(tx.t("media.speed")),
-                Column::number(tx.t("media.eta")),
-                Column::text(tx.t("ml.detail")),
-            ],
-            rows: queue
-                .items
-                .iter()
-                .map(|item| transfer_row(tx, item))
-                .collect(),
-        });
-    }
-    blocks
-}
-
-fn transfer_row(tx: &Texts, item: &ModelTransfer) -> Vec<Cell> {
-    let started = item.done_bytes.is_some_and(|done| done > 0);
-    let waiting = item.state == ModelTransferState::Queued && !started;
-    let size = match (item.done_bytes, item.total_bytes) {
-        (Some(done), Some(total)) if started && item.state != ModelTransferState::Done => {
-            format!(
-                "{} / {}",
-                format::bytes(tx.lang, done),
-                format::bytes(tx.lang, total)
-            )
-        }
-        (_, Some(total)) => format::bytes(tx.lang, total),
-        (Some(done), None) => format::bytes(tx.lang, done),
-        (None, None) => String::new(),
-    };
-    vec![
-        Cell::link(item.model.as_str(), item.url.as_deref()),
-        match &item.file {
-            Some(file) => Cell::code(file.as_str()),
-            None => Cell::Empty,
-        },
-        Cell::Status {
-            health: item.state.health(),
-            label: tx.t(&format!("ml.transfer.{}", item.state.slug())),
-        },
-        match item.progress_percent() {
-            Some(percent) if !waiting => Cell::Meter {
-                percent,
-                label: tx.t("media.progress"),
-                limit: None,
-                usual: None,
-            },
-            _ => Cell::Empty,
-        },
-        Cell::optional(Some(size.as_str())),
-        match item.bytes_per_second {
-            Some(rate) => Cell::text(speed(tx, rate)),
-            None => Cell::Empty,
-        },
-        match item.eta_seconds {
-            Some(eta) => Cell::text(duration(eta)),
-            None => Cell::Empty,
-        },
-        match (&item.issue, &item.finished_at) {
-            (Some(issue), _) => Cell::Warning {
-                text: issue.clone(),
-            },
-            (None, Some(at)) => Cell::text(format::timestamp(at)),
-            (None, None) => Cell::Empty,
-        },
-    ]
-}
-
-/// The vault screen: whether the password vault answers, and its version.
-/// Of the `services`, the vault's own says what opens it: this server may ask
-/// it at an address that only a cluster reaches.
-pub fn vault(tx: &Texts, data: &Vault, services: &[ServiceStatus]) -> Screen {
-    let mut own = services.iter().map(|one| (&one.service, &one.found));
-    let own = own.find(|(service, _)| service.capabilities.contains(&Capability::Vault));
-    let nothing = paapeos_core::whereabouts::Found::default();
-    let found = own.map_or(&nothing, |(_, found)| found);
-    let block = tx.section(
-        String::new(),
-        &data.status,
-        tx.hint_for(Capability::Vault),
-        |title, status| Block::Cards {
-            title,
-            style: CardStyle::Panel,
-            cards: vec![Card {
-                title: found
-                    .address(Some(&status.url))
-                    .unwrap_or(&status.url)
-                    .to_string(),
-                status: Some(tx.status(Health::Up)),
-                lines: status
-                    .version
-                    .iter()
-                    .map(|version| format!("{} {version}", tx.t("vault.version")))
-                    .collect(),
-                footer: Some(tx.t("vault.note")),
-                action: found.address(Some(&status.url)).map(|url| Action {
-                    label: tx.t("vault.open"),
-                    url: url.to_string(),
-                }),
-                ..Card::default()
-            }],
-        },
-    );
-    tx.screen(Module::Vault, vec![block])
 }
 
 const SERVICE_EXAMPLE: &str =
@@ -2186,7 +1165,7 @@ pub fn services(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{CheckSummary, Dns};
+    use crate::{CheckSummary, Code, Dns, MachineLearning, Media, Storage, Vault};
     use paapeos_core::api::Networking;
     use paapeos_core::service::{ServiceInfo, TokenUse};
 
@@ -2247,20 +1226,25 @@ mod tests {
                     },
                 ),
                 apps(tx, &Section::NotConfigured),
-                media(
+                media::media(
                     tx,
-                    &Media {
-                        servers: Vec::new(),
-                        downloads: Vec::new(),
-                        wanted: Vec::new(),
-                        requests: Vec::new(),
-                        indexers: Vec::new(),
-                        subtitles: Vec::new(),
+                    &media::Shown {
+                        media: &Media {
+                            servers: Vec::new(),
+                            downloads: Vec::new(),
+                            wanted: Vec::new(),
+                            requests: Vec::new(),
+                            indexers: Vec::new(),
+                            subtitles: Vec::new(),
+                        },
+                        followed: &[],
+                        home: None,
+                        titles: false,
+                        requests: false,
                     },
-                    &[],
                 ),
-                code(tx, &Code { hosts: Vec::new() }),
-                agents(tx, &Section::NotConfigured),
+                code::code(tx, &Code { hosts: Vec::new() }, 0),
+                agents::agents(tx, &Section::NotConfigured),
                 network(
                     tx,
                     &Network {
@@ -2305,17 +1289,18 @@ mod tests {
                         sources: Vec::new(),
                     },
                 ),
-                machine_learning(
+                models::machine_learning(
                     tx,
                     &MachineLearning {
                         sources: Vec::new(),
                     },
                 ),
-                vault(
+                vault::vault(
                     tx,
                     &Vault {
                         status: Section::NotConfigured,
                     },
+                    &vault::Kept::default(),
                     &[],
                 ),
                 services(tx, &[], &HashMap::new(), &[]),
@@ -2597,10 +1582,16 @@ mod tests {
                 },
             )
         });
-        let titles = table_titles(&screen);
-        assert!(titles.contains(&"Storage pools"), "{titles:?}");
-        assert!(titles.contains(&"Storage claims"), "{titles:?}");
-        assert!(!titles.contains(&"Disks"), "no SMART metrics, no block");
+        let titles: Vec<&str> = screen
+            .blocks
+            .iter()
+            .filter_map(|block| match block {
+                Block::Cards { title, .. } => Some(title.as_str()),
+                _ => None,
+            })
+            .collect();
+        // The pool, what the cluster keeps, and without SMART no disks.
+        assert_eq!(titles, ["1 volume", "Cluster volumes"]);
     }
 
     #[test]
@@ -2676,263 +1667,6 @@ mod tests {
     }
 
     #[test]
-    fn media_shows_downloads_missing_items_and_requests() {
-        use paapeos_core::model::{Download, MediaRequest, Transfer, WantedItem};
-        let data = Media {
-            servers: Vec::new(),
-            downloads: vec![MediaSource {
-                name: "Torrents".to_string(),
-                data: Section::Ready(Downloads {
-                    transfer: Some(Transfer {
-                        download_bytes_per_second: 2_000_000,
-                        upload_bytes_per_second: 0,
-                    }),
-                    items: vec![Download {
-                        title: "some.distro.iso".to_string(),
-                        progress_percent: Some(50.0),
-                        state: "downloading".to_string(),
-                        size_bytes: Some(1_000_000_000),
-                        eta_seconds: Some(3725),
-                        download_bytes_per_second: Some(2_000_000),
-                        issue: None,
-                    }],
-                    total: 1,
-                }),
-            }],
-            wanted: vec![MediaSource {
-                name: "Series".to_string(),
-                data: Section::Ready(Wanted {
-                    items: vec![WantedItem {
-                        title: "Some Series".to_string(),
-                        detail: Some("S01E02".to_string()),
-                        released: None,
-                    }],
-                    total: 7,
-                }),
-            }],
-            requests: vec![MediaSource {
-                name: "Requests".to_string(),
-                data: Section::Ready(Requests {
-                    items: vec![MediaRequest {
-                        title: "A Film".to_string(),
-                        kind: "movie".to_string(),
-                        requested_by: Some("guest".to_string()),
-                        requested_at: None,
-                    }],
-                    pending: 1,
-                }),
-            }],
-            indexers: Vec::new(),
-            subtitles: Vec::new(),
-        };
-        let screen = with(Lang::En, &[], |tx| media(tx, &data, &[]));
-        let titles = table_titles(&screen);
-        assert_eq!(
-            titles,
-            vec![
-                "Torrents · Downloads",
-                "Series · Missing",
-                "Requests · Requests"
-            ]
-        );
-        let json = serde_json::to_string(&screen).unwrap();
-        assert!(json.contains("1h 02m"), "{json}");
-        assert!(json.contains("7 missing in all"));
-        assert!(json.contains("\"Film\""));
-        assert!(!screen.blocks.iter().any(|block| matches!(
-            block,
-            Block::Notice {
-                tone: Tone::NotConfigured,
-                ..
-            }
-        )));
-    }
-
-    #[test]
-    fn the_requests_that_wait_for_approval_are_listed_whatever_else_is_followed() {
-        use paapeos_core::model::MediaRequest;
-        let data = Media {
-            servers: Vec::new(),
-            downloads: Vec::new(),
-            wanted: Vec::new(),
-            requests: vec![MediaSource {
-                name: "Requests".to_string(),
-                data: Section::Ready(Requests {
-                    items: vec![MediaRequest {
-                        title: "Waiting".to_string(),
-                        kind: "movie".to_string(),
-                        requested_by: None,
-                        requested_at: None,
-                    }],
-                    pending: 1,
-                }),
-            }],
-            indexers: Vec::new(),
-            subtitles: Vec::new(),
-        };
-        let one = |title: &str, state| Followed {
-            id: format!("asks/{title}"),
-            source: "asks".into(),
-            kind: RequestKind::Movie,
-            title: title.into(),
-            year: String::new(),
-            state,
-            percent: None,
-            eta_secs: None,
-            reason: None,
-            detail: None,
-            asked_by: None,
-            asked_at: None,
-            tmdb: None,
-            tvdb: None,
-            open: None,
-            picture: None,
-            seasons: Vec::new(),
-            date: None,
-            subtitle: None,
-            can_cancel: false,
-        };
-        // Older than a full list of others, it is still there, and first.
-        let mut followed: Vec<Followed> = (0..REQUESTS_SHOWN)
-            .map(|index| one(&format!("Arrived {index}"), Progress::Available))
-            .collect();
-        followed.push(one("Waiting", Progress::Asked));
-        // With none of its own among the newest, the manager's list is shown.
-        for followed in [followed, Vec::new()] {
-            let screen = with(Lang::En, &[], |tx| {
-                media(tx, &data, &[Some(followed.clone())])
-            });
-            let Some(Block::Table { rows, .. }) = screen.blocks.first() else {
-                panic!("{:?}", screen.blocks);
-            };
-            assert!(rows.len() <= REQUESTS_SHOWN);
-            let first = serde_json::to_string(&rows[0][0]).unwrap();
-            assert!(first.contains("\"Waiting\""), "{first}");
-        }
-    }
-
-    #[test]
-    fn media_shows_indexers_and_missing_subtitles() {
-        use paapeos_core::model::{IndexerFailure, SubtitleIssue, WantedSubtitle};
-        let data = Media {
-            servers: Vec::new(),
-            downloads: Vec::new(),
-            wanted: Vec::new(),
-            requests: Vec::new(),
-            indexers: vec![MediaSource {
-                name: "Prowlarr".to_string(),
-                data: Section::Ready(Indexers {
-                    enabled: 3,
-                    total: 4,
-                    failing: vec![IndexerFailure {
-                        name: "Alpha Tracker".to_string(),
-                        disabled_until: Some("2026-01-02T03:04:05Z".to_string()),
-                        last_failure: Some("2026-01-02T02:00:00Z".to_string()),
-                    }],
-                    issues: vec!["Indexer 'Gamma' is disabled".to_string()],
-                }),
-            }],
-            subtitles: vec![MediaSource {
-                name: "Bazarr".to_string(),
-                data: Section::Ready(Subtitles {
-                    episodes: 4,
-                    movies: 1,
-                    provider_issues: 1,
-                    wanted: vec![WantedSubtitle {
-                        title: "Example Show".to_string(),
-                        detail: Some("1x2 \u{2014} The Second".to_string()),
-                        languages: vec!["Portuguese".to_string(), "English".to_string()],
-                    }],
-                    health: vec![SubtitleIssue {
-                        object: Some("/shows/Example Show".to_string()),
-                        issue: Some("Root folder is not accessible".to_string()),
-                    }],
-                }),
-            }],
-        };
-        let screen = with(Lang::En, &[], |tx| media(tx, &data, &[]));
-        let titles = table_titles(&screen);
-        assert_eq!(
-            titles,
-            vec!["Prowlarr \u{2014} Indexers", "Bazarr \u{2014} Subtitles"]
-        );
-        let json = serde_json::to_string(&screen).unwrap();
-        assert!(json.contains("Alpha Tracker"), "{json}");
-        assert!(json.contains("3 of 4 enabled"), "{json}");
-        assert!(json.contains("4 episodes missing subtitles"), "{json}");
-        assert!(json.contains("1 film missing subtitles"), "{json}");
-        assert!(json.contains("1 provider with problems"), "{json}");
-        assert!(json.contains("Portuguese, English"), "{json}");
-        assert!(json.contains("Root folder is not accessible"), "{json}");
-    }
-
-    #[test]
-    fn libraries_are_counted_and_named_in_the_readers_language() {
-        use crate::MediaServer;
-        use paapeos_core::model::{Library, Playback};
-        let library = |title: &str, kind: &str, items| Library {
-            id: None,
-            title: title.to_string(),
-            kind: kind.to_string(),
-            items: Some(items),
-        };
-        let data = Media {
-            servers: vec![MediaServer {
-                name: "Films".to_string(),
-                libraries: Section::Ready(vec![
-                    library("A", "movie", 1),
-                    library("B", "show", 12),
-                    library("C", "audiobook", 0),
-                ]),
-                playing: Section::Ready(vec![Playback {
-                    title: "Something".to_string(),
-                    user: None,
-                    player: None,
-                    state: Some("paused".to_string()),
-                }]),
-                catalog: Some(paapeos_core::media_catalog::CatalogSource {
-                    id: "films".to_string(),
-                    name: "Films".to_string(),
-                    libraries: vec![paapeos_core::media_catalog::CatalogLibrary {
-                        id: "7".to_string(),
-                        title: "B".to_string(),
-                        kind: "show".to_string(),
-                    }],
-                    error: None,
-                    plays_here: true,
-                }),
-            }],
-            downloads: Vec::new(),
-            wanted: Vec::new(),
-            requests: Vec::new(),
-            indexers: Vec::new(),
-            subtitles: Vec::new(),
-        };
-        let screen = with(Lang::Pt, &[], |tx| media(tx, &data, &[]));
-        let json = serde_json::to_string(&screen).unwrap();
-        assert!(json.contains("\"1 título\""), "{json}");
-        assert!(json.contains("\"12 títulos\""), "{json}");
-        assert!(json.contains("\"0 títulos\""), "{json}");
-        assert!(json.contains("\"Filmes\""), "{json}");
-        assert!(json.contains("\"Séries\""), "{json}");
-        assert!(json.contains("\"audiobook\""), "an unknown kind is kept");
-        assert!(json.contains("\"Pausado\""), "{json}");
-        // The one whose titles can be listed leads to them.
-        let Block::Cards { cards, .. } = &screen.blocks[1] else {
-            panic!("the libraries");
-        };
-        assert_eq!(cards[0].target, None);
-        assert_eq!(
-            cards[1].target,
-            Some(Target::MediaLibrary {
-                source: "films".to_string(),
-                library: "7".to_string(),
-                offset: None,
-            })
-        );
-    }
-
-    #[test]
     fn two_libraries_of_one_name_open_each_its_own() {
         use crate::MediaServer;
         use paapeos_core::media_catalog::{CatalogLibrary, CatalogSource};
@@ -3005,30 +1739,6 @@ mod tests {
     }
 
     #[test]
-    fn the_vault_opens_at_its_front_door_or_not_at_all() {
-        let url = "http://vault.home.svc:80";
-        let data = Vault {
-            status: Section::Ready(paapeos_core::model::VaultStatus {
-                url: url.into(),
-                version: None,
-            }),
-        };
-        let mut own = status("vault", Some(url));
-        own.service.capabilities = vec![Capability::Vault];
-        let opens = |one: &ServiceStatus| {
-            let all = std::slice::from_ref(one);
-            let screen = with(Lang::En, &[], |tx| vault(tx, &data, all));
-            let Some(Block::Cards { cards, .. }) = screen.blocks.into_iter().next() else {
-                panic!("a card");
-            };
-            cards[0].action.as_ref().map(|action| action.url.clone())
-        };
-        assert_eq!(opens(&own), None);
-        own.found.opens = Some("https://vault.example.org".into());
-        assert_eq!(opens(&own).as_deref(), Some("https://vault.example.org"));
-    }
-
-    #[test]
     fn a_service_says_its_machine_and_what_opens_it() {
         let row = |one: ServiceStatus| {
             let screen = with(Lang::En, &[], |tx| {
@@ -3064,173 +1774,5 @@ mod tests {
         assert_eq!(duration(600), "10m");
         assert_eq!(duration(3725), "1h 02m");
         assert_eq!(duration(90_000), "1d 1h");
-    }
-
-    fn transfer(state: ModelTransferState, file: &str, done: u64, total: u64) -> ModelTransfer {
-        ModelTransfer {
-            model: "example/big-model".to_string(),
-            file: Some(file.to_string()),
-            state,
-            done_bytes: Some(done),
-            total_bytes: Some(total),
-            bytes_per_second: (state == ModelTransferState::Running).then_some(2_000_000),
-            eta_seconds: (state == ModelTransferState::Running).then_some(3725),
-            issue: (state == ModelTransferState::Failed).then(|| "lease expired".to_string()),
-            finished_at: (state == ModelTransferState::Done)
-                .then(|| "2026-12-01T12:30:00.5Z".to_string()),
-            url: Some("https://hub.example.org/example/big-model".to_string()),
-        }
-    }
-
-    fn hub(transfers: Section<paapeos_core::model::ModelTransfers>) -> MachineLearning {
-        use paapeos_core::model::Model;
-        MachineLearning {
-            sources: vec![ModelSource {
-                name: "Hub".to_string(),
-                url: Some("https://hub.example.org".to_string()),
-                models: Section::Ready(vec![Model {
-                    id: "example/big-model".to_string(),
-                    ..Model::default()
-                }]),
-                transfers,
-            }],
-        }
-    }
-
-    #[test]
-    fn the_model_screen_shows_the_hub_queue_with_a_link_to_the_hub() {
-        use paapeos_core::model::ModelTransfers;
-        let queue = ModelTransfers {
-            items: vec![
-                transfer(ModelTransferState::Running, "part-2.gguf", 250, 1000),
-                transfer(ModelTransferState::Failed, "part-9.gguf", 10, 1000),
-                transfer(ModelTransferState::Done, "part-1.gguf", 1000, 1000),
-                transfer(ModelTransferState::Queued, "part-3.gguf", 0, 1000),
-                transfer(ModelTransferState::Unknown, "part-4.gguf", 0, 0),
-            ],
-            running: 1,
-            queued: 40,
-            deferred: 0,
-            failed: 1,
-            done: 1,
-            total: 44,
-            complete: false,
-        };
-        let screen = with(Lang::Pt, &[], |tx| {
-            machine_learning(tx, &hub(Section::Ready(queue)))
-        });
-        let Some(Block::Cards { title, cards, .. }) = screen.blocks.get(1) else {
-            panic!("the queue's card after the models: {:?}", screen.blocks);
-        };
-        assert_eq!(title, "Hub · Downloads");
-        let card = &cards[0];
-        assert_eq!(card.title, "1 baixando");
-        assert_eq!(
-            card.lines,
-            vec![
-                "40 na fila",
-                "1 com falha",
-                "1 concluído recentemente",
-                "5 mostrados de 44"
-            ]
-        );
-        assert_eq!(
-            card.status.as_ref().map(|s| s.health),
-            Some(Health::Degraded)
-        );
-        assert_eq!(card.meters[0].percent, Some(25.0));
-        assert_eq!(card.meters[0].label, "part-2.gguf");
-        assert!(card.footer.as_deref().unwrap().contains("mínimo"));
-        let action = card.action.as_ref().expect("a link to the hub");
-        assert_eq!(action.url, "https://hub.example.org");
-        assert_eq!(action.label, "Abrir o hub");
-        let Some(Block::Table { columns, rows, .. }) = screen.blocks.get(2) else {
-            panic!("the transfers");
-        };
-        assert_eq!(columns.len(), rows[0].len());
-        assert_eq!(rows.len(), 5);
-        assert_eq!(
-            rows[0][0],
-            Cell::link(
-                "example/big-model",
-                Some("https://hub.example.org/example/big-model")
-            )
-        );
-        assert_eq!(rows[0][1], Cell::code("part-2.gguf"));
-        assert_eq!(
-            rows[0][2],
-            Cell::Status {
-                health: Health::Up,
-                label: "Baixando".to_string()
-            }
-        );
-        assert!(matches!(rows[0][3], Cell::Meter { percent, .. } if percent == 25.0));
-        assert_eq!(rows[0][4], Cell::text("250 B / 1000 B"));
-        assert_eq!(rows[0][6], Cell::text("1h 02m"));
-        assert_eq!(
-            rows[1][7],
-            Cell::Warning {
-                text: "lease expired".to_string()
-            }
-        );
-        assert_eq!(rows[2][4], Cell::text("1000 B"));
-        assert_eq!(rows[2][7], Cell::text("2026-12-01 12:30 UTC"));
-        // Waiting, nothing fetched: no bar, the size alone.
-        assert_eq!(rows[3][3], Cell::Empty);
-        assert_eq!(rows[3][4], Cell::text("1000 B"));
-        assert_eq!(
-            rows[4][2],
-            Cell::Status {
-                health: Health::Unknown,
-                label: "Desconhecido".to_string()
-            }
-        );
-    }
-
-    #[test]
-    fn an_empty_queue_says_so_and_still_links_to_the_hub() {
-        use paapeos_core::model::ModelTransfers;
-        let queue = ModelTransfers {
-            items: Vec::new(),
-            running: 0,
-            queued: 0,
-            deferred: 0,
-            failed: 0,
-            done: 0,
-            total: 0,
-            complete: true,
-        };
-        let screen = with(Lang::En, &[], |tx| {
-            machine_learning(tx, &hub(Section::Ready(queue)))
-        });
-        assert_eq!(screen.blocks.len(), 2, "models and the card, no table");
-        let Some(Block::Cards { cards, .. }) = screen.blocks.last() else {
-            panic!("the queue's card");
-        };
-        assert_eq!(cards[0].title, "Nothing to download.");
-        assert!(cards[0].lines.is_empty() && cards[0].footer.is_none());
-        assert_eq!(cards[0].status.as_ref().map(|s| s.health), Some(Health::Up));
-        assert!(cards[0].action.is_some());
-    }
-
-    #[test]
-    fn a_failed_queue_is_said_and_the_models_still_show() {
-        use paapeos_core::section::{Failure, FailureKind};
-        let failed = Section::Failed(Failure::new(
-            FailureKind::NotFound,
-            "Hangar: HTTP 404: this Hangar has no job list",
-        ));
-        let screen = with(Lang::En, &[], |tx| machine_learning(tx, &hub(failed)));
-        assert!(matches!(screen.blocks[0], Block::Table { ref rows, .. } if rows.len() == 1));
-        assert!(matches!(
-            &screen.blocks[1],
-            Block::Notice { title, tone: Tone::Failed, code: Some(code), .. }
-                if title == "Hub · Downloads" && code.contains("no job list")
-        ));
-        // A source without a queue adds nothing under its models.
-        let screen = with(Lang::En, &[], |tx| {
-            machine_learning(tx, &hub(Section::NotConfigured))
-        });
-        assert_eq!(screen.blocks.len(), 1);
     }
 }

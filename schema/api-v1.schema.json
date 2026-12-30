@@ -708,7 +708,7 @@
           "type": "object"
         },
         {
-          "description": "The [`Block::Form`] directly after this one is the screen's main\nbutton (ADR 87), at most one a screen: a front end keeps it in reach.\nOne that does not know the mark draws the form where it stands.",
+          "description": "The [`Block::Form`] directly after this one is the screen's main\nbutton (ADR 87), at most one a screen of an app: a front end keeps it\nin reach. A screen of the core with a [`Block::Figure`] may mark a\nsecond one, a lesser button beside it. A front end that does not know\nthe mark draws the form where it stands.",
           "properties": {
             "type": {
               "const": "main",
@@ -2574,6 +2574,11 @@
           "type": "string"
         },
         {
+          "const": "vpn",
+          "description": "The network and those that join it from outside by a VPN.",
+          "type": "string"
+        },
+        {
           "const": "outside",
           "description": "Anywhere outside it.",
           "type": "string"
@@ -3138,6 +3143,22 @@
               "minimum": 0,
               "type": "integer"
             },
+            "program": {
+              "description": "The kind of program it is the day of, when it is of one: a front\nend that has the mark of that program shows it.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "since": {
+              "description": "From when anything is known of it, when that is within the day:\nwhat was before it was not read. `now` when nothing is.",
+              "format": "uint64",
+              "minimum": 0,
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
             "slots": {
               "description": "The mean response of each quarter of an hour in milliseconds,\noldest first; empty when none is kept.",
               "items": {
@@ -3540,6 +3561,35 @@
           "type": "object"
         },
         {
+          "description": "Things by the ordered steps that what they hold is in, and what of it\nwaits for somebody.",
+          "properties": {
+            "kind": {
+              "const": "board",
+              "type": "string"
+            },
+            "steps": {
+              "description": "The names of the steps, in order, the last one the end.",
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            "things": {
+              "description": "The things.",
+              "items": {
+                "$ref": "#/$defs/Lane"
+              },
+              "type": "array"
+            }
+          },
+          "required": [
+            "kind",
+            "steps",
+            "things"
+          ],
+          "type": "object"
+        },
+        {
           "description": "A kind this build does not know, sent by a newer server: no figure is\ndrawn, and the blocks that follow are the screen. The kernel never\nbuilds one.",
           "properties": {
             "kind": {
@@ -3724,6 +3774,72 @@
         "name",
         "steps",
         "at"
+      ],
+      "type": "object"
+    },
+    "Lane": {
+      "description": "One thing of [`Figure::Board`].",
+      "properties": {
+        "counts": {
+          "description": "How much of what it holds is in each step, in the order of `steps`.",
+          "items": {
+            "format": "uint32",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "type": "array"
+        },
+        "failing": {
+          "default": 0,
+          "description": "How many of those failed a check.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "name": {
+          "description": "Its name.",
+          "type": "string"
+        },
+        "note": {
+          "description": "What it goes towards, such as a milestone and its day.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "state": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Health"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Its state; absent when in order. One that was not read is unknown, and\nits counts say nothing."
+        },
+        "target": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Target"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Where it leads."
+        },
+        "waiting": {
+          "default": 0,
+          "description": "How many of those wait for somebody.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "name",
+        "counts"
       ],
       "type": "object"
     },
@@ -4592,6 +4708,14 @@
           "format": "double",
           "type": "number"
         },
+        "free": {
+          "description": "What of it may still be given out; absent when nobody said.",
+          "format": "double",
+          "type": [
+            "number",
+            "null"
+          ]
+        },
         "name": {
           "description": "Its name.",
           "type": "string"
@@ -4635,6 +4759,17 @@
             }
           ],
           "description": "Where it leads."
+        },
+        "within": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Extent"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "How far it was declared to answer, when that is less than `reach`."
         }
       },
       "required": [
@@ -5913,6 +6048,17 @@
           "description": "Its name.",
           "type": "string"
         },
+        "note": {
+          "description": "What it is there for, in the words of whoever declared it.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "opens": {
+          "description": "Whether it has pages of its own, which its row in the list opens.",
+          "type": "boolean"
+        },
         "state": {
           "anyOf": [
             {
@@ -5939,6 +6085,13 @@
           "minimum": 0,
           "type": [
             "integer",
+            "null"
+          ]
+        },
+        "value": {
+          "description": "How it is, in words, such as `1 of 1 up`.",
+          "type": [
+            "string",
             "null"
           ]
         },
