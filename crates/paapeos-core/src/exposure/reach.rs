@@ -218,6 +218,41 @@ pub struct Published {
     /// What answers on every interface.
     #[serde(default)]
     pub listeners: Vec<Listener>,
+    /// The addresses that it gives to what runs inside it alone: a cluster's
+    /// own, which nothing on the network reaches.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub inside: Vec<IpAddr>,
+}
+
+impl Published {
+    /// Whether only what runs inside a cluster reaches the address `url`: a
+    /// name of the cluster's own (`*.svc`, `*.svc.cluster.local`), or one of
+    /// [`inside`](Self::inside).
+    ///
+    /// ```
+    /// use paapeos_core::exposure::reach::Published;
+    ///
+    /// let published = Published {
+    ///     inside: vec!["198.51.100.7".parse().unwrap()],
+    ///     ..Published::default()
+    /// };
+    /// assert!(published.only_inside("http://wiki.media.svc:3000/start"));
+    /// assert!(published.only_inside("http://wiki.media.svc.cluster.local:3000"));
+    /// assert!(published.only_inside("http://198.51.100.7:3000"));
+    /// assert!(!published.only_inside("http://192.0.2.21:3000"));
+    /// assert!(!published.only_inside("https://svc.example.org"));
+    /// ```
+    #[must_use]
+    pub fn only_inside(&self, url: &str) -> bool {
+        let Some(host) = host_of(url) else {
+            return false;
+        };
+        if let Ok(address) = host.parse::<IpAddr>() {
+            return self.inside.contains(&address);
+        }
+        let host = host.trim_end_matches('.');
+        host.trim_end_matches(".cluster.local").ends_with(".svc")
+    }
 }
 
 /// The routes a reverse proxy or a tunnel publishes. Read only.
@@ -466,6 +501,9 @@ pub struct SignInSeen {
     /// open all the same: the application trusts the user name sent to it,
     /// and whoever reaches it there writes that name.
     pub direct: bool,
+    /// The own address that lets in without this server's sign-in, when only
+    /// what runs in the same cluster reaches it: nobody on the network does.
+    pub inside: Option<String>,
 }
 
 /// The application's own address, besides the one its reverse proxy gives.
@@ -478,6 +516,10 @@ pub enum OwnAddress<'a> {
     NotAsked,
     /// What it showed when asked without credentials.
     Asked(&'a PageProbe),
+    /// Only what runs in the same cluster reaches it
+    /// ([`Published::only_inside`]), this server perhaps among them: what it
+    /// showed, when it was asked.
+    Inside(Option<&'a PageProbe>),
 }
 
 /// The part of `url` that is not the host of `host` as a reverse proxy
@@ -550,24 +592,32 @@ pub fn sign_in_seen(
     let asked = primary
         .iter()
         .any(|r| r.sign_in_by == Some(SignInBy::ThisServer));
+    // An application that believes the name it is sent is open to whoever
+    // reaches it, whatever its own page asks.
+    let lets_in = |probe: &&PageProbe| {
+        let open = probe.asks_sign_in == Some(false);
+        probe.answers && (open || trusts)
+    };
+    let inside = match own {
+        OwnAddress::Inside(probe) => probe.filter(lets_in).map(|probe| probe.url.clone()),
+        _ => None,
+    };
     let seen = |state, address: Option<String>, by_route| SignInSeen {
         state,
         address,
         by_route,
         asked,
         direct: false,
+        inside: inside.clone(),
     };
     // An application is judged only when the proxy showed its host.
     if primary.is_empty() {
         return seen(SignInState::Unknown, None, false);
     }
     if let OwnAddress::Asked(probe) = own {
-        // An application that believes the name it is sent is open to
-        // whoever reaches it, whatever its own page asks.
-        let open = probe.asks_sign_in == Some(false);
-        if probe.answers && (open || trusts) {
+        if lets_in(&probe) {
             return SignInSeen {
-                direct: !open,
+                direct: probe.asks_sign_in != Some(false),
                 ..seen(SignInState::Beside, Some(probe.url.clone()), false)
             };
         }
@@ -591,7 +641,8 @@ pub fn sign_in_seen(
         )
         .all(|r| r.sign_in_by == Some(SignInBy::ThisServer));
     let own_shut = match own {
-        OwnAddress::None => true,
+        // Whatever it answers there, nobody on the network is let in.
+        OwnAddress::None | OwnAddress::Inside(_) => true,
         OwnAddress::NotAsked => false,
         OwnAddress::Asked(probe) => !probe.answers || probe.asks_sign_in == Some(true),
     };

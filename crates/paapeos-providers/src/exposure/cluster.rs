@@ -27,6 +27,7 @@ use paapeos_core::exposure::{normal, Network};
 use paapeos_core::ports::{ProviderError, ProviderResult};
 use reqwest::Method;
 use serde_json::{json, Value};
+use std::net::IpAddr;
 
 /// The allow-list annotation of ingress-nginx.
 pub const ALLOW_LIST: &str = "nginx.ingress.kubernetes.io/whitelist-source-range";
@@ -237,7 +238,34 @@ pub fn parse_published(ingresses: &[Value], services: &[Value]) -> Published {
             })
         })
         .collect();
-    Published { routes, listeners }
+    Published {
+        routes,
+        listeners,
+        inside: own_addresses(services),
+    }
+}
+
+/// The addresses that the cluster gives to services for what runs in it,
+/// without any that a load balancer answers at too.
+fn own_addresses(services: &[Value]) -> Vec<IpAddr> {
+    let outside: Vec<String> = services.iter().flat_map(lb_addresses).collect();
+    let mut own: Vec<IpAddr> = services
+        .iter()
+        .flat_map(|service| {
+            let all = service
+                .pointer("/spec/clusterIPs")
+                .and_then(Value::as_array);
+            let all = all.into_iter().flatten().filter_map(Value::as_str);
+            let all: Vec<String> = all.map(str::to_string).collect();
+            all.into_iter().chain(text(service, "/spec/clusterIP"))
+        })
+        .filter(|address| !outside.contains(address))
+        // "None" of a headless service is no address.
+        .filter_map(|address| address.parse().ok())
+        .collect();
+    own.sort_unstable();
+    own.dedup();
+    own
 }
 
 /// What a cluster publishes, and applying a reach to it.

@@ -1017,7 +1017,7 @@ impl PublishedRoutes for Caddy {
                 .iter()
                 .map(|site| site.route(&self.front, self.machine))
                 .collect(),
-            listeners: Vec::new(),
+            ..Published::default()
         })
     }
 }

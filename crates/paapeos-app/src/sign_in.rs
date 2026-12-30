@@ -88,6 +88,9 @@ pub struct SignIn {
     /// Whether that address asks for a sign-in of its own, and leaves the
     /// application open all the same, as it trusts the name sent to it.
     pub direct: bool,
+    /// The own address that lets in without the sign-in, when only what runs
+    /// in the same cluster reaches it: nobody on the network does.
+    pub inside: Option<String>,
     /// Whether the application is told who asks.
     pub identity_headers: bool,
     /// The paths it answers for by itself.
@@ -250,8 +253,12 @@ impl Service {
                     }
                     _ => None,
                 };
+                let only_inside = |url: &String| published.only_inside(url);
                 let own = match (&own, &probe) {
                     (Ok(None), _) => OwnAddress::None,
+                    (Ok(Some(url)), probe) if only_inside(url) => {
+                        OwnAddress::Inside(probe.as_ref())
+                    }
                     (_, Some(probe)) => OwnAddress::Asked(probe),
                     _ => OwnAddress::NotAsked,
                 };
@@ -289,6 +296,7 @@ impl Service {
                     by_route: seen.by_route,
                     asked: seen.asked,
                     direct: seen.direct,
+                    inside: seen.inside.clone().filter(|_| opens),
                     identity_headers: entry.identity_headers,
                     skip: entry.skip.clone(),
                     of,

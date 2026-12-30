@@ -242,6 +242,35 @@ pub fn overview(tx: &Texts<'_>, view: &View) -> Screen {
                 .collect(),
         });
     }
+    if !view.inside.is_empty() {
+        blocks.push(Block::Table {
+            title: tx.t("security.inside"),
+            note: Some(tx.t("security.inside_note")),
+            columns: vec![
+                Column::text(tx.t("security.what")),
+                Column::text(tx.t("security.why")),
+                Column::text(tx.t("security.correction")),
+            ],
+            rows: view
+                .inside
+                .iter()
+                .map(|one| {
+                    let why = tx.t("security.finding.sign_in_inside");
+                    vec![
+                        Cell::Open {
+                            text: one.name.clone(),
+                            target: Target::Settings {
+                                part: SettingsPart::SignIn,
+                                item: None,
+                            },
+                        },
+                        Cell::text(why.replace("{address}", &one.address)),
+                        Cell::text(tx.t("security.fix.sign_in_inside")),
+                    ]
+                })
+                .collect(),
+        });
+    }
     let not_known: Vec<&ServiceReach> = view
         .reach
         .services
@@ -1275,6 +1304,7 @@ mod tests {
             concerns: paapeos_core::exposure::concerns(&reach, &certificates, 0),
             reach,
             certificates,
+            inside: Vec::new(),
         }
     }
 

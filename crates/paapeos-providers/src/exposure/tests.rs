@@ -384,6 +384,34 @@ mod reading {
     }
 
     #[test]
+    fn the_addresses_of_the_cluster_alone_are_told_from_the_others() {
+        let service = |spec: serde_json::Value| {
+            json!({"metadata": {"namespace": "media", "name": "wiki"}, "spec": spec,
+            "status": {"loadBalancer": {"ingress": [{"ip": "192.0.2.41"}]}}})
+        };
+        let published = parse_published(
+            &[],
+            &[
+                service(
+                    json!({"clusterIP": "198.51.100.7", "clusterIPs": ["198.51.100.7", "2001:db8::7"]}),
+                ),
+                service(json!({"clusterIP": "None", "clusterIPs": ["None"]})),
+                service(json!({"clusterIP": "192.0.2.41"})),
+                service(json!({"type": "ExternalName"})),
+            ],
+        );
+        assert_eq!(published.inside.len(), 2, "{:?}", published.inside);
+        for (url, inside) in [
+            ("http://198.51.100.7:3000", true),
+            ("http://[2001:db8::7]:3000/", true),
+            ("http://192.0.2.41", false),
+            ("http://198.51.100.8:3000", false),
+        ] {
+            assert_eq!(published.only_inside(url), inside, "{url}");
+        }
+    }
+
+    #[test]
     fn cert_manager_issuers_and_certificates_are_read() {
         let issuers = parse_issuers(&[
             json!({"metadata": {"name": "house"}, "spec": {"ca": {"secretName": "house-ca"}},

@@ -58,7 +58,7 @@ fn observed(routes: Vec<Route>, probes: Vec<(&str, PageProbe)>) -> Observations 
         route_sources: 1,
         published: Published {
             routes,
-            listeners: vec![],
+            ..Published::default()
         },
         unreadable: vec![],
         openings: None,
@@ -187,6 +187,7 @@ fn pages_without_sign_in_and_passwords_over_http_are_findings() {
                 addresses: vec!["192.0.2.40".into()],
                 ports: vec!["8080/TCP".into()],
             }],
+            inside: vec![],
         },
         unreadable: vec![],
         openings: None,
@@ -791,6 +792,41 @@ fn a_wider_route_that_may_take_the_host_is_counted() {
     // With no route of its own, the pattern is what serves it.
     let seen = sign_in_seen(APP, &[wild], false, OwnAddress::None, false);
     assert_eq!(seen.state, SignInState::Required);
+}
+
+/// An address that nothing on the network reaches opens nothing on it: it is
+/// said apart, and what the routes say decides.
+#[test]
+fn an_address_of_the_cluster_alone_is_not_open_on_the_network() {
+    let asks = [signed(APP, &[HERE], true)];
+    let url = "http://wiki.docs.svc:3000";
+    let open = answered(url, Some(false));
+    let own = OwnAddress::Inside(Some(&open));
+    let seen = sign_in_seen(APP, &asks, false, own, false);
+    assert_eq!(
+        (seen.state, seen.address, seen.inside.as_deref()),
+        (SignInState::Required, None, Some(url))
+    );
+    // One that asks for a sign-in of its own is no way in, but for an
+    // application that trusts the name it is sent.
+    let shut = answered(url, Some(true));
+    for (trusts, inside) in [(false, None), (true, Some(url))] {
+        let own = OwnAddress::Inside(Some(&shut));
+        let seen = sign_in_seen(APP, &asks, false, own, trusts);
+        assert_eq!(seen.state, SignInState::Required);
+        assert_eq!(seen.inside.as_deref(), inside);
+    }
+    let seen = sign_in_seen(APP, &asks, false, OwnAddress::Inside(None), true);
+    assert_eq!((seen.state, seen.inside), (SignInState::Required, None));
+    // A route that asks for nothing is still open on the network, and a
+    // source that was not read is still not known.
+    let routes = [signed(APP, &[], true)];
+    let seen = sign_in_seen(APP, &routes, false, own, false);
+    assert_eq!(seen.state, SignInState::Beside);
+    assert_eq!(seen.address.as_deref(), Some("https://wiki.example.org"));
+    assert_eq!(seen.inside.as_deref(), Some(url));
+    let seen = sign_in_seen(APP, &asks, true, own, false);
+    assert_eq!(seen.state, SignInState::Unknown);
 }
 
 #[test]

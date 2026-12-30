@@ -1260,7 +1260,7 @@ impl PublishedRoutes for Routes {
         tokio::time::sleep(self.1).await;
         Ok(Published {
             routes: self.0.clone(),
-            listeners: Vec::new(),
+            ..Published::default()
         })
     }
 }

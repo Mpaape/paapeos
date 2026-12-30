@@ -98,7 +98,11 @@ what was seen, and is one of three words for each entry:
 - **Open on the network.** A route of the host asks for no sign-in, or the own
   address answers without asking. The address is named. An application told who
   asks (`identity_headers`) believes whoever reaches it, so for it any answer
-  of its own address counts, also a sign-in page.
+  of its own address counts, also a sign-in page. It is said only of an address
+  that the network reaches. One of a cluster's own (`*.svc`,
+  `*.svc.cluster.local`, or the address that the cluster gives a service) is
+  reached by what runs in the cluster alone: it does not decide the word, and
+  Security and the settings say it apart, with a correction that is optional.
 - **Not verified.** Everything else: no proxy adapter, a host no adapter has, a
   source of routes that did not answer, a route that asks another server, a
   route from a tunnel or a cluster Ingress whose check cannot be read, or an own
@@ -115,6 +119,10 @@ what was seen, and is one of three words for each entry:
 11. **Wider routes are counted.** A pattern of names, or a rule of paths alone,
     that may take the host's requests before its own route keeps it from being
     "required".
+
+The words stand in Security, in the settings and on the page of the
+applications, and not on the icons of the shell: an icon says what a thing is,
+and whether it needs somebody.
 
 What "required" does not say: that nothing else reaches the application. Its
 address is known when a link, a service or an installed app gives one; the
