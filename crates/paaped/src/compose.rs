@@ -330,6 +330,10 @@ impl Apply for Applier {
         }))
     }
 
+    fn check(&self, merged: &toml::Table) -> Result<(), String> {
+        crate::saved::checked(merged, &self.0.http).map(drop)
+    }
+
     async fn probe(&self, merged: &toml::Table, id: &str) -> Result<Probe, String> {
         let settings = Settings::from_table(merged.clone()).map_err(|error| error.to_string())?;
         let entry: Vec<_> = settings

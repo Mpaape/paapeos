@@ -109,7 +109,25 @@ pub(crate) async fn api_settings(
     let service = state.service.administered_by(&asker);
     let current = service.cut_version(&asker, settings.current());
     let merged = service.cut_settings(settings.merged());
-    let ignored = service.cut_reason(settings.ignored());
+    let left_out = settings.left_out();
+    let applied = settings.ignored().is_none() && left_out.is_empty();
+    let left_out = service.told_left_out(&asker, left_out);
+    // One sentence of all of it, for who reads only this.
+    let ignored = service.cut_reason(settings.ignored()).or_else(|| {
+        let all: Vec<String> = left_out.iter().map(ToString::to_string).collect();
+        match (applied, all.is_empty()) {
+            (true, _) => None,
+            (false, true) => {
+                Some("some of the saved changes do not fit the configuration".to_string())
+            }
+            (false, false) => Some(all.join("; ")),
+        }
+    });
+    let named = if asker.reads_roster() {
+        settings.named_in_file()
+    } else {
+        Vec::new()
+    };
     let now = view(&merged);
     let file = view(&service.cut_settings(settings.file().clone()));
     let keys: std::collections::BTreeSet<String> = now
@@ -140,8 +158,10 @@ pub(crate) async fn api_settings(
     Json(json!({
         "version": current.version,
         "enabled": settings.policy().enabled,
-        "applied": ignored.is_none(),
+        "applied": applied,
         "ignored": ignored,
+        "left_out": left_out,
+        "named_in_file": named,
         "changed": changed,
         "values": values,
         "saved_at": (current.version > 0).then(|| paapeos_core::model::time::rfc3339(current.at)),

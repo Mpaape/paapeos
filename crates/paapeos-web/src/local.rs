@@ -151,6 +151,12 @@ pub(crate) async fn answer(state: Shared, request: Request) -> Response {
     let route = request.uri().path().trim_start_matches(PREFIX).to_string();
     let mut response = match (request.method().clone(), route.as_str()) {
         (Method::GET, "requests") => standing(&state).await,
+        // For `paaped --check`: whoever has the key reads the state itself
+        // when the server is stopped.
+        (Method::GET, "settings") => match state.service.settings() {
+            Some(settings) => Json(settings.current()).into_response(),
+            None => StatusCode::NOT_FOUND.into_response(),
+        },
         (Method::POST, "answer") => match body(request).await {
             Some(body) => answered(&state, body).await,
             None => StatusCode::BAD_REQUEST.into_response(),

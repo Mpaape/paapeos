@@ -31,7 +31,7 @@ use paapeos_core::network::Source;
 use paapeos_core::people::Asker;
 use paapeos_core::ports::Sourced;
 use paapeos_core::service::{modules_of, Capability, ServiceInfo, ServiceStatus};
-use paapeos_core::settings::{access_key, names_people, service_key, Change, Version};
+use paapeos_core::settings::{access_key, names_people, service_key, Change, LeftOut, Version};
 use paapeos_core::Section;
 use std::collections::BTreeMap;
 use std::sync::Arc;
@@ -976,6 +976,19 @@ impl Service {
             .services
             .retain(|id, _| self.tells_setting(asker, &service_key(id)));
         version
+    }
+
+    /// The saved settings that do not fit the file and that
+    /// [`tells_setting`](Self::tells_setting) names to `asker`, and why.
+    #[must_use]
+    pub fn told_left_out(&self, asker: &Asker, all: Vec<LeftOut>) -> Vec<LeftOut> {
+        all.into_iter()
+            .filter(|one| self.tells_setting(asker, &one.key))
+            .map(|one| LeftOut {
+                why: self.cut_reason(Some(one.why)).unwrap_or_default(),
+                key: one.key,
+            })
+            .collect()
     }
 
     /// Why the saved settings are not applied, unless it names a service

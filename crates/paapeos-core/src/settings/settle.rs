@@ -37,6 +37,16 @@ pub struct LeftOut {
     pub why: String,
 }
 
+impl std::fmt::Display for LeftOut {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        if self.why.starts_with(&self.key) {
+            f.write_str(&self.why)
+        } else {
+            write!(f, "{}: {}", self.key, self.why)
+        }
+    }
+}
+
 /// The settings in force, and those left out of them.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct Settled {

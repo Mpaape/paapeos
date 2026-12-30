@@ -184,14 +184,17 @@ pub const PEOPLE_REMOVE: &str = "people_remove";
 pub const PEOPLE_LINK: &str = "people_link";
 /// Say who may use a service, an installed app or a link (ADR 49).
 pub const ACCESS_SET: &str = "access_set";
+/// Give a user made in Settings what the file gives their name (ADR 44).
+pub const PEOPLE_FROM_FILE: &str = "people_from_file";
 /// The people actions that are changes of settings: checked, dry-run,
 /// audited and undone as every other (ADR 44).
-pub const PEOPLE_SETTINGS: [&str; 5] = [
+pub const PEOPLE_SETTINGS: [&str; 6] = [
     PEOPLE_ADD,
     PEOPLE_SET,
     PEOPLE_REMOVE,
     PEOPLE_LINK,
     ACCESS_SET,
+    PEOPLE_FROM_FILE,
 ];
 
 /// Whether `id` is an action of settings (ADR 30, 43).
@@ -678,6 +681,16 @@ fn settings() -> Vec<ActionSpec> {
                 version(),
             ],
             ..Native::operator(ACCESS_SET, "Say who may use something", "Grant one person, or all users, a service, an installed app or a link, or take it away. The first change of something without a rule starts from what each person's role gives them now. paapeOS shows or hides the entry; the service itself decides who gets in at its own address.")
+        }
+        .spec(),
+        Native {
+            dry_run: true,
+            params: vec![
+                person(),
+                optional_text("key", 128, "Where the file names them, such as services.photos, access.services.films or sections.money, as the People part lists it; left out, all of it"),
+                version(),
+            ],
+            ..Native::operator(PEOPLE_FROM_FILE, "Give what the file gives by name", "The configuration file may name a user who was made in Settings: by itself that gives them nothing. This writes in the settings exactly what the file says of them.")
         }
         .spec(),
         Native {
