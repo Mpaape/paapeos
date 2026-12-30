@@ -883,7 +883,8 @@ machine_labels = { trust = "builds" }
 # names = { en = "Study", es = "Estudio", pt = "Estudo" }
 
 # Files (ADR 36): folders of a machine (folder) or shares of an SMB 3
-# server (smb), read only. Each is one person's (person) or shared with the
+# server (smb), read only until writers says who may change them (ADR 93).
+# Each is one person's (person) or shared with the
 # people it names (readers), never neither: nobody else sees it, operators
 # included. A declared section whose id is files shows the reader's own.
 # [[services]]
@@ -901,6 +902,9 @@ machine_labels = { trust = "builds" }
 # [services.options]
 # user = "paapeos"                 # never guest
 # readers = ["ana", "bruno"]
+# # new_folder, rename, move, copy, upload, trash, restore, erase; or all
+# writers = { ana = ["all"], bruno = ["upload"] }
+# agents = { ana = ["new_folder", "upload"] }    # what her programs may do
 # # encryption = "required"        # refuse a server that cannot encrypt
 # [[sections]]
 # id = "files"

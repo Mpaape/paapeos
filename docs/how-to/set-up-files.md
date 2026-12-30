@@ -2,9 +2,10 @@
 
 Show each person their own folders and the folders shared with them, from a
 folder of the machine paaped runs on or from a share of an SMB 3 server.
-Read only: people browse, search by name, open photos, videos, sound, PDFs
-and text, and download; nothing is uploaded, renamed, moved or deleted. The
-decisions behind it are in [ADR 36](../adr/0036-files.md).
+People browse, search by name, open photos, videos, sound, PDFs and text, and
+download. A source is read only until you [write who may change it](#let-people-change-files).
+The decisions behind it are in [ADR 36](../adr/0036-files.md) and
+[ADR 93](../adr/0093-writing-files.md).
 
 ## Before you start
 
@@ -30,7 +31,8 @@ person = "ana"
 paapeOS reads it through a handle that cannot leave it: no `..`, and no
 symbolic link that leads out (such a link is left out of listings). A disk
 that is not mounted shows as "did not answer", never as an empty folder.
-Run paaped as a user that may read the folder and nothing more.
+Run paaped as a user that may read the folder and, unless people are to
+change it, nothing more.
 
 ## A share of an SMB server
 
@@ -49,7 +51,7 @@ readers = ["ana", "bruno"]
 ```
 
 1. Give paapeOS its own account on the server, with read access to the
-   share and nothing else. Its password goes in the file of `token_file`,
+   share and, unless people are to change it, nothing else. Its password goes in the file of `token_file`,
    readable by paaped only; never in the configuration.
 2. The server must speak SMB 3 and sign. paapeOS refuses SMB 1 and SMB 2,
    unsigned answers and guest sessions, and encrypts whenever the server
@@ -81,6 +83,34 @@ readers = ["ana", "bruno"]
    a link in Ana's folder to Bruno's would be read as hers. Give such a
    share `follow symlinks = no`, or each person a share of their own.
 
+## Let people change files
+
+Write, in the options of the source, what each person may do
+([every right](../reference/adapters.md#who-writes)):
+
+```toml
+[services.options]
+readers = ["ana", "bruno"]
+writers = { ana = ["all"], bruno = ["upload"] }
+# What the programs of a person may do, with a credential granted files.
+# Nothing when it is left out, and never more than the person.
+agents = { ana = ["new_folder", "upload"] }
+```
+
+1. The account paapeOS uses must be able to write in the whole source, its
+   top folder included: there it keeps the trash and what is on its way in, in
+   a folder `.paapeos` that paapeOS never shows. On Samba, `read only = no`
+   (and `write list = paapeos` when others only read); for a folder of this
+   machine, the user paaped runs as.
+2. Keep `follow symlinks = no`. Samba shows what a link leads to as if it were
+   in the folder; paapeOS asks the server for the real place before each
+   change and refuses a link, and with this setting there is none.
+3. Uploads need `[state] path`: without it, one that was half way is lost when
+   the server restarts.
+
+What is thrown away stays 30 days in the trash of its source, and still takes
+room there. Nothing is ever replaced in silence.
+
 ## Show it
 
 Declare the section that shows the reader's files, and let members see it:
@@ -108,10 +138,15 @@ paaped --config config.toml --check
   show and **Download** for everything.
 - **Command line**: `paapeos files`, `paapeos files ls family:recipes`,
   `paapeos files find invoice`, `paapeos files get family:recipes/bread.pdf`.
+  To change them: `paapeos files put holiday.mp4 family:videos/`, `mkdir`,
+  `rename`, `mv`, `cp`, `rm`, `trash`, `restore`
+  ([all of them](../reference/cli.md#paapeos-files-lsfindgetputuploadsmkdirrenamemvcpstoprmtrashrestoreeraserecentthumb)).
 - **Terminal interface**: the **files** tab shows your roots.
-- **MCP**: `files_list`, `files_search` and `files_read_text` (plain text
-  only, at most 64 KiB), with a person's token or a program's credential
-  granted `files` (`paapeos agents new … --reads files`).
+- **MCP**: `files_list`, `files_search`, `files_read_text` (plain text
+  only, at most 64 KiB a call), `files_recent`, `files_trash_list` and
+  `files_thumb`, with a person's token or a program's credential granted
+  `files` (`paapeos agents new … --reads files`); and the actions `files_*`
+  that `writers` and `agents` allow.
 
 ## What is served, and how
 
@@ -134,4 +169,11 @@ paaped --config config.toml --check
   password is wrong and the server maps bad passwords to its guest
   account; paapeOS refuses it.
 - **"the server speaks only SMB 2"**: raise `server min protocol`.
+- **"… is read only"** (`403`): the message names the option that does not
+  let the person, `options.writers`, or their program, `options.agents`.
+- **"the storage refused to write"**: `writers` lets them, but the account
+  paapeOS uses on the storage may only read there. Give it write access to
+  the whole source.
+- **"a link is in the way"**: the storage follows a link at that place. Change
+  it on the storage itself.
 - **Names look like `L4U1HB~C.TXT`**: add the `catia` mapping above.

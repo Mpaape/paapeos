@@ -7,6 +7,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- **Files can be changed, not only read** ([how to](docs/how-to/set-up-files.md#let-people-change-files), [ADR 93](docs/adr/0093-writing-files.md)): new folders, other names, moving and copying, also from one source to another, and sending files. Nothing changes until you write who may: `writers` in the options of a source gives each person each right, one by one, and `agents` says what a person's programs may do. A name that is taken is never replaced in silence, and nothing has its name before it is whole.
+- **A trash in each source of files**: what is thrown away stays there 30 days and goes back to where it was with one command or call. Only what is in the trash can be erased for good, by who has that right.
+- **An upload goes on where it stopped**, after the connection fell or the server restarted: `PUT /api/v1/files/{source}/uploads/{id}` takes a file in parts, and `paapeos files put` sends one, with `--resume`.
+- **A copy says how far it got and can be stopped**: `files_copy` and `files_move` go on in the operation, which counts files and bytes.
+- **Small pictures of the pictures in a folder**, made by the server (`GET /api/v1/files/{source}/thumb`), and **your recent files** (`GET /api/v1/files/recent`), which nobody else reads.
+- `paapeos files` has `put`, `uploads`, `mkdir`, `rename`, `mv`, `cp`, `stop`, `rm`, `trash`, `restore`, `erase`, `recent` and `thumb`, and `get` takes `--offset` and `--length`. MCP has the same: twelve actions, listed only to whoever may do them, and `files_recent`, `files_trash_list`, `files_uploads` and `files_thumb`; `files_read_text` goes on from an `offset`.
+
+### Changed
+
+- **Breaking:** a source of files cannot have the id `recent`: `/api/v1/files/recent` is a route of its own. Give such a service another id.
+- A folder named `.paapeos` in a source of files is paapeOS's own, and is no longer listed.
+- **Breaking (Rust API):** `FileSource` has the field `writing`, `FileRoot` has `rights`, `Listing` has `left_out`, and `Service::file_text` takes where to start and returns `FileText`.
+
 ## [0.19.0] - 2026-12-30
 
 Two-step verification: after your password, a code of an authenticator

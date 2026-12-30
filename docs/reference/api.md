@@ -813,7 +813,7 @@ A television is a session that asked `/api/v1/games/sent` at least once with the
 
 ### Files
 
-A person's own folders and the folders shared with them ([ADR 36](../adr/0036-files.md)), read only: a source (`folder` or `smb`) is shown only to the person its `options.person` names or to the people its `options.readers` lists, operators included; a program reads them only with a credential granted `files`. A declared section with the id `files` shows the reader's roots before its apps. Every route needs a token or a session in every mode. `path` is relative to the source's root, `/` between names; `..`, an absolute path, a NUL byte, a backslash and the names Windows keeps are refused. A refusal is `{"error": true, "kind", "message"}`: `404` (`not_found`: not one of the caller's sources, folders or files, and someone else's answers exactly the same), `400` (`invalid`), `429` (`too_many`: 8 reads run at once on a server, 3 for one person, a search included; a read that goes a minute without a piece asked for gives its place up), `502` (`failed`: the source did not answer, never an empty folder). Content is typed from its first bytes: pictures (JPEG, PNG, GIF, WebP), video (MP4, WebM), sound (MP3, Ogg, FLAC, WAV), PDF and plain UTF-8 text are served `inline`; everything else, and always HTML, SVG and XML, as `application/octet-stream` and `attachment`. Every answer carries `X-Content-Type-Options: nosniff`, `Content-Security-Policy: default-src 'none'` (with `sandbox` but for a PDF), `Cross-Origin-Resource-Policy: same-origin`, `Cache-Control: private` and `Accept-Ranges: bytes`; one `Range: bytes=` is answered `206`, one that holds no byte `416`, a malformed or multiple one is ignored. A download whose source fails half way is cut. Reads are not audited.
+A person's own folders and the folders shared with them ([ADR 36](../adr/0036-files.md)); what changes them is [below](#changing-files). A source (`folder` or `smb`) is shown only to the person its `options.person` names or to the people its `options.readers` lists, operators included; a program reads them only with a credential granted `files`. A declared section with the id `files` shows the reader's roots before its apps. Every route needs a token or a session in every mode. `path` is relative to the source's root, `/` between names; `..`, an absolute path, a NUL byte, a backslash and the names Windows keeps are refused. A refusal is `{"error": true, "kind", "message"}`: `404` (`not_found`: not one of the caller's sources, folders or files, and someone else's answers exactly the same), `400` (`invalid`), `429` (`too_many`: 8 reads run at once on a server, 3 for one person, a search included; a read that goes a minute without a piece asked for gives its place up), `502` (`failed`: the source did not answer, never an empty folder). Content is typed from its first bytes: pictures (JPEG, PNG, GIF, WebP), video (MP4, WebM), sound (MP3, Ogg, FLAC, WAV), PDF and plain UTF-8 text are served `inline`; everything else, and always HTML, SVG and XML, as `application/octet-stream` and `attachment`. Every answer carries `X-Content-Type-Options: nosniff`, `Content-Security-Policy: default-src 'none'` (with `sandbox` but for a PDF), `Cross-Origin-Resource-Policy: same-origin`, `Cache-Control: private` and `Accept-Ranges: bytes`; one `Range: bytes=` is answered `206`, one that holds no byte `416`, a malformed or multiple one is ignored. A download whose source fails half way is cut. Reads are not audited.
 
 | Method | Path | Kind | Access | Summary |
 |---|---|---|---|---|
@@ -821,9 +821,61 @@ A person's own folders and the folders shared with them ([ADR 36](../adr/0036-fi
 | `GET` | `/api/v1/files/ui` | api | act | The caller's roots of files as a screen of generic blocks, translated |
 | `GET` | `/api/v1/files/search` | api | act | Search the caller's folders by name (q=...; source= for one of them; view=ui for a screen), within depth, entries, results and time |
 | `PUT` | `/api/v1/files/sent` | api | act | A photograph or a file for a field of an app's form (action=, field=; the raw body), passed to the app as it comes and kept nowhere here; answers the app's handle for it; audited |
+| `GET` | `/api/v1/files/recent` | api | act | What the caller last did with their files through paapeOS (limit=), the newest first, only what is still there (ADR 93) |
 | `GET` | `/api/v1/files/{source}` | api | act | One page of a folder of the caller's source (path=, offset=, limit=; view=ui for a screen); someone else's is 404 |
 | `GET` | `/api/v1/files/{source}/item` | api | act | One entry of the caller's source (path=), and for a file how it is served, read from its bytes (view=ui for a screen) |
 | `GET` | `/api/v1/files/{source}/content` | api | act | A file of the caller's source (path=), streamed with one Range; shown only for a short list of types, else downloaded (download=1 always) |
+| `GET` | `/api/v1/files/{source}/thumb` | api | act | A small picture of a picture of the caller's source (path=, size= for its longest side: 160, 320 or 640), made by the server; 415 for any other file (ADR 93) |
+| `GET` | `/api/v1/files/{source}/trash` | api | act | What the trash of the caller's source holds (offset=, limit=), the newest first: what it was, who threw it away and until when it is kept (ADR 93) |
+| `GET` | `/api/v1/files/{source}/uploads` | api | act | The caller's uploads to the source that did not end (ADR 93) |
+| `GET` | `/api/v1/files/{source}/uploads/{upload}` | api | act | How far one of the caller's uploads got: where its next part starts (ADR 93) |
+| `PUT` | `/api/v1/files/{source}/uploads/{upload}` | api | act | The next part of an upload (offset=; the raw body, at most 32 MiB); what came of a part that was cut is kept, and 409 says to ask where to go on (ADR 93) |
+
+#### Changing files
+
+A source is read only until the operator writes who may change it
+([who writes](adapters.md#who-writes), [ADR 93](../adr/0093-writing-files.md)).
+`rights` of each root in `GET /api/v1/files` lists what the caller may do there;
+absent, it is read only for them. Every change is an [action](#action-catalog),
+listed only to whoever may do it somewhere:
+
+| Action | Arguments | Answers |
+|---|---|---|
+| `files_new_folder` | `source`, `path` | `{service, entry}` |
+| `files_rename` | `source`, `path`, `name`, `if_exists` | `{service, entry, replaced?}` |
+| `files_move`, `files_copy` | `source`, `path`, `to_source`, `folder`, `if_exists` | The same, with `left_out` when entries of a folder could not be copied. A copy, and a move to another source, go on in the [operation](#get-apiv1operationsid): while it is `running`, `result` is `{files_done, files, bytes_done, bytes}` |
+| `files_copy_stop` | `operation` | Nothing is left of the copy, and the original stays |
+| `files_trash` | `source`, `path` | `{id, service, entry, by, at, until}` |
+| `files_restore` | `source`, `id`, `if_exists` | `{service, entry, replaced?}` |
+| `files_erase` | `source`, `id` | `{erased}`: that one, or all the trash holds without `id` |
+| `files_upload_open` | `source`, `path`, `size`, `modified`, `if_exists` | `{id, service, path, size, received, part_max, until}` |
+| `files_upload_part` | `source`, `upload`, `offset`, `data` (base64, at most 512 KiB of bytes) | The same, further on |
+| `files_upload_finish` | `source`, `upload`, `if_exists` | `{service, entry, replaced?}` |
+| `files_upload_cancel` | `source`, `upload` | The upload is dropped |
+
+`if_exists` says what a name that is taken does: `refuse` (when left out),
+`keep_both`, under the next free name, or `replace`, which sends what is there
+to the trash: `replaced` is its id. Nothing has the name of an upload or of a
+copy before it is whole.
+
+To send a file: open the upload, `PUT` its bytes in order, at most `part_max` at
+a time, each at the offset `received` says, and finish it. After a connection
+that fell, `GET` the upload and go on from its `received`; it waits 7 days for
+its next part.
+
+```sh
+curl -s -X PUT -H "Authorization: Bearer $PAAPEOS_TOKEN" --data-binary @part-2 \
+  'https://paapeos.homelab.example/api/v1/files/family/uploads/0197a1b2c3d47e5f8a9b0c1d2e3f4a5b?offset=33554432'
+```
+
+The refusals of the routes, besides those above: `403` `read_only` (the
+configuration does not let the caller), `409` `exists` or `out_of_step` (another
+offset, or another part being written), `415` `no_picture`, `502`
+`storage_read_only` (the storage refuses the account paapeOS uses), `507`
+`full`. In the envelope of an action: `forbidden` with `needs`
+`options.writers`, `conflict` with `if_exists`, `state` with `offset`, and
+`failed`.
+
 ### Projects
 
 How the work on the repositories the owner named is going, read from their code hosts and never stored ([ADR 37](../adr/0037-projects.md), [reference](projects.md)); a declared section with the id `projects` shows it before its apps. Viewers and operators read it; a member only when that section's audience and readers admit them, `404` otherwise. One project as a screen is `POST /api/v1/ui/open` with `{"kind": "project", "project": "service/owner/name"}`.
@@ -1173,7 +1225,7 @@ a new build.
 | `confirm` | The question a person answers first, with `{param}` placeholders; absent when it runs without one |
 | `destructive` | Whether it changes or removes something not easily put back |
 | `dry_run` | Whether it can be tried without changing anything |
-| `follows` | Whether its operation goes on after the call (a restart, until every replica is ready; `media_watch`, until the title was seen playing or the time is over; `media_subtitle`, until the search ends; `games_send`, until somebody at the television answered and it opened, or the time is over; `gaming_wake` and `gaming_play`, until the computer answers or its wait ends) |
+| `follows` | Whether its operation goes on after the call (a restart, until every replica is ready; `media_watch`, until the title was seen playing or the time is over; `media_subtitle`, until the search ends; `files_copy`, `files_move` to another source and `files_erase`, until all of it is done; `games_send`, until somebody at the television answered and it opened, or the time is over; `gaming_wake` and `gaming_play`, until the computer answers or its wait ends) |
 | `source` | `{"kind": "native"}` or `{"kind": "app", "app": "<id>"}` |
 
 The native actions: `restart_workload`, `pool_enrol`, `pool_submit`,
@@ -1181,6 +1233,7 @@ The native actions: `restart_workload`, `pool_enrol`, `pool_submit`,
 `app_remove`, `app_enable`, `app_disable`, `comms_send`, `comms_test`,
 `certificates_renew`,
 `comms_retry`, `network_act`, `networking_speedtest`, `home_act`, `media_watch`, `media_request`, `media_request_cancel`, `media_subtitle`, `gaming_wake`, `gaming_wake_cancel`, `gaming_play`, `gaming_release`, `games_send`, `consoles_select`, `consoles_set`, `consoles_restore`, `messages_read`, `messages_reply`,
+`files_new_folder`, `files_rename`, `files_move`, `files_copy`, `files_copy_stop`, `files_trash`, `files_restore`, `files_erase`, `files_upload_open`, `files_upload_part`, `files_upload_finish`, `files_upload_cancel`,
 `study_new_deck`, `study_add`, `study_review`, `study_delete_deck`,
 `study_delete_card`, `studio_image_generate`, `studio_video_submit`,
 `studio_build`, `reports_solve`, `notifications_read`, `notifications_choose`, `notifications_choose_app` and the fourteen `updates_*` actions
