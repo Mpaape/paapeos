@@ -46,8 +46,8 @@ pub const OWN_THEMES_MAX: usize = 30;
 pub const PAGES_MAX: usize = 8;
 /// The most groups on one page.
 pub const PER_PAGE_MAX: usize = 6;
-/// The most apps in the dock (besides "All apps", always last).
-pub const DOCK_MAX: usize = 4;
+/// The most apps a person puts in the dock.
+pub const DOCK_MAX: usize = 16;
 /// The most groups of one person's own.
 pub const GROUPS_MAX: usize = 24;
 /// The most entries in each list or map of an arrangement.
@@ -98,8 +98,11 @@ pub struct OwnGroup {
 pub struct Arrangement {
     /// The groups on each page, in order. Empty: the order of the sections.
     pub pages: Vec<Vec<String>>,
-    /// The apps in the dock, in order.
+    /// The apps the person put in the dock, in their order. The places of
+    /// every day stand there by themselves, before those that are not named.
     pub dock: Vec<String>,
+    /// The places of every day the person took off the dock.
+    pub undocked: Vec<String>,
     /// The person's own groups.
     pub groups: Vec<OwnGroup>,
     /// New names for groups, by group id.
@@ -276,6 +279,9 @@ impl Arrangement {
         let mut docked = std::collections::BTreeSet::new();
         if !self.dock.iter().all(|k| is_item_key(k) && docked.insert(k)) {
             return Err(limit("the dock holds item keys, each once"));
+        }
+        if self.undocked.len() > ENTRIES_MAX || !self.undocked.iter().all(|k| is_item_key(k)) {
+            return Err(limit("only items are taken off the dock"));
         }
         if self.groups.len() > GROUPS_MAX {
             return Err(limit(format!("at most {GROUPS_MAX} groups of your own")));
@@ -575,14 +581,34 @@ mod tests {
     }
 
     #[test]
+    fn what_an_older_document_does_not_say_of_the_dock_is_nothing() {
+        let older = r#"{"version":2,"arrangement":{"dock":["m:media"]}}"#;
+        let prefs = Prefs::parse(older).unwrap();
+        assert_eq!(prefs.arrangement.dock, ["m:media"]);
+        assert!(prefs.arrangement.undocked.is_empty());
+        let newer = older.replace("}}", r#","undocked":["s:files"]}}"#);
+        let prefs = Prefs::parse(&newer).unwrap();
+        assert_eq!(prefs.to_value()["arrangement"]["undocked"][0], "s:files");
+    }
+
+    #[test]
     fn the_arrangement_keeps_its_limits() {
+        let docked = |many: usize| {
+            let keys: Vec<String> = (0..many).map(|n| format!("\"a:{n}\"")).collect();
+            Prefs::parse(&format!(
+                r#"{{"arrangement":{{"dock":[{}]}}}}"#,
+                keys.join(",")
+            ))
+        };
+        assert!(docked(DOCK_MAX).is_ok() && docked(DOCK_MAX + 1).is_err());
         let ok = r#"{"arrangement":{"pages":[["media","own:1"]],"dock":["m:media","svc:plex"],
             "groups":[{"id":"own:1","name":"  Mine\u202e "}],"names":{"media":"Films"},
             "places":{"svc:plex":"own:1"},"order":{"own:1":["svc:plex"]},"hidden":["web:x"]}}"#;
         let prefs = Prefs::parse(ok).unwrap();
         assert_eq!(prefs.arrangement.groups[0].name, "Mine");
         for wrong in [
-            r#"{"arrangement":{"dock":["a:1","a:2","a:3","a:4","a:5"]}}"#,
+            r#"{"arrangement":{"dock":["a:1","a:1"]}}"#,
+            r#"{"arrangement":{"undocked":["../etc"]}}"#,
             r#"{"arrangement":{"pages":[["a1","a2","a3","a4","a5","a6","a7"]]}}"#,
             r#"{"arrangement":{"pages":[["media"],["media"]]}}"#,
             r#"{"arrangement":{"groups":[{"id":"media","name":"x"}]}}"#,

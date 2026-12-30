@@ -11,7 +11,7 @@
 :root {
   color-scheme: dark;
   --bg: #08070f; --bg-rgb: 8 7 15; --ink: #f0f4ff; --ink-rgb: 240 244 255; --soft: #b4bfe6; --soft-rgb: 180 191 230; --link: #27e3ff; --link-rgb: 39 227 255;
-  --accent: #ff2f92; --accent-strong: #ff54a6; --accent-ink: #08070f; --bad: #ff8f75; --bad-soft: #3d2730; --glass: rgb(18 16 33/0.909); --r: 0.40;
+  --accent: #ff2f92; --accent-strong: #ff54a6; --accent-ink: #08070f; --bad: #ff8f75; --bad-soft: #3d2730; --glass: rgb(18 16 33/0.909); --r: 1.00;
   --wallpaper: url("/shell/wallpapers/night-city.webp"); --veil: rgb(0 0 0/0.00); --city: 1; --on-wall: #ffffff; --split: 1; --wordmark-style: italic;
   --fill: rgb(var(--soft-rgb)/.12); --fill-strong: rgb(var(--soft-rgb)/.2); --fill-hover: rgb(var(--soft-rgb)/.28); --edge: rgb(var(--soft-rgb)/.18); --edge-line: rgb(var(--soft-rgb)/.34); --chosen: rgb(var(--link-rgb)/.14);
   --g1: 4px; --g2: 8px; --g3: 12px; --g4: 16px; --g5: 24px;

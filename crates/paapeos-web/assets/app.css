@@ -60,7 +60,7 @@
   --shadow-1: none;
   --shadow-2: 0 12px 32px rgb(0 0 0/.5);
   --scrim: rgb(0 0 0/.55);
-  --r: 0.40;
+  --r: 1.00;
   --wordmark: -.02em .01em #27e3ff,.02em -.01em #ff2f92;
   --split: 1;
   --wordmark-style: italic;
