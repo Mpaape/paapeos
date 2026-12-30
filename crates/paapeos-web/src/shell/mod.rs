@@ -618,7 +618,7 @@ pub(crate) async fn asset(State(state): State<Shared>, Path(file): Path<String>)
         other => match (lens(other), explorer::asset(other)) {
             (Some(piece), _) => ("image/png", FOR_GOOD, piece),
             (None, Some((kind, body))) => (kind, "no-cache", body),
-            None => return StatusCode::NOT_FOUND.into_response(),
+            (None, None) => return StatusCode::NOT_FOUND.into_response(),
         },
     };
     (
