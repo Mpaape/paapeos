@@ -29,6 +29,7 @@ crate documentation.
 - [Sign in for the first time](how-to/sign-in-for-the-first-time.md) on a new server, with a command on the server and no token
 - [Sign in on a new device](how-to/sign-in-on-a-new-device.md) by approving it from one already signed in
 - [Give a program its own credential](how-to/give-a-program-its-own-credential.md): a name in the audit log, revoked at once
+- [Sign in to your apps with paapeOS](how-to/sign-in-to-apps-with-paapeos.md): Hangar, Forgejo and Vaultwarden, with a code of an authenticator app, and what to do when paapeOS is stopped
 - [Put the apps paapeOS lists behind the same provider](how-to/put-apps-behind-the-same-provider.md): their own OpenID Connect, or forward authentication
 - [Allow the restart action](how-to/allow-restart.md)
 - [See and run the lab's network services](how-to/see-and-run-network-services.md): DNS filters, ways in from outside, firewalls

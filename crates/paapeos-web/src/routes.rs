@@ -5,13 +5,14 @@
 use crate::controllers::{
     actions, api, applications, apps, catalog, comms, contract, credentials, device, files,
     forward_auth, games, gaming, home, install, mcp, media_catalog, media_requests,
-    media_subtitles, media_titles, media_watch, messages, network, pages, password, personal, pool,
-    projects, reports, second_factor, security, session, settings_pages, sso, study, system,
-    topology, updates, workloads,
+    media_subtitles, media_titles, media_watch, messages, network, openid, pages, password,
+    personal, pool, projects, reports, second_factor, security, session, settings_pages, sso,
+    study, system, topology, updates, workloads,
 };
 use crate::shell;
 use crate::Shared;
 use axum::routing::{delete, get, post, put, MethodRouter};
+use paapeos_app::openid::paths;
 use paapeos_core::media_catalog::valid_id;
 use paapeos_core::model::Module;
 use paapeos_core::presentation::ui::Target;
@@ -1254,6 +1255,54 @@ fn core_catalog() -> Vec<Route> {
             Page,
             "Go on to an application behind the reverse proxy (to, try): a page that moves on there with a ticket for whoever is signed in and granted it, else to sign in first",
             || get(forward_auth::go_on),
+        )
+        .with(Access::Public),
+        route(
+            "GET",
+            paths::AUTHORIZE,
+            Page,
+            "Sign in to an application of `[openid_provider]` (OpenID Connect, code with PKCE): a page that moves on there with a code, else to sign in or type a code first",
+            || get(openid::authorize),
+        )
+        .with(Access::Public),
+        route(
+            "POST",
+            paths::AUTHORIZE,
+            Page,
+            "The same, asked with a form of the application's page",
+            || post(openid::authorize_form),
+        )
+        .with(Access::Public),
+        route(
+            "GET",
+            paths::CONFIRM,
+            Page,
+            "The code of an authenticator app that an application asks for",
+            || get(openid::confirm_page),
+        )
+        .with(Access::Public),
+        route(
+            "POST",
+            paths::CONFIRM,
+            Page,
+            "That code (csrf, code, with=recovery): on to the application, or another one; same site only",
+            || post(openid::confirmed),
+        )
+        .with(Access::Public),
+        route(
+            "GET",
+            paths::SIGN_OUT,
+            Page,
+            "An application sends its person here to sign out (post_logout_redirect_uri, client_id, state): asks them",
+            || get(openid::sign_out_page),
+        )
+        .with(Access::Public),
+        route(
+            "POST",
+            paths::SIGN_OUT,
+            Page,
+            "Sign out (csrf) and go on to where the application said, when it is declared; same site only",
+            || post(openid::sign_out),
         )
         .with(Access::Public),
         route(
@@ -2934,6 +2983,43 @@ fn core_catalog() -> Vec<Route> {
             System,
             "Asked by a reverse proxy: whether the request it holds (X-Forwarded-*, Cookie) may go on to its application; 200, a redirect to sign in, 401 or 403",
             || get(forward_auth::check),
+        ),
+        // Answered outside those layers too: the programs that ask bring
+        // secrets of their own.
+        route(
+            "GET",
+            paths::DISCOVERY,
+            System,
+            "OpenID Connect discovery, for the applications of `[openid_provider]`",
+            || get(openid::discovery),
+        ),
+        route(
+            "GET",
+            paths::KEYS,
+            System,
+            "The public keys that ID tokens are signed with",
+            || get(openid::keys),
+        ),
+        route(
+            "POST",
+            paths::TOKEN,
+            System,
+            "An application changes a code for an ID token and an access token (form: grant_type, code, redirect_uri, code_verifier; its secret in Authorization: Basic or in the form)",
+            || post(openid::token),
+        ),
+        route(
+            "GET",
+            paths::USERINFO,
+            System,
+            "Who signed in, for the access token of an application",
+            || get(openid::userinfo),
+        ),
+        route(
+            "POST",
+            paths::USERINFO,
+            System,
+            "Who signed in, for the access token of an application",
+            || post(openid::userinfo),
         ),
         route("GET", "/healthz", System, "Liveness probe", || {
             get(system::healthz)

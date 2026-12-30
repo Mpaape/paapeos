@@ -1136,6 +1136,45 @@ The server refuses to start, and `--check` fails, when:
 The key that signs the passes is made once and kept in `[state]`. Without a
 `path` there, a restart ends every pass, as it ends every session.
 
+## `[openid_provider]`
+
+Applications that sign people in with paapeOS by themselves, with OpenID Connect
+([how](../how-to/sign-in-to-apps-with-paapeos.md),
+[ADR 85](../adr/0085-forward-authentication.md#an-openid-connect-provider)).
+Without the section nothing is answered ([every answer](api.md#openid-connect-provider)).
+
+```toml
+[openid_provider.clients.models]
+name = "Models"
+secret_file = "/etc/paapeos/secrets/openid-models"
+redirect_uris = ["https://models.home.example.org/auth/oidc/paapeos/callback"]
+link = "models"
+second_factor = true
+ask_again_hours = 12
+sign_out_uris = []
+```
+
+One table `[openid_provider.clients.<id>]` for each application. The id, 1 to 64
+letters, digits, `-`, `_` and `.`, is the `client_id` it is given:
+
+| Key | Type | Default | Meaning |
+|---|---|---|---|
+| `name` | string | the id | Its name on the pages of signing in, 1 to 60 characters. People who have not signed in read it. |
+| `secret_file` | path | required | The file with its secret: at least 32 characters, only letters, digits and `-` `.` `_` `~`. Read at start. |
+| `redirect_uris` | list of strings | required | Where a browser is sent back to, each a whole `https://` address (`http://` only for `localhost`, `127.0.0.1` and `[::1]`), without a wildcard, a user or a fragment. Compared letter by letter. |
+| `sign_out_uris` | list of strings | `[]` | Where a browser may go on to after a sign-out that the application began, as above. |
+| `link`, `service`, `app` | string | exactly one | Whose rule of [`[access]`](#access) decides: the slug of an `[[apps]]` entry, the id of a service, or the id of an installed app. Whoever is granted `open` or more enters. An `app` must have its rule, `[access.apps.<id>]`, written. |
+| `second_factor` | boolean | `true` | Ask for a code of an authenticator app. Who has none is told how to turn it on, and does not enter. |
+| `ask_again_hours` | integer | `12` with `second_factor`, else as long as the session | For how many hours the code, or without `second_factor` the sign-in, counts for the next entry, 0 to 720. `0` asks at every entry; one less than a minute old still counts. After a restart of the server, or a sign-out, the code is asked again. |
+
+The issuer is `server.public_url`, with no `/` at the end. The server refuses to
+start, and `--check` fails, when `auth.mode` is `"open"`, `server.public_url` is
+not an `https://` address, a secret is missing or short, or a link, a service or
+the rule of an app does not exist in this file.
+
+The keys that sign are made at the first use, kept in `[state]` and replaced every
+thirty days. Without a `path` there, a restart makes new ones.
+
 ## Settings changed here
 
 These keys can be changed from paapeOS (the settings screens, `paapeos
@@ -1153,7 +1192,7 @@ the `[state]` store, never in this file, and wins over it:
 | `access.services.<id>`, `access.apps.<id>`, `access.links.<slug>` | The whole rule. Shown only to an operator person, as `people.*` is. |
 
 Everything else stays in this file only: `[auth]` (but the people of
-`people.<name>`), `[forward_auth]`, `[state]`, `[http]`,
+`people.<name>`), `[forward_auth]`, `[openid_provider]`, `[state]`, `[http]`,
 `[server] listen`, `public_url`, `trusted_proxies`, `local_networks` and `title`, `[pool]`,
 `[app_platform]`, `[comms]` (but its `routes`), `[actions]`, `[home]`, `[studio]`, `[context]`,
 `[network] remote_access` and `query_log`, `[[inventory]]`, `[[topology.links]]`, `[[apps]]`,

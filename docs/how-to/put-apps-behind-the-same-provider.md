@@ -6,11 +6,11 @@ tutorial](../tutorials/sign-in-with-an-identity-provider.md)), those apps
 should use the same provider too, so a person signs in once in the browser
 and every app knows them.
 
-paapeOS is not an identity provider itself
-([ADR 17](../adr/0017-single-sign-on.md) says why): it keeps no passwords and
-no app signs in *with* it. There are two ways; pick per app. In the second,
-paapeOS can be what the reverse proxy asks, with or without a provider
-([ADR 85](../adr/0085-forward-authentication.md)).
+This page is for who has such a provider, or an app with no sign-in of its own.
+Without one, an app that supports OpenID Connect can [sign people in with paapeOS
+itself](sign-in-to-apps-with-paapeos.md). There are two ways here; pick per app.
+In the second, paapeOS can be what the reverse proxy asks, with or without a
+provider ([ADR 85](../adr/0085-forward-authentication.md)).
 
 Single sign-on keeps identities separate: each person enters each app as
 themselves. Hiding an app from somebody in paapeOS does not do that; the app

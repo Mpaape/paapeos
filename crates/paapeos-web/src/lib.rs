@@ -108,6 +108,7 @@ impl AppState {
             titles: self.service.has_titles(&caller.asker()),
             requests: self.service.has_requests(&caller.asker()),
             forward_auth: self.config.forward_auth.as_ref(),
+            openid: self.auth.openid.as_deref().map(|openid| openid.clients()),
         }
     }
 
@@ -225,6 +226,7 @@ pub fn router(state: AppState) -> Router {
     // The caller is known before any route is chosen: what they may reach
     // decides over which service the routes answer (ADR 49).
     let asked_by_a_proxy = controllers::forward_auth::routes(shared.clone());
+    let asked_by_applications = controllers::openid::routes(shared.clone());
     let everything_else = Router::new()
         .fallback_service(tower::service_fn(move |request: Request| {
             let views = views.clone();
@@ -239,7 +241,11 @@ pub fn router(state: AppState) -> Router {
     // Outside those layers (ADR 85): a proxy lets a request through at any
     // `2xx`, and one of them answers `204` to whoever says it is paapeOS;
     // another refuses a bearer token that is an application's own.
-    asked_by_a_proxy.fallback_service(everything_else)
+    // So do the questions of the programs that sign people in with paapeOS:
+    // the secrets they bring are not credentials of the API.
+    asked_by_a_proxy
+        .merge(asked_by_applications)
+        .fallback_service(everything_else)
 }
 
 /// Every route of the catalog, each with its guard, over `shared`: for
@@ -1150,6 +1156,12 @@ mod tests {
                 _ if route.path == "/api/v1/games/sent" => StatusCode::FORBIDDEN,
                 // Neither is there without `[forward_auth]`.
                 _ if route.path == "/forward-auth" || route.path == "/login/continue" => {
+                    StatusCode::NOT_FOUND
+                }
+                // Nor any of these without `[openid_provider]`.
+                _ if route.path.starts_with("/openid/")
+                    || route.path.starts_with("/.well-known/") =>
+                {
                     StatusCode::NOT_FOUND
                 }
                 // It names what to play in its query.

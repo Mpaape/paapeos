@@ -62,6 +62,8 @@ pub struct Ctx<'a> {
     pub requests: bool,
     /// The applications behind the reverse proxy (ADR 85).
     pub(crate) forward_auth: Option<&'a paapeos_core::forward_auth::ForwardAuth>,
+    /// The applications that sign people in with paapeOS (ADR 85).
+    pub(crate) openid: Option<&'a paapeos_core::openid::OpenIdProvider>,
 }
 
 /// What a command left to say on the page it came back to: one of three

@@ -1802,6 +1802,7 @@ mod tests {
             titles: false,
             requests: false,
             forward_auth: None,
+            openid: None,
         };
         run(&cx)
     }

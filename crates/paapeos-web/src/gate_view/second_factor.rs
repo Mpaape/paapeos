@@ -89,11 +89,36 @@ fn code_field(cx: &Ctx, takes: Takes, wrong: bool, sends: bool) -> Html {
 /// The page after the right password: one field, and the way to the other
 /// kind of code.
 pub(crate) fn asks(cx: &Ctx, recovery: bool, wrong: Option<Wrong>) -> Html {
+    let asked = Asked {
+        lead: None,
+        action: CODE_PATH,
+        csrf: None,
+        goes_on: "auth.title",
+    };
+    asks_for(cx, &asked, recovery, wrong)
+}
+
+/// What a code is asked for.
+pub(super) struct Asked<'a> {
+    /// Who asks for it, when it is not paapeOS itself.
+    pub(super) lead: Option<String>,
+    /// Where it is sent, which is also where the page is.
+    pub(super) action: &'a str,
+    /// Of whoever is signed in already.
+    pub(super) csrf: Option<&'a str>,
+    /// What the button says.
+    pub(super) goes_on: &'a str,
+}
+
+/// The page of one code.
+pub(super) fn asks_for(cx: &Ctx, asked: &Asked<'_>, recovery: bool, wrong: Option<Wrong>) -> Html {
     let form = "by-code";
+    let action = asked.action;
     let (takes, other, way) = if recovery {
-        (Takes::Recovery, "second.use_app", CODE_PATH.to_string())
+        (Takes::Recovery, "second.use_app", action.to_string())
     } else {
-        let way = format!("{CODE_PATH}?with=recovery");
+        let join = if action.contains('?') { '&' } else { '?' };
+        let way = format!("{action}{join}with=recovery");
         (Takes::App, "second.use_recovery", way)
     };
     let panel = Panel {
@@ -102,13 +127,15 @@ pub(crate) fn asks(cx: &Ctx, recovery: bool, wrong: Option<Wrong>) -> Html {
         frame: Frame::Base,
         zone: html! {
             @if let Some(wrong) = wrong { (problem(&wrong.said(cx))) }
-            form id=(form) method="post" action=(CODE_PATH) {
+            @if let Some(lead) = &asked.lead { (sentence(lead)) }
+            form id=(form) method="post" action=(action) {
+                @if let Some(csrf) = asked.csrf { input type="hidden" name="csrf" value=(csrf); }
                 @if recovery { input type="hidden" name="with" value="recovery"; }
                 (code_field(cx, takes, wrong.is_some_and(Wrong::of_the_code), true))
             }
         },
         acts: html! {
-            button type="submit" form=(form) class="button primary" { (cx.t("auth.title")) }
+            button type="submit" form=(form) class="button primary" { (cx.t(asked.goes_on)) }
             (link(&way, cx.t(other), false))
         },
         last: None,

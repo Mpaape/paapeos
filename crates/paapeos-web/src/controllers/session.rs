@@ -135,6 +135,13 @@ pub(crate) struct LogoutForm {
     forget: Option<String>,
 }
 
+impl LogoutForm {
+    /// "Sign out", with the token of the form it was on.
+    pub(crate) fn sent_with(csrf: String) -> LogoutForm {
+        LogoutForm { csrf, forget: None }
+    }
+}
+
 /// The buttons of the page of a signed-out device.
 #[derive(Deserialize)]
 pub(crate) struct KnownForm {

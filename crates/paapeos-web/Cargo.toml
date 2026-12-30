@@ -42,6 +42,9 @@ url = "2"
 # The tests hold the authenticator app of a user (ADR 90).
 totp-rs.workspace = true
 tempfile.workspace = true
+# An application that signs people in with paapeOS, as many are written
+# (ADR 85).
+openidconnect.workspace = true
 # A fake identity provider signs real tokens in the single sign-on tests.
 ed25519-dalek = { version = "3", default-features = false }
 paapeos-providers.workspace = true

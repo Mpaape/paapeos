@@ -171,6 +171,12 @@ pub(crate) async fn code_typed(
             let over = sign_in.clone();
             match open_session(&state, person, *sign_in).await {
                 Ok((principal, Collected::Cookie(cookie))) => {
+                    // An application that asks for a code (ADR 85) has it.
+                    if let (Some(openid), Some((id, _))) =
+                        (&state.auth.openid, cookie.value.split_once('.'))
+                    {
+                        openid.proved(id, time::now_unix());
+                    }
                     let response =
                         let_in(&state, &caller, &headers, principal, &cookie, &next).await;
                     return with_cookie(response, &SessionCookie::clear_code());
@@ -501,7 +507,7 @@ pub(crate) enum Done<'a> {
     Undone { by: &'a str, device: &'a str },
 }
 
-async fn tell_of_recovery(state: &Shared, name: &str, device: &str, from: &str) {
+pub(crate) async fn tell_of_recovery(state: &Shared, name: &str, device: &str, from: &str) {
     let used = Done::Here {
         what: SecondFactorChange::RecoveryUsed,
         device,

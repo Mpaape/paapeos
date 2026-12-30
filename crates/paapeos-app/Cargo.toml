@@ -32,13 +32,16 @@ base64 = "0.23"
 ed25519-dalek = { version = "3", default-features = false }
 p256 = { version = "0.14", default-features = false, features = ["ecdsa", "std"] }
 p384 = { version = "0.14", default-features = false, features = ["ecdsa", "std"] }
-rsa = { version = "0.10", default-features = false, features = ["std", "pkcs1v15"] }
+rsa = { version = "0.10", default-features = false, features = ["std", "pkcs1v15", "encoding", "getrandom"] }
 # The passes to the applications behind the reverse proxy (ADR 85).
 hmac.workspace = true
 # The passwords of users, as hashes only (ADR 89).
 argon2 = { version = "0.6", default-features = false, features = ["alloc", "getrandom", "password-hash"] }
 # The codes of an authenticator app, RFC 6238 (ADR 90).
 totp-rs.workspace = true
+# What an application that signs people in with paapeOS is told, and the keys
+# that sign it, which `rsa` makes (ADR 85).
+openidconnect.workspace = true
 
 [dev-dependencies]
 tempfile.workspace = true
