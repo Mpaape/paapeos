@@ -30,6 +30,9 @@
 
     /* ---------- the folder of the tools ---------- */
     const press = to => $$('[data-go]', el).forEach(b => b.setAttribute('aria-pressed', String(b.dataset.go === to)));
+    /* the beak of the folder points at its icon */
+    const point = () => { if (folder && tools.offsetParent && !folder.hidden) $('.beak', folder).style.left = tools.offsetParent.offsetLeft + tools.offsetLeft + tools.offsetWidth / 2 - folder.offsetLeft + 'px'; };
+    new ResizeObserver(point).observe(shelves);
     function fold(open) {
       if (!folder || folder.hidden === !open) return;
       folder.hidden = !open;
@@ -37,7 +40,7 @@
       el.classList.toggle('folded', open);
       press(open ? 'tools' : 'system');
       if (!open) return;
-      $('.beak', folder).style.left = tools.offsetParent.offsetLeft + tools.offsetLeft + tools.offsetWidth / 2 - folder.offsetLeft + 'px';
+      point();
       folder.scrollIntoView({ block: 'nearest' });
       /* a folder taller than the screen begins under its icon */
       const over = scroll.getBoundingClientRect().top + 12 - tools.getBoundingClientRect().top;

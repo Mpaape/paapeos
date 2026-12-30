@@ -148,7 +148,7 @@ pub(super) fn icon(tx: &Tx<'_>, home: &Home) -> Html {
             aria-label=(format!("{}, {count}{}", folder.name, state_label(tx, mark))) {
             span class="ic pack" { @for item in some { (tile(&item.icon)) } }
             (badge(mark))
-            span class="nm" { (folder.name) }
+            span class={ "nm" @if folder.name.chars().count() > 10 { " long" } } { (folder.name) }
         }
     }
 }

@@ -3,7 +3,7 @@
    by the tokens it offers. Nothing here blurs what is behind while it is drawn: the ground is a picture blurred
    beforehand, or the wallpaper with one filter that does not change, so every browser shows the same. */
 .lpw{position:absolute;inset:0;display:flex;flex-direction:column;align-items:center;padding-top:70px;overflow:hidden;overflow:clip;isolation:isolate;color:var(--ink);animation:lp-in .34s var(--folha) backwards;
-  --edge-l:255 255 255;--shade:4 2 14;
+  --edge-l:255 255 255;--shade:4 2 14;--q:460px;
   /* a piece of glass on the ground: its body, and the light on its edge */
   --body:linear-gradient(180deg,rgb(var(--edge-l)/.19),rgb(var(--edge-l)/.07));
   --rim:inset 0 1px 0 rgb(var(--edge-l)/.44),inset 0 0 0 1px rgb(var(--edge-l)/.13);
@@ -32,7 +32,7 @@
 /* ---------- the search, the way out and the ways to each part ---------- */
 .lp-top{position:relative;z-index:1;flex:none;display:flex;align-items:center;justify-content:center;width:1184px;max-width:calc(100% - 64px);height:56px}
 .lp-top h2{position:absolute;left:26px;font-size:22px;line-height:28px;font-weight:780}
-.lpw .glass-search{width:500px}
+.lpw .glass-search{width:var(--q)}
 .lpw .glass-input{height:56px;padding:0 72px 0 54px;border:0;border-radius:28px;font-size:17px;font-weight:540;-webkit-backdrop-filter:none;backdrop-filter:none;box-shadow:var(--rim),0 16px 34px -16px rgb(var(--shade)/.85);user-select:text;-webkit-user-select:text}
 .lpw .glass-input:focus{-webkit-backdrop-filter:none;backdrop-filter:none;box-shadow:var(--now),0 16px 34px -16px rgb(var(--shade)/.85)}
 .finding .glass-input:focus{box-shadow:var(--rim),inset 0 0 0 1.5px color-mix(in srgb,var(--at) 60%,transparent),0 16px 34px -16px rgb(var(--shade)/.85)}
@@ -42,12 +42,18 @@
 .lpw kbd{font:600 11.5px/16px ui-monospace,"Cascadia Code",Consolas,monospace;padding:2px 6px;border-radius:6px;background:rgb(var(--edge-l)/.14);color:var(--ink)}
 #os[data-base="light"] .lpw kbd{background:rgb(36 58 104/.1)}
 /* inside the field, as its key */
-.lp-x{position:absolute;z-index:3;left:calc(50% + 194px);display:grid;place-items:center;width:52px;height:44px;border-radius:22px}.lp-x svg{display:none;width:22px;height:22px}
+.lp-x{position:absolute;z-index:3;left:calc(50% + var(--q)/2 - 56px);display:grid;place-items:center;width:52px;height:44px;border-radius:22px}.lp-x svg{display:none;width:22px;height:22px}
 .lpw .glass-segmented{position:absolute;right:18px;padding:3px;border-radius:999px;-webkit-backdrop-filter:none;backdrop-filter:none}
-.lpw .glass-segmented__item{min-height:32px;padding:6px 13px;border-radius:999px;font-size:13.5px;font-weight:640}
+.lpw .glass-segmented__item{min-height:32px;padding:6px 11px;border-radius:999px;font-size:13.5px;font-weight:640}
 .lpw .glass-segmented__badge{background:color-mix(in srgb,var(--ink2) 24%,transparent);color:var(--ink);font-size:12px;font-variant-numeric:tabular-nums}
 .lp-n{position:absolute;right:26px;font-size:13.5px;font-weight:620;color:var(--ink2s)}
 .finding .glass-segmented{display:none}
+/* narrower, first a shorter search, and then the title gives its place to it */
+@media (max-width:1300px){.lpw{--q:380px}}
+@media (max-width:1160px){
+  .lp-top{justify-content:flex-start}.lpw{--q:min(500px,calc(100vw - 430px))}
+  .lp-top h2{width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}.lp-x{left:calc(var(--q) - 56px)}
+}
 
 /* ---------- the shelves ---------- */
 .lp-scroll{position:relative;flex:1;min-height:0;width:1200px;max-width:calc(100% - 48px);padding:10px 8px 158px;overflow:hidden auto;overscroll-behavior:contain;scrollbar-width:none;scroll-padding:24px 0 158px;
@@ -142,6 +148,7 @@
 #os.mobile .lpw .gi:not(.lpm) .ic:not(.pack>.ic){--s:62px}
 #os.mobile .lpw .gi .nm{font-size:12.5px;line-height:15px;white-space:normal;overflow-wrap:break-word;display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2}
 #os.mobile .lpw .gi .nm.long{font-stretch:78%}
+@media (max-width:379px){#os.mobile .lpw .gi .nm.long{font-stretch:64%}#os.mobile .folder-h .lnk{order:4;margin-left:-6px}}
 #os.mobile .lpw .gi .bdg{left:calc(50% + 15px);top:3px;width:22px;height:22px}
 #os.mobile .folder{margin:6px 0 0;padding:12px 8px 10px;border-radius:26px}
 #os.mobile .folder-h{flex-wrap:wrap;gap:2px 10px;padding:0 8px}#os.mobile .folder-h h4{flex:1}#os.mobile .folder-h p{order:3;flex-basis:100%}
