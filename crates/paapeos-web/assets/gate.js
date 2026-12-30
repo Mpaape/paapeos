@@ -21,6 +21,19 @@
   }
   if (hour) { tick(); window.setInterval(tick, 5000); }
 
+  // On a page that stays whole above the keyboard, the city does not shrink
+  // with what is left of the screen; turned on its side, it does.
+  if (document.body.classList.contains("wide")) {
+    var wide = 0;
+    var keep = function () {
+      if (window.innerWidth === wide) { return; }
+      wide = window.innerWidth;
+      root.style.setProperty("--sky-h", window.innerHeight + "px");
+    };
+    keep();
+    window.addEventListener("resize", keep);
+  }
+
   // A page that asks by itself: the same button, pressed once.
   var asks = document.querySelector("form[data-ask]");
   if (asks) { asks.submit(); return; }
@@ -39,8 +52,8 @@
   var modern = !!(navigator.clipboard && window.isSecureContext);
   // What the application that holds this page does for it, where the page
   // alone cannot: its script says so before this one (paapeos-android).
-  var client = window.paapeosClient || [];
-  function does(what) { return client.indexOf(what) >= 0; }
+  var helps = window.paapeosClient || [];
+  function does(what) { return helps.indexOf(what) >= 0; }
   function copy(text) {
     if (modern) { return navigator.clipboard.writeText(text); }
     return new Promise(function (resolve, reject) {
@@ -121,11 +134,14 @@
     // The code of an authenticator app is sent at its last digit: typed, or
     // written by the keyboard of a telephone that offers it.
     all("input[data-sends]").forEach(function (field) {
-      field.addEventListener("input", function () {
+      var send = function () {
         if (sent || !field.form.requestSubmit) { return; }
         var typed = field.value.replace(/[\s-]/g, "");
         if (/^[0-9]+$/.test(typed) && typed.length === Number(field.dataset.sends)) { field.form.requestSubmit(); }
-      });
+      };
+      field.addEventListener("input", send);
+      // Typed before this script was here.
+      if (document.activeElement === field) { send(); }
     });
 
     // The code that was copied, by a button: a browser may ask first.

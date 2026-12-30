@@ -7,7 +7,7 @@ pub(crate) mod turning;
 
 use super::password::{minutes, secret_field};
 use super::{gate, link, problem, sentence, Frame, Moon, Panel};
-use crate::controllers::second_factor::{CODE_PATH, SECOND_FACTOR_PATH};
+use crate::controllers::second_factor::CODE_PATH;
 use crate::icons::icon;
 use crate::views::{lately, Ctx};
 use maud::{html, Html};
