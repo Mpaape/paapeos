@@ -1911,7 +1911,8 @@ pub enum SettingsCommand {
         #[arg(long, short = 'y')]
         yes: bool,
     },
-    /// Replace the DNS servers or the names compared.
+    /// Replace the DNS servers or the names compared, or say whether the
+    /// network measures itself.
     Network {
         /// A DNS server, as `NAME ADDRESS`; repeat for each.
         #[arg(long = "resolver", value_name = "NAME ADDRESS")]
@@ -1919,6 +1920,9 @@ pub enum SettingsCommand {
         /// A name to resolve; repeat for each.
         #[arg(long = "name", value_name = "NAME")]
         names: Vec<String>,
+        /// Whether the network measures itself, for the map: on or off.
+        #[arg(long, value_name = "on|off")]
+        measure: Option<String>,
     },
     /// What every interface starts from.
     Interface {

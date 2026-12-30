@@ -80,7 +80,7 @@ fn a_part_opens_its_machine_its_service_or_its_row() {
 #[test]
 fn a_line_says_how_a_thing_is_joined_and_the_words_under_it_too() {
     let drawn = paint(&lab(), Frame::Wide, &words());
-    for word in ["cabo", "Wi-Fi", "cabo n\u{e3}o informado"] {
+    for word in ["cabo", "Wi-Fi", "n\u{e3}o se sabe"] {
         assert!(drawn.contains(&format!(">{word}<")), "{word}: {drawn}");
     }
     // Without a wireless one, nothing says what its line means.

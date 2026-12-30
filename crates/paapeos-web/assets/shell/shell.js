@@ -488,6 +488,7 @@
       case 'attention_changed': return [e.title, e.detail].filter(Boolean).join(': ') + (e.over ? ` · ${T.over}` : '');
       case 'app_event': return `${e.app}: ${e.text || e.event}`;
       case 'request_changed': return ((T.requests || {})[e.state] || '{title} · ' + e.state).replace('{title}', e.title);
+      case 'device_moved': return (T.device_moved || '{device}').replace('{device}', e.device);
       case 'message': return e.subject || e.text || '';
       case 'device_admitted': case 'device_asking': return e.text || e.subject || '';
       case 'password_changed':
@@ -533,6 +534,7 @@
     if (e.kind === 'device_asking' && e.over) return null;
     if (e.kind === 'device_asking') return () => (SHELL.answer ? SHELL.answer() : location.assign('/device'));
     if (e.kind === 'request_changed') return from => place({ kind: 'media_requests' }, from);
+    if (e.kind === 'device_moved') return from => place({ kind: 'network', tab: 'map' }, from);
     if (e.kind === 'task_finished') return from => place({ kind: 'task', task: e.task }, from);
     if (e.kind === 'health_changed') {
       const subject = String(e.subject || '');
