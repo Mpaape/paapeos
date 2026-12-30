@@ -441,7 +441,7 @@ pub(crate) async fn confirm_page(
     let Some(openid) = state.auth.openid.clone() else {
         return not_found(State(state), Some(Extension(caller)), headers, uri).await;
     };
-    let visit = visit(&state, &openid, &caller, &headers, peer.clone());
+    let visit = visit(&state, &openid, &caller, &headers, peer);
     let answer = visit.confirm(&sent_with(&uri), None, peer).await;
     answer.unwrap_or_else(|other| other)
 }
@@ -470,7 +470,7 @@ pub(crate) async fn confirmed(
     let Some(openid) = state.auth.openid.clone() else {
         return not_found(State(state), Some(Extension(caller)), headers, uri).await;
     };
-    let visit = visit(&state, &openid, &caller, &headers, peer.clone());
+    let visit = visit(&state, &openid, &caller, &headers, peer);
     let answer = visit.confirm(&sent_with(&uri), Some(&form), peer).await;
     answer.unwrap_or_else(|other| other)
 }
