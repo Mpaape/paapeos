@@ -61,7 +61,7 @@ fn home_of(
             apps,
             installed,
             attention: Some(&[]),
-            sign_ins: &[],
+            sites: &[],
             network_names: NAMES,
             folders: &["family"],
             titles_name: None,
@@ -109,7 +109,7 @@ fn watching(states: &[Health], attention: Option<&[Attention]>) -> Home {
             apps: &[],
             installed: &[],
             attention,
-            sign_ins: &[],
+            sites: &[],
             network_names: NAMES,
             folders: &[],
             titles_name: None,
@@ -439,7 +439,7 @@ fn a_shared_folder_is_inside_the_files() {
                 apps: &[],
                 installed: &[],
                 attention: Some(&[]),
-                sign_ins: &[],
+                sites: &[],
                 network_names: NAMES,
                 folders: &["family"],
                 titles_name: None,
@@ -699,7 +699,7 @@ fn a_member_has_a_tile_for_each_service_they_are_served() {
             apps: &apps,
             installed: &[],
             attention: Some(&[]),
-            sign_ins: &[],
+            sites: &[],
             network_names: NAMES,
             folders: &[],
             titles_name: Some("Films and series"),
@@ -784,7 +784,7 @@ fn films_and_series_are_offered_only_to_who_has_some_to_open() {
             apps: &[],
             installed: &[],
             attention: Some(&[]),
-            sign_ins: &[],
+            sites: &[],
             network_names: NAMES,
             folders: &["family"],
             titles_name: Some("Filmes e séries"),
@@ -946,6 +946,159 @@ fn the_app_of_a_section_stands_where_the_section_does() {
     );
 }
 
+/// A home with the apps of `installed`, whose sites are at `<id>.example.org`
+/// where `links` or `services` were declared with a place.
+fn home_sited(
+    links: &[App],
+    services: &[ServiceStatus],
+    installed: &[InstalledApp],
+    arrangement: &Arrangement,
+) -> Home {
+    let declared = links
+        .iter()
+        .filter_map(|link| Some((link.url.as_str(), link.place?)))
+        .chain(services.iter().filter_map(|one| {
+            let info = &one.service;
+            Some((info.url.as_deref()?, info.place?))
+        }));
+    let declared: Vec<(&str, Shelf)> = declared.collect();
+    let sites = installed.iter().filter_map(|one| {
+        let id = one.manifest.app.id.as_str();
+        let host = format!("{id}.example.org");
+        let site = |(url, place): &(&str, Shelf)| AppSite::new(id, &host, url, *place);
+        declared.iter().find_map(site)
+    });
+    let sites: Vec<AppSite> = sites.collect();
+    build(
+        &Sources {
+            lang: "pt",
+            sections: &catalog(),
+            services,
+            apps: links,
+            installed,
+            attention: Some(&[]),
+            sites: &sites,
+            network_names: NAMES,
+            folders: &[],
+            titles_name: None,
+            requests_name: None,
+            own_names: ("Ferramentas", "Ajustes", "Dispositivos", "Aprovar"),
+            caller: None,
+        },
+        arrangement,
+    )
+}
+
+/// The place that an operator gave to the site of an app is the app's: it
+/// comes out of the section that hid it, and its icon opens the site.
+#[test]
+fn an_app_stands_where_its_site_was_put_and_opens_it() {
+    let mut board = installed("board", true);
+    board.manifest.app.section = paapeos_core::sections::SectionId::new("code").unwrap();
+    let at = |name: &str, url: &str, place| App {
+        place,
+        ..link(name, url, AppSource::Declared)
+    };
+    let inside = |home: &Home| item(home, "app:board").unwrap().stand.clone();
+    let site = "http://board.example.org/today";
+    let of = |links: &[App]| {
+        let board = std::slice::from_ref(&board);
+        home_sited(links, &[], board, &Arrangement::default())
+    };
+
+    // Without a place, or at another host, the app stays inside its section.
+    for links in [
+        vec![],
+        vec![at("Tarefas da casa", site, None)],
+        vec![at(
+            "Tarefas",
+            "https://other.example.org",
+            Some(Shelf::Everyday),
+        )],
+        vec![at(
+            "Tarefas",
+            "https://board.example.org:8443",
+            Some(Shelf::Everyday),
+        )],
+    ] {
+        let built = of(&links);
+        assert_eq!(inside(&built), Stand::Within("Código".into()), "{links:?}");
+        assert!(matches!(
+            item(&built, "app:board").unwrap().open,
+            Open::AppScreen { .. }
+        ));
+    }
+
+    for place in [Shelf::Everyday, Shelf::System, Shelf::Tools] {
+        let built = of(&[at("Tarefas", site, Some(place))]);
+        let app = item(&built, "app:board").unwrap();
+        assert_eq!(app.stand, Stand::On(place));
+        // Never in clear, at the page that was declared, and what the home
+        // tells of it is still its first screen's.
+        let first = Some(("board".to_string(), "all".to_string()));
+        let url = "https://board.example.org/today".to_string();
+        assert_eq!(app.open, Open::Site { url, first });
+        // One icon, that the name of the link finds too.
+        assert_eq!(item(&built, "web:tarefas").unwrap().stand, Stand::Same);
+        assert!(app.words.contains(&"Tarefas".to_string()));
+        // The code is still a place of its own.
+        assert!(item(&built, "m:code").unwrap().is_place());
+    }
+
+    let hidden = of(&[at("Tarefas", site, Some(Shelf::Hidden))]);
+    assert!(item(&hidden, "app:board").is_none());
+    assert!(item(&hidden, "web:tarefas").is_none());
+    assert!(item(&hidden, "m:code").unwrap().is_place());
+}
+
+#[test]
+fn a_service_puts_the_app_of_its_address_too_and_the_section_of_one_app_is_it() {
+    let mut shop = service(
+        "shop-web",
+        "web",
+        Module::Apps,
+        Some("https://money.example.org"),
+    );
+    let apps = [installed("money", true)];
+    let of = |shop: &ServiceStatus| {
+        let services = std::slice::from_ref(shop);
+        home_sited(&[], services, &apps, &Arrangement::default())
+    };
+    shop.service.place = Some(Shelf::System);
+    let built = of(&shop);
+    let app = item(&built, "app:money").unwrap();
+    // The one app of a section that would only name it is called as it is.
+    assert_eq!(
+        (app.name.as_str(), &app.stand),
+        ("Finanças", &Stand::On(Shelf::System))
+    );
+    assert_eq!(item(&built, "s:finance").unwrap().stand, Stand::Same);
+    assert_eq!(item(&built, "svc:shop-web").unwrap().stand, Stand::Same);
+    // Nowhere: nor by the screen of the section that would name it.
+    shop.service.place = Some(Shelf::Hidden);
+    let built = of(&shop);
+    assert!(item(&built, "app:money").is_none() && item(&built, "svc:shop-web").is_none());
+    assert_eq!(item(&built, "s:finance").unwrap().stand, Stand::Same);
+    assert!(group(&built, "finance").unwrap().items.is_empty());
+}
+
+/// Whoever put the link in the dock before still has it there.
+#[test]
+fn a_link_that_became_an_app_stays_where_a_person_put_it() {
+    let mut board = installed("board", true);
+    board.manifest.app.section = paapeos_core::sections::SectionId::new("code").unwrap();
+    let links = [App {
+        place: Some(Shelf::Everyday),
+        ..link("Tarefas", "https://board.example.org", AppSource::Declared)
+    }];
+    let arrangement = Arrangement {
+        dock: vec!["web:tarefas".into()],
+        ..Arrangement::default()
+    };
+    let built = home_sited(&links, &[], &[board], &arrangement);
+    assert_eq!(keys_at(&built, &built.dock), ["web:tarefas"]);
+}
+
 /// The home as `caller` sees it, with the folders they read.
 fn home_for(role: paapeos_core::model::Role, folders: &[&str], installed: &[InstalledApp]) -> Home {
     let of = |id: &str| -> SectionDeclaration {
@@ -963,7 +1116,7 @@ fn home_for(role: paapeos_core::model::Role, folders: &[&str], installed: &[Inst
             apps: &[],
             installed,
             attention: Some(&[]),
-            sign_ins: &[],
+            sites: &[],
             network_names: NAMES,
             folders,
             titles_name: None,

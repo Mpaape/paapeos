@@ -5527,9 +5527,9 @@ fn signing_in_for_an_application_names_it_on_a_phone() {
     }
 }
 
-/// How the sign-in of each application stands (ADR 85) is said where the
-/// application is and in Settings, in Portuguese, without a page wider than
-/// the phone.
+/// How the sign-in of each application stands (ADR 85) is said on the page of
+/// the applications and in Settings, in Portuguese, without a page wider than
+/// the phone; no icon of the shell wears it.
 #[test]
 fn each_application_says_how_its_sign_in_stands() {
     let Ok(chromium) = std::env::var("PAAPEOS_SHELL_CHROMIUM") else {
@@ -5567,11 +5567,19 @@ fn each_application_says_how_its_sign_in_stands() {
                 browser.click("all of the tools", "#layers .lpw .folder .lnk");
                 browser.wait_for(
                     "all the applications",
-                    "document.querySelector('#wins .si-beside')",
+                    "document.querySelector('#wins .sv[data-key=\"web:handbook\"]')",
                 );
-                browser.eval(
-                    "document.querySelector('#wins .si-beside').scrollIntoView({block: 'center'})",
-                );
+                browser.shot(&format!("{width}-sign-in-{name}"));
+                let worn = browser.eval(&format!(
+                    "[...document.querySelectorAll('[data-key]'), \
+                      ...[...document.querySelectorAll('template')].flatMap(t => [...t.content.querySelectorAll('[data-key]')])] \
+                     .map(e => e.textContent + (e.getAttribute('aria-label') || '')) \
+                     .filter(t => {}.some(w => t.includes(w))).join()",
+                    serde_json::json!(marks.map(|(_, words)| words))
+                ));
+                assert_eq!(worn, "", "an icon says it at {width}");
+                assert_eq!(sticking_out(&mut browser), "", "{path} at {width}");
+                continue;
             }
             browser.shot(&format!("{width}-sign-in-{name}"));
             let said = browser.eval("document.body.innerText + document.body.textContent");

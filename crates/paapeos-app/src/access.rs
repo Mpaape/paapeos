@@ -462,6 +462,7 @@ impl Service {
             .collect();
         let (mut open, mut named) = (Vec::new(), Vec::new());
         let mut plain = Vec::new();
+        let site = |link: &AppEntry| link.place.and_then(|_| root.app_at(&link.url));
         for app in &root.declared_apps {
             let service = root.services.iter().find(|service| {
                 service.name == app.name && service.url.as_deref() == Some(app.url.as_str())
@@ -483,11 +484,16 @@ impl Service {
                     }
                 }
                 None if ruled => link,
-                None => {
+                // A link that is the site of an installed app is the app: the
+                // rule that lets somebody in there says who is told of it.
+                None => match site(app).and_then(|id| visible.app(id)) {
+                    Some(of_app) => of_app,
                     // Without a rule, a link to what is hidden is hidden.
-                    plain.push(app.clone());
-                    continue;
-                }
+                    None => {
+                        plain.push(app.clone());
+                        continue;
+                    }
+                },
             };
             match level {
                 Level::None => withheld.push(app.url.clone()),

@@ -1365,8 +1365,8 @@ async fn how_each_application_stands_is_said_where_it_is_listed() {
 }
 
 /// A proxy that is slow to say what it publishes, as an address closed to the
-/// server is slow to be told shut, keeps no application off the home page; and
-/// what was seen in the end is there for the next page.
+/// server is slow to be told shut, keeps no application off the home page. How
+/// its sign-in stands is said in the settings, and never on its icon.
 #[tokio::test]
 async fn a_slow_proxy_hides_no_application_from_the_home_page() {
     let lab = Lab::new();
@@ -1381,7 +1381,42 @@ async fn a_slow_proxy_hides_no_application_from_the_home_page() {
     tokio::time::sleep(slow).await;
     let next = page_of(&router, "ops", "/shell").await;
     assert!(next.body.contains(tile), "{}", next.body);
-    assert!(next.body.contains("Sign-in required"), "{}", next.body);
+    assert!(!next.body.contains("Sign-in required"), "{}", next.body);
+    // What was seen in the end is there for the page that says it.
+    let settings = page_of(&router, "ops", "/settings/sign_in").await;
+    assert!(
+        settings.body.contains("Sign-in required"),
+        "{}",
+        settings.body
+    );
+}
+
+/// What is open on the network is told where somebody looks for it, in
+/// Security and in the settings: no icon of the shell wears it.
+#[tokio::test]
+async fn an_icon_says_nothing_of_how_a_sign_in_stands() {
+    let lab = Lab::new();
+    let routes = vec![published(WIKI, false), published(NOTES, false)];
+    let router = lab.router_in_time(FILE, routes, Duration::from_millis(1), WAIT);
+    let settings = page_of(&router, "ops", "/settings/sign_in").await;
+    assert!(settings.body.contains("Open on the network"));
+    let shell = page_of(&router, "ops", "/shell").await;
+    assert!(
+        shell.body.contains("data-key=\"web:wiki\""),
+        "{}",
+        shell.body
+    );
+    let launcher = shell
+        .body
+        .split("<template id=\"launcher\">")
+        .nth(1)
+        .unwrap();
+    let launcher = launcher.split("<template id=\"same\">").next().unwrap();
+    assert!(launcher.contains("data-key=\"web:wiki\""));
+    for said in ["Open on the network", "answers without sign-in"] {
+        assert!(!launcher.contains(said), "{said}");
+    }
+    assert!(!shell.body.contains("class=\"si si-"));
 }
 
 /// Nothing of an application is told to whom it is not granted, and no

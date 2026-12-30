@@ -58,7 +58,11 @@ pub(super) async fn read(state: &Shared, caller: &Caller, lang: Lang, home: &Hom
             let target = match open {
                 Open::Module(module) => Target::Module { module },
                 Open::Network(tab) if item_is_network => Target::Network { tab },
-                Open::AppScreen { app, screen } => Target::AppScreen {
+                Open::AppScreen { app, screen }
+                | Open::Site {
+                    first: Some((app, screen)),
+                    ..
+                } => Target::AppScreen {
                     app,
                     screen,
                     item: None,

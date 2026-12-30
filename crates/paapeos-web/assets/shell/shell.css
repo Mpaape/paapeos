@@ -159,7 +159,6 @@ template{display:none}
 .gi .ic{--s:48px}
 .gi .nm{width:100%;max-width:100%;color:var(--ink);text-align:center;text-shadow:none;font-size:13px;line-height:16px;font-stretch:80%}
 .gi .nm.long{font-size:12.5px;font-stretch:66%}
-.svt .si{align-self:center}:is(.gi,.svt) .si:not(.si-beside){color:var(--ink);text-shadow:none}
 #os.desktop .gi:hover{background:var(--hover)}
 .gi .bdg{right:auto;left:calc(50% + 9px);top:2px}
 .pop .gi.more{display:none}

@@ -79,6 +79,7 @@ pub mod sessions;
 pub mod settings;
 pub mod shell;
 pub mod sign_in;
+pub mod sites;
 pub mod speedtest;
 pub mod sso;
 pub mod studio;

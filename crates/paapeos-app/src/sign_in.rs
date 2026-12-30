@@ -24,7 +24,7 @@ const TTL: Duration = Duration::from_secs(30);
 /// What the server is given of `[forward_auth]` to say how each application
 /// stands.
 pub(crate) struct SignInPart {
-    apps: Arc<BTreeMap<String, Entry>>,
+    pub(crate) apps: Arc<BTreeMap<String, Entry>>,
     /// The addresses at which a proxy asks this server.
     pub(crate) asked: Arc<AskedAt>,
     /// The lines for the reverse proxies, each with its name.
