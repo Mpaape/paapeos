@@ -455,7 +455,7 @@ async fn event_loop(
             view::draw(frame, &mut app, &theme);
             let picture = picture.as_ref();
             if let Some((place, picture)) = shown.zip(picture).filter(|(p, one)| one.fits(*p)) {
-                frame.render_widget(ratatui_image::Image::new(&picture.protocol), place);
+                picture.draw(frame, place);
             }
         });
         if let Err(error) = drawing {
