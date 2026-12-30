@@ -1,6 +1,7 @@
 //! A single, read-only graph over the existing service registry, agent
 //! snapshots and observations. No new targets are contacted from this layer.
 
+use crate::detect::{Detected, Place};
 use crate::{section, Infra, Service, Storage};
 use futures::future::join_all;
 use paapeos_core::config::Config;
@@ -68,12 +69,13 @@ impl Service {
     /// All views are projections of one graph. Reuse the same cached data
     /// shown by the existing screens and refresh independent inputs together.
     pub async fn topology(&self, config: &Config) -> Topology {
-        let (infra, apps, storage, dns, extra, pool) = tokio::join!(
+        let (infra, apps, storage, dns, extra, detected, pool) = tokio::join!(
             self.infra(),
             self.apps(),
             self.storage(),
             self.dns_cache.get(|| self.compare_dns()),
             self.caches.relations.get(|| self.discover()),
+            self.detected(),
             async {
                 match self.pool() {
                     Some(pool) => Some(pool.machines().await),
@@ -132,6 +134,7 @@ impl Service {
                 Err(_) => graph.failure("pool", "machines", "pool unavailable".into()),
             }
         }
+        graph.measured(&detected);
         graph.services(self.registry());
         match apps {
             Section::Ready(apps) => {
@@ -540,6 +543,60 @@ impl Graph {
             }
         }
         self.sources.extend(data.sources);
+    }
+
+    /// Where the network measured each device to be joined (ADR 94): the
+    /// points where its branches meet, and what is at each. Of what is not
+    /// known, nothing.
+    fn measured(&mut self, detected: &Detected) {
+        const SOURCE: &str = "measured";
+        for network in &detected.networks {
+            let before = self.links.len();
+            let point = |at: usize| Entity::new("meeting", &network.prefix, (at + 1).to_string());
+            for (at, one) in network.points.iter().enumerate() {
+                if let Some(up) = one.up {
+                    self.edge(
+                        SOURCE,
+                        Relation::new(Layer::Physical, point(up), point(at), SOURCE),
+                    );
+                }
+            }
+            for device in network.devices.iter().filter(|one| one.present) {
+                let Place::At { point: at, .. } = &device.place else {
+                    continue;
+                };
+                let held = address(device.address.into());
+                let known = format!("address:{}", device.address);
+                // The machine that holds the address, when one is known to.
+                let holder = self.links.iter().find(|link| {
+                    link.to == known
+                        && self
+                            .devices
+                            .get(&link.from)
+                            .is_some_and(|d| d.kind == "machine")
+                });
+                let holder = holder.map(|link| link.from.clone());
+                let name = device.name.clone().unwrap_or_else(|| held.name.clone());
+                let entity = match holder {
+                    Some(name) => Entity::host(name),
+                    None if device.machine => Entity::host(name),
+                    None => Entity::new("device", &network.prefix, name),
+                };
+                self.edge(
+                    SOURCE,
+                    Relation::new(Layer::Logical, entity.clone(), held, "IP"),
+                );
+                self.edge(
+                    SOURCE,
+                    Relation::new(Layer::Physical, point(*at), entity, SOURCE),
+                );
+            }
+            self.sources.push(SourceOutcome {
+                source: SOURCE.into(),
+                part: "network".into(),
+                section: Section::Ready(self.links.len() - before),
+            });
+        }
     }
 
     fn finish(self) -> Topology {

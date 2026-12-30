@@ -256,6 +256,7 @@ fn edit(id: &str, arguments: &Map<String, Value>) -> Result<(Edit, u64), ErrorBo
         SETTINGS_NETWORK => Edit::Network {
             resolvers: rest.get("resolvers").map(resolvers).transpose()?,
             names: rest.get("names").map(names).transpose()?,
+            measure: rest.get("measure").and_then(Value::as_bool),
         },
         SETTINGS_ROUTE | SETTINGS_ROUTE_REMOVE => {
             let index = rest

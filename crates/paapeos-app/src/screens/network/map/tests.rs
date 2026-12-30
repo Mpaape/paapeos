@@ -70,16 +70,21 @@ fn topology(devices: Vec<Device>, links: Vec<Link>) -> Topology {
     }
 }
 
+const NAMES: [&str; 6] = [
+    "internet", "network", "devices", "meeting", "switch", "router",
+];
+
 fn drawn(map: &Topology, services: &[ServiceStatus]) -> Map {
     let measured = BTreeSet::from(["alfa".to_string(), "192.0.2.12:9100".to_string()]);
     let src = Sources {
         topology: map,
         services,
         measured: &measured,
+        detected: &Detected::default(),
         enrols: true,
         settings: true,
     };
-    build(&src, ["internet", "network", "devices"].map(Into::into))
+    build(&src, NAMES.map(Into::into))
 }
 
 /// `id < what it hangs from`, in the order of the map.
@@ -287,6 +292,7 @@ fn screen_of(map: &Topology, services: &[ServiceStatus]) -> Screen {
         topology: map,
         services,
         measured: &BTreeSet::new(),
+        detected: &Detected::default(),
         enrols: true,
         settings: true,
     };

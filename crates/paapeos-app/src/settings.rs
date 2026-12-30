@@ -186,6 +186,8 @@ pub enum Edit {
         resolvers: Option<Vec<ResolverEntry>>,
         /// The names, whole, when given.
         names: Option<Vec<String>>,
+        /// Whether the network measures itself, when given.
+        measure: Option<bool>,
     },
     /// The communications routes (`comms.routes`), saved as a whole list.
     Routes {
@@ -1167,9 +1169,18 @@ impl Settings {
                     }
                 }
             }
-            Edit::Network { resolvers, names } => {
-                if resolvers.is_none() && names.is_none() {
-                    return Err(SettingsError::Invalid("give resolvers or names".into()));
+            Edit::Network {
+                resolvers,
+                names,
+                measure,
+            } => {
+                if resolvers.is_none() && names.is_none() && measure.is_none() {
+                    return Err(SettingsError::Invalid(
+                        "give resolvers, names or measure".into(),
+                    ));
+                }
+                if measure.is_some() {
+                    next.measure = measure;
                 }
                 if resolvers.is_some() {
                     next.resolvers = resolvers;

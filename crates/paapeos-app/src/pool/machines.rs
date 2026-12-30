@@ -7,11 +7,13 @@ use super::{
     ENROLMENT_PREFIX, RETRIES,
 };
 use super::{conflict, hash_secret};
+use crate::detect::{Caller, Watcher};
 use paapeos_core::api::pool::{
     CreateEnrolment, DrainRequest, EnrolmentCreated, HeartbeatRequest, HeartbeatResponse,
     JoinRequest, JoinResponse, LabelsRequest, MachineList, MachineRemoved, MachineView,
     PoolRefusalKind, SessionRequest, SessionResponse,
 };
+use paapeos_core::detect::report::{NetworkReport, Turn};
 use paapeos_core::model::{time, AuditOutcome, Principal};
 use paapeos_core::pool::lifecycle::{self, Contact};
 use paapeos_core::pool::{
@@ -760,6 +762,11 @@ impl Pool {
                 .validate()
                 .map_err(|error| refused(PoolRefusalKind::Invalid, error.to_string()))?;
         }
+        if let Some(report) = &request.network {
+            report
+                .validate()
+                .map_err(|error| refused(PoolRefusalKind::Invalid, error))?;
+        }
         let most = limits::TASKS_PER_MACHINE_MAX as usize;
         let interfaces = &request.sample.interfaces;
         if interfaces.len() > paapeos_core::pool::InterfaceAddress::LIMIT
@@ -851,6 +858,7 @@ impl Pool {
             let maintenance = self
                 .hear_maintenance(caller, request.maintenance.take(), reported)
                 .await;
+            let measure = self.measure(&beat.machine, request.network.take()).await;
             return Ok(HeartbeatResponse {
                 renewed: beat
                     .renewed
@@ -864,9 +872,25 @@ impl Pool {
                 upgrade: self.ask_upgrade(&beat.machine, now),
                 wants_packages: self.packages.is_some(),
                 maintenance,
+                wants_network: self.detector.as_ref().is_some_and(|one| one.on()),
+                measure,
             });
         }
         Err(conflict())
+    }
+
+    /// Hands what `machine` sees of its network to the detector, and answers
+    /// the turn it has. A phone is not asked, nor a machine on its battery.
+    async fn measure(&self, machine: &Machine, seen: Option<NetworkReport>) -> Option<Turn> {
+        let caller = Caller {
+            watcher: Watcher::Machine(machine.id.0),
+            name: Some(&machine.name),
+            able: !machine.is_phone()
+                && machine
+                    .power()
+                    .is_none_or(|power| power.charging != Some(false)),
+        };
+        self.detector.as_ref()?.hear(&caller, seen).await
     }
 
     /// The version `[pool.upgrade]` wants `machine` to run: newer than its

@@ -252,6 +252,7 @@ impl Agent {
                 held: held.to_vec(),
                 packages: None,
                 maintenance: None,
+                network: None,
             },
         )
         .await
@@ -831,6 +832,7 @@ async fn an_impossible_power_report_is_refused_and_heat_is_remembered() {
             held: Vec::new(),
             packages: None,
             maintenance: None,
+            network: None,
         };
         let answer = pool.heartbeat(agent.id, request).await;
         if accepted {
@@ -2171,6 +2173,7 @@ async fn what_waits_on_a_machine_outlives_a_restart_of_its_agent() {
         held: Vec::new(),
         packages: Some(packages),
         maintenance: None,
+        network: None,
     };
     let first = beat(&mut agent, asked.clone());
     pool.heartbeat(agent.id, first).await.unwrap();
@@ -2390,6 +2393,7 @@ async fn a_heartbeat_brings_a_new_package_report_and_an_oversized_one_is_refused
         held: Vec::new(),
         packages,
         maintenance: None,
+        network: None,
     };
     let beat = request(&mut agent, Some(pending.clone()));
     let answer = pool.heartbeat(agent.id, beat).await.unwrap();

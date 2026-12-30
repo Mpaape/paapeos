@@ -307,6 +307,8 @@ pub struct Pool {
     /// The security updates asked of machines now (ADR 56), as the state
     /// store has them.
     maintenance: tokio::sync::Mutex<BTreeMap<MachineId, maintenance::Maintenance>>,
+    /// What gives the machines their turns to measure the network (ADR 94).
+    detector: Option<Arc<crate::detect::Detector>>,
 }
 
 impl Pool {
@@ -339,7 +341,15 @@ impl Pool {
             installers: None,
             upgrades: Mutex::new(BTreeMap::new()),
             maintenance: tokio::sync::Mutex::default(),
+            detector: None,
         }
+    }
+
+    /// The pool, whose machines measure the network for `detector`.
+    #[must_use]
+    pub fn with_detector(mut self, detector: Arc<crate::detect::Detector>) -> Pool {
+        self.detector = Some(detector);
+        self
     }
 
     /// The pool, serving the one-line installers from `installers`.

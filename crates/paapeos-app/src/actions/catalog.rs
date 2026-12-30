@@ -542,9 +542,10 @@ fn settings() -> Vec<ActionSpec> {
                     "The names to resolve, whole: a list, or one per line",
                 )
                 .optional(),
+                ActionParam::new("measure", ParamKind::Boolean, "Whether the network measures itself, for the map; false forgets what was measured").optional(),
                 version(),
             ],
-            ..Native::operator(SETTINGS_NETWORK, "Change the DNS servers and names", "Replace the DNS servers compared and the names resolved on each.")
+            ..Native::operator(SETTINGS_NETWORK, "Change the network settings", "Replace the DNS servers compared and the names resolved on each, or say whether the network measures itself.")
         }
         .spec(),
         Native {

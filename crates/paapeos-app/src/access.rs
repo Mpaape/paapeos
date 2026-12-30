@@ -581,6 +581,7 @@ impl Service {
             studio: root.studio.clone(),
             updates: root.updates.clone(),
             programs: root.programs.clone(),
+            detector: root.detector.clone(),
             sections: root.sections.clone(),
             settings: root.settings.clone(),
             people: root.people.clone(),

@@ -1,12 +1,19 @@
 //! The map of the network (ADR 92): the machines and the services paapeOS
 //! already knows, each where it is joined, and what is missing for the rest.
 //!
-//! A cable is one that was declared or that a neighbour reported. A machine
-//! that nobody said how it is joined hangs from the router, or from the
-//! network itself, by a line that says so: nothing is guessed.
+//! A cable is one that was declared, that a neighbour reported, or that the
+//! network measured of itself ([`Detected`], ADR 94). What none of them told
+//! hangs from the router, or from the network itself, by a line that says so:
+//! nothing is guessed.
+
+mod detected;
+mod known;
 
 use super::super::Texts;
-use paapeos_core::model::{Health, Module};
+use crate::detect::Detected;
+use detected::{Notes, Seen};
+use known::{known, leased, only_an_address, Addresses};
+use paapeos_core::model::{time, Health, Module};
 use paapeos_core::presentation::figure::{Figure, Join, Run, Spot, What, SPOTS_MAX};
 use paapeos_core::presentation::ui::{
     Block, Card, CardStyle, Cell, Column, Fact, Screen, Target, Tone,
@@ -16,7 +23,7 @@ use paapeos_core::settings::SettingsPart;
 use paapeos_core::shell::launcher::is_folder;
 use paapeos_core::topology::{Device, Layer, Link, Topology};
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
-use std::net::{IpAddr, SocketAddr};
+use std::net::SocketAddr;
 
 /// The ids of what is on the map and is no machine.
 const OUTSIDE: &str = "net:outside";
@@ -34,6 +41,8 @@ pub struct Sources<'a> {
     pub services: &'a [ServiceStatus],
     /// The machines whose own screen can be opened.
     pub measured: &'a BTreeSet<String>,
+    /// What the network measured of itself.
+    pub detected: &'a Detected,
     /// Whether the reader may enrol a machine here.
     pub enrols: bool,
     /// Whether the reader may see the services of the settings.
@@ -51,6 +60,8 @@ struct Map {
     /// Services that nobody said where they run, and how each is.
     homeless: Vec<(Health, String)>,
     router: bool,
+    /// What the measurement says of the cables that were declared.
+    notes: Notes,
 }
 
 /// What the operator wrote a machine is for, in the languages of the
@@ -80,84 +91,6 @@ fn what_of(role: Option<&str>) -> What {
     } else {
         What::Machine
     }
-}
-
-/// Interfaces of the machine's own inside, whose address nobody dials.
-fn inner(interface: &str) -> bool {
-    [
-        "lo",
-        "docker",
-        "br-",
-        "veth",
-        "cni",
-        "flannel",
-        "virbr",
-        "vEthernet",
-    ]
-    .iter()
-    .any(|start| interface.starts_with(start))
-}
-
-/// The addresses of each machine, and the machine of each address.
-struct Addresses<'a> {
-    of: BTreeMap<&'a str, Vec<IpAddr>>,
-    owner: BTreeMap<&'a str, &'a str>,
-}
-
-impl<'a> Addresses<'a> {
-    fn read(map: &'a Topology, machines: &BTreeMap<&'a str, &'a Device>) -> Addresses<'a> {
-        let mut out = Addresses {
-            of: BTreeMap::new(),
-            owner: BTreeMap::new(),
-        };
-        for link in &map.links {
-            let Some(ip) = link.to.strip_prefix("address:") else {
-                continue;
-            };
-            if !machines.contains_key(link.from.as_str())
-                || link.label.as_deref().is_some_and(inner)
-            {
-                continue;
-            }
-            out.owner.entry(&link.to).or_insert(&link.from);
-            if let Ok(ip) = ip.parse::<IpAddr>() {
-                out.of.entry(&link.from).or_default().push(ip);
-            }
-        }
-        out
-    }
-
-    /// The one a person would write for `machine`.
-    fn told(&self, machine: &Device) -> Option<String> {
-        let own = || {
-            let all = self.of.get(machine.name.as_str())?;
-            let four = all.iter().find(|ip| ip.is_ipv4() && !ip.is_loopback());
-            Some(four.or_else(|| all.first())?.to_string())
-        };
-        machine.address.clone().or_else(own)
-    }
-}
-
-/// A source that calls a machine by its address, as `192.0.2.11:9100`, speaks
-/// of the one that holds it: the name it uses, by the machine's own.
-fn other_names<'a>(
-    machines: &mut BTreeMap<&'a str, &'a Device>,
-    addresses: &Addresses<'a>,
-) -> BTreeMap<&'a str, &'a Device> {
-    let mut out = BTreeMap::new();
-    machines.retain(|name, device| {
-        let bare = name.parse::<IpAddr>().ok();
-        let ip = bare.or_else(|| Some(name.parse::<SocketAddr>().ok()?.ip()));
-        let owner = ip.and_then(|ip| addresses.owner.get(format!("address:{ip}").as_str()));
-        match owner.filter(|owner| *owner != name) {
-            Some(owner) => {
-                out.insert(*owner, *device);
-                false
-            }
-            None => true,
-        }
-    });
-    out
 }
 
 /// The machine each service of the registry runs on: the one its operator
@@ -271,8 +204,9 @@ impl<'a> Builder<'a> {
     }
 
     /// `first` and all that its cables reach, from the outside in, each after
-    /// what it is joined to.
-    fn reach(&mut self, first: &'a str, to: Option<&str>) {
+    /// what it is joined to; `first` itself hangs from `to`, as was measured
+    /// when `by` says so.
+    fn reach(&mut self, first: &'a str, to: Option<&str>, by: Option<Join>, label: Option<String>) {
         if !self.seen.insert(first) {
             return;
         }
@@ -280,6 +214,9 @@ impl<'a> Builder<'a> {
         while let Some((name, to, cable)) = queue.pop_front() {
             let machine = self.machines[name];
             let mut spot = self.spot(machine, what_of(machine.role.as_deref()));
+            if name == first {
+                (spot.by, spot.label) = (by, label.clone());
+            }
             spot.to = to;
             if let Some((cable, from)) = cable {
                 let link: &Link = cable;
@@ -298,30 +235,23 @@ impl<'a> Builder<'a> {
     }
 }
 
-/// Whether `name` is an address and nothing else, with or without a port.
-fn only_an_address(name: &str) -> bool {
-    name.parse::<IpAddr>().is_ok() || name.parse::<SocketAddr>().is_ok()
-}
-
-/// The tree of the network. `names` are what the three that are no machine
-/// are called: the internet, the network itself, the other devices.
-fn build(src: &Sources<'_>, names: [String; 3]) -> Map {
-    let [internet, network, others] = names;
+/// The tree of the network. `names` are what those that are no machine are
+/// called: the internet, the network itself, the other devices, a point where
+/// branches meet, a switch that was found, and a router without a name.
+fn build(src: &Sources<'_>, names: [String; 6]) -> Map {
+    let [internet, network, others, meeting, switch, router] = names;
     let map = src.topology;
-    let mut machines: BTreeMap<&str, &Device> = map
-        .devices
-        .iter()
-        .filter(|device| device.kind == "machine")
-        .map(|device| (device.name.as_str(), device))
-        .collect();
-    let addresses = Addresses::read(map, &machines);
-    let others_of = other_names(&mut machines, &addresses);
+    let (machines, addresses, others_of) = known(map);
+    let seen = Seen::read(src.detected, &machines, &addresses, leased(map));
+    let notes = seen.compare(&map.links);
     let mut cables: BTreeMap<&str, Vec<(&str, &Link)>> = BTreeMap::new();
     let mut below = BTreeSet::new();
     for link in &map.links {
         let (from, to) = (link.from.as_str(), link.to.as_str());
         let both = machines.contains_key(from) && machines.contains_key(to);
-        if link.layer == Layer::Physical && both {
+        // The drawing follows the measurement where the two disagree.
+        let refuted = link.source.is_none() && notes.contradicted.contains_key(to);
+        if link.layer == Layer::Physical && both && !refuted {
             cables.entry(from).or_default().push((to, link));
             cables.entry(to).or_default().push((from, link));
             below.insert(to);
@@ -373,7 +303,7 @@ fn build(src: &Sources<'_>, names: [String; 3]) -> Map {
         .filter(|link| !addresses.owner.contains_key(link.to.as_str()))
         .filter(|link| seen_addresses.insert(link.to.as_str()))
         .count();
-    let routers: Vec<&str> = machines
+    let mut routers: Vec<&str> = machines
         .iter()
         .filter(|(name, machine)| {
             let gate = gate.as_ref().and_then(|(_, home)| *home);
@@ -381,6 +311,12 @@ fn build(src: &Sources<'_>, names: [String; 3]) -> Map {
         })
         .map(|(name, _)| *name)
         .collect();
+    if routers.is_empty() && gate.is_none() {
+        routers.extend(seen.gateway_machine());
+    }
+    let mut gateway = seen
+        .gateway(router)
+        .filter(|_| routers.is_empty() && gate.is_none());
     let mut all = Builder {
         machines,
         cables,
@@ -405,18 +341,18 @@ fn build(src: &Sources<'_>, names: [String; 3]) -> Map {
         target: None,
     };
     let count = all.machines.len();
-    if count == 0 && gate.is_none() {
+    if count == 0 && gate.is_none() && !seen.any() {
         return Map::default();
     }
     // What the rest hangs from: the router, or the network itself.
     let mut root = None;
-    if !routers.is_empty() || gate.is_some() {
+    if !routers.is_empty() || gate.is_some() || gateway.is_some() {
         let outside = plain(OUTSIDE, internet, What::Outside, None);
         all.out.spots.push(outside);
         all.out.router = true;
     }
     for router in &routers {
-        all.reach(router, Some(OUTSIDE));
+        all.reach(router, Some(OUTSIDE), None, None);
         root = root.or(Some(router.to_string()));
     }
     for spot in &mut all.out.spots {
@@ -438,11 +374,19 @@ fn build(src: &Sources<'_>, names: [String; 3]) -> Map {
         root = Some(id);
         homeless.retain(|other| !std::ptr::eq(*other, *one));
     }
+    if let Some(mut spot) = gateway.take() {
+        (spot.to, spot.by) = (Some(OUTSIDE.to_string()), Some(Join::Cable));
+        root = Some(spot.id.clone());
+        all.out.spots.push(spot);
+    }
     let root = root.unwrap_or_else(|| {
         let hub = plain(NETWORK, network, What::Network, None);
         all.out.spots.push(hub);
         NETWORK.to_string()
     });
+    all.out
+        .spots
+        .extend(seen.points(&root, [&meeting, &switch]));
     // The upper end of what is joined to no router, then what is joined to
     // nothing.
     // One that only its address names stands after those that have a name.
@@ -454,11 +398,28 @@ fn build(src: &Sources<'_>, names: [String; 3]) -> Map {
         .copied()
         .partition(|name| joined(name) && !below.contains(name));
     for name in tops.into_iter().chain(rest) {
-        if !all.seen.contains(name) {
-            all.out.loose += usize::from(!all.cables.contains_key(name));
-            all.reach(name, Some(&root));
+        if all.seen.contains(name) {
+            continue;
+        }
+        // A cable that was told of says more than a measurement.
+        let measured = seen
+            .machine(name)
+            .filter(|_| !all.cables.contains_key(name));
+        match measured {
+            Some((point, sure, speed)) => {
+                all.out.loose += usize::from(!sure);
+                let by = sure.then_some(Join::Measured);
+                all.reach(name, Some(&point), by, speed.filter(|_| sure));
+            }
+            None => {
+                all.out.loose += usize::from(!all.cables.contains_key(name));
+                all.reach(name, Some(&root), None, None);
+            }
         }
     }
+    all.out.spots.extend(seen.others());
+    // Who answered is known better than who was once lent an address.
+    let devices = if seen.any() { seen.loose() } else { devices };
     if devices > 0 {
         let mut spot = plain(DEVICES, others, What::Devices, Some(&root));
         spot.count = u32::try_from(devices).ok();
@@ -478,6 +439,7 @@ fn build(src: &Sources<'_>, names: [String; 3]) -> Map {
         .filter(own)
         .map(|one| all.health(one))
         .collect();
+    all.out.notes = notes;
     all.out.machines = counted.len();
     all.out.answering = counted.iter().filter(|one| **one == Health::Up).count();
     let homeless = homeless.into_iter();
@@ -526,6 +488,11 @@ fn what_word(tx: &Texts<'_>, what: What) -> String {
         What::Wireless => "map.what.wireless",
         What::Network => "map.what.network",
         What::Storage => "map.what.storage",
+        What::Point => "map.what.point",
+        What::Printer => "map.what.printer",
+        What::Media => "map.what.media",
+        What::Console => "map.what.console",
+        What::Phone => "map.what.phone",
         What::Devices => "map.what.devices",
         _ => "map.what.machine",
     })
@@ -549,11 +516,13 @@ fn rows(tx: &Texts<'_>, map: &Map) -> Block {
         };
         let by = match spot.by {
             Some(Join::Wireless) => tx.t("map.by.wireless"),
+            Some(Join::Measured) => tx.t("map.by.measured"),
             Some(_) => tx.t("map.by.cable"),
-            None => tx.t("map.by.untold"),
+            None => tx.t("map.by.unknown"),
         };
         let to = spot.to.as_ref().map(|to| {
-            let parts = [Some(name_of(to)), Some(by), spot.label.clone()];
+            let note = detected::declared(tx, &map.notes, &spot.id);
+            let parts = [Some(name_of(to)), Some(by), spot.label.clone(), note];
             let parts: Vec<String> = parts.into_iter().flatten().collect();
             parts.join(" \u{b7} ")
         });
@@ -641,7 +610,15 @@ fn headline(tx: &Texts<'_>, map: &Map) -> (String, Health) {
 /// what is missing. With nothing to draw, only what to connect.
 #[must_use]
 pub fn screen(tx: &Texts<'_>, src: &Sources<'_>) -> Screen {
-    let names = ["map.internet", "map.network", "map.devices"].map(|key| tx.t(key));
+    let names = [
+        "map.internet",
+        "map.network",
+        "map.devices",
+        "map.what.point",
+        "map.switch.detected",
+        "map.what.router",
+    ];
+    let names = names.map(|key| tx.t(key));
     let map = build(src, names);
     let lacks = lacks(tx, src, &map);
     let mut blocks = Vec::new();
@@ -679,6 +656,7 @@ pub fn screen(tx: &Texts<'_>, src: &Sources<'_>) -> Screen {
                 label: tx.t("map.services"),
             });
         }
+        facts.extend(detected::fact(tx, src.detected));
         let missing: Vec<&str> = lacks.iter().map(|lack| lack.title.as_str()).collect();
         blocks.push(Block::Hero {
             eyebrow: missing
@@ -698,6 +676,9 @@ pub fn screen(tx: &Texts<'_>, src: &Sources<'_>) -> Screen {
         let spots = map.spots;
         blocks.push(Figure::Map { spots }.block(&summary));
         blocks.push(list);
+        let (machines, addresses, _) = known(src.topology);
+        let seen = Seen::read(src.detected, &machines, &addresses, leased(src.topology));
+        blocks.extend(detected::blocks(tx, &seen, time::now_unix()));
     }
     let cables = map.loose > 0 || map.machines == 0;
     if !lacks.is_empty() {
