@@ -771,6 +771,15 @@ mod tests {
     }
 
     fn home(services: &[ServiceStatus], apps: &[App], arrangement: &Arrangement) -> Home {
+        home_with(services, apps, &[], arrangement)
+    }
+
+    fn home_with(
+        services: &[ServiceStatus],
+        apps: &[App],
+        installed: &[InstalledApp],
+        arrangement: &Arrangement,
+    ) -> Home {
         let sections = catalog();
         build(
             &Sources {
@@ -778,7 +787,7 @@ mod tests {
                 sections: &sections,
                 services,
                 apps,
-                installed: &[],
+                installed,
                 attention: Some(&[]),
                 sign_ins: &[],
                 topology_name: "Topologia do lab",
@@ -836,6 +845,49 @@ mod tests {
             },
             &Arrangement::default(),
         )
+    }
+
+    /// An app installed in the section of the finances, with a screen of its own
+    /// or only its tile.
+    fn installed(id: &str, screen: bool) -> InstalledApp {
+        let manifest = include_str!("../../../paapeos-core/src/apps/manifest/fixtures/link.toml")
+            .replace("\"wiki\"", &format!("\"{id}\""))
+            .replace("section = \"apps\"", "section = \"finance\"");
+        let mut manifest = paapeos_core::apps::Manifest::from_toml(&manifest).unwrap();
+        if screen {
+            manifest.app.places = vec![paapeos_core::apps::LocalId::new("all").unwrap()];
+        }
+        InstalledApp {
+            manifest,
+            state: AppState::Enabled,
+            grants: paapeos_core::apps::Grants::default(),
+            endpoint: None,
+            service: None,
+            installed_by: "owner".into(),
+            installed_at: 0,
+            updated_at: 0,
+            revision: 1,
+            health: None,
+            events_cursor: None,
+            origin: None,
+        }
+    }
+
+    /// The home opens a group of one: a section whose screen would only name
+    /// its one app again does not stand before it.
+    #[test]
+    fn a_section_that_only_repeats_its_app_leaves_the_app_alone_in_the_group() {
+        let of = |apps: &[InstalledApp]| {
+            let built = home_with(&[], &[], apps, &Arrangement::default());
+            let group = built.groups.iter().find(|g| g.id == "finance").unwrap();
+            let keys = group.items.iter().map(|i| built.items[*i].key.clone());
+            keys.collect::<Vec<_>>()
+        };
+        assert_eq!(of(&[]), ["s:finance"]);
+        assert_eq!(of(&[installed("money", false)]), ["app:money"]);
+        assert_eq!(of(&[installed("money", true)]), ["app:money"]);
+        let two = [installed("money", true), installed("bills", true)];
+        assert_eq!(of(&two), ["s:finance", "app:money", "app:bills"]);
     }
 
     #[test]

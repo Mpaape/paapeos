@@ -3038,6 +3038,7 @@ fn the_shell_walks_without_an_error_at_a_desktops_and_a_phones_size() {
     browser.emulate(360, 640, true, false);
     walk_marks(&mut browser, &lab.url);
     walk_places(&mut browser, &lab.url);
+    walk_results(&mut browser, &lab.url);
     walk_figure(&mut browser, &lab.url);
     walk_home(&mut browser, &lab.url);
 }
@@ -3246,6 +3247,72 @@ fn walk_places(browser: &mut Browser, base: &str) {
         browser.shot(&format!("{width}-app-page"));
     }
     browser.nothing_went_wrong("the pages of an app");
+}
+
+/// What an app found, on telephones: a link, two values and an action each,
+/// a search above them, and four places in the bar beside the way back. The
+/// app itself is the example's, whose window it is; the answer is this one.
+fn walk_results(browser: &mut Browser, base: &str) {
+    let place = |screen: &str| serde_json::json!({ "kind": "app_screen", "app": "bookmarks", "screen": screen, "item": null });
+    let places: Vec<_> = ["Pesquisar", "Favoritos", "Monitores", "Ajustes"]
+        .iter()
+        .enumerate()
+        .map(|(i, title)| serde_json::json!({ "title": title, "target": place(["all", "sites", "third", "fourth"][i]), "current": i == 0 }))
+        .collect();
+    let call = |confirm: Option<&str>| serde_json::json!({ "action": "call", "id": "bookmarks.add", "params": {}, "confirm": confirm });
+    let rows: Vec<_> = (1..=3)
+        .map(|n| {
+            serde_json::json!([
+                { "type": "link", "text": format!("Monitor de 27 polegadas com suporte ajustável, modelo {n}"), "url": "https://example.org/item" },
+                { "type": "text", "text": "R$ 1.299,90" },
+                { "type": "text", "text": "loja de exemplo" },
+                { "type": "command", "label": "Favoritar", "command": call(None) },
+            ])
+        })
+        .collect();
+    let screen = serde_json::json!({ "module": "apps", "title": "Pesquisar", "blocks": [
+        { "type": "places", "app": "bookmarks", "name": "Favoritos", "icon": "apps", "section": "apps", "places": places },
+        { "type": "form", "title": "O que procurar", "note": null, "submit": "Buscar", "error": null, "command": call(None),
+          "fields": [{ "name": "q", "label": "Produto", "value": "monitor", "required": true, "hint": null, "error": null, "group": null, "kind": { "type": "text" } }] },
+        { "type": "table", "title": "Resultados", "note": null, "rows": rows, "columns": [
+            { "label": "Produto", "numeric": false }, { "label": "Preço", "numeric": true },
+            { "label": "Loja", "numeric": false }, { "label": "Ação", "numeric": false } ] },
+    ] });
+    for (width, height) in [(320, 640), (360, 640), (412, 915)] {
+        browser.emulate(width, height, true, true);
+        browser.open(&format!("{base}/shell"));
+        home(browser);
+        browser.eval(&format!(
+            "(() => {{ const ask = window.fetch, screen = {screen}; \
+             window.fetch = (path, how) => path === '/api/v1/ui/open' ? Promise.resolve(new Response(JSON.stringify(screen))) : ask(path, how); }})()",
+        ));
+        open_window(browser, "app:bookmarks/all");
+        browser.wait_for(
+            "the results",
+            "document.querySelectorAll('.appw .linked-results tbody tr').length === 3",
+        );
+        browser.wait_for("the window at rest", AT_REST);
+        browser.shot(&format!("{width}-app-results"));
+        let sits = browser.eval(
+            "(() => { const all = sel => [...document.querySelectorAll('.appw ' + sel)], box = e => e.getBoundingClientRect(); \
+             const within = e => box(e).left >= 0 && box(e).right <= innerWidth + 1, one = e => box(e).height; \
+             const bar = all('.pbar button'), back = box(document.querySelector('.appw .pe .bk')); \
+             return { rows: all('.linked-results tr :is(th,td), .linked-results .btn').filter(e => e.closest('tbody')).every(within), \
+               still: document.querySelector('.appw .tw').scrollWidth <= document.querySelector('.appw .tw').clientWidth + 1, \
+               action: all('.linked-results .btn').every(b => one(b) >= 44), \
+               search: Math.abs(box(all('.frm input[type=text]')[0]).bottom - box(all('.frm .btn')[0]).bottom) <= 1, \
+               bar: bar.length === 4 && bar.every(b => within(b) && b.scrollWidth <= b.clientWidth + 1 && box(b).left >= back.right), \
+               line: bar.every(b => { const r = document.createRange(); r.selectNodeContents(b); return r.getClientRects().length === 1; }), \
+               headings: all('.linked-results thead th').length === 4 }; })()",
+        );
+        assert_eq!(
+            sits,
+            serde_json::json!({ "rows": true, "still": true, "action": true, "search": true, "bar": true, "line": true, "headings": true }),
+            "at {width}"
+        );
+        assert_eq!(sticking_out(browser), "", "at {width}");
+    }
+    browser.nothing_went_wrong("what an app found");
 }
 
 /// A screen that holds a figure, its answer, a table and a main button, and

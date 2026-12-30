@@ -801,8 +801,8 @@
     }, { passive: true });
   }
   swipe($('#dock'), { up: () => openLauncher($('#dock [data-sys="launcher"]')) });
-  /* the wallpaper, bare or under the groups */
-  for (const ground of [$('#wall'), $('#workspace')]) swipe(ground, { up: () => openLauncher($('#dock [data-sys="launcher"]')), down: () => openSearch($('#dock [data-sys="search"]')) });
+  /* the wallpaper, bare, under the ring round the moon or under the groups */
+  for (const ground of [$('#wall'), $('#ring'), $('#workspace')]) swipe(ground, { up: () => openLauncher($('#dock [data-sys="launcher"]')), down: () => openSearch($('#dock [data-sys="search"]')) });
   if ($('#b-bell')) swipe($('#bar'), { down: () => openBell($('#b-bell')) }, 40);
   /* back: each layer, window or sheet opened is one step of the browser's history */
   let depth = 0, own = 0;
@@ -1832,9 +1832,17 @@
       facts.length > 1 ? h('div', { class: 'par2' }, facts.map(f => h('div', {}, valueOf(f), h('p', { class: 'nt' }, f.label)))) : facts.map(f => valueOf(f, f.label)),
       hero.headline && h('h3', { class: 's' }, hero.headline), hero.eyebrow && h('p', { class: 'nt' }, hero.eyebrow), one && tapes(drawn.figure, win));
     if (said) said.next = resp;
+    /* what was said stays until the figure is at rest; whoever is on one of its tapes stays on that tape */
+    const tapesOf = box => [...box.querySelectorAll('.tps button')];
+    const says = () => {
+      if (!said || said.next !== resp) return;
+      const at = tapesOf(said).indexOf(document.activeElement);
+      said.replaceWith(resp);
+      if (at >= 0 && tapesOf(resp)[at]) tapesOf(resp)[at].focus({ preventScroll: true });
+    };
     const node = h('div', { class: 'scr fr' },
       h('header', { class: 'cab' }, !phone && back, h('h2', { class: 'h' + (bar ? ' vh' : sc.title.length > (phone ? 22 : 14) ? ' long' : '') }, sc.title), bar),
-      figure(drawn, win, win.going || (here && here.target), sc.module, old, () => { if (said && said.next === resp) said.replaceWith(resp); }),
+      figure(drawn, win, win.going || (here && here.target), sc.module, old, says),
       said || resp, foot, trays);
     return one ? passes(node, win) : node;
   }
