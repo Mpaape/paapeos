@@ -783,7 +783,8 @@ button.card:hover,a.card:hover{background:var(--sel)}
 .svt small{display:none;font-size:13px;color:var(--ink2s)}
 .svg.as-list{display:flex;flex-direction:column;gap:2px}
 .svg.as-list .sv{flex-direction:row;justify-content:flex-start;gap:14px;text-align:left;padding:6px 10px}
-.svg.as-list .sv .ic{--s:38px}.svg.as-list .svt small{display:block}.svg.as-list .sv .bdg{left:36px;right:auto}
+.svg.as-list .sv .ic{--s:38px}.svg.as-list .svt small{display:block}
+.svt .svm{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.svg:not(.as-list) .sva{display:none}.svg.as-list .sv .bdg{left:36px;right:auto}
 #os.desktop .sv:hover{background:var(--hover)}
 .sv[aria-pressed="true"]{background:var(--sel)}
 .sfi{width:290px;flex:none;padding:4px 6px 20px 18px}

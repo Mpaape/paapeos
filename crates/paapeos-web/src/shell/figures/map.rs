@@ -609,8 +609,8 @@ fn state_word<'a>(state: Option<Health>, words: &Words<'a>) -> Option<&'a str> {
 
 fn told(run: &Run, words: &Words) -> String {
     match state_word(run.state, words) {
-        Some(state) => format!("{}: {state}", run.name),
-        None => run.name.clone(),
+        Some(state) => format!("{}: {state}", run.told()),
+        None => run.told(),
     }
 }
 

@@ -863,6 +863,9 @@ fn tab_of(tx: &Tx<'_>, module: Module, section: &str) -> String {
     }
 }
 
+/// What parts the names of several machines in an attribute of the page.
+const MACHINES: &str = "|";
+
 /// The folder of the tools: the programs behind the places, by function (the
 /// sections a service's data shows in) and by where they run, as icons or a
 /// list, and one sheet per service with only what the registry knows. A link
@@ -893,13 +896,14 @@ fn services_explorer(tx: &Tx<'_>, input: &PageInput<'_>) -> Html {
             functions.push((id, name, whole.icon.as_str()));
         }
     }
-    let mut machines: Vec<&str> = input
-        .services
-        .iter()
-        .filter_map(|s| s.service.runs_on.as_deref())
-        .collect();
-    machines.sort_unstable();
-    machines.dedup();
+    let nowhere = super::home::Located::default();
+    let located = |key: &str| input.home.located.get(key).unwrap_or(&nowhere);
+    // Those it was found on, else what its operator wrote.
+    let runs_on = |key: &str, word: Option<&str>| -> Option<String> {
+        let machines = &located(key).machines;
+        let found = (!machines.is_empty()).then(|| machines.join(MACHINES));
+        found.or_else(|| word.map(str::to_string))
+    };
     let state = |health: Health| tx.t(&format!("shell.state.{}", health_word(Some(health))));
     let mut sorted: Vec<&ServiceStatus> = input.services.iter().collect();
     sorted.sort_by_key(|s| s.service.name.to_lowercase());
@@ -920,6 +924,32 @@ fn services_explorer(tx: &Tx<'_>, input: &PageInput<'_>) -> Html {
     let links = || {
         let all = input.home.items.iter();
         all.filter(|item| item.is_tool() && item.key.starts_with("web:"))
+    };
+    let mut machines: Vec<String> = Vec::new();
+    for status in input.services {
+        let key = format!("svc:{}", super::home::slug(&status.service.id));
+        machines.extend(runs_on(&key, status.service.runs_on.as_deref()));
+    }
+    machines.extend(links().filter_map(|item| runs_on(&item.key, None)));
+    let mut machines: Vec<&str> = machines
+        .iter()
+        .flat_map(|all| all.split(MACHINES))
+        .collect();
+    machines.sort_unstable();
+    machines.dedup();
+    // The machine and the host, in short, under the name of a tool.
+    let place = |key: &str| {
+        let own = located(key);
+        html! {
+            @if !own.machines.is_empty() || own.address.is_some() {
+                small class="svm" {
+                    (own.machines.join(", "))
+                    @if let Some(address) = &own.address {
+                        span class="sva" { @if !own.machines.is_empty() { " \u{b7} " } (address) }
+                    }
+                }
+            }
+        }
     };
     html! {
         template id="services" {
@@ -961,21 +991,21 @@ fn services_explorer(tx: &Tx<'_>, input: &PageInput<'_>) -> Html {
                             @let info = &status.service;
                             @let fs: Vec<&str> = info.modules.iter().filter_map(|m| section_name(input.sections, *m, lang).map(|s| s.0)).collect();
                             @let mark = super::home::worst(std::iter::once(status.health));
-                            button class="sv" data-svc=(info.id) data-key=(item.key) data-name=(item.name) data-f=(fs.join(" ")) data-m=[info.runs_on.as_deref()]
+                            button class="sv" data-svc=(info.id) data-key=(item.key) data-name=(item.name) data-f=(fs.join(" ")) data-m=[runs_on(&item.key, info.runs_on.as_deref())]
                                 aria-pressed="false" aria-label=(format!("{}{}", item.name, state_label(tx, mark))) {
                                 (tile_of(&icons::for_service(&info.id, &info.name, &info.adapter, &info.capabilities), &item.name)) (badge(mark))
-                                span class="svt" { b { (item.name) } small { (state(status.health)) } }
+                                span class="svt" { b { (item.name) } small { (state(status.health)) } (place(&item.key)) }
                             }
                         }
                         @for item in links() {
                             @let health = item.health.unwrap_or(Health::Unknown);
                             @let mark = super::home::worst(std::iter::once(health));
                             @let (link, _) = href(&item.open);
-                            a class="sv" href=(link) data-key=(item.key) data-name=(item.name) data-f=(of_link(item))
+                            a class="sv" href=(link) data-key=(item.key) data-name=(item.name) data-f=(of_link(item)) data-m=[runs_on(&item.key, None)]
                                 target="_blank" rel="noopener noreferrer"
                                 aria-label=(format!("{}{}, {}", item.name, state_label(tx, mark), tx.t("shell.opens_outside"))) {
                                 (tile_of(&item.icon, &item.name)) (badge(mark))
-                                span class="svt" { b { (item.name) } small { (state(health)) } }
+                                span class="svt" { b { (item.name) } small { (state(health)) } (place(&item.key)) }
                             }
                         }
                     }
@@ -995,13 +1025,27 @@ fn services_explorer(tx: &Tx<'_>, input: &PageInput<'_>) -> Html {
                         p class={ "est est-" (health_word(Some(status.health))) } { i {} (state(status.health)) }
                     }
                 }
-                @if let Some(url) = info.url.as_deref().filter(|u| u.starts_with("http://") || u.starts_with("https://")) {
+                @let address = status.found.address(info.url.as_deref());
+                @if let Some(url) = address {
                     div class="acts" {
                         a class="btn acc" href=(url) target="_blank" rel="noopener noreferrer" { (tx.t("shell.open")) }
                     }
                 }
-                @if let Some(machine) = info.runs_on.as_deref() {
-                    dl class="facts" { div { dt { (tx.t("shell.runs_on")) } dd { (machine) } } }
+                @let machines = &status.found.machines;
+                dl class="facts" {
+                    div {
+                        dt { (tx.t("shell.machine")) }
+                        dd { @if machines.is_empty() { (tx.t("shell.not_known")) } @else { (machines.join(", ")) } }
+                    }
+                    @if let Some(address) = address.and_then(paapeos_core::whereabouts::short) {
+                        div { dt { (tx.t("shell.address")) } dd { (address) } }
+                    } @else if status.found.inside {
+                        div { dt { (tx.t("shell.address")) } dd { (tx.t("security.inside")) } }
+                    }
+                    // What its operator wrote, when it says something else.
+                    @if let Some(word) = info.runs_on.as_deref().filter(|word| !machines.iter().any(|one| one.eq_ignore_ascii_case(word))) {
+                        div { dt { (tx.t("shell.runs_on")) } dd { (word) } }
+                    }
                 }
                 @let shows: Vec<(Module, String)> = info.modules.iter().filter_map(|m| section_name(input.sections, *m, lang).map(|s| (*m, tab_of(tx, *m, s.1)))).collect();
                 @if !shows.is_empty() {

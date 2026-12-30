@@ -22,6 +22,7 @@ fn service(id: &str, adapter: &str, module: Module, url: Option<&str>) -> Servic
             health_url: None,
         },
         health: Health::Up,
+        found: Default::default(),
     }
 }
 
@@ -360,6 +361,7 @@ fn link(name: &str, url: &str, source: AppSource) -> App {
         source,
         health: Health::Up,
         sign_in: None,
+        found: Default::default(),
     }
 }
 
@@ -400,6 +402,41 @@ fn the_same_program_is_told_once() {
         item(&built, "svc:alerts").unwrap().open,
         Open::Url("https://alerts.example.org/".into())
     );
+}
+
+/// What a service answers this server at may be an address of a cluster alone:
+/// its icon opens the host in front of it, and never that address.
+#[test]
+fn an_icon_never_opens_an_address_that_no_browser_reaches() {
+    let inside = "http://wiki.media.svc:3000";
+    let mut wiki = service("wiki", "web", Module::Apps, Some(inside));
+    let of = |one: &ServiceStatus, links: &[App]| {
+        let built = home(std::slice::from_ref(one), links, &Arrangement::default());
+        let open = item(&built, "svc:wiki").unwrap().open.clone();
+        (built, open)
+    };
+    // Nobody knows its door: its own sheet, or the page of the link that is it.
+    assert_eq!(of(&wiki, &[]).1, Open::Service("wiki".into()));
+    let page = "https://pages.example.org/wiki";
+    let same = [link("Wiki", page, AppSource::Declared)];
+    assert_eq!(of(&wiki, &same).1, Open::Url(page.into()));
+    // The link at the door is the same program, whatever it is called.
+    wiki.found.opens = Some("https://wiki.example.org".into());
+    wiki.found.machines = vec!["rack-1".into(), "rack-2".into()];
+    let door = "https://wiki.example.org";
+    let links = [
+        link("Encyclopedia", door, AppSource::Declared),
+        link("Notes", "http://notes.media.svc:80", AppSource::Declared),
+    ];
+    let (built, open) = of(&wiki, &links);
+    assert_eq!(open, Open::Url(door.into()));
+    assert!(item(&built, "web:encyclopedia").is_none());
+    let notes = item(&built, "web:notes").unwrap();
+    assert_eq!(notes.open, Open::Module(Module::Apps));
+    let at = &built.located["svc:wiki"];
+    assert_eq!(at.machines, ["rack-1", "rack-2"]);
+    assert_eq!(at.address.as_deref(), Some("wiki.example.org"));
+    assert_eq!(built.located["web:notes"], Located::default());
 }
 
 #[test]
@@ -643,6 +680,7 @@ fn services_stand_behind_the_group_of_their_module_with_their_logo() {
         source: AppSource::Declared,
         health: Health::Up,
         sign_in: None,
+        found: Default::default(),
     }];
     let built = home(&services, &apps, &Arrangement::default());
     let media = group(&built, "media").unwrap();
@@ -684,6 +722,7 @@ fn a_member_has_a_tile_for_each_service_they_are_served() {
         source: AppSource::Declared,
         health: Health::Up,
         sign_in: None,
+        found: Default::default(),
     };
     // The last two are known by name alone; one of them is a service.
     let apps = [
@@ -756,6 +795,7 @@ fn a_service_of_no_module_goes_where_its_category_says() {
         source: AppSource::Declared,
         health: Health::Up,
         sign_in: None,
+        found: Default::default(),
     };
     for (category, group) in [
         ("mídia", Some("media")),
