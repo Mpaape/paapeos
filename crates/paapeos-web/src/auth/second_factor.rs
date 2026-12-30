@@ -1,15 +1,15 @@
 //! The second factor of the users of this server (ADR 90): who has one, how
 //! it is turned on and off, and the sign-ins that wait for its code.
 
-use super::{holder_in, note, Auth, Given};
+use super::{holder_in, note, Auth, Caller, Given, Via};
 use paapeos_app::passwords::{Holder, PasswordError};
 use paapeos_app::second_factor::{
     Answer, Offer, SecondFactorError, SecondFactors, SignIn, Standing, TurnedOn, With,
 };
-use paapeos_app::sessions::SessionError;
+use paapeos_app::sessions::{FirstDay, SessionError};
 use paapeos_core::apps::Version;
 use paapeos_core::contract::SECOND_FACTOR_CLIENT;
-use paapeos_core::model::{time, Role};
+use paapeos_core::model::{time, Principal, Role};
 use paapeos_core::roster::Person;
 use paapeos_core::session::{SessionKind, SessionRecord};
 use std::collections::HashMap;
@@ -77,17 +77,97 @@ impl Auth {
         }
     }
 
-    /// Shows a key to the user `name` in `session`, whose password was just
-    /// typed there ([`SecondFactors::begin`]).
+    /// Shows a key to the user `name` in `session`, whose password was typed
+    /// there at `typed` ([`SecondFactors::begin`]).
     pub(crate) async fn begin_second_factor(
         &self,
         name: &str,
         session: &str,
+        typed: u64,
     ) -> Result<(), SecondFactorError> {
         let roster = self.roster();
         let who = holder_in(&roster, name).ok_or_else(ended)?;
         let factors = self.factors()?;
-        factors.begin(who, session, time::now_unix()).await
+        factors.begin(who, session, typed, time::now_unix()).await
+    }
+
+    /// The password of the user `name` was typed at `at` to open `session`,
+    /// or chosen in it.
+    pub(crate) fn note_typed(&self, name: &str, session: &str, at: u64) {
+        let roster = self.roster();
+        if let (Some(factors), Some(who)) = (&self.second_factors, holder_in(&roster, name)) {
+            factors.note_typed(who, session, at);
+        }
+    }
+
+    /// When that was, while it lets them turn a second factor on.
+    pub(crate) fn typed_in(&self, name: &str, session: &str) -> Option<u64> {
+        let roster = self.roster();
+        let who = holder_in(&roster, name)?;
+        let factors = self.second_factors.as_ref()?;
+        factors.typed_at(who, session, time::now_unix())
+    }
+
+    /// Whether the two steps of whoever sends a request are on, where they may
+    /// turn them on or off from: not an application of somebody who has no
+    /// password yet, which is no place to choose one. `None` when they may
+    /// not, or the store cannot say.
+    pub(crate) async fn two_steps_of(&self, caller: &Caller) -> Option<bool> {
+        let (who, _) = caller.person_in_session()?;
+        if !self.may_choose_password(who, caller.first_day) {
+            return None;
+        }
+        let has = self.has_password(&who.name)?;
+        if !has && caller.via == Via::Token {
+            return None;
+        }
+        Some(self.second_factor(&who.name).await.ok()?.is_some())
+    }
+
+    /// Whether a key was shown to the user `name` in `session` and their
+    /// password was typed there too long ago.
+    pub(crate) fn second_factor_ran_late(&self, name: &str, session: &str) -> bool {
+        let roster = self.roster();
+        let Some((factors, who)) = self.second_factors.as_ref().zip(holder_in(&roster, name))
+        else {
+            return false;
+        };
+        factors.ran_late(who, session, time::now_unix())
+    }
+
+    /// Whether `principal`, whose session just began, is asked if they turn a
+    /// second factor on: they may, have the password it goes with, have none,
+    /// and never answered. When the store cannot say, nobody is asked.
+    pub(crate) async fn offers_second_factor(
+        &self,
+        principal: &Principal,
+        first_day: Option<FirstDay>,
+    ) -> bool {
+        let may = self.may_choose_password(principal, first_day)
+            && self.has_password(&principal.name) == Some(true);
+        let roster = self.roster();
+        let Some((factors, who)) = self
+            .second_factors
+            .as_ref()
+            .zip(holder_in(&roster, &principal.name))
+            .filter(|_| may)
+        else {
+            return false;
+        };
+        matches!(factors.standing(who).await, Ok(None))
+            && matches!(factors.was_offered(who).await, Ok(false))
+    }
+
+    /// The user `name` answered that question. One that cannot be kept stops
+    /// nothing: they are asked once more.
+    pub(crate) async fn answered_offer(&self, name: &str) {
+        let roster = self.roster();
+        let (Some(factors), Some(who)) = (&self.second_factors, holder_in(&roster, name)) else {
+            return;
+        };
+        if let Err(error) = factors.answered_offer(who, time::now_unix()).await {
+            eprintln!("paapeos-web: that the second factor was offered is not kept: {error}");
+        }
     }
 
     /// The key that `session` is shown, for the app of the user `name`;

@@ -26,8 +26,9 @@ use its [way 2](put-apps-behind-the-same-provider.md#way-2-forward-authenticatio
   `http://` one.
 - Each person has turned on [two-step
   verification](sign-in-on-a-new-device.md#with-a-code-of-an-authenticator-app-too)
-  (the system's menu, **Two-step verification**). An app asks for a code unless
-  you say otherwise.
+  (the system's menu, **Two-step verification**), or does the first time an app asks
+  for a code: it leads there, and opens at the end. An app asks for a code unless you
+  say otherwise.
 - Each person has an address (`accounts`), written by an administrator in
   Settings, **People**, or in the file. Vaultwarden needs it, and it has to be
   the address of their account there:
@@ -242,7 +243,7 @@ opens by itself. Keep a copy of the vault's own recovery code on paper.
 | What is seen | What it is |
 |---|---|
 | "Unknown application" | The client id, or the address the app is sent back to, is not the one declared. They are compared letter by letter: look at `redirect_uri` in the address of that page. |
-| "Two-step verification required" | The person has none. **Turn on** is on the page. |
+| "Two-step verification", with the name of the app | The person has none. **Turn on now** is on the page, and the app opens at the end. |
 | "Access denied" | The rule of `[access]` of the link, service or app does not grant it. |
 | The app says `invalid_client` | The secret is not the same on the two sides. |
 | The app says that discovery failed | It does not reach `public_url`, or does not trust its certificate. |

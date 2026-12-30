@@ -18,7 +18,7 @@ use axum::response::{IntoResponse, Redirect, Response};
 use axum::{Extension, Form, Json};
 use paapeos_app::device_login::SERVER;
 use paapeos_app::device_notices::password_words;
-use paapeos_app::passwords::PasswordError;
+use paapeos_app::passwords::{Checked, PasswordError};
 use paapeos_app::people::Directory;
 use paapeos_app::second_factor::SignIn;
 use paapeos_app::sessions::{FirstDay, SessionError};
@@ -90,10 +90,11 @@ pub(crate) enum Entered {
 
 /// Opens a session for the user whose name and password were typed; for one
 /// who has a second factor, has the sign-in wait for its code.
-async fn open(state: &Shared, typed: Typed<'_>) -> Result<Entered, Refused> {
+pub(crate) async fn open(state: &Shared, typed: Typed<'_>) -> Result<Entered, Refused> {
+    let now = time::now_unix();
     let person = state
         .auth
-        .look_at_password(typed.name, typed.password, typed.place, time::now_unix())
+        .look_at_password(typed.name, typed.password, typed.place, now)
         .await
         .map_err(|error| match error {
             PasswordError::TooMany { wait } => Refused::TooMany(wait),
@@ -127,7 +128,12 @@ async fn open(state: &Shared, typed: Typed<'_>) -> Result<Entered, Refused> {
             .map_err(|_| Refused::Unavailable);
     }
     state.auth.came_in(&person, typed.place, 1);
+    // One that confirms nothing is asked for again (ADR 89).
+    let confirms = !sign_in.password.unproven;
     let (principal, opened) = open_session(state, person, sign_in).await?;
+    if let Some(session) = opened.session().filter(|_| confirms) {
+        state.auth.note_typed(&principal.name, session, now);
+    }
     Ok(Entered::In(principal, opened))
 }
 
@@ -232,7 +238,9 @@ pub(crate) async fn let_in(
 ) -> Response {
     let old = crate::session_cookie(headers);
     state.auth.replace_session(caller, old).await;
-    let to = crate::reach::sent(&landing(state, principal, next));
+    let to = landing(state, principal.clone(), next);
+    let to = second_factor::offered_with(state, cookie, &principal, to).await;
+    let to = crate::reach::sent(&to);
     let opened = [(header::SET_COOKIE, cookie.header())];
     let response = (opened, Redirect::to(&to)).into_response();
     no_longer_waits(state, headers, response).await
@@ -413,8 +421,9 @@ pub(crate) async fn tell_of_password(state: &Shared, name: &str, how: Changed<'_
 
 /// Where a browser that was just let in goes: first to choose a password,
 /// when its user has none, it may, and it goes to their `home`, by any of its
-/// addresses. From then on they need no other device to sign in.
-pub(crate) fn first(
+/// addresses. From then on they need no other device to sign in. Who has one
+/// is offered a second factor there, once.
+pub(crate) async fn first(
     state: &Shared,
     principal: &Principal,
     first_day: Option<FirstDay>,
@@ -426,7 +435,7 @@ pub(crate) fn first(
         Some(false) if may && to == home => {
             format!("{PASSWORD_PATH}?next={}", percent_encode(&to))
         }
-        _ => to,
+        _ => second_factor::offered_first(state, principal, first_day, home, to).await,
     }
 }
 
@@ -516,6 +525,46 @@ pub(crate) struct PasswordForm {
     next: Option<String>,
 }
 
+/// Makes `password` the one of whoever is signed in, who gave the `current`
+/// one when it was asked, and tells them. `false` when they are nobody here.
+pub(crate) async fn chosen(
+    state: &Shared,
+    caller: &Caller,
+    headers: &HeaderMap,
+    peer: sso::Peer,
+    password: &str,
+    current: Option<&Checked>,
+) -> Result<bool, PasswordError> {
+    let Some((principal, session)) = chooser(caller) else {
+        return Ok(false);
+    };
+    let name = &principal.name;
+    let first = state.auth.has_password(name) == Some(false);
+    let now = time::now_unix();
+    let set = state
+        .auth
+        .set_password(name, name, password, Some(session), current)
+        .await?;
+    if !set {
+        return Ok(false);
+    }
+    if first {
+        // Typed here, by whoever turns a second factor on next.
+        state.auth.note_typed(name, session, now);
+    }
+    let user_agent = headers
+        .get(header::USER_AGENT)
+        .and_then(|value| value.to_str().ok())
+        .unwrap_or_default();
+    let how = Changed::Here {
+        first,
+        device: &device_label(user_agent),
+        from: &place_of(state, headers, sso::peer_of(peer)).0,
+    };
+    tell_of_password(state, name, how).await;
+    Ok(true)
+}
+
 /// `POST /password`: takes the new password of whoever is signed in.
 pub(crate) async fn choose_password(
     State(state): State<Shared>,
@@ -549,30 +598,21 @@ pub(crate) async fn choose_password(
         };
     }
     if wrong.is_none() {
-        let set = state
-            .auth
-            .set_password(
-                &principal.name,
-                &principal.name,
-                &form.password,
-                caller.session.as_deref(),
-                current.as_ref(),
-            )
-            .await;
-        match set {
+        let password = &form.password;
+        let set = chosen(&state, &caller, &headers, peer, password, current.as_ref());
+        match set.await {
             Ok(true) => {
-                let user_agent = headers
-                    .get(header::USER_AGENT)
-                    .and_then(|value| value.to_str().ok())
-                    .unwrap_or_default();
-                let how = Changed::Here {
-                    first: how == Choose::First,
-                    device: &device_label(user_agent),
-                    from: &place_of(&state, &headers, sso::peer_of(peer)).0,
-                };
-                tell_of_password(&state, &principal.name, how).await;
                 let home = crate::home_of(&state, &caller);
-                let to = next.filter(|next| next != "/").unwrap_or(home);
+                let to = next.filter(|next| next != "/");
+                let to = to.unwrap_or_else(|| home.clone());
+                let day = caller.first_day;
+                let to = match how {
+                    // The way in goes on: this password was its first half.
+                    Choose::First => {
+                        second_factor::offered_first(&state, principal, day, &home, to).await
+                    }
+                    _ => to,
+                };
                 return Redirect::to(&to).into_response();
             }
             Ok(false) => return none_here(&state, &caller, PASSWORD_PATH),

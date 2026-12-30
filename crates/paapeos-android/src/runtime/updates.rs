@@ -194,7 +194,7 @@ impl State {
     pub(super) fn back(&mut self, webview: &wry::WebView) {
         self.updating = Updating::default();
         match current(&self.session) {
-            Some(open) => self.load_shell(webview, &open.local),
+            Some(open) => self.load_shell(webview, &open.local, false),
             None => self.show(
                 webview,
                 &Screen::Address {

@@ -191,7 +191,7 @@
       full: () => (document.fullscreenElement ? document.exitFullscreen() : document.documentElement.requestFullscreen()),
     };
     $$('[data-switch]', cc).forEach(b => b.addEventListener('click', async () => { try { await does[b.dataset.switch](); } catch { S.toast(T.failed); } press(); }));
-    $$('[data-act]', cc).forEach(b => b.addEventListener('click', () => { S.closeLayer(false); if (b.dataset.act === 'add-device') S.addDevice(from); else S.inviteUser(from); }));
+    $$('[data-act]', cc).forEach(b => b.addEventListener('click', () => { S.closeLayer(false); if (b.dataset.act === 'add-device') S.addDevice(from); else if (b.dataset.act === 'second-factor') S.twoSteps(b.getAttribute('aria-pressed') === 'true'); else S.inviteUser(from); }));
     press();
     box.setAttribute('tabindex', '-1');
     box.focus({ preventScroll: true });

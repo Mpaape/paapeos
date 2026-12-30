@@ -18,11 +18,14 @@
   --control: 56px; --pair: calc(var(--control) * 2 + var(--g3)); --last: 48px; --mark: 44px; --radius: calc(20px * var(--r)); --radius-panel: min(28px, calc(40px * var(--r)));
   --zone: 80px;
   --h: 100vh;
+  /* The height the picture is drawn for: the script keeps it where a keyboard
+     takes a part of the screen. */
+  --sky-h: var(--h);
   --moon-x: 50vw;
   /* How large the picture is, and never so small that it ends on the screen. */
   --crop: 1.06;
 }
-body { --s: max(calc(var(--h) / 941 * var(--crop)), calc(100vw / 900)); }
+body { --s: max(calc(var(--sky-h) / 941 * var(--crop)), calc(100vw / 900)); }
 @supports (height: 100svh) { :root { --h: 100svh; } }
 * { box-sizing: border-box; margin: 0; }
 html { background: var(--bg); }
@@ -148,7 +151,7 @@ b { color: var(--ink); font-weight: 650; }
 /* The key of an authenticator app, its groups apart, and what copies it. */
 .named-line { display: flex; align-items: flex-end; justify-content: space-between; gap: var(--g3); margin-top: var(--g1); }
 .zone > .button { margin-top: var(--g3); }
-.named-line button { display: inline-flex; align-items: center; gap: var(--g2); min-height: 44px; margin-bottom: calc(-1 * var(--g3)); color: var(--link); font-size: 14px; line-height: 20px; font-weight: 650; }
+.named-line button { display: inline-flex; align-items: center; justify-content: flex-end; gap: var(--g2); min-width: 44px; min-height: 44px; margin-bottom: calc(-1 * var(--g3)); color: var(--link); font-size: 14px; line-height: 20px; font-weight: 650; }
 .named-line button:hover { color: var(--ink); }
 .named-line button svg { width: 18px; height: 18px; }
 .named-line + .line { margin-top: var(--g2); }
@@ -156,12 +159,6 @@ b { color: var(--ink); font-weight: 650; }
 .groups span + wbr + span { margin-left: .5em; }
 /* What the applications need stands apart from what was said before it. */
 .zone p + .problem.needs { margin-top: var(--g2); }
-.last:has(details > .well) { align-items: flex-start; }
-/* Ten recovery codes, five beside five, to be read and written down. */
-.recovery code { columns: 2; padding: var(--g3) var(--g4); font-size: 16px; line-height: 28px; text-align: center; white-space: pre-line; }
-.halves { display: grid; grid-template-columns: 1fr 1fr; gap: var(--g3); }
-.halves:has(> :only-child) { grid-template-columns: 1fr; }
-.halves:not(:has(> :not([hidden]))) { display: none; }
 .problem { display: flex; gap: var(--g2); margin-top: var(--g2); padding: 10px var(--g3); border-radius: var(--radius); background: var(--bad-soft); color: var(--ink); font-size: 14px; line-height: 20px; font-weight: 600; }
 .problem svg { width: 18px; height: 18px; margin-top: 1px; color: var(--bad); }
 .row { display: flex; align-items: center; gap: var(--g3); width: 100%; min-height: var(--control); padding: var(--g2) var(--g4); border-radius: var(--radius); background: var(--fill); }
@@ -242,7 +239,7 @@ details code { overflow-wrap: anywhere; font-size: 13px; }
 @media (min-width: 900px) {
   :root { --mark: 64px; --moon-x: 75.625vw; }
   body, .tall, .form { --crop: 1.1; }
-  body { --s: max(calc(var(--h) / 941 * var(--crop)), calc(100vw / 1613)); }
+  body { --s: max(calc(var(--sky-h) / 941 * var(--crop)), calc(100vw / 1613)); }
   .sky::after { background: linear-gradient(90deg, rgb(var(--bg-rgb)/.6), transparent 52%); }
   .gate { justify-content: center; padding: var(--g5) 0 var(--g5) 96px; }
   .column { width: 432px; }
@@ -258,7 +255,7 @@ details code { overflow-wrap: anywhere; font-size: 13px; }
 @media (max-width: 1023px) and (min-width: 900px) { .gate { padding-left: 48px; } }
 @media (max-width: 899px) { .on-computer { display: none !important; } }
 @media (min-width: 900px) { .on-phone { display: none !important; } }
-@media (prefers-reduced-motion: reduce) { .panel, .waits i, .moon.code { animation: none; } }
+@media (prefers-reduced-motion: reduce) { .panel, .waits i, .moon.code, .digits i::after { animation: none !important; } }
 @media (forced-colors: active) { .button, .row, .field input, .typed, .codes button, .chip { border: 1px solid; } }
 
 /* ---- steps, and a picture of the system's own dialog ---- */
@@ -294,6 +291,75 @@ details code { overflow-wrap: anywhere; font-size: 13px; }
 .well > .qr { width: 200px; height: 200px; }
 /* A browser that knows the certificate already goes on before it sees this. */
 @media (prefers-reduced-motion: no-preference) { .base:has([data-probe]) .panel { animation: rise .42s .5s cubic-bezier(.2, .8, .2, 1) backwards; } }
+
+/* ---- turning the second factor on ---- */
+/* How far the path is, above the title. */
+.stage { display: flex; gap: 6px; height: 4px; margin: 0 0 var(--g3); padding: 0; list-style: none; }
+.stage li { width: 28px; height: 4px; border-radius: 2px; background: var(--fill-strong); }
+.stage .was { background: rgb(var(--link-rgb)/.45); }
+.stage .on { background: var(--link); }
+/* What signing in asks for: the password and a code. */
+.pair { display: grid; grid-template-columns: 1fr auto 1fr; align-items: center; gap: var(--g2); margin-top: var(--g3); }
+.pair div { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 6px; min-height: 92px; padding: var(--g2); border-radius: var(--radius); background: var(--fill); box-shadow: inset 0 0 0 1px var(--edge); font-size: 14px; line-height: 18px; font-weight: 650; text-align: center; }
+.pair svg { width: 26px; height: 26px; color: var(--link); }
+.pair b { font-size: 22px; line-height: 26px; font-weight: 800; font-stretch: 112%; letter-spacing: .04em; font-variant-numeric: tabular-nums; }
+.pair > i { color: var(--soft); font-size: 22px; font-style: normal; font-weight: 800; }
+.zone :is(.pair, .sample, .row) + p { margin-top: var(--g3); }
+/* Six places over one field: what is typed, pasted or offered by the keyboard
+   lands whole. Without the script the field is seen. */
+.digits i, .digits u { display: none; }
+.digits.drawn { display: grid; grid-template-columns: repeat(3, 1fr) 6px repeat(3, 1fr); gap: 6px; }
+.digits.drawn input { position: absolute; z-index: 1; inset: 0; padding: 0; opacity: 0; }
+.digits.drawn u { display: block; }
+.digits.drawn i { display: grid; place-items: center; border-radius: calc(14px * var(--r)); background: rgb(var(--ink-rgb)/.07); box-shadow: inset 0 0 0 1.5px var(--edge-line); font-size: 28px; line-height: 1; font-style: normal; font-weight: 800; font-stretch: 112%; font-variant-numeric: tabular-nums; }
+.digits.bad.drawn i { box-shadow: inset 0 0 0 1.5px var(--bad); }
+.digits.drawn input:focus ~ i.at { box-shadow: inset 0 0 0 2px var(--link); }
+.digits.bad.drawn input:focus ~ i.at { box-shadow: inset 0 0 0 2px var(--bad); }
+.digits.drawn input:focus ~ i.at::after { content: ""; width: 2px; height: 26px; border-radius: 1px; background: var(--link); animation: beat 1.2s steps(1, end) infinite; }
+.named-line .label { margin: 0; }
+.named-line + .digits { margin-top: var(--g2); }
+.beside .opens { margin-top: var(--g5); }
+/* Its words take two lines on a narrow telephone: both as long, with the sign
+   beside the first. */
+.opens span { text-wrap: balance; }
+.opens span svg { display: inline; vertical-align: -4px; margin-right: var(--g2); }
+.beside form { margin-top: var(--g5); }
+.beside .on-phone + form .named-line { min-height: 32px; }
+.wide .acts:empty { display: none; }
+.wide .zone:has(+ .acts:empty) { padding-bottom: 0; }
+/* The keyboard takes the lower half of a telephone: the city stays as it was
+   (the script keeps its height), and so does the hour. */
+@media (max-width: 899px) and (max-height: 806px) {
+  .form.wide { --crop: .847; }
+  .form.wide :is(.hour, .day) { display: block; }
+}
+/* What an authenticator app shows. */
+.sample { display: flex; align-items: center; gap: var(--g4); margin-top: var(--g3); padding: var(--g3) var(--g4); border-radius: var(--radius); background: var(--fill); box-shadow: inset 0 0 0 1px var(--edge); }
+.sample .ring { flex: none; width: 36px; height: 36px; border-radius: 50%; background: conic-gradient(var(--link) 0 62%, var(--fill-strong) 0); -webkit-mask: radial-gradient(circle, transparent 11px, #000 12px); mask: radial-gradient(circle, transparent 11px, #000 12px); }
+.sample b { display: block; font-size: 26px; line-height: 30px; font-weight: 800; font-stretch: 112%; letter-spacing: .04em; font-variant-numeric: tabular-nums; }
+.sample small { display: block; color: var(--soft); font-size: 13px; line-height: 18px; }
+/* The recovery codes, each apart, to be read and written down. */
+.kept { display: grid; grid-template-columns: 1fr 1fr; gap: var(--g2); margin: var(--g3) 0 0; padding: 0; list-style: none; }
+.kept li { display: grid; place-items: center; height: 40px; border-radius: calc(12px * var(--r)); background: #04040a; box-shadow: inset 0 0 0 1px var(--edge); color: #d8fbff; font: 500 15px/20px "Cascadia Code", Consolas, "Roboto Mono", monospace; letter-spacing: .04em; }
+.button .after, .button.kept-now .before { display: none; }
+.button.kept-now .after { display: block; }
+.button.kept-now { color: var(--link); }
+.last > span { padding: 14px 0; }
+.last > button { gap: var(--g2); }
+@media (min-width: 900px) {
+  .wide .column { width: 760px; max-width: calc(100vw - 120px); }
+  .beside { display: grid; grid-template-columns: 296px minmax(0, 1fr); gap: var(--g5); align-items: start; margin-top: var(--g3); }
+  .beside > .on-computer .qr { width: 296px; height: 296px; overflow: hidden; border-radius: var(--radius); background: #fff; }
+  .beside .qr svg { width: 100%; height: 100%; }
+  .beside [data-said] > :first-child, .beside [data-said] > .on-phone + p { margin-top: 0; }
+  .beside form { margin-top: var(--g4); }
+  .beside form .button { margin-top: var(--g3); }
+  .beside details { margin-top: var(--g2); }
+  .beside details p { margin-top: 0; font-size: 14px; line-height: 20px; }
+  .beside .line { margin-top: 0; }
+  .wide .acts { display: none; }
+  .wide .zone { padding-bottom: var(--g2); }
+}
 
 /* ---- the page of the applications ---- */
 .applications { --mark: 44px; --moon-x: calc(100vw + 170 * var(--s)); --gap: 32px; --row: 64px; }

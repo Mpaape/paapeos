@@ -327,6 +327,11 @@ async fn a_new_server_lets_its_first_administrator_in_with_its_own_command() {
     let csrf = page.split("name=\"csrf\" value=\"").nth(1).unwrap()[..64].to_string();
     let chosen = [("csrf", csrf.as_str()), ("password", "a long walk home")];
     let (status, to) = phone.send("/password", &chosen).await;
+    let offer = "/second-factor?why=offer&next=/";
+    assert_eq!((status, to.as_str()), (303, offer), "{}", server.log());
+    // Two-step verification goes with it (ADR 90): asked once, and never again.
+    let later = [("csrf", csrf.as_str()), ("step", "later"), ("next", "/")];
+    let (status, to) = phone.send("/second-factor", &later).await;
     assert_eq!((status, to.as_str()), (303, "/"), "{}", server.log());
     let mut tablet = Browser::at(&server, NEARER);
     let typed = [("name", "Ana Lima"), ("password", "a long walk home")];
@@ -892,13 +897,12 @@ async fn a_second_factor_is_written_nowhere_and_the_command_turns_it_off() {
     ];
     let (status, page) = operator.send("/second-factor", &on).await;
     assert_eq!(status, 200, "{page}");
-    let codes = page.split("<code>").nth(1).unwrap();
+    let codes = page.split("<ul class=\"kept\">").nth(1).unwrap();
+    let codes = codes.split("</ul>").next().unwrap();
     let codes: Vec<String> = codes
-        .split("</code>")
-        .next()
-        .unwrap()
-        .lines()
-        .map(str::to_string)
+        .split("<li>")
+        .skip(1)
+        .map(|one| one.trim_end_matches("</li>").to_string())
         .collect();
     assert_eq!(codes.len(), 10);
 

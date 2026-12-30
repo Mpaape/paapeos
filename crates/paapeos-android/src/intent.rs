@@ -69,13 +69,13 @@ pub enum NotStarted {
 }
 
 #[cfg(target_os = "android")]
-pub(crate) use android::start;
+pub(crate) use android::{answers, copied, raise_keyboard, share, start};
 
 #[cfg(target_os = "android")]
 mod android {
     use super::{Intent, NotStarted, Target};
     use jni::errors::Result;
-    use jni::objects::{JObject, JValue};
+    use jni::objects::{JObject, JString, JValue};
     use jni::JNIEnv;
 
     /// `Intent.FLAG_ACTIVITY_NEW_TASK`: another application gets its own
@@ -110,7 +110,178 @@ mod android {
         })
     }
 
+    /// What `call` answers, with whatever Android throws meanwhile ending
+    /// here.
+    fn asked<T>(
+        env: &mut JNIEnv<'_>,
+        call: impl FnOnce(&mut JNIEnv<'_>) -> Result<Option<T>>,
+    ) -> Option<T> {
+        let answer = env.with_local_frame(32, call);
+        if env.exception_check().unwrap_or(false) {
+            let _ = env.exception_clear();
+        }
+        answer.ok().flatten()
+    }
+
+    /// Whether some application on the device answers `intent`; `None` when
+    /// Android does not say. The manifest names what is asked for.
+    pub(crate) fn answers(
+        env: &mut JNIEnv<'_>,
+        activity: &JObject<'_>,
+        intent: &Intent,
+    ) -> Option<bool> {
+        asked(env, |env| {
+            let object = described(env, intent)?;
+            let manager = env
+                .call_method(
+                    activity,
+                    "getPackageManager",
+                    "()Landroid/content/pm/PackageManager;",
+                    &[],
+                )?
+                .l()?;
+            let found = env
+                .call_method(
+                    &object,
+                    "resolveActivity",
+                    "(Landroid/content/pm/PackageManager;)Landroid/content/ComponentName;",
+                    &[JValue::Object(&manager)],
+                )?
+                .l()?;
+            Ok(Some(!found.is_null()))
+        })
+    }
+
+    /// Shows the system's sheet to send `text` to the place its person
+    /// chooses. Whether it was shown.
+    pub(crate) fn share(env: &mut JNIEnv<'_>, activity: &JObject<'_>, shared: &str) -> bool {
+        asked(env, |env| {
+            let object = env.new_object("android/content/Intent", "()V", &[])?;
+            text(env, &object, "setAction", "android.intent.action.SEND")?;
+            text(env, &object, "setType", "text/plain")?;
+            pair(
+                env,
+                &object,
+                "putExtra",
+                "android.intent.extra.TEXT",
+                shared,
+            )?;
+            let nothing = JObject::null();
+            let sheet = env
+                .call_static_method(
+                    "android/content/Intent",
+                    "createChooser",
+                    "(Landroid/content/Intent;Ljava/lang/CharSequence;)Landroid/content/Intent;",
+                    &[JValue::Object(&object), JValue::Object(&nothing)],
+                )?
+                .l()?;
+            env.call_method(
+                activity,
+                "startActivity",
+                "(Landroid/content/Intent;)V",
+                &[JValue::Object(&sheet)],
+            )?;
+            Ok(Some(()))
+        })
+        .is_some()
+    }
+
+    /// `Context.CLIPBOARD_SERVICE` and `Context.INPUT_METHOD_SERVICE`.
+    const CLIPBOARD: &str = "clipboard";
+    const KEYBOARD: &str = "input_method";
+
+    fn service<'e>(
+        env: &mut JNIEnv<'e>,
+        activity: &JObject<'_>,
+        name: &str,
+    ) -> Result<JObject<'e>> {
+        let name = env.new_string(name)?;
+        env.call_method(
+            activity,
+            "getSystemService",
+            "(Ljava/lang/String;)Ljava/lang/Object;",
+            &[JValue::Object(&name)],
+        )?
+        .l()
+    }
+
+    /// The text that was copied last, on this application's screen alone:
+    /// Android gives it to nobody else, and says that it was read.
+    pub(crate) fn copied(env: &mut JNIEnv<'_>, activity: &JObject<'_>) -> Option<String> {
+        asked(env, |env| {
+            let clipboard = service(env, activity, CLIPBOARD)?;
+            let clip = env
+                .call_method(
+                    &clipboard,
+                    "getPrimaryClip",
+                    "()Landroid/content/ClipData;",
+                    &[],
+                )?
+                .l()?;
+            if clip.is_null() {
+                return Ok(None);
+            }
+            let first = env
+                .call_method(
+                    &clip,
+                    "getItemAt",
+                    "(I)Landroid/content/ClipData$Item;",
+                    &[JValue::Int(0)],
+                )?
+                .l()?;
+            let words = env
+                .call_method(
+                    &first,
+                    "coerceToText",
+                    "(Landroid/content/Context;)Ljava/lang/CharSequence;",
+                    &[JValue::Object(activity)],
+                )?
+                .l()?;
+            if words.is_null() {
+                return Ok(None);
+            }
+            let words = env
+                .call_method(&words, "toString", "()Ljava/lang/String;", &[])?
+                .l()?;
+            let words = JString::from(words);
+            let words: String = env.get_string(&words)?.into();
+            Ok(Some(words))
+        })
+    }
+
+    /// Raises the keyboard for the field that has the cursor in `webview`: a
+    /// page alone may not, when nobody touched it since it came back.
+    pub(crate) fn raise_keyboard(
+        env: &mut JNIEnv<'_>,
+        activity: &JObject<'_>,
+        webview: &JObject<'_>,
+    ) {
+        asked(env, |env| {
+            env.call_method(webview, "requestFocus", "()Z", &[])?;
+            let keyboard = service(env, activity, KEYBOARD)?;
+            env.call_method(
+                &keyboard,
+                "showSoftInput",
+                "(Landroid/view/View;I)Z",
+                &[JValue::Object(webview), JValue::Int(0)],
+            )?;
+            Ok(Some(()))
+        });
+    }
+
     fn launch(env: &mut JNIEnv<'_>, activity: &JObject<'_>, intent: &Intent) -> Result<()> {
+        let object = described(env, intent)?;
+        env.call_method(
+            activity,
+            "startActivity",
+            "(Landroid/content/Intent;)V",
+            &[JValue::Object(&object)],
+        )?;
+        Ok(())
+    }
+
+    /// `intent` as Android's own object.
+    fn described<'e>(env: &mut JNIEnv<'e>, intent: &Intent) -> Result<JObject<'e>> {
         let object = env.new_object("android/content/Intent", "()V", &[])?;
         if let Some(address) = &intent.address {
             text(env, &object, "setAction", "android.intent.action.VIEW")?;
@@ -154,13 +325,7 @@ mod android {
         for (name, value) in &intent.extras {
             pair(env, &object, "putExtra", name, value)?;
         }
-        env.call_method(
-            activity,
-            "startActivity",
-            "(Landroid/content/Intent;)V",
-            &[JValue::Object(&object)],
-        )?;
-        Ok(())
+        Ok(object)
     }
 
     /// Calls a method of `Intent` that takes one text.
@@ -226,5 +391,9 @@ mod tests {
             let entry = format!("<package android:name=\"{package}\" />");
             assert!(queries.contains(&entry), "{package}");
         }
+        // Nor does it say whether anything takes the key of a second factor.
+        let scheme = paapeos_desktop::links::AUTHENTICATOR;
+        let entry = format!("<data android:scheme=\"{scheme}\" />");
+        assert!(queries.contains(&entry));
     }
 }

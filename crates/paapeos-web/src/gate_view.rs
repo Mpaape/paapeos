@@ -53,6 +53,9 @@ pub(crate) enum Frame {
     Tall,
     /// As tall as its choices.
     Form,
+    /// The same, with something beside them on a computer; on a telephone it
+    /// stays whole above the keyboard.
+    Wide,
 }
 
 impl Frame {
@@ -64,6 +67,7 @@ impl Frame {
             Frame::Asks => "asks",
             Frame::Tall => "tall",
             Frame::Form => "form",
+            Frame::Wide => "form wide",
         }
     }
 }
@@ -81,9 +85,29 @@ pub(crate) struct Panel<'a> {
     pub(crate) last: Option<Html>,
 }
 
+/// How far a path of several pages is.
+#[derive(Clone, Copy)]
+pub(crate) struct Marks {
+    /// The steps there are.
+    pub(crate) of: usize,
+    /// The one of this page, counted from none.
+    pub(crate) at: usize,
+}
+
 /// The whole page. `refresh` is after how many seconds it loads itself again
 /// where no script runs.
 pub(crate) fn gate(cx: &Ctx, moon: &Moon, refresh: Option<u64>, panel: &Panel) -> Html {
+    gate_at(cx, moon, refresh, None, panel)
+}
+
+/// The same, as one step of several.
+pub(crate) fn gate_at(
+    cx: &Ctx,
+    moon: &Moon,
+    refresh: Option<u64>,
+    marks: Option<Marks>,
+    panel: &Panel,
+) -> Html {
     let body = html! {
         div class="sky" {
             @match moon {
@@ -104,6 +128,17 @@ pub(crate) fn gate(cx: &Ctx, moon: &Moon, refresh: Option<u64>, panel: &Panel) -
             div class="column" {
                 a class="wordmark" href="/" { "paapeOS" }
                 section class="panel" {
+                    @if let Some(marks) = marks {
+                        ol class="stage" aria-hidden="true" {
+                            @for step in 0..marks.of {
+                                li class=[match step.cmp(&marks.at) {
+                                    std::cmp::Ordering::Less => Some("was"),
+                                    std::cmp::Ordering::Equal => Some("on"),
+                                    std::cmp::Ordering::Greater => None,
+                                }] {}
+                            }
+                        }
+                    }
                     @if let Some(href) = &panel.close {
                         div class="heading" {
                             h1 { (panel.title) }
@@ -138,6 +173,16 @@ fn offer(cx: &Ctx) -> Html {
     }
 }
 
+/// How a page of this `class` lies on the screen: the one that asks for a code
+/// on a telephone is what is left of it above the keyboard.
+fn viewport(class: &str) -> &'static str {
+    if class == Frame::Wide.class() {
+        "width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content"
+    } else {
+        "width=device-width, initial-scale=1, viewport-fit=cover"
+    }
+}
+
 /// A page of the city, `class` being what its style needs to know of it.
 pub(crate) fn document(
     cx: &Ctx,
@@ -152,7 +197,7 @@ pub(crate) fn document(
         html lang=(cx.lang.code()) {
             head {
                 meta charset="utf-8";
-                meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover";
+                meta name="viewport" content=(viewport(class));
                 (cx.look.marks())
                 @if let Some(seconds) = refresh {
                     noscript { meta http-equiv="refresh" content=(seconds); }
@@ -1745,11 +1790,30 @@ pub(crate) fn sso_not_confirmed(cx: &Ctx, provider: &str, why: &str, next: &str)
 /// On the way to an application behind the reverse proxy (ADR 85): the page
 /// moves on by itself, and this link does the same.
 pub(crate) fn forward_continuing(cx: &Ctx, app: &str, url: &str) -> Html {
+    continuing_with(cx, app, url, html! {})
+}
+
+/// The same, at the end of turning the second factor on for `app`: that it is
+/// on, and as whom they go on.
+pub(crate) fn continuing_turned_on(cx: &Ctx, app: &str, url: &str, name: &str) -> Html {
+    let on = html! {
+        div class="row fine" {
+            (icon("check"))
+            span {
+                (cx.t("second.codes.on"))
+                small { (cx.t("second.done.as").replace("{name}", name)) }
+            }
+        }
+    };
+    continuing_with(cx, app, url, on)
+}
+
+fn continuing_with(cx: &Ctx, app: &str, url: &str, zone: Html) -> Html {
     let title = cx.t("forward.continuing").replace("{app}", app);
     let acts = html! {
         a class="button" href=(url) rel="noreferrer" { (cx.t("auth.sso_continue")) }
     };
-    notice(cx, &title, html! {}, acts)
+    notice(cx, &title, zone, acts)
 }
 
 /// Signed in as `user`, who is not granted the application `app`.
