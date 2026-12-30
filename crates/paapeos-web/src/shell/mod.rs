@@ -663,6 +663,9 @@ pub(crate) struct FigureQuery {
     network: Option<NetworkTab>,
     #[serde(default)]
     frame: figures::Frame,
+    /// The width and the height of the box a wide one is shown in.
+    w: Option<u32>,
+    h: Option<u32>,
 }
 
 /// A drawing of the home that is asked for by itself.
@@ -676,6 +679,11 @@ enum Part {
 }
 
 impl FigureQuery {
+    /// The box that was told, within what a window can be.
+    fn room(&self) -> Option<(u32, u32)> {
+        Some((self.w?.clamp(560, 2400), self.h?.clamp(320, 1600)))
+    }
+
     fn target(self) -> Option<Target> {
         if let Some(tab) = self.network {
             return Some(Target::Network { tab });
@@ -699,7 +707,8 @@ impl FigureQuery {
 }
 
 /// `GET /shell/figure?module=`, `?app=&screen=&item=`, `?network=` or
-/// `?machine=&measure=`, with `&frame=`: the
+/// `?machine=&measure=`, with `&frame=` and, for a wide one, the box it is
+/// shown in (`&w=&h=`): the
 /// figure of that screen (ADR 88), built for whoever asks and refused as the
 /// screen is. With `?home=ring`, the ring of their home.
 pub(crate) async fn figure(
@@ -720,7 +729,7 @@ pub(crate) async fn figure(
         let name = state::state_of(&state.i18n, lang, &watched);
         return svg(figures::ring(&watched, &name));
     }
-    let frame = asked.frame;
+    let (frame, room) = (asked.frame, asked.room());
     let Some(target) = asked.target() else {
         return no_figure();
     };
@@ -746,6 +755,9 @@ pub(crate) async fn figure(
         // The machines it is one of stand beside it.
         let all = Box::pin(state.service.screen(Module::Infra, &texts)).await;
         return figures::chosen(&screen, &all, machine, &words).map_or_else(no_figure, svg);
+    }
+    if let (figures::Frame::Wide, Some(room)) = (frame, room) {
+        return figures::fitted(&screen, room, &words).map_or_else(no_figure, svg);
     }
     drawn(&screen, frame, &words)
 }

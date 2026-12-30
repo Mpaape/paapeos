@@ -63,7 +63,10 @@
   /* ---------- a window that was made: where it comes from, its controls, its bar ---------- */
   const widths = new ResizeObserver(all => all.forEach(({ target }) => {
     const win = [...W.values()].find(w => w.el === target), roomy = target.clientWidth >= S.ROOMY;
-    if (win && win.roomy !== undefined && win.roomy !== roomy) setTimeout(() => fitted(win), 340);
+    /* a map that was laid out for the room of its box is laid out again for another room */
+    const map = win && target.querySelector('.wb>.fr>.fig.k-map'), room = map && map.room;
+    const moved = room && (Math.abs(map.clientWidth - room[0]) > 16 || Math.abs(map.clientHeight - room[1]) > 16);
+    if (win && ((win.roomy !== undefined && win.roomy !== roomy) || moved)) { clearTimeout(win.fits); win.fits = setTimeout(() => fitted(win), 340); }
     if (win) win.roomy = roomy;
   }));
   S.placed = (win, bar) => {

@@ -120,6 +120,15 @@ pub(crate) fn of(screen: &Screen, frame: Frame, words: &Words) -> Option<String>
     held(screen).map(|figure| paint(figure, frame, words))
 }
 
+/// The wide figure of `screen` for a box of `room`, in the units of the screen
+/// it is shown on. A map is laid out for it; the others are drawn as wide.
+pub(crate) fn fitted(screen: &Screen, room: (u32, u32), words: &Words) -> Option<String> {
+    held(screen).map(|figure| match figure {
+        Figure::Map { spots } => map::paint_in(spots, room, words),
+        other => paint(other, Frame::Wide, words),
+    })
+}
+
 /// The wide figure of one machine beside the others, those of the figure of
 /// `all`: the way from one to the next. Alone, when it is not among them.
 pub(crate) fn chosen(one: &Screen, all: &Screen, machine: &str, words: &Words) -> Option<String> {

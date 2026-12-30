@@ -1528,12 +1528,20 @@
     if (item) of.set('item', item);
     if (measure) of.set('measure', measure);
     if (wide) of.set('frame', 'wide');
-    read('GET', '/shell/figure?' + of).then(r => {
-      const svg = r.status === 200 && new DOMParser().parseFromString(r.said, 'image/svg+xml').documentElement;
-      if (svg && svg.localName === 'svg' && !svg.querySelector('parsererror')) { draw(box, svg, ctx, done); return; }
-      if (!old) box.append(h('p', { class: 'nt' }, b.summary));
-      done(); land();
-    });
+    const roomed = wide && b.figure.kind === 'map';
+    const ask = () => {
+      /* a wide map is laid out for the room its box has: all of it in sight */
+      if (roomed && box.clientWidth) { box.room = [box.clientWidth, box.clientHeight]; of.set('w', box.room[0]); of.set('h', box.room[1]); }
+      read('GET', '/shell/figure?' + of).then(r => {
+        const svg = r.status === 200 && new DOMParser().parseFromString(r.said, 'image/svg+xml').documentElement;
+        if (svg && svg.localName === 'svg' && !svg.querySelector('parsererror')) { draw(box, svg, ctx, done); return; }
+        if (!old) box.append(h('p', { class: 'nt' }, b.summary));
+        done(); land();
+      });
+    };
+    /* the room is known once the box stands in its window */
+    const stands = left => (box.isConnected && box.clientWidth) || !left ? ask() : setTimeout(stands, 30, left - 1);
+    if (roomed) setTimeout(stands, 0, 10); else ask();
     /* what `data-open` names, or the place in `data-target`, over this one and with a way back to the part */
     const press = part => {
       const { open, target: to } = part ? part.dataset : {};
@@ -1863,7 +1871,7 @@
       if (at >= 0 && tapesOf(resp)[at]) tapesOf(resp)[at].focus({ preventScroll: true });
     };
     const node = h('div', { class: 'scr fr' },
-      h('header', { class: 'cab' }, !phone && back, h('h2', { class: 'h' + (bar && win.key !== NET ? ' vh' : sc.title.length > (phone ? 22 : 14) ? ' long' : '') }, bar && win.key === NET ? frame.name : sc.title), bar),
+      h('header', { class: 'cab' }, phone ? win.tile.cloneNode(true) : back, h('h2', { class: 'h' + (bar && win.key !== NET ? ' vh' : sc.title.length > (phone ? 22 : 14) ? ' long' : '') }, bar && win.key === NET ? frame.name : sc.title), bar),
       figure(drawn, win, win.going || (here && here.target), sc.module, old, says),
       said || resp, foot, trays);
     return one ? passes(node, win) : node;
@@ -2065,7 +2073,7 @@
   }
   /* the place of the bar that is shown, or asked for */
   function markBar(win, target) {
-    win.body.querySelectorAll('.pbar button').forEach((b, i) => { const p = (win.places || [])[i]; if (p && target && p.kind === target.kind && p.screen === target.screen && p.tab === target.tab) b.setAttribute('aria-current', 'page'); else b.removeAttribute('aria-current'); });
+    win.el.querySelectorAll('.pbar button').forEach((b, i) => { const p = (win.places || [])[i]; if (p && target && p.kind === target.kind && p.screen === target.screen && p.tab === target.tab) b.setAttribute('aria-current', 'page'); else b.removeAttribute('aria-current'); });
   }
   const wide = win => !S.phone() && !win.el.classList.contains('fw') && win.el.clientWidth >= 900;
   /* the first row of `node` that opens a detail */
@@ -2206,10 +2214,16 @@
     win.el.classList.toggle('fw', (base || v).node.classList.contains('fr'));
     if (base && !base.node.isConnected) win.body.prepend(base.node);
     if (v.over || win.body.firstChild !== v.node || win.body.childNodes.length > 1) area(win).replaceChildren(v.node);
+    // The tabs of the network stand on the line of the title, where a page that scrolls does not take them along.
+    if (win.key === NET && !S.phone()) {
+      const top = (base || v).node, held = win.el.querySelector(':scope>.tb>.pbar'), bar = top.querySelector(':scope>.ph>.pbar');
+      if (held && (bar || held.of !== top)) held.remove();
+      if (bar) { bar.of = top; win.title.after(bar); }
+    }
     // A place that did not come leaves the bar at the one still shown.
     markBar(win, (under(win) || v).target);
     // A tab further on in a bar that slides is brought in sight.
-    const tab = win.key === NET && win.body.querySelector('.pbar [aria-current]');
+    const tab = win.key === NET && win.el.querySelector('.pbar [aria-current]');
     if (tab) tab.parentNode.scrollLeft = tab.offsetLeft - (tab.parentNode.clientWidth - tab.offsetWidth) / 2;
     const head = dress(win, v);
     if (v.over) {
@@ -2545,8 +2559,8 @@
     const win = { key, id: ++made, name, tile, from, within: S.within, views: [] }, phone = S.phone();
     const back = backButton(win);
     const title = h('span', { class: 'tt' });
-    /* on a phone the title is alone, and the way back is under the thumb */
-    const tb = h('div', { class: 'tb' }, phone ? null : tile.cloneNode(true), phone ? null : back, title, phone ? null : h('div', { class: 'ctl2' }, min, half, full, close));
+    /* on a phone the title stands beside the icon of its app, and the way back is under the thumb */
+    const tb = h('div', { class: 'tb' }, tile.cloneNode(true), phone ? null : back, title, phone ? null : h('div', { class: 'ctl2' }, min, half, full, close));
     const body = h('div', { class: 'wb' });
     const read = h('p', { class: 'foot', 'aria-live': 'off', hidden: true });
     const el = h('section', { class: (S.phone() ? 'mapp' : 'win v') + (key.startsWith('app:') || key === NET ? ' appw' : '') + (key === NET ? ' netw' : ''), role: 'dialog', 'aria-label': name, tabindex: '-1' }, phone ? null : h('i', { class: 'gl' }), tb, body, read, phone ? h('div', { class: 'pe' }, back) : null);
