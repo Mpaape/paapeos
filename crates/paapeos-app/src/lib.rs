@@ -501,8 +501,8 @@ pub struct Service {
     /// The applications a reverse proxy asks about, and what is seen of
     /// each (ADR 85).
     sign_in: sign_in::SignInPart,
-    /// The permits to read files' content (ADR 36).
-    file_reads: files::Reads,
+    /// What reading and writing files share over every request (ADR 36, 93).
+    files_part: Arc<files::FilesPart>,
     /// The language of what is written with no reader to ask (`[server]
     /// default_lang`).
     language: Lang,
@@ -647,7 +647,7 @@ impl Service {
             certificates: None,
             security: security::SecurityPart::default(),
             sign_in: sign_in::SignInPart::default(),
-            file_reads: files::Reads::default(),
+            files_part: Arc::default(),
             language: Lang::En,
             access: Arc::default(),
             view: None,
@@ -678,6 +678,7 @@ impl Service {
         self.sends = previous.sends.clone();
         self.played = previous.played.clone();
         self.subtitle_asks = previous.subtitle_asks.clone();
+        self.files_part = previous.files_part.clone();
         self
     }
 

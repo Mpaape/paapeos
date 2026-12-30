@@ -588,7 +588,7 @@ impl Service {
             certificates: root.certificates.clone(),
             security: root.security.for_a_view(),
             sign_in: root.sign_in.for_a_view(),
-            file_reads: root.file_reads.clone(),
+            files_part: root.files_part.clone(),
             view: Some(view),
         }
     }

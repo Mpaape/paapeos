@@ -1,5 +1,7 @@
-//! Files (ADR 36): each person's folders and the folders shared with them,
-//! read only.
+//! Files (ADR 36): each person's folders and the folders shared with them.
+//! What changes them (ADR 93) is in the modules below: `write` (folders,
+//! names, the trash), `upload`, `copy`; `recent` keeps what a person last
+//! did, and `thumbs` makes the small pictures.
 //!
 //! A source is shown only to the person it belongs to, or to one of the
 //! people it is shared with, as [`Asker::owner`] with [`Own::Files`] names
@@ -9,8 +11,19 @@
 //! exactly as one that does not exist.
 //!
 //! Every call to a source runs under the time limit. Reading content holds
-//! one of [`READS_MAX`] permits for as long as the file is read. Nothing
-//! here is cached across callers, logged, audited or published.
+//! one of [`READS_MAX`] permits for as long as the file is read. What is
+//! read is not logged, audited nor published; what a person opened is kept
+//! for them alone, among their recent files.
+
+mod copy;
+mod recent;
+mod thumbs;
+mod upload;
+mod write;
+
+pub use copy::CopyOrder;
+pub use thumbs::Thumb;
+pub use upload::Announced;
 
 use crate::Service;
 use paapeos_core::files::{
@@ -26,33 +39,56 @@ use paapeos_core::Section;
 use std::sync::Arc;
 use std::time::Duration;
 use tokio::sync::{OwnedSemaphorePermit, Semaphore};
+use write::{rights_of, Who};
 
-/// The places to read content and to search, shared by every request of a
-/// server: [`READS_MAX`] in all, [`READS_PER_PERSON`] for one person.
-#[derive(Debug, Clone)]
-pub struct Reads {
-    all: Arc<Semaphore>,
-    people: Arc<std::sync::Mutex<std::collections::HashMap<String, usize>>>,
+/// What the files of a server share over every request.
+#[derive(Debug)]
+pub(crate) struct FilesPart {
+    /// The places to read content and to search.
+    reads: Places,
+    /// The places to write: the parts of uploads, and copies.
+    writes: Places,
+    /// The small pictures made lately, and the places to make them.
+    thumbs: thumbs::Thumbs,
+    /// The uploads a part is being written of, by id.
+    uploading: std::sync::Mutex<std::collections::HashSet<String>>,
+    /// The copies that go on, by operation: whose, and how to stop one.
+    copies: copy::Copies,
+    /// One change of somebody's recent files at a time.
+    recent: tokio::sync::Mutex<()>,
 }
 
-impl Default for Reads {
-    fn default() -> Reads {
-        Reads {
-            all: Arc::new(Semaphore::new(READS_MAX)),
-            people: Arc::default(),
+impl Default for FilesPart {
+    fn default() -> FilesPart {
+        FilesPart {
+            reads: Places::new(READS_MAX, READS_PER_PERSON),
+            writes: Places::new(files::WRITES_MAX, files::WRITES_PER_PERSON),
+            thumbs: thumbs::Thumbs::default(),
+            uploading: std::sync::Mutex::default(),
+            copies: copy::Copies::default(),
+            recent: tokio::sync::Mutex::default(),
         }
     }
 }
 
-/// One place to read, given back when dropped.
+/// The places to do something, shared by every request of a server: so many
+/// in all, and so many for one person.
+#[derive(Debug, Clone)]
+struct Places {
+    all: Arc<Semaphore>,
+    each: usize,
+    people: Arc<std::sync::Mutex<std::collections::HashMap<String, usize>>>,
+}
+
+/// One place, given back when dropped.
 #[derive(Debug)]
-pub struct ReadPlace {
+pub(crate) struct Place {
     _all: OwnedSemaphorePermit,
     people: Arc<std::sync::Mutex<std::collections::HashMap<String, usize>>>,
     person: String,
 }
 
-impl Drop for ReadPlace {
+impl Drop for Place {
     fn drop(&mut self) {
         if let Ok(mut people) = self.people.lock() {
             if let Some(count) = people.get_mut(&self.person) {
@@ -65,19 +101,27 @@ impl Drop for ReadPlace {
     }
 }
 
-impl Reads {
+impl Places {
+    fn new(all: usize, each: usize) -> Places {
+        Places {
+            all: Arc::new(Semaphore::new(all)),
+            each,
+            people: Arc::default(),
+        }
+    }
+
     /// A place for `person`, or `TooMany` when the server's are taken or
-    /// that person holds [`READS_PER_PERSON`] already.
-    fn take(&self, person: &str) -> Result<ReadPlace, FilesRefusal> {
+    /// that person holds all of theirs already.
+    fn take(&self, person: &str) -> Result<Place, FilesRefusal> {
         let too_many = || {
             FilesRefusal::new(
                 FilesRefusalKind::TooMany,
-                "too many files are being read now; try again in a moment",
+                "too many files are being read or written now; try again in a moment",
             )
         };
         let mut people = self.people.lock().map_err(|_| too_many())?;
         let held = people.get(person).copied().unwrap_or(0);
-        if held >= READS_PER_PERSON {
+        if held >= self.each {
             return Err(too_many());
         }
         let all = self
@@ -86,7 +130,7 @@ impl Reads {
             .try_acquire_owned()
             .map_err(|_| too_many())?;
         people.insert(person.to_string(), held + 1);
-        Ok(ReadPlace {
+        Ok(Place {
             _all: all,
             people: self.people.clone(),
             person: person.to_string(),
@@ -98,13 +142,13 @@ impl Reads {
 /// once the read goes [`READ_IDLE_SECONDS`] without a piece asked for.
 #[derive(Debug)]
 struct Held {
-    place: std::sync::Mutex<Option<ReadPlace>>,
+    place: std::sync::Mutex<Option<Place>>,
     last: std::sync::Mutex<tokio::time::Instant>,
 }
 
 impl Held {
     /// Holds `place`, and starts the watch, which ends with the read.
-    fn new(place: ReadPlace) -> Arc<Held> {
+    fn new(place: Place) -> Arc<Held> {
         let held = Arc::new(Held {
             place: std::sync::Mutex::new(Some(place)),
             last: std::sync::Mutex::new(tokio::time::Instant::now()),
@@ -158,10 +202,15 @@ async fn timed<T>(
     }
 }
 
-/// A path the caller sent, checked.
+/// A path the caller sent, checked. What paapeOS keeps for itself in a
+/// source is not theirs to reach.
 fn path_of(text: &str) -> Result<RelPath, FilesRefusal> {
-    RelPath::parse(text)
-        .map_err(|why| FilesRefusal::new(FilesRefusalKind::Invalid, why.to_string()))
+    let path = RelPath::parse(text)
+        .map_err(|why| FilesRefusal::new(FilesRefusalKind::Invalid, why.to_string()))?;
+    if path.components().any(files::is_own) {
+        return Err(FilesRefusal::not_found());
+    }
+    Ok(path)
 }
 
 /// A file opened for the caller: what it is and how it is served, and the
@@ -226,11 +275,11 @@ impl OpenFile {
 
 impl Service {
     /// A place to read for the caller's person.
-    fn read_place(&self, asker: &Asker) -> Result<ReadPlace, FilesRefusal> {
+    fn read_place(&self, asker: &Asker) -> Result<Place, FilesRefusal> {
         let person = asker
             .owner(Own::Files)
             .ok_or_else(FilesRefusal::not_found)?;
-        self.file_reads.take(person)
+        self.files_part.reads.take(person)
     }
 
     /// The sources the caller reads: theirs first, then the shared ones.
@@ -272,7 +321,7 @@ impl Service {
                     service: source.service.clone(),
                     name: source.name.clone(),
                     shared: source.holder.is_shared(),
-                    rights: Vec::new(),
+                    rights: rights_of(asker, source).into_iter().collect(),
                     top,
                 }
             });
@@ -376,6 +425,11 @@ impl Service {
         let Some(size) = item.entry.size.filter(|_| !item.entry.is_folder()) else {
             return Err(FilesRefusal::not_found());
         };
+        if let Some(who) = Who::person(asker) {
+            self.filing()
+                .remember(&who, &source.service, &path, files::RecentAct::Opened)
+                .await;
+        }
         Ok(OpenFile {
             item,
             size,

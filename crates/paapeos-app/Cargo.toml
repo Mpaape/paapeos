@@ -39,6 +39,11 @@ hmac.workspace = true
 argon2 = { version = "0.6", default-features = false, features = ["alloc", "getrandom", "password-hash"] }
 # The codes of an authenticator app, RFC 6238 (ADR 90).
 totp-rs.workspace = true
+# Writing files (ADR 93): ids that sort by when they were made, the small
+# pictures, and a cache of them bounded by its bytes.
+uuid = { version = "1", default-features = false, features = ["std", "v7"] }
+image = { version = "0.25", default-features = false, features = ["gif", "jpeg", "png", "webp"] }
+quick_cache = { version = "1", default-features = false }
 
 [dev-dependencies]
 tempfile.workspace = true

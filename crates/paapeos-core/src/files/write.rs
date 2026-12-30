@@ -396,6 +396,10 @@ pub struct Placed {
     /// its id there.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub replaced: Option<String>,
+    /// How many entries of a folder that was copied are not in the copy: a
+    /// name no path may hold, a link that leads out of the source.
+    #[serde(default, skip_serializing_if = "super::is_zero")]
+    pub left_out: usize,
 }
 
 /// One thing in the trash of a source.
@@ -409,6 +413,9 @@ pub struct Trashed {
     pub entry: Entry,
     /// Who threw it away.
     pub by: String,
+    /// The program that did it for them, when one did.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub program: Option<String>,
     /// When (RFC 3339, UTC).
     pub at: String,
     /// When it is erased for good (RFC 3339, UTC).
