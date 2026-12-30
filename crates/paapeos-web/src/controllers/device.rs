@@ -830,6 +830,7 @@ async fn landing_of(state: &Shared, cookie: &SessionCookie, next: &str) -> Strin
             let to = crate::landing(state, session.principal.clone(), next);
             let first_day = session.first_day;
             crate::controllers::password::first(state, &session.principal, first_day, &home, to)
+                .await
         }
         None => next.to_string(),
     }

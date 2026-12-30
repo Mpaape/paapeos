@@ -10,9 +10,10 @@ use super::sso::{moving_on, peer_of, place, Peer};
 use crate::auth::{Caller, CodeError, Via};
 use crate::controllers::device::from_this_site;
 use crate::controllers::pages::{expired, not_found};
-use crate::controllers::second_factor::tell_of_recovery;
+use crate::controllers::second_factor::{asked_by_an_application, tell_of_recovery};
 use crate::controllers::session::LogoutForm;
 use crate::gate_view::openid as view;
+use crate::gate_view::second_factor::turning::TURNED_ON;
 use crate::gate_view::second_factor::Wrong;
 use crate::{gate_view, page, percent_encode, Shared};
 use axum::extract::rejection::FormRejection;
@@ -40,7 +41,7 @@ const JUST: u64 = 60;
 /// The browser already came round once, from this site.
 const AGAIN: &str = "again";
 /// What this server adds to an address of its own.
-const OURS: [&str; 3] = [AGAIN, "sent", "with"];
+const OURS: [&str; 4] = [AGAIN, "sent", "with", TURNED_ON];
 
 fn sent_with(uri: &Uri) -> Sent {
     Query::<Sent>::try_from_uri(uri).map_or_else(|_| Vec::new(), |Query(sent)| sent)
@@ -291,9 +292,9 @@ impl Visit<'_> {
             return Err(Redirect::to(&to).into_response());
         }
         if second.is_none() {
-            let own = address(paths::AUTHORIZE, sent, &[]);
-            let markup = view::needs_a_second_factor(&self.cx(), app, &own);
-            return Err((StatusCode::FORBIDDEN, page(markup)).into_response());
+            // Turned on there, it comes back to this request.
+            let asks = asked_by_an_application(self.state, self.caller, self.headers, &back);
+            return Err(asks.await);
         }
         let query = back.split_once('?').map_or("", |(_, query)| query);
         let to = format!("{}?{query}", paths::CONFIRM);
@@ -329,7 +330,14 @@ impl Visit<'_> {
         told.extend(asked.state.map(|state| ("state", state)));
         told.push(("iss", self.openid.issuer()));
         let app = asked.client.shown(asked.client_id);
-        Ok(self.go_on(app, &with_query(asked.redirect_uri, &told)))
+        let url = with_query(asked.redirect_uri, &told);
+        if has(sent, TURNED_ON) && with_code {
+            // The end of turning the second factor on, which began here.
+            let name = inside.user.shown();
+            let markup = gate_view::continuing_turned_on(&self.cx(), app, &url, name);
+            return Ok(moving_on(page(markup), &url));
+        }
+        Ok(self.go_on(app, &url))
     }
 
     /// The page where the code is typed, or what comes of the one that was.

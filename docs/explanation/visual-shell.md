@@ -66,8 +66,9 @@ Little information per screen, more one layer at a time:
   stand in. At the right what plays, the state, the control centre, the bell, the day
   and the hour. The bell is drawn only for a person who has a notification centre (a
   person signed in, with events on); nobody else's shell asks for notifications.
-- **The control centre** comes down from the bar: the full screen, adding a device,
-  inviting a user, what plays, the four themes, less motion and no blur. The last two
+- **The control centre** comes down from the bar: the full screen, [two-step
+  verification](../how-to/sign-in-on-a-new-device.md#with-a-code-of-an-authenticator-app-too),
+  adding a device, inviting a user, what plays, the four themes, less motion and no blur. The last two
   are kept by the browser, for that device alone. It has only what does something in a
   browser: there is no volume, no brightness and no radio in it.
 - **The dock** is a drop for all the apps, a capsule and a drop for the search. The

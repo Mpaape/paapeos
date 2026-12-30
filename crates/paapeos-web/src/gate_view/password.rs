@@ -62,7 +62,7 @@ pub(super) fn minutes(seconds: u64) -> String {
     format!("{} min", seconds.div_ceil(60).max(1))
 }
 
-fn said(cx: &Ctx, field: Field, error: &PasswordError) -> String {
+pub(super) fn said(cx: &Ctx, field: Field, error: &PasswordError) -> String {
     match (field, error) {
         (_, PasswordError::TooMany { wait }) => cx
             .t("auth.too_many_attempts")

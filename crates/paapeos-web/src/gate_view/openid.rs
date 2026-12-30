@@ -3,7 +3,6 @@
 
 use super::second_factor::{asks_for, Asked, Wrong};
 use super::{link, notice, sentence};
-use crate::controllers::second_factor::SECOND_FACTOR_PATH;
 use crate::views::Ctx;
 use maud::{html, Html};
 
@@ -23,17 +22,6 @@ pub(crate) fn asks(
         goes_on: "auth.sso_continue",
     };
     asks_for(cx, &asked, recovery, wrong)
-}
-
-/// The application asks for a code, and its person has no app that makes
-/// one. `again` opens the application once more.
-pub(crate) fn needs_a_second_factor(cx: &Ctx, app: &str, again: &str) -> Html {
-    let why = cx.t("openid.needs_why").replace("{app}", app);
-    let acts = html! {
-        (link(SECOND_FACTOR_PATH, cx.t("second.turn_on"), true))
-        (link(again, cx.t("forward.try_again"), false))
-    };
-    notice(cx, cx.t("openid.needs"), sentence(&why), acts)
 }
 
 /// Nobody knows whose request it is; with `app`, it is known, and where it

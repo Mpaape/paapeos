@@ -487,7 +487,7 @@ only the `app` route, and the use case decides what the app may read (see
 | `GET` | `/login/code` | page | public | Asks for the code of the authenticator app after the right password, or for a recovery code (?with=recovery) (ADR 90) |
 | `POST` | `/login/code` | page | public | The code of a sign-in whose password was right (form: code, with): sets the session cookie; same site only |
 | `GET` | `/second-factor` | page | act | Where a signed-in user turns their second factor on and off (ADR 90) |
-| `POST` | `/second-factor` | page | act | A step of turning the second factor of the signed-in user on or off (form: csrf, step = password, on or off, password, code); same site only |
+| `POST` | `/second-factor` | page | act | A step of turning the second factor of the signed-in user on or off (form: csrf, step = begin, later, password, create, prove, on or off, next, username, password, code); same site only |
 | `POST` | `/login/known` | page | public | The browser of a signed-out, remembered session opens it again or forgets it (form: csrf, next, forget); same site only |
 | `POST` | `/logout` | page | act | Sign out form (csrf, forget): a remembered browser is signed out and kept, to come back with one button; `forget`, or any other session, ends it |
 | `GET` | `/sessions` | page | act | Devices: the signed-in sessions the caller may see, to sign out or revoke |
@@ -1120,7 +1120,7 @@ The applications of [`[openid_provider]`](configuration.md#openid_provider) sign
 | Nobody is signed in | To `/login`, and back here; with `prompt=none`, `error=login_required` |
 | A bearer token | `403 {"error":"browser_session_required"}` |
 | They are not granted the application, or are no user of this server | `403`, a page; with `prompt=none`, `error=access_denied` |
-| The application asks for a code, and the last one is older than `ask_again_hours` or `max_age`, or `prompt=login` | To `/openid/confirm`, and back here; `403`, a page, for who has no second factor; with `prompt=none`, `error=login_required` |
+| The application asks for a code, and the last one is older than `ask_again_hours` or `max_age`, or `prompt=login` | To `/openid/confirm`, and back here; `403`, a page that turns it on and comes back here, for who has no second factor; with `prompt=none`, `error=login_required` |
 | Else | Back to the application with `code`, `state` and `iss` |
 
 `POST /openid/token` takes a form with `grant_type=authorization_code`, `code`, `redirect_uri` and `code_verifier`, and the secret in `Authorization: Basic` or as `client_id` and `client_secret`. A code is good for 60 seconds and once; one that comes again ends the token given for it. The answer has `id_token` (RS256, ten minutes), `access_token` (one hour, for `/openid/userinfo` alone), `token_type`, `expires_in` and `scope`. There is no refresh token.

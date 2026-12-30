@@ -78,7 +78,7 @@ verification](sign-in-on-a-new-device.md#with-a-code-of-an-authenticator-app-too
 on, the app asks for the code of your authenticator app next. It may be on this same
 telephone: read the code there and come back within five minutes, also when Android
 ended the app meanwhile. The app needs version 0.19.0: an older one says that the
-password is wrong.
+password is wrong. Off, the app offers it once after you sign in.
 
 The app asks for a password once some user of the server has one. If you have
 none yet, or forgot it, come in one of the ways below and [choose
@@ -234,7 +234,9 @@ Links follow the [desktop client's rules](run-the-desktop-client.md):
 - Any other web or mail address goes to the phone's browser or mail program,
   as does **Continue in the browser** on the page of the verification code.
 - The key of [two-step verification](sign-in-on-a-new-device.md#with-a-code-of-an-authenticator-app-too)
-  goes to the phone's authenticator app.
+  goes to the phone's authenticator app. The recovery codes go to the system's
+  share sheet, and **Paste** takes the code that you copied: six digits, and nothing
+  else that is in the clipboard.
 - Anything else, such as an address with a user name in it or another kind of
   address, is not opened.
 

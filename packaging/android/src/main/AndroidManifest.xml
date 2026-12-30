@@ -10,6 +10,13 @@
         <intent>
             <action android:name="android.media.action.VIDEO_CAPTURE" />
         </intent>
+        <!-- Whether an authenticator app takes the key of two-step
+             verification: src/runtime.rs asks before it is handed over. -->
+        <intent>
+            <action android:name="android.intent.action.VIEW" />
+            <category android:name="android.intent.category.BROWSABLE" />
+            <data android:scheme="otpauth" />
+        </intent>
         <!-- The applications links are handed to: src/video.rs and
              src/streaming.rs. -->
         <package android:name="org.schabi.newpipe" />

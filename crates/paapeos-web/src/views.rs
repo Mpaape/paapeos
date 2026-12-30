@@ -677,8 +677,9 @@ fn this_browser(list: &SessionList) -> Option<&paapeos_core::session::SessionInf
 }
 
 /// The Devices page: the sessions the caller may see, with a button to
-/// sign out of this one and to revoke each other one.
-pub(crate) fn sessions(cx: &Ctx, auth: &Auth, list: &SessionList) -> Html {
+/// sign out of this one and to revoke each other one. `two_steps` is whether
+/// the reader's two-step verification is on, where they may say so.
+pub(crate) fn sessions(cx: &Ctx, auth: &Auth, list: &SessionList, two_steps: Option<bool>) -> Html {
     let title = cx.t("sessions.title");
     let body = html! {
         (page_head(title, None))
@@ -695,8 +696,11 @@ pub(crate) fn sessions(cx: &Ctx, auth: &Auth, list: &SessionList) -> Html {
             @if cx.caller.via == crate::Via::Session {
                 p { a class="button" href="/password" { (icon("key")) span { (cx.t(if has { "password.change" } else { "password.create" })) } } }
             }
-            @if has {
-                p { a class="button" href="/second-factor" { (icon("phone")) span { (cx.t("second.title")) } } }
+            @if has || two_steps.is_some() {
+                p { a class="button" href="/second-factor" { (icon("shield")) span { (cx.t("second.title")) } } }
+            }
+            @if let Some(on) = two_steps {
+                p class="note" { (cx.t(if on { "second.settings.on" } else { "second.settings.off" })) }
             }
         }
         @if let (Some(csrf), Some(here)) = (cx.csrf(), this_browser(list)) {

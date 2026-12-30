@@ -1607,6 +1607,7 @@ fn page_of(states: &[paapeos_core::model::Health], dials: usize) -> String {
         outbox: false,
         devices: None,
         password: None,
+        two_steps: None,
         prefs: json!({}),
         services: &services,
         sections: &sections,

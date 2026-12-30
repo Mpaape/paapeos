@@ -363,7 +363,8 @@ async fn whoever_was_let_in_chooses_a_password_and_needs_nobody_after() {
     }
     let saved = save(GOOD, csrf).await;
     assert_eq!(saved.status, StatusCode::SEE_OTHER, "{}", saved.body);
-    assert_eq!(saved.location(), "/sessions");
+    // On the way home, the question of the second factor (ADR 90), once.
+    assert_eq!(saved.location(), "/second-factor?why=offer&next=/sessions");
     // On another device, alone.
     let entered = types(&server, "10.0.0.9:4000", "ana", GOOD).await;
     assert_eq!(entered.status, StatusCode::SEE_OTHER, "{}", entered.body);

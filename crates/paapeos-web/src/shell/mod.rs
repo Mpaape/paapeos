@@ -28,11 +28,12 @@ mod state;
 pub(crate) mod wallpapers;
 
 use crate::auth::{Caller, Via};
+use crate::controllers::second_factor::offered_first;
 use crate::{AppState, Shared};
 use axum::body::Bytes;
 use axum::extract::{Path, Query, State};
 use axum::http::{header, HeaderMap, StatusCode};
-use axum::response::{IntoResponse, Response};
+use axum::response::{IntoResponse, Redirect, Response};
 use axum::{Extension, Json};
 use maud::{html, Html};
 use paapeos_core::model::{Module, Principal};
@@ -953,14 +954,34 @@ async fn read_home(state: &Shared, caller: &Caller, lang: Lang) -> Read {
     }
 }
 
+#[derive(Deserialize)]
+pub(crate) struct Entered {
+    /// Present on the first page that an application opens once its person
+    /// signed in.
+    entered: Option<String>,
+}
+
 /// `GET /shell`: the shell, drawn from what the API knows for this caller.
 pub(crate) async fn shell_page(
     State(state): State<Shared>,
     Extension(caller): Extension<Caller>,
     headers: HeaderMap,
+    Query(query): Query<Entered>,
 ) -> Response {
     if !enabled(&state) {
         return StatusCode::NOT_FOUND.into_response();
+    }
+    // An application whose person has just signed in: a browser is sent on to
+    // the offer of a second factor by the answer to its form.
+    if let (Some(_), Some(who)) = (&query.entered, &caller.principal) {
+        let home = "/shell";
+        let day = caller.first_day;
+        let own = caller.person_in_session().is_some();
+        let to = match own {
+            true => offered_first(&state, who, day, home, home.to_string()).await,
+            false => home.to_string(),
+        };
+        return Redirect::to(&to).into_response();
     }
     let lang = crate::lang_from(&headers, state.server.default_lang);
     let Read {
@@ -1002,9 +1023,11 @@ pub(crate) async fn shell_page(
         .person_in_session()
         .filter(|(who, _)| state.auth.may_choose_password(who, caller.first_day))
         .and_then(|(who, _)| state.auth.has_password(&who.name));
+    let two_steps = state.auth.two_steps_of(&caller).await;
     let markup = page::render(&page::PageInput {
         devices,
         password,
+        two_steps,
         lang,
         i18n,
         site: &state.server.title,
