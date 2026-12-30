@@ -664,6 +664,8 @@ pub(crate) struct FigureQuery {
     machine: Option<String>,
     measure: Option<String>,
     network: Option<NetworkTab>,
+    /// A section of the system, such as the updates.
+    section: Option<String>,
     #[serde(default)]
     frame: figures::Frame,
     /// The width and the height of the box a wide one is shown in.
@@ -709,8 +711,8 @@ impl FigureQuery {
     }
 }
 
-/// `GET /shell/figure?module=`, `?app=&screen=&item=`, `?network=` or
-/// `?machine=&measure=`, with `&frame=` and, for a wide one, the box it is
+/// `GET /shell/figure?module=`, `?section=`, `?app=&screen=&item=`,
+/// `?network=` or `?machine=&measure=`, with `&frame=` and, for a wide one, the box it is
 /// shown in (`&w=&h=`): the
 /// figure of that screen (ADR 88), built for whoever asks and refused as the
 /// screen is. With `?home=ring`, the ring of their home.
@@ -733,6 +735,17 @@ pub(crate) async fn figure(
         return svg(figures::ring(&watched, &name));
     }
     let (frame, room) = (asked.frame, asked.room());
+    let words = figures::Words {
+        i18n: &state.i18n,
+        lang,
+    };
+    if let (Some(section), None, None) = (&asked.section, &asked.module, &asked.app) {
+        let screen = crate::controllers::personal::section_screen(&state, &caller, lang, section);
+        return match Box::pin(screen).await {
+            Some((_, screen)) => drawn(&screen, frame, &words),
+            None => no_figure(),
+        };
+    }
     let Some(target) = asked.target() else {
         return no_figure();
     };
@@ -749,10 +762,6 @@ pub(crate) async fn figure(
     let place = crate::controllers::pages::place_screen(&state, &caller, &texts, &target);
     let Some((_, screen)) = Box::pin(place).await else {
         return no_figure();
-    };
-    let words = figures::Words {
-        i18n: &state.i18n,
-        lang,
     };
     if let (figures::Frame::Wide, Target::Machine { machine, .. }) = (frame, &target) {
         // The machines it is one of stand beside it.

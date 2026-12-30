@@ -9,15 +9,18 @@ use paapeos_core::exposure::certs::{
     Authority, Constraint, IssuedState, IssuerKind, RenewalStatus, ServedState, System,
 };
 use paapeos_core::exposure::enforce::ApplyAnswer;
-use paapeos_core::exposure::reach::{Finding, Reach, ServiceReach, Status, Unknown};
-use paapeos_core::exposure::{Certificates, Concern, InsideOnly, View};
+use paapeos_core::exposure::reach::{Finding, Reach, Status, Unknown};
+use paapeos_core::exposure::{Certificates, Concern, View};
 use paapeos_core::model::{time, Health, Module};
 use paapeos_core::presentation::ui::{
-    Block, Cell, Choice, Column, Command, Fact, Field, FieldKind, LogLine, Screen, Stream, Target,
-    Tone,
+    Block, Cell, Choice, Column, Command, Field, FieldKind, LogLine, Screen, Stream, Target, Tone,
 };
 use paapeos_core::settings::SettingsPart;
 use serde_json::json;
+
+mod place;
+
+pub use place::overview;
 
 /// Where the authority is downloaded, as the web serves it.
 pub const CERTIFICATE_PATH: &str = "/trust/house.crt";
@@ -166,20 +169,6 @@ pub(super) fn in_cluster(tx: &Texts<'_>, address: &str, alone: bool) -> String {
     tx.t(key).replace("{address}", address)
 }
 
-/// The application of an address of a cluster's own, and what is said of it.
-fn in_cluster_row(tx: &Texts<'_>, one: &InsideOnly) -> Vec<Cell> {
-    vec![
-        Cell::Open {
-            text: one.name.clone(),
-            target: Target::Settings {
-                part: SettingsPart::SignIn,
-                item: None,
-            },
-        },
-        Cell::text(in_cluster(tx, &one.address, one.alone)),
-    ]
-}
-
 fn issued_slug(state: IssuedState) -> &'static str {
     match state {
         IssuedState::Fine => "fine",
@@ -200,194 +189,6 @@ fn status_cell(tx: &Texts<'_>, status: Status) -> Cell {
     Cell::Status {
         health,
         label: tx.t(key),
-    }
-}
-
-/// The Security screen: one sentence, the list, then every service.
-#[must_use]
-pub fn overview(tx: &Texts<'_>, view: &View) -> Screen {
-    let look = view.concerns.len() as u64;
-    let (alone, not_judged): (Vec<&InsideOnly>, Vec<_>) =
-        view.inside.iter().partition(|one| one.alone);
-    let unknown = (view.reach.not_known() + not_judged.len()) as u64;
-    let (headline, health) = if look > 0 {
-        (tx.count("security.look", look), Health::Down)
-    } else if unknown > 0 {
-        (
-            tx.count("security.headline_unknown", unknown),
-            Health::Unknown,
-        )
-    } else if view.reach.services.is_empty() {
-        (tx.t("security.headline_nothing"), Health::Unknown)
-    } else {
-        (tx.t("security.headline_clear"), Health::Up)
-    };
-    let as_declared = view
-        .reach
-        .services
-        .iter()
-        .filter(|s| s.status() == Status::AsDeclared)
-        .count();
-    let opened = view
-        .reach
-        .services
-        .iter()
-        .filter(|s| s.declared != Reach::House)
-        .count();
-    let mut blocks = vec![Block::Hero {
-        eyebrow: tx.t("nav.security"),
-        headline,
-        health,
-        facts: vec![
-            Fact {
-                value: as_declared.to_string(),
-                label: tx.t("security.fact_as_declared"),
-            },
-            Fact {
-                value: opened.to_string(),
-                label: tx.t("security.fact_opened"),
-            },
-            Fact {
-                value: unknown.to_string(),
-                label: tx.t("security.fact_not_known"),
-            },
-        ],
-    }];
-    if !view.concerns.is_empty() {
-        blocks.push(Block::Table {
-            title: tx.t("security.to_look_at"),
-            note: None,
-            columns: vec![
-                Column::text(tx.t("security.what")),
-                Column::text(tx.t("security.why")),
-                Column::text(tx.t("security.correction")),
-            ],
-            rows: view
-                .concerns
-                .iter()
-                .map(|concern| concern_row(tx, view, concern))
-                .collect(),
-        });
-    }
-    if !alone.is_empty() {
-        blocks.push(Block::Table {
-            title: tx.t("security.inside"),
-            note: Some(tx.t("security.inside_note")),
-            columns: vec![
-                Column::text(tx.t("security.what")),
-                Column::text(tx.t("security.why")),
-                Column::text(tx.t("security.correction")),
-            ],
-            rows: alone
-                .iter()
-                .map(|one| {
-                    let mut row = in_cluster_row(tx, one);
-                    row.push(Cell::text(tx.t("security.fix.sign_in_inside")));
-                    row
-                })
-                .collect(),
-        });
-    }
-    let not_known: Vec<&ServiceReach> = view
-        .reach
-        .services
-        .iter()
-        .filter(|s| s.status() == Status::NotKnown)
-        .collect();
-    if !not_known.is_empty() || !not_judged.is_empty() {
-        blocks.push(Block::Table {
-            title: tx.t("security.not_known"),
-            note: Some(tx.t("security.not_known_note")),
-            columns: vec![
-                Column::text(tx.t("security.service")),
-                Column::text(tx.t("security.why")),
-            ],
-            rows: not_known
-                .iter()
-                .map(|s| {
-                    vec![
-                        open_service(s.service.name.clone(), &s.service.id),
-                        Cell::text(
-                            s.unknown
-                                .iter()
-                                .map(|u| unknown_text(tx, u))
-                                .collect::<Vec<_>>()
-                                .join(" "),
-                        ),
-                    ]
-                })
-                .chain(not_judged.iter().map(|one| in_cluster_row(tx, one)))
-                .collect(),
-        });
-    }
-    if view.reach.services.is_empty() {
-        blocks.push(tx.note(
-            tx.t("security.services"),
-            Tone::Empty,
-            "security.no_services",
-        ));
-    } else {
-        blocks.push(Block::Table {
-            title: tx.t("security.services"),
-            note: Some(tx.t("security.services_note")),
-            columns: vec![
-                Column::text(tx.t("security.service")),
-                Column::text(tx.t("security.declared")),
-                Column::text(tx.t("security.observed")),
-                Column::text(tx.t("security.state")),
-            ],
-            rows: view
-                .reach
-                .services
-                .iter()
-                .map(|s| {
-                    vec![
-                        open_service(s.service.name.clone(), &s.service.id),
-                        Cell::text(reach_name(tx, s.declared)),
-                        s.observed
-                            .map_or(Cell::text(tx.t("security.observed_none")), |r| {
-                                Cell::text(reach_name(tx, r))
-                            }),
-                        status_cell(tx, s.status()),
-                    ]
-                })
-                .collect(),
-        });
-    }
-    if view.house.is_empty() {
-        blocks.push(Block::Notice {
-            title: tx.t("security.house"),
-            tone: Tone::NotConfigured,
-            text: tx.t("security.house_missing"),
-            detail: None,
-            code: Some(
-                "[exposure]\nhouse_domains = [\"home.example.org\"]\nhouse_networks = [\"192.0.2.0/24\"]"
-                    .into(),
-            ),
-        });
-    }
-    blocks.push(Block::Table {
-        title: tx.t("security.certificates"),
-        note: None,
-        columns: vec![Column::text(String::new()), Column::text(String::new())],
-        rows: vec![vec![
-            Cell::Open {
-                text: tx.t("security.certificates_open"),
-                target: Target::Settings {
-                    part: SettingsPart::Certificates,
-                    item: None,
-                },
-            },
-            Cell::Open {
-                text: tx.t("trust.title"),
-                target: Target::Trust,
-            },
-        ]],
-    });
-    Screen {
-        module: Module::Security,
-        title: tx.t("nav.security"),
-        blocks,
     }
 }
 
@@ -1276,7 +1077,7 @@ pub fn trust(tx: &Texts<'_>, certificates: &Certificates, system: Option<System>
 #[cfg(test)]
 mod tests {
     use super::*;
-    use paapeos_core::exposure::reach::{Comparison, Subject};
+    use paapeos_core::exposure::reach::{Comparison, ServiceReach, Subject};
     use paapeos_core::exposure::{House, Network};
     use paapeos_core::model::{Principal, Role};
     use paapeos_core::presentation::i18n::{I18n, Lang};
@@ -1327,10 +1128,43 @@ mod tests {
     }
 
     fn headline(screen: &Screen) -> (String, Health) {
-        match &screen.blocks[0] {
+        let hero = screen.blocks.iter().find_map(|block| match block {
             Block::Hero {
                 headline, health, ..
-            } => (headline.clone(), *health),
+            } => Some((headline.clone(), *health)),
+            _ => None,
+        });
+        hero.unwrap()
+    }
+
+    /// The first number of the answer, with its unit.
+    fn number(screen: &Screen) -> String {
+        let hero = screen.blocks.iter().find_map(|block| match block {
+            Block::Hero { facts, .. } => facts.first(),
+            _ => None,
+        });
+        hero.map_or_else(String::new, |fact| format!("{} {}", fact.value, fact.label))
+    }
+
+    /// The rows under `title`.
+    fn under<'a>(screen: &'a Screen, title: &str) -> &'a [paapeos_core::presentation::ui::Card] {
+        let cards = screen.blocks.iter().find_map(|block| match block {
+            Block::Cards {
+                title: own, cards, ..
+            } if own == title => Some(cards.as_slice()),
+            _ => None,
+        });
+        cards.unwrap_or_else(|| panic!("nothing under {title}: {screen:?}"))
+    }
+
+    /// The things of the figure.
+    fn dots(screen: &Screen) -> &[paapeos_core::presentation::figure::Reached] {
+        use paapeos_core::presentation::figure::Figure;
+        match &screen.blocks[0] {
+            Block::Figure {
+                figure: Figure::Reach { things, .. },
+                ..
+            } => things,
             other => panic!("{other:?}"),
         }
     }
@@ -1358,13 +1192,22 @@ mod tests {
                     vec![],
                 )]),
             );
-            assert_eq!(headline(&two), ("2 items to check".into(), Health::Down));
-            // The correction is next to the finding.
-            let Block::Table { rows, .. } = &two.blocks[1] else {
-                panic!("the list");
-            };
-            assert_eq!(rows[0].len(), 3);
-            assert_eq!(rows[0][2], Cell::text("Turn on its sign-in now."));
+            assert_eq!(number(&two), "2 to look at");
+            let (text, health) = headline(&two);
+            assert!(text.starts_with("router: "), "{text}");
+            assert_eq!(health, Health::Degraded);
+            // The correction is with the finding, and a press away.
+            let rows = under(&two, "2 to look at");
+            assert_eq!(rows.len(), 2);
+            assert_eq!(rows[0].lines, ["Turn on its sign-in now."]);
+            assert!(two.blocks.iter().any(|block| matches!(
+                block,
+                Block::Form { command: Command::Open { target }, .. }
+                    if matches!(&**target, Target::SecurityService { service } if service == "router")
+            )));
+            // Nothing of it goes beyond its network: a dot there that asks for
+            // attention, without a beam.
+            assert!(!dots(&two)[0].declared && dots(&two)[0].within.is_none());
             let unknown = overview(
                 tx,
                 &view(vec![service("nas", vec![], vec![Unknown::NoRouteSource])]),
@@ -1372,6 +1215,46 @@ mod tests {
             let (text, health) = headline(&unknown);
             assert_ne!(health, Health::Up, "not known is never drawn as safe");
             assert!(text.contains("not known"), "{text}");
+            assert!(!dots(&unknown)[0].measured);
+            assert_eq!(number(&unknown), "1 not measured");
+        });
+    }
+
+    #[test]
+    fn what_answers_from_further_than_declared_is_said_with_both_reaches() {
+        with(Lang::En, None, |tx| {
+            let mut panel = service(
+                "panel",
+                vec![Finding::PublishedBeyond {
+                    via: "proxy".into(),
+                    name: "panel".into(),
+                    reach: Reach::Internet,
+                }],
+                vec![],
+            );
+            panel.observed = Some(Reach::Internet);
+            let mut files = service("files", vec![], vec![]);
+            (files.declared, files.observed) = (Reach::Vpn, Some(Reach::Vpn));
+            let mut index = service("index", vec![], vec![]);
+            index.service.url = Some("http://index.search.svc.cluster.local:9200".into());
+            index.observed = None;
+            let screen = overview(tx, &view(vec![panel, files, index]));
+            assert_eq!(number(&screen), "1 to look at");
+            assert_eq!(headline(&screen).0, "panel answers to the internet");
+            use paapeos_core::presentation::figure::Extent;
+            let dots = dots(&screen);
+            assert_eq!(dots[0].reach, Extent::Outside);
+            assert_eq!(dots[0].within, Some(Extent::Network));
+            assert_eq!((dots[1].reach, dots[1].within), (Extent::Vpn, None));
+            // An address only the cluster has is no opening on the network.
+            assert_eq!(dots[2].reach, Extent::Server);
+            let row = &under(&screen, "1 to look at")[0];
+            assert_eq!(
+                row.subtitle.as_deref(),
+                Some("answers to the internet · declared: network")
+            );
+            let rows = under(&screen, "2 as declared");
+            assert_eq!(rows[1].value.as_deref(), Some("cluster only"));
         });
     }
 
@@ -1388,6 +1271,91 @@ mod tests {
                 },
             );
             assert_eq!(row[1], Cell::text("Wider than the local names: ::/0"));
+        });
+    }
+
+    #[test]
+    fn a_concern_about_a_certificate_is_one_sentence() {
+        let address = "192.0.2.7:443";
+        for (lang, authority, served) in [
+            (
+                Lang::En,
+                "The server's authority is valid for any site",
+                "192.0.2.7:443 answers with a self-signed certificate",
+            ),
+            (
+                Lang::Es,
+                "La autoridad del servidor vale para cualquier sitio",
+                "192.0.2.7:443 responde con un certificado autofirmado",
+            ),
+            (
+                Lang::Pt,
+                "A autoridade do servidor vale para qualquer site",
+                "192.0.2.7:443 responde com um certificado autoassinado",
+            ),
+        ] {
+            with(lang, None, |tx| {
+                let mut seen = view(vec![service("wiki", vec![], vec![])]);
+                seen.concerns = vec![Concern::Authority {
+                    constraint: Constraint::Missing,
+                }];
+                let screen = overview(tx, &seen);
+                assert_eq!(headline(&screen), (authority.to_string(), Health::Degraded));
+                // Its row says the same, and never the words of a column.
+                let shown = serde_json::to_string(&screen).unwrap();
+                let column = tx.t("security.constraint.missing");
+                assert!(!shown.contains(&column), "{shown}");
+                assert_eq!(
+                    under(&screen, &tx.count("security.count_look", 1))[0]
+                        .subtitle
+                        .as_deref(),
+                    Some(authority)
+                );
+                seen.concerns = vec![Concern::Served {
+                    address: address.into(),
+                    state: ServedState::SelfSigned,
+                }];
+                assert_eq!(headline(&overview(tx, &seen)).0, served);
+            });
+        }
+    }
+
+    #[test]
+    fn an_address_of_a_cluster_alone_has_its_own_rows_and_one_not_judged_is_not_measured() {
+        use paapeos_core::exposure::InsideOnly;
+        with(Lang::En, None, |tx| {
+            let one = |alone| InsideOnly {
+                name: "Player".into(),
+                address: "http://player.media.svc:3000".into(),
+                alone,
+            };
+            let mut seen = view(vec![service("wiki", vec![], vec![])]);
+            seen.inside = vec![one(true)];
+            let screen = overview(tx, &seen);
+            assert_eq!(headline(&screen).1, Health::Up);
+            let [row] = under(&screen, "Only inside the cluster") else {
+                panic!("{screen:?}");
+            };
+            assert_eq!(row.title, "Player");
+            assert!(row.status.is_none());
+            assert_eq!(
+                row.lines[0],
+                "Nothing on the network reaches these addresses."
+            );
+            // Nobody knows whether the network reaches it: it is counted with
+            // what was not measured, and the answer is not that all is well.
+            seen.inside = vec![one(false)];
+            let screen = overview(tx, &seen);
+            assert_eq!(number(&screen), "1 not measured");
+            assert_eq!(headline(&screen).1, Health::Unknown);
+            let [row] = under(&screen, "1 not measured") else {
+                panic!("{screen:?}");
+            };
+            assert_eq!(row.title, "Player");
+            // With no service at all it is still said.
+            seen.reach.services.clear();
+            let screen = overview(tx, &seen);
+            assert_eq!(number(&screen), "1 not measured");
         });
     }
 
@@ -1459,6 +1427,7 @@ mod tests {
         let code = &source[..source.find("#[cfg(test)]").unwrap_or(source.len())];
         let mut keys: Vec<String> = code
             .split('"')
+            .chain(include_str!("security/place.rs").split('"'))
             .filter(|l| {
                 (l.starts_with("security.") || l.starts_with("trust."))
                     && l.chars()
@@ -1532,7 +1501,20 @@ mod tests {
             keys.push(format!("trust.system.{}", system.slug()));
             keys.push(format!("trust.{}.1", system.slug()));
         }
-        keys.retain(|k| !["security.look", "security.headline_unknown"].contains(&k.as_str()));
+        let reaches = ["house", "vpn", "internet"];
+        keys.extend(each("security.to", &reaches));
+        keys.extend(each("security.meant", &reaches));
+        let counted = [
+            "security.look",
+            "security.headline_unknown",
+            "security.count_look",
+            "security.count_unknown",
+            "security.count_declared",
+        ];
+        for key in &counted[2..] {
+            keys.extend(each(key, &["one", "other"]));
+        }
+        keys.retain(|k| !counted.contains(&k.as_str()));
         keys
     }
 

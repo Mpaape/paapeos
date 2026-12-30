@@ -17,6 +17,8 @@ pub(super) const NOW: &str = "#27e3ff";
 pub(super) const WARN: &str = "#ffc24b";
 /// The outline of what is lit.
 pub(super) const RIM: &str = "#ffb3c1";
+/// What is lit, where it is too small for its texture.
+pub(super) const FLAT: &str = "#ff3d63";
 
 /// The ids of one drawing, counted from one: two drawings of the same data
 /// are the same text.

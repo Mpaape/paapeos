@@ -6,25 +6,30 @@ use paapeos_core::apps::{AppState, InstalledApp, Placement};
 use std::collections::BTreeSet;
 
 /// Whether the screen of `section` shows something besides the apps placed in
-/// it: then it is a place of its own, and its one app is inside it.
+/// it: then it is a place of its own, and its one app is inside it. What its
+/// one app shows there does not count when that app has places of its own:
+/// the first of them is where a person goes.
 fn shows_its_own(src: &Sources<'_>, section: &str) -> bool {
     let Some(declared) = src.sections.get(section) else {
         return false;
     };
+    let placed = |app: &&InstalledApp| {
+        app.state == AppState::Enabled && app.manifest.app.section.as_str() == section
+    };
     let widget = |app: &InstalledApp| {
-        app.state == AppState::Enabled
-            && app.manifest.app.section.as_str() == section
-            && app
-                .manifest
-                .widgets
-                .iter()
-                .any(|widget| widget.placement == Placement::Section)
+        let mut widgets = app.manifest.widgets.iter();
+        widgets.any(|widget| widget.placement == Placement::Section)
+    };
+    let mut apps = src.installed.iter().filter(placed);
+    let apps = match (apps.next(), apps.next()) {
+        (Some(only), None) => widget(only) && only.manifest.app.places.is_empty(),
+        (first, second) => first.into_iter().chain(second).chain(apps).any(widget),
     };
     declared.module.is_some()
         || declared.shows.is_some()
         || paapeos_app::domains::LEADS.contains(&section)
         || section == paapeos_core::studio::SECTION
-        || src.installed.iter().any(widget)
+        || apps
 }
 
 /// Whether the files have nothing for who looks: they read no folder, and may
@@ -66,7 +71,13 @@ pub(super) fn one_icon_each(
             }
             [] => {}
             [app] if own && matches!(items[*app].open, Open::Site { .. }) => {}
-            [app] if own => items[*app].stand = Stand::Within(items[at].name.clone()),
+            [app] if own => {
+                items[*app].stand = Stand::Within(items[at].name.clone());
+                // A section that brought no drawing has the one of its app.
+                if matches!(&items[at].icon, Icon::Glyph(name) if name == "apps") {
+                    items[at].icon = items[*app].icon.clone();
+                }
+            }
             [app] => {
                 let name = items[at].name.clone();
                 let called = std::mem::replace(&mut items[*app].name, name);

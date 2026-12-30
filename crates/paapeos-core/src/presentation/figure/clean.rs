@@ -54,6 +54,12 @@ pub const PROVIDERS_MAX: usize = 24;
 pub const DECKS_MAX: usize = 12;
 /// The most days of `ahead`.
 pub const AHEAD_MAX: usize = 14;
+/// The most things of `board`.
+pub const LANES_MAX: usize = 12;
+/// The most steps of `board`.
+pub const LANE_STEPS_MAX: usize = 5;
+/// The most bytes of the note of a thing of `board`.
+pub const NOTE_MAX_BYTES: usize = 48;
 
 const PERCENT_MAX: f64 = 999.0;
 const WEEK: usize = 7;
@@ -275,10 +281,14 @@ impl Figure {
                 devices.retain(|group| !group.devices.is_empty());
             }
             Figure::Day {
+                now,
+                since,
+                program,
                 slots,
                 spans: failed,
-                ..
             } => {
+                *since = since.filter(|since| *since <= *now);
+                program.iter_mut().for_each(name);
                 newest(slots, SLOTS_MAX, |slot| finite(slot).map(amount));
                 spans(failed);
             }
@@ -366,6 +376,8 @@ impl Figure {
                 workers.truncate(WORKERS_MAX);
                 for worker in workers {
                     name(&mut worker.name);
+                    worker.note.iter_mut().for_each(name);
+                    worker.value.iter_mut().for_each(name);
                     worker.step = worker
                         .step
                         .map(|step| step.min(worker.steps.unwrap_or(step)));
@@ -387,6 +399,7 @@ impl Figure {
                 for one in providers {
                     name(&mut one.name);
                     one.amount = amount(one.amount);
+                    one.free = finite(one.free).map(|free| free.clamp(0.0, one.amount));
                 }
             }
             Figure::Decks { decks, ahead } => {
@@ -396,6 +409,18 @@ impl Figure {
                     deck.done = deck.done.min(deck.due);
                 }
                 ahead.truncate(AHEAD_MAX);
+            }
+            Figure::Board { steps, things } => {
+                steps.truncate(LANE_STEPS_MAX);
+                steps.iter_mut().for_each(name);
+                things.truncate(LANES_MAX);
+                for lane in things {
+                    name(&mut lane.name);
+                    if let Some(note) = &mut lane.note {
+                        *note = clean_to(note, NOTE_MAX_BYTES);
+                    }
+                    lane.counts.resize(steps.len(), 0);
+                }
             }
             Figure::Unknown => {}
         }

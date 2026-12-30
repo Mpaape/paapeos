@@ -166,13 +166,20 @@ impl Whole<'_, '_, '_> {
                 .set(self.x, self.y, '▲', self.pen.theme.role(Role::Warn));
             let name = clean(&thing.name);
             let end = self.pen.strong(self.x + 2, self.y, &name, 20);
-            self.muted(end + 2, self.y, &texts.t("tui.reach.open"));
+            let how = match thing.reach {
+                Extent::Outside => "tui.reach.open",
+                _ => "tui.reach.beyond",
+            };
+            self.muted(end + 2, self.y, &texts.t(how));
             self.y += 1;
         }
         let outside = |one: &Reached| one.measured && one.reach == Extent::Outside;
         type Is<'f> = &'f dyn Fn(&Reached) -> bool;
-        let groups: [(&str, Is<'_>); 4] = [
+        let groups: [(&str, Is<'_>); 5] = [
             ("tui.reach.declared", &|one| outside(one) && one.declared),
+            ("tui.reach.vpn", &|one| {
+                one.measured && one.reach == Extent::Vpn && !open(one)
+            }),
             ("tui.reach.network", &|one| {
                 one.measured && one.reach == Extent::Network
             }),

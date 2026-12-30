@@ -531,7 +531,7 @@ async fn a_film_is_searched_asked_for_after_a_question_and_followed_until_it_ope
     );
     let (status, media) = call(lab, Method::GET, "api/v1/ui/media", OPERATOR_TOKEN, None).await;
     assert_eq!(status, 200, "{media}");
-    reads(&media, &["State", "Downloading, 37%"]);
+    reads(&media, &["on their way", "A Film", "Downloading, 37%"]);
     assert!(media.contains("\"media_requests\""), "{media}");
 
     // It arrives, and opens.

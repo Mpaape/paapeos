@@ -1,7 +1,9 @@
 //! The figures of what plays, of what is behind, and of what people, agents
 //! and machines have to do.
 
+use super::super::waited;
 use super::*;
+use paapeos_core::presentation::ui::Named;
 
 impl Whole<'_, '_, '_> {
     pub(super) fn playing(&mut self, figure: &Figure) {
@@ -149,7 +151,7 @@ impl Whole<'_, '_, '_> {
         let high = known().fold(f64::NEG_INFINITY, f64::max);
         let low = known().fold(f64::INFINITY, f64::min);
         if !high.is_finite() {
-            return;
+            return self.only_days(days, named);
         }
         // From nothing when it is what is left of a whole, else a little
         // under the least.
@@ -222,6 +224,34 @@ impl Whole<'_, '_, '_> {
         self.y += u16::from(!named.is_empty());
     }
 
+    /// The bars alone, when nothing else was measured.
+    fn only_days(&mut self, days: &[Option<f64>], named: &[Named]) {
+        if days.is_empty() {
+            return;
+        }
+        let w = self.w.min(count(days.len()).saturating_mul(2)).max(1);
+        let bars = stretched(days, usize::from(w));
+        let style = self.pen.theme.measure(1.0);
+        self.pen
+            .spark(self.x, self.y, &bars, (0.0, largest(days)), style);
+        self.y += 1;
+        let across = f64::from(w) / f64::from(count(days.len()));
+        // The newest first: a name another would lie on is not written.
+        let mut free = self.x + w;
+        for one in named.iter().rev() {
+            let text = clean(&one.text);
+            let wide = count(width(&text));
+            let at = self.x + cells(f64::from(one.at) * across);
+            let x = at.min(free.saturating_sub(wide));
+            if x < self.x || x + wide > free {
+                continue;
+            }
+            self.muted(x, self.y, &text);
+            free = x.saturating_sub(1);
+        }
+        self.y += u16::from(!named.is_empty());
+    }
+
     pub(super) fn workers(&mut self, workers: &[Worker]) {
         let long = names(workers.iter().map(|one| &one.name), 20) + 2;
         for worker in workers {
@@ -245,6 +275,8 @@ impl Whole<'_, '_, '_> {
                 let warn = self.role(Role::Warn);
                 let text = self.look.texts.t("tui.figure.approval");
                 self.pen.text(end + 2, self.y, &text, warn, 30);
+            } else if let Some(value) = &worker.value {
+                self.muted(end + 2, self.y, &clean(value));
             }
             self.y += 1;
         }
@@ -263,7 +295,7 @@ impl Whole<'_, '_, '_> {
             return;
         };
         let w = self.w.saturating_sub(16).min(60);
-        let held: f64 = running.iter().map(|one| one.amount).sum();
+        let held = held(running, providers);
         self.pen
             .bar(self.x, self.y, w, share(held, *capacity), Ink::Along);
         let lang = self.look.texts.lang();
@@ -327,6 +359,50 @@ impl Whole<'_, '_, '_> {
             let text = format::number(self.look.texts.lang(), one.amount);
             self.muted(self.x + long + 26, self.y, &text);
             self.y += 1;
+        }
+    }
+
+    /// One row a thing: its name, what waits for somebody and what failed,
+    /// and what it holds by step, the end first.
+    pub(super) fn board(&mut self, things: &[Lane]) {
+        let long = names(things.iter().map(|lane| &lane.name), 24) + 1;
+        for lane in things {
+            self.thing(1);
+            let sign = waited(lane);
+            self.name(&lane.name, long, sign);
+            if lane.failing > 0 && lane.waiting > 0 {
+                let warn = self.role(Role::Warn);
+                self.pen.set(self.x + long + 2, self.y, '▲', warn);
+            }
+            let x = self.x + long + 4;
+            let w = self.w.saturating_sub(long + 14).min(40);
+            if sign == Sign::Unread {
+                self.pen.meter(x, self.y, w, None, None);
+                self.y += 2;
+                continue;
+            }
+            let whole: u32 = lane.counts.iter().sum();
+            let last = lane.counts.len().saturating_sub(1);
+            let mut from = 0;
+            let mut upto = 0;
+            for (step, held) in lane.counts.iter().enumerate().rev() {
+                upto += held;
+                let to = cells(share(f64::from(upto), f64::from(whole)) * f64::from(w));
+                let (c, style) = if step == last {
+                    ('█', self.pen.theme.measure(1.0))
+                } else if step > 0 {
+                    ('▓', self.pen.theme.measure(0.5))
+                } else {
+                    ('░', self.role(Role::Muted))
+                };
+                for at in from..to {
+                    self.pen.set(x + at, self.y, c, style);
+                }
+                from = from.max(to);
+            }
+            let done = lane.counts.last().copied().unwrap_or(0);
+            self.muted(x + w + 2, self.y, &format!("{done}/{whole}"));
+            self.y += 2;
         }
     }
 

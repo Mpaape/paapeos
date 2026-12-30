@@ -506,8 +506,11 @@ A bar is drawn for two places or more. A screen that `places` does not list is a
 ### `main`
 
 `{"type": "main"}` and nothing more: the `form` directly after it is the
-screen's main button, at most one a screen. A front end keeps it in reach; one
-that does not know the mark draws the form where it stands.
+screen's main button, at most one a screen of an app. A front end keeps it in
+reach; one that does not know the mark draws the form where it stands. A screen
+of the core with a [`figure`](#figure) may mark a second one, a lesser button
+beside it, and one that opens the pages of a program: `cards` of one card with
+nothing but a title and an `action`.
 
 | Front end | Drawing |
 |---|---|
@@ -535,15 +538,16 @@ size or a place, and the blocks after it hold the same content as a list.
 | `links` | Things joined by paths that carry something | `nodes` (`id`, `name`, `role`: `outside`, `router`, `resolver`, `machine` or `service`; `count`, `state`), at most 12; `links` (`from`, `to`, `rate`, `state`); `received`, `sent` (the last hour, a point a minute); `disagree` (ids) |
 | `map` | Where each thing of the network is joined, and what runs on it ([ADR 92](../adr/0092-one-place-each.md)) | `spots`, what one is joined to before it: `id`, `name`, `what` (`outside`, `router`, `switch`, `wireless`, `network`, `machine`, `storage` or `devices`), `to` (an id), `by` (`cable` or `wireless`; absent when nobody told), `label`, `address`, `count`, `state`, `runs` (`name`, `service`, `state`, `address`, the host that opens it; at most 24), `target`; at most 48 |
 | `store` | Pools of room, and the devices under them | `pools` (`name`, `capacity`, `parts`: `name`, `bytes`; `limit`, `before`, `state`), at most 4; `devices` (`machine`, `devices`: `state`, `life` from 0 to 1), at most 64 devices |
-| `day` | The last 24 hours, and what failed in them | `now`; `slots`, one a quarter of an hour, or `null`; `spans` (`name`, `from`, `to`, absent while it lasts, `solved`, `target`), at most 24 |
-| `reach` | Things by how far they can be reached from | `things` (`name`, `reach`: `server`, `network` or `outside`; `declared`, `measured`, `target`), at most 60; `refused` |
+| `day` | The last 24 hours, and what failed in them | `now`; `since`, from when anything is known of them, when that is later than they began; `program`, the kind of program they are of, for its mark; `slots`, one a quarter of an hour, or `null`; `spans` (`name`, `from`, `to`, absent while it lasts, `solved`, `target`), at most 24 |
+| `reach` | Things by how far they can be reached from | `things` (`name`, `reach`: `server`, `network`, `vpn` or `outside`; `within`, the reach declared when the thing answers beyond it; `declared`, `measured`, `target`), at most 60; `refused` |
 | `playing` | A title in play, and what arrives | `title`, `picture`, `where`, `position` from 0 to 1, `left` in minutes; `arriving` (`title`, `picture`, `share`, `target`), at most 4 |
 | `phase` | How much of a set is behind | `total`, `behind`, `urgent`; `job` (`name`, `steps`, `at`, `failed`) |
 | `tasks` | Things a person does today | `tasks` (`name`, `share`, `value`, `mark`), at most 8; `week` (seven days, each the shares of that day, or `null`) |
 | `trace` | A value over days, against a plan or within a range | `points`, `plan`, `range`, `target`, `days`, `whole`, `axis`, `named`, `over`; at most 92 points |
-| `workers` | Agents, and the job each has in hand | `workers` (`name`, `state`, `step`, `steps`, `waits`), at most 6 |
-| `queue` | What a pool is committed to | `capacity`, `running` (`name`, `amount`), `waiting`, `done`, `failed`, `providers` (`name`, `amount`, `accepting`) |
+| `workers` | Agents, and the job each has in hand | `workers` (`name`, `state`, `step`, `steps`, `waits`, `note`: what it is there for, `value`: how it is, in words, `opens`: whether its row leads to its own pages), at most 6 |
+| `queue` | What a pool is committed to | `capacity`, `running` (`name`, `amount`), `waiting`, `done`, `failed`, `providers` (`name`, `amount`, `free`, `accepting`) |
 | `decks` | Sets of things due today, and how far each was done | `decks` (`name`, `due`, `done`), `ahead` (counts of the next days) |
+| `board` | Things by the steps that what they hold is in, and what of it waits for somebody | `steps` (at most 5 names, the last one the end); `things` (`name`, `note` of at most 48 bytes, `counts`, one a step, `waiting`, `failing`, `state`, `target`), at most 12 |
 
 A `state` is a [`Health`](#health), left out when in order. Every optional member
 is left out when it is not known: never a zero. The server cleans each figure
@@ -565,8 +569,10 @@ bytes, and a picture is a path on this server.
 | TUI, and `paapeos status` on a terminal | In cells, every kind ([design](../explanation/tui-design.md#a-screen)): the `hero` as its answer over it, the other blocks one key behind, in the list. |
 | Text, television, and a kind a front end does not know | The other blocks. |
 
-No screen of this version has one yet. The server draws it as SVG at
-[`GET /shell/figure`](api.md), today as the empty place of the figure.
+The server draws it as SVG at [`GET /shell/figure`](api.md). One with nothing in
+it is drawn hollow and dashed; with a `hero` of health `down`, with the cut and
+the "×" of what does not answer. The `hero` has then no fact, and the notices
+after it say what is missing, or what the program answered.
 
 ### `days`
 
@@ -694,7 +700,7 @@ present (use `[]`); the `Option` fields may be `null` or left out.
 | `action` | `Option<Action>` | A button inside the card. |
 | `command` | `Option<CardCommand>` | A button beside the card that asks for something about it: `{ "label": String, "command": Command }`, drawn and confirmed as a `command` cell. Left out when there is none; the terminal interface draws the card alone, and an app's card loses it. |
 | `image` | `Option<String>` | A picture of what the card is about: a path on this server, such as `/api/v1/games/games/7/cover`, never another site's address. A front end ignores anything else (`Card::own_image`), and draws a card without one as before. |
-| `icon` | `Option<String>` | Of a [row](#cards): one of the [names below](#the-icons-of-a-row), drawn before the title. Left out when there is none, as the three that follow. |
+| `icon` | `Option<String>` | Of a [row](#cards): one of the [names below](#the-icons-of-a-row), drawn before the title; the core also names the kind of a program there, whose own mark a front end that has it draws. Left out when there is none, as the three that follow. |
 | `mark` | `Option<Mark>` | Of a row: `"todo"`, `"done"`, `"active"` or `"waiting"`, the state of something a person does, in the place of the icon. The front end writes its name. |
 | `value` | `Option<String>` | Of a row: its number or word, at the end, at most 48 bytes. |
 | `picture` | `Option<Picture>` | A picture an app shows, with its words ([`Picture`](#picture)). Left out when there is none. |

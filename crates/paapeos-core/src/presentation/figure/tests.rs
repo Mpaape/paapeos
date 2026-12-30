@@ -34,13 +34,15 @@ fn every_kind() -> Vec<Value> {
                         "parts": [{ "name": "Media", "bytes": 12_400 }], "state": "up" }],
             "devices": [{ "machine": "gama",
                           "devices": [{ "life": 0.7 }, { "state": "degraded", "life": 0.12 }] }] }),
-        json!({ "kind": "day", "now": 1_800_000_000, "slots": [14.0, null], "spans": [
+        json!({ "kind": "day", "now": 1_800_000_000, "since": 1_799_940_000, "program": "vault", "slots": [14.0, null], "spans": [
             { "name": "Panel", "from": 1_799_950_000, "to": 1_799_951_620, "solved": true },
             { "name": "Photos", "from": 1_799_986_800, "solved": false, "target": infra }] }),
         json!({ "kind": "reach", "refused": [3, 0, 9], "things": [
             { "name": "panel", "reach": "outside", "declared": false, "measured": true,
               "target": infra },
-            { "name": "vault", "reach": "server", "declared": true, "measured": false }] }),
+            { "name": "vault", "reach": "server", "declared": true, "measured": false },
+            { "name": "files", "reach": "vpn", "within": "network", "declared": false,
+              "measured": true }] }),
         json!({ "kind": "playing", "title": "Low Tide", "picture": "/api/v1/x", "where": "TV",
             "position": 0.58, "left": 48,
             "arriving": [{ "title": "Line 9", "picture": "/api/v1/y", "share": 0.72 }] }),
@@ -55,12 +57,18 @@ fn every_kind() -> Vec<Value> {
             "named": [{ "at": 1, "text": "Rent" }], "over": "Leisure" }),
         json!({ "kind": "workers", "workers": [
             { "name": "Builder", "step": 1, "steps": 4, "waits": false },
-            { "name": "Reviewer", "state": "degraded", "waits": true }] }),
+            { "name": "Reviewer", "state": "degraded", "waits": true, "note": "Reads changes",
+              "value": "1 of 2 up", "opens": true }] }),
         json!({ "kind": "queue", "capacity": 29.0, "waiting": 2, "done": 5, "failed": 0,
             "running": [{ "name": "copy", "amount": 2.5 }],
-            "providers": [{ "name": "alfa", "amount": 8.0, "accepting": true }] }),
+            "providers": [{ "name": "alfa", "amount": 8.0, "free": 5.5, "accepting": true }] }),
         json!({ "kind": "decks", "decks": [{ "name": "Networks", "due": 8, "done": 5 }],
             "ahead": [38, 22] }),
+        json!({ "kind": "board", "steps": ["To do", "In progress", "Done"], "things": [
+            { "name": "ana/site", "note": "0.4", "counts": [6, 3, 12], "waiting": 2, "failing": 1,
+              "target": infra },
+            { "name": "ana/lab", "counts": [0, 0, 0], "waiting": 0, "failing": 0,
+              "state": "unknown" }] }),
     ]
 }
 
@@ -80,7 +88,7 @@ fn figure_round_trips_and_is_additive() {
         kinds.push(written["kind"].as_str().unwrap().to_string());
     }
     kinds.dedup();
-    assert_eq!(kinds.len(), 14);
+    assert_eq!(kinds.len(), 15);
     // What a newer server says is no error.
     let newer = json!({ "type": "figure", "summary": "s", "figure": { "kind": "x", "y": [1] } });
     assert!(matches!(
@@ -245,14 +253,18 @@ fn a_path_to_nowhere_a_picture_of_another_site_and_an_old_point_are_dropped() {
     };
     let mut spans = vec![span(1, None)];
     spans.extend((2..40).map(|from| span(from, Some(from + 1))));
-    let Figure::Day { spans, .. } = (Figure::Day {
+    let Figure::Day { spans, since, .. } = (Figure::Day {
         now: 100,
+        // After the day's end nothing of it is known yet.
+        since: Some(101),
+        program: None,
         slots: Vec::new(),
         spans,
     })
     .clean() else {
         panic!("day")
     };
+    assert_eq!(since, None);
     // The one that lasts stays though it is the oldest.
     assert_eq!(
         (spans.len(), spans[0].from, spans[1].from),
@@ -326,4 +338,57 @@ fn a_map_is_a_tree_without_a_loop() {
     let to: Vec<Option<&str>> = spots.iter().map(|spot| spot.to.as_deref()).collect();
     assert_eq!(&to[..4], [None, Some("0"), None, Some("2")]);
     assert!(spots.iter().all(|spot| spot.runs.len() == RUNS_MAX));
+}
+
+#[test]
+fn a_board_has_a_count_a_step_and_short_notes() {
+    let lane = Lane {
+        name: "ana/site".into(),
+        note: Some("n".repeat(200)),
+        counts: vec![1; 9],
+        waiting: 2,
+        failing: 0,
+        state: None,
+        target: None,
+    };
+    let short = Lane {
+        note: None,
+        counts: Vec::new(),
+        ..lane.clone()
+    };
+    let mut things = vec![lane; LANES_MAX + 3];
+    things[1] = short;
+    let Figure::Board { steps, things } = (Figure::Board {
+        steps: vec!["step".into(); 9],
+        things,
+    })
+    .clean() else {
+        panic!("a board")
+    };
+    assert_eq!((steps.len(), things.len()), (LANE_STEPS_MAX, LANES_MAX));
+    assert!(things
+        .iter()
+        .all(|lane| lane.counts.len() == LANE_STEPS_MAX));
+    assert!(things[0].note.as_ref().unwrap().len() <= NOTE_MAX_BYTES);
+    assert_eq!(things[1].counts, [0; LANE_STEPS_MAX]);
+}
+
+#[test]
+fn a_figure_with_nothing_in_it_is_bare() {
+    for bare in [
+        json!({ "kind": "load", "measure": "Stored" }),
+        json!({ "kind": "day", "now": 0, "spans": [] }),
+        json!({ "kind": "playing" }),
+        json!({ "kind": "trace", "points": [] }),
+        json!({ "kind": "workers", "workers": [] }),
+        json!({ "kind": "decks", "decks": [] }),
+        json!({ "kind": "board", "steps": [], "things": [] }),
+    ] {
+        let figure: Figure = serde_json::from_value(bare.clone()).unwrap();
+        assert!(figure.is_bare(), "{bare}");
+    }
+    for held in every_kind() {
+        let figure: Figure = serde_json::from_value(held.clone()).unwrap();
+        assert!(!figure.is_bare(), "{held}");
+    }
 }

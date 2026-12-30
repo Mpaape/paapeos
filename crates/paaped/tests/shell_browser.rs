@@ -2077,12 +2077,25 @@ fn walk_blocks(browser: &mut Browser, base: &str, token: &str) {
     open_window(browser, "module:pool");
     browser.wait_for(
         "the pool's machines and when they were read",
-        "document.querySelector('#wins .win.on .wb td button') && !document.querySelector('#wins .win.on .foot').hidden",
+        "document.querySelector('#wins .win.on .tray .rw') && !document.querySelector('#wins .win.on .foot').hidden",
     );
-    let buttons = "[...document.querySelectorAll('#wins .win.on .wb td button')].map(b => b.textContent).join()";
-    let before = browser.eval(buttons);
-    // Wider than its window, and scrolled: it stays where it was.
-    browser.eval("document.styleSheets[0].insertRule('#wins .tw table { width: 3000px }'); document.querySelector('#wins .win.on .tw').scrollLeft = 120");
+    let rows = "[...document.querySelectorAll('#wins .win.on .tray .rw')].map(row => row.textContent.replace(/[0-9]+[a-z]+ ago/, '')).join()";
+    let before = browser.eval(rows);
+    // Longer than its sheet, and scrolled: it stays where it was.
+    browser.eval("document.styleSheets[0].insertRule('#wins .tray .pb { flex: none; height: 90px; overflow: auto }'); document.querySelector('#wins .win.on .tray .pb').scrollTop = 40");
+    // So does a table wider than its window, in another one.
+    browser.eval(
+        "(() => { const real = window.fetch; window.read = 'before'; \
+         const wide = () => ({ title: 'Wide', blocks: [{ type: 'table', title: '', columns: [{ label: 'What' }], rows: [[{ type: 'text', text: window.read }]] }] }); \
+         window.fetch = (path, options) => String(path).endsWith('/sections/home/screen') \
+           ? Promise.resolve(new Response(JSON.stringify(wide()), { headers: { 'content-type': 'application/json' } })) : real(path, options); })()",
+    );
+    open_window(browser, "section:home");
+    browser.wait_for(
+        "the wide table",
+        "document.querySelector('#wins .win.on .tw')",
+    );
+    browser.eval("document.styleSheets[0].insertRule('#wins .tw table { width: 3000px }'); document.querySelector('#wins .win.on .tw').scrollLeft = 120; window.read = 'after'");
     let machine = ask(browser, "GET", "/api/v1/pool/machines", "undefined");
     let first = &machine["machines"][0];
     let id = first["id"]
@@ -2103,7 +2116,17 @@ fn walk_blocks(browser: &mut Browser, base: &str, token: &str) {
     browser.click("the pool's icon", "#dock .di[data-key='m:pool']");
     browser.wait_for(
         "the change made behind the window",
-        &format!("{buttons} !== {before}"),
+        &format!("{rows} !== {before}"),
+    );
+    assert_eq!(
+        browser.eval("document.querySelector('#wins .win.on .tray .pb').scrollTop"),
+        40,
+        "a list read again lost its place"
+    );
+    browser.click("the wide window's icon", "#dock .di[data-key='s:home']");
+    browser.wait_for(
+        "the table read again",
+        "document.querySelector('#wins .win.on .tw').textContent.includes('after')",
     );
     assert_eq!(
         browser.eval("document.querySelector('#wins .win.on .tw').scrollLeft"),
@@ -3152,6 +3175,7 @@ fn the_shell_walks_without_an_error_at_a_desktops_and_a_phones_size() {
     walk_places(&mut browser, &lab.url);
     walk_results(&mut browser, &lab.url);
     walk_figure(&mut browser, &lab.url);
+    walk_inside(&mut browser, &lab.url);
     walk_home(&mut browser, &lab.url);
 }
 
@@ -3439,7 +3463,7 @@ fn screen_with_a_figure(facts: &serde_json::Value) -> serde_json::Value {
         { "type": "places", "app": "checks", "name": "Verificações", "icon": "apps", "section": "apps",
           "places": [{ "title": "Hoje", "target": place, "current": true }] },
         { "type": "figure", "summary": "Fotos não responde há 3 horas e 40 minutos.",
-          "figure": { "kind": "day", "now": 1, "spans": [] } },
+          "figure": { "kind": "reach", "things": [] } },
         { "type": "hero", "eyebrow": "Sem resposta desde 18:36. As outras 21 respondem.",
           "headline": "Fotos não responde", "health": "down", "facts": facts },
         { "type": "table", "title": "Máquinas", "note": null,
@@ -3688,6 +3712,180 @@ fn walk_home(browser: &mut Browser, base: &str) {
 
 /// Nothing on the page moves.
 const AT_REST: &str = "document.getAnimations().every(a => a.playState !== 'running' || a.effect.getComputedTiming().iterations === Infinity)";
+
+/// A place of an app that is not begun, and the repositories of the code: what
+/// the shell makes of the blocks of each (ADR 88), on a computer and a phone.
+fn walk_inside(browser: &mut Browser, base: &str) {
+    let field = |name: &str, kind: serde_json::Value, required: bool| {
+        serde_json::json!({ "name": name, "label": name, "kind": kind, "required": required,
+            "value": "", "hint": null, "error": null })
+    };
+    let text = || serde_json::json!({ "type": "text" });
+    let how = serde_json::json!({ "type": "choice", "options": [
+        { "value": "a", "label": "Todos os dias" }, { "value": "b", "label": "Dias" }] });
+    let unbegun = serde_json::json!({ "module": "apps", "title": "Metas", "blocks": [
+        { "type": "notice", "title": "", "tone": "empty", "text": "Nenhuma missão ainda.",
+          "detail": "Beber água, ler, caminhar.", "code": null },
+        { "type": "form", "title": "A primeira missão", "note": null, "error": null,
+          "submit": "Criar a primeira missão", "command": { "action": "call", "id": "goals" },
+          "fields": [field("nome", text(), true), field("como", how, false),
+              field("quais", text(), false), field("vezes", text(), false)] },
+    ] });
+    let rows = |title: &str, names: &[&str]| {
+        let cards: Vec<_> = names
+            .iter()
+            .map(|name| {
+                serde_json::json!({ "title": format!("ana/{name}"), "icon": "code",
+                    "eyebrow": "2 abertas", "value": "há 3 h", "lines": [], "meters": [],
+                    "url": format!("https://git.example.org/ana/{name}") })
+            })
+            .collect();
+        serde_json::json!({ "type": "cards", "title": title, "style": "row", "cards": cards })
+    };
+    let code = serde_json::json!({ "module": "code", "title": "Código", "blocks": [
+        { "type": "figure", "summary": "2 mudaram.",
+          "figure": { "kind": "trace", "points": [], "days": [1.0, 2.0] } },
+        { "type": "hero", "eyebrow": "6 repositórios.", "headline": "portal mudou há 3 h",
+          "health": "up", "facts": [{ "value": "17", "label": "issues abertas" }] },
+        rows("Últimas 24 horas", &["portal", "servidor"]),
+        rows("Antes", &["um", "dois", "tres", "quatro"]),
+    ] });
+    let way = |title: &str| serde_json::json!({ "title": title, "target": { "kind": "topology" }, "lines": [], "meters": [] });
+    let behind = serde_json::json!({ "module": "updates", "title": "Atualizações", "blocks": [
+        { "type": "figure", "summary": "Tudo em dia.",
+          "figure": { "kind": "phase", "total": 1, "behind": 0, "urgent": 0 } },
+        { "type": "hero", "eyebrow": "", "headline": "Tudo está em dia", "health": "up",
+          "facts": [{ "value": "1", "label": "em dia" }] },
+        { "type": "cards", "title": "Certificados", "style": "row", "cards": [way("Um"), way("Dois")] },
+        { "type": "cards", "title": "1 a ver", "style": "row", "cards": [
+            { "title": "cold", "subtitle": "931 GB livres", "lines": [], "meters": [],
+              "status": { "health": "degraded", "label": "Pede atenção" } }] },
+        { "type": "table", "title": "Programas", "note": null,
+          "columns": [{ "label": "Programa", "numeric": false }, { "label": "Versão", "numeric": false },
+              { "label": "Baixar", "numeric": false }],
+          "rows": [
+              [{ "type": "text", "text": "Cliente" }, { "type": "code", "text": "1.0" },
+               { "type": "link", "text": "arm64 · 15 MB", "url": "https://example.org/arm64" }],
+              [{ "type": "text", "text": "Cliente" }, { "type": "code", "text": "1.0" },
+               { "type": "link", "text": "x86_64 · 15 MB", "url": "https://example.org/x86_64" }],
+              [{ "type": "text", "text": "Agente" }, { "type": "code", "text": "1.0" },
+               { "type": "link", "text": "arm64 · 9 MB", "url": "https://example.org/agent" }]] },
+        { "type": "notice", "title": "Índices", "tone": "not_configured",
+          "text": "Nenhum índice é consultado", "detail": "Adicione o endereço de um.", "code": null },
+        { "type": "form", "title": "Adicionar um índice", "note": "Só de quem você confia.", "error": null,
+          "submit": "Adicionar", "command": { "action": "call", "id": "index" },
+          "fields": [field("endereco", text(), true)] },
+    ] });
+    let nothing = serde_json::json!({ "module": "apps", "title": "Metas", "blocks": [
+        { "type": "notice", "title": "", "tone": "empty",
+          "text": "Nenhum aplicativo está instalado nesta seção.", "detail": null, "code": null },
+    ] });
+    let opened = |browser: &mut Browser, screen: &serde_json::Value| {
+        browser.open(&format!("{base}/shell"));
+        home(browser);
+        browser.eval(&format!(
+            "(() => {{ const ask = window.fetch, screen = {screen}, drawing = {}; \
+             window.fetch = (path, how) => path === '/api/v1/ui/media' ? Promise.resolve(new Response(JSON.stringify(screen))) \
+             : String(path).startsWith('/shell/figure?') ? Promise.resolve(new Response(drawing)) : ask(path, how); }})()",
+            serde_json::json!(DRAWING),
+        ));
+        open_window(browser, "module:media");
+        browser.wait_for("the place", "document.querySelector('#wins .fr .fig>svg')");
+        browser.wait_for("the window at rest", AT_REST);
+    };
+    for (size, width, height, phone) in [("desktop", 1440, 900, false), ("phone", 393, 851, true)] {
+        browser.emulate(width, height, phone, false);
+        opened(browser, &unbegun);
+        browser.shot(&format!("{size}-unbegun"));
+        assert_eq!(
+            browser.eval("(f => [f.querySelector('.val').textContent, !!f.querySelector('.waits.none .hole'), f.querySelector('.mainb .full').textContent, !!f.querySelector('.resp .frm')])(document.querySelector('#wins .fr'))"),
+            serde_json::json!(["Nenhuma missão ainda", true, "Criar a primeira missão", false]),
+            "{size}: a sentence, its hollow and one button"
+        );
+        browser.click("the first one", "#wins .fr .mainb");
+        browser.wait_for(
+            "the form",
+            "document.querySelector('#wins .tray.open[data-tray=act] .frm')",
+        );
+        assert_eq!(
+            browser.eval("(f => [[...f.querySelectorAll(':scope>.fl .lb,:scope>.fl>label')].map(l => l.textContent), f.querySelector('.mopt').open, f.querySelectorAll('.mopt .fl').length])(document.querySelector('#wins .tray.open .frm'))"),
+            serde_json::json!([["nome", "como"], false, 2]),
+            "{size}: what is needed first, the rest folded"
+        );
+        browser.key("Escape", 27, 0);
+        opened(browser, &code);
+        browser.shot(&format!("{size}-code"));
+        assert_eq!(
+            browser.eval("(f => [f.querySelectorAll('.bes>.blk:not(.far) .rep').length, f.querySelector('.far').open, f.querySelectorAll('.far .rep').length, !!f.querySelector('.lst'), f.querySelector('.rep b').textContent, f.querySelector('.rep').target])(document.querySelector('#wins .fr'))"),
+            serde_json::json!([2, false, 4, false, "ana/portal", "_blank"]),
+            "{size}: the repositories in sight, those of before folded"
+        );
+        // A list one step behind: its rows only lead somewhere, so it is not
+        // called by a count; the words of a setting and a form are a row each.
+        opened(browser, &behind);
+        browser.shot(&format!("{size}-behind"));
+        assert_eq!(
+            browser.eval("(f => [f.querySelector('.lst span').textContent, [...f.querySelectorAll('[data-tray=list] .rw b')].map(b => b.textContent), !!f.querySelector('[data-tray=list] :is(.frm,.notice)')])(document.querySelector('#wins .fr'))"),
+            serde_json::json!(["Certificados", ["Um", "Dois", "cold", "Cliente", "Cliente", "Agente", "Índices", "Adicionar um índice"], false]),
+            "{size}: rows, and neither a form nor a paragraph among them"
+        );
+        // Two rows of one name say under it what tells them apart, and a
+        // row that no other is named like says no more than before.
+        assert_eq!(
+            browser.eval("[...document.querySelectorAll('#wins .fr [data-tray=list] .rw')].filter(r => ['Cliente', 'Agente'].includes(r.querySelector('b').textContent)).map(r => (r.querySelector('.ru') || {}).textContent || null)"),
+            serde_json::json!(["arm64 · 15 MB", "x86_64 · 15 MB", null]),
+            "{size}: two programs of one name"
+        );
+        // On a light glass the name of what asks for attention is dark enough
+        // to be read: 4.5 to 1 against white, the lightest it can stand on.
+        browser.eval("paapeosShell.savePrefs(p => { p.theme = 'clear'; }).then(() => paapeosShell.reloadTheme())");
+        browser.wait_for(
+            "the light theme",
+            "document.querySelector('#os').dataset.base === 'light'",
+        );
+        assert_eq!(
+            browser.eval("(c => { const of = v => (v <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4), [r, g, b] = c.match(/[\\d.]+/g).slice(0, 3).map(v => of(c.startsWith('color(') ? +v : v / 255)); return 1.05 / (0.2126 * r + 0.7152 * g + 0.0722 * b + 0.05) >= 4.5; })(getComputedStyle(document.querySelector('#wins .fr [data-tray=list] .rw.w-degraded .rl b')).color)"),
+            serde_json::json!(true),
+            "{size}: amber on a light glass"
+        );
+        browser.eval("paapeosShell.savePrefs(p => { p.theme = 'cyberpunk'; }).then(() => paapeosShell.reloadTheme())");
+        browser.wait_for(
+            "the approved theme again",
+            "document.querySelector('#os').dataset.base !== 'light'",
+        );
+        if phone {
+            browser.click("the list", "#wins .fr .lst");
+            browser.wait_for(
+                "the list, which hides what is under it",
+                "(t => t && getComputedStyle(t).backgroundColor.startsWith('rgb('))(document.querySelector('#wins .fr>.tray.open[data-tray=list]'))",
+            );
+        }
+        browser.click(
+            "the row of the form",
+            "#wins .fr [data-tray=list] .blk:last-child .rw:nth-child(2)",
+        );
+        browser.wait_for(
+            "the form, one step further",
+            "(t => t && t.querySelector('.frm input') && t.querySelector('.h').textContent === 'Adicionar um índice' && t.textContent.includes('Só de quem você confia.'))(document.querySelector('#wins .fr>.tray.open[data-tray=one]'))",
+        );
+        browser.shot(&format!("{size}-behind-form"));
+        browser.key("Escape", 27, 0);
+        browser.wait_for(
+            "the form gone",
+            "!document.querySelector('#wins .fr>[data-tray=one]')",
+        );
+        // A place that only says it has nothing: that sentence, beside its
+        // hollow, and nothing to press.
+        opened(browser, &nothing);
+        browser.shot(&format!("{size}-nothing"));
+        assert_eq!(
+            browser.eval("(f => [!!f.querySelector('.waits.none .hole'), f.querySelector('.resp .s').textContent, !!f.querySelector('.val'), !!f.querySelector('.mainb')])(document.querySelector('#wins .fr'))"),
+            serde_json::json!([true, "Nenhum aplicativo está instalado nesta seção", false, false]),
+            "{size}: a sentence beside its hollow"
+        );
+        browser.nothing_went_wrong(&format!("{size}: the inside of the places"));
+    }
+}
 
 /// The frame of a screen with a figure (ADR 88), in Portuguese: on two
 /// telephones and on two computers.

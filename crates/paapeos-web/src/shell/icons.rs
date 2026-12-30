@@ -97,6 +97,19 @@ fn logo_for(names: &[&str]) -> Option<&'static str> {
     })
 }
 
+/// Each name that finds a logo, and its file stem: for the rows the page
+/// draws itself.
+pub(crate) fn logos() -> std::collections::BTreeMap<&'static str, &'static str> {
+    let all = LOGOS.iter();
+    all.flat_map(|(stem, names)| names.iter().map(|name| (*name, *stem)))
+        .collect()
+}
+
+/// The logo of the program `name`, by file stem.
+pub(crate) fn logo_of(name: &str) -> Option<&'static str> {
+    logo_for(&[name])
+}
+
 /// A service's icon: the logo its id, name or adapter names, else the
 /// glyph of what it does (its first capability that has one), else the
 /// neutral app glyph. A product's own mark is never drawn from memory:

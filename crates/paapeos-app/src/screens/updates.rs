@@ -12,11 +12,15 @@ use paapeos_core::presentation::ui::{
 use paapeos_core::updates::index::{EntryKind, Fit, Offer, Offers, PROJECT};
 use paapeos_core::updates::policy::When;
 use paapeos_core::updates::run::{Run, RunState};
-use paapeos_core::updates::view::{EntryView, IndexView, ItemStatus, Overview, Refusal};
-use paapeos_core::updates::{
-    Coverage, Installed, ItemKind, ItemRef, Severity, Trust, SCOPE_LIBRARIES,
+use paapeos_core::updates::view::{
+    EntryView, IndexView, ItemStatus, Overview, Refusal, Scan, SourceOutcome,
 };
+use paapeos_core::updates::{Coverage, Installed, ItemKind, Severity, Trust, SCOPE_LIBRARIES};
 use serde_json::{json, Value};
+
+mod place;
+
+pub(crate) use place::updates_blocks_by;
 
 /// What to write to turn updates on, read-only.
 pub const TURN_ON: &str = "[updates]\nenabled = true\n\n[updates.sources]\nregistries = true\nimage_contents = true\nosv = true\nkev = true\nepss = true";
@@ -117,22 +121,6 @@ fn checked_text(tx: &Texts<'_>, scope: &str) -> String {
     })
 }
 
-fn open(tx: &Texts<'_>, status: &ItemStatus) -> Cell {
-    let item = &status.installed.item;
-    let part = item.part.as_ref().map(|p| format!(" ({p})"));
-    Cell::Open {
-        text: if item.kind.is_indexed() {
-            let kind = tx.t(&format!("updates.kind.{}", item.kind.as_str()));
-            format!("{} · {kind}", item.name)
-        } else {
-            format!("{}/{}{}", item.scope, item.name, part.unwrap_or_default())
-        },
-        target: Target::UpdatesItem {
-            item: item.to_string(),
-        },
-    }
-}
-
 /// What the machine's administrator runs there to let its security updates
 /// be installed.
 const ALLOW: &str = "sudo paapeos-agent install --security-updates";
@@ -147,315 +135,43 @@ fn confirm_text(tx: &Texts<'_>, status: &ItemStatus) -> String {
         .replace("{item}", &status.installed.item.to_string())
 }
 
-/// The sentence at the top: what can be updated, then how many newer
-/// versions this server's own version holds back.
-fn headline(
-    tx: &Texts<'_>,
-    overview: &Overview,
-    pending: &[&ItemStatus],
-    held: u64,
-) -> (String, Health) {
-    if let Some(stopped) = &overview.stopped {
-        return (
-            tx.t("updates.headline.stopped").replace("{why}", stopped),
-            Health::Down,
-        );
-    }
-    if overview.scan.is_none() {
-        return (tx.t("updates.headline.not_scanned"), Health::Unknown);
-    }
-    let held = (held > 0).then(|| tx.count("updates.sentence.held", held));
-    let and_held = |text: String| match &held {
-        Some(held) => format!("{text} · {held}"),
-        None => text,
-    };
-    let automatic: Vec<&&ItemStatus> = pending
-        .iter()
-        .filter(|s| matches!(s.decision.when, When::Tonight | When::Window))
-        .collect();
-    let manual = pending
-        .iter()
-        .filter(|s| s.decision.when == When::Manual)
-        .count() as u64;
-    if let Some(first) = automatic.iter().filter_map(|s| s.next).min() {
-        let (day, at) = day_and_time(first);
-        let mut text = tx
-            .count("updates.headline.planned", automatic.len() as u64)
-            .replace("{date}", &day)
-            .replace("{time}", &at);
-        if !overview.apply {
-            text = format!("{text} {}", tx.t("updates.headline.read_only"));
-        }
-        return (and_held(text), Health::Degraded);
-    }
-    if manual > 0 {
-        return (
-            and_held(tx.count("updates.headline.need_you", manual)),
-            Health::Degraded,
-        );
-    }
-    (
-        held.unwrap_or_else(|| tx.t("updates.headline.up_to_date")),
-        Health::Up,
-    )
-}
-
 /// The blocks of the updates screen, without the screen around them.
 #[must_use]
 pub fn updates_blocks(tx: &Texts<'_>, overview: &Result<Overview, Refusal>) -> Vec<Block> {
     updates_blocks_by(tx, overview, &|_| may_act(tx))
 }
 
-/// [`updates_blocks`], with the button that updates an item only for those
-/// `acts` says the reader acts on (ADR 49).
-pub(crate) fn updates_blocks_by(
-    tx: &Texts<'_>,
-    overview: &Result<Overview, Refusal>,
-    acts: &dyn Fn(&ItemRef) -> bool,
-) -> Vec<Block> {
-    let title = tx.t("updates.title");
-    let overview = match overview {
-        Ok(overview) => overview,
-        Err(refusal) => {
-            return vec![Block::Notice {
-                title,
-                tone: Tone::Failed,
-                text: tx.t("state.failed"),
-                detail: None,
-                code: Some(refusal.message.clone()),
-            }]
-        }
-    };
-    if !overview.enabled {
-        return vec![Block::Notice {
-            title,
-            tone: Tone::NotConfigured,
-            text: tx.t("updates.off"),
-            detail: Some(tx.t("updates.off_hint")),
-            code: Some(TURN_ON.to_string()),
-        }];
+/// A source of the check as a person says it: those that `[updates.sources]`
+/// turns on have words, and one that its operator named keeps that name.
+fn source_name(tx: &Texts<'_>, name: &str) -> String {
+    let key = format!("updates.source.{name}");
+    if tx.i18n.has(tx.lang, &key) {
+        tx.t(&key)
+    } else {
+        name.to_string()
     }
-    let items: Vec<&ItemStatus> = overview
-        .scan
-        .as_ref()
-        .map(|s| s.items.iter().collect())
-        .unwrap_or_default();
-    let (pending, held): (Vec<&ItemStatus>, Vec<&ItemStatus>) = items
-        .iter()
-        .copied()
-        .filter(|s| s.candidate.is_some() && s.decision.when != When::UpToDate)
-        .partition(|s| s.fit == Fit::Fits);
-    let (headline, health) = headline(tx, overview, &pending, held.len() as u64);
-    let known: usize = items.iter().map(|s| s.advisories.len()).sum();
-    let unchecked = items.iter().filter(|s| !s.coverage.checked()).count();
-    let mut blocks = vec![Block::Hero {
-        eyebrow: title.clone(),
-        headline,
-        health,
-        facts: vec![
-            Fact {
-                value: items.len().to_string(),
-                label: tx.t("updates.fact.items"),
-            },
-            Fact {
-                value: known.to_string(),
-                label: tx.t("updates.fact.advisories"),
-            },
-            Fact {
-                value: unchecked.to_string(),
-                label: tx.t("updates.fact.not_checked"),
-            },
-        ],
-    }];
-    let acting = may_act(tx);
-    if overview.stopped.is_some() && acting && overview.apply {
-        blocks.push(Block::Table {
-            title: tx.t("updates.stopped_title"),
-            note: None,
-            columns: vec![Column::text(tx.t("updates.col.action"))],
-            rows: vec![vec![Cell::Command {
-                label: tx.t("updates.action.resume"),
-                command: call("updates_resume", json!({})),
-            }]],
-        });
-    }
-    if overview.scan.is_none() {
-        blocks.push(Block::Notice {
-            title: tx.t("updates.list"),
-            tone: Tone::Empty,
-            text: tx.t("updates.not_scanned_hint"),
-            detail: None,
-            code: None,
-        });
-        if acting {
-            blocks.push(scan_button(tx));
-        }
-        blocks.extend(index_blocks(tx, overview));
-        return blocks;
-    }
-    if !pending.is_empty() {
-        let mut columns = vec![
-            Column::text(tx.t("updates.col.item")),
-            Column::text(tx.t("updates.col.now")),
-            Column::text(tx.t("updates.col.next")),
-            Column::text(tx.t("updates.col.when")),
-            Column::number(tx.t("updates.col.fixes")),
-        ];
-        let applies =
-            overview.apply && (acting || pending.iter().any(|one| acts(&one.installed.item)));
-        if applies {
-            columns.push(Column::text(tx.t("updates.col.action")));
-        }
-        let rows = pending
-            .iter()
-            .map(|status| {
-                let candidate = status.candidate.as_ref();
-                let mut row = vec![
-                    open(tx, status),
-                    Cell::code(current(status)),
-                    Cell::code(candidate.map_or(String::new(), |c| c.version.clone())),
-                    if status.decision.urgent {
-                        Cell::Warning {
-                            text: when_text(tx, status),
-                        }
-                    } else {
-                        Cell::text(when_text(tx, status))
-                    },
-                    Cell::text(status.fixes.len().to_string()),
-                ];
-                if applies {
-                    row.push(if status.appliable && acts(&status.installed.item) {
-                        Cell::Command {
-                            label: tx.t("updates.action.update"),
-                            command: call(
-                                "updates_apply",
-                                json!({"item": status.installed.item.to_string()}),
-                            )
-                            .confirmed(confirm_text(tx, status)),
-                        }
-                    } else {
-                        Cell::Empty
-                    });
-                }
-                row
-            })
-            .collect();
-        blocks.push(Block::Table {
-            title: tx.t("updates.list"),
-            note: (!overview.apply).then(|| tx.t("updates.read_only_note")),
-            columns,
-            rows,
-        });
-    }
-    if !held.is_empty() {
-        blocks.push(Block::Table {
-            title: tx.t("updates.held"),
-            note: Some(tx.t("updates.held_note")),
-            columns: vec![
-                Column::text(tx.t("updates.col.item")),
-                Column::text(tx.t("updates.col.now")),
-                Column::text(tx.t("updates.col.next")),
-                Column::text(tx.t("updates.col.why")),
-            ],
-            rows: held
-                .iter()
-                .map(|status| {
-                    let candidate = status.candidate.as_ref();
-                    vec![
-                        open(tx, status),
-                        Cell::code(current(status)),
-                        Cell::code(candidate.map_or(String::new(), |c| c.version.clone())),
-                        Cell::text(why_text(tx, status)),
-                    ]
-                })
-                .collect(),
-        });
-    }
-    blocks.push(Block::Table {
-        title: tx.t("updates.all"),
-        note: Some(tx.t("updates.all_note")),
-        columns: vec![
-            Column::text(tx.t("updates.col.item")),
-            Column::text(tx.t("updates.col.now")),
-            Column::text(tx.t("updates.col.vulnerabilities")),
-            Column::text(tx.t("updates.col.checked")),
-        ],
-        rows: items
-            .iter()
-            .map(|status| {
-                vec![
-                    open(tx, status),
-                    Cell::code(current(status)),
-                    match (status.coverage.checked(), worst(status)) {
-                        (true, None) => Cell::Status {
-                            health: Health::Up,
-                            label: tx.t("updates.none_found"),
-                        },
-                        (_, Some(severity)) => Cell::Status {
-                            health: if severity >= Severity::High {
-                                Health::Down
-                            } else {
-                                Health::Degraded
-                            },
-                            label: format!(
-                                "{} · {}",
-                                status.advisories.len(),
-                                tx.t(&format!("updates.severity.{}", severity.as_str()))
-                            ),
-                        },
-                        (false, None) => Cell::Status {
-                            health: Health::Unknown,
-                            label: tx.t("updates.coverage.not_checked"),
-                        },
-                    },
-                    Cell::text(coverage_text(tx, &status.coverage)),
-                ]
-            })
-            .collect(),
-    });
-    if let Some(scan) = &overview.scan {
-        let failing: Vec<_> = scan.sources.iter().filter(|s| !s.ok).collect();
-        if !failing.is_empty() {
-            blocks.push(Block::Table {
-                title: tx.t("updates.sources"),
-                note: None,
-                columns: vec![
-                    Column::text(tx.t("updates.col.source")),
-                    Column::text(tx.t("updates.col.detail")),
-                ],
-                rows: failing
-                    .iter()
-                    .map(|s| {
-                        vec![
-                            Cell::code(s.name.clone()),
-                            Cell::Warning {
-                                text: s.detail.clone().unwrap_or_default(),
-                            },
-                        ]
-                    })
-                    .collect(),
-            });
-        }
-    }
-    blocks.extend(index_blocks(tx, overview));
-    if acting {
-        blocks.push(scan_button(tx));
-        blocks.push(schedule_form(tx, overview));
-    }
-    blocks
 }
 
-/// "Look now": asks the sources at once, then shows the updates again.
-fn scan_button(tx: &Texts<'_>) -> Block {
-    Block::Table {
-        title: String::new(),
+/// The sources that did not answer the last check.
+fn sources_block(tx: &Texts<'_>, scan: &Scan) -> Option<Block> {
+    let failing: Vec<_> = scan.sources.iter().filter(|s| !s.ok).collect();
+    let row = |source: &&SourceOutcome| {
+        vec![
+            Cell::text(source_name(tx, &source.name)),
+            Cell::Warning {
+                text: source.detail.clone().unwrap_or_default(),
+            },
+        ]
+    };
+    (!failing.is_empty()).then(|| Block::Table {
+        title: tx.t("updates.sources"),
         note: None,
-        columns: vec![Column::text(tx.t("updates.col.action"))],
-        rows: vec![vec![Cell::Command {
-            label: tx.t("updates.action.scan"),
-            command: call("updates_scan", json!({})).then(Target::Updates),
-        }]],
-    }
+        columns: vec![
+            Column::text(tx.t("updates.col.source")),
+            Column::text(tx.t("updates.col.detail")),
+        ],
+        rows: failing.iter().map(row).collect(),
+    })
 }
 
 /// Who vouches for an index: its signer, or nobody, and then it says so.
@@ -1336,12 +1052,24 @@ mod tests {
             caller: None,
             asker: &paapeos_core::people::NOBODY,
         };
-        match updates_blocks(&tx, &Ok(overview)).swap_remove(0) {
+        let blocks = updates_blocks(&tx, &Ok(overview));
+        assert!(matches!(blocks[0], Block::Figure { .. }));
+        let answer = blocks.into_iter().find_map(|block| match block {
             Block::Hero {
-                headline, health, ..
-            } => (headline, health),
-            other => panic!("the sentence comes first: {other:?}"),
-        }
+                eyebrow,
+                headline,
+                health,
+                facts,
+            } => Some((
+                format!(
+                    "{} {}: {headline} {eyebrow}",
+                    facts[0].value, facts[0].label
+                ),
+                health,
+            )),
+            _ => None,
+        });
+        answer.expect("an answer")
     }
 
     #[test]
@@ -1367,11 +1095,11 @@ mod tests {
             updates_blocks(&tx, &Ok(overview.clone()))
                 .iter()
                 .any(|block| {
-                    matches!(block, Block::Table { rows, .. } if rows.iter().flatten().any(|cell| matches!(
-                        cell,
-                        Cell::Command { command: Command::Call { action, then: Some(then), .. }, .. }
+                    matches!(
+                        block,
+                        Block::Form { command: Command::Call { action, then: Some(then), .. }, .. }
                             if action == "updates_scan" && **then == Target::Updates
-                    )))
+                    )
                 })
         };
         assert!(looks(paapeos_core::model::Role::Operator));
@@ -1455,12 +1183,206 @@ mod tests {
         let (both, health) = sentence(vec![free(), old(), new()]);
         assert_eq!(
             both,
-            "1 update needs action · 2 newer versions held back by the version of paapeOS"
+            "1 of 3: update waits It goes in when you choose. \
+             2 newer versions held back by the version of paapeOS. Read only."
         );
         assert_eq!(health, Health::Degraded);
         let (held, health) = sentence(vec![old()]);
-        assert_eq!(held, "1 newer version held back by the version of paapeOS");
+        assert_eq!(
+            held,
+            "0 up to date: 1 newer version held back by the version of paapeOS "
+        );
         assert_eq!(health, Health::Up, "nobody has to do anything here");
-        assert_eq!(sentence(vec![free()]).0, "1 update needs action");
+        assert!(sentence(vec![free()])
+            .0
+            .starts_with("1 of 1: update waits "));
+    }
+
+    /// An image of `scope`, from one version to another.
+    fn image(scope: &str, name: &str, from: &str, to: &str) -> ItemStatus {
+        let mut status = app(name, Fit::Fits);
+        status.installed.item = format!("image:cluster/{scope}/{name}").parse().unwrap();
+        status.installed.installed = Installed::Image {
+            image: from.parse().unwrap(),
+            running: Some(format!("sha256:{}", "7c".repeat(32))),
+        };
+        if let Some(candidate) = &mut status.candidate {
+            candidate.version = to.into();
+        }
+        status
+    }
+
+    fn cards(overview: Overview) -> Vec<(String, Vec<paapeos_core::presentation::ui::Card>)> {
+        let i18n = I18n::load().unwrap();
+        let tx = Texts {
+            i18n: &i18n,
+            lang: Lang::En,
+            site: "Home lab",
+            adapters: &[],
+            caller: None,
+            asker: &paapeos_core::people::NOBODY,
+        };
+        let blocks = updates_blocks(&tx, &Ok(overview)).into_iter();
+        let rows = blocks.filter_map(|block| match block {
+            Block::Cards { title, cards, .. } => Some((title, cards)),
+            _ => None,
+        });
+        rows.collect()
+    }
+
+    #[test]
+    fn the_parts_of_one_thing_are_one_row_and_no_digest_is_read() {
+        let mut urgent = image("db", "store", "example.org/store:16.3", "16.4");
+        urgent.fixes = vec!["CVE-2026-0001".into()];
+        urgent.decision.urgent = true;
+        let mut quiet = image("web", "wiki", "example.org/wiki:2.0", "2.0");
+        quiet.candidate = None;
+        let items = vec![
+            image("edge", "proxy", "example.org/proxy:1.21.3", "1.21.4"),
+            image("edge", "hook", "example.org/hook:1.21.3", "1.21.4"),
+            image("search", "index", "example.org/index:22", "22@7c400d78"),
+            urgent,
+            quiet,
+        ];
+        let overview = Overview {
+            enabled: true,
+            scan: Some(Scan {
+                items,
+                ..Scan::default()
+            }),
+            ..Overview::default()
+        };
+        let lists = cards(overview);
+        assert_eq!(lists[0].0, "4 to update");
+        let row = |at: usize| {
+            let card = &lists[0].1[at];
+            (card.title.as_str(), card.subtitle.as_deref().unwrap())
+        };
+        // What fixes a known flaw stands first, with its mark.
+        assert_eq!(row(0), ("store", "16.3 \u{2192} 16.4 · fixes 1 flaw"));
+        assert!(lists[0].1[0].status.is_some());
+        assert_eq!(row(1), ("edge", "1.21.3 \u{2192} 1.21.4 · 2 parts"));
+        assert_eq!(row(2), ("index", "same version, rebuilt"));
+        assert_eq!(lists[0].1.len(), 3);
+        assert_eq!(lists[1].0, "1 up to date");
+        assert!(!format!("{lists:?}").contains("7c7c"));
+    }
+
+    #[test]
+    fn a_source_that_failed_is_named_in_words_and_one_of_the_operator_by_its_name() {
+        let failed = |name: &str| SourceOutcome {
+            name: name.into(),
+            ok: false,
+            detail: Some("no such tag".into()),
+        };
+        let scan = Scan {
+            sources: vec![
+                failed("image_contents"),
+                failed("registry"),
+                failed("the shelf of ana"),
+                SourceOutcome {
+                    name: "osv".into(),
+                    ok: true,
+                    detail: None,
+                },
+            ],
+            ..Scan::default()
+        };
+        let i18n = I18n::load().unwrap();
+        let named = |lang: Lang| {
+            let tx = Texts {
+                i18n: &i18n,
+                lang,
+                site: "Home lab",
+                adapters: &[],
+                caller: None,
+                asker: &paapeos_core::people::NOBODY,
+            };
+            let Some(Block::Table { rows, .. }) = sources_block(&tx, &scan) else {
+                panic!("the sources that failed")
+            };
+            let name = |row: &Vec<Cell>| match &row[0] {
+                Cell::Text { text } => text.clone(),
+                other => panic!("{other:?}"),
+            };
+            rows.iter().map(name).collect::<Vec<_>>()
+        };
+        assert_eq!(
+            named(Lang::En),
+            [
+                "What the images hold",
+                "Image registries",
+                "the shelf of ana"
+            ]
+        );
+        // No key of the configuration is the name of a row, in any language.
+        for lang in [Lang::Es, Lang::Pt] {
+            let names = named(lang);
+            assert_eq!(names.len(), 3, "{names:?}");
+            assert!(!names.contains(&"image_contents".to_string()), "{names:?}");
+            assert!(!names.contains(&"registry".to_string()), "{names:?}");
+        }
+    }
+
+    #[test]
+    fn a_run_is_a_job_at_its_step_and_what_stopped_has_no_number() {
+        use paapeos_core::presentation::figure::Figure;
+        use paapeos_core::updates::run::Trigger;
+        let i18n = I18n::load().unwrap();
+        let tx = Texts {
+            i18n: &i18n,
+            lang: Lang::Pt,
+            site: "Home lab",
+            adapters: &[],
+            caller: None,
+            asker: &paapeos_core::people::NOBODY,
+        };
+        let one = image("edge", "proxy", "example.org/proxy:1.21.3", "1.21.4");
+        let run = Run {
+            id: "1".into(),
+            item: one.installed.item.clone(),
+            from: "example.org/proxy:1.21.3".into(),
+            restore: None,
+            to: "example.org/proxy:1.21.4".into(),
+            version: "1.21.4@7c400d78".into(),
+            state: RunState::Applying,
+            trigger: Trigger::Night,
+            started: 1,
+            updated: 2,
+            deadline: None,
+            before: None,
+            snapshot: None,
+            proposal: None,
+            fixes: Vec::new(),
+            detail: None,
+        };
+        let mut overview = Overview {
+            enabled: true,
+            apply: true,
+            running: Some(run),
+            scan: Some(Scan {
+                items: vec![one],
+                ..Scan::default()
+            }),
+            ..Overview::default()
+        };
+        let blocks = updates_blocks(&tx, &Ok(overview.clone()));
+        let Block::Figure {
+            figure: Figure::Phase { job: Some(job), .. },
+            ..
+        } = &blocks[0]
+        else {
+            panic!("{:?}", blocks[0]);
+        };
+        assert_eq!(job.name, "proxy · 1.21.3 \u{2192} 1.21.4");
+        assert_eq!(job.steps, ["verificar", "copiar", "aplicar", "conferir"]);
+        assert_eq!((job.at, job.failed), (2, false));
+        overview.stopped = Some("proxy".into());
+        let blocks = updates_blocks(&tx, &Ok(overview));
+        assert!(blocks.iter().any(|block| matches!(
+            block,
+            Block::Hero { headline, facts, health: Health::Down, .. }
+                if facts.is_empty() && headline == "As atualizações pararam"
+        )));
     }
 }

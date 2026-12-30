@@ -15,7 +15,7 @@ use crate::Texts;
 use cells::{largest, resample, share, Ink, Pen, Sign};
 use jiff::tz::TimeZone;
 use jiff::Timestamp;
-use paapeos_core::presentation::figure::{Extent, Figure, Gauged, Pool, Reached, Span};
+use paapeos_core::presentation::figure::{Extent, Figure, Gauged, Lane, Pool, Reached, Span};
 use paapeos_core::presentation::format;
 use paapeos_core::presentation::ui::{Block, Target};
 use ratatui::style::Style;
@@ -154,9 +154,24 @@ fn pooled(pool: &Pool) -> Sign {
     Sign::of(pool.state).max(if over { Sign::Attention } else { Sign::Fine })
 }
 
-/// One that answers from outside and nobody said it should.
+/// One that answers from further than was said, or from outside when nobody
+/// said it should.
 fn open(thing: &Reached) -> bool {
-    thing.measured && !thing.declared && thing.reach == Extent::Outside
+    let beyond = thing.reach == Extent::Outside || thing.within.is_some();
+    thing.measured && !thing.declared && beyond
+}
+
+/// How one thing of a board is: a check that failed, then what waits, then
+/// its own state.
+fn waited(lane: &Lane) -> Sign {
+    let own = Sign::of(lane.state);
+    if lane.failing > 0 {
+        own.max(Sign::Stopped)
+    } else if lane.waiting > 0 {
+        own.max(Sign::Attention)
+    } else {
+        own
+    }
 }
 
 fn lasts(span: &Span) -> bool {
@@ -204,6 +219,7 @@ pub fn sign(figure: &Figure) -> Sign {
                 .map(|worker| Sign::of(worker.state).max(attention(worker.waits))),
         ),
         Figure::Queue { failed, .. } => attention(*failed > 0),
+        Figure::Board { things, .. } => worst(&mut things.iter().map(waited)),
         _ => Sign::Fine,
     }
 }
@@ -234,6 +250,10 @@ pub fn things(figure: &Figure) -> Vec<(String, Option<Target>)> {
         Figure::Playing { arriving, .. } => arriving
             .iter()
             .map(|title| (clean(&title.title), title.target.clone()))
+            .collect(),
+        Figure::Board { things, .. } => things
+            .iter()
+            .map(|lane| (clean(&lane.name), lane.target.clone()))
             .collect(),
         _ => Vec::new(),
     }
@@ -395,6 +415,12 @@ fn word(figure: &Figure, answer: Option<&Answer>, wide: bool, look: Look<'_>) ->
             let left: u32 = decks.iter().map(|d| d.due.saturating_sub(d.done)).sum();
             fine(texts.fill("tui.figure.due", &[("count", &left.to_string())]))
         }
+        Figure::Board { things, .. } => {
+            let waiting: u32 = things.iter().map(|lane| lane.waiting).sum();
+            let lane = things.iter().find(|lane| lane.waiting > 0)?;
+            let text = format!("{} {waiting}", clean(&lane.name));
+            Some(Word(text, Sign::Attention))
+        }
         _ => None,
     }
 }
@@ -424,6 +450,8 @@ fn reach_cell(thing: &Reached, pen: &Pen<'_>) -> (char, Style) {
     match thing.reach {
         Extent::Server => ('·', plain),
         Extent::Network => ('■', plain),
+        _ if open(thing) => Sign::Attention.cell(pen.theme),
+        Extent::Vpn => ('■', pen.theme.now()),
         _ if thing.declared => ('▌', pen.theme.now()),
         _ => Sign::Attention.cell(pen.theme),
     }
@@ -613,7 +641,9 @@ pub fn row(
                 return;
             }
         }
-        Figure::Day { now, slots, spans } => {
+        Figure::Day {
+            now, slots, spans, ..
+        } => {
             words = cells_words;
             let n = if wide { 22 } else { NARROW };
             let all = day_cells(pen, *now, slots, spans, n);
@@ -655,6 +685,9 @@ pub fn row(
             };
             whole::segments(pen, x, y, NARROW, decks.iter().map(done));
         }
+        Figure::Board { things, .. } => {
+            whole::segments(pen, x, y, NARROW, things.iter().map(whole::ended));
+        }
         Figure::Trace {
             points,
             plan,
@@ -669,7 +702,9 @@ pub fn row(
                 pen.tick(x, row, NARROW, share(planned, *all), c);
             }
         }
-        Figure::Trace { points, .. } => {
+        Figure::Trace { points, days, .. } => {
+            // The bars alone, when nothing else was measured.
+            let points = if points.is_empty() { days } else { points };
             let n = usize::from(NARROW).min(points.len());
             let values = resample(points, n);
             let low = values
@@ -690,9 +725,12 @@ pub fn row(
             pen.things(x, y, NARROW, 2, &all);
         }
         Figure::Queue {
-            capacity, running, ..
+            capacity,
+            running,
+            providers,
+            ..
         } => {
-            let held: f64 = running.iter().map(|one| one.amount).sum();
+            let held = whole::held(running, providers);
             pen.bar(x, y, NARROW, share(held, *capacity), Ink::Along);
         }
         _ => {}

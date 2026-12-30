@@ -23,7 +23,7 @@ use axum::routing::{get, post};
 use axum::{Json, Router};
 use paapeos_client::ClientError;
 use paapeos_core::api::commands::CommandAnswer;
-use paapeos_core::presentation::ui::{Block, Cell, Command, Target};
+use paapeos_core::presentation::ui::{Block, Command, Target};
 use paapeos_core::updates::policy::When;
 use paapeos_core::updates::run::{Run, RunState};
 use paapeos_core::updates::view::{ItemStatus, Overview};
@@ -736,14 +736,11 @@ async fn the_navigation_leads_to_updates_and_looking_now_comes_back(lab: &Lab) {
         .blocks
         .iter()
         .find_map(|block| match block {
-            Block::Table { rows, .. } => rows.iter().flatten().find_map(|cell| match cell {
-                Cell::Command { command, .. }
-                    if matches!(command, Command::Call { action, .. } if action == "updates_scan") =>
-                {
-                    Some(command.clone())
-                }
-                _ => None,
-            }),
+            Block::Form { command, .. }
+                if matches!(command, Command::Call { action, .. } if action == "updates_scan") =>
+            {
+                Some(command.clone())
+            }
             _ => None,
         })
         .expect("a button to look now");

@@ -208,6 +208,41 @@ pub struct DeckSummary {
     pub new: u64,
     /// When the next card is due, when none is now.
     pub next_due: Option<u64>,
+    /// Of those, the ones answered since the day began ([`done_today`]).
+    #[serde(default)]
+    pub done: u64,
+}
+
+/// How many of `cards` were answered since the day of `now` began, in UTC, and
+/// are not due again yet: what was done of the reviews of the day. The server
+/// does not know where its reader is, so the day is its own.
+///
+/// # Examples
+///
+/// ```
+/// use paapeos_core::study::{done_today, review, Card, CardId, DeckId, Grade, Schedule, DAY};
+///
+/// let noon = 10 * DAY + DAY / 2;
+/// let card = |schedule| Card {
+///     id: CardId(1),
+///     deck: DeckId(1),
+///     front: "la llave".into(),
+///     back: "the key".into(),
+///     schedule,
+/// };
+/// let new = card(Schedule::new(noon));
+/// let answered = card(review(&new.schedule, Grade::Good, noon));
+/// let yesterday = card(review(&new.schedule, Grade::Good, noon - DAY));
+/// assert_eq!(done_today(&[new, answered, yesterday], noon + 60), 1);
+/// ```
+#[must_use]
+pub fn done_today(cards: &[Card], now: u64) -> u64 {
+    let today = now - now % DAY;
+    let done = |card: &&Card| {
+        let answered = card.schedule.last.is_some_and(|last| last >= today);
+        answered && card.schedule.due > now
+    };
+    cards.iter().filter(done).count() as u64
 }
 
 /// `GET /api/v1/study`: the caller's decks.

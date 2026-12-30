@@ -6,8 +6,8 @@ use super::svg::{arc, area, circle, f2, line, sector, INK, NIGHT, NOW, RIM, SOFT
 use super::Frame;
 use paapeos_core::model::Health;
 use paapeos_core::presentation::figure::{
-    Arriving, Deck, Extent, Figure, Gauged, Link, Node, Part, Pool, Reached, Role, Running, Span,
-    Task, Worker,
+    Arriving, Deck, Extent, Figure, Gauged, Lane, Link, Node, Part, Pool, Reached, Role, Running,
+    Span, Task, Worker,
 };
 
 /// What there is.
@@ -71,6 +71,7 @@ pub(crate) fn inside(figure: &Figure) -> Option<String> {
             ..
         } => queue(*capacity, running, *waiting),
         Figure::Decks { decks, .. } => columns(decks),
+        Figure::Board { things, .. } => heaps(things),
         _ => None,
     }
 }
@@ -219,7 +220,7 @@ fn paths(nodes: &[Node], links: &[Link]) -> Option<String> {
 
 /// How high, from 0 at the foot to 1, a circle is filled when `used` of its
 /// area is.
-fn level(used: f64) -> f64 {
+pub(super) fn level(used: f64) -> f64 {
     let filled = |height: f64| {
         let d = 1.0 - 2.0 * height;
         (d.acos() - d * (1.0 - d * d).sqrt()) / std::f64::consts::PI
@@ -288,9 +289,10 @@ fn reach(things: &[Reached]) -> Option<String> {
     if things.is_empty() {
         return None;
     }
-    let open = things
-        .iter()
-        .any(|thing| thing.reach == Extent::Outside && thing.measured && !thing.declared);
+    let open = things.iter().any(|thing| {
+        let beyond = thing.reach == Extent::Outside || thing.within.is_some();
+        beyond && thing.measured && !thing.declared
+    });
     let beam = if open {
         area("M35 13L20 20l13.5 6z", WARN, "")
     } else {
@@ -572,6 +574,34 @@ fn columns(decks: &[Deck]) -> Option<String> {
     Some(area(&dark, DARK, "") + &lit)
 }
 
+/// What all of them hold, a column a step, the end first and lit; amber on
+/// top where something waits for somebody.
+fn heaps(things: &[Lane]) -> Option<String> {
+    let steps = things.iter().map(|lane| lane.counts.len()).max()?;
+    let sum = |step: usize| -> f64 {
+        let held = things.iter().filter_map(|lane| lane.counts.get(step));
+        held.map(|held| f64::from(*held)).sum()
+    };
+    let sums: Vec<f64> = (0..steps).rev().map(sum).collect();
+    let most = sums.iter().copied().fold(0.0, f64::max);
+    if most <= 0.0 {
+        return None;
+    }
+    let wide = 34.0 / n(steps);
+    let mut out = String::new();
+    for (at, held) in sums.into_iter().enumerate() {
+        let (x, tall) = (3.0 + wide * n(at), 2.0 + 28.0 * held / most);
+        let (width, tall) = (f2(wide - 3.0), f2(tall));
+        let heap = format!("M{} 36v-{tall}h{width}v{tall}z", f2(x + 1.5));
+        out += &area(&heap, if at == 0 { LIT } else { DARK }, "");
+        out += &line(&heap, RIM, 0.8, r#"opacity=".7""#);
+    }
+    if things.iter().any(|lane| lane.waiting > 0) {
+        out += &disc(33.0, 7.0, 4.0, WARN);
+    }
+    Some(out)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -611,6 +641,8 @@ mod tests {
                 Vec::from([2.5, 2.0, 0.9].map(|amount| json!({ "name": "alfa", "amount": amount }))) }),
             json!({ "kind": "decks", "decks": Vec::from([(21, 9), (8, 5), (6, 0), (3, 3)].map(|(due, done)|
                 json!({ "name": "alfa", "due": due, "done": done }))) }),
+            json!({ "kind": "board", "steps": ["To do", "Doing", "Done"], "things":
+                Vec::from([[6, 3, 12], [0, 0, 21]].map(|counts| json!({ "name": "alfa", "counts": counts, "waiting": 1 }))) }),
         ]
     }
 
@@ -643,6 +675,7 @@ mod tests {
             json!({ "kind": "workers", "workers": [] }),
             json!({ "kind": "queue", "capacity": 0.0, "running": [], "waiting": 0, "done": 0, "failed": 0 }),
             json!({ "kind": "decks", "decks": [] }),
+            json!({ "kind": "board", "steps": [], "things": [] }),
             json!({ "kind": "of_a_newer_server" }),
         ] {
             assert_eq!(drawn(figure.clone()), None, "{figure}");
