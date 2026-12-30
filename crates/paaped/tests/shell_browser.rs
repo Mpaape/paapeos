@@ -5172,8 +5172,10 @@ fn each_service_says_its_machine_and_opens_at_its_host() {
     for (size, width, height, phone) in [("desktop", 1440, 900, false), ("phone", 390, 844, true)] {
         browser.emulate(width, height, phone, true);
         // The page has a deadline: what was read before is what it draws.
-        let read = ask(browser, "GET", "/api/v1/services", "");
-        assert!(!read.is_null(), "{size}: the services");
+        for list in ["services", "apps"] {
+            let read = ask(browser, "GET", &format!("/api/v1/{list}"), "");
+            assert!(!read.is_null(), "{size}: the {list}");
+        }
         browser.open(&format!("{base}/shell"));
         home(browser);
         browser.eval("window.paapeosShell.services(null)");
