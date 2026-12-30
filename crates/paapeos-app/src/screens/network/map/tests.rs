@@ -1,3 +1,5 @@
+mod measured;
+
 use super::*;
 use paapeos_core::presentation::i18n::{I18n, Lang};
 use paapeos_core::service::ServiceInfo;
