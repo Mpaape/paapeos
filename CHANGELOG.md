@@ -15,7 +15,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `motion = false` in the configuration of the command stops what moves in `paapeos tui`.
 - **Two-step verification** ([how to](docs/how-to/sign-in-on-a-new-device.md#with-a-code-of-an-authenticator-app-too), [ADR 90](docs/adr/0090-a-second-factor.md)): after your password, a code of an authenticator app. Each user turns it on for themselves, from the system's menu, the search, Devices or `/second-factor`, with a QR code, a key to copy, or one tap on the telephone that has the app. Ten recovery codes are for a lost telephone, and `paaped second-factor --user NAME --off` for who lost those too. The browser, the applications and `paapeos login --user` ask for the code; **update the applications before you turn it on**: an older one says that the password was not accepted.
 - For programs: `POST /api/v1/session/password` may answer `401 second_factor` with a `ticket`, `POST /api/v1/session/code` takes it with the code, and `GET /api/v1/version` announces `second_factor`.
-- **A screen with a figure has a frame of its own** ([ADR 88](docs/adr/0088-one-figure-a-screen.md), [the measures](docs/explanation/visual-shell.md#the-frame)): the title, the figure and its answer, with the list one step behind. On a phone, back, the list and the action are in one row at the foot; on a computer the answer is at the left and the list is open at the right. The classic pages draw it too. No screen has its figure yet.
 - **The figure of a screen, as data** ([ADR 88](docs/adr/0088-one-figure-a-screen.md), [reference](docs/reference/blocks.md#figure)): a screen may carry one block `figure`, of thirteen kinds, that says in numbers what the screen is about, and only the server writes it. `GET /shell/figure` draws it as SVG for whoever may see that screen. A meter may say its `limit` and where it `usual`ly is, a chart its `range` and up to three `named` points, and a series whether it is a plan or an estimate; an app may send all of these. No screen has a figure yet.
 - **The home says the state of the system round its moon** ([ADR 88](docs/adr/0088-one-figure-a-screen.md), [the home](docs/explanation/visual-shell.md#the-home-screen)): one piece of a ring for each thing it watches, whole and light when all is in order, thick and amber where something needs attention, cut with "×" where something stopped. It opens the state in sentences. An app whose screen has a figure will have that figure, small, as its icon. The search finds machines and storage pools, each with its bar and its limit.
 - **On Android, a newer version is told before you sign in** ([how to](docs/how-to/install-android-client.md#updates)): the page of the server and the page of signing in say **Version 0.19.0 available**, with **Update**, which opens the server's page that downloads it. `GET /api/v1/version` tells in `android` which version the server hands out.
@@ -62,6 +61,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **On Android, the application opened again no longer stays on Connecting.** When the server answered before the window was up, the page that waits took the place of the home, and stayed until the application was closed.
 - On Android, going back closes a list that was opened while the home was still loading. It left the application.
 - A group containing only an app opens it directly when its section would only repeat the same destination or list that app. Sections with their own content keep their shortcut.
+- On phones, an app's linked results with two values and an action fit in individual rows. The action stays in reach and the navigation labels stay on one line.
 
 ### Security
 
@@ -71,9 +71,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - A page of another site can no longer spend a visitor's attempts at a password.
 - A device is not let in when its approval cannot be noted, since it could not be undone later. It is told to try again, and an invitation is not spent.
 - The first attempt with a name of nobody after a start no longer takes longer than the others.
-### Fixed
-
-- On phones, an app's linked results with two values and an action fit in individual rows. The action stays in reach and the navigation labels stay on one line.
 
 ## [0.18.1] - 2026-12-25
 
