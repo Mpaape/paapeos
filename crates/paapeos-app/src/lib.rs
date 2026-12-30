@@ -82,6 +82,7 @@ pub mod speedtest;
 pub mod sso;
 pub mod studio;
 pub mod study;
+mod told_once;
 mod topology;
 pub mod updates;
 pub mod workloads;
@@ -1525,7 +1526,8 @@ impl Service {
         };
 
         let mut list = attention::List::new(&self.services);
-        let (joined_machines, mut sources) = join("machines", machines.clone());
+        let (mut joined_machines, mut sources) = join("machines", machines.clone());
+        told_once::machines(&mut joined_machines);
         let (joined_alerts, from_alerts) = join("alerts", alerts.clone());
         let (joined_checks, from_checks) = join("checks", checks.clone());
         sources.extend(from_alerts);
@@ -1572,6 +1574,7 @@ impl Service {
             parts,
             ..
         } = list;
+        told_once::attention(&mut attention);
         sort_by_severity(&mut attention);
         let health = attention
             .iter()
@@ -1689,7 +1692,8 @@ impl Service {
                 data: section(Some(provider.speed_tests()), self.limit).await,
             }
         }));
-        let (bandwidth, speed_tests) = tokio::join!(bandwidth, speed_tests);
+        let (mut bandwidth, speed_tests) = tokio::join!(bandwidth, speed_tests);
+        told_once::bandwidth(&mut bandwidth);
         let builtin_speedtest = self.builtin_speedtest().await;
         let limit = self.limit;
         let ports = match (&p.network_prober, self.networking.ports.is_empty()) {
@@ -1919,7 +1923,7 @@ impl Service {
         let p = &self.providers;
         let limit = self.limit;
         let (
-            (machines, mut sources),
+            (mut machines, mut sources),
             (nodes, from_nodes),
             (workloads, from_workloads),
             (jobs, from_jobs),
@@ -1929,6 +1933,7 @@ impl Service {
             all_workloads(p, limit),
             joined(&p.cluster, "jobs", limit, |c| c.jobs()),
         );
+        told_once::machines(&mut machines);
         sources.extend(from_nodes);
         sources.extend(from_workloads);
         sources.extend(from_jobs);
@@ -1950,9 +1955,9 @@ impl Service {
         let p = &self.providers;
         let limit = self.limit;
         let (
-            (filesystems, mut sources),
-            (pools, from_pools),
-            (disks, from_disks),
+            (mut filesystems, mut sources),
+            (mut pools, from_pools),
+            (mut disks, from_disks),
             (claims, from_claims),
             (volumes, from_volumes),
         ) = tokio::join!(
@@ -1965,6 +1970,9 @@ impl Service {
         for more in [from_pools, from_disks, from_claims, from_volumes] {
             sources.extend(more);
         }
+        told_once::filesystems(&mut filesystems);
+        told_once::pools(&mut pools);
+        told_once::disks(&mut disks);
         Storage {
             filesystems,
             pools,
@@ -1982,11 +1990,12 @@ impl Service {
 
     async fn load_monitoring(&self) -> Monitoring {
         let p = &self.providers;
-        let ((alerts, mut sources), (checks, from_checks)) = tokio::join!(
+        let ((mut alerts, mut sources), (checks, from_checks)) = tokio::join!(
             joined(&p.alerts, "alerts", self.limit, |a| a.alerts()),
             joined(&p.checks, "checks", self.limit, |c| c.checks()),
         );
         sources.extend(from_checks);
+        told_once::alerts(&mut alerts);
         Monitoring {
             alerts,
             checks,

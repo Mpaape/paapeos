@@ -932,9 +932,10 @@ async fn services_are_explored_by_function_and_machine_with_only_what_is_known()
     let page = call(&lab, "GET", "/shell", &[("authorization", &auth)], "").await;
     let html = &page.body;
     assert!(html.contains("<template id=\"services\">"));
-    assert!(
-        html.contains("data-filter=\"f:media\"") && html.contains("data-filter=\"f:monitoring\"")
-    );
+    assert!(html.contains("data-filter=\"f:media\"") && html.contains("data-filter=\"f:network\""));
+    // Monitoring is a part of the network (ADR 92), and the sheet says which.
+    assert!(!html.contains("data-filter=\"f:monitoring\""));
+    assert!(html.contains("Network \u{b7} Alerts"));
     assert!(html.contains("data-filter=\"m:node-a\""));
     // One sheet per service: where it runs and where its data shows, when known.
     let plex = &html[html.find("<template id=\"svc-plex\">").unwrap()..];
