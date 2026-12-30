@@ -70,7 +70,18 @@ tables, with the volumes and the DNS names of the whole server in one list.
    and may be one that only a cluster reaches. What opens is, in this order: the host of the entry of
    `[forward_auth.apps]` that names it, the host of an ingress or of a proxy's route that leads to the same program, its
    own address when a browser reaches it, and else its page in paapeOS. A host that leads to several programs by the
-   path, where the proxy does not tell which, is the door of none.
+   path, where the proxy does not tell which, is the door of none. Neither is a route of some paths alone.
+
+   **What contradicts itself is not known** (added on 2026-12-30). Two programs may share a pod, or the address of a
+   machine: they are told apart by the port, and by the container that declares it. An ingress may stay behind when its
+   program moves: when the name servers send its host to another machine that is known, or another proxy sends the same
+   host there, the ingress is not believed. A name that shares its address with others, or that is resolved while a
+   proxy does not answer, may lead to a proxy that nobody reads, so the machine at that address is not said to run it.
+   While a cluster does not answer, a name that another one has too may be its own, unless this server runs in the
+   other. The answer is then that it is not known: a wrong machine costs more than none.
+
+   **The machines are told to whom they are shown** (added on 2026-12-30). A member whom a rule lets open a service is
+   given its address, and no machine, unless a rule lets them read the machines or the cluster.
 7. **What is missing is said with the way to it.** Without a machine there is no drawing: the screen says which sources
    fill it, and leads to enrolling a machine and to the services. With some, the list ends with what the map lacks: a
    router, the machine of a service, a cable.

@@ -1098,7 +1098,10 @@ something was found that its own `url` does not say
 | `inside` | `true` when no browser reaches `url`, because only the cluster does. Without `opens` there is then no address to open |
 | `declared` | The machine that `runs_on` names, when it was found on others |
 
-Whoever knows only that a service is there (`discover`) is not told any of it.
+Whoever knows only that a service is there (`discover`) is not told any of it. A
+member who may open it is told `machines` and `declared`, and a `runs_on` that is
+the name of a machine, only when a rule lets them read the machines or the
+cluster.
 
 ### How the sign-in of an application stands
 
