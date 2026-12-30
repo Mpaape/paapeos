@@ -108,10 +108,10 @@ pub(super) fn sheets(tx: &Tx<'_>, input: &PageInput<'_>) -> Html {
                     ("full", "shell.window.full", "Ctrl Alt \u{2191}"),
                     ("free", "shell.window.free", "Ctrl Alt \u{2193}"),
                 ] {
-                    button role="menuitem" type="button" data-place=(place) { span { (tx.t(key)) } kbd { (keys) } }
+                    button role="menuitem" type="button" data-stand=(place) { span { (tx.t(key)) } kbd { (keys) } }
                 }
-                button role="menuitem" type="button" data-place="away" { span { (tx.t("shell.minimize")) } }
-                button role="menuitem" type="button" data-place="shut" { span { (tx.t("shell.close")) } kbd { "Esc" } }
+                button role="menuitem" type="button" data-stand="away" { span { (tx.t("shell.minimize")) } }
+                button role="menuitem" type="button" data-stand="shut" { span { (tx.t("shell.close")) } kbd { "Esc" } }
             }
         }
     }

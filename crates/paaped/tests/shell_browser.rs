@@ -4661,7 +4661,7 @@ fn walk_desk(browser: &mut Browser, base: &str) {
     browser.click("the menu of the window", "#b-window");
     browser.click(
         "the right half",
-        "#layers [role=menuitem][data-place=right]",
+        "#layers [role=menuitem][data-stand=right]",
     );
     browser.wait_for("the halves at rest", AT_REST);
     assert_eq!(stands(browser, "#wins>.on"), right);

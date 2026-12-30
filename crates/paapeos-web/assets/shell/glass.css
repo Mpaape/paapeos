@@ -107,7 +107,7 @@
 /* a window over the whole width stands on the picture alone */
 #os.covered :is(#workspace,#ring,#notice){visibility:hidden}
 .wordmark{margin:0 0 .33em;font-family:var(--sans);font-size:clamp(50px,min(5.9vw,9.6vh),104px);font-weight:900;font-style:italic;font-stretch:118%;line-height:1;letter-spacing:-.02em;color:var(--on-wall);
-  text-shadow:-.045em 0 0 var(--tone2),.045em .02em 0 var(--tone),0 .08em .5em rgb(var(--shade)/.6)}
+  text-shadow:-.045em 0 0 var(--tone2),.045em .02em 0 var(--tone),0 .04em .3em rgb(var(--shade)/.75),0 .08em .7em rgb(var(--shade)/.6)}
 #os[data-base="light"] .wordmark{text-shadow:-.04em 0 0 color-mix(in srgb,var(--tone2) 75%,transparent),.04em .02em 0 color-mix(in srgb,var(--tone) 70%,transparent)}
 .finder{display:flex;align-items:center;gap:12px;height:52px;padding:0 18px;border-radius:26px;font-size:15.5px;color:var(--ink)}
 .finder{--rd:26px;--a:var(--gd);--sy:12px;--sb:30px;--so:.4;position:relative}
@@ -172,7 +172,7 @@
 #os.mobile #workspace .wordmark{margin:0 8px 14px;font-size:44px}
 #os.mobile #glasses{gap:10px;margin:0}
 #os.mobile .wdg{height:98px;padding:12px 14px;--rd:calc(24px*var(--r,1))}
-#os.mobile .wd-l{font-size:12.5px;max-width:calc(100% - 42px)}#os.mobile .wd-v{font-size:23px}#os.mobile .wd-v.long{font-size:16px}#os.mobile .wd-n{font-size:12.5px}
+#os.mobile .wd-l{font-size:12.5px;max-width:calc(100% - 42px)}#os.mobile .wd-v{font-size:23px}#os.mobile .wd-v.long{font-size:16px}#os.mobile .wdg:has(.long) .wd-f .ic{--s:26px}#os.mobile .wd-n{font-size:12.5px}
 #os.mobile .wd-f{right:11px;top:10px}#os.mobile .wd-f>svg{width:36px;height:36px}#os.mobile .wd-f .ic{--s:32px}
 #os.mobile #everyday{--rd:calc(30px*var(--r,1));position:relative;grid-template-columns:repeat(4,minmax(0,1fr));gap:2px 0;margin-top:10px;padding:10px 8px 8px}
 #everyday .gi .ic{--s:56px}#everyday .gi{padding:6px 0 5px;gap:6px;border-radius:18px}#everyday .gi .nm{font-stretch:94%;font-size:12.5px;line-height:15px;font-weight:650}#everyday .gi .nm.long{font-stretch:78%}
@@ -218,7 +218,7 @@
 .ctl2 .wc{width:34px;height:28px;border-radius:14px}.ctl2 .wc:hover,.ctl2 .wc[aria-pressed="true"]{background:rgb(var(--edge-l)/.18);color:var(--ink)}
 .wb{position:relative;flex:1;min-height:0;overflow:auto;padding:2px 28px 28px;scrollbar-width:thin;scrollbar-color:var(--fill2) transparent;user-select:text;-webkit-user-select:text}
 /* a list or a form does not run over the whole of a wide window */
-.win .wb>.scr:not(.fr,.place,:has(>.blk>.c-feature)),.win .wb>.set{max-width:1320px;margin-inline:auto}
+.win .wb>.scr:not(.fr,.place,:has(>.blk>.c-feature)){max-width:1560px;margin-inline:auto}
 /* where a window that is dragged to an edge will stand */
 #snap{--rd:var(--rd-win);--a:.16;position:absolute;z-index:19;inset:var(--top) var(--side) var(--foot);pointer-events:none;transition:opacity .16s,left .2s var(--ease),right .2s var(--ease)}
 #snap[data-place="left"]{right:calc(50% + 4px)}#snap[data-place="right"]{left:calc(50% + 4px)}
@@ -234,13 +234,15 @@
 .mapp::before{content:"";position:absolute;inset:48px 0 auto;height:60px;border-radius:26px 26px 0 0;box-shadow:inset 0 1px 0 rgb(var(--edge-l)/.34);pointer-events:none}
 .mapp .pf{background:linear-gradient(180deg,transparent,rgb(var(--surf)/.9) 30%)}
 #os[data-glass="solid"] .mapp{background:var(--bg)}
+/* what scrolls under the way back fades there */
+.mapp:not(.fw,.appw)>.wb{-webkit-mask-image:linear-gradient(#000 calc(100% - 20px),transparent);mask-image:linear-gradient(#000 calc(100% - 20px),transparent)}
 
 /* ---------- sheets: from the bar on a computer, from an edge on a phone ---------- */
 .lay{--rd:calc(28px*var(--r,1));--a:var(--gw);--bl:calc(var(--gb)*1.25);--sy:40px;--sb:96px;--so:.7;background:none;border-radius:var(--rd)}
 .ly:has(>.lay){background:rgb(var(--shade)/.34)}#os[data-base="light"] .ly:has(>.lay){background:rgb(var(--shade)/.14)}
 #os.desktop .lay{top:var(--top);right:var(--side);width:400px;max-width:calc(100% - 16px);max-height:calc(100% - var(--top) - var(--foot))}
 /* the search stands where its field stands on the home */
-#os.desktop .find{right:auto;left:var(--left);translate:none;width:560px;bottom:var(--foot);max-height:none}
+#os.desktop .find{right:auto;left:var(--left);translate:none;width:560px}
 #os.mobile .lay{--rd:0;border-radius:28px 28px 0 0;box-shadow:0 -20px 60px -20px rgb(var(--shade)/.8);--a:.9;--bl:18px}
 #os.mobile .lay.from-top{border-radius:0 0 28px 28px;box-shadow:0 20px 60px -20px rgb(var(--shade)/.8)}
 .lay .q{border-radius:28px;background:linear-gradient(180deg,rgb(var(--edge-l)/.16),rgb(var(--edge-l)/.06));box-shadow:inset 0 1px 0 rgb(var(--edge-l)/.34),inset 0 0 0 1px rgb(var(--edge-l)/.1)}
@@ -283,7 +285,7 @@
 .win.netw .cab .h{flex:none;margin-right:18px;overflow:visible}
 .win.netw .wb>.place>.ph{position:absolute;z-index:4;left:0;top:0;height:0;margin:0}
 .netw .ph{justify-content:flex-start;margin-bottom:16px}.mapp.netw .ph{padding-top:4px}
-#os .netw.netw :is(.cab,.ph) .pbar{height:auto;gap:0;padding:4px;border-radius:22px;background:linear-gradient(180deg,rgb(var(--edge-l)/.16),rgb(var(--edge-l)/.05));box-shadow:inset 0 1px 0 rgb(var(--edge-l)/.34),inset 0 0 0 1px rgb(var(--edge-l)/.1);overflow-x:auto;scrollbar-width:none}
+#os .netw.netw :is(.cab,.ph) .pbar{height:auto;gap:0;padding:4px;border-radius:22px;background:linear-gradient(180deg,rgb(var(--edge-l)/.1),rgb(var(--edge-l)/.03)),rgb(var(--surf)/.24);box-shadow:inset 0 1px 0 rgb(var(--edge-l)/.34),inset 0 0 0 1px rgb(var(--edge-l)/.1);overflow-x:auto;scrollbar-width:none}
 #os .netw.netw :is(.cab,.ph) .pbar button{flex:none;min-width:0;min-height:36px;padding:0 14px;border-radius:18px;font-size:14px;line-height:36px;font-weight:650;white-space:nowrap;color:var(--ink2s);background:none;box-shadow:none}
 #os.desktop .netw.netw :is(.cab,.ph) .pbar button{min-height:30px;line-height:30px}
 #os .netw.netw :is(.cab,.ph) .pbar [aria-current]{color:var(--ink);background:linear-gradient(180deg,rgb(var(--edge-l)/.22),rgb(var(--edge-l)/.1));box-shadow:inset 0 1px 0 rgb(var(--edge-l)/.6),inset 0 0 0 1px rgb(var(--edge-l)/.16),0 4px 12px -4px rgb(var(--shade)/.6)}

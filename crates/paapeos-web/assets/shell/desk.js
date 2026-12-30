@@ -146,8 +146,9 @@
     const items = $$('[role="menuitem"]', box);
     box.style.left = from.getBoundingClientRect().left - 6 + 'px';
     items.forEach(b => {
-      if (b.dataset.place === at(win)) b.setAttribute('aria-current', 'true');
-      b.addEventListener('click', () => { S.closeLayer(false); if (b.dataset.place !== at(win)) toggle(win, b.dataset.place); if (W.has(win.key) && !win.el.hidden) win.el.focus({ preventScroll: true }); });
+      const where = b.dataset.stand;
+      if (where === at(win)) b.setAttribute('aria-current', 'true');
+      b.addEventListener('click', () => { S.closeLayer(false); if (where !== at(win)) toggle(win, where); if (W.has(win.key) && !win.el.hidden) win.el.focus({ preventScroll: true }); });
     });
     box.addEventListener('keydown', ev => {
       const by = { ArrowDown: 1, ArrowUp: -1 }[ev.key], i = items.indexOf(document.activeElement);

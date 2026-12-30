@@ -402,7 +402,9 @@
   SHELL.calm = () => os.dataset.motion === 'none' || mqStill.matches || document.hidden;
   function syncMotion() {
     const m = getComputedStyle(document.documentElement).getPropertyValue('--motion').trim();
-    if (m) os.dataset.motion = mqStill.matches || SHELL.still ? 'none' : m;
+    /* a browser may run this before the theme is here: what the server wrote stands until then */
+    if (!m) { addEventListener('load', syncMotion, { once: true }); return; }
+    os.dataset.motion = mqStill.matches || SHELL.still ? 'none' : m;
     os.dataset.base = getComputedStyle(document.documentElement).getPropertyValue('--base').trim();
     /* the ring goes round the moon of one picture, in any of its lights; without it the state stays in the bar */
     os.toggleAttribute('data-moon', getComputedStyle(document.documentElement).getPropertyValue('--lit').trim() !== '');
@@ -3412,6 +3414,8 @@
     const r = await api('POST', at('offer'), {}, 10000).catch(() => null);
     if (turn !== offers) return;
     if (!r || !r.ok) { if (!still) S.toast(failed(r)); return; }
+    /* what somebody opened while the server answered is not taken from them: it comes by itself later */
+    if (still && S.layered() && !mine()) { begun = false; api('DELETE', at('offer')).catch(() => null); return; }
     const { address, qr: code } = r.body;
     const code_ = code ? qr(code, T.add_device) : null;
     const server = () => h('p', { class: 'dv-kv' }, h('span', {}, T.add_server), h('b', {}, address));

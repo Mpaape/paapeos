@@ -556,7 +556,7 @@ fn the_home_shows_only_the_groups_a_person_made_something_of() {
     // Any change keeps the pages as they were drawn: in the order the server
     // gives now, or gave before, they are nobody's.
     assert!(of(&pages(&["media", "finance", "code", "network"])).is_empty());
-    assert!(of(&pages(&["infra", "network", "storage", "media"])).is_empty());
+    assert!(of(&pages(&["agents", "infra", "storage", "network"])).is_empty());
     // In another one they are the person's, and only those they were.
     assert_eq!(of(&pages(&["code", "media"])), ["code", "media"]);
     // A name, an app put there and an order make a group theirs.
