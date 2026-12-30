@@ -196,8 +196,17 @@ pub(super) fn state_label(tx: &Tx<'_>, mark: Option<Health>) -> String {
     }
 }
 
-/// One app as a link: a square tile and its name.
+/// One app as a link: its small dial or its icon, and its name.
 pub(super) fn app(tx: &Tx<'_>, home: &Home, item: &Item, class: &str) -> Html {
+    link(tx, item, class, &icon(home, item))
+}
+
+/// One place of the launcher as a link: always its icon, and its name.
+pub(super) fn place(tx: &Tx<'_>, item: &Item, class: &str) -> Html {
+    link(tx, item, class, &tile(&item.icon))
+}
+
+fn link(tx: &Tx<'_>, item: &Item, class: &str, icon: &Html) -> Html {
     let (link, outside) = href(&item.open);
     let mark = super::home::worst(item.health.into_iter());
     let signed = item.sign_in.as_ref().map(|seen| {
@@ -226,7 +235,7 @@ pub(super) fn app(tx: &Tx<'_>, home: &Home, item: &Item, class: &str) -> Html {
         a class=(class) href=(link) data-key=(item.key) data-open=(opens(&item.open))
             data-name=(item.name) data-words=(item.words.join(" ")) data-in=[within(item)] aria-label=(label)
             target=[outside.then_some("_blank")] rel=[outside.then_some("noopener noreferrer")] {
-            (icon(home, item)) (badge(mark)) i class="rm" aria-hidden="true" {}
+            (icon) (badge(mark)) i class="rm" aria-hidden="true" {}
             span class={ "nm" @if item.name.chars().count() > 10 { " long" } } { (item.name) }
             @if let Some((state, (words, sentence))) = &signed {
                 span class={ "si si-" (state.slug()) } title=[sentence.as_deref()] { (words) }
@@ -336,6 +345,10 @@ pub(crate) fn render(input: &PageInput<'_>) -> Html {
         ("search", "shell.search"),
         ("nothing_for", "shell.nothing_for"),
         ("all_apps", "shell.all_apps"),
+        ("best", "shell.best"),
+        ("results_one", "shell.results.one"),
+        ("results_other", "shell.results.other"),
+        ("kind_place", "shell.kind.place"),
         ("kind_app", "shell.kind.app"),
         ("kind_group", "shell.kind.group"),
         ("kind_action", "shell.kind.action"),
@@ -668,9 +681,12 @@ pub(crate) fn render(input: &PageInput<'_>) -> Html {
                 link rel="manifest" href="/manifest.webmanifest";
                 meta name="apple-mobile-web-app-capable" content="yes";
                 meta name="mobile-web-app-capable" content="yes";
+                link rel="stylesheet" href=(super::GLASSKIT);
                 link rel="stylesheet" href="/shell/assets/shell.css";
+                link rel="stylesheet" href="/shell/assets/launcher.css";
                 link rel="stylesheet" href="/shell/theme.css" id="theme-css";
                 script src="/shell/assets/shell.js" defer {}
+                script src="/shell/assets/launcher.js" defer {}
             }
             body {
                 div id="os" class="desktop" data-motion=(motion) data-health=(health) data-moon[input.moon] {
@@ -757,7 +773,7 @@ pub(crate) fn render(input: &PageInput<'_>) -> Html {
                             }
                         }
                     }
-                    (launcher::draw(&tx, home, input.csrf))
+                    (launcher::draw(&tx, input))
                     (services_explorer(&tx, input))
                     (settings(&tx, input))
                     template id="health" { (sentences(input)) }

@@ -227,11 +227,8 @@
   addEventListener('resize', () => { if (LY && LY.seat) LY.seat(); });
 
   /* ---------- All apps: the places of the system, what is used every day first (ADR 92) ---------- */
-  function openLauncher(from) {
-    const all = $('#launcher').content.cloneNode(true);
-    const box = sheet('lpw', T.all_apps, all, from);
-    (box.querySelector('.gi') || box).focus({ preventScroll: true });
-  }
+  /* its own file, launcher.js, which is read after this one */
+  const openLauncher = from => SHELL.launcher(from);
 
   /* ---------- search: apps, machines, pools, groups and actions, by kind, the best already chosen ---------- */
   const norm = s => String(s || '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/\s+/g, ' ').trim();
@@ -241,6 +238,8 @@
   /* the limits a machine and a pool are measured against */
   const LIMITS = { cpu: 90, memory: 85, disk: 90, pool: 85 };
   let machines = [], pools = [];
+  /* the storage pools, read when somebody searches: whether there are any */
+  const readPools = () => !DATA.lab ? Promise.resolve(false) : api('GET', '/api/v1/storage').then(r => { pools = ready(r.ok && r.body && r.body.pools); return pools.length > 0; }).catch(() => false);
   const ready = section => (section && section.state === 'ready' && section.data) || [];
   const used = (size, free) => (size > 0 && free != null ? (1 - free / size) * 100 : null);
   function index() {
@@ -286,10 +285,7 @@
     const res = h('div', { class: 'res', id: 'search-res', role: 'listbox', 'aria-label': T.search });
     const box = sheet('find', T.search, h('div', {}, h('label', { class: 'q' }, glyph('#b-search svg'), input), res), from);
     let entries = index();
-    if (DATA.lab) api('GET', '/api/v1/storage').then(r => {
-      pools = ready(r.ok && r.body && r.body.pools);
-      if (box.isConnected && pools.length) { entries = index(); if (input.value.trim()) draw(sel); }
-    }).catch(() => null);
+    readPools().then(some => { if (some && box.isConnected) { entries = index(); if (input.value.trim()) draw(sel); } });
     let rows = [], sel = 0;
     const select = i => {
       if (!rows.length) return;
@@ -305,7 +301,7 @@
       const icon = own ? own.cloneNode(true) : h('span', { class: 'ac' }, actionIcon(entry.icon));
       const r = h('button', { class: 'r', role: 'option', id: 'sr-' + n, 'aria-selected': 'false', tabindex: '-1' }, icon,
         h('span', { class: 'dn' }, h('b', {}, entry.name), entry.where ? h('small', {}, entry.where) : null), entry.value != null ? gauge(entry.value, entry.limit) : null);
-      r.addEventListener('click', () => run(entry));
+      r.addEventListener('click', () => run(entry, from));
       return r;
     };
     function draw(keep) {
@@ -342,13 +338,14 @@
     });
     draw();
     input.focus({ preventScroll: true });
-    function run(entry) {
-      remember(entry.key);
-      closeLayer(false);
-      if (entry.kind === 'app' || entry.kind === 'machine' || entry.kind === 'pool') activate(entry.el, from);
-      else if (entry.kind === 'group') { const b = $(`#pages [data-group="${CSS.escape(entry.key.slice(6))}"]`); SHELL.openGroup(entry.key.slice(6), b || from); }
-      else action(entry.id, from);
-    }
+  }
+  /* goes to what was found, from `from` */
+  function run(entry, from) {
+    remember(entry.key);
+    closeLayer(false);
+    if (entry.kind === 'app' || entry.kind === 'machine' || entry.kind === 'pool') activate(entry.el, from);
+    else if (entry.kind === 'group') { const b = $(`#pages [data-group="${CSS.escape(entry.key.slice(6))}"]`); SHELL.openGroup(entry.key.slice(6), b || from); }
+    else action(entry.id, from);
   }
 
   /* ---------- actions the shell runs for the person (never on the lab) ---------- */
@@ -815,7 +812,7 @@
     if (SHELL.back) SHELL.back(e.hasUAVisualTransition);
   });
 
-  Object.assign(SHELL, { finger, pull, tileIn, lineIcon, signOf, drawDots, h, api, layer, closeLayer, layered: () => !!LY, toast, say, glyph, activate, openGroup, openSearch, openLauncher, phone, DATA, T, $, $$, csrf, bearer, fmt, poll, failure, wrong, readFailures, failures: () => failures });
+  Object.assign(SHELL, { finger, pull, tileIn, lineIcon, signOf, drawDots, h, api, layer, closeLayer, layered: () => !!LY, toast, say, glyph, activate, openGroup, openSearch, openLauncher, index, score, norm, run, readPools, actionIcon, phone, DATA, T, $, $$, csrf, bearer, fmt, poll, failure, wrong, readFailures, failures: () => failures });
   fit();
   syncMotion();
 })();

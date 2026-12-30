@@ -945,19 +945,6 @@ fn variables(t: &Theme) -> Vec<(&'static str, String)> {
     out.push(("--neon", glow(false)));
     out.push(("--neon-on", glow(true)));
     out.push((
-        "--neon-ic",
-        if f == 0.0 {
-            none.clone()
-        } else {
-            format!(
-                "0 0 0 1px {},0 2px {}px -2px {}",
-                css_rgba(b, 0.28 * f),
-                px(6.0, 14.0),
-                css_rgba(a, 0.55 * f)
-            )
-        },
-    ));
-    out.push((
         "--wall-glow",
         if !dark {
             "0 0 12px rgb(255 255 255/.55)".to_string()

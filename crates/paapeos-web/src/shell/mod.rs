@@ -15,6 +15,7 @@
 
 mod dials;
 pub(crate) mod figures;
+mod folder;
 pub(crate) mod home;
 pub(crate) mod icons;
 mod launcher;
@@ -515,26 +516,48 @@ pub(crate) async fn wallpaper(Path(file): Path<String>) -> Response {
     }
 }
 
+const JS: &str = "text/javascript; charset=utf-8";
+const CSS: &str = "text/css; charset=utf-8";
 const SCRIPT: &str = include_str!("../../assets/shell/shell.js");
 const STYLESHEET: &str = include_str!("../../assets/shell/shell.css");
+const LAUNCHER_SCRIPT: &str = include_str!("../../assets/shell/launcher.js");
+const LAUNCHER_STYLESHEET: &str = include_str!("../../assets/shell/launcher.css");
 
-/// `GET /shell/assets/{file}`: the shell's script, its stylesheet and the
-/// icons a row may name.
+/// Where the controls of glass are served: GlassKit as it was published (see
+/// `assets/shell/glasskit/NOTICE.md`), kept by the browser until its version,
+/// which is in the name, is another.
+pub(crate) const GLASSKIT: &str = "/shell/assets/glasskit-1.50.0.css";
+/// How long a browser keeps a file whose name changes with what it holds.
+const FOR_GOOD: &str = "public, max-age=31536000, immutable";
+
+/// `GET /shell/assets/{file}`: the shell's scripts, its stylesheets, the icons
+/// a row may name and the picture behind the launcher.
 pub(crate) async fn asset(State(state): State<Shared>, Path(file): Path<String>) -> Response {
     if !enabled(&state) {
         return StatusCode::NOT_FOUND.into_response();
     }
-    let (kind, body) = match file.as_str() {
-        "shell.js" => ("text/javascript; charset=utf-8", SCRIPT),
-        "shell.css" => ("text/css; charset=utf-8", STYLESHEET),
-        "icons.svg" => ("image/svg+xml", icons::sheet()),
+    let (kind, kept, body) = match file.as_str() {
+        "shell.js" => (JS, "no-cache", SCRIPT.as_bytes()),
+        "launcher.js" => (JS, "no-cache", LAUNCHER_SCRIPT.as_bytes()),
+        "shell.css" => (CSS, "no-cache", STYLESHEET.as_bytes()),
+        "launcher.css" => (CSS, "no-cache", LAUNCHER_STYLESHEET.as_bytes()),
+        "glasskit-1.50.0.css" => (
+            CSS,
+            FOR_GOOD,
+            include_bytes!("../../assets/shell/glasskit/glasskit.min.css").as_slice(),
+        ),
+        "icons.svg" => ("image/svg+xml", "no-cache", icons::sheet().as_bytes()),
+        // The city of the approved picture, blurred beforehand: 1.5 kB, and
+        // nothing for a telephone to blur.
+        "city-soft.webp" => (
+            "image/webp",
+            FOR_GOOD,
+            include_bytes!("../../assets/shell/city-soft.webp").as_slice(),
+        ),
         _ => return StatusCode::NOT_FOUND.into_response(),
     };
     (
-        [
-            (header::CONTENT_TYPE, kind),
-            (header::CACHE_CONTROL, "no-cache"),
-        ],
+        [(header::CONTENT_TYPE, kind), (header::CACHE_CONTROL, kept)],
         body,
     )
         .into_response()
