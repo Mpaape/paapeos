@@ -893,6 +893,7 @@ fn info(
     runs_on: Option<&str>,
 ) -> paapeos_core::service::ServiceInfo {
     paapeos_core::service::ServiceInfo {
+        place: None,
         id: id.into(),
         name: id.into(),
         adapter: adapter.into(),
@@ -1485,6 +1486,7 @@ fn page_of(states: &[paapeos_core::model::Health], dials: usize) -> String {
         .enumerate()
         .map(|(i, health)| paapeos_core::service::ServiceStatus {
             service: paapeos_core::service::ServiceInfo {
+                place: None,
                 id: format!("alfa-{i:02}"),
                 name: format!("alfa {i:02}"),
                 adapter: "http".into(),

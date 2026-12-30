@@ -130,6 +130,7 @@ impl Lab {
         }
         let lines = vec![("Traefik (file)".to_string(), TRAEFIK_LINES.to_string())];
         let registered = config.services.iter().map(|one| ServiceInfo {
+            place: None,
             id: one.id.clone(),
             name: one.id.clone(),
             adapter: one.adapter.clone(),

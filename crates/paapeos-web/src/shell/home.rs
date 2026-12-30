@@ -749,6 +749,7 @@ mod tests {
     fn service(id: &str, adapter: &str, module: Module, url: Option<&str>) -> ServiceStatus {
         ServiceStatus {
             service: ServiceInfo {
+                place: None,
                 id: id.into(),
                 name: id.into(),
                 adapter: adapter.into(),
@@ -1026,6 +1027,7 @@ mod tests {
             service("prom", "prometheus", Module::Monitoring, None),
         ];
         let apps = [App {
+            place: None,
             name: "Plex".into(),
             url: "https://plex.example.org/".into(),
             category: "media".into(),
@@ -1070,6 +1072,7 @@ mod tests {
             service("prom", "prometheus", Module::Monitoring, None),
         ];
         let app = |name: &str, url: &str| App {
+            place: None,
             name: name.into(),
             url: url.into(),
             category: "family".into(),
@@ -1140,6 +1143,7 @@ mod tests {
         );
         backup.service.modules.clear();
         let app = |category: &str| App {
+            place: None,
             name: "Sync".into(),
             url: "http://sync.example.org/".into(),
             category: category.into(),
