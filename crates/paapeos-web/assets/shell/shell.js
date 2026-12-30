@@ -817,22 +817,21 @@
   if ($('#b-bell')) swipe($('#bar'), { down: () => openBell($('#b-bell')) }, 40);
   /* back: each layer, window or sheet opened is one step of the browser's history. The browser goes back in its own
      time: a step made meanwhile would be counted from where it still stands, and the next way back would leave the
-     page. So `depth` is what is open, `at` where the history stands (each step says its number), and one follows the
-     other, a move at a time. */
-  const stepOf = state => (state && state.shell) || 0;
-  let base = stepOf(history.state), depth = 0, at = 0, moving = false;
+     page. So `depth` is what is open, `at` where the history stands (each step says its number, and which load of the
+     page made it: those of an earlier one lead to nothing here), and one follows the other, a move at a time. */
+  const load = Date.now(), stepOf = state => (state && state.load === load && state.shell) || 0;
+  let depth = 0, at = 0, moving = false;
   const settle = () => {
     if (moving) return;
-    while (at < depth) { at++; history.pushState({ shell: base + at }, ''); }
+    while (at < depth) { at++; history.pushState({ shell: at, load }, ''); }
     if (at > depth) { moving = true; history.go(depth - at); }
   };
   SHELL.pushStep = () => { depth++; settle(); };
   SHELL.dropStep = (n = 1) => { depth -= Math.min(n, depth); settle(); };
   addEventListener('popstate', e => {
-    const step = stepOf(e.state), ours = moving;
+    const ours = moving;
     moving = false;
-    base = Math.min(base, step);
-    at = step - base;
+    at = stepOf(e.state);
     // Our own way back has ended; or somebody went forward, where nothing is.
     if (ours || at > depth) { settle(); return; }
     depth = at;
@@ -840,7 +839,7 @@
     if (SHELL.back) SHELL.back(e.hasUAVisualTransition);
   });
   // Kept whole by the browser while another page was open: no move is under way.
-  addEventListener('pageshow', e => { if (e.persisted) { moving = false; at = Math.max(0, stepOf(history.state) - base); } });
+  addEventListener('pageshow', e => { if (e.persisted) { moving = false; at = stepOf(history.state); } });
 
   Object.assign(SHELL, { finger, pull, untip, tileIn, lineIcon, signOf, drawDots, h, api, layer, closeLayer, layered: () => !!LY, toast, say, glyph, activate, openGroup, openSearch, openLauncher, index, score, norm, run, readPools, actionIcon, phone, DATA, T, $, $$, csrf, bearer, fmt, poll, failure, wrong, readFailures, failures: () => failures });
   fit();
