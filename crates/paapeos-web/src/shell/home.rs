@@ -212,6 +212,9 @@ pub(crate) struct Home {
     pub numbers: BTreeMap<String, Number>,
     /// Where each service and each link is, by key.
     pub located: BTreeMap<String, Located>,
+    /// Whether the reader is told of machines: to anybody else a sheet says
+    /// nothing of them, and not that they are not known.
+    pub tells_machines: bool,
 }
 
 /// Where a service or a link is, in short.
@@ -957,6 +960,7 @@ pub(crate) fn build(src: &Sources<'_>, arrangement: &Arrangement) -> Home {
         dials: BTreeMap::new(),
         numbers: BTreeMap::new(),
         located,
+        tells_machines: true,
     }
 }
 

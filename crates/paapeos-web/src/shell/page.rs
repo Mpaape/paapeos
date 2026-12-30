@@ -940,16 +940,9 @@ fn services_explorer(tx: &Tx<'_>, input: &PageInput<'_>) -> Html {
     // The machine and the host, in short, under the name of a tool.
     let place = |key: &str| {
         let own = located(key);
-        html! {
-            @if !own.machines.is_empty() || own.address.is_some() {
-                small class="svm" {
-                    (own.machines.join(", "))
-                    @if let Some(address) = &own.address {
-                        span class="sva" { @if !own.machines.is_empty() { " \u{b7} " } (address) }
-                    }
-                }
-            }
-        }
+        let machines = (!own.machines.is_empty()).then(|| own.machines.join(", "));
+        let said: Vec<String> = machines.into_iter().chain(own.address.clone()).collect();
+        html! { @if !said.is_empty() { small class="svm" { (said.join(" \u{b7} ")) } } }
     };
     html! {
         template id="services" {
@@ -1033,9 +1026,11 @@ fn services_explorer(tx: &Tx<'_>, input: &PageInput<'_>) -> Html {
                 }
                 @let machines = &status.found.machines;
                 dl class="facts" {
-                    div {
-                        dt { (tx.t("shell.machine")) }
-                        dd { @if machines.is_empty() { (tx.t("shell.not_known")) } @else { (machines.join(", ")) } }
+                    @if input.home.tells_machines {
+                        div {
+                            dt { (tx.t("shell.machine")) }
+                            dd { @if machines.is_empty() { (tx.t("shell.not_known")) } @else { (machines.join(", ")) } }
+                        }
                     }
                     @if let Some(address) = address.and_then(paapeos_core::whereabouts::short) {
                         div { dt { (tx.t("shell.address")) } dd { (address) } }

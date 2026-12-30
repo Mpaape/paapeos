@@ -911,7 +911,7 @@ async fn read_home(state: &Shared, caller: &Caller, lang: Lang) -> Read {
     let installed = installed.unwrap_or_default();
     let i18n = &state.i18n;
     let overview = overview.ok();
-    let home = home::build(
+    let mut home = home::build(
         &home::Sources {
             lang: lang.code(),
             sections: &state.sections,
@@ -943,6 +943,7 @@ async fn read_home(state: &Shared, caller: &Caller, lang: Lang) -> Read {
         },
         &prefs.arrangement,
     );
+    home.tells_machines = state.service.tells_machines();
     Read {
         prefs,
         kept,
