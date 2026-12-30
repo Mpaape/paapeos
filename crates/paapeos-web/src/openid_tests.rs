@@ -349,7 +349,7 @@ async fn somebody_signs_in_once_and_the_application_knows_who_they_are() {
     let sent = opens(&server, &away.url, "").await;
     let login = sent.location().to_string();
     assert!(
-        login.starts_with("/login?next=%2Fopenid%2Fauthorize"),
+        login.starts_with("/login?next=/openid/authorize"),
         "{login}"
     );
     let form = page(&server, &login, "").await.body;
@@ -521,7 +521,7 @@ async fn without_a_second_factor_it_says_how_to_have_one() {
     let again = opens(&server, &away.url, &cookie).await;
     let to = again.location();
     assert!(
-        to.starts_with("/login?why=prove&next=%2Fopenid%2Fauthorize"),
+        to.starts_with("/login?why=prove&next=/openid/authorize"),
         "{to}"
     );
     // Whoever signed in just now goes on.
