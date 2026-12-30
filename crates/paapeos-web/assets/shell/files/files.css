@@ -5,7 +5,7 @@
 .fxw,.fx-lay,.fx-pop,.fx-ghost{--edge-l:255 255 255;--shade:4 2 14;--at:var(--acc-hi);
   --body:linear-gradient(180deg,rgb(var(--edge-l)/.19),rgb(var(--edge-l)/.07));
   --rim:inset 0 1px 0 rgb(var(--edge-l)/.4),inset 0 0 0 1px rgb(var(--edge-l)/.11);
-  --float:linear-gradient(180deg,rgb(var(--edge-l)/.14),rgb(var(--edge-l)/.05) 60%),rgb(var(--surf)/.97);
+  --float:linear-gradient(180deg,rgb(var(--edge-l)/.14),rgb(var(--edge-l)/.05) 60%),rgb(var(--surf));
   --float-s:inset 0 1px 0 rgb(var(--edge-l)/.34),inset 0 0 0 1px rgb(var(--edge-l)/.1),0 24px 50px -16px rgb(var(--shade)/.9);
   --soft:var(--ink2s);
   --gl-font-family:var(--sans);--gl-radius-btn:999px;--gl-radius-input:999px;--gl-radius-card:20px;--gl-radius-sm:14px;--gl-radius-xs:8px;--gl-font-size-btn:14px;--gl-font-size-sm:14px;--gl-font-weight-semibold:650;
@@ -14,7 +14,7 @@
   --gl-ctx-control-text:var(--ink);--gl-placeholder:var(--soft);--gl-icon-muted:var(--soft);--gl-icon-default:var(--ink);--gl-ctx-field-bg:var(--body);--gl-surface-1:rgb(var(--edge-l)/.06);--gl-surface-2:rgb(var(--edge-l)/.12);
   --gl-border-subtle:rgb(var(--edge-l)/.09);--gl-border-medium:rgb(var(--edge-l)/.2);--gl-focus-ring:var(--focus);--gl-border-focus:var(--focus);--gl-color-error:var(--stop);--gl-color-error-on-surface:var(--stop);--gl-color-warning:var(--warn);
   --gl-segmented-bg:rgb(var(--surf)/.34);--gl-segmented-active-bg:linear-gradient(180deg,rgb(var(--edge-l)/.34),rgb(var(--edge-l)/.14));--gl-segmented-active-shadow:inset 0 1px 0 rgb(var(--edge-l)/.6),inset 0 0 0 1px rgb(var(--edge-l)/.16)}
-#os[data-base="light"] :is(.fxw,.fx-lay,.fx-pop){--shade:36 58 104;--edge-l:36 58 104;--body:linear-gradient(180deg,rgb(255 255 255/.9),rgb(255 255 255/.6));--rim:inset 0 1px 0 #fff,inset 0 0 0 1px rgb(36 58 104/.14);--float:rgb(var(--surf)/.98);
+#os[data-base="light"] :is(.fxw,.fx-lay,.fx-pop){--shade:36 58 104;--edge-l:36 58 104;--body:linear-gradient(180deg,rgb(255 255 255/.9),rgb(255 255 255/.6));--rim:inset 0 1px 0 #fff,inset 0 0 0 1px rgb(36 58 104/.14);--float:rgb(var(--surf));
   --float-s:inset 0 1px 0 #fff,inset 0 0 0 1px rgb(36 58 104/.12),0 24px 50px -18px rgb(36 58 104/.5);--gl-segmented-bg:rgb(36 58 104/.07);--gl-segmented-active-bg:linear-gradient(180deg,#fff,rgb(255 255 255/.8))}
 .gp{width:20px;height:20px;flex:none}
 #os :is(.fxw,.fx-lay,.fx-pop) svg.gp{fill:currentColor;stroke:none}
@@ -199,7 +199,7 @@
 #os .fx-menu .glass-menu__item:is(:hover,:focus){background:rgb(var(--edge-l)/.13);box-shadow:none}
 #os .fx-menu :is(.glass-menu__icon,.glass-menu__check){flex:none;display:grid;place-items:center;width:20px;height:20px;visibility:visible;color:inherit}#os .fx-menu .gp{width:18px;height:18px}
 #os .fx-menu .glass-menu__label{flex:1}#os .fx-menu hr{height:1px;margin:5px 10px;border:0;background:rgb(var(--edge-l)/.12)}
-.fx-lay{font-family:var(--sans)}
+#os .fx-lay{font-family:var(--sans);background:var(--float)}
 .fx-sheet{display:flex;flex-direction:column}
 .fx-say{font-size:14.5px;line-height:21px;color:var(--soft);overflow-wrap:anywhere}
 .fx-sheet-a{display:flex;align-items:center;gap:8px;padding-top:16px}
