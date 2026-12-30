@@ -512,6 +512,10 @@ impl FileLibrary for Smb {
                     let mut left_out = 0;
                     while let Some(batch) = reader.next_batch().await? {
                         for item in batch {
+                            // The folder itself and the one above it.
+                            if item.name == "." || item.name == ".." {
+                                continue;
+                            }
                             if item.is_link() || check_name(&item.name).is_err() {
                                 left_out += 1;
                                 continue;

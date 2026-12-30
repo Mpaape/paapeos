@@ -112,6 +112,13 @@ pub async fn check(library: &dyn FileLibrary, links: bool) {
         "{names:?}"
     );
     assert!(!top.truncated);
+    // What is not shown is told, and only that: not the folder itself nor
+    // the one above it, which some servers list.
+    for all_shown in ["empty", "many"] {
+        let whole = library.whole(&path(all_shown)).await.expect("a folder");
+        assert_eq!(whole.left_out, 0, "{all_shown}");
+        assert_eq!(whole.entries.len(), whole.total, "{all_shown}");
+    }
 
     // A file's size and date; a folder's kind.
     let docs = library.list(&path("docs"), 0, 100).await.expect("docs");
