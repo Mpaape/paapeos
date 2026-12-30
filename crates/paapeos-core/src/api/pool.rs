@@ -417,6 +417,11 @@ pub struct HeartbeatRequest {
     /// heartbeat, or of the next one that carries it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub maintenance: Option<MaintenanceReport>,
+    /// What the machine sees of the network it is on, and the times it was
+    /// asked to measure (ADR 94): sent only to a server whose answers say
+    /// `wants_network`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub network: Option<crate::detect::report::NetworkReport>,
 }
 
 /// The answer to [`HeartbeatRequest`].
@@ -447,6 +452,15 @@ pub struct HeartbeatResponse {
     /// report says it can (`can_apply`). It says nothing of what to install.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub maintenance: Option<String>,
+    /// Whether the server measures its own network (`[network] measure`),
+    /// and so takes `network` in heartbeats. An older server says nothing,
+    /// and refuses the field.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub wants_network: bool,
+    /// Whom this machine is to time now, named until its result came. One
+    /// machine of a network measures at a time.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub measure: Option<crate::detect::report::Turn>,
 }
 
 /// `POST /api/v1/pool/work` (machine): ask for an attempt to run; the

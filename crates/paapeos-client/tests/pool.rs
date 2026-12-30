@@ -161,6 +161,8 @@ async fn heartbeat(
         upgrade: None,
         wants_packages: false,
         maintenance: None,
+        wants_network: false,
+        measure: None,
     })
     .into_response()
 }
@@ -517,6 +519,7 @@ async fn an_agent_joins_and_speaks_for_its_machine() {
             held: vec![reference(1)],
             packages: None,
             maintenance: None,
+            network: None,
         })
         .await
         .unwrap();
@@ -529,6 +532,7 @@ async fn an_agent_joins_and_speaks_for_its_machine() {
             held: Vec::new(),
             packages: None,
             maintenance: None,
+            network: None,
         })
         .await
         .unwrap_err();
