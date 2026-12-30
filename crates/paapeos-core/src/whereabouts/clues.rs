@@ -378,10 +378,11 @@ impl Clues {
         }
         let written = all.iter().any(|one| one.0);
         all.retain(|one| one.0 == written && self.lets_in(one.2, one.3, host));
-        let other = |route: &&Route| {
-            route.hosts.iter().any(|own| is_written(own, host)) && !route.backends.is_empty()
+        let other = |route: &Route| {
+            let own = route.hosts.iter().any(|own| is_written(own, host));
+            own && route.kind == RouteKind::Proxy && !route.backends.is_empty()
         };
-        if all.is_empty() || !written && self.published.routes.iter().any(|one| other(&one)) {
+        if all.is_empty() || !written && self.published.routes.iter().any(other) {
             return Led::Nowhere;
         }
         let length = |front: &Front| front.path.trim_end_matches('/').len();

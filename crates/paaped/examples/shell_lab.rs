@@ -565,10 +565,7 @@ const DEPLOYMENTS: [(&str, &str, u64, u64); 6] = [
 ];
 
 fn kubernetes(asked: &Asked) -> Option<Reply> {
-    if let Some(reply) = Some(asked.path)
-        .filter(|_| places::asked())
-        .and_then(places::cluster)
-    {
+    if let Some(reply) = places::cluster(asked.path) {
         return Some(reply);
     }
     if let Some(reply) = day::asked().and_then(|day| day::cluster(&day, asked.path)) {

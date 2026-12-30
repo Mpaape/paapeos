@@ -59,11 +59,14 @@ url = "https://charts.homelab.example"
 category = "work"
 "#;
 
-/// What the cluster answers about its programs; `None` for any other path.
+/// What the cluster answers about its programs; `None` for any other path, and
+/// when they are not asked for.
 pub fn cluster(path: &str) -> Option<Reply> {
-    let each = |one: &dyn Fn(&Place) -> Vec<Value>| -> Value {
-        PLACES.iter().flat_map(|place| one(place)).collect()
-    };
+    if !asked() {
+        return None;
+    }
+    let each =
+        |one: &dyn Fn(&Place) -> Vec<Value>| -> Value { PLACES.iter().flat_map(one).collect() };
     let named = |name: &str| json!({ "namespace": "apps", "name": name });
     Some(match path {
         "/api/v1/pods" => list(
