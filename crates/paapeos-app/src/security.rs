@@ -268,6 +268,7 @@ impl Service {
         }
         // Where each application runs is told from the same reading.
         let read = Arc::new(published.clone());
+        let read = (read, !unreadable.is_empty());
         self.caches.routes.store(Instant::now(), read);
         (published, unreadable)
     }

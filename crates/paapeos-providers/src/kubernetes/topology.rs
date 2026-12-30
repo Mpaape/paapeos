@@ -15,9 +15,12 @@ pub(super) async fn read(cluster: &Kubernetes) -> ProviderResult<Sight> {
         sets(cluster),
     )?;
     let slices = whereabouts::slices(cluster, &services).await?;
+    let mut seen = whereabouts::seen(&pods, &services, &routes, &sets, &slices);
+    let told = std::env::var("KUBERNETES_SERVICE_HOST").ok();
+    seen.ours = whereabouts::runs_in(&seen, told.as_deref());
     Ok(Sight {
         relations: build(&pods, &services, &routes, &sets),
-        seen: whereabouts::seen(&pods, &services, &routes, &sets, &slices),
+        seen,
     })
 }
 

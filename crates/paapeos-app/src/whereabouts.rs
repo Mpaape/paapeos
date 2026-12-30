@@ -11,7 +11,7 @@ use crate::{Cached, Service, SLOW_TTL};
 use paapeos_core::access::{link_slug, Level, Resource};
 use paapeos_core::config::HostEntry;
 use paapeos_core::model::{App, AppSource, DnsOutcome};
-use paapeos_core::service::ServiceStatus;
+use paapeos_core::service::{Capability, ServiceStatus};
 use paapeos_core::topology::Layer;
 use paapeos_core::whereabouts::{Clues, Found};
 use paapeos_core::Section;
@@ -48,11 +48,12 @@ impl Service {
 
     async fn read_whereabouts(&self) -> Clues {
         let dns = self.dns_cache.get(|| self.compare_dns());
-        let (seen, (_, published), dns, pool) = tokio::join!(
+        let (seen, (_, (published, unread)), dns, pool) = tokio::join!(
             self.caches.relations.get(|| self.discover()),
-            self.caches
-                .routes
-                .get_at(SLOW_TTL, || async { Arc::new(self.read_routes().await.0) }),
+            self.caches.routes.get_at(SLOW_TTL, || async {
+                let (published, unreadable) = self.read_routes().await;
+                (Arc::new(published), !unreadable.is_empty())
+            }),
             // A name server that does not answer is not waited for by all.
             tokio::time::timeout(self.limit, dns),
             async {
@@ -104,7 +105,13 @@ impl Service {
             let machines: BTreeSet<String> = runs.map(|row| row.from.name.clone()).collect();
             clues.cluster(id, machines.into_iter().collect(), (**cluster).clone());
         }
+        if seen.silent {
+            clues.cluster_is_silent();
+        }
         clues.published((*published).clone());
+        if unread {
+            clues.proxy_is_silent();
+        }
         clues
     }
 
@@ -135,9 +142,26 @@ impl Service {
         Some(&entry.host)
     }
 
-    /// `found` without an address that this caller is not given.
-    fn told(&self, mut found: Found) -> Found {
+    /// Whether this caller is told of the machines: their role is, or a rule
+    /// lets them read the machines or the cluster.
+    #[must_use]
+    pub fn tells_machines(&self) -> bool {
+        let read = [Capability::Machines, Capability::Cluster];
+        let mut all = self.whole().services.iter().flat_map(|service| {
+            let own = read.iter().filter(|one| service.capabilities.contains(one));
+            own.map(|one| (service.id.as_str(), *one))
+        });
+        !self.sees_ruled_only() || all.any(|(id, one)| self.grants(id, Some(one), Level::Read))
+    }
+
+    /// `found` without an address that this caller is not given, nor a machine
+    /// when they are not told of any.
+    fn told(&self, mut found: Found, machines: bool) -> Found {
         found.opens = found.opens.filter(|url| !self.withholds(url));
+        if !machines {
+            found.machines.clear();
+            found.declared = None;
+        }
         found
     }
 
@@ -145,12 +169,16 @@ impl Service {
     /// caller may open (ADR 49).
     #[must_use]
     pub fn located(&self, mut services: Vec<ServiceStatus>, clues: &Clues) -> Vec<ServiceStatus> {
+        let machines = self.tells_machines();
         for one in &mut services {
             let service = &one.service;
             if self.grants(&service.id, None, Level::Open) {
                 let door = self.door_of_service(&service.id);
-                one.found = self.told(clues.service(service, door));
+                one.found = self.told(clues.service(service, door), machines);
             }
+            // The word of the operator may be the name of a machine.
+            let word = one.service.runs_on.take();
+            one.service.runs_on = word.filter(|word| machines || !clues.is_machine(word));
         }
         services
     }
@@ -159,8 +187,10 @@ impl Service {
     /// knows by its name alone has no address, and nothing is told of it.
     #[must_use]
     pub fn located_apps(&self, mut apps: Vec<App>, clues: &Clues) -> Vec<App> {
+        let machines = self.tells_machines();
         for app in apps.iter_mut().filter(|app| !app.url.is_empty()) {
-            app.found = self.told(clues.at(Some(&app.url), self.door_of_link(app)));
+            let found = clues.at(Some(&app.url), self.door_of_link(app));
+            app.found = self.told(found, machines);
         }
         apps
     }

@@ -9,7 +9,7 @@ use paapeos_core::network::Source;
 use paapeos_core::ports::{ClusterProvider, ProviderError, ProviderResult, Sourced};
 use paapeos_core::service::ServiceInfo;
 use paapeos_core::topology::{Entity, Relation};
-use paapeos_core::whereabouts::{Front, Program, Seen, Sight};
+use paapeos_core::whereabouts::{Front, Port, Program, Seen, Sight};
 use std::sync::Mutex;
 use std::time::Duration;
 
@@ -32,11 +32,12 @@ impl ClusterProvider for Cluster {
                 programs: vec![Program {
                     name: "wiki.media".into(),
                     machines: on.iter().map(|one| one.to_string()).collect(),
-                    ports: vec![3000],
+                    ports: vec![Port::new(3000)],
                     fronts: vec![Front {
                         host: "wiki.example.org".into(),
                         path: "/".into(),
                         tls: true,
+                        port: Some(3000),
                     }],
                     ..Program::default()
                 }],
@@ -44,6 +45,10 @@ impl ClusterProvider for Cluster {
                 ..Seen::default()
             },
         })
+    }
+
+    fn names_programs(&self) -> bool {
+        true
     }
 
     async fn nodes(&self) -> ProviderResult<Vec<ClusterNode>> {
@@ -79,6 +84,7 @@ impl PublishedRoutes for Proxy {
             sign_in_by: None,
             tls: Some(true),
             may_take: Vec::new(),
+            partial: false,
             allow_list: Vec::new(),
             client_address: None,
         };
@@ -242,5 +248,42 @@ async fn who_may_not_open_a_service_is_not_told_where_it_is() {
         let view = Arc::new(service.viewed(&service.visible_to(&subject)));
         let wiki = found(&view, "wiki").await;
         assert_eq!(!wiki.is_empty(), told, "{name}");
+        // Nor is a member who may open it told of the machines, by what was
+        // found or by what was written.
+        assert!(!view.tells_machines() && wiki.machines.is_empty());
+        assert_eq!(wiki.declared, None);
+        let all = view.services().await;
+        assert!(all.iter().all(|one| one.service.runs_on.is_none()));
     }
+    let viewer = Principal {
+        name: "eva".into(),
+        role: Role::Viewer,
+    };
+    let visible = service.visible_to(&Subject::person(&viewer));
+    let view = service.viewed(&visible);
+    assert!(view.tells_machines());
+}
+
+/// The wiki has the same name in the cluster that does not answer: until it
+/// does, nobody says which of the two it is.
+#[tokio::test]
+async fn a_silent_cluster_leaves_the_names_of_the_other_not_known() {
+    let read = Arc::new(Cluster(Mutex::new(Some(vec!["rack-1"]))));
+    let silent = Arc::new(Cluster(Mutex::new(None)));
+    let providers = Providers {
+        cluster: vec![
+            Sourced::new("cluster", read),
+            Sourced::new("other", silent.clone()),
+        ],
+        ..Providers::default()
+    };
+    let services = vec![info("wiki", Some("http://wiki.media.svc:3000"), None)];
+    let service =
+        Service::new(providers, Vec::new(), Duration::from_secs(1)).with_services(services);
+    let wiki = found(&service, "wiki").await;
+    assert_eq!((wiki.machines.len(), wiki.opens), (0, None));
+    // Now it does, and has one too.
+    *silent.0.lock().unwrap() = Some(vec!["rack-2"]);
+    read_again(&service);
+    assert!(found(&service, "wiki").await.machines.is_empty());
 }

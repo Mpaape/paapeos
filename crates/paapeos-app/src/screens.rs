@@ -1980,7 +1980,13 @@ fn transfer_row(tx: &Texts, item: &ModelTransfer) -> Vec<Cell> {
 }
 
 /// The vault screen: whether the password vault answers, and its version.
-pub fn vault(tx: &Texts, data: &Vault) -> Screen {
+/// Of the `services`, the vault's own says what opens it: this server may ask
+/// it at an address that only a cluster reaches.
+pub fn vault(tx: &Texts, data: &Vault, services: &[ServiceStatus]) -> Screen {
+    let mut own = services.iter().map(|one| (&one.service, &one.found));
+    let own = own.find(|(service, _)| service.capabilities.contains(&Capability::Vault));
+    let nothing = paapeos_core::whereabouts::Found::default();
+    let found = own.map_or(&nothing, |(_, found)| found);
     let block = tx.section(
         String::new(),
         &data.status,
@@ -1989,7 +1995,10 @@ pub fn vault(tx: &Texts, data: &Vault) -> Screen {
             title,
             style: CardStyle::Panel,
             cards: vec![Card {
-                title: status.url.clone(),
+                title: found
+                    .address(Some(&status.url))
+                    .unwrap_or(&status.url)
+                    .to_string(),
                 status: Some(tx.status(Health::Up)),
                 lines: status
                     .version
@@ -1997,9 +2006,9 @@ pub fn vault(tx: &Texts, data: &Vault) -> Screen {
                     .map(|version| format!("{} {version}", tx.t("vault.version")))
                     .collect(),
                 footer: Some(tx.t("vault.note")),
-                action: Some(Action {
+                action: found.address(Some(&status.url)).map(|url| Action {
                     label: tx.t("vault.open"),
-                    url: status.url.clone(),
+                    url: url.to_string(),
                 }),
                 ..Card::default()
             }],
@@ -2311,6 +2320,7 @@ mod tests {
                     &Vault {
                         status: Section::NotConfigured,
                     },
+                    &[],
                 ),
                 services(tx, &[], &HashMap::new(), &[]),
                 pool::overview(tx, &pool::PoolOverview::off(0)),
@@ -2996,6 +3006,30 @@ mod tests {
             panic!("a table of services");
         };
         assert_eq!(columns.len(), 8, "no history kept, no column");
+    }
+
+    #[test]
+    fn the_vault_opens_at_its_front_door_or_not_at_all() {
+        let url = "http://vault.home.svc:80";
+        let data = Vault {
+            status: Section::Ready(paapeos_core::model::VaultStatus {
+                url: url.into(),
+                version: None,
+            }),
+        };
+        let mut own = status("vault", Some(url));
+        own.service.capabilities = vec![Capability::Vault];
+        let opens = |one: &ServiceStatus| {
+            let all = std::slice::from_ref(one);
+            let screen = with(Lang::En, &[], |tx| vault(tx, &data, all));
+            let Some(Block::Cards { cards, .. }) = screen.blocks.into_iter().next() else {
+                panic!("a card");
+            };
+            cards[0].action.as_ref().map(|action| action.url.clone())
+        };
+        assert_eq!(opens(&own), None);
+        own.found.opens = Some("https://vault.example.org".into());
+        assert_eq!(opens(&own).as_deref(), Some("https://vault.example.org"));
     }
 
     #[test]

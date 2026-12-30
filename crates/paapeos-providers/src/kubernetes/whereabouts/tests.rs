@@ -159,7 +159,7 @@ fn a_host_without_paths_leads_to_the_default_service() {
             "backend": {"service": {"name": "nas", "port": {"number": 8096}}}}]}},
     ]}});
     let of = |name| -> Vec<String> {
-        let all = fronts(&route, name);
+        let all = fronts(&route, name, &Value::Null);
         all.map(|one| one.host + &one.path).collect()
     };
     assert_eq!(of("wiki"), ["any.example.org/"]);
@@ -240,4 +240,106 @@ fn a_machine_of_the_cluster_tells_its_address() {
     let pods = [pod("wiki-5d9c-a", "wiki", 1, running("198.51.100.9"))];
     let at = found(&pods, &[], "http://192.0.2.11:9100");
     assert_eq!(at.machines, ["rack-1"]);
+}
+
+/// What tells two programs of one pod apart: the container that declares the
+/// port, by its number or its name.
+#[test]
+fn a_port_says_which_container_answers_there() {
+    let mut pod = pod("pair-5d9c-a", "pair", 1, running("198.51.100.9"));
+    pod["spec"]["containers"] = json!([
+        {"name": "torrents", "ports": [{"name": "web", "containerPort": 8080}]},
+        {"name": "search", "ports": [{"containerPort": 9696}]},
+        {"name": "guard"},
+    ]);
+    let service = json!({
+        "metadata": {"name": "pair", "namespace": "media"},
+        "spec": {"selector": {"app": "pair"}, "ports": [
+            {"name": "http", "port": 80, "targetPort": "web", "nodePort": 30080},
+            {"name": "search", "port": 9696},
+            {"name": "other", "port": 7000, "targetPort": 7001},
+        ]},
+    });
+    let told = |pod: &Value| -> Vec<(Option<u16>, Option<String>)> {
+        let ports = ports(&service, &[pod]).into_iter();
+        ports.map(|port| (port.to, port.answers)).collect()
+    };
+    let by = |name: &str| Some(name.to_string());
+    assert_eq!(
+        told(&pod),
+        [
+            (Some(8080), by("torrents")),
+            (Some(9696), by("search")),
+            (Some(7001), None),
+        ]
+    );
+    assert_eq!(ports(&service, &[&pod])[0].node, Some(30080));
+    // The only one there answers at all of them, declared or not.
+    pod["spec"]["containers"]
+        .as_array_mut()
+        .unwrap()
+        .truncate(1);
+    assert_eq!(told(&pod)[2], (Some(7001), by("torrents")));
+    let backend = |port: Value| json!({"service": {"name": "pair", "port": port}});
+    let named = backend(json!({"name": "http"}));
+    assert_eq!(port_of(&service, &named), Some(80));
+    let numbered = backend(json!({"number": 9696}));
+    assert_eq!(port_of(&service, &numbered), Some(9696));
+}
+
+#[test]
+fn an_ingress_says_which_hosts_answer_over_tls() {
+    let with = |tls: Value| json!({"spec": {"tls": tls}});
+    for (tls, host, is) in [
+        (
+            json!([{"hosts": ["wiki.example.org"]}]),
+            "wiki.example.org",
+            true,
+        ),
+        (
+            json!([{"hosts": ["*.example.org"]}]),
+            "wiki.example.org",
+            true,
+        ),
+        (
+            json!([{"hosts": ["*.example.org"]}]),
+            "a.wiki.example.org",
+            false,
+        ),
+        (
+            json!([{"hosts": ["other.example.org"]}]),
+            "wiki.example.org",
+            false,
+        ),
+        // An entry without hosts is of all of them.
+        (json!([{"secretName": "all"}]), "wiki.example.org", true),
+        (json!([]), "wiki.example.org", false),
+    ] {
+        assert_eq!(has_tls(&with(tls.clone()), host), is, "{tls} {host}");
+    }
+}
+
+#[test]
+fn a_cluster_is_ours_when_we_were_told_its_address() {
+    let api = json!({"metadata": {"name": "kubernetes", "namespace": "default"},
+        "spec": {"clusterIP": "198.51.100.1", "ports": [{"port": 443}]}});
+    let seen = seen(&[], &[api, wiki()], &[], &[], &[]);
+    assert!(runs_in(&seen, Some("198.51.100.1")));
+    for other in [Some("198.51.100.70"), Some("no address"), None] {
+        assert!(!runs_in(&seen, other), "{other:?}");
+    }
+}
+
+/// A service that is off has no pods, and is not where it sends either: one
+/// without a selector is told as not read until its slices are.
+#[test]
+fn a_service_that_is_off_is_nowhere() {
+    let of = |slices: &[Value]| {
+        let seen = seen(&[], &[wiki(), nas()], &[], &[], slices);
+        let told = seen.programs.into_iter();
+        told.map(|one| (one.machines.len(), one.untold))
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(of(&[]), [(0, false), (0, true)]);
+    assert_eq!(of(&[slice()]), [(0, false), (0, false)]);
 }

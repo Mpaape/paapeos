@@ -212,7 +212,8 @@ struct Caches {
     infra: Cached<Infra>,
     memory: Cached<Section<Vec<paapeos_core::model::WorkloadMemory>>>,
     relations: Cached<topology::Discovered>,
-    routes: Cached<Arc<paapeos_core::exposure::reach::Published>>,
+    /// What the proxies publish, and whether one of them did not answer.
+    routes: Cached<(Arc<paapeos_core::exposure::reach::Published>, bool)>,
     whereabouts: Cached<Arc<paapeos_core::whereabouts::Clues>>,
     storage: Cached<Storage>,
     network: Cached<Network>,
@@ -2122,7 +2123,10 @@ impl Service {
             Module::Networking => screens::networking::screen(tx, &self.networking().await),
             Module::Monitoring => screens::monitoring(tx, &self.monitoring().await),
             Module::Ml => screens::machine_learning(tx, &self.machine_learning().await),
-            Module::Vault => screens::vault(tx, &self.vault().await),
+            Module::Vault => {
+                let (vault, services) = tokio::join!(self.vault(), self.services());
+                screens::vault(tx, &vault, &services)
+            }
             Module::Pool => {
                 let data = screens::pool::PoolOverview::load(
                     self.pool.as_deref(),

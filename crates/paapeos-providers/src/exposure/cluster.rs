@@ -80,6 +80,16 @@ fn hosts(ingress: &Value) -> Vec<String> {
         .unwrap_or_default()
 }
 
+/// Whether `/` of some host of `ingress` leads nowhere that it says.
+fn some_paths(ingress: &Value) -> bool {
+    let rules = ingress.pointer("/spec/rules").and_then(Value::as_array);
+    rules.into_iter().flatten().any(|rule| {
+        let paths = rule.pointer("/http/paths").and_then(Value::as_array);
+        let whole = |path: &Value| text(path, "/path").is_none_or(|path| path == "/");
+        paths.is_some_and(|all| !all.is_empty() && !all.iter().any(whole))
+    })
+}
+
 fn full_name(item: &Value) -> Option<(String, String)> {
     Some((
         text(item, "/metadata/namespace")?,
@@ -199,6 +209,7 @@ pub fn parse_published(ingresses: &[Value], services: &[Value]) -> Published {
                 sign_in_by: None,
                 tls: None,
                 may_take: Vec::new(),
+                partial: some_paths(ingress),
             })
         })
         .collect();

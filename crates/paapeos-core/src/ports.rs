@@ -243,6 +243,12 @@ pub trait ClusterProvider: Send + Sync {
         })
     }
 
+    /// Whether what runs in it answers at names of its own. While it is not
+    /// read, such a name may be of it or of another.
+    fn names_programs(&self) -> bool {
+        false
+    }
+
     /// The nodes of the cluster.
     ///
     /// # Errors

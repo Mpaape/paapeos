@@ -182,6 +182,10 @@ pub struct Route {
     /// that comes before theirs.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub may_take: Vec<String>,
+    /// Whether it takes only some of the requests for its hosts, by their path
+    /// or by something else that they say: the host alone does not lead there.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub partial: bool,
     /// The networks it lets in; empty for everyone.
     #[serde(default)]
     pub allow_list: Vec<Network>,

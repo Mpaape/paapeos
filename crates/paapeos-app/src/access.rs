@@ -731,6 +731,12 @@ impl Service {
         self.view.as_ref().is_some_and(|view| view.withholds(url))
     }
 
+    /// Whether this caller has only what a rule gives them, as a member.
+    pub(crate) fn sees_ruled_only(&self) -> bool {
+        let view = self.view.as_ref();
+        view.is_some_and(|view| view.visible.ruled_only)
+    }
+
     /// Whether some service that runs workloads is not shown here: a
     /// workload that is not found may then be one of its own.
     pub(crate) fn hides_workloads(&self) -> bool {

@@ -10,6 +10,15 @@ fn front(host: &str, path: &str, tls: bool) -> Front {
         host: host.into(),
         path: path.into(),
         tls,
+        port: None,
+    }
+}
+
+/// A port that `by`, one of the programs of an instance, answers at.
+fn answered(port: u16, by: &str) -> Port {
+    Port {
+        answers: Some(by.into()),
+        ..Port::new(port)
     }
 }
 
@@ -18,7 +27,7 @@ fn program(name: &str, machines: &[&str], port: u16) -> Program {
         name: name.into(),
         workloads: [name.to_string()].into(),
         machines: machines.iter().map(|one| one.to_string()).collect(),
-        ports: vec![port],
+        ports: vec![answered(port, "main")],
         ..Program::default()
     }
 }
@@ -40,6 +49,7 @@ fn cluster(programs: Vec<Program>) -> Clues {
             .into(),
             instances: [(ip("198.51.100.9"), "rack-2".into())].into(),
             entrances: [ip("192.0.2.50")].into(),
+            ours: false,
         },
     );
     clues
@@ -60,6 +70,7 @@ fn route(host: &str, backends: &[&str], tls: bool) -> Route {
         sign_in_by: None,
         tls: Some(tls),
         may_take: Vec::new(),
+        partial: false,
         allow_list: Vec::new(),
         client_address: None,
     }
@@ -86,7 +97,7 @@ fn every_address_of_a_program_leads_to_its_machines() {
     let mut wiki = program("wiki.media", &["rack-1", "rack-2"], 3000);
     wiki.own = vec![ip("198.51.100.70")];
     wiki.network = vec!["192.0.2.51".into()];
-    wiki.node_ports = vec![30300];
+    wiki.ports[0].node = Some(30300);
     wiki.fronts = vec![front("wiki.example.org", "/", true)];
     let clues = cluster(vec![wiki]);
     for url in [
@@ -298,4 +309,261 @@ fn what_nobody_told_is_not_known() {
     assert!(clues.at(Some(own), None).is_empty());
     let text = serde_json::to_string(&Found::default()).unwrap();
     assert_eq!(text, "{}");
+}
+
+/// Two programs of one instance, each at its port: the host in front of the
+/// first is no way to the second.
+#[test]
+fn a_program_beside_another_has_not_its_front_door() {
+    let mut torrents = program("torrents.media", &["rack-1"], 8080);
+    torrents.fronts = vec![front("torrents.example.org", "/", true)];
+    let mut search = program("search.media", &["rack-1"], 9696);
+    search.workloads = torrents.workloads.clone();
+    for by in [Some("search".to_string()), None] {
+        search.ports[0].answers = by;
+        let clues = cluster(vec![torrents.clone(), search.clone()]);
+        assert_eq!(opens(&clues, "http://search.media.svc:9696"), None);
+        let own = opens(&clues, "http://torrents.media.svc:8080");
+        assert_eq!(own.as_deref(), Some("https://torrents.example.org"));
+    }
+    // Both behind one name, each with a host of its own.
+    torrents.ports.push(answered(9696, "search"));
+    let to = |host: &str, port| Front {
+        port: Some(port),
+        ..front(host, "/", true)
+    };
+    torrents.fronts = vec![to("t.example.org", 8080), to("search.example.org", 9696)];
+    let clues = cluster(vec![torrents]);
+    let own = opens(&clues, "http://torrents.media.svc:9696");
+    assert_eq!(own.as_deref(), Some("https://search.example.org"));
+    // A port that it does not have is of nobody.
+    assert_eq!(opens(&clues, "http://torrents.media.svc:22"), None);
+}
+
+/// A program on the network of its machine shares its address with others.
+#[test]
+fn a_program_on_the_network_of_its_machine_is_told_by_its_port() {
+    let mut home = program("home.lab", &["rack-1"], 8123);
+    home.instances = [ip("192.0.2.11")].into();
+    let inside = "http://home.lab.svc:8123";
+    let mut clues = cluster(vec![home.clone()]);
+    let other = route("other.example.org", &["192.0.2.11:9000"], true);
+    clues.published(proxied(vec![other.clone()]));
+    assert_eq!(opens(&clues, inside), None);
+    let own = route("home.example.org", &["192.0.2.11:8123"], true);
+    clues.published(proxied(vec![other, own]));
+    for url in [inside, "http://192.0.2.11:8123"] {
+        let door = opens(&clues, url);
+        assert_eq!(door.as_deref(), Some("https://home.example.org"), "{url}");
+    }
+    // And its ingress is the door of its address on that machine too.
+    home.fronts = vec![front("lab.example.org", "/", true)];
+    let clues = cluster(vec![home]);
+    let door = opens(&clues, "http://192.0.2.11:8123");
+    assert_eq!(door.as_deref(), Some("https://lab.example.org"));
+}
+
+/// The program left the cluster and its ingress did not: the host leads to
+/// another machine, and is neither here nor a way in here.
+#[test]
+fn an_ingress_that_stayed_behind_is_not_believed() {
+    const HOST: &str = "https://wiki.example.org";
+    const INSIDE: &str = "http://wiki.media.svc:3000";
+    let mut wiki = program("wiki.media", &["rack-1"], 3000);
+    wiki.fronts = vec![front("wiki.example.org", "/", true)];
+    let before = || {
+        let mut clues = cluster(vec![wiki.clone()]);
+        clues.declared("store", Some(ip("192.0.2.30")));
+        clues
+    };
+    let mut clues = before();
+    clues.resolves("wiki.example.org", ip("192.0.2.30"));
+    assert_eq!(machines(&clues, HOST), ["store"]);
+    assert_eq!(opens(&clues, INSIDE), None);
+    assert_eq!(machines(&clues, INSIDE), ["rack-1"]);
+    // A proxy there that hands the host on to the cluster is another thing.
+    let mut handed = route("wiki.example.org", &["192.0.2.50:443"], true);
+    handed.addresses = vec!["192.0.2.30".into()];
+    clues.published(proxied(vec![handed]));
+    assert_eq!(machines(&clues, HOST), ["rack-1"]);
+    assert_eq!(opens(&clues, INSIDE).as_deref(), Some(HOST));
+    // An address that nobody says whose it is contradicts nothing.
+    let mut clues = before();
+    clues.resolves("wiki.example.org", ip("203.0.113.9"));
+    assert_eq!(opens(&clues, INSIDE).as_deref(), Some(HOST));
+    // Without the name servers, another proxy that has the host is enough.
+    let mut clues = before();
+    clues.published(proxied(vec![route(
+        "wiki.example.org",
+        &["192.0.2.30:3000"],
+        true,
+    )]));
+    assert_eq!(machines(&clues, HOST), ["store"]);
+    assert_eq!(opens(&clues, INSIDE), None);
+}
+
+/// Who answers for several names tells them apart, and may pass each on.
+#[test]
+fn a_name_that_leads_to_a_proxy_nobody_reads_is_not_of_its_machine() {
+    let mut clues = Clues::default();
+    clues.declared("door", Some(ip("192.0.2.40")));
+    clues.resolves("wiki.example.org", ip("192.0.2.40"));
+    clues.resolves("door.example.org", ip("192.0.2.40"));
+    assert_eq!(machines(&clues, "https://wiki.example.org"), ["door"]);
+    clues.resolves("photos.example.org", ip("192.0.2.40"));
+    assert!(machines(&clues, "https://wiki.example.org").is_empty());
+    // One that did not answer may be there, whatever else is.
+    let mut clues = Clues::default();
+    clues.declared("door", Some(ip("192.0.2.40")));
+    for name in ["*.example.org", "door.example.org", "wiki.example.com"] {
+        clues.resolves(name, ip("192.0.2.40"));
+    }
+    assert!(machines(&clues, "https://any.example.org").is_empty());
+    clues.proxy_is_silent();
+    assert!(machines(&clues, "https://wiki.example.com").is_empty());
+    // Its own name, and a port that no proxy shares, are of the machine.
+    for url in ["https://door.example.org", "http://wiki.example.com:3000"] {
+        assert_eq!(machines(&clues, url), ["door"], "{url}");
+    }
+}
+
+/// Two clusters give the same names, and one of them may be silent.
+#[test]
+fn a_name_that_two_clusters_may_have_is_of_neither() {
+    const INSIDE: &str = "http://wiki.media.svc:3000";
+    let of = |machine: &str, ours| {
+        let mut wiki = program("wiki.media", &[machine], 3000);
+        wiki.fronts = vec![front(&format!("{machine}.example.org"), "/", true)];
+        Seen {
+            programs: vec![wiki],
+            ours,
+            ..Seen::default()
+        }
+    };
+    let mut clues = Clues::default();
+    clues.cluster("one", Vec::new(), of("rack-1", false));
+    assert_eq!(machines(&clues, INSIDE), ["rack-1"]);
+    clues.cluster_is_silent();
+    assert!(machines(&clues, INSIDE).is_empty());
+    assert_eq!(opens(&clues, INSIDE), None);
+    let mut clues = Clues::default();
+    clues.cluster("one", Vec::new(), of("rack-1", false));
+    clues.cluster("two", Vec::new(), of("rack-2", false));
+    assert!(machines(&clues, INSIDE).is_empty());
+    // A name of a cluster is of the one that this server runs in.
+    clues.cluster("two", Vec::new(), of("rack-2", true));
+    clues.cluster_is_silent();
+    assert_eq!(machines(&clues, INSIDE), ["rack-2"]);
+    let door = opens(&clues, INSIDE);
+    assert_eq!(door.as_deref(), Some("https://rack-2.example.org"));
+}
+
+/// Machines of two clusters may be called alike, and as one of the inventory.
+#[test]
+fn machines_that_are_called_alike_are_told_by_their_addresses() {
+    let mut clues = Clues::default();
+    for (id, name, at) in [("one", "a.x", "192.0.2.11"), ("two", "b.x", "192.0.2.12")] {
+        let seen = Seen {
+            programs: vec![program(name, &["node-1"], 80)],
+            nodes: [(ip(at), "node-1".to_string())].into(),
+            ..Seen::default()
+        };
+        clues.cluster(id, vec!["node-1".into()], seen);
+    }
+    clues.declared("tower", Some(ip("192.0.2.11")));
+    clues.declared("node-1", Some(ip("192.0.2.12")));
+    assert_eq!(machines(&clues, "http://a.x.svc"), ["tower"]);
+    assert_eq!(machines(&clues, "http://b.x.svc"), ["node-1"]);
+    // Two of the inventory at one address: whose it is is not told.
+    clues.declared("shelf", Some(ip("192.0.2.11")));
+    assert!(machines(&clues, "http://192.0.2.11:9100").is_empty());
+}
+
+/// A route that takes some pages is no front door, and does not close the one
+/// that takes the others.
+#[test]
+fn a_route_of_some_pages_opens_nothing() {
+    const OWN: &str = "http://192.0.2.30:3000";
+    let mut some = route("tools.example.org", &["192.0.2.30:3000"], true);
+    some.partial = true;
+    let mut clues = Clues::default();
+    clues.declared("store", Some(ip("192.0.2.30")));
+    clues.declared("guard", Some(ip("192.0.2.31")));
+    clues.published(proxied(vec![some]));
+    assert_eq!(opens(&clues, OWN).as_deref(), Some(OWN));
+    let mut sign_in = route("wiki.example.org", &["192.0.2.31:9000"], true);
+    sign_in.partial = true;
+    let whole = route("wiki.example.org", &["192.0.2.30:3000"], true);
+    clues.published(proxied(vec![sign_in, whole]));
+    let door = Some("https://wiki.example.org");
+    assert_eq!(opens(&clues, OWN).as_deref(), door);
+    assert_eq!(machines(&clues, "https://wiki.example.org"), ["store"]);
+}
+
+/// Where a service sends is written in a list that the role does not grant:
+/// what the proxy says of its host is enough.
+#[test]
+fn a_service_whose_address_was_not_read_is_where_its_proxy_sends() {
+    const INSIDE: &str = "http://nas.media.svc:8096";
+    let mut nas = program("nas.media", &[], 8096);
+    nas.workloads.clear();
+    nas.fronts = vec![front("films.example.org", "/", true)];
+    let read = |untold| {
+        let nas = Program {
+            untold,
+            ..nas.clone()
+        };
+        let mut clues = cluster(vec![nas]);
+        clues.declared("store", Some(ip("192.0.2.30")));
+        clues.published(proxied(vec![route(
+            "films.example.org",
+            &["192.0.2.30:8096"],
+            true,
+        )]));
+        clues
+    };
+    let clues = read(true);
+    assert_eq!(machines(&clues, INSIDE), ["store"]);
+    let door = Some("https://films.example.org");
+    assert_eq!(opens(&clues, INSIDE).as_deref(), door);
+    // One that was put to rest is nowhere, and its host is of another now.
+    let clues = read(false);
+    assert!(machines(&clues, INSIDE).is_empty());
+    assert_eq!(opens(&clues, INSIDE), None);
+    // Asked by its address, it has the host of the name that sends to it.
+    nas.outside = vec!["192.0.2.30:8096".into()];
+    let clues = cluster(vec![nas.clone()]);
+    assert_eq!(opens(&clues, "http://192.0.2.30:8096").as_deref(), door);
+    let other = "http://192.0.2.30:9000";
+    assert_eq!(opens(&clues, other).as_deref(), Some(other));
+}
+
+#[test]
+fn a_name_says_which_instance_and_a_pattern_says_none() {
+    let mut wiki = program("wiki.media", &["rack-1", "rack-2"], 3000);
+    wiki.each = [
+        ("wiki-0".to_string(), "rack-1".to_string()),
+        ("wiki-1".to_string(), "rack-2".to_string()),
+    ]
+    .into();
+    let mut any = program("any.media", &["rack-1"], 80);
+    any.fronts = vec![front("*.example.org", "/", true)];
+    let mut clues = cluster(vec![wiki, any]);
+    let at = |name: &str| machines(&clues, &format!("http://{name}wiki.media.svc:3000"));
+    assert_eq!(at("wiki-1."), ["rack-2"]);
+    assert!(at("wiki-7.").is_empty());
+    assert_eq!(at(""), ["rack-1", "rack-2"]);
+    // A cluster has it, and no name server: a browser has no way there.
+    let short = "http://wiki.media:3000";
+    assert_eq!(machines(&clues, short), ["rack-1", "rack-2"]);
+    assert_eq!(opens(&clues, short), None);
+    // A host that a proxy writes comes before the pattern of an ingress.
+    assert_eq!(machines(&clues, "https://photos.example.org"), ["rack-1"]);
+    clues.declared("store", Some(ip("192.0.2.30")));
+    clues.published(proxied(vec![route(
+        "photos.example.org",
+        &["192.0.2.30:2342"],
+        true,
+    )]));
+    assert_eq!(machines(&clues, "https://photos.example.org"), ["store"]);
 }

@@ -186,6 +186,10 @@ impl ClusterProvider for Kubernetes {
         topology::read(self).await
     }
 
+    fn names_programs(&self) -> bool {
+        true
+    }
+
     async fn nodes(&self) -> ProviderResult<Vec<ClusterNode>> {
         Ok(parse_nodes(&self.list("/api/v1/nodes").await?))
     }
@@ -667,6 +671,22 @@ fn ingress_addresses(item: &Value) -> Vec<String> {
     addresses
 }
 
+/// Whether `ingress` answers for `host` over TLS. An entry without hosts is of
+/// all of them, and `*.example.org` is of every name with one label more.
+fn has_tls(ingress: &Value, host: &str) -> bool {
+    let is_it = |own: &str| {
+        let under = own
+            .strip_prefix("*.")
+            .zip(host.split_once('.').map(|(_, rest)| rest));
+        own.eq_ignore_ascii_case(host) || under.is_some_and(|(a, b)| a.eq_ignore_ascii_case(b))
+    };
+    let entries = ingress.pointer("/spec/tls").and_then(Value::as_array);
+    entries.into_iter().flatten().any(|entry| {
+        let hosts = strings(entry, "/hosts");
+        hosts.is_empty() || hosts.iter().any(|own| is_it(own))
+    })
+}
+
 /// Every Ingress, with its hosts and whether all of them have TLS.
 pub fn parse_ingress_routes(items: &[Value]) -> Vec<IngressRoute> {
     let mut routes: Vec<IngressRoute> = items
@@ -712,18 +732,6 @@ pub fn parse_ingress_routes(items: &[Value]) -> Vec<IngressRoute> {
 pub fn parse_ingresses(items: &[Value]) -> Vec<App> {
     let mut apps: Vec<App> = Vec::new();
     for item in items {
-        let tls_hosts: Vec<&str> = item
-            .pointer("/spec/tls")
-            .and_then(Value::as_array)
-            .map(|entries| {
-                entries
-                    .iter()
-                    .filter_map(|entry| entry.get("hosts").and_then(Value::as_array))
-                    .flatten()
-                    .filter_map(Value::as_str)
-                    .collect()
-            })
-            .unwrap_or_default();
         let rules = item
             .pointer("/spec/rules")
             .and_then(Value::as_array)
@@ -733,11 +741,7 @@ pub fn parse_ingresses(items: &[Value]) -> Vec<App> {
             .iter()
             .filter_map(|rule| rule.get("host").and_then(Value::as_str))
         {
-            let scheme = if tls_hosts.contains(&host) {
-                "https"
-            } else {
-                "http"
-            };
+            let scheme = if has_tls(item, host) { "https" } else { "http" };
             apps.push(App {
                 place: None,
                 name: host.to_string(),

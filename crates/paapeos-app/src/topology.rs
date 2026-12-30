@@ -29,6 +29,8 @@ pub(super) struct Batch {
 pub(super) struct Discovered {
     pub(crate) batches: Vec<Batch>,
     pub(crate) clusters: Vec<(String, Arc<Seen>)>,
+    /// Whether a cluster that names its programs did not answer.
+    pub(crate) silent: bool,
 }
 
 impl Service {
@@ -54,7 +56,11 @@ impl Service {
                 part: "placement",
                 rows,
             };
-            (batch, seen.map(|seen| (s.source.clone(), Arc::new(seen))))
+            let silent = seen.is_none() && s.names_programs();
+            (
+                batch,
+                (seen.map(|seen| (s.source.clone(), Arc::new(seen))), silent),
+            )
         }));
         let filters = join_all(p.filters.iter().map(|s| async {
             let (leases, records) = tokio::join!(
@@ -81,7 +87,8 @@ impl Service {
         rows.extend(firewalls);
         Discovered {
             batches: rows,
-            clusters: clusters.into_iter().flatten().collect(),
+            silent: clusters.iter().any(|(_, silent)| *silent),
+            clusters: clusters.into_iter().filter_map(|(seen, _)| seen).collect(),
         }
     }
 

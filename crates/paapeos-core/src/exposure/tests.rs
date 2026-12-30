@@ -37,6 +37,7 @@ fn route(name: &str, host: &str) -> Route {
         sign_in_by: None,
         tls: None,
         may_take: Vec::new(),
+        partial: false,
     }
 }
 
