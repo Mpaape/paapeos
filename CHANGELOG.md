@@ -7,6 +7,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.19.0] - 2026-12-30
+
+Two-step verification: after your password, a code of an authenticator
+application, on the browser, the telephone and the desktop. The home shows how
+the system is, drawn round the picture, and the machines are drawn against
+their limits. The Android application no longer stays on "Connecting", and
+tells of a newer version before signing in. A release no longer waits for
+macOS.
+
 ### Added
 
 - **The map of the network** ([ADR 92](docs/adr/0092-one-place-each.md), [what it reads](docs/explanation/visual-shell.md#the-network)): the internet, the router, what joins the cables, the machines and what runs on each, drawn from the inventory, the pool, the monitoring, the clusters and the registry. A machine opens its screen, a service its sheet. A machine whose cable nobody told hangs by a dashed line, and the list says what is missing. With nothing connected, the screen says what to connect.
@@ -1191,7 +1200,8 @@ Fixes from a review of the sessions and device sign-in before the release:
 - The kind of a provider's error was lost at the edge of the use cases: a failed section held only text. `Section::Failed` now carries a `Failure` (`kind`, `message`), and the JSON of a failed section gains a `kind` field (`timeout`, `unauthorized`, `not_found`, `unreachable`, `invalid`, `unsupported`, `other`) next to `data`, which keeps the message, so existing clients read it as before. `FailureKind::is_transient` tells what may pass if asked again.
 - ZFS pools are counted once, with the space of their datasets; app titles; texts that read well in the singular and the plural.
 
-[Unreleased]: https://github.com/Mpaape/paapeos/compare/v0.18.1...HEAD
+[Unreleased]: https://github.com/Mpaape/paapeos/compare/v0.19.0...HEAD
+[0.19.0]: https://github.com/Mpaape/paapeos/compare/v0.18.1...v0.19.0
 [0.18.1]: https://github.com/Mpaape/paapeos/compare/v0.18.0...v0.18.1
 [0.18.0]: https://github.com/Mpaape/paapeos/compare/v0.17.0...v0.18.0
 [0.17.0]: https://github.com/Mpaape/paapeos/compare/v0.16.0...v0.17.0

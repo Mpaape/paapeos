@@ -2939,15 +2939,21 @@
     const r = await fetch('/shell', { credentials: 'same-origin', headers: { accept: 'text/html' } }).catch(() => null);
     if (!r || !r.ok) return;
     const doc = new DOMParser().parseFromString(await r.text(), 'text/html');
-    const held = document.activeElement, at = held && held.closest('#pages, #dock');
-    const again = at && (held.dataset.group ? `[data-group="${CSS.escape(held.dataset.group)}"]` : held.dataset.key ? `[data-key="${CSS.escape(held.dataset.key)}"]` : null);
+    /* the same icon in the home drawn anew: for the focus, and for each window, whose way back leads to what opened it */
+    const same = el => {
+      const at = el && el.isConnected && el.closest('#pages, #dock'), { group, key } = at ? el.dataset : {};
+      return group || key ? `#${at.id} [data-${group ? 'group' : 'key'}="${CSS.escape(group || key)}"]` : null;
+    };
+    const held = document.activeElement, again = same(held);
+    const opened = [...S.window.W.values()].map(win => [win, same(win.from)]).filter(([, from]) => from);
     for (const sel of ['#pages', '#dock', '#dials']) { const fresh = doc.querySelector(sel); if (fresh) $(sel).replaceChildren(...[...fresh.childNodes].map(n => document.adoptNode(n))); }
     $$('template[id^="group-"], template#launcher, template#found, template#same, template#health').forEach(t => t.remove());
     doc.querySelectorAll('template[id^="group-"], template#launcher, template#found, template#same, template#health').forEach(t => $('#os').append(document.adoptNode(t)));
     if (S.dockMark) S.dockMark();
     if (S.drawDots) S.drawDots();
     mark();
-    if (again && !held.isConnected) { const one = $(at.id === 'dock' ? '#dock ' + again : '#pages ' + again); if (one) one.focus({ preventScroll: true }); }
+    if (again && !held.isConnected) { const one = $(again); if (one) one.focus({ preventScroll: true }); }
+    for (const [win, from] of opened) if (!win.from.isConnected) win.from = $(from) || win.from;
   }
   S.redraw = redraw;
   function mark() {
