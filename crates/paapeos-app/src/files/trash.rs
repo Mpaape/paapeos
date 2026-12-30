@@ -343,6 +343,8 @@ impl Service {
         let filing = self.filing();
         Ok(async move {
             let done = filing.empty(&source, &*editor, id, None).await;
+            // There may be room for it again: the storage may fill once more.
+            filing.keep_spare(&source, &*editor).await;
             filing
                 .record(&who, audited::ERASE, &source.service, &done)
                 .await;

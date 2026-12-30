@@ -577,9 +577,8 @@ async fn a_full_storage_can_still_be_emptied() {
     let erase = service.file_erase(&ana, "home", Some(&thrown.id)).unwrap();
     assert_eq!(erase.await.unwrap(), 1);
     assert!(!lab.home.holds(b"a photo"));
-    // There is room again, and the spare is made again.
-    *lab.home.room.lock().unwrap() = None;
-    service.sweep_files(time::now_unix()).await;
+    // There is room again, and the spare is made again: the storage may
+    // fill once more.
     assert_eq!(lab.home.file(".paapeos/spare").unwrap().len(), SPARE_BYTES);
 }
 
