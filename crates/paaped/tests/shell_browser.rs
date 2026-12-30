@@ -4786,6 +4786,11 @@ fn the_files_are_one_window_that_changes_and_takes_back() {
 /// What sticks out of the screen on the page that is open, if anything: the
 /// outermost elements, so that the repair starts there.
 fn sticking_out(browser: &mut Browser) -> String {
+    // Between two pages there is a document with nothing in it.
+    browser.wait_for(
+        "a page",
+        "document.readyState === 'complete' && document.body",
+    );
     let out = browser.eval(
         "(() => { const w = document.documentElement.clientWidth, \
          out = e => { const r = e.getBoundingClientRect(); return r.height > 0 && r.right > w + 1; }; \
