@@ -64,6 +64,13 @@ fn has_service(file: &toml::Table, id: &str) -> bool {
         .any(|entry| entry.get("id").and_then(toml::Value::as_str) == Some(id))
 }
 
+/// Whether the file has the service `id` in the older form, `[providers.<id>]`:
+/// no change made in Settings can be laid over that one.
+fn is_provided(file: &toml::Table, id: &str) -> bool {
+    let providers = file.get("providers");
+    providers.is_some_and(|providers| providers.get(id).is_some())
+}
+
 /// Whether the file gives `name` a role: by a token or in `[people]`.
 fn gives_role(file: &toml::Table, name: &str) -> bool {
     let is_role = |value: Option<&toml::Value>| {
@@ -94,10 +101,14 @@ pub fn fitting(file: &toml::Table, saved: &Overlay) -> Settled {
     let mut overlay = saved.clone();
     let mut left_out = Vec::new();
     let mut leave = |key: String, why: String| left_out.push(LeftOut { key, why });
+    let mut closed = Vec::new();
     overlay.services.retain(|id, change| {
         let there = change.entry.is_some() || has_service(file, id);
         if !there {
             leave(service_key(id), no_such_service(id));
+            if is_provided(file, id) {
+                closed.push(access_key("services", id));
+            }
         }
         there
     });
@@ -108,6 +119,9 @@ pub fn fitting(file: &toml::Table, saved: &Overlay) -> Settled {
         }
         valid
     });
+    for key in closed {
+        overlay.access.insert(key, Rule::default());
+    }
     let sections: BTreeSet<String> = readers_lists(file).into_iter().map(|(id, _)| id).collect();
     for (name, change) in &mut overlay.people {
         if change.removed {
@@ -147,7 +161,7 @@ fn keeping(file: &toml::Table, saved: &Overlay, kept: &BTreeSet<String>) -> Over
         }
         if let Some(id) = key.strip_prefix("services.") {
             now.services.remove(id);
-            if has_service(file, id) {
+            if has_service(file, id) || is_provided(file, id) {
                 closed.push(access_key("services", id));
             }
         } else if key.starts_with("access.") {

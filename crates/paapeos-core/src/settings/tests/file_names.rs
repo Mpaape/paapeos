@@ -439,3 +439,34 @@ fn what_is_written_of_a_service_changed_here_takes_it_from_nobody() {
     assert!(options.contains_key("writers"));
     assert!(!options.contains_key("readers"), "one or the other");
 }
+
+#[test]
+fn a_service_the_file_has_in_the_older_form_is_closed_too() {
+    let file: toml::Table =
+        toml::from_str("[providers.gatus]\nurl = \"http://192.0.2.9\"\n").unwrap();
+    // As the server does: the older blocks are services beside the others.
+    let twice = |merged: &toml::Table| {
+        let services = merged.get("services").map(ToString::to_string);
+        if services.is_some_and(|services| services.contains("gatus")) {
+            return Err("services.id \"gatus\" is used more than once".to_string());
+        }
+        Ok(())
+    };
+    let changed = ServiceChange {
+        entry: Some(entry("gatus", "gatus", "http://192.0.2.9")),
+        disabled: false,
+    };
+    let disabled = ServiceChange {
+        entry: None,
+        disabled: true,
+    };
+    for change in [changed, disabled] {
+        let mut overlay = Overlay::default();
+        overlay.services.insert("gatus".into(), change);
+        let settled = settle(&file, &overlay, &twice).unwrap();
+        assert_eq!(keys_left(&settled), ["services.gatus"]);
+        let merged = merge(&file, &settled.overlay).unwrap();
+        let rule = rule_in(&merged, "access.services.gatus");
+        assert_eq!(rule, Some(Rule::default()));
+    }
+}
