@@ -4734,7 +4734,7 @@ fn walk_many_files(browser: &mut Browser, base: &str, size: &str, phone: bool) {
     browser.eval("window.connected()");
     browser.wait_for("the files that were sent", &holds(MANY_FILES + 3));
     browser.eval(&format!(
-        "{FILES}.deeds({FILES}.entries.filter(one => one.entry.name.endsWith('.md'))).trash.run()"
+        "{FILES}.deeds(['one', 'two', 'three'].map(name => ({{ service: 'my-files', entry: {{ kind: 'file', name: `sent ${{name}}.md`, path: `many/sent ${{name}}.md` }} }}))).trash.run()"
     ));
     browser.wait_for("the folder as it was", &holds(MANY_FILES));
 
