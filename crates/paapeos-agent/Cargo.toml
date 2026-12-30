@@ -25,6 +25,8 @@ fatfs.workspace = true
 flate2.workspace = true
 paapeos-client.workspace = true
 paapeos-core.workspace = true
+# What it sees of the network it is on, and the echoes it is asked to time.
+paapeos-probe.workspace = true
 # Root's upgrade helper checks a release's signature itself.
 paapeos-provenance = { workspace = true, features = ["download"] }
 paapeos-service.workspace = true

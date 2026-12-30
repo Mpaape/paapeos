@@ -33,6 +33,7 @@ use crate::{identity, Agent, AgentPaths, State};
 use anyhow::Context as _;
 use paapeos_client::{Client, ClientConfig, ClientError};
 use paapeos_core::api::pool::JoinRequest;
+use paapeos_core::detect::Eye;
 use paapeos_core::model::time::now_unix;
 use paapeos_core::pool::{limits, validate_name, UpgradeMode};
 use std::path::PathBuf;
@@ -410,7 +411,19 @@ pub async fn agent(
         load: options.load,
         upgrades: options.upgrades,
         security_updates: options.security_updates,
+        // Agents that share one computer in a test measure nothing.
+        network: match options.load {
+            facts::Load::Measured => eye(&state.server),
+            facts::Load::Fixed { .. } => None,
+        },
     })
+}
+
+/// What the agent of `server` looks at its network with.
+fn eye(server: &str) -> Option<Arc<dyn Eye>> {
+    let url: reqwest::Url = server.parse().ok()?;
+    let (host, port) = (url.host_str()?, url.port_or_known_default()?);
+    Some(Arc::new(paapeos_probe::Here::beside(host, port)))
 }
 
 #[cfg(test)]
