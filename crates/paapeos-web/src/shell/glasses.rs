@@ -19,7 +19,7 @@ const MOST: usize = 4;
 
 /// What plays now, on every media server.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(super) struct Playing {
+pub(crate) struct Playing {
     /// The title.
     title: String,
     /// The device it plays on.
