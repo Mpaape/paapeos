@@ -10,6 +10,8 @@
 //! The codes are those of RFC 6238 as every such app makes them: SHA-1, six
 //! digits, thirty seconds, one step either way. Each is good once.
 
+mod offered;
+mod typed;
 mod waiting;
 
 pub use waiting::{Answer, SignIn, SIGN_IN_FOR, SIGN_IN_TRIES};
@@ -23,6 +25,7 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::sync::{Arc, Mutex, PoisonError};
 use totp_rs::{Builder, Secret, Totp};
+use typed::Typed;
 use waiting::Waits;
 
 /// For how many seconds a password that was typed lets its user turn a
@@ -185,6 +188,8 @@ pub struct SecondFactors {
     /// sent twice at once is good once.
     alone: tokio::sync::Mutex<()>,
     setups: Mutex<Vec<Setup>>,
+    /// The passwords typed a moment ago, by their sessions.
+    typed: Mutex<Vec<Typed>>,
     /// The sign-ins whose password was right and that wait for a code.
     waits: Mutex<Waits>,
 }
@@ -243,6 +248,7 @@ impl SecondFactors {
             audit,
             alone: tokio::sync::Mutex::default(),
             setups: Mutex::default(),
+            typed: Mutex::default(),
             waits: Mutex::default(),
         }
     }
@@ -285,19 +291,25 @@ impl SecondFactors {
         }))
     }
 
-    /// Shows a key to `who`, whose password was typed in `session` at `now`,
-    /// for [`SecondFactors::offer`]. The one that was shown there a moment
-    /// ago stays: it may be in the app already.
+    /// Shows a key to `who`, whose password was typed in `session` at
+    /// `typed`, for [`SecondFactors::offer`]. The one that was shown there a
+    /// moment ago stays: it may be in the app already. What the password opens
+    /// lasts from the moment it was typed, not from `now`.
     ///
     /// # Errors
     ///
+    /// [`SecondFactorError::NotProved`] when that was too long ago,
     /// [`SecondFactorError::AlreadyOn`], and when there is no randomness.
     pub async fn begin(
         &self,
         who: Holder<'_>,
         session: &str,
+        typed: u64,
         now: u64,
     ) -> Result<(), SecondFactorError> {
+        if now >= typed.saturating_add(PROVED_FOR) {
+            return Err(SecondFactorError::NotProved);
+        }
         if self.standing(who).await?.is_some() {
             return Err(SecondFactorError::AlreadyOn);
         }
@@ -305,7 +317,7 @@ impl SecondFactors {
         let mut setups = self.setups.lock().unwrap_or_else(PoisonError::into_inner);
         setups.retain(|one| now < one.made.saturating_add(KEY_FOR));
         if let Some(one) = setups.iter_mut().find(|one| one.is_of(who, session)) {
-            one.proved = now;
+            one.proved = one.proved.max(typed);
             return Ok(());
         }
         if setups.len() >= SETUPS {
@@ -317,7 +329,7 @@ impl SecondFactors {
             generation: who.generation,
             key,
             made: now,
-            proved: now,
+            proved: typed,
         });
         Ok(())
     }
@@ -330,6 +342,18 @@ impl SecondFactors {
             .iter()
             .find(|one| one.is_of(who, session) && now < one.proved.saturating_add(PROVED_FOR))
             .map(|one| one.key.clone())
+    }
+
+    /// Whether `session` was shown a key for `who`, and the password was typed
+    /// there too long ago to go on with it.
+    #[must_use]
+    pub fn ran_late(&self, who: Holder<'_>, session: &str, now: u64) -> bool {
+        let setups = self.setups.lock().unwrap_or_else(PoisonError::into_inner);
+        setups.iter().any(|one| {
+            one.is_of(who, session)
+                && now >= one.proved.saturating_add(PROVED_FOR)
+                && now < one.made.saturating_add(KEY_FOR)
+        })
     }
 
     /// The key that `session` is shown for `who`, whom an app calls

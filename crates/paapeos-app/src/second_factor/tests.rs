@@ -27,7 +27,7 @@ fn code_at(offer: &Offer, at: u64) -> String {
 
 /// Ana's second factor, turned on at [`NOW`].
 async fn turned_on(factors: &SecondFactors, came_of: Option<&str>) -> (Offer, TurnedOn) {
-    factors.begin(ANA, HERE, NOW).await.unwrap();
+    factors.begin(ANA, HERE, NOW, NOW).await.unwrap();
     let offer = factors.offer(ANA, HERE, "Ana", NOW).unwrap().unwrap();
     let code = code_at(&offer, NOW);
     let on = factors.turn_on(ANA, HERE, &code, came_of, NOW).await;
@@ -154,7 +154,7 @@ async fn nothing_is_on_until_a_code_of_the_key_was_typed() {
     let factors = factors(&store);
     let nothing = factors.turn_on(ANA, HERE, "000000", None, NOW).await;
     assert_eq!(nothing, Err(SecondFactorError::NotProved));
-    factors.begin(ANA, HERE, NOW).await.unwrap();
+    factors.begin(ANA, HERE, NOW, NOW).await.unwrap();
     let offer = factors.offer(ANA, HERE, "Ana: x", NOW).unwrap().unwrap();
     assert!(offer.address.starts_with("otpauth://totp/paapeOS:Ana"));
     assert!(offer.address.contains("issuer=paapeOS"));
@@ -183,7 +183,7 @@ async fn nothing_is_on_until_a_code_of_the_key_was_typed() {
         .unwrap();
     assert!(factors.standing(ANA).await.unwrap().is_some());
     // There is no second one over it.
-    let begun = factors.begin(ANA, HERE, NOW).await;
+    let begun = factors.begin(ANA, HERE, NOW, NOW).await;
     assert_eq!(begun, Err(SecondFactorError::AlreadyOn));
 }
 
@@ -191,7 +191,7 @@ async fn nothing_is_on_until_a_code_of_the_key_was_typed() {
 async fn a_password_typed_six_minutes_ago_turns_nothing_on() {
     let store = Arc::<MemoryStore>::default();
     let factors = factors(&store);
-    factors.begin(ANA, HERE, NOW).await.unwrap();
+    factors.begin(ANA, HERE, NOW, NOW).await.unwrap();
     let offer = factors.offer(ANA, HERE, "Ana", NOW).unwrap().unwrap();
     let later = NOW + 360;
     assert_eq!(factors.offer(ANA, HERE, "Ana", later).unwrap(), None);
@@ -199,21 +199,74 @@ async fn a_password_typed_six_minutes_ago_turns_nothing_on() {
     let late = factors.turn_on(ANA, HERE, &code, None, later).await;
     assert_eq!(late, Err(SecondFactorError::NotProved));
     // Typed again, the key is the one that is in the app by now.
-    factors.begin(ANA, HERE, later).await.unwrap();
+    factors.begin(ANA, HERE, later, later).await.unwrap();
     let shown = factors.offer(ANA, HERE, "Ana", later).unwrap().unwrap();
     assert_eq!(shown, offer);
     let on = factors.turn_on(ANA, HERE, &code, None, later).await;
     assert!(on.is_ok());
 }
 
+/// What the password opens is counted from when it was typed, also when that
+/// was to sign in, and not from when it is used.
+#[tokio::test]
+async fn a_password_typed_to_sign_in_counts_from_then() {
+    let store = Arc::<MemoryStore>::default();
+    let factors = factors(&store);
+    assert_eq!(factors.typed_at(ANA, HERE, NOW), None);
+    factors.note_typed(ANA, HERE, NOW);
+    let bo = Holder { name: "bo", ..ANA };
+    let again = Holder {
+        generation: 4,
+        ..ANA
+    };
+    for (who, session) in [(bo, HERE), (again, HERE), (ANA, "s2")] {
+        assert_eq!(factors.typed_at(who, session, NOW), None);
+    }
+    let last = NOW + PROVED_FOR - 1;
+    let typed = factors.typed_at(ANA, HERE, last).unwrap();
+    assert_eq!(typed, NOW);
+    assert_eq!(factors.typed_at(ANA, HERE, last + 1), None);
+    // Four minutes and more after the sign-in, one second is left.
+    factors.begin(ANA, HERE, typed, last).await.unwrap();
+    assert!(factors.offer(ANA, HERE, "Ana", last).unwrap().is_some());
+    assert!(!factors.ran_late(ANA, HERE, last));
+    assert_eq!(factors.offer(ANA, HERE, "Ana", last + 1).unwrap(), None);
+    assert!(factors.ran_late(ANA, HERE, last + 1));
+    assert!(!factors.ran_late(ANA, "s2", last + 1));
+    let begun = factors.begin(ANA, HERE, typed, last + 1).await;
+    assert_eq!(begun, Err(SecondFactorError::NotProved));
+    // Signed out, and opened again with a button: nobody typed anything.
+    factors.note_typed(ANA, HERE, last);
+    factors.forget_typed(HERE);
+    assert_eq!(factors.typed_at(ANA, HERE, last), None);
+}
+
+#[tokio::test]
+async fn a_user_answers_the_offer_once_and_somebody_else_of_that_name_too() {
+    let store = Arc::<MemoryStore>::default();
+    let first = factors(&store);
+    assert!(!first.was_offered(ANA).await.unwrap());
+    first.answered_offer(ANA, NOW).await.unwrap();
+    for factors in [&first, &factors(&store)] {
+        assert!(factors.was_offered(ANA).await.unwrap());
+        let again = Holder {
+            generation: 4,
+            ..ANA
+        };
+        assert!(!factors.was_offered(again).await.unwrap());
+    }
+    // It is no second factor.
+    assert!(store.keys(PREFIX).await.unwrap().is_empty());
+}
+
 #[tokio::test]
 async fn a_key_that_was_never_used_is_another_after_half_an_hour() {
     let store = Arc::<MemoryStore>::default();
     let factors = factors(&store);
-    factors.begin(ANA, HERE, NOW).await.unwrap();
+    factors.begin(ANA, HERE, NOW, NOW).await.unwrap();
     let first = factors.offer(ANA, HERE, "Ana", NOW).unwrap();
     let later = NOW + KEY_FOR;
-    factors.begin(ANA, HERE, later).await.unwrap();
+    factors.begin(ANA, HERE, later, later).await.unwrap();
     assert_ne!(factors.offer(ANA, HERE, "Ana", later).unwrap(), first);
 }
 
@@ -233,7 +286,7 @@ async fn another_user_of_a_freed_name_does_not_inherit_it() {
         assert_eq!(checked, None);
     }
     // Theirs takes its place.
-    factors.begin(another, HERE, NOW).await.unwrap();
+    factors.begin(another, HERE, NOW, NOW).await.unwrap();
     let offer = factors.offer(another, HERE, "Ana", NOW).unwrap().unwrap();
     let code = code_at(&offer, NOW);
     let theirs = factors.turn_on(another, HERE, &code, None, NOW).await;
