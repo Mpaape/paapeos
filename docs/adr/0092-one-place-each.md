@@ -1,0 +1,75 @@
+# 92. One place each: the shell shows the places of the system
+
+Date: 2026-12-30. Status: proposed. Amends [ADR 27](0027-visual-shell.md) (what the home and "All apps" hold) and
+[ADR 88](0088-one-figure-a-screen.md) (one more kind of figure). Builds on [ADR 7](0007-service-registry.md),
+[ADR 19](0019-screens-are-the-front-end-contract.md) and [ADR 87](0087-the-screen-language-of-an-app.md).
+
+## Context
+
+The shell drew everything the server knows as an icon of the same size: each section, each service of the registry,
+each link, each address a cluster has, each shared folder, and each page of the devices. On a server with a common set
+of programs that is sixty icons in alphabetical order, where the money of a person stands between two copies of a
+monitoring program. Nobody opens most of them: they work behind something else that is on the same list.
+
+The network was told in five places. Infrastructure, the topology, Network, Networking and Monitoring each had a window,
+and to learn why a machine did not answer a person went from one to the next. The topology in the shell was two
+tables, with the volumes and the DNS names of the whole server in one list.
+
+## Decision
+
+**An icon is a place of the system. Everything else is inside a place, and the search finds all of it.**
+
+1. **Three shelves, by kind.** What is used every day: media, code, each declared section and each installed app.
+   The system: the network, storage, security, the vault, agents, models, tasks, updates, settings. The tools: every
+   service of the registry and every link, in one folder, behind one entry. The rule is in
+   `paapeos_core::shell::launcher` and asks what a thing is. It names no product, and no list of names is kept.
+2. **An operator may say otherwise.** `place` on a service or a link is `everyday`, `system`, `tools` or `hidden`. It
+   is in the file, in Settings, in the command line and in the catalog of actions, as every option of a service is.
+3. **One thing, one icon.** A section that would only name its one app is that app, under the name of the section. A
+   section that shows something of its own holds its one app. A link with the address or the name of a service, or of
+   an installed app, is that service or app. Two addresses that a cluster gives of one name are one link.
+4. **What is a part stands in its whole.** A source of files is a folder inside the files. The devices and the approval
+   of one are in the settings. Films and series, and the requests, are in the media, which leads to them.
+5. **The network is one place with five tabs**: the map, the machines, the addresses, the connection and the alerts.
+   Each shows one screen that was already there, so each fact is told once, and the API, the terminal and the agents
+   read the same screens as before. An address from before is the address of its tab: `/infra/topology`, `/infra`,
+   `/network`, `/networking`, `/monitoring`. In the shell the module opens its tab, in the one window.
+6. **The map is a figure** (`map`): the things, what each is joined to, how, and what runs on it. It is filled from what
+   is known: the inventory, the pool, the monitoring, the clusters, the leases, and the services with `runs_on` or at an
+   address a machine holds. A cable is one that was declared or that a neighbour reported by LLDP. A machine whose
+   cable nobody told hangs from the router by a dashed line, and the list says how many there are. Nothing is guessed.
+7. **What is missing is said with the way to it.** Without a machine there is no drawing: the screen says which sources
+   fill it, and leads to enrolling a machine and to the services. With some, the list ends with what the map lacks: a
+   router, the machine of a service, a cable.
+8. **What a person arranged by hand stays.** An app in the dock, moved to a group or put in an order is where they put
+   it, whatever its shelf. A group of a part of the network that they renamed or filled stays a group. Of the others,
+   the network takes the first place that one of its parts had on their pages.
+
+A member, who is not shown the lab, has no folder of the tools: the services that a rule grants them are what they use,
+and stand among the things of every day.
+
+What fails behind a place marks its group, although the program is not an icon there, and the ring of the home still
+counts each thing it watches.
+
+## Consequences
+
+- The launcher of a server with sixty things has about twenty icons in two shelves, and one entry for the rest.
+- A program that a person opens every day by its own page needs one line from the operator, or one drag.
+- `App`, `ServiceInfo`, `ServiceEntry` and `AppEntry` have a member `place`, `Target` has `network`, and `Figure` has
+  `map`. A client that does not know them reads the rest: a figure of an unknown kind is not drawn, and the list under
+  it is the same content.
+- Two modules changed their names, to say what a person does with them: Tasks was Machine pool, and Models was Machine
+  learning. Their addresses and their slugs are the same.
+- The terminal still lists the modules of the network apart. It reads their screens, not the place.
+- A module that is added says its shelf in one `match`, and a test fails when it does not.
+
+## Alternatives
+
+- **A list of the products that are tools.** It would be out of date with each new adapter, and paapeOS would know
+  names that only an adapter may know.
+- **To let each person hide what they do not want.** They already may, sixty times. The first day is what people see.
+- **A summary as the first tab of the network.** It would tell again the counts and the alerts of the other tabs. The
+  map says them beside the drawing.
+- **To redirect the old addresses to new ones.** Nothing would be gained: each address already names one tab.
+- **To draw the whole topology.** The graph of a small server has more than a hundred things, most of them volumes and
+  names. It is still on the page of the map, one layer at a time, and in the API.

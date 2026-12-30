@@ -783,7 +783,9 @@ agents. **Readable by anyone in open mode: never put a secret here.**
 
 ## `[[topology.links]]`
 
-Open **Infrastructure → Lab topology**. The server builds the graph on
+Open **Network → Map**. It draws the machines, how each is joined and what runs
+on it ([what it reads](../explanation/visual-shell.md#the-network)). The whole graph is on the page
+`/infra/topology`, under the map. The server builds it on
 request from configured sources. Inventory and links are optional.
 The five views show physical connections, logical networks, compute,
 applications and storage. Select a device to see its immediate neighbours.

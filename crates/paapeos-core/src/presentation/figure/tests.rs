@@ -80,7 +80,7 @@ fn figure_round_trips_and_is_additive() {
         kinds.push(written["kind"].as_str().unwrap().to_string());
     }
     kinds.dedup();
-    assert_eq!(kinds.len(), 13);
+    assert_eq!(kinds.len(), 14);
     // What a newer server says is no error.
     let newer = json!({ "type": "figure", "summary": "s", "figure": { "kind": "x", "y": [1] } });
     assert!(matches!(
