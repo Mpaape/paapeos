@@ -108,7 +108,7 @@
         if (late()) return;
       }
       if (r.ok) { F.entries = r.body.found; F.failed = r.body.failed; F.complete = r.body.complete; F.total = F.entries.length; }
-    } else r = await F.readTrash(late);
+    } else r = await F.readTrash(late, quiet);
     if (late() || !r) return;
     if (!r.ok) { if (quiet) return; F.state = 'failed'; F.answer = r; body(); again(); return; }
     F.state = 'ready'; F.at_ = Date.now();
@@ -122,8 +122,11 @@
   /* answers whether something came */
   const readMore = size => reading || (reading = more(size).finally(() => { reading = null; }));
   async function more(size) {
-    if (!F.more || F.place.kind !== 'folder') return false;
-    const turnOf = asked, from = F.entries.length, r = await ask('GET', pageOf(F.place, from, size));
+    if (!F.more) return false;
+    const turnOf = asked;
+    if (F.place.kind === 'trash') { const came = await F.moreTrash(() => turnOf !== asked || !shown()); if (came) { F.at_ = Date.now(); body(); } return came; }
+    if (F.place.kind !== 'folder') return false;
+    const from = F.entries.length, r = await ask('GET', pageOf(F.place, from, size));
     if (turnOf !== asked || !shown() || !r.ok) return false;
     const news = r.body.listing.entries.map(entry => inFolder(F.place.source, entry));
     F.entries.push(...news);
@@ -137,7 +140,7 @@
   async function chooseAll() {
     const ids = () => F.entries.filter(one => !one.root).map(idOf), turnOf = asked;
     choose(ids(), true);
-    for (let had = F.sel; F.more && F.place.kind === 'folder'; had = F.sel) {
+    for (let had = F.sel; F.more; had = F.sel) {
       if (!await readMore(MOST) || turnOf !== asked || F.sel !== had) return;
       choose(ids(), true);
     }
@@ -334,7 +337,8 @@
   function lit(name) {
     const q = F.place.kind === 'search' && S.norm(F.place.q);
     if (!q) return [name];
-    const chars = [...name], at = chars.map(c => S.norm(c)[0] || ' ').join('').indexOf(q), n = [...q].length;
+    /* macOS writes a letter and then its accent */
+    const chars = [...name.normalize()], at = chars.map(c => S.norm(c)[0] || ' ').join('').indexOf(q), n = [...q].length;
     return at < 0 ? [name] : [chars.slice(0, at).join(''), h('mark', {}, chars.slice(at, at + n).join('')), chars.slice(at + n).join('')];
   }
   /* on a phone a long press chooses, and drags nothing */

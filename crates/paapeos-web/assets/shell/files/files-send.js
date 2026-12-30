@@ -185,13 +185,15 @@
 
   /* ---------- what the server does by itself: a copy, a move to another folder, erasing ---------- */
   /* it is told once it takes more than a moment. `stops`: it is many things, one after the other, and may end before the last */
+  let drawn = 0;
+  const soon = () => { const now = performance.now(); if (now - drawn > 120) { drawn = now; draw(); } };
   F.follow = (icon, text, stops) => {
     const job = { icon, text, stops, state: 'going', far: 0, hidden: true };
     const show = setTimeout(() => { job.hidden = false; draw(); }, 900);
-    jobs.push(job);
+    jobs.push(job); draw();
     return {
-      at: (i, n, one) => { job.far = i / n; job.now = one.entry.name; draw(); },
-      op: (op, i, n) => { const r = op.result || {}, part = r.bytes ? r.bytes_done / r.bytes : r.files ? r.files_done / r.files : 0; job.op = op.id; job.far = (i + part) / n; job.said = r.bytes ? t('of', { done: size(r.bytes_done), all: size(r.bytes) }) : ''; draw(); },
+      at: (i, n, one) => { job.far = i / n; job.now = one.entry.name; job.nth = n > 1 ? t('of', { done: i.toLocaleString(S.DATA.lang), all: n.toLocaleString(S.DATA.lang) }) : ''; job.said = ''; soon(); },
+      op: (op, i, n) => { const r = op.result || {}, part = r.bytes ? r.bytes_done / r.bytes : r.files ? r.files_done / r.files : 0; job.op = op.id; job.far = (i + part) / n; job.said = r.bytes ? t('of', { done: size(r.bytes_done), all: size(r.bytes) }) : ''; soon(); },
       busy: () => { job.far = null; draw(); },
       over: () => job.state === 'stopped',
       end: () => { clearTimeout(show); jobs.splice(jobs.indexOf(job), 1); draw(); },
@@ -199,19 +201,29 @@
   };
 
   /* ---------- the panel ---------- */
-  const meter = (share, name) => {
-    const fill = h('div', { class: 'glass-progress__fill' });
-    if (share != null) fill.style.width = Math.round(share * 1000) / 10 + '%';
-    return h('div', { class: 'glass-progress glass-progress--sm' + (share == null ? ' glass-progress--indeterminate' : ''), role: 'progressbar', 'aria-label': name, 'aria-valuemin': 0, 'aria-valuemax': 100, 'aria-valuenow': share == null ? null : Math.round(share * 100) }, h('div', { class: 'glass-progress__track' }, fill));
+  /* What is drawn stays and only its words and its bar change: a button that is made anew under a finger is never pressed. */
+  const meter = name => {
+    const fill = h('div', { class: 'glass-progress__fill' }), el = h('div', { class: 'glass-progress glass-progress--sm', role: 'progressbar', 'aria-label': name, 'aria-valuemin': 0, 'aria-valuemax': 100 }, h('div', { class: 'glass-progress__track' }, fill));
+    el.set = share => {
+      el.classList.toggle('glass-progress--indeterminate', share == null);
+      fill.style.width = share == null ? '' : Math.round(share * 1000) / 10 + '%';
+      if (share == null) el.removeAttribute('aria-valuenow'); else el.setAttribute('aria-valuenow', Math.round(share * 100));
+    };
+    return el;
   };
   const left = seconds => seconds < 60 ? t('left_seconds') : count('left_minutes', Math.round(seconds / 60));
+  const saidOf = job => job.file ? { waiting: t('in_line'), sending: job.waits ? t('waits') : [t('of', { done: size(job.sent), all: size(job.file.size) }), job.rate ? t('rate', { rate: size(job.rate) }) : ''].filter(Boolean).join(' · '), ending: t(job.waits ? 'waits' : 'ending'), done: t('done_size', { size: size(job.file.size) }), failed: job.why, stopped: t('stopped'), skipped: t('skipped') }[job.state] : [job.nth, job.said].filter(Boolean).join(' · ');
   function lineOf(job) {
-    const name = job.file ? nameOf(job.path) : job.text, x = (label, run, icon = 'x') => { const b = h('button', { type: 'button', class: 'fx-x', 'aria-label': `${label}: ${name}`, title: label }, glyph(icon)); b.addEventListener('click', run); return b; };
-    const goes = job.state === 'sending' || job.state === 'going' || job.state === 'ending';
-    const said = job.file ? { waiting: t('in_line'), sending: job.waits ? t('waits') : [t('of', { done: size(job.sent), all: size(job.file.size) }), job.rate ? t('rate', { rate: size(job.rate) }) : ''].filter(Boolean).join(' · '), ending: t('ending'), done: t('done_size', { size: size(job.file.size) }), failed: job.why, stopped: t('stopped'), skipped: t('skipped') }[job.state] : job.said || job.now || '';
-    return h('li', { class: job.state }, h('i', { class: 'fx-gl', 'aria-hidden': 'true' }, glyph(job.file ? { image: 'file-image', video: 'file-video', audio: 'file-audio' }[job.file.type.split('/')[0]] || 'file' : job.icon)),
-      h('span', {}, h('b', {}, name), goes ? meter(job.file ? (job.file.size ? job.sent / job.file.size : 1) : job.far, name) : '', h('em', {}, said)),
-      job.state === 'done' ? h('i', { class: 'fx-ok', 'aria-hidden': 'true' }, glyph('check-circle')) : job.state === 'failed' && job.file ? x(t('retry'), () => retry([job]), 'arrows-clockwise') : live(job) && (job.file || job.stops) ? x(t('stop'), () => stop(job)) : '');
+    const name = job.file ? nameOf(job.path) : job.now || job.text, goes = ['sending', 'going', 'ending'].includes(job.state);
+    if (!job.el || job.el.of !== job.state) {
+      const x = (label, run, icon = 'x') => { const b = h('button', { type: 'button', class: 'fx-x', 'aria-label': `${label}: ${job.file ? name : job.text}`, title: label }, glyph(icon)); b.addEventListener('click', run); return b; };
+      const bar = goes ? meter(job.file ? name : job.text) : null, b = h('b', {}), em = h('em', {});
+      job.el = h('li', { class: job.state }, h('i', { class: 'fx-gl', 'aria-hidden': 'true' }, glyph(job.file ? { image: 'file-image', video: 'file-video', audio: 'file-audio' }[job.file.type.split('/')[0]] || 'file' : job.icon)), h('span', {}, b, bar || '', em),
+        job.state === 'done' ? h('i', { class: 'fx-ok', 'aria-hidden': 'true' }, glyph('check-circle')) : job.state === 'failed' && job.file ? x(t('retry'), () => retry([job]), 'arrows-clockwise') : live(job) && (job.file || job.stops) ? x(t('stop'), () => stop(job)) : '');
+      Object.assign(job.el, { of: job.state, set() { b.textContent = job.file ? name : job.now || job.text; em.textContent = saidOf(job); if (bar) bar.set(job.file ? (job.file.size ? job.sent / job.file.size : 1) : job.far); } });
+    }
+    job.el.set();
+    return job.el;
   }
   function far() {
     const mine = jobs.filter(j => j.file && !['stopped', 'skipped'].includes(j.state)), all = mine.reduce((n, j) => n + j.file.size, 0), sent = mine.reduce((n, j) => n + (j.state === 'done' ? j.file.size : j.sent || 0), 0);
@@ -220,32 +232,44 @@
   }
   /* what goes on first, then what failed: of a thousand files, those are the ones to see */
   const RANK = { sending: 0, ending: 0, going: 0, failed: 1, waiting: 2, done: 3 };
+  const moreLine = h('li', { class: 'more' });
   function linesOf() {
     const all = jobs.filter(j => !j.hidden).map((j, i) => [RANK[j.state] ?? 4, i, j]).sort(([a, i], [b, k]) => a - b || i - k).map(([, , j]) => j), more = all.length - LINES;
-    return [...all.slice(0, LINES).map(lineOf), more > 0 ? h('li', { class: 'more' }, count('and_more', more)) : ''];
+    if (more > 0) moreLine.textContent = count('and_more', more);
+    return [...all.slice(0, LINES).map(lineOf), ...(more > 0 ? [moreLine] : [])];
   }
   const heading = f => f.mine.some(live) ? count('sending', f.mine.length) : f.others.length ? f.others[0].text : f.mine.some(j => j.state === 'failed') ? t('not_all_sent') : count('sent', f.done);
+  /* what stands round the lines, made anew only when what may be pressed changes */
+  function frame(box, small, on, lost) {
+    const fold = button(small ? 'caret-right' : 'caret-down', t(small ? 'show_more' : 'show_less'), () => { folded = phone() ? (small ? 'open' : false) : !folded; draw(); $('button', box).focus({ preventScroll: true }); }, { cls: 'tertiary', quiet: true, 'aria-expanded': String(!small) });
+    const out = on ? button('x', t('stop_all'), () => jobs.filter(live).forEach(stop), { cls: 'tertiary', quiet: true }) : button('x', S.T.close, clear, { cls: 'tertiary', quiet: true });
+    const ring = h('i', { class: 'fx-ring', 'aria-hidden': 'true' }), b = h('b', {}), em = h('em', {}), bar = meter(t('going_on')), ul = h('ul', {});
+    const again = lost > 1 && !on ? h('div', { class: 'fx-again' }, button('arrows-clockwise', count('retry_all', lost), () => retry(jobs.filter(j => j.file && j.state === 'failed')), { cls: 'primary' })) : '';
+    box.classList.toggle('folded', small);
+    box.replaceChildren(h('header', {}, small ? ring : '', h('div', {}, b, em), fold, out), small ? '' : bar, again, small ? '' : ul);
+    box.set = (f, title, said) => {
+      b.textContent = title; em.textContent = said; em.hidden = !said;
+      ring.style.setProperty('--p', Math.round((f.share || 0) * 100));
+      bar.set(f.share);
+      if (small) return;
+      const lines = linesOf();
+      if (lines.length !== ul.childNodes.length || lines.some((li, i) => li !== ul.childNodes[i])) { const top = ul.scrollTop; ul.replaceChildren(...lines); ul.scrollTop = top; }
+    };
+  }
   function draw() {
     if (!shown() || !P.mid) return;
-    const f = far(), seen = f.mine.length + f.others.length > 0, kept = $('.fx-jobs ul', P.mid), top = kept ? kept.scrollTop : 0;
-    const box = $('.fx-jobs', P.mid) || h('section', { class: 'fx-jobs', 'aria-label': t('going_on') });
-    if (!seen) { box.remove(); return; }
-    /* what has the focus keeps it over a new drawing */
-    const focus = box.contains(document.activeElement) && document.activeElement.getAttribute('aria-label');
-    const said = [f.mine.length > 1 ? t('of', { done: f.done, all: f.mine.length }) : '', f.rate && f.mine.some(live) ? left((f.all - f.sent) / f.rate) : ''].filter(Boolean).join(' · ');
-    const small = phone() ? folded !== 'open' : folded;
-    box.classList.toggle('folded', !!small);
-    const fold = button(small ? 'caret-right' : 'caret-down', t(small ? 'show_more' : 'show_less'), () => { folded = phone() ? (small ? 'open' : false) : !folded; draw(); }, { cls: 'tertiary', quiet: true, 'aria-expanded': String(!small) });
-    const out = jobs.some(live) ? button('x', t('stop_all'), () => jobs.filter(live).forEach(stop), { cls: 'tertiary', quiet: true }) : button('x', S.T.close, clear, { cls: 'tertiary', quiet: true });
-    const ring = h('i', { class: 'fx-ring', 'aria-hidden': 'true' });
-    ring.style.setProperty('--p', Math.round((f.share || 0) * 100));
-    const lost = jobs.filter(j => j.file && j.state === 'failed'), again = lost.length > 1 && !jobs.some(live) ? h('div', { class: 'fx-again' }, button('arrows-clockwise', count('retry_all', lost.length), () => retry(lost), { cls: 'primary' })) : '';
-    box.replaceChildren(h('header', {}, small ? ring : '', h('div', {}, h('b', {}, heading(f)), said ? h('em', {}, said) : ''), fold, out),
-      small ? '' : meter(f.share, heading(f)), again, small ? '' : h('ul', {}, linesOf()));
+    const f = far(), box = $('.fx-jobs', P.mid) || h('section', { class: 'fx-jobs', 'aria-label': t('going_on') });
+    if (!(f.mine.length + f.others.length)) { box.remove(); return; }
+    const on = jobs.some(live), lost = jobs.filter(j => j.file && j.state === 'failed').length, small = !!(phone() ? folded !== 'open' : folded), of = JSON.stringify([small, on, on ? 0 : lost]);
+    if (box.dataset.of !== of || !box.set) {
+      /* what has the focus keeps it over a new drawing */
+      const focus = box.contains(document.activeElement) && document.activeElement.getAttribute('aria-label');
+      box.dataset.of = of;
+      frame(box, small, on, lost);
+      if (focus) { const same = [...box.querySelectorAll('button')].find(b => b.getAttribute('aria-label') === focus); if (same) same.focus({ preventScroll: true }); }
+    }
+    box.set(f, heading(f), [f.mine.length > 1 ? t('of', { done: f.done, all: f.mine.length }) : '', f.rate && f.mine.some(live) ? left((f.all - f.sent) / f.rate) : ''].filter(Boolean).join(' · '));
     if (!box.isConnected) P.mid.append(box);
-    const list = $('ul', box);
-    if (list) list.scrollTop = top;
-    if (focus) { const same = [...box.querySelectorAll('button')].find(b => b.getAttribute('aria-label') === focus); if (same) same.focus({ preventScroll: true }); }
   }
   F.drawJobs = draw;
   addEventListener('beforeunload', e => { if (jobs.some(j => j.file && live(j))) e.preventDefault(); });

@@ -1011,6 +1011,23 @@ async fn the_catalog_lists_and_runs_what_the_caller_may() {
     };
     assert_eq!(answer.operation.state, OperationState::Succeeded);
     assert_eq!(answer.operation.result.unwrap()["entry"]["path"], "docs");
+    // What stops a copy half way is told apart, as a refusal is.
+    *lab.away.room.lock().unwrap() = Some(0);
+    let full = call(
+        "files_copy",
+        serde_json::json!({ "source": "home", "path": "photo.jpg", "to_source": "away" }),
+    )
+    .await
+    .unwrap();
+    let Called::Ran(answer) = full else {
+        panic!("a dry run")
+    };
+    assert_eq!(answer.operation.state, OperationState::Failed);
+    let why = answer.operation.result.unwrap();
+    assert_eq!(
+        (&why["kind"], &why["needs"]),
+        (&"failed".into(), &"room".into())
+    );
     let taken = call(
         "files_rename",
         serde_json::json!({ "source": "home", "path": "docs/old", "name": "plan.txt" }),

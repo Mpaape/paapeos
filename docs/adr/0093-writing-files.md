@@ -69,8 +69,9 @@ stop anywhere.
    its folder made again when that is gone. Only `files_erase` (a right of
    its own, only on what is in the trash, confirmed by whoever asks) and the
    30 days end it. `FileEditor::erase` is called on `.paapeos/` alone. When
-   the answer to the move was lost, nothing is cleaned up: the thing may be
-   there.
+   the answer to a rename was lost, the storage is asked where the thing is:
+   when it is in its new place, it was done. When the storage does not say,
+   nothing is cleaned up: the thing may be there.
 
 6. **No link is written through.** `folder` resolves every path beneath its
    root (ADR 36) and erases with `cap-std`, which removes a link and not what
@@ -102,10 +103,18 @@ stop anywhere.
    source is a copy, then the original to its trash. A folder of more than
    50 000 entries, or with entries paapeOS cannot read, is not moved in part.
 
+   Two sources may show the same folder of a storage. A move from one to the
+   other that would replace the original itself is refused, or the file would
+   end in the trash of both.
+
 9. **The storage's own refusal is told apart** from the operator's: `403`
    `read_only` names the option that would allow it; `502`
    `storage_read_only` says that the account paapeOS uses there may only
-   read; `507` `full` that there is no room.
+   read; `507` `full` that there is no room. A full storage must not keep
+   people from making room: throwing away writes a note, so a source somebody
+   writes has 256 KiB aside in `.paapeos/spare`, given up for that note and
+   made again when there is room; and an upload that finds no room is dropped
+   with what came of it.
 
 10. **Small pictures are made by the server** (`GET .../thumb`) from JPEG,
     PNG, GIF and WebP, with [`image`](https://crates.io/crates/image): at

@@ -109,7 +109,8 @@ agents = { ana = ["new_folder", "upload"] }
    the server restarts.
 
 What is thrown away stays 30 days in the trash of its source, and still takes
-room there. Nothing is ever replaced in silence.
+room there. `.paapeos` also holds `spare`, 256 KiB that let a full storage be
+emptied. Nothing is ever replaced in silence.
 
 ## Show it
 
@@ -164,7 +165,7 @@ paaped --config config.toml --check
 - Files are streamed a piece at a time and resume with `Range`; at most 8
   reads run at once on a server, 3 for one person (a search counts), and a
   read nobody takes for a minute gives its place up.
-- A search looks at names only, at most 8 folders deep, 20 000 entries,
+- A search looks at names only, whatever their case and accents, at most 8 folders deep, 20 000 entries,
   100 results and 10 seconds, and says when it stopped early.
 
 ## If something is wrong
@@ -181,6 +182,8 @@ paaped --config config.toml --check
 - **"the storage refused to write"**: `writers` lets them, but the account
   paapeOS uses on the storage may only read there. Give it write access to
   the whole source.
+- **"the storage is full"**: throw something away and empty the trash, which
+  works on a full storage too; what is in the trash still takes room.
 - **"a link is in the way"**: the storage follows a link at that place. Change
   it on the storage itself.
 - **Names look like `L4U1HB~C.TXT`**: add the `catia` mapping above.

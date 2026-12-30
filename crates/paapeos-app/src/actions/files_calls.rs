@@ -280,7 +280,8 @@ impl Service {
     }
 
     /// Runs `work` to its end whether or not anybody waits, in the operation
-    /// of this call: what it gives, or why it stopped, ends the operation.
+    /// of this call: what it gives, or why it stopped, ends the operation. Of
+    /// one that failed, the result says the kind and what it needs.
     /// Waits for it a little, so that what ends soon is answered as done.
     async fn in_the_operation<T: Serialize>(
         &self,
@@ -296,7 +297,12 @@ impl Service {
             };
             let (state, detail, result) = match ended {
                 Ok(value) => (OperationState::Succeeded, None, Some(json_of(&value))),
-                Err(why) => (OperationState::Failed, Some(why.message), None),
+                Err(why) => {
+                    // As the call itself would have been refused.
+                    let why = files_error(why);
+                    let kept = json!({ "kind": why.kind, "needs": why.needs });
+                    (OperationState::Failed, Some(why.message), Some(kept))
+                }
             };
             operations.set(
                 &OperationId(operation),

@@ -36,11 +36,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - The module Machine pool is called **Tasks**, and Machine learning **Models**. Their addresses are the same.
 - **Breaking (Rust API):** `App`, `ServiceInfo`, `AppEntry` and `ServiceEntry` have the field `place`, `Target` the variant `Network`, and `Figure` the variant `Map`: write `place: None`.
 - **Breaking (Rust API):** an adapter of `FileLibrary` implements `view`, which is given the order and the filter, in place of `list`, which calls it.
+- Files and folders are in the order people expect: `photo 2` before `photo 10`, and accents where the letter is.
+- **Breaking (Rust API):** an adapter of files answers `View::whole()`, all of a folder at once; `Listing::view` cuts at `LIST_MAX` and no longer at `PAGE_MAX`.
 - An action on files refused for want of room or of write access on the storage says so in `needs`: `room` or `write_access`.
 
 ### Fixed
 
 - An upload whose bytes were removed on the storage can be cancelled.
+- **A folder on an SMB share moves to another source**, which was always refused, and no longer says that two of its entries are not shown.
+- **A full storage can be emptied**: throwing something away needed room for its note. Each source that somebody writes keeps 256 KiB aside for it, in `.paapeos/spare`, and an upload that finds the storage full leaves nothing there.
+- **What the storage did is told as done, though its answer was lost**: a file that was renamed, moved, thrown away or sent when the connection fell was reported as having failed.
+- Moving a file between two sources that show the same folder, replacing the one there, no longer leaves it in neither.
+- `keep_both` works for a name that is already as long as one may be.
+- A search of files finds a name with accents typed without them, and one that macOS wrote; it reads each folder once, so a folder of thousands of files no longer ends it early.
 
 ## [0.19.0] - 2026-12-30
 

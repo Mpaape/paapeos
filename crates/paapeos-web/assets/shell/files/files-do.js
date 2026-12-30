@@ -21,7 +21,7 @@
      server's sentence, with `taken` when it is that the name is. */
   F.act = async (id, args, tell) => {
     const r = await ask('POST', '/api/v1/actions/' + id, { arguments: args });
-    const wrong = (message, kind, needs) => Object.assign(new Error(message), { taken: kind === 'conflict' && needs === 'if_exists', moved: kind === 'state', status: r.status });
+    const wrong = (message, kind, needs) => Object.assign(new Error(message), { taken: kind === 'conflict' && needs === 'if_exists', moved: kind === 'state', status: r.status, needs });
     if (!r.body || !r.body.operation) { const b = r.body || {}; throw wrong(F.why(b, id) || S.wrong(r, t('home')), b.kind, b.needs); }
     let op = r.body.operation;
     for (let wait = 400; op.state === 'running' || op.state === 'requested'; wait = Math.min(1500, wait + 200)) {
@@ -30,7 +30,7 @@
       const next = await ask('GET', '/api/v1/operations/' + encodeURIComponent(op.id));
       if (next.ok) op = next.body; else if (next.status === 404) throw wrong(t('lost_sight'));
     }
-    if (op.state !== 'succeeded') throw wrong(op.detail || S.T.failed);
+    if (op.state !== 'succeeded') { const { kind, needs } = op.result || {}; throw wrong(F.why({ kind, needs, message: op.detail }, id) || S.T.failed, kind, needs); }
     return op.result || {};
   };
 
@@ -167,28 +167,33 @@
     tell(failed ? t('part_done', { done: out.length, all: list.length, why: failed.message }) : out.length === 1 ? t('trashed_name', { name: nameOf(out[0].entry.path) }) : count('trashed', out.length), failed ? 'warning' : 'trash', out.every(one => can(one.service, 'restore')) ? job =>
       backAll(out, (one, how) => F.act('files_restore', { source: one.service, id: one.id, ...(how ? { if_exists: how } : {}) }), job) : null);
   }
-  /* what every source that may be written holds in its trash, the newest first */
-  F.readTrash = async late => {
-    const whole = async r => {
-      const a = await ask('GET', address(r.service, 'trash', { limit: 200 }));
-      /* what comes after the first page is as much there; past this many, only the count says so */
-      for (let n = 200; a.ok && n < Math.min(a.body.total, 5000); n += 200) {
-        const next = await ask('GET', address(r.service, 'trash', { limit: 200, offset: n }));
-        if (!next.ok || late()) break;
-        a.body.trashed.push(...next.body.trashed);
-      }
-      return { r, a };
-    };
-    const all = await Promise.all(F.roots.filter(r => (r.rights || []).length).map(whole));
+  /* what every source that may be written holds in its trash, the newest first: a page of each, and the next ones as they
+     are come to */
+  let bins = [];
+  const LOT = 200;
+  const lot = async bin => { const a = await ask('GET', address(bin.r.service, 'trash', { limit: LOT, offset: bin.read })); if (a.ok) { bin.read += LOT; bin.total = a.body.total; bin.held.push(...a.body.trashed); } bin.a = a; return a.ok; };
+  function sorted() {
+    F.trashTotal = new Map(bins.map(bin => [bin.r.service, bin.total]));
+    F.entries = bins.flatMap(bin => bin.held).sort((a, b) => b.at.localeCompare(a.at)).map(one => ({ ...one, entry: { ...one.entry, path: `${one.id}/${one.entry.path}` }, thing: one }));
+    F.total = bins.reduce((n, bin) => n + bin.total, 0);
+    F.more = bins.some(bin => bin.read < bin.total);
+  }
+  F.readTrash = async (late, quiet) => {
+    const pages = quiet && bins.length ? Math.max(1, ...bins.map(bin => Math.ceil(bin.held.length / LOT))) : 1;
+    const all = F.roots.filter(r => (r.rights || []).length).map(r => ({ r, read: 0, total: 0, held: [] }));
+    await Promise.all(all.map(async bin => { for (let n = 0; n < pages && (!n || bin.read < bin.total); n++) if (!await lot(bin)) break; }));
     if (late()) return null;
-    const good = all.filter(({ a }) => a.ok);
+    const good = all.filter(bin => bin.held.length || bin.a.ok);
     if (all.length && !good.length) return all[0].a;
-    F.failed = all.filter(({ a }) => !a.ok).map(({ r }) => r.service);
-    F.trashAll = good.flatMap(({ a }) => a.body.trashed).sort((a, b) => b.at.localeCompare(a.at));
-    F.trashTotal = new Map(good.map(({ r, a }) => [r.service, a.body.total]));
-    F.entries = F.trashAll.map(one => ({ ...one, entry: { ...one.entry, path: `${one.id}/${one.entry.path}` }, thing: one }));
-    F.total = good.reduce((n, { a }) => n + a.body.total, 0);
+    F.failed = all.filter(bin => !bin.a.ok).map(bin => bin.r.service);
+    bins = good; sorted();
     return { ok: true };
+  };
+  F.moreTrash = async late => {
+    const came = await Promise.all(bins.filter(bin => bin.read < bin.total).map(lot));
+    if (late() || !came.some(Boolean)) return false;
+    sorted();
+    return true;
   };
   /* when it was thrown away, and in a shared folder by whom */
   const thrown = one => { const r = root(one.service), at = F.when(one.at); return r && r.shared && one.thing.by ? t('act.by_program', { act: at, program: one.thing.by }) : at; };

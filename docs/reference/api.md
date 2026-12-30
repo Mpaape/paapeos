@@ -843,7 +843,7 @@ listed only to whoever may do it somewhere:
 |---|---|---|
 | `files_new_folder` | `source`, `path` | `{service, entry}` |
 | `files_rename` | `source`, `path`, `name`, `if_exists` | `{service, entry, replaced?}` |
-| `files_move`, `files_copy` | `source`, `path`, `to_source`, `folder`, `if_exists` | The same, with `left_out` when entries of a folder could not be copied. A copy, and a move to another source, go on in the [operation](#get-apiv1operationsid): while it is `running`, `result` is `{files_done, files, bytes_done, bytes}` |
+| `files_move`, `files_copy` | `source`, `path`, `to_source`, `folder`, `if_exists` | The same, with `left_out` when entries of a folder could not be copied. A copy, and a move to another source, go on in the [operation](#get-apiv1operationsid): while it is `running`, `result` is `{files_done, files, bytes_done, bytes}`, and once `failed`, `{kind, needs}` as in the envelope of an error |
 | `files_copy_stop` | `operation` | Nothing is left of the copy, and the original stays |
 | `files_trash` | `source`, `path` | `{id, service, entry, by, at, until}` |
 | `files_restore` | `source`, `id`, `if_exists` | `{service, entry, replaced?}` |
@@ -861,7 +861,7 @@ copy before it is whole.
 To send a file: open the upload, `PUT` its bytes in order, at most `part_max` at
 a time, each at the offset `received` says, and finish it. After a connection
 that fell, `GET` the upload and go on from its `received`; it waits 7 days for
-its next part. Another day, go on with one that waits only when its `path`, `size`
+its next part. Only a full storage (`507`) drops it, with what came of it. Another day, go on with one that waits only when its `path`, `size`
 and `modified` are those of the file: a part of one file is never put after a part
 of another.
 
