@@ -88,6 +88,12 @@
   const pane = $('#wins').parentElement.insertBefore(h('div', { id: 'snap', class: 'v', hidden: true, 'aria-hidden': 'true' }, h('i', { class: 'gl' })), $('#wins'));
   const EDGE = 36;
   /* the place at the edge the pointer is at */
+  /* a loose window stays where it can be taken again, by the pointer or by the keys: its bar under the bar of the
+     system and over the dock, and a hand of it inside each side */
+  const kept = (win, left, top) => {
+    const o = os.getBoundingClientRect(), dock = $('#dock'), floor = (dock ? dock.getBoundingClientRect().top : o.bottom - 96) - o.top;
+    return { ...win.loose, left: Math.max(120 - win.loose.width, Math.min(o.width - 120, left)), top: Math.max(48, Math.min(floor - 60, top)) };
+  };
   const edgeOf = e => { const o = os.getBoundingClientRect(), x = e.clientX - o.left; return x < EDGE ? 'left' : x > o.width - EDGE ? 'right' : e.clientY - o.top < EDGE + 12 ? 'full' : null; };
   function hold(win, bar) {
     const { el } = win;
@@ -110,8 +116,7 @@
         }
         el.classList.add('drag');
       }
-      const o = os.getBoundingClientRect(), left = start.left + e.clientX - start.x, top = start.top + e.clientY - start.y;
-      loose(win, { ...win.loose, left: Math.max(120 - win.loose.width, Math.min(o.width - 120, left)), top: Math.max(48, Math.min(o.height - 80, top)) });
+      loose(win, kept(win, start.left + e.clientX - start.x, start.top + e.clientY - start.y));
       edge = edgeOf(e);
       if (edge) pane.dataset.place = edge;
       pane.hidden = !edge;
@@ -140,7 +145,7 @@
     if (!win.el.contains(document.activeElement)) return;
     if (at(win) !== 'free') place(win, 'free');
     const [x, y] = { ArrowLeft: [-24, 0], ArrowRight: [24, 0], ArrowUp: [0, -24], ArrowDown: [0, 24] }[e.key], { left, top } = win.loose;
-    loose(win, { ...win.loose, left: left + x, top: Math.max(48, top + y) });
+    loose(win, kept(win, left + x, top + y));
   });
   $('#b-window').addEventListener('click', e => {
     const from = e.currentTarget, win = front() || seen()[0];

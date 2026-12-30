@@ -4792,6 +4792,150 @@ fn a_computer_has_a_dock_windows_side_by_side_and_a_control_centre() {
     browser.nothing_went_wrong("the home of a phone");
 }
 
+/// What a wide window holds stands whole in it: the map of the network laid
+/// out for its room, the tabs of the network on the line of the title also
+/// over a page that scrolls, and a page with its first number large beside
+/// its lists. A loose window is never left under the dock.
+fn walk_wide_window(browser: &mut Browser, base: &str) {
+    browser.open(&format!("{base}/shell"));
+    home(browser);
+    open_window(browser, "network:map");
+    browser.wait_for(
+        "the map, laid out for the room of its box",
+        "(fig => fig && fig.room && fig.querySelector('svg')?.getAttribute('viewBox') === `0 0 ${fig.room[0]} ${fig.room[1]}`)(document.querySelector('#wins .on .fig.k-map'))",
+    );
+    browser.wait_for("the window at rest", AT_REST);
+    // Every thing of it is in sight at its real size, and nothing scrolls.
+    assert_eq!(
+        browser.eval(
+            "(fig => { const box = fig.getBoundingClientRect(), svg = fig.querySelector('svg'), things = [...fig.querySelectorAll('.alvos rect[role=button]')]; \
+             return [fig.scrollHeight <= fig.clientHeight, things.length > 3, \
+               things.every(r => (b => b.top >= box.top - 1 && b.bottom <= box.bottom + 1 && b.left >= box.left - 1 && b.right <= box.right + 1)(r.getBoundingClientRect())), \
+               Math.abs(svg.getBoundingClientRect().width - fig.room[0]) < 2, \
+               [...svg.querySelectorAll('text')].every(t => Number(t.getAttribute('font-size')) >= 12)]; })(document.querySelector('#wins .on .fig.k-map'))"
+        ),
+        serde_json::json!([true, true, true, true, true]),
+        "the map in its window"
+    );
+    // The controls of the window stay at its right, clear of the tabs.
+    let apart = "(win => win.querySelector('.pbar').getBoundingClientRect().right <= win.querySelector('.ctl2').getBoundingClientRect().left && win.querySelector('.ctl2').getBoundingClientRect().right <= win.getBoundingClientRect().right)(document.querySelector('#wins .on'))";
+    assert_eq!(browser.eval(apart), true, "the tabs and the controls");
+    browser.shot("wide-1-map");
+
+    // A tab that is a page: its tabs stand on the line of the title, over
+    // nothing of the page, and there is one bar of them.
+    browser.click("the addresses", "#wins .on .cab .pbar button:nth-child(3)");
+    browser.wait_for(
+        "the page of the addresses",
+        "document.querySelector('#wins .on .tb>.pbar [aria-current]') && document.querySelector('#wins .on .place .pflow>*')",
+    );
+    browser.wait_for("the window at rest", AT_REST);
+    assert_eq!(
+        browser.eval(
+            "(win => { const at = q => win.querySelector(q).getBoundingClientRect(), bar = at('.tb>.pbar'), line = at('.tb'); \
+             return [bar.top >= line.top && bar.bottom <= line.bottom, bar.bottom <= at('.wb').top + 1, win.querySelectorAll('.pbar').length, \
+               win.querySelector('.pbar [aria-current]') === win.querySelectorAll('.pbar button')[2]]; })(document.querySelector('#wins .on'))"
+        ),
+        serde_json::json!([true, true, 1, true]),
+        "the tabs over a page"
+    );
+    assert_eq!(browser.eval(apart), true, "the tabs and the controls");
+    // What the page says stands at the left, its first number large, and
+    // its lists beside it.
+    let page = "#wins .on .place>.pflow";
+    assert_eq!(
+        browser.eval(&format!(
+            "(page => {{ const hero = page.querySelector(':scope>.hero'), edge = hero.getBoundingClientRect().right, rest = [...page.children].filter(e => e !== hero); \
+             return [getComputedStyle(page).display, parseFloat(getComputedStyle(hero.querySelector('.hv .val')).fontSize) >= 52, \
+               getComputedStyle(hero.querySelector('.facts>div')).display, rest.length > 0 && rest.every(e => e.getBoundingClientRect().left >= edge)]; }})(document.querySelector('{page}'))"
+        )),
+        serde_json::json!(["grid", true, "none", true]),
+        "a page in a wide window"
+    );
+    browser.shot("wide-2-page");
+    // In half the width the page is one column again, and says its first
+    // number once.
+    browser.key("ArrowLeft", 37, 3);
+    browser.wait_for(
+        "the page in one column",
+        &format!("getComputedStyle(document.querySelector('{page}')).display !== 'grid' && getComputedStyle(document.querySelector('{page} .hv')).display === 'none'"),
+    );
+    assert_eq!(
+        browser.eval(&format!(
+            "getComputedStyle(document.querySelector('{page} .facts>div')).display"
+        )),
+        "flex"
+    );
+    // Back on the map the bar of the title is the figure's own again.
+    browser.key("ArrowUp", 38, 3);
+    browser.click("the map", "#wins .on .tb>.pbar button:nth-child(1)");
+    browser.wait_for(
+        "the map again",
+        "document.querySelector('#wins .on .cab .pbar [aria-current]') && !document.querySelector('#wins .on .tb>.pbar') && document.querySelector('#wins .on .fig.k-map svg')",
+    );
+
+    // A loose window moved down by the keys stops with its bar over the dock.
+    browser.key("ArrowDown", 40, 3);
+    browser.wait_for(
+        "a loose window",
+        "document.querySelector('#wins .on').dataset.place === 'free'",
+    );
+    browser.eval("document.querySelector('#wins .on').focus()");
+    for _ in 0..40 {
+        browser.key("ArrowDown", 40, 1);
+    }
+    browser.wait_for("the window at rest", AT_REST);
+    let (bar, dock) = (stands(browser, "#wins>.on .tb"), stands(browser, "#dock"));
+    assert!(bar[3] <= dock[1], "the bar {bar:?} over the dock {dock:?}");
+    assert!(bar[1] > 400.0, "it went down: {bar:?}");
+    browser.key("Escape", 27, 0);
+    browser.nothing_went_wrong("a wide window");
+}
+
+#[test]
+fn a_wide_window_holds_the_map_whole_and_a_page_beside_its_first_number() {
+    let Ok(chromium) = std::env::var("PAAPEOS_SHELL_CHROMIUM") else {
+        eprintln!("skipped: PAAPEOS_SHELL_CHROMIUM is not set");
+        return;
+    };
+    let lab = Lab::start(None);
+    let mut browser = Browser::start(&chromium);
+    let browser = &mut browser;
+    let base = &lab.url;
+    browser.emulate(1440, 900, false, true);
+    sign_in(browser, base, &lab.token);
+    browser.eval("localStorage.setItem('paapeos.shell.single', '1')");
+    walk_wide_window(browser, base);
+    browser.emulate(1920, 1080, false, true);
+    walk_wide_window(browser, base);
+
+    // On a phone a window has the icon of its app beside its title, in a
+    // page and over a figure.
+    browser.emulate(393, 851, true, true);
+    for (open, line) in [("section:money", ".tb"), ("network:map", ".cab")] {
+        browser.open(&format!("{base}/shell"));
+        home(browser);
+        open_window(browser, open);
+        browser.wait_for(
+            "its screen",
+            &format!("document.querySelector('#wins .on {line} .ic') && document.querySelector('#wins .on .scr')"),
+        );
+        browser.wait_for("the window at rest", AT_REST);
+        let title = if line == ".tb" { ".tt" } else { ".h" };
+        assert_eq!(
+            browser.eval(&format!(
+                "(line => {{ const icon = line.querySelector(':scope>.ic').getBoundingClientRect(), title = line.querySelector('{title}').getBoundingClientRect(); \
+                 return [icon.width >= 28, icon.right <= title.left, icon.top < title.bottom && icon.bottom > title.top]; }})(document.querySelector('#wins .on {line}'))"
+            )),
+            serde_json::json!([true, true, true]),
+            "{open}"
+        );
+        assert_eq!(sticking_out(browser), "");
+    }
+    browser.shot("wide-phone-title");
+    browser.nothing_went_wrong("a phone's window");
+}
+
 /// What sticks out of the screen on the page that is open, if anything: the
 /// outermost elements, so that the repair starts there.
 fn sticking_out(browser: &mut Browser) -> String {

@@ -16,7 +16,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Four themes of one glass** ([the themes](docs/explanation/visual-shell.md#themes), [reference](docs/reference/theme-format.md#built-in-themes)): Cyberpunk, still the default, Clear for the day, Deep blue and Graphite, on the same picture, each in its own light.
 - **The control centre** ([what it has](docs/explanation/visual-shell.md#the-home-screen)): in the bar, on a computer and on a phone. The four themes, less motion and no blur for this device, the full screen, what plays, adding a device and inviting a user.
 - **The glasses of the home**: what plays now, how many machines answer and what is worst among them, and the first number of the apps you use every day. One with nothing to say is not there.
-- **Windows side by side** ([how to place one](docs/explanation/visual-shell.md#windows-and-services)): take a window by its bar to an edge, use its controls, Ctrl Alt and an arrow, or **Window** in the bar.
+- **Windows side by side** ([how to place one](docs/explanation/visual-shell.md#windows-and-services)): take a window by its bar to an edge, use its controls, Ctrl Alt and an arrow, or **Window** in the bar. A loose window cannot be left under the dock or out of the screen.
+- **The map of the network fits its window** ([how](docs/explanation/visual-shell.md#the-network)): on a computer the whole way from the internet to the machines is in sight at once, in one column of machines and then in two; it scrolls only beyond that, and no text of it is under 12 pixels. A machine that only its address names stands after those with a name. `GET /shell/figure` takes the box of a wide figure, `&w=&h=`.
+- **A page in a wide window uses its width**: its first number stands large at the left, with its sentence, and its lists beside it, in place of a few lines at the top of an empty window.
+- A program or a link without a logo and without a figure of what it does has **its letter on a plate of its own colour**, and no longer the same grey square as the others.
 - `GET /shell/figure?home=glasses`, `undocked` in the [preferences](docs/reference/theme-format.md#a-persons-preferences) of a person, and the wallpapers `city-day`, `city-blue` and `city-graphite`.
 
 ### Changed
@@ -24,7 +27,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **The shell is made of glass** ([the material](docs/explanation/visual-shell.md#the-glass)): the bar, the dock, the windows, the sheets and the home blur the picture behind them and stay readable over any of it. In Chrome and Edge on a computer their edges bend it as a lens. Weak devices, and whoever asks, have a plain tint; less motion is respected.
 - **A window opens over the whole width**, between the bar and the dock, and no longer as a small box over the home. A screen with a figure is in a window as any other, beside the dock.
 - **The dock has the places of every day**, then what you put there, up to 16, and what is open. **The home shows only the groups you made something of**: the others repeated All apps. What you arranged by hand stays.
-- On a phone the places of every day are on the home and the search is at the foot, under the thumb.
+- On a phone the places of every day are on the home and the search is at the foot, under the thumb. The window of an app has its icon beside its title.
+- The menus of the bar and of an icon are of the same glass as the sheets. The ring round the moon fades under the bar, where a mark of it was cut by the edge of the screen or stood on a word.
 - **Add device** and **Invite user** moved from the bar to the control centre. "Dark theme" and "Light theme" in the search choose Cyberpunk and Clear.
 - The picture of the city in the shell weighs 0.2 MB, and no longer 2.3.
 - The same **transparency** of a theme is a thinner tint than before.

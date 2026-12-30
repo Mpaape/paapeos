@@ -99,7 +99,9 @@ in the dock and in "All apps". The new drawing was shown to them, and this is wh
    four themes on the city are one glass in four lights; the default stays the approved one.
 2. **A window takes the width there is**, between the bar and the dock, and two share it. This replaces the small window over
    the home, and the screen with a figure that left its window ([ADR 88](0088-one-figure-a-screen.md)). A screen
-   arranges itself by the width of its window.
+   arranges itself by the width of its window: a page in a wide one says its first number large at the left, as the answer
+   of a figure does, and its lists stand beside it. The map of the network is laid out by the server for the box the shell
+   tells it, so that all of it is in sight; the shell still decides nothing about the network.
 3. **Each thing is in one of the home, the bar and "All apps".** The groups were the shelves of "All apps" again: the home
    shows those a person made something of, which stay where they put them. The dock has the places of every day. The home has
    glasses, each with one number that was read. Nothing is drawn as an example.
@@ -113,6 +115,8 @@ in the dock and in "All apps". The new drawing was shown to them, and this is wh
 - `transparency` of a theme covers a wider range than before: the same number is a thinner tint, and as readable.
 - An arrangement has `undocked`, and its dock up to 16 apps. A document from before is read as it was.
 - The painted city is served in four files, 100 to 200 kB each; a browser loads the one of its theme.
+- What has neither a logo of the collection nor a figure of what it does wears its first letter, on a plate of one of eight
+  colours chosen by its name. No mark of a product is drawn from memory, and no two things share one grey square.
 
 ### Alternatives
 

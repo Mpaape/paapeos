@@ -218,9 +218,13 @@ half, the right half, or loose.
 A window put on one half gives the other half to the one that was under it. While a
 half stands free, the next window that opens takes it. A window that another one covers whole, and the
 home under a covered width, are not drawn. Each screen arranges itself by the width of its
-window, not of the display. A window comes forward when clicked, minimizes to the dock
-and goes back one view at a time. On a phone the same
-app fills the screen: its name alone at the top, in 52 pixels, and at the foot,
+window, not of the display: in a window of 1100 pixels or more a page says its first
+number large at the left, as the answer of a figure does, with its other numbers and its
+sentence under it, and its lists stand beside it; narrower, it is one column. A loose
+window stays where it can be taken again: by the pointer or by the keys its bar stops under
+the bar of the system and over the dock. A window comes forward when clicked, minimizes to the dock
+and goes back one view at a time. A menu is of the glass of a sheet. On a phone the same
+app fills the screen: the icon of its app and its name at the top, in 52 pixels, and at the foot,
 under the thumb, a back button of 56, which goes up one view or, at the first,
 closes the app; the back gesture does the same. A table wider than
 the phone scrolls sideways, with a shade on the edge that hides columns.
@@ -299,7 +303,19 @@ long press.
 
 One window with five tabs: the map, the machines, the addresses, the
 connection and the alerts. `/infra/topology`, `/infra`, `/network`,
-`/networking` and `/monitoring` are their pages, with the same tabs.
+`/networking` and `/monitoring` are their pages, with the same tabs. On a
+computer the tabs stand on the line of the window's title, whichever tab is
+read, and a page that scrolls does not take them along.
+
+In a wide window the map is laid out for the room it has (the shell tells the
+server the box, `&w=&h=` of [`GET /shell/figure`](../reference/api.md)): the
+whole way from the internet to the machines is in sight at once. A machine is
+a line as tall as its share of the height, down to 44 pixels, where its name,
+what runs on it and its address stand on one line; with more machines than
+that they stand in two columns, and a line to the second column passes between
+two cards of the first. Only beyond that does the map scroll. No text of it is
+under 12 pixels. A machine that only its address names stands after those that
+have a name.
 
 The map draws what paapeOS already knows: the inventory, the machines of the
 pool, those a monitoring service or a cluster reports, and on each what runs

@@ -36,6 +36,8 @@
 @supports (height:100svh){#os[data-moon].mobile{--u:max(calc(100svh/941*.847),calc(100vw/900))}}
 #os[data-moon].mobile #wall{background-position:calc(50vw - 1222*var(--u)) 0;background-size:calc(1672*var(--u)) auto}
 #os[data-moon].mobile #wall::after{background:linear-gradient(180deg,rgb(var(--surf)/.34),transparent 90px,transparent calc(640*var(--u)),var(--bg) calc(930*var(--u))),var(--veil)}
+/* where the moon reaches the top of the screen its ring fades under the bar, and no mark of it is cut there or stands on a word */
+#os[data-moon] #ring{-webkit-mask-image:linear-gradient(transparent calc(var(--top) - 22px),#000 calc(var(--top) + 10px));mask-image:linear-gradient(transparent calc(var(--top) - 22px),#000 calc(var(--top) + 10px))}
 #os[data-moon].mobile #ring{inset:0 auto auto calc(50vw - 1222*var(--u));width:calc(1672*var(--u));height:calc(941*var(--u))}
 
 /* ---------- the bar ---------- */
