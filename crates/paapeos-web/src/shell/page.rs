@@ -249,6 +249,7 @@ fn group_entry(tx: &Tx<'_>, home: &Home, group: &super::home::Group) -> Html {
             && matches!(app.open, Open::Module(_) | Open::Section(_))
             && !app.key.starts_with("app:")
     });
+    let primary = primary.filter(|_| group.items.len() > 1);
     let preview = members
         .filter(|app| primary.is_none_or(|main| main.key != app.key))
         .take(2)

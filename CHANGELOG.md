@@ -24,6 +24,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **The memory of each service of a Kubernetes cluster**, from its metrics server. The account paapeOS reads with needs `get` and `list` on `pods` of `metrics.k8s.io` ([the role](deploy/kubernetes/paapeos.yaml)); without it, only that part of a machine's screen says that it could not be read.
 - The place `machine` of the [screens of the API](docs/reference/blocks.md#target), the page `/infra/machines/{name}`, and `machine` and `measure` in `GET /shell/figure`.
 - **You are told when your password is created, changed or taken back**, in your notifications and in nobody else's, with the device and the address it was done from, also when the server's command did it.
+- Projects shows the labels of each issue in the lists of work in progress, pending work and decisions.
 
 ### Changed
 
@@ -60,6 +61,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - On a computer the cursor waits in the first field of the sign-in pages.
 - **On Android, the application opened again no longer stays on Connecting.** When the server answered before the window was up, the page that waits took the place of the home, and stayed until the application was closed.
 - On Android, going back closes a list that was opened while the home was still loading. It left the application.
+- A group containing only an app opens it directly when its section would only repeat the same destination or list that app. Sections with their own content keep their shortcut.
 
 ### Security
 
@@ -69,7 +71,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - A page of another site can no longer spend a visitor's attempts at a password.
 - A device is not let in when its approval cannot be noted, since it could not be undone later. It is told to try again, and an invitation is not spent.
 - The first attempt with a name of nobody after a start no longer takes longer than the others.
-- Projects shows the labels of each issue in the lists of work in progress, pending work and decisions.
 
 ## [0.18.1] - 2026-12-25
 
