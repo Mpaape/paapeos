@@ -55,8 +55,9 @@ password manager that makes them. It is yours alone, and off until you turn it o
 
 Right after you sign in, once, paapeOS asks whether you want it. **Later** goes on
 to the home, and you are not asked again: it is then in the control centre
-(**Turn on two steps**), under **Devices**, in the system's menu, in the search of
-the home and at `/second-factor`, in a browser or in the application.
+(**Turn on two steps**), in **Settings** under your name, under **Devices**, in the
+system's menu, in the search of the home and at `/second-factor`, in a browser or in
+the application.
 
 **On the telephone that has the authenticator app:**
 
