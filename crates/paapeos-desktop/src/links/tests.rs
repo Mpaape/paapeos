@@ -20,6 +20,7 @@ fn service(id: &str, name: &str, adapter: &str, address: Option<&str>) -> Servic
             health_url: None,
         },
         health: Health::Up,
+        found: Default::default(),
     }
 }
 
@@ -32,7 +33,20 @@ fn app(name: &str, address: &str) -> App {
         source: AppSource::Declared,
         health: Health::Up,
         sign_in: None,
+        found: Default::default(),
     }
+}
+
+/// A service that only the server reaches opens at the host in front of it,
+/// in its own window as any other.
+#[test]
+fn the_host_in_front_of_a_service_is_the_service() {
+    let mut wiki = service("wiki", "Wiki", "web", Some("http://wiki.media.svc:3000"));
+    wiki.found.opens = Some("https://wiki.homelab.example".into());
+    let server = url("https://paapeos.homelab.example/");
+    let declared = Declared::from_lists(&server, &[wiki], &[]);
+    let found = declared.find(&url("https://wiki.homelab.example/start"));
+    assert_eq!(found.map(|app| app.name.as_str()), Some("Wiki"));
 }
 
 fn lab() -> (Url, Url, Declared) {
@@ -800,6 +814,7 @@ fn an_application_declared_in_clear_opens_at_its_safe_address() {
         source: AppSource::Declared,
         health: Health::Up,
         sign_in: None,
+        found: Default::default(),
     };
     let apps = [
         app("Tasks", "http://tasks.homelab.example/board"),

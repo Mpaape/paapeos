@@ -549,6 +549,7 @@ impl Service {
             wanted: root.wanted.clone(),
             services: visible.registry(&root.services),
             declared_apps: open,
+            inventory: root.inventory.clone(),
             declared_agents,
             actions,
             language: root.language,
@@ -741,7 +742,7 @@ impl Service {
     pub(crate) fn viewed_statuses(&self) -> Option<BoxFuture<'_, Vec<ServiceStatus>>> {
         let root = &self.view.as_ref()?.root;
         Some(Box::pin(async move {
-            let all = root.services().await;
+            let all = root.listed_services().await;
             self.services
                 .iter()
                 .filter_map(|service| {
@@ -749,6 +750,7 @@ impl Service {
                     Some(ServiceStatus {
                         service: service.clone(),
                         health: read.health,
+                        found: Default::default(),
                     })
                 })
                 .collect()

@@ -746,6 +746,7 @@ pub fn parse_ingresses(items: &[Value]) -> Vec<App> {
                 source: AppSource::Discovered,
                 health: Health::Unknown,
                 sign_in: None,
+                found: Default::default(),
             });
         }
     }

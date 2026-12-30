@@ -266,6 +266,9 @@ impl Service {
                 Err(_) => unreadable.push((id, "timed out".to_string())),
             }
         }
+        // Where each application runs is told from the same reading.
+        let read = Arc::new(published.clone());
+        self.caches.routes.store(Instant::now(), read);
         (published, unreadable)
     }
 
