@@ -15,7 +15,8 @@ use paapeos_desktop::config::{is_loopback, typed_address, Options, Settings};
 use paapeos_desktop::download::{self, Cancel, Saved};
 use paapeos_desktop::failure::{Desk, Failure};
 use paapeos_desktop::links::{
-    decide, in_service, sign_in_asked, Ask, Declared, DeclaredApp, Destination, Pace, Step,
+    decide, in_service, sign_in_asked, sign_in_elsewhere, Ask, Declared, DeclaredApp, Destination,
+    Pace, Shown, Step,
 };
 use paapeos_desktop::page::{
     message_from, native_navigation, progress, render, take_native_navigation, Download, Message,
@@ -169,6 +170,7 @@ fn next_proxy_slot(previous: &RwLock<ProxySlot>) -> ProxySlot {
 struct AppWindow {
     window: Window,
     webview: WebView,
+    shown: Arc<Shown>,
 }
 
 /// The shell that is open.
@@ -1449,6 +1451,7 @@ impl App {
         let builder = WebViewBuilder::new_with_web_context(&mut self.services)
             .with_permission_handler(refuse_permission)
             .with_devtools(cfg!(debug_assertions));
+        let shown = Arc::new(Shown::new(address));
         // Where the engine says who started a navigation (WebView2), the
         // program asks it itself; elsewhere through `wry`, which does not say.
         #[cfg(not(windows))]
@@ -1456,8 +1459,8 @@ impl App {
             let id = window.id();
             let navigation = self.shared.clone();
             let popups = self.shared.clone();
-            let this = app.clone();
-            let other = app.clone();
+            let this = (app.clone(), shown.clone());
+            let other = (app.clone(), shown.clone());
             builder
                 .with_navigation_handler(move |url| {
                     service_step(
@@ -1490,7 +1493,7 @@ impl App {
         {
             let id = window.id();
             let shared = self.shared.clone();
-            let this = app.clone();
+            let this = (app.clone(), shown.clone());
             let watched = crate::gesture::watch(&webview, move |url, ask| {
                 service_step(&shared, id, &this, &url, ask)
             });
@@ -1504,7 +1507,14 @@ impl App {
             return;
         }
         let id = window.id();
-        self.apps.insert(id, AppWindow { window, webview });
+        self.apps.insert(
+            id,
+            AppWindow {
+                window,
+                webview,
+                shown,
+            },
+        );
         self.find_logo(id, app.logo_names.clone());
     }
 
@@ -1521,9 +1531,12 @@ impl App {
             .as_ref()
             .and_then(|url| self.settings.client_config(url).ok());
         let (Some(credential), Some(config)) = (credential, config) else {
+            self.enter(id, Err(asked.to));
             return;
         };
-        if !self.may_open(true) {
+        // The first time is part of the opening, which was counted.
+        let first = self.apps.get(&id).is_some_and(|app| app.shown.first_ask());
+        if !first && !self.may_open(true) {
             return;
         }
         let shared = self.shared.clone();
@@ -1544,12 +1557,13 @@ impl App {
         };
         match answer {
             Ok(url) => {
+                app.shown.goes_to(url.as_str());
                 if app.webview.load_url(url.as_str()).is_err() {
                     eprintln!("paapeos-desktop: cannot sign the window in");
                 }
             }
             Err(page) => {
-                if app.webview.url().is_ok_and(|url| url.starts_with("http")) {
+                if !app.shown.nothing() {
                     return;
                 }
                 self.apps.remove(&id);
@@ -1647,13 +1661,25 @@ fn place_of(screen: &Screen) -> &'static str {
 
 /// What the service's window `id` does with `address`, asked as `ask`: whether
 /// it may show it, after sending where it opens instead, if anywhere.
-fn service_step(shared: &Shared, id: WindowId, app: &DeclaredApp, address: &str, ask: Ask) -> bool {
+fn service_step(
+    shared: &Shared,
+    id: WindowId,
+    (app, shown): &(DeclaredApp, Arc<Shown>),
+    address: &str,
+    ask: Ask,
+) -> bool {
     let Some(server) = shared.server() else {
         return false;
     };
-    if let (Ask::Navigation(_), Some(asked)) = (ask, sign_in_asked(app, address, &server)) {
-        shared.send(UserEvent::SignIn(id, app.clone(), asked));
-        return false;
+    if matches!(ask, Ask::Navigation(_)) {
+        if let Some(asked) = sign_in_asked(app, address, &server) {
+            shared.send(UserEvent::SignIn(id, app.clone(), asked));
+            return false;
+        }
+        if let Some(page) = sign_in_elsewhere(app, address).filter(|_| shown.nothing()) {
+            shared.send(UserEvent::Entrance(id, Err(page)));
+            return false;
+        }
     }
     match in_service(
         app,
@@ -1663,7 +1689,10 @@ fn service_step(shared: &Shared, id: WindowId, app: &DeclaredApp, address: &str,
         &local_origin(),
         &shared.declared(),
     ) {
-        Step::Stay => true,
+        Step::Stay => {
+            shown.goes_to(address);
+            true
+        }
         Step::Cancel => false,
         Step::Open(destination) => {
             shared.send(UserEvent::FromService(destination));

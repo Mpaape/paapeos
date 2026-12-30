@@ -4097,15 +4097,15 @@ fn as_person(
     }
 }
 
-/// An error of the sessions use case met while serving a request is not the
-/// caller's business: the request goes on as if it carried no session. It
-/// goes to the standard error, which the service manager's log collects.
 /// Whether `record` is of somebody's own device, and not of a program: one
 /// that such a device approved (`ana/laptop`) has a person's origin too.
 fn of_a_person(record: &SessionRecord) -> bool {
     record.origin.starts_with(PERSON_ORIGIN) && !record.principal.name.contains('/')
 }
 
+/// An error of the sessions use case met while serving a request is not the
+/// caller's business: the request goes on as if it carried no session. It
+/// goes to the standard error, which the service manager's log collects.
 fn report(error: &SessionError) {
     eprintln!("paapeos-web: sessions: {error}");
 }
