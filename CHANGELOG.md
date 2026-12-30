@@ -27,6 +27,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- **All apps covers the whole screen** ([the launcher](docs/explanation/visual-shell.md#the-home-screen)), over the wallpaper blurred, and no longer a box: what is used every day, the system, and the folder of the tools, which opens in its own place with the programs by what they are for. Its search shows the best result first; the arrows, Enter and Esc do all of it, and on a phone the search is under the thumb. Its controls are those of GlassKit (MIT).
+- **The icons are one family**: a rounded plate of glass in the colours of the thing, with a figure of its own, the same in every theme. Six more programs have their logo: cert-manager, Debian, Docker, FlareSolverr, GitHub and Kubernetes.
 - **A group opens in the place of the groups**, grows from its tile, and is where the way back from its apps leads; a group of one app opens the app. **All apps** is one list in alphabetical order: its view by function and its filter are gone, the search does both. The notices come from the top on a phone, each with a line of the last 24 hours that shows since when, and what began and ended is one row. A phone up to 700 high shows four whole groups to a page.
 - The amber of the Cyberpunk theme is `#ffc24b`, the one of the marks of a figure.
 - **A figure moves to its next reading, and a screen opens from what was touched** ([what moves, and when](docs/explanation/visual-shell.md#what-moves-and-when)): the numbers of a drawing go from the old reading to the new one in half a second, an app's icon grows into the figure of its screen, and going back does the same in reverse and returns the focus to where it was. With less motion every change is at once.

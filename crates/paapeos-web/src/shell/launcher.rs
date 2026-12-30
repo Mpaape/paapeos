@@ -89,7 +89,6 @@ pub(super) fn draw(tx: &Tx<'_>, input: &PageInput<'_>) -> Html {
         (folder::icon(tx, home))
         // The system's menu has no button on a phone.
         (sign_out(tx, input.csrf))
-        (folder::band(tx, input))
     };
     html! {
         template id="launcher" {
@@ -99,6 +98,7 @@ pub(super) fn draw(tx: &Tx<'_>, input: &PageInput<'_>) -> Html {
                 div class="shelves" {
                     (shelf(tx, home, Shelf::Everyday, &html! {}))
                     (shelf(tx, home, Shelf::System, &last))
+                    (folder::band(tx, input))
                 }
                 div class="lp-found" id="lp-found" role="group" aria-label=(tx.t("shell.found")) hidden {}
             }

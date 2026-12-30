@@ -71,7 +71,7 @@
 #os[data-base="light"] .pack{background:linear-gradient(160deg,rgb(255 255 255/.95),rgb(178 194 226/.8))}
 
 /* ---------- the folder open, in its own place ---------- */
-.folder{grid-column:1/-1;position:relative;margin:8px 10px 0;padding:14px 20px 16px;border-radius:30px;background:var(--body),rgb(var(--surf)/.36);box-shadow:var(--rim),0 30px 60px -26px rgb(var(--shade)/.95);animation:lp-open .32s var(--folha) backwards}
+.folder{position:relative;margin:8px 10px 0;padding:14px 20px 16px;border-radius:30px;background:var(--body),rgb(var(--surf)/.36);box-shadow:var(--rim),0 30px 60px -26px rgb(var(--shade)/.95);animation:lp-open .32s var(--folha) backwards}
 @keyframes lp-open{from{opacity:0;transform:translateY(-14px) scale(.98)}}
 .beak{position:absolute;top:-11px;left:0;width:26px;height:12px;margin-left:-13px;background:rgb(var(--edge-l)/.3);-webkit-clip-path:polygon(50% 0,100% 100%,0 100%);clip-path:polygon(50% 0,100% 100%,0 100%)}
 #os[data-base="light"] .beak{background:rgb(255 255 255/.9)}
@@ -91,7 +91,7 @@
 .lpw .gi.mini .bdg{left:calc(50% + 13px);top:3px;width:20px;height:20px}
 .lpw .gi.mini .si{font-size:10.5px}
 /* the rest steps back while it is open */
-.folded .shelf>.grid>.gi:not(.tools),.folded .shelf>.grid>form>.gi{opacity:.45}
+.folded .shelf .gi:not(.tools){opacity:.45}
 .folded .tools .ic.pack{transform:translateY(-3px) scale(1.05)}
 
 /* ---------- what the search found ---------- */

@@ -1,6 +1,6 @@
 //! The folder of the tools in the launcher: the programs behind the places
 //! of the system, by what they are for. It opens in its own place, as a band
-//! under its icon; the window of the tools, which says where each runs, is
+//! under the shelf its icon is on; the window of the tools, which says where each runs, is
 //! one step further.
 
 use super::home::{is_service, worst, Home, Item, TOOLS};

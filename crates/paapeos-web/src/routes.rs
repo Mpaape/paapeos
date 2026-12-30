@@ -2917,7 +2917,7 @@ fn core_catalog() -> Vec<Route> {
             "GET",
             "/shell/assets/{file}",
             System,
-            "The shell's script and stylesheet",
+            "The shell's scripts, stylesheets and the picture behind its launcher",
             || get(shell::asset),
         ),
         route(

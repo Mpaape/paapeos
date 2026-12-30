@@ -37,7 +37,7 @@
       el.classList.toggle('folded', open);
       press(open ? 'tools' : 'system');
       if (!open) return;
-      $('.beak', folder).style.left = tools.offsetLeft + tools.offsetWidth / 2 - folder.offsetLeft + 'px';
+      $('.beak', folder).style.left = tools.offsetParent.offsetLeft + tools.offsetLeft + tools.offsetWidth / 2 - folder.offsetLeft + 'px';
       folder.scrollIntoView({ block: 'nearest' });
       /* a folder taller than the screen begins under its icon */
       const over = scroll.getBoundingClientRect().top + 12 - tools.getBoundingClientRect().top;

@@ -1029,6 +1029,11 @@ fn walk(browser: &mut Browser, base: &str, size: &str, phone: bool) {
     browser.click("the tools", "#layers .lpw .tools");
     browser.wait_for(
         "the folder of the tools",
+        "[...document.querySelectorAll('#layers .lpw .folder .gi')].filter(one => one.offsetParent).length > 10",
+    );
+    browser.click("all of the tools", "#layers .lpw .folder .lnk");
+    browser.wait_for(
+        "the window of the tools",
         "document.querySelectorAll('#wins .sv').length > 10",
     );
     browser.nothing_went_wrong(&format!("{size}: All apps"));
@@ -4351,6 +4356,154 @@ fn the_machines_are_drawn_against_their_limits() {
         browser.shot(&format!("390-machine-{day}"));
         browser.nothing_went_wrong(day);
         browser.leave();
+    }
+}
+
+/// The launcher at one size: over the whole window, by the keyboard alone and
+/// with less motion.
+fn walk_launcher(browser: &mut Browser, base: &str, size: &str, phone: bool) {
+    let step = |name: &str| format!("{size}: {name}");
+    browser.open(&format!("{base}/shell"));
+    home(browser);
+    browser.eval("document.querySelector('#dock [data-sys=launcher]').focus()");
+    browser.click("All apps", "#dock [data-sys='launcher']");
+    browser.wait_for("the launcher", "document.querySelector('.lpw .gi')");
+    // Once it stopped moving.
+    browser.wait_for(
+        "the launcher at rest",
+        "document.querySelector('.lpw').getAnimations().every(one => one.playState === 'finished')",
+    );
+    let covers = "(() => { const r = document.querySelector('.lpw').getBoundingClientRect(); \
+         return [r.left, r.top, r.right - innerWidth, r.bottom - innerHeight].map(Math.round); })()";
+    assert_eq!(
+        browser.eval(covers),
+        serde_json::json!([0, 0, 0, 0]),
+        "{size}: the launcher does not cover the window"
+    );
+    // Nothing of the home is in reach at its edges, nor in the middle of them.
+    let through = browser.eval(
+        "[[2, innerHeight / 2], [innerWidth - 2, innerHeight / 2], [innerWidth / 2, innerHeight - 2], [2, innerHeight - 2], [innerWidth - 2, innerHeight - 2], [innerWidth / 2, innerHeight / 2]] \
+         .map(([x, y]) => document.elementFromPoint(x, y)).filter(one => !one.closest('.lpw')).map(one => one.outerHTML.slice(0, 80))",
+    );
+    assert_eq!(through, serde_json::json!([]), "{size}: under the launcher");
+    // It is a dialog with a name, and what is in it is named too.
+    let named = browser.eval(
+        "(box => box.getAttribute('role') === 'dialog' && box.getAttribute('aria-modal') === 'true' && !!box.getAttribute('aria-label') \
+           && [...box.querySelectorAll('button, a, input')].every(one => (one.getAttribute('aria-label') || one.textContent).trim() !== ''))(document.querySelector('.lpw'))",
+    );
+    assert_eq!(named, true, "{}", step("a control has no name"));
+    assert_eq!(sticking_out(browser), "", "{size}");
+    browser.shot(&step("launcher-1").replace(": ", "-"));
+
+    // The arrows go from icon to icon.
+    let focused = "(document.activeElement.closest('.lpw .gi') || { dataset: {} }).dataset.key";
+    let first = browser.eval(focused);
+    assert_eq!(
+        first,
+        browser.eval("document.querySelector('.lpw .gi').dataset.key"),
+        "{}",
+        step("where the focus begins")
+    );
+    browser.key("ArrowRight", 39, 0);
+    assert_eq!(
+        browser.eval(focused),
+        browser.eval("document.querySelectorAll('.lpw .gi')[1].dataset.key"),
+        "{}",
+        step("the right arrow")
+    );
+    browser.key("ArrowDown", 40, 0);
+    let below = browser.eval(
+        "document.activeElement.getBoundingClientRect().top > document.querySelectorAll('.lpw .gi')[1].getBoundingClientRect().bottom - 9",
+    );
+    assert_eq!(below, true, "{}", step("the down arrow"));
+
+    // The folder opens in its place, whole and in sight, and Esc closes it.
+    let programs =
+        "[...document.querySelectorAll('.lpw .folder .gi')].filter(one => one.offsetParent).length";
+    assert_eq!(browser.eval(programs), 0, "{}", step("the folder is shut"));
+    browser.eval("document.querySelector('.lpw .tools').focus()");
+    browser.click("the folder of the tools", ".lpw .tools");
+    browser.wait_for("its programs", &format!("{programs} > 10"));
+    assert_eq!(
+        browser.eval("document.querySelector('.lpw .tools').getAttribute('aria-expanded')"),
+        "true",
+        "{size}"
+    );
+    browser.shot(&step("launcher-2-folder").replace(": ", "-"));
+    browser.key("Escape", 27, 0);
+    browser.wait_for("the folder shut again", &format!("{programs} === 0"));
+    assert_eq!(
+        browser.eval("document.activeElement.matches('.lpw .tools')"),
+        true,
+        "{}",
+        step("the focus after the folder")
+    );
+
+    // A letter goes to the search, which finds what is behind the places, and
+    // Esc steps back one thing at a time.
+    browser.eval("document.querySelector('.lpw input').focus()");
+    browser.type_text("graf");
+    browser.wait_for(
+        "the best result",
+        "document.querySelector('.lp-best mark')?.textContent.toLowerCase() === 'graf'",
+    );
+    browser.wait_for(
+        "how many there are, told",
+        "/[1-9]/.test(document.querySelector('.lp-n[role=status]').textContent)",
+    );
+    browser.shot(&step("launcher-3-search").replace(": ", "-"));
+    browser.key("Escape", 27, 0);
+    browser.wait_for(
+        "the shelves again",
+        "document.querySelector('.lpw .shelf').offsetParent && document.querySelector('.lpw input').value === ''",
+    );
+    browser.key("Escape", 27, 0);
+    browser.wait_for("the home", "!document.querySelector('.lpw')");
+    assert_eq!(
+        browser.eval("document.activeElement.matches('#dock [data-sys=launcher]')"),
+        true,
+        "{}",
+        step("the focus goes back to its button")
+    );
+
+    // Where less motion is asked for, it is there at once.
+    browser.call(
+        "Emulation.setEmulatedMedia",
+        serde_json::json!({"features": [{"name": "prefers-reduced-motion", "value": "reduce"}]}),
+    );
+    browser.click("All apps", "#dock [data-sys='launcher']");
+    let lasts = browser
+        .eval("Math.max(...getComputedStyle(document.querySelector('.lpw')).animationDuration.split(',').map(parseFloat))");
+    assert!(
+        lasts.as_f64().is_some_and(|seconds| seconds < 0.001),
+        "{size}: it moves for {lasts}"
+    );
+    browser.click("the way out", ".lpw .lp-x");
+    browser.wait_for("the home", "!document.querySelector('.lpw')");
+    browser.nothing_went_wrong(&step("the launcher"));
+    browser.emulate(
+        if phone { 393 } else { 1440 },
+        if phone { 851 } else { 900 },
+        phone,
+        true,
+    );
+}
+
+#[test]
+fn the_launcher_covers_the_window_on_a_computer_and_on_a_phone() {
+    let Ok(chromium) = std::env::var("PAAPEOS_SHELL_CHROMIUM") else {
+        eprintln!("skipped: PAAPEOS_SHELL_CHROMIUM is not set");
+        return;
+    };
+    let lab = Lab::start(None);
+    let mut browser = Browser::start(&chromium);
+    sign_in(&mut browser, &lab.url, &lab.token);
+    for (size, width, height, phone) in [
+        ("computer", 1440, 900, false),
+        ("telephone", 393, 851, true),
+    ] {
+        browser.emulate(width, height, phone, true);
+        walk_launcher(&mut browser, &lab.url, size, phone);
     }
 }
 

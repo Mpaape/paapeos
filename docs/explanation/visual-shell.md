@@ -80,8 +80,16 @@ Little information per screen, more one layer at a time:
   installed into it. The overview, the apps and the services sections are
   parts of the shell instead: the state of the system, "All apps" and the
   Services explorer.
-- **"All apps"** is every app in alphabetical order, each with its mark. The
-  search finds one by name.
+- **"All apps"** covers the whole screen, over the wallpaper blurred: what is
+  used every day, the system, and at its end the folder of the tools, each with
+  its mark. The folder opens in its own place, with the programs behind the
+  places by what they are for; **All tools** there opens the window that says
+  where each one runs. The arrows go from icon to icon, Enter opens, a letter
+  goes to its search, and Esc steps back: the search, the folder, the launcher.
+  The search shows the best result first, then apps, actions, places inside
+  other places, machines and storage pools. On a computer the bar and the dock
+  stay at hand and a click between the icons closes it; on a phone the search
+  and the way out are at the foot.
 - **Search** (the magnifier, Ctrl K or `/`) finds apps, machines, storage
   pools, groups and actions: three of a kind, at most eight rows, the best
   already chosen. A row has its small dial or its sign, its name and where it
@@ -99,12 +107,27 @@ Little information per screen, more one layer at a time:
   an amber hatch for what needs attention, a short grey stretch for what is
   over. What began, got worse and ended is one row, with the newest of its
   notices.
-- **Real apps keep their logos** (the dashboard-icons collection,
-  Apache-2.0); sections and paapeOS's own apps have glyphs of their own.
+- **The icons are one family**: a rounded plate of glass in the colours of the
+  thing, whatever the theme, with a figure of its own in layers.
+  **Real apps keep their logos** (the dashboard-icons collection,
+  Apache-2.0), each on a plate of its own.
   A service whose logo is not in the collection wears the glyph of what it
   does (a VPN the network's, a smart home's the house's), never a mark
   drawn from memory. An icon name the shell does not know is drawn as a
   neutral shape.
+
+### The glass of the launcher
+
+The controls of the launcher (its search, the choice of a part, the empty
+result) are those of [GlassKit](https://github.com/JUNGHERZ/GlassKit), a
+stylesheet under the MIT License, kept whole in
+`crates/paapeos-web/assets/shell/glasskit` with its licence. `launcher.css` gives
+it the colours of the theme by the tokens it offers. Nothing blurs what is behind
+it while it is drawn: the ground is a small picture blurred beforehand, or the
+wallpaper with one filter that stays the same, so a browser without
+`backdrop-filter` shows the same and a phone has nothing to compute. Whoever asks
+for less motion gets it at once, and whoever asks for less transparency gets a
+plain ground.
 
 ## On a phone
 
