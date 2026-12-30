@@ -331,8 +331,16 @@ impl Service {
             .flatten()
             .filter_map(|entry| entry.clone().try_into().ok())
             .collect();
-        for entry in running {
+        for mut entry in running {
             let id = entry.id.clone();
+            // One that does not fit the file is repaired from what was saved,
+            // never from the file's, which may name whom it took out.
+            if basis.is_left_out(&service_key(&id)) {
+                let saved = basis.current.overlay.services.get(&id);
+                if let Some(saved) = saved.and_then(|change| change.entry.clone()) {
+                    entry = saved;
+                }
+            }
             rows.push(ServiceRow {
                 entry,
                 health: Some(health(&id)),

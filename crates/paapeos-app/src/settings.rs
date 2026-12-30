@@ -782,9 +782,30 @@ impl Settings {
         }
     }
 
-    /// Refuses a change of who reaches the service of the rule `key` while
-    /// that service is left out: nobody would, and the rule would be made
-    /// from one that is not theirs.
+    /// The entry that a change of the service `id` starts from: the one that
+    /// runs, else the one saved here, else the file's without who is not the
+    /// file's any more. Of one that does not fit the file, the one saved: the
+    /// file's may name whom it took out.
+    fn starts_from(
+        &self,
+        overlay: &Overlay,
+        merged: &toml::Table,
+        id: &str,
+    ) -> Option<ServiceEntry> {
+        let key = service_key(id);
+        let running = || service_in(merged, id);
+        let saved = || overlay.services.get(id)?.entry.clone();
+        let entry = if self.left_out().iter().any(|one| one.key == key) {
+            saved()
+        } else {
+            running().or_else(saved)
+        };
+        entry.or_else(|| settings::file_service(&self.file, merged, id))
+    }
+
+    /// Refuses a change of who reaches the service of `key`, or of its rule,
+    /// while that service is left out: it would be made from the file's
+    /// entry, or from a rule that is not theirs, and open it.
     fn stands(&self, key: &str) -> Result<(), SettingsError> {
         let service = key.strip_prefix("access.").unwrap_or(key);
         match self.left_out().iter().find(|one| one.key == service) {
@@ -1186,10 +1207,9 @@ impl Settings {
                 check_id(&request.id)?;
                 let there = there(&request.id);
                 let from_file = service_in(&self.file, &request.id).filter(|_| there);
-                let current = service_in(merged, &request.id)
-                    .or_else(|| overlay.services.get(&request.id)?.entry.clone())
-                    .filter(|_| there)
-                    .or_else(|| from_file.clone());
+                let current = self
+                    .starts_from(overlay, merged, &request.id)
+                    .filter(|_| there);
                 let entry = request.entry(current.as_ref())?;
                 check_files(&entry, from_file.as_ref(), &self.policy, &resolve)?;
                 if current.is_none() {
@@ -1223,6 +1243,11 @@ impl Settings {
                         || overlay.services.get(&id).is_some_and(|c| c.entry.is_some()));
                 if !known {
                     return Err(SettingsError::NotFound(format!("no service \"{id}\"")));
+                }
+                if disabled && settings::opens_an_application(&self.file, &id) {
+                    return Err(SettingsError::Invalid(format!(
+                        "services.{id}: the file opens an application by it, in [forward_auth] or [openid_provider], so it cannot be disabled"
+                    )));
                 }
                 let change = next.services.entry(id.clone()).or_default();
                 change.disabled = disabled;
@@ -1270,6 +1295,7 @@ impl Settings {
                     let after = Roster::from_table(&after).map_err(SettingsError::Invalid)?;
                     if after.get(name).is_none() {
                         next.forget_grants(name);
+                        next.forget_links(name);
                     }
                 }
             }
@@ -1375,6 +1401,7 @@ impl Settings {
                 }
                 if new {
                     next.forget_grants(&name);
+                    next.forget_links(&name);
                 }
                 let accounts = accounts
                     .map(|listed| account_addresses(&listed))
@@ -1514,6 +1541,9 @@ impl Settings {
                     return Err(SettingsError::NotFound(format!("no person \"{person}\"")));
                 }
                 check_id(&service)?;
+                if there(&service) {
+                    self.stands(&service_key(&service))?;
+                }
                 let current = service_in(merged, &service)
                     .filter(|_| there(&service))
                     .ok_or_else(|| SettingsError::NotFound(format!("no service \"{service}\"")))?;
@@ -1572,14 +1602,26 @@ impl Settings {
                         "the file gives \"{person}\" nothing{at} that they do not have"
                     )));
                 }
-                let mut now = merged.clone();
+                // What cannot be given does not keep the rest from it: it is
+                // still told afterwards, and says why when asked for alone.
+                let (mut now, mut given, mut refused) = (merged.clone(), false, None);
                 for one in found {
-                    if one.key.starts_with("access.") {
-                        self.stands(&one.key)?;
+                    let mut with = next.clone();
+                    let done = self.stands(&one.key).and_then(|()| {
+                        settings::give_named(&self.file, &mut with, &now, &one)
+                            .map_err(SettingsError::Invalid)
+                    });
+                    match done {
+                        Ok(()) => {
+                            next = with;
+                            now = self.laid(&next)?;
+                            given = true;
+                        }
+                        Err(why) => refused = refused.or(Some(why)),
                     }
-                    settings::give_named(&self.file, &mut next, &now, &one)
-                        .map_err(SettingsError::Invalid)?;
-                    now = self.laid(&next)?;
+                }
+                if let Some(why) = refused.filter(|_| !given) {
+                    return Err(why);
                 }
             }
             Edit::Restore { version: to } => {
@@ -1601,6 +1643,7 @@ impl Settings {
                     let was = then.generation(&person.name);
                     if was != Some(person.generation) {
                         next.forget_grants(&person.name);
+                        next.forget_links(&person.name);
                     }
                     // Nor are the accounts of then: whoever has the name now
                     // keeps their own.
@@ -1694,6 +1737,9 @@ impl Settings {
         before: &toml::Table,
         name: &str,
     ) -> Result<(), SettingsError> {
+        // Those saved here first, also what does not run: disabled, or not
+        // fitting the file. The file's are written here without them.
+        next.forget_links(name);
         let after = self.laid(next)?;
         let services = before
             .get("services")
@@ -1704,6 +1750,9 @@ impl Settings {
             let Some(id) = service.get("id").and_then(toml::Value::as_str) else {
                 continue;
             };
+            if next.services.contains_key(id) {
+                continue;
+            }
             let Some(mut original) = service_in(before, id) else {
                 continue;
             };

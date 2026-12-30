@@ -189,6 +189,19 @@ async fn a_name_freed_by_the_file_or_by_going_back_to_it_is_linked_to_nothing() 
 }
 
 #[tokio::test]
+async fn a_service_that_opens_an_application_is_not_disabled() {
+    let proxy = "[forward_auth.apps.photos]\nhost = \"photos.example.org\"\nservice = \"shared\"\n\
+                 [access.services.shared]\npeople = { ops = \"open\" }\n";
+    let settings = started(&format!("{FOLDERS}{proxy}"), Overlay::default());
+    let disable = Edit::Disable {
+        id: "shared".into(),
+        disabled: true,
+    };
+    let refused = settings.save(&operator(), 3, disable, false).await;
+    assert!(refused.unwrap_err().to_string().contains("[forward_auth]"));
+}
+
+#[tokio::test]
 async fn the_history_links_nothing_to_who_took_the_name() {
     let settings = started(FOLDERS, Overlay::default());
     let ops = operator();
