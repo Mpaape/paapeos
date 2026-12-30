@@ -263,9 +263,9 @@
       out.push({ kind: 'machine', key: 'machine:' + m.name, name: m.name, words: T.kind_machine, el: infra.el, where: infra.name, value, limit });
     }
     if (storage) for (const p of pools) out.push({ kind: 'pool', key: 'pool:' + p.machine + '/' + p.name, name: p.name, words: T.kind_pool + ' ' + storage.words, el: storage.el, where: `${storage.name} \u00b7 ${p.machine}`, value: used(p.size_bytes, p.free_bytes), limit: LIMITS.pool });
-    /* a group of one opens its one app, which is told already */
-    const one = b => { const own = document.getElementById('group-' + b.dataset.group), apps = own ? own.content.querySelectorAll('.gi') : []; return apps.length === 1 && apps[0].dataset.name === b.querySelector('.nm').textContent; };
-    $$('#pages [data-group]').filter(b => !one(b)).forEach(b => out.push({ kind: 'group', key: 'group:' + b.dataset.group, name: b.querySelector('.nm').textContent, words: '', el: b }));
+    /* a group that holds the place of its name is told by it, and the others in it by their own */
+    const told = b => { const own = document.getElementById('group-' + b.dataset.group); return !!own && [...own.content.querySelectorAll('.gi')].some(a => a.dataset.name === b.querySelector('.nm').textContent); };
+    $$('#pages [data-group]').filter(b => !told(b)).forEach(b => out.push({ kind: 'group', key: 'group:' + b.dataset.group, name: b.querySelector('.nm').textContent, words: '', el: b }));
     DATA.actions.forEach(a => out.push({ kind: 'action', key: 'act:' + a.id, name: a.name, words: a.words, id: a.id, icon: a.icon }));
     return out;
   }
@@ -278,7 +278,8 @@
   function score(entry, words) {
     const name = norm(entry.name), all = name + ' ' + norm(entry.words);
     if (!words.every(w => all.includes(w))) return 0;
-    return words.reduce((s, w) => s + (name.startsWith(w) ? 3 : name.includes(' ' + w) ? 2 : 1), 0);
+    /* its whole name comes before any that only holds it */
+    return words.reduce((s, w) => s + (name.startsWith(w) ? 3 : name.includes(' ' + w) ? 2 : 1), name === words.join(' ') ? 10 : 0);
   }
   /* an action's line icon, kept once in the page; the mark when it has none */
   function actionIcon(name) {
@@ -319,7 +320,9 @@
         const suggested = entries.filter(e => e.kind === 'action' && !recent.includes(e)).slice(0, 3);
         groups = [[T.recent, recent], [T.suggested, suggested]];
       } else {
-        const found = entries.map(e => [score(e, words), e]).filter(x => x[0] > 0).sort((a, b) => b[0] - a[0]).map(x => x[1]);
+        /* what an icon opens is no action beside it */
+        const icon = e => e.kind === 'action' && entries.some(x => x.key === 'sys:' + e.id);
+        const found = entries.filter(e => !icon(e)).map(e => [score(e, words), e]).filter(x => x[0] > 0).sort((a, b) => b[0] - a[0]).map(x => x[1]);
         groups = [[T.kind_app, 'app'], [T.kind_machine, 'machine'], [T.kind_pool, 'pool'], [T.kind_group, 'group'], [T.kind_action, 'action']].map(([t, k]) => [t, found.filter(e => e.kind === k).slice(0, 3)]);
         let left = 8;
         groups = groups.map(([t, l]) => { const cut = l.slice(0, left); left -= cut.length; return [t, cut]; });

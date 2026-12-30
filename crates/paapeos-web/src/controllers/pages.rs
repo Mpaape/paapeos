@@ -34,9 +34,11 @@ async fn show(state: &Shared, headers: &HeaderMap, caller: &Caller, module: Modu
             let asker = caller.asker();
             let texts = state.texts_as(lang, &asker);
             let mut screen = state.service.screen(module, &texts).await;
-            if NetworkTab::of(module).is_some() {
-                // The page has the bar of the network's tabs, the map first.
+            if let Some(tab) = NetworkTab::of(module) {
+                // The page has the bar of the network's tabs, the map first,
+                // and is called as its tab is.
                 without_the_way_to_the_map(&mut screen);
+                screen.title = texts.t(&format!("map.tab.{}", tab.slug()));
             }
             screen
         })

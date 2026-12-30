@@ -3571,6 +3571,14 @@ fn walk_home(browser: &mut Browser, base: &str) {
         "the storage app, first",
         "(r => r && r.getAttribute('aria-selected') === 'true')([...document.querySelectorAll('#search-res .r')][0])",
     );
+    // Asked for by its name, it is one answer: its group is not another.
+    let once = browser.eval(
+        "(input => { const names = () => [...document.querySelectorAll('#search-res .r b')].map(b => b.textContent); \
+         const ask = text => { input.value = text; input.dispatchEvent(new Event('input', { bubbles: true })); return names(); }; \
+         const name = names()[0], all = ask(name).filter(one => one === name).length; ask('disco'); return all; })\
+         (document.querySelector('#layers input'))",
+    );
+    assert_eq!(once, 1, "a place is one answer of the search");
     browser.shot("home-1440-search");
     browser.key("Enter", 13, 0);
     browser.wait_for(

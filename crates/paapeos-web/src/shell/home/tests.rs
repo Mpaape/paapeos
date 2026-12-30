@@ -422,6 +422,36 @@ fn a_shared_folder_is_inside_the_files() {
     .unwrap();
     let sections = SectionCatalog::new(vec![files]).unwrap();
     let built = home_of(&sections, &services, &[], &[], &Arrangement::default());
+    let person = |role| Principal {
+        name: "kid".into(),
+        role,
+    };
+    // Who may not add one is not told of the folder of somebody else.
+    for (role, told) in [
+        (paapeos_core::model::Role::Viewer, false),
+        (paapeos_core::model::Role::Operator, true),
+    ] {
+        let seen = build(
+            &Sources {
+                lang: "pt",
+                sections: &sections,
+                services: &services,
+                apps: &[],
+                installed: &[],
+                attention: Some(&[]),
+                sign_ins: &[],
+                network_names: NAMES,
+                folders: &["family"],
+                titles_name: None,
+                requests_name: None,
+                own_names: ("Ferramentas", "Ajustes", "Dispositivos", "Aprovar"),
+                caller: Some(&person(role)),
+            },
+            &Arrangement::default(),
+        );
+        assert!(item(&seen, "svc:family").is_some());
+        assert_eq!(item(&seen, "svc:private").is_some(), told);
+    }
     for (key, open) in [
         ("svc:family", Open::Folder("family".into())),
         // Not theirs to read: only what the registry says of it.
@@ -896,6 +926,24 @@ fn services_of_one_name_say_which_they_are() {
         of("two", "alerts", Some("alfa")),
     ];
     assert_eq!(names(&together), ["Alerts (one)", "alerts (two)"]);
+}
+
+#[test]
+fn the_app_of_a_section_stands_where_the_section_does() {
+    let bank = App {
+        place: Some(Shelf::Everyday),
+        ..link("Bank", "https://bank.example.org", AppSource::Declared)
+    };
+    let built = home_with(
+        &[],
+        &[bank],
+        &[installed("money", true)],
+        &Arrangement::default(),
+    );
+    assert_eq!(
+        shelf(&built, Shelf::Everyday),
+        ["Mídia", "Finanças", "Código", "Bank"]
+    );
 }
 
 /// The home as `caller` sees it, with the folders they read.

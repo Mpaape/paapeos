@@ -544,6 +544,11 @@ pub(crate) fn build(src: &Sources<'_>, arrangement: &Arrangement) -> Home {
             continue;
         }
         let folder = is_folder(&info.capabilities);
+        // A folder of somebody else is told only to who looks after them.
+        let theirs = src.folders.contains(&info.id.as_str());
+        if folder && !theirs && !src.caller.is_none_or(|caller| caller.role.may_act()) {
+            continue;
+        }
         let section = info
             .modules
             .iter()
@@ -558,7 +563,7 @@ pub(crate) fn build(src: &Sources<'_>, arrangement: &Arrangement) -> Home {
                 section_of_category(src.sections, &app.category).filter(reachable)
             });
         let open = match url {
-            _ if folder && src.folders.contains(&info.id.as_str()) => Open::Folder(info.id.clone()),
+            _ if folder && theirs => Open::Folder(info.id.clone()),
             Some(url) => Open::Url(url.to_string()),
             None if lab => Open::Service(info.id.clone()),
             None => Open::Nothing,
