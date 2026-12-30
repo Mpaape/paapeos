@@ -2942,6 +2942,11 @@ impl Auth {
         let (id, secret) = split_cookie(cookie).ok_or(OpenError::Unavailable)?;
         let fresh = random_hex::<32>().map_err(|_| OpenError::NoRandomness)?;
         let now = time::now_unix();
+        // Before it is open: a code typed before it was signed out lets
+        // nobody into an application (ADR 85).
+        if let Some(openid) = &self.openid {
+            openid.forget(id);
+        }
         let unlocked = sessions
             .unlock(
                 id,

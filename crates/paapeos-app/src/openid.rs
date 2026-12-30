@@ -286,6 +286,20 @@ impl OpenId {
         proved.get(session).copied()
     }
 
+    /// Forgets what was proved and given in `session`, which was signed out
+    /// and is about to be opened again: its browser did that with a button,
+    /// and nobody typed anything.
+    pub fn forget(&self, session: &str) {
+        let mut proved = self.proved.lock().unwrap_or_else(PoisonError::into_inner);
+        proved.remove(session);
+        drop(proved);
+        let mut given = self.given();
+        given.codes.forget(|code| code.grant.session == session);
+        given
+            .access
+            .forget(|access| access.grant.session == session);
+    }
+
     /// A code for `grant`, made at `now`; `None` when the system has no
     /// randomness to give.
     #[must_use]
@@ -390,13 +404,13 @@ impl OpenId {
         .await?;
         let access = {
             let mut given = self.given();
-            // It came a second time while this was being recorded.
-            if given
-                .codes
-                .find(&code, now)
-                .is_some_and(|(_, it)| it.copied)
-            {
-                return Err(TokenError::Grant("a code that was used before"));
+            // While this was being recorded it came a second time, or its
+            // session was signed out.
+            let stands = given.codes.find(&code, now);
+            if !stands.is_some_and(|(_, it)| !it.copied) {
+                return Err(TokenError::Grant(
+                    "a code that was used before, or a session that ended",
+                ));
             }
             let kept = Access {
                 grant: grant.clone(),
