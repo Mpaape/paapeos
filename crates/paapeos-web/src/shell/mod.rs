@@ -17,6 +17,7 @@ mod dials;
 pub(crate) mod figures;
 pub(crate) mod home;
 pub(crate) mod icons;
+mod launcher;
 pub(crate) mod page;
 mod state;
 pub(crate) mod wallpapers;
@@ -33,6 +34,7 @@ use paapeos_core::model::{Module, Principal};
 use paapeos_core::presentation::i18n::Lang;
 use paapeos_core::presentation::palette::Rgb;
 use paapeos_core::presentation::ui::{Screen, Target};
+use paapeos_core::shell::launcher::NetworkTab;
 use paapeos_core::shell::prefs::{Prefs, PrefsError, SERVER_THEME};
 use paapeos_core::shell::theme::{self, Base, Role, Theme, ThemeError, WallpaperName};
 use serde::Deserialize;
@@ -572,6 +574,7 @@ pub(crate) struct FigureQuery {
     item: Option<String>,
     machine: Option<String>,
     measure: Option<String>,
+    network: Option<NetworkTab>,
     #[serde(default)]
     frame: figures::Frame,
 }
@@ -586,6 +589,9 @@ enum Part {
 
 impl FigureQuery {
     fn target(self) -> Option<Target> {
+        if let Some(tab) = self.network {
+            return Some(Target::Network { tab });
+        }
         match (self.module, self.app, self.screen, self.machine) {
             (Some(module), None, None, None) => Some(Target::Module {
                 module: Module::from_slug(&module)?,
@@ -604,7 +610,7 @@ impl FigureQuery {
     }
 }
 
-/// `GET /shell/figure?module=`, `?app=&screen=&item=` or
+/// `GET /shell/figure?module=`, `?app=&screen=&item=`, `?network=` or
 /// `?machine=&measure=`, with `&frame=`: the
 /// figure of that screen (ADR 88), built for whoever asks and refused as the
 /// screen is. With `?home=ring`, the ring of their home.
@@ -773,7 +779,11 @@ async fn read_home(state: &Shared, caller: &Caller, lang: Lang) -> Read {
             installed: &installed,
             attention: overview.as_ref().map(|all| all.attention.as_slice()),
             sign_ins: &sign_ins,
-            topology_name: i18n.t(lang, "topology.title"),
+            network_names: (
+                i18n.t(lang, "nav.network"),
+                NetworkTab::ALL.map(|tab| i18n.known(lang, "map.tab", tab.slug())),
+            ),
+            folders: &state.service.folders_of(&caller.asker()),
             titles_name: state
                 .service
                 .has_titles(&caller.asker())
@@ -783,7 +793,7 @@ async fn read_home(state: &Shared, caller: &Caller, lang: Lang) -> Read {
                 .has_requests(&caller.asker())
                 .then(|| i18n.t(lang, "requests.title")),
             own_names: (
-                i18n.t(lang, "shell.services"),
+                i18n.t(lang, "shell.tools"),
                 i18n.t(lang, "shell.settings"),
                 i18n.t(lang, "sessions.title"),
                 i18n.t(lang, "device.approve_title"),

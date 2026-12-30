@@ -226,10 +226,9 @@
   }
   addEventListener('resize', () => { if (LY && LY.seat) LY.seat(); });
 
-  /* ---------- All apps, in the order of the alphabet ---------- */
+  /* ---------- All apps: the places of the system, what is used every day first (ADR 92) ---------- */
   function openLauncher(from) {
-    const all = $('#launcher').content.cloneNode(true), grid = all.querySelector('.grid');
-    grid.prepend(...[...grid.querySelectorAll('.gi[data-key]')].sort((a, b) => a.dataset.name.localeCompare(b.dataset.name, DATA.lang)));
+    const all = $('#launcher').content.cloneNode(true);
     const box = sheet('lpw', T.all_apps, all, from);
     (box.querySelector('.gi') || box).focus({ preventScroll: true });
   }
@@ -247,9 +246,10 @@
   function index() {
     const out = [], seen = new Set(), where = {};
     $$('template[id^="group-"]').forEach(t => t.content.querySelectorAll('.gi').forEach(a => { where[a.dataset.key] = t.content.querySelector('h2').textContent; }));
-    $$('#launcher').forEach(t => t.content.querySelectorAll('.gi[data-key]').forEach(a => {
+    /* what the launcher shows, then the parts of a place and the tools */
+    $$('#launcher, #found').forEach(t => t.content.querySelectorAll('.gi[data-key]').forEach(a => {
       if (seen.has(a.dataset.key)) return; seen.add(a.dataset.key);
-      const group = where[a.dataset.key];
+      const group = a.dataset.in || where[a.dataset.key];
       out.push({ kind: 'app', key: a.dataset.key, name: a.dataset.name, words: a.dataset.words, el: a, where: group === a.dataset.name ? null : group });
     }));
     const app = key => out.find(e => e.key === key);
@@ -1454,10 +1454,13 @@
     el.querySelectorAll('[data-kind=app_screen]').forEach((row, i) => { row.place = own[i]; });
   }
   const samePlace = (a, b) => !!a && !!b && a.app === b.app && a.screen === b.screen && (a.item || null) === (b.item || null);
+  /* the window of the network, and the tab of it that `open` names (ADR 92) */
+  const NET = 'sys:network';
+  const tabOf = open => /^network:/.test(open) ? open.slice(8) : open === 'place:topology' ? 'map' : /^module:/.test(open) ? S.DATA.lab && S.DATA.network[open.slice(7)] : null;
   /* the bar of the app that `frame`, the first block of its screen, tells: two places or more */
   function placeBar(frame, ctx) {
     const places = frame.places || [];
-    if (ctx && ctx.key === 'app:' + frame.app) { ctx.name = frame.name; ctx.places = places.map(p => p.target); }
+    if (ctx && (ctx.key === 'app:' + frame.app || (ctx.key === NET && frame.app === 'network'))) { ctx.name = frame.name; ctx.places = places.map(p => p.target); }
     return places.length < 2 ? null : h('nav', { class: 'pbar', 'aria-label': T.places.replace('{app}', frame.name) }, places.map(p => {
       const b = h('button', { type: 'button', 'aria-current': p.current ? 'page' : null }, p.title);
       b.addEventListener('click', () => openPlace(p.target, ctx));
@@ -1501,8 +1504,8 @@
      until it is here; `done` is called when nothing of it moves any more. */
   function figure(b, ctx, target, module, old, done = () => { }) {
     const wide = ctx && !S.phone() && !ctx.box && S.DATA.wide.includes(b.figure.kind);
-    const box = h('figure', { class: 'fig' + (wide ? ' wide' : ''), role: 'img', 'aria-label': b.summary }, old);
-    const { app, screen, item, machine, measure } = target || {}, of = new URLSearchParams(machine ? { machine } : app ? { app, screen } : { module });
+    const box = h('figure', { class: 'fig k-' + b.figure.kind + (wide ? ' wide' : ''), role: 'img', 'aria-label': b.summary }, old);
+    const { app, screen, item, machine, measure, tab } = target || {}, of = new URLSearchParams(machine ? { machine } : app ? { app, screen } : tab ? { network: tab } : { module });
     if (item) of.set('item', item);
     if (measure) of.set('measure', measure);
     if (wide) of.set('frame', 'wide');
@@ -1993,6 +1996,8 @@
     if (!target) return;
     if (target.kind === 'module' && target.module && !replace) { S.open('module:' + target.module, null, null); return; }
     if (target.kind === 'app_screen') { appPlace(target, ctx, replace); return; }
+    if (target.kind === 'topology') target = { kind: 'network', tab: 'map' };
+    if (target.kind === 'network') { tabPlace(target, ctx); return; }
     if (!ctx) return;
     if (target.kind === 'machine') {
       await place(ctx, target, replace);
@@ -2029,9 +2034,19 @@
     }
     await detail(win, target, false, replace);
   }
+  /* a tab of the network takes the place of all that is shown in its window */
+  async function tabPlace(target, ctx) {
+    if (!ctx || ctx.key !== NET) { S.go(target, document.activeElement); return; }
+    const over = ctx.views.length - 1;
+    unbox(ctx);
+    if (over > 0) { ctx.views.length = 1; if (S.phone() && S.dropStep) S.dropStep(over); }
+    markBar(ctx, target);
+    await place(ctx, target, true);
+    ctx.body.scrollTop = 0;
+  }
   /* the place of the bar that is shown, or asked for */
   function markBar(win, target) {
-    win.body.querySelectorAll('.pbar button').forEach((b, i) => { const p = (win.places || [])[i]; if (p && target && p.screen === target.screen) b.setAttribute('aria-current', 'page'); else b.removeAttribute('aria-current'); });
+    win.body.querySelectorAll('.pbar button').forEach((b, i) => { const p = (win.places || [])[i]; if (p && target && p.kind === target.kind && p.screen === target.screen && p.tab === target.tab) b.setAttribute('aria-current', 'page'); else b.removeAttribute('aria-current'); });
   }
   const wide = win => !S.phone() && !win.el.classList.contains('fw') && win.el.clientWidth >= 900;
   /* the first row of `node` that opens a detail */
@@ -2145,7 +2160,7 @@
     // A window of a place is called by what it shows, not by its key.
     if (win.key.startsWith('place:') && v.title) win.name = v.title;
     // So is the window of an app, by its own name.
-    win.title.textContent = win.key.startsWith('app:') ? win.name : v.title || win.name;
+    win.title.textContent = win.key.startsWith('app:') || win.key === NET ? win.name : v.title || win.name;
     const head = v.node.querySelector('h1,h2,.lead');
     if (head) {
       head.setAttribute('tabindex', '-1');
@@ -2504,7 +2519,7 @@
     const tb = h('div', { class: 'tb' }, close, min, phone ? null : back, title);
     const body = h('div', { class: 'wb' });
     const read = h('p', { class: 'foot', 'aria-live': 'off', hidden: true });
-    const el = h('section', { class: (S.phone() ? 'mapp' : 'win glass') + (key.startsWith('app:') ? ' appw' : ''), role: 'dialog', 'aria-label': name, tabindex: '-1' }, tb, body, read, phone ? h('div', { class: 'pe' }, back) : null);
+    const el = h('section', { class: (S.phone() ? 'mapp' : 'win glass') + (key.startsWith('app:') || key === NET ? ' appw' : '') + (key === NET ? ' netw' : ''), role: 'dialog', 'aria-label': name, tabindex: '-1' }, tb, body, read, phone ? h('div', { class: 'pe' }, back) : null);
     Object.assign(win, { el, body, title, back, foot: read });
     close.addEventListener('click', () => closeWin(win));
     min.addEventListener('click', () => minimize(win));
@@ -2520,7 +2535,7 @@
     if (!S.phone()) {
       const o = os.getBoundingClientRect();
       // An app has room for its list and a detail beside it.
-      const w = Math.min(key.startsWith('app:') ? 960 : 820, o.width - 60);
+      const w = Math.min(key.startsWith('app:') || key === NET ? 960 : 820, o.width - 60);
       el.style.width = w + 'px';
       el.style.left = Math.max(20, (o.width - w) / 2 + (cascade % 5) * 28 - 56) + 'px';
       const top = 70 + (cascade % 5) * 26;
@@ -2599,7 +2614,7 @@
       aside.replaceChildren(content); aside.hidden = false;
       const head = aside.querySelector('.h1'); if (head) { head.setAttribute('tabindex', '-1'); head.focus(); }
     };
-    grid.querySelectorAll('.sv').forEach(s => s.addEventListener('click', () => sheet(s.dataset.svc)));
+    grid.querySelectorAll('.sv[data-svc]').forEach(s => s.addEventListener('click', () => sheet(s.dataset.svc)));
     show(win, T.services, root, true);
     if (pick) sheet(pick);
   }
@@ -2615,6 +2630,8 @@
   S.open = (open, el, from) => {
     if (!open || open === 'url') return false;
     if (open === 'settings' && !S.settings) return false;
+    const tab = tabOf(open);
+    if (tab) { S.go({ kind: 'network', tab }, from || el); return true; }
     const key = open.startsWith('service:') || open === 'services' ? 'sys:services' : open === 'settings' ? 'sys:settings' : (el && el.dataset.key) || open.replace('module:', 'm:').replace('section:', 's:').replace(/^(app:[^/]+)\/.*/, '$1');
     from = clear(key, from);
     trail.push(placeOf(key));
@@ -2626,6 +2643,7 @@
     else if (open.startsWith('section:')) loadScreen(win, '/api/v1/sections/' + encodeURIComponent(open.slice(8)) + '/screen');
     else if (open === 'services' || open.startsWith('service:')) services(win, open.startsWith('service:') ? open.slice(8) : null);
     else if (open === 'settings') S.settings(win);
+    else if (open.startsWith('folder:')) openPlace({ kind: 'folder', source: open.slice(7), path: '' }, win, true);
     else if (open.startsWith('place:')) openPlace({ kind: open.slice(6) }, win, true);
     else if (open.startsWith('app:')) { const [app, first] = open.slice(4).split('/'); openPlace({ kind: 'app_screen', app, screen: first, item: null }, win, true); }
     return true;
@@ -2633,9 +2651,11 @@
   S.services = from => S.open('services', null, from);
   /* a place a notice names, in a window of its own */
   S.go = (target, from) => {
-    if (target.kind === 'module' && target.module) { S.open('module:' + target.module, tileOf(null, 'm:' + target.module), from); return; }
-    const own = target.kind === 'app_screen', key = own ? 'app:' + target.app : 'place:' + target.kind;
+    if (target.kind === 'module' && target.module) { S.open('module:' + target.module, tabOf('module:' + target.module) ? null : tileOf(null, 'm:' + target.module), from); return; }
+    if (target.kind === 'topology') target = { kind: 'network', tab: 'map' };
+    const net = target.kind === 'network', own = net || target.kind === 'app_screen', key = net ? NET : own ? 'app:' + target.app : 'place:' + target.kind;
     from = clear(key, from);
+    if (net) { trail.push(placeOf(key)); if (trail.length > 10) trail.shift(); }
     let win = W.get(key);
     if (win) restore(win);
     else win = makeWin(key, own ? nameOf(null, key) : T.notice, own ? tileOf(null, key) : h('span', { class: 'ic sys g-app' }), from);
@@ -2921,8 +2941,8 @@
     const held = document.activeElement, again = same(held);
     const opened = [...S.window.W.values()].map(win => [win, same(win.from)]).filter(([, from]) => from);
     for (const sel of ['#pages', '#dock', '#dials']) { const fresh = doc.querySelector(sel); if (fresh) $(sel).replaceChildren(...[...fresh.childNodes].map(n => document.adoptNode(n))); }
-    $$('template[id^="group-"], template#launcher, template#health').forEach(t => t.remove());
-    doc.querySelectorAll('template[id^="group-"], template#launcher, template#health').forEach(t => $('#os').append(document.adoptNode(t)));
+    $$('template[id^="group-"], template#launcher, template#found, template#same, template#health').forEach(t => t.remove());
+    doc.querySelectorAll('template[id^="group-"], template#launcher, template#found, template#same, template#health').forEach(t => $('#os').append(document.adoptNode(t)));
     if (S.dockMark) S.dockMark();
     if (S.drawDots) S.drawDots();
     mark();

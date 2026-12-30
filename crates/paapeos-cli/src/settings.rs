@@ -61,6 +61,7 @@ pub(crate) async fn run(
             service_token_file,
             runs_on,
             category,
+            place,
             health_path,
             options,
             private_to,
@@ -75,6 +76,7 @@ pub(crate) async fn run(
                 ("token_file", service_token_file),
                 ("runs_on", runs_on),
                 ("category", category),
+                ("place", place),
                 ("health_path", health_path),
                 ("private_to", private_to),
             ] {

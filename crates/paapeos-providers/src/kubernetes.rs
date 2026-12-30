@@ -729,6 +729,7 @@ pub fn parse_ingresses(items: &[Value]) -> Vec<App> {
                 "http"
             };
             apps.push(App {
+                place: None,
                 name: host.to_string(),
                 url: format!("{scheme}://{host}"),
                 category: text(item, "/metadata/namespace").unwrap_or_default(),

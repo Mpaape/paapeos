@@ -29,6 +29,7 @@
 use crate::model::WorkloadRef;
 use crate::pool::PoolSettings;
 use crate::sections::{SectionCatalog, SectionDeclaration};
+use crate::shell::launcher::Shelf;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::net::{IpAddr, SocketAddr};
@@ -297,6 +298,10 @@ pub struct AppEntry {
     /// The group it is shown in; `apps` when not given.
     #[serde(default = "default_category")]
     pub category: String,
+    /// Where it stands in the launcher (ADR 92); among the tools when not
+    /// given.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub place: Option<Shelf>,
 }
 
 fn default_category() -> String {
@@ -328,6 +333,10 @@ pub struct ServiceEntry {
     /// category, if its `url` is a page to open (`http://` or `https://`).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub category: Option<String>,
+    /// Where it stands in the launcher (ADR 92); when not given, a source of
+    /// files stands inside the files and any other service among the tools.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub place: Option<Shelf>,
     /// Path asked to learn whether the service answers. Defaults to `url` itself.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub health_path: Option<String>,
@@ -884,6 +893,7 @@ impl Config {
                     name: service.display_name().to_string(),
                     url: url.clone(),
                     category: category.clone(),
+                    place: service.place,
                 });
             }
         }

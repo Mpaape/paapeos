@@ -2163,6 +2163,7 @@ mod tests {
     fn status(id: &str, url: Option<&str>) -> ServiceStatus {
         ServiceStatus {
             service: ServiceInfo {
+                place: None,
                 id: id.to_string(),
                 name: id.to_uppercase(),
                 adapter: "films".to_string(),
@@ -2452,6 +2453,7 @@ mod tests {
     #[test]
     fn discovered_apps_show_the_first_label_of_their_host() {
         let app = |name: &str, source: AppSource| App {
+            place: None,
             name: name.to_string(),
             url: format!("https://{name}/path?x=1"),
             category: String::new(),

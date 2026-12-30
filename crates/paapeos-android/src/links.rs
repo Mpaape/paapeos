@@ -299,6 +299,7 @@ mod tests {
     fn service(id: &str, name: &str, address: Option<&str>) -> ServiceStatus {
         ServiceStatus {
             service: ServiceInfo {
+                place: None,
                 id: id.into(),
                 name: name.into(),
                 adapter: "web".into(),
@@ -338,6 +339,7 @@ mod tests {
                 service("books", "Books", Some("https://bücher.example/")),
             ],
             apps: vec![App {
+                place: None,
                 name: "Media Server".into(),
                 url: "http://media.homelab.example:32400/web".into(),
                 category: "Media".into(),

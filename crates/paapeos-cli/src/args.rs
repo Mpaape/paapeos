@@ -1741,6 +1741,10 @@ pub enum SettingsCommand {
         /// List it among the apps, in this group.
         #[arg(long)]
         category: Option<String>,
+        /// Where it stands in the launcher: everyday, system, tools or hidden;
+        /// "" leaves it to its kind.
+        #[arg(long)]
+        place: Option<String>,
         /// The path asked to learn whether it answers.
         #[arg(long)]
         health_path: Option<String>,

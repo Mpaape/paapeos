@@ -44,6 +44,7 @@ impl AppProber for Quiet {
 
 fn info(id: &str, capabilities: &[Capability]) -> ServiceInfo {
     ServiceInfo {
+        place: None,
         id: id.into(),
         name: format!("The {id}"),
         adapter: "web".into(),
@@ -57,6 +58,7 @@ fn info(id: &str, capabilities: &[Capability]) -> ServiceInfo {
 
 fn link(name: &str, url: &str) -> AppEntry {
     AppEntry {
+        place: None,
         name: name.into(),
         url: url.into(),
         category: "apps".into(),
