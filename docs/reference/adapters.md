@@ -14,7 +14,7 @@ Every service takes the common keys `id`, `adapter`, `name`, `url`, `token_file`
 | `gatus` | checks | required | optional, bearer | – | none |
 | `uptime-kuma` | checks | required | **required**, the password of HTTP Basic (an API key) | `username` | shared |
 | `node-list` | machines (also pools) | – | refused | `nodes` (required) | none |
-| `kubernetes` | cluster, volumes, routes | optional (in-cluster address) | optional (in-cluster service account token) | `ca_file`, `discover_ingresses`, `longhorn` | unknown |
+| `kubernetes` | cluster, volumes, routes | optional (in-cluster address) | optional (in-cluster service account token) | `ca_file`, `discover_ingresses`, `endpoints`, `longhorn` | unknown |
 | `docker` | cluster (read only) | required | optional, bearer | – | none |
 | `proxmox` | cluster (read only), machines | required | **required**, `Authorization: PVEAPIToken=` | `ca_file`, `machines` | own |
 | `libvirt` | machines, cluster (read only) | optional (`tls://host[:16514]`; without it, this machine's socket) | refused | `uri`, `socket`, `ca_file`, `cert_file`, `key_file` | shared |
@@ -187,6 +187,7 @@ Nodes, workloads, scheduled jobs, storage claims, load balancers and ingresses o
 | `token_file` | Bearer token. Default: the pod's service account token |
 | `ca_file` | CA of the API server. Default: the pod's service account CA inside the cluster; the web roots with an explicit `url` |
 | `discover_ingresses` | List every Ingress host as an app. Default: `true` |
+| `endpoints` | Read the endpoint slices, where a service without a selector says the address it sends to. Grant `list` on `endpointslices` first (a commented rule of `deploy/kubernetes/paapeos.yaml`). Default: `false`, and the machine of such a service is not known |
 | `longhorn` | Read Longhorn volumes (`longhorn.io/v1beta2`) for the Storage screen. Default: `false` |
 | Paging | `limit=500` and `continue`, at most 50 pages per list |
 
@@ -200,6 +201,8 @@ Nodes, workloads, scheduled jobs, storage claims, load balancers and ingresses o
 | services | `/api/v1/services` (only `type: LoadBalancer` is kept) | Network |
 | ingresses | `/apis/networking.k8s.io/v1/ingresses` | Network, Apps |
 | volumes (Longhorn) | `/apis/longhorn.io/v1beta2/volumes` | Storage |
+
+The pods, the services, the ingresses and the replica sets, of the same reading, also say [on which machine each service runs now](../explanation/visual-shell.md#where-a-service-runs) and which host leads to it. A pod that ended or is being deleted does not count. With `options.endpoints = true`, and only when a service has no selector, `/apis/discovery.k8s.io/v1/endpointslices` is listed too; a role that refuses it leaves those services not known.
 
 Every one needs `get` and `list` (`deploy/kubernetes/paapeos.yaml` grants exactly these). A resource the role does not allow shows as failed (HTTP 403) on its own block; the rest keeps working. A scheduled job is failing when its latest failed run is newer than its last success; a failed run that a later success of the same scheduled job made up for is not listed.
 

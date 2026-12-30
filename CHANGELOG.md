@@ -9,15 +9,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **Every service and link says the machine it runs on now and the address that opens it** ([how it is found](docs/explanation/visual-shell.md#where-a-service-runs), [ADR 92](docs/adr/0092-one-place-each.md)): in its sheet, in Tools, on the map, in Services and in the API (`found`). It is followed from its address through the clusters, the proxies, the pool and the inventory, also when a pod moves or there are several. What nobody tells is said as not known. When `runs_on` names another machine, Settings > Services lists it.
+- `endpoints` among the [options of the `kubernetes` adapter](docs/reference/adapters.md#kubernetes), off by default: with one more rule in the role, a service without a selector is found on the machine that it sends to.
 - **An installed app opens its own site, where you put it** ([how](docs/explanation/visual-shell.md#where-a-thing-stands), [ADR 92](docs/adr/0092-one-place-each.md)): when a proxy serves the app behind the server's sign-in, a link or a service at that host with `place` says where the app stands, and its icon opens the site. Before, the app's manifest won: a task board was hidden inside Code, and a shop opened a page with a button to the shop. A link called as an installed app is, and declared with a `place` at another host than the app's, is no longer taken for the app: it has its own icon, with its host in the name.
 - `POST /api/v1/session/application`, with which paapeOS on a computer or a phone signs in its window of an application ([reference](docs/reference/api.md#applications-behind-the-reverse-proxy)).
 
 ### Changed
 
+- **Breaking (Rust API):** `ServiceStatus` and `App` have the field `found`, `Run` has `address`, `KubernetesSettings` has `endpoints`, and `Service::listed_services` is what `Service::services` was.
 - How the sign-in of an application stands (**Sign-in required**, **Open on the network**) is no longer written under the icons of the shell. It is in Security, in Settings and on the Apps page.
 
 ### Fixed
 
+- **An icon no longer opens an address that only the cluster reaches** (`*.svc`): it opens the host in front of the service, from `[forward_auth.apps]`, an ingress or a proxy, and without one the page of the service in paapeOS. So does a program that answers at an address and a port and has a host of its own.
+- The topology no longer draws a pod that ended, or is being deleted, on the machine it was on.
 - **An application behind the server's sign-in opens in paapeOS for a computer and for Android, with no second sign-in** ([ADR 85](docs/adr/0085-forward-authentication.md)): its window stayed empty. It needs a device that signed in with your name and password, or that was let in for you; on any other the page opens in the browser. The server and the application on the device both have to be of this version.
 - **"Open on the network" is said only of an address that the network reaches.** One that the cluster says is its own alone (`*.svc`, or the address it gives a service) is listed apart in Security, under **Only inside the cluster**, and is no longer a warning. A service that also has a load balancer, a node port or another host is still one. Where the cluster was not read, or sends to another machine, Security lists the address under **Not known**, and the application is **Not verified**.
 - **The machines round the dial of Network keep the part of their name that differs**: machines called alike were cut to the same letters, `node-ald…` three times. Now it is `nod…-00` and `nod…-01`. A name stands outside the dial, no longer under a mark of attention.

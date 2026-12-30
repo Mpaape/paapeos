@@ -390,12 +390,36 @@ the machines.
 | A switch, a wireless point | The `role` of a machine of the inventory |
 | A cable | `[[topology.links]]`, or a neighbour reported by LLDP |
 | Wi-Fi | A cable whose `label` says Wi-Fi or a frequency, or one that starts at a wireless point |
-| What runs on a machine | `runs_on` of a service, or the address it answers at; `runs` of the inventory |
+| What runs on a machine | The services and the links, each on the machines [it was found on](#where-a-service-runs), with the host that opens it; `runs_on` of a service when that names a machine and nothing was found; `runs` of the inventory |
 | Other devices | The DHCP leases of no known machine |
 
 A dashed line is a machine whose cable nobody told. The list behind the map
 ends with what is missing, and with nothing connected the screen says what to
 connect first. See [the topology in the configuration](../reference/configuration.md#topologylinks).
+
+### Where a service runs
+
+paapeOS follows the address of each service and each link to the machine it is
+on now, and reads that again every few seconds:
+
+| The address | Leads to |
+|---|---|
+| A name (`*.svc`) or an address that a cluster gives a service, a load balancer's, a port of every machine | The machines of the pods behind that service: several when there are several |
+| A host | The service of the ingress that names it, or the address that the route of a proxy (Traefik, Caddy, a tunnel) sends to |
+| A service of the cluster without a selector | The address outside that it sends to, when the [role allows reading it](../reference/adapters.md#kubernetes) |
+| An address of a machine | The machine of the inventory, of the pool or of the cluster that holds it |
+| A name that the DNS filter or the name servers resolve | The machine that holds its address, unless a proxy answers there |
+
+What nobody tells is **Not known**, and never the machine of the proxy in front.
+The machine and the host that opens the service are in its sheet, in Tools and
+on the map. `runs_on` stays as you wrote it. When it names a machine and the
+service was found on another, the one that was found is shown, and Settings >
+Services lists the difference.
+
+An icon opens an address that your browser reaches: the host of the entry of
+[`[forward_auth.apps]`](../reference/configuration.md) that names the service,
+else the host of the ingress or of the proxy's route that leads to it, else its
+own address. A service that only a cluster reaches opens its sheet.
 
 ## Settings and the theme editor
 

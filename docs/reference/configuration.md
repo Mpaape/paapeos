@@ -657,7 +657,7 @@ One block per service. See [add a service](../how-to/add-a-service.md).
 | `name` | string | no | What people see; the id when not given. |
 | `url` | string | per adapter | Where it answers. Required by most adapters; `kubernetes` and `hf-hub` have a default, and `libvirt` reads this machine without one. |
 | `token_file` | path | per adapter | File with the token or key, read on every request. Refused on adapters that send no token (`node-list`, `cloudflared`, `libvirt`, `vaultwarden`, `gbs-control`, `newpipe`, `web`); required by `plex`, `jellyfin`, `sonarr`, `radarr`, `seerr`, `prowlarr`, `bazarr`, `speedtest-tracker` and the others whose table in the [adapter reference](adapters.md) says so. |
-| `runs_on` | string | no | Where it runs, in your own words; shown on the service map. |
+| `runs_on` | string | no | Where it runs, in your own words; shown on the service map. The machine is [found by itself](../explanation/visual-shell.md#where-a-service-runs): when this names another one, Settings > Services says so. |
 | `category` | string | no | When set, the service is also a tile on the Apps screen, in this group, if its `url` is a page to open (`http://` or `https://`); a source of files never is. |
 | `place` | string | no | Where the service stands in the launcher and on the home screen ([ADR 92](../adr/0092-one-place-each.md)): `everyday`, `system`, `tools` (the folder of the programs behind the apps) or `hidden` (nowhere in the shell). When not given, its kind says it: a source of files stands inside the files, any other service among the tools. At the host of an installed app's entry in [`[forward_auth.apps]`](#forward_auth) it says where that app stands. |
 | `health_path` | string | no | Path (starting with `/`) asked to learn whether it answers; `url` itself when not given. |
@@ -675,6 +675,7 @@ Options by adapter (details in [the adapter reference](adapters.md)):
 | `node-list` | `nodes` | list of strings | none (required) | The machines, from 1 to 64, each `name=address`: `http://` or `https://` for a `node_exporter`, `tcp://host:port` for a port that only has to answer. |
 | `kubernetes` | `ca_file` | path | in-cluster CA | Certificate authority of the API server. |
 | `kubernetes` | `discover_ingresses` | boolean | `true` | List Ingress hosts as apps. |
+| `kubernetes` | `endpoints` | boolean | `false` | Read where a service without a selector sends (`endpointslices`), to say on which machine it is. The shipped role does not grant it. |
 | `kubernetes` | `longhorn` | boolean | `false` | Read Longhorn volumes for the Storage screen. |
 | `proxmox` | `ca_file` | path | none | The certificate authority of the cluster (PEM), trusted besides the public ones. |
 | `proxmox` | `machines` | boolean | `true` | List the nodes as machines too; `false` when another source already does. |
@@ -798,7 +799,7 @@ Each numbered connection has a row with its source and any reported ports.
 | Docker | Engine host, containers, network membership, named volume mounts and Compose services and dependencies when labelled. Requires read access to `/info` and `/containers/json`. |
 | Kubernetes | Nodes, workloads, pod placement, volume claims and ingress backends. Allow listing pods, services, ingresses and ReplicaSets. Without ReplicaSet permission the immediate controller is shown. Service selectors match labels in the same namespace. |
 | Network providers | Unexpired DHCP leases, local DNS address records and results of the configured DNS comparison. The map does not read DNS query history. |
-| Apps and registered services | Endpoint hosts and explicit `runs_on` locations. A URL describes an endpoint. It does not prove where a process runs. |
+| Apps and registered services | Endpoint hosts and explicit `runs_on` locations. A URL describes an endpoint. It does not prove where a process runs: that is [followed apart](../explanation/visual-shell.md#where-a-service-runs), through the clusters and the proxies, for the map and the services. |
 | Prometheus | Interfaces, LLDP neighbours, port VLANs, active system services, virtual machines, containers and datastores when exported. See below. |
 
 The Prometheus adapter reads `node_uname_info`, `node_network_up` and

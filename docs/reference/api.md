@@ -1079,6 +1079,27 @@ A page being opened is a `GET` that opens no web socket, with `Sec-Fetch-Mode: n
 | `unknown_application`, `not_configured` | 404 | No entry names the host of `to`, or it is not an `https` address |
 | `bad_try` | 400 | `try` is not one that `/forward-auth` made |
 
+### Where a service runs and what opens it
+
+Each entry of `GET /api/v1/services` and `GET /api/v1/apps` has `found`, when
+something was found that its own `url` does not say
+([how](../explanation/visual-shell.md#where-a-service-runs)):
+
+```json
+{ "id": "wiki", "url": "http://wiki.media.svc:3000", "runs_on": "cluster, media",
+  "found": { "machines": ["rack-1", "rack-2"], "opens": "https://wiki.example.org",
+             "inside": true } }
+```
+
+| Member | What |
+|---|---|
+| `machines` | The machines it runs on now, by name. Absent when that is not known |
+| `opens` | The address that a browser opens in place of `url` |
+| `inside` | `true` when no browser reaches `url`, because only the cluster does. Without `opens` there is then no address to open |
+| `declared` | The machine that `runs_on` names, when it was found on others |
+
+Whoever knows only that a service is there (`discover`) is not told any of it.
+
 ### How the sign-in of an application stands
 
 `GET /api/v1/apps` gives `sign_in` for the apps an entry of [`[forward_auth.apps]`](configuration.md#forward_auth) names: `state` is `required`, `beside` or `unknown` ([what each means](../adr/0085-forward-authentication.md#what-is-seen)). With `beside`, `address` is the one that answers without the sign-in, for whom may open the application, and `direct` is `true` when that address asks for a sign-in of its own and the application, told who asks, is open there all the same. What a caller is not granted is not in the answer. The overview's list of what needs attention has an item of kind `sign_in` for each one open beside.
