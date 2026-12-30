@@ -1158,6 +1158,11 @@ fn settings(tx: &Tx<'_>, input: &PageInput<'_>) -> Html {
                         h2 class="h1" { (input.person.unwrap_or(&tx.t("shell.account"))) }
                         div class="acts" {
                             a class="btn" href="/sessions" { (tx.t("sessions.title")) }
+                            // Where the offer after signing in says it is
+                            // found later (ADR 90).
+                            @if input.two_steps.is_some() {
+                                a class="btn" href="/second-factor" { (tx.t("second.title")) }
+                            }
                             a class="btn" href="/device" { (tx.t("device.approve_title")) }
                             @if let Some(csrf) = input.csrf {
                                 form method="post" action="/logout" {

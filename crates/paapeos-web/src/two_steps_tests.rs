@@ -9,10 +9,10 @@ use super::*;
 use paapeos_core::ports::StateStore;
 use totp_rs::Totp;
 
-const OFFER: &str = "/second-factor?why=offer&next=";
+pub(super) const OFFER: &str = "/second-factor?why=offer&next=";
 
 /// Where whoever signs in as `name` is sent, and their session.
-async fn enters(server: &Router, name: &str) -> (String, String) {
+pub(super) async fn enters(server: &Router, name: &str) -> (String, String) {
     let entered = types(server, NEAR, name, GOOD).await;
     assert_eq!(entered.status, StatusCode::SEE_OTHER, "{}", entered.body);
     let (cookie, _) = entered.cookie(auth::SESSION_COOKIE).expect("signed in");
@@ -20,7 +20,7 @@ async fn enters(server: &Router, name: &str) -> (String, String) {
 }
 
 /// The first code of the key that `cookie` is shown at `path`.
-async fn first_code(server: &Router, cookie: &str, path: &str) -> String {
+pub(super) async fn first_code(server: &Router, cookie: &str, path: &str) -> String {
     let shown = page(server, path, cookie).await;
     let app = Totp::from_url(address_in(&shown.body)).unwrap();
     app.generate(time::now_unix()).to_string()
@@ -211,7 +211,8 @@ async fn an_application_goes_on_to_the_key_after_its_person_signed_in() {
         .await
         .body;
     for part in [
-        "No authenticator app answered on this telephone.",
+        "An authenticator app is needed on this telephone.",
+        "Install one and come back to this page.",
         "href=\"market://search?q=authenticator&amp;c=apps\"",
         "href=\"/second-factor?next=/shell\"",
         "href=\"/second-factor?app=elsewhere&amp;next=/shell\"",
