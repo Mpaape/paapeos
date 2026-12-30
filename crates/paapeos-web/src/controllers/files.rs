@@ -4,7 +4,9 @@
 //!
 //! A refusal is `{"error": true, "kind", "message"}`: `404` not one of the
 //! caller's sources, folders or files (someone else's reads the same),
-//! `400` invalid, `429` too many reads at once, `502` the source failed.
+//! `400` invalid, `429` too many reads at once, `502` the source failed. What
+//! comes with writing (ADR 93) is in `files_write`: `403` read only for the
+//! caller, `409` a taken name or a part out of its turn, `507` a full storage.
 //!
 //! Content is data nobody vouched for. It is streamed a piece at a time
 //! (one `Range: bytes=` honoured), typed from its bytes, shown in a browser
@@ -29,12 +31,16 @@ pub(crate) fn status_of(kind: FilesRefusalKind) -> StatusCode {
     match kind {
         FilesRefusalKind::NotFound => StatusCode::NOT_FOUND,
         FilesRefusalKind::TooMany => StatusCode::TOO_MANY_REQUESTS,
-        FilesRefusalKind::Failed => StatusCode::BAD_GATEWAY,
+        FilesRefusalKind::Failed | FilesRefusalKind::StorageReadOnly => StatusCode::BAD_GATEWAY,
+        FilesRefusalKind::ReadOnly => StatusCode::FORBIDDEN,
+        FilesRefusalKind::Exists | FilesRefusalKind::OutOfStep => StatusCode::CONFLICT,
+        FilesRefusalKind::Full => StatusCode::INSUFFICIENT_STORAGE,
+        FilesRefusalKind::NoPicture => StatusCode::UNSUPPORTED_MEDIA_TYPE,
         _ => StatusCode::BAD_REQUEST,
     }
 }
 
-fn refusal(refused: FilesRefusal) -> Response {
+pub(crate) fn refusal(refused: FilesRefusal) -> Response {
     (status_of(refused.kind), Json(refused)).into_response()
 }
 

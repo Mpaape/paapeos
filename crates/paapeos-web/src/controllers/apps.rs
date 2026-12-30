@@ -384,7 +384,7 @@ pub(crate) async fn screen(
 const REST_TIME: Duration = Duration::from_secs(10);
 
 /// What a device sends, a piece at a time.
-struct Sending(BodyDataStream);
+pub(crate) struct Sending(pub(crate) BodyDataStream);
 
 #[paapeos_core::async_trait]
 impl Pieces for Sending {
@@ -400,7 +400,7 @@ impl Sending {
     /// Reads what a device still sends of a refused file and drops it, within
     /// the size of the largest file and [`REST_TIME`]: a device that is cut
     /// while it sends seldom reads the answer, which says what is wrong.
-    async fn read_off(mut self) {
+    pub(crate) async fn read_off(mut self) {
         let mut left = u64::from(FILE_MEGABYTES_MAX) * 1024 * 1024;
         let reading = async {
             while let Ok(Some(piece)) = self.next().await {

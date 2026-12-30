@@ -266,14 +266,14 @@ async fn a_program_reads_with_its_persons_grant_of_files() {
     }));
     let view = service.files(&granted).await;
     assert_eq!(view.roots.len(), 2);
-    let (_, text, cut) = service
-        .file_text(&granted, "ana-files", "docs/notes.txt", 1024)
+    let read = service
+        .file_text(&granted, "ana-files", "docs/notes.txt", 0, 1024)
         .await
         .unwrap();
-    assert_eq!((text.as_str(), cut), ("hello", false));
+    assert_eq!((read.text.as_str(), read.cut), ("hello", false));
     assert_eq!(
         service
-            .file_text(&granted, "bruno-files", "secret/plan.txt", 1024)
+            .file_text(&granted, "bruno-files", "secret/plan.txt", 0, 1024)
             .await
             .unwrap_err()
             .kind,
@@ -316,17 +316,22 @@ async fn paths_are_checked_and_content_is_typed_by_its_bytes() {
     // Text only, for MCP.
     assert_eq!(
         service
-            .file_text(&ana, "ana-files", "docs/page.html", 100)
+            .file_text(&ana, "ana-files", "docs/page.html", 0, 100)
             .await
             .unwrap_err()
             .kind,
         FilesRefusalKind::Invalid
     );
-    let (_, cut_text, cut) = service
-        .file_text(&ana, "ana-files", "docs/notes.txt", 3)
+    let first = service
+        .file_text(&ana, "ana-files", "docs/notes.txt", 0, 3)
         .await
         .unwrap();
-    assert_eq!((cut_text.as_str(), cut), ("hel", true));
+    assert_eq!((first.text.as_str(), first.next), ("hel", Some(3)));
+    let rest = service
+        .file_text(&ana, "ana-files", "docs/notes.txt", 3, 100)
+        .await
+        .unwrap();
+    assert_eq!((rest.text.as_str(), rest.next), ("lo", None));
 }
 
 #[tokio::test]

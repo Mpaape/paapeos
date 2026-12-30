@@ -25,7 +25,8 @@ const WRITE_PROTECTED: NtStatus = NtStatus(0xC000_00A2);
 /// credential.
 fn write_error(error: &smb2::Error) -> WriteError {
     match error.kind() {
-        ErrorKind::AlreadyExists => WriteError::Exists,
+        // A folder has the name a file was to have.
+        ErrorKind::AlreadyExists | ErrorKind::IsADirectory => WriteError::Exists,
         ErrorKind::AccessDenied => WriteError::Denied,
         ErrorKind::DiskFull => WriteError::Full,
         ErrorKind::InvalidName => WriteError::Name,

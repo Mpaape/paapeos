@@ -225,6 +225,20 @@ pub struct OpenFile {
     held: Arc<Held>,
 }
 
+/// Some of the text of a file.
+#[derive(Debug, Clone, PartialEq, serde::Serialize)]
+pub struct FileText {
+    /// The file.
+    pub item: Item,
+    /// The text.
+    pub text: String,
+    /// Whether the file goes on after it.
+    pub cut: bool,
+    /// Where it goes on, in bytes.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub next: Option<u64>,
+}
+
 impl std::fmt::Debug for OpenFile {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("OpenFile")
@@ -439,9 +453,9 @@ impl Service {
         })
     }
 
-    /// The text of the file `path`, at most `max` bytes, for a reader that
-    /// shows only text (MCP): refused for anything that is not plain text.
-    /// Says whether it was cut.
+    /// The text of the file `path`, at most `max` bytes from `from`, for a
+    /// reader that shows only text (MCP): refused for anything that is not
+    /// plain text. A character cut at either end is left out.
     ///
     /// # Errors
     ///
@@ -451,8 +465,9 @@ impl Service {
         asker: &Asker,
         service: &str,
         path: &str,
+        from: u64,
         max: usize,
-    ) -> Result<(Item, String, bool), FilesRefusal> {
+    ) -> Result<FileText, FilesRefusal> {
         let open = self.file_open(asker, service, path).await?;
         let is_text = open
             .item
@@ -466,10 +481,14 @@ impl Service {
             ));
         }
         let mut bytes = Vec::new();
-        let want = usize::try_from(open.size).unwrap_or(usize::MAX).min(max);
+        let left = open.size.saturating_sub(from);
+        let want = usize::try_from(left).unwrap_or(usize::MAX).min(max);
         while bytes.len() < want {
             let chunk = open
-                .chunk(bytes.len() as u64, (want - bytes.len()).min(CHUNK_MAX))
+                .chunk(
+                    from + bytes.len() as u64,
+                    (want - bytes.len()).min(CHUNK_MAX),
+                )
                 .await?;
             if chunk.is_empty() {
                 break;
@@ -477,7 +496,14 @@ impl Service {
             bytes.extend(chunk);
         }
         bytes.truncate(want);
-        let cut = (bytes.len() as u64) < open.size;
+        // The end of a character whose start is before `from`.
+        let inside = if from == 0 {
+            0
+        } else {
+            let rest = bytes.iter().take(3);
+            rest.take_while(|byte| **byte & 0xC0 == 0x80).count()
+        };
+        bytes.drain(..inside);
         // A cut may fall inside a character.
         let text = match String::from_utf8(bytes) {
             Ok(text) => text,
@@ -488,7 +514,13 @@ impl Service {
                 String::from_utf8(bytes).unwrap_or_default()
             }
         };
-        Ok((open.item, text, cut))
+        let end = from + (inside + text.len()) as u64;
+        Ok(FileText {
+            next: (end < open.size && !text.is_empty()).then_some(end),
+            cut: end < open.size,
+            item: open.item,
+            text,
+        })
     }
 
     /// What the caller's sources hold whose name contains `query` (case

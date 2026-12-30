@@ -35,6 +35,8 @@ const NOTE: &str = "note.json";
 const THING: &str = "thing";
 /// The longest note read back, in bytes.
 const NOTE_MAX: usize = 16 * 1024;
+/// How many notes are read at the same time.
+const NOTES_AT_ONCE: usize = 8;
 /// The calls a write makes, each of which has the time limit of one read.
 const CALLS: u32 = 4;
 /// Who erases what is past its days, in the audit log.
@@ -720,7 +722,6 @@ impl Service {
         offset: usize,
         limit: Option<usize>,
     ) -> Finished<Trash> {
-        use futures::StreamExt;
         let source = self.file_source(asker, service)?;
         let limit = limit.unwrap_or(PAGE_DEFAULT).clamp(1, PAGE_MAX);
         let filing = self.filing();
@@ -744,19 +745,15 @@ impl Service {
         };
         ids.reverse();
         let of_page = ids.len();
-        let trashed: Vec<Trashed> = futures::stream::iter(ids)
-            .map(|id| {
-                let filing = &filing;
-                let service = &source.service;
-                async move {
-                    let note = filing.note(library, &id).await.ok()?;
-                    Some(note.told(id, service))
-                }
-            })
-            .buffered(4)
-            .filter_map(futures::future::ready)
-            .collect()
-            .await;
+        let mut trashed = Vec::with_capacity(of_page);
+        for some in ids.chunks(NOTES_AT_ONCE) {
+            let notes = some.iter().map(|id| filing.note(library, id));
+            let notes = futures::future::join_all(notes).await;
+            trashed.extend(some.iter().zip(notes).filter_map(|(id, note)| {
+                let note = note.ok()?;
+                Some(note.told(id.clone(), &source.service))
+            }));
+        }
         Ok(Trash {
             unreadable: of_page - trashed.len(),
             trashed,

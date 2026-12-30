@@ -87,37 +87,41 @@ impl Service {
     ///
     /// `NotFound` for a caller who reads nobody's files.
     pub async fn file_recent(&self, asker: &Asker, limit: Option<usize>) -> Finished<Recents> {
-        use futures::StreamExt;
         let who = Who::of(asker).ok_or_else(|| {
             FilesRefusal::new(FilesRefusalKind::NotFound, "you read nobody's files")
         })?;
         let limit = limit.unwrap_or(RECENT_DEFAULT).clamp(1, RECENT_MAX);
         let sources = self.file_sources(asker);
-        let mut looks = futures::stream::iter(self.filing().done_by(&who.key).await)
-            .filter_map(|done| {
-                let source = sources.iter().find(|one| one.service == done.service);
-                futures::future::ready(source.map(|source| (*source, done)))
-            })
-            .map(|(source, done)| async move {
-                let entry = timed(self.limit, source.library.item(&done.path)).await;
-                (done, entry)
-            })
-            .buffered(AT_ONCE);
+        let mut looks = self.filing().done_by(&who.key).await;
+        looks.retain(|done| sources.iter().any(|one| one.service == done.service));
         let mut found = Recents::default();
-        while let Some((done, entry)) = looks.next().await {
-            match entry {
-                Ok(entry) => found.recent.push(Recent {
-                    service: done.service,
-                    entry,
-                    act: done.act,
-                    at: time::rfc3339(done.at),
-                    program: done.program,
-                }),
-                Err(ProviderError::NotFound(_)) => {}
-                Err(_) if found.failed.contains(&done.service) => {}
-                Err(_) => found.failed.push(done.service),
+        for some in looks.chunks(AT_ONCE) {
+            let entries = some.iter().map(|done| {
+                let source = sources.iter().find(|one| one.service == done.service);
+                async move {
+                    match source {
+                        Some(source) => timed(self.limit, source.library.item(&done.path)).await,
+                        None => Err(ProviderError::NotFound(String::new())),
+                    }
+                }
+            });
+            let entries = futures::future::join_all(entries).await;
+            for (done, entry) in some.iter().zip(entries) {
+                match entry {
+                    Ok(entry) => found.recent.push(Recent {
+                        service: done.service.clone(),
+                        entry,
+                        act: done.act,
+                        at: time::rfc3339(done.at),
+                        program: done.program.clone(),
+                    }),
+                    Err(ProviderError::NotFound(_)) => {}
+                    Err(_) if found.failed.contains(&done.service) => {}
+                    Err(_) => found.failed.push(done.service.clone()),
+                }
             }
             if found.recent.len() >= limit {
+                found.recent.truncate(limit);
                 break;
             }
         }
