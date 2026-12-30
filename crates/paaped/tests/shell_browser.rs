@@ -818,7 +818,7 @@ fn walk(browser: &mut Browser, base: &str, size: &str, phone: bool) {
     // A group: one icon, its apps in a panel; one of one app opens the app.
     browser.click(
         "a group",
-        "#pages [data-group='infra'][aria-haspopup='dialog']",
+        "#pages [data-group='media'][aria-haspopup='dialog']",
     );
     browser.wait_for(
         "the group's apps",
@@ -920,7 +920,7 @@ fn walk(browser: &mut Browser, base: &str, size: &str, phone: bool) {
     browser.open(&format!("{base}/shell"));
     home(browser);
     let apps = browser.eval(
-        "(() => { const q = '[data-open^=\"module:\"], [data-open^=\"section:\"], [data-open^=\"place:\"]'; \
+        "(() => { const q = '[data-open^=\"module:\"], [data-open^=\"section:\"], [data-open^=\"place:\"], [data-open^=\"network:\"]'; \
          const all = [...document.querySelectorAll(q), ...[...document.querySelectorAll('template')].flatMap(t => [...t.content.querySelectorAll(q)])]; \
          return [...new Set(all.map(a => a.dataset.open))]; })()",
     );
@@ -932,7 +932,7 @@ fn walk(browser: &mut Browser, base: &str, size: &str, phone: bool) {
         "section:projects",
         "section:files",
         "section:updates",
-        "place:topology",
+        "network:map",
     ] {
         assert!(
             apps.iter().any(|app| app == wanted),
@@ -954,32 +954,106 @@ fn walk(browser: &mut Browser, base: &str, size: &str, phone: bool) {
         browser.nothing_went_wrong(&format!("{size}: {app}"));
     }
 
-    // The lab topology, from Infrastructure's card, in the same window.
+    // The network is one window: from the machines to the map by its tabs, and
+    // each of the four from before opens the tab it is.
     browser.open(&format!("{base}/shell"));
     home(browser);
-    browser.eval("window.paapeosShell.open('module:infra', null, null)");
-    browser.click(
-        "the card of the lab topology",
-        "#wins .wb .card[data-kind='topology']",
-    );
+    for (module, tab) in [
+        ("infra", 1),
+        ("network", 2),
+        ("networking", 3),
+        ("monitoring", 4),
+    ] {
+        browser.eval(&format!(
+            "window.paapeosShell.open('module:{module}', null, null)"
+        ));
+        browser.wait_for(
+            &format!("the tab of {module}"),
+            &format!("[...document.querySelectorAll('#wins .netw .pbar button')].findIndex(b => b.getAttribute('aria-current') === 'page') === {tab}"),
+        );
+        assert_eq!(
+            browser.eval("document.querySelectorAll('#wins>*').length"),
+            1,
+            "{size}: {module} opened a window of its own"
+        );
+    }
+    browser.click("the map", "#wins .netw .pbar button:first-child");
     browser.wait_for(
-        "the topology in the window",
-        "[...document.querySelectorAll('#wins .tt')].some(t => /topolog(?:y|ia)/i.test(t.textContent)) && document.querySelector('#wins .wb .scr')",
+        "the machines on the map",
+        "document.querySelectorAll('#wins .fr .k-map .alvos [data-open^=\"machine:\"]').length > 1",
     );
-    shot(browser, "10-topology");
-    browser.nothing_went_wrong(&format!("{size}: the topology"));
+    shot(browser, "10-map");
+    // A machine opens its own screen over it, and back is the map.
+    browser.eval("document.querySelector('#wins .k-map .alvos [data-open^=\"machine:\"]').dispatchEvent(new MouseEvent('click', { bubbles: true }))");
+    browser.wait_for(
+        "a machine of the map",
+        "document.querySelector('#wins .fr .fig:not(.k-map)') && !document.querySelector('#wins .fr .cab .pbar')",
+    );
+    browser.key("Escape", 27, 0);
+    browser.wait_for(
+        "the map again",
+        "document.querySelector('#wins .fr .k-map')",
+    );
+    browser.nothing_went_wrong(&format!("{size}: the network"));
 
-    // All apps, in the order of the alphabet.
+    // All apps: what is used every day, the system, and one way to the tools.
+    // No program of the registry stands there, and the search finds each.
     browser.open(&format!("{base}/shell"));
     home(browser);
     browser.click("All apps", "#dock [data-sys='launcher']");
     browser.wait_for("All apps", "document.querySelector('#layers .lpw .gi')");
     shot(browser, "11-all-apps");
-    let sorted = browser.eval(
-        "(names => names.length > 1 && names.every((name, i) => !i || names[i - 1].localeCompare(name, document.documentElement.lang) <= 0))\
-         ([...document.querySelectorAll('#layers .lpw .gi[data-key]')].map(app => app.dataset.name))",
+    let shelves = browser.eval(
+        "[...document.querySelectorAll('#layers .lpw .shelf')].map(s => [...s.querySelectorAll('.gi[data-key]')].map(a => a.dataset.key))",
     );
-    assert_eq!(sorted, true, "{size}: all apps are not in order");
+    let shelves: Vec<Vec<String>> = serde_json::from_value(shelves).expect("the shelves");
+    assert_eq!(shelves.len(), 2, "{size}: {shelves:?}");
+    for (shelf, key) in [
+        (0, "m:media"),
+        (0, "s:files"),
+        (1, "sys:network"),
+        (1, "sys:settings"),
+    ] {
+        assert!(
+            shelves[shelf].iter().any(|one| one == key),
+            "{size}: {key} is not on its shelf: {shelves:?}"
+        );
+    }
+    assert!(
+        !shelves
+            .concat()
+            .iter()
+            .any(|key| key.starts_with("svc:") || key.starts_with("web:")),
+        "{size}: a program among the places: {shelves:?}"
+    );
+    browser.click("the tools", "#layers .lpw .tools");
+    browser.wait_for(
+        "the folder of the tools",
+        "[...document.querySelectorAll('#layers .lpw .folder .gi')].filter(one => one.offsetParent).length > 10",
+    );
+    browser.click("all of the tools", "#layers .lpw .folder .lnk");
+    browser.wait_for(
+        "the window of the tools",
+        "document.querySelectorAll('#wins .sv').length > 10",
+    );
+    // One that is used every day goes to the dock by its menu, and out of it.
+    let docked = "document.querySelector('#dock .di.mv[data-key^=\"svc:\"]')";
+    for (from, word, then) in [
+        ("#wins .sv[data-key^='svc:']", "pin", docked.to_string()),
+        (
+            "#dock .di.mv[data-key^='svc:']",
+            "unpin",
+            format!("!{docked}"),
+        ),
+    ] {
+        browser.eval(&format!(
+            "document.querySelector(\"{from}\").dispatchEvent(new MouseEvent('contextmenu', {{ bubbles: true, cancelable: true }}))"
+        ));
+        browser.eval(&format!(
+            "[...document.querySelectorAll('#layers .cm [role=menuitem]')].find(b => b.textContent === JSON.parse(document.getElementById('shell-data').textContent).texts.{word}).click()"
+        ));
+        browser.wait_for(&format!("a tool after {word}"), &then);
+    }
     browser.nothing_went_wrong(&format!("{size}: All apps"));
 
     // Health, then notifications: each a layer of the bar.
@@ -1261,10 +1335,16 @@ fn walk_back(browser: &mut Browser, base: &str) {
         );
     };
     let views = "window.paapeosShell.window.W.values().next().value.views.length";
-    let card = "#wins .wb .card[data-kind='topology']";
+    let card = "#wins .fr .k-map .alvos [data-open^='machine:']";
+    let press = |browser: &mut Browser, what: &str| {
+        browser.wait_for(what, &format!("document.querySelector(\"{card}\")"));
+        browser.eval(&format!(
+            "document.querySelector(\"{card}\").dispatchEvent(new MouseEvent('click', {{ bubbles: true }}))"
+        ));
+    };
 
-    start(browser, "module:infra");
-    browser.click("a view in the window", card);
+    start(browser, "network:map");
+    press(browser, "a view in the window");
     browser.wait_for("the view", &format!("{views} === 2"));
     back(browser);
     browser.wait_for(
@@ -1276,9 +1356,10 @@ fn walk_back(browser: &mut Browser, base: &str) {
 
     // The second view fails: back leaves the failure, not the window.
     browser.held = (502, "no answer from the service");
-    start(browser, "module:infra");
+    start(browser, "network:map");
+    browser.wait_for("the map", &format!("document.querySelector(\"{card}\")"));
     browser.hold(&["*/api/v1/ui/open*"]);
-    browser.click("a view that fails", card);
+    press(browser, "a view that fails");
     browser.wait_for("the failure", "document.querySelector('#wins .fail')");
     back(browser);
     browser.wait_for(
@@ -3349,12 +3430,12 @@ fn open_figure(browser: &mut Browser, base: &str, facts: &serde_json::Value) {
     home(browser);
     browser.eval(&format!(
         "(() => {{ const ask = window.fetch, screen = {}, drawing = {}; \
-         window.fetch = (path, how) => path === '/api/v1/ui/infra' ? Promise.resolve(new Response(JSON.stringify(screen))) \
+         window.fetch = (path, how) => path === '/api/v1/ui/media' ? Promise.resolve(new Response(JSON.stringify(screen))) \
          : String(path).startsWith('/shell/figure?') ? Promise.resolve(new Response(drawing)) : ask(path, how); }})()",
         screen_with_a_figure(facts),
         serde_json::json!(DRAWING),
     ));
-    open_window(browser, "module:infra");
+    open_window(browser, "module:media");
     browser.wait_for(
         "the figure in its place",
         "document.querySelector('#wins .fr .fig>svg')",
@@ -3437,8 +3518,15 @@ fn walk_home(browser: &mut Browser, base: &str) {
     );
 
     // A group opens in the place of the groups, and Escape closes it.
-    let group = "[...document.querySelectorAll('#pages [data-group]')].find(g => document.getElementById('group-' + g.dataset.group).content.querySelectorAll('.gi').length > 1 && g.getBoundingClientRect().right < innerWidth / 2)";
-    browser.eval(&format!("window.tile = {group}; window.tile.focus()"));
+    // Most hold one app and open it: this one has several, on whichever page.
+    let group = "[...document.querySelectorAll('#pages [data-group]')].find(g => document.getElementById('group-' + g.dataset.group).content.querySelectorAll('.gi').length > 1)";
+    browser.eval(&format!(
+        "window.tile = {group}; window.tile.scrollIntoView({{ behavior: 'instant', block: 'nearest', inline: 'center' }}); window.tile.focus({{ preventScroll: true }})"
+    ));
+    browser.wait_for(
+        "its page",
+        "(r => r.left >= 0 && r.right < innerWidth / 2 + 80)(window.tile.getBoundingClientRect())",
+    );
     browser.enter();
     browser.wait_for("the group", "document.querySelector('#layers .pop .gi')");
     browser.wait_for("the group at rest", AT_REST);
@@ -3499,7 +3587,7 @@ fn walk_home(browser: &mut Browser, base: &str) {
     let first = "document.querySelector('#layers .pop .gi[data-open^=\"module:\"], #layers .pop .gi[data-open^=\"section:\"]')";
     for way in ["the button at the foot", "the browser"] {
         browser.eval(
-            "window.paapeosShell.openGroup('infra', document.querySelector('#pages [data-group=\"infra\"]'))",
+            "window.paapeosShell.openGroup('media', document.querySelector('#pages [data-group=\"media\"]'))",
         );
         browser.wait_for("the group", first);
         browser.eval(&format!("{first}.click()"));
@@ -3786,15 +3874,15 @@ fn open_moving_figure(browser: &mut Browser, base: &str, phone: bool) -> &'stati
     home(browser);
     browser.eval(include_str!("support/moving_figure.js"));
     let (tile, app) = if phone {
-        browser.eval("document.querySelector('#pages [data-open=\"module:infra\"]').closest('.group-entry').querySelector('[data-group]').click()");
+        browser.eval("document.querySelector('#pages [data-open=\"module:media\"]').closest('.group-entry').querySelector('[data-group]').click()");
         (
-            "document.querySelector('#pages [data-open=\"module:infra\"]').closest('.group-entry').querySelector('[data-group]')",
-            "#layers [data-open='module:infra']",
+            "document.querySelector('#pages [data-open=\"module:media\"]').closest('.group-entry').querySelector('[data-group]')",
+            "#layers [data-open='module:media']",
         )
     } else {
         (
-            "document.querySelector('#pages [data-open=\"module:infra\"]')",
-            "#pages [data-open='module:infra']",
+            "document.querySelector('#pages [data-open=\"module:media\"]')",
+            "#pages [data-open='module:media']",
         )
     };
     browser.click("the app's icon", app);
@@ -4188,7 +4276,7 @@ fn walk_machines(browser: &mut Browser, base: &str) {
     browser.open(&format!("{base}/shell"));
     home(browser);
     browser.eval(
-        "(() => { const ask = window.fetch; window.fetch = async (path, how) => { const got = await ask(path, how); if (path !== '/api/v1/ui/infra') return got; \
+        "(() => { const ask = window.fetch; window.fetch = async (path, how) => { const got = await ask(path, how); if (path !== '/api/v1/ui/open') return got; \
          const screen = await got.json(), table = screen.blocks.find(b => b.type === 'table'); table.columns.splice(5, 0, { label: 'Memória, 24 h', numeric: false }); \
          table.rows.forEach((row, at) => { row.forEach(c => { if (c.type === 'meter') c.usual = [c.percent * .7, Math.min(c.percent * 1.12, 96)]; }); \
          row.splice(5, 0, { type: 'trend', label: 'Memória, 24 h', points: Array.from({ length: 96 }, (_, i) => i < 4 ? null : .5 + .2 * Math.sin(i / 9 + at)) }); }); \
@@ -4293,6 +4381,154 @@ fn the_machines_are_drawn_against_their_limits() {
         browser.shot(&format!("390-machine-{day}"));
         browser.nothing_went_wrong(day);
         browser.leave();
+    }
+}
+
+/// The launcher at one size: over the whole window, by the keyboard alone and
+/// with less motion.
+fn walk_launcher(browser: &mut Browser, base: &str, size: &str, phone: bool) {
+    let step = |name: &str| format!("{size}: {name}");
+    browser.open(&format!("{base}/shell"));
+    home(browser);
+    browser.eval("document.querySelector('#dock [data-sys=launcher]').focus()");
+    browser.click("All apps", "#dock [data-sys='launcher']");
+    browser.wait_for("the launcher", "document.querySelector('.lpw .gi')");
+    // Once it stopped moving.
+    browser.wait_for(
+        "the launcher at rest",
+        "document.querySelector('.lpw').getAnimations().every(one => one.playState === 'finished')",
+    );
+    let covers = "(() => { const r = document.querySelector('.lpw').getBoundingClientRect(); \
+         return [r.left, r.top, r.right - innerWidth, r.bottom - innerHeight].map(Math.round); })()";
+    assert_eq!(
+        browser.eval(covers),
+        serde_json::json!([0, 0, 0, 0]),
+        "{size}: the launcher does not cover the window"
+    );
+    // Nothing of the home is in reach at its edges, nor in the middle of them.
+    let through = browser.eval(
+        "[[2, innerHeight / 2], [innerWidth - 2, innerHeight / 2], [innerWidth / 2, innerHeight - 2], [2, innerHeight - 2], [innerWidth - 2, innerHeight - 2], [innerWidth / 2, innerHeight / 2]] \
+         .map(([x, y]) => document.elementFromPoint(x, y)).filter(one => !one.closest('.lpw')).map(one => one.outerHTML.slice(0, 80))",
+    );
+    assert_eq!(through, serde_json::json!([]), "{size}: under the launcher");
+    // It is a dialog with a name, and what is in it is named too.
+    let named = browser.eval(
+        "(box => box.getAttribute('role') === 'dialog' && box.getAttribute('aria-modal') === 'true' && !!box.getAttribute('aria-label') \
+           && [...box.querySelectorAll('button, a, input:not([type=hidden])')].every(one => (one.getAttribute('aria-label') || one.textContent).trim() !== ''))(document.querySelector('.lpw'))",
+    );
+    assert_eq!(named, true, "{}", step("a control has no name"));
+    assert_eq!(sticking_out(browser), "", "{size}");
+    browser.shot(&step("launcher-1").replace(": ", "-"));
+
+    // The arrows go from icon to icon.
+    let focused = "(document.activeElement.closest('.lpw .gi') || { dataset: {} }).dataset.key";
+    let first = browser.eval(focused);
+    assert_eq!(
+        first,
+        browser.eval("document.querySelector('.lpw .gi').dataset.key"),
+        "{}",
+        step("where the focus begins")
+    );
+    browser.key("ArrowRight", 39, 0);
+    assert_eq!(
+        browser.eval(focused),
+        browser.eval("document.querySelectorAll('.lpw .gi')[1].dataset.key"),
+        "{}",
+        step("the right arrow")
+    );
+    browser.key("ArrowDown", 40, 0);
+    let below = browser.eval(
+        "document.activeElement.getBoundingClientRect().top > document.querySelectorAll('.lpw .gi')[1].getBoundingClientRect().bottom - 9",
+    );
+    assert_eq!(below, true, "{}", step("the down arrow"));
+
+    // The folder opens in its place, whole and in sight, and Esc closes it.
+    let programs =
+        "[...document.querySelectorAll('.lpw .folder .gi')].filter(one => one.offsetParent).length";
+    assert_eq!(browser.eval(programs), 0, "{}", step("the folder is shut"));
+    browser.eval("document.querySelector('.lpw .tools').focus()");
+    browser.click("the folder of the tools", ".lpw .tools");
+    browser.wait_for("its programs", &format!("{programs} > 10"));
+    assert_eq!(
+        browser.eval("document.querySelector('.lpw .tools').getAttribute('aria-expanded')"),
+        "true",
+        "{size}"
+    );
+    browser.shot(&step("launcher-2-folder").replace(": ", "-"));
+    browser.key("Escape", 27, 0);
+    browser.wait_for("the folder shut again", &format!("{programs} === 0"));
+    assert_eq!(
+        browser.eval("document.activeElement.matches('.lpw .tools')"),
+        true,
+        "{}",
+        step("the focus after the folder")
+    );
+
+    // A letter goes to the search, which finds what is behind the places, and
+    // Esc steps back one thing at a time.
+    browser.eval("document.querySelector('.lpw input').focus()");
+    browser.type_text("metri");
+    browser.wait_for(
+        "the best result",
+        "document.querySelector('.lp-best mark')?.textContent.toLowerCase() === 'metri'",
+    );
+    browser.wait_for(
+        "how many there are, told",
+        "/[1-9]/.test(document.querySelector('.lp-n[role=status]').textContent)",
+    );
+    browser.shot(&step("launcher-3-search").replace(": ", "-"));
+    browser.key("Escape", 27, 0);
+    browser.wait_for(
+        "the shelves again",
+        "document.querySelector('.lpw .shelf').offsetParent && document.querySelector('.lpw input').value === ''",
+    );
+    browser.key("Escape", 27, 0);
+    browser.wait_for("the home", "!document.querySelector('.lpw')");
+    assert_eq!(
+        browser.eval("document.activeElement.matches('#dock [data-sys=launcher]')"),
+        true,
+        "{}",
+        step("the focus goes back to its button")
+    );
+
+    // Where less motion is asked for, it is there at once.
+    browser.call(
+        "Emulation.setEmulatedMedia",
+        serde_json::json!({"features": [{"name": "prefers-reduced-motion", "value": "reduce"}]}),
+    );
+    browser.click("All apps", "#dock [data-sys='launcher']");
+    let lasts = browser
+        .eval("Math.max(...getComputedStyle(document.querySelector('.lpw')).animationDuration.split(',').map(parseFloat))");
+    assert!(
+        lasts.as_f64().is_some_and(|seconds| seconds < 0.001),
+        "{size}: it moves for {lasts}"
+    );
+    browser.click("the way out", ".lpw .lp-x");
+    browser.wait_for("the home", "!document.querySelector('.lpw')");
+    browser.nothing_went_wrong(&step("the launcher"));
+    browser.emulate(
+        if phone { 393 } else { 1440 },
+        if phone { 851 } else { 900 },
+        phone,
+        true,
+    );
+}
+
+#[test]
+fn the_launcher_covers_the_window_on_a_computer_and_on_a_phone() {
+    let Ok(chromium) = std::env::var("PAAPEOS_SHELL_CHROMIUM") else {
+        eprintln!("skipped: PAAPEOS_SHELL_CHROMIUM is not set");
+        return;
+    };
+    let lab = Lab::start(None);
+    let mut browser = Browser::start(&chromium);
+    sign_in(&mut browser, &lab.url, &lab.token);
+    for (size, width, height, phone) in [
+        ("computer", 1440, 900, false),
+        ("telephone", 393, 851, true),
+    ] {
+        browser.emulate(width, height, phone, true);
+        walk_launcher(&mut browser, &lab.url, size, phone);
     }
 }
 
@@ -4919,15 +5155,19 @@ fn each_application_says_how_its_sign_in_stands() {
         ] {
             browser.open(&format!("{base}{path}"));
             browser.wait_for(path, "document.readyState === 'complete'");
-            // The tiles are in the list of all applications.
+            // The tiles are in the folder of the tools.
             if path == "/shell" {
                 home(&mut browser);
                 browser.click("All apps in the dock", "#dock [data-sys='launcher']");
+                browser.click("the tools", "#layers .lpw .tools");
+                browser.click("all of the tools", "#layers .lpw .folder .lnk");
                 browser.wait_for(
                     "all the applications",
-                    "document.querySelector('#layers .si-beside')",
+                    "document.querySelector('#wins .si-beside')",
                 );
-                browser.eval("document.querySelector('#layers .si-beside').scrollIntoView({block: 'center'})");
+                browser.eval(
+                    "document.querySelector('#wins .si-beside').scrollIntoView({block: 'center'})",
+                );
             }
             browser.shot(&format!("{width}-sign-in-{name}"));
             let said = browser.eval("document.body.innerText + document.body.textContent");

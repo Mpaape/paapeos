@@ -3,7 +3,7 @@
 (() => {
   const ask = window.fetch, names = ['alfa', 'beta', 'gama'], json = body => Promise.resolve(new Response(JSON.stringify(body)));
   const to = name => ({ kind: 'network_filter', source: name });
-  const screen = (title, n) => ({ module: 'infra', title, blocks: [
+  const screen = (title, n) => ({ module: 'media', title, blocks: [
     { type: 'figure', summary: `${title}: ${n}%`, figure: { kind: 'day', now: 1, spans: [] } },
     { type: 'hero', eyebrow: '', headline: `${title} em ${n}%`, health: 'up', facts: [{ value: `${n}%`, label: '' }] },
     { type: 'table', title: 'Máquinas', note: null, columns: [{ label: 'Máquina', numeric: false }], rows: names.map(n => [{ type: 'text', text: n }]) }] });
@@ -20,7 +20,7 @@
     return passage;
   };
   window.fetch = (path, how) => {
-    if (path === '/api/v1/ui/infra') return json(screen('Máquinas', motion.n));
+    if (path === '/api/v1/ui/media') return json(screen('Máquinas', motion.n));
     if (path === '/api/v1/ui/open') { const { source } = JSON.parse(how.body); return names.includes(source) ? json(screen(source, 50)) : ask(path, how); }
     if (String(path).startsWith('/shell/figure?')) { motion.asked = performance.now(); return Promise.resolve(new Response(drawing())); }
     return ask(path, how);

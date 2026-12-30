@@ -62,6 +62,7 @@ mod media_wanted;
 pub mod media_watch;
 pub mod messages;
 pub mod network;
+pub mod network_place;
 pub mod notices;
 pub mod passwords;
 pub mod people;
@@ -1851,6 +1852,7 @@ impl Service {
                 category: entry.category.clone(),
                 source: AppSource::Declared,
                 health: Health::Unknown,
+                place: entry.place,
                 sign_in: None,
             })
             .collect();
@@ -1864,6 +1866,7 @@ impl Service {
             category: entry.category.clone(),
             source: AppSource::Declared,
             health: Health::Unknown,
+            place: entry.place,
             sign_in: None,
         }));
         let named = opened..apps.len();
@@ -2036,6 +2039,11 @@ impl Service {
             };
         }
         let mut screen = self.module_screen(module, tx).await;
+        if module == Module::Media {
+            let (titles, requests) = (self.has_titles(tx.asker), self.has_requests(tx.asker));
+            let places = screens::media_places(tx, titles, requests);
+            screen.blocks.splice(0..0, places);
+        }
         if let Some(apps) = &self.apps {
             screen.blocks.extend(apps.module_blocks(module, tx).await);
         }
@@ -2719,6 +2727,7 @@ mod tests {
             ..Providers::default()
         };
         let declared = vec![AppEntry {
+            place: None,
             name: "Wiki".to_string(),
             url: "http://wiki.example.test".to_string(),
             category: "docs".to_string(),
@@ -2748,6 +2757,7 @@ mod tests {
             ..Providers::default()
         };
         let declared = vec![AppEntry {
+            place: None,
             name: "Wiki".to_string(),
             url: "http://wiki.example.test".to_string(),
             category: "docs".to_string(),
@@ -3095,6 +3105,7 @@ mod tests {
     async fn health_is_sampled_kept_and_pruned() {
         let store = Arc::new(MemoryStore::default());
         let services = vec![ServiceInfo {
+            place: None,
             id: "wiki".to_string(),
             name: "Wiki".to_string(),
             adapter: "web".to_string(),
@@ -3229,6 +3240,7 @@ mod tests {
 
     fn info(id: &str, health_url: Option<&str>) -> ServiceInfo {
         ServiceInfo {
+            place: None,
             id: id.into(),
             name: id.into(),
             adapter: "prometheus".into(),
@@ -3549,6 +3561,7 @@ mod tests {
         };
         let url = "http://192.0.2.9:9090";
         let app = AppEntry {
+            place: None,
             name: "metrics".into(),
             url: url.into(),
             category: "lab".into(),
@@ -3582,6 +3595,7 @@ mod tests {
         );
         // A service nobody can ask how it is, and an app that is no service.
         let other = AppEntry {
+            place: None,
             name: "Wiki".into(),
             url: "https://wiki.example.org".into(),
             category: "docs".into(),
@@ -3745,6 +3759,7 @@ mod tests {
             ..Providers::default()
         };
         let declared = vec![AppEntry {
+            place: None,
             name: "Wiki".to_string(),
             url: "http://Wiki.home.test:8080/start".to_string(),
             category: "docs".to_string(),
@@ -3863,6 +3878,7 @@ mod tests {
             ..Providers::default()
         };
         let apps = vec![AppEntry {
+            place: None,
             name: "Wiki".to_string(),
             url: "https://wiki.example.com".to_string(),
             category: "docs".to_string(),
@@ -4092,6 +4108,7 @@ mod tests {
             .services
             .iter()
             .map(|entry| ServiceInfo {
+                place: None,
                 id: entry.id.clone(),
                 name: entry.display_name().to_string(),
                 adapter: entry.adapter.clone(),

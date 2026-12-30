@@ -36,8 +36,9 @@ use serde::{Deserialize, Serialize};
 
 pub use clean::{
     AHEAD_MAX, ARRIVING_MAX, DECKS_MAX, DEVICES_MAX, HISTORY_MAX, MEASURES_MAX, NAME_MAX_BYTES,
-    NODES_MAX, PARTS_MAX, POOLS_MAX, PROVIDERS_MAX, RATES_MAX, REFUSED_MAX, RUNNING_MAX, SLOTS_MAX,
-    SPANS_MAX, STEPS_MAX, SUMMARY_MAX_BYTES, TASKS_MAX, THINGS_MAX, TRACE_MAX, WORKERS_MAX,
+    NODES_MAX, PARTS_MAX, POOLS_MAX, PROVIDERS_MAX, RATES_MAX, REFUSED_MAX, RUNNING_MAX, RUNS_MAX,
+    SLOTS_MAX, SPANS_MAX, SPOTS_MAX, STEPS_MAX, SUMMARY_MAX_BYTES, TASKS_MAX, THINGS_MAX,
+    TRACE_MAX, WORKERS_MAX,
 };
 
 /// What a [`Block::Figure`] shows, by kind (ADR 88). In JSON the kind is in
@@ -97,6 +98,12 @@ pub enum Figure {
         /// The ids of the resolvers that answer differently.
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         disagree: Vec<String>,
+    },
+    /// Where each thing of the network is joined, and what runs on it
+    /// (ADR 92): a tree, from the outside in.
+    Map {
+        /// The things. What one is joined to stands before it.
+        spots: Vec<Spot>,
     },
     /// Pools of room, and the devices under them.
     Store {
@@ -365,6 +372,97 @@ pub struct Link {
     /// What it carries now, in bytes per second.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub rate: Option<f64>,
+    /// Its state; absent when in order.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub state: Option<Health>,
+}
+
+/// One thing of [`Figure::Map`].
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
+pub struct Spot {
+    /// What the others call it, once in a figure.
+    pub id: String,
+    /// Its name.
+    pub name: String,
+    /// What it is.
+    pub what: What,
+    /// The id of what it is joined to; absent for the first.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub to: Option<String>,
+    /// How it is joined; absent when nobody told, and then it is only known
+    /// to be on the same network.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub by: Option<Join>,
+    /// What the operator wrote of that cable, such as its speed.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub label: Option<String>,
+    /// Its address.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub address: Option<String>,
+    /// How many equal things it stands for; absent for one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub count: Option<u32>,
+    /// Its state; absent when in order.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub state: Option<Health>,
+    /// What runs on it, what needs somebody first.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub runs: Vec<Run>,
+    /// Where it leads.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub target: Option<Target>,
+}
+
+/// What a [`Spot`] is.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(rename_all = "snake_case")]
+#[non_exhaustive]
+pub enum What {
+    /// The internet.
+    Outside,
+    /// What joins the network to it.
+    Router,
+    /// What joins cables.
+    Switch,
+    /// What gives a wireless network.
+    Wireless,
+    /// The network itself, for what nobody said how it is joined.
+    Network,
+    /// A machine.
+    Machine,
+    /// A machine whose work is to keep files.
+    Storage,
+    /// Devices that are only seen by their address.
+    Devices,
+    /// Something this build does not know, sent by a newer server; drawn as
+    /// a machine. The kernel never uses it.
+    #[serde(other)]
+    Unknown,
+}
+
+/// How a [`Spot`] is joined.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(rename_all = "snake_case")]
+#[non_exhaustive]
+pub enum Join {
+    /// By a cable that was declared, or that a neighbour reported.
+    Cable,
+    /// Without one.
+    Wireless,
+    /// In a way this build does not know, sent by a newer server; drawn as a
+    /// cable. The kernel never uses it.
+    #[serde(other)]
+    Unknown,
+}
+
+/// What runs on a [`Spot`].
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
+pub struct Run {
+    /// Its name.
+    pub name: String,
+    /// The id of its service in the registry, when it is one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub service: Option<String>,
     /// Its state; absent when in order.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub state: Option<Health>,

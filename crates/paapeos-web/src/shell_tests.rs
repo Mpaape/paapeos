@@ -568,10 +568,14 @@ async fn an_address_that_leads_nowhere_names_no_section_to_a_stranger() {
     let auth = bearer(VIEWER);
     let known = call(&lab, "GET", "/nowhere", &[("authorization", &auth)], "").await;
     assert_eq!(known.status, StatusCode::NOT_FOUND);
-    assert!(known.body.contains("href=\"/infra\""), "{}", known.body);
+    assert!(
+        known.body.contains("href=\"/infra/topology\""),
+        "{}",
+        known.body
+    );
     let stranger = call(&lab, "GET", "/nowhere", &[], "").await;
     assert_eq!(stranger.status, StatusCode::NOT_FOUND);
-    assert!(!stranger.body.contains("href=\"/infra\""));
+    assert!(!stranger.body.contains("href=\"/infra"));
     assert!(stranger.body.contains("href=\"/login\""));
     assert!(stranger.body.contains("href=\"/theme.css\""));
 }
@@ -804,9 +808,12 @@ async fn the_page_draws_every_section_with_no_code_change() {
     for section in paapeos_core::sections::builtin() {
         let module = section.module.unwrap();
         let own = matches!(module, Module::Overview | Module::Apps | Module::Services);
+        // The parts of the network are one group (ADR 92).
+        let part = module != Module::Network
+            && paapeos_core::shell::launcher::NetworkTab::of(module).is_some();
         assert_eq!(
             html.contains(&format!("data-group=\"{}\"", section.id.as_str())),
-            !own,
+            !own && !part,
             "{}",
             section.id.as_str()
         );
@@ -841,8 +848,9 @@ async fn the_page_holds_no_inline_script_nor_style() {
     assert!(!html.contains(" style=") && !html.contains("<style"));
     assert!(!html.contains(" onclick") && !html.contains("javascript:"));
     // The only inline script is data, which is never run.
-    assert_eq!(html.matches("<script").count(), 2);
+    assert_eq!(html.matches("<script").count(), 3);
     assert!(html.contains("<script src=\"/shell/assets/shell.js\" defer>"));
+    assert!(html.contains("<script src=\"/shell/assets/launcher.js\" defer>"));
     assert!(html.contains("<script type=\"application/json\" id=\"shell-data\">"));
     assert!(page.headers[header::CONTENT_SECURITY_POLICY]
         .to_str()
@@ -852,6 +860,10 @@ async fn the_page_holds_no_inline_script_nor_style() {
     for path in [
         "/shell/assets/shell.js",
         "/shell/assets/shell.css",
+        "/shell/assets/launcher.js",
+        "/shell/assets/launcher.css",
+        "/shell/assets/city-soft.webp",
+        crate::shell::GLASSKIT,
         "/shell/logos/plex.svg",
     ] {
         let answer = call(&lab, "GET", path, &[], "").await;
@@ -893,6 +905,7 @@ fn info(
     runs_on: Option<&str>,
 ) -> paapeos_core::service::ServiceInfo {
     paapeos_core::service::ServiceInfo {
+        place: None,
         id: id.into(),
         name: id.into(),
         adapter: adapter.into(),
@@ -996,8 +1009,9 @@ async fn a_member_sees_only_their_audience_and_keeps_their_own_screen() {
     for hidden in [
         "data-group=\"books\"",
         "data-group=\"media\"",
-        "data-group=\"infra\"",
-        "data-group=\"networking\"",
+        "data-group=\"network\"",
+        "sys:network",
+        "sys:topology",
         "plex",
         "node-a",
         "sys:services",
@@ -1025,10 +1039,10 @@ async fn a_member_sees_only_their_audience_and_keeps_their_own_screen() {
     .await;
     assert!(viewer.body.contains("data-group=\"books\"") && viewer.body.contains("plex"));
     for visible in [
-        "data-group=\"networking\"",
-        "data-group=\"infra\"",
+        "data-group=\"network\"",
+        "data-open=\"module:infra\"",
         "data-open=\"module:networking\"",
-        "data-open=\"place:topology\"",
+        "data-open=\"network:map\"",
     ] {
         assert!(viewer.body.contains(visible), "{visible}");
     }
@@ -1485,6 +1499,7 @@ fn page_of(states: &[paapeos_core::model::Health], dials: usize) -> String {
         .enumerate()
         .map(|(i, health)| paapeos_core::service::ServiceStatus {
             service: paapeos_core::service::ServiceInfo {
+                place: None,
                 id: format!("alfa-{i:02}"),
                 name: format!("alfa {i:02}"),
                 adapter: "http".into(),
@@ -1508,7 +1523,11 @@ fn page_of(states: &[paapeos_core::model::Health], dials: usize) -> String {
             installed: &[],
             attention: None,
             sign_ins: &[],
-            topology_name: "Topologia",
+            network_names: (
+                "Rede",
+                ["Mapa", "Máquinas", "Endereços", "Conexão", "Alertas"],
+            ),
+            folders: &[],
             titles_name: None,
             requests_name: None,
             own_names: ("Serviços", "Ajustes", "Dispositivos", "Aprovar"),
@@ -1623,7 +1642,8 @@ fn on_an_ordinary_day_the_home_has_no_colour_of_a_state() {
 fn a_small_dial_is_written_once_and_the_home_stays_light() {
     let (without, with) = (page_of(&a_bad_day(), 0), page_of(&a_bad_day(), 6));
     assert_eq!(with.matches("<symbol id=\"dl-").count(), 6);
-    assert!(with.matches("href=\"#dl-m-infra\"").count() >= 2);
+    // On the home; the launcher shows the icon of each place.
+    assert!(with.contains("href=\"#dl-sys-network\""));
     // Six dials of 650 bytes and their places.
     let gained = with.len() - without.len();
     assert!(gained < 6 * 650 + 3 * 1024, "{gained}");

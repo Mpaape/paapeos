@@ -21,6 +21,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Breaking:** a source of files cannot have the id `recent`: `/api/v1/files/recent` is a route of its own. Give such a service another id.
 - A folder named `.paapeos` in a source of files is paapeOS's own, and is no longer listed.
 - **Breaking (Rust API):** `FileSource` has the field `writing`, `FileRoot` has `rights`, `Listing` has `left_out`, and `Service::file_text` takes where to start and returns `FileText`.
+- **The map of the network** ([ADR 92](docs/adr/0092-one-place-each.md), [what it reads](docs/explanation/visual-shell.md#the-network)): the internet, the router, what joins the cables, the machines and what runs on each, drawn from the inventory, the pool, the monitoring, the clusters and the registry. A machine opens its screen, a service its sheet. A machine whose cable nobody told hangs by a dashed line, and the list says what is missing. With nothing connected, the screen says what to connect.
+- `place` on a [service](docs/reference/configuration.md#services) and on a [link](docs/reference/configuration.md#apps) moves it in the launcher: `everyday`, `system`, `tools` or `hidden`. It is also in Settings > Services, in `paapeos settings service --place` and in `settings_service_set`.
+- The place `network` of the [screens of the API](docs/reference/blocks.md#target), the figure `map`, and `network` in `GET /shell/figure`.
+
+### Changed
+
+- **All apps covers the whole screen** ([the launcher](docs/explanation/visual-shell.md#the-home-screen)), over the wallpaper blurred, and no longer a box: what is used every day, the system, and the folder of the tools, which opens in its own place with the programs by what they are for. Its search shows the best result first; the arrows, Enter and Esc do all of it, and on a phone the search is under the thumb. Its controls are those of GlassKit (MIT).
+- **The icons are one family**: a rounded plate of glass in the colours of the thing, with a figure of its own, the same in every theme. Six more programs have their logo: cert-manager, Debian, Docker, FlareSolverr, GitHub and Kubernetes.
+- **All apps and the home show the places of the system** ([ADR 92](docs/adr/0092-one-place-each.md), [where a thing stands](docs/explanation/visual-shell.md#where-a-thing-stands)): what is used every day, then the system. The programs of the registry and the links are in one folder, **Tools**, a shared folder is inside the files, and films, series and requests are inside the media. A section and its application are one icon, and a link that is a service is told once. The search finds everything. What you arranged by hand stays.
+- **The network is one place with five tabs**: the map, the machines, the addresses, the connection and the alerts, in place of Infrastructure, Lab topology, Network, Networking and Monitoring. The old addresses lead to their tabs.
+- The module Machine pool is called **Tasks**, and Machine learning **Models**. Their addresses are the same.
+- **Breaking (Rust API):** `App`, `ServiceInfo`, `AppEntry` and `ServiceEntry` have the field `place`, `Target` the variant `Network`, and `Figure` the variant `Map`: write `place: None`.
 
 ## [0.19.0] - 2026-12-30
 

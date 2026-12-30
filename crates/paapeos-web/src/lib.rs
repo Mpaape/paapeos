@@ -1301,7 +1301,7 @@ mod tests {
         for lang in Lang::ALL {
             let (_, body) = get_page("/", "accept-language", lang.code()).await;
             assert!(body.contains(&format!("<html lang=\"{}\"", lang.code())));
-            assert!(body.contains(i18n.t(lang, "nav.monitoring")));
+            assert!(body.contains(i18n.t(lang, "nav.storage")));
         }
     }
 

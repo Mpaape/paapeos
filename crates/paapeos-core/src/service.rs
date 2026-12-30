@@ -323,6 +323,10 @@ pub struct ServiceInfo {
     pub url: Option<String>,
     /// Where it runs, in the owner's words: a machine, a cluster, a namespace.
     pub runs_on: Option<String>,
+    /// Where its operator put it in the launcher (ADR 92); absent when only
+    /// its kind says.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub place: Option<crate::shell::launcher::Shelf>,
     /// The address asked to learn whether the service answers.
     #[serde(skip)]
     pub health_url: Option<String>,

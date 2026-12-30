@@ -31,6 +31,7 @@ use crate::access::Rule;
 use crate::comms::Route;
 use crate::config::{ResolverEntry, ServiceEntry};
 use crate::sections::SectionDeclaration;
+use crate::shell::launcher::Shelf;
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Component, Path, PathBuf};
@@ -994,6 +995,10 @@ pub struct ServiceRequest {
     /// The group it is shown in among the apps.
     #[serde(default)]
     pub category: Option<String>,
+    /// Where it stands in the launcher: `everyday`, `system`, `tools` or
+    /// `hidden` (ADR 92).
+    #[serde(default)]
+    pub place: Option<String>,
     /// The path asked to learn whether it answers.
     #[serde(default)]
     pub health_path: Option<String>,
@@ -1087,6 +1092,14 @@ impl ServiceRequest {
                 self.category.as_ref(),
                 current.and_then(|c| c.category.as_ref()),
             ),
+            place: match self.place.as_deref().map(str::trim) {
+                Some("") => None,
+                Some(place) => {
+                    let place = place.parse::<Shelf>();
+                    Some(place.map_err(|why| Refusal::new("place", why.to_string()))?)
+                }
+                None => current.and_then(|c| c.place),
+            },
             health_path: given(
                 self.health_path.as_ref(),
                 current.and_then(|c| c.health_path.as_ref()),

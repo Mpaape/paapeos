@@ -659,6 +659,7 @@ One block per service. See [add a service](../how-to/add-a-service.md).
 | `token_file` | path | per adapter | File with the token or key, read on every request. Refused on adapters that send no token (`node-list`, `cloudflared`, `libvirt`, `vaultwarden`, `gbs-control`, `newpipe`, `web`); required by `plex`, `jellyfin`, `sonarr`, `radarr`, `seerr`, `prowlarr`, `bazarr`, `speedtest-tracker` and the others whose table in the [adapter reference](adapters.md) says so. |
 | `runs_on` | string | no | Where it runs, in your own words; shown on the service map. |
 | `category` | string | no | When set, the service is also a tile on the Apps screen, in this group, if its `url` is a page to open (`http://` or `https://`); a source of files never is. |
+| `place` | string | no | Where the service stands in the launcher and on the home screen ([ADR 92](../adr/0092-one-place-each.md)): `everyday`, `system`, `tools` (the folder of the programs behind the apps) or `hidden` (nowhere in the shell). When not given, its kind says it: a source of files stands inside the files, any other service among the tools. |
 | `health_path` | string | no | Path (starting with `/`) asked to learn whether it answers; `url` itself when not given. |
 | `options` | table | no | `[services.options]`: settings only that adapter understands. An unknown option is an error. |
 
@@ -749,6 +750,7 @@ Web apps that are not discovered from Ingress hosts.
 | `name` | string | yes | Its name. |
 | `url` | string | yes | Where it answers. |
 | `category` | string | no (`"apps"`) | The group it is shown in. |
+| `place` | string | no (`"tools"`) | Where the link stands in the launcher, as `place` of a [service](#services). An address found by a cluster is moved by declaring it here. |
 
 ## `[[agents]]`
 
@@ -781,7 +783,9 @@ agents. **Readable by anyone in open mode: never put a secret here.**
 
 ## `[[topology.links]]`
 
-Open **Infrastructure → Lab topology**. The server builds the graph on
+Open **Network → Map**. It draws the machines, how each is joined and what runs
+on it ([what it reads](../explanation/visual-shell.md#the-network)). The whole graph is on the page
+`/infra/topology`, under the map. The server builds it on
 request from configured sources. Inventory and links are optional.
 The five views show physical connections, logical networks, compute,
 applications and storage. Select a device to see its immediate neighbours.

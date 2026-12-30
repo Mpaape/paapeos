@@ -552,6 +552,10 @@ pub struct App {
     pub source: AppSource,
     /// Whether it answered the last probe.
     pub health: Health,
+    /// Where its operator put it in the launcher (ADR 92); absent when only
+    /// its kind says.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub place: Option<crate::shell::launcher::Shelf>,
     /// How its sign-in stands, when `[forward_auth.apps]` names it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub sign_in: Option<SignInMark>,

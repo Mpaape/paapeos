@@ -184,6 +184,7 @@ fn lab(apply: bool, route: Route, pages: Arc<Pages>, breaks: bool) -> Lab {
     part.settle = Duration::from_millis(1);
     let service = Service::new(providers, Vec::new(), Duration::from_millis(500))
         .with_services(vec![ServiceInfo {
+            place: None,
             id: "player".into(),
             name: "Player".into(),
             adapter: "web".into(),
@@ -1029,6 +1030,7 @@ async fn a_service_that_is_not_http_is_not_asked_for_a_page() {
     part.prober = Some(pages.clone());
     let service = Service::new(Providers::default(), Vec::new(), Duration::from_millis(500))
         .with_services(vec![ServiceInfo {
+            place: None,
             id: "family".into(),
             name: "Family".into(),
             adapter: "smb".into(),

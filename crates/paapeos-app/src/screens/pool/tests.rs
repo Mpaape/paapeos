@@ -259,7 +259,7 @@ fn a_pool_that_is_off_says_how_to_turn_it_on_and_nothing_else() {
         overview(tx, &PoolOverview::off(T0))
     });
     assert_eq!(screen.module, Module::Pool);
-    assert_eq!(screen.title, "Machine pool");
+    assert_eq!(screen.title, "Tasks");
     assert_eq!(screen.blocks.len(), 1);
     let Block::Notice {
         tone: Tone::NotConfigured,

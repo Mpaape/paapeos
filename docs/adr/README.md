@@ -34,7 +34,7 @@ a new status.
 | [24](0024-neutral-workloads.md) | Workloads in neutral words, from several sources, with their diagnosis | 2026-12-17 | Proposed |
 | [25](0025-personal-modules.md) | A module is a personal capability shown by a declared section; sensitive ones are private by default | 2026-12-17 | Proposed, amended by 49 |
 | [26](0026-smart-home-actions-and-private-messages.md) | Smart-home actions and private messages | 2026-12-17 | Proposed |
-| [27](0027-visual-shell.md) | The visual shell draws the API, keeps only each person's preferences | 2026-12-17 | Proposed, amended by 86 |
+| [27](0027-visual-shell.md) | The visual shell draws the API, keeps only each person's preferences | 2026-12-17 | Proposed, amended by 86 and 92 |
 | [28](0028-network-services.md) | Network services: product-neutral ports, confirmed actions, nothing exposed by itself | 2026-12-17 | Proposed |
 | [29](0029-studio.md) | The Studio: photos, images, videos and game builds on the lab's machines | 2026-12-17 | Proposed |
 | [30](0030-settings.md) | Settings: a checked overlay over the file, applied live | 2026-12-17 | Proposed, amended by 44 and 86 |
@@ -78,9 +78,10 @@ a new status.
 | [85](0085-forward-authentication.md) | One sign-in for the applications behind the reverse proxy | 2026-12-23 | Proposed |
 | [86](0086-signing-in-without-a-token.md) | Signing in without a token: the verification code, the server's own approval, and what a device may be given | 2026-12-24 | Accepted |
 | [87](0087-the-screen-language-of-an-app.md) | One screen language for apps: places, fields and marks | 2026-12-23 | Proposed; amended by 88 |
-| [88](0088-one-figure-a-screen.md) | One figure a screen: the server reads what a screen holds and draws it | 2026-12-24 | Proposed |
+| [88](0088-one-figure-a-screen.md) | One figure a screen: the server reads what a screen holds and draws it | 2026-12-24 | Proposed; amended by 92 |
 | [89](0089-a-name-and-a-password.md) | A user signs in with a name and a password | 2026-12-25 | Accepted |
 | [90](0090-a-second-factor.md) | A second factor, from an authenticator app | 2026-12-25 | Accepted |
+| [92](0092-one-place-each.md) | One place each: the shell shows the places of the system | 2026-12-30 | Proposed |
 | [93](0093-writing-files.md) | Writing files: read only until it is written who may, and nothing lost on the way | 2026-12-30 | Accepted |
 
 ## Writing a new record

@@ -496,6 +496,7 @@ fn settings() -> Vec<ActionSpec> {
                 optional_text("token_file", 4096, "The file that holds its credential, never the credential itself. Required again whenever url or adapter changes on a service that has one; empty sends none"),
                 optional_text("runs_on", 120, "Where it runs, in the owner's words"),
                 optional_text("category", 64, "When set, it is also an app, in this group"),
+                optional_text("place", 8, "Where it stands in the launcher: everyday, system, tools or hidden; empty leaves it to its kind"),
                 optional_text("health_path", 512, "The path asked to learn whether it answers"),
                 object("options", json!({ "type": "object" }), "The adapter's own options, whole").optional(),
                 optional_text("private_to", 64, "For a new service, the person who alone may use it until access_set lets others; left out, whoever adds it. A program must give it"),

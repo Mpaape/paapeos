@@ -15,6 +15,7 @@ use axum::routing::{delete, get, post, put, MethodRouter};
 use paapeos_core::media_catalog::valid_id;
 use paapeos_core::model::Module;
 use paapeos_core::presentation::ui::Target;
+use paapeos_core::shell::launcher::NetworkTab;
 use serde_json::{json, Value};
 
 /// What a route is for.
@@ -222,6 +223,17 @@ pub fn page_path(module: Module) -> &'static str {
     }
 }
 
+/// The address of a tab of the network (ADR 92): that of the screen it shows,
+/// so that an address kept from before leads to its tab. `None` for a tab this
+/// build does not know.
+#[must_use]
+pub fn network_path(tab: NetworkTab) -> Option<&'static str> {
+    match (tab, tab.module()) {
+        (NetworkTab::Map, _) => Some("/infra/topology"),
+        (_, module) => module.map(page_path),
+    }
+}
+
 /// The address of a place inside paapeOS that a screen leads to; `None`
 /// for a place this build does not know, which is drawn as plain text.
 ///
@@ -267,6 +279,7 @@ pub fn target_path(target: &Target) -> Option<String> {
         Target::Trust => Some("/trust".to_string()),
         Target::Programs => Some("/get".to_string()),
         Target::Topology => Some("/infra/topology".to_string()),
+        Target::Network { tab } => network_path(*tab).map(str::to_string),
         Target::Machine { machine, measure } => (!machine.is_empty()).then(|| {
             let path = format!("/infra/machines/{}", query_value(machine));
             let asked = measure
@@ -2958,7 +2971,7 @@ fn core_catalog() -> Vec<Route> {
             "GET",
             "/shell/assets/{file}",
             System,
-            "The shell's script and stylesheet",
+            "The shell's scripts, stylesheets and the picture behind its launcher",
             || get(shell::asset),
         ),
         route(

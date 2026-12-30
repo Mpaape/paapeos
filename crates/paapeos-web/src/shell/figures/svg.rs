@@ -215,6 +215,12 @@ pub(super) const CONTROLS: &str = r#"<g class="alvos">"#;
 /// and over it the controls of its parts, each with its name.
 pub(super) fn document(frame: Frame, drawing: &str, controls: &str) -> String {
     let (width, height) = frame.size();
+    sized((f64::from(width), f64::from(height)), drawing, controls)
+}
+
+/// The same in a box as tall as what it holds, for a figure that is a list.
+pub(super) fn sized((width, height): (f64, f64), drawing: &str, controls: &str) -> String {
+    let (width, height) = (f2(width), f2(height));
     format!(
         r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {width} {height}">{}<g class="desenho" aria-hidden="true">{drawing}</g>{CONTROLS}{controls}</g></svg>"#,
         super::mark::defs()

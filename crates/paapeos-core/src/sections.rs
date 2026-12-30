@@ -286,7 +286,7 @@ pub struct SectionDeclaration {
 
 /// The sections the server adds by itself when what they show is configured
 /// and no section of that id is declared: the updates of the lab (ADR 34) and
-/// the projects (ADR 37). Their names are built in.
+/// the projects (ADR 37), in this order. Their names are built in.
 pub const IMPLICIT: [&str; 2] = ["updates", "projects"];
 
 /// The household's shared sections (ADR 31): the smart home, the game
@@ -361,17 +361,13 @@ fn builtin_names(module: Module) -> [&'static str; 3] {
         Module::Code => ["Code", "Código", "Código"],
         Module::Agents => ["Agents", "Agentes", "Agentes"],
         Module::Infra => ["Infrastructure", "Infraestructura", "Infraestrutura"],
-        Module::Pool => ["Machine pool", "Grupo de máquinas", "Pool de máquinas"],
+        Module::Pool => ["Tasks", "Tareas", "Tarefas"],
         Module::Storage => ["Storage", "Almacenamiento", "Armazenamento"],
         Module::Network => ["Network", "Red", "Rede"],
         Module::Security => ["Security", "Seguridad", "Segurança"],
         Module::Networking => ["Networking", "Conectividad", "Conectividade"],
         Module::Monitoring => ["Monitoring", "Monitoreo", "Monitoramento"],
-        Module::Ml => [
-            "Machine learning",
-            "Aprendizaje automático",
-            "Machine learning",
-        ],
+        Module::Ml => ["Models", "Modelos", "Modelos"],
         Module::Vault => ["Vault", "Bóveda", "Cofre"],
         Module::Services => ["Services", "Servicios", "Serviços"],
     }

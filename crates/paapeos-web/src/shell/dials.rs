@@ -3,7 +3,7 @@
 //! its icon does.
 
 use super::figures;
-use super::home::{Home, Item, Open};
+use super::home::{Home, Item, Open, NETWORK};
 use super::icons::tile;
 use crate::auth::Caller;
 use crate::Shared;
@@ -29,9 +29,11 @@ pub(super) async fn read(
     let texts = &state.texts_as(lang, &asker);
     let dial = |item: &Item| {
         let (key, open) = (item.key.clone(), item.open.clone());
+        let item_is_network = key == NETWORK;
         async move {
             let target = match open {
                 Open::Module(module) => Target::Module { module },
+                Open::Network(tab) if item_is_network => Target::Network { tab },
                 Open::AppScreen { app, screen } => Target::AppScreen {
                     app,
                     screen,

@@ -2,7 +2,7 @@
 //! that open from it (ADR 88).
 
 use super::figures::sign;
-use super::home::{is_service, worst, Open};
+use super::home::{is_service, worst, Open, NETWORK, TOOLS};
 use super::page::{href, opens, PageInput};
 use maud::{html, Html};
 use paapeos_core::api::Attention;
@@ -72,7 +72,8 @@ pub(super) fn sentences(input: &PageInput<'_>) -> Html {
             None => continue,
         };
         // A module says what needs attention in it, one thing at a time.
-        let own = matches!(item.open, Open::Module(_)) || item.key == "sys:services";
+        let own =
+            matches!(item.open, Open::Module(_)) || [TOOLS, NETWORK].contains(&item.key.as_str());
         let named = input.attention.iter().any(|one| {
             one.title == item.name || one.source.as_deref().is_some_and(|id| is_service(item, id))
         });

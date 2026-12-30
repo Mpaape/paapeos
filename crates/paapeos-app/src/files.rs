@@ -312,6 +312,13 @@ impl Service {
         sources
     }
 
+    /// The ids of the sources the caller reads, without asking any of them.
+    #[must_use]
+    pub fn folders_of(&self, asker: &Asker) -> Vec<&str> {
+        let sources = self.file_sources(asker).into_iter();
+        sources.map(|source| source.service.as_str()).collect()
+    }
+
     /// The caller's source `service`, or the same refusal as for one that
     /// does not exist.
     fn file_source(&self, asker: &Asker, service: &str) -> Result<FileSource, FilesRefusal> {

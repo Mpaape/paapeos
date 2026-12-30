@@ -123,7 +123,8 @@
     // An app pinned to the dock is named by its label, which the dock
     // does not draw; the name a screen reader hears is its aria-label.
     const t = el.querySelector('.tip') || el.querySelector('.nm');
-    if (!t || phone()) return;
+    /* the button of All apps needs no name while they are shown */
+    if (!t || phone() || (el.dataset.sys === 'launcher' && os.classList.contains('launching'))) return;
     tipEl = h('span', { class: 'tip', 'aria-hidden': 'true' }, t.textContent);
     document.body.append(tipEl);
     const r = el.getBoundingClientRect(), w = tipEl.offsetWidth;
@@ -226,13 +227,9 @@
   }
   addEventListener('resize', () => { if (LY && LY.seat) LY.seat(); });
 
-  /* ---------- All apps, in the order of the alphabet ---------- */
-  function openLauncher(from) {
-    const all = $('#launcher').content.cloneNode(true), grid = all.querySelector('.grid');
-    grid.prepend(...[...grid.querySelectorAll('.gi[data-key]')].sort((a, b) => a.dataset.name.localeCompare(b.dataset.name, DATA.lang)));
-    const box = sheet('lpw', T.all_apps, all, from);
-    (box.querySelector('.gi') || box).focus({ preventScroll: true });
-  }
+  /* ---------- All apps: the places of the system, what is used every day first (ADR 92) ---------- */
+  /* its own file, launcher.js, which is read after this one */
+  const openLauncher = from => SHELL.launcher(from);
 
   /* ---------- search: apps, machines, pools, groups and actions, by kind, the best already chosen ---------- */
   const norm = s => String(s || '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/\s+/g, ' ').trim();
@@ -242,14 +239,17 @@
   /* the limits a machine and a pool are measured against */
   const LIMITS = { cpu: 90, memory: 85, disk: 90, pool: 85 };
   let machines = [], pools = [];
+  /* the storage pools, read when somebody searches: whether there are any */
+  const readPools = () => !DATA.lab ? Promise.resolve(false) : api('GET', '/api/v1/storage').then(r => { pools = ready(r.ok && r.body && r.body.pools); return pools.length > 0; }).catch(() => false);
   const ready = section => (section && section.state === 'ready' && section.data) || [];
   const used = (size, free) => (size > 0 && free != null ? (1 - free / size) * 100 : null);
   function index() {
     const out = [], seen = new Set(), where = {};
     $$('template[id^="group-"]').forEach(t => t.content.querySelectorAll('.gi').forEach(a => { where[a.dataset.key] = t.content.querySelector('h2').textContent; }));
-    $$('#launcher').forEach(t => t.content.querySelectorAll('.gi[data-key]').forEach(a => {
+    /* what the launcher shows, then the parts of a place and the tools */
+    $$('#launcher, #found').forEach(t => t.content.querySelectorAll('.gi[data-key]').forEach(a => {
       if (seen.has(a.dataset.key)) return; seen.add(a.dataset.key);
-      const group = where[a.dataset.key];
+      const group = a.dataset.in || where[a.dataset.key];
       out.push({ kind: 'app', key: a.dataset.key, name: a.dataset.name, words: a.dataset.words, el: a, where: group === a.dataset.name ? null : group });
     }));
     const app = key => out.find(e => e.key === key);
@@ -286,10 +286,7 @@
     const res = h('div', { class: 'res', id: 'search-res', role: 'listbox', 'aria-label': T.search });
     const box = sheet('find', T.search, h('div', {}, h('label', { class: 'q' }, glyph('#b-search svg'), input), res), from);
     let entries = index();
-    if (DATA.lab) api('GET', '/api/v1/storage').then(r => {
-      pools = ready(r.ok && r.body && r.body.pools);
-      if (box.isConnected && pools.length) { entries = index(); if (input.value.trim()) draw(sel); }
-    }).catch(() => null);
+    readPools().then(some => { if (some && box.isConnected) { entries = index(); if (input.value.trim()) draw(sel); } });
     let rows = [], sel = 0;
     const select = i => {
       if (!rows.length) return;
@@ -305,7 +302,7 @@
       const icon = own ? own.cloneNode(true) : h('span', { class: 'ac' }, actionIcon(entry.icon));
       const r = h('button', { class: 'r', role: 'option', id: 'sr-' + n, 'aria-selected': 'false', tabindex: '-1' }, icon,
         h('span', { class: 'dn' }, h('b', {}, entry.name), entry.where ? h('small', {}, entry.where) : null), entry.value != null ? gauge(entry.value, entry.limit) : null);
-      r.addEventListener('click', () => run(entry));
+      r.addEventListener('click', () => run(entry, from));
       return r;
     };
     function draw(keep) {
@@ -342,13 +339,14 @@
     });
     draw();
     input.focus({ preventScroll: true });
-    function run(entry) {
-      remember(entry.key);
-      closeLayer(false);
-      if (entry.kind === 'app' || entry.kind === 'machine' || entry.kind === 'pool') activate(entry.el, from);
-      else if (entry.kind === 'group') { const b = $(`#pages [data-group="${CSS.escape(entry.key.slice(6))}"]`); SHELL.openGroup(entry.key.slice(6), b || from); }
-      else action(entry.id, from);
-    }
+  }
+  /* goes to what was found, from `from` */
+  function run(entry, from) {
+    remember(entry.key);
+    closeLayer(false);
+    if (entry.kind === 'app' || entry.kind === 'machine' || entry.kind === 'pool') activate(entry.el, from);
+    else if (entry.kind === 'group') { const b = $(`#pages [data-group="${CSS.escape(entry.key.slice(6))}"]`); SHELL.openGroup(entry.key.slice(6), b || from); }
+    else action(entry.id, from);
   }
 
   /* ---------- actions the shell runs for the person (never on the lab) ---------- */
@@ -752,7 +750,7 @@
         SHELL.within = null;
         if (SHELL.carry) { SHELL.carry = false; if (SHELL.dropStep) SHELL.dropStep(); }
       };
-      if (/^(module|app):/.test(app.dataset.open)) SHELL.passage(tileIn(app), go); else go();
+      if (/^(module|app|network):/.test(app.dataset.open)) SHELL.passage(tileIn(app), go); else go();
       return;
     }
   });
@@ -815,7 +813,7 @@
     if (SHELL.back) SHELL.back(e.hasUAVisualTransition);
   });
 
-  Object.assign(SHELL, { finger, pull, tileIn, lineIcon, signOf, drawDots, h, api, layer, closeLayer, layered: () => !!LY, toast, say, glyph, activate, openGroup, openSearch, openLauncher, phone, DATA, T, $, $$, csrf, bearer, fmt, poll, failure, wrong, readFailures, failures: () => failures });
+  Object.assign(SHELL, { finger, pull, untip, tileIn, lineIcon, signOf, drawDots, h, api, layer, closeLayer, layered: () => !!LY, toast, say, glyph, activate, openGroup, openSearch, openLauncher, index, score, norm, run, readPools, actionIcon, phone, DATA, T, $, $$, csrf, bearer, fmt, poll, failure, wrong, readFailures, failures: () => failures });
   fit();
   syncMotion();
 })();
@@ -1454,10 +1452,13 @@
     el.querySelectorAll('[data-kind=app_screen]').forEach((row, i) => { row.place = own[i]; });
   }
   const samePlace = (a, b) => !!a && !!b && a.app === b.app && a.screen === b.screen && (a.item || null) === (b.item || null);
+  /* the window of the network, and the tab of it that `open` names (ADR 92) */
+  const NET = 'sys:network';
+  const tabOf = open => /^network:/.test(open) ? open.slice(8) : open === 'place:topology' ? 'map' : /^module:/.test(open) ? S.DATA.lab && S.DATA.network[open.slice(7)] : null;
   /* the bar of the app that `frame`, the first block of its screen, tells: two places or more */
   function placeBar(frame, ctx) {
     const places = frame.places || [];
-    if (ctx && ctx.key === 'app:' + frame.app) { ctx.name = frame.name; ctx.places = places.map(p => p.target); }
+    if (ctx && (ctx.key === 'app:' + frame.app || (ctx.key === NET && frame.app === 'network'))) { ctx.name = frame.name; ctx.places = places.map(p => p.target); }
     return places.length < 2 ? null : h('nav', { class: 'pbar', 'aria-label': T.places.replace('{app}', frame.name) }, places.map(p => {
       const b = h('button', { type: 'button', 'aria-current': p.current ? 'page' : null }, p.title);
       b.addEventListener('click', () => openPlace(p.target, ctx));
@@ -1468,12 +1469,13 @@
      on the line of its heading on a computer. A detail (`over`) stands over its
      list and has none. */
   function appScreen(frame, sc, ctx, over) {
-    const places = placeBar(frame, ctx), bar = over ? null : places;
+    /* the network says its name over its tabs, which stand there on a phone too */
+    const places = placeBar(frame, ctx), bar = over ? null : places, net = !!bar && ctx.key === NET;
     const out = h('div', { class: 'scr place' }), flow = h('div', { class: 'pflow' });
     const foot = h('div', { class: 'pf' }), act = h('div', { class: 'pact' });
     const blocks = (sc.blocks || []).slice(1);
     const lead = blocks[0] && blocks[0].type === 'hero';
-    out.append(h('div', { class: 'ph' }, lead ? null : h('h2', { class: 'h1' }, sc.title), bar && !S.phone() ? bar : null), flow);
+    out.append(h('div', { class: 'ph' }, lead && !net ? null : h('h2', { class: 'h1' + (net ? ' vh' : '') }, sc.title), bar && (net || !S.phone()) ? bar : null), flow);
     let main = false, drawn = 0;
     for (const b of blocks) {
       if (b && b.type === 'main') { main = !act.childNodes.length; continue; }
@@ -1487,7 +1489,7 @@
     if (drawn > 1) flow.classList.add('pcols');
     if (!blocks.length && S.failures()) flow.append(h('p', { class: 'note' }, S.failures().empty));
     if (act.childNodes.length) foot.append(act);
-    if (bar && S.phone()) foot.append(bar);
+    if (bar && !net && S.phone()) foot.append(bar);
     if (foot.childNodes.length) out.append(foot);
     return out;
   }
@@ -1501,8 +1503,8 @@
      until it is here; `done` is called when nothing of it moves any more. */
   function figure(b, ctx, target, module, old, done = () => { }) {
     const wide = ctx && !S.phone() && !ctx.box && S.DATA.wide.includes(b.figure.kind);
-    const box = h('figure', { class: 'fig' + (wide ? ' wide' : ''), role: 'img', 'aria-label': b.summary }, old);
-    const { app, screen, item, machine, measure } = target || {}, of = new URLSearchParams(machine ? { machine } : app ? { app, screen } : { module });
+    const box = h('figure', { class: 'fig k-' + b.figure.kind + (wide ? ' wide' : ''), role: 'img', 'aria-label': b.summary }, old);
+    const { app, screen, item, machine, measure, tab } = target || {}, of = new URLSearchParams(machine ? { machine } : app ? { app, screen } : tab ? { network: tab } : { module });
     if (item) of.set('item', item);
     if (measure) of.set('measure', measure);
     if (wide) of.set('frame', 'wide');
@@ -1518,7 +1520,7 @@
       if (!open && !to) return;
       if (!to && within(open, ctx, part)) return;
       const go = () => to ? openPlace(JSON.parse(to), ctx) : S.open(open, null, part);
-      if (!to && !/^(module|app):/.test(open)) { go(); return; }
+      if (!to && !/^(module|app|network):/.test(open)) { go(); return; }
       const at = placeOn(part);
       S.passage(box, go, { at: () => at });
     };
@@ -1841,7 +1843,7 @@
       if (at >= 0 && tapesOf(resp)[at]) tapesOf(resp)[at].focus({ preventScroll: true });
     };
     const node = h('div', { class: 'scr fr' },
-      h('header', { class: 'cab' }, !phone && back, h('h2', { class: 'h' + (bar ? ' vh' : sc.title.length > (phone ? 22 : 14) ? ' long' : '') }, sc.title), bar),
+      h('header', { class: 'cab' }, !phone && back, h('h2', { class: 'h' + (bar && win.key !== NET ? ' vh' : sc.title.length > (phone ? 22 : 14) ? ' long' : '') }, bar && win.key === NET ? frame.name : sc.title), bar),
       figure(drawn, win, win.going || (here && here.target), sc.module, old, says),
       said || resp, foot, trays);
     return one ? passes(node, win) : node;
@@ -1993,6 +1995,8 @@
     if (!target) return;
     if (target.kind === 'module' && target.module && !replace) { S.open('module:' + target.module, null, null); return; }
     if (target.kind === 'app_screen') { appPlace(target, ctx, replace); return; }
+    if (target.kind === 'topology') target = { kind: 'network', tab: 'map' };
+    if (target.kind === 'network') { tabPlace(target, ctx); return; }
     if (!ctx) return;
     if (target.kind === 'machine') {
       await place(ctx, target, replace);
@@ -2029,9 +2033,19 @@
     }
     await detail(win, target, false, replace);
   }
+  /* a tab of the network takes the place of all that is shown in its window */
+  async function tabPlace(target, ctx) {
+    if (!ctx || ctx.key !== NET) { S.go(target, document.activeElement); return; }
+    const over = ctx.views.length - 1;
+    unbox(ctx);
+    if (over > 0) { ctx.views.length = 1; if (S.phone() && S.dropStep) S.dropStep(over); }
+    markBar(ctx, target);
+    await place(ctx, target, true);
+    ctx.body.scrollTop = 0;
+  }
   /* the place of the bar that is shown, or asked for */
   function markBar(win, target) {
-    win.body.querySelectorAll('.pbar button').forEach((b, i) => { const p = (win.places || [])[i]; if (p && target && p.screen === target.screen) b.setAttribute('aria-current', 'page'); else b.removeAttribute('aria-current'); });
+    win.body.querySelectorAll('.pbar button').forEach((b, i) => { const p = (win.places || [])[i]; if (p && target && p.kind === target.kind && p.screen === target.screen && p.tab === target.tab) b.setAttribute('aria-current', 'page'); else b.removeAttribute('aria-current'); });
   }
   const wide = win => !S.phone() && !win.el.classList.contains('fw') && win.el.clientWidth >= 900;
   /* the first row of `node` that opens a detail */
@@ -2145,7 +2159,7 @@
     // A window of a place is called by what it shows, not by its key.
     if (win.key.startsWith('place:') && v.title) win.name = v.title;
     // So is the window of an app, by its own name.
-    win.title.textContent = win.key.startsWith('app:') ? win.name : v.title || win.name;
+    win.title.textContent = win.key.startsWith('app:') || win.key === NET ? win.name : v.title || win.name;
     const head = v.node.querySelector('h1,h2,.lead');
     if (head) {
       head.setAttribute('tabindex', '-1');
@@ -2174,6 +2188,9 @@
     if (v.over || win.body.firstChild !== v.node || win.body.childNodes.length > 1) area(win).replaceChildren(v.node);
     // A place that did not come leaves the bar at the one still shown.
     markBar(win, (under(win) || v).target);
+    // A tab further on in a bar that slides is brought in sight.
+    const tab = win.key === NET && win.body.querySelector('.pbar [aria-current]');
+    if (tab) tab.parentNode.scrollLeft = tab.offsetLeft - (tab.parentNode.clientWidth - tab.offsetWidth) / 2;
     const head = dress(win, v);
     if (v.over) {
       if (head) { head.id = head.id || 'd-' + Math.random().toString(36).slice(2); win.box.box.removeAttribute('aria-label'); win.box.box.setAttribute('aria-labelledby', head.id); }
@@ -2485,7 +2502,7 @@
   function tileOf(el, key) {
     const own = el && el.querySelector && el.querySelector('.ic');
     if (own) return own.cloneNode(true);
-    const any = [...document.querySelectorAll('template')].map(t => t.content.querySelector(`[data-key="${CSS.escape(key)}"] .ic`)).find(Boolean);
+    const any = [...document.querySelectorAll('template')].map(t => t.content.querySelector(`[data-key="${CSS.escape(key)}"] .ic, [data-open="${CSS.escape(key)}"] .ic`)).find(Boolean);
     return any ? any.cloneNode(true) : h('span', { class: 'ic sys g-app' });
   }
   function nameOf(el, key) {
@@ -2504,7 +2521,7 @@
     const tb = h('div', { class: 'tb' }, close, min, phone ? null : back, title);
     const body = h('div', { class: 'wb' });
     const read = h('p', { class: 'foot', 'aria-live': 'off', hidden: true });
-    const el = h('section', { class: (S.phone() ? 'mapp' : 'win glass') + (key.startsWith('app:') ? ' appw' : ''), role: 'dialog', 'aria-label': name, tabindex: '-1' }, tb, body, read, phone ? h('div', { class: 'pe' }, back) : null);
+    const el = h('section', { class: (S.phone() ? 'mapp' : 'win glass') + (key.startsWith('app:') || key === NET ? ' appw' : '') + (key === NET ? ' netw' : ''), role: 'dialog', 'aria-label': name, tabindex: '-1' }, tb, body, read, phone ? h('div', { class: 'pe' }, back) : null);
     Object.assign(win, { el, body, title, back, foot: read });
     close.addEventListener('click', () => closeWin(win));
     min.addEventListener('click', () => minimize(win));
@@ -2520,13 +2537,15 @@
     if (!S.phone()) {
       const o = os.getBoundingClientRect();
       // An app has room for its list and a detail beside it.
-      const w = Math.min(key.startsWith('app:') ? 960 : 820, o.width - 60);
+      const w = Math.min(key.startsWith('app:') || key === NET ? 960 : 820, o.width - 60);
       el.style.width = w + 'px';
       el.style.left = Math.max(20, (o.width - w) / 2 + (cascade % 5) * 28 - 56) + 'px';
       const top = 70 + (cascade % 5) * 26;
       el.style.top = top + 'px';
       el.style.maxHeight = `calc(100% - ${top + 112}px)`;
-      cascade++;
+      // The network takes the width there is, whichever of its tabs is read.
+      if (key === NET) Object.assign(el.style, { width: o.width - 48 + 'px', left: '24px', top: '60px', height: 'calc(100% - 172px)', maxHeight: 'none' });
+      else cascade++;
     } else if (S.carry) S.carry = false;
     else if (S.pushStep) S.pushStep();
     W.set(key, win);
@@ -2599,7 +2618,7 @@
       aside.replaceChildren(content); aside.hidden = false;
       const head = aside.querySelector('.h1'); if (head) { head.setAttribute('tabindex', '-1'); head.focus(); }
     };
-    grid.querySelectorAll('.sv').forEach(s => s.addEventListener('click', () => sheet(s.dataset.svc)));
+    grid.querySelectorAll('.sv[data-svc]').forEach(s => s.addEventListener('click', () => sheet(s.dataset.svc)));
     show(win, T.services, root, true);
     if (pick) sheet(pick);
   }
@@ -2615,6 +2634,8 @@
   S.open = (open, el, from) => {
     if (!open || open === 'url') return false;
     if (open === 'settings' && !S.settings) return false;
+    const tab = tabOf(open);
+    if (tab) { S.go({ kind: 'network', tab }, from || el); return true; }
     const key = open.startsWith('service:') || open === 'services' ? 'sys:services' : open === 'settings' ? 'sys:settings' : (el && el.dataset.key) || open.replace('module:', 'm:').replace('section:', 's:').replace(/^(app:[^/]+)\/.*/, '$1');
     from = clear(key, from);
     trail.push(placeOf(key));
@@ -2626,6 +2647,7 @@
     else if (open.startsWith('section:')) loadScreen(win, '/api/v1/sections/' + encodeURIComponent(open.slice(8)) + '/screen');
     else if (open === 'services' || open.startsWith('service:')) services(win, open.startsWith('service:') ? open.slice(8) : null);
     else if (open === 'settings') S.settings(win);
+    else if (open.startsWith('folder:')) openPlace({ kind: 'folder', source: open.slice(7), path: '' }, win, true);
     else if (open.startsWith('place:')) openPlace({ kind: open.slice(6) }, win, true);
     else if (open.startsWith('app:')) { const [app, first] = open.slice(4).split('/'); openPlace({ kind: 'app_screen', app, screen: first, item: null }, win, true); }
     return true;
@@ -2633,9 +2655,11 @@
   S.services = from => S.open('services', null, from);
   /* a place a notice names, in a window of its own */
   S.go = (target, from) => {
-    if (target.kind === 'module' && target.module) { S.open('module:' + target.module, tileOf(null, 'm:' + target.module), from); return; }
-    const own = target.kind === 'app_screen', key = own ? 'app:' + target.app : 'place:' + target.kind;
+    if (target.kind === 'module' && target.module) { S.open('module:' + target.module, tabOf('module:' + target.module) ? null : tileOf(null, 'm:' + target.module), from); return; }
+    if (target.kind === 'topology') target = { kind: 'network', tab: 'map' };
+    const net = target.kind === 'network', own = net || target.kind === 'app_screen', key = net ? NET : own ? 'app:' + target.app : 'place:' + target.kind;
     from = clear(key, from);
+    if (net) { trail.push(placeOf(key)); if (trail.length > 10) trail.shift(); }
     let win = W.get(key);
     if (win) restore(win);
     else win = makeWin(key, own ? nameOf(null, key) : T.notice, own ? tileOf(null, key) : h('span', { class: 'ic sys g-app' }), from);
@@ -2921,8 +2945,8 @@
     const held = document.activeElement, again = same(held);
     const opened = [...S.window.W.values()].map(win => [win, same(win.from)]).filter(([, from]) => from);
     for (const sel of ['#pages', '#dock', '#dials']) { const fresh = doc.querySelector(sel); if (fresh) $(sel).replaceChildren(...[...fresh.childNodes].map(n => document.adoptNode(n))); }
-    $$('template[id^="group-"], template#launcher, template#health').forEach(t => t.remove());
-    doc.querySelectorAll('template[id^="group-"], template#launcher, template#health').forEach(t => $('#os').append(document.adoptNode(t)));
+    $$('template[id^="group-"], template#launcher, template#found, template#same, template#health').forEach(t => t.remove());
+    doc.querySelectorAll('template[id^="group-"], template#launcher, template#found, template#same, template#health').forEach(t => $('#os').append(document.adoptNode(t)));
     if (S.dockMark) S.dockMark();
     if (S.drawDots) S.drawDots();
     mark();
@@ -2974,7 +2998,7 @@
     const items = [];
     const add = (label, fn) => items.push([label, fn]);
     if (key) {
-      if (!ED) add(T.open, () => S.activate(el, el));
+      if (!ED) add(T.open, () => el.matches('.sv') ? el.click() : S.activate(el, el));
       const a = S.prefs().arrangement || {};
       const docked = $$('#dock > .di.mv[data-key]').some(d => d.dataset.key === key);
       if (docked) add(T.unpin, () => change(x => { x.dock = x.dock.filter(k => k !== key); }));
@@ -3036,7 +3060,7 @@
     list[0].focus();
   }
   os.addEventListener('contextmenu', e => {
-    const el = e.target.closest('[data-key].gi, [data-key].di, [data-group].hi, [data-group].rail');
+    const el = e.target.closest('[data-key].gi, [data-key].sv, [data-key].di, [data-group].hi, [data-group].rail');
     if (!el) return;
     e.preventDefault();
     openMenu(el);
