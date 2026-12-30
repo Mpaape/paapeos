@@ -11,7 +11,8 @@ use axum::http::Request;
 use futures::StreamExt;
 use paapeos_app::Providers;
 use paapeos_core::files::{
-    Chunk, Entry, FileLibrary, FileRight, FileSource, Holder, Listing, RelPath, Writing, CHUNK_MAX,
+    Chunk, Entry, FileLibrary, FileRight, FileSource, Holder, Listing, RelPath, View, Writing,
+    CHUNK_MAX,
 };
 use paapeos_core::ports::{ProviderError, ProviderResult};
 use paapeos_providers::files_contract;
@@ -35,8 +36,8 @@ impl FileLibrary for Falls {
     async fn item(&self, path: &RelPath) -> ProviderResult<Entry> {
         self.0.item(path).await
     }
-    async fn list(&self, path: &RelPath, offset: usize, limit: usize) -> ProviderResult<Listing> {
-        self.0.list(path, offset, limit).await
+    async fn view(&self, path: &RelPath, view: &View) -> ProviderResult<Listing> {
+        self.0.view(path, view).await
     }
     async fn read(&self, path: &RelPath, offset: u64, length: usize) -> ProviderResult<Chunk> {
         if offset >= CHUNK_MAX as u64 {

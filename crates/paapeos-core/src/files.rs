@@ -15,10 +15,12 @@
 //! was made. Nothing here names a product, a protocol or
 //! the path syntax of a system.
 
+mod order;
 mod path;
 mod sniff;
 mod write;
 
+pub use order::{Only, SortBy, View};
 pub use path::{check_name, PathError, RelPath, DEPTH_MAX, NAME_MAX, PATH_MAX};
 pub use sniff::{
     content_disposition, display_name, sent_kind, sniff, Inline, MediaKind, Served, DOWNLOAD_TYPE,
@@ -136,7 +138,7 @@ impl Entry {
 /// One page of a folder.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 pub struct Listing {
-    /// The entries of the page: folders first, then by name.
+    /// The entries of the page: folders first, then in the order asked for.
     pub entries: Vec<Entry>,
     /// How many entries the folder holds, as far as it was read.
     pub total: usize,
@@ -170,25 +172,8 @@ impl Listing {
     /// assert_eq!(page.total, 3);
     /// ```
     #[must_use]
-    pub fn page(mut entries: Vec<Entry>, offset: usize, limit: usize, truncated: bool) -> Listing {
-        entries.retain(|entry| !is_own(&entry.name));
-        entries.sort_by(|a, b| {
-            b.is_folder()
-                .cmp(&a.is_folder())
-                .then_with(|| a.name.to_lowercase().cmp(&b.name.to_lowercase()))
-                .then_with(|| a.name.cmp(&b.name))
-        });
-        let total = entries.len();
-        Listing {
-            entries: entries
-                .into_iter()
-                .skip(offset)
-                .take(limit.min(PAGE_MAX))
-                .collect(),
-            total,
-            truncated,
-            left_out: 0,
-        }
+    pub fn page(entries: Vec<Entry>, offset: usize, limit: usize, truncated: bool) -> Listing {
+        Listing::view(entries, &View::page(offset, limit), truncated)
     }
 }
 
@@ -229,15 +214,24 @@ pub trait FileLibrary: Send + Sync {
     /// and what went wrong, never a path or a credential.
     async fn item(&self, path: &RelPath) -> ProviderResult<Entry>;
 
-    /// The page of the folder `path` from `offset`, at most `limit`
-    /// entries (see [`Listing::page`]). An entry whose name is not a valid
-    /// component ([`check_name`]), or that leads out of the root, is left
-    /// out.
+    /// What `view` asks for of the folder `path` (see [`Listing::view`]). An
+    /// entry whose name is not a valid component ([`check_name`]), or that
+    /// leads out of the root, is left out.
     ///
     /// # Errors
     ///
     /// As [`FileLibrary::item`]; `NotFound` too when `path` is a file.
-    async fn list(&self, path: &RelPath, offset: usize, limit: usize) -> ProviderResult<Listing>;
+    async fn view(&self, path: &RelPath, view: &View) -> ProviderResult<Listing>;
+
+    /// The page of the folder `path` from `offset`, at most `limit` entries,
+    /// by name.
+    ///
+    /// # Errors
+    ///
+    /// As [`FileLibrary::view`].
+    async fn list(&self, path: &RelPath, offset: usize, limit: usize) -> ProviderResult<Listing> {
+        self.view(path, &View::page(offset, limit)).await
+    }
 
     /// At most `length` bytes (never more than [`CHUNK_MAX`]) of the file
     /// `path` from `offset`, resolving `path` again: a link swapped since

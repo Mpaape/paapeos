@@ -136,7 +136,7 @@ impl FileLibrary for Disk {
         }
     }
 
-    async fn list(&self, path: &RelPath, offset: usize, limit: usize) -> ProviderResult<Listing> {
+    async fn view(&self, path: &RelPath, view: &View) -> ProviderResult<Listing> {
         if !self.item(path).await?.is_folder() {
             return Err(Disk::missing());
         }
@@ -148,7 +148,7 @@ impl FileLibrary for Disk {
                 entries.push(self.item(&at).await?);
             }
         }
-        Ok(Listing::page(entries, offset, limit, false))
+        Ok(Listing::view(entries, view, false))
     }
 
     async fn read(&self, path: &RelPath, offset: u64, length: usize) -> ProviderResult<Chunk> {

@@ -26,7 +26,7 @@
 use crate::http::secret;
 use async_trait::async_trait;
 use paapeos_core::files::{
-    check_name, Chunk, Entry, FileLibrary, Listing, RelPath, CHUNK_MAX, LIST_MAX,
+    check_name, Chunk, Entry, FileLibrary, Listing, RelPath, View, CHUNK_MAX, LIST_MAX,
 };
 use paapeos_core::model::time::rfc3339;
 use paapeos_core::ports::{ProviderError, ProviderResult};
@@ -488,7 +488,7 @@ impl FileLibrary for Smb {
         Ok(entry_of(path.clone(), &info))
     }
 
-    async fn list(&self, path: &RelPath, offset: usize, limit: usize) -> ProviderResult<Listing> {
+    async fn view(&self, path: &RelPath, view: &View) -> ProviderResult<Listing> {
         if !self.stat(path).await?.is_directory {
             return Err(ProviderError::NotFound(format!(
                 "{ADAPTER}: no such folder"
@@ -537,7 +537,7 @@ impl FileLibrary for Smb {
             .collect();
         Ok(Listing {
             left_out,
-            ..Listing::page(entries, offset, limit, truncated)
+            ..Listing::view(entries, view, truncated)
         })
     }
 

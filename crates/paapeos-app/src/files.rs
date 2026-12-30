@@ -29,7 +29,7 @@ pub use upload::Announced;
 use crate::Service;
 use paapeos_core::files::{
     self, sniff, Content, FileRoot, FileSearch, FileSource, FilesRefusal, FilesRefusalKind,
-    FilesView, Folder, Found, Item, RelPath, CHUNK_MAX, PAGE_DEFAULT, PAGE_MAX, READS_MAX,
+    FilesView, Folder, Found, Item, RelPath, View, CHUNK_MAX, PAGE_DEFAULT, PAGE_MAX, READS_MAX,
     READS_PER_PERSON, READ_IDLE_SECONDS, SEARCH_DEPTH, SEARCH_MAX, SEARCH_SECONDS, SEARCH_VISIT,
     SNIFF_LEN,
 };
@@ -369,10 +369,28 @@ impl Service {
         offset: usize,
         limit: Option<usize>,
     ) -> Result<Folder, FilesRefusal> {
+        let view = View::page(offset, limit.unwrap_or(PAGE_DEFAULT));
+        self.file_view(asker, service, path, view).await
+    }
+
+    /// What `view` asks for of the folder `path` of the caller's source
+    /// `service`: its order and its filter are over the whole folder.
+    ///
+    /// # Errors
+    ///
+    /// As [`Service::file_folder`].
+    pub async fn file_view(
+        &self,
+        asker: &Asker,
+        service: &str,
+        path: &str,
+        mut view: View,
+    ) -> Result<Folder, FilesRefusal> {
         let source = self.file_source(asker, service)?;
         let path = path_of(path)?;
-        let limit = limit.unwrap_or(PAGE_DEFAULT).clamp(1, PAGE_MAX);
-        let listing = timed(self.limit, source.library.list(&path, offset, limit))
+        view.limit = view.limit.clamp(1, PAGE_MAX);
+        let offset = view.offset;
+        let listing = timed(self.limit, source.library.view(&path, &view))
             .await
             .map_err(|error| failed(&error))?;
         Ok(Folder {

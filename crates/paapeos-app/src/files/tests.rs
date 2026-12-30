@@ -4,7 +4,7 @@
 
 use super::*;
 use paapeos_core::credentials::ActorKind;
-use paapeos_core::files::{Chunk, Entry, FileLibrary, Holder, Listing};
+use paapeos_core::files::{Chunk, Entry, FileLibrary, Holder, Listing, View};
 use paapeos_core::model::{Principal, Role};
 use paapeos_core::people::OwnGrant;
 use paapeos_core::ports::Providers;
@@ -67,7 +67,7 @@ impl FileLibrary for Memory {
         Err(ProviderError::NotFound("memory: no such entry".into()))
     }
 
-    async fn list(&self, path: &RelPath, offset: usize, limit: usize) -> ProviderResult<Listing> {
+    async fn view(&self, path: &RelPath, view: &View) -> ProviderResult<Listing> {
         self.check()?;
         if !self.is_folder(path) {
             return Err(ProviderError::NotFound("memory: no such folder".into()));
@@ -88,7 +88,7 @@ impl FileLibrary for Memory {
             let child = path.join(&name).unwrap();
             entries.push(self.item(&child).await?);
         }
-        Ok(Listing::page(entries, offset, limit, false))
+        Ok(Listing::view(entries, view, false))
     }
 
     async fn read(&self, path: &RelPath, offset: u64, length: usize) -> ProviderResult<Chunk> {

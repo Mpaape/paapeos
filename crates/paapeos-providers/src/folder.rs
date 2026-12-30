@@ -16,7 +16,7 @@
 use async_trait::async_trait;
 use cap_std::fs::{Dir, Metadata};
 use paapeos_core::files::{
-    check_name, Chunk, Entry, FileLibrary, Listing, RelPath, CHUNK_MAX, LIST_MAX,
+    check_name, Chunk, Entry, FileLibrary, Listing, RelPath, View, CHUNK_MAX, LIST_MAX,
 };
 use paapeos_core::model::time::rfc3339;
 use paapeos_core::ports::{ProviderError, ProviderResult};
@@ -150,8 +150,8 @@ impl FileLibrary for Folder {
         .await
     }
 
-    async fn list(&self, path: &RelPath, offset: usize, limit: usize) -> ProviderResult<Listing> {
-        let path = path.clone();
+    async fn view(&self, path: &RelPath, view: &View) -> ProviderResult<Listing> {
+        let (path, view) = (path.clone(), *view);
         self.blocking(move |root| {
             let folder = root.open_dir(local(&path)?).map_err(|e| io_error(&e))?;
             let read = folder.entries().map_err(|e| io_error(&e))?;
@@ -185,7 +185,7 @@ impl FileLibrary for Folder {
             }
             Ok(Listing {
                 left_out,
-                ..Listing::page(entries, offset, limit, truncated)
+                ..Listing::view(entries, &view, truncated)
             })
         })
         .await

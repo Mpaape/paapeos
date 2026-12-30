@@ -23,7 +23,8 @@ use axum::{Extension, Json};
 use paapeos_app::files::OpenFile;
 use paapeos_app::screens::files as screens;
 use paapeos_core::files::{
-    content_disposition, FilesRefusal, FilesRefusalKind, MediaKind, CHUNK_MAX, DOWNLOAD_TYPE,
+    content_disposition, FilesRefusal, FilesRefusalKind, MediaKind, Only, SortBy, CHUNK_MAX,
+    DOWNLOAD_TYPE, PAGE_DEFAULT,
 };
 use serde::Deserialize;
 
@@ -119,11 +120,18 @@ pub(crate) struct FolderQuery {
     #[serde(default)]
     limit: Option<usize>,
     #[serde(default)]
+    sort: SortBy,
+    /// `desc`: from the last to the first.
+    #[serde(default)]
+    dir: Option<String>,
+    #[serde(default)]
+    only: Option<Only>,
+    #[serde(default)]
     view: Option<String>,
 }
 
-/// `GET /api/v1/files/{source}?path=`: one page of a folder; `&view=ui`
-/// for a screen.
+/// `GET /api/v1/files/{source}?path=`: one page of a folder, in the order
+/// and of the kind asked for; `&view=ui` for a screen.
 pub(crate) async fn folder(
     State(state): State<Shared>,
     Extension(caller): Extension<Caller>,
@@ -132,9 +140,16 @@ pub(crate) async fn folder(
     Query(query): Query<FolderQuery>,
 ) -> Response {
     let asker = caller.asker();
+    let asked = paapeos_core::files::View {
+        offset: query.offset,
+        limit: query.limit.unwrap_or(PAGE_DEFAULT),
+        sort: query.sort,
+        descending: query.dir.as_deref() == Some("desc"),
+        only: query.only,
+    };
     match state
         .service
-        .file_folder(&asker, &source, &query.path, query.offset, query.limit)
+        .file_view(&asker, &source, &query.path, asked)
         .await
     {
         Ok(folder) if query.view.as_deref() == Some("ui") => {
