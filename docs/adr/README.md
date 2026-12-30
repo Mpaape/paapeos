@@ -78,9 +78,10 @@ a new status.
 | [85](0085-forward-authentication.md) | One sign-in for the applications behind the reverse proxy | 2026-12-23 | Proposed |
 | [86](0086-signing-in-without-a-token.md) | Signing in without a token: the verification code, the server's own approval, and what a device may be given | 2026-12-24 | Accepted |
 | [87](0087-the-screen-language-of-an-app.md) | One screen language for apps: places, fields and marks | 2026-12-23 | Proposed; amended by 88 |
-| [88](0088-one-figure-a-screen.md) | One figure a screen: the server reads what a screen holds and draws it | 2026-12-24 | Proposed |
+| [88](0088-one-figure-a-screen.md) | One figure a screen: the server reads what a screen holds and draws it | 2026-12-24 | Proposed; amended by 92 |
 | [89](0089-a-name-and-a-password.md) | A user signs in with a name and a password | 2026-12-25 | Accepted |
 | [90](0090-a-second-factor.md) | A second factor, from an authenticator app | 2026-12-25 | Accepted |
+| [92](0092-one-place-each.md) | One place each: the shell shows the places of the system | 2026-12-30 | Proposed |
 
 ## Writing a new record
 

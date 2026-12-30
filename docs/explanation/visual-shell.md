@@ -1,7 +1,7 @@
 # The visual shell
 
 The visual shell is paapeOS's desktop and phone: a home screen of groups, a
-dock, windows, a launcher, search, a Services explorer, a notification
+dock, windows, a launcher, search, a folder of the tools, a notification
 centre and Settings. It is the fifth step of the roadmap, decided in
 [ADR 27](../adr/0027-visual-shell.md), and it is off by default:
 
@@ -74,12 +74,13 @@ Little information per screen, more one layer at a time:
   that grows from its tile, with its apps: at most eight, then "See all". A
   group of one app opens the app. Back, or Esc, goes from the app to its group,
   and from the group to the home.
-- **Groups are the sections** the server announces. A section holds its own
-  screen (the module, or a declared section's apps), the services of the
-  registry that feed it, the web apps of that category and the apps
-  installed into it. The overview, the apps and the services sections are
-  parts of the shell instead: the state of the system, "All apps" and the
-  Services explorer.
+- **Groups are the sections** the server announces, what is used every day
+  first and then the system. A section holds its own screen (the module, or a
+  declared section's apps) and the apps installed into it; one that would only
+  name its one app is that app. The programs behind it are among the tools,
+  and what fails there still marks the group. The overview, the apps and the
+  services sections are parts of the shell instead: the state of the system,
+  "All apps" and the tools. The four sections of the network are one group.
 - **"All apps"** covers the whole screen, over the wallpaper blurred: what is
   used every day, the system, and at its end the folder of the tools, each with
   its mark. The folder opens in its own place, with the programs behind the
@@ -89,7 +90,8 @@ Little information per screen, more one layer at a time:
   The search shows the best result first, then apps, actions, places inside
   other places, machines and storage pools. On a computer the bar and the dock
   stay at hand and a click between the icons closes it; on a phone the search
-  and the way out are at the foot.
+  and the way out are at the foot. What stands on which shelf is told in
+  [Where a thing stands](#where-a-thing-stands).
 - **Search** (the magnifier, Ctrl K or `/`) finds apps, machines, storage
   pools, groups and actions: three of a kind, at most eight rows, the best
   already chosen. A row has its small dial or its sign, its name and where it
@@ -182,15 +184,69 @@ the module that shows it, an app's event to the app's section, and a notice
 that names a place to that place.
 
 An app with an interface of its own (a service of the registry with an
-address, a web app) opens that interface in a new tab. The lab topology
-opens in a window, as its tables of links and devices; its diagram is on
-the classic page.
+address, a web app) opens that interface in a new tab.
 
-The Services explorer lists the services of the registry, by function (the
-sections their data shows in) or by the machine they run on, as icons or a
-list. The sheet of one service says only what the API knows: whether it
-answers, where it runs and where its data shows. What a service needs, and
-what uses it, are not known to the registry, so the shell does not say.
+The folder of the tools lists the services of the registry and the links, by
+function (the sections their data shows in) or by the machine they run on, as
+icons or a list. The sheet of one service says only what the API knows:
+whether it answers, where it runs and where its data shows. What a service
+needs, and what uses it, are not known to the registry, so the shell does not
+say.
+
+## Where a thing stands
+
+An icon is a place of the system ([ADR 92](../adr/0092-one-place-each.md)). The
+rule is by kind:
+
+| What it is | Where it stands |
+|---|---|
+| Media, code, a section you declared, an installed app | Every day |
+| The network, storage, security, the vault, agents, models, tasks, updates, settings | System |
+| A service of the registry, a link, an address that a cluster has | Tools, in one folder |
+| A source of files | A folder inside the section `files` |
+| Films and series, requests | Inside the media |
+| Devices, approving a device | Inside the settings |
+
+A link with the address or the name of a service is that service, and is told
+once. The search finds everything, with the place it is in.
+
+To move one, write `place` on the [service](../reference/configuration.md#services)
+or on the [link](../reference/configuration.md#apps), or choose it in Settings >
+Services:
+
+```toml
+[[services]]
+id = "films"
+adapter = "plex"
+url = "http://192.0.2.20:32400"
+place = "everyday"   # or system, tools, hidden
+```
+
+What you arranged by hand on your home screen stays where you put it.
+
+## The network
+
+One window with five tabs: the map, the machines, the addresses, the
+connection and the alerts. `/infra/topology`, `/infra`, `/network`,
+`/networking` and `/monitoring` are their pages, with the same tabs.
+
+The map draws what paapeOS already knows: the inventory, the machines of the
+pool, those a monitoring service or a cluster reports, and on each what runs
+there. It goes from the internet to the router, to what joins the cables, to
+the machines.
+
+| On the map | Where it comes from |
+|---|---|
+| The router | A machine of the inventory with a `role` that says router, gateway or firewall, or a service with a firewall |
+| A switch, a wireless point | The `role` of a machine of the inventory |
+| A cable | `[[topology.links]]`, or a neighbour reported by LLDP |
+| Wi-Fi | A cable whose `label` says Wi-Fi or a frequency, or one that starts at a wireless point |
+| What runs on a machine | `runs_on` of a service, or the address it answers at; `runs` of the inventory |
+| Other devices | The DHCP leases of no known machine |
+
+A dashed line is a machine whose cable nobody told. The list behind the map
+ends with what is missing, and with nothing connected the screen says what to
+connect first. See [the topology in the configuration](../reference/configuration.md#topologylinks).
 
 ## Settings and the theme editor
 
@@ -214,7 +270,7 @@ reorder it or to another page; drag an app into a group, into the dock or
 out of it. Every move can also be made from the icon's menu (Shift F10, or
 a right click), so the keyboard and a screen reader reach all of it. "New
 group" adds a group of your own, its name is edited in place, "−" hides an
-app from the home screen (it stays in All apps), and Done or Esc leaves.
+app from the home screen (the search still finds it), and Done or Esc leaves.
 
 Each change is kept at once on the server, for you alone, and the server
 draws the home again; the core keeps the limits (six groups a page, four
@@ -385,8 +441,8 @@ sign in with. CI walks the shell in Chrome on the same lab, at a desktop's
 and a phone's size, in light and dark (`crates/paaped/tests/shell_browser.rs`):
 the home screen and the dock's tooltip, a group, search, edit mode, every
 part of Settings, the window of every module and section All apps lists,
-the lab topology, All apps, the ring and the state, notifications, the system menu, the
-Services explorer and a service's sheet; the code that enrols a phone, a
+the tabs of the network and its map, All apps, the ring and the state, notifications, the system menu, the
+folder of the tools and a service's sheet; the code that enrols a phone, a
 form's headings, a window read again and a form left alone, a network
 action's question, a finished task's notice, and the page as the desktop
 application opens it, with a bearer credential and no cookie. It fails on a console
