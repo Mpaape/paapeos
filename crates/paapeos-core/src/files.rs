@@ -1,5 +1,4 @@
-//! Files (ADR 36): each person's folders and the folders shared with them,
-//! read only.
+//! Files (ADR 36): each person's folders and the folders shared with them.
 //!
 //! A **source** is a service with the capability `files`: a folder of a
 //! machine, a share of a storage box. It belongs to one person
@@ -10,17 +9,27 @@
 //! [`Own::Files`](crate::people::Own::Files)), whatever their role.
 //!
 //! The port, [`FileLibrary`], only reads: what an entry is, one page of a
-//! folder, one piece of a file. Every path it receives is a [`RelPath`],
-//! checked when it was made. Nothing here names a product, a protocol or
+//! folder, one piece of a file. What changes a source is another port,
+//! [`FileEditor`], which a source has only when the operator said who may
+//! write (ADR 93). Every path they receive is a [`RelPath`], checked when it
+//! was made. Nothing here names a product, a protocol or
 //! the path syntax of a system.
 
 mod path;
 mod sniff;
+mod write;
 
 pub use path::{check_name, PathError, RelPath, DEPTH_MAX, NAME_MAX, PATH_MAX};
 pub use sniff::{
     content_disposition, display_name, sent_kind, sniff, Inline, MediaKind, Served, DOWNLOAD_TYPE,
     INLINE, SNIFF_LEN,
+};
+pub use write::{
+    check_new_name, is_own, numbered, CopyProgress, FileEditor, FileRight, IfExists, Placed,
+    Recent, RecentAct, Recents, Trash, Trashed, Upload, Uploads, WriteError, WriteResult, Writing,
+    ACTION_PART_MAX, COPY_ENTRIES, NUMBERS_MAX, OWN_FOLDER, PART_MAX, PIECE_MAX, RECENT_DEFAULT,
+    RECENT_MAX, TRASH_DAYS, UPLOADS_PER_PERSON, UPLOAD_DAYS, UPLOAD_MAX, WRITES_MAX,
+    WRITES_PER_PERSON,
 };
 
 use crate::ports::ProviderResult;
@@ -134,12 +143,22 @@ pub struct Listing {
     /// Whether the folder holds more than [`LIST_MAX`] entries and was read
     /// only that far.
     pub truncated: bool,
+    /// How many entries are there and not shown: a name no path may hold, a
+    /// link that leads out of the source.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub left_out: usize,
+}
+
+#[allow(clippy::trivially_copy_pass_by_ref)]
+fn is_zero(number: &usize) -> bool {
+    *number == 0
 }
 
 impl Listing {
     /// The page from `offset` of at most `limit` entries of `entries`,
     /// sorted folders first, then by name (ignoring case, then exactly), so
-    /// that pages are stable whatever order a source lists in.
+    /// that pages are stable whatever order a source lists in. The folder
+    /// paapeOS keeps for itself ([`OWN_FOLDER`]) is never among them.
     ///
     /// ```
     /// use paapeos_core::files::{Entry, Listing, RelPath};
@@ -152,6 +171,7 @@ impl Listing {
     /// ```
     #[must_use]
     pub fn page(mut entries: Vec<Entry>, offset: usize, limit: usize, truncated: bool) -> Listing {
+        entries.retain(|entry| !is_own(&entry.name));
         entries.sort_by(|a, b| {
             b.is_folder()
                 .cmp(&a.is_folder())
@@ -167,6 +187,7 @@ impl Listing {
                 .collect(),
             total,
             truncated,
+            left_out: 0,
         }
     }
 }
@@ -274,6 +295,8 @@ pub struct FileSource {
     pub holder: Holder,
     /// The source.
     pub library: Arc<dyn FileLibrary>,
+    /// What changes it and who may; `None` while it is read only.
+    pub writing: Option<Writing>,
 }
 
 impl std::fmt::Debug for FileSource {
@@ -315,6 +338,10 @@ pub struct FileRoot {
     /// Whether it is shared with others; the caller's own otherwise. Who
     /// else reads it is never said.
     pub shared: bool,
+    /// What the caller may do here besides reading; nothing while the
+    /// source is read only for them (ADR 93).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub rights: Vec<FileRight>,
     /// The root as it answered now, or why it did not.
     pub top: Section<Entry>,
 }
@@ -438,6 +465,7 @@ mod tests {
                 entries: vec![Entry::folder(RelPath::parse("a").unwrap(), None)],
                 total: 2,
                 truncated: false,
+                left_out: 0,
             },
         };
         assert_eq!(folder.next(), Some(1));
@@ -482,6 +510,21 @@ pub enum FilesRefusalKind {
     TooMany,
     /// The source did not answer, or failed.
     Failed,
+    /// The source is read only for the caller, or that much is not theirs
+    /// to do: the operator's configuration says who writes.
+    ReadOnly,
+    /// The storage itself refused to write: the account paapeOS uses there
+    /// may only read.
+    StorageReadOnly,
+    /// Something is there already under that name.
+    Exists,
+    /// The part of an upload does not start where the last one ended, or
+    /// another part is being written; the upload says where to go on.
+    OutOfStep,
+    /// The storage has no room left.
+    Full,
+    /// No small picture is made of such a file.
+    NoPicture,
     /// A kind this build does not know, sent by a newer server.
     #[serde(other)]
     Unknown,

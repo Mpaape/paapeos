@@ -449,6 +449,27 @@ impl ServiceEntry {
         Ok(Some(texts))
     }
 
+    /// The option `key` as a table whose values are lists of strings, or
+    /// `None` when it is not set.
+    ///
+    /// # Errors
+    ///
+    /// [`OptionError::WrongType`] when it is set to something else.
+    pub fn string_lists(
+        &self,
+        key: &str,
+    ) -> Result<Option<BTreeMap<String, Vec<String>>>, OptionError> {
+        self.options
+            .get(key)
+            .map(|value| {
+                value
+                    .clone()
+                    .try_into()
+                    .map_err(|_| self.wrong(key, "a table of lists of strings"))
+            })
+            .transpose()
+    }
+
     /// The option keys that are not in `known`, the keys an adapter accepts.
     #[must_use]
     pub fn unknown_options(&self, known: &[&str]) -> Vec<String> {
