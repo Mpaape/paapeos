@@ -1289,7 +1289,141 @@ pub enum FilesCommand {
         /// Overwrite the output file when it exists.
         #[arg(long)]
         force: bool,
+        /// Only from this byte on.
+        #[arg(long, value_name = "BYTES")]
+        offset: Option<u64>,
+        /// Only this many bytes.
+        #[arg(long, value_name = "BYTES")]
+        length: Option<u64>,
     },
+    /// Send a file, in parts: it goes on by itself after the connection
+    /// falls, and with --resume after the command was stopped.
+    Put {
+        /// The file on this computer.
+        file: std::path::PathBuf,
+        /// `source:path/to/file`, or `source:folder/` to keep its name.
+        to: String,
+        /// What to do when the name is taken.
+        #[arg(long, value_enum, default_value_t = Taken::Refuse)]
+        if_exists: Taken,
+        /// Go on with the upload of this place that stopped half way.
+        #[arg(long)]
+        resume: bool,
+    },
+    /// Your uploads to a source that did not end.
+    Uploads {
+        /// The source.
+        source: String,
+        /// Drop this one, by its id.
+        #[arg(long, value_name = "ID")]
+        cancel: Option<String>,
+    },
+    /// Make a folder, whose parent is there.
+    Mkdir {
+        /// `source:path/to/new-folder`.
+        place: String,
+    },
+    /// Give a file or a folder another name.
+    Rename {
+        /// `source:path/to/it`.
+        place: String,
+        /// Its new name.
+        name: String,
+        /// What to do when the name is taken.
+        #[arg(long, value_enum, default_value_t = Taken::Refuse)]
+        if_exists: Taken,
+    },
+    /// Move a file or a folder into another folder, of any source.
+    Mv {
+        /// `source:path/to/it`.
+        place: String,
+        /// The folder it goes into: `source` or `source:folder`.
+        to: String,
+        /// What to do when the name is taken.
+        #[arg(long, value_enum, default_value_t = Taken::Refuse)]
+        if_exists: Taken,
+    },
+    /// Copy a file, or a folder with all it holds, into another folder, of
+    /// any source.
+    Cp {
+        /// `source:path/to/it`.
+        place: String,
+        /// The folder it goes into: `source` or `source:folder`.
+        to: String,
+        /// What to do when the name is taken.
+        #[arg(long, value_enum, default_value_t = Taken::Refuse)]
+        if_exists: Taken,
+    },
+    /// Stop a copy that goes on, by the operation it printed.
+    Stop {
+        /// The operation.
+        operation: String,
+    },
+    /// Send a file or a folder to the trash of its source, where it stays
+    /// for 30 days.
+    Rm {
+        /// `source:path/to/it`.
+        place: String,
+        /// Do not ask.
+        #[arg(long)]
+        yes: bool,
+    },
+    /// What the trash of a source holds, the newest first.
+    Trash {
+        /// The source.
+        source: String,
+        /// The first entry of the page.
+        #[arg(long, default_value_t = 0)]
+        offset: usize,
+    },
+    /// Take something back from the trash to where it was.
+    Restore {
+        /// The source.
+        source: String,
+        /// Its id, as `paapeos files trash` lists it.
+        id: String,
+        /// What to do when the name is taken.
+        #[arg(long, value_enum, default_value_t = Taken::Refuse)]
+        if_exists: Taken,
+    },
+    /// Erase what is in the trash for good: one thing, or all of it.
+    Erase {
+        /// The source.
+        source: String,
+        /// Its id; everything in the trash of the source when absent.
+        id: Option<String>,
+        /// Do not ask.
+        #[arg(long)]
+        yes: bool,
+    },
+    /// What you last did with your files through paapeOS.
+    Recent {
+        /// How many, at most.
+        #[arg(long, default_value_t = 50)]
+        limit: usize,
+    },
+    /// Save a small picture of a picture, made by the server.
+    Thumb {
+        /// `source:path/to/picture`.
+        place: String,
+        /// Where to write it; never over a file that is there.
+        #[arg(short, long)]
+        output: std::path::PathBuf,
+        /// About how many pixels its longest side has.
+        #[arg(long, default_value_t = 320)]
+        size: u32,
+    },
+}
+
+/// What a name that is taken does.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, clap::ValueEnum)]
+pub enum Taken {
+    /// Nothing is done, and the command says so.
+    Refuse,
+    /// The new one takes the next free name.
+    KeepBoth,
+    /// What is there goes to the trash.
+    Replace,
 }
 
 /// What `paapeos messages` does.

@@ -630,6 +630,8 @@ jobs:
             valid users = paapeos-test
             # The test writes on the disk too, as another user.
             force user = root
+            force create mode = 0666
+            force directory mode = 0777
           CONF
           # A second smbd that speaks only SMB 2, on port 446, with state of
           # its own: the adapter must refuse it before it signs in.

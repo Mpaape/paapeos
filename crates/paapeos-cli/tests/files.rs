@@ -10,7 +10,7 @@ use paapeos_cli::commands::execute;
 use paapeos_cli::config::{Environment, Settings, UserConfig};
 use paapeos_cli::CliError;
 use paapeos_core::config::Config;
-use paapeos_core::files::{FileSource, Holder};
+use paapeos_core::files::{FileRight, FileSource, Holder, Writing};
 use paapeos_core::presentation::i18n::I18n;
 use paapeos_providers::files_contract;
 use paapeos_providers::folder::Folder;
@@ -46,18 +46,25 @@ async fn serve(dir: &Path) -> String {
         hash_token(ROOT)
     );
     let settings: AuthSettings = toml::from_str(&raw).unwrap();
+    let ana = Arc::new(Folder::new(ana));
+    let writing = Writing {
+        editor: ana.clone(),
+        people: [("ana".to_string(), FileRight::ALL.into_iter().collect())].into(),
+        programs: std::collections::BTreeMap::new(),
+    };
     let providers = Providers {
         files: vec![FileSource {
             service: "ana-files".into(),
             name: "Ana".into(),
             holder: Holder::Person("ana".into()),
-            library: Arc::new(Folder::new(ana)),
-            writing: None,
+            library: ana,
+            writing: Some(writing),
         }],
         ..Providers::default()
     };
     let store = Arc::new(MemoryStore::default());
-    let service = Service::new(providers, Vec::new(), Duration::from_secs(5));
+    let service =
+        Service::new(providers, Vec::new(), Duration::from_secs(5)).with_state(store.clone());
     let app = router(AppState {
         service: Arc::new(service),
         adapters: Vec::new(),
@@ -285,4 +292,71 @@ async fn a_failed_download_leaves_the_file_that_was_there() {
         .filter(|entry| entry.file_name().to_string_lossy().ends_with(".part"))
         .collect();
     assert!(beside.is_empty(), "a partial file was left");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_person_sends_moves_and_throws_away_and_takes_back() {
+    let files = tempfile::TempDir::with_prefix("paapeos-cli-files-").unwrap();
+    let dir = scratch(&files, "writes");
+    let url = serve(&dir).await;
+    let config = dir.join("config.toml");
+    let act = |args: &'static [&'static str]| {
+        let (url, config) = (url.clone(), config.clone());
+        async move { run(&url, ANA, args, &config).await }
+    };
+    // Larger than one part.
+    let whole: Vec<u8> = (0..9_000_000u32).map(|i| (i % 249) as u8).collect();
+    let local = dir.join("film.bin");
+    std::fs::write(&local, &whole).unwrap();
+    let local = local.to_str().unwrap();
+    let put = ["files", "put", local, "ana-files:docs/"];
+    let sent = run(&url, ANA, &put, &config).await.unwrap();
+    assert!(sent.contains("ana-files:docs/film.bin"), "{sent}");
+    // The name is taken: nothing is sent, unless it is said what to do.
+    assert!(run(&url, ANA, &put, &config).await.is_err());
+    let nothing = run(&url, ANA, &[&put[..], &["--resume"]].concat(), &config).await;
+    assert_eq!(nothing.unwrap_err().exit_code(), 2);
+    let waiting = act(&["--json", "files", "uploads", "ana-files"]).await;
+    assert!(waiting.unwrap().contains("[]"));
+
+    act(&["files", "mkdir", "ana-files:films"]).await.unwrap();
+    let moved = act(&["files", "mv", "ana-files:docs/film.bin", "ana-files:films"])
+        .await
+        .unwrap();
+    assert!(moved.contains("films/film.bin"), "{moved}");
+    let copied = act(&["files", "cp", "ana-files:films", "ana-files:docs"])
+        .await
+        .unwrap();
+    assert!(copied.contains("docs/films"), "{copied}");
+    let named = act(&["files", "rename", "ana-files:docs/films", "seen"]).await;
+    assert!(named.unwrap().contains("docs/seen"));
+
+    // It asks before the trash; without a terminal it needs --yes.
+    let asked = act(&["files", "rm", "ana-files:films"]).await;
+    assert_eq!(asked.unwrap_err().exit_code(), 2);
+    act(&["files", "rm", "ana-files:films", "--yes"])
+        .await
+        .unwrap();
+    let trash = act(&["--json", "files", "trash", "ana-files"])
+        .await
+        .unwrap();
+    let trash: serde_json::Value = serde_json::from_str(&trash).unwrap();
+    let id = trash["trashed"][0]["id"].as_str().unwrap();
+    run(&url, ANA, &["files", "restore", "ana-files", id], &config)
+        .await
+        .unwrap();
+
+    let out = dir.join("part.bin");
+    let get = [
+        "files",
+        "get",
+        "ana-files:films/film.bin",
+        "--offset",
+        "100",
+    ];
+    let get = [&get[..], &["--length", "300", "-o", out.to_str().unwrap()]].concat();
+    run(&url, ANA, &get, &config).await.unwrap();
+    assert_eq!(std::fs::read(&out).unwrap(), whole[100..400]);
+    let recent = act(&["files", "recent"]).await.unwrap();
+    assert!(recent.contains("restored"), "{recent}");
 }
