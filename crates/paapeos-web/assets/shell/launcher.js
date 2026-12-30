@@ -86,7 +86,8 @@
         const [best, ...rest] = all;
         const of = (title, list, draw, cls) => list.length ? h('section', { 'aria-label': title }, h('h3', {}, title), h('div', { class: cls || null }, list.map(draw))) : null;
         const kind = (k, most) => rest.filter(e => e.kind === k).slice(0, most);
-        const inside = e => 'in' in e.el.dataset, apps = rest.filter(e => e.kind === 'app');
+        /* what has no icon here is a part of a place that has one */
+        const here = new Set($$('.shelves [data-key]', el).map(one => one.dataset.key)), inside = e => !here.has(e.key), apps = rest.filter(e => e.kind === 'app');
         const first = runs(h('button', { class: 'lp-best', type: 'button' }, iconOf(best),
           h('span', { class: 'lp-t' }, h('small', {}, T.best), h('b', {}, lit(best.name, words)), best.where ? h('em', {}, best.where) : null), h('kbd', { 'aria-hidden': 'true' }, 'Enter')), best);
         const left = [first, of(T.kind_app, apps.filter(e => !inside(e)).slice(0, 10), tile(words), 'lp-tiles'), of(T.kind_action, kind('action', 4), row(words))];

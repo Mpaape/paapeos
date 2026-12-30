@@ -39,7 +39,7 @@ fn shelf(tx: &Tx<'_>, home: &Home, shelf: Shelf, last: &Html) -> Html {
             section class="shelf" data-shelf=(shelf.slug()) aria-label=(name) {
                 h3 { (name) }
                 div class="grid" {
-                    @for item in places { (place(tx, item, "gi")) }
+                    @for item in places { (place(tx, home, item, "gi")) }
                     (last)
                 }
             }

@@ -198,15 +198,15 @@ pub(super) fn state_label(tx: &Tx<'_>, mark: Option<Health>) -> String {
 
 /// One app as a link: its small dial or its icon, and its name.
 pub(super) fn app(tx: &Tx<'_>, home: &Home, item: &Item, class: &str) -> Html {
-    link(tx, item, class, &icon(home, item))
+    link(tx, home, item, class, &icon(home, item))
 }
 
 /// One place of the launcher as a link: always its icon, and its name.
-pub(super) fn place(tx: &Tx<'_>, item: &Item, class: &str) -> Html {
-    link(tx, item, class, &tile(&item.icon))
+pub(super) fn place(tx: &Tx<'_>, home: &Home, item: &Item, class: &str) -> Html {
+    link(tx, home, item, class, &tile(&item.icon))
 }
 
-fn link(tx: &Tx<'_>, item: &Item, class: &str, icon: &Html) -> Html {
+fn link(tx: &Tx<'_>, home: &Home, item: &Item, class: &str, icon: &Html) -> Html {
     let (link, outside) = href(&item.open);
     let mark = super::home::worst(item.health.into_iter());
     let signed = item.sign_in.as_ref().map(|seen| {

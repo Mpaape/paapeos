@@ -2,7 +2,7 @@
    computer and under the thumb on a phone. The controls are GlassKit's (glasskit/), told here the colours of the theme
    by the tokens it offers. Nothing here blurs what is behind while it is drawn: the ground is a picture blurred
    beforehand, or the wallpaper with one filter that does not change, so every browser shows the same. */
-.lpw{position:absolute;inset:0;display:flex;flex-direction:column;align-items:center;padding-top:70px;overflow:hidden;isolation:isolate;color:var(--ink);animation:lp-in .34s var(--folha) backwards;
+.lpw{position:absolute;inset:0;display:flex;flex-direction:column;align-items:center;padding-top:70px;overflow:hidden;overflow:clip;isolation:isolate;color:var(--ink);animation:lp-in .34s var(--folha) backwards;
   --edge-l:255 255 255;--shade:4 2 14;
   /* a piece of glass on the ground: its body, and the light on its edge */
   --body:linear-gradient(180deg,rgb(var(--edge-l)/.19),rgb(var(--edge-l)/.07));
