@@ -1254,6 +1254,8 @@ input[type=color]{width:52px;height:44px;border-radius:calc(10px*var(--r,1));bac
 .mapp .place>.pf>.pact:last-child{padding:12px 24px 24px 92px}
 .mapp:has(>.wb>.place>.pf>.pbar)>.pe{padding:0 0 calc(8px + env(safe-area-inset-bottom)) 12px}
 .mapp .pf>.pbar{padding-left:72px}
+/* four places beside the way back, on the narrowest telephones */
+@media(max-width:350px){.mapp .pf>.pbar:has(button:nth-child(4)) button{padding-inline:1px;font-size:11px}}
 #os.keys .mapp>.pe{display:none}
 /* the figure is the night's: a light theme keeps its action's colour here, and nothing else */
 #os[data-base="light"] .fw{color-scheme:dark;--bg:#08070f;--surf:11 10 24;--ink:#f0f4ff;--ink2:#b4bfe6;--ink2s:#b4bfe6;--link:#27e3ff;--focus:#27e3ff;--acc-hi:#27e3ff;--acc-text:#ff8dc2;--fill:rgb(255 255 255/.09);--fill2:rgb(255 255 255/.4);--hover:rgb(255 255 255/.08);
