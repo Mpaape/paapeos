@@ -64,7 +64,7 @@
     /* an app stands as on its shelf, and goes where it goes from there */
     const tile = words => entry => {
       const one = entry.el.cloneNode(true);
-      one.className = 'gi mini';
+      one.className = 'gi lpm';
       one.querySelector('.nm').replaceChildren(...lit(entry.name, words));
       if (one.matches('button')) { one.removeAttribute('aria-expanded'); one.removeAttribute('aria-controls'); runs(one, entry); }
       return one;

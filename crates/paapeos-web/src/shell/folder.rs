@@ -143,7 +143,7 @@ pub(super) fn band(tx: &Tx<'_>, input: &PageInput<'_>) -> Html {
                     @if !tools.is_empty() {
                         section aria-label=(tx.t(one.name())) {
                             h5 { (tx.t(one.name())) }
-                            div { @for item in tools { (place(tx, item, "gi mini")) } }
+                            div { @for item in tools { (place(tx, item, "gi lpm")) } }
                         }
                     }
                 }

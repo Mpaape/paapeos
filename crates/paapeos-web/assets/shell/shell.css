@@ -114,7 +114,7 @@ template{display:none}
 .t-prometheus{--g1:#3d1c14;--g2:#1c0d0b;--m:62%}.t-prowlarr{--g1:#40281a;--g2:#1c120c;--m:68%}.t-qbittorrent{--g1:#e6f1ff;--g2:#b4cff2;--m:70%}
 .t-radarr{--g1:#3a3320;--g2:#1a1710;--m:62%}.t-seerr{--g1:#2b2350;--g2:#141030;--m:66%}.t-sonarr{--g1:#e9f6ff;--g2:#b9d9ee;--m:70%}
 .t-traefik-proxy{--g1:#e6f8fb;--g2:#b4dde6;--m:66%}.t-vaultwarden{--g1:#e9eefc;--g2:#b9c5ea;--m:62%}
-.ic.sys svg{width:62%;height:62%}.ic.sys .fg{width:107%;height:107%}
+.ic.sys svg{width:78%;height:78%}.ic.sys .fg{width:107%;height:107%}
 /* a figure of the family: the front, what is behind it, a hole, a line of light and a line cut in the front */
 .fg .f{fill:#f8f9ff}.fg .b{fill:#fff;opacity:.44}.fg .d{fill:rgb(12 8 30/.62)}
 .fg .s{fill:none;stroke:#fff;stroke-width:3.2;stroke-linecap:round;stroke-linejoin:round}.fg .t{fill:none;stroke:rgb(12 8 30/.64);stroke-width:2.8;stroke-linecap:round;stroke-linejoin:round}
@@ -131,7 +131,6 @@ template{display:none}
 .g-security{--g1:#b5ee4a;--g2:#3f9a12}.g-settings{--g1:#9aa0b8;--g2:#484c63}.g-shopping{--g1:#ff5aa8;--g2:#c4126b}
 .g-storage{--g1:#a9b6d8;--g2:#56648f}.g-study{--g1:#3be6d2;--g2:#078a9a}.g-target{--g1:#ffc246;--g2:#f0671a}
 .g-updates{--g1:#55ecc0;--g2:#0a9a78}.g-vault{--g1:#ffe066;--g2:#d6920a}
-/* those that have a glyph and no figure yet */
 .g-infra{--g1:#a7b4c0;--g2:#5a6672}.g-monitoring{--g1:#ffcb5c;--g2:#d9820a}.g-networking{--g1:#6fc0ff;--g2:#2560d0}.g-services{--g1:#6cc7ff;--g2:#2a86d8}
 .g-overview{--g1:#6fdab0;--g2:#14866a}.g-smart-home{--g1:#ffb36b;--g2:#d96a0a}.g-news{--g1:#ff9e7a;--g2:#c2452f}.g-studio{--g1:#ff9ad5;--g2:#c2378f}
 .g-people{--g1:#8fb6ff;--g2:#3b5fd0}.g-sign-out{--g1:#9aa7b3;--g2:#5a6672}.g-app,.g-neutral,.g-group{--g1:#9aa7b3;--g2:#5a6672}
