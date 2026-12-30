@@ -154,6 +154,11 @@ pub fn reads_roster(tx: &Texts<'_>) -> bool {
 /// What every part starts with: why the overlay is not applied, or that
 /// changes are off.
 fn header(tx: &Texts<'_>, basis: &Basis<'_>) -> Vec<Block> {
+    header_saying(tx, basis, true)
+}
+
+/// [`header`]; `each` setting left out is told there, or listed after it.
+fn header_saying(tx: &Texts<'_>, basis: &Basis<'_>, each: bool) -> Vec<Block> {
     let mut blocks = Vec::new();
     if let Some(why) = basis.ignored {
         blocks.push(Block::Notice {
@@ -172,7 +177,7 @@ fn header(tx: &Texts<'_>, basis: &Basis<'_>) -> Vec<Block> {
             code: Some("[settings]\nenabled = true".into()),
         });
     }
-    blocks.extend(file::unfit(tx, basis));
+    blocks.extend(file::unfit(tx, basis, each));
     blocks
 }
 
@@ -254,7 +259,7 @@ fn screen(
 /// The settings' first page: one line per part.
 #[must_use]
 pub fn index(tx: &Texts<'_>, basis: &Basis<'_>) -> Screen {
-    let mut blocks = header(tx, basis);
+    let mut blocks = header_saying(tx, basis, false);
     let rows = SettingsPart::ALL
         .iter()
         // Reports are read by operators alone.

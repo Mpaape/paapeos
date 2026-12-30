@@ -36,11 +36,14 @@ pub(super) fn named(
                 Some(id) if runs(id) => open(one.key.clone(), SettingsPart::Services, Some(id)),
                 _ => Cell::code(one.key.clone()),
             };
-            let mut row = vec![
-                open(one.person.clone(), SettingsPart::People, Some(&one.person)),
-                place,
-                Cell::code(one.written.clone()),
-            ];
+            // The button before what the file says: on a phone the end of a
+            // wide row is out of sight.
+            let mut row = Vec::new();
+            if person.is_none() {
+                let user = one.person.clone();
+                row.push(open(user, SettingsPart::People, Some(&one.person)));
+            }
+            row.push(place);
             if may {
                 row.push(button(
                     tx.t("settings.named.give"),
@@ -51,28 +54,29 @@ pub(super) fn named(
                     ),
                 ));
             }
+            row.push(Cell::code(one.written.clone()));
             row
         })
         .collect();
     if let Some(person) = person.filter(|_| may && found.len() > 1) {
         rows.push(vec![
             Cell::Empty,
-            Cell::Empty,
-            Cell::Empty,
             button(
                 tx.t("settings.named.give_all"),
                 call(PEOPLE_FROM_FILE, version, json!({ "name": person })),
             ),
+            Cell::Empty,
         ]);
     }
-    let mut columns = vec![
-        Column::text(tx.t("settings.name")),
-        Column::text(tx.t("settings.key")),
-        Column::text(tx.t("settings.value_file")),
-    ];
+    let mut columns = Vec::new();
+    if person.is_none() {
+        columns.push(Column::text(tx.t("settings.name")));
+    }
+    columns.push(Column::text(tx.t("settings.key")));
     if may {
         columns.push(Column::text(String::new()));
     }
+    columns.push(Column::text(tx.t("settings.value_file")));
     Some(Block::Table {
         title: tx.t("settings.named.title"),
         note: Some(tx.t("settings.named.note")),
@@ -81,8 +85,9 @@ pub(super) fn named(
     })
 }
 
-/// That some settings made here do not fit the file, on every part.
-pub(super) fn unfit(tx: &Texts<'_>, basis: &Basis<'_>) -> Option<Block> {
+/// That some settings made here do not fit the file, on every part; `each`
+/// with its reason where no list of them follows.
+pub(super) fn unfit(tx: &Texts<'_>, basis: &Basis<'_>, each: bool) -> Option<Block> {
     if basis.left_out.is_empty() {
         return None;
     }
@@ -91,7 +96,7 @@ pub(super) fn unfit(tx: &Texts<'_>, basis: &Basis<'_>) -> Option<Block> {
         title: tx.t("settings.unfit.title"),
         tone: Tone::Failed,
         text: tx.t("settings.unfit.text"),
-        detail: Some(lines.join("\n")),
+        detail: each.then(|| lines.join("\n")),
         code: None,
     })
 }
@@ -144,7 +149,7 @@ pub(super) fn left_out(tx: &Texts<'_>, basis: &Basis<'_>) -> Option<Block> {
         columns.push(Column::text(String::new()));
     }
     Some(Block::Table {
-        title: tx.t("settings.unfit.title"),
+        title: tx.t("settings.unfit.list"),
         note: None,
         columns,
         rows,
@@ -264,7 +269,7 @@ mod tests {
         };
         let screen = with(Role::Operator, |tx| index(tx, &basis));
         let json = serde_json::to_string(&screen).unwrap();
-        assert!(json.contains("services.films: unknown adapter"), "{json}");
+        assert!(json.contains("unknown adapter"), "{json}");
         assert!(json.contains("not in force"));
         assert_eq!(json.matches("settings_reset").count(), 1, "{json}");
     }

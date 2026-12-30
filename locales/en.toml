@@ -3107,6 +3107,7 @@
 "settings.named.give_all" = "Give all of it"
 "settings.unfit.title" = "Some settings made here are not in force"
 "settings.unfit.text" = "They do not fit the configuration file. The access they gave is closed until they are changed or go back to the file's value."
+"settings.unfit.list" = "Settings not in force"
 "settings.unfit.state" = "Not in force"
 "settings.unfit.why" = "Reason"
 "settings.read_only" = "Read only"

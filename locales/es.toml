@@ -3107,6 +3107,7 @@
 "settings.named.give_all" = "Dárselo todo"
 "settings.unfit.title" = "Algunos ajustes hechos aquí no están en vigor"
 "settings.unfit.text" = "No encajan en el archivo de configuración. El acceso que daban queda cerrado hasta que se cambien o vuelvan al valor del archivo."
+"settings.unfit.list" = "Ajustes sin efecto"
 "settings.unfit.state" = "Sin efecto"
 "settings.unfit.why" = "Motivo"
 "settings.read_only" = "Solo lectura"
