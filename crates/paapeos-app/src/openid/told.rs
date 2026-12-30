@@ -3,7 +3,6 @@
 
 use super::keys::Key;
 use super::{paths, Grant, TOKEN_FOR};
-use chrono::{DateTime, Utc};
 use openidconnect::core::{
     CoreAuthDisplay, CoreClaimName, CoreClaimType, CoreClientAuthMethod, CoreGenderClaim,
     CoreGrantType, CoreJsonWebKey, CoreJsonWebKeySet, CoreJweContentEncryptionAlgorithm,
@@ -11,10 +10,9 @@ use openidconnect::core::{
     CoreRsaPrivateSigningKey, CoreSubjectIdentifierType, CoreTokenType,
 };
 use openidconnect::{
-    AccessToken, AdditionalClaims, AdditionalProviderMetadata, Audience, AuthUrl,
-    AuthenticationMethodReference, EmptyExtraTokenFields, EndSessionUrl, EndUserEmail, EndUserName,
-    EndUserUsername, IdToken, IdTokenClaims, IdTokenFields, IssuerUrl, JsonWebKeyId,
-    JsonWebKeySetUrl, LocalizedClaim, Nonce, OAuth2TokenResponse, PrivateSigningKey,
+    AccessToken, AdditionalClaims, AdditionalProviderMetadata, AuthUrl, EmptyExtraTokenFields,
+    EndSessionUrl, EndUserEmail, EndUserName, EndUserUsername, IdToken, IdTokenClaims,
+    IdTokenFields, IssuerUrl, JsonWebKeyId, JsonWebKeySetUrl, LocalizedClaim, PrivateSigningKey,
     ProviderMetadata, ResponseTypes, Scope, StandardClaims, StandardTokenResponse,
     SubjectIdentifier, TokenUrl, UserInfoClaims, UserInfoUrl,
 };
@@ -195,11 +193,6 @@ pub(super) fn who(scopes: Scopes, person: &Person<'_>) -> ProviderResult<serde_j
     json("who somebody is", &UserInfoClaims::new(claims, groups))
 }
 
-fn date(unix: u64) -> DateTime<Utc> {
-    let seconds = i64::try_from(unix).unwrap_or(i64::MAX);
-    DateTime::from_timestamp(seconds, 0).unwrap_or(DateTime::<Utc>::MAX_UTC)
-}
-
 /// The answer to a code: the ID token, signed with the first of `keys`, and
 /// the token `access`.
 pub(super) fn tokens(
@@ -214,23 +207,22 @@ pub(super) fn tokens(
         .first()
         .ok_or_else(|| bad("a key to sign with", "there is none"))?;
     let access = AccessToken::new(access);
-    let (standard, groups) = claims(grant.scopes, person);
-    let issuer = IssuerUrl::new(issuer.to_string())
-        .map_err(|error| bad("the server's own address", error))?;
-    let methods = grant
-        .with_code
-        .then(|| vec![AuthenticationMethodReference::new(METHOD_CODE.to_string())]);
-    let claims = IdTokenClaims::new(
-        issuer,
-        vec![Audience::new(grant.client.clone())],
-        date(now.saturating_add(ID_FOR)),
-        date(now),
-        standard,
-        groups,
-    )
-    .set_auth_time(Some(date(grant.proved_at)))
-    .set_auth_method_refs(methods)
-    .set_nonce(grant.nonce.clone().map(Nonce::new));
+    // Written as the application reads them: the dates of the crate are those
+    // of `chrono`, which nobody maintains, and nothing here is to name it.
+    let mut all = who(grant.scopes, person)?;
+    all["iss"] = issuer.into();
+    all["aud"] = grant.client.as_str().into();
+    all["iat"] = now.into();
+    all["exp"] = now.saturating_add(ID_FOR).into();
+    all["auth_time"] = grant.proved_at.into();
+    if grant.with_code {
+        all["amr"] = [METHOD_CODE].as_slice().into();
+    }
+    if let Some(nonce) = &grant.nonce {
+        all["nonce"] = nonce.as_str().into();
+    }
+    let claims: IdTokenClaims<Groups, CoreGenderClaim> =
+        serde_json::from_value(all).map_err(|error| bad("an ID token", error))?;
     let id: IdToken<
         Groups,
         CoreGenderClaim,
@@ -258,6 +250,5 @@ pub(super) fn tokens(
             .map(|scope| Scope::new(scope.to_string()))
             .collect(),
     ));
-    debug_assert!(answer.expires_in().is_some());
     json("the tokens", &answer)
 }

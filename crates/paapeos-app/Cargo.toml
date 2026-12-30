@@ -42,8 +42,6 @@ totp-rs.workspace = true
 # What an application that signs people in with paapeOS is told, and the keys
 # that sign it, which `rsa` makes (ADR 85).
 openidconnect.workspace = true
-# The dates of its messages.
-chrono = { version = "0.4", default-features = false }
 
 [dev-dependencies]
 tempfile.workspace = true
