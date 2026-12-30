@@ -2,9 +2,12 @@
 //! The application is a client of the crate `openidconnect`, which checks
 //! what any other does; the test is the browser between the two.
 
+use super::connecting_tests::drawn;
 use super::password_tests::{give, page, types, GOOD, KEY, NEAR};
 use super::second_factor_tests::{send, turns_on, Phone};
 use super::*;
+use base64::engine::general_purpose::STANDARD;
+use base64::Engine;
 use openidconnect::core::{
     CoreAuthenticationFlow, CoreClient, CoreIdTokenClaims, CoreProviderMetadata, CoreUserInfoClaims,
 };
@@ -15,6 +18,7 @@ use openidconnect::{
 };
 use paapeos_app::openid::OpenId;
 use paapeos_core::model::AuditEvent;
+use paapeos_core::ports::StateStore;
 use std::collections::BTreeMap;
 
 const BASE: &str = "https://paapeos.home.example.org";
@@ -325,10 +329,16 @@ async fn types_a_code(
     send(server, cookie, path, &format!("csrf={csrf}&code={code}")).await
 }
 
-/// Ana, with a second factor, whose session typed no code yet.
-async fn ana(server: &Router) -> (String, Phone) {
+/// Ana, with a second factor since long ago, whose session typed no code yet.
+async fn ana(lab: &Lab, server: &Router) -> (String, Phone) {
     let cookie = signed_in(server, "ana").await;
     let phone = turns_on(server, &cookie, GOOD).await;
+    let key = "second-factor/ana";
+    let kept = lab.store.get(key).await.unwrap().unwrap();
+    let mut kept: Value = serde_json::from_slice(&kept).unwrap();
+    assert!(kept["set_at"].is_u64());
+    kept["set_at"] = 1.into();
+    lab.store.put(key, kept.to_string().into()).await.unwrap();
     (cookie, phone)
 }
 
@@ -341,7 +351,7 @@ fn session_of(cookie: &str) -> &str {
 async fn somebody_signs_in_once_and_the_application_knows_who_they_are() {
     let lab = Lab::new(FILE);
     let server = lab.router(FILE);
-    let (_, phone) = ana(&server).await;
+    let (_, phone) = ana(&lab, &server).await;
     let models = App::new(&server, "models", MODELS).await;
 
     // Nobody is signed in: the page says where it goes on to.
@@ -397,7 +407,7 @@ async fn somebody_signs_in_once_and_the_application_knows_who_they_are() {
 async fn a_code_of_the_app_is_asked_and_again_after_its_time() {
     let lab = Lab::new(FILE);
     let server = lab.router(FILE);
-    let (cookie, phone) = ana(&server).await;
+    let (cookie, phone) = ana(&lab, &server).await;
     let models = App::new(&server, "models", MODELS).await;
     let away = models.sends(&[]);
     let asked = opens(&server, &away.url, &cookie).await;
@@ -452,6 +462,10 @@ async fn a_code_of_the_app_is_asked_and_again_after_its_time() {
     openid.proved(session_of(&cookie), now - 12 * 3600 - 1);
     let late = opens(&server, &models.sends(&[]).url, &cookie).await;
     assert!(late.location().starts_with("/openid/confirm?"));
+    // One that a clock which was wrong put in the future.
+    openid.proved(session_of(&cookie), now + 24 * 3600);
+    let ahead = opens(&server, &models.sends(&[]).url, &cookie).await;
+    assert!(ahead.location().starts_with("/openid/confirm?"));
     openid.proved(session_of(&cookie), now);
     let after = Lab::on(&lab.store, FILE).router(FILE);
     let restarted = opens(&after, &models.sends(&[]).url, &cookie).await;
@@ -471,7 +485,7 @@ async fn a_code_of_the_app_is_asked_and_again_after_its_time() {
 async fn an_application_may_ask_again_and_never_goes_round() {
     let lab = Lab::new(FILE);
     let server = lab.router(FILE);
-    let (cookie, phone) = ana(&server).await;
+    let (cookie, phone) = ana(&lab, &server).await;
     let openid = lab.auth.openid.clone().unwrap();
     openid.proved(session_of(&cookie), time::now_unix());
     let models = App::new(&server, "models", MODELS).await;
@@ -534,7 +548,7 @@ async fn without_a_second_factor_it_says_how_to_have_one() {
 async fn an_application_that_wants_nothing_shown_is_answered_at_once() {
     let lab = Lab::new(FILE);
     let server = lab.router(FILE);
-    let (cookie, _) = ana(&server).await;
+    let (cookie, _) = ana(&lab, &server).await;
     let models = App::new(&server, "models", MODELS).await;
     let silent = |app: &App| app.sends(&[("prompt", "none")]).url;
     for cookie in ["", cookie.as_str()] {
@@ -556,7 +570,7 @@ async fn an_application_that_wants_nothing_shown_is_answered_at_once() {
 async fn only_who_is_granted_it_enters_now_and_later() {
     let lab = Lab::new(FILE);
     let server = lab.router(FILE);
-    let (cookie, _) = ana(&server).await;
+    let (cookie, _) = ana(&lab, &server).await;
     let openid = lab.auth.openid.clone().unwrap();
     openid.proved(session_of(&cookie), time::now_unix());
     let code = App::new(&server, "code", CODE).await;
@@ -583,7 +597,7 @@ async fn only_who_is_granted_it_enters_now_and_later() {
 async fn signing_out_ends_what_an_application_was_given() {
     let lab = Lab::new(FILE);
     let server = lab.router(FILE);
-    let (cookie, _) = ana(&server).await;
+    let (cookie, _) = ana(&lab, &server).await;
     let openid = lab.auth.openid.clone().unwrap();
     openid.proved(session_of(&cookie), time::now_unix());
     let models = App::new(&server, "models", MODELS).await;
@@ -639,7 +653,7 @@ async fn signing_out_ends_what_an_application_was_given() {
 async fn programs_with_tokens_go_on_as_before() {
     let lab = Lab::new(FILE);
     let server = lab.router(FILE);
-    let (cookie, _) = ana(&server).await;
+    let (cookie, _) = ana(&lab, &server).await;
     let openid = lab.auth.openid.clone().unwrap();
     openid.proved(session_of(&cookie), time::now_unix());
     let models = App::new(&server, "models", MODELS).await;
@@ -725,4 +739,109 @@ async fn an_application_that_is_wrong_is_told_and_recorded() {
     );
     let login = page(&server, &on, "").await;
     assert!(login.location().starts_with("/login?next="));
+}
+
+/// A remembered browser that signed out is opened again with one button
+/// (ADR 86): nobody typed anything, so nothing from before counts.
+#[tokio::test]
+async fn a_browser_that_signed_out_and_came_back_types_a_code_again() {
+    let lab = Lab::new(FILE);
+    let server = lab.router(FILE);
+    let (cookie, phone) = ana(&lab, &server).await;
+    let openid = lab.auth.openid.clone().unwrap();
+    openid.proved(session_of(&cookie), time::now_unix());
+    let models = App::new(&server, "models", MODELS).await;
+    let told = models.enters(&cookie).await;
+    let away = models.sends(&[]);
+    let url = arrives(&server, &away.url, &cookie).await;
+
+    let csrf = csrf_in(&page(&server, "/sessions", &cookie).await.body);
+    let out = send(&server, &cookie, "/logout", &format!("csrf={csrf}")).await;
+    let (kept, _) = out.cookie(auth::SESSION_COOKIE).expect("it is kept");
+    let known = page(&server, "/login", &kept).await.body;
+    let button = drawn(&known, "/login/known", "", "");
+    let back = send(&server, &kept, "/login/known", &button).await;
+    let (cookie, _) = back.cookie(auth::SESSION_COOKIE).expect("it is open again");
+    let me = whoami(&server, ("cookie", &cookie)).await;
+    assert_eq!(me.status, StatusCode::OK, "{}", me.body);
+
+    let asked = opens(&server, &models.sends(&[]).url, &cookie).await;
+    let path = asked.location().to_string();
+    assert!(path.starts_with("/openid/confirm?"), "{path}");
+    assert!(models.reads(&told.access).await.is_err());
+    let error = models.takes(away, &url).await.err().unwrap();
+    assert!(error.contains("invalid_grant"), "{error}");
+    types_a_code(&lab, &server, &cookie, &path, &phone).await;
+    models.enters(&cookie).await;
+}
+
+#[tokio::test]
+async fn a_code_counts_for_the_second_factor_it_was_typed_with() {
+    let lab = Lab::new(FILE);
+    let server = lab.router(FILE);
+    let (cookie, phone) = ana(&lab, &server).await;
+    let openid = lab.auth.openid.clone().unwrap();
+    openid.proved(session_of(&cookie), time::now_unix() - 30);
+    let models = App::new(&server, "models", MODELS).await;
+    models.enters(&cookie).await;
+
+    // Turned off: whoever is in has none, and does not enter.
+    let csrf = csrf_in(&page(&server, "/sessions", &cookie).await.body);
+    let code = phone.shows(&lab.store).await;
+    let off = format!(
+        "csrf={csrf}&step=off&password={}&code={code}",
+        percent_encode(GOOD)
+    );
+    let off = send(&server, &cookie, "/second-factor", &off).await;
+    assert!(off.location().starts_with("/sessions"), "{}", off.body);
+    let refused = opens(&server, &models.sends(&[]).url, &cookie).await;
+    assert_eq!(refused.status, StatusCode::FORBIDDEN);
+    assert!(refused.body.contains("Two-step verification required"));
+    let silent = models.sends(&[("prompt", "none")]).url;
+    let url = arrives(&server, &silent, &cookie).await;
+    assert_eq!(queried(&url)["error"], "login_required");
+
+    // Turned on with another telephone: the code of the one before is not
+    // one of it.
+    turns_on(&server, &cookie, GOOD).await;
+    let asked = opens(&server, &models.sends(&[]).url, &cookie).await;
+    assert!(asked.location().starts_with("/openid/confirm?"));
+}
+
+#[tokio::test]
+async fn a_request_for_tokens_is_of_one_application_and_from_where_it_came() {
+    let lab = Lab::new(FILE);
+    let server = lab.router(FILE);
+    let (cookie, _) = ana(&lab, &server).await;
+    let openid = lab.auth.openid.clone().unwrap();
+    openid.proved(session_of(&cookie), time::now_unix());
+    let models = App::new(&server, "models", MODELS).await;
+    let away = models.sends(&[]);
+    let url = arrives(&server, &away.url, &cookie).await;
+
+    // One in the header and another in the form; and the address that a
+    // header of nobody's proxy says is not believed.
+    let pair = STANDARD.encode(format!("models:{}", secret("models")));
+    let basic = format!("Basic {pair}");
+    let body = format!(
+        "grant_type=authorization_code&client_id=code&code={}&redirect_uri={}&code_verifier={}",
+        queried(&url)["code"],
+        percent_encode(MODELS),
+        away.verifier.secret()
+    );
+    let headers = [
+        FORM,
+        HTTPS,
+        ("authorization", basic.as_str()),
+        ("x-forwarded-for", "10.0.0.99"),
+    ];
+    let peer = "192.0.2.30:9000";
+    let mixed = call_from(&server, peer, "POST", "/openid/token", &headers, &body).await;
+    assert_eq!(mixed.status, StatusCode::UNAUTHORIZED, "{}", mixed.body);
+    assert_eq!(mixed.json()["error"], "invalid_client");
+    let refused = lab.audited("openid.refused").await;
+    assert_eq!(refused.len(), 1);
+    assert!(refused[0].target.ends_with("from 192.0.2.30"));
+    // It was not looked at, so it is still good for whose it is.
+    models.takes(away, &url).await.unwrap();
 }

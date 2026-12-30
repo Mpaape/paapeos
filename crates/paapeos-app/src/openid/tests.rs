@@ -294,6 +294,38 @@ async fn keys_are_replaced_and_the_one_before_is_shown_for_a_day() {
     assert_eq!(after, both[..1]);
 }
 
+/// A machine whose clock was wrong for a while: what was made then is no
+/// younger than it is old.
+#[tokio::test]
+async fn what_a_clock_that_was_ahead_made_does_not_last_until_then() {
+    let store = Arc::new(MemoryStore::default());
+    let provider = provider(&store);
+    let ahead = NOW + 100 * SIGNS_FOR;
+    let names = |keys: Value| -> Vec<String> {
+        let keys = keys["keys"].as_array().unwrap().clone();
+        keys.iter()
+            .map(|key| key["kid"].as_str().unwrap().to_string())
+            .collect()
+    };
+    let wrong = names(provider.keys(ahead).await.unwrap());
+    let code = provider.code(grant("s"), ahead).unwrap();
+    let spent = provider.code(grant("s"), ahead).unwrap();
+    let redeemed = redeem(&provider, &spent, ahead).unwrap_or_else(|e| panic!("{e:?}"));
+    let answer = provider.enter(redeemed, &ANA, ahead).await.unwrap();
+    let access = answer["access_token"].as_str().unwrap();
+
+    assert!(redeem(&provider, &code, NOW).is_err());
+    assert_eq!(provider.reads(access, NOW), None);
+    let now = names(provider.keys(NOW).await.unwrap());
+    assert_eq!(now.len(), 2);
+    assert_eq!(now[1], wrong[0]);
+    let later = names(provider.keys(NOW + SHOWN_FOR).await.unwrap());
+    assert_eq!(later, now[..1]);
+    // A step back of a second changes nothing.
+    let code = provider.code(grant("s"), NOW).unwrap();
+    assert!(redeem(&provider, &code, NOW - 1).is_ok());
+}
+
 #[tokio::test]
 async fn refusals_are_recorded_within_limits_and_repeat_nothing_that_was_sent() {
     let store = Arc::new(MemoryStore::default());
