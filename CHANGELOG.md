@@ -7,12 +7,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.20.0] - 2026-12-30
+
+The shell is made of glass, in four themes. Windows open over the whole width
+and stand side by side, All apps covers the whole screen, and the icons are one
+family. Each thing has one place: the network is one screen with a map, and
+the programs behind the system are in one folder. Other apps can sign in with
+the account of paapeOS.
+
 ### Added
 
 - **The map of the network** ([ADR 92](docs/adr/0092-one-place-each.md), [what it reads](docs/explanation/visual-shell.md#the-network)): the internet, the router, what joins the cables, the machines and what runs on each, drawn from the inventory, the pool, the monitoring, the clusters and the registry. A machine opens its screen, a service its sheet. A machine whose cable nobody told hangs by a dashed line, and the list says what is missing. With nothing connected, the screen says what to connect.
 - `place` on a [service](docs/reference/configuration.md#services) and on a [link](docs/reference/configuration.md#apps) moves it in the launcher: `everyday`, `system`, `tools` or `hidden`. It is also in Settings > Services, in `paapeos settings service --place` and in `settings_service_set`.
 - The place `network` of the [screens of the API](docs/reference/blocks.md#target), the figure `map`, and `network` in `GET /shell/figure`.
-
 - **Four themes of one glass** ([the themes](docs/explanation/visual-shell.md#themes), [reference](docs/reference/theme-format.md#built-in-themes)): Cyberpunk, still the default, Clear for the day, Deep blue and Graphite, on the same picture, each in its own light.
 - **The control centre** ([what it has](docs/explanation/visual-shell.md#the-home-screen)): in the bar, on a computer and on a phone. The four themes, less motion and no blur for this device, the full screen, what plays, adding a device and inviting a user.
 - **The glasses of the home**: what plays now, how many machines answer and what is worst among them, and the first number of the apps you use every day. One with nothing to say is not there.
@@ -1231,7 +1238,8 @@ Fixes from a review of the sessions and device sign-in before the release:
 - The kind of a provider's error was lost at the edge of the use cases: a failed section held only text. `Section::Failed` now carries a `Failure` (`kind`, `message`), and the JSON of a failed section gains a `kind` field (`timeout`, `unauthorized`, `not_found`, `unreachable`, `invalid`, `unsupported`, `other`) next to `data`, which keeps the message, so existing clients read it as before. `FailureKind::is_transient` tells what may pass if asked again.
 - ZFS pools are counted once, with the space of their datasets; app titles; texts that read well in the singular and the plural.
 
-[Unreleased]: https://github.com/Mpaape/paapeos/compare/v0.19.0...HEAD
+[Unreleased]: https://github.com/Mpaape/paapeos/compare/v0.20.0...HEAD
+[0.20.0]: https://github.com/Mpaape/paapeos/compare/v0.19.0...v0.20.0
 [0.19.0]: https://github.com/Mpaape/paapeos/compare/v0.18.1...v0.19.0
 [0.18.1]: https://github.com/Mpaape/paapeos/compare/v0.18.0...v0.18.1
 [0.18.0]: https://github.com/Mpaape/paapeos/compare/v0.17.0...v0.18.0
