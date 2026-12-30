@@ -13,7 +13,7 @@ use super::state::{sentences, state_of};
 use crate::routes::page_path;
 use maud::{html, Html, DOCTYPE};
 use paapeos_core::api::Attention;
-use paapeos_core::model::Health;
+use paapeos_core::model::{Health, Module};
 use paapeos_core::presentation::i18n::{I18n, Lang};
 use paapeos_core::sections::SectionCatalog;
 use paapeos_core::service::ServiceStatus;
@@ -852,17 +852,24 @@ fn client_links(input: &PageInput<'_>) -> Vec<(&'static str, &'static str, &'sta
     ]
 }
 
-/// The section a module's data shows in, by name.
-fn section_name(
-    sections: &SectionCatalog,
-    module: paapeos_core::model::Module,
-    lang: Lang,
-) -> Option<(&str, &str)> {
-    sections
-        .all()
-        .iter()
-        .find(|s| s.module == Some(module))
+/// The section a module's data shows in, by name: the network for each of its
+/// parts.
+fn section_name(sections: &SectionCatalog, module: Module, lang: Lang) -> Option<(&str, &str)> {
+    let of = |module| sections.all().iter().find(|s| s.module == Some(module));
+    let part = NetworkTab::of(module).and_then(|_| of(Module::Network));
+    part.or_else(|| of(module))
         .map(|s| (s.id.as_str(), s.names.get(lang.code())))
+}
+
+/// `section`, with the tab of it that shows `module`, when it has them.
+fn tab_of(tx: &Tx<'_>, module: Module, section: &str) -> String {
+    match NetworkTab::of(module) {
+        Some(tab) => format!(
+            "{section} \u{b7} {}",
+            tx.t(&format!("map.tab.{}", tab.slug()))
+        ),
+        None => section.to_string(),
+    }
 }
 
 /// The folder of the tools: the programs behind the places, by function (the
@@ -883,17 +890,16 @@ fn services_explorer(tx: &Tx<'_>, input: &PageInput<'_>) -> Html {
         let Some(module) = section.module else {
             continue;
         };
-        if input
+        let used = input
             .services
             .iter()
-            .any(|s| s.service.modules.contains(&module))
-            && !functions.iter().any(|f| f.0 == section.id.as_str())
-        {
-            functions.push((
-                section.id.as_str(),
-                section.names.get(lang.code()),
-                section.icon.as_str(),
-            ));
+            .any(|s| s.service.modules.contains(&module));
+        let Some((id, name)) = section_name(input.sections, module, lang).filter(|_| used) else {
+            continue;
+        };
+        if !functions.iter().any(|f| f.0 == id) {
+            let whole = input.sections.get(id).unwrap_or(section);
+            functions.push((id, name, whole.icon.as_str()));
         }
     }
     let mut machines: Vec<&str> = input
@@ -914,6 +920,12 @@ fn services_explorer(tx: &Tx<'_>, input: &PageInput<'_>) -> Html {
         .iter()
         .filter_map(|status| Some((status, tool(&status)?)))
         .collect();
+    let of_link = |item: &'_ Item| {
+        let id = item.section.as_deref().unwrap_or_default();
+        let module = input.sections.get(id).and_then(|section| section.module);
+        let whole = module.and_then(|module| section_name(input.sections, module, lang));
+        whole.map_or(id, |(id, _)| id).to_string()
+    };
     let links = || {
         let all = input.home.items.iter();
         all.filter(|item| item.is_tool() && item.key.starts_with("web:"))
@@ -968,7 +980,7 @@ fn services_explorer(tx: &Tx<'_>, input: &PageInput<'_>) -> Html {
                             @let health = item.health.unwrap_or(Health::Unknown);
                             @let mark = super::home::worst(std::iter::once(health));
                             @let (link, _) = href(&item.open);
-                            a class="sv" href=(link) data-key=(item.key) data-name=(item.name) data-f=(item.section.as_deref().unwrap_or_default())
+                            a class="sv" href=(link) data-key=(item.key) data-name=(item.name) data-f=(of_link(item))
                                 target="_blank" rel="noopener noreferrer"
                                 aria-label=(format!("{}{}, {}", item.name, state_label(tx, mark), tx.t("shell.opens_outside"))) {
                                 (tile(&item.icon)) (badge(mark))
@@ -998,7 +1010,7 @@ fn services_explorer(tx: &Tx<'_>, input: &PageInput<'_>) -> Html {
                 @if let Some(machine) = info.runs_on.as_deref() {
                     dl class="facts" { div { dt { (tx.t("shell.runs_on")) } dd { (machine) } } }
                 }
-                @let shows: Vec<(paapeos_core::model::Module, &str)> = info.modules.iter().filter_map(|m| section_name(input.sections, *m, lang).map(|s| (*m, s.1))).collect();
+                @let shows: Vec<(Module, String)> = info.modules.iter().filter_map(|m| section_name(input.sections, *m, lang).map(|s| (*m, tab_of(tx, *m, s.1)))).collect();
                 @if !shows.is_empty() {
                     h4 class="sdh" { (tx.t("shell.shows_in")) }
                     div class="lig" {
