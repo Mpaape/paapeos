@@ -164,7 +164,7 @@ async fn what_the_file_says_is_given_by_the_button_and_kept_and_undone() {
     .await;
     assert_eq!(status, 200, "{one}");
     let folder = |name: &str| json!({ "source": "shared", "path": name });
-    let made = support::house::act_as(&lab, "files_mkdir", &ana, folder("new"), false).await;
+    let made = support::house::act_as(&lab, "files_new_folder", &ana, folder("new"), false).await;
     assert_eq!(made.0, 200, "ana writes there: {}", made.1);
     let (status, rest) = act(
         &lab,

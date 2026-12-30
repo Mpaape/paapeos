@@ -303,7 +303,7 @@ before `settings`, in the environment or in the configuration.
   `paapeos people access` lets others.
 - `remove` and `restore` ask first; `--yes` skips it.
 
-### `paapeos people [list|show|add|rename|role|sees|accounts|remove|invite|sign-out|link|access|programs]`
+### `paapeos people [list|show|add|rename|role|sees|accounts|remove|invite|sign-out|link|from-file|access|programs]`
 
 The people of the house, their devices and accounts, and the programs
 ([ADR 44](../adr/0044-people-in-settings.md),
@@ -326,6 +326,8 @@ paapeos people invite ana                          # a single-use link and QR co
 paapeos people invite ana BCDF-GHJK                # the code ana's new device shows; --yes skips the question
 paapeos people sees ana games files                # exactly these sections (of those that name their readers)
 paapeos people link ana photos-ana --as owner      # theirs alone; --as reader shares it; --unlink
+paapeos people from-file ana services.photos --test   # what the file gives the name of a user made in Settings
+paapeos people from-file ana                       # all of it
 paapeos people access ana                          # what ana may use, and why
 paapeos people access ana --service films --may read --only media --test
 paapeos people access ana --service films --may none   # takes it away

@@ -7,6 +7,22 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- **Who the configuration file names is told** ([names of users made in Settings](docs/reference/configuration.md#names-of-users-made-in-settings)): a name in the file gives nothing to a user made in Settings, and until now nobody said so. The log of the start, `paaped --check` and Settings (People, the user's page and the service's) list what the file says of them, with the button **Give it here**. Also `paapeos people from-file`, the action `people_from_file` and `named_in_file` in `GET /api/v1/settings`.
+- **`paaped --check` checks a file with the settings saved in the server** ([how, in a container too](docs/reference/configuration.md#checking-a-new-file)): it says before a restart what would be left out and whom the file names. It says so when it could not read them. `--config -` reads the file from the standard input.
+
+### Changed
+
+- **A setting changed in Settings that does not fit the file is left out alone** ([what runs instead](docs/reference/configuration.md#a-change-that-does-not-fit-the-file)): before, the server dropped all of them, or did not start. What it was about stays closed, Settings says which and why, and the others can still be changed. `GET /api/v1/settings` lists them in `left_out`.
+- A rule of `[access]` that gives `none` to a name holds for a user made in Settings under that name too.
+- **Breaking (Rust API):** `screens::settings::Basis` has the fields `left_out` and `named`.
+
+### Fixed
+
+- The server starts when `writers` or `agents` of a source of files name a user who was made or removed in Settings. It stopped with "options.writers names ..., who does not read this source".
+- Unlinking a user from a folder in Settings also takes what they may change there, instead of being refused.
+
 ## [0.21.0] - 2026-12-30
 
 An explorer of files: one window with the tree of the shared folders, small

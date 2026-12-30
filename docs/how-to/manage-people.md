@@ -177,6 +177,21 @@ paapeOS shows or hides an entry. The service itself decides who gets in at its
 own address: somebody who knows the address still reaches it. What the rules
 mean is in [the configuration reference](../reference/configuration.md#access).
 
+## Give what the file gives by name
+
+The configuration file may name a user you made in Settings: as a reader of a
+folder, in `writers`, in a rule. That gives them nothing, since the name may
+have been somebody else's when it was written. **Settings → People**, their
+page and the service's list what the file says, with **Give it here** for each
+and **Give all of it** on their page.
+
+```sh
+paapeos people show ana                     # lists it
+paapeos people from-file ana                # gives all of it
+```
+
+To stop being told without giving it, take the name out of the file.
+
 ## Link their accounts
 
 Their page lists the services that belong to someone or are shared: an

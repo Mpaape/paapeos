@@ -217,3 +217,21 @@ renaming changes the display name only; removing a person also unlinks
 their accounts; devices and programs are not part of the settings' history;
 admission for every role requires the operator's proof; people of the provider are not copied into the roster; a token of
 the file named after a removed person is refused, not deleted.
+
+## Amendment, 2026-12-30: a name in the file is told, and given when asked
+
+The rule stands: a name in the file gives nothing to somebody made in Settings.
+But nobody was told, and one case kept the server from starting: a source of
+files whose `writers` named somebody taken out of its `readers`.
+
+- Every right by name leaves together: `person`, `readers`, `writers` and
+  `agents` of a service. A grant of `none` stays, for whoever has the name:
+  it is no right, and without it a new person would get what all users get.
+- What the file gives by name and is not theirs is said at every start, by
+  `paaped --check` and in Settings (People, the person's page, the service's).
+  The action `people_from_file` writes it in the settings, exactly, for one
+  entry or for all of a person's. Nothing is given without it.
+- It is said for as long as the file says it, also after the person was
+  unlinked in Settings: the two disagree, and the file is where that ends.
+- A token or an account the file gives to such a name is not offered: that is
+  a way to sign in, which is given on the person's page, with its proof.

@@ -11,7 +11,8 @@ comments, and a test parses it, so it always matches this page.
 
 - **Unknown keys are errors**, in every section, so a typo fails at start
   instead of being ignored. `paaped --config <file> --check` validates a file
-  and exits; an error names the key or the service.
+  and exits; an error names the key or the service. Where the server runs, it
+  is checked [with the settings saved in it](#checking-a-new-file) too.
 - **Addresses** (`url` keys) start with `http://` or `https://`.
 - **Secrets never go in the file.** Keys ending in `_file` name a file whose
   content is the secret; API tokens are stored as SHA-256 hashes.
@@ -1076,6 +1077,9 @@ A grant is one of these words, each including the ones before it, or
   misspelt `access.apps` id gives no warning, nor does the name of a television. A capability or a word that does not exist is an
   error.
 - Removing a person in Settings takes their name out of every rule.
+- The name of somebody made in Settings gives them nothing here: see
+  [names of users made in Settings](#names-of-users-made-in-settings). Only
+  `none` holds for whoever has the name.
 - The rules can be changed without editing this file, in Settings, with
   `paapeos people access` or with the action `access_set`. A service added in
   Settings is private to whoever added it. A rule about a television is
@@ -1210,16 +1214,71 @@ Everything else stays in this file only: `[auth]` (but the people of
   again. A `kubernetes` service given a `url` here must give its own
   `token_file`. A secret is never written: an option named `password`,
   `token`, `secret`, `key` or `api_key` is refused.
-- `--check` checks this file alone. When the file and the changes made here
-  no longer fit together at start (a service they change left the file),
-  the server starts with the file and roster changes, logs why, and the settings screens
-  say so. `paaped --ignore-settings` applies only roster changes on purpose;
+- A change that no longer fits this file (a service it changes left the file)
+  is left out at start, alone: the server starts with every other one, logs
+  which and why, and Settings and `GET /api/v1/settings` (`left_out`) say so.
+  [What stands in its place](#a-change-that-does-not-fit-the-file) is closed.
+  `paaped --ignore-settings` applies only roster changes on purpose;
   `paaped settings reset`, with the server stopped, forgets every change
   and keeps the history.
 - Installed apps learn of a service added or removed here at the next
   restart; everything else applies at once.
 
 See [change settings from paapeOS](../how-to/change-settings-from-paapeos.md).
+
+### A change that does not fit the file
+
+What decides who reaches something is never dropped: it closes, until the
+change is repaired, taken back to the file's value, or the file is corrected.
+
+| Change left out | What runs instead |
+|---|---|
+| `services.<id>` | The file's service, which nobody reaches, whatever its rule; no service when this file has none. |
+| `access.*` | A rule that grants nobody anything. |
+| `people.<name>`: a section that no longer names its readers | The other sections of that user. |
+| `people.<name>`: an account that this file gives to somebody else | The user without accounts at the identity provider. |
+| `people.<name>`: a user whose role only this file gave, and does not any more | The user is removed. |
+| `network.*`, `comms.routes`, `server.*`, `interface.*` | This file's value. |
+
+Who was removed, and the role of each user, are never left out. When the file
+does not pass its checks even with these alone, the server does not start, and
+says why.
+
+### Names of users made in Settings
+
+`options.person`, `readers`, `writers` and `agents` of a service, the
+`readers` of a section and the rules of `[access]` may name a user who was
+made in Settings. By itself that gives them nothing
+([ADR 44](../adr/0044-people-in-settings.md)): the name may have been another
+person's when the file was written. The server starts, and says each one:
+
+- in its log, at start, and in `paaped --check`;
+- in Settings, on **People**, on the user's page and on the service's, with
+  the button **Give it here**, which writes in the settings what the file
+  says. It is a change like any other: audited, and undone from History. Also
+  `paapeos people from-file <name> [<key>]` and the action `people_from_file`;
+- in `GET /api/v1/settings` (`named_in_file`), to an operator person.
+
+It is said until it is given or the name leaves the file. Once a service was
+changed in Settings, its whole entry comes from there, not from this file.
+
+### Checking a new file
+
+`paaped --check` reads the settings saved in the server, writes nothing, and
+says which version it read. It needs to run where the server runs, and as its
+account or as root: it asks the server that runs, or reads its `[state]` when
+it is stopped. Anywhere else it says that it checked the file alone. `-` reads
+the file from the standard input, so a container checks a new file, with its
+own secrets and state, before the file is mounted:
+
+```sh
+sudo paaped --check --config new.toml                                         # a service of the system
+docker exec -i paapeos paaped --check --config - < new.toml                   # a container
+kubectl exec -i -n paapeos deploy/paapeos -- paaped --check --config - < new.toml   # a cluster
+```
+
+The new file must have the `[state] path` and the port of the running one:
+that is how the server is found.
 
 ## `[providers]` (deprecated)
 
