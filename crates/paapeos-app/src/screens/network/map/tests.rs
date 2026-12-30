@@ -4,6 +4,7 @@ use super::*;
 use paapeos_core::presentation::i18n::{I18n, Lang};
 use paapeos_core::service::ServiceInfo;
 use paapeos_core::topology::Topology;
+use std::net::IpAddr;
 
 fn device(name: &str, kind: &str, health: Health) -> Device {
     Device {
