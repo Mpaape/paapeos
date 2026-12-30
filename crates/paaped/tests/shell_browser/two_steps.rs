@@ -281,17 +281,20 @@ fn a_second_factor_is_offered_once_turned_on_asked_for_and_turned_off() {
     browser.nothing_went_wrong("the offer");
     browser.click("Later", ".acts button[value=later]");
     browser.wait_for("the home", "location.pathname === '/shell'");
-    // Whoever has a password finds the page in the search and in the menu.
+    // Whoever has a password finds the page in the search, in the menu and in
+    // Settings, where the offer said it is.
     browser.wait_for(
         "the home",
-        "document.querySelector('#shell-data') && document.querySelector('#menu')",
+        "document.querySelector('#shell-data') && document.querySelector('#menu') \
+         && document.querySelector('#settings')",
     );
     let leads = browser.eval(
-        "JSON.parse(document.querySelector('#shell-data').textContent).actions \
-           .filter(a => a.id === 'second-factor').map(a => a.name).join() + ' / ' \
-         + (document.querySelector('#menu').content.querySelector('a[href=\"/second-factor\"]')?.textContent || '')",
+        "[JSON.parse(document.querySelector('#shell-data').textContent).actions \
+           .filter(a => a.id === 'second-factor').map(a => a.name).join(), \
+          ...['#menu', '#settings'].map(id => document.querySelector(id).content \
+           .querySelector('a[href=\"/second-factor\"]')?.textContent || '')].join(' / ')",
     );
-    assert_eq!(leads, format!("{TITLE} / {TITLE}"));
+    assert_eq!(leads, format!("{TITLE} / {TITLE} / {TITLE}"));
     for size in [SHORT_PHONE, PHONE, COMPUTER] {
         size.emulate(&mut browser);
         walk(&mut browser, base, size);
@@ -321,8 +324,23 @@ fn walk(browser: &mut Browser, base: &str, size: Size) {
     browser.click("the tile", ".cc [data-act=second-factor]");
     let app = walk_the_key(browser, size);
     let recovery = walk_the_codes(browser, size, "Concluir");
-    browser.click("Done", "[data-ends]");
-    browser.wait_for("the home", "location.pathname === '/shell'");
+    if size.width == SHORT_PHONE.width {
+        // A browser that kept this page, for whoever goes back to it, shows
+        // the codes to nobody: it asks for the page again, which says only
+        // that it is on.
+        browser.eval(
+            "void setTimeout(() => window.dispatchEvent(new PageTransitionEvent('pageshow', { persisted: true })), 0)",
+        );
+        browser.wait_for(
+            "the page asked for again",
+            "document.readyState === 'complete' && !document.querySelector('ul.kept') \
+             && document.querySelector('#second-factor-form input[name=step][value=off]')",
+        );
+        browser.open(&format!("{base}/shell"));
+    } else {
+        browser.click("Done", "[data-ends]");
+        browser.wait_for("the home", "location.pathname === '/shell'");
+    }
     let on = tile(browser);
     assert_eq!(on, serde_json::json!(["Duas etapas", true]));
     browser.nothing_went_wrong("turning it on");

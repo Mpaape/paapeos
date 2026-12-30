@@ -151,7 +151,7 @@ b { color: var(--ink); font-weight: 650; }
 /* The key of an authenticator app, its groups apart, and what copies it. */
 .named-line { display: flex; align-items: flex-end; justify-content: space-between; gap: var(--g3); margin-top: var(--g1); }
 .zone > .button { margin-top: var(--g3); }
-.named-line button { display: inline-flex; align-items: center; gap: var(--g2); min-height: 44px; margin-bottom: calc(-1 * var(--g3)); color: var(--link); font-size: 14px; line-height: 20px; font-weight: 650; }
+.named-line button { display: inline-flex; align-items: center; justify-content: flex-end; gap: var(--g2); min-width: 44px; min-height: 44px; margin-bottom: calc(-1 * var(--g3)); color: var(--link); font-size: 14px; line-height: 20px; font-weight: 650; }
 .named-line button:hover { color: var(--ink); }
 .named-line button svg { width: 18px; height: 18px; }
 .named-line + .line { margin-top: var(--g2); }

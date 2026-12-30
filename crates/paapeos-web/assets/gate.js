@@ -46,7 +46,12 @@
     sent = true;
     if (event.target.hasAttribute("data-stays") && window.fetch && window.DOMParser) { event.preventDefault(); stay(event.target); }
   });
-  window.addEventListener("pageshow", function () { sent = false; });
+  window.addEventListener("pageshow", function (event) {
+    sent = false;
+    // A key or the recovery codes are shown once: a browser that kept the page
+    // as it was, for whoever goes back to it, asks the server for it again.
+    if (event.persisted && document.querySelector("[data-once]")) { window.location.reload(); }
+  });
 
   // What the page holds to send or to copy.
   var modern = !!(navigator.clipboard && window.isSecureContext);

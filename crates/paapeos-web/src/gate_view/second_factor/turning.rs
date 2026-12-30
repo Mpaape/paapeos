@@ -262,7 +262,9 @@ pub(crate) fn authenticator(
         close: None,
         frame: Frame::Wide,
         zone: html! {
-            div class="beside" {
+            // Shown once: a browser that kept this page does not show it again
+            // (`gate.js`).
+            div class="beside" data-once="" {
                 div class="on-computer" { (qr(cx, offer)) }
                 div {
                     div data-said="" {
@@ -369,7 +371,7 @@ pub(crate) fn recovery_codes(cx: &Ctx, path: &Path, codes: &[String]) -> Html {
         frame: Frame::Form,
         zone: html! {
             div class="row fine" { (icon("check")) span { (cx.t("second.codes.on")) } }
-            p { (cx.t("second.codes.why")) }
+            p data-once="" { (cx.t("second.codes.why")) }
             ul class="kept" { @for code in codes { li { (code) } } }
         },
         acts: html! {
