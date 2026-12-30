@@ -237,8 +237,32 @@ async fn a_password_typed_to_sign_in_counts_from_then() {
     assert_eq!(begun, Err(SecondFactorError::NotProved));
     // Signed out, and opened again with a button: nobody typed anything.
     factors.note_typed(ANA, HERE, last);
-    factors.forget_typed(HERE);
+    factors.forget_proved(HERE);
     assert_eq!(factors.typed_at(ANA, HERE, last), None);
+}
+
+/// A browser that was signed out and opened again with its button is shown no
+/// key on the password that was typed before: the one that waited is gone, in
+/// that session alone, and its code turns nothing on.
+#[tokio::test]
+async fn a_session_opened_again_with_a_button_has_no_key_waiting() {
+    let store = Arc::<MemoryStore>::default();
+    let factors = factors(&store);
+    for session in [HERE, "s2"] {
+        factors.note_typed(ANA, session, NOW);
+        factors.begin(ANA, session, NOW, NOW).await.unwrap();
+    }
+    let shown = factors.offer(ANA, HERE, "Ana", NOW).unwrap().unwrap();
+    let code = code_at(&shown, NOW);
+    factors.forget_proved(HERE);
+    assert_eq!(factors.typed_at(ANA, HERE, NOW + 1), None);
+    assert_eq!(factors.offer(ANA, HERE, "Ana", NOW + 1).unwrap(), None);
+    assert!(!factors.ran_late(ANA, HERE, NOW + PROVED_FOR));
+    let on = factors.turn_on(ANA, HERE, &code, None, NOW + 1).await;
+    assert_eq!(on.err(), Some(SecondFactorError::NotProved));
+    assert_eq!(factors.standing(ANA).await.unwrap(), None);
+    // The other session of hers typed its own.
+    assert!(factors.offer(ANA, "s2", "Ana", NOW + 1).unwrap().is_some());
 }
 
 #[tokio::test]

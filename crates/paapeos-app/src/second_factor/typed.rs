@@ -53,10 +53,14 @@ impl SecondFactors {
             .filter(|at| now < at.saturating_add(PROVED_FOR))
     }
 
-    /// Forgets what was typed in `session`, which was signed out and is about
-    /// to be opened again with a button.
-    pub fn forget_typed(&self, session: &str) {
+    /// Forgets what `session` proved: the password that was typed in it, and
+    /// the key it was shown on that proof. It was signed out and is about to
+    /// be opened again with a button, by whoever holds that browser now.
+    pub fn forget_proved(&self, session: &str) {
         let mut typed = self.typed.lock().unwrap_or_else(PoisonError::into_inner);
         typed.retain(|one| one.session != session);
+        drop(typed);
+        let mut setups = self.setups.lock().unwrap_or_else(PoisonError::into_inner);
+        setups.retain(|one| one.session != session);
     }
 }

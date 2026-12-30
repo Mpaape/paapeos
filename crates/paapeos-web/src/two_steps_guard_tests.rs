@@ -107,6 +107,39 @@ async fn the_cookie_of_a_session_that_was_signed_out_starts_nothing() {
     assert!(read.location().starts_with("/login"), "{}", read.location());
 }
 
+/// A key that was shown waits in its session for as long as the password that
+/// was typed there counts. Signed out and opened again with its button, that
+/// browser was given nothing typed: the key is gone, and its code turns
+/// nothing on.
+#[tokio::test]
+async fn a_browser_opened_again_with_its_button_is_shown_no_key() {
+    let store = Arc::new(MemoryStore::default());
+    let server = lab(&store).await;
+    give(&server, "ana", GOOD).await;
+    let (cookie, _) = enters(&server, "ana").await;
+    let yes = step(&server, &cookie, "step=begin").await;
+    let code = first_code(&server, &cookie, yes.location()).await;
+    let csrf = csrf_in(&page(&server, "/sessions", &cookie).await.body);
+    let out = send(&server, &cookie, "/logout", &format!("csrf={csrf}")).await;
+    let (kept, _) = out.cookie(auth::SESSION_COOKIE).expect("it is kept");
+    let known = page(&server, "/login", &kept).await.body;
+    let button = format!("csrf={}&next=/", csrf_in(&known));
+    let back = send(&server, &kept, "/login/known", &button).await;
+    let (cookie, _) = back.cookie(auth::SESSION_COOKIE).expect("open again");
+
+    let read = page(&server, "/second-factor", &cookie).await;
+    assert!(!read.body.contains("otpauth"), "{}", read.body);
+    assert!(
+        read.body.contains("Type your password to go on."),
+        "{}",
+        read.body
+    );
+    let on = step(&server, &cookie, &format!("step=on&code={code}")).await;
+    assert_eq!(on.status, StatusCode::UNPROCESSABLE_ENTITY, "{}", on.body);
+    assert!(!on.body.contains("class=\"kept\""), "{}", on.body);
+    assert!(store.get(KEPT).await.unwrap().is_none());
+}
+
 /// The key and the recovery codes are in one answer each, which nothing
 /// keeps: no address holds them, and no page shows them a second time.
 #[tokio::test]

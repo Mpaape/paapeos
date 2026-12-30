@@ -2973,7 +2973,7 @@ impl Auth {
             openid.forget(id);
         }
         if let Some(factors) = &self.second_factors {
-            factors.forget_typed(id);
+            factors.forget_proved(id);
         }
         let unlocked = sessions
             .unlock(
