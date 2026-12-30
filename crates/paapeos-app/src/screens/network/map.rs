@@ -242,7 +242,10 @@ impl<'a> Builder<'a> {
             .find(|name| self.measured.contains(*name));
         Spot {
             id: name.to_string(),
-            name: machine.caption.clone(),
+            // One known by an address and a port alone is called by the address.
+            name: name
+                .parse::<SocketAddr>()
+                .map_or_else(|_| machine.caption.clone(), |at| at.ip().to_string()),
             what,
             to: None,
             by: None,

@@ -405,7 +405,7 @@ template{display:none}
 .gi .ic{--s:48px}
 .gi .nm{width:100%;max-width:100%;color:var(--ink);text-align:center;text-shadow:none;font-size:13px;line-height:16px;font-stretch:80%}
 .gi .nm.long{font-size:12.5px;font-stretch:66%}
-.gi .si:not(.si-beside){color:var(--ink);text-shadow:none}
+.svt .si{align-self:center}:is(.gi,.svt) .si:not(.si-beside){color:var(--ink);text-shadow:none}
 #os.desktop .gi:hover{background:var(--hover)}
 .gi .bdg{right:auto;left:calc(50% + 9px);top:2px}
 .pop .gi.more{display:none}
@@ -448,7 +448,7 @@ template{display:none}
 .tools .bdg{left:52px;top:8px}
 .tl{display:flex;flex-direction:column;flex:1;min-width:0}#os .tl .nm{font-size:17px;line-height:24px;font-weight:700;font-stretch:100%;text-align:left}.tl small{font-size:14px;line-height:20px;color:var(--ink2s)}
 .some{display:flex;gap:10px}.tools>svg{flex:none;width:22px;height:22px;color:var(--acc-hi)}
-#os.mobile .some{display:none}
+#os.mobile .some{display:none}#os.mobile .shelf h3{margin-left:4px}
 #os.mobile .lpw>:last-child{padding:4px 20px 12px}
 /* a name of two or three words is read whole on a phone: two lines, then the ellipsis */
 #os.mobile .lpw .nm{white-space:normal;overflow-wrap:break-word;display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2}

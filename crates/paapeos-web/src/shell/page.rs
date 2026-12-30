@@ -196,23 +196,32 @@ pub(super) fn state_label(tx: &Tx<'_>, mark: Option<Health>) -> String {
     }
 }
 
+/// How the sign-in of `item` stands, under its name.
+fn sign_in_mark(tx: &Tx<'_>, item: &Item) -> Html {
+    let Some(seen) = &item.sign_in else {
+        return html! {};
+    };
+    let (words, sentence) = paapeos_app::sign_in::words(tx.i18n, tx.lang, seen);
+    html! {
+        span class={ "si si-" (seen.state.slug()) } title=[sentence.as_deref()] { (words) }
+    }
+}
+
 /// One app as a link: a square tile and its name.
 pub(super) fn app(tx: &Tx<'_>, home: &Home, item: &Item, class: &str) -> Html {
     let (link, outside) = href(&item.open);
     let mark = super::home::worst(item.health.into_iter());
-    let signed = item.sign_in.as_ref().map(|seen| {
-        (
-            seen.state,
-            paapeos_app::sign_in::words(tx.i18n, tx.lang, seen),
-        )
-    });
+    let signed = item
+        .sign_in
+        .as_ref()
+        .map(|seen| paapeos_app::sign_in::words(tx.i18n, tx.lang, seen));
     let label = format!(
         "{}{}{}{}",
         item.name,
         state_label(tx, mark),
         signed
             .as_ref()
-            .map_or_else(String::new, |(_, (state, sentence))| match sentence {
+            .map_or_else(String::new, |(state, sentence)| match sentence {
                 Some(sentence) => format!(", {state}. {sentence}"),
                 None => format!(", {state}"),
             }),
@@ -228,9 +237,7 @@ pub(super) fn app(tx: &Tx<'_>, home: &Home, item: &Item, class: &str) -> Html {
             target=[outside.then_some("_blank")] rel=[outside.then_some("noopener noreferrer")] {
             (icon(home, item)) (badge(mark)) i class="rm" aria-hidden="true" {}
             span class={ "nm" @if item.name.chars().count() > 10 { " long" } } { (item.name) }
-            @if let Some((state, (words, sentence))) = &signed {
-                span class={ "si si-" (state.slug()) } title=[sentence.as_deref()] { (words) }
-            }
+            (sign_in_mark(tx, item))
         }
     }
 }
@@ -899,11 +906,14 @@ fn services_explorer(tx: &Tx<'_>, input: &PageInput<'_>) -> Html {
     let state = |health: Health| tx.t(&format!("shell.state.{}", health_word(Some(health))));
     let mut sorted: Vec<&ServiceStatus> = input.services.iter().collect();
     sorted.sort_by_key(|s| s.service.name.to_lowercase());
-    let tool = |status: &&&ServiceStatus| {
+    let tool = |status: &&&'_ ServiceStatus| {
         let mut own = input.home.items.iter().filter(|item| item.is_tool());
-        own.any(|item| super::home::is_service(item, &status.service.id))
+        own.find(|item| super::home::is_service(item, &status.service.id))
     };
-    let tools: Vec<&&ServiceStatus> = sorted.iter().filter(tool).collect();
+    let tools: Vec<(&&ServiceStatus, &Item)> = sorted
+        .iter()
+        .filter_map(|status| Some((status, tool(&status)?)))
+        .collect();
     let links = || {
         let all = input.home.items.iter();
         all.filter(|item| item.is_tool() && item.key.starts_with("web:"))
@@ -944,14 +954,14 @@ fn services_explorer(tx: &Tx<'_>, input: &PageInput<'_>) -> Html {
                         p class="note" { (tx.t("shell.no_services")) }
                     }
                     div class="svg" {
-                        @for status in &tools {
+                        @for (status, item) in &tools {
                             @let info = &status.service;
                             @let fs: Vec<&str> = info.modules.iter().filter_map(|m| section_name(input.sections, *m, lang).map(|s| s.0)).collect();
                             @let mark = super::home::worst(std::iter::once(status.health));
                             button class="sv" data-svc=(info.id) data-f=(fs.join(" ")) data-m=[info.runs_on.as_deref()]
                                 aria-pressed="false" aria-label=(format!("{}{}", info.name, state_label(tx, mark))) {
                                 (tile(&icons::for_service(&info.id, &info.name, &info.adapter, &info.capabilities))) (badge(mark))
-                                span class="svt" { b { (info.name) } small { (state(status.health)) } }
+                                span class="svt" { b { (info.name) } small { (state(status.health)) } (sign_in_mark(tx, item)) }
                             }
                         }
                         @for item in links() {
@@ -962,7 +972,7 @@ fn services_explorer(tx: &Tx<'_>, input: &PageInput<'_>) -> Html {
                                 target="_blank" rel="noopener noreferrer"
                                 aria-label=(format!("{}{}, {}", item.name, state_label(tx, mark), tx.t("shell.opens_outside"))) {
                                 (tile(&item.icon)) (badge(mark))
-                                span class="svt" { b { (item.name) } small { (state(health)) } }
+                                span class="svt" { b { (item.name) } small { (state(health)) } (sign_in_mark(tx, item)) }
                             }
                         }
                     }

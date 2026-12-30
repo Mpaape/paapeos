@@ -917,7 +917,7 @@ fn walk(browser: &mut Browser, base: &str, size: &str, phone: bool) {
     browser.open(&format!("{base}/shell"));
     home(browser);
     let apps = browser.eval(
-        "(() => { const q = '[data-open^=\"module:\"], [data-open^=\"section:\"], [data-open^=\"place:\"]'; \
+        "(() => { const q = '[data-open^=\"module:\"], [data-open^=\"section:\"], [data-open^=\"place:\"], [data-open^=\"network:\"]'; \
          const all = [...document.querySelectorAll(q), ...[...document.querySelectorAll('template')].flatMap(t => [...t.content.querySelectorAll(q)])]; \
          return [...new Set(all.map(a => a.dataset.open))]; })()",
     );
@@ -4967,15 +4967,18 @@ fn each_application_says_how_its_sign_in_stands() {
         ] {
             browser.open(&format!("{base}{path}"));
             browser.wait_for(path, "document.readyState === 'complete'");
-            // The tiles are in the list of all applications.
+            // The tiles are in the folder of the tools.
             if path == "/shell" {
                 home(&mut browser);
                 browser.click("All apps in the dock", "#dock [data-sys='launcher']");
+                browser.click("the tools", "#layers .lpw .tools");
                 browser.wait_for(
                     "all the applications",
-                    "document.querySelector('#layers .si-beside')",
+                    "document.querySelector('#wins .si-beside')",
                 );
-                browser.eval("document.querySelector('#layers .si-beside').scrollIntoView({block: 'center'})");
+                browser.eval(
+                    "document.querySelector('#wins .si-beside').scrollIntoView({block: 'center'})",
+                );
             }
             browser.shot(&format!("{width}-sign-in-{name}"));
             let said = browser.eval("document.body.innerText + document.body.textContent");

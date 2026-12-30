@@ -2504,7 +2504,7 @@
   function tileOf(el, key) {
     const own = el && el.querySelector && el.querySelector('.ic');
     if (own) return own.cloneNode(true);
-    const any = [...document.querySelectorAll('template')].map(t => t.content.querySelector(`[data-key="${CSS.escape(key)}"] .ic`)).find(Boolean);
+    const any = [...document.querySelectorAll('template')].map(t => t.content.querySelector(`[data-key="${CSS.escape(key)}"] .ic, [data-open="${CSS.escape(key)}"] .ic`)).find(Boolean);
     return any ? any.cloneNode(true) : h('span', { class: 'ic sys g-app' });
   }
   function nameOf(el, key) {
