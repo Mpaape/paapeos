@@ -172,6 +172,26 @@ pub fn of_section(section: &SectionDeclaration) -> Option<Shelf> {
     }
 }
 
+/// The modules of the system in the order of the launcher: what is looked at
+/// most, first.
+const SYSTEM: [Module; 7] = [
+    Module::Network,
+    Module::Storage,
+    Module::Security,
+    Module::Vault,
+    Module::Agents,
+    Module::Ml,
+    Module::Pool,
+];
+
+/// Where `module` comes among the parts of the system; after all of them for
+/// any other, and for what is of no module.
+#[must_use]
+pub fn rank(module: Option<Module>) -> usize {
+    let at = SYSTEM.iter().position(|one| Some(*one) == module);
+    at.unwrap_or(SYSTEM.len())
+}
+
 /// Whether a service is a source of files and nothing else: what it holds is
 /// a folder among the files, and no program.
 #[must_use]

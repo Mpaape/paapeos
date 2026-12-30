@@ -815,7 +815,7 @@ fn walk(browser: &mut Browser, base: &str, size: &str, phone: bool) {
     // A group: one icon, its apps in a panel; one of one app opens the app.
     browser.click(
         "a group",
-        "#pages [data-group='infra'][aria-haspopup='dialog']",
+        "#pages [data-group='media'][aria-haspopup='dialog']",
     );
     browser.wait_for(
         "the group's apps",
@@ -929,7 +929,7 @@ fn walk(browser: &mut Browser, base: &str, size: &str, phone: bool) {
         "section:projects",
         "section:files",
         "section:updates",
-        "place:topology",
+        "network:map",
     ] {
         assert!(
             apps.iter().any(|app| app == wanted),
@@ -951,32 +951,83 @@ fn walk(browser: &mut Browser, base: &str, size: &str, phone: bool) {
         browser.nothing_went_wrong(&format!("{size}: {app}"));
     }
 
-    // The lab topology, from Infrastructure's card, in the same window.
+    // The network is one window: from the machines to the map by its tabs, and
+    // each of the four from before opens the tab it is.
     browser.open(&format!("{base}/shell"));
     home(browser);
-    browser.eval("window.paapeosShell.open('module:infra', null, null)");
-    browser.click(
-        "the card of the lab topology",
-        "#wins .wb .card[data-kind='topology']",
-    );
+    for (module, tab) in [
+        ("infra", 1),
+        ("network", 2),
+        ("networking", 3),
+        ("monitoring", 4),
+    ] {
+        browser.eval(&format!(
+            "window.paapeosShell.open('module:{module}', null, null)"
+        ));
+        browser.wait_for(
+            &format!("the tab of {module}"),
+            &format!("[...document.querySelectorAll('#wins .netw .pbar button')].findIndex(b => b.getAttribute('aria-current') === 'page') === {tab}"),
+        );
+        assert_eq!(
+            browser.eval("document.querySelectorAll('#wins>*').length"),
+            1,
+            "{size}: {module} opened a window of its own"
+        );
+    }
+    browser.click("the map", "#wins .netw .pbar button:first-child");
     browser.wait_for(
-        "the topology in the window",
-        "[...document.querySelectorAll('#wins .tt')].some(t => /topolog(?:y|ia)/i.test(t.textContent)) && document.querySelector('#wins .wb .scr')",
+        "the machines on the map",
+        "document.querySelectorAll('#wins .fr .k-map .alvos [data-open^=\"machine:\"]').length > 1",
     );
-    shot(browser, "10-topology");
-    browser.nothing_went_wrong(&format!("{size}: the topology"));
+    shot(browser, "10-map");
+    // A machine opens its own screen over it, and back is the map.
+    browser.eval("document.querySelector('#wins .k-map .alvos [data-open^=\"machine:\"]').dispatchEvent(new MouseEvent('click', { bubbles: true }))");
+    browser.wait_for(
+        "a machine of the map",
+        "document.querySelector('#wins .fr .fig:not(.k-map)') && !document.querySelector('#wins .fr .cab .pbar')",
+    );
+    browser.key("Escape", 27, 0);
+    browser.wait_for(
+        "the map again",
+        "document.querySelector('#wins .fr .k-map')",
+    );
+    browser.nothing_went_wrong(&format!("{size}: the network"));
 
-    // All apps, in the order of the alphabet.
+    // All apps: what is used every day, the system, and one way to the tools.
+    // No program of the registry stands there, and the search finds each.
     browser.open(&format!("{base}/shell"));
     home(browser);
     browser.click("All apps", "#dock [data-sys='launcher']");
     browser.wait_for("All apps", "document.querySelector('#layers .lpw .gi')");
     shot(browser, "11-all-apps");
-    let sorted = browser.eval(
-        "(names => names.length > 1 && names.every((name, i) => !i || names[i - 1].localeCompare(name, document.documentElement.lang) <= 0))\
-         ([...document.querySelectorAll('#layers .lpw .gi[data-key]')].map(app => app.dataset.name))",
+    let shelves = browser.eval(
+        "[...document.querySelectorAll('#layers .lpw .shelf')].map(s => [...s.querySelectorAll('.gi[data-key]')].map(a => a.dataset.key))",
     );
-    assert_eq!(sorted, true, "{size}: all apps are not in order");
+    let shelves: Vec<Vec<String>> = serde_json::from_value(shelves).expect("the shelves");
+    assert_eq!(shelves.len(), 2, "{size}: {shelves:?}");
+    for (shelf, key) in [
+        (0, "m:media"),
+        (0, "s:files"),
+        (1, "sys:network"),
+        (1, "sys:settings"),
+    ] {
+        assert!(
+            shelves[shelf].iter().any(|one| one == key),
+            "{size}: {key} is not on its shelf: {shelves:?}"
+        );
+    }
+    assert!(
+        !shelves
+            .concat()
+            .iter()
+            .any(|key| key.starts_with("svc:") || key.starts_with("web:")),
+        "{size}: a program among the places: {shelves:?}"
+    );
+    browser.click("the tools", "#layers .lpw .tools");
+    browser.wait_for(
+        "the folder of the tools",
+        "document.querySelectorAll('#wins .sv').length > 10",
+    );
     browser.nothing_went_wrong(&format!("{size}: All apps"));
 
     // Health, then notifications: each a layer of the bar.
@@ -1258,10 +1309,16 @@ fn walk_back(browser: &mut Browser, base: &str) {
         );
     };
     let views = "window.paapeosShell.window.W.values().next().value.views.length";
-    let card = "#wins .wb .card[data-kind='topology']";
+    let card = "#wins .fr .k-map .alvos [data-open^='machine:']";
+    let press = |browser: &mut Browser, what: &str| {
+        browser.wait_for(what, &format!("document.querySelector(\"{card}\")"));
+        browser.eval(&format!(
+            "document.querySelector(\"{card}\").dispatchEvent(new MouseEvent('click', {{ bubbles: true }}))"
+        ));
+    };
 
-    start(browser, "module:infra");
-    browser.click("a view in the window", card);
+    start(browser, "network:map");
+    press(browser, "a view in the window");
     browser.wait_for("the view", &format!("{views} === 2"));
     back(browser);
     browser.wait_for(
@@ -1273,9 +1330,10 @@ fn walk_back(browser: &mut Browser, base: &str) {
 
     // The second view fails: back leaves the failure, not the window.
     browser.held = (502, "no answer from the service");
-    start(browser, "module:infra");
+    start(browser, "network:map");
+    browser.wait_for("the map", &format!("document.querySelector(\"{card}\")"));
     browser.hold(&["*/api/v1/ui/open*"]);
-    browser.click("a view that fails", card);
+    press(browser, "a view that fails");
     browser.wait_for("the failure", "document.querySelector('#wins .fail')");
     back(browser);
     browser.wait_for(
@@ -3346,12 +3404,12 @@ fn open_figure(browser: &mut Browser, base: &str, facts: &serde_json::Value) {
     home(browser);
     browser.eval(&format!(
         "(() => {{ const ask = window.fetch, screen = {}, drawing = {}; \
-         window.fetch = (path, how) => path === '/api/v1/ui/infra' ? Promise.resolve(new Response(JSON.stringify(screen))) \
+         window.fetch = (path, how) => path === '/api/v1/ui/media' ? Promise.resolve(new Response(JSON.stringify(screen))) \
          : String(path).startsWith('/shell/figure?') ? Promise.resolve(new Response(drawing)) : ask(path, how); }})()",
         screen_with_a_figure(facts),
         serde_json::json!(DRAWING),
     ));
-    open_window(browser, "module:infra");
+    open_window(browser, "module:media");
     browser.wait_for(
         "the figure in its place",
         "document.querySelector('#wins .fr .fig>svg')",
@@ -3496,7 +3554,7 @@ fn walk_home(browser: &mut Browser, base: &str) {
     let first = "document.querySelector('#layers .pop .gi[data-open^=\"module:\"], #layers .pop .gi[data-open^=\"section:\"]')";
     for way in ["the button at the foot", "the browser"] {
         browser.eval(
-            "window.paapeosShell.openGroup('infra', document.querySelector('#pages [data-group=\"infra\"]'))",
+            "window.paapeosShell.openGroup('media', document.querySelector('#pages [data-group=\"media\"]'))",
         );
         browser.wait_for("the group", first);
         browser.eval(&format!("{first}.click()"));
@@ -3783,15 +3841,15 @@ fn open_moving_figure(browser: &mut Browser, base: &str, phone: bool) -> &'stati
     home(browser);
     browser.eval(include_str!("support/moving_figure.js"));
     let (tile, app) = if phone {
-        browser.eval("document.querySelector('#pages [data-open=\"module:infra\"]').closest('.group-entry').querySelector('[data-group]').click()");
+        browser.eval("document.querySelector('#pages [data-open=\"module:media\"]').closest('.group-entry').querySelector('[data-group]').click()");
         (
-            "document.querySelector('#pages [data-open=\"module:infra\"]').closest('.group-entry').querySelector('[data-group]')",
-            "#layers [data-open='module:infra']",
+            "document.querySelector('#pages [data-open=\"module:media\"]').closest('.group-entry').querySelector('[data-group]')",
+            "#layers [data-open='module:media']",
         )
     } else {
         (
-            "document.querySelector('#pages [data-open=\"module:infra\"]')",
-            "#pages [data-open='module:infra']",
+            "document.querySelector('#pages [data-open=\"module:media\"]')",
+            "#pages [data-open='module:media']",
         )
     };
     browser.click("the app's icon", app);
@@ -4178,7 +4236,7 @@ fn walk_machines(browser: &mut Browser, base: &str) {
     browser.open(&format!("{base}/shell"));
     home(browser);
     browser.eval(
-        "(() => { const ask = window.fetch; window.fetch = async (path, how) => { const got = await ask(path, how); if (path !== '/api/v1/ui/infra') return got; \
+        "(() => { const ask = window.fetch; window.fetch = async (path, how) => { const got = await ask(path, how); if (path !== '/api/v1/ui/open') return got; \
          const screen = await got.json(), table = screen.blocks.find(b => b.type === 'table'); table.columns.splice(5, 0, { label: 'Memória, 24 h', numeric: false }); \
          table.rows.forEach((row, at) => { row.forEach(c => { if (c.type === 'meter') c.usual = [c.percent * .7, Math.min(c.percent * 1.12, 96)]; }); \
          row.splice(5, 0, { type: 'trend', label: 'Memória, 24 h', points: Array.from({ length: 96 }, (_, i) => i < 4 ? null : .5 + .2 * Math.sin(i / 9 + at)) }); }); \

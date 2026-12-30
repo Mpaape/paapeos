@@ -235,11 +235,8 @@ fn item<'a>(home: &'a Home, key: &str) -> Option<&'a Item> {
 
 /// The names of what stands on `shelf`, in order.
 fn shelf(home: &Home, shelf: Shelf) -> Vec<&str> {
-    let on = home
-        .items
-        .iter()
-        .filter(|one| one.stand == Stand::On(shelf));
-    on.map(|one| one.name.as_str()).collect()
+    let places = crate::shell::launcher::places(home, shelf);
+    places.into_iter().map(|one| one.name.as_str()).collect()
 }
 
 fn group<'a>(home: &'a Home, id: &str) -> Option<&'a Group> {
@@ -297,13 +294,13 @@ fn the_launcher_has_places_and_the_programs_are_in_one_folder() {
     assert_eq!(
         shelf(&built, Shelf::System),
         [
-            "Agentes",
             "Rede",
-            "Pool de máquinas",
             "Armazenamento",
             "Segurança",
-            "Machine learning",
             "Cofre",
+            "Agentes",
+            "Modelos",
+            "Tarefas",
             "Ajustes"
         ]
     );

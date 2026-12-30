@@ -6,7 +6,7 @@
 "nav.infra" = "Infrastructure"
 "nav.storage" = "Storage"
 "nav.monitoring" = "Monitoring"
-"nav.ml" = "Machine learning"
+"nav.ml" = "Models"
 "nav.vault" = "Vault"
 "lang.label" = "Language"
 "state.not_configured" = "Not configured"
@@ -1490,7 +1490,7 @@
 "tui.call.done" = "Done"
 
 # The machine pool: its page, its task pages and its forms.
-"nav.pool" = "Machine pool"
+"nav.pool" = "Tasks"
 "pool.task.queued" = "Queued"
 "pool.task.reserved" = "Reserved"
 "pool.task.dispatched" = "Handed out"

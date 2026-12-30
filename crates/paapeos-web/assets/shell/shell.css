@@ -1285,12 +1285,14 @@ input[type=color]{width:52px;height:44px;border-radius:calc(10px*var(--r,1));bac
 .fr{display:flex;flex-direction:column;min-height:100%;font-family:var(--sans)}
 .cab{flex:none;display:flex;align-items:center;height:52px;padding:0 var(--edge)}
 .cab .long{font-stretch:76%}
-/* the network: five tabs of one size, all in sight, over the whole width */
-#os .netw .pbar{gap:4px;padding:4px;border-radius:24px;background:rgb(var(--surf)/.72);box-shadow:inset 0 0 0 1px var(--line);overflow-x:auto;scrollbar-width:none}
-#os .netw .pbar button{flex:none;min-height:40px;padding:0 18px;border-radius:20px;font-size:15px;line-height:40px;font-weight:650;letter-spacing:0;white-space:nowrap}
-#os .netw .pbar [aria-current]{font-size:15px;line-height:40px;font-weight:700;letter-spacing:0;background:var(--sel);color:var(--ink);box-shadow:inset 0 0 0 1px var(--line)}
-#os.mobile .netw .pbar button{padding:0 14px}
-.win.netw .cab{grid-column:2/-2;gap:16px}
+/* the network: its name, and five tabs of one size, all in sight, over the whole width */
+#os .netw.netw :is(.cab,.ph) .pbar{height:auto;gap:4px;padding:4px;border-radius:24px;background:rgb(var(--surf)/.72);box-shadow:inset 0 0 0 1px var(--line);overflow-x:auto;scrollbar-width:none}
+#os .netw.netw :is(.cab,.ph) .pbar button{flex:none;min-width:0;min-height:40px;padding:0 18px;border-radius:20px;font-size:15px;line-height:40px;font-weight:650;letter-spacing:0;white-space:nowrap;background:none;box-shadow:none}
+#os .netw.netw :is(.cab,.ph) .pbar [aria-current]{font-size:15px;line-height:40px;font-weight:700;letter-spacing:0;background:var(--sel);color:var(--ink);box-shadow:inset 0 0 0 1px var(--line)}
+#os.mobile .netw.netw :is(.cab,.ph) .pbar button{padding:0 13px}
+.win.netw .cab{grid-column:2/-2;gap:20px}#os .win.netw .fig{margin-top:80px}#os .win.netw.fw{height:auto!important}.win.netw .cab .h{flex:none;overflow:visible}
+.mapp.netw .cab{flex-wrap:wrap;height:auto;gap:4px 0;padding-bottom:8px}.mapp.netw .cab .h{width:100%;line-height:44px}.mapp.netw .pbar{max-width:100%}
+.netw .ph{justify-content:flex-start;margin-bottom:16px}.mapp.netw .ph{padding-top:4px}
 /* the map is as tall as what it holds, and the window scrolls */
 .fig.k-map>svg{position:static;display:block;height:auto}
 .mapp .fig.k-map{flex:none;order:2}.mapp .fr:has(.k-map) .resp{padding-top:8px}

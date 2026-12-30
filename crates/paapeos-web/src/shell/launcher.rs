@@ -2,25 +2,44 @@
 //! first and then the system, and one way into the folder of the tools. What
 //! is a part of a place, and every tool, is kept beside it for the search.
 
-use super::home::{worst, Home, Item, Stand, TOOLS};
+use super::home::{worst, Home, Item, Open, Stand, TOOLS};
 use super::icons::{line, tile};
 use super::page::{app, badge, sign_out, state_label, Tx};
 use maud::{html, Html};
-use paapeos_core::shell::launcher::Shelf;
+use paapeos_core::model::Module;
+use paapeos_core::shell::launcher::{rank, Shelf};
 
 /// How many of the tools show their icon on the way into their folder.
 const SHOWN: usize = 6;
 
-/// One shelf: its name, and its places in the order of the sections.
+/// What stands on `shelf`: in the order of the sections, and the system in
+/// its own, with the settings last.
+pub(super) fn places(home: &Home, shelf: Shelf) -> Vec<&Item> {
+    let on = home.items.iter().filter(|i| i.stand == Stand::On(shelf));
+    let mut places: Vec<&Item> = on.collect();
+    if shelf == Shelf::System {
+        places.sort_by_key(|item| {
+            let module = match item.open {
+                Open::Module(module) => Some(module),
+                Open::Network(_) => Some(Module::Network),
+                _ => None,
+            };
+            (item.open == Open::Settings, rank(module))
+        });
+    }
+    places
+}
+
+/// One shelf: its name, and its places.
 fn shelf(tx: &Tx<'_>, home: &Home, shelf: Shelf, last: &Html) -> Html {
-    let places = || home.items.iter().filter(|i| i.stand == Stand::On(shelf));
+    let places = places(home, shelf);
     let name = tx.t(&format!("shell.{shelf}"));
     html! {
-        @if places().next().is_some() {
+        @if !places.is_empty() {
             section class="shelf" aria-label=(name) {
                 h3 { (name) }
                 div class="grid" {
-                    @for item in places() { (app(tx, home, item, "gi")) }
+                    @for item in &places { (app(tx, home, item, "gi")) }
                     (last)
                 }
             }
@@ -39,6 +58,13 @@ fn tools(tx: &Tx<'_>, home: &Home) -> Html {
         return html! {};
     }
     all.sort_by_key(|item| worst(item.health.into_iter()).is_none());
+    let mut some: Vec<&Item> = Vec::new();
+    for item in &all {
+        // Each of its own drawing: three of one say nothing.
+        if some.len() < SHOWN && !some.iter().any(|one| one.icon == item.icon) {
+            some.push(item);
+        }
+    }
     let mark = worst(all.iter().filter_map(|item| item.health));
     let count = tx.count("shell.tools_count", all.len());
     html! {
@@ -47,7 +73,7 @@ fn tools(tx: &Tx<'_>, home: &Home) -> Html {
             aria-label=(format!("{}, {count}{}", folder.name, state_label(tx, mark))) {
             (tile(&folder.icon)) (badge(mark))
             span class="tl" { span class="nm" { (folder.name) } small { (count) } }
-            span class="some" aria-hidden="true" { @for item in all.iter().take(SHOWN) { (tile(&item.icon)) } }
+            span class="some" aria-hidden="true" { @for item in some { (tile(&item.icon)) } }
             (line("chev"))
         }
     }

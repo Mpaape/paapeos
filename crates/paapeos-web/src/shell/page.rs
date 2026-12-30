@@ -6,7 +6,7 @@
 
 use super::dials::{icon, sheet};
 use super::figures::{ring, sign};
-use super::home::{Home, Item, Open, Stand};
+use super::home::{Home, Item, Open, Stand, TOOLS};
 use super::icons::{self, line, tile};
 use super::launcher;
 use super::state::{sentences, state_of};
@@ -224,7 +224,7 @@ pub(super) fn app(tx: &Tx<'_>, home: &Home, item: &Item, class: &str) -> Html {
     );
     html! {
         a class=(class) href=(link) data-key=(item.key) data-open=(opens(&item.open))
-            data-name=(item.name) data-words=(item.words.join(" ")) data-in=[within(item)] aria-label=(label)
+            data-name=(item.name) data-words=(item.words.join(" ")) data-in=[within(home, item)] aria-label=(label)
             target=[outside.then_some("_blank")] rel=[outside.then_some("noopener noreferrer")] {
             (icon(home, item)) (badge(mark)) i class="rm" aria-hidden="true" {}
             span class={ "nm" @if item.name.chars().count() > 10 { " long" } } { (item.name) }
@@ -236,9 +236,13 @@ pub(super) fn app(tx: &Tx<'_>, home: &Home, item: &Item, class: &str) -> Html {
 }
 
 /// The place an item is a part of, which the search names beside it.
-fn within(item: &Item) -> Option<&str> {
+fn within<'a>(home: &'a Home, item: &'a Item) -> Option<&'a str> {
     match &item.stand {
         Stand::Within(place) => Some(place),
+        _ if item.is_tool() => {
+            let folder = home.items.iter().find(|one| one.key == TOOLS);
+            folder.map(|folder| folder.name.as_str())
+        }
         _ => None,
     }
 }

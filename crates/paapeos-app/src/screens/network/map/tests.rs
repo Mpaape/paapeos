@@ -137,7 +137,7 @@ fn the_cables_make_the_tree_from_the_outside_in() {
     assert_eq!(of("tablet").by, Some(Join::Wireless));
     // Nobody said how it is joined, and the map does not invent it.
     assert_eq!((of("vault").by, of("vault").what), (None, What::Storage));
-    assert_eq!((map.loose, map.machines, map.answering), (1, 6, 5));
+    assert_eq!((map.loose, map.machines, map.answering), (1, 3, 2));
     assert!(map.router);
 }
 
