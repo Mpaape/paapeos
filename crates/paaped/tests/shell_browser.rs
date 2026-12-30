@@ -5320,7 +5320,7 @@ fn a_network_nobody_described_is_drawn_as_it_measured_itself() {
             browser,
             "GET",
             "/api/v1/infra/topology?layer=physical",
-            "null",
+            "undefined",
         );
         let links = graph["links"].as_array()?;
         let measured = links.iter().filter(|link| link["source"] == "measured");
