@@ -349,8 +349,19 @@ pub async fn check_writes(library: &dyn FileLibrary, editor: &dyn FileEditor, lo
     editor.make_folder(&path("gone/sub")).await.expect("inside");
     editor.make_file(&path("gone/sub/x")).await.expect("a file");
     #[cfg(unix)]
-    for (to, name) in [("../kept", "folder"), ("../kept/dear.txt", "file")] {
-        std::os::unix::fs::symlink(to, local.join("gone").join(name)).expect("a link");
+    {
+        std::os::unix::fs::symlink("../../kept/dear.txt", local.join("gone/sub/file"))
+            .expect("a link");
+        editor
+            .erase(&path("gone/sub"))
+            .await
+            .expect("only the link");
+        assert_eq!(
+            std::fs::read(local.join("kept/dear.txt")).expect("still there"),
+            b"dear",
+            "a link to a file was followed while erasing"
+        );
+        std::os::unix::fs::symlink("../kept", local.join("gone/folder")).expect("a link");
     }
     let erased = editor.erase(&path("gone")).await;
     assert!(

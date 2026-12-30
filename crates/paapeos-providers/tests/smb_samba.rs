@@ -142,10 +142,15 @@ async fn a_real_samba_share_passes_the_contract_of_writing() {
             share.rename(&at("alias/one.txt"), &at("two.txt")).await,
             Err(WriteError::Link)
         );
-        assert_eq!(
+        for made in [
             share.make_folder(&at("alias/new")).await,
-            Err(WriteError::Link)
-        );
+            share.make_file(&at("alias/new")).await,
+            share.rename(&at("copy.bin"), &at("alias/new")).await,
+        ] {
+            assert_eq!(made, Err(WriteError::Link));
+        }
+        assert!(!root.join("real/new").exists());
+        assert!(root.join("copy.bin").exists());
         assert_eq!(
             std::fs::read(root.join("real/one.txt")).expect("kept"),
             b"one"

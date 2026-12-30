@@ -1,10 +1,11 @@
 //! Changing a share (ADR 93), with the account the source reads with.
 //!
 //! A server may follow a link of its own disk without saying so (Samba
-//! does): what is reached by one name lives under another. Before anything
-//! is changed, the server is asked what it calls the place
-//! ([`smb2::SmbClient::resolve`]), and a name that is not the one asked for is a
-//! link: refused. A folder is erased only entry by entry, each asked about
+//! does): what is reached by one name lives under another. The server is
+//! asked what it calls the place ([`smb2::SmbClient::resolve`]) before anything
+//! is changed, and what was put somewhere is asked about again: a name that is
+//! not the one asked for is a link, refused, and what was just made is taken
+//! back. A folder is erased only entry by entry, each asked about
 //! first, so that nothing a link leads to is ever erased through it.
 
 use super::{lost, smb_error, Session, Smb, ADAPTER};
@@ -64,46 +65,25 @@ impl Smb {
         self.attempts(1, write_error, work).await
     }
 
-    /// What the place `remote` of the share is, as the server names it.
+    /// What the place `remote` of the share is, as the server names it. A
+    /// link in the way shows by another name; Samba does not tell one at the
+    /// very end of the path, whose entries then show it.
     async fn real(&self, remote: &str) -> WriteResult<Real> {
-        let base = self.settings.base.as_str().to_string();
-        let remote = remote.to_string();
-        let (base, asked, found) = self
+        let found = self
             .attempts(2, write_error, |session| {
-                let (base, remote) = (base.clone(), remote.clone());
-                Box::pin(async move {
-                    // The folder the operator named may be a link itself:
-                    // that one is theirs to follow.
-                    let stored = if base.is_empty() {
-                        String::new()
-                    } else {
-                        let found = session.client.resolve(&mut session.tree, &base).await?;
-                        found.path
-                    };
-                    let found = session.client.resolve(&mut session.tree, &remote).await?;
-                    Ok((
-                        stored,
-                        remote.strip_prefix(&base).map(str::to_string),
-                        found,
-                    ))
-                })
+                let remote = remote.to_string();
+                Box::pin(async move { session.client.resolve(&mut session.tree, &remote).await })
             })
             .await?;
-        let inside = found
-            .path
-            .get(base.len()..)
-            .filter(|_| same_place(&base, found.path.get(..base.len()).unwrap_or_default()));
-        let real = match (asked, inside) {
-            (Some(asked), Some(inside)) => same_place(&asked, inside),
-            _ => false,
-        };
-        Ok(if !real || found.info.is_link() {
-            Real::Link
-        } else if found.info.is_directory {
-            Real::Folder
-        } else {
-            Real::File
-        })
+        Ok(
+            if !same_place(remote, &found.path) || found.info.is_link() {
+                Real::Link
+            } else if found.info.is_directory {
+                Real::Folder
+            } else {
+                Real::File
+            },
+        )
     }
 
     /// Refuses a place that is reached through a link. A server that does
@@ -125,6 +105,41 @@ impl Smb {
         let parent = path.parent().ok_or(WriteError::Denied)?;
         self.no_link(&parent).await?;
         Ok(self.remote(path))
+    }
+
+    /// Whether what was just made at `remote` is somewhere else after all:
+    /// its folder is a link, which only now shows.
+    async fn went_elsewhere(&self, remote: &str) -> bool {
+        matches!(self.real(remote).await, Ok(Real::Link))
+    }
+
+    async fn remove_folder(&self, remote: &str) -> WriteResult<()> {
+        self.once(|session| {
+            let remote = remote.to_string();
+            Box::pin(async move {
+                session
+                    .client
+                    .delete_directory(&session.tree, &remote)
+                    .await
+            })
+        })
+        .await
+    }
+
+    async fn remove_file(&self, remote: &str) -> WriteResult<()> {
+        self.once(|session| {
+            let remote = remote.to_string();
+            Box::pin(async move { session.client.delete_file(&session.tree, &remote).await })
+        })
+        .await
+    }
+
+    async fn rename_once(&self, from: &str, to: &str) -> WriteResult<()> {
+        self.once(|session| {
+            let (from, to) = (from.to_string(), to.to_string());
+            Box::pin(async move { session.client.rename(&session.tree, &from, &to).await })
+        })
+        .await
     }
 
     /// Writes `bytes` at `offset` of a file that is there.
@@ -212,15 +227,7 @@ impl Smb {
             }
             match self.real(&remote).await? {
                 Real::Link => Err(WriteError::Link),
-                Real::File => {
-                    self.once(|session| {
-                        let remote = remote.clone();
-                        Box::pin(
-                            async move { session.client.delete_file(&session.tree, &remote).await },
-                        )
-                    })
-                    .await
-                }
+                Real::File => self.remove_file(&remote).await,
                 Real::Folder => {
                     // Each round erases all it read, or stops with an error.
                     loop {
@@ -235,16 +242,7 @@ impl Smb {
                             self.erase_at(format!("{remote}/{name}"), marked).await?;
                         }
                     }
-                    self.once(|session| {
-                        let remote = remote.clone();
-                        Box::pin(async move {
-                            session
-                                .client
-                                .delete_directory(&session.tree, &remote)
-                                .await
-                        })
-                    })
-                    .await
+                    self.remove_folder(&remote).await
                 }
             }
         })
@@ -264,7 +262,12 @@ impl FileEditor for Smb {
                     .await
             })
         })
-        .await
+        .await?;
+        if self.went_elsewhere(&remote).await {
+            let _ = self.remove_folder(&remote).await;
+            return Err(WriteError::Link);
+        }
+        Ok(())
     }
 
     async fn make_file(&self, path: &RelPath) -> WriteResult<()> {
@@ -279,7 +282,12 @@ impl FileEditor for Smb {
                 writer.finish().await.map(drop)
             })
         })
-        .await
+        .await?;
+        if self.went_elsewhere(&remote).await {
+            let _ = self.remove_file(&remote).await;
+            return Err(WriteError::Link);
+        }
+        Ok(())
     }
 
     async fn write(&self, path: &RelPath, offset: u64, bytes: Vec<u8>) -> WriteResult<()> {
@@ -371,11 +379,12 @@ impl FileEditor for Smb {
         self.no_link(from).await?;
         let to = self.new_place(to).await?;
         let from = self.remote(from);
-        self.once(|session| {
-            let (from, to) = (from.clone(), to.clone());
-            Box::pin(async move { session.client.rename(&session.tree, &from, &to).await })
-        })
-        .await
+        self.rename_once(&from, &to).await?;
+        if self.went_elsewhere(&to).await {
+            self.rename_once(&to, &from).await?;
+            return Err(WriteError::Link);
+        }
+        Ok(())
     }
 
     async fn erase(&self, path: &RelPath) -> WriteResult<()> {

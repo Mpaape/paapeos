@@ -76,9 +76,12 @@ stop anywhere.
    root (ADR 36) and erases with `cap-std`, which removes a link and not what
    it leads to. Over SMB a link of the server's disk is invisible: Samba
    shows what it leads to. So `smb` asks the server what it calls the place
-   (`FileNormalizedNameInformation`) before each change, and entry by entry
-   while it erases a folder; a name that is not the one asked for is a link,
-   and is refused. A trash with such a link in it stays, and says why. A
+   (`FileNormalizedNameInformation`) before each change, after something was
+   put somewhere, and entry by entry while it erases a folder. A name that is
+   not the one asked for is a link: it is refused, and what was just made is
+   taken back (Samba tells a link in the middle of a path, not one at its
+   end). A trash with such a link in it stays, and says why; a source whose
+   own folder is reached through a link is not written. A
    server that does not answer the question (Windows before version 1803, or
    SMB 3.0.2) is written, but nothing is erased there.
 
