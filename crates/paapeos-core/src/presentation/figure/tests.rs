@@ -310,7 +310,8 @@ fn a_map_is_a_tree_without_a_loop() {
             Run {
                 name: "b".into(),
                 service: None,
-                state: None
+                state: None,
+                address: None,
             };
             RUNS_MAX + 1
         ],

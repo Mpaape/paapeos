@@ -200,22 +200,12 @@ fn links<'a>(
         .collect()
 }
 
-/// The machines each service of the registry runs on: those it was found on,
-/// else the one its operator said, else the one that holds the address it
-/// answers at.
+/// The machines each service of the registry runs on: those its address was
+/// followed to, else the one its operator said.
 fn homes<'a>(
     src: &'a Sources<'_>,
     machines: &BTreeMap<&'a str, &'a Device>,
-    addresses: &Addresses<'a>,
 ) -> BTreeMap<&'a str, Vec<&'a str>> {
-    let map = src.topology;
-    let to = |from: &str| {
-        let from = from.to_string();
-        map.links
-            .iter()
-            .filter(move |link| link.from == from)
-            .map(|link| link.to.as_str())
-    };
     let mut out = BTreeMap::new();
     for one in src.services {
         let service = &one.service;
@@ -226,19 +216,6 @@ fn homes<'a>(
         }
         let said = service.runs_on.as_deref();
         if let Some((machine, _)) = said.and_then(|said| machines.get_key_value(said)) {
-            out.insert(service.id.as_str(), vec![*machine]);
-            continue;
-        }
-        // Its endpoint, and what the name of it resolves to.
-        let ends = map.links.iter().filter(|link| {
-            link.source.as_deref() == Some(service.id.as_str())
-                && link.from.starts_with("registered:")
-                && link.label.as_deref() == Some("endpoint")
-        });
-        let held = ends
-            .flat_map(|end| std::iter::once(end.to.as_str()).chain(to(&end.to)))
-            .find_map(|at| addresses.owner.get(at));
-        if let Some(machine) = held {
             out.insert(service.id.as_str(), vec![*machine]);
         }
     }
@@ -373,7 +350,7 @@ fn build(src: &Sources<'_>, names: [String; 3]) -> Map {
             below.insert(to);
         }
     }
-    let homes = homes(src, &machines, &addresses);
+    let homes = homes(src, &machines);
     let mut runs: BTreeMap<&str, Vec<Run>> = BTreeMap::new();
     let mut homeless: Vec<&ServiceStatus> = Vec::new();
     let mut gate = None;

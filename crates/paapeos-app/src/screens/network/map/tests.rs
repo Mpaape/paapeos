@@ -190,33 +190,21 @@ fn a_service_stands_on_its_machine_or_on_the_one_that_holds_its_address() {
     let devices = vec![
         machine("alfa", None, Health::Up),
         machine("beta", None, Health::Up),
-        device("registered:mail//mail", "registered", Health::Unknown),
     ];
-    let end = |from: &str, to: &str, source: &str, label: &str| {
-        link(Layer::Applications, from, to, Some(source), Some(label))
-    };
-    let links = vec![
-        holds("beta", "192.0.2.12"),
-        end(
-            "registered:mail//mail",
-            "dns:mail.example.org",
-            "mail",
-            "endpoint",
-        ),
-        link(
-            Layer::Logical,
-            "dns:mail.example.org",
-            "address:192.0.2.12",
-            Some("dns"),
-            Some("DNS"),
-        ),
-    ];
+    let address: IpAddr = "192.0.2.12".parse().unwrap();
+    let mut clues = paapeos_core::whereabouts::Clues::default();
+    clues.held("beta", [address]);
+    clues.resolves("mail.example.org", address);
+    let mut mail = service("mail", None, Health::Up);
+    mail.service.url = Some("https://mail.example.org".into());
+    mail.found = clues.service(&mail.service, None);
     let services = [
         service("wiki", Some("alfa"), Health::Up),
         service("photos", Some("alfa"), Health::Down),
-        service("mail", None, Health::Up),
+        mail,
         service("lost", Some("somewhere"), Health::Up),
     ];
+    let links = vec![holds("beta", "192.0.2.12")];
     let map = drawn(&topology(devices, links), &services);
     let runs = |id: &str| {
         let spot = map.spots.iter().find(|spot| spot.id == id).unwrap();
