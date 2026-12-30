@@ -495,8 +495,10 @@ impl Browser {
     fn wait_for(&mut self, what: &str, condition: &str) {
         let started = Instant::now();
         loop {
-            // A page on its way to the next one is asked again there.
-            let asked = self.eval_unless_it_left(&format!("!!({condition})"));
+            // A page on its way to the next one is asked again there, and for
+            // a moment the next one is a document with nothing in it.
+            let asked =
+                self.eval_unless_it_left(&format!("!!(document.documentElement && ({condition}))"));
             if asked == Some(serde_json::Value::Bool(true)) {
                 return;
             }
