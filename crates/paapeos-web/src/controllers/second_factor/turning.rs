@@ -19,6 +19,7 @@ use axum::http::{header, HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Redirect, Response};
 use axum::{Extension, Form};
 use paapeos_app::passwords::PasswordError;
+use paapeos_app::people::Directory as _;
 use paapeos_app::screens::programs::Reader;
 use paapeos_app::second_factor::SecondFactorError;
 use paapeos_app::sessions::FirstDay;
