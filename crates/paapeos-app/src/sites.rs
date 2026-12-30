@@ -2,13 +2,15 @@
 //! proxy serves behind this server's sign-in (`[forward_auth.apps]` names it
 //! with `app`, ADR 85) and a link or a service declared at that same host are
 //! one program. When the operator gave the link or the service a `place`,
-//! that is where the program stands, and its icon opens the site.
+//! that is where the program stands, and its icon opens the site. Of several
+//! at that host the site is the one with the shortest path: another page of
+//! the host is a link of its own, as behind any other name.
 //!
 //! Only the configuration is read: whether the site answers, and how its
 //! sign-in stands, changes nothing of where it is.
 
 use crate::Service;
-use paapeos_core::access::{Level, Resource};
+use paapeos_core::access::Resource;
 use paapeos_core::exposure::reach::own_address;
 use paapeos_core::forward_auth::Entry;
 use paapeos_core::shell::launcher::Shelf;
@@ -23,8 +25,9 @@ pub struct AppSite {
     pub host: String,
     /// Where it opens: always `https` at that host.
     pub url: String,
-    /// Where its operator put it.
-    pub place: Shelf,
+    /// Where its operator put it; `None` when nothing at that host was
+    /// declared with a place, and then the app stands where its section does.
+    pub place: Option<Shelf>,
 }
 
 impl AppSite {
@@ -49,11 +52,22 @@ impl AppSite {
             app: app.to_string(),
             host: host.to_string(),
             url: format!("https://{host}{at}"),
-            place,
+            place: Some(place),
         })
     }
 
-    /// Whether `url` is an address of it.
+    /// The host of `app` alone, where nothing was declared with a place.
+    #[must_use]
+    pub fn unplaced(app: &str, host: &str) -> AppSite {
+        AppSite {
+            app: app.to_string(),
+            host: host.to_string(),
+            url: format!("https://{host}"),
+            place: None,
+        }
+    }
+
+    /// Whether `url` is an address of its host.
     #[must_use]
     pub fn is_at(&self, url: &str) -> bool {
         page_at(&self.host, url).is_some()
@@ -71,6 +85,16 @@ fn page_at<'a>(host: &str, url: &'a str) -> Option<&'a str> {
     Some(page.map_or("", |at| &rest[at..]))
 }
 
+/// The path of `url`, an address of a site, without the slash at its end.
+fn path_of(url: &str) -> &str {
+    let at = url.split_once("://").map_or(url, |(_, rest)| rest);
+    let path = at.find('/').map_or("", |slash| &at[slash..]);
+    path.split(['?', '#'])
+        .next()
+        .unwrap_or_default()
+        .trim_end_matches('/')
+}
+
 /// The installed app that `entry` names.
 fn app_of(entry: &Entry) -> Option<&str> {
     match entry.resource()? {
@@ -80,8 +104,9 @@ fn app_of(entry: &Entry) -> Option<&str> {
 }
 
 impl Service {
-    /// The site of each installed app that has one and that this caller may
-    /// open. Whether the app is installed is not asked.
+    /// The site of each installed app that `[forward_auth.apps]` names and
+    /// that this caller may open: the sign-in in front of it lets in by the
+    /// same rule. Whether the app is installed is not asked.
     #[must_use]
     pub fn app_sites(&self) -> Vec<AppSite> {
         let whole = self.whole();
@@ -93,10 +118,13 @@ impl Service {
         let entries = whole.sign_in.apps.values();
         entries
             .filter_map(|entry| Some((app_of(entry)?, entry.host.as_str())))
-            .filter(|(app, _)| self.grants_app(app, Level::Open))
-            .filter_map(|(app, host)| {
+            .filter(|(app, _)| self.opens_site(app))
+            .map(|(app, host)| {
                 let site = |(url, place): &(&str, Shelf)| AppSite::new(app, host, url, *place);
-                declared.iter().find_map(site)
+                let at_host = declared.iter().filter_map(site);
+                at_host
+                    .min_by_key(|site| path_of(&site.url).len())
+                    .unwrap_or_else(|| AppSite::unplaced(app, host))
             })
             .collect()
     }
@@ -170,7 +198,8 @@ mod tests {
         ]);
         let sites = |service: &Service| -> Vec<(String, String)> {
             let all = service.app_sites().into_iter();
-            all.map(|site| (site.app, site.url)).collect()
+            let placed = all.filter(|site| site.place.is_some());
+            placed.map(|site| (site.app, site.url)).collect()
         };
         let shop = ("shop".into(), "https://shop.example.org/today".into());
         assert_eq!(sites(&service), std::slice::from_ref(&shop));
@@ -187,5 +216,87 @@ mod tests {
             let of_shop: &[&str] = if wanted.is_empty() { &[] } else { &["Shop"] };
             assert_eq!(links, of_shop, "{name}");
         }
+    }
+
+    /// The sign-in in front of the site asks the rule of the app alone, so a
+    /// rule of the link opens nothing: nobody is shown what refuses them.
+    #[test]
+    fn a_rule_of_the_link_shows_no_site_that_the_app_refuses() {
+        let shop = link("Shop", "https://shop.example.org", Some(Shelf::Everyday));
+        let feed = link("Feed", "https://shop.example.org/feed", None);
+        let rules = format!(
+            "{FILE}\n[access.links.shop]\npeople = {{ bo = \"open\", cy = \"open\" }}\n\
+             [access.links.feed]\npeople = {{ bo = \"open\" }}\n"
+        );
+        let config = Config::from_toml(&rules).unwrap();
+        let links = vec![shop, feed];
+        let service = Service::new(Providers::default(), links, Duration::from_millis(50))
+            .with_access(config.access.clone())
+            .with_sign_in(&config.forward_auth.unwrap(), None, Vec::new());
+        let service = Arc::new(service);
+        // Ana may open the app, and the rule of the link does not name her.
+        let expected: [(&str, &[&str]); 3] = [("ana", &[]), ("bo", &["Feed"]), ("cy", &[])];
+        for (name, wanted) in expected {
+            let who = Principal {
+                name: name.into(),
+                role: Role::Member,
+            };
+            let subject = paapeos_core::access::Subject::person(&who);
+            let view = service.viewed(&service.visible_to(&subject));
+            let links: Vec<&str> = view.declared_apps.iter().map(|l| l.name.as_str()).collect();
+            assert_eq!(links, wanted, "{name}");
+        }
+    }
+
+    /// Whoever no rule of the app names is refused by the sign-in in front of
+    /// its site, whatever audience its manifest is for.
+    #[test]
+    fn a_member_is_told_no_site_of_an_app_without_a_rule() {
+        let config = Config::from_toml(FILE).unwrap();
+        let links = vec![link(
+            "Shop",
+            "https://shop.example.org",
+            Some(Shelf::Everyday),
+        )];
+        let service = Service::new(Providers::default(), links, Duration::from_millis(50));
+        let service = service.with_sign_in(&config.forward_auth.unwrap(), None, Vec::new());
+        let service = Arc::new(service);
+        assert_eq!(service.app_sites().len(), 2);
+        let who = Principal {
+            name: "ana".into(),
+            role: Role::Member,
+        };
+        let subject = paapeos_core::access::Subject::person(&who);
+        let view = service.viewed(&service.visible_to(&subject));
+        assert!(view.app_sites().is_empty());
+        assert!(view.declared_apps.is_empty());
+    }
+
+    /// Behind one name a proxy keeps many pages: the app is the shortest, in
+    /// whatever order they were declared.
+    #[test]
+    fn of_several_pages_at_one_host_the_app_is_the_first_of_them() {
+        let admin = link(
+            "Shop tools",
+            "https://shop.example.org/admin",
+            Some(Shelf::Tools),
+        );
+        let front = link("Shop", "https://shop.example.org/", Some(Shelf::Everyday));
+        for links in [
+            vec![admin.clone(), front.clone()],
+            vec![front.clone(), admin.clone()],
+        ] {
+            let sites = lab(links).app_sites();
+            let shop = sites.iter().find(|site| site.app == "shop").unwrap();
+            assert_eq!(shop.place, Some(Shelf::Everyday));
+            assert_eq!(shop.url, "https://shop.example.org/");
+        }
+        let sites = lab(vec![admin]).app_sites();
+        let of = |app: &str| sites.iter().find(|site| site.app == app).unwrap();
+        assert_eq!(of("shop").place, Some(Shelf::Tools));
+        assert_eq!(
+            *of("board"),
+            AppSite::unplaced("board", "board.example.org")
+        );
     }
 }

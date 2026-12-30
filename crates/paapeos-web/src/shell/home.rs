@@ -540,8 +540,8 @@ pub(crate) fn build(src: &Sources<'_>, arrangement: &Arrangement) -> Home {
     let files = src.sections.get("files").filter(|_| shown("files"));
     let files = files.map(|files| files.names.get(src.lang).to_string());
     // The installed apps the caller sees, each at its address, and the sites
-    // of those that have one: what was declared there with a `place` is the
-    // app itself, which stands in that place.
+    // of those that their operator put somewhere: whatever else answers there
+    // is the app itself, which stands in that place.
     let theirs = src
         .installed
         .iter()
@@ -553,11 +553,9 @@ pub(crate) fn build(src: &Sources<'_>, arrangement: &Arrangement) -> Home {
         let mut ids = theirs.iter().map(|(one, _)| one.manifest.app.id.as_str());
         ids.any(|id| id == site.app)
     };
-    let app_sites: Vec<&AppSite> = src.sites.iter().filter(of_theirs).collect();
-    let is_site = |place: Option<Shelf>, url: Option<&str>| {
-        let at = |url: &str| app_sites.iter().any(|site| site.is_at(url));
-        place.is_some() && url.is_some_and(at)
-    };
+    let placed = src.sites.iter().filter(|site| site.place.is_some());
+    let app_sites: Vec<&AppSite> = placed.filter(of_theirs).collect();
+    let is_site = |at: Option<&Address>| app_sites.iter().any(|site| apps::is_of(site, at));
     let mut urls: Vec<String> = Vec::new();
     let mut sites: Vec<Address> = Vec::new();
     let of_links = src.apps.iter().map(|app| (app, Address::of(&app.url)));
@@ -577,9 +575,15 @@ pub(crate) fn build(src: &Sources<'_>, arrangement: &Arrangement) -> Home {
         let url = url.or_else(|| link.map(|link| link.url.as_str()).filter(page));
         urls.extend(url.map(|url| url.trim_end_matches('/').to_string()));
         sites.extend(own);
-        let place = info
-            .place
-            .or_else(|| same.iter().find_map(|link| link.place));
+        // The place of a link that is an app's site is the app's, also when
+        // the program behind it is called as the link is.
+        let own_site = url.map(Address::of).is_some_and(|at| is_site(at.as_ref()));
+        let of_link = |link: &&App| {
+            let of_app = !own_site && is_site(Address::of(&link.url).as_ref());
+            link.place
+                .filter(|place| *place == Shelf::Hidden || !of_app)
+        };
+        let place = info.place.or_else(|| same.iter().find_map(of_link));
         if place == Some(Shelf::Hidden) {
             continue;
         }
@@ -609,7 +613,7 @@ pub(crate) fn build(src: &Sources<'_>, arrangement: &Arrangement) -> Home {
             None => Open::Nothing,
         };
         let stand = match (place, &files) {
-            _ if is_site(place, url) => Stand::Same,
+            _ if own_site => Stand::Same,
             (Some(place), _) => Stand::On(place),
             (None, Some(files)) if folder => Stand::Within(files.clone()),
             (None, _) => Stand::On(by_kind),
@@ -641,7 +645,7 @@ pub(crate) fn build(src: &Sources<'_>, arrangement: &Arrangement) -> Home {
             .any(|one| is_called(&one.service, &app.name));
         let installed = theirs
             .iter()
-            .any(|(one, own)| apps::is(one, own.as_ref(), app, at.as_ref()));
+            .any(|(one, own)| apps::is(one, own.as_ref(), app, at.as_ref(), src.sites));
         // Two addresses that a cluster gives of one thing.
         let twice = app.source == AppSource::Discovered
             && items
@@ -673,7 +677,7 @@ pub(crate) fn build(src: &Sources<'_>, arrangement: &Arrangement) -> Home {
         let section = section_of_category(src.sections, &app.category).filter(reachable);
         // Whoever put the link somewhere by hand still has it, and what is
         // watched there is the app.
-        let same = is_site(app.place, Some(url));
+        let same = is_site(at.as_ref());
         items.push(Item {
             key,
             name: short_name(&app.name).to_string(),

@@ -1,7 +1,7 @@
 //! What things are called on the home: their keys, their short names, the
 //! words that find them, and when two names or two addresses are of one thing.
 
-use super::{is_service, Item};
+use super::{is_service, Item, Open, Stand};
 use paapeos_core::model::Module;
 use paapeos_core::service::{ServiceInfo, ServiceStatus};
 use std::collections::{BTreeMap, BTreeSet};
@@ -122,8 +122,23 @@ pub(super) fn both(one: Option<&Address>, other: Option<&Address>) -> bool {
 }
 
 /// Of the services with one name, each says which it is: the machine it runs
-/// on when that tells them apart, else its id.
+/// on when that tells them apart, else its id. A link called as an installed
+/// app is, and at another address, says at which host it is.
 pub(super) fn tell_apart(items: &mut [Item], services: &[ServiceStatus]) {
+    let apps = items.iter().filter(|item| item.key.starts_with("app:"));
+    let apps: BTreeSet<String> = apps.map(|item| item.name.to_lowercase()).collect();
+    for item in items.iter_mut() {
+        let link = item.key.starts_with("web:") && item.stand != Stand::Same;
+        let host = match &item.open {
+            Open::Url(url) if link && apps.contains(&item.name.to_lowercase()) => {
+                Address::of(url).map(|at| at.host)
+            }
+            _ => None,
+        };
+        if let Some(host) = host {
+            item.name = format!("{} ({host})", item.name);
+        }
+    }
     let mut by_name: BTreeMap<String, Vec<(usize, &ServiceInfo)>> = BTreeMap::new();
     for status in services {
         let info = &status.service;

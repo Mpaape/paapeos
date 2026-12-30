@@ -13,14 +13,29 @@ use paapeos_core::shell::launcher::{of_section, NetworkTab, Shelf};
 use std::collections::BTreeSet;
 
 /// Whether `link`, at `at`, is the app `one`, whose own address is `own`: it
-/// has the name of its id, or its address.
+/// has the name of its id, or its address. The name alone is not enough for a
+/// link that its operator put in a place, when the app's site, of `sites`, is
+/// known to be at another host: that is another program.
 pub(super) fn is(
     one: &InstalledApp,
     own: Option<&Address>,
     link: &App,
     at: Option<&Address>,
+    sites: &[AppSite],
 ) -> bool {
-    called(&link.name) == one.manifest.app.id.as_str() || both(own, at)
+    let id = one.manifest.app.id.as_str();
+    let mut known = sites.iter().filter(|site| site.app == id).peekable();
+    let elsewhere = link.place.is_some()
+        && at.is_some()
+        && known.peek().is_some()
+        && !known.any(|site| site.is_at(&link.url));
+    both(own, at) || (called(&link.name) == id && !elsewhere)
+}
+
+/// Whether what answers at `at` is the site `site`, by whichever scheme: its
+/// page, or one below it when it has a path of its own.
+pub(super) fn is_of(site: &AppSite, at: Option<&Address>) -> bool {
+    both(Address::of(&site.url).as_ref(), at)
 }
 
 /// What the icon of `one` opens where it has no site of its own: its first
@@ -38,7 +53,8 @@ fn screen(one: &InstalledApp, module: Option<Module>) -> Open {
 }
 
 /// Puts the apps of `theirs` among `items`, each with its own address. The
-/// answer is the sections of those that are hidden.
+/// answer is the sections of those that are hidden. `sites` are those of them
+/// that their operator put somewhere.
 pub(super) fn stand<'a>(
     items: &mut Vec<Item>,
     src: &Sources<'_>,
@@ -50,16 +66,17 @@ pub(super) fn stand<'a>(
     for (installed, own) in theirs {
         let info = &installed.manifest.app;
         let site = sites.iter().find(|site| site.app == info.id.as_str());
-        if site.is_some_and(|site| site.place == Shelf::Hidden) {
+        let put = site.and_then(|site| site.place);
+        if put == Some(Shelf::Hidden) {
             hidden_in.insert(info.section.as_str());
             continue;
         }
         let place = src.sections.get(info.section.as_str());
         let module = place.and_then(|section| section.module);
         let here = screen(installed, module);
-        let stand = match (site, place.and_then(of_section), &here, place) {
+        let stand = match (put, place.and_then(of_section), &here, place) {
             // Where its operator put it.
-            (Some(site), ..) => Stand::On(site.place),
+            (Some(put), ..) => Stand::On(put),
             // Without a screen of its own it opens its module's.
             (None, _, Open::Module(module), Some(place)) if !OWN_PARTS.contains(module) => {
                 // Its part of the network is no place of its own.
@@ -83,8 +100,8 @@ pub(super) fn stand<'a>(
         };
         // What its links are called finds it as well.
         let of_it = |(link, at): &&(&App, Option<Address>)| {
-            let there = site.is_some_and(|site| site.is_at(&link.url));
-            link.place.is_some() && there || is(installed, own.as_ref(), link, at.as_ref())
+            let there = site.is_some_and(|site| is_of(site, at.as_ref()));
+            there || is(installed, own.as_ref(), link, at.as_ref(), src.sites)
         };
         let called = links
             .iter()
